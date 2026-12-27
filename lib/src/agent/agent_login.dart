@@ -39,14 +39,6 @@ LoginHost loginHostOf(OsInfo? os) {
 const macUnlockCommand =
     'security unlock-keychain ~/Library/Keychains/login.keychain-db';
 
-/// Anywhere else, Claude signs in interactively in a terminal.
-const signInCommand = 'claude';
-
-/// What Sign in types into the terminal on any OS: claude itself, whose own
-/// login does the rest. The long-lived token is only the fallback for a host
-/// with no GUI login (a Mac reached over SSH whose Keychain stays out of reach).
-String loginCommandFor(LoginHost host) => signInCommand;
-
 /// `claude setup-token` prints a long-lived token after the person signs in.
 const tokenCommand = 'claude setup-token';
 

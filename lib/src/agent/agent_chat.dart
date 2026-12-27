@@ -1075,6 +1075,30 @@ class AgentChat extends ChangeNotifier {
     });
   }
 
+  /// The content of the last message a person sent, as it was sent: what a
+  /// sign-in sends again. Null where it cannot go again whole (a picture whose
+  /// bytes the echo left out, a message too long to echo).
+  Object? get lastSent => _lastSent;
+  Object? _lastSent;
+
+  bool sendAgain(Object content) => _write({
+    'type': 'user',
+    'message': {'role': 'user', 'content': content},
+  });
+
+  static Object? _wholeContent(Object? line) {
+    final content = switch (line) {
+      {'message': {'content': final Object c}} => c,
+      _ => null,
+    };
+    if (content is String) return content;
+    if (content is! List) return null;
+    final cut = content.any(
+      (b) => b is Map && b['source'] is Map && b['source']['omitted'] == true,
+    );
+    return cut ? null : content;
+  }
+
   bool send(String text) {
     final clean = text.trim();
     if (clean.isEmpty) return false;
@@ -1455,6 +1479,7 @@ class AgentChat extends ChangeNotifier {
         _quiet = _tail && _gapped;
       case 'user':
         final sent = ev['message'];
+        _lastSent = _wholeContent(sent);
         if (_working && sent is Map && sent['uuid'] is String) {
           _midTurn.add(sent['uuid'] as String);
         }
@@ -2120,7 +2145,7 @@ class AgentChat extends ChangeNotifier {
     _lastSeq = 0;
     _quietFrom = 0;
     _tail = _gapped = _paged = _working = _notSignedIn = false;
-    _sleep = _restartWaiting = null;
+    _sleep = _restartWaiting = _lastSent = null;
     _historyDone = true;
     _historyEntries = null;
     _historyPage = null;

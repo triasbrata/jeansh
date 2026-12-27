@@ -44,9 +44,23 @@ func (r *rig) signIn() (in io.WriteCloser, wait func() (string, int)) {
 	}
 }
 
+// stampPath is where the relays of this rig look for a sign-in.
+func (r *rig) stampPath() string {
+	return filepath.Join(filepath.Dir(r.agentsRoot()), "signin")
+}
+
 func (r *rig) signInStampFile() string {
-	b, _ := os.ReadFile(filepath.Join(r.home, ".local", "state", "jeansh", "signin"))
+	b, _ := os.ReadFile(r.stampPath())
 	return string(b)
+}
+
+// keepToken leaves a saved token, as the app's card does.
+func (r *rig) keepToken() {
+	dir := filepath.Join(r.home, ".config", "jeansh")
+	os.MkdirAll(dir, 0o700)
+	if err := os.WriteFile(filepath.Join(dir, "claude.env"), []byte("CLAUDE_CODE_OAUTH_TOKEN=old-token\n"), 0o600); err != nil {
+		r.t.Fatal(err)
+	}
 }
 
 func (r *rig) tokenKept() bool {
@@ -58,7 +72,7 @@ func (r *rig) tokenKept() bool {
 // leaves the stamp for the relays and takes the saved token out of its way.
 func TestLoginPassesTheCodeToClaude(t *testing.T) {
 	r := newRig(t)
-	writeEnvFile(t, r, 0o600, "CLAUDE_CODE_OAUTH_TOKEN=old-token\n")
+	r.keepToken()
 	in, wait := r.signIn()
 	if _, err := io.WriteString(in, "good-code\n"); err != nil {
 		t.Fatal(err)
@@ -90,7 +104,7 @@ func TestLoginThatFailsChangesNothing(t *testing.T) {
 	} {
 		t.Run(c.typed, func(t *testing.T) {
 			r := newRig(t)
-			writeEnvFile(t, r, 0o600, "CLAUDE_CODE_OAUTH_TOKEN=old-token\n")
+			r.keepToken()
 			in, wait := r.signIn()
 			io.WriteString(in, c.typed+"\n")
 			out, code := wait()
@@ -211,7 +225,7 @@ func TestMessageAfterSignInReachesTheNewClaude(t *testing.T) {
 	a.user("NOLOGIN")
 	a.mustWait("signed out", func(e env) bool { return e.typ() == "result" && e.Ev["is_error"] == true })
 	os.WriteFile(filepath.Join(r.state, "signed-in"), nil, 0o600)
-	os.WriteFile(filepath.Join(r.home, ".local", "state", "jeansh", "signin"), []byte("1"), 0o600)
+	os.WriteFile(r.stampPath(), []byte("1"), 0o600)
 	a.user("NOLOGIN")
 	a.mustWait("signed in", resultText("signed in"))
 }

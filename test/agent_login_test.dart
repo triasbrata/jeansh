@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/agent_login.dart';
@@ -31,6 +31,36 @@ Map<String, dynamic> _failedResult() => {
   'is_error': true,
   'result': 'Not logged in · Please run /login',
 };
+
+/// The host's `jeansh-agent login`, as the app's channel to it.
+class _Login {
+  final out = StreamController<Uint8List>.broadcast();
+  StreamController<Uint8List>? _now;
+  String command = '';
+  final written = <String>[];
+  bool closed = false;
+
+  CommandChannel open(String c) {
+    command = c;
+    closed = false;
+    final now = _now = StreamController<Uint8List>();
+    return (
+      output: now.stream,
+      write: (Uint8List d) => written.add(utf8.decode(d)),
+      close: () => closed = true,
+    );
+  }
+
+  void say(String text) => _now!.add(Uint8List.fromList(utf8.encode(text)));
+
+  Future<void> end() async => unawaited(_now!.close());
+}
+
+Future<void> _turns(WidgetTester tester) async {
+  for (var i = 0; i < 3; i++) {
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+}
 
 void main() {
   group('reading the error from the stream', () {
@@ -92,9 +122,6 @@ void main() {
         macUnlockCommand,
         'security unlock-keychain ~/Library/Keychains/login.keychain-db',
       );
-      // Sign in is claude's own login on any OS; the token is the fallback.
-      expect(loginCommandFor(LoginHost.mac), 'claude');
-      expect(loginCommandFor(LoginHost.other), 'claude');
       expect(tokenCommand, 'claude setup-token');
     });
   });
@@ -219,6 +246,7 @@ void main() {
       bool failed = true,
       Future<CommandChannel> Function(String command)? openChannel,
       Map<String, dynamic>? started,
+      void Function(StreamController<Uint8List>)? onRelay,
     }) async {
       tester.view
         ..physicalSize = const Size(1200, 900)
@@ -247,6 +275,7 @@ void main() {
         chat.dispose();
         out.close();
       });
+      onRelay?.call(out);
       final typed = <String>[];
       final session = SessionManager().create(
         HostProfile(
@@ -294,10 +323,8 @@ void main() {
       return (chat, written, typed);
     }
 
-    testWidgets('a Mac host: Sign in types claude, the token is the fallback '
-        'beneath it, the keychain a lesser hint, and Retry restarts', (
-      tester,
-    ) async {
+    testWidgets('a Mac host: the token is the fallback beneath Sign in, the '
+        'keychain a lesser hint, and Retry restarts', (tester) async {
       final (chat, written, typed) = await pump(
         tester,
         const OsInfo(id: 'macos'),
@@ -306,10 +333,9 @@ void main() {
       expect(find.text("Claude isn't signed in on mbpm1"), findsOneWidget);
       expect(find.textContaining('Not logged in'), findsNothing);
       // Sign in is the first action; the token is the fallback beneath it.
-      await tester.tap(find.text('Sign in'));
-      expect(typed, ['claude']);
+      expect(find.text('Sign in'), findsOneWidget);
       await tester.tap(find.text('Set up a token'));
-      expect(typed.last, 'claude setup-token');
+      expect(typed, ['claude setup-token']);
       await tester.tap(find.text('Unlock keychain'));
       expect(typed.last, macUnlockCommand);
       expect(written, isEmpty, reason: 'nothing sent to Claude');
@@ -439,15 +465,201 @@ void main() {
       );
     });
 
-    testWidgets('a Linux host: Sign in types claude, and no keychain', (
-      tester,
-    ) async {
-      final (_, _, typed) = await pump(tester, const OsInfo(id: 'ubuntu'));
+    testWidgets('a Linux host: no keychain and no token', (tester) async {
+      await pump(tester, const OsInfo(id: 'ubuntu'));
+      expect(find.text('Sign in'), findsOneWidget);
       expect(find.text('Unlock keychain'), findsNothing);
       expect(find.text('Set up a token'), findsNothing);
       expect(find.text('Save token'), findsNothing);
+    });
+
+    // What `login` on the host says, as a test feeds it.
+    const address = 'https://claude.example/oauth/authorize?code=true&state=s';
+    const asks =
+        'Opening browser to sign in…\n'
+        "If the browser didn't open, visit: $address\n"
+        'Paste code here if prompted > ';
+
+    /// The card with its sign-in pressed: the agent's chat, what was written to
+    /// it, and the host's login program.
+    Future<(AgentChat, List<Map>, _Login, void Function(Map))> signIn(
+      WidgetTester tester, {
+      OsInfo os = const OsInfo(id: 'ubuntu'),
+    }) async {
+      final login = _Login();
+      addTearDown(login.out.close);
+      late StreamController<Uint8List> relay;
+      var seq = 1;
+      final (chat, written, typed) = await pump(
+        tester,
+        os,
+        failed: false,
+        openChannel: (command) async => login.open(command),
+        onRelay: (r) => relay = r,
+      );
+      void feed(Map ev) =>
+          relay.add(utf8.encode('${jsonEncode({'seq': ++seq, 'ev': ev})}\n'));
+      feed({
+        'relay': 'user',
+        'by': 'mac',
+        'message': {
+          'type': 'user',
+          'message': {'role': 'user', 'content': 'fix the bug'},
+        },
+      });
+      feed(_failedAssistant());
+      await _turns(tester);
       await tester.tap(find.text('Sign in'));
-      expect(typed, ['claude']);
+      await tester.pump();
+      expect(typed, isEmpty, reason: 'nothing typed into a terminal');
+      return (chat, written, login, feed);
+    }
+
+    testWidgets('Sign in runs login on the host and shows its address, to '
+        'open or copy', (tester) async {
+      final copied = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied.add((call.arguments as Map)['text'] as String);
+          }
+          return null;
+        },
+      );
+      final (_, _, login, _) = await signIn(tester);
+      expect(login.command, r'"$HOME/.local/share/jeansh/jeansh-agent" login');
+      expect(find.text('Starting claude auth login…'), findsOneWidget);
+      // A terminal's colours and line ends, and the address in two pieces.
+      login.say('\x1B[1m${asks.substring(0, 80)}');
+      await _turns(tester);
+      expect(find.byKey(const ValueKey('sign-in-url')), findsNothing);
+      login.say('${asks.substring(80)}\x1B[0m'.replaceAll('\n', '\r\n'));
+      await _turns(tester);
+      expect(find.text(address), findsOneWidget);
+      expect(
+        find.textContaining('Paste code here if prompted >'),
+        findsOneWidget,
+      );
+      expect(find.text('Open link'), findsOneWidget);
+      await tester.tap(find.text('Copy link'));
+      expect(copied, [address]);
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('the code goes to claude on stdin, hidden, and is never shown '
+        'even when the terminal echoes it', (tester) async {
+      final (_, _, login, _) = await signIn(tester);
+      login.say(asks);
+      await _turns(tester);
+      final field = find.byWidgetPredicate(
+        (w) => w is EditableText && w.obscureText,
+      );
+      await tester.enterText(field, '  SECRET-CODE#123  ');
+      await tester.tap(find.text('Send code'));
+      await tester.pump();
+      expect(login.written, ['SECRET-CODE#123\n']);
+      expect(tester.widget<EditableText>(field).controller.text, isEmpty);
+      // The echo arrives in two pieces.
+      login.say('SECRET-CO');
+      await _turns(tester);
+      expect(find.textContaining('SECRET'), findsNothing);
+      login.say('DE#123\r\nchecking SECRET-CODE#123\r\n');
+      await _turns(tester);
+      expect(find.textContaining('SECRET'), findsNothing);
+      expect(find.textContaining('checking •••'), findsOneWidget);
+    });
+
+    testWidgets('a sign-in that goes through sends the failed message again, '
+        'and the card goes once the agent has started again', (tester) async {
+      final (chat, written, login, feed) = await signIn(tester);
+      login.say(asks);
+      await _turns(tester);
+      expect(written, isEmpty);
+      login.say(
+        '\nLogin successful.\n{"jeansh_login":{"ok":true,"token_removed":true}}\n',
+      );
+      await _turns(tester);
+      expect(written, hasLength(1));
+      expect(written.single['type'], 'user');
+      expect(written.single['message'], {
+        'role': 'user',
+        'content': 'fix the bug',
+      });
+      expect(login.closed, isTrue);
+      expect(
+        find.textContaining('The token saved there was removed'),
+        findsOneWidget,
+      );
+      feed({'relay': 'started', 'resumed': true});
+      await _turns(tester);
+      expect(find.byKey(const ValueKey('login-card')), findsNothing);
+      // Signed out again later: the card says the sign-in had gone through.
+      feed(_failedAssistant());
+      await _turns(tester);
+      expect(
+        find.textContaining('this agent still says it is signed out'),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('a sign-in that fails shows why and what claude said, and can '
+        'be tried again', (tester) async {
+      final (_, written, login, _) = await signIn(tester);
+      login.say(
+        '$asks\nLogin failed: Invalid code\n'
+        '{"jeansh_login":{"ok":false,"reason":"claude auth login failed."}}\n',
+      );
+      await _turns(tester);
+      expect(find.text('claude auth login failed.'), findsOneWidget);
+      expect(find.textContaining('Login failed: Invalid code'), findsOneWidget);
+      expect(written, isEmpty, reason: 'nothing is sent again');
+      await tester.tap(find.text('Sign in'));
+      await tester.pump();
+      expect(find.text('Starting claude auth login…'), findsOneWidget);
+      expect(find.text('claude auth login failed.'), findsNothing);
+      // The host's channel ends without an answer.
+      await login.end();
+      await _turns(tester);
+      expect(find.text('The sign-in ended without an answer.'), findsOneWidget);
+    });
+
+    testWidgets('a Mac still signed out after the login is told about the '
+        'Keychain and offered a token', (tester) async {
+      final (_, _, login, _) = await signIn(
+        tester,
+        os: const OsInfo(id: 'macos'),
+      );
+      expect(find.text('Set up a token'), findsNothing, reason: 'signing in');
+      login.say(
+        '{"jeansh_login":{"ok":false,"still_signed_out":true,'
+        '"reason":"Claude still says it is signed out."}}\n',
+      );
+      await _turns(tester);
+      expect(
+        find.textContaining(
+          'Claude still says it is signed out. Over SSH a Mac may not be able '
+          'to reach its Keychain',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Set up a token'), findsOneWidget);
+    });
+
+    testWidgets('Cancel closes the channel, and what it says after is not '
+        'heard', (tester) async {
+      final (_, written, login, _) = await signIn(tester);
+      login.say(asks);
+      await _turns(tester);
+      await tester.tap(find.text('Cancel'));
+      await tester.pump();
+      expect(login.closed, isTrue);
+      expect(find.text(address), findsNothing);
+      expect(find.text('Sign in'), findsOneWidget);
+      login.say('{"jeansh_login":{"ok":true}}\n');
+      await _turns(tester);
+      expect(written, isEmpty);
     });
 
     testWidgets('typing /login shows the card and sends nothing to Claude', (
