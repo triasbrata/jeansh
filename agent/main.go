@@ -96,6 +96,8 @@ func run(args []string) int {
 		return cmdGitList(rest)
 	case "hook":
 		return cmdHook(rest)
+	case "login":
+		return cmdLogin(rest)
 	case "db":
 		return cmdDB(rest)
 	case "db-bridge":
@@ -137,7 +139,8 @@ func usage() int {
   ws list | get ID | put ID [--if-updated TS] | delete ID
   jobs list|stop|tail --ws W --tab T [--id ID] [--lines N]
   db grants|grant|revoke --ws W [--tab T] [--fp F] | db-bridge --label L | mcp-db --ws W --tab T
-  hook presend | listagents | session-start (Claude Code hooks) | install | uninstall | status [--file F]`)
+  hook presend | listagents | session-start (Claude Code hooks) | install | uninstall | status [--file F]
+  login (claude auth login on this host, its words on stdout, what is typed on stdin)`)
 	return 2
 }
 

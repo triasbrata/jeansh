@@ -73,9 +73,10 @@ String terminalListCommand() =>
     r'"$t" list-sessions -F "#{session_name} #{@jeansh-title}" 2>/dev/null; '
     "true'";
 
-/// Makes session [name] in [folder], detached, and says `ok`.
+/// Makes session [name] in [folder], detached, and says `ok`. What tmux says
+/// when it will not is said too: an exec channel gives its stdout alone.
 String terminalCreateCommand(String name, String folder) => _script(
-  'n=\$1; $_folder'
+  'exec 2>&1; n=\$1; $_folder'
   r'"$t" -u new-session -d -s "$n" -c "$d" && echo ok',
   [name, folder],
 );
@@ -226,7 +227,8 @@ class AgentTerminals extends ChangeNotifier {
       final out = await _run(
         terminalCreateCommand(agentTerminalSession(ws, project, n), folder),
       );
-      if (!out.contains('ok')) {
+      // The last line: tmux's own words may hold "ok" in them.
+      if (out.trim().split('\n').last.trim() != 'ok') {
         error = out.trim().isEmpty ? 'The host did not make it.' : out.trim();
         _tell();
         return null;
