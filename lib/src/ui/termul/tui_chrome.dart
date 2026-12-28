@@ -30,8 +30,8 @@ class TuiSectionLabel extends StatelessWidget {
   final bool caps;
 
   /// Jeansh: makes the title a button, such as one that opens what else there
-  /// is to do with what it names; it then stays on one line, [tooltip] saying
-  /// it in full.
+  /// is to do with what it names; it then stays on one line with a chevron
+  /// after it, [tooltip] saying it in full.
   final VoidCallback? onTap;
   final String? tooltip;
 
@@ -76,7 +76,18 @@ class TuiSectionLabel extends StatelessWidget {
         },
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
-          child: text,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(child: text),
+              const SizedBox(width: 2),
+              Icon(
+                Icons.keyboard_arrow_down,
+                size: 14,
+                color: caps ? p.dim : p.muted,
+              ),
+            ],
+          ),
         ),
       ),
     );

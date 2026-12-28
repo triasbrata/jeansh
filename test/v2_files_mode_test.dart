@@ -342,6 +342,14 @@ void main() {
       expect(find.text('EDOT'), findsOneWidget);
       expect(find.text('edot'), findsOneWidget);
       expect(_said(tester), '~/edot/svc-auth');
+      // The name opens a menu, and its chevron says so.
+      expect(
+        find.descendant(
+          of: _head(),
+          matching: find.byIcon(Icons.keyboard_arrow_down),
+        ),
+        findsOneWidget,
+      );
       // ⋮ sits at the head's right edge.
       expect(
         tester.getTopRight(find.byTooltip('Tree actions')).dx,
