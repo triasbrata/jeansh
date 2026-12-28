@@ -271,6 +271,9 @@ void main() {
       final (mine, theirs) = (_coalitions(pid), _coalitions(server));
       expect(theirs.$1, isNot(mine.$1), reason: 'resource coalition');
       expect(theirs.$2, isNot(mine.$2), reason: 'jetsam coalition');
+      // It answers for itself, to macOS privacy too: not for whoever asked
+      // for it, so their grants do not reach what runs in it.
+      expect(_responsible(server), server);
 
       final global = await ask(['-u', 'show-environment', '-g']);
       expect(global, contains('ODD=${env['ODD']}'));
@@ -314,3 +317,9 @@ void main() {
     calloc.free(info);
   }
 }
+
+/// The process macOS holds answerable for [pid].
+int _responsible(int pid) => DynamicLibrary.process()
+    .lookupFunction<Int32 Function(Int32), int Function(int)>(
+      'responsibility_get_pid_responsible_for_pid',
+    )(pid);
