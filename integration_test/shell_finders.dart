@@ -68,18 +68,34 @@ Future<void> openShellPanel(WidgetTester tester, String tab) async {
   addTearDown(() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(RightPanelController.openKey);
+    await prefs.remove(RightPanelController.tabKey);
   });
   final show = find.byTooltip(RightPanelButton.open);
   if (show.evaluate().isNotEmpty) {
     await tester.tap(show);
     await tester.pump(const Duration(milliseconds: 600));
   }
-  await tester.tap(
-    find.descendant(
-      of: find.byType(TuiPanelTabs),
-      matching: find.byWidgetPredicate((w) => w is TuiButton && w.label == tab),
-    ),
+  expect(_shellPanelTab(tab), findsOneWidget);
+  await pickShellPanelTab(tester, tab);
+}
+
+Finder _shellPanelTab(String tab) => find.descendant(
+  of: find.byType(TuiPanelTabs),
+  matching: find.byWidgetPredicate((w) => w is TuiButton && w.label == tab),
+);
+
+/// Picks the panel's [tab], where it shows another and nothing stands over it.
+/// What the panel reads can ask a question, such as to install the helper, and
+/// a tap would land on that instead: a wait that answers one calls this again.
+Future<void> pickShellPanelTab(WidgetTester tester, String tab) async {
+  final shown = find.byWidgetPredicate(
+    (w) => w is TuiPanelTabs && w.tabs[w.index].label == tab,
   );
+  if (shown.evaluate().isNotEmpty) return;
+  final button = _shellPanelTab(tab).hitTestable();
+  if (button.evaluate().isEmpty) return;
+  await tester.tap(button);
+  await tester.pump(const Duration(milliseconds: 300));
 }
 
 // ---- an agent in the card (#870) -------------------------------------------

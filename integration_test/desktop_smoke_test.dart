@@ -8548,6 +8548,7 @@ touch '${done.path}'
         await _until(
           tester,
           () async {
+            await pickShellPanelTab(tester, 'Files');
             // Awaited, and only what a tap can reach: a tap left running
             // meets the next pump, and one at a button still covered says
             // so in the log on every turn.
@@ -8736,6 +8737,7 @@ touch '${done.path}'
       await _until(
         tester,
         () async {
+          await pickShellPanelTab(tester, 'Files');
           final trust = _label('Trust & connect').hitTestable();
           final create = find
               .descendant(of: files, matching: _label('Create a workspace'))
@@ -8812,8 +8814,9 @@ touch '${done.path}'
     },
   );
 
-  // A host whose jeansh-agent holds no workspace: the sidebar says so, wide
-  // and narrow, and its button makes the first one on the host.
+  // A host whose jeansh-agent holds no workspace: Files says so, in the right
+  // panel of a wide window and on its own screen in a narrow one, and its
+  // button makes the first one on the host.
   _test(
     'agent mode: the sidebar says a host has no workspace and makes one, in a '
     'wide window and a narrow one',
@@ -8849,6 +8852,7 @@ touch '${done.path}'
       await _until(
         tester,
         () async {
+          await pickShellPanelTab(tester, 'Files');
           final trust = _label('Trust & connect').hitTestable();
           if (trust.evaluate().isNotEmpty) {
             await tester.tap(trust.first);
@@ -8873,17 +8877,19 @@ touch '${done.path}'
           }
           return shown && title.evaluate().isNotEmpty;
         },
-        'the sidebar Files saying the host has no workspace',
+        'the panel\'s Files saying the host has no workspace',
         timeout: const Duration(seconds: 70),
       );
       await tester.pump(const Duration(milliseconds: 600));
       // Beside the sidebar the field names the host, with no workspace.
       expect(_place(adeLabel, null), findsOneWidget);
       expect(detail, findsOneWidget);
+      final panel = find.byKey(RightPanel.panelKey);
+      expect(find.descendant(of: panel, matching: title), findsOneWidget);
       expect(
-        tester.getTopLeft(title).dx,
+        tester.getTopLeft(title).dx - tester.getTopLeft(panel).dx,
         lessThan(40),
-        reason: 'a wide window says it at the sidebar\'s left',
+        reason: 'a wide window says it at the right panel\'s left',
       );
 
       tester.view.physicalSize = const Size(420, 900);
@@ -9113,6 +9119,8 @@ touch '${done.path}'
             await tester.tap(no.first);
             return false;
           }
+          // The question may have come up before the Git tab was tapped.
+          await pickShellPanelTab(tester, 'Git');
           // Read before the cd had run, so asked again.
           if (inBody(find.text('followed.txt')).evaluate().isEmpty) {
             await _gitMenu(tester, 'Refresh');
@@ -9194,6 +9202,7 @@ touch '${done.path}'
             await tester.tap(no.first);
             return false;
           }
+          await pickShellPanelTab(tester, 'Files');
           if (inBody(find.text(file)).evaluate().isNotEmpty) return true;
           final refresh = inBody(find.byTooltip('Refresh')).hitTestable();
           if (refresh.evaluate().isNotEmpty) {
@@ -9262,23 +9271,25 @@ touch '${done.path}'
 
       final files = find.byKey(const ValueKey('files-body'));
       await openShellPanel(tester, 'Files');
-      await _until(
-        tester,
-        () => find
+      await _until(tester, () async {
+        await pickShellPanelTab(tester, 'Files');
+        return find
             .descendant(of: files, matching: find.text('here.txt'))
             .evaluate()
-            .isNotEmpty,
-        "the Local shell's folder in Files",
-      );
+            .isNotEmpty;
+      }, "the Local shell's folder in Files");
 
       final git = find.byKey(const ValueKey('git-body'));
       await openShellPanel(tester, 'Git');
       await _until(
         tester,
-        () => find
-            .descendant(of: git, matching: find.text('here.txt'))
-            .evaluate()
-            .isNotEmpty,
+        () async {
+          await pickShellPanelTab(tester, 'Git');
+          return find
+              .descendant(of: git, matching: find.text('here.txt'))
+              .evaluate()
+              .isNotEmpty;
+        },
         "the folder's repository in Git",
         timeout: const Duration(seconds: 40),
       );
@@ -9681,7 +9692,8 @@ touch '${done.path}'
       await openShellPanel(tester, 'Git');
       await _until(
         tester,
-        () {
+        () async {
+          await pickShellPanelTab(tester, 'Git');
           // The mode connects the sidebar by itself, which is not up after a
           // start: a host key to trust the first time, and never the empty
           // state that offers to create a workspace the host has.
