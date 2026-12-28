@@ -14,8 +14,27 @@ class ShellScope extends InheritedWidget {
     this.toModes,
     this.showFolder,
     this.openPalette,
+    this.besidePages,
+    this.panelButton,
     required super.child,
   });
+
+  /// The pages under the strip with what stands beside them; null where there
+  /// is no panel.
+  final Widget Function(Widget pages)? besidePages;
+
+  static Widget withPanel(BuildContext context, Widget pages) =>
+      context
+          .dependOnInheritedWidgetOfExactType<ShellScope>()
+          ?.besidePages
+          ?.call(pages) ??
+      pages;
+
+  /// The button at the strip's right end; null where there is no panel.
+  final Widget? panelButton;
+
+  static Widget? panelButtonOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ShellScope>()?.panelButton;
 
   /// False in a narrow window, which has no sidebar.
   final bool beside;

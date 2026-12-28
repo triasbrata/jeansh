@@ -1631,7 +1631,7 @@ class _TabsShellState extends State<TabsShell> {
                 return Column(
                   children: [
                     strip(null),
-                    Expanded(child: content),
+                    Expanded(child: ShellScope.withPanel(context, content)),
                   ],
                 );
               }
@@ -3944,6 +3944,11 @@ class _TabStripState extends State<TabStrip> {
                       ),
               ),
               if (!followsTabs && !beside) addTab,
+              if (ShellScope.panelButtonOf(context) case final button?)
+                Padding(
+                  padding: const EdgeInsets.only(left: 4, right: 4),
+                  child: Center(widthFactor: 1, child: button),
+                ),
             ],
           );
         },
