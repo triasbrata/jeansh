@@ -13,18 +13,13 @@ void main() {
   test('with nothing chosen the app is the v2 design\'s: lavender on navy, '
       'words in Inter, code in the terminal\'s font', () async {
     final look = AppTheme.defaults;
-    expect(look.scheme.id, 'spaces');
-    final p = look.scheme.palette(Brightness.dark);
+    expect(look.scheme, same(followProfile));
+    final p = termulPaletteOf(null, Brightness.dark);
     // The accent is the token's, lifted a hair to read on every layer.
-    expect(look.scheme.accent, const Color(0xFF9D90FF));
     expect(spacesDark.accent, const Color(0xFF9D90FF));
     expect(p.accent.b, 1);
     expect(p.bg, const Color(0xFF1F1E26));
     expect(p.sidebar, const Color(0xFF1B1A22));
-    expect(
-      look.scheme.terminal(Brightness.dark).background,
-      const Color(0xFF121118),
-    );
 
     await uiFont.load();
     final text = jeanshTheme(p).textTheme;
@@ -34,8 +29,8 @@ void main() {
     expect(TermulFonts.mono, terminalSettings.value.fontFamily);
   });
 
-  test('the green theme and the monospace UI font are still there to pick, '
-      'and are kept', () async {
+  test('the green terminal theme and the monospace UI font are still there '
+      'to pick, and are kept', () async {
     final green = terminalSchemes.firstWhere((s) => s.id == 'clode');
     expect(green.name, 'Wren');
     expect(green.accent, const Color(0xFF4CC38A));
@@ -44,7 +39,7 @@ void main() {
     final again = UiFontSetting();
     await again.load();
     expect(again.value, UiFont.mono);
-    final text = jeanshTheme(green.palette(Brightness.dark)).textTheme;
+    final text = jeanshTheme(termulPaletteOf(null, Brightness.dark)).textTheme;
     expect(text.bodyMedium!.fontFamily, terminalSettings.value.fontFamily);
     expect(text.bodyMedium!.letterSpacing, isNot(0));
 

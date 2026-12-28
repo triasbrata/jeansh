@@ -168,8 +168,10 @@ void main() {
 
   test('every theme has its own red, green and blue, and its own accent', () {
     for (final brightness in Brightness.values) {
-      for (final (i, a) in terminalSchemes.indexed) {
-        for (final b in terminalSchemes.skip(i + 1)) {
+      // Follow profile is Wren's text colours on another page.
+      final own = terminalSchemes.where((s) => !s.followsProfile).toList();
+      for (final (i, a) in own.indexed) {
+        for (final b in own.skip(i + 1)) {
           final x = a.terminal(brightness);
           final y = b.terminal(brightness);
           final pair = '${a.name}, ${b.name}, ${brightness.name}';
@@ -213,7 +215,7 @@ void main() {
       expect(appTheme.value.scheme, same(dracula));
     });
 
-    test('is Wren when none is saved, or one no longer offered', () async {
+    test('is Follow profile when none is saved, or one no longer offered', () async {
       // An earlier version's palette is not read.
       SharedPreferences.setMockInitialValues({'sshbox.theme.seed': 0xFF4A8FE7});
       appTheme.value = (mode: ThemeMode.dark, scheme: terminalSchemes.last);

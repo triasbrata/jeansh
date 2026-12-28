@@ -4,52 +4,115 @@ import 'package:flutter/material.dart';
 
 import '../data/profile_store.dart';
 import 'settings_index.dart';
-import 'termul/tui_field.dart';
-import 'termul/tui_look_panel.dart';
+import 'settings_page.dart' show appTheme;
+import 'termul/tui_terminal_theme.dart';
+import 'terminal_schemes.dart';
+import 'tui.dart';
 import 'v2/profile_bar.dart' show profileNameError;
 
-/// Settings › Profiles: the name and the look of the profile that is open.
+/// Settings › Profiles: the name and the look of the profile that is open, and
+/// beside them the terminals' colours.
 class ProfilesSection extends StatelessWidget {
   const ProfilesSection({super.key});
 
+  /// The room the two columns need side by side.
+  static const _beside = 660.0;
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: profileStore,
+    listenable: Listenable.merge([profileStore, appTheme]),
     builder: (context, _) {
       final profile = profileStore.active;
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 14),
-        child: Align(
-          alignment: Alignment.topLeft,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: TuiLookPanel.width),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SettingAnchor(
-                  id: 'profiles.name',
-                  child: _Name(key: ValueKey(profile.id), profile: profile),
-                ),
-                const SizedBox(height: 20),
-                SettingAnchor(
-                  id: 'profiles.colour',
-                  child: TuiLookPanel(
-                    key: ValueKey(profile.id),
-                    look: profile.look,
-                    // Shown as it is dragged, written when the drag ends.
-                    onChanged: (look) =>
-                        profileStore.setLook(profile.id, look, save: false),
-                    onChangeEnd: (look) =>
-                        profileStore.setLook(profile.id, look),
-                  ),
-                ),
-              ],
+      final look = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SettingAnchor(
+            id: 'profiles.name',
+            child: _Name(key: ValueKey(profile.id), profile: profile),
+          ),
+          const SizedBox(height: 20),
+          SettingAnchor(
+            id: 'profiles.colour',
+            child: TuiLookPanel(
+              key: ValueKey(profile.id),
+              look: profile.look,
+              // Shown as it is dragged, written when the drag ends.
+              onChanged: (look) =>
+                  profileStore.setLook(profile.id, look, save: false),
+              onChangeEnd: (look) => profileStore.setLook(profile.id, look),
             ),
           ),
+        ],
+      );
+      final terminal = SettingAnchor(
+        id: 'profiles.terminal_colours',
+        child: _TerminalColours(Color(profile.colour.argb)),
+      );
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        child: LayoutBuilder(
+          builder: (context, box) => box.maxWidth < _beside
+              ? Align(
+                  alignment: Alignment.topLeft,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxWidth: TuiLookPanel.width,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      spacing: 24,
+                      children: [look, terminal],
+                    ),
+                  ),
+                )
+              : Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 24,
+                  children: [
+                    SizedBox(width: TuiLookPanel.width, child: look),
+                    Expanded(child: terminal),
+                  ],
+                ),
         ),
       );
     },
   );
+}
+
+/// The terminals' colour theme: a card each, and the one picked at work.
+class _TerminalColours extends StatelessWidget {
+  const _TerminalColours(this.profile);
+
+  /// The open profile's main colour, which Follow profile is tinted by.
+  final Color profile;
+
+  @override
+  Widget build(BuildContext context) {
+    final brightness = Theme.of(context).brightness;
+    final picked = appTheme.value.scheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const TuiText('Terminal colours', bold: true),
+        const TuiText(
+          'Follow profile tints background, cursor and selection.',
+          tone: TuiTextTone.dim,
+          size: 11,
+        ),
+        const SizedBox(height: 10),
+        TuiTerminalThemes<TerminalScheme>(
+          options: [
+            for (final scheme in terminalSchemes)
+              (scheme, scheme.name, scheme.terminal(brightness, profile)),
+          ],
+          value: picked,
+          onChanged: (scheme) => appTheme.choose(scheme: scheme),
+        ),
+        const SizedBox(height: 12),
+        TuiTerminalPreview(picked.terminal(brightness, profile)),
+      ],
+    );
+  }
 }
 
 /// The profile's name, kept on Enter and on leaving the field. A blank name,

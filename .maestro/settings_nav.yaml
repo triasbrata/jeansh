@@ -36,7 +36,7 @@ appId: cloud.brata.terminal
 - extendedWaitUntil:
     visible: "App lock"
     timeout: 10000
-- assertNotVisible: "Colours"
+- assertNotVisible: "Appearance"
 - assertNotVisible: "Search settings"
 - takeScreenshot: settings-nav-security
 

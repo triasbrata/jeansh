@@ -27,6 +27,7 @@ import '../telemetry/crash_reporting.dart';
 import '../telemetry/telemetry.dart';
 import '../chat/claude_chat.dart' show ChatModel, ChatPermission;
 import '../data/host_repository.dart';
+import '../data/profile_store.dart';
 import '../data/secret_store.dart';
 import '../db/ai/db_ai_policy.dart';
 import '../db/db_session.dart' show DbAiAccess;
@@ -111,13 +112,53 @@ TerminalStyle terminalStyleOf(String family, double size) => TerminalStyle(
 );
 
 /// The terminal's colours as the app is now: the theme picked in Settings, in
-/// its variant for the app's brightness.
+/// its variant for the app's brightness, tinted by the open profile's colour
+/// where it follows the profile.
 ///
-/// Read through the app's theme, so every terminal repaints the moment either
-/// changes, with no reconnect: each theme has its own accent, so a new pick
-/// changes the app's theme too.
-TerminalTheme terminalThemeOf(BuildContext context) =>
-    appTheme.value.scheme.terminal(Theme.of(context).brightness);
+/// A caller is rebuilt when any of the three changes, through the app's theme
+/// and [TerminalColoursScope], so every terminal repaints with no reconnect.
+TerminalTheme terminalThemeOf(BuildContext context) {
+  context.dependOnInheritedWidgetOfExactType<_TerminalColours>();
+  return appTheme.value.scheme.terminal(
+    Theme.of(context).brightness,
+    Color(profileStore.active.colour.argb),
+  );
+}
+
+/// Over every page of a window: what [terminalThemeOf] reads besides the
+/// brightness, so a terminal repaints as a theme is picked or the profile's
+/// colour changes.
+class TerminalColoursScope extends StatelessWidget {
+  const TerminalColoursScope({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([appTheme, profileStore]),
+    child: child,
+    builder: (context, child) => _TerminalColours(
+      scheme: appTheme.value.scheme,
+      profile: Color(profileStore.active.colour.argb),
+      child: child!,
+    ),
+  );
+}
+
+class _TerminalColours extends InheritedWidget {
+  const _TerminalColours({
+    required this.scheme,
+    required this.profile,
+    required super.child,
+  });
+
+  final TerminalScheme scheme;
+  final Color profile;
+
+  @override
+  bool updateShouldNotify(_TerminalColours old) =>
+      scheme != old.scheme || profile != old.profile;
+}
 
 /// The terminal's font and size, as picked in Settings, in one value every
 /// terminal page listens to: a change reaches each open shell and tmux pane at
@@ -1549,14 +1590,10 @@ class _ThemeSection extends StatelessWidget {
       builder: (context, _) {
         final p = TermulThemeData.of(context).palette;
         final look = appTheme.value;
-        final wide = SettingsScope.of(context)?.wide ?? true;
         final size = contentTextSize.value ?? terminalSettings.value.fontSize;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const _Label('Design language'),
-            _DesignLanguages(wide: wide),
-            const SizedBox(height: 16),
             SettingAnchor(
               id: 'theme.mode',
               child: SettingRow(
@@ -1588,28 +1625,6 @@ class _ThemeSection extends StatelessWidget {
                     value: look.mode,
                     onChanged: (mode) => appTheme.choose(mode: mode),
                   ),
-                ),
-              ),
-            ),
-            SettingAnchor(
-              id: 'theme.colours',
-              child: SettingRow(
-                title: 'Colours',
-                subtitle: 'The colour theme of the app and the terminal',
-                below: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    TuiSelect<TerminalScheme>(
-                      options: [
-                        for (final scheme in terminalSchemes)
-                          (scheme, scheme.name),
-                      ],
-                      value: look.scheme,
-                      onChanged: (scheme) => appTheme.choose(scheme: scheme),
-                    ),
-                    const SizedBox(height: 12),
-                    _SchemePreview(look.scheme),
-                  ],
                 ),
               ),
             ),
@@ -1690,185 +1705,6 @@ class _ThemeSection extends StatelessWidget {
           ],
         );
       },
-    );
-  }
-}
-
-/// The design languages: Spaces, the one built, and the two to come.
-class _DesignLanguages extends StatelessWidget {
-  const _DesignLanguages({required this.wide});
-
-  final bool wide;
-
-  static const _languages = [
-    ('Spaces', 'Arc-like spaces, floating card', true),
-    ('Paper', 'Calm, editorial, flat', false),
-    ('Glass', 'Translucent layers, Mac-like', false),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    final cards = [
-      for (final (name, line, built) in _languages)
-        _DesignCard(name: name, line: line, built: built),
-    ];
-    // A page beside the right panel can be wide and still have no room for
-    // the cards side by side.
-    return LayoutBuilder(
-      builder: (context, box) => !wide || box.maxWidth < 300
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: 8,
-              children: cards,
-            )
-          : Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 16,
-              children: [for (final card in cards) Expanded(child: card)],
-            ),
-    );
-  }
-}
-
-class _DesignCard extends StatelessWidget {
-  const _DesignCard({
-    required this.name,
-    required this.line,
-    required this.built,
-  });
-
-  final String name;
-  final String line;
-
-  /// Whether it can be had; one that cannot is faint and says so.
-  final bool built;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    return Semantics(
-      container: true,
-      selected: built,
-      label: built ? '$name, $line' : '$name, $line, coming later',
-      excludeSemantics: true,
-      child: Container(
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: p.panel,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: built ? p.accent : p.border),
-        ),
-        child: Opacity(
-          opacity: built ? 1 : 0.55,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // A little picture of it: a rail and a card.
-              Container(
-                height: 72,
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: p.selection,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: 8,
-                  children: [
-                    SizedBox(
-                      width: 32,
-                      child: Column(
-                        spacing: 6,
-                        children: [
-                          for (var i = 0; i < 4; i++)
-                            Container(height: 5, color: p.dim),
-                        ],
-                      ),
-                    ),
-                    Expanded(
-                      child: Container(
-                        decoration: BoxDecoration(
-                          color: p.bg,
-                          borderRadius: BorderRadius.circular(built ? 6 : 0),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                // Wrapped rather than a row: three cards beside each other
-                // leave little room for the two things said of one.
-                child: Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 6,
-                  children: [
-                    TuiText(name, bold: true),
-                    if (built)
-                      Icon(Icons.check_circle, size: 18, color: p.accent)
-                    else
-                      const TuiText(
-                        'Coming later',
-                        tone: TuiTextTone.dim,
-                        size: 10,
-                      ),
-                  ],
-                ),
-              ),
-              TuiText(line, tone: TuiTextTone.dim, size: 11),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// termul's theme preview: a few lines of a shell in [scheme]'s colours, as
-/// the terminal would draw them in the brightness in use — a prompt, a
-/// listing and a commit, in green, cyan, magenta, blue, red and yellow.
-class _SchemePreview extends StatelessWidget {
-  const _SchemePreview(this.scheme);
-
-  final TerminalScheme scheme;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = scheme.terminal(Theme.of(context).brightness);
-    TextSpan token(String text, Color color) => TextSpan(
-      text: text,
-      style: TextStyle(color: color),
-    );
-
-    return Container(
-      padding: const EdgeInsets.all(14),
-      color: colors.background,
-      child: Text.rich(
-        TextSpan(
-          style: TextStyle(
-            color: colors.foreground,
-            fontFamily: TermulFonts.mono,
-            fontSize: 13,
-            height: 1.45,
-          ),
-          children: [
-            token('➜ ', colors.green),
-            token('~/src ', colors.cyan),
-            token('main\n', colors.magenta),
-            token('lib ', colors.blue),
-            token('.env ', colors.red),
-            const TextSpan(text: 'README.md\n'),
-            token('a1b2c3d ', colors.yellow),
-            const TextSpan(text: 'fix the key bar'),
-          ],
-        ),
-        maxLines: 3,
-        softWrap: false,
-        overflow: TextOverflow.clip,
-      ),
     );
   }
 }

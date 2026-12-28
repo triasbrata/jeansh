@@ -75,7 +75,9 @@ final List<SettingsSection> settingsSections = [
   const SettingsSection(
     id: 'profiles',
     title: 'Profiles',
-    summary: 'The name and colour of the profile that is open.',
+    summary:
+        'Name and colour of this profile. The window, sidebar and terminal '
+        'take the colour.',
     icon: Icons.person_outline,
   ),
   const SettingsSection(
@@ -209,29 +211,34 @@ final List<SettingEntry> settingsIndex = [
     ],
   ),
   const SettingEntry(
-    'theme.mode',
-    'Theme',
-    'theme',
-    help: 'light, dark or the system\'s',
-    keywords: ['light', 'dark', 'system', 'appearance', 'mode', 'night'],
-  ),
-  const SettingEntry(
-    'theme.colours',
-    'Colours',
-    'theme',
-    help: 'the colour theme of the app and the terminal',
+    'profiles.terminal_colours',
+    'Terminal colours',
+    'profiles',
+    help: 'the colour theme of terminals',
     keywords: [
       'color',
       'colors',
+      'follow profile',
+      'theme',
       'scheme',
       'palette',
+      'wren',
       'dracula',
       'nord',
       'gruvbox',
       'solarized',
       'catppuccin',
       'tokyo',
+      'paper',
+      'phosphor',
     ],
+  ),
+  const SettingEntry(
+    'theme.mode',
+    'Theme',
+    'theme',
+    help: 'light, dark or the system\'s',
+    keywords: ['light', 'dark', 'system', 'appearance', 'mode', 'night'],
   ),
   const SettingEntry(
     'theme.ui_size',

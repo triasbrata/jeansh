@@ -39,12 +39,15 @@ Future<void> _open(
 }
 
 /// Every setting the first section marks.
-const _firstAnchors = {'profiles.name', 'profiles.colour'};
+const _firstAnchors = {
+  'profiles.name',
+  'profiles.colour',
+  'profiles.terminal_colours',
+};
 
 /// Every setting the Theme section marks.
 const _themeAnchors = {
   'theme.mode',
-  'theme.colours',
   'theme.uiFont',
   'theme.ui_size',
   'theme.text_size',
@@ -96,7 +99,7 @@ void main() {
       expect(_anchors(tester), {'security.app_lock'});
       expect(find.text('App lock'), findsWidgets);
       // Nothing of the theme, nor of any other section, is scrolled past.
-      expect(find.text('Colours'), findsNothing);
+      expect(find.text('Appearance'), findsNothing);
       expect(find.text('Telemetry'), findsNothing);
     });
 

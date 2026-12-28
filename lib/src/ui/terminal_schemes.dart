@@ -1,11 +1,14 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:xterm2/xterm.dart';
 
 import '../app_name.dart';
 import 'tui.dart';
 
-/// A named theme, as Settings offers it: the accent the app's colours grow
-/// from, and the terminal's own colours for a dark app and for a light one.
+/// A named terminal theme, as Settings offers it: the terminal's own colours
+/// for a dark app and for a light one. The app's colours do not follow it:
+/// see `jeanshTheme`.
 class TerminalScheme {
   TerminalScheme(
     this.id,
@@ -13,6 +16,7 @@ class TerminalScheme {
     this.accent, {
     required String dark,
     required String light,
+    this.followsProfile = false,
   }) : dark = _colors(dark),
        light = _colors(light);
 
@@ -21,14 +25,31 @@ class TerminalScheme {
   final String name;
 
   /// The seed of the app's `ColorScheme`, light or dark.
+  // ponytail: with [palette] and [colorScheme] only tests read this since the
+  // app stopped taking a theme's colours; delete them in a cleanup of their own.
   final Color accent;
   final TerminalTheme dark;
   final TerminalTheme light;
 
+  /// Whether the page, cursor and selection are tinted by the profile's
+  /// colour; [dark] and [light] are what is tinted.
+  final bool followsProfile;
+
+  /// The last tint made for each brightness.
+  final _tinted = <Brightness, (Color, TerminalTheme)>{};
+
   /// Each built once, so a page that rebuilds hands xterm2 the same theme,
   /// and it re-shapes the glyphs on screen only when the colours change.
-  TerminalTheme terminal(Brightness brightness) =>
-      brightness == Brightness.dark ? dark : light;
+  /// [profile] is the open profile's main colour.
+  TerminalTheme terminal(Brightness brightness, [Color? profile]) {
+    final own = brightness == Brightness.dark ? dark : light;
+    if (!followsProfile || profile == null) return own;
+    final last = _tinted[brightness];
+    if (last != null && last.$1 == profile) return last.$2;
+    final tinted = _tint(own, profile, brightness);
+    _tinted[brightness] = (profile, tinted);
+    return tinted;
+  }
 
   /// termul's palette for this theme, light or dark: see [termulPaletteOf].
   TermulPalette palette(Brightness brightness) =>
@@ -38,6 +59,71 @@ class TerminalScheme {
   ColorScheme colorScheme(Brightness brightness) =>
       termulColorScheme(palette(brightness));
 }
+
+/// [base] with its page, cursor and selection in [main]'s hue. The page is
+/// exactly as light as [base]'s own, so the sixteen text colours, which do
+/// not change, read on it as they do on [base].
+TerminalTheme _tint(TerminalTheme base, Color main, Brightness brightness) {
+  final dark = brightness == Brightness.dark;
+  final hsl = HSLColor.fromColor(main);
+  // [main]'s hue as light as [luminance], never over it on a dark page and
+  // never under it on a light one.
+  Color at(double luminance, [double saturation = 1]) {
+    final hue = hsl.withSaturation(math.min(1, hsl.saturation * saturation));
+    var low = 0.0, high = 1.0;
+    for (var i = 0; i < 20; i++) {
+      final mid = (low + high) / 2;
+      if (hue.withLightness(mid).toColor().computeLuminance() < luminance) {
+        low = mid;
+      } else {
+        high = mid;
+      }
+    }
+    return hue.withLightness(dark ? low : high).toColor();
+  }
+
+  return TerminalTheme(
+    background: at(base.background.computeLuminance(), dark ? .5 : 1),
+    foreground: base.foreground,
+    // 3:1 or more on both pages.
+    cursor: at(.25, 1.1),
+    selection: at(dark ? .05 : .63, dark ? .6 : 1),
+    black: base.black,
+    red: base.red,
+    green: base.green,
+    yellow: base.yellow,
+    blue: base.blue,
+    magenta: base.magenta,
+    cyan: base.cyan,
+    white: base.white,
+    brightBlack: base.brightBlack,
+    brightRed: base.brightRed,
+    brightGreen: base.brightGreen,
+    brightYellow: base.brightYellow,
+    brightBlue: base.brightBlue,
+    brightMagenta: base.brightMagenta,
+    brightCyan: base.brightCyan,
+    brightWhite: base.brightWhite,
+    searchHitBackground: base.searchHitBackground,
+    searchHitBackgroundCurrent: base.searchHitBackgroundCurrent,
+    searchHitForeground: base.searchHitForeground,
+  );
+}
+
+// red cd3131 → d85a5a, blue 2472c8 → 3685db, magenta bc3fbc → c656c6,
+// bright black 666666 → 676767.
+const _wrenDark =
+    '171d19 dfe4dd 91d5ad 5991d5ad '
+    '000000 d85a5a 0dbc79 e5e510 3685db c656c6 11a8cd e5e5e5 '
+    '676767 f14c4c 23d18b f5f543 3b8eea d670d6 29b8db ffffff';
+
+// yellow 946f00 → 8e6a00, cyan 0a7f9e → 0a7997; bright red e04848 →
+// d82525, green 148f14 → 128112, yellow a88400 → 896c00, blue 2a6fd6 →
+// 286dd2, magenta c837c8 → b833b8, cyan 0a93b3 → 087a94.
+const _wrenLight =
+    'f0f5ee 171d19 266a4a 59266a4a '
+    '000000 cd3131 107c10 8e6a00 0451a5 bc05bc 0a7997 555555 '
+    '666666 d82525 128112 896c00 286dd2 b833b8 087a94 8c8c8c';
 
 /// Twenty colours in hex, in the order a terminal's settings list them:
 /// background, foreground, cursor and selection, then the eight ANSI colours
@@ -76,7 +162,18 @@ TerminalTheme _colors(String hex) {
   );
 }
 
-/// The themes Settings offers, Jeansh's own first: the one in use until
+/// The default: Wren's text colours, on a page, cursor and selection tinted by
+/// the open profile's colour.
+final followProfile = TerminalScheme(
+  'follow',
+  'Follow profile',
+  spacesDark.accent,
+  dark: _wrenDark,
+  light: _wrenLight,
+  followsProfile: true,
+);
+
+/// The themes Settings offers, [followProfile] first: the one in use until
 /// another is picked.
 ///
 /// Each scheme's published colours, light variants included, except where a
@@ -92,23 +189,7 @@ TerminalTheme _colors(String hex) {
 /// Dracula and Nord publish no light variant; theirs are the scheme's own
 /// colours on a light background, darkened the same way.
 final terminalSchemes = [
-  // The v2 design's own (the Penpot tokens of design language A, "Spaces"):
-  // lavender on navy. Its app colours are [spacesDark] and [spacesLight];
-  // these are its terminal's. The design draws one terminal, the dark one,
-  // so the light one is its colours darkened for a white ground.
-  TerminalScheme(
-    'spaces',
-    'Spaces',
-    const Color(0xFF9D90FF),
-    dark:
-        '121118 e6e4ee 9d90ff 409d90ff '
-        '2e2d38 ff7a93 4fd1a0 f2c14e 7ab0ff c4a7ff 6fdde0 d3d1de '
-        '6b6983 ff9aad 7fe0bb f7d486 a3c7ff d7c4ff 9feaec ffffff',
-    light:
-        'ffffff 1b1a22 6c5ce7 336c5ce7 '
-        '1b1a22 c22f4d 157a53 8a5c00 1f63d6 7a3fc4 0b7478 55536a '
-        '76748a b3243f 0f6b47 7a5100 1a55bd 6a32b0 086468 8d8ba0',
-  ),
+  followProfile,
   // The green Jeansh always had. Background, text, cursor and selection are
   // the Material surface, on-surface and primary it had before there were
   // themes; the ANSI colours are VS Code's: xterm2's default on dark, after
@@ -117,19 +198,8 @@ final terminalSchemes = [
     'clode',
     appName,
     const Color(0xFF4CC38A),
-    // red cd3131 → d85a5a, blue 2472c8 → 3685db, magenta bc3fbc → c656c6,
-    // bright black 666666 → 676767.
-    dark:
-        '171d19 dfe4dd 91d5ad 5991d5ad '
-        '000000 d85a5a 0dbc79 e5e510 3685db c656c6 11a8cd e5e5e5 '
-        '676767 f14c4c 23d18b f5f543 3b8eea d670d6 29b8db ffffff',
-    // yellow 946f00 → 8e6a00, cyan 0a7f9e → 0a7997; bright red e04848 →
-    // d82525, green 148f14 → 128112, yellow a88400 → 896c00, blue 2a6fd6 →
-    // 286dd2, magenta c837c8 → b833b8, cyan 0a93b3 → 087a94.
-    light:
-        'f0f5ee 171d19 266a4a 59266a4a '
-        '000000 cd3131 107c10 8e6a00 0451a5 bc05bc 0a7997 555555 '
-        '666666 d82525 128112 896c00 286dd2 b833b8 087a94 8c8c8c',
+    dark: _wrenDark,
+    light: _wrenLight,
   ),
   // spec.draculatheme.com, as dracula/alacritty sets it.
   TerminalScheme(

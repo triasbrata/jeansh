@@ -2194,9 +2194,9 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       ]),
       builder: (context, _) {
         final look = appTheme.value;
-        // termul's look in the theme's own colours: see `jeanshTheme`.
+        // Wren's own look, whatever terminal theme is picked: see `jeanshTheme`.
         ThemeData themeOf(Brightness brightness) =>
-            jeanshTheme(look.scheme.palette(brightness));
+            jeanshTheme(termulPaletteOf(null, brightness));
 
         return MaterialApp(
           title: appName,
@@ -2247,7 +2247,9 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
                     // included, shows.
                     child: AppLockGate(
                       lock: appLock,
-                      child: ToastLayer(child: child!),
+                      child: ToastLayer(
+                        child: TerminalColoursScope(child: child!),
+                      ),
                     ),
                   ),
                 ),

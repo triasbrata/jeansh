@@ -20,12 +20,7 @@ import '../bug_report.dart';
 import '../host_edit_page.dart';
 import '../right_click.dart';
 import '../settings_page.dart'
-    show
-        SettingsTabHost,
-        appTheme,
-        openSettings,
-        reduceTransparency,
-        settingsTabHosts;
+    show SettingsTabHost, openSettings, reduceTransparency, settingsTabHosts;
 import '../tabs_shell.dart';
 import '../db_browser_page.dart' show DbOpener;
 import '../termul/termul_palette.dart';
@@ -1027,10 +1022,9 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     );
   }
 
-  /// Behind the sidebar and the card, in the Spaces look: the window tinted
-  /// by the space's own colour, flat when Settings asks for solid panels. A
-  /// phone has no sidebar and none of it; another colour theme keeps its
-  /// sidebar's colour. Always the one box, so switching never rebuilds the
+  /// Behind the sidebar and the card: the window tinted by the space's own
+  /// colour, flat when Settings asks for solid panels. A phone has no sidebar
+  /// and none of it. Always the one box, so switching never rebuilds the
   /// tabs.
   Widget _backdrop(TermulPalette p, Widget child, {required bool beside}) =>
       ListenableBuilder(
@@ -1038,7 +1032,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         child: child,
         builder: (context, child) => DecoratedBox(
           key: const ValueKey('space-backdrop'),
-          decoration: beside && appTheme.value.scheme.id == 'spaces'
+          decoration: beside
               ? spacesBackdrop(
                   p,
                   profileStore.active.colour.color,

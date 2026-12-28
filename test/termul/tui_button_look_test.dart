@@ -127,7 +127,7 @@ void main() {
         tester.widget<Text>(find.text(label)).style!.color!;
 
     const onFill = Color(0xFF16151C);
-    final spaces = dark('spaces');
+    final spaces = dark('follow');
     await inTheme(spaces);
     expect(ink('primary'), onFill);
     expect(ink('danger'), onFill);

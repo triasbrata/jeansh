@@ -348,15 +348,12 @@ BoxDecoration _backdrop(WidgetTester tester) =>
 
 /// The Spaces look, in [brightness].
 ThemeData _spaces(Brightness brightness) => jeanshTheme(
-  termulPaletteOf(
-    terminalSchemes.firstWhere((s) => s.id == 'spaces'),
-    brightness,
-  ),
+  termulPaletteOf(null, brightness),
 );
 
 void main() {
-  testWidgets('the Spaces look tints the sidebar from the space\'s colour, '
-      'and the green one is left flat', (tester) async {
+  testWidgets('the sidebar is tinted from the space\'s colour, whatever '
+      'terminal theme is picked', (tester) async {
     addTearDown(() => appTheme.value = AppTheme.defaults);
     await _open(tester, theme: _spaces(Brightness.dark));
     Color tint(ProfileColour colour, double alpha) => Color.alphaBlend(
@@ -382,7 +379,7 @@ void main() {
     );
     await tester.pumpWidget(const SizedBox());
     await _open(tester);
-    expect(_backdrop(tester), const BoxDecoration());
+    expect(_backdrop(tester).gradient, isNotNull);
   });
 
   testWidgets('a phone has no backdrop effect', (tester) async {
