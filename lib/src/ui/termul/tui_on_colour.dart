@@ -126,12 +126,20 @@ class TuiLookSurface extends StatelessWidget {
             ),
     );
     if (float case final float?) {
+      // A hairline of the ink's, which tells it from a frame of its colours.
+      final line = look == null
+          ? null
+          : Border.all(color: onColourPalette(look.ink).border);
       surface = DecoratedBox(
         decoration: BoxDecoration(
           borderRadius: float.radius,
           boxShadow: TermulCards.shadow,
         ),
-        child: ClipRRect(borderRadius: float.radius, child: surface),
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(borderRadius: float.radius, border: line),
+          child: ClipRRect(borderRadius: float.radius, child: surface),
+        ),
       );
     }
     return Stack(
