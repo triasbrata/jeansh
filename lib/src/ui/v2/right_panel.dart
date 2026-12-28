@@ -209,9 +209,10 @@ class RightPanelFrame extends StatelessWidget {
   );
 }
 
-/// What the panel holds: its tabs, and under them Files and Git, both built so
-/// that Git counts its changes and neither loses its place to the other.
-class RightPanel extends StatelessWidget {
+/// What the panel holds: its tabs, and under them Files and Git. Git is built
+/// from the start, to count its changes, and Files from when it first shows,
+/// so that it reads nothing unasked; neither loses its place to the other.
+class RightPanel extends StatefulWidget {
   const RightPanel({
     super.key,
     required this.tab,
@@ -232,29 +233,37 @@ class RightPanel extends StatelessWidget {
   final Widget git;
 
   @override
+  State<RightPanel> createState() => _RightPanelState();
+}
+
+class _RightPanelState extends State<RightPanel> {
+  bool _filesShown = false;
+
+  @override
   Widget build(BuildContext context) => Padding(
-    key: panelKey,
+    key: RightPanel.panelKey,
     padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         ValueListenableBuilder(
-          valueListenable: changes,
+          valueListenable: widget.changes,
           builder: (context, changed, _) => TuiPanelTabs(
             tabs: [
               (label: 'Files', icon: Icons.folder_outlined, count: 0),
               (label: 'Git', icon: Icons.account_tree_outlined, count: changed),
             ],
-            index: tab.index,
-            onChanged: (i) => onTab(RightPanelTab.values[i]),
+            index: widget.tab.index,
+            onChanged: (i) => widget.onTab(RightPanelTab.values[i]),
           ),
         ),
         Expanded(
           child: Stack(
             fit: StackFit.expand,
             children: [
-              _page(RightPanelTab.files, files),
-              _page(RightPanelTab.git, git),
+              if (_filesShown |= widget.tab == RightPanelTab.files)
+                _page(RightPanelTab.files, widget.files),
+              _page(RightPanelTab.git, widget.git),
             ],
           ),
         ),
@@ -262,10 +271,12 @@ class RightPanel extends StatelessWidget {
     ),
   );
 
+  // Keyed: Files coming in ahead of Git moves neither.
   Widget _page(RightPanelTab of, Widget page) => Visibility(
-    visible: tab == of,
+    key: ValueKey(of),
+    visible: widget.tab == of,
     maintainState: true,
-    child: ExcludeFocus(excluding: tab != of, child: page),
+    child: ExcludeFocus(excluding: widget.tab != of, child: page),
   );
 }
 
