@@ -506,7 +506,9 @@ class _HostsPageState extends State<HostsPage> {
       double gap = 16,
       bool centred = false,
     }) {
-      final fit = compact ? 1 : ((inner + gap) / (min + gap)).floor();
+      var fit = compact ? 1 : ((inner + gap) / (min + gap)).floor();
+      // A centred line is no wider than what is in it.
+      if (centred && fit > cards.length) fit = cards.length;
       final count = fit < 1 ? 1 : fit;
       final each = compact ? inner : (inner - gap * (count - 1)) / count;
       final cardWidth = compact || max == null || each < max ? each : max;
@@ -595,7 +597,7 @@ class _HostsPageState extends State<HostsPage> {
         heading('Recent databases'),
         grid(
           [for (final db in lately) _databaseRow(db, hosts, compact: compact)],
-          min: compact ? 360 : 260,
+          min: compact ? 360 : 280,
           max: compact ? null : 340,
           gap: compact ? 20 : 12,
         ),

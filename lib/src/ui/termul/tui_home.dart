@@ -255,6 +255,7 @@ class _TuiMachineCardState extends State<TuiMachineCard> {
             overflow: TextOverflow.ellipsis,
             style: theme.textTheme.titleMedium!.copyWith(
               color: p.text,
+              fontSize: 15,
               fontWeight: FontWeight.w700,
             ),
           ),
@@ -263,7 +264,12 @@ class _TuiMachineCardState extends State<TuiMachineCard> {
             widget.detail,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.labelSmall!.copyWith(color: p.dim),
+            style: theme.textTheme.labelSmall!.copyWith(
+              color: p.dim,
+              fontFamily: TermulFonts.mono,
+              fontSize: 12,
+              letterSpacing: 0,
+            ),
           ),
           const SizedBox(height: 8),
           Row(
@@ -299,7 +305,9 @@ class _TuiMachineCardState extends State<TuiMachineCard> {
               ),
               if (widget.onAgentMode != null) ...[
                 const SizedBox(width: 8),
-                Expanded(
+                // As wide as its words, up to most of the card.
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 150),
                   child: TuiButton(
                     key: const ValueKey('host-agent'),
                     focusable: true,
@@ -389,6 +397,7 @@ class TuiEmptyCard extends StatelessWidget {
                   textAlign: TextAlign.center,
                   style: theme.textTheme.titleMedium!.copyWith(
                     color: p.text,
+                    fontSize: 15,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
@@ -397,7 +406,10 @@ class TuiEmptyCard extends StatelessWidget {
               Text(
                 detail,
                 textAlign: TextAlign.center,
-                style: theme.textTheme.bodyMedium!.copyWith(color: p.muted),
+                style: theme.textTheme.bodyMedium!.copyWith(
+                  color: p.muted,
+                  fontSize: 13,
+                ),
               ),
             ],
           ),
@@ -528,7 +540,7 @@ class _Dashed extends CustomPainter {
 /// Something that opens, in one short card: an icon, its name, a line on it,
 /// its menu and a chevron. [mark] is a warning word in [markColor], and [note]
 /// what goes with it.
-class TuiOpenRow extends StatelessWidget {
+class TuiOpenRow extends StatefulWidget {
   const TuiOpenRow({
     super.key,
     required this.icon,
@@ -555,6 +567,14 @@ class TuiOpenRow extends StatelessWidget {
   final GestureTapUpCallback? onSecondaryTapUp;
 
   @override
+  State<TuiOpenRow> createState() => _TuiOpenRowState();
+}
+
+class _TuiOpenRowState extends State<TuiOpenRow> {
+  bool _hover = false;
+  bool _focus = false;
+
+  @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final theme = Theme.of(context);
@@ -565,22 +585,24 @@ class TuiOpenRow extends StatelessWidget {
         color: p.surface,
         borderRadius: const BorderRadius.all(Radius.circular(8)),
         child: InkWell(
-          onTap: onTap,
-          onLongPress: onLongPress,
-          onSecondaryTapUp: onSecondaryTapUp,
+          onTap: widget.onTap,
+          onLongPress: widget.onLongPress,
+          onSecondaryTapUp: widget.onSecondaryTapUp,
+          onHover: (hover) => setState(() => _hover = hover),
+          onFocusChange: (focus) => setState(() => _focus = focus),
           borderRadius: const BorderRadius.all(Radius.circular(8)),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 11, 8, 11),
             child: Row(
               children: [
-                _iconTile(p, icon, size: 36),
+                _iconTile(p, widget.icon, size: 36),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        title,
+                        widget.title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodyMedium!.copyWith(
@@ -589,25 +611,25 @@ class TuiOpenRow extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        detail,
+                        widget.detail,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: small.copyWith(color: p.dim),
                       ),
-                      if (mark != null || note != null)
+                      if (widget.mark != null || widget.note != null)
                         Wrap(
                           spacing: 8,
                           children: [
-                            if (mark case final mark?)
+                            if (widget.mark case final mark?)
                               Text(
                                 mark,
                                 key: const ValueKey('connection-env'),
                                 style: small.copyWith(
-                                  color: markColor,
+                                  color: widget.markColor,
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
-                            if (note case final note?)
+                            if (widget.note case final note?)
                               Text(
                                 note,
                                 key: const ValueKey('connection-safety'),
@@ -618,7 +640,12 @@ class TuiOpenRow extends StatelessWidget {
                     ],
                   ),
                 ),
-                ?menu,
+                if (widget.menu case final menu?)
+                  Opacity(
+                    opacity: !isDesktop || _hover || _focus ? 1 : 0,
+                    alwaysIncludeSemantics: true,
+                    child: menu,
+                  ),
                 Icon(Icons.chevron_right, size: 18, color: p.dim),
               ],
             ),
