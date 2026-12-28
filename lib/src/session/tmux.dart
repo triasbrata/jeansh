@@ -536,13 +536,20 @@ class TmuxSession {
       r'd=$2; case $d in "~") d=$HOME;; "~/"*) d=$HOME/${d#"~/"};; esac; '
       r'[ -d "$d" ] || d=$HOME; ';
 
+  /// Run just before `new-session`, which then starts the shell in the folder
+  /// its client is in. Never tmux's `-c`: that is read as a format, so a `#`
+  /// in a folder's name changes it, and a `#(…)` there is run as a command.
+  /// After [findTmux], so that a relative entry on PATH is not looked up in
+  /// the folder.
+  static const enterFolder = r'cd -- "$d" >/dev/null 2>&1 || cd; ';
+
   /// What the host runs for a terminal under an agent (Agent mode): the same
   /// control-mode client a tab runs, so Jeansh draws the panes itself and no
   /// status bar of tmux's appears, but with the session started in [folder]
   /// and `window-size latest`, so the window follows the client that last
   /// moved, as the dock's old pty attach did.
   static String agentCommand(String name, String folder) => _attach(
-    'new-session -A -s "\$n" -c "\$d" \\; set-option window-size latest',
+    'new-session -A -s "\$n" \\; set-option window-size latest',
     name,
     folder: folder,
   );
@@ -571,6 +578,7 @@ class TmuxSession {
       r'FORCE_HYPERLINK" '
       '\\;; ${PaneRecord.prune}'
       'export FORCE_HYPERLINK=1; '
+      "${folder == null ? '' : enterFolder}"
       r'exec "$t" -u -C "$@" '
       "$tmuxCommand 2>&1' sh ${quoteArgument(name)}"
       "${folder == null ? '' : ' ${quoteArgument(folder)}'}";

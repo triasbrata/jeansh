@@ -71,7 +71,9 @@ void main() {
       "agent's folder, with the window following the client that moved", () {
     final dock = TmuxSession.agentCommand('ade_blur_svc_1', "/srv/it's");
     expect(dock, contains(' -u -C '));
-    expect(dock, contains('new-session -A -s "\$n" -c "\$d"'));
+    // The folder is entered, not given to tmux's -c (#1046).
+    expect(dock, contains('${TmuxSession.enterFolder}exec "\$t" -u -C '));
+    expect(dock, contains('new-session -A -s "\$n" \\; set-option'));
     expect(dock, contains(r'set-option window-size latest'));
     // The name and the folder are arguments, never script.
     expect(dock, endsWith(r"""2>&1' sh 'ade_blur_svc_1' '/srv/it'\''s'"""));
@@ -80,7 +82,7 @@ void main() {
     // A normal tab's own command is untouched.
     final tab = TmuxSession.command('sshbox-abc');
     expect(tab, isNot(contains('window-size')));
-    expect(tab, isNot(contains(' -c "')));
+    expect(tab, isNot(contains('cd -- ')));
     expect(tab, endsWith('new-session -A -s "\$n" 2>&1\' sh \'sshbox-abc\''));
   });
 

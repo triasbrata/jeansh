@@ -57,11 +57,6 @@ List<TerminalTab> parseTerminalList(String out, String ws, String project) {
   return tabs..sort((a, b) => a.n.compareTo(b.n));
 }
 
-/// The folder step: `$2` is the folder, `~` the home, a missing one the home.
-const _folder =
-    r'd=$2; case $d in "~") d=$HOME;; "~/"*) d=$HOME/${d#"~/"};; esac; '
-    r'[ -d "$d" ] || d=$HOME; ';
-
 String _script(String body, List<String> args) =>
     "sh -c '${TmuxSession.findTmux}$body' sh ${args.map(agentQuote).join(' ')}";
 
@@ -76,19 +71,19 @@ String terminalListCommand() =>
 /// Makes session [name] in [folder], detached, and says `ok`. What tmux says
 /// when it will not is said too: an exec channel gives its stdout alone.
 String terminalCreateCommand(String name, String folder) => _script(
-  'exec 2>&1; n=\$1; $_folder'
-  r'"$t" -u new-session -d -s "$n" -c "$d" && echo ok',
+  'exec 2>&1; n=\$1; ${TmuxSession.folderStep}${TmuxSession.enterFolder}'
+  r'"$t" -u new-session -d -s "$n" && echo ok',
   [name, folder],
 );
 
 /// The terminal a pty is opened on: joins session [name], or makes it in
 /// [folder].
 String terminalAttachCommand(String name, String folder) => _script(
-  'n=\$1; $_folder'
+  'n=\$1; ${TmuxSession.folderStep}${TmuxSession.enterFolder}'
   // window-size latest, for this session only: the window follows the client
   // that last moved, so a dock dragged taller grows the pane even while
   // another device keeps a smaller client attached.
-  r'exec "$t" -u new-session -A -s "$n" -c "$d" \; '
+  r'exec "$t" -u new-session -A -s "$n" \; '
   r'set-option window-size latest',
   [name, folder],
 );
