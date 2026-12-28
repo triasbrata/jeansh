@@ -116,7 +116,7 @@ class _Machine
   /// The hosts connected to, by id, and whether with a shell.
   final connected = <(String, bool)>[];
 
-  static final _name = RegExp(r"sh '(sshbox-[0-9a-z]+)'$");
+  static final _name = RegExp(r"sh '(sshbox-[0-9a-z]+|work)'$");
 
   @override
   Future<TerminalSession> connect({
@@ -812,8 +812,13 @@ void main() {
       await tester.pump(const Duration(seconds: 10));
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
-    testWidgets('offers a new session when its own has gone', (tester) async {
-      SharedPreferences.setMockInitialValues(_saved([localHostId]));
+    // One the app made starts again by itself: see local_restart_test.dart.
+    testWidgets('offers a new session when one joined by name has gone', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues(
+        _saved([localHostId], tmux: 'work'),
+      );
       _quietPlatform(tester);
       final machine = _Machine(tmuxThere: false);
       await _start(tester, over: machine);
@@ -822,12 +827,12 @@ void main() {
       await _settle(tester);
 
       expect(machine.attached, isEmpty);
-      expect(find.textContaining('sshbox-abc has ended'), findsWidgets);
+      expect(find.textContaining('work has ended'), findsOneWidget);
       expect(find.textContaining('restarted'), findsNothing);
       // #the sheet says what it is, not an SSH login.
       expect(find.textContaining('@localhost'), findsNothing);
       expect(find.textContaining(' · tmux'), findsOneWidget);
-      expect(find.bySemanticsLabel('Start a new session'), findsWidgets);
+      expect(find.bySemanticsLabel('Start a new session'), findsOneWidget);
       await tester.pump(const Duration(seconds: 10));
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
