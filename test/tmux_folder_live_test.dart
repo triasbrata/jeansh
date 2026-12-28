@@ -87,6 +87,42 @@ void main() {
     return found;
   }
 
+  /// The files a folder's name made, were tmux to run the `#(…)` in it.
+  List<FileSystemEntity> ran() => dir
+      .listSync(recursive: true)
+      .where((e) => e.path.endsWith('/pwned'))
+      .toList();
+
+  /// The dock's control-mode client on [session], started in [folder].
+  Future<TmuxSession> dock(String session, String folder) async {
+    final process = await Process.start(
+      '/bin/sh',
+      ['-c', 'exec ${TmuxSession.agentCommand(session, folder)}'],
+      environment: env,
+      includeParentEnvironment: false,
+      workingDirectory: '${dir.path}/home',
+    );
+    unawaited(process.stdin.done.catchError((Object _) {}));
+    final CommandChannel channel = (
+      output: process.stdout.map(Uint8List.fromList),
+      write: process.stdin.add,
+      close: process.kill,
+    );
+    final tmux = TmuxSession(
+      name: session,
+      channel: channel,
+      newTerminal: ClipboardTerminal.new,
+      transform: (data) => data,
+      onChanged: () {},
+      onEnded: () {},
+      size: (80, 24),
+      record: false,
+    );
+    addTearDown(tmux.dispose);
+    expect(await tmux.attached, isTrue, reason: '$folder: ${tmux.problem}');
+    return tmux;
+  }
+
   group('against a real tmux', skip: real.isEmpty ? 'no tmux here' : null, () {
     test('an agent terminal is made, and attached to, in its folder', () async {
       for (final (i, name) in folders.indexed) {
@@ -109,6 +145,7 @@ void main() {
         await sh(attach);
         expect(await paneFolders('att$i', folder), [folder], reason: name);
       }
+      expect(ran(), isEmpty);
     });
 
     test("the dock's session starts in its folder, and so does a pane split "
@@ -116,31 +153,7 @@ void main() {
       for (final (i, name) in folders.indexed) {
         final folder = '${dir.path}/$name';
         Directory(folder).createSync();
-        final process = await Process.start(
-          '/bin/sh',
-          ['-c', 'exec ${TmuxSession.agentCommand('dock$i', folder)}'],
-          environment: env,
-          includeParentEnvironment: false,
-          workingDirectory: '${dir.path}/home',
-        );
-        unawaited(process.stdin.done.catchError((Object _) {}));
-        final CommandChannel channel = (
-          output: process.stdout.map(Uint8List.fromList),
-          write: process.stdin.add,
-          close: process.kill,
-        );
-        final tmux = TmuxSession(
-          name: 'dock$i',
-          channel: channel,
-          newTerminal: ClipboardTerminal.new,
-          transform: (data) => data,
-          onChanged: () {},
-          onEnded: () {},
-          size: (80, 24),
-          record: false,
-        );
-        addTearDown(tmux.dispose);
-        expect(await tmux.attached, isTrue, reason: '$name: ${tmux.problem}');
+        final tmux = await dock('dock$i', folder);
         expect(await paneFolders('dock$i', folder), [folder], reason: name);
 
         // Somewhere the session did not start, so that only the split's own
@@ -157,6 +170,19 @@ void main() {
           deeper,
         ], reason: name);
       }
+      expect(ran(), isEmpty);
+    });
+
+    // The dock's client stays attached, which is when tmux ran the command in
+    // a `-c` folder's name.
+    test('a folder named like a command of tmux\'s runs nothing', () async {
+      final folder = '${dir.path}/#(touch pwned)';
+      Directory(folder).createSync();
+      await dock('cmd', folder);
+      // Waits for the shell to be there, which gives the command time too.
+      final found = await paneFolders('cmd', folder);
+      expect(ran(), isEmpty, reason: 'tmux ran the folder name');
+      expect(found, [folder]);
     });
   });
 }
