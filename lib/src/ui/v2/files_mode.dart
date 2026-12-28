@@ -196,15 +196,12 @@ class _FilesModeState extends State<FilesMode> {
             children: [
               _box(),
               const SizedBox(height: 6),
-              if (_files.mode == FilesSearchMode.name) ...[
-                _header(),
-                Expanded(child: _tree()),
-              ] else ...[
-                // The phone's scope line: the tree's own header, so the
-                // project and the folder searched are seen and changed there.
-                if (widget.phone) _header(),
-                Expanded(child: _results()),
-              ],
+              _head(),
+              Expanded(
+                child: _files.mode == FilesSearchMode.name
+                    ? _tree()
+                    : _results(),
+              ),
             ],
           ),
   );
@@ -227,112 +224,39 @@ class _FilesModeState extends State<FilesMode> {
       }
     }
 
-    return Container(
-      constraints: BoxConstraints(
-        minHeight: widget.phone ? SidebarRow.touchHeight : 36,
-      ),
-      padding: const EdgeInsets.only(left: 10, right: 4),
-      decoration: BoxDecoration(
-        color: _p.bg,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(
-          color: _files.focus.hasFocus ? _p.accent : _p.border,
-        ),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            Icons.search,
-            size: 15,
-            color: _files.focus.hasFocus ? _p.accent : _p.dim,
-          ),
-          const SizedBox(width: 7),
-          Expanded(
-            child: TextField(
-              key: ValueKey(_files.mode),
-              controller: text,
-              focusNode: _files.focus,
-              style: _text(13),
-              cursorColor: _p.accent,
-              onChanged: (_) => typed(),
-              onSubmitted: names
-                  ? null
-                  : (_) {
-                      unawaited(_files.search());
-                      _files.focus.requestFocus();
-                    },
-              decoration: InputDecoration(
-                isDense: true,
-                filled: false,
-                border: InputBorder.none,
-                enabledBorder: InputBorder.none,
-                focusedBorder: InputBorder.none,
-                contentPadding: EdgeInsets.zero,
-                // A size under the typed text, so "Filter files" fits beside
-                // the switch in a mono UI font.
-                hintText: switch (_scope) {
-                  final scope? => 'Search in $scope',
-                  null => names ? 'Filter files' : 'Search',
-                },
-                hintMaxLines: 1,
-                hintStyle: _text(12, color: _p.dim),
-              ),
-            ),
-          ),
-          if (text.text.isNotEmpty)
-            _iconButton(Icons.close, 'Clear', () {
-              text.clear();
-              typed();
-            }),
-          Container(
-            padding: const EdgeInsets.all(2),
-            decoration: BoxDecoration(
-              color: _p.surface.withValues(alpha: 0.5),
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Row(
-              children: [
-                _segment('Name', FilesSearchMode.name),
-                _segment('Content', FilesSearchMode.content),
-              ],
-            ),
-          ),
+    final project = _files.project;
+    return TuiSearchBox(
+      fieldKey: ValueKey(_files.mode),
+      controller: text,
+      focusNode: _files.focus,
+      hint: !names
+          ? 'Search in files'
+          : project == null
+          ? 'Filter files'
+          : 'Search in ${_scope ?? _rootName(project)}',
+      touch: widget.phone,
+      onChanged: (_) => typed(),
+      onSubmitted: names
+          ? null
+          : (_) {
+              unawaited(_files.search());
+              _files.focus.requestFocus();
+            },
+      onClear: () {
+        text.clear();
+        typed();
+      },
+      trailing: TuiSegments<FilesSearchMode>(
+        segments: const [
+          (value: FilesSearchMode.name, label: 'Name'),
+          (value: FilesSearchMode.content, label: 'Content'),
         ],
-      ),
-    );
-  }
-
-  Widget _segment(String label, FilesSearchMode mode) {
-    final on = _files.mode == mode;
-    return Semantics(
-      container: true,
-      button: true,
-      selected: on,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(5),
-        onTap: () {
-          logTap(context, label, 'switch');
+        selected: _files.mode,
+        touch: widget.phone,
+        onSelect: (mode) {
           _files.setMode(mode);
           _files.focus.requestFocus();
         },
-        child: Container(
-          padding: EdgeInsets.symmetric(
-            horizontal: widget.phone ? 10 : 6,
-            vertical: widget.phone ? 11 : 3,
-          ),
-          decoration: BoxDecoration(
-            color: on ? _p.selection : null,
-            borderRadius: BorderRadius.circular(5),
-          ),
-          child: Text(
-            label,
-            style: _text(
-              11,
-              color: on ? _p.accent : _p.dim,
-              weight: FontWeight.w600,
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -378,149 +302,211 @@ class _FilesModeState extends State<FilesMode> {
         )
       : child;
 
-  // --- the tree ---------------------------------------------------------
+  // --- the head ---------------------------------------------------------
 
-  /// The project's name, which switches project; ‹ while the tree was moved;
-  /// and the folder it hangs from, which opens everything about that folder.
-  /// The tree's toolbar is under it on a desktop. A phone has none: ⋮ in this
-  /// row opens the same in a sheet, and the row stays over a content search.
-  Widget _header() {
+  /// What the head calls the folder the tree hangs from: the workspace or its
+  /// one project, and the folder's own name where there is no workspace or the
+  /// tree was hung elsewhere.
+  String _rootName(AgentProject project) {
+    if (_scope case final scope? when !_files.moved) return scope;
+    final folder = _files.root ?? project.path;
+    final said = _files.said(folder);
+    final name = RemotePath.basename(folder);
+    return name.isEmpty || said == '~' ? said : name;
+  }
+
+  /// One row over the tree and over a content search. On a desktop: the
+  /// root's name, which opens what concerns that folder, then New file, New
+  /// folder and ⋮. A phone keeps its own: the project, the folder and ⋮.
+  Widget _head() {
     final project = _files.project;
     if (project == null) return const SizedBox.shrink();
-    // A phone's row reads in the UI's own font, larger than the sidebar's.
-    final style = widget.phone
-        ? _text(12, color: _p.dim)
-        : _text(10, color: _p.dim).copyWith(fontFamily: TermulFonts.mono);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(left: 6),
-          child: Row(
-            children: [
-              if (!_files.loose)
-                ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: widget.phone ? 180 : 110,
+    if (widget.phone) return _phoneHead(project);
+    final root = _files.root;
+    return Padding(
+      padding: const EdgeInsets.only(left: 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Builder(
+                builder: (button) => TuiSectionLabel(
+                  _rootName(project),
+                  key: const ValueKey('files-root'),
+                  caps: true,
+                  tooltip: root == null ? null : _files.said(root),
+                  logName: 'Folder menu',
+                  // With no workspace and no folder read there is nothing to
+                  // offer.
+                  onTap: _files.loose && root == null
+                      ? null
+                      : () => unawaited(_folderMenu(button)),
+                ),
+              ),
+            ),
+          ),
+          if (_files.reading)
+            const Padding(padding: EdgeInsets.all(5), child: SidebarSpinner()),
+          _tool(
+            Icons.note_add_outlined,
+            'New file',
+            root == null
+                ? null
+                : _inTree(
+                    () =>
+                        unawaited(_files.startNew(FilesEditKind.newFile, root)),
                   ),
-                  child: Builder(
-                    builder: (button) => Semantics(
-                      container: true,
-                      button: true,
-                      child: InkWell(
-                        key: const ValueKey('files-picker'),
-                        onTap: () => unawaited(_pickProject(button)),
-                        child: _touch(
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  project.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: widget.phone
-                                      ? _text(
-                                          13,
-                                          color: _p.muted,
-                                          weight: FontWeight.w600,
-                                        )
-                                      : _text(12, weight: FontWeight.w700),
-                                ),
-                              ),
-                              Icon(
-                                Icons.keyboard_arrow_down,
-                                size: widget.phone ? 12 : 14,
-                                color: _p.dim,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
+          ),
+          _tool(
+            Icons.create_new_folder_outlined,
+            'New folder',
+            root == null
+                ? null
+                : _inTree(
+                    () => unawaited(
+                      _files.startNew(FilesEditKind.newFolder, root),
                     ),
                   ),
-                ),
-              if (_files.canGoBack)
-                _iconButton(
-                  Icons.chevron_left,
-                  'Back to the previous folder',
-                  () => unawaited(_goBack()),
-                ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Align(
-                  // Alone in the row, the folder is its title.
-                  alignment: _files.loose
-                      ? Alignment.centerLeft
-                      : Alignment.centerRight,
-                  child: Builder(
-                    builder: (button) => Semantics(
-                      container: true,
-                      button: true,
-                      child: InkWell(
-                        key: const ValueKey('files-path'),
-                        onTap: _files.root == null
-                            ? null
-                            : () => unawaited(_pathMenu(button)),
-                        child: _touch(
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Flexible(
-                                child: LayoutBuilder(
-                                  builder: (context, box) => Text(
-                                    _fitted(
-                                      _files.shownPath(project),
-                                      box.maxWidth,
-                                      style,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: style,
-                                  ),
-                                ),
-                              ),
-                              Icon(
-                                Icons.keyboard_arrow_down,
-                                size: 12,
-                                color: _p.dim,
-                              ),
-                            ],
+          ),
+          Builder(
+            builder: (button) => _tool(
+              Icons.more_vert,
+              'Tree actions',
+              () => unawaited(_treeMenu(button, project)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// One of the desktop head's buttons.
+  Widget _tool(IconData icon, String name, VoidCallback? onTap) =>
+      TuiIconButton(
+        icon: '·',
+        data: icon,
+        tooltip: name,
+        onPressed: onTap == null
+            ? null
+            : () {
+                logTap(context, name, 'button');
+                onTap();
+              },
+      );
+
+  /// The phone's row: the project's name, which switches project; ‹ while the
+  /// tree was moved; the folder it hangs from, which opens everything about
+  /// that folder; and ⋮, the tree's actions in a sheet.
+  Widget _phoneHead(AgentProject project) {
+    final style = _text(12, color: _p.dim);
+    return Padding(
+      padding: const EdgeInsets.only(left: 6),
+      child: Row(
+        children: [
+          if (!_files.loose)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 180),
+              child: Semantics(
+                container: true,
+                button: true,
+                child: InkWell(
+                  key: const ValueKey('files-picker'),
+                  onTap: () => unawaited(_pickProject()),
+                  child: _touch(
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            project.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: _text(
+                              13,
+                              color: _p.muted,
+                              weight: FontWeight.w600,
+                            ),
                           ),
                         ),
-                      ),
+                        Icon(
+                          Icons.keyboard_arrow_down,
+                          size: 12,
+                          color: _p.dim,
+                        ),
+                      ],
                     ),
                   ),
                 ),
               ),
-              if (widget.phone) ...[
-                if (widget.onPanel case final panel?)
-                  _iconButton(
-                    Icons.view_sidebar_outlined,
-                    'Open file drawer',
-                    panel,
-                  ),
-                if (_files.reading)
-                  const Padding(
-                    padding: EdgeInsets.all(5),
-                    child: SidebarSpinner(),
-                  ),
-                Builder(
-                  builder: (button) => _iconButton(
-                    Icons.more_vert,
-                    'Tree actions',
-                    _files.root == null
-                        ? null
-                        : () => unawaited(_treeMenu(button, project.name)),
-                    ink: _p.muted,
+            ),
+          if (_files.canGoBack)
+            _iconButton(
+              Icons.chevron_left,
+              'Back to the previous folder',
+              () => unawaited(_goBack()),
+            ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Align(
+              // Alone in the row, the folder is its title.
+              alignment: _files.loose
+                  ? Alignment.centerLeft
+                  : Alignment.centerRight,
+              child: Semantics(
+                container: true,
+                button: true,
+                child: InkWell(
+                  key: const ValueKey('files-path'),
+                  onTap: _files.root == null
+                      ? null
+                      : () => unawaited(_pathMenu()),
+                  child: _touch(
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: LayoutBuilder(
+                            builder: (context, box) => Text(
+                              _fitted(
+                                _files.shownPath(project),
+                                box.maxWidth,
+                                style,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: style,
+                            ),
+                          ),
+                        ),
+                        Icon(
+                          Icons.keyboard_arrow_down,
+                          size: 12,
+                          color: _p.dim,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ],
-            ],
+              ),
+            ),
           ),
-        ),
-        if (!widget.phone) _toolbar(),
-      ],
+          if (widget.onPanel case final panel?)
+            _iconButton(Icons.view_sidebar_outlined, 'Open file drawer', panel),
+          if (_files.reading)
+            const Padding(padding: EdgeInsets.all(5), child: SidebarSpinner()),
+          Builder(
+            builder: (button) => _iconButton(
+              Icons.more_vert,
+              'Tree actions',
+              _files.root == null
+                  ? null
+                  : () => unawaited(_treeMenu(button, project)),
+              ink: _p.muted,
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -549,7 +535,7 @@ class _FilesModeState extends State<FilesMode> {
     return parts.isEmpty ? path : '…/${parts.last}';
   }
 
-  /// The HTML file last touched, the one the browser button is for.
+  /// The HTML file last touched, the one ⋮'s Open in browser tab is for.
   String? get _page {
     final at = _files.focused;
     return at != null &&
@@ -559,126 +545,66 @@ class _FilesModeState extends State<FilesMode> {
         : null;
   }
 
-  /// What is done to the tree's folder, and to the tree.
-  Widget _toolbar() {
-    final root = _files.root;
-    final html = widget.onOpenHtml;
-    final page = _page;
-    final dotfiles = showDotfiles.value;
-    return Row(
-      children: [
-        _iconButton(
-          Icons.note_add_outlined,
-          'New file',
-          root == null
-              ? null
-              : () => unawaited(_files.startNew(FilesEditKind.newFile, root)),
-        ),
-        _iconButton(
-          Icons.create_new_folder_outlined,
-          'New folder',
-          root == null
-              ? null
-              : () => unawaited(_files.startNew(FilesEditKind.newFolder, root)),
-        ),
-        _iconButton(
-          Icons.upload_outlined,
-          'Upload here',
-          root == null
-              ? null
-              : () => unawaited(
-                  pickAndUpload(context, _files, root, sheet: widget.phone),
-                ),
-        ),
-        if (html != null)
-          _iconButton(
-            Icons.open_in_browser,
-            'Open in browser tab',
-            page == null ? null : () => html(page),
-          ),
-        if (_files.reading)
-          const Padding(padding: EdgeInsets.all(5), child: SidebarSpinner())
-        else
-          _iconButton(Icons.refresh, 'Refresh', _refresh),
-        _iconButton(Icons.unfold_less, 'Collapse all', _files.collapseAll),
-        const Spacer(),
-        _dotfilesToggle(dotfiles),
-      ],
-    );
-  }
-
   void _refresh() {
     widget.onRefresh?.call();
     unawaited(_files.refresh());
   }
 
-  /// The phone's toolbar, as a sheet.
-  Future<void> _treeMenu(BuildContext button, String project) async {
-    final root = _files.root!;
+  /// ⋮: what is done to the tree's folder, and to the tree. A phone has no
+  /// row of buttons, so its sheet makes new files and folders too, each row
+  /// with its icon.
+  Future<void> _treeMenu(BuildContext button, AgentProject project) async {
+    final root = _files.root;
     final html = widget.onOpenHtml;
     final page = _page;
-    final dotfiles = showDotfiles.value;
-    logTap(context, 'Tree actions', 'button');
-    await _menu(Offset.zero, title: project, [
-      ..._newEntries(root, _files.project!.id),
-      if (html != null)
+    final hidden = showDotfiles.value;
+    final phone = widget.phone;
+    final entries = <TuiMenuEntry<VoidCallback>>[
+      if (phone)
+        ..._newEntries(root!, project.id)
+      else
         _item(
-          Icons.open_in_browser,
+          null,
+          'Upload here…',
+          root == null ? () {} : _upload(root, project.id),
+          enabled: root != null,
+        ),
+      if (html != null && page != null)
+        _item(
+          phone ? Icons.open_in_browser : null,
           'Open in browser tab',
-          () => html(page!),
-          enabled: page != null,
+          () => html(page),
         ),
-      _item(Icons.refresh, 'Refresh', _refresh, enabled: !_files.reading),
-      _item(Icons.unfold_less, 'Collapse all', _files.collapseAll),
+      // Never off: a menu keeps what it opened with, and the controller
+      // queues one asked while it reads.
+      _item(phone ? Icons.refresh : null, 'Refresh', _refresh),
+      _item(
+        phone ? Icons.unfold_less : null,
+        'Collapse all',
+        _files.collapseAll,
+      ),
+      const TuiMenuDivider(),
       TuiMenuItem(
-        value: () => unawaited(showDotfiles.choose(!dotfiles)),
-        label: 'Show dotfiles',
-        logName: 'Show dotfiles',
-        leading: Icon(Icons.visibility_outlined, color: _p.muted),
-        shortcut: dotfiles ? '✓' : null,
-        checked: dotfiles,
+        value: () => unawaited(showDotfiles.choose(!hidden)),
+        label: 'Show hidden files',
+        logName: 'Show hidden files',
+        leading: phone
+            ? Icon(Icons.visibility_outlined, color: _p.muted)
+            : null,
+        checked: hidden,
       ),
-    ]);
+    ];
+    if (phone) {
+      logTap(context, 'Tree actions', 'button');
+      await _menu(Offset.zero, entries, title: project.name);
+    } else {
+      (await showTuiMenu<VoidCallback>(
+        context,
+        anchor: button,
+        entries: entries,
+      ))?.call();
+    }
   }
-
-  Widget _dotfilesToggle(bool on) => Tooltip(
-    message: on ? 'Hide dotfiles' : 'Show dotfiles',
-    child: Semantics(
-      container: true,
-      button: true,
-      selected: on,
-      child: InkWell(
-        key: const ValueKey('files-dotfiles'),
-        borderRadius: BorderRadius.circular(6),
-        onTap: () {
-          logTap(context, 'Show dotfiles', 'switch');
-          unawaited(showDotfiles.choose(!on));
-        },
-        child: _touch(
-          Center(
-            widthFactor: 1,
-            heightFactor: 1,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-              decoration: BoxDecoration(
-                color: on ? _p.selection : null,
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: _p.border),
-              ),
-              child: Text(
-                '.*',
-                style: _text(
-                  11,
-                  color: on ? _p.accent : _p.dim,
-                  weight: FontWeight.w700,
-                ).copyWith(fontFamily: TermulFonts.mono),
-              ),
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
 
   // --- the tree's folder ----------------------------------------------
 
@@ -731,15 +657,11 @@ class _FilesModeState extends State<FilesMode> {
 
   /// The folders above the tree's, nearest first, any of which it can hang
   /// from instead, and what else acts on that folder.
-  Future<void> _pathMenu(BuildContext button) async {
-    final root = _files.root!;
-    logTap(context, 'Folder path', 'menu');
-    final box = button.findRenderObject()! as RenderBox;
-    final at = box.localToGlobal(Offset(0, box.size.height));
+  List<TuiMenuEntry<VoidCallback>> _folderEntries(String root) {
     final save = widget.onSaveRoot;
     final follow = widget.follow;
     final above = RemotePath.crumbs(root).reversed.skip(1).toList();
-    await _menu(at, title: _files.said(root), [
+    return [
       for (final crumb in above)
         TuiMenuItem(
           value: () => unawaited(_setRoot(crumb.path)),
@@ -770,34 +692,70 @@ class _FilesModeState extends State<FilesMode> {
           shortcut: follow.follow ? '✓' : null,
           checked: follow.follow,
         ),
-    ]);
+    ];
   }
 
-  Future<void> _pickProject(BuildContext button) async {
-    logTap(context, 'Switch project', 'menu');
-    final entries = <TuiMenuEntry<String>>[
-      TuiMenuHeader('Projects in ${_files.workspaceName}'),
-      for (final project in _files.projects)
-        TuiMenuItem(
-          value: project.id,
-          label: project.id == _files.defaultProjectId
-              ? '${project.name} · default'
-              : project.name,
-          logName: 'Project',
-          leading: Icon(
-            Icons.folder_outlined,
-            color: project.id == _files.project?.id ? _p.accent : _p.dim,
-          ),
-          shortcut: project.id == _files.project?.id ? '✓' : null,
-          checked: project.id == _files.project?.id,
+  List<TuiMenuEntry<VoidCallback>> _projectEntries() => [
+    TuiMenuHeader('Projects in ${_files.workspaceName}'),
+    for (final project in _files.projects)
+      TuiMenuItem(
+        value: () => _switchProject(project.id),
+        label: project.id == _files.defaultProjectId
+            ? '${project.name} · default'
+            : project.name,
+        logName: 'Project',
+        leading: Icon(
+          Icons.folder_outlined,
+          color: project.id == _files.project?.id ? _p.accent : _p.dim,
         ),
-    ];
-    final id = widget.phone
-        ? await showMenuSheet<String>(context, entries)
-        : await showTuiMenu<String>(context, anchor: button, entries: entries);
-    if (id == null || !mounted) return;
+        shortcut: project.id == _files.project?.id ? '✓' : null,
+        checked: project.id == _files.project?.id,
+      ),
+  ];
+
+  void _switchProject(String id) {
+    if (!mounted) return;
     _files.selectProject(id);
     widget.onSelectProject?.call(id);
+  }
+
+  /// The desktop head's name: back to the folder before, the workspace's
+  /// projects, and the folder the tree hangs from.
+  Future<void> _folderMenu(BuildContext button) async {
+    final root = _files.root;
+    (await showTuiMenu<VoidCallback>(
+      context,
+      anchor: button,
+      entries: [
+        if (_files.canGoBack) ...[
+          _item(
+            Icons.chevron_left,
+            'Back to the previous folder',
+            () => unawaited(_goBack()),
+          ),
+          const TuiMenuDivider(),
+        ],
+        if (!_files.loose) ...[
+          ..._projectEntries(),
+          if (root != null) const TuiMenuDivider(),
+        ],
+        if (root != null) ...[
+          TuiMenuHeader(_files.said(root), caps: false),
+          ..._folderEntries(root),
+        ],
+      ],
+    ))?.call();
+  }
+
+  Future<void> _pathMenu() async {
+    final root = _files.root!;
+    logTap(context, 'Folder path', 'menu');
+    await _menu(Offset.zero, _folderEntries(root), title: _files.said(root));
+  }
+
+  Future<void> _pickProject() async {
+    logTap(context, 'Switch project', 'menu');
+    await _menu(Offset.zero, _projectEntries());
   }
 
   Widget _tree() {
@@ -837,7 +795,7 @@ class _FilesModeState extends State<FilesMode> {
   }
 
   static const _onlyDotfiles =
-      'Only dotfiles here. Show them with the dotfiles toggle.';
+      'Only hidden files here. Turn on Show hidden files in ⋮.';
 
   Widget _whole() {
     final many = _many;
@@ -1170,7 +1128,7 @@ class _FilesModeState extends State<FilesMode> {
   }
 
   TuiMenuItem<VoidCallback> _item(
-    IconData icon,
+    IconData? icon,
     String label,
     VoidCallback action, {
     bool enabled = true,
@@ -1181,7 +1139,9 @@ class _FilesModeState extends State<FilesMode> {
     logName: label,
     enabled: enabled,
     destructive: destructive,
-    leading: Icon(icon, color: destructive ? _p.red : _p.muted),
+    leading: icon == null
+        ? null
+        : Icon(icon, color: destructive ? _p.red : _p.muted),
   );
 
   /// A menu at the pointer, or on a phone a sheet headed [title].
@@ -1223,22 +1183,21 @@ class _FilesModeState extends State<FilesMode> {
         ),
       ),
     ),
-    _item(
-      Icons.upload_outlined,
-      'Upload here…',
-      _inTree(
-        () => unawaited(
-          pickAndUpload(
-            context,
-            _files,
-            folder,
-            project: project,
-            sheet: widget.phone,
-          ),
-        ),
+    _item(Icons.upload_outlined, 'Upload here…', _upload(folder, project)),
+  ];
+
+  /// Picks files and sends them into [folder] of [project].
+  VoidCallback _upload(String folder, String project) => _inTree(
+    () => unawaited(
+      pickAndUpload(
+        context,
+        _files,
+        folder,
+        project: project,
+        sheet: widget.phone,
       ),
     ),
-  ];
+  );
 
   /// What is made shows in the tree, so a content search gives way to it: the
   /// name field and the upload's progress are its rows.
