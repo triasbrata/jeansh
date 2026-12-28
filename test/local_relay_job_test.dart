@@ -10,9 +10,10 @@ import 'package:sshbox/src/telemetry/app_log.dart';
 
 import 'coalition.dart';
 
-/// A Mac's jeansh-agent relay started outside the app (#1048): with a helper
-/// and a launchctl of the test's own everywhere, and on a Mac with the real
-/// launchd, the real helper and the fake claude, in a HOME of the test's own.
+/// A Mac's jeansh-agent relay started outside the app (#1048): with a helper,
+/// a launchctl and a tmux of the test's own everywhere, and on a Mac with the
+/// real launchd, the real helper and the fake claude, in a HOME and a tmux
+/// socket of the test's own.
 
 /// Not a secret: it stands in for a token in the app's environment.
 const _token = "tok-1048 it's <a&b> \"é\" \$HOME `x`";
@@ -57,12 +58,29 @@ Future<void> _until(Future<bool> Function() done, String what) async {
   }
 }
 
-final _start = AgentCommands.start(
+String _startVia([String? via]) => AgentCommands.start(
   ws: 'w',
   tab: 't',
   cwd: '~',
   name: "it's a name",
+  via: via,
 );
+
+final _start = _startVia();
+
+/// The tmux server a Mac test starts a relay beside.
+enum _Server { none, outsideTheApp, inTheApp, leftByAnEarlierRun }
+
+String? _realTmux() {
+  for (final path in [
+    '/opt/homebrew/bin/tmux',
+    '/usr/local/bin/tmux',
+    '/opt/local/bin/tmux',
+  ]) {
+    if (File(path).existsSync()) return path;
+  }
+  return null;
+}
 
 void main() {
   test('every command that can start a relay is known as one', () {
@@ -105,13 +123,17 @@ void main() {
     setUp(() async => dir = await Directory.systemTemp.createTemp('jr'));
     tearDown(() => dir.delete(recursive: true));
 
-    /// A helper that notes what it was run with, and a launchctl that runs
-    /// the job's script as launchd does: with none of the app's environment.
+    /// A helper that notes what it was run with, a tmux whose server has the
+    /// pid in `server`, where that is there, and a launchctl that runs the
+    /// job's script as launchd does: with none of the app's environment.
     Future<TerminalSession> machine({
       String? launchctl,
       Duration wait = const Duration(seconds: 5),
+      bool Function(int server)? endsWithApp,
     }) async {
       final d = dir.path;
+      await Directory('$d/bin').create();
+      await _script('$d/bin/tmux', 'cat $d/server 2>/dev/null');
       await Directory('$d/.local/share/jeansh').create(recursive: true);
       await _script(
         '$d/.local/share/jeansh/jeansh-agent',
@@ -130,8 +152,9 @@ fi''';
         windows: false,
         environment: {
           'HOME': d,
-          'PATH': '/usr/bin:/bin',
-          'JEANSH_TOKEN': _token,
+          'PATH': '$d/bin:/usr/bin:/bin',
+          'TMUX_TMPDIR': d,
+          'APP_TOKEN': _token,
           'not a name': 'x',
           'UID': '1',
         },
@@ -142,6 +165,7 @@ fi''';
                 '${launchctl ?? run.replaceAll('JOB', '$d/job.plist')}',
           ),
           jobWait: wait,
+          endsWithApp: endsWithApp ?? (_) => fail('no server to ask about'),
         ),
       );
       return _session(transport);
@@ -168,8 +192,9 @@ fi''';
         "start|--ws|w|--tab|t|--cwd|~|--name|it's a name|",
       ]);
       final had = await env();
-      expect(had['JEANSH_TOKEN'], _token);
-      expect(had['PATH'], '/usr/bin:/bin');
+      expect(had['APP_TOKEN'], _token);
+      expect(had['PATH'], '${dir.path}/bin:/usr/bin:/bin');
+      expect(had, isNot(contains('JEANSH_AGENT_VIA')));
       expect(had, isNot(contains('XPC_SERVICE_NAME')));
       expect(had, isNot(contains(LaunchdRelay.keepRelayEnv)));
 
@@ -202,7 +227,7 @@ fi''';
       expect(await _ask(session, _start), '{"session_id":"s"}\n');
 
       expect(await lines('ran'), hasLength(1));
-      expect((await env())['JEANSH_TOKEN'], _token);
+      expect((await env())['APP_TOKEN'], _token);
       expect(appLog.current, contains('no launchd job for the relay'));
     });
 
@@ -216,6 +241,35 @@ fi''';
 
       expect(await lines('ran'), hasLength(1));
       expect((await lines('launchd')).last, startsWith('bootout gui/'));
+    });
+
+    test('keeps the relay out of a tmux server that ends with the app, a '
+        'start that asked for tmux included', () async {
+      final asked = <int>[];
+      final session = await machine(
+        endsWithApp: (server) {
+          asked.add(server);
+          return true;
+        },
+      );
+      await File('${dir.path}/server').writeAsString('4242\n');
+
+      await _ask(session, _startVia('tmux'));
+
+      expect(asked, [4242]);
+      expect((await lines('ran')).single, endsWith('--via|direct|'));
+      expect((await env())['JEANSH_AGENT_VIA'], 'direct');
+    });
+
+    test('leaves the choice to the helper beside a tmux server that does not '
+        'end with the app', () async {
+      final session = await machine(endsWithApp: (_) => false);
+      await File('${dir.path}/server').writeAsString('4242\n');
+
+      await _ask(session, _startVia('tmux'));
+
+      expect((await lines('ran')).single, endsWith('--via|tmux|'));
+      expect(await env(), isNot(contains('JEANSH_AGENT_VIA')));
     });
 
     test('is not thought of for other commands, and a list is told to leave '
@@ -239,104 +293,197 @@ fi''';
     }
   }
 
-  test(
-    'on a Mac, the relay the app starts is in a coalition of its own, has the '
-    "app's environment, and leaves no job behind",
-    () async {
-      final dir = await Directory('/tmp').createTemp('jr');
-      addTearDown(() => dir.delete(recursive: true));
-      final d = (await dir.resolveSymbolicLinks());
-      for (final (out, package) in [
-        ('$d/.local/share/jeansh/jeansh-agent', '.'),
-        ('$d/fake/claude', './internal/fakeclaude'),
-      ]) {
-        final built = await Process.run('go', [
-          'build',
-          '-o',
-          out,
-          package,
-        ], workingDirectory: 'agent');
-        expect(built.exitCode, 0, reason: '${built.stderr}');
-      }
-      await Directory('$d/state').create();
-      final env = {
-        'HOME': d,
-        'PATH': '$d/fake:/usr/bin:/bin',
-        // No login shell: nothing of this machine's is read, and the fake
-        // claude is the only one found.
-        'SHELL': '/nonexistent',
-        // No tmux server on a socket of the test's own, so none of the
-        // person's is reached and the helper starts the relay itself.
-        'TMUX_TMPDIR': d,
-        'FAKE_CLAUDE_STATE': '$d/state',
-        'JEANSH_TOKEN': _token,
-      };
-      addTearDown(
-        () => Process.run(
-          '$d/.local/share/jeansh/jeansh-agent',
-          ['stop', '--ws', 'w', '--tab', 't'],
-          environment: env,
-          includeParentEnvironment: false,
-        ),
-      );
-      final session = await _session(
-        LocalTransport(
-          windows: false,
-          environment: env,
-          relays: LaunchdRelay(
-            launchctl: await _script(
-              '$d/launchctl',
-              'if [ "\$1" = bootstrap ]; then cp "\$3" $d/job.plist; fi\n'
-                  'exec /bin/launchctl "\$@"',
+  for (final (server, where) in [
+    (_Server.none, 'with no tmux server: on its own, out of the app'),
+    (_Server.outsideTheApp, 'beside a tmux server out of the app: inside it'),
+    (
+      _Server.inTheApp,
+      "beside a tmux server in the app's coalition: not in it",
+    ),
+    (
+      _Server.leftByAnEarlierRun,
+      'beside a tmux server an earlier run of the app left: not in it',
+    ),
+  ]) {
+    test(
+      'on a Mac, the relay the app starts is in a coalition that is not the '
+      "app's, and leaves no job behind, $where",
+      () async {
+        // Under /tmp: a socket's path holds 104 bytes at most.
+        final dir = await Directory('/tmp').createTemp('jr');
+        addTearDown(() => dir.delete(recursive: true));
+        final d = (await dir.resolveSymbolicLinks());
+        for (final (out, package) in [
+          ('$d/.local/share/jeansh/jeansh-agent', '.'),
+          ('$d/fake/claude', './internal/fakeclaude'),
+        ]) {
+          final built = await Process.run('go', [
+            'build',
+            '-o',
+            out,
+            package,
+          ], workingDirectory: 'agent');
+          expect(built.exitCode, 0, reason: '${built.stderr}');
+        }
+        await Directory('$d/state').create();
+        await Directory('$d/bin').create();
+        // `-L` as well as a TMUX_TMPDIR of its own, so that nothing here can
+        // reach a server of the person running it. With none to run, the
+        // helper still finds this one first and no other.
+        final tmux = await _script(
+          '$d/bin/tmux',
+          'exec ${_realTmux() ?? 'false'} -L jeansh-1048 "\$@"',
+        );
+        final env = {
+          'HOME': d,
+          'PATH': '$d/bin:$d/fake:/usr/bin:/bin',
+          // No login shell: nothing of this machine's is read, and the fake
+          // claude is the only one found.
+          'SHELL': '/nonexistent',
+          'TMUX_TMPDIR': d,
+          'SSHBOX_TMUX': tmux,
+          'FAKE_CLAUDE_STATE': '$d/state',
+          'APP_TOKEN': _token,
+          // As LaunchServices names the running app to what it forks.
+          'XPC_SERVICE_NAME': '${LaunchdRelay.appJobPrefix}2.2',
+        };
+        Future<String> run(String program, List<String> args) async =>
+            (await Process.run(
+              program,
+              args,
+              environment: env,
+              includeParentEnvironment: false,
+            )).stdout.toString().trim();
+        addTearDown(() => run(tmux, ['kill-server']));
+        addTearDown(
+          () => run('$d/.local/share/jeansh/jeansh-agent', [
+            'stop',
+            '--ws',
+            'w',
+            '--tab',
+            't',
+          ]),
+        );
+        if (server == _Server.outsideTheApp) {
+          await LaunchdTmuxServer().ensure(env);
+        }
+        // What the app of an earlier launch forked: a coalition of its own by
+        // now, and the name of that launch's job.
+        if (server == _Server.leftByAnEarlierRun) {
+          final job = await LaunchdJob.load(
+            launchctl: '/bin/launchctl',
+            uid: await run('/usr/bin/id', ['-u']),
+            kind: 'test-earlier-run',
+            environment: env,
+            jobEnvironment: env,
+            arguments: (_) => [
+              '/bin/sh',
+              '-c',
+              'XPC_SERVICE_NAME=${LaunchdRelay.appJobPrefix}1.1 exec '
+                  "'$tmux' new-session -d -s keep 'sleep 120'",
+            ],
+          );
+          await _until(
+            () async => (await run(tmux, ['list-sessions'])).isNotEmpty,
+            'the earlier run has no tmux server',
+          );
+          await job.remove();
+        } else if (server != _Server.none) {
+          // Forked by this process: in its coalition. A debug run's has no job
+          // name to tell it by, so the coalition alone must.
+          await Process.run(
+            tmux,
+            ['new-session', '-d', '-s', 'keep', 'sleep 120'],
+            environment: {...env, 'XPC_SERVICE_NAME': '0'},
+            includeParentEnvironment: false,
+          );
+        }
+        int? serverPid;
+        if (server != _Server.none) {
+          serverPid = int.parse(
+            await run(tmux, ['display-message', '-p', '#{pid}']),
+          );
+          expect(
+            coalitions(serverPid).$1 == coalitions(pid).$1,
+            server == _Server.inTheApp,
+            reason: 'the server the test means to have',
+          );
+        }
+        final session = await _session(
+          LocalTransport(
+            windows: false,
+            environment: env,
+            relays: LaunchdRelay(
+              launchctl: await _script(
+                '$d/launchctl',
+                'if [ "\$1" = bootstrap ]; then cp "\$3" $d/job.plist; fi\n'
+                    'exec /bin/launchctl "\$@"',
+              ),
             ),
           ),
-        ),
-      );
+        );
 
-      int refused() =>
-          'no launchd job for the relay'.allMatches(appLog.current).length;
-      final before = refused();
-      final answer = await _ask(session, _start);
-      expect(jsonDecode(answer), contains('session_id'), reason: answer);
-      expect(refused(), before);
+        int refused() =>
+            'no launchd job for the relay'.allMatches(appLog.current).length;
+        final before = refused();
+        final keptOut =
+            server == _Server.inTheApp || server == _Server.leftByAnEarlierRun;
+        final answer = await _ask(
+          session,
+          // Asked for by name where it must not be had.
+          _startVia(keptOut ? 'tmux' : null),
+        );
+        expect(jsonDecode(answer), contains('session_id'), reason: answer);
+        expect(refused(), before);
 
-      final meta = jsonDecode(
-        await File('$d/.local/state/jeansh/agents/w/t/meta.json')
-            .readAsString(),
-      ) as Map<String, dynamic>;
-      final (relay, claude) = (meta['pid'] as int, meta['claude_pid'] as int);
-      final (mine, theirs) = (coalitions(pid), coalitions(relay));
-      expect(theirs.$1, isNot(mine.$1), reason: 'resource coalition');
-      expect(theirs.$2, isNot(mine.$2), reason: 'jetsam coalition');
-      expect(coalitions(claude), theirs, reason: 'claude goes with its relay');
-      // It does not answer to whoever asked for it, to macOS privacy.
-      expect(responsible(relay), isNot(responsible(pid)));
-      printOnFailure('relay $relay answers to ${responsible(relay)}');
+        final meta = jsonDecode(
+          await File('$d/.local/state/jeansh/agents/w/t/meta.json')
+              .readAsString(),
+        ) as Map<String, dynamic>;
+        final (relay, claude) = (meta['pid'] as int, meta['claude_pid'] as int);
+        final (mine, theirs) = (coalitions(pid), coalitions(relay));
+        expect(theirs.$1, isNot(mine.$1), reason: 'resource coalition');
+        expect(theirs.$2, isNot(mine.$2), reason: 'jetsam coalition');
+        expect(
+          coalitions(claude),
+          theirs,
+          reason: 'claude goes with its relay',
+        );
+        // It does not answer to whoever asked for it, to macOS privacy.
+        expect(responsible(relay), isNot(responsible(pid)));
 
-      final ps = await Process.run('/bin/ps', [
-        '-Eww',
-        '-o',
-        'command=',
-        '-p',
-        '$relay',
-      ]);
-      expect(ps.stdout, contains('JEANSH_TOKEN=tok-1048'));
-      expect(
-        await File('$d/job.plist').readAsString(),
-        isNot(contains('tok-1048')),
-      );
-      await _until(
-        () async => !(await Process.run('/bin/launchctl', [
-          'list',
-        ])).stdout.toString().contains('sshbox.relay-start.'),
-        'a job is left in launchd',
-      );
-    },
-    timeout: const Timeout(Duration(minutes: 3)),
-    skip: !Platform.isMacOS
-        ? 'coalitions are a Mac thing'
-        : !hasGo()
-        ? 'no go here'
-        : false,
-  );
+        final sessions = server == _Server.none
+            ? ''
+            : await run(tmux, ['list-sessions', '-F', '#{session_name}']);
+        if (server == _Server.outsideTheApp) {
+          expect(sessions, contains('jeansh-relay-w-t'));
+          expect(theirs, coalitions(serverPid!));
+        } else {
+          expect(sessions, isNot(contains('jeansh-relay')));
+          expect(
+            await run('/bin/ps', ['-Eww', '-o', 'command=', '-p', '$relay']),
+            contains('APP_TOKEN=tok-1048'),
+          );
+        }
+        expect(
+          await File('$d/job.plist').readAsString(),
+          isNot(contains('tok-1048')),
+        );
+        await _until(
+          () async => !(await run('/bin/launchctl', [
+            'list',
+          ])).contains('sshbox.relay-start.'),
+          'a job is left in launchd',
+        );
+      },
+      timeout: const Timeout(Duration(minutes: 3)),
+      skip: !Platform.isMacOS
+          ? 'coalitions are a Mac thing'
+          : !hasGo()
+          ? 'no go here'
+          : server != _Server.none && _realTmux() == null
+          ? 'no tmux here'
+          : false,
+    );
+  }
 }

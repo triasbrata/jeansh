@@ -13,6 +13,7 @@ import '../files/local_file_browser.dart';
 import '../files/sftp_file_browser.dart' show SftpFileBrowser;
 import '../models/host_profile.dart';
 import '../telemetry/app_log.dart';
+import 'local_process.dart' show macCoalitions, macEnvironment;
 import 'terminal_session.dart';
 import 'open_command.dart';
 import 'tmux.dart';
@@ -400,7 +401,9 @@ class LaunchdJob {
 /// background process ends an agent in the middle of a turn. The job runs the
 /// helper's own command, which detaches the relay as it always has, inside a
 /// running tmux server or on its own; either way the job is then taken off
-/// launchd and the relay stays.
+/// launchd and the relay stays. A server the app forked itself, as a Jeansh
+/// from before #1042 did, is still the app's background activity, so beside
+/// one the helper is told to start the relay on its own.
 ///
 /// The command and its environment reach the job through a pipe with a name,
 /// and its answer comes back through another: a token in the app's environment
@@ -409,6 +412,7 @@ class LaunchdRelay {
   LaunchdRelay({
     this.launchctl = '/bin/launchctl',
     this.jobWait = const Duration(seconds: 5),
+    this.endsWithApp = _inAppCoalition,
   });
 
   /// The app's one.
@@ -418,6 +422,53 @@ class LaunchdRelay {
 
   /// How long the job is waited for to take its command.
   final Duration jobWait;
+
+  /// Whether macOS would end the tmux server of this pid with the app.
+  final bool Function(int server) endsWithApp;
+
+  /// How macOS names the app's own launchd job, before two numbers that are
+  /// new at every launch. What the app forks has that name in its environment;
+  /// launchd gives what a job of the app's starts another (`0`).
+  static const appJobPrefix = 'application.dev.triasbrata.sshbox.';
+
+  static bool _inAppCoalition(int server) {
+    final mine = macCoalitions(pid), theirs = macCoalitions(server);
+    final environment = macEnvironment(server);
+    // Where the kernel will not say, the server is not trusted with a relay.
+    if (mine == null || theirs == null || environment == null) return true;
+    // A server an earlier run of the app left behind has a coalition of that
+    // run's, not this one's: only its job's name says it is the app's.
+    return mine.$1 == theirs.$1 ||
+        (environment['XPC_SERVICE_NAME'] ?? '').startsWith(appJobPrefix);
+  }
+
+  /// Prints the pid of the tmux server the helper would start a relay in, and
+  /// nothing where none runs: the tmux it finds (`findTmux` in
+  /// agent/launch.go), whose `list-sessions` never starts a server.
+  static const _serverPid =
+      r't=$(command -v tmux) || for p in /opt/homebrew/bin/tmux '
+      r'/usr/local/bin/tmux /usr/bin/tmux; do '
+      r'[ -x "$p" ] && { t=$p; break; }; done; '
+      r'[ -n "$t" ] && "$t" list-sessions -F "#{pid}" 2>/dev/null';
+
+  /// Whether the helper must be kept out of the tmux server that runs.
+  Future<bool> _keptOutOfTmux(Map<String, String> environment) async {
+    try {
+      final asked = await Process.run(
+        '/bin/sh',
+        ['-c', _serverPid],
+        environment: environment,
+        includeParentEnvironment: false,
+      ).timeout(const Duration(seconds: 5));
+      final server = int.tryParse(
+        (asked.stdout as String).split('\n').first.trim(),
+      );
+      return server != null && endsWithApp(server);
+    } on Object catch (error) {
+      appLog.warn('agent: could not ask about the tmux server: $error');
+      return true;
+    }
+  }
 
   /// Told to a `list` or an `attach` the app runs as its own child: a relay
   /// too old to reload, which those replace (see agent/replace.go), is left
@@ -447,6 +498,17 @@ class LaunchdRelay {
     Process? output, input;
     LaunchdJob? job;
     try {
+      final direct = await _keptOutOfTmux(environment);
+      // `--via` wins over the variable, so both say the same.
+      final script = direct
+          ? _script(
+              command.replaceFirst(
+                ' --via ${agentQuote('tmux')}',
+                ' --via ${agentQuote('direct')}',
+              ),
+              {...environment, 'JEANSH_AGENT_VIA': 'direct'},
+            )
+          : _script(command, environment);
       final uid = await Process.run('/usr/bin/id', ['-u']);
       job = await LaunchdJob.load(
         launchctl: launchctl,
@@ -473,7 +535,7 @@ class LaunchdRelay {
           // The writer says nothing; read, so that its pipes are let go.
           unawaited(input!.stdout.drain<void>());
           unawaited(input!.stderr.drain<void>());
-          input!.stdin.write(_script(command, environment));
+          input!.stdin.write(script);
           input!.stdin.close().ignore();
           return ['/bin/sh', '-c', _jobScript, 'sh', dir.path];
         },
