@@ -424,7 +424,8 @@ void main() {
           ),
         );
 
-    test('new files are A, changed ones M, relative to the folder', () async {
+    test('new files are A, changed ones M, deleted ones D, relative to the '
+        'folder', () async {
       write('svc/changed.go', 'one\n');
       write('svc/gone.go', 'one\n');
       write('outside.go', 'one\n');
@@ -443,6 +444,7 @@ void main() {
       expect(await marks('${root.path}/svc'), {
         'changed.go': 'M',
         'added.go': 'A',
+        'gone.go': 'D',
         'deep/untracked.go': 'A',
       });
     });

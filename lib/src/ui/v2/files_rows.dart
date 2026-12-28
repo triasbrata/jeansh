@@ -57,7 +57,7 @@ class _FilesNameFieldState extends State<FilesNameField> {
         .copyWith(fontSize: 13, color: p.text);
     return Padding(
       padding: EdgeInsets.fromLTRB(
-        4 + SidebarRow.indent * widget.depth,
+        4 + SidebarRow.treeIndent * widget.depth,
         1,
         0,
         1,
@@ -180,6 +180,7 @@ class FilesJobRow extends StatelessWidget {
         label: job.name,
         depth: depth,
         touch: touch,
+        tree: SidebarTree.file,
         chevron: SidebarChevron.blank,
         icon: job.upload ? Icons.upload_outlined : Icons.download_outlined,
         iconColor: failure == null ? p.accent : p.red,

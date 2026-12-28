@@ -57,7 +57,7 @@ enum FilesEditKind { newFile, newFolder, rename }
 /// The name field in the tree: a new file or folder in [folder], or [entry]'s
 /// new name.
 class FilesEdit {
-  FilesEdit(this.kind, this.folder, {this.entry})
+  FilesEdit(this.kind, this.folder, {this.entry, this.project = ''})
     : text = TextEditingController(text: entry?.name) {
     // Typing replaces the name and keeps what says which kind of file it is.
     final name = text.text;
@@ -71,6 +71,9 @@ class FilesEdit {
   final FilesEditKind kind;
   final String folder;
   final RemoteEntry? entry;
+
+  /// The project whose row asked, by id.
+  final String project;
   final TextEditingController text;
 
   /// Why the name was not taken, under the field.
@@ -87,6 +90,7 @@ class FilesJob {
     this.zip,
     this.localPath,
     this.replace = false,
+    this.project,
   });
 
   final bool upload;
@@ -101,6 +105,9 @@ class FilesJob {
   /// An upload's file on this device, and whether it may replace one.
   final String? localPath;
   final bool replace;
+
+  /// The project of the row it was asked from; null for the selected one.
+  final String? project;
 
   Transfer? transfer;
 
@@ -117,9 +124,9 @@ class FilesJob {
 /// A project's matching lines: those listed, and how many there were.
 typedef FilesGroup = ({AgentProject project, List<SearchHit> hits, int total});
 
-/// Everything the sidebar's Files mode knows about one workspace: the tree of
-/// the selected project, the name filter and the content search. It outlives
-/// the view, so switching the sidebar's mode loses nothing.
+/// Everything the sidebar's Files mode knows about one workspace: its tree,
+/// one root for each project, the name filter and the content search. It
+/// outlives the view, so switching the sidebar's mode loses nothing.
 class FilesModeController extends ChangeNotifier {
   FilesModeController({
     required this.host,
@@ -148,7 +155,8 @@ class FilesModeController extends ChangeNotifier {
   List<AgentProject> get projects => _projects;
   String get projectId => _projectId;
 
-  /// The selected project: the tree shown is its own.
+  /// The selected project: its root is open, and the header and the toolbar
+  /// act on it.
   AgentProject? get project {
     for (final p in _projects) {
       if (p.id == _projectId) return p;
@@ -194,7 +202,41 @@ class FilesModeController extends ChangeNotifier {
   bool get supported =>
       host.run != null && !RegExp(r'^/[A-Za-z]:').hasMatch(_home ?? '');
 
-  /// Listings by folder, kept across projects, so a project picked again is
+  /// The projects whose root is open: only these are listed and asked git. The
+  /// selected one, and those opened by hand since it was picked.
+  late final Set<String> _open = {?project?.id};
+  bool isOpen(String id) => _open.contains(id);
+
+  /// The workspace's own row, over a tree of several projects.
+  var workspaceOpen = true;
+
+  void toggleWorkspace() {
+    workspaceOpen = !workspaceOpen;
+    _changed();
+  }
+
+  /// Opens a project's root, or shuts it.
+  Future<void> toggleProject(String id) async {
+    if (!_open.remove(id)) _open.add(id);
+    _changed();
+    await open();
+  }
+
+  /// The folder [id]'s root row stands for, asked of the host where the
+  /// project has not been read. Null when the host does not answer.
+  Future<String?> folderOf(String id) async {
+    final project = _projects.where((p) => p.id == id).firstOrNull;
+    if (project == null) return null;
+    try {
+      final home = _home ??= await host.browser().resolveHome();
+      _roots[id] ??= RemotePath.resolve(project.path, home);
+    } on Object {
+      return null;
+    }
+    return rootOf(id);
+  }
+
+  /// Listings by folder, kept across projects, so a project opened again is
   /// on show at once.
   final Map<String, List<RemoteEntry>> _listings = {};
   final Set<String> _expanded = {};
@@ -205,12 +247,13 @@ class FilesModeController extends ChangeNotifier {
   final Map<String, String> _roots = {};
   final Map<String, Map<String, String>> _marks = {};
 
-  /// Where a project's tree hangs while it is not the project's folder, the
-  /// folders it hung from before, and how far down it is scrolled. All kept
-  /// while the window lives, as the v1 drawer kept them for its terminal.
+  /// Where a project's tree hangs while it is not the project's folder, and
+  /// the folders it hung from before. Kept, as is how far down the tree is
+  /// scrolled, while the window lives, as the v1 drawer kept them for its
+  /// terminal.
   final Map<String, String> _moved = {};
   final Map<String, List<String>> _history = {};
-  final Map<String, double> _scrolls = {};
+  double scroll = 0;
 
   /// File names by the folder they were read under, for the filter and the
   /// palette, read the first time they are asked for.
@@ -225,35 +268,38 @@ class FilesModeController extends ChangeNotifier {
   /// The row last tapped, a folder's too: what Type path types.
   String? focused;
 
-  /// The folder the selected project's tree hangs from.
-  String? get root => _rootOf(_projectId);
-  String? _rootOf(String id) => _moved[id] ?? _roots[id];
+  /// The folder the selected project's tree hangs from, and any project's.
+  String? get root => rootOf(_projectId);
+  String? rootOf(String id) => _moved[id] ?? _roots[id];
 
   /// Whether the tree was moved and can go back.
   bool get canGoBack => _history[_projectId]?.isNotEmpty ?? false;
 
-  double get scroll => _scrolls[_projectId] ?? 0;
-  set scroll(double offset) => _scrolls[_projectId] = offset;
-
-  bool get reading => _reading.contains(_projectId);
-  bool get readingFiles => _readingFiles.contains(root);
+  bool get reading => _reading.isNotEmpty;
+  bool get readingFiles => _readingFiles.isNotEmpty;
   FilesFailure? get failure => _failures[_projectId];
-  bool get hasTree => _listings.containsKey(root);
+  FilesFailure? failureOf(String id) => _failures[id];
+  bool get hasTree => isListed(_projectId);
+  bool isListed(String id) => _listings.containsKey(rootOf(id));
+
+  /// Whether [id]'s first listing is on its way.
+  bool isReading(String id) =>
+      _reading.contains(id) && !_listings.containsKey(rootOf(id));
 
   bool isExpanded(String folder) => _expanded.contains(folder);
   bool isLoading(String folder) =>
       _loading.contains(folder) && !_listings.containsKey(folder);
-  String? markOf(String path) {
-    final root = this.root;
+
+  /// Git's letter for [path] in the tree of project [id].
+  String? markOf(String id, String path) {
+    final root = rootOf(id);
     if (root == null || !RemotePath.isWithin(path, root)) return null;
-    return _marks[_projectId]?[path.substring(
-      root == '/' ? 1 : root.length + 1,
-    )];
+    return _marks[id]?[path.substring(root == '/' ? 1 : root.length + 1)];
   }
 
   /// The folder [project]'s tree hangs from, as it is said.
   String shownPath(AgentProject project) =>
-      said(_rootOf(project.id) ?? project.path);
+      said(rootOf(project.id) ?? project.path);
 
   /// [path] from home where it lies under it.
   String said(String path) {
@@ -307,8 +353,11 @@ class FilesModeController extends ChangeNotifier {
   /// Opens the folders down to [path], a search result in the project [id],
   /// so the tree has it on show once the search is left, as v1's drawer did.
   Future<void> reveal(String path, String id) async {
-    final top = _rootOf(id);
+    final top = await folderOf(id);
     if (top == null || !RemotePath.isWithin(path, top)) return;
+    _open.add(id);
+    workspaceOpen = true;
+    unawaited(open());
     final down = [
       for (
         var at = RemotePath.parent(path);
@@ -341,23 +390,28 @@ class FilesModeController extends ChangeNotifier {
     // [folder] would then wait behind.
     final switched = id != _projectId;
     if (switched) {
-      _projectId = id;
-      nameText.clear();
-      selected = focused = null;
-      editing = null;
-      _changed();
-    }
-    final Future<void> hung;
-    if (root != null) {
-      hung = folder == root ? open() : setRoot(folder);
+      _pick(id);
     } else {
-      _moved[id] = folder;
-      _changed();
-      hung = open();
+      _open.add(id);
+      workspaceOpen = true;
     }
-    // After the move: it drops the results, so the search starts after it.
-    if (switched && _oneProject) _rescope();
-    return hung;
+    if (root != null) return folder == root ? open() : setRoot(folder);
+    _moved[id] = folder;
+    _changed();
+    return open();
+  }
+
+  /// [id] is the selected project now: its root open, the others shut.
+  void _pick(String id) {
+    _projectId = id;
+    _open
+      ..clear()
+      ..add(id);
+    workspaceOpen = true;
+    nameText.clear();
+    selected = focused = null;
+    editing = null;
+    _changed();
   }
 
   /// Goes back to the folder the tree hung from before.
@@ -373,9 +427,9 @@ class FilesModeController extends ChangeNotifier {
     } else {
       _moved[id] = folder;
     }
-    // A new list, read from its top. A name filter and the results of a
-    // search belong to the tree they were made against.
-    _scrolls.remove(id);
+    // A name filter and the results of a search belong to the tree they were
+    // made against.
+    scroll = 0;
     nameText.clear();
     editing = null;
     _stop();
@@ -383,12 +437,16 @@ class FilesModeController extends ChangeNotifier {
     _results.clear();
     searchFailure = null;
     _failures.remove(id);
+    _open.add(id);
     _changed();
-    await refresh();
+    if (project case final project?) await _read(project);
   }
 
+  /// Shuts every folder, and every project but the selected one.
   void collapseAll() {
     _expanded.clear();
+    _open.removeWhere((id) => id != project?.id);
+    workspaceOpen = true;
     _changed();
   }
 
@@ -397,19 +455,43 @@ class FilesModeController extends ChangeNotifier {
       ?.where((entry) => entry.path == path)
       .firstOrNull;
 
-  /// Reads the selected project if it has not been yet.
-  Future<void> open() async {
-    if (hasTree || failure != null || reading) return;
-    await refresh();
+  /// Reads the open projects that have not been yet.
+  Future<void> open() => _readAll([
+    for (final p in _projects)
+      if (isOpen(p.id) &&
+          !_listings.containsKey(rootOf(p.id)) &&
+          !_failures.containsKey(p.id))
+        p,
+  ]);
+
+  /// Reads the open projects again, the tree staying on show meanwhile. A shut
+  /// one is read when it is next opened.
+  Future<void> refresh() async {
+    _files.clear();
+    for (final p in _projects) {
+      if (isOpen(p.id)) continue;
+      _listings.remove(rootOf(p.id));
+      _failures.remove(p.id);
+    }
+    await _readAll([
+      for (final p in _projects)
+        if (isOpen(p.id)) p,
+    ]);
+    await _readFilterNames();
   }
 
-  /// Reads the selected project again, the tree staying on show meanwhile.
-  Future<void> refresh() async {
-    final project = this.project;
-    if (project == null || host.run == null) return;
+  /// A few at a time, as a search: a project's error stays its own.
+  Future<void> _readAll(List<AgentProject> projects) async {
+    for (var i = 0; i < projects.length; i += parallel) {
+      await Future.wait(projects.skip(i).take(parallel).map(_read));
+    }
+  }
+
+  Future<void> _read(AgentProject project) async {
+    if (host.run == null) return;
     final id = project.id;
     if (!_reading.add(id)) return;
-    _files.remove(_rootOf(id));
+    _files.remove(rootOf(id));
     _files.remove(_roots[id]);
     _failures.remove(id);
     _changed();
@@ -419,7 +501,7 @@ class FilesModeController extends ChangeNotifier {
       final home = _home ??= await browser.resolveHome();
       if (!supported) return;
       _roots[id] = RemotePath.resolve(project.path, home);
-      final root = read = _rootOf(id)!;
+      final root = read = rootOf(id)!;
       _listings[root] = await browser.list(root);
       _drop(false);
       _changed();
@@ -430,19 +512,15 @@ class FilesModeController extends ChangeNotifier {
           if (folder != root && RemotePath.isWithin(folder, root))
             _list(folder, project),
       ]);
-      if (nameText.text.isNotEmpty && id == _projectId) await _readFiles(root);
     } on Object catch (error) {
       // Not of a folder the tree has since left.
-      if (read == null || read == _rootOf(id)) _fail(id, project, error);
+      if (read == null || read == rootOf(id)) _fail(id, project, error);
     } finally {
       _reading.remove(id);
       _changed();
       // Moved while this was reading: the new folder is still to be read.
-      if (!_disposed &&
-          read != null &&
-          read != _rootOf(id) &&
-          id == _projectId) {
-        unawaited(refresh());
+      if (!_disposed && read != null && read != rootOf(id) && isOpen(id)) {
+        unawaited(_read(project));
       }
     }
   }
@@ -461,7 +539,7 @@ class FilesModeController extends ChangeNotifier {
   void _fail(String id, AgentProject project, Object? error) {
     final gone = error == null || !host.isConnected();
     if (gone) _drop(true);
-    _listings.remove(_rootOf(id));
+    _listings.remove(rootOf(id));
     _failures[id] = (
       title: 'Could not read ${shownPath(project)}',
       detail: gone
@@ -471,7 +549,7 @@ class FilesModeController extends ChangeNotifier {
     );
   }
 
-  /// Connects again where the connection went, then reads the folder.
+  /// Connects again where the connection went, then reads what is open.
   Future<void> retry() async {
     if (!host.isConnected()) await host.reconnect();
     await refresh();
@@ -507,13 +585,16 @@ class FilesModeController extends ChangeNotifier {
   }
 
   /// Opens a folder, or shuts it.
-  Future<void> toggle(String folder) async {
+  Future<void> toggle(String folder, [String? id]) async {
     if (_expanded.remove(folder)) {
       _changed();
       return;
     }
     _expanded.add(folder);
-    await _list(folder, project);
+    await _list(
+      folder,
+      _projects.where((p) => p.id == (id ?? _projectId)).firstOrNull,
+    );
   }
 
   /// Whether all that [folder] holds is hidden by the dotfiles toggle.
@@ -521,11 +602,38 @@ class FilesModeController extends ChangeNotifier {
       (_listings[folder]?.isNotEmpty ?? false) &&
       _listings[folder]!.every((entry) => entry.isHidden);
 
-  /// The tree as its lines, dotfiles only where [dotfiles] says.
-  List<FilesRow> rows({required bool dotfiles}) {
+  /// [folder]'s listing with the files git says were deleted from it put back
+  /// by name, so that they can be seen.
+  List<RemoteEntry> _withDeleted(String id, String folder) {
+    final listed = _listings[folder] ?? const <RemoteEntry>[];
+    final root = rootOf(id);
+    final names = {for (final entry in listed) entry.name};
+    final gone = [
+      for (final MapEntry(key: path, value: mark)
+          in (_marks[id] ?? const <String, String>{}).entries)
+        if (mark == 'D' &&
+            root != null &&
+            RemotePath.parent(RemotePath.join(root, path)) == folder &&
+            !names.contains(RemotePath.basename(path)))
+          RemoteEntry(
+            name: RemotePath.basename(path),
+            path: RemotePath.join(root, path),
+            kind: RemoteEntryKind.file,
+          ),
+    ];
+    if (gone.isEmpty || !_listings.containsKey(folder)) return listed;
+    final files = [...listed.where((e) => !e.isTraversable), ...gone]
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    return [...listed.where((e) => e.isTraversable), ...files];
+  }
+
+  /// The tree of project [id] as its lines, dotfiles only where [dotfiles]
+  /// says.
+  List<FilesRow> rows({required bool dotfiles, String? id}) {
+    final project = id ?? _projectId;
     final rows = <FilesRow>[];
     void walk(String folder, int depth) {
-      for (final entry in _listings[folder] ?? const <RemoteEntry>[]) {
+      for (final entry in _withDeleted(project, folder)) {
         if (entry.isHidden && !dotfiles) continue;
         rows.add((
           entry: entry,
@@ -557,7 +665,7 @@ class FilesModeController extends ChangeNotifier {
       }
     }
 
-    final root = this.root;
+    final root = rootOf(project);
     if (root != null) walk(root, 0);
     return rows;
   }
@@ -567,20 +675,33 @@ class FilesModeController extends ChangeNotifier {
   /// The name field on show, if any.
   FilesEdit? editing;
 
-  /// Opens the field for a new file or folder in [folder].
-  Future<void> startNew(FilesEditKind kind, String folder) async {
+  /// Opens the field for a new file or folder in [folder] of project [id],
+  /// the selected one without it.
+  Future<void> startNew(FilesEditKind kind, String folder, [String? id]) async {
+    id ??= _projectId;
     // A filtered tree could leave the field, or what it makes, out of sight.
     nameText.clear();
-    editing = FilesEdit(kind, folder);
+    editing = FilesEdit(kind, folder, project: id);
     _changed();
-    if (folder != root && !_expanded.contains(folder)) await toggle(folder);
+    await _showFolder(folder, id);
   }
 
-  void startRename(RemoteEntry entry) {
+  /// Opens [folder] and the root of project [id] that holds it, so that what
+  /// happens there is seen.
+  Future<void> _showFolder(String folder, String id) async {
+    workspaceOpen = true;
+    if (!isOpen(id)) await toggleProject(id);
+    if (folder != rootOf(id) && !_expanded.contains(folder)) {
+      await toggle(folder, id);
+    }
+  }
+
+  void startRename(RemoteEntry entry, [String? id]) {
     editing = FilesEdit(
       FilesEditKind.rename,
       RemotePath.parent(entry.path),
       entry: entry,
+      project: id ?? _projectId,
     );
     _changed();
   }
@@ -641,7 +762,7 @@ class FilesModeController extends ChangeNotifier {
       }
       if (editing == edit) editing = null;
       selected = focused = target;
-      await reload(edit.folder);
+      await reload(edit.folder, edit.project);
       return target;
     } on FileBrowserException catch (error) {
       edit.error = error.message;
@@ -677,7 +798,7 @@ class FilesModeController extends ChangeNotifier {
 
   /// Removes [entry] from the host, a folder with everything in it. Answers
   /// with why not, or null once it is gone.
-  Future<String?> delete(RemoteEntry entry) async {
+  Future<String?> delete(RemoteEntry entry, [String? id]) async {
     appLog.add('action files delete');
     try {
       await host.browser().delete(
@@ -695,20 +816,21 @@ class FilesModeController extends ChangeNotifier {
     if (focused case final at? when RemotePath.isWithin(at, entry.path)) {
       focused = null;
     }
-    await reload(RemotePath.parent(entry.path));
+    await reload(RemotePath.parent(entry.path), id);
     return null;
   }
 
-  /// Reads [folder] again after something in it changed, with the file names
-  /// and git's marks.
-  Future<void> reload(String folder) async {
+  /// Reads [folder] of project [id] again after something in it changed, with
+  /// the file names and git's marks.
+  Future<void> reload(String folder, [String? id]) async {
     if (_disposed) return;
+    id ??= _projectId;
     _files.clear();
-    await _list(folder, project);
-    final root = this.root;
+    await _list(folder, _projects.where((p) => p.id == id).firstOrNull);
+    final root = rootOf(id);
     if (root == null) return;
-    await _readMarks(_projectId, root);
-    if (nameText.text.isNotEmpty) await _readFiles(root);
+    await _readMarks(id, root);
+    await _readFilterNames();
   }
 
   // --- uploads and downloads ------------------------------------------
@@ -764,9 +886,8 @@ class FilesModeController extends ChangeNotifier {
       ..failure = null
       ..cancelAsked = false;
     final folder = job.anchor;
-    if (folder != root && !_expanded.contains(folder)) {
-      unawaited(toggle(folder));
-    }
+    final id = job.project ?? _projectId;
+    unawaited(_showFolder(folder, id));
     try {
       await transfers.run(
         name: job.name,
@@ -788,7 +909,7 @@ class FilesModeController extends ChangeNotifier {
     }
     final arrived = job.transfer?.state == TransferState.done;
     settle(job);
-    if (arrived) await reload(folder);
+    if (arrived) await reload(folder, id);
     return arrived;
   }
 
@@ -796,7 +917,18 @@ class FilesModeController extends ChangeNotifier {
 
   void filterNames(String text) {
     _changed();
-    if (text.isNotEmpty) unawaited(_readFiles(root));
+    unawaited(_readFilterNames());
+  }
+
+  /// While a name is typed, the file names of every project's tree.
+  Future<void> _readFilterNames() async {
+    for (var i = 0; i < _projects.length; i += parallel) {
+      if (nameText.text.isEmpty || host.run == null) return;
+      await Future.wait([
+        for (final p in _projects.skip(i).take(parallel))
+          _readNamesOf(p, moved: true),
+      ]);
+    }
   }
 
   Future<void> _readFiles(String? folder) async {
@@ -830,17 +962,11 @@ class FilesModeController extends ChangeNotifier {
     }
   }
 
-  Future<void> _readNamesOf(AgentProject project) async {
-    if (!_roots.containsKey(project.id)) {
-      try {
-        final home = _home ??= await host.browser().resolveHome();
-        _roots[project.id] = RemotePath.resolve(project.path, home);
-      } on Object {
-        // Not connected: there is nothing to name.
-        return;
-      }
-    }
-    await _readFiles(_roots[project.id]);
+  /// The names under [project]'s folder, or where its tree hangs when [moved].
+  Future<void> _readNamesOf(AgentProject project, {bool moved = false}) async {
+    // Not connected: there is nothing to name.
+    if (await folderOf(project.id) == null) return;
+    await _readFiles(moved ? rootOf(project.id) : _roots[project.id]);
   }
 
   /// Every file whose name is read, each with its project, its full path and
@@ -883,13 +1009,14 @@ class FilesModeController extends ChangeNotifier {
     }
   }
 
-  /// The tree narrowed to the files and folders whose name holds what is typed,
-  /// under the folders leading to them, and how many there are of each. Null
-  /// while the names are not read.
+  /// The tree of project [id] narrowed to the files and folders whose name
+  /// holds what is typed, under the folders leading to them, and how many
+  /// there are of each. Null while the names are not read.
   ({List<FilesRow> rows, int count, int folders})? filtered({
     required bool dotfiles,
+    String? id,
   }) {
-    final root = this.root;
+    final root = rootOf(id ?? _projectId);
     final files = _files[root];
     if (files == null || root == null) return null;
     final needle = nameText.text.toLowerCase();
@@ -1038,33 +1165,6 @@ class FilesModeController extends ChangeNotifier {
     }
   }
 
-  var _oneProject = false;
-
-  /// Whether a search keeps to the selected project: the phone's, whose scope
-  /// line names that one. The desktop's covers the workspace.
-  bool get oneProject => _oneProject;
-  set oneProject(bool one) {
-    if (one == _oneProject) return;
-    _oneProject = one;
-    _rescope();
-  }
-
-  /// The projects a search looks in.
-  List<AgentProject> get searchedProjects =>
-      _oneProject ? [?project] : _projects;
-
-  /// What is searched changed: the results are of somewhere else.
-  void _rescope() {
-    _wait?.cancel();
-    _stop();
-    searched = '';
-    _results.clear();
-    searchFailure = null;
-    selectedHit = null;
-    _changed();
-    if (_mode == FilesSearchMode.content) _searchDropped();
-  }
-
   /// Searches for what is in the box once typing pauses.
   void searchTyped() {
     _wait?.cancel();
@@ -1100,8 +1200,8 @@ class FilesModeController extends ChangeNotifier {
     _changed();
   }
 
-  /// Searches [searchedProjects] for what is in the box, each one's matches
-  /// shown as they come.
+  /// Searches every project for what is in the box, each one's matches shown
+  /// as they come.
   Future<void> search() async {
     _wait?.cancel();
     final query = contentText.text;
@@ -1114,7 +1214,7 @@ class FilesModeController extends ChangeNotifier {
     selectedHit = null;
     _results.clear();
     _folded.clear();
-    final queue = [...searchedProjects];
+    final queue = [..._projects];
     _pending.addAll(queue.map((p) => p.id));
     _changed();
 
@@ -1187,16 +1287,11 @@ class FilesModeController extends ChangeNotifier {
 
   // --- what the shell changes -----------------------------------------
 
-  /// Shows another project's tree.
+  /// Selects another project, opening its root and shutting the others.
   void selectProject(String id) {
     if (id == _projectId) return;
-    _projectId = id;
-    nameText.clear();
-    selected = focused = null;
-    editing = null;
-    _changed();
+    _pick(id);
     unawaited(open());
-    if (_oneProject) _rescope();
   }
 
   /// The workspace's projects as they are now.
@@ -1211,7 +1306,8 @@ class FilesModeController extends ChangeNotifier {
         _roots.remove(old.id);
         _moved.remove(old.id);
         _history.remove(old.id);
-        _scrolls.remove(old.id);
+        _failures.remove(old.id);
+        scroll = 0;
       }
     }
     _projects = projects;

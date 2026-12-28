@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../agent/workspace.dart';
 import '../../files/file_browser.dart';
 import '../../files/project_search.dart' show searchCap;
 import '../../telemetry/app_log.dart';
@@ -28,9 +29,9 @@ import 'sidebar_row.dart';
 
 export 'files_controller.dart';
 
-/// The sidebar's Files mode: the selected project's tree on the host, a
-/// filter on its file names, and a content search: through every project of the
-/// workspace, or on a phone the one its scope line names.
+/// The sidebar's Files mode: one tree for the workspace on the host, a root
+/// for each project (with one project, that root alone), a filter on the file
+/// names and a content search, both through every project.
 ///
 /// It draws no padding of its own at the sides: the sidebar gives its mode
 /// body that. The controller holds all of its state, so it may be built and
@@ -116,9 +117,7 @@ class _FilesModeState extends State<FilesMode> {
       ..addListener(_redraw);
     // After the frame: the first read tells its listeners at once.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      _files.oneProject = widget.phone;
-      unawaited(_files.open());
+      if (mounted) unawaited(_files.open());
     });
   }
 
@@ -133,15 +132,7 @@ class _FilesModeState extends State<FilesMode> {
   @override
   void didUpdateWidget(FilesMode oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller == widget.controller) {
-      if (oldWidget.phone != widget.phone) {
-        // After the frame: it tells its listeners at once.
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _files.oneProject = widget.phone;
-        });
-      }
-      return;
-    }
+    if (oldWidget.controller == widget.controller) return;
     _changes.removeListener(_redraw);
     _listen();
   }
@@ -161,6 +152,17 @@ class _FilesModeState extends State<FilesMode> {
         color: color ?? _p.text,
         fontWeight: weight,
       );
+
+  /// Whether the projects hang under a row of the workspace's own.
+  bool get _many => _files.projects.length > 1;
+
+  /// What the box, the counts and "No files match" say is searched. Null with
+  /// no workspace, where the tree is a terminal's folder.
+  String? get _scope => _files.loose
+      ? null
+      : _many
+      ? _files.workspaceName
+      : _files.project?.name;
 
   @override
   Widget build(BuildContext context) {
@@ -268,7 +270,11 @@ class _FilesModeState extends State<FilesMode> {
                 contentPadding: EdgeInsets.zero,
                 // A size under the typed text, so "Filter files" fits beside
                 // the switch in a mono UI font.
-                hintText: names ? 'Filter files' : 'Search',
+                hintText: switch (_scope) {
+                  final scope? => 'Search in $scope',
+                  null => names ? 'Filter files' : 'Search',
+                },
+                hintMaxLines: 1,
                 hintStyle: _text(12, color: _p.dim),
               ),
             ),
@@ -402,6 +408,7 @@ class _FilesModeState extends State<FilesMode> {
                       container: true,
                       button: true,
                       child: InkWell(
+                        key: const ValueKey('files-picker'),
                         onTap: () => unawaited(_pickProject(button)),
                         child: _touch(
                           Row(
@@ -613,7 +620,7 @@ class _FilesModeState extends State<FilesMode> {
     final dotfiles = showDotfiles.value;
     logTap(context, 'Tree actions', 'button');
     await _menu(Offset.zero, title: project, [
-      ..._newEntries(root),
+      ..._newEntries(root, _files.project!.id),
       if (html != null)
         _item(
           Icons.open_in_browser,
@@ -691,9 +698,17 @@ class _FilesModeState extends State<FilesMode> {
     return true;
   }
 
-  /// Hangs the tree from [folder], the shell with it where it follows.
-  Future<void> _setRoot(String folder) =>
-      _moved((files) => files.setRoot(folder));
+  /// Hangs the selected project's tree from [folder], the shell with it where
+  /// it follows. A folder of [project]'s selects that one first: the header's
+  /// path and ‹ are the selected project's.
+  Future<void> _setRoot(String folder, [String? project]) {
+    if (project != null && project != _files.projectId) {
+      _files.selectProject(project);
+      widget.onSelectProject?.call(project);
+      return _moved((files) => files.hangAt(project, folder));
+    }
+    return _moved((files) => files.setRoot(folder));
+  }
 
   Future<void> _goBack() => _moved((files) => files.back());
 
@@ -787,14 +802,16 @@ class _FilesModeState extends State<FilesMode> {
 
   Widget _tree() {
     final failure = _files.failure;
-    if (failure != null) {
+    // The connection gone is the whole tree's trouble. A folder that cannot
+    // be read is its own root's, said under it.
+    if (failure != null && (_files.loose || _files.hostDropped.value)) {
       return _list([_failureCard(failure, _files.retry)]);
     }
     final project = _files.project;
     if (project == null) {
       return _list([_note('This workspace has no project.')]);
     }
-    if (!_files.hasTree) {
+    if (_files.loose && !_files.hasTree) {
       return _list([
         _busy('Reading ${_files.shownPath(project)}…'),
         for (final width in const [150.0, 110.0, 130.0, 90.0, 120.0])
@@ -810,14 +827,12 @@ class _FilesModeState extends State<FilesMode> {
           ),
       ]);
     }
-    // Empty space is the project's folder.
+    // Empty space is the selected project's folder.
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
       onSecondaryTapUp: (d) => unawaited(_rootMenu(d.globalPosition)),
       onLongPressStart: (d) => unawaited(_rootMenu(d.globalPosition)),
-      child: _files.nameText.text.isNotEmpty
-          ? _filtered(_files.loose ? _files.shownPath(project) : project.name)
-          : _whole(),
+      child: _files.nameText.text.isNotEmpty ? _filtered(project) : _whole(),
     );
   }
 
@@ -825,23 +840,104 @@ class _FilesModeState extends State<FilesMode> {
       'Only dotfiles here. Show them with the dotfiles toggle.';
 
   Widget _whole() {
-    final root = _files.root!;
-    final rows = _treeRows(
-      _files.rows(dotfiles: showDotfiles.value),
-      filtering: false,
-    );
-    if (rows.isEmpty) {
-      final hidden = !showDotfiles.value && _files.onlyDotfiles(root);
-      return _list([_note(hidden ? _onlyDotfiles : 'This folder is empty')]);
-    }
-    // A new folder, or another project's, is a new list.
+    final many = _many;
     return _TreeList(
-      key: ValueKey('tree-$root'),
+      // With no workspace a new folder is a new list, read from its top.
+      key: ValueKey(_files.loose ? 'tree-${_files.root}' : 'tree'),
       files: _files,
-      rows: rows,
-      rowHeight: widget.phone ? SidebarRow.touchHeight : SidebarRow.minHeight,
+      rows: [
+        if (many) _workspaceRow(open: _files.workspaceOpen),
+        if (!many || _files.workspaceOpen)
+          for (final project in _files.projects) ..._projectTree(project),
+      ],
+      rowHeight: widget.phone ? SidebarRow.touchHeight : SidebarRow.treeHeight,
     );
   }
+
+  /// [project]'s root row, and under it what it holds while it is open. With
+  /// no workspace there is no root row: the header names the folder.
+  List<Widget> _projectTree(AgentProject project) {
+    if (_files.loose) return _contents(project, 0);
+    final depth = _many ? 1 : 0;
+    final open = _files.isOpen(project.id);
+    return [
+      _projectRow(
+        project,
+        depth,
+        chevron: !open
+            ? SidebarChevron.closed
+            : _files.isReading(project.id)
+            ? SidebarChevron.loading
+            : SidebarChevron.open,
+        onTap: () {
+          final root = _files.rootOf(project.id);
+          if (root != null) _follow(root);
+          unawaited(_files.toggleProject(project.id));
+        },
+      ),
+      if (open) ..._contents(project, depth + 1),
+    ];
+  }
+
+  /// What is under [project]'s root, or why that could not be read.
+  List<Widget> _contents(AgentProject project, int depth) {
+    final failure = _files.failureOf(project.id);
+    if (failure != null) {
+      return [
+        Padding(
+          padding: EdgeInsets.only(left: SidebarRow.treeIndent * depth),
+          child: _failureCard(failure, _files.retry),
+        ),
+      ];
+    }
+    final rows = _files.rows(dotfiles: showDotfiles.value, id: project.id);
+    final root = _files.rootOf(project.id);
+    if (rows.isEmpty && root != null && _files.isListed(project.id)) {
+      rows.add((
+        entry: null,
+        depth: 0,
+        unreadable: false,
+        hidden: !showDotfiles.value && _files.onlyDotfiles(root),
+      ));
+    }
+    return _treeRows(rows, project, depth, filtering: false);
+  }
+
+  Widget _workspaceRow({required bool open, bool filtering = false}) =>
+      GestureDetector(
+        key: const ValueKey('files-workspace'),
+        // Nothing of its own, and not the selected project's menu either.
+        onSecondaryTapUp: (_) {},
+        onLongPressStart: (_) {},
+        child: SidebarRow(
+          touch: widget.phone,
+          label: _files.workspaceName,
+          tree: SidebarTree.folder,
+          chevron: open ? SidebarChevron.open : SidebarChevron.closed,
+          logName: 'Workspace folder',
+          onTap: filtering ? null : _files.toggleWorkspace,
+        ),
+      );
+
+  Widget _projectRow(
+    AgentProject project,
+    int depth, {
+    required SidebarChevron chevron,
+    VoidCallback? onTap,
+  }) => GestureDetector(
+    key: ValueKey('files-project-${project.id}'),
+    onSecondaryTapUp: (d) => unawaited(_projectMenu(project, d.globalPosition)),
+    onLongPressStart: (d) => unawaited(_projectMenu(project, d.globalPosition)),
+    child: SidebarRow(
+      touch: widget.phone,
+      label: project.name,
+      depth: depth,
+      tree: SidebarTree.folder,
+      chevron: chevron,
+      logName: 'Project folder',
+      onTap: onTap,
+    ),
+  );
 
   Widget _lines(List<Widget> rows) => ListView.builder(
     padding: EdgeInsets.zero,
@@ -849,11 +945,17 @@ class _FilesModeState extends State<FilesMode> {
     itemBuilder: (context, i) => rows[i],
   );
 
-  /// The tree's rows, with the name field and the transfers where they
-  /// belong.
-  List<Widget> _treeRows(List<FilesRow> rows, {required bool filtering}) {
-    final root = _files.root!;
-    final edit = _files.editing;
+  /// [project]'s rows, [base] steps in, with the name field and the transfers
+  /// where they belong.
+  List<Widget> _treeRows(
+    List<FilesRow> rows,
+    AgentProject project,
+    int base, {
+    required bool filtering,
+  }) {
+    final root = _files.rootOf(project.id);
+    if (root == null) return const [];
+    final edit = _files.editing?.project == project.id ? _files.editing : null;
     final out = <Widget>[];
     // The depth at which "This folder is empty" would now be untrue.
     int? filled;
@@ -871,27 +973,32 @@ class _FilesModeState extends State<FilesMode> {
       if (out.length > before) filled = depth;
     }
 
-    inside(root, 0);
+    void transfers(String path, int depth) {
+      for (final job in _files.jobs) {
+        if (!job.upload && job.anchor == path) out.add(_jobRow(job, depth));
+      }
+    }
+
+    // A project's own folder downloads from its root row, just above.
+    if (base > 0) transfers(root, base - 1);
+    inside(root, base);
     for (final row in rows) {
       final entry = row.entry;
+      final depth = base + row.depth;
       if (entry == null) {
-        if (row.unreadable || row.depth != filled) {
-          out.add(_row(row, filtering: filtering));
+        if (row.unreadable || depth != filled) {
+          out.add(_row(row, project, depth, filtering: filtering));
         }
         continue;
       }
       out.add(
         edit != null && edit.entry?.path == entry.path
-            ? _nameField(edit, row.depth)
-            : _row(row, filtering: filtering),
+            ? _nameField(edit, depth)
+            : _row(row, project, depth, filtering: filtering),
       );
-      for (final job in _files.jobs) {
-        if (!job.upload && job.anchor == entry.path) {
-          out.add(_jobRow(job, row.depth));
-        }
-      }
+      transfers(entry.path, depth);
       if (entry.isTraversable && (filtering || _files.isExpanded(entry.path))) {
-        inside(entry.path, row.depth + 1);
+        inside(entry.path, depth + 1);
       }
     }
     return out;
@@ -936,20 +1043,45 @@ class _FilesModeState extends State<FilesMode> {
     }
   }
 
-  Widget _filtered(String projectName) {
+  Widget _filtered(AgentProject selected) {
     final needle = _files.nameText.text;
-    final found = _files.filtered(dotfiles: showDotfiles.value);
-    if (found == null) {
+    final scope = _scope ?? _files.shownPath(selected);
+    final rows = <Widget>[];
+    var count = 0;
+    var folders = 0;
+    var read = false;
+    for (final project in _files.projects) {
+      final found = _files.filtered(
+        dotfiles: showDotfiles.value,
+        id: project.id,
+      );
+      if (found == null) continue;
+      read = true;
+      if (found.rows.isEmpty) continue;
+      count += found.count;
+      folders += found.folders;
+      final depth = _many ? 1 : 0;
+      if (!_files.loose) {
+        rows.add(_projectRow(project, depth, chevron: SidebarChevron.open));
+      }
+      rows.addAll(
+        _treeRows(
+          found.rows,
+          project,
+          _files.loose ? 0 : depth + 1,
+          filtering: true,
+        ),
+      );
+    }
+    if (count + folders == 0) {
       return _list([
         if (_files.readingFiles)
           _busy('Reading file names…')
+        else if (!read)
+          _note('The file names could not be read.')
         else
-          _note('The file names could not be read.'),
+          _note("No files match '$needle' in $scope"),
       ]);
-    }
-    final (:rows, :count, :folders) = found;
-    if (count + folders == 0) {
-      return _list([_note("No files match '$needle' in $projectName")]);
     }
     final said = [
       if (count > 0) '$count ${count == 1 ? 'file' : 'files'}',
@@ -957,17 +1089,24 @@ class _FilesModeState extends State<FilesMode> {
     ].join(' and ');
     final verb = count + folders == 1 ? 'matches' : 'match';
     return _lines([
-      ..._treeRows(rows, filtering: true),
-      _note("$said $verb '$needle' in $projectName"),
+      if (_many) _workspaceRow(open: true, filtering: true),
+      ...rows,
+      if (_files.readingFiles) _busy('Reading file names…'),
+      _note("$said $verb '$needle' in $scope"),
     ]);
   }
 
-  Widget _row(FilesRow row, {required bool filtering}) {
+  Widget _row(
+    FilesRow row,
+    AgentProject project,
+    int depth, {
+    required bool filtering,
+  }) {
     final entry = row.entry;
     if (entry == null) {
       return Padding(
         padding: EdgeInsets.only(
-          left: SidebarRow.indent * row.depth + 18,
+          left: SidebarRow.treeIndent * depth + 18,
           top: 4,
           bottom: 4,
         ),
@@ -982,11 +1121,20 @@ class _FilesModeState extends State<FilesMode> {
       );
     }
     final folder = entry.isTraversable;
-    final mark = _files.markOf(entry.path);
+    final git = switch (_files.markOf(project.id, entry.path)) {
+      'M' => SidebarGit.modified,
+      'A' => SidebarGit.added,
+      'D' => SidebarGit.deleted,
+      _ => null,
+    };
+    // Deleted in git and not on the host: a name, with nothing to open.
+    final gone =
+        git == SidebarGit.deleted && _files.entryAt(entry.path) == null;
     final line = SidebarRow(
       touch: widget.phone,
       label: entry.name,
-      depth: row.depth,
+      depth: depth,
+      tree: folder ? SidebarTree.folder : SidebarTree.file,
       chevron: !folder
           ? SidebarChevron.blank
           : filtering
@@ -997,8 +1145,7 @@ class _FilesModeState extends State<FilesMode> {
                 : SidebarChevron.open)
           : SidebarChevron.closed,
       icon: folder ? Icons.folder_outlined : Icons.insert_drive_file_outlined,
-      mark: mark,
-      markColor: mark == 'A' ? _p.green : _p.yellow,
+      git: git,
       selected: _menuFor != null
           ? entry.path == _menuFor
           : folder
@@ -1006,12 +1153,16 @@ class _FilesModeState extends State<FilesMode> {
           : entry.path == (widget.activePath ?? _files.selected),
       logName: folder ? 'Folder' : 'File',
       // A filtered tree is every match, all open.
-      onTap: folder && filtering ? null : () => _openEntry(entry),
+      onTap: gone || (folder && filtering)
+          ? null
+          : () => _openEntry(entry, project),
     );
+    void menu(Offset at) =>
+        unawaited(gone ? _goneMenu(entry, at) : _entryMenu(entry, project, at));
     return GestureDetector(
       key: ValueKey(entry.path),
-      onSecondaryTapUp: (d) => unawaited(_entryMenu(entry, d.globalPosition)),
-      onLongPressStart: (d) => unawaited(_entryMenu(entry, d.globalPosition)),
+      onSecondaryTapUp: (d) => menu(d.globalPosition),
+      onLongPressStart: (d) => menu(d.globalPosition),
       child: line,
     );
   }
@@ -1048,18 +1199,26 @@ class _FilesModeState extends State<FilesMode> {
     }
   }
 
-  /// What can be made in [folder].
-  List<TuiMenuEntry<VoidCallback>> _newEntries(String folder) => [
+  /// What can be made in [folder] of [project].
+  List<TuiMenuEntry<VoidCallback>> _newEntries(
+    String folder,
+    String project,
+  ) => [
     _item(
       Icons.insert_drive_file_outlined,
       'New file…',
-      _inTree(() => unawaited(_files.startNew(FilesEditKind.newFile, folder))),
+      _inTree(
+        () =>
+            unawaited(_files.startNew(FilesEditKind.newFile, folder, project)),
+      ),
     ),
     _item(
       Icons.folder_outlined,
       'New folder…',
       _inTree(
-        () => unawaited(_files.startNew(FilesEditKind.newFolder, folder)),
+        () => unawaited(
+          _files.startNew(FilesEditKind.newFolder, folder, project),
+        ),
       ),
     ),
     _item(
@@ -1067,7 +1226,13 @@ class _FilesModeState extends State<FilesMode> {
       'Upload here…',
       _inTree(
         () => unawaited(
-          pickAndUpload(context, _files, folder, sheet: widget.phone),
+          pickAndUpload(
+            context,
+            _files,
+            folder,
+            project: project,
+            sheet: widget.phone,
+          ),
         ),
       ),
     ),
@@ -1084,9 +1249,74 @@ class _FilesModeState extends State<FilesMode> {
     final root = _files.root;
     if (root == null) return;
     await _menu(at, title: _files.said(root), [
-      ..._newEntries(root),
+      ..._newEntries(root, _files.project!.id),
       ..._shellEntries(root),
     ]);
+  }
+
+  /// A project's root row: everything a folder's has but what would rename,
+  /// delete or re-root the project.
+  Future<void> _projectMenu(AgentProject project, Offset at) async {
+    final root = await _files.folderOf(project.id);
+    if (root == null || !mounted) return;
+    await _menu(at, title: project.name, [
+      ..._newEntries(root, project.id),
+      const TuiMenuDivider(),
+      ..._folderDownloads(root, project.name, project.id),
+      ..._shellEntries(root),
+      _copyPath(root),
+    ]);
+  }
+
+  /// A deleted file's: its path is all there is left of it.
+  Future<void> _goneMenu(RemoteEntry entry, Offset at) =>
+      _menu(at, title: entry.name, [_copyPath(entry.path)]);
+
+  TuiMenuItem<VoidCallback> _copyPath(String path) =>
+      _item(Icons.copy_outlined, 'Copy path', () {
+        unawaited(Clipboard.setData(ClipboardData(text: path)));
+        showToast(context, 'Path copied', type: TuiToastType.success);
+      });
+
+  void _download(String path, String name, String project, {bool? zip}) =>
+      unawaited(
+        runDownload(
+          context,
+          _files,
+          FilesJob(
+            upload: false,
+            anchor: path,
+            name: name,
+            zip: zip,
+            project: project,
+          ),
+          sheet: widget.phone,
+        ),
+      );
+
+  /// A folder's download entries, and the line under them.
+  List<TuiMenuEntry<VoidCallback>> _folderDownloads(
+    String path,
+    String name,
+    String project,
+  ) {
+    final zip = canArchive(_files.host.browser());
+    if (!zip && !desktopDownloads) return const [];
+    return [
+      if (zip)
+        _item(
+          Icons.folder_zip_outlined,
+          'Download as zip',
+          () => _download(path, name, project, zip: true),
+        ),
+      if (desktopDownloads)
+        _item(
+          Icons.download_outlined,
+          'Download folder',
+          () => _download(path, name, project, zip: false),
+        ),
+      const TuiMenuDivider(),
+    ];
   }
 
   /// What takes [path] to a shell.
@@ -1109,7 +1339,11 @@ class _FilesModeState extends State<FilesMode> {
 
   /// A file's or a folder's menu: what the design draws, then what the file
   /// drawer has besides.
-  Future<void> _entryMenu(RemoteEntry entry, Offset at) async {
+  Future<void> _entryMenu(
+    RemoteEntry entry,
+    AgentProject project,
+    Offset at,
+  ) async {
     final folder = entry.isTraversable;
     // A file, or a link to one.
     final isFile =
@@ -1120,64 +1354,42 @@ class _FilesModeState extends State<FilesMode> {
     _files.focused = entry.path;
     setState(() => _menuFor = entry.path);
 
-    final copyPath = _item(Icons.copy_outlined, 'Copy path', () {
-      unawaited(Clipboard.setData(ClipboardData(text: entry.path)));
-      showToast(context, 'Path copied', type: TuiToastType.success);
-    });
     final rename = _item(
       Icons.edit_outlined,
       'Rename…',
-      () => _files.startRename(entry),
+      () => _files.startRename(entry, project.id),
     );
     final delete = _item(
       Icons.delete_outline,
       'Delete…',
-      () => unawaited(_delete(entry)),
+      () => unawaited(_delete(entry, project.id)),
       // Red in the phone's sheet; the desktop's menu keeps it plain.
       destructive: widget.phone,
     );
-    void download({bool? zip}) => unawaited(
-      runDownload(
-        context,
-        _files,
-        FilesJob(upload: false, anchor: entry.path, name: entry.name, zip: zip),
-        sheet: widget.phone,
-      ),
-    );
-
-    final downloads = [
-      if (folder && canArchive(_files.host.browser()))
-        _item(
-          Icons.folder_zip_outlined,
-          'Download as zip',
-          () => download(zip: true),
-        ),
-      if (folder && desktopDownloads)
-        _item(
-          Icons.download_outlined,
-          'Download folder',
-          () => download(zip: false),
-        ),
-    ];
 
     await _menu(at, title: entry.name, [
       if (folder) ...[
-        ..._newEntries(entry.path),
+        ..._newEntries(entry.path, project.id),
         _item(
           Icons.layers_outlined,
           'Set as root',
-          () => unawaited(_setRoot(entry.path)),
+          () => unawaited(_setRoot(entry.path, project.id)),
         ),
         const TuiMenuDivider(),
-        if (downloads.isNotEmpty) ...[...downloads, const TuiMenuDivider()],
+        ..._folderDownloads(entry.path, entry.name, project.id),
         ..._shellEntries(entry.path),
       ] else ...[
         _item(
           Icons.insert_drive_file_outlined,
           'Open',
-          () => _openEntry(entry),
+          () => _openEntry(entry, project),
         ),
-        if (isFile) _item(Icons.download_outlined, 'Download', download),
+        if (isFile)
+          _item(
+            Icons.download_outlined,
+            'Download',
+            () => _download(entry.path, entry.name, project.id),
+          ),
         if (html != null && isFile && isHtmlFile(entry.path))
           _item(
             Icons.open_in_browser,
@@ -1195,7 +1407,7 @@ class _FilesModeState extends State<FilesMode> {
             ),
           ),
       ],
-      copyPath,
+      _copyPath(entry.path),
       const TuiMenuDivider(),
       rename,
       delete,
@@ -1203,20 +1415,26 @@ class _FilesModeState extends State<FilesMode> {
     if (mounted) setState(() => _menuFor = null);
   }
 
-  Future<void> _delete(RemoteEntry entry) async {
+  Future<void> _delete(RemoteEntry entry, String project) async {
     final removed = widget.onRemoved;
-    if (await confirmDelete(context, _files, entry, sheet: widget.phone)) {
+    if (await confirmDelete(
+      context,
+      _files,
+      entry,
+      project: project,
+      sheet: widget.phone,
+    )) {
       removed?.call(entry.path);
     }
   }
 
-  void _openEntry(RemoteEntry entry) {
+  void _openEntry(RemoteEntry entry, AgentProject project) {
     _files.focused = entry.path;
     if (entry.isTraversable) {
       // Opened or shut, a tapped folder is where the user is looking, so a
       // shell told to follow goes there too.
       _follow(entry.path);
-      unawaited(_files.toggle(entry.path));
+      unawaited(_files.toggle(entry.path, project.id));
       return;
     }
     if (entry.kind != RemoteEntryKind.file) {
@@ -1267,8 +1485,11 @@ class _FilesModeState extends State<FilesMode> {
             stopped
                 ? 'Nothing found before you stopped.'
                 : "Nothing matches '${_files.searched}' in "
-                      '${_files.loose || _files.oneProject ? _files.project!.name : 'any project of '
-                                '${_files.workspaceName}'}.',
+                      '${_files.loose
+                          ? _files.project!.name
+                          : _many
+                          ? 'any project of ${_files.workspaceName}'
+                          : _files.project!.name}.',
           ),
         ),
         if (stopped)
@@ -1281,7 +1502,7 @@ class _FilesModeState extends State<FilesMode> {
           ),
       ]);
     }
-    final projects = _files.searchedProjects.length;
+    final projects = _files.projects.length;
     final capNote = _note(
       'Showing first $searchCap results · refine your search',
       color: _p.yellow,
@@ -1291,7 +1512,7 @@ class _FilesModeState extends State<FilesMode> {
       if (_files.searching)
         _status(
           _busy(
-            _files.loose || _files.oneProject
+            _files.loose
                 ? 'Searching…'
                 : 'Searching $projects '
                       '${projects == 1 ? 'project' : 'projects'}…',
@@ -1324,7 +1545,7 @@ class _FilesModeState extends State<FilesMode> {
       else
         _note(
           '$count'
-          '${_files.loose || _files.oneProject ? '' : ' in ${groups.length} '
+          '${_files.loose ? '' : ' in ${groups.length} '
                     '${groups.length == 1 ? 'project' : 'projects'}'}',
         ),
       for (final group in groups) ...[
@@ -1350,7 +1571,7 @@ class _FilesModeState extends State<FilesMode> {
     final chord = defaultTargetPlatform == TargetPlatform.macOS
         ? '⌘⇧F'
         : 'Ctrl+Shift+F';
-    final names = [for (final p in _files.searchedProjects) p.name];
+    final names = [for (final p in _files.projects) p.name];
     final where = names.length < 2
         ? names.join()
         : '${names.take(names.length - 1).join(', ')} and ${names.last}';
