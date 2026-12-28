@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/app.dart';
 import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/terminal_schemes.dart';
@@ -180,5 +182,36 @@ void main() {
     await tester.pump();
     expect(drawn, same(dracula.light));
     expect(builds, 3);
+  });
+
+  testWidgets('the app wears Wren\'s look whatever theme was picked, and tells '
+      'its terminals', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'sshbox.hosts.v1': '[]',
+      'sshbox.telemetry.notice': true,
+      'sshbox.theme.scheme': 'dracula',
+    });
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('com.llfbandit.app_links/messages'),
+      (_) async => null,
+    );
+    messenger.setMockStreamHandler(
+      const EventChannel('com.llfbandit.app_links/events'),
+      MockStreamHandler.inline(onListen: (_, _) {}),
+    );
+    addTearDown(() => appTheme.value = AppTheme.defaults);
+    await appTheme.load();
+
+    await tester.pumpWidget(SshboxApp());
+    await tester.pump(const Duration(seconds: 1));
+
+    final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
+    expect(app.theme!.scaffoldBackgroundColor, spacesLight.bg);
+    expect(app.darkTheme!.scaffoldBackgroundColor, spacesDark.bg);
+    expect(find.byType(TerminalColoursScope), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 6));
   });
 }
