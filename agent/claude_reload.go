@@ -26,19 +26,36 @@ func (s *server) claudeReloadDueLocked() bool {
 	if v == "" || v == s.meta.ClaudeReloadFor {
 		return false
 	}
-	if s.state != "running" || !s.childAlive || s.turnActive || len(s.pending) > 0 ||
-		len(s.queue) > 0 || s.restartPend != nil || s.intr != nil || s.restore.pending() {
+	// Nobody has spoken to it: --resume would find no conversation.
+	if !s.conversationLocked() || time.Since(s.lastActive) < claudeReloadSettle() {
 		return false
 	}
-	// Nobody has spoken to it: --resume would find no conversation.
-	if !s.spoken && transcriptSize(s.meta.SessionID) == 0 {
+	return s.restartLosesNothingLocked()
+}
+
+// signInDueLocked says somebody signed in from the app (login.go) since this
+// claude started, and it can be started again now to read the new sign-in: at
+// once when it is idle, else when its turn ends.
+func (s *server) signInDueLocked() bool {
+	return signInStamp() != s.childSignIn && s.restartLosesNothingLocked()
+}
+
+func (s *server) conversationLocked() bool {
+	return s.spoken || transcriptSize(s.meta.SessionID) > 0
+}
+
+// restartLosesNothingLocked: claude runs, and closing it now to start it again
+// loses nothing.
+func (s *server) restartLosesNothingLocked() bool {
+	if s.state != "running" || !s.childAlive || s.turnActive || len(s.pending) > 0 ||
+		len(s.queue) > 0 || s.restartPend != nil || s.intr != nil || s.restore.pending() {
 		return false
 	}
 	// A sub-agent cannot be started again.
 	if bytes.Contains(s.bgRaw, []byte(`"local_agent"`)) {
 		return false
 	}
-	if time.Since(s.lastActive) < claudeReloadSettle() || s.restoreBlockedAt > 0 && s.seq == s.restoreBlockedAt {
+	if s.restoreBlockedAt > 0 && s.seq == s.restoreBlockedAt {
 		return false
 	}
 	// Nor can a task whose call is no longer in the log; looked at again once
@@ -54,6 +71,14 @@ func (s *server) claudeReloadDueLocked() bool {
 func (s *server) claudeReloadLocked() {
 	s.meta.ClaudeReloadFor = s.meta.ClaudeInstalled
 	writeMeta(s.dir, s.meta)
+	s.restartKeepingLocked()
+}
+
+// restartKeepingLocked closes claude to start it again with nothing to say to
+// it: the idle time goes on, and what it ran is started again (restore.go).
+// One nobody has spoken to starts as a new session, having none to resume.
+func (s *server) restartKeepingLocked() {
+	s.freshStart = !s.conversationLocked()
 	// Before the close: startChild counts as activity.
 	s.keptClock = s.idleClockLocked()
 	s.keepRestoreLocked()

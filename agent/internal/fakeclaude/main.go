@@ -25,8 +25,13 @@
 //	JOB ms name [code], FG ms name [code]   a Bash call run for real under
 //	              CLAUDE_CODE_SHELL_PREFIX, see jobs_unix.go
 //	CRON name, CRON1 secs name, WAKE secs, CRONDEL id, CRONLIST   scheduled jobs, see cron.go
-//	NOLOGIN       answer as a claude that is not signed in does, unless
-//	              $FAKE_CLAUDE_STATE/signed-in exists, then with "signed in"
+//	NOLOGIN       answer as a claude that is not signed in does, unless it was
+//	              signed in when it started ($FAKE_CLAUDE_STATE/signed-in, or a
+//	              token), then with "signed in"
+//
+// `auth status` answers {"loggedIn":…} for the same. `auth login` prints a
+// sign-in address and reads a code: "good-code" signs in, "no-keychain" says it
+// did but keeps nothing, anything else fails. Its pid is in login.pid.
 //
 // Control requests on stdin are answered as Claude Code 2.1.346 does:
 // set_permission_mode (bypassPermissions only when started with it, else an
@@ -69,6 +74,8 @@ import (
 var (
 	outMu sync.Mutex
 	sid   string
+	// What this process started with: a real claude holds its sign-in.
+	loggedIn bool
 )
 
 func emit(v any) {
@@ -82,6 +89,10 @@ func main() {
 	args := os.Args[1:]
 	if len(args) > 0 && (args[0] == "agents" || args[0] == "stop") {
 		subcommand(args)
+		return
+	}
+	if len(args) > 1 && args[0] == "auth" {
+		auth(args[1])
 		return
 	}
 	for _, a := range args {
@@ -141,6 +152,7 @@ func main() {
 		}
 	}
 
+	loggedIn = signedIn()
 	mode, effort := "default", "medium"
 	launchedBypass := false
 	for i, a := range args {
@@ -462,7 +474,7 @@ func handle(text string, memory []string, askFor func(string, map[string]any) (s
 		text = "NOLOGIN"
 	}
 	switch {
-	case strings.Contains(text, "NOLOGIN") && !signedIn():
+	case strings.Contains(text, "NOLOGIN") && !loggedIn:
 		// Claude Code not signed in, as the stream says it: an assistant
 		// message flagged authentication_failed and an error result.
 		emit(map[string]any{"type": "assistant", "session_id": sid, "error": "authentication_failed",
@@ -560,6 +572,40 @@ func handle(text string, memory []string, askFor func(string, map[string]any) (s
 		}
 	default:
 		result("echo: " + text)
+	}
+}
+
+// auth fakes `claude auth status` and `claude auth login`.
+func auth(verb string) {
+	state := os.Getenv("FAKE_CLAUDE_STATE")
+	switch verb {
+	case "status":
+		in := signedIn()
+		fmt.Printf("{\n  \"loggedIn\": %t\n}\n", in)
+		if !in {
+			os.Exit(1)
+		}
+	case "login":
+		os.WriteFile(state+"/login.pid", []byte(strconv.Itoa(os.Getpid())), 0o600)
+		fmt.Println("Opening browser to sign in…")
+		fmt.Println("If the browser didn't open, visit: https://claude.example/oauth/authorize?code=true&state=fake")
+		fmt.Print("Paste code here if prompted > ")
+		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		if err != nil {
+			// Nothing more will come, and a browser never calls back.
+			time.Sleep(time.Hour)
+		}
+		switch strings.TrimSpace(line) {
+		case "good-code":
+			os.WriteFile(state+"/signed-in", nil, 0o600)
+		case "no-keychain": // said to be in, and nothing kept
+		default:
+			fmt.Println("Login failed: Invalid code")
+			os.Exit(1)
+		}
+		fmt.Println("Login successful.")
+	default:
+		os.Exit(2)
 	}
 }
 
