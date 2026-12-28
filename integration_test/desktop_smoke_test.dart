@@ -24147,7 +24147,10 @@ touch '${done.path}'
           reason: 'the block grows downwards, in several rows',
         );
 
-        // 2. A real click on the Copy icon.
+        // 2. A real click on the Copy icon. The chat follows its end with a
+        // short scroll, during which its list takes no click, and a frame is
+        // drawn here only when pumped: let it come to rest first.
+        await tester.pumpAndSettle(_settleStep);
         await setClipboard('SENTINEL');
         final copy = tester.getCenter(find.byTooltip('Copy code'));
         // What reached the app, to say on a failure where the click went.
