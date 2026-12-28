@@ -37,12 +37,15 @@ class SidebarRow extends StatelessWidget {
     this.chevronLabel,
     this.icon,
     this.leading,
-    this.after,
     this.iconColor,
     this.detail,
     this.badge,
     this.mark,
     this.markColor,
+    this.markLabel,
+    this.detailYields = false,
+    this.beforeMark,
+    this.hoverActions,
     this.trailing,
     this.subtitle,
     this.selected = false,
@@ -74,10 +77,6 @@ class SidebarRow extends StatelessWidget {
   /// Drawn in the icon's place, such as git's letter in its box.
   final Widget? leading;
 
-  /// Drawn straight after the label, such as a file's added and removed
-  /// lines.
-  final Widget? after;
-
   /// The icon's colour when it is not the usual one.
   final Color? iconColor;
 
@@ -90,6 +89,19 @@ class SidebarRow extends StatelessWidget {
   /// A letter at the right edge, such as git's `M`.
   final String? mark;
   final Color? markColor;
+
+  /// What [mark] is read aloud as, in place of the letter.
+  final String? markLabel;
+
+  /// [detail] is a path that gives way, ending in …, before the label does.
+  final bool detailYields;
+
+  /// What stands at the right end ahead of [mark].
+  final Widget? beforeMark;
+
+  /// Controls shown ahead of [mark] while the pointer or the keyboard's focus
+  /// is on the row, and always to a screen reader.
+  final Widget? hoverActions;
 
   /// A control at the right end, such as a ✕ that closes what the row names.
   /// A tap on it is its own and does not run [onTap]. The caller keeps it
@@ -154,7 +166,11 @@ class SidebarRow extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => hoverActions == null
+      ? _row(context, active: false)
+      : _Pointed(builder: (active) => _row(context, active: active));
+
+  Widget _row(BuildContext context, {required bool active}) {
     final p = TermulThemeData.of(context).palette;
     final base = Theme.of(context).textTheme.bodyMedium!.copyWith(
       fontSize: 13,
@@ -186,37 +202,64 @@ class SidebarRow extends StatelessWidget {
       ),
     };
 
+    final name = caps
+        ? Text(
+            label.toUpperCase(),
+            semanticsLabel: label,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+            style: base.copyWith(fontSize: 11),
+          )
+        : Text.rich(
+            _marked(
+              base.copyWith(color: p.accent, fontWeight: FontWeight.w700),
+            ),
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+            style: base,
+          );
+    // The name is laid out first, so the path has only what it leaves.
+    final yielding = LayoutBuilder(
+      builder: (context, room) => Row(
+        children: [
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: room.maxWidth),
+            child: name,
+          ),
+          if (detail != null)
+            Flexible(
+              child: Padding(
+                padding: const EdgeInsets.only(left: 8),
+                child: Text(
+                  detail!,
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                  style: base.copyWith(
+                    fontSize: 12,
+                    color: p.dim,
+                    fontWeight: FontWeight.w400,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+
     final body = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            Flexible(
-              child: caps
-                  ? Text(
-                      label.toUpperCase(),
-                      semanticsLabel: label,
-                      maxLines: 1,
-                      softWrap: false,
-                      overflow: TextOverflow.ellipsis,
-                      style: base.copyWith(fontSize: 11),
-                    )
-                  : Text.rich(
-                      _marked(
-                        base.copyWith(
-                          color: p.accent,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      maxLines: 1,
-                      softWrap: false,
-                      overflow: TextOverflow.ellipsis,
-                      style: base,
-                    ),
-            ),
-            if (after != null) ...[const SizedBox(width: 8), after!],
-            if (detail != null) ...[
+            if (detailYields)
+              Expanded(child: yielding)
+            else
+              Flexible(child: name),
+            if (detail != null && !detailYields) ...[
               const SizedBox(width: 6),
               Text(detail!, style: mono),
             ],
@@ -309,10 +352,19 @@ class SidebarRow extends StatelessWidget {
                     const SizedBox(width: 7),
                   ],
                   Expanded(child: body),
+                  if (beforeMark != null) ...[
+                    const SizedBox(width: 6),
+                    beforeMark!,
+                  ],
+                  if (active && hoverActions != null) ...[
+                    const SizedBox(width: 6),
+                    hoverActions!,
+                  ],
                   if (mark != null) ...[
                     const SizedBox(width: 6),
                     Text(
                       mark!,
+                      semanticsLabel: markLabel,
                       style: mono.copyWith(
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
@@ -332,6 +384,36 @@ class SidebarRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Whether the pointer or the keyboard's focus is on what [builder] draws, or
+/// a screen reader is reading it, which has neither.
+class _Pointed extends StatefulWidget {
+  const _Pointed({required this.builder});
+
+  final Widget Function(bool active) builder;
+
+  @override
+  State<_Pointed> createState() => _PointedState();
+}
+
+class _PointedState extends State<_Pointed> {
+  bool _hovered = false;
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) => Focus(
+    canRequestFocus: false,
+    skipTraversal: true,
+    onFocusChange: (focused) => setState(() => _focused = focused),
+    child: MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: widget.builder(
+        _hovered || _focused || MediaQuery.accessibleNavigationOf(context),
+      ),
+    ),
+  );
 }
 
 /// A turning arrow: something is being read from the host. It stands still
@@ -391,14 +473,10 @@ class SidebarAction extends StatelessWidget {
     required this.logName,
     required this.onPressed,
     this.touch = false,
-    this.words = false,
   });
 
   final IconData icon;
   final String tooltip;
-
-  /// [tooltip] written in the accent stands where the icon would.
-  final bool words;
   final String logName;
   final VoidCallback? onPressed;
 
@@ -432,26 +510,11 @@ class SidebarAction extends StatelessWidget {
             ),
             child: Padding(
               padding: const EdgeInsets.all(5),
-              child: words
-                  ? Text(
-                      tooltip,
-                      // The button's own label says it.
-                      semanticsLabel: '',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: onPressed == null
-                            ? p.accent.withValues(alpha: 0.4)
-                            : p.accent,
-                      ),
-                    )
-                  : Icon(
-                      icon,
-                      size: touch ? 18 : 14,
-                      color: onPressed == null
-                          ? p.dim.withValues(alpha: 0.4)
-                          : p.dim,
-                    ),
+              child: Icon(
+                icon,
+                size: touch ? 18 : 14,
+                color: onPressed == null ? p.dim.withValues(alpha: 0.4) : p.dim,
+              ),
             ),
           ),
         ),

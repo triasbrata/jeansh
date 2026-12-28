@@ -23,8 +23,8 @@ class GitModeController extends ChangeNotifier {
   /// back leaves them as they were.
   final shut = <String>{};
 
-  /// Where the lists were scrolled to, kept for the same reason.
-  double scroll = 0;
+  /// Whether the history is listed, which the header's menu turns on.
+  bool history = false;
 
   final message = TextEditingController();
   final branchName = TextEditingController();
@@ -40,6 +40,10 @@ class GitModeController extends ChangeNotifier {
 
   List<GitRepo> get repos => _repos?.repos ?? const [];
   GitRepo? get repo => _repos?.selected;
+
+  /// The checkout [folder] itself is in, once looked for: projects with one
+  /// between them are one section. Null for a folder that is in none.
+  String? get checkout => _repos?.checkout;
 
   /// The repository what is below was read from.
   String? _loaded;
@@ -78,13 +82,13 @@ class GitModeController extends ChangeNotifier {
   /// Something is being changed: the buttons wait for it.
   bool acting = false;
 
-  /// `Pushing main…`, while a push or a pull runs.
+  /// `Syncing main…`, while a sync runs.
   String? progress;
 
   /// The last push was refused because the remote has moved.
   bool rejected = false;
 
-  /// What stopped the last push or pull.
+  /// What stopped the last sync.
   String? syncError;
   String? branchError;
   String? commitError;
@@ -314,6 +318,11 @@ class GitModeController extends ChangeNotifier {
     await refresh();
   }
 
+  void showHistory(bool shown) {
+    history = shown;
+    _tell();
+  }
+
   Future<String?> stageAll() => _act((repo) => repo.stageAll());
   Future<String?> stage(String path) => _act((repo) => repo.stage(path));
   Future<String?> unstage(String path) => _act((repo) => repo.unstage(path));
@@ -341,11 +350,29 @@ class GitModeController extends ChangeNotifier {
     return sha;
   }
 
-  Future<void> push() async {
+  /// Pulls, then pushes what the remote has not. A pull that stops, on a
+  /// conflict or because git refuses, ends it there: nothing is pushed. A
+  /// branch that tracks nothing yet is published.
+  Future<void> pullThenPush() async {
+    if (repo == null || acting) return;
     rejected = false;
     syncError = null;
-    progress = 'Pushing $branch…';
+    progress = 'Syncing $branch…';
     await _act((repo) async {
+      if ((await repo.sync()).upstream) {
+        try {
+          await repo.pull();
+        } on GitConflicts catch (error) {
+          syncError = error.message;
+          return;
+        } on GitException catch (error) {
+          syncError = 'Pull failed: ${_reason(error.message)}';
+          return;
+        }
+        // Nothing of ours to send, which a remote only read from would still
+        // refuse.
+        if ((await repo.sync()).ahead == 0) return;
+      }
       try {
         await repo.push();
       } on GitPushRejected {
@@ -354,21 +381,6 @@ class GitModeController extends ChangeNotifier {
         await _fetch();
       } on GitException catch (error) {
         syncError = 'Push failed: ${_reason(error.message)}';
-      }
-    });
-  }
-
-  Future<void> pull() async {
-    rejected = false;
-    syncError = null;
-    progress = 'Pulling $branch…';
-    await _act((repo) async {
-      try {
-        await repo.pull();
-      } on GitConflicts catch (error) {
-        syncError = error.message;
-      } on GitException catch (error) {
-        syncError = 'Pull failed: ${_reason(error.message)}';
       }
     });
   }

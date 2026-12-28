@@ -26,9 +26,9 @@ typedef OpenGitTerminal = Future<int?> Function(
   int? tab,
 );
 
-/// The sidebar's Git mode on the host, workspace and project Home picks: the
-/// header, then [GitMode] with a controller for each project, kept while the
-/// window is.
+/// The sidebar's Git mode on the host and workspace Home picks: the header,
+/// then [GitMode] on the workspace's projects, with a controller for each, kept
+/// while the window is.
 class GitModeBody extends SidebarModeBody {
   GitModeBody({
     required this.store,
@@ -64,6 +64,11 @@ class GitModeBody extends SidebarModeBody {
   /// By `host/workspace/project path`.
   final Map<String, GitModeController> _controllers = {};
 
+  /// The folds and the scroll of each list, by `host/workspace`.
+  final Map<String, GitViewState> _views = {};
+
+  GitViewState _view(String key) => _views.putIfAbsent(key, GitViewState.new);
+
   late final _shown = ShownHosts(store);
 
   GitModeController _controller(HostProfile host, String key, String path) =>
@@ -92,6 +97,8 @@ class GitModeBody extends SidebarModeBody {
       await next.future;
       git.removeListener(next.complete);
     }
+    // Asked for by name, so its section is not left folded.
+    _view('${host.id}/$workspace').setOpen(git.checkout ?? git, true);
     final repo = git.repo;
     final entry = git.status.where((e) => e.path == file).firstOrNull;
     if (repo == null || entry == null) return;
@@ -171,33 +178,41 @@ class GitModeBody extends SidebarModeBody {
           ],
           if (host != null && workspace != null && project != null) ...[
             const SizedBox(height: 4),
-            Expanded(
-              child: _mode(
-                context,
-                host,
-                _key(host, workspace.id, project.path),
-                name: project.name,
-                path: project.path,
-              ),
-            ),
+            Expanded(child: _mode(context, host, workspace.id, project.id)),
           ],
         ],
       );
     },
   );
 
+  /// [GitMode] on every project of [workspace], [picked] the one the sidebar
+  /// is on.
   Widget _mode(
     BuildContext context,
     HostProfile host,
-    String key, {
-    required String name,
-    required String path,
-  }) {
-    final controller = _controller(host, key, path);
+    String workspace,
+    String picked,
+  ) {
+    final list = '${host.id}/$workspace';
     return GitMode(
-      key: ObjectKey(controller),
-      controller: controller,
-      title: name,
+      key: ValueKey(list),
+      projects: [
+        for (final project in store.projects)
+          (
+            controller: _controller(
+              host,
+              _key(host, workspace, project.path),
+              project.path,
+            ),
+            title: project.name,
+            picked: project.id == picked,
+            onOpenTerminal: _terminal(
+              host,
+              _key(host, workspace, project.path),
+            ),
+          ),
+      ],
+      view: _view(list),
       hostName: host.displayName,
       connected: store.connected,
       connecting: store.connecting,
@@ -207,7 +222,6 @@ class GitModeBody extends SidebarModeBody {
       },
       onOpenDiff: (diff) => onOpenDiff(host, diff),
       onPanel: ShellScope.phone(context) ? panel?.call() : null,
-      onOpenTerminal: _terminal(host, key),
       activeKey: _shownDiff(host),
     );
   }
@@ -228,8 +242,15 @@ class GitModeBody extends SidebarModeBody {
       },
       builder: (context, reread) => GitMode(
         key: ObjectKey(_controllers[key]),
-        controller: _controllers[key]!,
-        title: null,
+        projects: [
+          (
+            controller: _controllers[key]!,
+            title: null,
+            picked: true,
+            onOpenTerminal: _terminal(host, key),
+          ),
+        ],
+        view: _view(key),
         hostName: host.displayName,
         // A shell that drops is no longer followed.
         connected: true,
@@ -238,7 +259,6 @@ class GitModeBody extends SidebarModeBody {
         onRetry: () async {},
         onRefresh: reread,
         onOpenDiff: (diff) => onOpenDiff(host, diff),
-        onOpenTerminal: _terminal(host, key),
         activeKey: _shownDiff(host),
         onPanel: ShellScope.phone(context) ? panel?.call() : null,
       ),
@@ -287,5 +307,9 @@ class GitModeBody extends SidebarModeBody {
       controller.dispose();
     }
     _controllers.clear();
+    for (final view in _views.values) {
+      view.dispose();
+    }
+    _views.clear();
   }
 }
