@@ -479,6 +479,13 @@ void main() {
             .color,
         page.text,
       );
+      final panel = find.ancestor(
+        of: find.text('Rename'),
+        matching: find.byWidgetPredicate(
+          (w) => w is Material && w.color != null,
+        ),
+      );
+      expect(tester.widget<Material>(panel.first).color, page.panel);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await _settle(tester);
     }
