@@ -38,10 +38,12 @@ Future<void> _open(
   await tester.pump();
 }
 
+/// Every setting the first section marks.
+const _firstAnchors = {'profiles.name', 'profiles.colour'};
+
 /// Every setting the Theme section marks.
 const _themeAnchors = {
   'theme.mode',
-  'theme.space_colour',
   'theme.colours',
   'theme.uiFont',
   'theme.ui_size',
@@ -87,7 +89,7 @@ void main() {
     ) async {
       await _open(tester);
       // The first section to begin with.
-      expect(_anchors(tester), _themeAnchors);
+      expect(_anchors(tester), _firstAnchors);
 
       await tester.tap(_row('Security'));
       await tester.pump();
@@ -138,7 +140,7 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.home);
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pump();
-      expect(_anchors(tester), _themeAnchors);
+      expect(_anchors(tester), _firstAnchors);
       // A key the list does not know is left alone.
       await tester.sendKeyEvent(LogicalKeyboardKey.keyQ);
     });
@@ -275,7 +277,7 @@ void main() {
   group('search', () {
     testWidgets('counts what it finds by section, dims the rest, lights the '
         'rows and keeps the search while a section is picked', (tester) async {
-      await _open(tester, size: const Size(1000, 500));
+      await _open(tester, size: const Size(1000, 500), section: 'theme');
       await tester.enterText(_search, 'font');
       await tester.pump();
       final found = searchSettings('font');
@@ -381,7 +383,7 @@ void main() {
     testWidgets('↓ in the field moves to the sections, Enter picks', (
       tester,
     ) async {
-      await _open(tester);
+      await _open(tester, section: 'theme');
       await tester.enterText(_search, 'enter');
       await tester.pump();
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
@@ -456,7 +458,7 @@ void main() {
     ) async {
       settingsSection.value = 'local';
       await _open(tester);
-      expect(_anchors(tester), _themeAnchors);
+      expect(_anchors(tester), _firstAnchors);
     });
 
     testWidgets('narrow, the list stays the first page', (tester) async {
