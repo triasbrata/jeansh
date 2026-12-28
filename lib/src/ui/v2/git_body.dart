@@ -65,6 +65,31 @@ class GitModeBody extends SidebarModeBody {
   /// By `host/workspace/project path`.
   final Map<String, GitModeController> _controllers = {};
 
+  /// The files changed in what shows: the workspace, every checkout once.
+  final changes = ValueNotifier<int>(0);
+  List<GitModeController> _counted = const [];
+  bool _gone = false;
+
+  /// After the build: the count tells its listeners.
+  void _count(List<GitModeController> shown) {
+    _counted = shown;
+    scheduleMicrotask(_recount);
+  }
+
+  void _recount() {
+    if (_gone) return;
+    final checkouts = <Object>{};
+    var files = 0;
+    for (final git in _counted) {
+      if (checkouts.add(git.checkout ?? git)) files += git.status.length;
+    }
+    changes.value = files;
+  }
+
+  GitModeController _make(GitRunner run, String folder, String host) =>
+      GitModeController(run: run, folder: folder, gate: _gate(host))
+        ..addListener(_recount);
+
   /// By host: its projects are read over one connection, which Files shares.
   final Map<String, GitReadGate> _gates = {};
 
@@ -79,14 +104,7 @@ class GitModeBody extends SidebarModeBody {
   late final _shown = ShownHosts(store);
 
   GitModeController _controller(HostProfile host, String key, String path) =>
-      _controllers.putIfAbsent(
-        key,
-        () => GitModeController(
-          run: _run(host.id),
-          folder: path,
-          gate: _gate(host.id),
-        ),
-      );
+      _controllers.putIfAbsent(key, () => _make(_run(host.id), path, host.id));
 
   static String _key(HostProfile host, String workspace, String path) =>
       '${host.id}/$workspace/$path';
@@ -133,6 +151,7 @@ class GitModeBody extends SidebarModeBody {
       final shell = host == null || project != null || waiting
           ? null
           : followedShell(sessions, host);
+      if (shell == null && (host == null || project == null)) _count(const []);
       return Column(
         key: bodyKey,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -205,6 +224,10 @@ class GitModeBody extends SidebarModeBody {
     String picked,
   ) {
     final list = '${host.id}/$workspace';
+    _count([
+      for (final project in store.projects)
+        _controller(host, _key(host, workspace, project.path), project.path),
+    ]);
     return GitMode(
       key: ValueKey(list),
       projects: [
@@ -246,35 +269,39 @@ class GitModeBody extends SidebarModeBody {
       onFolder: (folder) {
         final controller = _controllers[key];
         if (controller != null) return controller.moveTo(folder);
-        _controllers[key] = GitModeController(
-          run: _runShell(host),
-          folder: folder,
-          gate: _gate(host.id),
-        );
+        _controllers[key] = _make(_runShell(host), folder, host.id);
       },
-      builder: (context, reread) => GitMode(
-        key: ObjectKey(_controllers[key]),
-        projects: [
-          (
-            controller: _controllers[key]!,
-            title: null,
-            picked: true,
-            onOpenTerminal: _terminal(host, key),
-          ),
-        ],
-        view: _view(key),
-        hostName: host.displayName,
-        // A shell that drops is no longer followed.
-        connected: true,
-        phone: ShellScope.phone(context),
-        canInit: false,
-        onRetry: () async {},
-        onRefresh: reread,
-        onOpenDiff: (diff) => onOpenDiff(host, diff),
-        activeKey: _shownDiff(host),
-        onPanel: ShellScope.phone(context) ? panel?.call() : null,
+      builder: (context, reread) => _counting(
+        _controllers[key]!,
+        GitMode(
+          key: ObjectKey(_controllers[key]),
+          projects: [
+            (
+              controller: _controllers[key]!,
+              title: null,
+              picked: true,
+              onOpenTerminal: _terminal(host, key),
+            ),
+          ],
+          view: _view(key),
+          hostName: host.displayName,
+          // A shell that drops is no longer followed.
+          connected: true,
+          phone: ShellScope.phone(context),
+          canInit: false,
+          onRetry: () async {},
+          onRefresh: reread,
+          onOpenDiff: (diff) => onOpenDiff(host, diff),
+          activeKey: _shownDiff(host),
+          onPanel: ShellScope.phone(context) ? panel?.call() : null,
+        ),
       ),
     );
+  }
+
+  Widget _counting(GitModeController controller, Widget view) {
+    _count([controller]);
+    return view;
   }
 
   void Function(String folder)? _terminal(HostProfile host, String key) =>
@@ -315,6 +342,8 @@ class GitModeBody extends SidebarModeBody {
 
   @override
   void dispose() {
+    _gone = true;
+    changes.dispose();
     for (final controller in _controllers.values) {
       controller.dispose();
     }

@@ -912,6 +912,7 @@ class _FilesModeState extends State<FilesMode> {
         child: SidebarRow(
           touch: widget.phone,
           label: _files.workspaceName,
+          icon: Icons.folder_outlined,
           tree: SidebarTree.folder,
           chevron: open ? SidebarChevron.open : SidebarChevron.closed,
           logName: 'Workspace folder',
@@ -931,6 +932,7 @@ class _FilesModeState extends State<FilesMode> {
     child: SidebarRow(
       touch: widget.phone,
       label: project.name,
+      icon: Icons.folder_outlined,
       depth: depth,
       tree: SidebarTree.folder,
       chevron: chevron,
