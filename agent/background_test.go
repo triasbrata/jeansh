@@ -50,21 +50,26 @@ func TestTurnStartedByANotificationPreventsSleep(t *testing.T) {
 	r := newRig(t)
 	r.start("w", "t", "--idle", "0")
 	a := r.attach("A")
-	a.user("BG 1 short job")
-	a.mustWait("started", resultText("started short job"))
-	// Set while the task holds the agent, before its turn comes.
-	r.setIdle("w", "t", "150ms")
-	// The fake's notification turn takes 300 ms, twice the idle time.
-	a.mustWait("the notification turn", func(e env) bool {
+	// The turn the task's end starts lasts until a Stop ends it.
+	a.user("BG 1 HANG job")
+	empty := a.mustWait("list empty", changedTo(0))
+	a.mustWait("the notification turn", func(e env) bool { return subtypeIs("init")(e) && e.Seq > empty.Seq })
+	r.setIdle("w", "t", "100ms")
+	// A second agent with a longer idle time is the clock. It starts after
+	// the other's idle time is set, so it cannot sleep before that has passed.
+	r.start("w", "clock", "--idle", "500ms")
+	waitFor(t, "the clock agent asleep", 30*time.Second, func() bool { return r.agentState("w", "clock") == "sleeping" })
+	// `list` says sleeping as soon as the sleep begins; the `sleeping` event
+	// comes only once claude is gone, which can be after the turn's end.
+	if st := r.agentState("w", "t"); st != "running" {
+		t.Fatalf("slept in the middle of the turn a notification started: %s", st)
+	}
+	a.send(stopMsg("stop-1"))
+	a.mustWait("the turn ends", func(e env) bool {
 		o, _ := e.Ev["origin"].(map[string]any)
 		return e.typ() == "result" && o["kind"] == "task-notification"
 	})
-	sleeping := a.mustWait("sleeps afterwards", relayIs("sleeping"))
-	for _, e := range a.snapshot() {
-		if o, _ := e.Ev["origin"].(map[string]any); e.typ() == "result" && o["kind"] == "task-notification" && sleeping.Seq < e.Seq {
-			t.Fatal("slept in the middle of the turn a notification started")
-		}
-	}
+	a.mustWait("sleeps afterwards", relayIs("sleeping"))
 }
 
 func TestStopTaskIsForwardedAndALateStopIsHarmless(t *testing.T) {
