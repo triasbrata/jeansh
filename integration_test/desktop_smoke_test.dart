@@ -18218,10 +18218,50 @@ touch '${done.path}'
         );
       }
 
+      // This run's own server and clients, by pid, while the app is up.
+      final server =
+          '${(await Process.run('tmux', ['display', '-p', '#{pid}'])).stdout}'
+              .trim();
+      final clients =
+          '${(await Process.run('tmux', ['list-clients', '-F', '#{client_pid}'])).stdout}'
+              .trim()
+              .split('\n');
+      expect(clients, hasLength(2), reason: 'a client for each tab');
+      bool running(String pid) {
+        try {
+          return !File('/proc/$pid/status')
+              .readAsStringSync()
+              .contains(RegExp(r'^State:\s+Z', multiLine: true));
+        } on FileSystemException {
+          return false;
+        }
+      }
+
+      String signals(String pid) => running(pid)
+          ? File('/proc/$pid/status')
+                .readAsLinesSync()
+                .where((l) => l.startsWith(RegExp('Sig(Blk|Ign|Cgt)')))
+                .join(' ')
+          : 'gone';
+      debugPrint('tmux client signals: ${signals(clients.first)}');
+      // A failure here must not leave them to the tests after this one.
+      addTearDown(() {
+        for (final pid in [...clients, server].where(running)) {
+          Process.killPid(int.parse(pid), ProcessSignal.sigkill);
+        }
+      });
+
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 500));
+      // A client left behind holds the server at kill-server, which then
+      // turns every new one away: the next launch's, and the tests' after.
+      await _until(
+        tester,
+        () => !clients.any(running),
+        'the tmux clients to end with the app',
+      );
       await _tmuxEnd();
-      expect(await _sshboxNames(), isEmpty, reason: 'the server is gone');
+      await _until(tester, () => !running(server), 'the tmux server to end');
       shownToasts.clear();
       await _launch(tester);
 
