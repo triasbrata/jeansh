@@ -17,6 +17,7 @@
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' show min;
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/gestures.dart';
@@ -139,12 +140,9 @@ Future<String> _xdoMac(List<String> a) async {
       );
       final view = PlatformDispatcher.instance.view(id: _clickView)!;
       final ratio = view.devicePixelRatio;
-      await macClick(
-        a[at + 1],
-        x / ratio,
-        y / ratio,
-        view.physicalSize.height / ratio,
-        button: int.parse(a.last),
+      // Where the click went, and what was under it there.
+      _trace(
+        'mouse: ${await macClick(a[at + 1], x / ratio, y / ratio, view.physicalSize.height / ratio, button: int.parse(a.last))}',
       );
     case 'key':
       final chord = switch (a[1]) {
@@ -211,11 +209,17 @@ Future<String> _xdoWindows(List<String> a) async {
 /// tab ✕ to count or press, so no narrower will do. The Windows runner's
 /// 1024 wide screen holds two windows only at 490 each, so there they stay
 /// narrow and the phases that need a strip wait for a wider runner.
+///
+/// A Mac runner's screen is 1024 wide, too narrow for two of 720, so
+/// [_launch] starts B only as far right as keeps it wholly on the screen, over
+/// A: a click beyond the screen reaches no window, and a window saved hanging
+/// off it comes back moved onto it (#1049). [_click] brings its window to the
+/// front first, so the overlap costs nothing there.
 final _aX = Platform.isWindows ? '10' : (Platform.isMacOS ? '0' : '10');
 final _aY = Platform.isWindows ? '10' : (Platform.isMacOS ? '60' : '20');
 final _aW = Platform.isWindows ? '490' : (Platform.isMacOS ? '720' : '780');
 final _aH = '450';
-final _bX = Platform.isWindows ? '520' : (Platform.isMacOS ? '720' : '810');
+var _bX = Platform.isWindows ? '520' : (Platform.isMacOS ? '720' : '810');
 final _bY = Platform.isWindows ? '10' : (Platform.isMacOS ? '60' : '40');
 final _bW = Platform.isWindows ? '490' : (Platform.isMacOS ? '720' : '780');
 final _bH = '450';
@@ -503,6 +507,10 @@ Future<void> _laidOut(WidgetTester tester) async {
 }
 
 Future<void> _launch(WidgetTester tester) async {
+  if (Platform.isMacOS) {
+    final (width, _) = await macScreen();
+    _bX = '${min(int.parse(_bX), width - int.parse(_bW))}';
+  }
   await app.main();
   final skip = find.byWidgetPredicate(
     (w) =>
@@ -3375,8 +3383,10 @@ Future<void> _focusClaude(WidgetTester tester) async {
   expect(_fcHeard(logA, 'x'), 0);
 
   // One real click in A's terminal area: A is key, the next letter is A's.
+  // Aimed left of B, which is over A's right side on a narrow screen.
   final ra = (await macRect(both[0])).split(' ').map(int.parse).toList();
-  await _fcClick(both[0], a, ra[2] / 2, ra[3] / 2);
+  final clear = min(ra[2], int.parse(_bX) - int.parse(_aX));
+  await _fcClick(both[0], a, clear / 2, ra[3] / 2);
   final front1 = await _cyFront();
   await typeX();
   _trace('fc1: one click in A: front $front1, ${heard()}');

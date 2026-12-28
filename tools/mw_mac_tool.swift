@@ -95,13 +95,39 @@ case "click":
     ? (.rightMouseDown, .rightMouseUp, .rightMouseDragged, .right)
     : (.leftMouseDown, .leftMouseUp, .leftMouseDragged, .left)
   _ = drag
+  // Off every display a posted click reaches no window, and the app only hears
+  // nothing: said here, rather than found out later.
+  var displays: UInt32 = 0
+  CGGetDisplaysWithPoint(at, 0, nil, &displays)
+  if displays == 0 {
+    let screen = NSScreen.main?.frame.size ?? .zero
+    FileHandle.standardError.write(
+      "\(Int(at.x)),\(Int(at.y)) is off the \(Int(screen.width))x\(Int(screen.height)) screen, in window \(number) (\(bounds))\n"
+        .data(using: .utf8)!)
+    exit(1)
+  }
   post(.mouseMoved, at: at, button: button)
   usleep(200_000)
+  // What is under the pointer, the front one first, as the window server lists
+  // them: the click goes to it.
+  let under =
+    (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? [])
+    .filter {
+      guard let dictionary = $0[kCGWindowBounds as String] as? NSDictionary,
+        let rect = CGRect(dictionaryRepresentation: dictionary)
+      else { return false }
+      return rect.contains(at)
+    }
+    .prefix(3)
+    .map {
+      "\($0[kCGWindowNumber as String] ?? "?") \($0[kCGWindowOwnerName as String] ?? "?") layer \($0[kCGWindowLayer as String] ?? "?")"
+    }
+    .joined(separator: ", ")
   post(down, at: at, button: button)
   usleep(60_000)
   post(up, at: at, button: button)
   usleep(50_000)
-  print("clicked \(Int(at.x)),\(Int(at.y)) in window \(number) (\(bounds))")
+  print("clicked \(Int(at.x)),\(Int(at.y)) in window \(number) (\(bounds)); under it: \(under)")
 case "moveto":
   // The pointer put somewhere, as a hand puts it, with no button.
   let at = CGPoint(x: Double(args[2])!, y: Double(args[3])!)
