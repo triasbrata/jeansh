@@ -6,7 +6,8 @@
 // Drawn as the v2 design draws it (TermulButtons in termul_theme.dart): a
 // rounded rectangle in one of three sizes, 44 high on a phone, the label as
 // written; primary, secondary (outlined), ghost (bare), danger and link
-// (bare, in the accent). The label is the button's accessibility text, so a
+// (bare, in the accent) and soft (the accent on its own wash, as a tab that
+// is showing). The label is the button's accessibility text, so a
 // finder or a screen reader reads the word, and the button is a node of its
 // own, so that word is not run together with the text beside it; a label
 // wider than the room it is given, as at a large UI text size, wraps rather
@@ -22,7 +23,7 @@ import 'termul_theme.dart';
 import 'tui_text.dart';
 import '../../telemetry/tap_log.dart';
 
-enum TuiButtonVariant { primary, secondary, ghost, danger, link }
+enum TuiButtonVariant { primary, secondary, ghost, danger, link, soft }
 
 /// The design's sizes for a desktop or a tablet; a phone draws every button
 /// at its own.
@@ -41,7 +42,11 @@ class TuiButton extends StatefulWidget {
     this.logName,
     this.centered = false,
     this.icon,
+    this.selected,
   });
+
+  /// Said to a screen reader where the button is one of a set, such as a tab.
+  final bool? selected;
 
   final String label;
 
@@ -89,6 +94,7 @@ class _TuiButtonState extends State<TuiButton> {
       TuiButtonVariant.ghost => TermulButtons.ghost(p),
       TuiButtonVariant.danger => TermulButtons.danger(p),
       TuiButtonVariant.link => TermulButtons.link(p),
+      TuiButtonVariant.soft => TermulButtons.soft(p),
     };
     final held = enabled && _pressed;
     final hovered = enabled && _hover;
@@ -116,6 +122,7 @@ class _TuiButtonState extends State<TuiButton> {
       container: true,
       button: true,
       enabled: enabled,
+      selected: widget.selected,
       label: widget.label,
       onTap: onPressed,
       excludeSemantics: true,

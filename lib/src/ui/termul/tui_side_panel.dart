@@ -1,0 +1,176 @@
+// Added for Jeansh: not part of termul.
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'termul_theme.dart';
+
+/// [child] with a panel at its right edge: beside it, or [over] it with the
+/// rest dimmed, where a click outside or Esc asks for it to be dismissed.
+/// [child] keeps its place in the tree, and [panel] its state, whichever way
+/// the panel stands and while there is none.
+class TuiSidePanelFrame extends StatefulWidget {
+  const TuiSidePanelFrame({
+    super.key,
+    required this.child,
+    required this.panel,
+    required this.width,
+    required this.onDismiss,
+    required this.onResize,
+    required this.onResizeEnd,
+    this.over = false,
+  });
+
+  final Widget child;
+
+  /// Null while the panel is shut.
+  final Widget? panel;
+  final bool over;
+  final double width;
+  final VoidCallback onDismiss;
+
+  /// The width its left edge has been dragged to.
+  final ValueChanged<double> onResize;
+  final VoidCallback onResizeEnd;
+
+  static const gripKey = ValueKey('side-panel-grip');
+  static const scrimKey = ValueKey('side-panel-scrim');
+
+  @override
+  State<TuiSidePanelFrame> createState() => _TuiSidePanelFrameState();
+}
+
+class _TuiSidePanelFrameState extends State<TuiSidePanelFrame> {
+  final _panel = GlobalKey();
+  final _scope = FocusScopeNode(debugLabel: 'side panel');
+
+  /// What had the keys before the panel came over it.
+  FocusNode? _before;
+
+  /// Where a drag of the edge began, and how wide the panel was then.
+  (double, double) _drag = (0, 0);
+
+  static bool _isOver(TuiSidePanelFrame w) => w.over && w.panel != null;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_isOver(widget)) _take();
+  }
+
+  @override
+  void didUpdateWidget(TuiSidePanelFrame old) {
+    super.didUpdateWidget(old);
+    if (_isOver(widget) == _isOver(old)) return;
+    if (_isOver(widget)) {
+      _take();
+    } else {
+      final before = _before;
+      _before = null;
+      _after(() {
+        // Gone with its tab, or hidden behind another, it asks for nothing.
+        if (before?.context != null) before!.requestFocus();
+      });
+    }
+  }
+
+  void _take() {
+    _before = FocusManager.instance.primaryFocus;
+    _after(_scope.requestFocus);
+  }
+
+  void _after(VoidCallback then) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) then();
+    });
+  }
+
+  @override
+  void dispose() {
+    _scope.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final panel = widget.panel;
+    final over = _isOver(widget);
+    final framed = panel == null
+        ? null
+        : KeyedSubtree(
+            key: _panel,
+            child: Material(
+              color: Theme.of(context).scaffoldBackgroundColor,
+              shape: Border(left: BorderSide(color: p.border)),
+              child: Stack(fit: StackFit.expand, children: [panel, _grip()]),
+            ),
+          );
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: ExcludeFocus(excluding: over, child: widget.child),
+            ),
+            if (framed != null && !over)
+              SizedBox(width: widget.width, child: framed),
+          ],
+        ),
+        if (over) ...[
+          Positioned.fill(
+            key: TuiSidePanelFrame.scrimKey,
+            child: Semantics(
+              button: true,
+              label: 'Close panel',
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onDismiss,
+                child: ColoredBox(color: TermulCards.scrim(p)),
+              ),
+            ),
+          ),
+          Positioned(
+            top: 0,
+            bottom: 0,
+            right: 0,
+            width: widget.width,
+            child: FocusScope.withExternalFocusNode(
+              focusScopeNode: _scope,
+              child: CallbackShortcuts(
+                bindings: {
+                  const SingleActivator(LogicalKeyboardKey.escape):
+                      widget.onDismiss,
+                },
+                // Something to hold the keys while nothing in the panel does.
+                child: Focus(autofocus: true, child: framed!),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _grip() => Positioned(
+    top: 0,
+    bottom: 0,
+    left: 0,
+    width: 6,
+    child: MouseRegion(
+      cursor: SystemMouseCursors.resizeColumn,
+      child: GestureDetector(
+        key: TuiSidePanelFrame.gripKey,
+        behavior: HitTestBehavior.opaque,
+        onHorizontalDragStart: (d) =>
+            _drag = (d.globalPosition.dx, widget.width),
+        onHorizontalDragUpdate: (d) =>
+            widget.onResize(_drag.$2 + _drag.$1 - d.globalPosition.dx),
+        onHorizontalDragEnd: (_) => widget.onResizeEnd(),
+        onHorizontalDragCancel: widget.onResizeEnd,
+      ),
+    ),
+  );
+}
