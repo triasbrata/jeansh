@@ -9,7 +9,7 @@ import 'package:sshbox/src/ui/tui.dart';
 /// meaning. Black, white and the hairlines are left out: programs paint
 /// backgrounds with the first two, and a hairline says nothing by itself.
 List<String> _faint(Brightness brightness) {
-  final scheme = terminalSchemes.firstWhere((s) => s.id == 'spaces');
+  final scheme = followProfile;
   final faint = <String>[];
   void bar(String what, Color ink, Color ground, double least) {
     final ratio = tuiContrast(ink, ground, over: ground);
@@ -18,7 +18,8 @@ List<String> _faint(Brightness brightness) {
     }
   }
 
-  final t = scheme.terminal(brightness);
+  // As a new profile, a blue one, draws it.
+  final t = scheme.terminal(brightness, const Color(0xFF4C9AFF));
   final selected = Color.alphaBlend(t.selection, t.background);
   bar('terminal text', t.foreground, t.background, 7);
   bar('selected terminal text', t.foreground, selected, 7);

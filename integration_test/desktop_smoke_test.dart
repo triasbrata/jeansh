@@ -25882,7 +25882,7 @@ sequenceDiagram
     // others'.
     check('1', section('theme').evaluate().isNotEmpty, 'Theme is not open');
     check('1', section('security').evaluate().isEmpty, 'Security is open');
-    check('1', _label('Colours').evaluate().isNotEmpty, 'no Colours');
+    check('1', _label('Appearance').evaluate().isNotEmpty, 'no Appearance');
 
     // 1: a click on Security shows the app lock's settings alone.
     await tester.ensureVisible(row('Security'));
@@ -25892,7 +25892,11 @@ sequenceDiagram
     check('1', section('security').evaluate().isNotEmpty, 'no Security');
     check('1', find.text('App lock').evaluate().isNotEmpty, 'no App lock');
     check('1', section('theme').evaluate().isEmpty, 'Theme is still there');
-    check('1', _label('Colours').evaluate().isEmpty, 'Colours is there');
+    check(
+      '1',
+      _label('Appearance').evaluate().isEmpty,
+      'Appearance is there',
+    );
     check(
       '1',
       find.text('Terminal font').evaluate().isEmpty,

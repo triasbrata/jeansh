@@ -61,7 +61,7 @@
   "lib/src/ui/redis/redis_workspace.dart": 4,
   "lib/src/ui/security_settings.dart": 1,
   "lib/src/ui/settings_index.dart": 2,
-  "lib/src/ui/settings_page.dart": 18,
+  "lib/src/ui/settings_page.dart": 10,
   "lib/src/ui/settings_rows.dart": 12,
   "lib/src/ui/slash_command_menu.dart": 6,
   "lib/src/ui/sql/sql_editor.dart": 16,

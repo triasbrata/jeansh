@@ -161,8 +161,8 @@ BoxDecoration spacesBackdrop(
   );
 }
 
-/// termul's palette for [scheme] in [brightness]; Jeansh's own theme when
-/// [scheme] is null.
+/// termul's palette for [scheme] in [brightness]. The app's own, whatever
+/// terminal theme is picked, is the one for a null [scheme].
 ///
 /// Paper and Phosphor are termul's own palettes, as termul has them. The
 /// rest are grown in termul's shape from the theme's terminal colours: the
@@ -176,8 +176,8 @@ TermulPalette termulPaletteOf(TerminalScheme? scheme, Brightness brightness) {
   scheme ??= terminalSchemes.first;
   final light = brightness == Brightness.light;
   final own = switch ((scheme.id, light)) {
-    ('spaces', true) => spacesLight,
-    ('spaces', false) => spacesDark,
+    ('follow', true) => spacesLight,
+    ('follow', false) => spacesDark,
     ('paper', true) => TermulPalette.paper,
     ('paper', false) => TermulPalette.paperDark,
     ('phosphor', false) => TermulPalette.phosphor,

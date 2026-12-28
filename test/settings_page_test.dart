@@ -13,6 +13,7 @@ import 'package:sshbox/src/ui/key_bar.dart';
 import 'package:sshbox/src/ui/settings_index.dart' show settingsIndex;
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/settings_rows.dart';
+import 'package:sshbox/src/ui/termul/tui_terminal_theme.dart';
 import 'package:sshbox/src/ui/terminal_schemes.dart';
 import 'package:sshbox/src/ui/text_size.dart';
 import 'package:sshbox/src/ui/tui.dart';
@@ -136,25 +137,25 @@ void main() {
   testWidgets('saves the theme picked, and the next start reads it back', (
     tester,
   ) async {
+    await tester.binding.setSurfaceSize(const Size(1000, 2400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
-      const MaterialApp(home: SettingsPage(initialSection: 'theme')),
+      const MaterialApp(home: SettingsPage(initialSection: 'profiles')),
     );
     expect(appTheme.value, AppTheme.defaults);
 
-    // A button for every theme, the one in use picked.
+    // A card for every theme, the one in use picked.
     for (final scheme in terminalSchemes) {
       expect(find.bySemanticsLabel(scheme.name), findsOneWidget);
     }
     TerminalScheme picked() => tester
-        .widget<TuiSelect<TerminalScheme>>(
-          find.byType(TuiSelect<TerminalScheme>),
+        .widget<TuiTerminalThemes<TerminalScheme>>(
+          find.byType(TuiTerminalThemes<TerminalScheme>),
         )
         .value;
-    expect(picked().name, 'Spaces');
+    expect(picked().name, 'Follow profile');
 
-    await tester.ensureVisible(find.bySemanticsLabel('Light'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.bySemanticsLabel('Light'));
+    await appTheme.choose(mode: ThemeMode.light);
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.bySemanticsLabel('Dracula'));
     await tester.pumpAndSettle();
@@ -169,8 +170,8 @@ void main() {
     expect(appTheme.value, (mode: ThemeMode.light, scheme: dracula));
   });
 
-  testWidgets('Theme has the design cards, a text size of its own for chat '
-      'and editor, and solid panels', (tester) async {
+  testWidgets('Theme has a text size of its own for chat and editor, and '
+      'solid panels, and no design cards or terminal colours', (tester) async {
     SharedPreferences.setMockInitialValues({});
     await contentTextSize.load();
     await reduceTransparency.load();
@@ -186,13 +187,9 @@ void main() {
       const MaterialApp(home: SettingsPage(initialSection: 'theme')),
     );
 
-    // By the card's whole label: the colour theme of the same name says
-    // 'Spaces' too.
-    expect(
-      find.bySemanticsLabel('Spaces, Arc-like spaces, floating card'),
-      findsOneWidget,
-    );
-    expect(find.text('Coming later'), findsNWidgets(2));
+    expect(find.text('Design language'), findsNothing);
+    expect(find.text('Coming later'), findsNothing);
+    expect(find.byType(TuiTerminalThemes<TerminalScheme>), findsNothing);
     // The font and size of terminals are Terminal's alone.
     expect(find.text('Terminal text size'), findsNothing);
 
