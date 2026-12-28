@@ -38,6 +38,8 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/ui/termul/tui_toast.dart' show TuiToastCard;
 import 'package:xterm2/xterm.dart';
 
+import 'login_shell.dart';
+
 /// The phase under way, set by main() before each test.
 var _phase = '';
 const _movedKey = 'sshbox.secrets.movedToDataProtectionKeychain';
@@ -87,17 +89,11 @@ Future<void> _until(
   }
 }
 
-Future<List<String>> _theirs() async {
-  final done = await Process.run('ps', ['-u', _user, '-o', 'comm=']);
-  return '${done.stdout}'
-      .split('\n')
-      .map((s) => s.trim())
-      .where((s) => s.isNotEmpty)
-      .toList();
+/// What the throwaway user runs now: each process's terminal and name.
+Future<String> _theirs() async {
+  final done = await Process.run('ps', ['-u', _user, '-o', 'tty=,comm=']);
+  return '${done.stdout}';
 }
-
-bool _hasShell(List<String> comms) =>
-    comms.any((c) => c.endsWith('sh') && !c.contains('sshd'));
 
 Finder _toast(String text) => find.descendant(
   of: find.byType(TuiToastCard),
@@ -245,15 +241,19 @@ Future<void> _body(WidgetTester tester) async {
         );
         // A tab brought back from the run before is there, unconnected, with
         // Reconnect on it: the card tap may have left it so.
-        for (var i = 0; i < 300 && !_hasShell(await _theirs()); i++) {
+        var theirs = await _theirs();
+        for (var i = 0; i < 300 && !hasLoginShell(theirs); i++) {
           if (i == 25 && reconnect.evaluate().isNotEmpty) {
             debugPrint('The restored tab offered Reconnect: tapping it');
             await tester.tap(reconnect.first);
           }
           await Future<void>.delayed(const Duration(milliseconds: 200));
           await tester.pump();
+          theirs = await _theirs();
         }
-        if (!_hasShell(await _theirs())) {
+        // Decided and reported from one reading, and said in the failure
+        // itself: see integration_test/login_shell.dart (#1063).
+        if (!hasLoginShell(theirs)) {
           String words<T extends Widget>(String? Function(T) of) => find
               .byType(T)
               .evaluate()
@@ -261,24 +261,20 @@ Future<void> _body(WidgetTester tester) async {
               .whereType<String>()
               .take(80)
               .join(' | ');
-          debugPrint(
-            'On screen: ${words<Text>((t) => t.data ?? t.textSpan?.toPlainText())}',
-          );
-          debugPrint('Buttons: ${words<Tooltip>((t) => t.message)}');
-          debugPrint('Their processes: ${await _theirs()}');
           final log = await Process.run('sudo', [
             'tail',
             '-n',
             '30',
             '/private/tmp/e2e_sshd/sshd.log',
           ]);
-          debugPrint('sshd log:\n${log.stdout}');
+          fail(
+            'no login shell on the host within 60 s.\n'
+            'On screen: ${words<Text>((t) => t.data ?? t.textSpan?.toPlainText())}\n'
+            'Buttons: ${words<Tooltip>((t) => t.message)}\n'
+            'Their processes (terminal, name):\n$theirs'
+            'sshd log:\n${log.stdout}',
+          );
         }
-        expect(
-          _hasShell(await _theirs()),
-          isTrue,
-          reason: 'a shell on the host within 60 s',
-        );
         expect(
           find.textContaining(_missing).evaluate(),
           isEmpty,
