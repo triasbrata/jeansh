@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 
 import '../data/profile_store.dart';
 import 'settings_index.dart';
-import 'settings_rows.dart';
 import 'termul/tui_field.dart';
 import 'termul/tui_look_panel.dart';
 import 'v2/profile_bar.dart' show profileNameError;
@@ -18,44 +17,36 @@ class ProfilesSection extends StatelessWidget {
     listenable: profileStore,
     builder: (context, _) {
       final profile = profileStore.active;
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SettingAnchor(
-            id: 'profiles.name',
-            child: SettingRow(
-              title: 'Profile name',
-              subtitle: 'Shown in the profile switcher',
-              below: Align(
-                alignment: Alignment.centerLeft,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    maxWidth: TuiLookPanel.width,
-                  ),
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        child: Align(
+          alignment: Alignment.topLeft,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: TuiLookPanel.width),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SettingAnchor(
+                  id: 'profiles.name',
                   child: _Name(key: ValueKey(profile.id), profile: profile),
                 ),
-              ),
-            ),
-          ),
-          SettingAnchor(
-            id: 'profiles.colour',
-            child: SettingRow(
-              title: 'Profile colour',
-              subtitle: 'Its dot, its accents and the sidebar\'s tint',
-              below: Align(
-                alignment: Alignment.centerLeft,
-                child: TuiLookPanel(
-                  key: ValueKey(profile.id),
-                  look: profile.look,
-                  // Shown as it is dragged, written when the drag ends.
-                  onChanged: (look) =>
-                      profileStore.setLook(profile.id, look, save: false),
-                  onChangeEnd: (look) => profileStore.setLook(profile.id, look),
+                const SizedBox(height: 20),
+                SettingAnchor(
+                  id: 'profiles.colour',
+                  child: TuiLookPanel(
+                    key: ValueKey(profile.id),
+                    look: profile.look,
+                    // Shown as it is dragged, written when the drag ends.
+                    onChanged: (look) =>
+                        profileStore.setLook(profile.id, look, save: false),
+                    onChangeEnd: (look) =>
+                        profileStore.setLook(profile.id, look),
+                  ),
                 ),
-              ),
+              ],
             ),
           ),
-        ],
+        ),
       );
     },
   );
@@ -117,6 +108,7 @@ class _NameState extends State<_Name> {
   @override
   Widget build(BuildContext context) => TuiField(
     label: 'Name',
+    helper: 'Shown in the profile switcher.',
     controller: _text,
     focusNode: _focus,
     errorText: profileNameError(_text.text, except: widget.profile.id),
