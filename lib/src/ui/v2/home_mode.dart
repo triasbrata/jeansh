@@ -1135,7 +1135,10 @@ class SidebarEmpty extends StatelessWidget {
           if (title != null) ...[
             Text(
               title!,
-              style: text.bodyMedium!.copyWith(fontWeight: FontWeight.w600),
+              style: text.bodyMedium!.copyWith(
+                color: p.text,
+                fontWeight: FontWeight.w600,
+              ),
             ),
             const SizedBox(height: 4),
           ],

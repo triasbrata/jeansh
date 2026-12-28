@@ -666,7 +666,9 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     final search = key == LogicalKeyboardKey.keyF;
     final launch = key == LogicalKeyboardKey.keyT && isDesktop;
     final place = key == LogicalKeyboardKey.keyO;
+    final bar = key == LogicalKeyboardKey.keyB;
     if (!search &&
+        !bar &&
         !launch &&
         !place &&
         key != LogicalKeyboardKey.keyP &&
@@ -686,14 +688,18 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     final keys = HardwareKeyboard.instance;
     final mac = defaultTargetPlatform == TargetPlatform.macOS;
     final shift = keys.isShiftPressed;
-    // ⌘K in Rich text is the editor's own: the link.
-    final link =
-        key == LogicalKeyboardKey.keyK &&
+    // ⌘K in Rich text is the editor's own: the link. So is ⌘B: bold.
+    final editors =
+        (key == LogicalKeyboardKey.keyK || bar) &&
         FocusManager.instance.primaryFocus?.context
                 ?.findAncestorWidgetOfExactType<MarkdownRichEditor>() !=
             null;
+    // The sidebar is ⌘B on a Mac and Ctrl+Shift+B elsewhere, where a
+    // terminal keeps Ctrl+B.
     final chord = mac
         ? keys.isMetaPressed && !keys.isControlPressed && shift == search
+        : bar
+        ? keys.isControlPressed && !keys.isMetaPressed && shift
         : keys.isControlPressed &&
               !keys.isMetaPressed &&
               (search
@@ -706,7 +712,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     final window = _window;
     // A page over the tabs keeps its keys.
     if (!chord ||
-        link ||
+        editors ||
         keys.isAltPressed ||
         (window.navigator.currentState?.canPop() ?? true)) {
       return KeyEventResult.ignored;
@@ -720,7 +726,17 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
         !shell.tabsCovered) {
       return KeyEventResult.ignored;
     }
-    if (launch) {
+    // On an agent's tab Ctrl+Shift+B folds the agent's own panel.
+    if (bar &&
+        !mac &&
+        window.sessions.activeAgent != null &&
+        !shell.tabsCovered) {
+      return KeyEventResult.ignored;
+    }
+    if (bar) {
+      if (!shell.toggleSidebar()) return KeyEventResult.ignored;
+      appLog.add('action sidebar key');
+    } else if (launch) {
       final host = _home.host;
       if (host == null) return KeyEventResult.ignored;
       unawaited(_launchAgent(window, host));

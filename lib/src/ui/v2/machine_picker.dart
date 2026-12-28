@@ -11,6 +11,7 @@ import '../../session/local_transport.dart' show isLocalHostId;
 import '../../telemetry/tap_log.dart';
 import '../right_click.dart';
 import '../termul/termul_theme.dart';
+import '../termul/tui_on_colour.dart';
 import '../termul/tui_button.dart';
 import '../termul/tui_menu.dart';
 import 'home_store.dart';
@@ -106,12 +107,14 @@ class PlaceField extends StatelessWidget {
     );
 
     return Material(
-      // White on the light glass, as the sidebar's wells are.
-      color: (p.isLight ? p.panel : p.surface).withValues(alpha: 0.7),
+      // Glass, as the sidebar's wells are; on a look it is outlined too.
+      color: tuiGlass(context, 0.7),
       shape: RoundedRectangleBorder(
         borderRadius: TermulInputs.radius,
         side: focused
             ? BorderSide(color: p.accent, width: 1.5)
+            : TuiOnColour.maybeOf(context) != null
+            ? BorderSide(color: p.border)
             : BorderSide.none,
       ),
       child: atHome

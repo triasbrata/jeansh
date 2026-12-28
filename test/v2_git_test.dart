@@ -629,6 +629,8 @@ Future<_Rig> _open(
   // The panel opens on Git, so that Files reads nothing a test did not ask.
   SharedPreferences.setMockInitialValues({
     'sshbox.telemetry.notice': true,
+    // A tablet, as a test is by default, keeps its sidebar open.
+    V2Shell.dockedKey: true,
     RightPanelController.tabKey: 'git',
   });
   // A host that has had jeansh-agent put on it, as one in use.

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../agent/agent_focus.dart';
@@ -12,7 +13,7 @@ import '../../data/secret_store.dart';
 import '../../db/db_session.dart';
 import '../../files/file_browser.dart' show RemotePath;
 import '../../models/host_profile.dart';
-import '../../session/local_transport.dart' show isLocalHostId;
+import '../../platform.dart';
 import '../../session/session_manager.dart';
 import '../../telemetry/tap_log.dart';
 import '../../update/updater.dart';
@@ -23,13 +24,13 @@ import '../settings_page.dart'
     show SettingsTabHost, openSettings, reduceTransparency, settingsTabHosts;
 import '../tabs_shell.dart';
 import '../db_browser_page.dart' show DbOpener;
-import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
+import '../termul/tui_look.dart';
 import '../termul/tui_menu.dart';
+import '../termul/tui_on_colour.dart';
 import '../termul/tui_tooltip.dart';
 import '../title_bar.dart';
 import '../toast.dart' show ToastLayer;
-import '../tui.dart' show spacesBackdrop;
 import '../update_dialog.dart';
 import 'database_body.dart';
 import 'files_body.dart';
@@ -72,6 +73,14 @@ class V2ShellController {
 
   /// The mode screen in the tabs' place, as ‹ on a phone's tab bar.
   void showModes() => _state?._showModes();
+
+  /// ⌘B: hides or shows the sidebar. False where there is none.
+  bool toggleSidebar() {
+    final state = _state;
+    if (state == null || !state._beside) return false;
+    state._toggleSidebar();
+    return true;
+  }
 
   /// The sidebar on the machine picked, where one stands beside the tabs.
   void showPlace() {
@@ -155,12 +164,14 @@ class V2Shell extends StatefulWidget {
 
   static const narrowBelow = 720.0;
 
-  /// Below this the sidebar starts as its rail, leaving the page the room it
-  /// is laid out for.
+  /// Below this the sidebar starts hidden, leaving the page the room it is
+  /// laid out for.
   static const roomyFrom = 880.0;
   static const width = 256.0;
-  static const railWidth = 60.0;
   static const collapsedKey = 'sshbox.v2.sidebar.collapsed';
+
+  /// A tablet's sidebar kept open beside the tabs.
+  static const dockedKey = 'sshbox.v2.sidebar.docked';
 
   @override
   State<V2Shell> createState() => _V2ShellState();
@@ -213,7 +224,23 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   bool _roomy = true;
   bool _opened = false;
 
-  bool get _railed => _collapsed || (!_roomy && !_opened);
+  /// A tablet's sidebar opens over the page, and docks where there is room.
+  static bool get _tablet => !isDesktop;
+  bool _docked = false;
+
+  bool get _hidden =>
+      _tablet ? !(_docked && _roomy) : _collapsed || (!_roomy && !_opened);
+
+  /// The hidden sidebar over the page: a pointer at the window's edge brought
+  /// it, or a tablet's button.
+  bool _over = false;
+
+  /// The window's view, and whether its Mac buttons are showing.
+  int _view = 0;
+  bool _lights = true;
+
+  /// The frame left round the card with the sidebar hidden.
+  static const _frame = 6.0;
 
   /// The profile showing's hosts; null until read.
   List<HostProfile>? _hosts;
@@ -221,10 +248,8 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   bool _paletteOpen = false;
   bool _picking = false;
 
-  /// The sidebar's field, which the picker opens under, and the rail's button
-  /// for it, which the picker opens beside.
+  /// The sidebar's field, which the picker opens under.
   final _field = GlobalKey();
-  final _machineButton = GlobalKey();
 
   /// On a phone, the tabs cover the mode screen. They do from the start: the
   /// first thing there is to do is to pick a host.
@@ -308,6 +333,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     widget.repository.changes.addListener(_loadHosts);
     _loadHosts();
     _loadCollapsed();
+    FocusManager.instance.addEarlyKeyEventHandler(_onEscape);
     unawaited(_right.load());
   }
 
@@ -319,6 +345,8 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
       settingsTabHosts[navigator] = null;
     }
     profileStore.removeListener(_loadHosts);
+    FocusManager.instance.removeEarlyKeyEventHandler(_onEscape);
+    if (!_lights) showWindowLights(true, _view);
     widget.sessions.removeListener(_follow);
     widget.sessions.askedAgain.removeListener(_askedAgain);
     widget.repository.changes.removeListener(_loadHosts);
@@ -368,6 +396,8 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         .firstOrNull;
     setState(() {
       _seen = now;
+      // Picked: a tablet's sidebar gets out of the way.
+      if (_tablet) _over = false;
       // Hosts is Home; a tab of a machine is on it; Settings and Transfers
       // are neither.
       if (now.isEmpty) {
@@ -427,6 +457,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   /// answer it themselves, closing what they hold.
   void _back(bool popped, Object? _) {
     if (popped) return;
+    if (_over) return _closeOver();
     // A page in an open drawer took this back: the drawer stays, and the tab.
     if (_drawerOpen(context)) return;
     // A mode screen a terminal opened goes back to it.
@@ -461,7 +492,10 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   Future<void> _loadCollapsed() async {
     final prefs = await SharedPreferences.getInstance();
     if (mounted) {
-      setState(() => _collapsed = prefs.getBool(V2Shell.collapsedKey) ?? false);
+      setState(() {
+        _collapsed = prefs.getBool(V2Shell.collapsedKey) ?? false;
+        _docked = prefs.getBool(V2Shell.dockedKey) ?? false;
+      });
     }
   }
 
@@ -472,6 +506,80 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     });
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(V2Shell.collapsedKey, collapsed);
+  }
+
+  Future<void> _setDocked(bool docked) async {
+    setState(() {
+      _docked = docked;
+      _over = false;
+    });
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(V2Shell.dockedKey, docked);
+  }
+
+  void _toggleSidebar() {
+    if (!_tablet) {
+      _over = false;
+      unawaited(_setCollapsed(!_hidden));
+    } else if (!_hidden) {
+      unawaited(_setDocked(false));
+    } else if (_over) {
+      _closeOver();
+    } else {
+      _openOver();
+    }
+  }
+
+  /// Asked for something the sidebar holds: it comes where it can be seen.
+  void _reveal() {
+    if (!mounted || !_hidden) return;
+    if (_tablet) {
+      _openOver();
+    } else {
+      unawaited(_setCollapsed(false));
+    }
+  }
+
+  void _openOver() {
+    // A soft keyboard would cover the sidebar's foot.
+    if (_tablet) FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _over = true);
+  }
+
+  void _closeOver() {
+    if (_over) setState(() => _over = false);
+  }
+
+  KeyEventResult _onEscape(KeyEvent event) {
+    if (!_over ||
+        event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.escape ||
+        !(ModalRoute.of(context)?.isCurrent ?? true)) {
+      return KeyEventResult.ignored;
+    }
+    _closeOver();
+    return KeyEventResult.handled;
+  }
+
+  /// A pointer at the left edge brings the hidden sidebar, and one out on the
+  /// page takes it away. What is opened over it, a menu, keeps it.
+  void _pointer(double x) {
+    if (!_beside || !_hidden) return;
+    if (!_over && x <= _frame) {
+      setState(() => _over = true);
+    } else if (_over && x > _frame + V2Shell.width + 16) {
+      setState(() => _over = false);
+    }
+  }
+
+  /// A Mac's three window buttons go and come with its sidebar.
+  void _showLights(BuildContext context, bool shown) {
+    if (!drawsInTitleBar || drawsWindowButtons || shown == _lights) return;
+    _lights = shown;
+    final view = _view = View.of(context).viewId;
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => showWindowLights(shown, view),
+    );
   }
 
   /// Where the tab showing is: its workspace and project for a file in one,
@@ -502,7 +610,8 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     });
     if (!_beside) return;
     _goHome();
-    if (_railed) _setCollapsed(false);
+    // After the tabs have said what shows, which would close it again.
+    scheduleMicrotask(_reveal);
   }
 
   /// The Hosts page and the sidebar's Home beside it.
@@ -517,7 +626,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
 
   void _showPlace() {
     _goPlace();
-    if (_railed) _setCollapsed(false);
+    _reveal();
   }
 
   void _openMachine(HostProfile host) {
@@ -626,20 +735,23 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
 
   bool _pick() {
     if (!_beside) return false;
-    if (!_picking) unawaited(_openPicker());
+    if (_picking) return true;
+    // It opens under the sidebar's field, so the sidebar comes first.
+    if (_hidden && !_over) {
+      _openOver();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_picking) unawaited(_openPicker());
+      });
+    } else {
+      unawaited(_openPicker());
+    }
     return true;
   }
 
-  /// What the picker opens under: the sidebar's field, or beside a rail an
-  /// empty spot that puts it level with the machine button, at its right.
+  /// What the picker opens under: the sidebar's field.
   Rect? _pickerAnchor() {
     final field = _field.currentContext?.findRenderObject() as RenderBox?;
-    if (field != null) return field.localToGlobal(Offset.zero) & field.size;
-    final button =
-        _machineButton.currentContext?.findRenderObject() as RenderBox?;
-    if (button == null) return null;
-    // The picker opens 6 below its anchor; 16 clears the rail's well.
-    return button.localToGlobal(Offset(button.size.width + 16, -6)) & Size.zero;
+    return field == null ? null : field.localToGlobal(Offset.zero) & field.size;
   }
 
   Future<void> _openPicker() async {
@@ -954,40 +1066,38 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         // A window made narrow keeps what the user was looking at.
         if (_wasBeside && !beside) _tabsShown = true;
         _wasBeside = beside;
+        if (!beside || !_hidden) _over = false;
+        _showLights(context, !beside || !_hidden || _over);
         // Windows and Linux draw the window's buttons over the strip's own
-        // right end, so the panel stays flush there.
-        final inset = beside && !drawsWindowButtons;
-        // The toasts keep to the page's own column, clear of the sidebar and
-        // its rail: centred on the whole window they lay over Settings' back
-        // button and the terminal's first columns.
-        ToastLayer.leftInset(
-          context,
-          !beside
-              ? 0
-              : _railed
-              ? _railWidth(titleBar.value.inset)
-              : V2Shell.width,
-        );
-        final radius = BorderRadius.circular(inset ? 10 : 0);
+        // right end, so the panel stays flush there beside the sidebar.
+        // With it hidden the look frames the card on every side.
+        final padding = !beside
+            ? EdgeInsets.zero
+            : _hidden
+            ? const EdgeInsets.all(_frame)
+            : drawsWindowButtons
+            ? EdgeInsets.zero
+            : const EdgeInsets.fromLTRB(0, 8, 8, 8);
+        final framed = padding != EdgeInsets.zero;
+        // The toasts keep to the page's own column, clear of the sidebar:
+        // centred on the whole window they lay over Settings' back button and
+        // the terminal's first columns.
+        ToastLayer.leftInset(context, !beside || _hidden ? 0 : V2Shell.width);
+        final radius = framed ? TuiFloat.card.radius : BorderRadius.zero;
         final row = Row(
           children: [
-            if (!beside)
+            if (!beside || _hidden)
               const SizedBox.shrink()
             else
-              SafeArea(
-                right: false,
-                child: _railed ? _rail(context) : _sidebar(context),
-              ),
+              SafeArea(right: false, child: _inked()),
             Expanded(
               child: Padding(
-                padding: inset
-                    ? const EdgeInsets.fromLTRB(0, 8, 8, 8)
-                    : EdgeInsets.zero,
+                padding: padding,
                 child: DecoratedBox(
                   position: DecorationPosition.foreground,
                   decoration: BoxDecoration(
                     borderRadius: radius,
-                    border: inset ? Border.all(color: p.border) : null,
+                    border: framed ? Border.all(color: p.border) : null,
                   ),
                   child: ClipRRect(
                     borderRadius: radius,
@@ -998,16 +1108,46 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
             ),
           ],
         );
+        // Always the one stack, so the sidebar coming over the page never
+        // builds the tabs anew.
+        final layers = MouseRegion(
+          opaque: false,
+          onHover: _tablet ? null : (event) => _pointer(event.localPosition.dx),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              row,
+              if (_over && _tablet)
+                Semantics(
+                  button: true,
+                  label: 'Close the sidebar',
+                  onTap: _closeOver,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    excludeFromSemantics: true,
+                    onTap: _closeOver,
+                    child: ColoredBox(color: TermulCards.scrim(p)),
+                  ),
+                ),
+              if (_over) _floating(),
+            ],
+          ),
+        );
         final shell = Material(
           color: p.sidebar,
           child: PopScope(
             // Hosts is where back leaves the app, as ever.
             canPop:
-                beside ||
-                (_tabsShown ? _activeTab().isEmpty : _from == null) ||
-                _drawerOpen(context),
+                !_over &&
+                (beside ||
+                    (_tabsShown ? _activeTab().isEmpty : _from == null) ||
+                    _drawerOpen(context)),
             onPopInvokedWithResult: _back,
-            child: _backdrop(p, row, beside: beside),
+            child: _onLook(
+              layers,
+              beside: beside,
+              paintKey: const ValueKey('space-backdrop'),
+            ),
           ),
         );
         // The sidebar and the strip are the title bar's own. Always wrapped:
@@ -1022,26 +1162,51 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     );
   }
 
-  /// Behind the sidebar and the card: the window tinted by the space's own
-  /// colour, flat when Settings asks for solid panels. A phone has no sidebar
-  /// and none of it. Always the one box, so switching never rebuilds the
-  /// tabs.
-  Widget _backdrop(TermulPalette p, Widget child, {required bool beside}) =>
-      ListenableBuilder(
-        listenable: Listenable.merge([reduceTransparency, profileStore]),
-        child: child,
-        builder: (context, child) => DecoratedBox(
-          key: const ValueKey('space-backdrop'),
-          decoration: beside
-              ? spacesBackdrop(
-                  p,
-                  profileStore.active.colour.color,
-                  solid: reduceTransparency.value,
-                )
-              : const BoxDecoration(),
-          child: child,
-        ),
-      );
+  /// [child] on the profile's look, painted again as it is dragged, or flat
+  /// when Settings asks for solid panels. A phone has no sidebar and none of
+  /// it. Always the one box, so switching never rebuilds the tabs.
+  Widget _onLook(
+    Widget child, {
+    bool beside = true,
+    Key? paintKey,
+    TuiFloat? float,
+  }) => ListenableBuilder(
+    listenable: Listenable.merge([reduceTransparency, profileStore.live]),
+    child: child,
+    builder: (context, child) => TuiLookSurface(
+      paintKey: paintKey,
+      look: beside ? _paint(context) : null,
+      solid: reduceTransparency.value,
+      float: float,
+      child: child!,
+    ),
+  );
+
+  LookPaint _paint(BuildContext context) =>
+      lookPaint(profileStore.active.look, Theme.of(context).brightness);
+
+  /// The sidebar in the look's ink.
+  Widget _inked() => ListenableBuilder(
+    listenable: profileStore.live,
+    child: Builder(builder: _sidebar),
+    builder: (context, child) =>
+        TuiOnColour(ink: _paint(context).ink, child: child!),
+  );
+
+  /// The hidden sidebar over the page: a card inside the frame under a
+  /// pointer, a drawer from the edge on a tablet.
+  Widget _floating() {
+    final inset = _tablet ? 0.0 : _frame;
+    return Positioned(
+      left: inset,
+      top: inset,
+      bottom: inset,
+      child: _onLook(
+        SafeArea(right: false, child: _inked()),
+        float: _tablet ? TuiFloat.drawer : TuiFloat.card,
+      ),
+    );
+  }
 
   /// The tabs, and on a phone the mode screen in their place, with the header
   /// and the mode bar round it and round Hosts. The tabs stay at the same
@@ -1085,6 +1250,8 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                       panelButton: beside
                           ? RightPanelButton(controller: _right)
                           : null,
+                      sidebarButton: beside ? Builder(builder: _toggle) : null,
+                      sidebarHidden: _hidden,
                       toModes: _showModes,
                       child: widget.child,
                     ),
@@ -1282,68 +1449,14 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     onPressed: _palette,
   );
 
-  /// The rail's stand-in for the sidebar's field: the machine's glyph wearing
-  /// the profile's colour.
-  Widget _machine(BuildContext context) => ListenableBuilder(
-    key: _machineButton,
-    listenable: Listenable.merge([widget.sessions, profileStore, widget.home]),
-    builder: (context, _) {
-      final p = TermulThemeData.of(context).palette;
-      final host = _noHosts() ? null : widget.home.host;
-      final place = [
-        host?.displayName ?? 'No machine',
-        ?(host == null ? null : widget.home.workspace?.name),
-      ].join(' › ');
-      return Stack(
-        children: [
-          Container(
-            decoration: BoxDecoration(
-              color: (p.isLight ? p.panel : p.surface).withValues(alpha: 0.7),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            foregroundDecoration: _picking
-                ? BoxDecoration(
-                    border: Border.all(color: p.accent, width: 1.5),
-                    borderRadius: BorderRadius.circular(8),
-                  )
-                : null,
-            child: _spot(
-              context,
-              icon: host == null || isLocalHostId(host.id)
-                  ? Icons.desktop_windows_outlined
-                  : Icons.dns_outlined,
-              tooltip: '$place  $machinePickerChord',
-              on: _picking,
-              onPressed: () {
-                logTap(context, 'Machine button', 'button');
-                _pick();
-              },
-            ),
-          ),
-          Positioned(
-            right: 1,
-            bottom: 1,
-            child: IgnorePointer(
-              child: Container(
-                padding: const EdgeInsets.all(1.5),
-                decoration: BoxDecoration(
-                  color: p.sidebar,
-                  shape: BoxShape.circle,
-                ),
-                child: ProfileDot(profileStore.active.colour, size: 8),
-              ),
-            ),
-          ),
-        ],
-      );
-    },
-  );
-
   Widget _toggle(BuildContext context) => _spot(
     context,
     icon: Icons.view_sidebar_outlined,
-    tooltip: _railed ? 'Show sidebar' : 'Hide sidebar',
-    onPressed: () => _setCollapsed(!_railed),
+    tooltip: _hidden ? 'Show sidebar' : 'Hide sidebar',
+    onPressed: () {
+      logTap(context, 'Sidebar', 'button');
+      _toggleSidebar();
+    },
   );
 
   Widget _updates(BuildContext context) => ValueListenableBuilder(
@@ -1390,9 +1503,8 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   /// A well on the sidebar: white on the light glass, whose own colour the
   /// surface is.
   BoxDecoration _well(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
     return BoxDecoration(
-      color: (p.isLight ? p.panel : p.surface).withValues(alpha: 0.5),
+      color: tuiGlass(context, 0.5),
       borderRadius: BorderRadius.circular(10),
     );
   }
@@ -1405,14 +1517,23 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _band(
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [_search(context), _toggle(context)],
-                ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Row(
+                children: [
+                  if (_over && _tablet && _roomy)
+                    _spot(
+                      context,
+                      icon: Icons.view_sidebar_outlined,
+                      tooltip: 'Keep the sidebar open',
+                      onPressed: () {
+                        logTap(context, 'Keep the sidebar open', 'button');
+                        unawaited(_setDocked(true));
+                      },
+                    ),
+                  const Spacer(),
+                  _search(context),
+                ],
               ),
             ),
           ),
@@ -1476,74 +1597,6 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
       ),
     );
   }
-
-  static double _railWidth(double inset) =>
-      inset - 8 > V2Shell.railWidth ? inset - 8 : V2Shell.railWidth;
-
-  Widget _rail(BuildContext context) => ValueListenableBuilder(
-    valueListenable: titleBar,
-    builder: (context, measured, _) => SizedBox(
-      // Wide enough that the panel starts clear of the Mac's buttons.
-      width: _railWidth(measured.inset),
-      child: Column(
-        children: [
-          _band(child: const SizedBox.expand()),
-          Expanded(
-            child: Container(
-              width: 48,
-              margin: const EdgeInsets.only(top: 8, bottom: 10),
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              decoration: _well(context),
-              child: Column(
-                children: [
-                  _toggle(context),
-                  _search(context),
-                  Container(
-                    key: const ValueKey('rail divider'),
-                    width: 24,
-                    height: 1,
-                    margin: const EdgeInsets.symmetric(vertical: 4),
-                    color: TermulThemeData.of(context).palette.border,
-                  ),
-                  _spot(
-                    context,
-                    icon: Icons.home_outlined,
-                    tooltip: 'Go to Home',
-                    on: _atHome,
-                    onPressed: () {
-                      _goHome();
-                      if (_railed) _setCollapsed(false);
-                    },
-                  ),
-                  _machine(context),
-                  const SizedBox(height: 8),
-                  // The dots scroll where the window is short, as a phone's on
-                  // its side.
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.bottomCenter,
-                      child: SingleChildScrollView(
-                        child: ListenableBuilder(
-                          listenable: widget.home,
-                          builder: (context, _) => ProfileDots(
-                            vertical: true,
-                            onDelete: widget.onDeleteProfile,
-                            waiting: widget.home.waiting,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  _updates(context),
-                  _gear(context),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
 }
 
 /// A phone's ⌘P field: where the user is, beside the profile's avatar. Too

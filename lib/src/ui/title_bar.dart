@@ -109,6 +109,11 @@ Future<void> watchTitleBar() async {
   return (inset: at('inset'), height: at('height'));
 }
 
+/// Shows or hides the Mac's three window buttons over the window drawing in
+/// view [viewId], as they go with a hidden sidebar.
+void showWindowLights(bool shown, int viewId) =>
+    _ask('lights', {'show': shown}, viewId);
+
 /// What the runner of the window that draws in view [viewId] is sent. The
 /// first window's runner gets the arguments as it always did; another is
 /// told which window it is, beside them.

@@ -3901,6 +3901,11 @@ class _TabStripState extends State<TabStrip> {
 
           return Row(
             children: [
+              if (ShellScope.sidebarButtonOf(context) case final button?)
+                Padding(
+                  padding: const EdgeInsets.only(left: 4, right: 2),
+                  child: Center(widthFactor: 1, child: button),
+                ),
               // Pinned: the host list is how a new tab gets opened, so it is never
               // scrolled away or closed. It drops to its icon while you are on a
               // session, handing the room back to the tabs that need it.

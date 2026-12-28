@@ -244,7 +244,11 @@ final class TitleBar {
       target = all[view]
     }
     guard let target else { return result(nil) }
-    target.handle(call.method, result)
+    var arguments = call.arguments
+    if let named = arguments as? [String: Any], named["view"] != nil {
+      arguments = named["arguments"]
+    }
+    target.handle(call.method, arguments, result)
   }
 
   static var count: Int { all.count }
@@ -279,6 +283,7 @@ final class TitleBar {
       center.addObserver(
         forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main
       ) { [weak self] _ in
+        self?.showLights(true)
         self?.channel.invokeMethod("titleBar", arguments: Self.hidden)
       })
     observers.append(
@@ -286,12 +291,17 @@ final class TitleBar {
         forName: NSWindow.willExitFullScreenNotification, object: window, queue: .main
       ) { [weak self] _ in
         guard let self else { return }
+        self.showLights(self.wanted)
         self.channel.invokeMethod("titleBar", arguments: self.measured)
       })
   }
 
-  private func handle(_ method: String, _ result: FlutterResult) {
+  private func handle(_ method: String, _ arguments: Any?, _ result: FlutterResult) {
     switch method {
+    case "lights":
+      wanted = (arguments as? [String: Any])?["show"] as? Bool ?? true
+      showLights(wanted || window.styleMask.contains(.fullScreen))
+      result(nil)
     case "titleBar":
       result(window.styleMask.contains(.fullScreen) ? Self.hidden : measure())
     case "drag":
@@ -303,6 +313,16 @@ final class TitleBar {
       result(nil)
     default:
       result(FlutterMethodNotImplemented)
+    }
+  }
+
+  /// Whether the app wants the three window buttons: not beside a hidden
+  /// sidebar. Full screen keeps them, for the way out.
+  private var wanted = true
+
+  private func showLights(_ shown: Bool) {
+    for kind: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+      window.standardWindowButton(kind)?.isHidden = !shown
     }
   }
 

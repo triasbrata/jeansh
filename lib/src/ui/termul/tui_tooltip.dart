@@ -58,7 +58,7 @@ class TuiTooltip extends StatelessWidget {
   Widget build(BuildContext context) {
     if (!enabled || message.trim().isEmpty) return child;
 
-    final p = TermulThemeData.of(context).palette;
+    final p = TermulThemeData.page(context).palette;
 
     return Tooltip(
       message: message,

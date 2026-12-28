@@ -135,7 +135,7 @@ class TerminalColoursScope extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([appTheme, profileStore]),
+    listenable: Listenable.merge([appTheme, profileStore.live]),
     child: child,
     builder: (context, child) => _TerminalColours(
       scheme: appTheme.value.scheme,

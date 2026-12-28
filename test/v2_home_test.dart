@@ -336,6 +336,8 @@ Future<_Rig> _open(
   addTearDown(tester.view.reset);
   SharedPreferences.setMockInitialValues({
     'sshbox.telemetry.notice': true,
+    // A tablet, as a test is by default, keeps its sidebar open.
+    V2Shell.dockedKey: true,
     ...prefs,
   });
   profileStore.reset();

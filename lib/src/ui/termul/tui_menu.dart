@@ -132,7 +132,8 @@ Future<T?> showTuiMenu<T>(
     'showTuiMenu needs at, position, or anchor',
   );
 
-  final p = TermulThemeData.of(context).palette;
+  // The menu is a surface of the page's, whatever it was asked from.
+  final p = TermulThemeData.page(context).palette;
   final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
 
   RelativeRect rect;

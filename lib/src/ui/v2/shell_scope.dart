@@ -16,6 +16,8 @@ class ShellScope extends InheritedWidget {
     this.openPalette,
     this.besidePages,
     this.panelButton,
+    this.sidebarButton,
+    this.sidebarHidden = false,
     required super.child,
   });
 
@@ -36,6 +38,16 @@ class ShellScope extends InheritedWidget {
   static Widget? panelButtonOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<ShellScope>()?.panelButton;
 
+  /// The button that hides and shows the sidebar, ahead of the strip's tabs;
+  /// null where there is none.
+  final Widget? sidebarButton;
+
+  static Widget? sidebarButtonOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ShellScope>()?.sidebarButton;
+
+  /// What [sidebarButton] says, which the strip draws again for.
+  final bool sidebarHidden;
+
   /// False in a narrow window, which has no sidebar.
   final bool beside;
 
@@ -44,8 +56,7 @@ class ShellScope extends InheritedWidget {
   final bool headed;
 
   static bool underHeader(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<ShellScope>()?.headed ??
-      false;
+      context.dependOnInheritedWidgetOfExactType<ShellScope>()?.headed ?? false;
 
   /// Opens the ⌘P palette; null where there is no sidebar to open it from.
   final VoidCallback? openPalette;
@@ -83,16 +94,13 @@ class ShellScope extends InheritedWidget {
           ?.call(mode, hostId, folder, panel) ??
       false;
 
-  static void showModes(BuildContext context) => context
-      .getInheritedWidgetOfExactType<ShellScope>()
-      ?.toModes
-      ?.call();
+  static void showModes(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<ShellScope>()?.toModes?.call();
 
   static bool showSidebarGit(BuildContext context, String hostId) =>
-      context
-          .getInheritedWidgetOfExactType<ShellScope>()
-          ?.showGit
-          ?.call(hostId) ??
+      context.getInheritedWidgetOfExactType<ShellScope>()?.showGit?.call(
+        hostId,
+      ) ??
       false;
 
   static bool besideSidebar(BuildContext context) =>
@@ -109,7 +117,10 @@ class ShellScope extends InheritedWidget {
       context.dependOnInheritedWidgetOfExactType<ShellScope>()?.beside == false;
 
   @override
-  bool updateShouldNotify(ShellScope old) => old.beside != beside || old.headed != headed;
+  bool updateShouldNotify(ShellScope old) =>
+      old.beside != beside ||
+      old.headed != headed ||
+      old.sidebarHidden != sidebarHidden;
 }
 
 /// Whether a phone's soft keyboard is up, said by what sees the insets before

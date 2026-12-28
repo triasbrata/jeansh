@@ -237,7 +237,11 @@ Future<_Rig> _open(
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  SharedPreferences.setMockInitialValues({'sshbox.telemetry.notice': true});
+  SharedPreferences.setMockInitialValues({
+    'sshbox.telemetry.notice': true,
+    // A tablet, as a test is by default, keeps its sidebar open.
+    V2Shell.dockedKey: true,
+  });
   profileStore.reset();
   await profileStore.load();
   addTearDown(profileStore.reset);
@@ -1267,7 +1271,8 @@ void main() {
     expect(phone, findsNothing);
     expect(inPage(find.text('cust')), findsOneWidget);
     expect(inPage(find.text('SELECT 42')).hitTestable(), findsOneWidget);
-  });
+    // A desktop's sidebar stands beside the card; a tablet's lies over it.
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   Finder detail(String key) => find.byKey(ValueKey('detail-$key'));
   final grid = find.byType(TuiDataGrid);
