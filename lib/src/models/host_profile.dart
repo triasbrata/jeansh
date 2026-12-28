@@ -255,7 +255,9 @@ class HostProfile {
       wolFound: json['wolFound'] as String? ?? '',
       profileId: json['profileId'] as String?,
       environment: HostEnvironment.values.asNameMap()[json['environment']],
-      spaceColour: ProfileColour.values.asNameMap()[json['spaceColour']],
+      spaceColour: ProfileColour.values
+          .where((c) => c.name == json['spaceColour'])
+          .firstOrNull,
       os: switch (json['os']) {
         final Map<String, dynamic> os => OsInfo.fromJson(os),
         _ => null,

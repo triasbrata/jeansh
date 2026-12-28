@@ -84,11 +84,16 @@ class ProfileStore extends ChangeNotifier {
     return profile;
   }
 
-  Future<void> _replace(String id, Profile Function(Profile) change) async {
+  Future<void> _replace(
+    String id,
+    Profile Function(Profile) change, {
+    bool save = true,
+  }) async {
     _profiles = [
       for (final profile in _profiles)
         profile.id == id ? change(profile) : profile,
     ];
+    if (!save) return notifyListeners();
     await _changed();
   }
 
@@ -104,8 +109,23 @@ class ProfileStore extends ChangeNotifier {
     await _replace(id, (p) => p.copyWith(name: name.trim()));
   }
 
-  Future<void> setColour(String id, ProfileColour colour) =>
-      _replace(id, (p) => p.copyWith(colour: colour));
+  /// One dot of [colour], as the profile menu and a new profile pick one:
+  /// the strength and the grain stay.
+  Future<void> setColour(String id, ProfileColour colour) => _replace(
+    id,
+    (p) => p.copyWith(
+      look: ProfileLook(
+        preset: colour,
+        strength: p.look.strength,
+        grain: p.look.grain,
+      ),
+    ),
+  );
+
+  /// [save] false while a drag goes on: it shows at once, and is written when
+  /// the drag ends.
+  Future<void> setLook(String id, ProfileLook look, {bool save = true}) =>
+      _replace(id, (p) => p.copyWith(look: look), save: save);
 
   Future<void> select(String id) async {
     if (id == _activeId || !_profiles.any((p) => p.id == id)) return;
