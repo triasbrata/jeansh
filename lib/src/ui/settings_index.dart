@@ -73,6 +73,12 @@ class SettingEntry {
 /// The sections in the order the list shows them.
 final List<SettingsSection> settingsSections = [
   const SettingsSection(
+    id: 'profiles',
+    title: 'Profiles',
+    summary: 'The name and colour of the profile that is open.',
+    icon: Icons.person_outline,
+  ),
+  const SettingsSection(
     id: 'theme',
     title: 'Theme',
     summary:
@@ -181,18 +187,33 @@ final List<SettingsSection> settingsSections = [
 /// the same id.
 final List<SettingEntry> settingsIndex = [
   const SettingEntry(
+    'profiles.name',
+    'Profile name',
+    'profiles',
+    help: 'shown in the profile switcher',
+    keywords: ['rename', 'space'],
+  ),
+  const SettingEntry(
+    'profiles.colour',
+    'Profile colour',
+    'profiles',
+    help: 'its dot, its accents and the sidebar\'s tint',
+    keywords: [
+      'space colour',
+      'color',
+      'accent',
+      'tint',
+      'sidebar',
+      'strength',
+      'grain',
+    ],
+  ),
+  const SettingEntry(
     'theme.mode',
     'Theme',
     'theme',
     help: 'light, dark or the system\'s',
     keywords: ['light', 'dark', 'system', 'appearance', 'mode', 'night'],
-  ),
-  const SettingEntry(
-    'theme.space_colour',
-    'Space colour',
-    'theme',
-    help: 'tints the backdrop in this space',
-    keywords: ['profile', 'accent', 'tint', 'sidebar', 'color'],
   ),
   const SettingEntry(
     'theme.colours',

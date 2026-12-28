@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/terminal_prefs.dart';
-import 'package:sshbox/src/ui/v2/profile_bar.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/data/secret_store.dart';
@@ -138,7 +137,9 @@ void main() {
   testWidgets('saves the theme picked, and the next start reads it back', (
     tester,
   ) async {
-    await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
+    await tester.pumpWidget(
+      const MaterialApp(home: SettingsPage(initialSection: 'theme')),
+    );
     expect(appTheme.value, AppTheme.defaults);
 
     // A button for every theme, the one in use picked.
@@ -169,8 +170,8 @@ void main() {
     expect(appTheme.value, (mode: ThemeMode.light, scheme: dracula));
   });
 
-  testWidgets('Theme has the design cards, a colour for the space, a text '
-      'size of its own for chat and editor, and solid panels', (tester) async {
+  testWidgets('Theme has the design cards, a text size of its own for chat '
+      'and editor, and solid panels', (tester) async {
     SharedPreferences.setMockInitialValues({});
     await contentTextSize.load();
     await reduceTransparency.load();
@@ -182,8 +183,9 @@ void main() {
     });
     await tester.binding.setSurfaceSize(const Size(1000, 2400));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await profileStore.load();
-    await tester.pumpWidget(const MaterialApp(home: SettingsPage()));
+    await tester.pumpWidget(
+      const MaterialApp(home: SettingsPage(initialSection: 'theme')),
+    );
 
     // By the card's whole label: the colour theme of the same name says
     // 'Spaces' too.
@@ -194,14 +196,6 @@ void main() {
     expect(find.text('Coming later'), findsNWidgets(2));
     // The font and size of terminals are Terminal's alone.
     expect(find.text('Terminal text size'), findsNothing);
-
-    // The space colour is the profile's.
-    for (final colour in profileColourOrder) {
-      expect(find.bySemanticsLabel(colour.label), findsOneWidget);
-    }
-    await tester.tap(find.bySemanticsLabel(ProfileColour.teal.label));
-    await tester.pump();
-    expect(profileStore.active.colour, ProfileColour.teal);
 
     // Chat and editor's size starts at the terminal's and then has its own.
     final slider = find.bySemanticsLabel('Set the chat and editor text size');
