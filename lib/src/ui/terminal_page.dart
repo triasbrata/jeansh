@@ -208,6 +208,16 @@ class _TerminalPageState extends State<TerminalPage> {
         logAs: 'tmux not used',
       );
     }
+    if (_session.takeStartedAgain()) {
+      showToast(
+        context,
+        'The earlier session ended, and what ran in it is not running any '
+        'more. This is a new one.',
+        // Five seconds: something that was running is not.
+        duration: const Duration(seconds: 5),
+        logAs: 'session started again',
+      );
+    }
     final pasteProblem = _session.takePasteProblem();
     if (pasteProblem != null) {
       showToast(context, pasteProblem, type: TuiToastType.warning);
@@ -787,6 +797,10 @@ class _TerminalPageState extends State<TerminalPage> {
   Widget _buildBody(TerminalStyle style) {
     final error = _session.error;
     if (error != null && !_session.isConnected) {
+      // Not while a sheet is over the page, saying it itself.
+      if (ModalRoute.of(context)?.isCurrent == false) {
+        return const SizedBox.expand();
+      }
       return ConnectionError(
         message: error,
         // A tab brought back after its tmux session went: trying again finds
