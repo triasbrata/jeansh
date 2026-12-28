@@ -380,7 +380,7 @@ class _HostsPageState extends State<HostsPage> {
     );
   }
 
-  /// The Hosts page: a greeting over how things stand, a search, the hosts as
+  /// The Home page: its title over how things stand, a search, the hosts as
   /// cards, then what ran last beside the ways to everything else.
   Widget _page(
     List<HostProfile> hosts,
@@ -603,9 +603,7 @@ class _HostsPageState extends State<HostsPage> {
         .length;
     final title = empty
         ? (compact ? 'Welcome' : 'Welcome to $appName')
-        : compact
-        ? 'Hosts'
-        : greeting(DateTime.now().hour);
+        : 'Home';
     final words = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,

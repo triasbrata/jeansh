@@ -87,6 +87,7 @@ class SidebarRow extends StatelessWidget {
     this.touch = false,
     this.tree,
     this.git,
+    this.openMark = false,
   });
 
   final String label;
@@ -166,6 +167,11 @@ class SidebarRow extends StatelessWidget {
 
   /// Null where git says nothing of the row.
   final SidebarGit? git;
+
+  /// What the row names is open as a tab: a small mark at the right edge.
+  final bool openMark;
+
+  static const openMarkIcon = Icons.tab_outlined;
 
   static const double minHeight = 30;
   static const double touchHeight = 44;
@@ -419,6 +425,15 @@ class SidebarRow extends StatelessWidget {
                   if (active && hoverActions != null) ...[
                     const SizedBox(width: 6),
                     hoverActions!,
+                  ],
+                  if (openMark) ...[
+                    const SizedBox(width: 6),
+                    Icon(
+                      openMarkIcon,
+                      size: 12,
+                      color: p.dim,
+                      semanticLabel: 'open in a tab',
+                    ),
                   ],
                   if (letter != null) ...[
                     const SizedBox(width: 6),

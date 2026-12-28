@@ -13,13 +13,6 @@ import 'right_click.dart';
 import 'tui.dart';
 import 'v2/profile_bar.dart' show ProfileColourLook;
 
-/// What the Hosts page says at [hour] of the day.
-String greeting(int hour) => hour < 12
-    ? 'Good morning'
-    : hour < 18
-    ? 'Good afternoon'
-    : 'Good evening';
-
 /// What `ssh` takes to reach [host] from a terminal, through its jump hosts.
 String sshCommand(HostProfile host, List<HostProfile> hosts) {
   String word(String s) => RegExp(r'^[A-Za-z0-9._@:%+=,/-]+$').hasMatch(s)

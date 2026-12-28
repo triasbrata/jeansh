@@ -424,34 +424,39 @@ class _Rig {
     },
   );
 
-  Future<void> show(WidgetTester tester) => tester.pumpWidget(
-    MaterialApp(
-      home: V2Shell(
-        controller: shell,
-        repository: repository,
-        secrets: secrets,
-        sessions: sessions,
-        tabs: tabs,
-        onOpenHost: (_) async {},
-        onDeleteProfile: (_) async {},
-        home: home,
-        onOpenFile: (_, _, {line, highlight}) {},
-        onOpenDiff: (_, diff) => opened.add(diff),
-        onOpenGitTerminal: (host, folder, tab) async {
-          terminals.add((host.id, folder, tab));
-          return tab ?? terminals.length * 7;
-        },
-        onOpenAgent: (_, _) {},
-        child: TabsShell(
-          controller: tabs,
+  /// The window, its sidebar on the machine rather than on Home.
+  Future<void> show(WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: V2Shell(
+          controller: shell,
           repository: repository,
           secrets: secrets,
           sessions: sessions,
+          tabs: tabs,
           onOpenHost: (_) async {},
+          onDeleteProfile: (_) async {},
+          home: home,
+          onOpenFile: (_, _, {line, highlight}) {},
+          onOpenDiff: (_, diff) => opened.add(diff),
+          onOpenGitTerminal: (host, folder, tab) async {
+            terminals.add((host.id, folder, tab));
+            return tab ?? terminals.length * 7;
+          },
+          onOpenAgent: (_, _) {},
+          child: TabsShell(
+            controller: tabs,
+            repository: repository,
+            secrets: secrets,
+            sessions: sessions,
+            onOpenHost: (_) async {},
+          ),
         ),
       ),
-    ),
-  );
+    );
+    shell.showPlace();
+    await tester.pump();
+  }
 }
 
 /// Commands started and not yet done.
@@ -647,8 +652,8 @@ Future<_Rig> _open(
   await rig.show(tester);
   await _settle(tester, 5);
   if (connect) {
-    // Home's button connects and reads the workspace.
-    await _tap(tester, find.text('Create a workspace'));
+    // The sidebar's button connects and reads the workspace.
+    await _tap(tester, find.text('Open folder'));
   }
   await _side(tester, 'Git');
   await _settle(tester);
@@ -2791,7 +2796,7 @@ void main() {
       // A phone's tab has the screen to itself: Hosts has the bar of modes.
       tester.view.physicalSize = const Size(400, 800);
       await _settle(tester);
-      await _tap(tester, find.byTooltip('Hosts'));
+      await _tap(tester, find.byTooltip('Home'));
       await _tap(tester, _named('Git mode'));
       expect(_in('CHANGES (1)'), findsOneWidget);
 
@@ -2877,7 +2882,7 @@ void main() {
 
       tester.view.physicalSize = const Size(400, 800);
       await _settle(tester);
-      await _tap(tester, find.byTooltip('Hosts'));
+      await _tap(tester, find.byTooltip('Home'));
       await _tap(tester, _named('Git mode'));
       expect(_height(tester, _row('New project')), greaterThanOrEqualTo(44));
       await _end(tester, rig);
@@ -3239,7 +3244,7 @@ void main() {
       final (_, term) = await shell(tester, rig, 'api');
       tester.view.physicalSize = const Size(400, 800);
       await _settle(tester);
-      await _tap(tester, find.byTooltip('Hosts'));
+      await _tap(tester, find.byTooltip('Home'));
       await _tap(tester, _named('Files mode'));
       expect(selected(tester, 'api'), isTrue);
 
@@ -3291,8 +3296,9 @@ void main() {
         machine: true,
       );
       await _tap(tester, _named('Home').first);
-      // The sidebar's, the panel's and the Hosts page's between them.
-      expect(_button('Add host'), findsNWidgets(3));
+      // The sidebar's row, then the panel's and the Home page's buttons.
+      expect(_row('Add host'), findsOneWidget);
+      expect(_button('Add host'), findsNWidgets(2));
       await shell(tester, rig, rig.host.path('api'));
 
       expect(find.text('This machine'), findsOneWidget);
@@ -3300,9 +3306,9 @@ void main() {
       expect(_button('Add host'), findsNothing);
       expect(find.text('TERMINALS'), findsOneWidget);
       expect(_inHome(rig.host.path('api')), findsOneWidget);
-      // The sidebar's Home: the panel follows the shell's folder.
-      expect(find.text('No workspace yet'), findsOneWidget);
-      expect(find.text('Create a workspace on this machine.'), findsOneWidget);
+      // The sidebar is on this machine, which has no project yet: the panel
+      // follows the shell's folder.
+      expect(_row('Open folder'), findsOneWidget);
 
       await _tap(tester, _panelTab('Files'));
       expect(_row('limiter.go'), findsOneWidget);
@@ -3310,13 +3316,13 @@ void main() {
       await _tap(tester, _panelTab('Git'));
       expect(_in('Git · api'), findsOneWidget);
       // A database needs no saved host: one with none is dialled from here.
-      await _tap(tester, _named('Database').first);
-      expect(_button('Add connection'), findsOneWidget);
-      expect(_button('Add host'), findsNothing);
+      await _tap(tester, _named('Home').first);
+      expect(_row('Add database'), findsOneWidget);
       expect(rig.connects, 0);
 
       // Closed from its row, there is nothing left to follow.
-      await _tap(tester, _named('Home').first);
+      rig.shell.showPlace();
+      await _settle(tester);
       await _tap(tester, closes.first);
       expect(find.text('TERMINALS'), findsNothing);
       await _tap(tester, _panelTab('Files'));
@@ -3566,17 +3572,16 @@ void main() {
     testWidgets('the sidebar says so in Home, Files and Git, its field '
         'naming the host alone', (tester) async {
       final rig = await _open(tester, before: (_) {}, connect: false);
-      // Database needs no workspace: its connections alone.
+      // A database needs no workspace: Home has the way to add one.
       await _tap(tester, _named(RightPanelButton.shut));
-      await _tap(tester, _named('Database').first);
-      expect(title, findsNothing);
-      expect(_action('Add connection'), findsOneWidget);
       await _tap(tester, _named('Home').first);
+      expect(title, findsNothing);
+      expect(_row('Add database'), findsOneWidget);
+      rig.shell.showPlace();
+      await _settle(tester);
       expect(_at('my box'), findsOneWidget);
-      expect(title, findsOneWidget);
-      expect(detail, findsOneWidget);
-      expect(tester.getTopLeft(title).dx, lessThan(40));
-      await asks(tester, _button('Create a workspace'));
+      expect(find.text('No projects yet'), findsOneWidget);
+      await asks(tester, _row('Open folder'));
       for (final tab in ['Git', 'Files']) {
         await _side(tester, tab);
         expect(_inPanel(title), findsOneWidget, reason: tab);

@@ -239,7 +239,7 @@ void main() {
     await open(tester, InMemorySecretStore());
 
     // Empty from the start, even with one host saved.
-    expect(find.text('This computer'), findsOneWidget);
+    expect(find.text('This machine'), findsOneWidget);
     expect(find.text('optional'), findsOneWidget);
     expect(find.text('Leave empty to connect from this computer.'), findsOne);
     expect(find.bySemanticsLabel('Clear host'), findsNothing);

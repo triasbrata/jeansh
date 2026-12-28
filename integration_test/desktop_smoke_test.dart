@@ -565,9 +565,14 @@ Future<void> _addHostEditor(
   }
 }
 
-/// The field at the top of v2's sidebar, naming [machine] and [workspace].
+/// The field at the top of v2's sidebar, naming [machine] and [workspace]:
+/// on Home it says Home alone.
 Finder _place(String machine, String? workspace) => find.byWidgetPredicate(
-  (w) => w is PlaceField && w.machine == machine && w.workspace == workspace,
+  (w) =>
+      w is PlaceField &&
+      !w.atHome &&
+      w.machine == machine &&
+      w.workspace == workspace,
   description: 'the field at $machine, $workspace',
 );
 
@@ -8881,7 +8886,9 @@ touch '${done.path}'
         timeout: const Duration(seconds: 70),
       );
       await tester.pump(const Duration(milliseconds: 600));
-      // Beside the sidebar the field names the host, with no workspace.
+      // On the machine, the field names the host, with no workspace.
+      await tester.tap(find.byKey(const ValueKey('machine:$adeHostId')));
+      await tester.pump(const Duration(milliseconds: 600));
       expect(_place(adeLabel, null), findsOneWidget);
       expect(detail, findsOneWidget);
       final panel = find.byKey(RightPanel.panelKey);
@@ -9258,7 +9265,6 @@ touch '${done.path}'
       final view = await _localShell(tester);
       _run(view, 'cd ${dir.path}');
 
-      await tester.tap(find.byTooltip('Home').hitTestable().first);
       await _until(
         tester,
         () => find.text(dir.path).evaluate().isNotEmpty,
@@ -9266,8 +9272,8 @@ touch '${done.path}'
       );
       expect(find.text('This machine'), findsWidgets);
       expect(find.text('TERMINALS'), findsOneWidget);
-      expect(find.text('No workspace yet'), findsOneWidget);
-      expect(find.text('Create a workspace on this machine.'), findsOneWidget);
+      expect(find.text('No projects yet'), findsOneWidget);
+      expect(find.text('Open folder'), findsOneWidget);
 
       final files = find.byKey(const ValueKey('files-body'));
       await openShellPanel(tester, 'Files');
@@ -9295,15 +9301,14 @@ touch '${done.path}'
       );
       expect(find.byType(TuiDialog), findsNothing);
 
-      // S14: a right-click on the shell's row in Home is its tab's menu.
-      await tester.tap(find.byTooltip('Home').hitTestable().first);
+      // S14: a right-click on the shell's row in the sidebar is its tab's menu.
       final rows = find.byWidgetPredicate(
         (w) => switch (w.key) {
           ValueKey(value: final String key) => key.startsWith('held:terminal:'),
           _ => false,
         },
       );
-      await adeWait(tester, rows, "the shell's row in Home");
+      await adeWait(tester, rows, "the shell's row in the sidebar");
       await tester.pump(const Duration(milliseconds: 600));
       final before = rows.evaluate().length;
       await tester.tap(rows.last, buttons: kSecondaryButton);
@@ -9346,14 +9351,14 @@ touch '${done.path}'
       );
       Finder button(String label) => inDialog(_label(label));
 
-      await tester.tap(find.byTooltip('Database'));
+      // The restart leaves the sidebar on Home, which lists the databases.
       await _until(
         tester,
-        () => inBody(_label('No connections')).evaluate().isNotEmpty,
-        'the sidebar Database with no connection',
+        () => inBody(_label('Add database')).evaluate().isNotEmpty,
+        'Home with no database',
         timeout: const Duration(seconds: 40),
       );
-      await tester.tap(inBody(_label('Add connection')).last);
+      await tester.tap(inBody(_label('Add database')));
       await _until(
         tester,
         () => inDialog(_label('Add database')).evaluate().isNotEmpty,
@@ -9462,7 +9467,7 @@ touch '${done.path}'
       await tester.tap(_label('Delete').last);
       await _until(
         tester,
-        () => inBody(_label('No connections')).evaluate().isNotEmpty,
+        () => inBody(_label('Add database')).evaluate().isNotEmpty,
         'the connection gone',
       );
       await _until(
@@ -9508,14 +9513,14 @@ touch '${done.path}'
       Finder inBar(String text) =>
           find.descendant(of: envBar, matching: _label(text));
 
-      await tester.tap(find.byTooltip('Database'));
+      // The restart leaves the sidebar on Home, which lists the databases.
       await _until(
         tester,
-        () => inBody(_label('No connections')).evaluate().isNotEmpty,
-        'the sidebar Database with no connection',
+        () => inBody(_label('Add database')).evaluate().isNotEmpty,
+        'Home with no database',
         timeout: const Duration(seconds: 40),
       );
-      await tester.tap(inBody(_label('Add connection')).last);
+      await tester.tap(inBody(_label('Add database')));
       await _until(
         tester,
         () => inDialog(_label('Add database')).evaluate().isNotEmpty,
@@ -9987,10 +9992,10 @@ touch '${done.path}'
         '${was.height.round()}',
       ]);
       tester.view.reset();
-      // A tab has a phone's screen to itself: Hosts has the bar of modes.
+      // A tab has a phone's screen to itself: Home has the bar of modes.
       final mode = find.bySemanticsLabel('Git mode');
       await tester.pump(const Duration(seconds: 1));
-      await tester.tap(find.byTooltip('Hosts'));
+      await tester.tap(find.byTooltip('Home'));
       await _until(tester, () => mode.evaluate().isNotEmpty, "a phone's bar");
       await tester.tap(mode);
       await tester.pump(const Duration(milliseconds: 600));
@@ -10076,16 +10081,25 @@ touch '${done.path}'
   }
 
   Future<void> cardOpen(WidgetTester tester) async {
+    final machine = find.byKey(const ValueKey('machine:$adeHostId'));
     final create = find
-        .descendant(
-          of: find.byType(HomeMode),
-          matching: _label('Create a workspace'),
-        )
+        .descendant(of: find.byType(HomeMode), matching: _label('Open folder'))
         .hitTestable();
     await _until(
       tester,
+      () => machine.evaluate().isNotEmpty || create.evaluate().isNotEmpty,
+      'the host in the sidebar',
+      timeout: const Duration(seconds: 40),
+    );
+    // On Home until the machine is picked; after a cancel it is still on it.
+    if (machine.evaluate().isNotEmpty) {
+      await tester.tap(machine);
+      await tester.pump(const Duration(milliseconds: 600));
+    }
+    await _until(
+      tester,
       () => create.evaluate().isNotEmpty,
-      'the sidebar offering a workspace',
+      'the sidebar offering a folder to open',
       timeout: const Duration(seconds: 40),
     );
     await tester.tap(create.first);
@@ -11316,7 +11330,7 @@ touch '${done.path}'
       await tester.tap(
         find.descendant(
           of: find.byType(TabStrip),
-          matching: find.byTooltip('Hosts'),
+          matching: find.byTooltip('Home'),
         ),
       );
       await tester.pump(const Duration(milliseconds: 600));
@@ -18189,10 +18203,10 @@ touch '${done.path}'
           .map((element) => element.widget as TerminalView)
           .where((view) => view.focusNode?.hasFocus ?? false)
           .firstOrNull;
-      // Hosts, and the Local shell's card tapped: a new tab, or the next one
+      // Home, and the Local shell's card tapped: a new tab, or the next one
       // brought back and not yet connected.
       Future<TerminalView> tapCard() async {
-        await tester.tap(find.byTooltip('Hosts').first);
+        await tester.tap(find.byTooltip('Home').first);
         await tester.pump(const Duration(milliseconds: 300));
         await tester.ensureVisible(_homeCard('Local shell'));
         await tester.pump();
