@@ -77,6 +77,7 @@ import 'package:sshbox/src/ui/v2/machine_picker.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 import 'package:sshbox/src/ui/termul/tui_sheet.dart' show TuiSheetOption;
 import 'package:sshbox/src/ui/web_page.dart' show WebPage;
+import 'package:sshbox/src/session/local_process.dart' show macCoalitions;
 import 'package:sshbox/src/session/local_transport.dart'
     show localHost, localHostId;
 import 'package:sshbox/src/session/session_manager.dart' show LiveSession;
@@ -12397,6 +12398,16 @@ touch '${done.path}'
       expect(before, hasLength(1));
       final session = (before.single as Map)['session'];
       expect(session, isNotEmpty, reason: 'the first message gave it one');
+      // On a Mac the relay is not in the app's coalition, so closing Jeansh's
+      // background process leaves it (#1048).
+      if (Platform.isMacOS) {
+        final relay = (before.single as Map)['pid'] as int;
+        expect(
+          macCoalitions(relay)!.$1,
+          isNot(macCoalitions(pid)!.$1),
+          reason: 'the relay $relay is in the app\'s coalition',
+        );
+      }
 
       // Quit the app: the window and its connection go, the agent does not.
       await adeRestart(tester);
