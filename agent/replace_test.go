@@ -196,3 +196,22 @@ func TestWhatKeepsAnOldSleepingRelay(t *testing.T) {
 		t.Error("a running job: it would be replaced")
 	}
 }
+
+// The app on a Mac tells a list it runs as its own child to leave an old relay:
+// what took over would end with the app's background activity. Its start,
+// which does not say so, takes it over.
+func TestOldAsleepRelayIsKeptWhereAsked(t *testing.T) {
+	r, sid, _ := oldSleeper(t)
+	before := r.meta()
+	env := r.env
+	r.env = append(append([]string{}, env...), keepOldRelayEnv+"=1")
+	if out, code := r.run(nil, "list"); code != 0 {
+		t.Fatalf("list: %d %s", code, out)
+	}
+	if m := r.meta(); m.Pid != before.Pid {
+		t.Fatalf("the old relay was replaced: %+v", m)
+	}
+	r.env = env
+	r.start("w", "t")
+	replaced(t, r, sid, before)
+}

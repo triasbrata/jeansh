@@ -93,8 +93,8 @@ ForegroundReading? _readLinux(int shell) {
 
 /// What `sysctl(CTL_KERN, KERN_PROCARGS2, pid)` returns: an int32 `argc`, the
 /// executable's path, NUL padding, then `argc` NUL-terminated arguments as
-/// they were passed (the environment follows, and is left unread).
-({String exec, List<String> argv})? parseProcArgs2(Uint8List data) {
+/// they were passed. The environment follows at `envAt`, for [parseProcEnv].
+({String exec, List<String> argv, int envAt})? parseProcArgs2(Uint8List data) {
   if (data.length < 5) return null;
   final argc = ByteData.sublistView(data).getInt32(0, Endian.host);
   if (argc < 0 || argc > 100000) return null;
@@ -120,7 +120,24 @@ ForegroundReading? _readLinux(int shell) {
     argv.add(utf8.decode(data.sublist(i, j), allowMalformed: true));
     i = j + 1;
   }
-  return (exec: exec, argv: argv);
+  return (exec: exec, argv: argv, envAt: i);
+}
+
+/// The `NAME=value` strings that follow the arguments, up to an empty one.
+Map<String, String> parseProcEnv(Uint8List data, int from) {
+  final env = <String, String>{};
+  var i = from;
+  while (i < data.length && data[i] != 0) {
+    var j = i;
+    while (j < data.length && data[j] != 0) {
+      j++;
+    }
+    final entry = utf8.decode(data.sublist(i, j), allowMalformed: true);
+    final eq = entry.indexOf('=');
+    if (eq > 0) env[entry.substring(0, eq)] = entry.substring(eq + 1);
+    i = j + 1;
+  }
+  return env;
 }
 
 /// `struct proc_bsdinfo` (PROC_PIDTBSDINFO): `pbi_pgid` at 100 and `e_tpgid`,
@@ -198,6 +215,39 @@ Uint8List? _procArgs(_SysctlDart sysctl, int pid) {
     if (buf != null) calloc.free(buf);
     calloc.free(name);
     calloc.free(len);
+  }
+}
+
+/// The resource and jetsam coalitions of process [pid] on a Mac
+/// (`PROC_PIDCOALITIONINFO`), or null when the kernel would not say. macOS
+/// ends an app's background activity by coalition.
+(int, int)? macCoalitions(int pid) {
+  try {
+    final pidinfo = DynamicLibrary.process()
+        .lookupFunction<_PidInfoC, _PidInfoDart>('proc_pidinfo');
+    // The two ids, then three words kept back.
+    final data = _pidInfo(pidinfo, pid, 20, 40);
+    if (data == null) return null;
+    final view = ByteData.sublistView(data);
+    return (view.getUint64(0, Endian.host), view.getUint64(8, Endian.host));
+  } on ArgumentError {
+    // No proc_pidinfo: not a Mac.
+    return null;
+  }
+}
+
+/// The environment process [pid] of this user was started with on a Mac, or
+/// null when the kernel would not say.
+Map<String, String>? macEnvironment(int pid) {
+  try {
+    final sysctl = DynamicLibrary.process()
+        .lookupFunction<_SysctlC, _SysctlDart>('sysctl');
+    final data = _procArgs(sysctl, pid);
+    if (data == null) return null;
+    final args = parseProcArgs2(data);
+    return args == null ? null : parseProcEnv(data, args.envAt);
+  } on ArgumentError {
+    return null;
   }
 }
 

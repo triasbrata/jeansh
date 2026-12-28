@@ -14,10 +14,17 @@ import (
 // attached to or started, the helper that was asked takes its place, asleep
 // too, on the same conversation with the same settings; the next message wakes
 // it there. An awake or working relay is never touched.
+//
+// keepOldRelayEnv leaves it where it is: the app on a Mac sets it on a `list`
+// or an `attach` it runs as its own child, since a relay started from one
+// would end with the app's background activity. Its `start` does not have it.
+const keepOldRelayEnv = "JEANSH_AGENT_KEEP_OLD_RELAY"
+
 func replaceOldRelay(ws, tab string) {
 	dir := agentDir(ws, tab)
 	// A CLI told to behave like an old helper would only start another.
-	if os.Getenv(oldRelayEnv) != "" || oldAsleep(dir) == nil {
+	if os.Getenv(oldRelayEnv) != "" || os.Getenv(keepOldRelayEnv) != "" ||
+		oldAsleep(dir) == nil {
 		return
 	}
 	self, err := os.Executable()

@@ -30,8 +30,7 @@ class _NoSecrets implements SecretStore {
   Future<void> purgeHost(String hostId) async {}
 }
 
-class _Local
-    implements SessionTransport, TerminalSession, LocalProcessCapable {
+class _Local implements SessionTransport, TerminalSession, LocalProcessCapable {
   @override
   int? shellPid = 4242;
   @override
@@ -67,12 +66,27 @@ void main() {
           '-c',
           'import time; time.sleep(9)',
           'a b',
-          // The environment follows and is never read.
+          // The environment follows, and is no argument.
           'HOME=/Users/me',
         ]),
       )!;
       expect(r.exec, '/usr/bin/python3');
       expect(r.argv, ['python3', '-c', 'import time; time.sleep(9)', 'a b']);
+    });
+
+    test('the environment is what follows them, up to an empty string', () {
+      final data = _procArgs2(2, '/bin/x', [
+        'x',
+        'A=not this',
+        'HOME=/Users/me',
+        'B=a=b',
+        '',
+        'ptr_munge=',
+      ]);
+      expect(parseProcEnv(data, parseProcArgs2(data)!.envAt), {
+        'HOME': '/Users/me',
+        'B': 'a=b',
+      });
     });
 
     test('an empty argument and non-ASCII survive', () {
