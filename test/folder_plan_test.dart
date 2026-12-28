@@ -157,17 +157,6 @@ void main() {
       return p;
     }
 
-    test('where case is folded, the second of a pair is skipped and named', () {
-      final p = plan(['README', 'readme', 'sub/A.txt', 'SUB/a.txt', 'b']);
-      fitLocalNames(p, foldCase: true, windows: false);
-      expect(p.files.map((f) => f.rel), ['README', 'sub/A.txt', 'b']);
-      expect(p.skipped, [
-        'readme (would overwrite README on this computer)',
-        'SUB/a.txt (would overwrite sub/A.txt on this computer)',
-      ]);
-      expect(p.totalBytes, 3, reason: 'a skipped file is not counted');
-    });
-
     test('on Windows, names it cannot hold are skipped with why', () {
       final p = plan(
         [
@@ -187,8 +176,9 @@ void main() {
         ],
         ['e|', 'fine'],
       );
-      fitLocalNames(p, foldCase: true, windows: true);
-      expect(p.files.map((f) => f.rel), ['console', 'ok.txt']);
+      fitLocalNames(p, windows: true);
+      // A case twin stays: it is renamed as it is written.
+      expect(p.files.map((f) => f.rel), ['console', 'ok.txt', 'Ok.TXT']);
       expect(p.folders, ['fine']);
       expect(
         p.skipped,
@@ -204,23 +194,22 @@ void main() {
           'tab\tname (a character Windows does not allow)',
           'bad:dir/f (a character Windows does not allow)',
           'e| (a character Windows does not allow)',
-          'Ok.TXT (would overwrite ok.txt on this computer)',
         ]),
       );
-      expect(p.skipped, hasLength(12));
+      expect(p.skipped, hasLength(11));
     });
 
     test('on Windows, the console devices and a device with an extension are '
         'skipped too', () {
       final p = plan(['CONIN\$', 'conout\$.log', 'com1.txt', 'COM¹', 'conic']);
-      fitLocalNames(p, foldCase: true, windows: true);
+      fitLocalNames(p, windows: true);
       expect(p.files.map((f) => f.rel), ['conic']);
       expect(p.skipped, hasLength(4));
     });
 
-    test('where names keep their case, nothing changes', () {
+    test('off Windows, nothing changes', () {
       final p = plan(['README', 'readme', 'notes:v2'], ['e|']);
-      fitLocalNames(p, foldCase: false, windows: false);
+      fitLocalNames(p, windows: false);
       expect(p.files.map((f) => f.rel), ['README', 'readme', 'notes:v2']);
       expect(p.folders, ['e|']);
       expect(p.skipped, isEmpty);
