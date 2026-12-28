@@ -14,6 +14,7 @@ class TuiSwatch extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.size = 24,
+    this.ownRing = false,
   });
 
   final Color color;
@@ -23,6 +24,10 @@ class TuiSwatch extends StatelessWidget {
   final bool selected;
   final VoidCallback onTap;
   final double size;
+
+  /// Ringed in its own colour rather than the text's, as the Theme panel's
+  /// presets are.
+  final bool ownRing;
 
   @override
   Widget build(BuildContext context) => TuiTooltip(
@@ -44,7 +49,7 @@ class TuiSwatch extends StatelessWidget {
             border: Border.all(
               width: 1.5,
               color: selected
-                  ? TermulThemeData.of(context).palette.text
+                  ? (ownRing ? color : TermulThemeData.of(context).palette.text)
                   : Colors.transparent,
             ),
           ),

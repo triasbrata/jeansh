@@ -27,6 +27,7 @@ export 'tui_git.dart';
 export 'tui_filter_chip.dart';
 export 'tui_host_row.dart';
 export 'tui_input.dart';
+export 'tui_look_panel.dart';
 export 'tui_magic_key.dart';
 export 'tui_menu.dart';
 export 'tui_pane.dart';
