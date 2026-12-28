@@ -24,6 +24,7 @@ export 'tui_engine_tile.dart';
 export 'tui_field.dart';
 export 'tui_file_tree.dart';
 export 'tui_git.dart';
+export 'tui_home.dart';
 export 'tui_filter_chip.dart';
 export 'tui_host_row.dart';
 export 'tui_input.dart';
