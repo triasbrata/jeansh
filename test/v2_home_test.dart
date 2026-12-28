@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
+import 'package:sshbox/src/agent/agent_ensure.dart';
 import 'package:sshbox/src/agent/agent_focus.dart';
 import 'package:sshbox/src/agent/agent_wake_hooks.dart';
 import 'package:sshbox/src/agent/agent_install.dart';
@@ -226,28 +227,57 @@ class _Rig {
   Completer<void>? gate;
   SidebarFileActions? actions;
 
+  /// A host with no jeansh-agent: connecting asks to install it first, in a
+  /// dialog, or in the setup card where one is up.
+  bool asks = false;
+
   _Box get box => boxes['mine']!;
 
   HomeStore newStore() => HomeStore(
     connect: (context, host) async {
-      connects.add(host.id);
-      await gate?.future;
-      if (!reachable) return null;
-      final box = boxes[host.id]!;
-      box.closed = false;
-      box.up = true;
-      return HomeLink(
-        run: box.run,
-        changes: box,
-        isConnected: () => box.up,
-        close: () => box.closed = true,
-        device: 'here',
-        tmux: tmux,
-        browser: browser,
-        commands: box.lines,
-      );
+      if (asks &&
+          await askAgentInstall(
+                context,
+                hostName: host.displayName,
+                target: AgentTarget.linuxAmd64,
+                size: null,
+              ) !=
+              true) {
+        return null;
+      }
+      return _link(host);
+    },
+    connectUi: (context, host, ui) async {
+      if (asks &&
+          !await ui.ask(
+            hostName: host.displayName,
+            target: AgentTarget.linuxAmd64,
+            size: null,
+          )) {
+        return null;
+      }
+      return _link(host);
     },
   );
+
+  Future<HomeLink?> _link(HostProfile host) async {
+    connects.add(host.id);
+    await gate?.future;
+    if (!reachable) return null;
+    final box = boxes[host.id]!;
+    box.closed = false;
+    box.up = true;
+    return HomeLink(
+      run: box.run,
+      changes: box,
+      isConnected: () => box.up,
+      close: () => box.closed = true,
+      device: 'here',
+      tmux: tmux,
+      browser: browser,
+      commands: box.lines,
+    );
+  }
 
   late HomeStore home = newStore();
 
@@ -558,6 +588,34 @@ void main() {
       );
       await _tap(tester, _row('Add host'));
       expect(find.byType(HostEditPage), findsOneWidget);
+      await rig.end(tester);
+    });
+
+    testWidgets('a machine clicked that has no helper asks to install it, and '
+        'Not now leaves the folder to open and its setup card', (tester) async {
+      final rig = await _open(
+        tester,
+        agent: false,
+        atHome: true,
+        before: (rig) => rig.asks = true,
+      );
+      expect(rig.connects, isEmpty, reason: 'nothing connects on Home');
+
+      await _tap(tester, _row('my box'));
+      expect(find.text('Install jeansh-agent on my box?'), findsOneWidget);
+      await _tap(tester, find.bySemanticsLabel('Not now'));
+      expect(find.byType(Dialog), findsNothing);
+      expect(rig.connects, isEmpty);
+      expect(_at('my box'), findsOneWidget);
+      expect(_row('Open folder').hitTestable(), findsOneWidget);
+
+      await _tap(tester, _row('Open folder'));
+      expect(find.text('Set up my box for Agent mode'), findsOneWidget);
+      await _tap(tester, find.text('Set up'));
+      expect(find.text('Install jeansh-agent on my box?'), findsOneWidget);
+      await _tap(tester, find.bySemanticsLabel('Install'));
+      expect(rig.connects, ['mine']);
+      expect(find.text('Name your workspace'), findsOneWidget);
       await rig.end(tester);
     });
   });

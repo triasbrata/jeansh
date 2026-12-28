@@ -10094,6 +10094,22 @@ touch '${done.path}'
     // On Home until the machine is picked; after a cancel it is still on it.
     if (machine.evaluate().isNotEmpty) {
       await tester.tap(machine);
+      // Picking a machine connects it, and a host with no answer yet is asked
+      // about jeansh-agent: not now, the setup card asks in its turn.
+      final no = _label('Not now').hitTestable();
+      await _until(
+        tester,
+        () {
+          if (_label('Trust & connect').evaluate().isNotEmpty) {
+            tester.tap(_label('Trust & connect'));
+            return false;
+          }
+          return no.evaluate().isNotEmpty;
+        },
+        'the question about jeansh-agent on the machine picked',
+        timeout: const Duration(seconds: 70),
+      );
+      await tester.tap(no.first);
       await tester.pump(const Duration(milliseconds: 600));
     }
     await _until(
