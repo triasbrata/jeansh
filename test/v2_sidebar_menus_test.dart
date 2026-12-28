@@ -226,7 +226,7 @@ void main() {
   testWidgets('every shell of the host is under Terminals with its folder, one '
       'outside every project too', (tester) async {
     final rig = await _open(tester);
-    final heading = find.text('TERMINALS · SVC');
+    final heading = find.text('TERMINALS · svc');
     expect(heading, findsOneWidget, reason: 'a project is open');
     expect(find.text('TERMINALS'), findsNothing);
     // After the project's own line, which says the workspace is not reached.

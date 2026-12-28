@@ -288,7 +288,8 @@ class HomeMode extends StatelessWidget {
             if (store.archived.isNotEmpty) _archived(context),
             for (final project in unfolded) ...[
               SidebarSection(
-                'Agents · ${project.name}',
+                'Agents',
+                of: project.name,
                 add: 'New agent',
                 onAdd: () => openAgent(
                   project,
@@ -325,7 +326,8 @@ class HomeMode extends StatelessWidget {
                 for (final tab in project.tabs)
                   _agent(context, host, ws, project, tab),
               SidebarSection(
-                'Terminals · ${project.name}',
+                'Terminals',
+                of: project.name,
                 add: 'New terminal',
                 onAdd: () {
                   store.openProject(project.id);
@@ -964,6 +966,7 @@ class SidebarSection extends StatelessWidget {
   const SidebarSection(
     this.title, {
     super.key,
+    this.of,
     this.add,
     this.onAdd,
     this.touch = false,
@@ -973,6 +976,9 @@ class SidebarSection extends StatelessWidget {
   final bool touch;
 
   final String title;
+
+  /// What the rows are of, after the title; a name, which keeps its case.
+  final String? of;
 
   /// What the add button says it does; null for no button.
   final String? add;
@@ -987,7 +993,7 @@ class SidebarSection extends StatelessWidget {
         children: [
           Expanded(
             child: Text(
-              title.toUpperCase(),
+              of == null ? title.toUpperCase() : '${title.toUpperCase()} · $of',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.bodySmall!.copyWith(

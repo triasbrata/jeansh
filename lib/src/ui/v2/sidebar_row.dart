@@ -335,6 +335,32 @@ class SidebarRow extends StatelessWidget {
       ],
     );
 
+    // What ends the row.
+    final end = <Widget>[
+      if (openMark) ...[
+        const SizedBox(width: 6),
+        Icon(
+          openMarkIcon,
+          size: 12,
+          color: p.dim,
+          semanticLabel: 'open in a tab',
+        ),
+      ],
+      if (letter != null) ...[
+        const SizedBox(width: 6),
+        Text(
+          letter,
+          semanticsLabel: markLabel,
+          style: mono.copyWith(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            color: markColor ?? gitInk,
+          ),
+        ),
+      ],
+      if (trailing != null) ...[const SizedBox(width: 6), trailing!],
+    ];
+
     final handler = onTap == null
         ? null
         : () {
@@ -370,88 +396,72 @@ class SidebarRow extends StatelessWidget {
                 8,
                 subtitle == null ? 0 : 4,
               ),
-              child: Row(
-                crossAxisAlignment: subtitle == null
-                    ? CrossAxisAlignment.center
-                    : CrossAxisAlignment.start,
-                children: [
-                  if (lead != null && onChevron != null)
-                    Semantics(
-                      button: true,
-                      label: chevronLabel,
-                      child: InkWell(
-                        onTap: () {
-                          logTap(context, logName, 'chevron');
-                          onChevron!();
-                        },
-                        child: Padding(
-                          padding: EdgeInsets.fromLTRB(
-                            4,
-                            subtitle == null ? 8 : 0,
-                            4,
-                            8,
+              // A row with the open mark has its end centred on its height,
+              // whatever the rest is aligned to.
+              child: _ending(
+                openMark ? end : const [],
+                Row(
+                  crossAxisAlignment: subtitle == null
+                      ? CrossAxisAlignment.center
+                      : CrossAxisAlignment.start,
+                  children: [
+                    if (lead != null && onChevron != null)
+                      Semantics(
+                        button: true,
+                        label: chevronLabel,
+                        child: InkWell(
+                          onTap: () {
+                            logTap(context, logName, 'chevron');
+                            onChevron!();
+                          },
+                          child: Padding(
+                            padding: EdgeInsets.fromLTRB(
+                              4,
+                              subtitle == null ? 8 : 0,
+                              4,
+                              8,
+                            ),
+                            child: lead,
                           ),
-                          child: lead,
+                        ),
+                      )
+                    else if (lead != null) ...[
+                      lead,
+                      const SizedBox(width: 4),
+                    ],
+                    if (leading != null) ...[
+                      leading!,
+                      const SizedBox(width: 7),
+                    ],
+                    if (icon != null) ...[
+                      Padding(
+                        padding: EdgeInsets.only(top: subtitle == null ? 0 : 2),
+                        child: Icon(
+                          icon,
+                          size: 15,
+                          color:
+                              iconColor ??
+                              switch (tree) {
+                                SidebarTree.folder => p.accent,
+                                SidebarTree.file => p.muted,
+                                null => gitInk ?? (selected ? p.accent : p.dim),
+                              },
                         ),
                       ),
-                    )
-                  else if (lead != null) ...[
-                    lead,
-                    const SizedBox(width: 4),
+                      const SizedBox(width: 7),
+                    ],
+                    Expanded(child: body),
+                    if (beforeMark != null) ...[
+                      const SizedBox(width: 6),
+                      beforeMark!,
+                    ],
+                    if (active && hoverActions != null) ...[
+                      const SizedBox(width: 6),
+                      hoverActions!,
+                    ],
+                    if (!openMark) ...end,
                   ],
-                  if (leading != null) ...[leading!, const SizedBox(width: 7)],
-                  if (icon != null) ...[
-                    Padding(
-                      padding: EdgeInsets.only(top: subtitle == null ? 0 : 2),
-                      child: Icon(
-                        icon,
-                        size: 15,
-                        color:
-                            iconColor ??
-                            switch (tree) {
-                              SidebarTree.folder => p.accent,
-                              SidebarTree.file => p.muted,
-                              null => gitInk ?? (selected ? p.accent : p.dim),
-                            },
-                      ),
-                    ),
-                    const SizedBox(width: 7),
-                  ],
-                  Expanded(child: body),
-                  if (beforeMark != null) ...[
-                    const SizedBox(width: 6),
-                    beforeMark!,
-                  ],
-                  if (active && hoverActions != null) ...[
-                    const SizedBox(width: 6),
-                    hoverActions!,
-                  ],
-                  if (openMark) ...[
-                    const SizedBox(width: 6),
-                    Icon(
-                      openMarkIcon,
-                      size: 12,
-                      color: p.dim,
-                      semanticLabel: 'open in a tab',
-                    ),
-                  ],
-                  if (letter != null) ...[
-                    const SizedBox(width: 6),
-                    Text(
-                      letter,
-                      semanticsLabel: markLabel,
-                      style: mono.copyWith(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: markColor ?? gitInk,
-                      ),
-                    ),
-                  ],
-                  if (trailing != null) ...[
-                    const SizedBox(width: 6),
-                    trailing!,
-                  ],
-                ],
+                ),
               ),
             ),
           ),
@@ -460,6 +470,16 @@ class SidebarRow extends StatelessWidget {
     );
   }
 }
+
+/// [row] with [end] after it, centred on its height.
+Widget _ending(List<Widget> end, Widget row) => end.isEmpty
+    ? row
+    : Row(
+        children: [
+          Expanded(child: row),
+          ...end,
+        ],
+      );
 
 /// Whether the pointer or the keyboard's focus is on what [builder] draws, or
 /// a screen reader is reading it, which has neither.

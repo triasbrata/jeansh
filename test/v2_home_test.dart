@@ -633,6 +633,15 @@ void main() {
         ),
         findsOneWidget,
       );
+      // Centred on the two lines, not on the first.
+      final mark = find.descendant(
+        of: _row('busy'),
+        matching: find.byIcon(Icons.tab_outlined),
+      );
+      expect(
+        tester.getCenter(mark).dy,
+        closeTo(tester.getCenter(_row('busy')).dy, 1),
+      );
       rig.sessions.closeAgent(busy);
       await _settle(tester);
       expect(_widget(tester, 'busy').openMark, isFalse);
@@ -684,10 +693,10 @@ void main() {
     expect(_at('my box › Shop'), findsOneWidget);
     expect(_in('PROJECTS'), findsOneWidget);
     expect(_row('shop'), findsOneWidget);
-    expect(_in('AGENTS · SHOP'), findsOneWidget);
+    expect(_in('AGENTS · shop'), findsOneWidget);
     expect(_in('No agents yet'), findsOneWidget);
     expect(_row('main'), findsNothing);
-    expect(_in('TERMINALS · SHOP'), findsOneWidget);
+    expect(_in('TERMINALS · shop'), findsOneWidget);
     expect(_in('No terminals yet'), findsOneWidget);
     await rig.end(tester);
     expect(rig.box.closed, isTrue);
@@ -816,23 +825,23 @@ void main() {
       },
     );
     await _tap(tester, _in('Reconnect'));
-    expect(_in('AGENTS · API'), findsOneWidget);
-    expect(_in('AGENTS · WEB'), findsNothing);
+    expect(_in('AGENTS · api'), findsOneWidget);
+    expect(_in('AGENTS · web'), findsNothing);
     expect(_row('lint'), findsNothing);
 
     // The chevron unfolds a project beside the open one, which stays.
     await _tap(tester, _named('Unfold web'));
-    expect(_in('AGENTS · API'), findsOneWidget);
-    expect(_in('AGENTS · WEB'), findsOneWidget);
+    expect(_in('AGENTS · api'), findsOneWidget);
+    expect(_in('AGENTS · web'), findsOneWidget);
     expect(_under('asks', 'Needs you'), findsOneWidget);
     expect(_under('lint', 'Needs you'), findsOneWidget);
-    expect(_in('TERMINALS · API'), findsOneWidget);
-    expect(_in('TERMINALS · WEB'), findsOneWidget);
+    expect(_in('TERMINALS · api'), findsOneWidget);
+    expect(_in('TERMINALS · web'), findsOneWidget);
     expect(_row('server'), findsOneWidget);
     expect(_row('vite'), findsOneWidget);
     expect(
-      tester.getTopLeft(_in('AGENTS · API')).dy,
-      lessThan(tester.getTopLeft(_in('AGENTS · WEB')).dy),
+      tester.getTopLeft(_in('AGENTS · api')).dy,
+      lessThan(tester.getTopLeft(_in('AGENTS · web')).dy),
       reason: 'in the order of the projects',
     );
     expect(rig.home.project?.id, 'api', reason: 'the chevron opens nothing');
@@ -863,27 +872,27 @@ void main() {
 
       await _tap(tester, _row('web'));
       expect(rig.home.project?.id, 'web');
-      expect(_in('AGENTS · API'), findsOneWidget);
-      expect(_in('AGENTS · WEB'), findsOneWidget);
+      expect(_in('AGENTS · api'), findsOneWidget);
+      expect(_in('AGENTS · web'), findsOneWidget);
 
       await _tap(tester, _row('busy'));
       expect(rig.home.project?.id, 'api');
 
       // Folding one leaves the other.
       await _tap(tester, _named('Fold api'));
-      expect(_in('AGENTS · API'), findsNothing);
-      expect(_in('AGENTS · WEB'), findsOneWidget);
+      expect(_in('AGENTS · api'), findsNothing);
+      expect(_in('AGENTS · web'), findsOneWidget);
       await _tap(tester, _named('Fold web'));
-      expect(_in('AGENTS · WEB'), findsNothing);
-      expect(_in('TERMINALS · WEB'), findsNothing);
+      expect(_in('AGENTS · web'), findsNothing);
+      expect(_in('TERMINALS · web'), findsNothing);
       expect((await _kept())['hosts']['mine']['unfolded'], {
         'shop': <String>[],
       });
 
       // The row of the open one brings its sections back.
       await _tap(tester, _row('api'));
-      expect(_in('AGENTS · API'), findsOneWidget);
-      expect(_in('AGENTS · WEB'), findsNothing);
+      expect(_in('AGENTS · api'), findsOneWidget);
+      expect(_in('AGENTS · web'), findsNothing);
       await rig.end(tester);
     },
   );
@@ -916,15 +925,15 @@ void main() {
   ) async {
     final rig = await _open(tester, prefs: _cached(), before: _shop);
     await _tap(tester, _in('Reconnect'));
-    expect(_in('AGENTS · API'), findsOneWidget);
+    expect(_in('AGENTS · api'), findsOneWidget);
 
     await _tap(tester, _row('web'));
-    expect(_in('AGENTS · WEB'), findsOneWidget);
+    expect(_in('AGENTS · web'), findsOneWidget);
     expect(_in('No agents yet'), findsOneWidget);
     expect(_row('busy'), findsOneWidget, reason: 'api stays unfolded');
 
     await _menu(tester, 'api', 'Open');
-    expect(_in('AGENTS · API'), findsOneWidget);
+    expect(_in('AGENTS · api'), findsOneWidget);
     await _menu(tester, 'web', 'New agent here');
     expect(rig.opened.last.focus.project, 'web');
     expect(rig.opened.last.focus.newAgent, isTrue);
@@ -966,7 +975,7 @@ void main() {
     await rig.end(tester);
     final again = await _open(tester, prefs: {HomeStore.key: jsonEncode(kept)});
     expect(_under('Site', 'default'), findsOneWidget);
-    expect(_in('AGENTS · API'), findsOneWidget, reason: 'the one opened last');
+    expect(_in('AGENTS · api'), findsOneWidget, reason: 'the one opened last');
     await again.end(tester);
   });
 
@@ -1001,7 +1010,7 @@ void main() {
     expect(find.text('New project'), findsOneWidget);
     await _fill(tester, 'tax', '/srv/tax', 'Add project');
     expect(_row('tax'), findsOneWidget);
-    expect(_in('AGENTS · TAX'), findsOneWidget);
+    expect(_in('AGENTS · tax'), findsOneWidget);
 
     await _picker(tester);
     await _tap(tester, _inPicker('far box'));

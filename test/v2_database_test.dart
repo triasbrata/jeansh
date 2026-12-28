@@ -1383,14 +1383,14 @@ void main() {
   testWidgets('an open database follows the sidebar to a machine, under '
       'Databases · open, and back to Home', (tester) async {
     final rig = await _open(tester);
-    expect(_said('DATABASES · OPEN'), findsNothing);
+    expect(_said('DATABASES · open'), findsNothing);
     await _tap(tester, _row('orders · postgres'));
     await _tap(tester, find.byKey(const ValueKey('machine:mine')));
-    expect(_said('DATABASES · OPEN'), findsOneWidget);
+    expect(_said('DATABASES · open'), findsOneWidget);
     expect(_said('DATABASES'), findsNothing);
     expect(_row('customers'), findsOneWidget);
     await _tap(tester, find.bySemanticsLabel('Home').first);
-    expect(_said('DATABASES · OPEN'), findsNothing);
+    expect(_said('DATABASES · open'), findsNothing);
     expect(_row('customers'), findsOneWidget);
     expect(rig.server.sessions, hasLength(1));
   });

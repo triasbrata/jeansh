@@ -297,7 +297,7 @@ class _Model extends ChangeNotifier {
 
     final open = databases == null ? const [] : shown.where(isOpen).toList();
     return [
-      if (open.isNotEmpty) const SidebarSection('Databases · open'),
+      if (open.isNotEmpty) const SidebarSection('Databases', of: 'open'),
       for (final db in open) ...connection(context, db),
     ];
   }
