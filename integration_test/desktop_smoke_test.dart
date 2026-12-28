@@ -15780,8 +15780,8 @@ touch '${done.path}'
   for (final pair in [true, false]) {
     _test(
       pair
-          ? 'Download folder skips a name this computer would fold onto '
-                'another, and saves the rest'
+          ? 'Download folder renames a name this computer would fold onto '
+                'another, and saves both'
           : 'Download folder with no name to fold saves every file',
       skip: !Platform.isMacOS && !Platform.isWindows
           ? 'names fold onto each other on macOS and Windows only'
@@ -15903,18 +15903,22 @@ touch '${done.path}'
             1,
             1,
           ], reason: '❌ readme was written over README');
+          expect(File('$dev${sep}readme (2)').readAsBytesSync(), [
+            2,
+            2,
+            2,
+          ], reason: '❌ readme was not saved beside README');
           expect(names(dev), [
             'README',
+            'readme (2)',
           ], reason: '❌ the folder holds ${names(dev)}');
           await _until(
             tester,
             () => find
-                .textContaining(
-                  'readme (would overwrite README on this computer)',
-                )
+                .textContaining('readme → readme (2)')
                 .evaluate()
                 .isNotEmpty,
-            'the end dialog to name the skipped readme',
+            'the end dialog to name the renamed readme',
           );
           if (Platform.isWindows) {
             expect(
@@ -15925,7 +15929,7 @@ touch '${done.path}'
             );
           }
           expect(find.text('Saved dev'), findsNothing);
-          debugPrint('✅ a folded pair: README kept, readme skipped and named');
+          debugPrint('✅ a folded pair: README kept, readme renamed and listed');
           await tester.tap(_label('OK'));
           await tester.pump(const Duration(seconds: 1));
         } else {
@@ -15939,13 +15943,13 @@ touch '${done.path}'
             plain.path,
           );
           expect(names('${plain.path}${sep}dev'), ['README', 'other.txt']);
-          expect(find.textContaining('would overwrite'), findsNothing);
+          expect(find.textContaining('renamed'), findsNothing);
           expect(find.textContaining('Windows does not allow'), findsNothing);
           // The toast is gone within a second; the row says the same.
           final row = transfers.items.firstWhere((t) => t.name == 'dev');
           expect(row.state, TransferState.done, reason: '${row.error}');
           expect(row.note, '2 files', reason: '❌ not every file came down');
-          debugPrint('✅ no pair: every file saved, nothing skipped');
+          debugPrint('✅ no pair: every file saved, nothing renamed');
         }
         navigator.popUntil((route) => route.isFirst);
         await tester.pump(const Duration(seconds: 1));
