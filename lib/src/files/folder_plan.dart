@@ -106,23 +106,17 @@ String? _windowsRefuses(String name) {
   return null;
 }
 
-/// Moves to [FolderPlan.skipped] every file and folder in [plan] that this
-/// computer cannot hold as named, each with why, so nothing is lost without a
-/// word. Where names are compared without case ([foldCase], as macOS and
-/// Windows compare them by default) the second of two names that differ only
-/// in case would overwrite the first. On [windows], a name holding `:` would
-/// go into a hidden stream of another file, and one ending in a dot or a
-/// space, or naming a device, is not the file it says.
-void fitLocalNames(
-  FolderPlan plan, {
-  required bool foldCase,
-  required bool windows,
-}) {
-  if (!foldCase && !windows) return;
+/// Moves to [FolderPlan.skipped] every file and folder in [plan] that Windows
+/// cannot hold as named, each with why, so nothing is lost without a word: a
+/// name holding `:` would go into a hidden stream of another file, and one
+/// ending in a dot or a space, or naming a device, is not the file it says.
+/// Nothing elsewhere. Two names a disk takes for one are not for this: they
+/// are renamed as they are written.
+void fitLocalNames(FolderPlan plan, {required bool windows}) {
+  if (!windows) return;
   // A name is refused by any of its parts, so a file under a folder Windows
   // cannot make goes with it.
   String? refuses(String rel) {
-    if (!windows) return null;
     for (final part in rel.split('/')) {
       final why = _windowsRefuses(part);
       if (why != null) return why;
@@ -140,22 +134,14 @@ void fitLocalNames(
       plan.skipped.add('$folder ($why)');
     }
   }
-  final taken = <String, String>{};
   final files = [...plan.files];
   plan.files.clear();
   for (final file in files) {
     final why = refuses(file.rel);
-    if (why != null) {
+    if (why == null) {
+      plan.files.add(file);
+    } else {
       plan.skipped.add('${file.rel} ($why)');
-      continue;
     }
-    final key = foldCase ? file.rel.toLowerCase() : file.rel;
-    final first = taken[key];
-    if (first != null) {
-      plan.skipped.add('${file.rel} (would overwrite $first on this computer)');
-      continue;
-    }
-    taken[key] = file.rel;
-    plan.files.add(file);
   }
 }

@@ -24,6 +24,15 @@ bool markFromInternet = Platform.isWindows;
 void Function(Directory part) deletePartFolder = (part) =>
     part.deleteSync(recursive: true);
 
+/// Whether the disk has something at [path]. The disk is asked, so it answers
+/// as this volume compares names: without case, or in one Unicode form, as a
+/// Mac's takes "é" and "e" with an accent for the same. A test swaps it for a
+/// disk that does so where the runner's does not.
+@visibleForTesting
+bool Function(String path) localNameTaken = (path) =>
+    FileSystemEntity.typeSync(path, followLinks: false) !=
+    FileSystemEntityType.notFound;
+
 /// Whether [browser] can compress a folder on its host: the menu offers
 /// Download as zip only then.
 bool canArchive(FileBrowser browser) => browser is FolderArchiveCapable;
@@ -141,7 +150,8 @@ Future<void> _noTool(
 ///
 /// Links and special files are skipped and said so, a file that fails does
 /// not stop the rest and is listed at the end, and the tree goes into a part
-/// folder that is renamed to its name only once it is in.
+/// folder that is renamed to its name only once it is in. A name this disk
+/// takes for one already written is saved as `name (2).ext` and listed too.
 Future<void> downloadFolderPlain(
   BuildContext context,
   FileBrowser browser,
@@ -173,6 +183,7 @@ Future<void> downloadFolderPlain(
 
   FolderPlan? plan;
   final failed = <String>[];
+  final renamed = <String>[];
   var saved = 0;
   var name = base;
   try {
@@ -189,13 +200,9 @@ Future<void> downloadFolderPlain(
             folder,
             cancel: transfer.cancelled,
           );
-          final platform = defaultTargetPlatform;
           fitLocalNames(
             found,
-            foldCase:
-                platform == TargetPlatform.macOS ||
-                platform == TargetPlatform.windows,
-            windows: platform == TargetPlatform.windows,
+            windows: defaultTargetPlatform == TargetPlatform.windows,
           );
           transfer.setPhase(null);
           if (found.large) {
@@ -225,6 +232,7 @@ Future<void> downloadFolderPlain(
             base,
             transfer,
             failed,
+            renamed,
             app,
           );
         } finally {
@@ -248,15 +256,24 @@ Future<void> downloadFolderPlain(
   }
   final skipped = plan?.skipped ?? const <String>[];
   final unreadable = plan?.unreadable ?? const <String>[];
-  if (failed.isEmpty && skipped.isEmpty && unreadable.isEmpty) {
+  final whole = failed.isEmpty && skipped.isEmpty && unreadable.isEmpty;
+  if (whole && renamed.isEmpty) {
     say('Saved $base', TuiToastType.success);
     return;
   }
   // A tree that came down in part is never put over one already here.
   final beside = name == base ? '' : ' as $name, beside the one there';
+  final computer = defaultTargetPlatform == TargetPlatform.macOS
+      ? 'Mac'
+      : 'computer';
+  final clashes = '${renamed.length} renamed: same name on this $computer';
   say(
-    'Saved $saved files of $base$beside: '
-    '${failed.length + unreadable.length} failed, ${skipped.length} skipped',
+    whole
+        ? 'Saved $base, $clashes'
+        : 'Saved $saved files of $base$beside: '
+              '${failed.length + unreadable.length} failed, '
+              '${skipped.length} skipped'
+              '${renamed.isEmpty ? '' : ', $clashes'}',
     TuiToastType.warning,
   );
   if (app.mounted) {
@@ -264,8 +281,14 @@ Future<void> downloadFolderPlain(
       context: app,
       builder: (context) => TuiDialog(
         title: 'Download folder',
-        message: 'Saved $saved files$beside; some were not',
-        detail: _list(failed: [...failed, ...unreadable], skipped: skipped),
+        message: whole
+            ? 'Saved $saved files; $clashes'
+            : 'Saved $saved files$beside; some were not',
+        detail: _list(
+          failed: [...failed, ...unreadable],
+          skipped: skipped,
+          renamed: renamed,
+        ),
         actions: [
           TuiButton(
             label: 'OK',
@@ -278,21 +301,73 @@ Future<void> downloadFolderPlain(
   }
 }
 
-/// The failures and the skipped, a few of each, for a dialog.
+/// The failures, the skipped and the renamed, a few of each, for a dialog.
 @visibleForTesting
 String folderReport({
   required List<String> failed,
   required List<String> skipped,
-}) => _list(failed: failed, skipped: skipped);
+  List<String> renamed = const [],
+}) => _list(failed: failed, skipped: skipped, renamed: renamed);
 
-String _list({required List<String> failed, required List<String> skipped}) {
+String _list({
+  required List<String> failed,
+  required List<String> skipped,
+  required List<String> renamed,
+}) {
   String some(List<String> items) =>
       items.take(15).join('\n') +
       (items.length > 15 ? '\n… and ${items.length - 15} more' : '');
   return [
     if (failed.isNotEmpty) 'Failed:\n${some(failed)}',
     if (skipped.isNotEmpty) 'Skipped, never followed:\n${some(skipped)}',
+    if (renamed.isNotEmpty) 'Renamed, none written over:\n${some(renamed)}',
   ].join('\n\n');
+}
+
+/// Where a tree goes under [root] on this disk, a name at a time, so that
+/// nothing is written over what this download already put there.
+class _LocalNames {
+  _LocalNames(this.root, this.renamed);
+
+  final String root;
+
+  /// `sub/readme → readme (2)` for each name changed.
+  final List<String> renamed;
+
+  /// The local folder made for each remote one, by its relative path.
+  final Map<String, String> _folders = {};
+
+  /// The local folder for the remote folder [rel], made if it is not yet.
+  String folder(String rel) {
+    if (rel.isEmpty) return root;
+    final made = _folders[rel];
+    if (made != null) return made;
+    final (path, clash) = _free(rel, isFile: false);
+    Directory(path).createSync();
+    if (clash != null) renamed.add(clash);
+    return _folders[rel] = path;
+  }
+
+  /// Where the file [rel] goes, its folder made.
+  String file(String rel) {
+    final (path, clash) = _free(rel, isFile: true);
+    if (clash != null) renamed.add(clash);
+    return path;
+  }
+
+  (String path, String? clash) _free(String rel, {required bool isFile}) {
+    final slash = rel.lastIndexOf('/');
+    final parent = folder(slash < 0 ? '' : rel.substring(0, slash));
+    final name = rel.substring(slash + 1);
+    var local = name;
+    var path = '$parent${Platform.pathSeparator}$local';
+    for (var n = 2; localNameTaken(path); n++) {
+      // A folder's dot is part of its name, not an extension.
+      local = isFile ? numberedName(name, n) : '$name ($n)';
+      path = '$parent${Platform.pathSeparator}$local';
+    }
+    return (path, local == name ? null : '$rel → $local');
+  }
 }
 
 /// Fetches [plan] into a part folder under [destination] and renames it to
@@ -306,6 +381,7 @@ Future<({int saved, String name})> _fetchTree(
   String base,
   Transfer transfer,
   List<String> failed,
+  List<String> renamed,
   BuildContext app,
 ) async {
   final sep = Platform.pathSeparator;
@@ -328,17 +404,16 @@ Future<({int saved, String name})> _fetchTree(
   try {
     final root = '${part.path}$sep$base';
     Directory(root).createSync();
-    for (final folder in plan.folders) {
-      Directory('$root$sep${folder.replaceAll('/', sep)}')
-          .createSync(recursive: true);
-    }
+    final names = _LocalNames(root, renamed);
+    plan.folders.forEach(names.folder);
+    final written = <String>[];
     final total = plan.totalBytes;
     var before = 0;
     var saved = 0;
     for (final file in plan.files) {
-      final local = '$root$sep${file.rel.replaceAll('/', sep)}';
       try {
-        Directory(File(local).parent.path).createSync(recursive: true);
+        final local = names.file(file.rel);
+        written.add(local);
         await browser.download(
           file.remote,
           local,
@@ -362,9 +437,9 @@ Future<({int saved, String name})> _fetchTree(
     if (markFromInternet) {
       // As a single download is: a file from a host is marked as from the
       // internet, so Windows warns before running one.
-      for (final file in plan.files) {
+      for (final local in written) {
         try {
-          File('$root$sep${file.rel.replaceAll('/', sep)}:Zone.Identifier')
+          File('$local:Zone.Identifier')
               .writeAsStringSync('[ZoneTransfer]\r\nZoneId=3\r\n');
         } on FileSystemException {
           // A drive with no streams.
@@ -392,9 +467,12 @@ Future<({int saved, String name})> _fetchTree(
     Directory(root).renameSync(into);
     transfer.saved = Uri.directory(into).toString();
     final missed = failed.length + plan.unreadable.length;
-    transfer.note = missed == 0 && plan.skipped.isEmpty
-        ? '$saved files'
-        : '$saved files, $missed failed, ${plan.skipped.length} skipped';
+    transfer.note = [
+      '$saved files',
+      if (missed > 0 || plan.skipped.isNotEmpty)
+        '$missed failed, ${plan.skipped.length} skipped',
+      if (renamed.isNotEmpty) '${renamed.length} renamed',
+    ].join(', ');
     return (saved: saved, name: name);
   } finally {
     try {

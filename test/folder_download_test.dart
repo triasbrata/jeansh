@@ -11,7 +11,12 @@ import 'package:sshbox/src/ui/termul/tui_transfer_row.dart';
 import 'package:sshbox/src/files/transfers.dart';
 import 'package:sshbox/src/ui/file_browser_page.dart';
 import 'package:sshbox/src/ui/folder_download.dart'
-    show deletePartFolder, downloadFolderPlain, folderReport, markFromInternet;
+    show
+        deletePartFolder,
+        downloadFolderPlain,
+        folderReport,
+        localNameTaken,
+        markFromInternet;
 import 'package:sshbox/src/ui/toast.dart';
 
 import 'fake_file_browser.dart';
@@ -661,34 +666,147 @@ void main() {
       await tester.pumpAndSettle(const Duration(seconds: 5));
     }, variant: desktop);
 
-    testWidgets('on a Mac, two names that differ only in case: the second is '
-        'skipped and named, never written over the first', (tester) async {
+    // #1017. The twins: é as one code point and as e with an accent, and
+    // names that differ only in case.
+    const nfc = '\u00e9.txt';
+    const nfd = 'e\u0301.txt';
+
+    testWidgets('names a disk takes for one are all saved, the later ones as '
+        '"name (2)", and listed', (tester) async {
+      _foldingDisk();
+      markFromInternet = true;
+      addTearDown(() => markFromInternet = false);
       final target = dest();
       useFakeSaveDialog(null).directory = target.path;
-      final browser = FakeFileBrowser()
-        ..putBinary('/home/me/dev/README', [1])
-        ..putBinary('/home/me/dev/readme', [2]);
+      final browser = FakeFileBrowser();
+      for (final folder in ['Sub', 'sub', 'Hollow', 'hollow', 'v.1', 'V.1']) {
+        await browser.makeDirectory('/home/me/dev/$folder');
+      }
+      const files = {
+        nfc: 1,
+        nfd: 2,
+        'README': 3,
+        'readme': 4,
+        'Readme': 5,
+        '.env': 6,
+        '.ENV': 7,
+        'Sub/a': 8,
+        'sub/a': 9,
+        'v.1/b': 10,
+        'V.1/b': 11,
+      };
+      for (final MapEntry(:key, :value) in files.entries) {
+        browser.putBinary('/home/me/dev/$key', [value]);
+      }
       await _pump(tester, browser);
       await run(tester);
 
-      expect(File('${target.path}/dev/README').readAsBytesSync(), [1]);
-      // By the names listed: on a disk that folds case, as a Mac's does,
-      // `readme` would be found as README.
+      List<int> read(String rel) =>
+          File('${target.path}/dev/$rel').readAsBytesSync();
+      expect(read(nfc), [1]);
+      expect(read('e\u0301 (2).txt'), [2]);
+      expect(read('README'), [3]);
+      expect(read('readme (2)'), [4]);
+      expect(read('Readme (3)'), [5]);
+      expect(read('.env'), [6]);
+      expect(read('.ENV (2)'), [7]);
+      // Two folders stay two: the one listed last is walked first.
+      expect(read('sub/a'), [9]);
+      expect(read('Sub (2)/a'), [8]);
+      // A folder's dot is not an extension.
+      expect(read('V.1/b'), [11]);
+      expect(read('v.1 (2)/b'), [10]);
+      expect(Directory('${target.path}/dev/Hollow (2)').existsSync(), isTrue);
+      // The mark goes with the file, under the name it was saved as.
       expect(
-        Directory('${target.path}/dev')
-            .listSync()
-            .map((e) => e.uri.pathSegments.last),
-        isNot(contains('readme')),
+        File('${target.path}/dev/readme (2):Zone.Identifier').existsSync(),
+        isTrue,
       );
+
+      const listed = [
+        'Hollow → Hollow (2)',
+        '$nfd → e\u0301 (2).txt',
+        'readme → readme (2)',
+        'Readme → Readme (3)',
+        '.ENV → .ENV (2)',
+        'Sub → Sub (2)',
+        'v.1 → v.1 (2)',
+      ];
+      for (final line in listed) {
+        expect(find.textContaining(line), findsOneWidget, reason: line);
+      }
       expect(
-        find.textContaining('readme (would overwrite README on this computer)'),
+        toast('Saved dev, 7 renamed: same name on this Mac'),
         findsOneWidget,
       );
-      expect(find.text('Saved dev'), findsNothing);
-      expect(transfers.items.first.note, '2 files, 0 failed, 1 skipped');
+      // main.dart is the twelfth.
+      expect(transfers.items.first.note, '12 files, 7 renamed');
+      expect(transfers.items.first.state, TransferState.done);
       await tester.tap(find.bySemanticsLabel('OK'));
       await tester.pumpAndSettle(const Duration(seconds: 5));
     }, variant: TargetPlatformVariant({TargetPlatform.macOS}));
+
+    testWidgets('a rename is said beside what was skipped, and a part of a '
+        'tree still goes beside the one here', (tester) async {
+      _foldingDisk();
+      final target = dest();
+      Directory('${target.path}/dev').createSync();
+      useFakeSaveDialog(null).directory = target.path;
+      final browser =
+          _Refuses(
+              const FileBrowserException('Permission denied.'),
+              only: 'bad.bin',
+            )
+            ..putBinary('/home/me/dev/bad.bin', [9])
+            ..putBinary('/home/me/dev/A', [1])
+            ..putBinary('/home/me/dev/a', [2]);
+      await _pump(tester, browser);
+      await run(tester);
+      await tester.tap(find.bySemanticsLabel('Replace'));
+      await settle(tester);
+
+      expect(
+        toast(
+          'Saved 3 files of dev as dev (1), beside the one there: 1 failed, '
+          '0 skipped, 1 renamed: same name on this computer',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('a → a (2)'), findsOneWidget);
+      expect(
+        transfers.items.first.note,
+        '3 files, 1 failed, 0 skipped, 1 renamed',
+      );
+      await tester.tap(find.bySemanticsLabel('OK'));
+      await tester.pumpAndSettle(const Duration(seconds: 5));
+    }, variant: desktop);
+
+    // Whatever this runner's disk does with the pairs (a Mac's takes each for
+    // one name, Linux's for two), every file's bytes are there afterwards.
+    testWidgets('on this disk, no twin is written over another', (
+      tester,
+    ) async {
+      final target = dest();
+      useFakeSaveDialog(null).directory = target.path;
+      final browser = FakeFileBrowser()
+        ..putBinary('/home/me/dev/$nfc', [1])
+        ..putBinary('/home/me/dev/$nfd', [2])
+        ..putBinary('/home/me/dev/README', [3])
+        ..putBinary('/home/me/dev/readme', [4]);
+      await _pump(tester, browser);
+      await run(tester);
+
+      final saved = [
+        for (final file in Directory(
+          '${target.path}/dev',
+        ).listSync().whereType<File>())
+          if (!file.path.endsWith('main.dart')) file.readAsBytesSync().single,
+      ];
+      expect(saved..sort(), [1, 2, 3, 4]);
+      final ok = find.bySemanticsLabel('OK');
+      if (ok.evaluate().isNotEmpty) await tester.tap(ok);
+      await tester.pumpAndSettle(const Duration(seconds: 5));
+    }, variant: desktop);
 
     testWidgets('on Windows, a name with a colon is skipped and named, never '
         'written into a hidden stream', (tester) async {
@@ -750,6 +868,11 @@ void main() {
     testWidgets('on Linux, the same names all come down', (tester) async {
       final target = dest();
       useFakeSaveDialog(null).directory = target.path;
+      // A Mac's disk, where this test also runs with the platform set to
+      // Linux, takes the pair for one name and the second is renamed.
+      File('${target.path}/case').createSync();
+      final keepsCase = !File('${target.path}/CASE').existsSync();
+      File('${target.path}/case').deleteSync();
       final browser = FakeFileBrowser()
         ..putBinary('/home/me/dev/README', [1])
         ..putBinary('/home/me/dev/readme', [2])
@@ -758,17 +881,20 @@ void main() {
       await run(tester);
 
       expect(File('${target.path}/dev/notes:v2').readAsBytesSync(), [3]);
+      expect(File('${target.path}/dev/README').readAsBytesSync(), [1]);
+      final second = keepsCase ? 'readme' : 'readme (2)';
+      expect(File('${target.path}/dev/$second').readAsBytesSync(), [2]);
       // Nothing is skipped; main.dart is the fourth.
-      expect(transfers.items.first.note, '4 files');
-      expect(find.text('Saved dev'), findsOneWidget);
-      expect(find.textContaining('would overwrite'), findsNothing);
-      // Both are there only where the disk keeps case: a Mac's, where this
-      // test also runs with the platform set to Linux, does not.
-      final keepsCase = !File('${target.path}/dev/NOTES:V2').existsSync();
-      if (keepsCase) {
-        expect(File('${target.path}/dev/README').readAsBytesSync(), [1]);
-        expect(File('${target.path}/dev/readme').readAsBytesSync(), [2]);
-      }
+      expect(
+        transfers.items.first.note,
+        keepsCase ? '4 files' : '4 files, 1 renamed',
+      );
+      expect(find.text('Saved dev'), keepsCase ? findsOneWidget : findsNothing);
+      expect(
+        find.textContaining('readme → readme (2)'),
+        keepsCase ? findsNothing : findsOneWidget,
+      );
+      if (!keepsCase) await tester.tap(find.bySemanticsLabel('OK'));
       await tester.pumpAndSettle(const Duration(seconds: 5));
     }, variant: desktop);
 
@@ -951,12 +1077,32 @@ void main() {
     final text = folderReport(
       failed: [for (var i = 0; i < 20; i++) 'f$i: nope'],
       skipped: ['l (link)'],
+      renamed: ['a → a (2)'],
     );
     expect(text, contains('Failed:\nf0: nope'));
     expect(text, contains('… and 5 more'));
     expect(text, contains('Skipped, never followed:\nl (link)'));
+    expect(text, contains('Renamed, none written over:\na → a (2)'));
     expect(folderReport(failed: [], skipped: []), isEmpty);
   });
+}
+
+/// Makes this runner's disk answer as a Mac's does: a name it holds in
+/// another case, or with é written the other way, is taken too.
+void _foldingDisk() {
+  final real = localNameTaken;
+  String fold(String path) => path
+      .split(RegExp(r'[\\/]'))
+      .last
+      .replaceAll('e\u0301', '\u00e9')
+      .toLowerCase();
+  localNameTaken = (path) {
+    final parent = File(path).parent;
+    return real(path) ||
+        (parent.existsSync() &&
+            parent.listSync().any((e) => fold(e.path) == fold(path)));
+  };
+  addTearDown(() => localNameTaken = real);
 }
 
 /// Refuses one file, as a login that may not read it is.
