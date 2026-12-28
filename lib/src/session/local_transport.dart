@@ -11,8 +11,10 @@ import '../agent/agent_program.dart' show parseWindowsShell;
 import '../files/local_file_browser.dart';
 import '../files/sftp_file_browser.dart' show SftpFileBrowser;
 import '../models/host_profile.dart';
+import '../telemetry/app_log.dart';
 import 'terminal_session.dart';
 import 'open_command.dart';
+import 'tmux.dart';
 
 /// The host a local shell runs on: this machine. Saved nowhere — it is made
 /// fresh each time and never reaches [HostRepository], so it cannot be edited,
@@ -213,6 +215,135 @@ String wslEnv(String? current, Iterable<String> names) {
   ].join(':');
 }
 
+/// Starts this Mac's tmux server as a launchd job of its own when none runs
+/// (#1042). A server the app forks stays in the app's coalition, so macOS
+/// counts it as Jeansh's background activity, and closing that ends every
+/// session with it. A server already running, the user's own or ours, is left
+/// as it is, and clients attach to it as before.
+///
+/// The job runs once: not at login (its plist is in no LaunchAgents folder),
+/// never restarted (no `KeepAlive`), and taken off launchd again as soon as
+/// the server is up, which it outlives. Where launchd will not have it, the
+/// command starts the server itself, as before, and the app log says so.
+///
+/// As its own job the server answers for itself to macOS privacy (TCC): the
+/// app's grants no longer cover what runs inside it.
+class LaunchdTmuxServer {
+  LaunchdTmuxServer({
+    this.launchctl = '/bin/launchctl',
+    this.serverWait = const Duration(seconds: 5),
+  });
+
+  /// The app's one, so that tabs connecting together start one server.
+  static final shared = LaunchdTmuxServer();
+
+  final String launchctl;
+
+  /// How long the server is waited for once launchd has the job.
+  final Duration serverWait;
+
+  Future<void>? _starting;
+
+  /// A server up before the command that is about to run, in [environment],
+  /// which the server and so every pane gets. Never throws.
+  Future<void> ensure(Map<String, String> environment) =>
+      _starting ??= _start(environment).whenComplete(() => _starting = null);
+
+  Future<void> _start(Map<String, String> environment) async {
+    Future<ProcessResult> run(String program, List<String> arguments) =>
+        Process.run(
+          program,
+          arguments,
+          workingDirectory: environment['HOME'],
+          environment: environment,
+          includeParentEnvironment: false,
+        ).timeout(const Duration(seconds: 10));
+    try {
+      final probe = await run('/bin/sh', ['-c', TmuxSession.serverMissing]);
+      final lines = LineSplitter.split(probe.stdout as String).toList();
+      // A server runs, or there is no tmux, which the command itself says.
+      if (probe.exitCode != 0 || lines.length < 2) return;
+      final [tmux, uid] = lines.sublist(lines.length - 2);
+      // 0700 before the environment goes in, and gone once launchd has it.
+      final dir = _UnixLocalSession._private(
+        Directory.systemTemp.createTempSync('jeansh-tmux-'),
+        '700',
+      );
+      final label =
+          'dev.triasbrata.sshbox.tmux-server.${SftpFileBrowser.randomName()}';
+      try {
+        final plist = File('${dir.path}/$label.plist')
+          ..writeAsStringSync(
+            _plist(label, TmuxSession.serverStart(tmux), environment),
+          );
+        // Taken off launchd however this ends, a bootstrap that hung included.
+        try {
+          final loaded = await run(launchctl, [
+            'bootstrap',
+            'gui/$uid',
+            plist.path,
+          ]);
+          if (loaded.exitCode != 0) {
+            throw 'launchctl bootstrap exited ${loaded.exitCode}: '
+                '${(loaded.stderr as String).trim()}';
+          }
+          final waited = Stopwatch()..start();
+          while ((await run(tmux, ['list-sessions'])).stdout == '') {
+            if (waited.elapsed > serverWait) throw 'no server came up';
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+          }
+        } finally {
+          await run(launchctl, ['bootout', 'gui/$uid/$label']);
+        }
+        appLog.add('tmux: server started as a launchd job of its own');
+      } finally {
+        dir.deleteSync(recursive: true);
+      }
+    } on Object catch (error) {
+      appLog.warn(
+        'tmux: no launchd job for the server ($error); it starts inside the '
+        'app, and ends when macOS ends the app\'s background activity',
+      );
+    }
+  }
+
+  static String _plist(
+    String label,
+    List<String> arguments,
+    Map<String, String> environment,
+  ) {
+    String string(String value) {
+      final escaped = value
+          .replaceAll('&', '&amp;')
+          .replaceAll('<', '&lt;')
+          .replaceAll('>', '&gt;');
+      return '<string>$escaped</string>';
+    }
+
+    String key(String name) =>
+        '<key>${name.replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</key>';
+    final home = environment['HOME'];
+    return [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<plist version="1.0"><dict>',
+      '${key('Label')}${string(label)}',
+      '${key('ProgramArguments')}<array>',
+      ...arguments.map(string),
+      '</array>',
+      '${key('EnvironmentVariables')}<dict>',
+      for (final MapEntry(key: name, :value) in environment.entries)
+        '${key(name)}${string(value)}',
+      '</dict>',
+      if (home != null) '${key('WorkingDirectory')}${string(home)}',
+      '${key('RunAtLoad')}<true/>',
+      // As an app is scheduled: what runs in a shell is not background work.
+      '${key('ProcessType')}${string('Interactive')}',
+      '</dict></plist>',
+      '',
+    ].join('\n');
+  }
+}
+
 /// A shell on this machine, for the desktop builds — the one thing a phone
 /// cannot have: iOS forbids `fork`/`exec` outright, and Android's W^X rules
 /// stop an app executing anything from its own data directory.
@@ -236,6 +367,8 @@ class LocalTransport implements SessionTransport {
   /// [windows] and [environment] stand in for [Platform.isWindows] and
   /// [Platform.environment], for tests, [distros] for [wslDistros],
   /// [startProcess] for [Process.start] and [tmp] for a WSL distro's `/tmp`.
+  /// [tmuxServer] is by default this Mac's own, and none where [environment]
+  /// stands in for the machine.
   LocalTransport({
     this.shell,
     this.wslDistro,
@@ -246,9 +379,20 @@ class LocalTransport implements SessionTransport {
     bool? windows,
     Map<String, String>? environment,
     Future<List<String>> Function()? distros,
+    LaunchdTmuxServer? tmuxServer,
   }) : _windows = windows ?? Platform.isWindows,
        _env = environment ?? Platform.environment,
-       _distros = distros ?? wslDistros;
+       _distros = distros ?? wslDistros,
+       tmuxServer =
+           tmuxServer ??
+           (environment == null && windows != true && Platform.isMacOS
+               ? LaunchdTmuxServer.shared
+               : null);
+
+  /// What starts the tmux server before a command that would fork one inside
+  /// the app: a Mac only.
+  @visibleForTesting
+  final LaunchdTmuxServer? tmuxServer;
 
   /// The program a session runs, defaulting to the user's login shell and
   /// falling back to `/bin/bash`, which macOS still ships; PowerShell on
@@ -409,7 +553,7 @@ class LocalTransport implements SessionTransport {
   /// PowerShell can open it, see [_upload].
   _LocalSession _session(Pty? pty, Map<String, String> extra) {
     Future<Process> process(String c) => _process(c, extra);
-    Pty terminal(String c, int cols, int rows) =>
+    Future<Pty> terminal(String c, int cols, int rows) =>
         _terminal(c, cols, rows, extra);
     final distro = wslDistro;
     if (!_windows) {
@@ -421,14 +565,22 @@ class LocalTransport implements SessionTransport {
     return _WslLocalSession(pty, process, terminal, _upload, distro);
   }
 
+  /// Has [tmuxServer] put a server up where [command] would start one.
+  Future<void> _ready(String command, Map<String, String> extra) async {
+    if (TmuxSession.startsServer(command)) {
+      await tmuxServer?.ensure(_commandEnv(extra));
+    }
+  }
+
   /// [command] on a pty of its own beside the shell, as [_commandLine] runs
   /// it and in [_process]'s environment: what `claude attach` runs in.
-  Pty _terminal(
+  Future<Pty> _terminal(
     String command,
     int columns,
     int rows,
     Map<String, String> extra,
-  ) {
+  ) async {
+    await _ready(command, extra);
     // A Windows tab of Agent mode's terminal: a shell of its own, no tmux.
     final shell = _windows && wslDistro == null
         ? parseWindowsShell(command)
@@ -441,8 +593,9 @@ class LocalTransport implements SessionTransport {
         );
       }
       return startPty(
-        bash ?? '${_env['SystemRoot'] ?? r'C:\Windows'}'
-            r'\System32\WindowsPowerShell\v1.0\powershell.exe',
+        bash ??
+            '${_env['SystemRoot'] ?? r'C:\Windows'}'
+                r'\System32\WindowsPowerShell\v1.0\powershell.exe',
         arguments: bash == null ? const ['-NoLogo'] : const ['--login', '-i'],
         workingDirectory: Directory(shell.folder).existsSync()
             ? shell.folder
@@ -492,7 +645,8 @@ class LocalTransport implements SessionTransport {
   /// running inside one of the user's own sessions, which would point this
   /// tmux at whichever server the app was started from, and plus the tmux
   /// binary Settings gives, for `TmuxSession`'s finder to take first.
-  Future<Process> _process(String command, Map<String, String> extra) {
+  Future<Process> _process(String command, Map<String, String> extra) async {
+    await _ready(command, extra);
     final bash = _commandLine(command) == null ? _windowsBash() : null;
     final line = bash ?? _commandLine(command);
     if (line == null) {
@@ -714,7 +868,7 @@ class _LocalSession
   int? get shellPid => _disposed ? null : _pty?.pid;
 
   final Future<Process> Function(String command) _process;
-  final Pty Function(String command, int columns, int rows) _terminal;
+  final Future<Pty> Function(String command, int columns, int rows) _terminal;
   final _output = StreamController<String>.broadcast();
   final _status = ValueNotifier(SessionStatus.connected);
   StreamSubscription<String>? _subscription;
@@ -799,6 +953,11 @@ class _LocalSession
       throw const SshSessionException('This shell has ended.');
     }
     final process = await _process(command);
+    // Disposed while it started: nothing would end it.
+    if (_disposed) {
+      process.kill();
+      throw const SshSessionException('This shell has ended.');
+    }
     // A write after the command has gone fails here rather than anywhere.
     unawaited(process.stdin.done.catchError((Object _) {}));
     unawaited(process.stderr.drain<void>());
@@ -834,7 +993,11 @@ class _LocalSession
     if (_disposed) {
       throw const SshSessionException('This shell has ended.');
     }
-    final pty = _terminal(command, columns, rows);
+    final pty = await _terminal(command, columns, rows);
+    if (_disposed) {
+      pty.kill();
+      throw const SshSessionException('This shell has ended.');
+    }
     var closed = false;
     void close() {
       if (closed) return;
