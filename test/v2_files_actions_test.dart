@@ -368,7 +368,7 @@ void main() {
     ) async {
       await _pump(tester, defaultProjectId: 'p');
 
-      await _tap(tester, find.byKey(const ValueKey('files-picker')));
+      await _tap(tester, find.byKey(const ValueKey('files-root')));
 
       expect(find.text('PROJECTS IN EDOT'), findsOneWidget);
       expect(find.text('svc-auth · default'), findsOneWidget);
@@ -967,7 +967,7 @@ void main() {
       await tester.pump(const Duration(seconds: 6));
     });
 
-    testWidgets('the toolbar\'s button uploads into the folder shown', (
+    testWidgets('⋮\'s Upload here uploads into the folder shown', (
       tester,
     ) async {
       useFakePicker().next = [PhoneFile('a.bin')];
@@ -976,7 +976,8 @@ void main() {
       await fixture.controller.setRoot('$_root/dev');
       await _frames(tester);
 
-      await _tap(tester, find.byTooltip('Upload here'));
+      await _tap(tester, find.byTooltip('Tree actions'));
+      await _tap(tester, find.text('Upload here…'));
 
       expect(browser.uploads.single.to, '$_root/dev/a.bin');
       await tester.pump(const Duration(seconds: 6));
@@ -1041,17 +1042,12 @@ void main() {
         'New file…',
         'New folder…',
         'Upload here…',
-        'Open in browser tab',
         'Refresh',
         'Collapse all',
-        'Show dotfiles',
+        'Show hidden files',
       ]);
       // The project's name heads the sheet, over the line and the root row.
       expect(find.text('svc-auth'), findsNWidgets(3));
-      expect(
-        tester.widget<TuiSheetOption>(option('Open in browser tab')).enabled,
-        isFalse,
-      );
       await dismiss(tester);
 
       await _tap(tester, _rowNamed('page.html'));
@@ -1060,7 +1056,7 @@ void main() {
       expect(fixture.html, ['$_root/page.html']);
     });
 
-    testWidgets('⋮ refreshes, collapses, and ticks the dotfiles', (
+    testWidgets('⋮ refreshes, collapses, and ticks the hidden files', (
       tester,
     ) async {
       addTearDown(() => showDotfiles.value = false);
@@ -1081,15 +1077,18 @@ void main() {
 
       await treeActions(tester);
       expect(find.text('✓'), findsNothing);
-      await _tap(tester, option('Show dotfiles'));
+      await _tap(tester, option('Show hidden files'));
       expect(showDotfiles.value, isTrue);
 
       await treeActions(tester);
       expect(
-        find.descendant(of: option('Show dotfiles'), matching: find.text('✓')),
+        find.descendant(
+          of: option('Show hidden files'),
+          matching: find.text('✓'),
+        ),
         findsOneWidget,
       );
-      await _tap(tester, option('Show dotfiles'));
+      await _tap(tester, option('Show hidden files'));
       expect(showDotfiles.value, isFalse);
     });
 
@@ -1185,14 +1184,10 @@ void main() {
       // No tree toolbar on a phone.
       expect(find.byTooltip('Refresh'), findsNothing);
       expect(find.byTooltip('New file'), findsNothing);
-      expect(find.byKey(const ValueKey('files-dotfiles')), findsNothing);
       expect(height(tester, find.byKey(const ValueKey('files-path'))), 44);
       expect(tester.takeException(), isNull);
       expect(
-        height(
-          tester,
-          find.byKey(const ValueKey('files-picker')),
-        ),
+        height(tester, find.byKey(const ValueKey('files-picker'))),
         greaterThanOrEqualTo(44),
       );
     });

@@ -272,6 +272,13 @@ class FilesModeController extends ChangeNotifier {
   String? get root => rootOf(_projectId);
   String? rootOf(String id) => _moved[id] ?? _roots[id];
 
+  /// Whether the selected project's tree hangs from a folder other than its
+  /// own.
+  bool get moved {
+    final at = _moved[_projectId];
+    return at != null && at != _roots[_projectId];
+  }
+
   /// Whether the tree was moved and can go back.
   bool get canGoBack => _history[_projectId]?.isNotEmpty ?? false;
 

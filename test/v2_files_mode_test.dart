@@ -2,11 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/agent/workspace.dart';
 import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/telemetry/app_log.dart';
+import 'package:sshbox/src/ui/termul/tui_chrome.dart' show TuiSectionLabel;
+import 'package:sshbox/src/ui/termul/tui_tooltip.dart' show TuiIconButton;
 import 'package:sshbox/src/ui/settings_page.dart' show showDotfiles;
 import 'package:sshbox/src/ui/terminal_link.dart';
 import 'package:sshbox/src/ui/v2/files_mode.dart';
@@ -280,6 +283,31 @@ Future<void> _type(WidgetTester tester, String text) async {
   await _frames(tester);
 }
 
+/// The desktop head's root name, and the folder it says.
+Finder _head() => find.byKey(const ValueKey('files-root'));
+String? _said(WidgetTester tester) =>
+    tester.widget<TuiSectionLabel>(_head()).tooltip;
+
+/// Opens the menu of [opener]; one grows open, and its last rows take no tap
+/// until it has.
+Future<void> _open(WidgetTester tester, Finder opener) async {
+  await _tap(tester, opener);
+  await tester.pump(const Duration(milliseconds: 300));
+}
+
+/// Picks [label] from the head's ⋮.
+Future<void> _more(WidgetTester tester, String label) async {
+  await _open(tester, find.byTooltip('Tree actions'));
+  await _tap(tester, find.text(label));
+  await tester.pump(const Duration(milliseconds: 300));
+}
+
+/// The row of an open menu that says [label].
+Finder _menuRow(String label) => find.ancestor(
+  of: find.text(label),
+  matching: find.byWidgetPredicate((w) => w is PopupMenuItem),
+);
+
 Future<void> _search(WidgetTester tester, String query) async {
   await _tap(tester, find.text('Content'));
   await _type(tester, query);
@@ -301,7 +329,7 @@ void main() {
       host.browser.held[_auth] = Completer();
       await _pump(tester, host: host);
 
-      // The toolbar's, and the chevron of the root being read. The others
+      // The head's, and the chevron of the root being read. The others
       // are already there, shut.
       expect(find.byType(SidebarSpinner), findsNWidgets(2));
       expect(_row(tester, 'svc-order').chevron, SidebarChevron.closed);
@@ -309,13 +337,14 @@ void main() {
       host.browser.held.remove(_auth)!.complete();
       await _frames(tester);
 
-      // The header and the root row.
-      expect(find.text('svc-auth'), findsNWidgets(2));
-      // Too long for the row in the test's wide font: its front gives way.
-      expect(find.text('…/svc-auth'), findsOneWidget);
-      // The dotfiles toggle sits at the toolbar's right edge.
+      // The head names the workspace, over its own row of the tree, and says
+      // the selected project's folder.
+      expect(find.text('EDOT'), findsOneWidget);
+      expect(find.text('edot'), findsOneWidget);
+      expect(_said(tester), '~/edot/svc-auth');
+      // ⋮ sits at the head's right edge.
       expect(
-        tester.getTopRight(find.byKey(const ValueKey('files-dotfiles'))).dx,
+        tester.getTopRight(find.byTooltip('Tree actions')).dx,
         tester.getTopRight(find.byType(FilesMode)).dx,
       );
       expect(_row(tester, 'internal').chevron, SidebarChevron.closed);
@@ -417,10 +446,17 @@ void main() {
       browser.dirs['$_auth/internal'] = [_file('$_auth/internal/new.go')];
       fixture.host.status = ['? internal/new.go'];
 
-      await _tap(tester, find.byTooltip('Refresh'));
+      await _more(tester, 'Refresh');
 
-      expect(find.byTooltip('Refresh'), findsNothing);
+      // Reading: the head turns, and ⋮'s Refresh waits.
       expect(find.byType(SidebarSpinner), findsOneWidget);
+      await _open(tester, find.byTooltip('Tree actions'));
+      expect(
+        tester.widget<PopupMenuItem<VoidCallback>>(_menuRow('Refresh')).enabled,
+        isFalse,
+      );
+      await tester.tapAt(const Offset(700, 500));
+      await _frames(tester);
       expect(_rowNamed('limiter.go'), findsOneWidget);
 
       browser.held.remove(_auth)!.complete();
@@ -428,7 +464,7 @@ void main() {
 
       expect(_row(tester, 'new.go').git, SidebarGit.added);
       expect(_rowNamed('limiter.go'), findsNothing);
-      expect(find.byTooltip('Refresh'), findsOneWidget);
+      expect(find.byType(SidebarSpinner), findsNothing);
     });
 
     testWidgets('a dropped host shows the card; retry reconnects and reads', (
@@ -502,24 +538,18 @@ void main() {
   });
 
   group('the folder the tree hangs from', () {
-    Finder path() => find.byKey(const ValueKey('files-path'));
-    Finder back() => find.byTooltip('Back to the previous folder');
-    String said(WidgetTester tester) => tester
-        .widget<Text>(
-          find.descendant(of: path(), matching: find.byType(Text)).first,
-        )
-        .data!;
+    const back = 'Back to the previous folder';
+    Future<void> goBack(WidgetTester tester) async {
+      await _open(tester, _head());
+      await _tap(tester, find.text(back));
+    }
 
     Future<void> menu(WidgetTester tester, Finder at) async {
       await tester.longPress(at);
       await _frames(tester);
     }
 
-    /// A menu grows open; its last rows take no tap until it has.
-    Future<void> pathMenu(WidgetTester tester) async {
-      await _tap(tester, path());
-      await tester.pump(const Duration(milliseconds: 300));
-    }
+    Future<void> pathMenu(WidgetTester tester) => _open(tester, _head());
 
     Future<void> pick(WidgetTester tester, String label) async {
       await tester.pump(const Duration(milliseconds: 300));
@@ -533,24 +563,31 @@ void main() {
       return fixture;
     }
 
-    testWidgets('Set as root hangs it from a folder, and ‹ goes back', (
-      tester,
-    ) async {
+    testWidgets('Set as root hangs it from a folder, and the head\'s menu goes '
+        'back', (tester) async {
       final fixture = await wide(tester);
-      expect(back(), findsNothing);
+      await pathMenu(tester);
+      expect(find.text(back), findsNothing);
+      await tester.tapAt(const Offset(700, 500));
+      await _frames(tester);
       await menu(tester, _rowNamed('internal'));
       await pick(tester, 'Set as root');
 
-      expect(said(tester), '~/edot/svc-auth/internal');
+      expect(_said(tester), '~/edot/svc-auth/internal');
+      // Hung elsewhere, the head names the folder, not the workspace.
+      expect(find.text('INTERNAL'), findsOneWidget);
+      expect(find.text('EDOT'), findsNothing);
       expect(_rowNamed('limiter.go'), findsOneWidget);
       expect(_rowNamed('gateway.go'), findsNothing);
       expect(fixture.controller.canGoBack, isTrue);
 
-      await _tap(tester, back());
+      await goBack(tester);
 
-      expect(said(tester), '~/edot/svc-auth');
+      expect(_said(tester), '~/edot/svc-auth');
+      expect(find.text('EDOT'), findsOneWidget);
       expect(_rowNamed('gateway.go'), findsOneWidget);
-      expect(back(), findsNothing);
+      await pathMenu(tester);
+      expect(find.text(back), findsNothing);
     });
 
     testWidgets('Set as root clears the name filter', (tester) async {
@@ -623,13 +660,25 @@ void main() {
               .first
               .data!,
       ];
-      expect(labels, ['~/edot', '~', '/home', '/', 'Search file contents…']);
+      expect(labels, [
+        'PROJECTS IN EDOT',
+        'svc-auth',
+        'svc-order',
+        'web-admin',
+        // The folder shown, its case kept, then those above it.
+        '~/edot/svc-auth',
+        '~/edot',
+        '~',
+        '/home',
+        '/',
+        'Search file contents…',
+      ]);
       await _tap(tester, find.text('~/edot'));
 
-      expect(said(tester), '~/edot');
+      expect(_said(tester), '~/edot');
       // The folder under the root hung higher, and the project's own row.
       expect(_rowNamed('svc-order'), findsNWidgets(2));
-      await _tap(tester, back());
+      await goBack(tester);
       expect(_rowNamed('gateway.go'), findsOneWidget);
     });
 
@@ -686,12 +735,16 @@ void main() {
       await _tap(tester, _rowNamed('tmp'));
       expect(cds, isEmpty);
 
+      final tick = find.descendant(
+        of: _menuRow('Follow in terminal'),
+        matching: find.text('✓'),
+      );
       await pathMenu(tester);
-      expect(find.text('✓'), findsNothing);
+      expect(tick, findsNothing);
       await _tap(tester, find.text('Follow in terminal'));
       expect(follow.follow, isTrue);
       await pathMenu(tester);
-      expect(find.text('✓'), findsOneWidget);
+      expect(tick, findsOneWidget);
       await tester.tapAt(const Offset(700, 500));
       await _frames(tester);
 
@@ -700,7 +753,7 @@ void main() {
       await _tap(tester, _rowNamed('gateway.go'));
       await menu(tester, _rowNamed('internal'));
       await pick(tester, 'Set as root');
-      await _tap(tester, back());
+      await goBack(tester);
 
       expect(cds, ['$_auth/internal', '$_auth/internal', _auth]);
     });
@@ -862,7 +915,148 @@ void main() {
     });
   });
 
-  group('the toolbar', () {
+  group('the head\'s tools', () {
+    /// The head control the keyboard is on, by its name.
+    String? focused() {
+      final context = FocusManager.instance.primaryFocus?.context;
+      if (context == null) return null;
+      if (context.findAncestorWidgetOfExactType<TuiIconButton>()
+          case final button?) {
+        return button.tooltip;
+      }
+      if (context.findAncestorWidgetOfExactType<TuiSectionLabel>() != null) {
+        return 'root name';
+      }
+      String? word;
+      void visit(Element e) {
+        if (e.widget case final Text text) word ??= text.data;
+        e.visitChildElements(visit);
+      }
+
+      (context as Element).visitChildElements(visit);
+      return word;
+    }
+
+    Future<void> key(WidgetTester tester, LogicalKeyboardKey key) async {
+      await tester.sendKeyEvent(key);
+      await _frames(tester);
+    }
+
+    testWidgets('the keyboard reaches the switch, the name, each button and '
+        'what ⋮ holds', (tester) async {
+      final fixture = await _pump(tester);
+      fixture.controller.focus.requestFocus();
+      await _frames(tester);
+
+      final reached = <String?>[];
+      for (var i = 0; i < 6; i++) {
+        await key(tester, LogicalKeyboardKey.tab);
+        reached.add(focused());
+      }
+      expect(reached, [
+        'Name',
+        'Content',
+        'root name',
+        'New file',
+        'New folder',
+        'Tree actions',
+      ]);
+
+      await key(tester, LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 300));
+      for (var i = 0; i < 6 && focused() != 'Show hidden files'; i++) {
+        await key(tester, LogicalKeyboardKey.arrowDown);
+      }
+      expect(focused(), 'Show hidden files');
+      await key(tester, LogicalKeyboardKey.enter);
+
+      expect(showDotfiles.value, isTrue);
+      expect(_rowNamed('.env'), findsOneWidget);
+    });
+
+    testWidgets('a screen reader hears each by its name, and what is on', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await _pump(tester);
+
+      for (final name in ['New file', 'New folder', 'Tree actions']) {
+        expect(
+          tester.getSemantics(
+            find.descendant(
+              of: find.byTooltip(name),
+              matching: find.byType(InkWell),
+            ),
+          ),
+          isSemantics(
+            label: name,
+            isButton: true,
+            isEnabled: true,
+            isFocusable: true,
+            hasTapAction: true,
+          ),
+        );
+      }
+      // The workspace's name as written, not the capitals drawn.
+      expect(
+        tester.getSemantics(find.text('EDOT')),
+        isSemantics(label: 'edot', isButton: true, hasTapAction: true),
+      );
+      expect(
+        tester.getSemantics(find.text('Name')),
+        isSemantics(label: 'Name', isButton: true, isSelected: true),
+      );
+      expect(
+        tester.getSemantics(find.text('Content')),
+        isSemantics(label: 'Content', isButton: true, isSelected: false),
+      );
+
+      await _open(tester, find.byTooltip('Tree actions'));
+      Matcher hidden({required bool on}) => isSemantics(
+        label: 'Show hidden files',
+        hasCheckedState: true,
+        isChecked: on,
+        hasTapAction: true,
+      );
+      final row = find.text('Show hidden files');
+      expect(tester.getSemantics(row), hidden(on: false));
+      await _tap(tester, row);
+      await _open(tester, find.byTooltip('Tree actions'));
+      expect(
+        tester.getSemantics(find.text('Show hidden files')),
+        isSemantics(hasCheckedState: true, isChecked: true),
+      );
+      semantics.dispose();
+    });
+
+    testWidgets('over a content search New file goes back to the tree', (
+      tester,
+    ) async {
+      final fixture = await _pump(tester);
+      await _search(tester, 'rate');
+
+      await _tap(tester, find.byTooltip('New file'));
+
+      expect(fixture.controller.mode, FilesSearchMode.name);
+      expect(find.byType(FilesNameField), findsOneWidget);
+    });
+
+    testWidgets('the head fits 264, the panel at its narrowest', (
+      tester,
+    ) async {
+      final host = _Host();
+      final fixture = await _pump(tester, host: host)
+        ..width = 264;
+      await _show(tester, fixture);
+      await _type(tester, 'a name too long for the box it is typed in');
+
+      expect(tester.takeException(), isNull);
+      expect(
+        tester.getTopRight(find.byTooltip('Tree actions')).dx,
+        tester.getTopRight(find.byType(FilesMode)).dx,
+      );
+    });
+
     testWidgets('New file and New folder make them in the folder shown', (
       tester,
     ) async {
@@ -880,9 +1074,7 @@ void main() {
       expect(fixture.controller.editing!.kind, FilesEditKind.newFolder);
     });
 
-    testWidgets('the browser button is on for an HTML file alone', (
-      tester,
-    ) async {
+    testWidgets('⋮ offers the browser for an HTML file alone', (tester) async {
       final host = _Host();
       host.browser.dirs[_auth] = [
         _dir('$_auth/site.html'),
@@ -891,21 +1083,28 @@ void main() {
       ];
       final opened = <String>[];
       final fixture = await _pump(tester, host: host);
-      expect(find.byTooltip('Open in browser tab'), findsNothing);
+      const offer = 'Open in browser tab';
+      Future<void> offers(Matcher matcher) async {
+        await _open(tester, find.byTooltip('Tree actions'));
+        expect(find.text(offer), matcher);
+        await tester.tapAt(const Offset(700, 500));
+        await _frames(tester);
+      }
+
+      // Nothing to open it with: not offered, whatever is picked.
+      await _tap(tester, _rowNamed('index.html'));
+      await offers(findsNothing);
       fixture.openHtml = opened.add;
       await _show(tester, fixture);
-      Finder button() => find.byTooltip('Open in browser tab');
 
-      await _tap(tester, button());
       await _tap(tester, _rowNamed('gateway.go'));
-      await _tap(tester, button());
+      await offers(findsNothing);
       // A folder named like a page is no page.
       await _tap(tester, _rowNamed('site.html'));
-      await _tap(tester, button());
-      expect(opened, isEmpty);
+      await offers(findsNothing);
 
       await _tap(tester, _rowNamed('index.html'));
-      await _tap(tester, button());
+      await _more(tester, offer);
 
       expect(opened, ['$_auth/index.html']);
     });
@@ -915,29 +1114,39 @@ void main() {
       await _tap(tester, _rowNamed('internal'));
       expect(_rowNamed('limiter.go'), findsOneWidget);
 
-      await _tap(tester, find.byTooltip('Collapse all'));
+      await _more(tester, 'Collapse all');
 
       expect(_rowNamed('limiter.go'), findsNothing);
       expect(_row(tester, 'internal').chevron, SidebarChevron.closed);
     });
 
-    testWidgets('.* shows the dotfiles, and is remembered', (tester) async {
+    testWidgets('⋮ shows the hidden files, ticked while it does, and it is '
+        'remembered', (tester) async {
       await _pump(tester);
       expect(_rowNamed('.env'), findsNothing);
+      final tick = find.descendant(
+        of: _menuRow('Show hidden files'),
+        matching: find.text('✓'),
+      );
 
-      await _tap(tester, find.byTooltip('Show dotfiles'));
+      await _open(tester, find.byTooltip('Tree actions'));
+      expect(tick, findsNothing);
+      await _tap(tester, find.text('Show hidden files'));
 
       expect(_rowNamed('.env'), findsOneWidget);
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getKeys().map(prefs.get), contains(true));
-      await _tap(tester, find.byTooltip('Hide dotfiles'));
+      await _open(tester, find.byTooltip('Tree actions'));
+      expect(tick, findsOneWidget);
+      await _tap(tester, find.text('Show hidden files'));
       expect(_rowNamed('.env'), findsNothing);
+      expect(showDotfiles.value, isFalse);
     });
 
-    testWidgets('a folder of dotfiles alone says how to see them', (
+    testWidgets('a folder of hidden files alone says how to see them', (
       tester,
     ) async {
-      const note = 'Only dotfiles here. Show them with the dotfiles toggle.';
+      const note = 'Only hidden files here. Turn on Show hidden files in ⋮.';
       final host = _Host();
       host.browser.dirs['$_auth/tmp'] = [_file('$_auth/tmp/.keep')];
       final fixture = await _pump(tester, host: host);
@@ -951,7 +1160,7 @@ void main() {
       await _frames(tester);
       expect(find.text(note), findsOneWidget);
 
-      await _tap(tester, find.byTooltip('Show dotfiles'));
+      await _more(tester, 'Show hidden files');
       expect(_rowNamed('.keep'), findsOneWidget);
       expect(find.text(note), findsNothing);
     });
@@ -982,9 +1191,7 @@ void main() {
     testWidgets('switches project from the list Home has', (tester) async {
       final fixture = await _pump(tester);
 
-      await _tap(tester, find.byKey(const ValueKey('files-picker')));
-      // The menu grows open; its last rows take no tap until it has.
-      await tester.pump(const Duration(milliseconds: 300));
+      await _open(tester, _head());
       expect(find.text('PROJECTS IN EDOT'), findsOneWidget);
       // Each under the tree's own row of it.
       expect(find.text('svc-order'), findsNWidgets(2));
@@ -994,8 +1201,7 @@ void main() {
       expect(fixture.picked, ['svc-order']);
       expect(_rowNamed('middleware.go'), findsOneWidget);
       expect(_rowNamed('gateway.go'), findsNothing);
-      // A folder outside home is said whole.
-      expect(find.text('…/svc-order'), findsOneWidget);
+      expect(_said(tester), '~/edot/svc-order');
     });
 
     testWidgets('the shell can change the workspace and the project', (
@@ -1008,7 +1214,10 @@ void main() {
       ], 'api');
       await _frames(tester);
 
-      expect(find.text('/srv/api'), findsOneWidget);
+      // One project: the head has its name, and a folder outside home is said
+      // whole.
+      expect(find.text('API'), findsOneWidget);
+      expect(_said(tester), '/srv/api');
       expect(find.text('This folder is empty'), findsOneWidget);
     });
 
@@ -1206,7 +1415,7 @@ void main() {
       await _type(tester, 'lim');
       fixture.host.files = ['lima.txt', 'JEND'];
 
-      await _tap(tester, find.byTooltip('Refresh'));
+      await _more(tester, 'Refresh');
 
       expect(_rowNamed('lima.txt'), findsOneWidget);
     });
@@ -1237,7 +1446,10 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.byTooltip('Refresh'), findsNothing);
+      // The head stays over a content search.
+      expect(find.text('Search in files'), findsOneWidget);
+      expect(find.byTooltip('New file'), findsOneWidget);
+      expect(find.byTooltip('Tree actions'), findsOneWidget);
       debugDefaultTargetPlatformOverride = null;
     });
 
@@ -1602,10 +1814,10 @@ void main() {
         await tester.pump(const Duration(milliseconds: 500));
       }
 
-      // A desktop draws no line over a search.
+      // A desktop's head, not the phone's line.
       await _tap(tester, find.text('Content'));
       expect(path, findsNothing);
-      expect(more, findsNothing);
+      expect(_head(), findsOneWidget);
 
       fixture
         ..phone = true
@@ -1646,7 +1858,7 @@ void main() {
 
       // ⋮ is the tree's sheet. What it makes is made in the tree.
       await menu(more);
-      expect(find.text('Show dotfiles'), findsOneWidget);
+      expect(find.text('Show hidden files'), findsOneWidget);
       await menu(find.text('New file…'));
       expect(fixture.controller.mode, FilesSearchMode.name);
       expect(find.byType(FilesNameField), findsOneWidget);
@@ -1856,7 +2068,7 @@ void main() {
       expect(asked(host, _order), isFalse);
       expect(asked(host, _infra), isFalse);
       // Nor by Refresh.
-      await _tap(tester, find.byTooltip('Refresh'));
+      await _more(tester, 'Refresh');
       expect(asked(host, _infra), isFalse);
 
       await _tap(tester, _rowNamed('infra'));
