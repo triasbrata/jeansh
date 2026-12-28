@@ -2904,6 +2904,12 @@ void main() {
     }, variant: mac);
   });
 
+  /// Picks [label] from the ⋮ of Files' head.
+  Future<void> filesAction(WidgetTester tester, String label) async {
+    await _tap(tester, find.byTooltip('Tree actions'));
+    await _tap(tester, find.text(label));
+  }
+
   group('with no workspace, Files', () {
     final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
     final noWorkspace = _inPanel(find.text('No workspace yet'));
@@ -2914,6 +2920,10 @@ void main() {
     );
     bool selected(WidgetTester tester, String label) =>
         tester.widget<SidebarRow>(_row(label)).selected;
+    // The folder the head says it hangs from; it draws the name alone.
+    String? hungFrom(WidgetTester tester) => tester
+        .widget<TuiSectionLabel>(find.byKey(const ValueKey('files-root')))
+        .tooltip;
 
     Future<(LiveSession, _Term)> shell(
       WidgetTester tester,
@@ -2959,13 +2969,13 @@ void main() {
 
       // Shut, it stays shut while the terminal stays where it is.
       await _tap(tester, _row('sub'));
-      await _tap(tester, find.byTooltip('Refresh'));
+      await filesAction(tester, 'Refresh');
       expect(_row('deep.go'), findsNothing);
 
       rig.host.cwd[term] = rig.host.path('web');
       await _settle(tester);
       expect(_row('page.ts'), findsNothing);
-      await _tap(tester, find.byTooltip('Refresh'));
+      await filesAction(tester, 'Refresh');
       expect(_row('page.ts'), findsOneWidget);
       expect(selected(tester, 'web'), isTrue);
       expect(selected(tester, 'sub'), isFalse);
@@ -3011,7 +3021,7 @@ void main() {
 
       // A folder that could not be read is read again with the next shell.
       rig.host.unreadable = true;
-      await _tap(tester, find.byTooltip('Refresh'));
+      await filesAction(tester, 'Refresh');
       expect(find.text('Could not read ~'), findsOneWidget);
       rig.sessions.close(session.id);
       await _settle(tester);
@@ -3135,7 +3145,7 @@ void main() {
       await _tap(tester, _panelTab('Files'));
       final (_, term) = await shell(tester, rig, 'web');
 
-      expect(files('~/web'), findsOneWidget);
+      expect(hungFrom(tester), '~/web');
       expect(_row('page.ts'), findsOneWidget);
       // A filter names the folder the tree is on.
       await tester.enterText(find.byType(TextField), 'zzz');
@@ -3145,17 +3155,18 @@ void main() {
       await _settle(tester);
       // Within the root again, the tree is the root's own.
       rig.host.cwd[term] = rig.host.path('api/sub');
-      await _tap(tester, find.byTooltip('Refresh'));
-      expect(files('~/api'), findsOneWidget);
+      await filesAction(tester, 'Refresh');
+      expect(hungFrom(tester), '~/api');
       expect(selected(tester, 'sub'), isTrue);
 
       rig.host.cwd[term] = rig.host.path('web');
-      await _tap(tester, find.byTooltip('Refresh'));
-      await _tap(tester, find.byTooltip('Back to the previous folder'));
-      expect(files('~/api'), findsOneWidget);
+      await filesAction(tester, 'Refresh');
+      await _tap(tester, find.byKey(const ValueKey('files-root')));
+      await _tap(tester, find.text('Back to the previous folder'));
+      expect(hungFrom(tester), '~/api');
       // Back where the user put it, and not taken away again.
-      await _tap(tester, find.byTooltip('Refresh'));
-      expect(files('~/api'), findsOneWidget);
+      await filesAction(tester, 'Refresh');
+      expect(hungFrom(tester), '~/api');
       await _end(tester, rig);
     }, variant: mac);
 

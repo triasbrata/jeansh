@@ -8504,11 +8504,11 @@ touch '${done.path}'
 
   // The v2 sidebar's Files mode on the job's host: the tree hung from a
   // folder and back, that folder saved into the host, a shell that follows the
-  // folders opened, dotfiles, and an HTML file opened in a browser tab, which
+  // folders opened, hidden files, and an HTML file opened in a browser tab, which
   // on Linux is the machine's browser: the run's own stand-in.
   _test(
     'agent mode: the sidebar Files re-roots, saves the root, follows, keeps '
-    'the dotfiles toggle and opens an HTML file in the browser',
+    'Show hidden files and opens an HTML file in the browser',
     skip: adeSkip,
     (tester) async {
       final data = Platform.environment['XDG_DATA_HOME']!;
@@ -8545,7 +8545,10 @@ touch '${done.path}'
       final body = find.byKey(const ValueKey('files-body'));
       Finder inBody(Finder f) => find.descendant(of: body, matching: f);
       Finder row(String name) => inBody(find.widgetWithText(SidebarRow, name));
-      final back = inBody(find.byTooltip('Back to the previous folder'));
+      // A desktop's head: the root's name and ⋮, each with a menu. The phone's
+      // line, later on, has the path.
+      final root = inBody(find.byKey(const ValueKey('files-root')));
+      final actions = inBody(find.byTooltip('Tree actions'));
       final path = inBody(find.byKey(const ValueKey('files-path')));
       Future<void> open() async {
         await openShellPanel(tester, 'Files');
@@ -8583,6 +8586,9 @@ touch '${done.path}'
         await tester.tap(on, buttons: menu ? kSecondaryButton : kPrimaryButton);
         await adeWait(tester, find.text(label), 'the menu with $label');
         await tester.pump(const Duration(milliseconds: 400));
+        // A long menu scrolls in a short window.
+        await tester.ensureVisible(find.text(label));
+        await tester.pump(const Duration(milliseconds: 100));
         await tester.tap(find.text(label));
         await tester.pump(const Duration(milliseconds: 600));
       }
@@ -8595,23 +8601,34 @@ touch '${done.path}'
 
       await open();
 
-      // Dotfiles.
+      Future<void> goBack() =>
+          choose(root, 'Back to the previous folder', menu: false);
+
+      // Hidden files.
       expect(row('.hidden-e2e'), findsNothing);
-      await tester.tap(inBody(find.byTooltip('Show dotfiles')));
+      await choose(actions, 'Show hidden files', menu: false);
       await adeWait(tester, row('.hidden-e2e'), 'the dotfile shown');
 
       // Set as root, and back.
       await choose(row('sub'), 'Set as root');
       await adeWait(tester, row('inner.txt'), 'the tree hung from sub');
       expect(row('page.html'), findsNothing);
-      await tester.tap(back);
+      await goBack();
       await adeWait(tester, row('page.html'), 'the project folder again');
-      expect(back, findsNothing);
+      await tester.tap(root);
+      await adeWait(
+        tester,
+        find.text('Search file contents…'),
+        'the folder menu',
+      );
+      expect(find.text('Back to the previous folder'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 600));
 
       // Save root writes the folder shown into the saved host.
       await choose(row('sub'), 'Set as root');
       await adeWait(tester, row('inner.txt'), 'the tree hung from sub');
-      await choose(path, 'Save root to host config', menu: false);
+      await choose(root, 'Save root to host config', menu: false);
       await adeWait(tester, find.text('Update'), 'the question before saving');
       await tester.tap(find.text('Update'));
       final hosts = HostRepository(KeystoreSecretStore());
@@ -8624,7 +8641,7 @@ touch '${done.path}'
       );
       // The host is saved before the question has finished closing.
       await tester.pump(const Duration(milliseconds: 800));
-      await tester.tap(back);
+      await goBack();
       await adeWait(tester, row('page.html'), 'the project folder again');
 
       // A shell, and Follow: a folder opened takes it there.
@@ -8639,7 +8656,7 @@ touch '${done.path}'
         () => shellIn('$adeAlpha/sub'),
         'a shell starting in sub',
       );
-      await choose(path, 'Follow in terminal', menu: false);
+      await choose(root, 'Follow in terminal', menu: false);
       await tapRow('sub');
       await tapRow('deeper');
       await _until(
@@ -8648,7 +8665,7 @@ touch '${done.path}'
         'the shell following into deeper',
       );
 
-      // The HTML file: its menu offers the browser, and the toolbar opens it.
+      // The HTML file: its menu offers the browser, and so does ⋮.
       await tester.tap(row('page.html'), buttons: kSecondaryButton);
       await adeWait(
         tester,
@@ -8659,7 +8676,7 @@ touch '${done.path}'
       await tester.tapAt(const Offset(1300, 850));
       await tester.pump(const Duration(milliseconds: 600));
       await tapRow('page.html');
-      await tester.tap(inBody(find.byTooltip('Open in browser tab')));
+      await choose(actions, 'Open in browser tab', menu: false);
       await _until(
         tester,
         () => opened.readAsStringSync().contains('/page.html'),
@@ -8669,12 +8686,12 @@ touch '${done.path}'
       await tester.tap(_label('Done'));
       await tester.pump(const Duration(milliseconds: 600));
 
-      // The toggle is kept when the app is started again.
+      // The choice is kept when the app is started again.
       await adeRestart(tester);
       await open();
-      await adeWait(tester, row('.hidden-e2e'), 'the dotfiles still shown');
+      await adeWait(tester, row('.hidden-e2e'), 'the hidden files still shown');
 
-      // A narrow window is the phone's layout: no toolbar, ⋮ for the tree and
+      // A narrow window is the phone's layout: ⋮ for the tree and
       // the path for its root, each a sheet.
       tester.view.physicalSize = const Size(420, 900);
       await tester.pump(const Duration(milliseconds: 600));
@@ -8684,13 +8701,16 @@ touch '${done.path}'
       expect(find.byTooltip('Collapse all'), findsNothing);
       Finder option(String label) => find.widgetWithText(TuiSheetOption, label);
       await tester.tap(more);
-      await adeWait(tester, option('Show dotfiles'), 'the tree sheet');
+      await adeWait(tester, option('Show hidden files'), 'the tree sheet');
       await tester.pump(const Duration(milliseconds: 400));
       expect(
-        find.descendant(of: option('Show dotfiles'), matching: find.text('✓')),
+        find.descendant(
+          of: option('Show hidden files'),
+          matching: find.text('✓'),
+        ),
         findsOneWidget,
       );
-      await tester.tap(option('Show dotfiles'));
+      await tester.tap(option('Show hidden files'));
       await _until(
         tester,
         () => row('.hidden-e2e').evaluate().isEmpty,
@@ -9210,11 +9230,23 @@ touch '${done.path}'
             return false;
           }
           await pickShellPanelTab(tester, 'Files');
-          if (inBody(find.text(file)).evaluate().isNotEmpty) return true;
-          final refresh = inBody(find.byTooltip('Refresh')).hitTestable();
+          // Refresh is in ⋮, whose menu is shut before the tree is looked at.
+          final refresh = find.text('Refresh').hitTestable();
           if (refresh.evaluate().isNotEmpty) {
             await tester.tap(refresh.first);
             await tester.pump(const Duration(seconds: 1));
+            // A menu still open would be tapped for ever: shut it.
+            if (refresh.evaluate().isNotEmpty) {
+              await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+              await tester.pump(const Duration(milliseconds: 600));
+            }
+            return false;
+          }
+          if (inBody(find.text(file)).evaluate().isNotEmpty) return true;
+          final more = inBody(find.byTooltip('Tree actions')).hitTestable();
+          if (more.evaluate().isNotEmpty) {
+            await tester.tap(more.first);
+            await tester.pump(const Duration(milliseconds: 400));
           }
           return false;
         },

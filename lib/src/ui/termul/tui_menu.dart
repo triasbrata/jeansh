@@ -78,9 +78,13 @@ class TuiMenuSwatches<T> extends TuiMenuEntry<T> {
 
 /// Jeansh: a small caption over a group of rows; nothing to pick.
 class TuiMenuHeader<T> extends TuiMenuEntry<T> {
-  const TuiMenuHeader(this.label);
+  const TuiMenuHeader(this.label, {this.caps = true});
 
   final String label;
+
+  /// Drawn in small capitals. False for words whose case says something, such
+  /// as a path, which then wraps rather than being cut.
+  final bool caps;
 }
 
 /// Hairline divider between groups.
@@ -227,19 +231,19 @@ PopupMenuEntry<T> _toPopupEntry<T>(
       color: p.border,
     ),
     TuiMenuSwatches() => _TuiSwatchEntry<T>(entry, opener),
-    TuiMenuHeader(:final label) => PopupMenuItem<T>(
+    TuiMenuHeader(:final label, :final caps) => PopupMenuItem<T>(
       enabled: false,
       height: 28,
       padding: const EdgeInsets.symmetric(horizontal: 14),
       child: Text(
-        label.toUpperCase(),
-        maxLines: 1,
+        caps ? label.toUpperCase() : label,
+        maxLines: caps ? 1 : 3,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
           fontFamily: TermulFonts.ui,
           fontSize: 11,
           fontWeight: FontWeight.w600,
-          letterSpacing: .4,
+          letterSpacing: caps ? .4 : 0,
           color: p.muted,
         ),
       ),
@@ -368,7 +372,7 @@ class _TuiMenuRow extends StatelessWidget {
     final ticked = checked == true || shortcut == '✓';
     final hint = shortcut == '✓' ? null : shortcut;
 
-    return TuiRowLight(
+    final row = TuiRowLight(
       danger: destructive,
       enabled: enabled,
       child: ConstrainedBox(
@@ -400,6 +404,8 @@ class _TuiMenuRow extends StatelessWidget {
         ),
       ),
     );
+    // A row that is a switch says whether it is on, not only by its glyph.
+    return checked == null ? row : Semantics(checked: checked, child: row);
   }
 }
 
