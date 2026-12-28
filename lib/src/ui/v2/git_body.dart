@@ -7,6 +7,7 @@ import '../../git/git_repo.dart';
 import '../../models/host_profile.dart';
 import '../../session/session_manager.dart';
 import 'followed_shell.dart';
+import 'files_controller.dart';
 import 'git_mode.dart';
 import 'home_mode.dart';
 import 'home_store.dart';
@@ -64,6 +65,12 @@ class GitModeBody extends SidebarModeBody {
   /// By `host/workspace/project path`.
   final Map<String, GitModeController> _controllers = {};
 
+  /// By host: its projects are read over one connection, which Files shares.
+  final Map<String, GitReadGate> _gates = {};
+
+  GitReadGate _gate(String host) =>
+      _gates.putIfAbsent(host, () => GitReadGate(FilesModeController.parallel));
+
   /// The folds and the scroll of each list, by `host/workspace`.
   final Map<String, GitViewState> _views = {};
 
@@ -74,7 +81,11 @@ class GitModeBody extends SidebarModeBody {
   GitModeController _controller(HostProfile host, String key, String path) =>
       _controllers.putIfAbsent(
         key,
-        () => GitModeController(run: _run(host.id), folder: path),
+        () => GitModeController(
+          run: _run(host.id),
+          folder: path,
+          gate: _gate(host.id),
+        ),
       );
 
   static String _key(HostProfile host, String workspace, String path) =>
@@ -238,6 +249,7 @@ class GitModeBody extends SidebarModeBody {
         _controllers[key] = GitModeController(
           run: _runShell(host),
           folder: folder,
+          gate: _gate(host.id),
         );
       },
       builder: (context, reread) => GitMode(

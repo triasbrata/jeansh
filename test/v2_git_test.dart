@@ -29,6 +29,7 @@ import 'package:sshbox/src/ui/terminal_page.dart';
 import 'package:sshbox/src/ui/toast.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/files_body.dart';
+import 'package:sshbox/src/ui/v2/files_controller.dart';
 import 'package:sshbox/src/ui/v2/followed_shell.dart';
 import 'package:sshbox/src/ui/v2/git_body.dart';
 import 'package:sshbox/src/ui/v2/git_mode.dart';
@@ -66,6 +67,10 @@ class _Host extends ChangeNotifier {
   final asked = <String>[];
   bool up = true;
 
+  /// The git commands under way, held ones among them, and the most at once.
+  int live = 0;
+  int most = 0;
+
   /// Run ahead of each command, to hold or to fail some of them.
   Future<void> Function(String command)? before;
 
@@ -90,6 +95,17 @@ class _Host extends ChangeNotifier {
 
   Stream<String> lines(String command) async* {
     asked.add(command);
+    final counted = command.contains('git ') ? 1 : 0;
+    live += counted;
+    if (live > most) most = live;
+    try {
+      yield* _lines(command);
+    } finally {
+      live -= counted;
+    }
+  }
+
+  Stream<String> _lines(String command) async* {
     await before?.call(command);
     if (command.contains("'push'")) await holdPush?.future;
     if (command.contains("'status'")) await holdStatus?.future;
@@ -2272,6 +2288,36 @@ void main() {
       held.complete();
       await _settle(tester);
       expect(_inSection('slow', find.byType(TuiBranchChip)), findsOneWidget);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('twelve are read no more at a time than Files searches, and a '
+        'slow one stops none of the rest', (tester) async {
+      final held = Completer<void>();
+      final rig = await _open(
+        tester,
+        before: (host) {
+          for (var i = 0; i < 12; i++) {
+            host.repository('p$i');
+          }
+          host.projects({for (var i = 0; i < 12; i++) 'p$i': host.path('p$i')});
+          host.before = (command) async {
+            if (command.contains("/p1'") && command.contains("'status'")) {
+              await held.future;
+            }
+          };
+        },
+      );
+
+      expect(rig.host.most, FilesModeController.parallel);
+      // The other eleven are read, the held one keeping its place.
+      expect(find.byType(TuiBranchChip), findsNWidgets(11));
+      expect(_inSection('p1', find.byType(SidebarSpinner)), findsOneWidget);
+
+      held.complete();
+      await _settle(tester);
+      expect(find.byType(TuiBranchChip), findsNWidgets(12));
+      expect(rig.host.most, FilesModeController.parallel);
       await _end(tester, rig);
     }, variant: mac);
 

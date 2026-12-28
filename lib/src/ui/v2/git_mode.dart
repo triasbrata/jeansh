@@ -169,7 +169,11 @@ class _GitModeState extends State<GitMode> {
     if (projects.isEmpty) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !widget.connected) return;
-      for (final git in {for (final p in projects) p.controller}) {
+      // The one on show first: the others may have to wait behind it.
+      for (final git in {
+        for (final p in projects.where((p) => p.picked)) p.controller,
+        for (final p in projects) p.controller,
+      }) {
         unawaited(git.refresh());
       }
     });

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:flutter/material.dart';
 
@@ -6,11 +7,46 @@ import '../../files/file_browser.dart' show RemotePath;
 import '../../git/git_diff.dart';
 import '../../git/git_repo.dart';
 
+/// Lets [size] reads run at once, the rest in the order they came: each takes a
+/// channel of the connection, and a server allows about ten.
+class GitReadGate {
+  GitReadGate(this.size);
+
+  final int size;
+  int _running = 0;
+  final _waiting = Queue<Completer<void>>();
+
+  Future<void> run(Future<void> Function() read) async {
+    if (_running < size) {
+      _running++;
+    } else {
+      final turn = Completer<void>();
+      _waiting.add(turn);
+      await turn.future;
+    }
+    try {
+      await read();
+    } finally {
+      // The place goes straight to the next, if there is one.
+      if (_waiting.isEmpty) {
+        _running--;
+      } else {
+        _waiting.removeFirst().complete();
+      }
+    }
+  }
+}
+
 /// What the sidebar's Git mode knows of one project's repository, and what it
 /// does to it. It outlives the mode, so a message typed and not committed is
 /// still there when the mode shows again.
 class GitModeController extends ChangeNotifier {
-  GitModeController({required this.run, required this.folder});
+  GitModeController({required this.run, required this.folder, this.gate});
+
+  /// What the reads of one connection's repositories wait their turn at.
+  final GitReadGate? gate;
+
+  Future<void> _turn(Future<void> Function() read) => gate?.run(read) ?? read();
 
   /// How a command reaches the project's host.
   final GitRunner run;
@@ -150,28 +186,39 @@ class GitModeController extends ChangeNotifier {
   /// time, and with [fetch].
   Future<void> refresh({bool fetch = false}) async {
     final generation = ++_generation;
+    bool outdated() => _disposed || generation != _generation;
     reading = true;
     _tell();
     try {
-      final start = _start ??= await _resolve();
-      final found = _repos ??= GitRepos(run: run, start: start);
-      // A repository already found is looked for again only when asked.
-      if (fetch || found.selected == null) {
-        await (_finding ??= found.discover().whenComplete(
-          () => _finding = null,
-        ));
-      }
-      if (_disposed || generation != _generation) return;
-      if (found.failed) throw GitException(found.problem!);
-      notRepository = found.selected == null;
-      await _read(generation);
-      if (_disposed || generation != _generation) return;
+      await _turn(() async {
+        // Outdated while it waited for its turn.
+        if (outdated()) return;
+        final start = _start ??= await _resolve();
+        final found = _repos ??= GitRepos(run: run, start: start);
+        // A repository already found is looked for again only when asked.
+        if (fetch || found.selected == null) {
+          await (_finding ??= found.discover().whenComplete(
+            () => _finding = null,
+          ));
+        }
+        if (outdated()) return;
+        if (found.failed) throw GitException(found.problem!);
+        notRepository = found.selected == null;
+        await _read(generation);
+      });
+      if (outdated()) return;
       readError = null;
       loaded = true;
       if (repo != null && (fetch || !_fetched)) {
-        _fetched = true;
-        await _fetch();
-        await _readSync(generation);
+        // What is on the host is shown while the remote is asked, which waits
+        // for a turn of its own, behind the others' first reads.
+        _tell();
+        await _turn(() async {
+          if (outdated()) return;
+          _fetched = true;
+          await _fetch();
+          await _readSync(generation);
+        });
       }
     } catch (error) {
       if (_disposed || generation != _generation) return;
