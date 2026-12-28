@@ -29,20 +29,7 @@ const profileColourOrder = [
 extension ProfileColourLook on ProfileColour {
   /// The same in every theme: it says which profile, not what the app
   /// looks like.
-  Color get color => switch (this) {
-    ProfileColour.blue => const Color(0xFF4C9AFF),
-    ProfileColour.green => const Color(0xFF3FB97C),
-    ProfileColour.orange => const Color(0xFFF0954A),
-    ProfileColour.pink => const Color(0xFFE86A9A),
-    ProfileColour.purple => const Color(0xFF9D8CFF),
-    ProfileColour.teal => const Color(0xFF2BB5A0),
-    ProfileColour.amber => const Color(0xFFE0A526),
-    ProfileColour.magenta => const Color(0xFFC160E0),
-    ProfileColour.slate => const Color(0xFF5C6E8F),
-    ProfileColour.cyan => const Color(0xFF00A3C4),
-  };
-
-  String get label => '${name[0].toUpperCase()}${name.substring(1)}';
+  Color get color => Color(argb);
 }
 
 class ProfileDot extends StatelessWidget {
