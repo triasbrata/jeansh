@@ -314,7 +314,9 @@ void main() {
     final weird = Directory("${dir.path}/it's \$(touch pwned) `x`")
       ..createSync();
     File('${bin.path}/tmux')
-      ..writeAsStringSync('#!/bin/sh\nfor a in "\$@"; do echo "[\$a]"; done\n')
+      ..writeAsStringSync(
+        '#!/bin/sh\necho "in \$PWD"\nfor a in "\$@"; do echo "[\$a]"; done\n',
+      )
       ..createSync();
     await Process.run('chmod', ['+x', '${bin.path}/tmux']);
 
@@ -332,13 +334,12 @@ void main() {
     }
 
     expect(await run('ade_blur_svc_1', weird.path), [
+      'in ${weird.path}',
       '[-u]',
       '[new-session]',
       '[-A]',
       '[-s]',
       '[ade_blur_svc_1]',
-      '[-c]',
-      '[${weird.path}]',
       // window-size latest for this session: it follows the client that moved.
       '[;]',
       '[set-option]',
@@ -346,9 +347,8 @@ void main() {
       '[latest]',
     ]);
     expect(File('${dir.path}/pwned').existsSync(), isFalse);
-    String folderOf(List<String> args) => args[args.indexOf('[-c]') + 1];
-    expect(folderOf(await run('n', '~')), '[${home.path}]');
-    expect(folderOf(await run('n', '/no/such/folder')), '[${home.path}]');
+    expect((await run('n', '~')).first, 'in ${home.path}');
+    expect((await run('n', '/no/such/folder')).first, 'in ${home.path}');
   });
 
   testWidgets('a path the terminal printed opens with a Ctrl+tap: a file in '
