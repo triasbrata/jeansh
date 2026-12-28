@@ -15,13 +15,20 @@ import (
 // and a CLI that is a current helper again.
 func oldSleeper(t *testing.T, extra ...string) (r *rig, sid string, a *attached) {
 	t.Helper()
-	r = newRig(t, append([]string{"JEANSH_AGENT_IDLE=700ms", oldRelayEnv + "=1"}, extra...)...)
+	r = newRig(t, append([]string{"JEANSH_AGENT_IDLE=0", oldRelayEnv + "=1"}, extra...)...)
 	sid = r.start("w", "t", "--model", "haiku", "--permission-mode", "plan")
 	a = r.attach("A")
 	a.user("first words")
 	a.mustWait("answer", resultText("echo: first words"))
+	// Put to sleep on request, as its idle time would: an old relay takes no
+	// new one, and one that ran from the start could end a slow host's agent
+	// before the message reached it.
+	if out, code := r.run(nil, "sleep", "--ws", "w", "--tab", "t"); code != 0 {
+		t.Fatalf("sleep: %d %s", code, out)
+	}
 	a.mustWait("sleeping", relayIs("sleeping"))
-	r.env = withoutEnv(r.env, oldRelayEnv)
+	// The relay that takes over runs on a host that has an idle time.
+	r.env = append(withoutEnv(withoutEnv(r.env, oldRelayEnv), "JEANSH_AGENT_IDLE"), "JEANSH_AGENT_IDLE=700ms")
 	return r, sid, a
 }
 
