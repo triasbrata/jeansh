@@ -56,73 +56,84 @@ class TuiBranchChip extends StatelessWidget {
       fontSize: style == TuiBranchChipStyle.full ? 13 : 12,
       fontWeight: compact ? FontWeight.w500 : FontWeight.w600,
     );
+    final box = Material(
+      color: switch (style) {
+        TuiBranchChipStyle.compact => p.bg,
+        TuiBranchChipStyle.full => p.surface.withValues(alpha: 0.7),
+        TuiBranchChipStyle.outlined => Colors.transparent,
+      },
+      shape: RoundedRectangleBorder(
+        borderRadius: TermulInputs.radius,
+        side: compact ? BorderSide.none : BorderSide(color: p.border),
+      ),
+      child: InkWell(
+        borderRadius: TermulInputs.radius,
+        onTap: open,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            minHeight: touch && !compact ? TermulInputs.phoneHeight : 0,
+          ),
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: compact ? 6 : 10,
+              vertical: switch (style) {
+                TuiBranchChipStyle.compact => 3,
+                TuiBranchChipStyle.full => 8,
+                TuiBranchChipStyle.outlined => 6,
+              },
+            ),
+            // Squeezed beside a long name, the pictures go before the
+            // branch's name does.
+            child: LayoutBuilder(
+              builder: (context, room) => Row(
+                children: [
+                  if (room.maxWidth >= 72) ...[
+                    Icon(Icons.account_tree_outlined, size: 13, color: p.dim),
+                    const SizedBox(width: 5),
+                  ],
+                  Expanded(
+                    child: Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            name,
+                            maxLines: 1,
+                            softWrap: false,
+                            overflow: TextOverflow.ellipsis,
+                            style: text,
+                          ),
+                        ),
+                        if (marks.isNotEmpty && room.maxWidth >= 28)
+                          Text(marks, style: text),
+                      ],
+                    ),
+                  ),
+                  if (room.maxWidth >= 40)
+                    Icon(Icons.keyboard_arrow_down, size: 12, color: p.dim),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
     return Semantics(
       container: true,
       button: true,
       label: label,
       excludeSemantics: true,
       onTap: open,
-      child: Material(
-        color: switch (style) {
-          TuiBranchChipStyle.compact => p.bg,
-          TuiBranchChipStyle.full => p.surface.withValues(alpha: 0.7),
-          TuiBranchChipStyle.outlined => Colors.transparent,
-        },
-        shape: RoundedRectangleBorder(
-          borderRadius: TermulInputs.radius,
-          side: compact ? BorderSide.none : BorderSide(color: p.border),
-        ),
-        child: InkWell(
-          borderRadius: TermulInputs.radius,
-          onTap: open,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              minHeight: touch ? TermulInputs.phoneHeight : 0,
-            ),
-            child: Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: compact ? 6 : 10,
-                vertical: switch (style) {
-                  TuiBranchChipStyle.compact => 3,
-                  TuiBranchChipStyle.full => 8,
-                  TuiBranchChipStyle.outlined => 6,
-                },
+      // A compact chip stays small to look at and is still a thumb's to tap.
+      child: touch && compact
+          ? GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: open,
+              child: SizedBox(
+                height: TermulInputs.phoneHeight,
+                child: Center(widthFactor: 1, child: box),
               ),
-              // Squeezed beside a long name, the pictures go before the
-              // branch's name does.
-              child: LayoutBuilder(
-                builder: (context, room) => Row(
-                  children: [
-                    if (room.maxWidth >= 72) ...[
-                      Icon(Icons.account_tree_outlined, size: 13, color: p.dim),
-                      const SizedBox(width: 5),
-                    ],
-                    Expanded(
-                      child: Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              name,
-                              maxLines: 1,
-                              softWrap: false,
-                              overflow: TextOverflow.ellipsis,
-                              style: text,
-                            ),
-                          ),
-                          if (marks.isNotEmpty && room.maxWidth >= 28)
-                            Text(marks, style: text),
-                        ],
-                      ),
-                    ),
-                    if (room.maxWidth >= 40)
-                      Icon(Icons.keyboard_arrow_down, size: 12, color: p.dim),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
+            )
+          : box,
     );
   }
 }
