@@ -101,18 +101,8 @@ class HomeList extends StatelessWidget {
   /// nothing is asked of the host for it.
   (String, Color) _standing(TermulPalette p, HostProfile host) {
     if (store.connectingTo(host.id)) return ('Connecting…', p.dim);
-    if (store.countsOf(host.id) case (
-      :final agents,
-      :final working,
-      :final needsYou,
-    )) {
-      String count(int n) => '$n agent${n == 1 ? '' : 's'}';
-      if (needsYou > 0) {
-        final need = needsYou == 1 ? 'needs' : 'need';
-        return ('${count(agents)} · $needsYou $need you', p.yellow);
-      }
-      if (working > 0) return ('${count(working)} working', p.green);
-      return (agents == 0 ? 'Connected' : count(agents), p.green);
+    if (store.countsOf(host.id) case final counts?) {
+      return agentStanding(p, counts);
     }
     if (isLocalHostId(host.id)) {
       final system = wslDistroOf(host.id) != null
@@ -128,4 +118,20 @@ class HomeList extends StatelessWidget {
         ? ('Connected', p.green)
         : ('Not connected', p.dim);
   }
+}
+
+/// How a connected machine's agents stand, as the sidebar and the Home page
+/// both say it.
+(String, Color) agentStanding(
+  TermulPalette p,
+  ({int agents, int working, int needsYou}) counts,
+) {
+  final (:agents, :working, :needsYou) = counts;
+  String count(int n) => '$n agent${n == 1 ? '' : 's'}';
+  if (needsYou > 0) {
+    final need = needsYou == 1 ? 'needs' : 'need';
+    return ('${count(agents)} · $needsYou $need you', p.yellow);
+  }
+  if (working > 0) return ('${count(working)} working', p.green);
+  return (agents == 0 ? 'Connected' : count(agents), p.green);
 }

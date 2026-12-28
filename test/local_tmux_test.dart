@@ -251,6 +251,18 @@ Future<void> _pumpSettings(WidgetTester tester) async {
   );
 }
 
+/// Home's way to this machine's own shell, scrolled to first: on a page with
+/// nothing saved it is under the welcome's cards.
+Future<void> _tapMachine(WidgetTester tester) async {
+  final card = find.descendant(
+    of: find.byType(HostsPage),
+    matching: find.text('This machine'),
+  );
+  await tester.ensureVisible(card);
+  await tester.pump();
+  await tester.tap(card);
+}
+
 void main() {
   // What a tmux control client needs to end: somebody still reading it. Stood
   // in for by a command that is not ended by the kill, writes once its stdin
@@ -671,12 +683,7 @@ void main() {
     SharedPreferences.setMockInitialValues(_saved([]));
     _quietPlatform(tester);
     await _start(tester, over: _Machine());
-    await tester.tap(
-      find.descendant(
-        of: find.byType(HostsPage),
-        matching: find.text('Local shell'),
-      ),
-    );
+    await _tapMachine(tester);
     await _settle(tester);
     await tester.pump(const Duration(seconds: 10));
 
@@ -698,12 +705,7 @@ void main() {
     _quietPlatform(tester);
     final machine = _Machine();
     await _start(tester, over: machine);
-    await tester.tap(
-      find.descendant(
-        of: find.byType(HostsPage),
-        matching: find.text('Local shell'),
-      ),
-    );
+    await _tapMachine(tester);
     await _settle(tester);
     await tester.pump(const Duration(seconds: 10));
     expect(machine.attached, hasLength(1));
@@ -741,9 +743,11 @@ void main() {
     await _start(tester, over: machine);
     final card = find.descendant(
       of: find.byType(HostsPage),
-      matching: find.text('Local shell'),
+      matching: find.text('This machine'),
     );
 
+    await tester.ensureVisible(card);
+    await tester.pump();
     await tester.tap(card);
     await _settle(tester);
     // tmux first, then the plain shell it falls back to.
@@ -845,12 +849,7 @@ void main() {
 
       await tester.tap(find.byTooltip('Home'));
       await tester.pump();
-      await tester.tap(
-        find.descendant(
-          of: find.byType(HostsPage),
-          matching: find.text('Local shell'),
-        ),
-      );
+      await _tapMachine(tester);
       await _settle(tester);
 
       expect(_onStrip(find.text('Local shell')), findsOneWidget);

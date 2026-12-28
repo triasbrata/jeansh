@@ -324,9 +324,10 @@ void main() {
       // A live shell in the first window: the Local card's.
       final local = find.descendant(
         of: find.byType(HostsPage),
-        matching: find.text('Local shell'),
+        matching: find.text('This machine'),
       );
       await tester.ensureVisible(local);
+      await tester.pump();
       await tester.tap(local);
       await _settle(tester);
 
@@ -365,9 +366,10 @@ void main() {
       final runner = await _start(tester, shell);
       final local = find.descendant(
         of: find.byType(HostsPage),
-        matching: find.text('Local shell'),
+        matching: find.text('This machine'),
       );
       await tester.ensureVisible(local);
+      await tester.pump();
       await tester.tap(local);
       await _settle(tester);
       // The toast the shell's start leaves is over the menu's place.
@@ -437,9 +439,11 @@ void main() {
   Future<void> openLocalShell(WidgetTester tester) async {
     final local = find.descendant(
       of: find.byType(HostsPage),
-      matching: find.text('Local shell'),
+      matching: find.text('This machine'),
     );
-    await tester.ensureVisible(local);
+    // To the middle: a toast lies over the top of the window.
+    await Scrollable.ensureVisible(tester.element(local), alignment: .5);
+    await tester.pump();
     await tester.tap(local);
     await _settle(tester);
   }

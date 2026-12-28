@@ -171,7 +171,7 @@ void main() {
   testWidgets('the header says Home, counts, and adds a host', (tester) async {
     await _pump(tester, [_host('a'), _host('b')]);
     expect(find.text('Home'), findsOneWidget);
-    expect(find.text('2 hosts · 0 connected'), findsOneWidget);
+    expect(find.text('2 machines'), findsOneWidget);
 
     await tester.tap(find.bySemanticsLabel('Add host'));
     await tester.pumpAndSettle();
@@ -200,7 +200,7 @@ void main() {
     expect(_headerColour(tester, 'plain-box'), p.muted);
     expect(find.text('DEV'), findsOneWidget);
     expect(find.text('STAGING'), findsOneWidget);
-    expect(find.text('PRODUCTION'), findsNWidgets(2));
+    expect(find.text('PROD'), findsNWidgets(2));
   });
 
   testWidgets('a connected host offers Open, which shows its session, while a '
@@ -352,8 +352,11 @@ void main() {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     await _pump(tester, const []);
     expect(find.text('Welcome to Wren'), findsOneWidget);
-    expect(find.text('No hosts yet'), findsOneWidget);
-    expect(find.text('Start here'), findsOneWidget);
+    expect(find.text('Add an SSH host'), findsOneWidget);
+    expect(find.text('Add a database'), findsOneWidget);
+    // A phone's platform has no machine of its own to open a folder on.
+    expect(find.text('Open a folder'), findsNothing);
+    expect(find.text('START HERE'), findsOneWidget);
     // Nothing to search yet.
     expect(find.byType(TextField), findsNothing);
     for (final shortcut in [
@@ -553,7 +556,7 @@ void main() {
     expect(sessions.activeDb?.db.id, 'd');
   });
 
-  testWidgets('a host never used says how it signs in, and a guarded '
+  testWidgets('a host never used says it is not connected, and a guarded '
       'database how it is guarded', (tester) async {
     const tail = HostProfile(
       id: 't',
@@ -572,7 +575,8 @@ void main() {
       safety: DbSafety(env: DbEnvironment.production, readOnly: true),
     );
     await _pump(tester, const [tail], databases: const [db]);
-    expect(find.text('tailscale · tmux'), findsOneWidget);
+    expect(find.text('Not connected'), findsOneWidget);
     expect(find.textContaining('read-only'), findsOneWidget);
+    expect(find.text('PRODUCTION'), findsOneWidget);
   });
 }

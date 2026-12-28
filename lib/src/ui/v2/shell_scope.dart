@@ -1,5 +1,7 @@
 import 'package:flutter/widgets.dart';
 
+import '../../models/host_profile.dart';
+import 'home_store.dart';
 import 'sidebar_mode.dart';
 
 /// Tells the tab strip it sits beside the v2 sidebar: the window's buttons
@@ -16,8 +18,30 @@ class ShellScope extends InheritedWidget {
     this.openPalette,
     this.besidePages,
     this.panelButton,
+    this.home,
+    this.onMachine = false,
+    this.openMachine,
     required super.child,
   });
+
+  /// What the sidebar reads, for the Home page to show the same.
+  final HomeStore? home;
+
+  /// The sidebar is on a machine, not on Home.
+  final bool onMachine;
+
+  /// Takes the sidebar to a machine, as its row there does.
+  final void Function(HostProfile host)? openMachine;
+
+  static void Function(HostProfile host)? openMachineOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ShellScope>()?.openMachine;
+
+  static HomeStore? homeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ShellScope>()?.home;
+
+  static bool onMachineOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ShellScope>()?.onMachine ??
+      false;
 
   /// The pages under the strip with what stands beside them; null where there
   /// is no panel.
@@ -44,8 +68,7 @@ class ShellScope extends InheritedWidget {
   final bool headed;
 
   static bool underHeader(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<ShellScope>()?.headed ??
-      false;
+      context.dependOnInheritedWidgetOfExactType<ShellScope>()?.headed ?? false;
 
   /// Opens the ⌘P palette; null where there is no sidebar to open it from.
   final VoidCallback? openPalette;
@@ -83,16 +106,13 @@ class ShellScope extends InheritedWidget {
           ?.call(mode, hostId, folder, panel) ??
       false;
 
-  static void showModes(BuildContext context) => context
-      .getInheritedWidgetOfExactType<ShellScope>()
-      ?.toModes
-      ?.call();
+  static void showModes(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<ShellScope>()?.toModes?.call();
 
   static bool showSidebarGit(BuildContext context, String hostId) =>
-      context
-          .getInheritedWidgetOfExactType<ShellScope>()
-          ?.showGit
-          ?.call(hostId) ??
+      context.getInheritedWidgetOfExactType<ShellScope>()?.showGit?.call(
+        hostId,
+      ) ??
       false;
 
   static bool besideSidebar(BuildContext context) =>
@@ -109,7 +129,11 @@ class ShellScope extends InheritedWidget {
       context.dependOnInheritedWidgetOfExactType<ShellScope>()?.beside == false;
 
   @override
-  bool updateShouldNotify(ShellScope old) => old.beside != beside || old.headed != headed;
+  bool updateShouldNotify(ShellScope old) =>
+      old.beside != beside ||
+      old.headed != headed ||
+      old.home != home ||
+      old.onMachine != onMachine;
 }
 
 /// Whether a phone's soft keyboard is up, said by what sees the insets before

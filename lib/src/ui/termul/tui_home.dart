@@ -5,6 +5,7 @@
 import 'package:flutter/material.dart';
 
 import '../../platform.dart';
+import '../../telemetry/tap_log.dart';
 import 'termul_palette.dart';
 import 'termul_theme.dart';
 import 'tui_button.dart';
@@ -289,6 +290,7 @@ class _TuiMachineCardState extends State<TuiMachineCard> {
               Expanded(
                 child: TuiButton(
                   key: const ValueKey('host-connect'),
+                  focusable: true,
                   label: widget.verb,
                   logName: widget.verb,
                   centered: true,
@@ -300,6 +302,7 @@ class _TuiMachineCardState extends State<TuiMachineCard> {
                 Expanded(
                   child: TuiButton(
                     key: const ValueKey('host-agent'),
+                    focusable: true,
                     label: 'Agent mode',
                     logName: 'Agent mode',
                     leading: Icon(Icons.auto_awesome, size: 13, color: p.text),
@@ -423,29 +426,38 @@ class TuiAddTile extends StatelessWidget {
     required this.title,
     required this.detail,
     required this.onTap,
+    this.logName,
   });
 
   final String title;
   final String detail;
   final VoidCallback onTap;
 
+  /// The app's own words for it in the log, as [TuiButton.logName].
+  final String? logName;
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final theme = Theme.of(context);
+    void add() {
+      logTap(context, logName, 'button');
+      onTap();
+    }
+
     return Semantics(
       container: true,
       button: true,
       label: title,
       hint: detail,
       excludeSemantics: true,
-      onTap: onTap,
+      onTap: add,
       child: CustomPaint(
         painter: _Dashed(p.border),
         child: Material(
           type: MaterialType.transparency,
           child: InkWell(
-            onTap: onTap,
+            onTap: add,
             borderRadius: _cardRadius,
             child: Container(
               constraints: const BoxConstraints(minHeight: 189),

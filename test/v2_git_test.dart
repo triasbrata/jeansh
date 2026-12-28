@@ -3580,7 +3580,14 @@ void main() {
       rig.shell.showPlace();
       await _settle(tester);
       expect(_at('my box'), findsOneWidget);
-      expect(find.text('No projects yet'), findsOneWidget);
+      // The sidebar's: the page beside it says so too.
+      expect(
+        find.descendant(
+          of: find.byType(HomeMode),
+          matching: find.text('No projects yet'),
+        ),
+        findsOneWidget,
+      );
       await asks(tester, _row('Open folder'));
       for (final tab in ['Git', 'Files']) {
         await _side(tester, tab);

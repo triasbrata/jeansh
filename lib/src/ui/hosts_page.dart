@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -18,6 +19,8 @@ import '../session/local_transport.dart';
 import '../session/port_forwards.dart';
 import '../session/session_log.dart';
 import '../session/session_manager.dart';
+import 'v2/home_list.dart' show agentStanding;
+import 'v2/home_store.dart';
 import 'connect_sheet.dart';
 import 'db_editor_page.dart';
 import 'host_actions.dart';
@@ -122,6 +125,10 @@ class _HostsPageState extends State<HostsPage> {
   /// What the hosts are filtered by, where the page has no ⌘P to search with.
   final _search = TextEditingController();
 
+  /// The sidebar's store, whose word on each machine the page repeats; null
+  /// with no sidebar over the tabs.
+  HomeStore? _home;
+
   @override
   void initState() {
     super.initState();
@@ -144,7 +151,18 @@ class _HostsPageState extends State<HostsPage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final home = ShellScope.homeOf(context);
+    if (home == _home) return;
+    // The page alone is drawn again, never the tabs beside it.
+    _home?.removeListener(_redraw);
+    _home = home?..addListener(_redraw);
+  }
+
+  @override
   void dispose() {
+    _home?.removeListener(_redraw);
     widget.sessions.removeListener(_onSessionsChanged);
     profileStore.removeListener(_onSessionsChanged);
     widget.repository.changes.removeListener(_onSessionsChanged);
@@ -368,9 +386,12 @@ class _HostsPageState extends State<HostsPage> {
   Widget build(BuildContext context) {
     final hosts = _hosts;
     final databases = _databases;
+    final bare = _machineWithoutProject();
     return Scaffold(
       body: SafeArea(
-        child: hosts == null || databases == null
+        child: bare != null
+            ? _noProjects(bare.$1, bare.$2)
+            : hosts == null || databases == null
             ? const Center(child: TuiSpinner())
             : LayoutBuilder(
                 builder: (context, constraints) =>
@@ -380,8 +401,69 @@ class _HostsPageState extends State<HostsPage> {
     );
   }
 
-  /// The Home page: its title over how things stand, a search, the hosts as
-  /// cards, then what ran last beside the ways to everything else.
+  /// The machine the sidebar is on, where it has no project to show: the
+  /// same that makes the sidebar say "No projects yet".
+  (HomeStore, HostProfile)? _machineWithoutProject() {
+    final home = _home;
+    if (home == null || !ShellScope.onMachineOf(context)) return null;
+    final host = home.host;
+    if (host == null || home.projects.isNotEmpty) return null;
+    // Until the host has been asked there may be some.
+    return home.known || home.onMachine ? (home, host) : null;
+  }
+
+  Widget _noProjects(HomeStore home, HostProfile host) => Center(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: SizedBox(
+        width: 280,
+        child: TuiEmptyCard(
+          icon: Icons.folder_outlined,
+          title: 'No projects yet',
+          detail:
+              'Open a folder on ${host.displayName}. Agents and terminals run '
+              'inside it.',
+          actions: [
+            TuiButton(
+              label: 'Open folder',
+              logName: 'Open folder',
+              focusable: true,
+              onPressed: () => unawaited(
+                home.workspace == null
+                    ? home.createWorkspaceFor(context, host, onlyIfNone: true)
+                    : home.addProject(context),
+              ),
+            ),
+            TuiButton(
+              label: 'Terminal',
+              logName: 'Terminal',
+              focusable: true,
+              variant: TuiButtonVariant.secondary,
+              onPressed: () => unawaited(
+                (widget.onOpenHostTerminal ?? widget.onOpenHost)(host.id),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  /// How [hostId] stands by the sidebar's own connection to it; null where it
+  /// has none, and the card goes by the tabs.
+  (String, Color?)? _standing(String hostId) {
+    final home = _home;
+    if (home == null) return null;
+    if (home.connectingTo(hostId)) return ('Connecting…', null);
+    final counts = home.countsOf(hostId);
+    if (counts == null) return null;
+    return agentStanding(TermulThemeData.of(context).palette, counts);
+  }
+
+  /// The Home page: its title over how much is saved, a search, the machines
+  /// as cards, the databases used lately, the tiles that add one of either,
+  /// then what ran last beside the ways to everything else. With nothing saved
+  /// it is the welcome instead.
   Widget _page(
     List<HostProfile> hosts,
     List<DbConnection> databases,
@@ -393,58 +475,63 @@ class _HostsPageState extends State<HostsPage> {
     final compact = width < 600;
     final side = compact ? 20.0 : 48.0;
     final inner = width - side * 2;
-    final empty = hosts.isEmpty && databases.isEmpty;
+    // A workspace on this machine is something saved too.
+    final empty =
+        hosts.isEmpty &&
+        databases.isEmpty &&
+        (_home?.workspacesOf(localHostId).isEmpty ?? true);
     // ⌘P searches hosts already, so where it is there the field opens it.
     final openPalette = compact ? null : ShellScope.paletteOf(context);
     final query = openPalette != null ? '' : _search.text.trim().toLowerCase();
+    bool matches(String text) => text.toLowerCase().contains(query);
     final shown = [
       for (final host in hosts)
-        if (query.isEmpty ||
-            '${host.label} ${host.username}@${host.host}'
-                .toLowerCase()
-                .contains(query))
-          host,
+        if (matches('${host.label} ${host.username}@${host.host}')) host,
     ];
 
     Widget heading(String title) => Padding(
       padding: const EdgeInsets.only(top: 28, bottom: 12),
-      child: Semantics(
-        header: true,
-        child: Text(
-          title,
-          style: theme.textTheme.titleSmall!.copyWith(
-            color: p.muted,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: TuiSectionLabel(title, caps: true),
       ),
     );
 
-    // Rows of rows, so every card in a line is as tall as the tallest.
-    // [snug] keeps a lone card from stretching across a wide page.
-    Widget grid(List<Widget> cards, {required double min, bool snug = true}) {
-      final columns = compact ? 1 : ((inner + 20) / (min + 20)).floor();
-      final count = columns < 1 ? 1 : columns;
-      final each = compact ? inner : (inner - 20 * (count - 1)) / count;
-      // Not stretched across the page when there are only a few.
-      final cardWidth = compact || !snug || each < min + 40 ? each : min + 40;
+    // Rows of rows, so every card in a line is as tall as the tallest, and
+    // none wider than [max]: a lone one is not stretched across the page.
+    Widget grid(
+      List<Widget> cards, {
+      required double min,
+      double? max,
+      double gap = 16,
+      bool centred = false,
+    }) {
+      final fit = compact ? 1 : ((inner + gap) / (min + gap)).floor();
+      final count = fit < 1 ? 1 : fit;
+      final each = compact ? inner : (inner - gap * (count - 1)) / count;
+      final cardWidth = compact || max == null || each < max ? each : max;
       return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: centred
+            ? CrossAxisAlignment.center
+            : CrossAxisAlignment.start,
         children: [
           for (var start = 0; start < cards.length; start += count)
             Padding(
-              padding: EdgeInsets.only(bottom: compact ? 8 : 20),
+              padding: EdgeInsets.only(bottom: compact ? 8 : gap),
               child: IntrinsicHeight(
                 child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    for (var i = start; i < start + count; i++) ...[
-                      if (i > start) const SizedBox(width: 20),
-                      SizedBox(
-                        width: cardWidth,
-                        child: i < cards.length ? cards[i] : null,
+                    for (
+                      var i = start;
+                      i < cards.length && i < start + count;
+                      i++
+                    )
+                      Padding(
+                        padding: EdgeInsets.only(left: i > start ? gap : 0),
+                        child: SizedBox(width: cardWidth, child: cards[i]),
                       ),
-                    ],
                   ],
                 ),
               ),
@@ -455,12 +542,24 @@ class _HostsPageState extends State<HostsPage> {
 
     Widget hostCard(HostProfile host) => _hostRow(host, compact: compact);
 
+    // This machine's shells are cards among the machines where there is room,
+    // and shortcuts on a narrow page and on an empty one.
+    final localCards = [
+      if (_local && !compact && !empty) ...[
+        if (matches(localAgentHost().displayName)) _localRow(card: true),
+        for (final distro in _wsl)
+          if (matches(distro)) _wslRow(distro, card: true),
+      ],
+    ];
+    final machines = hosts.length + (_local ? 1 + _wsl.length : 0);
+
     // A phone with many hosts reads them by environment.
     final grouped =
         compact && shown.length > 5 && shown.any((h) => h.environment != null);
+    final cards = [...localCards, for (final host in shown) hostCard(host)];
 
     final hostSection = [
-      if (shown.isNotEmpty && !compact) heading('Hosts'),
+      if (cards.isNotEmpty && !compact) heading('Machines'),
       if (compact) const SizedBox(height: 16),
       if (grouped) ...[
         for (final env in const [
@@ -476,29 +575,49 @@ class _HostsPageState extends State<HostsPage> {
                 if (host.environment == env) hostCard(host),
             ], min: 232),
           ],
-      ] else if (shown.isNotEmpty)
-        grid([for (final host in shown) hostCard(host)], min: 232),
-      if (shown.isEmpty && query.isNotEmpty)
+      ] else if (cards.isNotEmpty)
+        grid(cards, min: 232, max: 254),
+      if (cards.isEmpty && query.isNotEmpty)
         Text(
           'No host matches "${_search.text.trim()}".',
           style: theme.textTheme.bodyMedium!.copyWith(color: p.dim),
         ),
     ];
 
+    // The last used first; the never used after them, as saved.
+    final lately = [
+      ...databases.where((db) => _lastUsed.containsKey(db.id)).toList()
+        ..sort((a, b) => _lastUsed[b.id]!.compareTo(_lastUsed[a.id]!)),
+      ...databases.where((db) => !_lastUsed.containsKey(db.id)),
+    ];
     final databaseSection = [
-      if (databases.isNotEmpty) ...[
-        heading('Databases'),
-        // A database's name, environment and verb share a line: all the
-        // width there is.
+      if (lately.isNotEmpty) ...[
+        heading('Recent databases'),
         grid(
-          [for (final db in databases) _databaseRow(db, hosts)],
-          min: 360,
-          snug: false,
+          [for (final db in lately) _databaseRow(db, hosts, compact: compact)],
+          min: compact ? 360 : 260,
+          max: compact ? null : 340,
+          gap: compact ? 20 : 12,
         ),
       ],
     ];
 
-    final shortcuts = _shortcuts(empty: empty);
+    final tiles = [
+      TuiAddTile(
+        title: 'Add host',
+        logName: 'Add host',
+        detail: 'A machine over SSH',
+        onTap: () => _openEditor(),
+      ),
+      TuiAddTile(
+        title: 'Add database',
+        logName: 'Add database',
+        detail: 'PostgreSQL, Redis, MongoDB, SQLite',
+        onTap: () => _editDatabase(),
+      ),
+    ];
+
+    final shortcuts = _shortcuts(local: _local && (compact || empty));
     final recent = _recent(hosts, databases);
 
     final Widget below;
@@ -535,102 +654,163 @@ class _HostsPageState extends State<HostsPage> {
       );
     }
 
+    Widget narrow(List<Widget> children) => Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 340),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: children,
+        ),
+      ),
+    );
+
     // All of it laid out at once, so a row further down can be scrolled to.
     return SingleChildScrollView(
+      // Where it was scrolled to outlasts a machine's own card in its place.
+      key: const PageStorageKey('home'),
       padding: EdgeInsets.fromLTRB(side, compact ? 16 : 40, side, 32),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _header(hosts, databases, compact: compact, empty: empty),
-          if (!empty) ...[
-            const SizedBox(height: 18),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 640),
-                child: openPalette != null
-                    ? HostsSearchField(onTap: openPalette)
-                    : TuiInput(
-                        controller: _search,
-                        prompt: '⌕',
-                        hint: hosts.length == 1
-                            ? 'Search 1 host'
-                            : 'Search ${hosts.length} hosts',
-                        textInputAction: TextInputAction.search,
-                      ),
-              ),
+          if (empty && !compact) ...[
+            const Align(alignment: Alignment.centerRight, child: UpdateChip()),
+            const SizedBox(height: 32),
+            TuiPageHeading(
+              title: 'Welcome to $appName',
+              detail:
+                  'Terminals, files, databases and coding agents'
+                  '${_local ? ', here and' : ''} on your servers.',
+              centered: true,
             ),
-            ...hostSection,
-            ...databaseSection,
-            below,
+            const SizedBox(height: 32),
+            grid(_waysToBegin(), min: 200, max: 280, gap: 24, centred: true),
+            narrow([heading('Start here'), ...shortcuts]),
           ] else ...[
-            const SizedBox(height: 24),
-            Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 340),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    HostsEmpty(
-                      onHost: () => _openEditor(),
-                      onDatabase: () => _editDatabase(),
-                    ),
-                    heading('Start here'),
-                    ...shortcuts,
-                  ],
+            _header(
+              machines: machines,
+              databases: databases.length,
+              compact: compact,
+              empty: empty,
+            ),
+            if (empty) ...[
+              const SizedBox(height: 24),
+              narrow([
+                HostsEmpty(
+                  onHost: () => _openEditor(),
+                  onDatabase: () => _editDatabase(),
+                ),
+                heading('Start here'),
+                ...shortcuts,
+              ]),
+            ] else ...[
+              const SizedBox(height: 18),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 640),
+                  child: openPalette != null
+                      ? HostsSearchField(onTap: openPalette)
+                      : TuiInput(
+                          controller: _search,
+                          prompt: '⌕',
+                          hint: hosts.length == 1
+                              ? 'Search 1 host'
+                              : 'Search ${hosts.length} hosts',
+                          textInputAction: TextInputAction.search,
+                        ),
                 ),
               ),
-            ),
+              ...hostSection,
+              ...databaseSection,
+              // A narrow page has these two in its header.
+              if (!compact) ...[
+                const SizedBox(height: 16),
+                grid(tiles, min: 232, max: 254),
+              ],
+              below,
+            ],
           ],
         ],
       ),
     );
   }
 
-  Widget _header(
-    List<HostProfile> hosts,
-    List<DbConnection> databases, {
+  /// The cards of a fresh install: a folder here, where this is a computer, a
+  /// host or a database.
+  List<Widget> _waysToBegin() {
+    final home = _home;
+    return [
+      if (_local && home != null)
+        TuiEmptyCard(
+          icon: Icons.folder_outlined,
+          title: 'Open a folder',
+          detail:
+              'Work on a project on This machine with agents and terminals.',
+          actions: [
+            TuiButton(
+              label: 'Open folder',
+              logName: 'Open folder',
+              focusable: true,
+              onPressed: () => unawaited(_openFolderHere(home)),
+            ),
+          ],
+        ),
+      TuiEmptyCard(
+        icon: Icons.dns_outlined,
+        title: 'Add an SSH host',
+        detail: 'Connect to a server over SSH.',
+        actions: [
+          TuiButton(
+            label: 'Add host',
+            logName: 'Add host',
+            focusable: true,
+            variant: TuiButtonVariant.secondary,
+            onPressed: () => _openEditor(),
+          ),
+        ],
+      ),
+      TuiEmptyCard(
+        icon: Icons.storage_outlined,
+        title: 'Add a database',
+        detail: 'PostgreSQL, Redis, MongoDB or SQLite.',
+        actions: [
+          TuiButton(
+            label: 'Add database',
+            logName: 'Add database',
+            focusable: true,
+            variant: TuiButtonVariant.secondary,
+            onPressed: () => _editDatabase(),
+          ),
+        ],
+      ),
+    ];
+  }
+
+  /// Sets this machine's first workspace up, then takes the sidebar to it.
+  Future<void> _openFolderHere(HomeStore home) async {
+    final openMachine = ShellScope.openMachineOf(context);
+    final host = localAgentHost();
+    await home.createWorkspaceFor(context, host, onlyIfNone: true);
+    if (!mounted || home.workspacesOf(host.id).isEmpty) return;
+    openMachine?.call(host);
+  }
+
+  Widget _header({
+    required int machines,
+    required int databases,
     required bool compact,
     required bool empty,
   }) {
-    final p = TermulThemeData.of(context).palette;
-    final theme = Theme.of(context);
     String count(int n, String one) => '$n $one${n == 1 ? '' : 's'}';
-    final connected = hosts
-        .where(
-          (h) => widget.sessions.sessionsFor(h.id).any((s) => s.isConnected),
-        )
-        .length;
-    final title = empty
-        ? (compact ? 'Welcome' : 'Welcome to $appName')
-        : 'Home';
-    final words = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Semantics(
-          header: true,
-          child: Text(
-            title,
-            style: theme.textTheme.headlineMedium!.copyWith(
-              color: p.text,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          empty
-              ? 'SSH terminals, files, databases and coding agents on your '
-                    'servers.'
-              : [
-                  count(hosts.length, 'host'),
-                  '$connected connected',
-                  if (databases.isNotEmpty) count(databases.length, 'database'),
-                ].join(' · '),
-          style: theme.textTheme.bodyMedium!.copyWith(color: p.muted),
-        ),
-      ],
+    final words = TuiPageHeading(
+      title: empty ? 'Welcome' : 'Home',
+      detail: empty
+          ? 'SSH terminals, files, databases and coding agents on your '
+                'servers.'
+          : [
+              count(machines, 'machine'),
+              if (databases > 0) count(databases, 'database'),
+            ].join(' · '),
     );
     final buttons = Wrap(
       spacing: 10,
@@ -639,12 +819,14 @@ class _HostsPageState extends State<HostsPage> {
       children: [
         // While a newer release is out.
         const UpdateChip(),
-        if (!empty) ...[
+        // A wide page has these two as tiles under its cards.
+        if (compact && !empty) ...[
           Semantics(
             container: true,
             child: TuiButton(
               label: 'Add database',
               logName: 'Add database',
+              focusable: true,
               variant: TuiButtonVariant.secondary,
               onPressed: () => _editDatabase(),
             ),
@@ -654,6 +836,7 @@ class _HostsPageState extends State<HostsPage> {
             child: TuiButton(
               label: 'Add host',
               logName: 'Add host',
+              focusable: true,
               prefix: '+',
               onPressed: () => _openEditor(),
             ),
@@ -676,6 +859,38 @@ class _HostsPageState extends State<HostsPage> {
           );
   }
 
+  Widget _localRow({required bool card}) {
+    final platform = switch (defaultTargetPlatform) {
+      TargetPlatform.macOS => 'macOS',
+      TargetPlatform.windows => 'Windows',
+      _ => 'Linux',
+    };
+    return HomeRow.local(
+      card: card,
+      title: localAgentHost().displayName,
+      idle: card ? '$platform · local' : 'A shell on this machine',
+      standing: card ? _standing(localHostId) : null,
+      sessions: widget.sessions.sessionsFor(localHostId),
+      onOpen: () => widget.onOpenLocal!(),
+      onResume: widget.onResumeLocal,
+      onAgent: widget.onOpenLocalAgent == null
+          ? null
+          : () => unawaited(widget.onOpenLocalAgent!()),
+    );
+  }
+
+  Widget _wslRow(String distro, {required bool card}) => HomeRow.local(
+    card: card,
+    title: distro,
+    idle: card ? 'WSL · local' : 'A WSL shell',
+    standing: card ? _standing(wslHost(distro).id) : null,
+    sessions: widget.sessions.sessionsFor(wslHost(distro).id),
+    onOpen: () => widget.onOpenWsl!(distro),
+    onResume: widget.onResumeWsl == null
+        ? null
+        : () => widget.onResumeWsl!(distro),
+  );
+
   Widget _hostRow(HostProfile host, {required bool compact}) {
     final open = widget.sessions.sessionsFor(host.id);
     final connected = [
@@ -688,6 +903,7 @@ class _HostsPageState extends State<HostsPage> {
     return HomeRow.host(
       host: host,
       compact: compact,
+      standing: _standing(host.id),
       sessionCount: open.length,
       activeCount: connected.length,
       lastUsed: sessionLog.entries
@@ -721,11 +937,16 @@ class _HostsPageState extends State<HostsPage> {
     );
   }
 
-  Widget _databaseRow(DbConnection db, List<HostProfile> hosts) {
+  Widget _databaseRow(
+    DbConnection db,
+    List<HostProfile> hosts, {
+    required bool compact,
+  }) {
     final host = hosts.where((host) => host.id == db.hostId).firstOrNull;
     return HomeRow.database(
       db: db,
       host: host,
+      compact: compact,
       onOpen: () => widget.sessions.openDb(
         db,
         db.displayName(host),
@@ -787,29 +1008,14 @@ class _HostsPageState extends State<HostsPage> {
     return [for (final (_, row) in found.take(4)) row];
   }
 
-  /// Every way off the page, this machine's own shells among them.
-  List<Widget> _shortcuts({required bool empty}) {
+  /// Every way off the page, with [local] this machine's own shells among
+  /// them: where they have no card above.
+  List<Widget> _shortcuts({required bool local}) {
     final running = portForwards.onCount;
     return [
-      if (_local) ...[
-        HomeRow.local(
-          sessions: widget.sessions.sessionsFor(localHostId),
-          onOpen: () => widget.onOpenLocal!(),
-          onResume: widget.onResumeLocal,
-          onAgent: widget.onOpenLocalAgent == null
-              ? null
-              : () => unawaited(widget.onOpenLocalAgent!()),
-        ),
-        for (final distro in _wsl)
-          HomeRow.local(
-            title: distro,
-            idle: 'A WSL shell',
-            sessions: widget.sessions.sessionsFor(wslHost(distro).id),
-            onOpen: () => widget.onOpenWsl!(distro),
-            onResume: widget.onResumeWsl == null
-                ? null
-                : () => widget.onResumeWsl!(distro),
-          ),
+      if (local) ...[
+        _localRow(card: false),
+        for (final distro in _wsl) _wslRow(distro, card: false),
       ],
       HostsLink(
         icon: Icons.swap_horiz,

@@ -390,9 +390,9 @@ Future<void> _drag(
 
 Future<void> _threeShells(WidgetTester tester, [int count = 3]) async {
   await _launch(tester);
-  await tester.ensureVisible(_homeCard('Local shell'));
+  await tester.ensureVisible(_homeCard('This machine'));
   await tester.pump();
-  await tester.tap(_homeCard('Local shell'));
+  await tester.tap(_homeCard('This machine'));
   await _until(
     tester,
     () => _focused() != null && _lines(_focused()!).isNotEmpty,
@@ -1354,7 +1354,7 @@ Future<void> _n1(WidgetTester tester) async {
   await _click(tester, _rectOf(tester, _newTabRow)!.center);
   await _until(
     tester,
-    () => _homeCard('Local shell').evaluate().isNotEmpty,
+    () => _homeCard('This machine').evaluate().isNotEmpty,
     'New tab to show Home',
   );
   _ok('n left: a tap on the row opens a new tab (Home)');
@@ -1362,9 +1362,9 @@ Future<void> _n1(WidgetTester tester) async {
   _ok('n left: and makes no tab by itself');
 
   // More tabs than a short window holds.
-  await tester.ensureVisible(_homeCard('Local shell'));
+  await tester.ensureVisible(_homeCard('This machine'));
   await tester.pump();
-  await tester.tap(_homeCard('Local shell'));
+  await tester.tap(_homeCard('This machine'));
   await _until(
     tester,
     () => _chips(tester).length == before + 1,

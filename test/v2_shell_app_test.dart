@@ -355,7 +355,7 @@ Future<void> _escape(WidgetTester tester) async {
 }
 
 Future<void> _openTerminal(WidgetTester tester) async {
-  await tester.tap(find.text('Local shell'));
+  await _tapMachine(tester);
   await _settle(tester);
   await tester.tap(find.byType(TerminalView));
   await _settle(tester);
@@ -402,6 +402,18 @@ Future<void> _gear(WidgetTester tester) async {
     ),
   );
   await _settle(tester);
+}
+
+/// Home's way to this machine's own shell, scrolled to first: on a page with
+/// nothing saved it is under the welcome's cards.
+Future<void> _tapMachine(WidgetTester tester) async {
+  final card = find.descendant(
+    of: find.byType(HostsPage),
+    matching: find.text('This machine'),
+  );
+  await tester.ensureVisible(card);
+  await tester.pump();
+  await tester.tap(card);
 }
 
 void main() {
@@ -2084,12 +2096,7 @@ void main() {
       _sessions(tester).select(null);
       await _settle(tester);
       // The first shell's chip says the same name.
-      await tester.tap(
-        find.descendant(
-          of: find.byType(HostsPage),
-          matching: find.text('Local shell'),
-        ),
-      );
+      await _tapMachine(tester);
       await _settle(tester);
       final second = _sessions(tester).activeId!;
       final groups = tester.widget<TabsShell>(find.byType(TabsShell)).groups!;

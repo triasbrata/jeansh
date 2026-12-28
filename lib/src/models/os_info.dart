@@ -32,6 +32,17 @@ class OsInfo {
   final String arch;
 
   /// The version under a host's badge in the host list, e.g. `22.04.5 LTS`:
+  /// The system alone, as a machine's card says it: `Linux`, `macOS`.
+  String get family => switch (id) {
+    'macos' => 'macOS',
+    'windows' => 'Windows',
+    _ => switch (kernel) {
+      '' || 'Linux' => 'Linux',
+      'Darwin' => 'macOS',
+      _ => kernel,
+    },
+  };
+
   /// [prettyName] from its first digit, as the badge already says which OS;
   /// [versionId] when the name has no digit, as a rolling release's may not.
   /// Never the OS's name, the kernel or [arch]; blank when it said none.

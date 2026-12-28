@@ -388,8 +388,9 @@ Future<Element> _first(
   return _in(f, view).first;
 }
 
-/// Home's Local shell card in [view], scrolled to: it is down the page, under
-/// Shortcuts, and is clicked by where it is.
+/// Home's card of this machine, which opens a Local shell, in [view], scrolled
+/// to: a shortcut down the page while nothing is saved, and clicked by where it
+/// is.
 Future<Element> _cardIn(WidgetTester tester, int view, String what) async {
   final card = await _first(tester, _card, view, what);
   await Scrollable.ensureVisible(card, alignment: 0.5);
@@ -555,7 +556,7 @@ Future<void> _launch(WidgetTester tester) async {
 int _view0 = 0;
 
 Finder get _card => find.ancestor(
-  of: find.text('Local shell'),
+  of: find.text('This machine'),
   matching: find.byWidgetPredicate((w) {
     final type = '${w.runtimeType}';
     return type == 'Card' || type == 'HomeRow';
