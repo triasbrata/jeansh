@@ -63,6 +63,10 @@ Future<void> _settle(WidgetTester tester) async {
 }
 
 Future<void> _start(WidgetTester tester, _Shell shell) async {
+  // Room for the sidebar, whose gear the tests tap: under 880 it is hidden.
+  tester.view.physicalSize = const Size(1200, 800);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
   FlutterLocalNotificationsPlatform.instance = _BareNotifications();
   final messenger = tester.binding.defaultBinaryMessenger;
   messenger.setMockMethodCallHandler(

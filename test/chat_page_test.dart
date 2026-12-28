@@ -33,7 +33,7 @@ import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/chat_page.dart';
 import 'package:sshbox/src/ui/settings_page.dart'
-    show TerminalSettings, terminalSettings, terminalStyleOf;
+    show TerminalSettings, maxFontSize, terminalSettings, terminalStyleOf;
 import 'package:sshbox/src/ui/text_size.dart';
 import 'package:sshbox/src/ui/code_languages.dart';
 import 'package:sshbox/src/ui/file_editor_page.dart' show PictureView;
@@ -590,6 +590,39 @@ void main() {
         .implicitView!;
     view.physicalSize = const Size(759 * 3, 600 * 3);
     addTearDown(view.resetPhysicalSize);
+  });
+
+  // An 800 x 600 window leaves a chat 788 x 588 inside the frame, wide enough
+  // for its sessions, so the conversation beside them is under 500.
+  testWidgets('the working line fits beside the sessions at the largest text', (
+    tester,
+  ) async {
+    tester.view
+      ..physicalSize = const Size(788, 588)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    contentTextSize.value = maxFontSize;
+    addTearDown(() => contentTextSize.value = null);
+    final shell = _Shell()..listing = '[]';
+    final session = LiveSession(host: _host, transport: (_, _) => shell);
+    addTearDown(session.dispose);
+    await session.connect(secrets: _NoSecrets());
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: ChatPage(session: session)),
+      ),
+    );
+    await _frames(tester);
+    await tester.enterText(find.byType(TextField), 'check the nginx log');
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.send));
+    await tester.pump();
+
+    expect(find.textContaining('Starting a new session'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    // The start's own wait for the session.
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(minutes: 1));
   });
 
   // "tab di session chat ketika di click kanan ada menu untuk merge dengan

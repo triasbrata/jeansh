@@ -194,7 +194,7 @@ Future<void> showProfileSheet(
     }
 
     return ListenableBuilder(
-      listenable: Listenable.merge([profileStore, updateAvailable]),
+      listenable: Listenable.merge([profileStore.live, updateAvailable]),
       builder: (context, _) => Flexible(
         child: ListView(
           shrinkWrap: true,

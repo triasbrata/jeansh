@@ -27,6 +27,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:sshbox/main.dart' as app;
 
+import 'shell_finders.dart';
+
 const _phase = String.fromEnvironment('JEANSH_E2E_WINDOW');
 
 /// Where one run tells the next what it left.
@@ -119,7 +121,7 @@ Future<void> _launch(WidgetTester tester) async {
     tester,
     () =>
         skip.evaluate().isNotEmpty ||
-        find.byTooltip('Settings').evaluate().isNotEmpty,
+        shellShown,
     'Home, or the first-run slides',
   );
   if (skip.evaluate().isNotEmpty) await tester.tap(skip.first);

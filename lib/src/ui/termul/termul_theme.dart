@@ -18,6 +18,7 @@ import '../../platform.dart';
 import '../settings_page.dart' show UiFont, terminalSettings, uiFont;
 import '../tui.dart' show termulPaletteOf;
 import 'termul_palette.dart';
+import 'tui_on_colour.dart';
 
 /// The font families. Code is in the one the user picked for the terminal in
 /// Settings, a bundled font or one installed on the machine; the app around
@@ -582,7 +583,17 @@ class TermulThemeData extends ThemeExtension<TermulThemeData> {
 
   final TermulPalette palette;
 
+  /// The colours to draw with here: the on-colour set on a profile's look
+  /// ([TuiOnColour]), else the page's.
   static TermulThemeData of(BuildContext context) {
+    final on = TuiOnColour.maybeOf(context);
+    if (on == null) return page(context);
+    return TermulThemeData(palette: onColourPalette(on.ink));
+  }
+
+  /// The page's colours, for what floats over a look: a menu, a tooltip, a
+  /// sheet.
+  static TermulThemeData page(BuildContext context) {
     final theme = Theme.of(context);
     return theme.extension<TermulThemeData>() ??
         TermulThemeData(palette: termulPaletteOf(null, theme.brightness));

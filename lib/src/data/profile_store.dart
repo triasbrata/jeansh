@@ -18,6 +18,11 @@ class ProfileStore extends ChangeNotifier {
 
   List<Profile> _profiles = const [Profile.personal];
   String _activeId = defaultProfileId;
+  final _drags = ValueNotifier(0);
+
+  /// The store's changes and a look as it is dragged: what draws the look or
+  /// its colour listens to this, so a drag builds nothing else again.
+  late final Listenable live = Listenable.merge([this, _drags]);
 
   List<Profile> get profiles => List.unmodifiable(_profiles);
 
@@ -93,7 +98,10 @@ class ProfileStore extends ChangeNotifier {
       for (final profile in _profiles)
         profile.id == id ? change(profile) : profile,
     ];
-    if (!save) return notifyListeners();
+    if (!save) {
+      _drags.value++;
+      return;
+    }
     await _changed();
   }
 
@@ -122,8 +130,8 @@ class ProfileStore extends ChangeNotifier {
     ),
   );
 
-  /// [save] false while a drag goes on: it shows at once, and is written when
-  /// the drag ends.
+  /// [save] false while a drag goes on: it shows at once through [live] alone,
+  /// and is written when the drag ends.
   Future<void> setLook(String id, ProfileLook look, {bool save = true}) =>
       _replace(id, (p) => p.copyWith(look: look), save: save);
 

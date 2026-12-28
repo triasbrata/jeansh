@@ -20,7 +20,7 @@ class ProfilesSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([profileStore, appTheme]),
+    listenable: Listenable.merge([profileStore.live, appTheme]),
     builder: (context, _) {
       final profile = profileStore.active;
       final look = Column(

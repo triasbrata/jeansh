@@ -20,6 +20,36 @@ Finder byWidgetOutsideSidebar(bool Function(Widget widget) test) =>
           e.findAncestorWidgetOfExactType<SidebarRow>() == null,
     );
 
+/// The sidebar's gear, or where the sidebar is hidden, as it starts in a
+/// window under 880 dp (a Mac runner's), the strip's button that shows it.
+Finder get shellControl {
+  final gear = find.byTooltip('Settings');
+  return gear.evaluate().isNotEmpty ? gear : find.byTooltip('Show sidebar');
+}
+
+/// Whether the window's shell is up.
+bool get shellShown => shellControl.evaluate().isNotEmpty;
+
+/// An element under the app's navigator.
+Element get shellElement => find.byType(TabStrip).evaluate().first;
+
+/// Taps the sidebar's gear. A hidden sidebar is shown for it and hidden again,
+/// so the page keeps the width it had.
+Future<void> tapSidebarGear(WidgetTester tester) async {
+  final gear = find.byTooltip('Settings');
+  final hidden = gear.evaluate().isEmpty;
+  if (hidden) {
+    await tester.tap(find.byTooltip('Show sidebar'));
+    await tester.pump(const Duration(milliseconds: 500));
+  }
+  await tester.tap(gear);
+  await tester.pump(const Duration(milliseconds: 500));
+  if (hidden) {
+    await tester.tap(find.byTooltip('Hide sidebar'));
+    await tester.pump(const Duration(milliseconds: 500));
+  }
+}
+
 /// A terminal tab's button for [action] (Chat with Claude, Git, Browse
 /// files, Upload a file to /tmp) in the key bar, where the tab has one:
 /// narrower than the sidebar, and on touch.

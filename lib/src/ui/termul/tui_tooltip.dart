@@ -58,7 +58,7 @@ class TuiTooltip extends StatelessWidget {
   Widget build(BuildContext context) {
     if (!enabled || message.trim().isEmpty) return child;
 
-    final p = TermulThemeData.of(context).palette;
+    final p = TermulThemeData.page(context).palette;
 
     return Tooltip(
       message: message,
@@ -105,7 +105,11 @@ class TuiIconButton extends StatefulWidget {
     this.data,
     this.color,
     this.selected,
+    this.mirrored = false,
   });
+
+  /// Jeansh: [data] turned left to right, as for a panel on the other side.
+  final bool mirrored;
 
   /// Jeansh: whether what the button opens is showing: washed and inked in
   /// the accent while it is. Null for a button that opens nothing.
@@ -170,7 +174,14 @@ class _TuiIconButtonState extends State<TuiIconButton> {
               child: ExcludeSemantics(
                 child: SelectionContainer.disabled(
                   child: widget.data != null
-                      ? Icon(widget.data, size: widget.iconSize, color: ink)
+                      ? Transform.flip(
+                          flipX: widget.mirrored,
+                          child: Icon(
+                            widget.data,
+                            size: widget.iconSize,
+                            color: ink,
+                          ),
+                        )
                       : Text(
                           widget.icon,
                           style: TextStyle(

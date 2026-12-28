@@ -17,6 +17,7 @@ import '../../session/session_manager.dart';
 import '../db_browser_page.dart' show DbOpener;
 import '../db_editor_page.dart';
 import '../db_tab_pages.dart' show connectShared;
+import '../termul/tui_on_colour.dart';
 import '../terminal_page.dart' show openUrl;
 import '../toast.dart';
 import '../tui.dart';
@@ -1038,7 +1039,7 @@ class _NoConnections extends StatelessWidget {
       margin: const EdgeInsets.only(top: 8),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: p.surface.withValues(alpha: 0.5),
+        color: tuiGlass(context, 0.5),
         border: Border.all(color: p.border),
         borderRadius: BorderRadius.circular(8),
       ),
@@ -1054,7 +1055,10 @@ class _NoConnections extends StatelessWidget {
                   'No connections',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: text.bodyMedium!.copyWith(fontWeight: FontWeight.w600),
+                  style: text.bodyMedium!.copyWith(
+                    color: p.text,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ],

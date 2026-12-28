@@ -73,7 +73,7 @@
   "lib/src/ui/terminal_schemes.dart": 10,
   "lib/src/ui/title_bar.dart": 1,
   "lib/src/ui/tmux_panes.dart": 1,
-  "lib/src/ui/tui.dart": 44,
+  "lib/src/ui/tui.dart": 41,
   "lib/src/ui/v2/database_body.dart": 5,
   "lib/src/ui/v2/files_mode.dart": 5,
   "lib/src/ui/v2/files_rows.dart": 2,
@@ -85,7 +85,7 @@
   "lib/src/ui/v2/phone_chrome.dart": 6,
   "lib/src/ui/v2/phone_tabs.dart": 11,
   "lib/src/ui/v2/profile_bar.dart": 3,
-  "lib/src/ui/v2/shell.dart": 15,
+  "lib/src/ui/v2/shell.dart": 8,
   "lib/src/ui/v2/sidebar_row.dart": 5,
   "lib/src/ui/v2/terminal_bars.dart": 7,
   "lib/src/ui/v2/workspace_setup.dart": 3

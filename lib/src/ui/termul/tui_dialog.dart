@@ -27,7 +27,7 @@ Future<bool> showTuiConfirmDialog(
 }) async {
   final result = await showDialog<bool>(
     context: context,
-    barrierColor: TermulCards.scrim(TermulThemeData.of(context).palette),
+    barrierColor: TermulCards.scrim(TermulThemeData.page(context).palette),
     builder: (ctx) => TuiDialog(
       title: title,
       message: message,

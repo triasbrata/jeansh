@@ -1,0 +1,219 @@
+// Jeansh's own: what stands on a profile's look, the frame and the sidebar.
+
+import 'dart:math';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+
+import 'termul_palette.dart';
+import 'termul_theme.dart';
+import 'tui_look.dart';
+
+const _white = Color(0xFFFFFFFF);
+const _darkInk = Color(0xFF16161D);
+
+/// Marks what is drawn on a look, in [ink], its white or its dark one: under
+/// it [TermulThemeData.of] answers the on-colour set. Not a theme, so what
+/// floats over it, a menu or a dialog, keeps the page's colours.
+class TuiOnColour extends InheritedWidget {
+  const TuiOnColour({super.key, required this.ink, required super.child});
+
+  final Color ink;
+
+  static TuiOnColour? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<TuiOnColour>();
+
+  @override
+  bool updateShouldNotify(TuiOnColour old) => old.ink != ink;
+}
+
+/// The colours of what stands on a look: the ink for words and icons, its
+/// washes for rows, fields and wells, and status marks that show on it. It
+/// hangs on the ink alone, so a drag over the look's colours changes nothing
+/// here until the ink turns.
+TermulPalette onColourPalette(Color ink) {
+  final white = ink.computeLuminance() > .5;
+  final secondary = ink.withValues(alpha: .72);
+  return TermulPalette(
+    // What says whether the palette is a light one, and the label of a button
+    // filled with the ink.
+    bg: white ? _darkInk : _white,
+    onFill: white ? _darkInk : _white,
+    // A field or a well: white glass, thin under white ink.
+    panel: _white.withValues(alpha: white ? .12 : .45),
+    sidebar: Colors.transparent,
+    surface: ink.withValues(alpha: white ? .12 : .10),
+    selection: ink.withValues(alpha: white ? .12 : .10),
+    border: ink.withValues(alpha: white ? .18 : .09),
+    text: ink,
+    muted: secondary,
+    dim: secondary,
+    accent: ink,
+    deep: ink,
+    green: white ? const Color(0xFF4FD1A0) : const Color(0xFF0A6B45),
+    yellow: white ? const Color(0xFFFFD36B) : const Color(0xFF7A4E00),
+    red: white ? const Color(0xFFFFB3C0) : const Color(0xFF9B1031),
+    blue: ink,
+    cyan: ink,
+    magenta: ink,
+  );
+}
+
+/// The fill of a field or a well on the sidebar: glass on a look, and else the
+/// panel of a light page or the surface of a dark one, at [alpha].
+Color tuiGlass(BuildContext context, double alpha) {
+  final p = TermulThemeData.of(context).palette;
+  if (TuiOnColour.maybeOf(context) != null) return p.panel;
+  return (p.isLight ? p.panel : p.surface).withValues(alpha: alpha);
+}
+
+/// How a look stands over the page: a card at the window's edge, as under a
+/// pointer, or a tablet's drawer. Both are rounded and cast a shadow.
+enum TuiFloat {
+  card(BorderRadius.all(Radius.circular(10))),
+  drawer(BorderRadius.horizontal(right: Radius.circular(14)));
+
+  const TuiFloat(this.radius);
+
+  final BorderRadius radius;
+}
+
+/// A look under [child]: its gradient, with the grain over it, one speck to a
+/// device pixel however the window is scaled. [solid] is one flat colour of
+/// it, the one the ink reads on; a null [look] draws nothing. The child is
+/// not built again as the look changes.
+class TuiLookSurface extends StatelessWidget {
+  const TuiLookSurface({
+    super.key,
+    this.paintKey,
+    required this.look,
+    this.solid = false,
+    this.float,
+    required this.child,
+  });
+
+  /// On the box that holds the colours.
+  final Key? paintKey;
+
+  final LookPaint? look;
+  final bool solid;
+
+  /// Over the page, and how; null for the window's own.
+  final TuiFloat? float;
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final look = this.look;
+    Widget surface = DecoratedBox(
+      key: paintKey,
+      decoration: look == null
+          ? const BoxDecoration()
+          : BoxDecoration(
+              color: solid ? look.gradient.colors.first : null,
+              gradient: solid ? null : look.gradient,
+            ),
+      child: look == null || solid
+          ? const SizedBox.expand()
+          : CustomPaint(
+              painter: TuiGrainPainter(
+                ink: look.ink,
+                opacity: look.grain,
+                pixelRatio: MediaQuery.devicePixelRatioOf(context),
+              ),
+              child: const SizedBox.expand(),
+            ),
+    );
+    if (float case final float?) {
+      // A hairline of the ink's, which tells it from a frame of its colours.
+      final line = look == null
+          ? null
+          : Border.all(color: onColourPalette(look.ink).border);
+      surface = DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: float.radius,
+          boxShadow: TermulCards.shadow,
+        ),
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(borderRadius: float.radius, border: line),
+          child: ClipRRect(borderRadius: float.radius, child: surface),
+        ),
+      );
+    }
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        Positioned.fill(child: RepaintBoundary(child: surface)),
+        // Its own, so a row's wash is drawn over the colours, not under them.
+        Material(type: MaterialType.transparency, child: child),
+      ],
+    );
+  }
+}
+
+/// Fine grain over a look: specks of the ink's shade, none stronger than
+/// [opacity], tiled a noise pixel to a device pixel and never scaled.
+class TuiGrainPainter extends CustomPainter {
+  const TuiGrainPainter({
+    required this.ink,
+    required this.opacity,
+    required this.pixelRatio,
+  });
+
+  final Color ink;
+  final double opacity;
+  final double pixelRatio;
+
+  /// The tile's side, in noise pixels.
+  static const side = 128;
+
+  /// White specks of every strength, the same every run.
+  static final ui.Image tile = () {
+    final random = Random(1074);
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    final speck = Paint()..isAntiAlias = false;
+    for (var y = 0; y < side; y++) {
+      for (var x = 0; x < side; x++) {
+        speck.color = _white.withAlpha(random.nextInt(256));
+        canvas.drawRect(Rect.fromLTWH(x.toDouble(), y.toDouble(), 1, 1), speck);
+      }
+    }
+    final picture = recorder.endRecording();
+    final image = picture.toImageSync(side, side);
+    picture.dispose();
+    return image;
+  }();
+
+  /// The tile laid so that a noise pixel is a device pixel.
+  Matrix4 get transform =>
+      Matrix4.diagonal3Values(1 / pixelRatio, 1 / pixelRatio, 1);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (opacity <= 0) return;
+    final shader = ImageShader(
+      tile,
+      TileMode.repeated,
+      TileMode.repeated,
+      transform.storage,
+      filterQuality: FilterQuality.none,
+    );
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()
+        ..shader = shader
+        ..colorFilter = ColorFilter.mode(
+          ink.withValues(alpha: opacity),
+          BlendMode.modulate,
+        ),
+    );
+    shader.dispose();
+  }
+
+  @override
+  bool shouldRepaint(TuiGrainPainter old) =>
+      old.ink != ink || old.opacity != opacity || old.pixelRatio != pixelRatio;
+}

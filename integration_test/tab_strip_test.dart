@@ -140,7 +140,7 @@ Future<void> _launch(WidgetTester tester) async {
     tester,
     () =>
         skip.evaluate().isNotEmpty ||
-        find.byTooltip('Settings').evaluate().isNotEmpty,
+        shellShown,
     'Home, or the first-run slides',
   );
   if (skip.evaluate().isNotEmpty) await tester.tap(skip.first);
@@ -526,15 +526,15 @@ Future<void> _r2(WidgetTester tester) async {
 Future<void> _settings(WidgetTester tester, String section) async {
   await settingsSection.choose(section);
   // Settings is on Home, which the Home chip shows.
-  if (find.byTooltip('Settings').evaluate().isEmpty) {
+  if (!shellShown) {
     await tester.tap(find.byTooltip('Home').first);
     await _until(
       tester,
-      () => find.byTooltip('Settings').evaluate().isNotEmpty,
+      () => shellShown,
       'Home',
     );
   }
-  await tester.tap(find.byTooltip('Settings'));
+  await tapSidebarGear(tester);
   await _until(
     tester,
     () => find.byType(SettingsPage).evaluate().isNotEmpty,

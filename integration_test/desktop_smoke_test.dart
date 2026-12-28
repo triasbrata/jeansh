@@ -268,9 +268,7 @@ Future<void> _launchTimed(WidgetTester tester) async {
   final skip = _label('Skip');
   await _until(
     tester,
-    () =>
-        skip.evaluate().isNotEmpty ||
-        find.byTooltip('Settings').evaluate().isNotEmpty,
+    () => skip.evaluate().isNotEmpty || shellShown,
     'Home, or the first-run slides',
   );
   if (skip.evaluate().isNotEmpty) await tester.tap(skip.first);
@@ -647,7 +645,7 @@ Future<void> _settings(
   String section = 'terminal',
 ]) async {
   await settingsSection.choose(section);
-  await tester.tap(find.byTooltip('Settings'));
+  await tapSidebarGear(tester);
   // Waited for, not assumed after a fixed time: on 22.04's runner Settings
   // was not on screen yet 600 ms after the tap.
   await _until(
@@ -2913,10 +2911,9 @@ final _onePixelPng = base64.decode(
 );
 
 /// A Mac's window made 870 wide through System Events, as a hand would drag
-/// it, and put back to its own size when the test ends. The window opens 800
-/// wide, which leaves the chat's page under the 760 dp its sessions want.
+/// it, and put back to its own size when the test ends.
 /// Not 880 or more (V2Shell.roomyFrom): there the shell's full sidebar opens
-/// and the page is narrower than it was.
+/// and the page is narrower than it was. Under it the sidebar is hidden.
 Future<void> _macWidenWindow(WidgetTester tester) async {
   Future<String> mac(String command) async {
     final done = await Process.run('osascript', [
@@ -3158,8 +3155,7 @@ void main() {
     await tester.pumpAndSettle();
     await _backHome(tester);
     expect(
-      MediaQuery.textScalerOf(tester.element(find.byTooltip('Settings')))
-          .scale(13),
+      MediaQuery.textScalerOf(shellElement).scale(13),
       closeTo(13 * UiTextSize.max, 0.01),
     );
     await _shot(tester, 'desktop-home-largest');
@@ -3209,7 +3205,7 @@ void main() {
     await _launch(tester);
 
     await settingsSection.choose('updates');
-    await tester.tap(find.byTooltip('Settings'));
+    await tapSidebarGear(tester);
     await tester.pumpAndSettle(_settleStep);
 
     // Asserted before scrolling, so a Settings page that never opened fails
@@ -15171,7 +15167,7 @@ touch '${done.path}'
       await _launch(tester);
       Future<void> download() async {
         if (Platform.isWindows) {
-          final context = tester.element(find.byTooltip('Settings'));
+          final context = shellElement;
           unawaited(
             downloadFile(
               context,
@@ -15547,10 +15543,7 @@ touch '${done.path}'
           Process.start('/bin/sh', ['-c', c], workingDirectory: home);
 
       await _launch(tester);
-      final navigator = Navigator.of(
-        tester.element(find.byTooltip('Settings')),
-        rootNavigator: true,
-      );
+      final navigator = Navigator.of(shellElement, rootNavigator: true);
       Future<void> openDrawer(
         Future<Process> Function(String) process,
         String title,
@@ -15744,10 +15737,7 @@ touch '${done.path}'
       debugPrint('TMPDIR for the host: ${tmp.path}/');
 
       await _launch(tester);
-      final navigator = Navigator.of(
-        tester.element(find.byTooltip('Settings')),
-        rootNavigator: true,
-      );
+      final navigator = Navigator.of(shellElement, rootNavigator: true);
       unawaited(
         navigator.push(
           PageRouteBuilder<void>(
@@ -15873,10 +15863,7 @@ touch '${done.path}'
       (tester) async {
         final picker = _PickFolder.install();
         await _launch(tester);
-        final navigator = Navigator.of(
-          tester.element(find.byTooltip('Settings')),
-          rootNavigator: true,
-        );
+        final navigator = Navigator.of(shellElement, rootNavigator: true);
         Future<void> run(_MemoryHost host, String out) async {
           picker.directory = out;
           unawaited(
@@ -16307,10 +16294,7 @@ touch '${done.path}'
       );
       addTearDown(session.dispose);
       await _launch(tester);
-      final navigator = Navigator.of(
-        tester.element(find.byTooltip('Settings')),
-        rootNavigator: true,
-      );
+      final navigator = Navigator.of(shellElement, rootNavigator: true);
       unawaited(
         navigator.push(
           PageRouteBuilder<void>(
@@ -24163,9 +24147,24 @@ touch '${done.path}'
           reason: 'the block grows downwards, in several rows',
         );
 
-        // 2. A real click on the Copy icon.
+        // 2. A real click on the Copy icon. The chat follows its end with a
+        // short scroll, during which its list takes no click, and a frame is
+        // drawn here only when pumped: let it come to rest first.
+        await tester.pumpAndSettle(_settleStep);
         await setClipboard('SENTINEL');
         final copy = tester.getCenter(find.byTooltip('Copy code'));
+        // What reached the app, to say on a failure where the click went.
+        final heard = <String>[];
+        void hear(PointerEvent event) {
+          if (event is PointerDownEvent || event is PointerUpEvent) {
+            heard.add('${event.runtimeType} ${xy(event.position)}');
+          }
+        }
+
+        GestureBinding.instance.pointerRouter.addGlobalRoute(hear);
+        addTearDown(
+          () => GestureBinding.instance.pointerRouter.removeGlobalRoute(hear),
+        );
         await _osMouse(tester, ['move ${xy(copy)}', 'sleep 200', 'down', 'up']);
         try {
           await clipboardIs(words, '2. the Copy icon');
@@ -24176,6 +24175,22 @@ touch '${done.path}'
             "Flutter's clipboard says "
             '"${flutter?.substring(0, flutter.length.clamp(0, 30))}"; '
             'toasts: ${find.byType(TuiToastCard).evaluate().length}',
+          );
+          final under = tester.hitTestOnBinding(copy).path;
+          final window = Platform.isMacOS
+              ? await Process.run('osascript', [
+                  '-e',
+                  'tell application "System Events" to tell (first process '
+                      'whose unix id is $pid) to get {position, size} of '
+                      'every window',
+                ])
+              : null;
+          debugPrint(
+            'The app heard: $heard; the icon is now at '
+            '${xy(tester.getCenter(find.byTooltip('Copy code')))}; '
+            'under the click: '
+            '${under.take(12).map((e) => e.target.runtimeType).join(' < ')}; '
+            'windows: ${window?.stdout}',
           );
           await _grab(tester, 'chat-code-copy-step2');
           rethrow;
@@ -25954,11 +25969,7 @@ sequenceDiagram
     check('1', section('security').evaluate().isNotEmpty, 'no Security');
     check('1', find.text('App lock').evaluate().isNotEmpty, 'no App lock');
     check('1', section('theme').evaluate().isEmpty, 'Theme is still there');
-    check(
-      '1',
-      _label('Appearance').evaluate().isEmpty,
-      'Appearance is there',
-    );
+    check('1', _label('Appearance').evaluate().isEmpty, 'Appearance is there');
     check(
       '1',
       find.text('Terminal font').evaluate().isEmpty,
