@@ -241,6 +241,11 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   bool get _hidden =>
       _tablet ? !(_docked && _roomy) : _collapsed || (!_roomy && !_opened);
 
+  /// The user put the sidebar away in a window with room for it. A Mac's
+  /// window buttons go with it then, and only then: a window too narrow for
+  /// the sidebar keeps them over the strip, or it would have no way to close.
+  bool get _putAway => _roomy && _collapsed;
+
   /// The hidden sidebar over the page: a pointer at the window's edge brought
   /// it, or a tablet's button.
   bool _over = false;
@@ -1081,7 +1086,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         // A page over the shell has no sidebar, and keeps the Mac's buttons.
         _showLights(
           context,
-          !beside || !_hidden || _over || !(_covered?.isDismissed ?? true),
+          !beside || !_putAway || _over || !(_covered?.isDismissed ?? true),
         );
         // Windows and Linux draw the window's buttons over the strip's own
         // right end, so the panel stays flush there beside the sidebar.
@@ -1267,6 +1272,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                           : null,
                       sidebarButton: beside ? Builder(builder: _toggle) : null,
                       sidebarHidden: _hidden,
+                      lightsOverStrip: beside && _hidden && !_putAway,
                       toModes: _showModes,
                       child: widget.child,
                     ),

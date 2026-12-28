@@ -18,6 +18,7 @@ class ShellScope extends InheritedWidget {
     this.panelButton,
     this.sidebarButton,
     this.sidebarHidden = false,
+    this.lightsOverStrip = false,
     required super.child,
   });
 
@@ -47,6 +48,16 @@ class ShellScope extends InheritedWidget {
 
   /// What [sidebarButton] says, which the strip draws again for.
   final bool sidebarHidden;
+
+  /// A Mac's window buttons stay over the strip's left end, there being no
+  /// sidebar beside it to carry them: the strip leaves them room.
+  final bool lightsOverStrip;
+
+  static bool lightsOverStripOf(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<ShellScope>()
+          ?.lightsOverStrip ??
+      false;
 
   /// False in a narrow window, which has no sidebar.
   final bool beside;
@@ -120,7 +131,8 @@ class ShellScope extends InheritedWidget {
   bool updateShouldNotify(ShellScope old) =>
       old.beside != beside ||
       old.headed != headed ||
-      old.sidebarHidden != sidebarHidden;
+      old.sidebarHidden != sidebarHidden ||
+      old.lightsOverStrip != lightsOverStrip;
 }
 
 /// Whether a phone's soft keyboard is up, said by what sees the insets before

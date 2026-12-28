@@ -3867,10 +3867,14 @@ class _TabStripState extends State<TabStrip> {
     // On a Mac the strip is the window's title bar, its buttons at the left,
     // and a little shorter than elsewhere: AppKit keeps them in the middle of
     // its own shorter bar, and this brings the tabs' middle nearer theirs.
-    // Beside the sidebar the window's buttons are over that, not the strip.
-    // Under the narrow window's header, its buttons are not over the strip.
+    // Beside the sidebar the window's buttons are over that, not the strip,
+    // unless the window has no room for it. Under the narrow window's header,
+    // its buttons are not over the strip.
     final headed = ShellScope.underHeader(context);
-    final inset = drawsInTitleBar && !beside && !headed
+    final inset =
+        drawsInTitleBar &&
+            !headed &&
+            (!beside || ShellScope.lightsOverStripOf(context))
         ? titleBar.value.inset
         : 0.0;
     // termul's tab bar: 40 high on the sidebar's colour, over a hairline.

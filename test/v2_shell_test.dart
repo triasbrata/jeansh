@@ -17,6 +17,7 @@ import 'package:sshbox/src/git/git_diff.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/title_bar.dart' show titleBar;
 import 'package:sshbox/src/ui/host_edit_page.dart';
 import 'package:sshbox/src/ui/settings_index.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
@@ -1307,6 +1308,63 @@ void main() {
     // A window going leaves them as it found them.
     await tester.pumpWidget(const SizedBox());
     expect(asked, [false, true, false, true, false, true]);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a Mac window too narrow for the sidebar keeps its buttons, '
+      'and the strip leaves them room', (tester) async {
+    final asked = <bool>[];
+    const window = MethodChannel('sshbox/window');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(window, (
+      call,
+    ) async {
+      if (call.method == 'lights') {
+        asked.add((call.arguments as Map)['show'] as bool);
+      }
+      return null;
+    });
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        window,
+        null,
+      ),
+    );
+    titleBar.value = (inset: 78, height: 28);
+    addTearDown(() => titleBar.value = (inset: 0, height: 0));
+    await _open(tester, size: const Size(720, 450));
+
+    Future<void> resize(double width) async {
+      tester.view.physicalSize = Size(width, 450);
+      await _settle(tester);
+    }
+
+    // Where the strip's first button starts.
+    double first(String label) => tester.getTopLeft(_named(label)).dx;
+
+    // Hidden for want of room, so nothing takes the buttons away.
+    expect(find.byType(PlaceField), findsNothing);
+    expect(asked, isEmpty);
+    expect(first('Show sidebar'), greaterThanOrEqualTo(78));
+
+    await resize(1200);
+    expect(asked, isEmpty);
+    expect(first('Hide sidebar'), greaterThanOrEqualTo(V2Shell.width));
+    await _tap(tester, _named('Hide sidebar'));
+    expect(asked, [false]);
+    expect(first('Show sidebar'), lessThan(78));
+
+    // Put away, then made narrow: the window needs its buttons back.
+    await resize(720);
+    expect(asked, [false, true]);
+    expect(first('Show sidebar'), greaterThanOrEqualTo(78));
+    await resize(1200);
+    expect(asked, [false, true, false]);
+    expect(first('Show sidebar'), lessThan(78));
+
+    // Full screen has no buttons to leave room for.
+    await resize(720);
+    titleBar.value = (inset: 0, height: 0);
+    await _settle(tester);
+    expect(first('Show sidebar'), lessThan(78));
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('a tablet\'s sidebar opens over the page: a tap beside it, '
