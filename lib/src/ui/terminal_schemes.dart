@@ -167,7 +167,7 @@ TerminalTheme _colors(String hex) {
 final followProfile = TerminalScheme(
   'follow',
   'Follow profile',
-  const Color(0xFF9D90FF),
+  spacesDark.accent,
   dark: _wrenDark,
   light: _wrenLight,
   followsProfile: true,
