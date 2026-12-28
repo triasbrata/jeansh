@@ -139,3 +139,113 @@ func TestStopThatArrivesAsTheTurnEndsSaysNothing(t *testing.T) {
 		t.Error("a turn that ended well was said to be interrupted")
 	}
 }
+
+func sendNowMsg(rid, uuid string) map[string]any {
+	return map[string]any{"type": "control_request", "request_id": rid,
+		"request": map[string]any{"subtype": "interrupt", "send_now": true, "message_uuid": uuid}}
+}
+
+func (a *attached) userNamed(text, uuid string) {
+	a.send(map[string]any{"type": "user", "uuid": uuid, "message": map[string]any{"role": "user", "content": text}})
+}
+
+func hung(e env) bool {
+	b, _ := json.Marshal(e.Ev["message"])
+	return toolUse(e) && strings.Contains(string(b), "sleep 600")
+}
+
+func TestSendNowStopsTheTurnAndRunsTheQueueInOrder(t *testing.T) {
+	r := newRig(t)
+	a, b := r.twoDevices()
+	a.user("SUB 600 reviewer")
+	a.mustWait("the helper", resultText("launched reviewer"))
+	a.user("HANG")
+	b.mustWait("the running tool", hung)
+	a.userNamed("first", "u-1")
+	a.userNamed("second", "u-2")
+	b.mustWait("both queued", func(e env) bool {
+		return e.Ev["command_uuid"] == "u-2" && e.Ev["state"] == "queued"
+	})
+	b.send(sendNowMsg("now-1", "u-2"))
+	for _, d := range []*attached{a, b} {
+		if ev := d.mustWait("interrupted", isType("relay:interrupted")); ev.Ev["by"] != "B" {
+			t.Errorf("by %v, want B", ev.Ev["by"])
+		}
+	}
+	b.mustWait("the second answered", resultText("echo: second"))
+	var order []string
+	for _, e := range b.snapshot() {
+		for _, want := range []string{"echo: first", "echo: second"} {
+			if resultText(want)(e) {
+				order = append(order, want)
+			}
+		}
+		if raw, _ := json.Marshal(e.Ev); strings.Contains(string(raw), `"killed"`) {
+			t.Errorf("Send now ended a background task: %s", raw)
+		}
+	}
+	if strings.Join(order, ", ") != "echo: first, echo: second" {
+		t.Errorf("queue order: %v", order)
+	}
+	log, _ := os.ReadFile(filepath.Join(r.state, "controls.log"))
+	for _, want := range []string{`"send_now":true`, `"message_uuid":"u-2"`} {
+		if !strings.Contains(string(log), want) {
+			t.Errorf("claude was not told %s: %s", want, log)
+		}
+	}
+}
+
+func TestSendNowWithNothingWaitingLeavesTheTurn(t *testing.T) {
+	r := newRig(t, "JEANSH_AGENT_INTERRUPT_WAIT=300ms")
+	a, b := r.twoDevices()
+	a.user("HANG")
+	a.mustWait("the running tool", hung)
+	a.send(sendNowMsg("now-1", "gone"))
+	a.mustWait("claude's answer", func(e env) bool {
+		res, _ := e.Ev["response"].(map[string]any)
+		return e.typ() == "control_response" && res["request_id"] == "now-1"
+	})
+	if _, ok := b.wait(func(e env) bool {
+		return e.typ() == "relay:interrupted" || e.typ() == "relay:interrupt_failed"
+	}, 600*time.Millisecond); ok {
+		t.Error("a Send now that stopped nothing was reported as a Stop")
+	}
+	a.send(stopMsg("stop-1"))
+	b.mustWait("a Stop still works", isType("relay:interrupted"))
+}
+
+// A Stop is not swallowed by a Send now that Claude has not answered.
+func TestStopAfterAnUnansweredSendNow(t *testing.T) {
+	r := newRig(t)
+	a, _ := r.twoDevices()
+	a.user("HANG deaf")
+	a.mustWait("the running tool", hung)
+	a.userNamed("first", "u-1")
+	a.send(sendNowMsg("now-1", "u-1"))
+	a.send(stopMsg("stop-1"))
+	a.send(stopMsg("stop-2")) // and a second Stop waits for the first
+	deadline := time.Now().Add(3 * time.Second)
+	for r.stopsSent() < 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if n := r.stopsSent(); n != 2 {
+		t.Errorf("claude got %d interrupts, want the Send now and one Stop", n)
+	}
+}
+
+// Only an answer saying the turn was spared ends the wait for its end.
+func TestSendNowAnswer(t *testing.T) {
+	for answer, waits := range map[string]bool{
+		`{"send_now":"stopped"}`:         true,
+		`{"still_queued":[]}`:            true, // a Claude from before Send now
+		`{"send_now":"delivering"}`:      false,
+		`{"send_now":"nothing_waiting"}`: false,
+	} {
+		s := &server{intr: &interruption{sendNow: true, timer: time.NewTimer(time.Hour)}}
+		s.sendNowSparedLocked(json.RawMessage(answer))
+		if (s.intr != nil) != waits {
+			t.Errorf("%s: waiting %v, want %v", answer, s.intr != nil, waits)
+		}
+	}
+}

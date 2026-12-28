@@ -447,8 +447,19 @@ class FilesModeController extends ChangeNotifier {
     }
   }
 
-  void _fail(String id, AgentProject project, Object error) {
-    final gone = !host.isConnected();
+  /// The connection the tree was read over has dropped: the tree says so, and
+  /// so does a search under way.
+  void dropped() {
+    final project = this.project;
+    if (_disposed || project == null) return;
+    if (searching || searchFailure != null) _searchStopped(dropped: true);
+    _fail(project.id, project, null);
+    _changed();
+  }
+
+  /// Without an [error], the connection is known to have gone.
+  void _fail(String id, AgentProject project, Object? error) {
+    final gone = error == null || !host.isConnected();
     if (gone) _drop(true);
     _listings.remove(_rootOf(id));
     _failures[id] = (
@@ -1156,8 +1167,8 @@ class FilesModeController extends ChangeNotifier {
     return done.future;
   }
 
-  void _searchStopped() {
-    final gone = !host.isConnected();
+  void _searchStopped({bool dropped = false}) {
+    final gone = dropped || !host.isConnected();
     _stop();
     if (gone) _drop(true);
     searchFailure = (

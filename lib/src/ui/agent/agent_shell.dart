@@ -13,7 +13,6 @@ import '../../agent/agent_background.dart' show stripControls;
 import '../../agent/agent_chat.dart';
 import '../../agent/agent_processes.dart';
 import '../../agent/agent_schedules.dart' show ScheduleRun;
-import '../../app_name.dart';
 import '../../chat/claude_chat.dart' show ChatSaid;
 import '../../agent/agent_cli.dart';
 import '../../db/ai/ade_databases.dart';
@@ -36,7 +35,6 @@ import '../../agent/workspace.dart';
 import '../../notifications/agent_notices.dart';
 import '../../session/local_transport.dart' show localHostId;
 import '../../session/session_manager.dart';
-import '../agent_window.dart' show OtherDevicesInfo;
 import '../chat_page.dart' show FolderPicker;
 import '../ctrl_click.dart' show LinkCandidate, LinkKind;
 import '../terminal_page.dart' show openUrl;
@@ -62,7 +60,7 @@ import 'sub_agent_view.dart';
 import '../../files/file_browser.dart'
     show FileBrowser, FileBrowserException, RemoteEntryKind, RemotePath;
 import '../../files/local_file_browser.dart' show windowsLocalBrowser;
-import '../file_editor_page.dart' show FileEditorPage, confirmClosingFile;
+import '../file_editor_page.dart' show FileEditorPage;
 
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -97,17 +95,11 @@ typedef OpenSubTab = void Function(
   String title,
 );
 
-/// What an [AgentWorkspaceView] draws around the picked agent. [window] is an
-/// Agent window's own rail, header and tab strip. [card] is for a tab of the
-/// main window, where its sidebar and strip do those jobs: only the agent's
+/// The agent page once jeansh-agent is on the host: the picked agent's
 /// conversation, its panel and the dock, the agent named by the view's focus.
 /// A focus naming only a project shows the agent last seen in it, else its
-/// first, and makes one where it has none.
-/// A phone's agent screen is the same in both.
-enum AgentChrome { window, card }
-
-/// The window's body once jeansh-agent is on the host: the workspace rail,
-/// the agent tabs, and the picked agent's view.
+/// first, and makes one where it has none. On a phone it is the whole screen;
+/// elsewhere it is a tab of a window, whose sidebar and strip do the rest.
 class AgentWorkspaceView extends StatefulWidget {
   const AgentWorkspaceView({
     super.key,
@@ -118,7 +110,6 @@ class AgentWorkspaceView extends StatefulWidget {
     this.onOpenGit,
     this.phoneBar,
     this.focus,
-    this.chrome = AgentChrome.window,
     this.active = true,
     this.onShowAgent,
     this.onAgentRemoved,
@@ -165,7 +156,6 @@ class AgentWorkspaceView extends StatefulWidget {
 
   /// What the sidebar asks this window to show, then and later.
   final ValueListenable<AgentFocus?>? focus;
-  final AgentChrome chrome;
 
   /// False while the view is kept but not on show, so its chords are left to
   /// whatever is.
@@ -312,13 +302,6 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   final Map<String, ({Workspace ws, AgentProject project})> _docks = {};
 
   // The files panel and the files opened in full.
-  final List<_FileTab> _fileTabs = [];
-  String? _activeFile;
-
-  /// Sub-agents opened in tabs of their own, and the one on show. Like file
-  /// tabs they are this window's alone: never saved, never listed.
-  final List<_SubTab> _subTabs = [];
-  String? _activeSub;
   final Map<String, AgentGit> _gits = {};
   final Map<String, List<String>> _recentFiles = {};
   final Map<String, bool> _wasWorking = {};
@@ -380,8 +363,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   ShownAgent? _shownAgent() {
     final ws = _ws.selected;
     final sel = _ws.selectedTab;
-    if (!_visible || _activeFile != null || _activeSub != null) return null;
-    if (ws == null || sel == null) return null;
+    if (!_visible || ws == null || sel == null) return null;
     return (host: widget.session.host.id, ws: ws.id, tab: sel.tab.id);
   }
 
@@ -423,42 +405,28 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   @visibleForTesting
   void peekForTest(String path, int? line) => _peekPath(path, line);
 
-  /// Whether what opens beside an agent goes on the window's strip. A phone's
+  /// Whether the view is a tab of a window: everywhere but on a phone, whose
   /// agent screen keeps its pages.
-  bool get _inCard => widget.chrome == AgentChrome.card && !_phone(context);
+  bool get _inCard => !_phone(context);
 
   bool _wide(BuildContext context) =>
       MediaQuery.sizeOf(context).width >= AgentLayoutSetting.narrowBelow;
 
-  /// "Open full": the file in Jeansh's editor. In a wide window it is a tab
-  /// beside the agents, one tab to a file: a file already open is shown, not
-  /// opened a second time. On a phone it is the editor's own page.
+  /// "Open full": the file in Jeansh's editor, a tab of the window's strip.
+  /// On a phone it is the editor's own page.
   void _openFull(String path, int? line) {
     if (widget.onOpenFile case final open? when _inCard) {
       return open(path, line);
     }
     if (_browser == null && widget.editor == null) return;
-    if (!_wide(context)) {
-      unawaited(
-        Navigator.of(context).push<void>(
-          MaterialPageRoute(
-            builder: (ctx) =>
-                _editorFor(ctx, path, line, () => Navigator.of(ctx).pop()),
-          ),
+    unawaited(
+      Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (ctx) =>
+              _editorFor(ctx, path, line, () => Navigator.of(ctx).pop()),
         ),
-      );
-      return;
-    }
-    final existing = _fileTabs.where((t) => t.path == path).firstOrNull;
-    setState(() {
-      if (existing == null) {
-        _fileTabs.add(_FileTab(path, line));
-      } else if (line != null) {
-        existing.line = line;
-      }
-      _activeFile = path;
-      _activeSub = null;
-    });
+      ),
+    );
   }
 
   /// A path a terminal printed, opened with a Ctrl+tap or its menu: a file
@@ -516,46 +484,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         host: widget.session.host.displayName,
       );
 
-  void _closeFile(String path) => setState(() {
-    _fileTabs.removeWhere((t) => t.path == path);
-    if (_activeFile == path) _activeFile = null;
-  });
-
-  /// A file tab's own ✕ or Close file, which the editor inside never sees.
-  Future<void> _askThenCloseFile(String path) async {
-    final key = '${widget.session.host.id}:$path';
-    if (await confirmClosingFile(context, key) && mounted) _closeFile(path);
-  }
-
-  /// The agent's own conversation, over any file or sub-agent tab.
-  void _showAgent() {
-    _activeFile = null;
-    _activeSub = null;
-  }
-
   void _openSubTab(String wsId, String tabId, List<String> chain) {
-    if (widget.onOpenSubTab case final open?) {
-      final chat = _chats['$wsId/$tabId'];
-      final name = chat == null ? 'agent' : subNameOf(chat, chain.last);
-      return open(wsId, tabId, chain, name);
-    }
-    final tab = _SubTab(wsId, tabId, chain);
-    setState(() {
-      final at = _subTabs.indexWhere((t) => t.key == tab.key);
-      if (at < 0) {
-        _subTabs.add(tab);
-      } else {
-        _subTabs[at] = tab;
-      }
-      _activeFile = null;
-      _activeSub = tab.key;
-    });
+    final chat = _chats['$wsId/$tabId'];
+    final name = chat == null ? 'agent' : subNameOf(chat, chain.last);
+    widget.onOpenSubTab?.call(wsId, tabId, chain, name);
   }
-
-  void _closeSubTab(String key) => setState(() {
-    _subTabs.removeWhere((t) => t.key == key);
-    if (_activeSub == key) _activeSub = null;
-  });
 
   Future<void> _stopSubAgent(
     AgentChat chat,
@@ -624,26 +557,6 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     if (url != null && url.hasScheme) unawaited(openUrl(context, url));
   }
 
-  Widget _subView(_SubTab t) {
-    final chat = _chats['${t.ws}/${t.tab}'];
-    if (chat == null) {
-      return const Center(
-        child: TuiText('Reading the agent…', tone: TuiTextTone.muted),
-      );
-    }
-    final agent = _agentName(t.ws, t.tab);
-    return SubAgentTabView(
-      chat: chat,
-      agent: agent,
-      chain: t.chain,
-      onAgent: () => _openAgent((ws: t.ws, tab: t.tab)),
-      onLevel: (i) => _openSubTab(t.ws, t.tab, t.chain.sublist(0, i + 1)),
-      onClose: () => _closeSubTab(t.key),
-      onTapLink: _subLink,
-      onOpenSub: (id) => _openSubTab(t.ws, t.tab, [...t.chain, id]),
-    );
-  }
-
   String _agentName(String wsId, String tabId) =>
       _ws.workspaces
           .where((w) => w.id == wsId)
@@ -653,11 +566,6 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           .firstOrNull
           ?.name ??
       'agent';
-
-  void _selectAgentTab(String id) {
-    setState(_showAgent);
-    _ws.selectTab(id);
-  }
 
   /// The window is too narrow for the File and Git panel beside the
   /// conversation, so it is its rail and opens as the Files page.
@@ -673,8 +581,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
               _panel(
                 fullPage: true,
                 onOpenFull: (path, line) {
-                  // In a wide window the file is a tab under this page.
-                  if (_wide(context) || _inCard) Navigator.of(ctx).pop();
+                  // The file is a tab under this page.
+                  if (_inCard) Navigator.of(ctx).pop();
                   _openFull(path, line);
                 },
               ) ??
@@ -720,7 +628,6 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         .where((p) => p.tabs.any((t) => t.id == agent.tab))
         .firstOrNull;
     if (project == null) return;
-    setState(_showAgent);
     _setOpen(agent.ws, true);
     _ws.selectProject(agent.ws, project.id);
     _ws.selectTab(agent.tab);
@@ -1020,9 +927,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// project picks before its tab is.
   bool get _picking {
     final asked = widget.focus?.value;
-    return widget.chrome == AgentChrome.card &&
-        asked != null &&
-        !identical(asked, _picked);
+    return mounted && _inCard && asked != null && !identical(asked, _picked);
   }
 
   void _focusAsked() => unawaited(_showFocus());
@@ -1053,7 +958,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     if (!known()) {
       showToast(context, 'That is gone.', type: TuiToastType.warning);
       // The card stands for that one agent: no other is woken in its place.
-      if (widget.chrome == AgentChrome.card) {
+      if (_inCard) {
         _noWake.add('${_ws.selectedId}/${_ws.selectedTabId}');
       }
       _picked = asked;
@@ -1061,7 +966,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       if (asked.launch != null) asked.done?.call();
       return;
     }
-    setState(_showAgent);
+    setState(() {});
     if (asked.launch case final choice?) {
       // The card's tab standing in shows first, so that what is opened takes
       // its place. Until the choice is carried out nothing else is opened.
@@ -1108,7 +1013,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
     _setOpen(asked.workspace, true);
     final project = asked.project;
-    final card = widget.chrome == AgentChrome.card;
+    final card = _inCard;
     if (project == null) {
       _ws.selectWorkspace(asked.workspace);
     } else {
@@ -2318,7 +2223,6 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       unawaited(agentLayout.setTerminal(AgentTerminalSize.normal));
     }
     setState(() {
-      _showAgent();
       _phoneTerminal = false;
       _revealKey = '$wsId/$tabId';
       _revealUuid = uuid;
@@ -2396,31 +2300,6 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       showToast(context, 'Not stopped: no link to the agent just now.');
     }
   }
-
-  /// The agent whose name is being edited in place.
-  String? _renamingTab;
-
-  _TabNaming _naming_() => _TabNaming(
-    renamingId: _renamingTab,
-    start: (e) => setState(() => _renamingTab = e.tab.id),
-    dialog: _renameTabDialog,
-    commit: (e, name) {
-      setState(() => _renamingTab = null);
-      if (name != e.tab.name) {
-        unawaited(
-          _guard(() => _ws.renameTab(_ws.selected!.id, e.tab.id, name)),
-        );
-      }
-    },
-    cancel: () {
-      if (_renamingTab != null) setState(() => _renamingTab = null);
-    },
-    reset: _resetTabName,
-    idle: _idleDialog,
-    reload: (e) => _reloadDialog(_ws.selected!.id, e.tab.id),
-    outdated: (e) =>
-        _ws.infoOf(_ws.selected!.id, e.tab.id)?.needsReload ?? false,
-  );
 
   Future<void> _renameTabDialog(AgentEntryRef e) async {
     final wsId = _ws.selected!.id;
@@ -2569,12 +2448,6 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     _authRetried.remove('$wsId/$tabId');
     _authRetrying.remove('$wsId/$tabId');
     _chats.remove('$wsId/$tabId')?.dispose();
-    _dropSubTabs('$wsId/$tabId/');
-  }
-
-  void _dropSubTabs(String under) {
-    _subTabs.removeWhere((t) => t.key.startsWith(under));
-    if (_activeSub?.startsWith(under) ?? false) _activeSub = null;
   }
 
   void _dropChats(String wsId) {
@@ -2583,7 +2456,6 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       _holdTimers.remove(key)?.cancel();
       _chats.remove(key)?.dispose();
     }
-    _dropSubTabs('$wsId/');
   }
 
   /// Search: every agent of the host, the hits of [first] ahead of the rest.
@@ -2698,7 +2570,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
               _phoneHeader(p, ws, sel),
               if (widget.onReconnect != null && !widget.session.isConnected)
                 _reconnectBar(),
-              Expanded(child: _main(strip: false)),
+              Expanded(child: _main()),
               ?bar,
             ],
           ),
@@ -2828,7 +2700,6 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     ({AgentProject project, AgentTab tab})? sel,
   ) async {
     final open = ws != null && sel != null;
-    final naming = _naming_();
     TuiMenuItem<VoidCallback> item(
       String label,
       VoidCallback run, {
@@ -2863,11 +2734,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         logName: 'Agent wake hooks',
       ),
       if (open) ...[
-        item('Sleep when idle…', () => naming.idle(_refOf(sel))),
-        item('Rename…', () => naming.dialog(_refOf(sel))),
-        item('Reset to automatic name', () => naming.reset(_refOf(sel))),
-        if (naming.outdated(_refOf(sel)))
-          item('Reload agent…', () => naming.reload(_refOf(sel))),
+        item('Sleep when idle…', () => _idleDialog(_refOf(sel))),
+        item('Rename…', () => _renameTabDialog(_refOf(sel))),
+        item('Reset to automatic name', () => _resetTabName(_refOf(sel))),
+        if (_ws.infoOf(ws.id, sel.tab.id)?.needsReload ?? false)
+          item('Reload agent…', () => _reloadDialog(ws.id, sel.tab.id)),
         item(
           'Remove agent…',
           () => unawaited(_removeTab(ws, sel.tab)),
@@ -2898,7 +2769,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           return Flexible(
             child: ValueListenableBuilder(
               valueListenable: _tick,
-              builder: (_, _, _) => _rail(showAgents: false),
+              builder: (_, _, _) => _workspaceList(),
             ),
           );
         },
@@ -2998,42 +2869,19 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     agentNotices.look();
     final p = TermulThemeData.of(context).palette;
     if (_phone(context)) return _phoneScreen(p);
-    final wide =
-        MediaQuery.sizeOf(context).width >= AgentLayoutSetting.narrowBelow;
-    final side = wide && agentLayout.place == AgentTabsPlace.side;
-    final card = widget.chrome == AgentChrome.card;
     return Focus(
       autofocus: true,
       child: Scaffold(
         backgroundColor: p.bg,
-        drawer: card || wide
-            ? null
-            : Drawer(
-                backgroundColor: p.sidebar,
-                child: SafeArea(child: _rail(showAgents: false)),
-              ),
         // On a desktop the header is the title bar's own row, so nothing is
         // kept clear above it.
         body: SafeArea(
           top: !drawsInTitleBar,
           child: Column(
             children: [
-              if (!card) _header(wide),
               if (widget.onReconnect != null && !widget.session.isConnected)
                 _reconnectBar(),
-              Expanded(
-                child: card
-                    ? _main(strip: false)
-                    : wide
-                    ? Row(
-                        children: [
-                          SizedBox(width: 248, child: _rail(showAgents: side)),
-                          VerticalDivider(width: 1, color: p.border),
-                          Expanded(child: _main(strip: !side)),
-                        ],
-                      )
-                    : _main(strip: true),
-              ),
+              Expanded(child: _main()),
             ],
           ),
         ),
@@ -3078,232 +2926,10 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     );
   }
 
-  Widget _header(bool wide) {
-    final p = TermulThemeData.of(context).palette;
-    final agents = _ws.workspaces.fold<int>(0, (n, w) => n + w.allTabs.length);
-    // Compact: ~38 high, in the window's title row on a desktop, clear of the
-    // Mac's buttons at the left and the Windows and Linux ones at the right.
-    return ValueListenableBuilder(
-      valueListenable: titleBar,
-      builder: (context, measured, _) => _headerRow(wide, p, agents, measured),
-    );
-  }
-
-  Widget _headerRow(
-    bool wide,
-    TermulPalette p,
-    int agents,
-    ({double inset, double height}) measured,
-  ) {
-    final band = drawsInTitleBar
-        ? (drawsWindowButtons ? windowButtonsHeight : measured.height)
-        : 0.0;
-    final inset = drawsInTitleBar && !drawsWindowButtons ? measured.inset : 0.0;
-    final right = drawsWindowButtons ? WindowButtons.width : 0.0;
-    final height = band > 38 ? band : 38.0;
-    return Container(
-      key: const ValueKey('agent-header'),
-      height: height,
-      padding: EdgeInsets.fromLTRB(10 + inset, 0, 10 + right, 0),
-      decoration: BoxDecoration(
-        color: p.sidebar,
-        border: Border(bottom: BorderSide(color: p.border)),
-      ),
-      child: LayoutBuilder(
-        builder: (context, box) {
-          final local = widget.session.host.id == localHostId;
-          final status = local
-              ? 'This machine · ${agentsLabel(agents)}'
-              : '${widget.session.host.displayName} · SSH · '
-                    '${agentsLabel(agents)}';
-          final step = _headerStep(
-            context,
-            box.maxWidth,
-            status,
-            wide: wide,
-            local: local,
-          );
-          // The status and the actions are in the ⋮ menu.
-          final more = step > 1;
-          // A narrow window beside its own buttons: no name, no badge.
-          final tight = step > 2;
-          final host = TuiText(
-            widget.session.host.displayName,
-            tone: TuiTextTone.muted,
-            overflow: TextOverflow.ellipsis,
-          );
-          return Row(
-            children: [
-              if (!wide)
-                Builder(
-                  builder: (ctx) => IconButton(
-                    tooltip: 'Workspaces',
-                    visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.menu, size: 18),
-                    onPressed: () => Scaffold.of(ctx).openDrawer(),
-                  ),
-                ),
-              if (tight)
-                Expanded(child: host)
-              else ...[
-                const TuiText(appName, tone: TuiTextTone.green, bold: true),
-                const SizedBox(width: 12),
-                Flexible(child: host),
-                const SizedBox(width: 10),
-                const TuiBadge(label: 'AGENT MODE', tone: TuiTextTone.green),
-                const Spacer(),
-              ],
-              if (!wide)
-                IconButton(
-                  tooltip: 'Files',
-                  visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.folder_outlined, size: 18),
-                  onPressed: _ws.selectedTab == null ? null : _openFilesPage,
-                ),
-              if (!more)
-                IconButton(
-                  key: const ValueKey('agent-wake-hooks'),
-                  tooltip: 'Wake sleeping agents for other sessions\' messages',
-                  visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.alarm, size: 18),
-                  onPressed: () => unawaited(_wakeHooksDialog()),
-                ),
-              if (widget.onOpenTerminal != null && !more)
-                wide
-                    ? Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: TuiButton(
-                          key: const ValueKey('agent-ssh-terminal'),
-                          label: 'SSH terminal',
-                          variant: TuiButtonVariant.secondary,
-                          logName: 'Agent ssh terminal',
-                          onPressed: widget.onOpenTerminal,
-                        ),
-                      )
-                    : IconButton(
-                        key: const ValueKey('agent-ssh-terminal'),
-                        tooltip: 'SSH terminal',
-                        visualDensity: VisualDensity.compact,
-                        icon: const Icon(Icons.terminal, size: 18),
-                        onPressed: widget.onOpenTerminal,
-                      ),
-              if (wide && step == 0)
-                _SearchButton(
-                  shortcut: defaultTargetPlatform == TargetPlatform.macOS
-                      ? '⌘P'
-                      : 'Ctrl+P',
-                  onTap: () => unawaited(_palette()),
-                )
-              else
-                IconButton(
-                  tooltip: 'Search agents and conversations',
-                  visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.search, size: 18),
-                  onPressed: () => unawaited(_palette()),
-                ),
-              if (wide && !more) ...[
-                const SizedBox(width: 12),
-                TuiBadge(
-                  key: const ValueKey('agent-status-chip'),
-                  label: status,
-                  tone: TuiTextTone.muted,
-                ),
-              ],
-              if (wide && local) const OtherDevicesInfo(),
-              if (wide &&
-                  agentLayout.panel == AgentPanelState.closed &&
-                  _ws.selectedTab != null)
-                IconButton(
-                  key: const ValueKey('panel-reopen'),
-                  tooltip: 'Show the panel',
-                  visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.view_sidebar_outlined, size: 18),
-                  onPressed: _reopenPanel,
-                ),
-              if (more)
-                TuiMenuButton<String>(
-                  key: const ValueKey('agent-header-more'),
-                  tooltip: 'More',
-                  entries: [
-                    TuiMenuItem(value: 'status', label: status, enabled: false),
-                    const TuiMenuDivider(),
-                    const TuiMenuItem(
-                      value: 'wake',
-                      label: 'Wake sleeping agents…',
-                      logName: 'Agent wake hooks',
-                    ),
-                    if (widget.onOpenTerminal != null)
-                      const TuiMenuItem(
-                        value: 'ssh',
-                        label: 'SSH terminal',
-                        logName: 'Agent ssh terminal',
-                      ),
-                  ],
-                  onSelected: (value) => value == 'wake'
-                      ? unawaited(_wakeHooksDialog())
-                      : widget.onOpenTerminal?.call(),
-                ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-
-  /// How much of the top bar gives way so that it fits [width]: 0 nothing,
-  /// 1 the search field is its icon, 2 the status and the actions are in the
-  /// ⋮ menu too, 3 the app's name and the badge go as well. A narrow window
-  /// has no search field and no status chip, so it starts from icons alone.
-  int _headerStep(
-    BuildContext context,
-    double width,
-    String status, {
-    required bool wide,
-    required bool local,
-  }) {
-    final scaler = MediaQuery.textScalerOf(context);
-    double text(String s, double size) {
-      final painter = TextPainter(
-        text: TextSpan(
-          text: s,
-          style: TextStyle(
-            fontFamily: TermulFonts.mono,
-            fontSize: size,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-        textScaler: scaler,
-      )..layout();
-      final w = painter.width;
-      painter.dispose();
-      return w;
-    }
-
-    // The name, enough of the host to tell it by and the badge.
-    final name = text(appName, 13) + 12 + 80 + 10 + text('AGENT MODE', 10) + 14;
-    if (!wide) {
-      // Workspaces, Files and Search, each an icon.
-      const icons = 3 * 40.0;
-      final actions = 40.0 + (widget.onOpenTerminal == null ? 0 : 40);
-      if (name + icons + actions <= width) return 0;
-      return name + icons + 40 <= width ? 2 : 3;
-    }
-    // On this machine, the other devices' icon too.
-    final left = name + (local ? 24 : 0);
-    final actions =
-        40.0 +
-        (widget.onOpenTerminal == null ? 0 : text('SSH terminal', 13) + 40);
-    final chip = 12 + text(status, 10) + 14;
-    if (left + actions + _SearchButton.width + chip <= width) return 0;
-    return left + actions + 40 + chip <= width ? 1 : 2;
-  }
-
-  // The left column: workspaces, and below them the agents when the tabs
-  // are at the side.
-  Widget _rail({required bool showAgents}) {
-    final p = TermulThemeData.of(context).palette;
-    final workspaces = _WorkspaceSection(
+  /// The workspaces and their projects, in a phone's Workspaces sheet.
+  Widget _workspaceList() => ColoredBox(
+    color: TermulThemeData.of(context).palette.sidebar,
+    child: _WorkspaceSection(
       onThisMachine: widget.session.host.id == localHostId,
       ws: _ws,
       expanded: _expanded,
@@ -3321,55 +2947,15 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       onDatabaseAccess: widget.databases == null
           ? null
           : (w) => unawaited(showDbAccess(context, widget.databases!, w)),
-    );
-    if (!showAgents) {
-      return ColoredBox(color: p.sidebar, child: workspaces);
-    }
-    return ColoredBox(
-      color: p.sidebar,
-      child: LayoutBuilder(
-        builder: (context, box) {
-          final top = box.maxHeight * agentLayout.split;
-          return Column(
-            children: [
-              SizedBox(height: top, child: workspaces),
-              _SplitHandle(
-                onDrag: (dy) => agentLayout.drag((top + dy) / box.maxHeight),
-                onEnd: agentLayout.save,
-              ),
-              Expanded(
-                child: _AgentsSection(
-                  entries: _entries(),
-                  selectedId: _activeFile == null && _activeSub == null
-                      ? _ws.selectedTabId
-                      : null,
-                  showProject: _ws.selectedProjectId == null,
-                  statusOf: (e) => statusOf(_ws.selectedId!, e.tab.id),
-                  noteOf: (e) => noteOf(_ws.selectedId!, e.tab.id),
-                  onSelect: _selectAgentTab,
-                  onNew: _newAgent,
-                  onRemove: (e) => _removeTab(_ws.selected!, e.tab),
-                  naming: _naming_(),
-                  extra: [for (final f in _fileTabs) _fileChip(f, side: true)],
-                ),
-              ),
-            ],
-          );
-        },
-      ),
-    );
-  }
-
-  List<AgentEntryRef> _entries() => [
-    for (final v in _ws.visibleTabs) (project: v.project, tab: v.tab),
-  ];
+    ),
+  );
 
   /// The picked agent, with the card's sub-agent tabs stacked over it: each
   /// keeps its place, and the hidden conversation takes no typing.
-  Widget _main({required bool strip}) {
-    final body = _body(strip: strip);
+  Widget _main() {
+    final body = _body();
     final subs = widget.subTabs;
-    if (widget.chrome != AgentChrome.card || subs == null) return body;
+    if (subs == null) return body;
     final at = subs.shown == null ? 0 : subs.open.indexOf(subs.shown!) + 1;
     return IndexedStack(
       index: at,
@@ -3385,7 +2971,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     );
   }
 
-  Widget _body({required bool strip}) {
+  Widget _body() {
     final ws = _ws.selected;
     if (!_ws.loaded) {
       return const Center(
@@ -3472,77 +3058,19 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
               ),
             ),
           );
-    // 0 is the agent's conversation, then the file tabs, then the sub-agents'.
-    // The card has no header to hold the button that brings a closed panel
-    // back, so it lies on the conversation.
-    final shownView = widget.chrome == AgentChrome.card && !_phone(context)
-        ? _withPanelButton(agentView)
-        : agentView;
-    final fileAt = _activeFile == null
-        ? -1
-        : _fileTabs.indexWhere((t) => t.path == _activeFile);
-    final subAt = _subTabs.indexWhere((t) => t.key == _activeSub);
-    final shown = fileAt >= 0
-        ? fileAt + 1
-        : subAt >= 0
-        ? _fileTabs.length + subAt + 1
-        : 0;
-    final content = _fileTabs.isEmpty && _subTabs.isEmpty
-        ? shownView
-        : IndexedStack(
-            index: shown,
-            children: [
-              KeyedSubtree(key: const ValueKey('agent-view'), child: shownView),
-              for (final f in _fileTabs)
-                KeyedSubtree(
-                  key: ValueKey('file-${f.path}'),
-                  child: _editorFor(
-                    context,
-                    f.path,
-                    f.line,
-                    () => _closeFile(f.path),
-                  ),
-                ),
-              for (final t in _subTabs)
-                KeyedSubtree(
-                  key: ValueKey('subtab-${t.key}'),
-                  child: _subView(t),
-                ),
-            ],
-          );
+    // A window's tab has no header to hold the button that brings a closed
+    // panel back, so it lies on the conversation.
+    final content = _phone(context) ? agentView : _withPanelButton(agentView);
     final wide = _wide(context);
     // A project with no agent has its terminals too.
     final docked = sel?.project ?? _ws.selectedProject;
     if (docked != null) {
       _docks['${ws.id}/${docked.id}'] = (ws: ws, project: docked);
     }
-    final tabs = Column(
-      children: [
-        if (strip)
-          _TabStrip(
-            entries: _entries(),
-            selectedId: _activeFile == null && _activeSub == null
-                ? _ws.selectedTabId
-                : null,
-            showProject: _ws.selectedProjectId == null,
-            statusOf: (e) => statusOf(ws.id, e.tab.id),
-            noteOf: (e) => noteOf(ws.id, e.tab.id),
-            onSelect: _selectAgentTab,
-            onNew: _newAgent,
-            onRemove: (e) => _removeTab(ws, e.tab),
-            modelOf: (e) => e.tab.model,
-            naming: _naming_(),
-            extra: [
-              for (final f in _fileTabs) _fileChip(f, side: false),
-              for (final t in _subTabs) _subChip(t),
-            ],
-          ),
-        Expanded(child: _withTerminal(content, ws, sel, wide)),
-      ],
-    );
+    final conversation = _withTerminal(content, ws, sel, wide);
     if (!wide) {
       _panelFolded = false;
-      return tabs;
+      return conversation;
     }
     return LayoutBuilder(
       builder: (context, box) {
@@ -3550,10 +3078,10 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         _panelFolded = agentLayout.panelWidth > room;
         final panel = _panel(room: room);
         return panel == null
-            ? tabs
+            ? conversation
             : Row(
                 children: [
-                  Expanded(child: tabs),
+                  Expanded(child: conversation),
                   panel,
                 ],
               );
@@ -3761,146 +3289,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     );
   }
 
-  /// A file open in full, as a chip of the tab strip or a row of the side
-  /// list: a name, a file mark and a close.
-  /// A sub-agent's tab in the strip.
-  Widget _subChip(_SubTab t) {
-    final p = TermulThemeData.of(context).palette;
-    final selected = _activeSub == t.key;
-    final chat = _chats['${t.ws}/${t.tab}'];
-    final name = chat == null ? 'agent' : subNameOf(chat, t.chain.last);
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: 'Sub-agent $name',
-      child: InkWell(
-        key: ValueKey('sub-tab-${t.key}'),
-        onTap: () => setState(() {
-          _activeFile = null;
-          _activeSub = t.key;
-        }),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: BoxDecoration(
-            color: selected ? p.bg : null,
-            border: Border(
-              top: BorderSide(
-                color: selected ? p.green : Colors.transparent,
-                width: 2,
-              ),
-              right: BorderSide(color: p.border),
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.smart_toy_outlined, size: 13, color: p.muted),
-              const SizedBox(width: 6),
-              TuiText(name, size: 12),
-              IconButton(
-                tooltip: 'Close $name',
-                visualDensity: VisualDensity.compact,
-                iconSize: 13,
-                icon: const Icon(Icons.close),
-                onPressed: () => _closeSubTab(t.key),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _fileChip(_FileTab f, {required bool side}) {
-    final p = TermulThemeData.of(context).palette;
-    final selected = _activeFile == f.path;
-    return TuiContextMenuRegion<String>(
-      entries: const [TuiMenuItem(value: 'close', label: 'Close file')],
-      onSelected: (_) => _askThenCloseFile(f.path),
-      child: Semantics(
-        button: true,
-        selected: selected,
-        label: 'File ${f.name}',
-        child: InkWell(
-          key: ValueKey('file-tab-${f.path}'),
-          onTap: () => setState(() => _activeFile = f.path),
-          child: Container(
-            padding: EdgeInsets.symmetric(
-              horizontal: side ? 10 : 12,
-              vertical: side ? 6 : 0,
-            ),
-            decoration: BoxDecoration(
-              color: selected ? (side ? p.selection : p.bg) : null,
-              border: side
-                  ? Border(
-                      left: BorderSide(
-                        color: selected ? p.green : Colors.transparent,
-                        width: 3,
-                      ),
-                    )
-                  : Border(
-                      top: BorderSide(
-                        color: selected ? p.green : Colors.transparent,
-                        width: 2,
-                      ),
-                      right: BorderSide(color: p.border),
-                    ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.description_outlined, size: 13, color: p.muted),
-                const SizedBox(width: 6),
-                if (side)
-                  Expanded(
-                    child: TuiText(f.name, overflow: TextOverflow.ellipsis),
-                  )
-                else
-                  TuiText(f.name),
-                IconButton(
-                  tooltip: 'Close ${f.name}',
-                  visualDensity: VisualDensity.compact,
-                  iconSize: 13,
-                  icon: const Icon(Icons.close),
-                  onPressed: () => _askThenCloseFile(f.path),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _defaultTabView(BuildContext context, AgentTabContext tab) =>
       AgentTabView(tabContext: tab);
 }
 
-/// The + of the agent list, with the key that does the same.
-String get newAgentTooltip =>
-    'New agent (${defaultTargetPlatform == TargetPlatform.macOS ? '⌘T' : 'Ctrl+T'})';
-
 typedef AgentEntryRef = ({AgentProject project, AgentTab tab});
-
-String? _noNote(AgentEntryRef _) => null;
-
-String _glyph(AgentTabStatus s) => switch (s) {
-  AgentTabStatus.working => '◐',
-  AgentTabStatus.running => '●',
-  AgentTabStatus.sleeping => '☾',
-  AgentTabStatus.waking => '◌',
-  AgentTabStatus.exited => '×',
-  AgentTabStatus.notStarted => '○',
-};
-
-TuiTextTone _tone(AgentTabStatus s) => switch (s) {
-  AgentTabStatus.working => TuiTextTone.yellow,
-  AgentTabStatus.running => TuiTextTone.green,
-  AgentTabStatus.sleeping => TuiTextTone.dim,
-  AgentTabStatus.waking => TuiTextTone.yellow,
-  AgentTabStatus.exited => TuiTextTone.red,
-  AgentTabStatus.notStarted => TuiTextTone.dim,
-};
 
 String _word(AgentTabStatus s) => switch (s) {
   AgentTabStatus.working => 'working',
@@ -3930,375 +3323,6 @@ PhoneTab agentPill(String name, VoidCallback onClose, {Listenable? changes}) =>
       onClose: onClose,
     );
 
-/// What the tab strip and the agents list do to an agent's name: the menu's
-/// Rename… (a dialog, also what a phone's long press reaches), a double-click
-/// that edits it in place, and Reset to automatic name.
-class _TabNaming {
-  const _TabNaming({
-    required this.renamingId,
-    required this.start,
-    required this.dialog,
-    required this.commit,
-    required this.cancel,
-    required this.reset,
-    required this.idle,
-    required this.reload,
-    required this.outdated,
-  });
-
-  /// The agent whose name is being edited in place, if any.
-  final String? renamingId;
-  final void Function(AgentEntryRef) start;
-  final void Function(AgentEntryRef) dialog;
-  final void Function(AgentEntryRef, String) commit;
-  final VoidCallback cancel;
-  final void Function(AgentEntryRef) reset;
-  final void Function(AgentEntryRef) idle;
-
-  /// Stops an agent whose helper is out of date and starts it again, offered
-  /// only for one that is.
-  final void Function(AgentEntryRef) reload;
-  final bool Function(AgentEntryRef) outdated;
-
-  List<TuiMenuEntry<String>> menu(AgentEntryRef e) => [
-    const TuiMenuItem(value: 'rename', label: 'Rename…'),
-    const TuiMenuItem(value: 'reset', label: 'Reset to automatic name'),
-    const TuiMenuItem(value: 'idle', label: 'Sleep when idle…'),
-    if (outdated(e)) const TuiMenuItem(value: 'reload', label: 'Reload agent…'),
-    const TuiMenuItem(
-      value: 'remove',
-      label: 'Remove agent…',
-      destructive: true,
-    ),
-  ];
-
-  void select(String v, AgentEntryRef e, VoidCallback remove) {
-    switch (v) {
-      case 'rename':
-        dialog(e);
-      case 'reset':
-        reset(e);
-      case 'idle':
-        idle(e);
-      case 'reload':
-        reload(e);
-      default:
-        remove();
-    }
-  }
-}
-
-/// Calls [onDouble] on a second click within 300 ms, and leaves the first
-/// click to [child] at once (an InkWell's own double-tap would hold it back).
-class _DoubleClick extends StatefulWidget {
-  const _DoubleClick({required this.child, required this.onDouble});
-
-  final Widget child;
-  final VoidCallback onDouble;
-
-  @override
-  State<_DoubleClick> createState() => _DoubleClickState();
-}
-
-class _DoubleClickState extends State<_DoubleClick> {
-  Timer? _window;
-
-  @override
-  void dispose() {
-    _window?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => Listener(
-    behavior: HitTestBehavior.translucent,
-    onPointerUp: (e) {
-      if (_window?.isActive ?? false) {
-        _window!.cancel();
-        _window = null;
-        widget.onDouble();
-      } else {
-        _window = Timer(const Duration(milliseconds: 300), () {});
-      }
-    },
-    child: widget.child,
-  );
-}
-
-/// A name edited where it is shown: Enter saves, Escape cancels, an empty
-/// name cancels, and leaving the field cancels too.
-class _InlineName extends StatefulWidget {
-  const _InlineName({
-    required this.initial,
-    required this.onDone,
-    required this.onCancel,
-  });
-
-  final String initial;
-  final ValueChanged<String> onDone;
-  final VoidCallback onCancel;
-
-  @override
-  State<_InlineName> createState() => _InlineNameState();
-}
-
-class _InlineNameState extends State<_InlineName> {
-  late final _controller = TextEditingController(text: widget.initial)
-    ..selection = TextSelection(
-      baseOffset: 0,
-      extentOffset: widget.initial.length,
-    );
-  final _focus = FocusNode();
-  var _finished = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _focus.addListener(() {
-      if (!_focus.hasFocus) _finish(null);
-    });
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    _focus.dispose();
-    super.dispose();
-  }
-
-  void _finish(String? name) {
-    if (_finished) return;
-    _finished = true;
-    final v = name?.trim() ?? '';
-    // After the frame: leaving the field must not rebuild a tree mid-focus.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (v.isEmpty) {
-        widget.onCancel();
-      } else {
-        widget.onDone(v);
-      }
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    return SizedBox(
-      width: 160,
-      child: Focus(
-        onKeyEvent: (node, event) {
-          if (event is KeyDownEvent &&
-              event.logicalKey == LogicalKeyboardKey.escape) {
-            _finish(null);
-            return KeyEventResult.handled;
-          }
-          return KeyEventResult.ignored;
-        },
-        child: TextField(
-          key: const ValueKey('agent-rename-field'),
-          controller: _controller,
-          focusNode: _focus,
-          autofocus: true,
-          maxLength: 64,
-          style: TextStyle(color: p.text, fontSize: 13),
-          decoration: const InputDecoration(
-            isDense: true,
-            counterText: '',
-            contentPadding: EdgeInsets.symmetric(vertical: 4),
-          ),
-          onSubmitted: _finish,
-        ),
-      ),
-    );
-  }
-}
-
-// ---- the tab strip ----------------------------------------------------------
-
-class _TabStrip extends StatelessWidget {
-  const _TabStrip({
-    required this.entries,
-    required this.selectedId,
-    required this.showProject,
-    required this.statusOf,
-    required this.onSelect,
-    required this.onNew,
-    required this.onRemove,
-    required this.modelOf,
-    required this.naming,
-    this.noteOf = _noNote,
-    this.extra = const [],
-  });
-
-  final String? Function(AgentEntryRef) noteOf;
-
-  final _TabNaming naming;
-
-  /// More chips after the agents': the files open in full.
-  final List<Widget> extra;
-
-  final List<AgentEntryRef> entries;
-  final String? selectedId;
-  final bool showProject;
-  final AgentTabStatus Function(AgentEntryRef) statusOf;
-  final ValueChanged<String> onSelect;
-  final VoidCallback onNew;
-  final void Function(AgentEntryRef) onRemove;
-  final String? Function(AgentEntryRef) modelOf;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    return Container(
-      height: 40,
-      decoration: BoxDecoration(
-        color: p.sidebar,
-        border: Border(bottom: BorderSide(color: p.border)),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              children: [
-                for (final e in entries)
-                  _TabChip(
-                    key: ValueKey('agent-tab-${e.tab.id}'),
-                    label: showProject
-                        ? '${e.project.name} · ${e.tab.name}'
-                        : e.tab.name,
-                    model: modelOf(e),
-                    status: statusOf(e),
-                    note: noteOf(e),
-                    selected: e.tab.id == selectedId,
-                    onTap: () => onSelect(e.tab.id),
-                    onRemove: () => onRemove(e),
-                    entry: e,
-                    naming: naming,
-                  ),
-                ...extra,
-                // Right of the last tab, as a browser puts it.
-                IconButton(
-                  key: const ValueKey('agent-new'),
-                  tooltip: newAgentTooltip,
-                  visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.add, size: 18),
-                  onPressed: onNew,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _TabChip extends StatelessWidget {
-  const _TabChip({
-    super.key,
-    required this.label,
-    required this.model,
-    required this.status,
-    required this.selected,
-    required this.onTap,
-    required this.onRemove,
-    required this.entry,
-    required this.naming,
-    this.note,
-  });
-
-  /// Under a running agent: when it sleeps, what holds it, or that it never
-  /// does; of any agent, that its helper is older.
-  final String? note;
-
-  final AgentEntryRef entry;
-  final _TabNaming naming;
-  final String label;
-  final String? model;
-  final AgentTabStatus status;
-  final bool selected;
-  final VoidCallback onTap;
-  final VoidCallback onRemove;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    final renaming = naming.renamingId == entry.tab.id;
-    return TuiContextMenuRegion<String>(
-      entries: naming.menu(entry),
-      onSelected: (v) => naming.select(v, entry, onRemove),
-      child: Semantics(
-        button: true,
-        selected: selected,
-        label: '$label, ${_word(status)}',
-        child: _DoubleClick(
-          onDouble: () => naming.start(entry),
-          child: InkWell(
-            onTap: onTap,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              decoration: BoxDecoration(
-                color: selected ? p.bg : null,
-                border: Border(
-                  top: BorderSide(
-                    color: selected ? p.green : Colors.transparent,
-                    width: 2,
-                  ),
-                  right: BorderSide(color: p.border),
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TuiText(_glyph(status), tone: _tone(status), size: 12),
-                  const SizedBox(width: 8),
-                  if (renaming)
-                    _InlineName(
-                      initial: entry.tab.name,
-                      onDone: (v) => naming.commit(entry, v),
-                      onCancel: naming.cancel,
-                    )
-                  else
-                    TuiText(
-                      label,
-                      tone: status == AgentTabStatus.sleeping
-                          ? TuiTextTone.muted
-                          : TuiTextTone.normal,
-                    ),
-                  if (model != null) ...[
-                    const SizedBox(width: 6),
-                    TuiText(model!, tone: TuiTextTone.muted, size: 10),
-                  ],
-                  if (status == AgentTabStatus.working ||
-                      status == AgentTabStatus.waking ||
-                      status == AgentTabStatus.sleeping &&
-                          (note == null || note == oldHelperNote)) ...[
-                    const SizedBox(width: 6),
-                    TuiText(_word(status), tone: _tone(status), size: 10),
-                  ],
-                  if (note == oldHelperNote) ...[
-                    const SizedBox(width: 6),
-                    Tooltip(
-                      message: oldHelperNote,
-                      child: Icon(Icons.info_outline, size: 12, color: p.dim),
-                    ),
-                  ] else if (note != null) ...[
-                    const SizedBox(width: 6),
-                    TuiText(note!, tone: TuiTextTone.muted, size: 10),
-                  ],
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-// ---- the rail's two sections ------------------------------------------------
-
 class _SectionHeader extends StatelessWidget {
   const _SectionHeader(this.text);
   final String text;
@@ -4314,78 +3338,6 @@ class _SectionHeader extends StatelessWidget {
   );
 }
 
-class _SplitHandle extends StatelessWidget {
-  const _SplitHandle({required this.onDrag, required this.onEnd});
-  final void Function(double dy) onDrag;
-  final VoidCallback onEnd;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    return MouseRegion(
-      cursor: SystemMouseCursors.resizeRow,
-      child: GestureDetector(
-        key: const ValueKey('agent-split-handle'),
-        behavior: HitTestBehavior.opaque,
-        onVerticalDragUpdate: (d) => onDrag(d.delta.dy),
-        onVerticalDragEnd: (_) => onEnd(),
-        child: SizedBox(
-          height: 9,
-          child: Center(child: Container(height: 1, color: p.border)),
-        ),
-      ),
-    );
-  }
-}
-
-/// The search as a field-like button: what it searches and how to reach it.
-class _SearchButton extends StatelessWidget {
-  const _SearchButton({required this.shortcut, required this.onTap});
-
-  final String shortcut;
-  final VoidCallback onTap;
-
-  static const width = 320.0;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    return Tooltip(
-      message: 'Search agents and conversations',
-      child: InkWell(
-        key: const ValueKey('agent-search'),
-        onTap: onTap,
-        child: Container(
-          width: width,
-          height: 26,
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          decoration: BoxDecoration(
-            border: Border.all(color: p.border),
-            color: p.bg,
-          ),
-          child: Row(
-            children: [
-              const Icon(Icons.search, size: 14),
-              const SizedBox(width: 6),
-              const Expanded(
-                child: TuiText(
-                  'Search agents and conversations…',
-                  tone: TuiTextTone.muted,
-                  size: 11,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              TuiText(shortcut, tone: TuiTextTone.dim, size: 11),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// A row that takes the focus when it is pressed, so the keys that follow
-/// (← and →) go to it, and tells them to its [onKeyEvent].
 class _RowFocus extends StatefulWidget {
   const _RowFocus({required this.onKeyEvent, required this.child});
   final KeyEventResult Function(FocusNode node, KeyEvent event) onKeyEvent;
@@ -4724,174 +3676,4 @@ class _WorkspaceSection extends StatelessWidget {
       ),
     );
   }
-}
-
-class _AgentsSection extends StatelessWidget {
-  const _AgentsSection({
-    required this.entries,
-    required this.selectedId,
-    required this.showProject,
-    required this.statusOf,
-    required this.onSelect,
-    required this.onNew,
-    required this.onRemove,
-    required this.naming,
-    this.noteOf = _noNote,
-    this.extra = const [],
-  });
-
-  final String? Function(AgentEntryRef) noteOf;
-
-  final _TabNaming naming;
-
-  /// More rows after the agents': the files open in full.
-  final List<Widget> extra;
-
-  final List<AgentEntryRef> entries;
-  final String? selectedId;
-  final bool showProject;
-  final AgentTabStatus Function(AgentEntryRef) statusOf;
-  final ValueChanged<String> onSelect;
-  final VoidCallback onNew;
-  final void Function(AgentEntryRef) onRemove;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const _SectionHeader('AGENTS'),
-        Expanded(
-          child: ListView(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            children: [
-              for (final e in entries)
-                Builder(
-                  builder: (context) {
-                    final status = statusOf(e);
-                    final note = noteOf(e);
-                    final selected = e.tab.id == selectedId;
-                    final label = showProject
-                        ? '${e.project.name} · ${e.tab.name}'
-                        : e.tab.name;
-                    final renaming = naming.renamingId == e.tab.id;
-                    return TuiContextMenuRegion<String>(
-                      entries: naming.menu(e),
-                      onSelected: (v) => naming.select(v, e, () => onRemove(e)),
-                      child: Semantics(
-                        button: true,
-                        selected: selected,
-                        label: '$label, ${_word(status)}',
-                        child: _DoubleClick(
-                          onDouble: () => naming.start(e),
-                          child: InkWell(
-                            key: ValueKey('agent-tab-${e.tab.id}'),
-                            onTap: () => onSelect(e.tab.id),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 8,
-                              ),
-                              decoration: BoxDecoration(
-                                color: selected ? p.selection : null,
-                                border: Border(
-                                  left: BorderSide(
-                                    color: selected
-                                        ? p.green
-                                        : Colors.transparent,
-                                    width: 3,
-                                  ),
-                                ),
-                              ),
-                              child: Row(
-                                children: [
-                                  TuiText(
-                                    _glyph(status),
-                                    tone: _tone(status),
-                                    size: 12,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        if (renaming)
-                                          _InlineName(
-                                            initial: e.tab.name,
-                                            onDone: (v) => naming.commit(e, v),
-                                            onCancel: naming.cancel,
-                                          )
-                                        else
-                                          TuiText(
-                                            label,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        // Under the name: it can be longer
-                                        // than what is beside one.
-                                        if (note != null)
-                                          TuiText(
-                                            note,
-                                            tone: TuiTextTone.muted,
-                                            size: 10,
-                                            maxLines: note == oldHelperNote
-                                                ? 2
-                                                : 1,
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                                  if (status != AgentTabStatus.running)
-                                    TuiText(
-                                      _word(status),
-                                      tone: _tone(status),
-                                      size: 10,
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ...extra,
-              // At the end of the list, where the next one goes.
-              Align(
-                alignment: Alignment.centerLeft,
-                child: IconButton(
-                  key: const ValueKey('agent-new'),
-                  tooltip: newAgentTooltip,
-                  visualDensity: VisualDensity.compact,
-                  icon: const Icon(Icons.add, size: 16),
-                  onPressed: onNew,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// A file opened in full beside the agents.
-/// A sub-agent in a tab: its agent, and the sub-agents down to it.
-class _SubTab {
-  _SubTab(this.ws, this.tab, this.chain);
-  final String ws;
-  final String tab;
-  final List<String> chain;
-
-  String get key => '$ws/$tab/${chain.last}';
-}
-
-class _FileTab {
-  _FileTab(this.path, this.line);
-  final String path;
-  int? line;
-  String get name => path.split('/').last;
 }

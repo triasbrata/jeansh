@@ -344,25 +344,4 @@ void main() {
     expect(h.commands.where((c) => c.contains('--via')).length, before);
     await _end(tester);
   });
-
-  testWidgets('the top bar has an SSH terminal button when the window can open '
-      'one, and it does', (tester) async {
-    final h = _Harness();
-    var opened = 0;
-    h.onOpenTerminal = () => opened++;
-    await _pump(tester, h);
-    await tester.tap(_key('agent-ssh-terminal'));
-    await tester.pump();
-    expect(opened, 1);
-    await _end(tester);
-  });
-
-  testWidgets('with no way to open one there is no SSH terminal button', (
-    tester,
-  ) async {
-    final h = _Harness();
-    await _pump(tester, h);
-    expect(_key('agent-ssh-terminal'), findsNothing);
-    await _end(tester);
-  });
 }

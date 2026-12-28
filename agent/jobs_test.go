@@ -175,12 +175,14 @@ func TestJobsMatrix(t *testing.T) {
 // and takes exactly one turn about it.
 func TestJobEndingWakesASleepingAgent(t *testing.T) {
 	r := jobRig(t)
-	sid := r.start("w", "t", "--idle", "400ms")
+	// The idle time is set once the job runs, so no sleep can come before it.
+	sid := r.start("w", "t", "--idle", "0")
 	a := r.attach("A")
 	a.user("JOB 6000 build 0")
 	startedJob(a)
 	j := r.theJob("w", "t")
 	cpid := r.claudePid("w", "t")
+	r.setIdle("w", "t", "400ms")
 	a.mustWait("sleeps with the job running", relayIs("sleeping"))
 	waitFor(t, "claude gone", 5*time.Second, func() bool { return !pidAlive(cpid) })
 	time.Sleep(1200 * time.Millisecond)
@@ -278,7 +280,7 @@ func TestRestartStillWaitsForAJob(t *testing.T) {
 // The prefix not applying is said, and the task holds the agent as before.
 func TestBackgroundTaskWithNoJobIsSaidSo(t *testing.T) {
 	r := jobRig(t, "JEANSH_AGENT_UNWRAPPED_AFTER=300ms")
-	r.start("w", "t", "--idle", "400ms")
+	r.start("w", "t", "--idle", "0")
 	a := r.attach("A")
 	// BG is a task the fake runs with no shell at all.
 	a.user("BG 3 inner")
@@ -293,7 +295,9 @@ func TestBackgroundTaskWithNoJobIsSaidSo(t *testing.T) {
 		row, _ := l[0].(map[string]any)
 		return row["state"] == "unwrapped"
 	})
-	if a.count(relayIs("sleeping")) != 0 {
+	r.setIdle("w", "t", "400ms")
+	time.Sleep(time.Second) // past the idle time, the task still running
+	if a.count(relayIs("sleeping")) != 0 || r.agentState("w", "t") != "running" {
 		t.Error("slept over a task claude runs itself")
 	}
 }

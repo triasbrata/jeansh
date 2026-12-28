@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"sync"
 )
@@ -19,6 +20,12 @@ import (
 //
 // A message with a uuid sent while a HANG waits is queued, as the real CLI
 // does: `command_lifecycle` says `queued`, then `started` once the turn ends.
+//
+// An interrupt with `send_now` (2.1.358, capability interrupt_send_now_v1) does
+// the same only when a message waits (the one `message_uuid` names, else any):
+// the queue runs in its order, background sub-agents are left alone, and the
+// answer says "stopped"; with none waiting it does nothing and says
+// "nothing_waiting".
 
 type waitingTurn struct {
 	askID string
@@ -30,8 +37,13 @@ var (
 	waiting    []*waitingTurn
 	stopDeaf   bool
 	stopRefuse bool
-	queuedMsgs []func()
+	queuedMsgs []queuedMsg
 )
+
+type queuedMsg struct {
+	uuid string
+	run  func()
+}
 
 func lifecycle(uuid, state string) {
 	emit(map[string]any{"type": "command_lifecycle", "command_uuid": uuid, "state": state, "session_id": sid})
@@ -45,10 +57,10 @@ func queueBehind(uuid string, run func()) bool {
 		return false
 	}
 	lifecycle(uuid, "queued")
-	queuedMsgs = append(queuedMsgs, func() {
+	queuedMsgs = append(queuedMsgs, queuedMsg{uuid, func() {
 		lifecycle(uuid, "started")
 		run()
-	})
+	}})
 	return true
 }
 
@@ -57,8 +69,8 @@ func startQueued() {
 	next := queuedMsgs
 	queuedMsgs = nil
 	stopMu.Unlock()
-	for _, run := range next {
-		run()
+	for _, m := range next {
+		m.run()
 	}
 }
 
@@ -83,7 +95,7 @@ func answered(t *waitingTurn) {
 	}
 }
 
-func interrupt(requestID string) {
+func interrupt(requestID string, sendNow bool, messageUUID string) {
 	stopMu.Lock()
 	if stopDeaf {
 		stopMu.Unlock()
@@ -95,17 +107,35 @@ func interrupt(requestID string) {
 			"subtype": "error", "request_id": requestID, "error": "cannot interrupt now"}})
 		return
 	}
+	named := func(m queuedMsg) bool { return messageUUID == "" || m.uuid == messageUUID }
+	if sendNow && !slices.ContainsFunc(queuedMsgs, named) {
+		stopMu.Unlock()
+		emit(map[string]any{"type": "control_response", "response": map[string]any{
+			"subtype": "success", "request_id": requestID,
+			"response": map[string]any{"still_queued": []any{}, "send_now": "nothing_waiting"}}})
+		return
+	}
 	turns := waiting
 	waiting = nil
+	still := []any{}
+	for _, m := range queuedMsgs {
+		still = append(still, m.uuid)
+	}
 	stopMu.Unlock()
+	answer := map[string]any{"still_queued": still}
+	if sendNow {
+		answer["send_now"] = "stopped"
+	}
 	for _, t := range turns {
 		if t.askID != "" {
 			emit(map[string]any{"type": "control_cancel_request", "request_id": t.askID})
 		}
 	}
 	emit(map[string]any{"type": "control_response", "response": map[string]any{
-		"subtype": "success", "request_id": requestID, "response": map[string]any{"still_queued": []any{}}}})
-	bgStopAgents()
+		"subtype": "success", "request_id": requestID, "response": answer}})
+	if !sendNow {
+		bgStopAgents()
+	}
 	for _, t := range turns {
 		close(t.abort)
 	}

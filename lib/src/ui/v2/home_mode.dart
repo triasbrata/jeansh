@@ -11,7 +11,6 @@ import '../../models/host_profile.dart';
 import '../../platform.dart';
 import '../../session/local_transport.dart' show localHostId;
 import '../../session/session_manager.dart';
-import '../agent_window.dart' show OtherDevicesInfo;
 import '../right_click.dart';
 import '../tabs_shell.dart';
 import '../termul/termul_theme.dart';
@@ -714,13 +713,22 @@ List<TuiMenuItem<VoidCallback>> machineActions(
     ),
 ];
 
+/// What this machine tells about reaching its workspaces from a phone or
+/// another computer: they live where a server's do, so an ordinary SSH host
+/// with Agent mode opens them live. Jeansh turns none of it on.
+const _reachSteps = [
+  'Turn on Remote Login (macOS), sshd (Linux) or OpenSSH Server (Windows).',
+  'Add this machine as a host, with Agent mode on.',
+  'Open it from the other device.',
+];
+
 Future<void> _reach(BuildContext context) => showDialog<void>(
   context: context,
   builder: (ctx) => TuiDialog(
     title: 'Open from other devices',
     message: [
-      for (var i = 0; i < OtherDevicesInfo.steps.length; i++)
-        '${i + 1}. ${OtherDevicesInfo.steps[i]}',
+      for (var i = 0; i < _reachSteps.length; i++)
+        '${i + 1}. ${_reachSteps[i]}',
       '$appName does not turn it on.',
     ].join('\n'),
     actions: [
