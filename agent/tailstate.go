@@ -291,6 +291,10 @@ func (t *tailState) relay(kind, at string, ev json.RawMessage) {
 				t.settings[k] = *v
 			}
 		}
+		// The default names no model: the one Claude named before is not it.
+		if e.Model != nil && *e.Model == "default" {
+			t.model = ""
+		}
 	}
 }
 

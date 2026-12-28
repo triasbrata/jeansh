@@ -183,6 +183,40 @@ void main() {
     chat.dispose();
   });
 
+  test('a pick of the default names no model until a turn does, live or '
+      'from the state of a tail', () async {
+    Map<String, dynamic> init(String model) => {
+      'type': 'system',
+      'subtype': 'init',
+      'model': model,
+    };
+    final (chat, attach, _) = await _open();
+    attach.ev(init('claude-opus-5-5'));
+    attach.logged('settings_changed', {'model': 'default'});
+    await attach.flush();
+    expect(chat.modelId, 'default');
+    attach.ev(init('claude-sonnet-5-6'));
+    await attach.flush();
+    expect(chat.modelId, 'claude-sonnet-5-6');
+    expect(chat.modelAlias, 'default');
+
+    // The banner of a tail keeps the pick and leaves the old model out.
+    attach.relay('state', {
+      'init': init('claude-opus-5-5'),
+      'settings': {'model': 'default'},
+    });
+    await attach.flush();
+    expect(chat.modelId, 'default');
+    attach.relay('state', {
+      'init': init('claude-opus-5-5'),
+      'settings': {'model': 'default'},
+      'model': 'claude-sonnet-5-6',
+    });
+    await attach.flush();
+    expect(chat.modelId, 'claude-sonnet-5-6');
+    chat.dispose();
+  });
+
   test('cancelling says which item, or none for all', () async {
     final (chat, attach, _) = await _open();
     final before = attach.written.length;

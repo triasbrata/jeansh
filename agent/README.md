@@ -123,7 +123,8 @@ With `--tail BYTES`, when nothing has been read (`--from 0`), the log is
 longer than BYTES and the session's history index is there, `attached` has
 `"tail": true`, no `gap` is sent, and the replay holds only the log's last
 BYTES, after one `state` banner saying what still holds of the part left out:
-`working`, `not_signed_in`, `bg_refused`, `sleep`, `model`, `settings` (changed
+`working`, `not_signed_in`, `bg_refused`, `sleep`, `model` (the last Claude
+named, left out after a pick of `default` until it names one), `settings` (changed
 since Claude last said), `open` (asks waiting and messages said mid-turn not
 yet read, in the log's order), `bg` and `calls` (background tasks and the
 Agent calls behind them), `usage`, and the `started`, `init`, `status`,
