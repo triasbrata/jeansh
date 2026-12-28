@@ -166,7 +166,13 @@ void main() {
       await tester.tap(find.byTooltip('Save'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Hosts'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(HostsPage),
+          matching: find.text('Home'),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('Databases'), findsOneWidget);
       expect(card, findsOneWidget);
       expect(find.text('PostgreSQL · ann@localhost:5432/shop'), findsOneWidget);

@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
+import 'package:sshbox/src/agent/agent_ensure.dart';
 import 'package:sshbox/src/agent/agent_focus.dart';
 import 'package:sshbox/src/agent/agent_wake_hooks.dart';
 import 'package:sshbox/src/agent/agent_install.dart';
@@ -20,17 +21,22 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/local_transport.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/termul/termul_palette.dart';
+import 'package:sshbox/src/ui/termul/termul_theme.dart';
 import 'package:sshbox/src/ui/termul/tui_button.dart';
 import 'package:sshbox/src/ui/chat_page.dart' show FolderPicker;
 import 'package:sshbox/src/ui/file_editor_page.dart';
+import 'package:sshbox/src/ui/host_edit_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/v2/right_panel.dart';
 import 'package:sshbox/src/ui/v2/no_workspace.dart';
 import 'package:sshbox/src/ui/v2/files_body.dart';
 import 'package:sshbox/src/ui/v2/files_mode.dart';
+import 'package:sshbox/src/ui/v2/home_list.dart';
 import 'package:sshbox/src/ui/v2/home_mode.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
 import 'package:sshbox/src/ui/v2/machine_picker.dart';
+import 'package:sshbox/src/ui/v2/profile_bar.dart';
 import 'package:sshbox/src/ui/v2/palette.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
@@ -221,32 +227,63 @@ class _Rig {
   Completer<void>? gate;
   SidebarFileActions? actions;
 
+  /// A host with no jeansh-agent: connecting asks to install it first, in a
+  /// dialog, or in the setup card where one is up.
+  bool asks = false;
+
   _Box get box => boxes['mine']!;
 
   HomeStore newStore() => HomeStore(
     connect: (context, host) async {
-      connects.add(host.id);
-      await gate?.future;
-      if (!reachable) return null;
-      final box = boxes[host.id]!;
-      box.closed = false;
-      box.up = true;
-      return HomeLink(
-        run: box.run,
-        changes: box,
-        isConnected: () => box.up,
-        close: () => box.closed = true,
-        device: 'here',
-        tmux: tmux,
-        browser: browser,
-        commands: box.lines,
-      );
+      if (asks &&
+          await askAgentInstall(
+                context,
+                hostName: host.displayName,
+                target: AgentTarget.linuxAmd64,
+                size: null,
+              ) !=
+              true) {
+        return null;
+      }
+      return _link(host);
+    },
+    connectUi: (context, host, ui) async {
+      if (asks &&
+          !await ui.ask(
+            hostName: host.displayName,
+            target: AgentTarget.linuxAmd64,
+            size: null,
+          )) {
+        return null;
+      }
+      return _link(host);
     },
   );
 
+  Future<HomeLink?> _link(HostProfile host) async {
+    connects.add(host.id);
+    await gate?.future;
+    if (!reachable) return null;
+    final box = boxes[host.id]!;
+    box.closed = false;
+    box.up = true;
+    return HomeLink(
+      run: box.run,
+      changes: box,
+      isConnected: () => box.up,
+      close: () => box.closed = true,
+      device: 'here',
+      tmux: tmux,
+      browser: browser,
+      commands: box.lines,
+    );
+  }
+
   late HomeStore home = newStore();
 
-  Future<void> show(WidgetTester tester) async {
+  /// The window, its sidebar on the machine rather than on Home unless
+  /// [atHome].
+  Future<void> show(WidgetTester tester, {bool atHome = false}) async {
     await tester.pumpWidget(
       MaterialApp(
         home: V2Shell(
@@ -274,6 +311,7 @@ class _Rig {
         ),
       ),
     );
+    if (!atHome) controller.showPlace();
     await _settle(tester);
   }
 
@@ -291,6 +329,7 @@ Future<_Rig> _open(
   Map<String, Object> prefs = const {},
   void Function(_Rig rig)? before,
   bool agent = true,
+  bool atHome = false,
 }) async {
   tester.view.physicalSize = const Size(1200, 1100);
   tester.view.devicePixelRatio = 1;
@@ -313,7 +352,7 @@ Future<_Rig> _open(
     await rig.repository.upsert(host);
   }
   before?.call(rig);
-  await rig.show(tester);
+  await rig.show(tester, atHome: atHome);
   return rig;
 }
 
@@ -405,7 +444,10 @@ void _shop(_Rig rig) {
 
 /// The sidebar's field, saying [words].
 Finder _at(String words) => find.byWidgetPredicate(
-  (w) => w is PlaceField && [w.machine, ?w.workspace].join(' › ') == words,
+  (w) =>
+      w is PlaceField &&
+      !w.atHome &&
+      [w.machine, ?w.workspace].join(' › ') == words,
   description: 'field $words',
 );
 
@@ -428,7 +470,255 @@ Future<void> _fieldMenu(WidgetTester tester) async {
   await _settle(tester);
 }
 
+/// The status dot under the machine row [label].
+Color _dotOf(WidgetTester tester, String label) => tester
+    .widget<SidebarStatus>(
+      find.descendant(of: _row(label), matching: find.byType(SidebarStatus)),
+    )
+    .dot!;
+
+SidebarRow _widget(WidgetTester tester, String label) =>
+    tester.widget<SidebarRow>(_row(label));
+
+/// Enter on the control [finder] holds, reached without a pointer.
+Future<void> _enterOn(WidgetTester tester, Finder finder) async {
+  Focus.of(tester.element(finder)).requestFocus();
+  await tester.pump();
+  await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+  await _settle(tester);
+}
+
 void main() {
+  group('the sidebar on Home', () {
+    final list = find.byType(HomeList);
+    Finder caption(String title) =>
+        find.descendant(of: list, matching: find.text(title));
+    TermulPalette palette(WidgetTester tester) =>
+        TermulThemeData.of(tester.element(list)).palette;
+
+    testWidgets('lists the machines and how each stands, an agent asking in '
+        'amber, and the field says Home alone', (tester) async {
+      final rig = await _open(
+        tester,
+        prefs: _cached(),
+        before: _shop,
+        atHome: true,
+      );
+      expect(list, findsOneWidget);
+      expect(find.byType(HomeMode), findsNothing);
+      expect(tester.widget<PlaceField>(find.byType(PlaceField)).atHome, isTrue);
+      expect(
+        find.descendant(
+          of: find.byType(PlaceField),
+          matching: find.byType(Text),
+        ),
+        findsOneWidget,
+        reason: '⌂ Home, and no machine or workspace',
+      );
+      expect(caption('MACHINES'), findsOneWidget);
+      expect(caption('DATABASES'), findsOneWidget);
+      expect(find.byTooltip('Add host'), findsOneWidget);
+      expect(_under('my box', 'Not connected'), findsOneWidget);
+      expect(_dotOf(tester, 'my box'), palette(tester).dim);
+
+      unawaited(
+        rig.home.connectHost(tester.element(find.byType(V2Shell)), mine),
+      );
+      await _settle(tester);
+      expect(_under('my box', '7 agents · 1 needs you'), findsOneWidget);
+      expect(_dotOf(tester, 'my box'), palette(tester).yellow);
+      expect(_under('far box', 'Not connected'), findsOneWidget);
+
+      // Nothing asked: what works is said instead.
+      rig.box.agent.holds['shop/api-asks'] = {'turn': false};
+      await tester.pump(const Duration(seconds: 5));
+      await _settle(tester);
+      expect(_under('my box', '1 agent working'), findsOneWidget);
+      expect(_dotOf(tester, 'my box'), palette(tester).green);
+      await rig.end(tester);
+    });
+
+    testWidgets('a machine\'s row moves to it and ⌂ comes back, by pointer and '
+        'by keyboard, each said by name', (tester) async {
+      final rig = await _open(
+        tester,
+        prefs: _cached(),
+        before: _shop,
+        atHome: true,
+      );
+      expect(_named('Home'), findsWidgets);
+      await _enterOn(tester, _under('my box', 'Not connected'));
+      expect(list, findsNothing);
+      expect(_at('my box › shop'), findsOneWidget);
+      expect(find.byTooltip('Go to Home'), findsOneWidget);
+      expect(_named('Machine and workspace, my box › shop'), findsOneWidget);
+
+      await _enterOn(
+        tester,
+        find.descendant(
+          of: find.byType(PlaceField),
+          matching: find.byIcon(Icons.home_outlined),
+        ),
+      );
+      expect(list, findsOneWidget);
+
+      await _tap(tester, _row('my box'));
+      await _tap(tester, find.byTooltip('Go to Home'));
+      expect(list, findsOneWidget);
+
+      await tester.tapAt(
+        tester.getCenter(_row('far box')),
+        buttons: kSecondaryButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await _settle(tester);
+      await _tap(tester, find.text('Open'));
+      expect(_at('far box'), findsOneWidget);
+      await rig.end(tester);
+    });
+
+    testWidgets('with nothing saved, the rows that add a host and a database, '
+        'and no + beside them', (tester) async {
+      final rig = await _open(tester, hosts: const [], atHome: true);
+      expect(_row('Add host'), findsOneWidget);
+      expect(_row('Add database'), findsOneWidget);
+      expect(
+        find.descendant(of: list, matching: find.byType(SidebarAction)),
+        findsNothing,
+      );
+      await _tap(tester, _row('Add host'));
+      expect(find.byType(HostEditPage), findsOneWidget);
+      await rig.end(tester);
+    });
+
+    testWidgets('a machine clicked that has no helper asks to install it, and '
+        'Not now leaves the folder to open and its setup card', (tester) async {
+      final rig = await _open(
+        tester,
+        agent: false,
+        atHome: true,
+        before: (rig) => rig.asks = true,
+      );
+      expect(rig.connects, isEmpty, reason: 'nothing connects on Home');
+
+      await _tap(tester, _row('my box'));
+      expect(find.text('Install jeansh-agent on my box?'), findsOneWidget);
+      await _tap(tester, find.bySemanticsLabel('Not now'));
+      expect(find.byType(Dialog), findsNothing);
+      expect(rig.connects, isEmpty);
+      expect(_at('my box'), findsOneWidget);
+      expect(_row('Open folder').hitTestable(), findsOneWidget);
+
+      await _tap(tester, _row('Open folder'));
+      expect(find.text('Set up my box for Agent mode'), findsOneWidget);
+      await _tap(tester, find.text('Set up'));
+      expect(find.text('Install jeansh-agent on my box?'), findsOneWidget);
+      await _tap(tester, find.bySemanticsLabel('Install'));
+      expect(rig.connects, ['mine']);
+      expect(find.text('Name your workspace'), findsOneWidget);
+      await rig.end(tester);
+    });
+  });
+
+  group('the sidebar on a machine', () {
+    testWidgets('with no project, says so and offers the folder to open', (
+      tester,
+    ) async {
+      final empty = _workspace('shop', projects: const []);
+      final rig = await _open(
+        tester,
+        prefs: {
+          HomeStore.key: jsonEncode({
+            'picked': <String, String>{},
+            'hosts': {
+              'mine': {
+                'ws': 'shop',
+                'open': <String, String>{},
+                'cache': [empty],
+              },
+            },
+          }),
+        },
+        before: (rig) => rig.box.agent.files['shop'] = empty,
+      );
+      expect(_in('PROJECTS'), findsOneWidget);
+      expect(_in('No projects yet'), findsOneWidget);
+      expect(find.byTooltip('New project'), findsNothing);
+      await _tap(tester, _row('Open folder'));
+      expect(find.byType(TextField), findsWidgets);
+      await rig.end(tester);
+    });
+
+    testWidgets('marks what is open as a tab, and the one showing', (
+      tester,
+    ) async {
+      final rig = await _open(
+        tester,
+        prefs: _cached(),
+        before: (rig) {
+          _shop(rig);
+          rig.box.tmux.addAll(['ade_shop_api_1', 'ade_shop_api_2']);
+        },
+      );
+      unawaited(
+        rig.home.connectHost(tester.element(find.byType(V2Shell)), mine),
+      );
+      await _settle(tester);
+      expect(_widget(tester, 'busy').openMark, isFalse);
+      expect(_widget(tester, 'Terminal 1').openMark, isFalse);
+      // The project picked is the one selected, and says it is the default.
+      expect(_widget(tester, 'api').selected, isTrue);
+      expect(_widget(tester, 'web').selected, isFalse);
+
+      OpenAgentTab open(String tab) => rig.sessions.openAgent(
+        mine,
+        workspaceId: 'shop',
+        agentTabId: 'api-$tab',
+        title: tab,
+      );
+      final busy = open('busy');
+      open('asks');
+      await _settle(tester);
+      expect(_widget(tester, 'busy').openMark, isTrue);
+      expect(_widget(tester, 'busy').selected, isFalse);
+      expect(_widget(tester, 'asks').openMark, isTrue);
+      expect(_widget(tester, 'asks').selected, isTrue);
+      expect(_widget(tester, 'idle').openMark, isFalse);
+      expect(
+        find.descendant(
+          of: _row('busy'),
+          matching: find.bySemanticsLabel(RegExp('open in a tab')),
+        ),
+        findsOneWidget,
+      );
+      // Centred on the two lines, not on the first.
+      final mark = find.descendant(
+        of: _row('busy'),
+        matching: find.byIcon(Icons.tab_outlined),
+      );
+      expect(
+        tester.getCenter(mark).dy,
+        closeTo(tester.getCenter(_row('busy')).dy, 1),
+      );
+      rig.sessions.closeAgent(busy);
+      await _settle(tester);
+      expect(_widget(tester, 'busy').openMark, isFalse);
+
+      // A shell attached to a project's terminal is its tab.
+      final shell = rig.sessions.create(
+        mine,
+        tmuxName: 'ade_shop_api_2',
+        transport: (_, _) => _Shell(null),
+      );
+      rig.sessions.add(shell);
+      await _settle(tester);
+      expect(_widget(tester, 'Terminal 2').openMark, isTrue);
+      expect(_widget(tester, 'Terminal 2').selected, isTrue);
+      expect(_widget(tester, 'Terminal 1').openMark, isFalse);
+      await rig.end(tester);
+    });
+  });
+
   testWidgets('a connection of the sidebar is lent to Settings until the '
       'sidebar goes', (tester) async {
     final rig = await _open(tester);
@@ -443,11 +733,13 @@ void main() {
       'opens the setup, connects, and what was made shows', (tester) async {
     final rig = await _open(tester, agent: false);
     expect(_at('my box'), findsOneWidget);
-    expect(_in('PROJECTS'), findsNothing);
+    expect(_in('PROJECTS'), findsOneWidget);
+    expect(_in('No projects yet'), findsNothing, reason: 'not asked yet');
+    expect(_row('Open folder'), findsOneWidget);
     expect(find.textContaining('is disconnected'), findsNothing);
     expect(rig.connects, isEmpty, reason: 'nothing connects by itself');
 
-    await _tap(tester, find.text('Create a workspace'));
+    await _tap(tester, find.text('Open folder'));
     expect(rig.connects, isEmpty, reason: 'the card asks first');
     expect(find.text('Set up my box for Agent mode'), findsOneWidget);
     await _tap(tester, find.text('Set up'));
@@ -459,10 +751,10 @@ void main() {
     expect(_at('my box › Shop'), findsOneWidget);
     expect(_in('PROJECTS'), findsOneWidget);
     expect(_row('shop'), findsOneWidget);
-    expect(_in('AGENTS · SHOP'), findsOneWidget);
+    expect(_in('AGENTS · shop'), findsOneWidget);
     expect(_in('No agents yet'), findsOneWidget);
     expect(_row('main'), findsNothing);
-    expect(_in('TERMINALS · SHOP'), findsOneWidget);
+    expect(_in('TERMINALS · shop'), findsOneWidget);
     expect(_in('No terminals yet'), findsOneWidget);
     await rig.end(tester);
     expect(rig.box.closed, isTrue);
@@ -471,7 +763,7 @@ void main() {
   testWidgets('when the host already has a workspace, the button only shows '
       'it', (tester) async {
     final rig = await _open(tester, before: _shop);
-    await _tap(tester, find.text('Create a workspace'));
+    await _tap(tester, find.text('Open folder'));
     expect(find.text('Name your workspace'), findsNothing);
     expect(_at('my box › shop'), findsOneWidget);
     await rig.end(tester);
@@ -480,7 +772,7 @@ void main() {
   testWidgets('a host with no agent known is set up first, and when it has '
       'a workspace already that is all', (tester) async {
     final rig = await _open(tester, agent: false, before: _shop);
-    await _tap(tester, find.text('Create a workspace'));
+    await _tap(tester, find.text('Open folder'));
     await _tap(tester, find.text('Set up'));
     expect(find.text('Name your workspace'), findsNothing);
     expect(_at('my box › shop'), findsOneWidget);
@@ -591,23 +883,23 @@ void main() {
       },
     );
     await _tap(tester, _in('Reconnect'));
-    expect(_in('AGENTS · API'), findsOneWidget);
-    expect(_in('AGENTS · WEB'), findsNothing);
+    expect(_in('AGENTS · api'), findsOneWidget);
+    expect(_in('AGENTS · web'), findsNothing);
     expect(_row('lint'), findsNothing);
 
     // The chevron unfolds a project beside the open one, which stays.
     await _tap(tester, _named('Unfold web'));
-    expect(_in('AGENTS · API'), findsOneWidget);
-    expect(_in('AGENTS · WEB'), findsOneWidget);
+    expect(_in('AGENTS · api'), findsOneWidget);
+    expect(_in('AGENTS · web'), findsOneWidget);
     expect(_under('asks', 'Needs you'), findsOneWidget);
     expect(_under('lint', 'Needs you'), findsOneWidget);
-    expect(_in('TERMINALS · API'), findsOneWidget);
-    expect(_in('TERMINALS · WEB'), findsOneWidget);
+    expect(_in('TERMINALS · api'), findsOneWidget);
+    expect(_in('TERMINALS · web'), findsOneWidget);
     expect(_row('server'), findsOneWidget);
     expect(_row('vite'), findsOneWidget);
     expect(
-      tester.getTopLeft(_in('AGENTS · API')).dy,
-      lessThan(tester.getTopLeft(_in('AGENTS · WEB')).dy),
+      tester.getTopLeft(_in('AGENTS · api')).dy,
+      lessThan(tester.getTopLeft(_in('AGENTS · web')).dy),
       reason: 'in the order of the projects',
     );
     expect(rig.home.project?.id, 'api', reason: 'the chevron opens nothing');
@@ -638,27 +930,27 @@ void main() {
 
       await _tap(tester, _row('web'));
       expect(rig.home.project?.id, 'web');
-      expect(_in('AGENTS · API'), findsOneWidget);
-      expect(_in('AGENTS · WEB'), findsOneWidget);
+      expect(_in('AGENTS · api'), findsOneWidget);
+      expect(_in('AGENTS · web'), findsOneWidget);
 
       await _tap(tester, _row('busy'));
       expect(rig.home.project?.id, 'api');
 
       // Folding one leaves the other.
       await _tap(tester, _named('Fold api'));
-      expect(_in('AGENTS · API'), findsNothing);
-      expect(_in('AGENTS · WEB'), findsOneWidget);
+      expect(_in('AGENTS · api'), findsNothing);
+      expect(_in('AGENTS · web'), findsOneWidget);
       await _tap(tester, _named('Fold web'));
-      expect(_in('AGENTS · WEB'), findsNothing);
-      expect(_in('TERMINALS · WEB'), findsNothing);
+      expect(_in('AGENTS · web'), findsNothing);
+      expect(_in('TERMINALS · web'), findsNothing);
       expect((await _kept())['hosts']['mine']['unfolded'], {
         'shop': <String>[],
       });
 
       // The row of the open one brings its sections back.
       await _tap(tester, _row('api'));
-      expect(_in('AGENTS · API'), findsOneWidget);
-      expect(_in('AGENTS · WEB'), findsNothing);
+      expect(_in('AGENTS · api'), findsOneWidget);
+      expect(_in('AGENTS · web'), findsNothing);
       await rig.end(tester);
     },
   );
@@ -691,15 +983,15 @@ void main() {
   ) async {
     final rig = await _open(tester, prefs: _cached(), before: _shop);
     await _tap(tester, _in('Reconnect'));
-    expect(_in('AGENTS · API'), findsOneWidget);
+    expect(_in('AGENTS · api'), findsOneWidget);
 
     await _tap(tester, _row('web'));
-    expect(_in('AGENTS · WEB'), findsOneWidget);
+    expect(_in('AGENTS · web'), findsOneWidget);
     expect(_in('No agents yet'), findsOneWidget);
     expect(_row('busy'), findsOneWidget, reason: 'api stays unfolded');
 
     await _menu(tester, 'api', 'Open');
-    expect(_in('AGENTS · API'), findsOneWidget);
+    expect(_in('AGENTS · api'), findsOneWidget);
     await _menu(tester, 'web', 'New agent here');
     expect(rig.opened.last.focus.project, 'web');
     expect(rig.opened.last.focus.newAgent, isTrue);
@@ -741,7 +1033,7 @@ void main() {
     await rig.end(tester);
     final again = await _open(tester, prefs: {HomeStore.key: jsonEncode(kept)});
     expect(_under('Site', 'default'), findsOneWidget);
-    expect(_in('AGENTS · API'), findsOneWidget, reason: 'the one opened last');
+    expect(_in('AGENTS · api'), findsOneWidget, reason: 'the one opened last');
     await again.end(tester);
   });
 
@@ -776,7 +1068,7 @@ void main() {
     expect(find.text('New project'), findsOneWidget);
     await _fill(tester, 'tax', '/srv/tax', 'Add project');
     expect(_row('tax'), findsOneWidget);
-    expect(_in('AGENTS · TAX'), findsOneWidget);
+    expect(_in('AGENTS · tax'), findsOneWidget);
 
     await _picker(tester);
     await _tap(tester, _inPicker('far box'));
@@ -1039,8 +1331,23 @@ void main() {
         of: find.byType(PlaceField),
         matching: find.text(text),
       );
-      expect(inField('Personal'), findsNothing, reason: 'the dot says it');
-      expect(inField(machinePickerChord), findsOneWidget);
+      expect(inField('Personal'), findsNothing);
+      expect(inField(machinePickerChord), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(PlaceField),
+          matching: find.byType(ProfileDot),
+        ),
+        findsNothing,
+        reason: 'no profile dot in the breadcrumb',
+      );
+      expect(
+        find.descendant(
+          of: find.byType(PlaceField),
+          matching: find.byIcon(Icons.home_outlined),
+        ),
+        findsOneWidget,
+      );
       // The machine dropdown is gone from the sidebar.
       expect(_row('shop · my box'), findsNothing);
       expect(
@@ -1064,9 +1371,9 @@ void main() {
                 child: SizedBox(
                   width: 236,
                   child: PlaceField(
-                    colour: ProfileColour.blue,
                     machine: machine,
                     workspace: workspace,
+                    onHome: () {},
                     onTap: () {},
                     onMenu: (_) {},
                   ),
@@ -1288,10 +1595,11 @@ void main() {
       expect(_at('far box › edot'), findsOneWidget);
       expect(rig.connects, isEmpty, reason: 'following connects nothing');
 
-      // Hosts is nobody's: the field stays.
+      // Hosts is Home; the machine picked is kept for when it is gone back to.
       rig.sessions.select(null);
       await _settle(tester);
-      expect(_at('far box › edot'), findsOneWidget);
+      expect(tester.widget<PlaceField>(find.byType(PlaceField)).atHome, isTrue);
+      expect(rig.home.host!.id, 'other');
       rig.sessions.close(far);
       rig.sessions.close(near);
       await rig.end(tester);
@@ -1489,7 +1797,7 @@ void main() {
           });
         },
       );
-      await _tap(tester, find.text('Create a workspace'));
+      await _tap(tester, find.text('Open folder'));
       expect(_at('my box › zoo'), findsOneWidget);
       expect(_under('pen', 'default'), findsOneWidget);
       expect(_row('cage'), findsNothing);
@@ -1525,7 +1833,7 @@ void main() {
       tester,
     ) async {
       final rig = await _open(tester, before: _shop);
-      await _tap(tester, find.text('Create a workspace'));
+      await _tap(tester, find.text('Open folder'));
       rig.box.refuses = true;
       await _menu(tester, 'web', 'Set as default');
       expect(find.textContaining('something unexpected'), findsOneWidget);
@@ -1683,7 +1991,7 @@ void main() {
           rig.browser = tree ?? _Tree();
         },
       );
-      await _tap(tester, find.text('Create a workspace'));
+      await _tap(tester, find.text('Open folder'));
       await _side(tester);
       return rig;
     }
@@ -1825,7 +2133,7 @@ void main() {
           );
         },
       );
-      await _tap(tester, find.text('Create a workspace'));
+      await _tap(tester, find.text('Open folder'));
       await _side(tester);
       final mode = tester.widget<FilesMode>(find.byType(FilesMode));
       mode.onOpenTerminal!('/srv/api');

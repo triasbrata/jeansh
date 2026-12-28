@@ -755,7 +755,7 @@ void main() {
     );
     await tester.pump(const Duration(seconds: 10));
 
-    await tester.tap(find.byTooltip('Hosts'));
+    await tester.tap(find.byTooltip('Home'));
     await tester.pump();
     await tester.tap(card);
     await _settle(tester);
@@ -769,7 +769,7 @@ void main() {
     addTearDown(() => localTmux.value = (on: true, path: ''));
     localTmux.value = (on: false, path: '');
     localTmux.value = (on: true, path: '');
-    await tester.tap(find.byTooltip('Hosts'));
+    await tester.tap(find.byTooltip('Home'));
     await tester.pump();
     await tester.tap(card);
     await _settle(tester);
@@ -843,7 +843,7 @@ void main() {
       final machine = _Machine();
       await _start(tester, over: machine);
 
-      await tester.tap(find.byTooltip('Hosts'));
+      await tester.tap(find.byTooltip('Home'));
       await tester.pump();
       await tester.tap(
         find.descendant(

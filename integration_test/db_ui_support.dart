@@ -16,6 +16,7 @@ import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/db/safety/safety_settings.dart';
 import 'package:sshbox/src/models/host_profile.dart';
+import 'package:sshbox/src/ui/hosts_page.dart' show HostsPage;
 import 'package:sshbox/src/ui/tui.dart' show TuiDialog;
 
 const dbStep = Duration(milliseconds: 100);
@@ -76,6 +77,10 @@ Finder dbIconButton(String tip) =>
     find.byWidgetPredicate((w) => w is IconButton && w.tooltip == tip);
 
 bool dbOn(Finder f) => f.evaluate().isNotEmpty;
+
+/// [f] on the Home page alone: the sidebar beside it names the databases too.
+Finder dbOnHome(Finder f) =>
+    find.descendant(of: find.byType(HostsPage), matching: f);
 
 Future<void> dbTap(WidgetTester tester, Finder f, [String? what]) async {
   await dbUntil(tester, () => dbOn(f), what ?? 'a control to tap');
@@ -142,7 +147,7 @@ Future<void> dbLaunchWith(
   if (dbOn(skip)) await tester.tap(skip.first);
   await tester.pumpAndSettle(dbStep);
   if (!openCard) return;
-  await dbTap(tester, dbHas(open), 'the card $open');
+  await dbTap(tester, dbOnHome(dbHas(open)), 'the card $open');
   // The first connection of a run asks to trust the host key.
   await dbUntil(tester, () async {
     final trust = dbHas('Trust & connect', exact: true);

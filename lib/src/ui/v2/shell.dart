@@ -40,6 +40,7 @@ import 'database_body.dart';
 import 'files_body.dart';
 import 'files_controller.dart';
 import 'git_body.dart';
+import 'home_list.dart';
 import 'home_mode.dart';
 import 'home_store.dart';
 import 'machine_picker.dart';
@@ -77,10 +78,10 @@ class V2ShellController {
   /// The mode screen in the tabs' place, as ‹ on a phone's tab bar.
   void showModes() => _state?._showModes();
 
-  /// Home in the sidebar, where one stands beside the tabs.
-  void showHome() {
+  /// The sidebar on the machine picked, where one stands beside the tabs.
+  void showPlace() {
     final state = _state;
-    if (state != null && state._beside) state._show(SidebarMode.home);
+    if (state != null && state._beside) state._showPlace();
   }
 
   /// Whether a narrow window has a mode screen over its tabs.
@@ -196,23 +197,17 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     return true;
   }
 
+  /// The mode screen of a narrow window.
   SidebarMode _mode = SidebarMode.home;
 
-  /// Beside the tabs Files and Git are the right panel's, not the sidebar's.
-  static final _sideModes = [
-    for (final mode in SidebarMode.values)
-      if (_panelTab(mode) == null) mode,
-  ];
+  /// Beside the tabs the sidebar is on Home, not on a machine.
+  bool _atHome = true;
 
   static RightPanelTab? _panelTab(SidebarMode mode) => switch (mode) {
     SidebarMode.files => RightPanelTab.files,
     SidebarMode.git => RightPanelTab.git,
     _ => null,
   };
-
-  /// The sidebar's mode: a narrow window's Files or Git screen is Home there.
-  SidebarMode get _sideMode =>
-      _panelTab(_mode) == null ? _mode : SidebarMode.home;
 
   final _right = RightPanelController();
   bool _collapsed = false;
@@ -299,6 +294,9 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         },
   };
 
+  DatabaseModeBody get _database =>
+      _bodies[SidebarMode.database]! as DatabaseModeBody;
+
   /// This computer is a host of its own, saved or not.
   bool _noHosts() => (_hosts?.isEmpty ?? false) && !widget.home.onMachine;
 
@@ -310,6 +308,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     widget.sessions.addListener(_follow);
     widget.sessions.askedAgain.addListener(_askedAgain);
     _seen = _activeTab();
+    _atHome = _seen.isEmpty;
     _known = {for (final tab in shellTabs(widget.sessions)) tab.id};
     widget.repository.changes.addListener(_loadHosts);
     _loadHosts();
@@ -369,8 +368,18 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     final known = _known;
     _known = open;
     final closed = before.isNotEmpty && !open.contains(before);
+    final tab = shellTabs(widget.sessions)
+        .where((tab) => tab.active)
+        .firstOrNull;
     setState(() {
       _seen = now;
+      // Hosts is Home; a tab of a machine is on it; Settings and Transfers
+      // are neither.
+      if (now.isEmpty) {
+        _atHome = true;
+      } else if (tab != null && tab.hostId != null && !tab.database) {
+        _atHome = false;
+      }
       if (!closed) {
         // A file opened on the connection just made for it: the file is
         // what the screen showed.
@@ -476,7 +485,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     final tab = shellTabs(widget.sessions)
         .where((tab) => tab.active && !tab.terminal)
         .firstOrNull;
-    if (tab == null) return const ['Hosts'];
+    if (tab == null) return const ['Home'];
     final path = tab.path;
     final place = path == null ? null : widget.home.placeOf(tab.hostId!, path);
     // A file's tab is named for its host: the file says more.
@@ -485,8 +494,8 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         : [place.workspace, place.project];
   }
 
-  /// Shows [mode]'s body, opening the sidebar for it when it is a rail.
-  /// Beside the tabs, Files and Git open the right panel instead.
+  /// Shows [mode]'s screen on a phone. Beside the tabs, Files and Git open the
+  /// right panel, and the rest is Home, which has the databases.
   void _show(SidebarMode mode) {
     if (_beside) {
       if (_panelTab(mode) case final tab?) return _right.show(tab);
@@ -496,7 +505,29 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
       _tabsShown = false;
       _from = null;
     });
-    if (_beside && _railed) _setCollapsed(false);
+    if (!_beside) return;
+    _goHome();
+    if (_railed) _setCollapsed(false);
+  }
+
+  /// The Hosts page and the sidebar's Home beside it.
+  void _goHome() {
+    setState(() => _atHome = true);
+    widget.sessions.select(null);
+  }
+
+  void _goPlace() {
+    if (_atHome) setState(() => _atHome = false);
+  }
+
+  void _showPlace() {
+    _goPlace();
+    if (_railed) _setCollapsed(false);
+  }
+
+  void _openMachine(HostProfile host) {
+    _goPlace();
+    unawaited(widget.home.pickHost(context, host.id));
   }
 
   bool _searchFiles() {
@@ -624,10 +655,14 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
       anchor: _pickerAnchor(),
       machineMenu: _machineMenu,
       workspaceMenu: _workspaceMenu,
-      onPick: (host, ws) =>
-          () => unawaited(widget.home.pickPlace(context, host.id, ws.id)),
-      onNewWorkspace: (host) =>
-          () => unawaited(widget.home.createWorkspaceFor(context, host)),
+      onPick: (host, ws) => () {
+        _goPlace();
+        unawaited(widget.home.pickPlace(context, host.id, ws.id));
+      },
+      onNewWorkspace: (host) => () {
+        _goPlace();
+        unawaited(widget.home.createWorkspaceFor(context, host));
+      },
     );
     if (!mounted) return;
     setState(() => _picking = false);
@@ -737,7 +772,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                 icon: Icons.folder_outlined,
                 run: () {
                   home.openProject(p.id);
-                  _show(SidebarMode.home);
+                  _beside ? _showPlace() : _show(SidebarMode.home);
                 },
               ),
         ],
@@ -817,10 +852,10 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
               run: () => newProfile(context),
             ),
             (
-              label: 'Hosts',
+              label: 'Home',
               detail: 'dashboard',
               icon: Icons.home_outlined,
-              run: () => widget.sessions.select(null),
+              run: _goHome,
             ),
             for (final mode in SidebarMode.values)
               (
@@ -1148,26 +1183,42 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     },
   );
 
-  Widget _modeBody(BuildContext context, {bool phone = false}) =>
-      (phone ? _mode : _sideMode) == SidebarMode.home
-      ? ListenableBuilder(
-          listenable: Listenable.merge([
-            widget.sessions,
-            profileStore,
-            widget.home,
-          ]),
-          builder: (context, _) => HomeMode(
-            sessions: widget.sessions,
-            tabs: widget.tabs,
-            store: widget.home,
-            onOpenAgent: widget.onOpenAgent,
-            onOpenTerminal: widget.onOpenTerminal,
-            noHosts: _noHosts(),
-            onAddHost: _addHost,
-            listShells: phone,
-          ),
-        )
-      : _bodies[phone ? _mode : _sideMode]!.build(context);
+  /// A phone's mode screen, or what the sidebar lists: Home's, or the
+  /// machine's.
+  Widget _modeBody(BuildContext context, {bool phone = false}) {
+    if (phone && _mode != SidebarMode.home) {
+      return _bodies[_mode]!.build(context);
+    }
+    if (!phone && _atHome) {
+      return HomeList(
+        store: widget.home,
+        sessions: widget.sessions,
+        noHosts: _hosts?.isEmpty ?? false,
+        onAddHost: _addHost,
+        onOpenMachine: _openMachine,
+        machineMenu: _machineMenu,
+        databases: _database.homeSection(),
+      );
+    }
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        widget.sessions,
+        profileStore,
+        widget.home,
+      ]),
+      builder: (context, _) => HomeMode(
+        sessions: widget.sessions,
+        tabs: widget.tabs,
+        store: widget.home,
+        onOpenAgent: widget.onOpenAgent,
+        onOpenTerminal: widget.onOpenTerminal,
+        noHosts: _noHosts(),
+        onAddHost: _addHost,
+        phone: phone,
+        databases: phone ? null : _database.openSection(),
+      ),
+    );
+  }
 
   /// The right panel beside the pages: [FilesModeBody] and [GitModeBody], the
   /// sidebar's own, on its host, workspace and project.
@@ -1383,36 +1434,15 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                 final host = _noHosts() ? null : widget.home.host;
                 return PlaceField(
                   key: _field,
-                  colour: profileStore.active.colour,
+                  atHome: _atHome,
                   machine: host?.displayName ?? 'No machine',
                   workspace: host == null ? null : widget.home.workspace?.name,
                   focused: _picking,
+                  onHome: _goHome,
                   onTap: _pick,
                   onMenu: _fieldMenu,
                 );
               },
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            child: Container(
-              padding: const EdgeInsets.all(4),
-              decoration: _well(context),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  for (final mode in _sideModes)
-                    Expanded(
-                      child: _spot(
-                        context,
-                        icon: mode.icon,
-                        tooltip: mode.label,
-                        on: mode == _sideMode,
-                        onPressed: () => _show(mode),
-                      ),
-                    ),
-                ],
-              ),
             ),
           ),
           Expanded(
@@ -1481,41 +1511,30 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                     margin: const EdgeInsets.symmetric(vertical: 4),
                     color: TermulThemeData.of(context).palette.border,
                   ),
+                  _spot(
+                    context,
+                    icon: Icons.home_outlined,
+                    tooltip: 'Go to Home',
+                    on: _atHome,
+                    onPressed: () {
+                      _goHome();
+                      if (_railed) _setCollapsed(false);
+                    },
+                  ),
                   _machine(context),
                   const SizedBox(height: 8),
-                  // The modes and the dots scroll where the window is short,
-                  // as a phone's on its side.
+                  // The dots scroll where the window is short, as a phone's on
+                  // its side.
                   Expanded(
-                    child: LayoutBuilder(
-                      builder: (context, room) => SingleChildScrollView(
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(
-                            minHeight: room.maxHeight,
-                          ),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Column(
-                                children: [
-                                  for (final mode in _sideModes)
-                                    _spot(
-                                      context,
-                                      icon: mode.icon,
-                                      tooltip: mode.label,
-                                      on: mode == _sideMode,
-                                      onPressed: () => _show(mode),
-                                    ),
-                                ],
-                              ),
-                              ListenableBuilder(
-                                listenable: widget.home,
-                                builder: (context, _) => ProfileDots(
-                                  vertical: true,
-                                  onDelete: widget.onDeleteProfile,
-                                  waiting: widget.home.waiting,
-                                ),
-                              ),
-                            ],
+                    child: Align(
+                      alignment: Alignment.bottomCenter,
+                      child: SingleChildScrollView(
+                        child: ListenableBuilder(
+                          listenable: widget.home,
+                          builder: (context, _) => ProfileDots(
+                            vertical: true,
+                            onDelete: widget.onDeleteProfile,
+                            waiting: widget.home.waiting,
                           ),
                         ),
                       ),

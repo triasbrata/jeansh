@@ -76,7 +76,7 @@ const defaultMaskedColumns = ['password', 'token', 'secret', 'email'];
 String get thisMachine => isDesktop ? 'this computer' : 'this device';
 
 /// [thisMachine] as a heading, or a name on its own.
-String get thisMachineTitle => isDesktop ? 'This computer' : 'This device';
+String get thisMachineTitle => isDesktop ? 'This machine' : 'This device';
 
 /// A database the browser opens, through a saved host's SSH connection as
 /// `ssh -L` would reach it, or with no host straight from [thisMachine]. Its

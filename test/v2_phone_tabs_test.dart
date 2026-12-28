@@ -1046,7 +1046,7 @@ void main() {
         .getTopLeft(
           find.descendant(
             of: find.byType(TabsShell),
-            matching: find.byTooltip('Hosts'),
+            matching: find.byTooltip('Home'),
           ),
         )
         .dx;

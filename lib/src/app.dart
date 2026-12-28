@@ -1540,7 +1540,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     // Given up on, or the host did not answer.
     if (!_home.isLive(host.id)) return;
     _home.reveal(host.id);
-    _sidebarOf(window).shell.showHome();
+    _sidebarOf(window).shell.showPlace();
     final ws = _home.workspace;
     if (ws == null) return;
     final recent = await AgentRecent(host.id).load();

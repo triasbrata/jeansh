@@ -43,11 +43,7 @@ String localShellDetail(HostProfile host) {
   final shell = platform == TargetPlatform.windows
       ? 'PowerShell'
       : Platform.environment['SHELL']?.split('/').last ?? 'shell';
-  return [
-    platform == TargetPlatform.macOS ? 'This Mac' : 'This computer',
-    shell,
-    if (host.useTmux) 'tmux',
-  ].join(' · ');
+  return ['This machine', shell, if (host.useTmux) 'tmux'].join(' · ');
 }
 
 /// This machine as an Agent mode host (issue #516): the same id as

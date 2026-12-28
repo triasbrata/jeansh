@@ -25,6 +25,7 @@ import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/database_body.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
+import 'package:sshbox/src/ui/v2/machine_picker.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 
@@ -224,7 +225,8 @@ Future<void> _settle(WidgetTester tester) async {
   }
 }
 
-/// The v2 window with one host and [databases], the sidebar on Database.
+/// The v2 window with one host and [databases], on what lists them: Home's
+/// sidebar, or a phone's Database screen.
 Future<_Rig> _open(
   WidgetTester tester, {
   List<DbConnection> databases = const [orders],
@@ -276,12 +278,9 @@ Future<_Rig> _open(
     ),
   );
   await _settle(tester);
-  await _tap(
-    tester,
-    find.bySemanticsLabel(
-      size.width < V2Shell.narrowBelow ? 'Database mode' : 'Database',
-    ),
-  );
+  if (size.width < V2Shell.narrowBelow) {
+    await _tap(tester, find.bySemanticsLabel('Database mode'));
+  }
   return rig;
 }
 
@@ -305,6 +304,10 @@ Finder _said(String text) =>
 Finder inDialog(Finder f) =>
     find.descendant(of: find.byType(Dialog), matching: f);
 
+/// The sidebar's action or row of that name; the Hosts page has one too.
+Finder _sidebarSaid(String label) =>
+    find.descendant(of: _sidebar, matching: find.bySemanticsLabel(label));
+
 Future<void> _rightClick(WidgetTester tester, Finder finder) async {
   await tester.tap(finder, buttons: kSecondaryMouseButton);
   await _settle(tester);
@@ -313,11 +316,10 @@ Future<void> _rightClick(WidgetTester tester, Finder finder) async {
 SidebarRow _sidebarRow(WidgetTester tester, String label) =>
     tester.widget<SidebarRow>(_row(label));
 
-/// What the field over the sidebar says.
-String _crumbs(WidgetTester tester) => tester
-    .getSemantics(find.bySemanticsLabel(RegExp('^Machine and workspace, ')))
-    .label
-    .substring('Machine and workspace, '.length);
+/// Whether the field over the sidebar says Home: a database's tab is no
+/// machine's, and leaves the list it was opened from.
+bool _atHome(WidgetTester tester) =>
+    tester.widget<PlaceField>(find.byType(PlaceField)).atHome;
 
 Color _dot(WidgetTester tester) =>
     (tester
@@ -334,19 +336,21 @@ Future<void> _type(WidgetTester tester, String sql) async {
 }
 
 void main() {
-  testWidgets('no connection: a card says so and adds one', (tester) async {
+  testWidgets('no connection: Home has the row that adds one, and no +', (
+    tester,
+  ) async {
     await _open(tester, databases: []);
-    expect(_said('CONNECTIONS'), findsOneWidget);
-    expect(_said('No connections'), findsOneWidget);
-    expect(_said('Add a database to browse its tables.'), findsOneWidget);
+    expect(_said('DATABASES'), findsOneWidget);
     expect(_row('New query'), findsNothing);
-    await _tap(tester, _said('Add connection'));
+    expect(find.byTooltip('Add database'), findsNothing);
+    await _tap(tester, _row('Add database'));
     expect(inDialog(find.text('Add database')), findsOneWidget);
   });
 
-  testWidgets('the + beside Connections adds one too', (tester) async {
+  testWidgets('the + beside Databases adds one too', (tester) async {
     await _open(tester);
-    await _tap(tester, find.bySemanticsLabel('Add connection'));
+    expect(_row('Add database'), findsNothing);
+    await _tap(tester, _sidebarSaid('Add database'));
     expect(inDialog(find.text('Add database')), findsOneWidget);
   });
 
@@ -354,15 +358,14 @@ void main() {
     tester,
   ) async {
     await _open(tester, hosts: [], databases: []);
-    expect(_said('CONNECTIONS'), findsOneWidget);
-    expect(_said('Add a database to browse its tables.'), findsOneWidget);
-    await _tap(tester, _said('Add connection'));
+    expect(_said('DATABASES'), findsOneWidget);
+    await _tap(tester, _row('Add database'));
     await _tap(tester, inDialog(find.text('Save')));
     expect((await loadDatabases()).single.direct, isTrue);
     expect(_row('postgres'), findsOneWidget);
   });
 
-  testWidgets('connections with no host are grouped under This computer', (
+  testWidgets('connections with no host are grouped under This machine', (
     tester,
   ) async {
     const local = DbConnection(
@@ -373,7 +376,7 @@ void main() {
       name: 'dev',
     );
     final rig = await _open(tester, databases: const [orders, local]);
-    final group = _row('This computer');
+    final group = _row('This machine');
     expect(group, findsOneWidget);
     Offset at(Finder f) => tester.getTopLeft(f);
     // Saved last, its group comes first, the host's connection after it.
@@ -402,7 +405,7 @@ void main() {
   ) async {
     await _open(tester);
     expect(_row('This device'), findsNothing);
-    expect(_row('This computer'), findsNothing);
+    expect(_row('This machine'), findsNothing);
   });
 
   testWidgets('a connection connects at a click and lists what it holds', (
@@ -526,7 +529,7 @@ void main() {
     // Two rows is the whole table here, so the total is exact.
     expect(find.text('2 rows'), findsOneWidget);
     expect(find.text('first'), findsOneWidget);
-    expect(_crumbs(tester), 'my box');
+    expect(_atHome(tester), isTrue);
     expect(_sidebarRow(tester, 'orders').selected, isTrue);
     expect(_sidebarRow(tester, 'customers').selected, isFalse);
     // The one connection serves the tree and the tab.
@@ -698,7 +701,7 @@ void main() {
     await _tap(tester, find.text('Delete'));
     expect(rig.sessions.dbTabs, isEmpty);
     expect(_row('orders · postgres'), findsNothing);
-    expect(_said('No connections'), findsOneWidget);
+    expect(_row('Add database'), findsOneWidget);
     expect(rig.server.sessions.single.closed, isTrue);
     expect(await loadDatabases(), isEmpty);
   });
@@ -1092,7 +1095,7 @@ void main() {
     expect(_row('slow orders'), findsOneWidget);
     expect(_sidebarRow(tester, 'slow orders').selected, isTrue);
     expect(find.byKey(const ValueKey('unsaved-dot')), findsNothing);
-    expect(_crumbs(tester), 'my box');
+    expect(_atHome(tester), isTrue);
 
     await _type(tester, 'SELECT 2');
     expect(find.text('slow orders •'), findsOneWidget);
@@ -1377,11 +1380,17 @@ void main() {
     expect(rig.server.sessions, hasLength(1));
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
-  testWidgets('the sidebar keeps its connection across modes', (tester) async {
+  testWidgets('an open database follows the sidebar to a machine, under '
+      'Databases · open, and back to Home', (tester) async {
     final rig = await _open(tester);
+    expect(_said('DATABASES · open'), findsNothing);
     await _tap(tester, _row('orders · postgres'));
-    await _tap(tester, find.bySemanticsLabel('Home'));
-    await _tap(tester, find.bySemanticsLabel('Database'));
+    await _tap(tester, find.byKey(const ValueKey('machine:mine')));
+    expect(_said('DATABASES · open'), findsOneWidget);
+    expect(_said('DATABASES'), findsNothing);
+    expect(_row('customers'), findsOneWidget);
+    await _tap(tester, find.bySemanticsLabel('Home').first);
+    expect(_said('DATABASES · open'), findsNothing);
     expect(_row('customers'), findsOneWidget);
     expect(rig.server.sessions, hasLength(1));
   });
@@ -1587,11 +1596,11 @@ void main() {
     await PrefsFavoriteQueries().rename('orders', favorite.id, 'slowest');
     await _settle(tester);
     expect(rig.sessions.dbTabs.single.title, 'slowest');
-    expect(_crumbs(tester), 'my box');
+    expect(_atHome(tester), isTrue);
     expect(activeTabName(rig.sessions), 'slowest');
     rig.sessions.setTabTitle(rig.sessions.dbTabs.single.stableKey, 'mine');
     await _settle(tester);
-    expect(_crumbs(tester), 'my box');
+    expect(_atHome(tester), isTrue);
     expect(activeTabName(rig.sessions), 'mine');
   });
 
@@ -1986,7 +1995,7 @@ void main() {
         .controller!
         .text;
     Future<void> openAdd(WidgetTester tester) =>
-        _tap(tester, find.bySemanticsLabel('Add connection'));
+        _tap(tester, _sidebarSaid('Add database'));
 
     Finder chip(String column) => find.byKey(ValueKey('mask-$column'));
     Finder segment(String label) =>

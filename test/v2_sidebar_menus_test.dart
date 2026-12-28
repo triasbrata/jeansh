@@ -143,9 +143,11 @@ Future<_Rig> _open(
   }
   addTearDown(rig.sessions.closeAll);
   await rig.repository.upsert(host);
+  final shell = V2ShellController();
   await tester.pumpWidget(
     MaterialApp(
       home: V2Shell(
+        controller: shell,
         repository: rig.repository,
         secrets: rig.secrets,
         sessions: rig.sessions,
@@ -167,6 +169,7 @@ Future<_Rig> _open(
       ),
     ),
   );
+  shell.showPlace();
   await _settle(tester);
   for (final folder in folders) {
     final session = rig.sessions.open(
@@ -223,7 +226,7 @@ void main() {
   testWidgets('every shell of the host is under Terminals with its folder, one '
       'outside every project too', (tester) async {
     final rig = await _open(tester);
-    final heading = find.text('TERMINALS · SVC');
+    final heading = find.text('TERMINALS · svc');
     expect(heading, findsOneWidget, reason: 'a project is open');
     expect(find.text('TERMINALS'), findsNothing);
     // After the project's own line, which says the workspace is not reached.
@@ -246,8 +249,8 @@ void main() {
     await _end(tester, rig);
   }, variant: desk);
 
-  testWidgets('a right-click on a terminal row or an Open tabs row opens the '
-      'menu its chip does', (tester) async {
+  testWidgets('a right-click on a terminal row opens the menu its chip does; '
+      'Settings has no row beside the strip', (tester) async {
     final rig = await _open(tester);
     await _rightClick(tester, _held(rig.shells.first));
     for (final label in [
@@ -268,9 +271,7 @@ void main() {
 
     rig.sessions.showPage(AppPage.settings, select: true);
     await _settle(tester);
-    await _rightClick(tester, find.byKey(const ValueKey('held:settings')));
-    expect(find.text('Group with…'), findsOneWidget);
-    expect(find.text('Duplicate session'), findsNothing);
+    expect(find.byKey(const ValueKey('held:settings')), findsNothing);
     await _end(tester, rig);
   }, variant: desk);
 
@@ -310,10 +311,7 @@ void main() {
     await tester.longPress(_held(rig.shells.first));
     await _settle(tester);
     expect(
-      find.descendant(
-        of: find.byType(TuiSheet),
-        matching: find.text('my box'),
-      ),
+      find.descendant(of: find.byType(TuiSheet), matching: find.text('my box')),
       findsOneWidget,
     );
     expect(find.text('Ungroup'), findsOneWidget);

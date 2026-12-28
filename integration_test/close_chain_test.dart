@@ -167,9 +167,8 @@ Finder get _firstClose => byWidgetOutsideSidebar(
 /// and not found.
 bool get _onHome => find.byType(HostsPage).evaluate().isNotEmpty;
 
-/// The first tab's chip, named Hosts in v2 and Home before it; the sidebar's
-/// own Home button is not it.
-Finder get _hostsChip => find.byTooltip('Hosts').first;
+/// The first tab's chip, Home; the sidebar's ⌂ says "Go to Home", not it.
+Finder get _hostsChip => find.byTooltip('Home').first;
 
 bool get _asking => _label('Close this tab?').evaluate().isNotEmpty;
 

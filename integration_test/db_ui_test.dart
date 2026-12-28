@@ -616,7 +616,7 @@ void main() {
     );
     await dbUntil(tester, () => dbOn(dbHas('Last used e2e')), 'the card');
     final before = dbHas('last used').evaluate().length;
-    await dbTap(tester, dbHas('Last used e2e'), 'the card');
+    await dbTap(tester, dbOnHome(dbHas('Last used e2e')), 'the card');
     await dbUntil(tester, () {
       final trust = dbHas('Trust & connect', exact: true);
       if (dbOn(trust)) {
@@ -625,7 +625,7 @@ void main() {
       }
       return dbOn(dbHas('people', exact: true));
     }, 'the tables');
-    await dbTap(tester, find.byTooltip('Hosts'), 'the Hosts tab');
+    await dbTap(tester, find.byTooltip('Home'), 'the Home tab');
     await dbUntil(
       tester,
       () => dbHas('last used').evaluate().length > before,
@@ -637,7 +637,11 @@ void main() {
   dbTest('Editor: an engine tile sets that engine\'s default port; SQLite has '
       'no port', (tester) async {
     await dbLaunchWith(tester, const [], 'none', openCard: false);
-    await dbTap(tester, dbHas('Add database', exact: true), 'Add database');
+    await dbTap(
+      tester,
+      dbOnHome(dbHas('Add database', exact: true)),
+      'Add database',
+    );
     Finder port(String v) => find.byWidgetPredicate(
       (w) => w is TextField && w.controller?.text == v,
     );
