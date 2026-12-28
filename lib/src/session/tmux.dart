@@ -590,6 +590,38 @@ class TmuxSession {
       r'"$t" kill-session -t "=$1" 2>&1'
       "' sh ${quoteArgument(name)}";
 
+  /// The session a Mac's own tmux server is started with, by
+  /// `LaunchdTmuxServer`: a server with no session exits at once. It ends by
+  /// itself as soon as another session is there, and is never listed.
+  static const serverSession = 'jeansh-boot';
+
+  /// Whether [command] can start a tmux server: a tab's, an agent's terminal
+  /// and the making of one all run `new-session` with their name as `$n`.
+  static bool startsServer(String command) => _newSession.hasMatch(command);
+  static final _newSession = RegExp(r'new-session -[Ad] -s "\$n"');
+
+  /// Prints tmux's path and the user's number, a line each, when no server
+  /// runs, and nothing when one does. `list-sessions` never starts one.
+  static const serverMissing =
+      "sh -c '$_findTmux"
+      r'"$t" list-sessions >/dev/null 2>&1 || '
+      r'printf "%s\n%s\n" "$t" "$(/usr/bin/id -u)"'
+      "'";
+
+  /// The argv that starts a server with [serverSession] in it, detached. The
+  /// session waits up to ten seconds for a second one and then ends, and
+  /// `destroy-unattached` of the user's config must not end it before that.
+  static List<String> serverStart(String tmux) => [
+    tmux,
+    ...['-u', 'new-session', '-d', '-s', serverSession],
+    ...['/bin/sh', '-c'],
+    r'n=0; while [ $n -lt 200 ] && '
+        r'[ "$("$1" list-sessions | wc -l)" -le 1 ]; '
+        r'do sleep 0.05; n=$((n+1)); done',
+    ...['sh', tmux],
+    ...[';', 'set-option', '-t', serverSession, 'destroy-unattached', 'off'],
+  ];
+
   /// What the host runs to list every tmux session it has, a line each, for
   /// the Attach picker: see [parseList].
   ///
@@ -651,7 +683,8 @@ class TmuxSession {
           windows == null ||
           created == null ||
           activity == null ||
-          name.isEmpty) {
+          name.isEmpty ||
+          name == serverSession) {
         continue;
       }
       sessions.add(

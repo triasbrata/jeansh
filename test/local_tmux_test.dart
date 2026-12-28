@@ -116,7 +116,7 @@ class _Machine
   /// The hosts connected to, by id, and whether with a shell.
   final connected = <(String, bool)>[];
 
-  static final _name = RegExp(r"sh '(sshbox-[0-9a-z]+)'$");
+  static final _name = RegExp(r"sh '(sshbox-[0-9a-z]+|work)'$");
 
   @override
   Future<TerminalSession> connect({
@@ -252,6 +252,52 @@ Future<void> _pumpSettings(WidgetTester tester) async {
 }
 
 void main() {
+  // What a tmux control client needs to end: somebody still reading it. Stood
+  // in for by a command that is not ended by the kill, writes once its stdin
+  // shuts, and leaves a mark only if every byte went.
+  test(
+    'a channel let go of is still read, so its command can end by itself',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('wren');
+      addTearDown(() => dir.delete(recursive: true));
+      final transport = LocalTransport(
+        windows: false,
+        environment: {'HOME': dir.path, 'PATH': '/usr/bin:/bin'},
+      );
+      final session = await transport.connect(
+        host: localHost(),
+        secrets: InMemorySecretStore(),
+        columns: 80,
+        rows: 24,
+        shell: false,
+      );
+      addTearDown(session.dispose);
+      final ended = File('${dir.path}/ended');
+      final channel = await (session as ChannelCapable).open(
+        "trap '' TERM PIPE; echo ready; cat >/dev/null; "
+        "head -c 1000000 /dev/zero && echo > '${ended.path}'",
+      );
+      final ready = Completer<void>();
+      final reading = channel.output.listen((_) {
+        if (!ready.isCompleted) ready.complete();
+      });
+      await ready.future;
+      await reading.cancel();
+      channel.close();
+
+      final until = DateTime.now().add(const Duration(seconds: 10));
+      while (!ended.existsSync()) {
+        expect(
+          DateTime.now().isBefore(until),
+          isTrue,
+          reason: 'the command could not write what it had left',
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+    },
+    skip: Platform.isWindows ? 'needs sh' : false,
+  );
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   final hasTmux =
@@ -812,8 +858,13 @@ void main() {
       await tester.pump(const Duration(seconds: 10));
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
-    testWidgets('offers a new session when its own has gone', (tester) async {
-      SharedPreferences.setMockInitialValues(_saved([localHostId]));
+    // One the app made starts again by itself: see local_restart_test.dart.
+    testWidgets('offers a new session when one joined by name has gone', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues(
+        _saved([localHostId], tmux: 'work'),
+      );
       _quietPlatform(tester);
       final machine = _Machine(tmuxThere: false);
       await _start(tester, over: machine);
@@ -822,12 +873,12 @@ void main() {
       await _settle(tester);
 
       expect(machine.attached, isEmpty);
-      expect(find.textContaining('sshbox-abc has ended'), findsWidgets);
+      expect(find.textContaining('work has ended'), findsOneWidget);
       expect(find.textContaining('restarted'), findsNothing);
       // #the sheet says what it is, not an SSH login.
       expect(find.textContaining('@localhost'), findsNothing);
       expect(find.textContaining(' · tmux'), findsOneWidget);
-      expect(find.bySemanticsLabel('Start a new session'), findsWidgets);
+      expect(find.bySemanticsLabel('Start a new session'), findsOneWidget);
       await tester.pump(const Duration(seconds: 10));
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 

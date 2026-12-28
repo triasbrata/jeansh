@@ -407,6 +407,16 @@ List<String> _text(TerminalView view) {
   ];
 }
 
+/// Whether [view] holds any text, read from the end and no further: reading a
+/// packed line of scrollback unpacks it, which one test counts.
+bool _drewSomething(TerminalView view) {
+  final lines = view.terminal.buffer.lines;
+  for (var i = lines.length - 1; i >= 0; i--) {
+    if (lines[i].getText().trim().isNotEmpty) return true;
+  }
+  return false;
+}
+
 /// Runs [command] in [view]'s shell: what a key press ends in, typed where
 /// the keyboard would type it.
 void _run(TerminalView view, String command) {
@@ -2738,7 +2748,7 @@ Future<TerminalView> _reattach(WidgetTester tester, TerminalView before) async {
     final shown = find.byType(TerminalView).evaluate();
     if (shown.isEmpty) return false;
     final now = shown.first.widget as TerminalView;
-    return !identical(now.terminal, before.terminal) && _text(now).isNotEmpty;
+    return !identical(now.terminal, before.terminal) && _drewSomething(now);
   }, 'the tab to be rebuilt from the capture');
   await tester.pump(const Duration(seconds: 1));
   // A tap gives the new terminal the keyboard, for Ctrl+V.
@@ -6687,18 +6697,22 @@ touch '${done.path}'
       addTearDown(() => server.close(force: true));
       await adeReset();
       addTearDown(adeReset);
+      const claude = '/usr/local/bin/claude';
+      const off = '$claude.off';
+      // Moved by the test's own user, which has sudo: the host's user needs no
+      // rule of its own (a Namespace runner's sudoers reads no sudoers.d).
+      Future<void> move(String from, String to) async {
+        final r = await Process.run('sudo', ['-n', '/bin/mv', from, to]);
+        expect(r.exitCode, 0, reason: 'mv $from $to: ${r.stderr}');
+      }
+
       // Whatever happens, claude goes back where the other tests find it.
-      addTearDown(
-        () => adeSh(
-          'test -e /usr/local/bin/claude.off && '
-          'sudo -n /bin/mv /usr/local/bin/claude.off /usr/local/bin/claude; true',
-        ),
-      );
-      await adeSh(
-        'sudo -n /bin/mv /usr/local/bin/claude /usr/local/bin/claude.off',
-      );
+      addTearDown(() async {
+        if (await File(off).exists()) await move(off, claude);
+      });
+      await move(claude, off);
       expect(
-        await adeSh('test -e /usr/local/bin/claude && echo still || echo gone'),
+        await adeSh('test -e $claude && echo still || echo gone'),
         contains('gone'),
         reason: 'the host has no claude now',
       );
@@ -6721,12 +6735,7 @@ touch '${done.path}'
       );
       await tester.tap(_label('Cancel'));
       await tester.pump(const Duration(seconds: 1));
-      final back = await adeSh(
-        'sudo -n /bin/mv /usr/local/bin/claude.off /usr/local/bin/claude 2>&1; '
-        'ls -l /usr/local/bin/claude 2>&1',
-      );
-      expect(back, contains('/usr/local/bin/claude'), reason: back);
-      expect(back, isNot(contains('No such file')), reason: back);
+      await move(off, claude);
       await tester.tap(_label('Retry'));
       await _until(tester, () => card.evaluate().isEmpty, 'the card to go');
       try {
@@ -6744,29 +6753,56 @@ touch '${done.path}'
   );
 
   // A claude that is not signed in: the stream's own error becomes a card
-  // (not the raw line), with Sign in typing `claude` into the project's
-  // terminal on a Linux host, and Retry restarting the agent with --resume once
-  // the person has signed in.
+  // (not the raw line), whose Sign in runs `claude auth login` on the host.
+  // The code goes back through the card, every agent starts claude again (the
+  // busy one when its turn ends), and the message is sent again.
   _test(
-    'agent mode: a claude that is not signed in shows the sign-in card, and '
-    'Retry restarts it',
+    'agent mode: a claude that is not signed in signs in from the card, and '
+    'the agents start again',
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
-      Future<String> relayPid() async => (await adeSh(
-        '$adeHome/.local/share/jeansh/jeansh-agent list | '
-        '''grep -o '"pid": *[0-9]*' | head -1''',
-      )).trim();
+      final hello = adeAgents(await adeWsFile()).single['id'];
+      // A second agent, kept busy through the sign-in.
+      await adeNewAgent(tester, 'HANG other');
+      await adeWait(tester, _textHas('sleep 600 other'), 'the busy agent');
+      final other = adeAgents(
+        await adeWsFile(),
+      ).firstWhere((a) => a['id'] != hello)['id'];
+      Future<void> openAgent(Object? id) async {
+        await tester.tap(find.byKey(ValueKey('agent-tab-$id')));
+        await tester.pump(const Duration(milliseconds: 600));
+      }
+
+      await openAgent(hello);
+      await adeAnswer(tester, 'echo: hello');
+      Future<List<String>> claudes() async =>
+          (await adeSh('pgrep -u e2e -x claude || true'))
+              .split('\n')
+              .map((p) => p.trim())
+              .where((p) => p.isNotEmpty)
+              .toList();
+      // The first agent's relay: the list goes by id, so which is first is
+      // chance. 0 while it has none.
+      Future<int> relayPid() async {
+        final list = await adeSh(
+          '$adeHome/.local/share/jeansh/jeansh-agent list',
+        );
+        final rows = (jsonDecode(list) as Map)['agents'] as List;
+        return rows.cast<Map>().singleWhere((r) => r['tab'] == hello)['pid']
+            as int;
+      }
+
       final card = find.byKey(const ValueKey('login-card'));
       final before = await relayPid();
-      expect(before, isNotEmpty);
+      expect(before, isPositive);
       // The first "Not logged in" is not the card: the app starts the relay
       // again (from tmux where the host has one, the same way where it has
       // not) in case it only lacked the Keychain's session.
       await adeSend(tester, 'NOLOGIN');
       await _until(tester, () async {
         final now = await relayPid();
-        return now.isNotEmpty && now != before;
+        return now > 0 && now != before;
       }, 'the relay to be started again after the first Not logged in');
       expect(card, findsNothing, reason: 'no card for the first one');
       // Still signed out after that: now the card.
@@ -6776,15 +6812,73 @@ touch '${done.path}'
       expect(find.textContaining('Not logged in'), findsNothing);
       expect(_label('Sign in'), findsOneWidget);
       expect(_label('Unlock keychain'), findsNothing, reason: 'a Linux host');
-      // Sign in: claude is typed into the terminal, not run.
-      await tester.tap(_label('Sign in'));
-      await tester.pump(const Duration(seconds: 2));
-      // Signed in at the host's terminal; Retry starts Claude again.
-      await adeSh('touch $adeState/signed-in');
-      await tester.tap(_label('Retry'));
+      // The first agent goes to sleep, which leaves the busy one's claude.
+      await _until(
+        tester,
+        () async => (await claudes()).length == 1,
+        'only the busy claude left',
+        timeout: const Duration(seconds: 40),
+      );
+      final busy = (await claudes()).single;
+      final url = find.byKey(const ValueKey('sign-in-url'));
+      Future<String> logins() async =>
+          (await adeSh("pgrep -u e2e -f 'claude auth [l]ogin' | wc -l")).trim();
+      Future<void> press(String label) async {
+        await tester.ensureVisible(_label(label));
+        await tester.pump();
+        await tester.tap(_label(label));
+        await tester.pump();
+      }
+
+      // Cancel ends the program on the host.
+      await press('Sign in');
+      await adeWait(tester, url, 'the sign-in address');
+      expect(await logins(), isNot('0'));
+      await press('Cancel');
+      expect(url, findsNothing);
+      await _until(tester, () async => await logins() == '0', 'login to end');
+      // Sign in again, and give claude its code.
+      await press('Sign in');
+      await adeWait(tester, url, 'the sign-in address again');
+      await tester.enterText(
+        find.descendant(
+          of: card,
+          matching: find.byWidgetPredicate(
+            (w) => w is EditableText && w.obscureText,
+          ),
+        ),
+        'good-code',
+      );
+      await press('Send code');
+      // Signed in: the message is sent again by itself, and answered by a
+      // claude started after it. The answer's own line: the card and the toast
+      // say "signed in" too.
+      await _until(
+        tester,
+        () => find.text('signed in', findRichText: true).evaluate().isNotEmpty,
+        'the message sent again and answered',
+        timeout: const Duration(seconds: 40),
+      );
       await _until(tester, () => card.evaluate().isEmpty, 'the card to go');
-      await adeSend(tester, 'NOLOGIN');
-      await adeAnswer(tester, 'signed in');
+      // The busy agent is left to its turn, and starts again when it ends.
+      expect(await claudes(), contains(busy));
+      await openAgent(other);
+      await adeWait(
+        tester,
+        _textHas('sleep 600 other'),
+        'the busy agent again',
+      );
+      await tester.tap(
+        find.byWidgetPredicate(
+          (w) => w is TuiButton && w.logName == 'Agent stop',
+        ),
+      );
+      await _until(
+        tester,
+        () async => !(await claudes()).contains(busy),
+        'the busy agent to start claude again',
+        timeout: const Duration(seconds: 40),
+      );
     },
   );
 
@@ -15120,6 +15214,148 @@ touch '${done.path}'
     debugPrint('${ok ? '✅' : '❌'} tmux-close $step: $what');
     if (!ok) failures.add('$step: $what');
   }
+
+  // #1043: the run's tmux server gone while the app is closed, as after the
+  // machine restarted. Each Local tab brought back starts a new session by
+  // itself, under its old name and in the folder it was in, and says so once.
+  _test(
+    'Local tabs whose tmux sessions are gone start again by themselves',
+    skip: tmuxOnly,
+    (tester) async {
+      addTearDown(_tmuxEnd);
+      final folders = [_shortScratch(), _shortScratch()];
+      Future<String> saved() async =>
+          (await SharedPreferences.getInstance()).getString('sshbox.tabs.v1') ??
+          '';
+      TerminalView? focused() => find
+          .byType(TerminalView)
+          .evaluate()
+          .map((element) => element.widget as TerminalView)
+          .where((view) => view.focusNode?.hasFocus ?? false)
+          .firstOrNull;
+      // Hosts, and the Local shell's card tapped: a new tab, or the next one
+      // brought back and not yet connected.
+      Future<TerminalView> tapCard() async {
+        await tester.tap(find.byTooltip('Home').first);
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.ensureVisible(_homeCard('Local shell'));
+        await tester.pump();
+        await tester.tap(_homeCard('Local shell'));
+        await _until(tester, () {
+          final view = focused();
+          return view != null && _drewSomething(view);
+        }, 'the Local shell to open and draw its prompt');
+        return focused()!;
+      }
+
+      Future<String> folderOf(String session) async {
+        final shown = await Process.run('tmux', [
+          'display',
+          '-p',
+          '-t',
+          '=$session:',
+          '#{pane_current_path}',
+        ]);
+        return '${shown.stdout}'.trim();
+      }
+
+      await _launch(tester);
+      final names = <String>[];
+      var view = await _localShell(tester, tmux: true);
+      for (final folder in folders) {
+        if (folder != folders.first) view = await tapCard();
+        await _until(
+          tester,
+          () async => (await _sshboxNames()).length == names.length + 1,
+          "the tab's sshbox- session",
+        );
+        names.add(
+          (await _sshboxNames()).where((n) => !names.contains(n)).single,
+        );
+        _run(view, 'cd ${folder.path}');
+        // The folder is read every few seconds and saved with the tab.
+        await _until(
+          tester,
+          () async => (await saved()).contains(folder.path),
+          "the tab's folder to be saved",
+        );
+      }
+
+      // This run's own server and clients, by pid, while the app is up.
+      final server =
+          '${(await Process.run('tmux', ['display', '-p', '#{pid}'])).stdout}'
+              .trim();
+      final clients =
+          '${(await Process.run('tmux', ['list-clients', '-F', '#{client_pid}'])).stdout}'
+              .trim()
+              .split('\n');
+      expect(clients, hasLength(2), reason: 'a client for each tab');
+      bool running(String pid) {
+        try {
+          return !File('/proc/$pid/status')
+              .readAsStringSync()
+              .contains(RegExp(r'^State:\s+Z', multiLine: true));
+        } on FileSystemException {
+          return false;
+        }
+      }
+
+      String signals(String pid) => running(pid)
+          ? File('/proc/$pid/status')
+                .readAsLinesSync()
+                .where((l) => l.startsWith(RegExp('Sig(Blk|Ign|Cgt)')))
+                .join(' ')
+          : 'gone';
+      debugPrint('tmux client signals: ${signals(clients.first)}');
+      // A failure here must not leave them to the tests after this one.
+      addTearDown(() {
+        for (final pid in [...clients, server].where(running)) {
+          Process.killPid(int.parse(pid), ProcessSignal.sigkill);
+        }
+      });
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 500));
+      // A client left behind holds the server at kill-server, which then
+      // turns every new one away: the next launch's, and the tests' after.
+      await _until(
+        tester,
+        () => !clients.any(running),
+        'the tmux clients to end with the app',
+      );
+      await _tmuxEnd();
+      await _until(tester, () => !running(server), 'the tmux server to end');
+      shownToasts.clear();
+      await _launch(tester);
+
+      for (var i = 0; i < names.length; i++) {
+        final view = await tapCard();
+        await _until(
+          tester,
+          () async => (await _sshboxNames()).length == i + 1,
+          'a new session for the tab brought back',
+        );
+        expect(await _sshboxNames(), contains(names[i]));
+        await _until(
+          tester,
+          () async => await folderOf(names[i]) == folders[i].path,
+          'the new session in the folder the tab was in',
+        );
+        _run(view, 'echo back-\$((6 * 7))');
+        await _until(
+          tester,
+          () => _text(view).any((l) => l == 'back-42'),
+          'the tab brought back to answer',
+        );
+        expect(_textHas('has ended'), findsNothing);
+        expect(
+          shownToasts.where((m) => m.startsWith('The earlier session ended')),
+          hasLength(i + 1),
+        );
+      }
+      await _closeTabs(tester);
+    },
+  );
 
   // Settings carries both controls and saves them: the select to Keep it
   // running, the limit field to a number, a bad number refused.

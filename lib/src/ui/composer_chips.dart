@@ -121,6 +121,29 @@ class ComposerInfo {
   /// Claude Code was asked for the plan's usage and had none to report.
   final bool limitsNotReported;
 
+  /// Whether [modelId], [modelName] and [contextWindow] describe the model
+  /// picked. After a pick they are still the last turn's, until a turn reports
+  /// the new one. Default is no family: any reported model is what it is, and
+  /// [modelId] is the alias itself until one is.
+  bool get _ofPick {
+    final pick = ChatModel.known(modelAlias);
+    if (pick == null) return true;
+    if (pick == ChatModel.defaultAlias) {
+      return modelId != ChatModel.defaultAlias;
+    }
+    return InfoChip._family(modelId) == pick;
+  }
+
+  /// The model's name to show: the reported one, else the pick's own label.
+  String? get shownName =>
+      _ofPick ? modelName : ChatModel.shortName(modelAlias);
+
+  /// The reported id, left out while it is another model's than the pick.
+  String? get shownId => _ofPick ? modelId : null;
+
+  /// Said only where Claude reported that window for the model picked.
+  bool get millionContext => _ofPick && (contextWindow ?? 0) >= 1000000;
+
   /// 0 to 1, or more, null when the window or the count is not known.
   double? get fraction {
     final used = contextTokens;
@@ -544,11 +567,12 @@ class InfoChip extends StatelessWidget {
   Widget _buttons(BuildContext context, ComposerInfo i) {
     final p = TermulThemeData.of(context).palette;
     final narrow = MediaQuery.sizeOf(context).width < composerSheetBelow;
-    final name = i.modelName == null
+    final model = i.shownName;
+    final name = model == null
         ? 'Model'
         : narrow
-        ? i.modelName!.split(' ').first
-        : i.modelName!;
+        ? model.split(' ').first
+        : model;
     final effort = i.effort == null
         ? null
         : ComposerInfo.shortEffort(i.effort!);
@@ -609,9 +633,9 @@ class InfoChip extends StatelessWidget {
           Flexible(
             child: button(
               key: const ValueKey('model-chip'),
-              label: 'Model ${[?i.modelName, ?effort].join(', ')}',
+              label: 'Model ${[?model, ?effort].join(', ')}',
               tip: canPick
-                  ? i.modelId ?? 'Model'
+                  ? i.shownId ?? 'Model'
                   : i.pickHint ?? 'Not attached to the agent.',
               onTap: canPick ? (anchor) => _pickModel(context, anchor) : null,
               children: [
@@ -659,11 +683,12 @@ class InfoChip extends StatelessWidget {
   Widget _chip(BuildContext context, ComposerInfo i) {
     final p = TermulThemeData.of(context).palette;
     final narrow = MediaQuery.sizeOf(context).width < composerSheetBelow;
-    final name = i.modelName == null
+    final model = i.shownName;
+    final name = model == null
         ? null
         : narrow
-        ? i.modelName!.split(' ').first
-        : i.modelName;
+        ? model.split(' ').first
+        : model;
     final fraction = i.fraction;
     final percent = fraction == null ? null : (fraction * 100).round();
     final limit = i.highestLimit;
@@ -679,7 +704,7 @@ class InfoChip extends StatelessWidget {
     ];
     // Said in full whatever the screen: the chip drops the version on a phone.
     final label = [
-      ?i.modelName,
+      ?model,
       if (i.effort != null) ComposerInfo.shortEffort(i.effort!),
       if (percent != null) 'context $percent%',
       if (i.contextRecounting) 'context compacted, counted at the next reply',
@@ -690,7 +715,7 @@ class InfoChip extends StatelessWidget {
         !i.contextRecounting &&
         dot == null;
     final tooltip = [
-      ?i.modelId,
+      ?i.shownId,
       if (i.effort != null) 'effort ${i.effort}',
       if (percent != null) 'context $percent% used',
       if (limit != null) 'limit ${limit.round()}%',
@@ -832,15 +857,12 @@ class InfoChip extends StatelessWidget {
         ComposerChoice(
           id: alias,
           value: alias,
-          label: alias == current && i.modelName != null
-              ? i.modelName!
+          label: alias == current && i.shownName != null
+              ? i.shownName!
               : ChatModel.choices.firstWhere((m) => m.alias == alias).label,
           line: line,
           checked: alias == current,
-          // Said only where Claude reported the window of the model in use.
-          badge: alias == current && (i.contextWindow ?? 0) >= 1000000
-              ? '1M context'
-              : null,
+          badge: alias == current && i.millionContext ? '1M context' : null,
         ),
     ];
   }
@@ -998,16 +1020,16 @@ class _Details extends StatelessWidget {
         ),
         // A row to pick from is drawn even before Claude has said which model
         // it runs: its value then reads Default, which is no figure of Claude's.
-        if (i.modelName != null || i.modelId != null || i.canPickModel)
+        if (i.shownName != null || i.shownId != null || i.canPickModel)
           row(
             'Model',
             TuiText(
-              i.modelName ?? i.modelId ?? 'Default',
+              i.shownName ?? i.shownId ?? 'Default',
               size: 12,
               bold: true,
             ),
-            trailing: i.modelName != null && i.modelId != null
-                ? TuiText(i.modelId!, size: 11, tone: TuiTextTone.dim)
+            trailing: i.shownName != null && i.shownId != null
+                ? TuiText(i.shownId!, size: 11, tone: TuiTextTone.dim)
                 : null,
             onTap: i.canPickModel ? () => close('model') : null,
           ),

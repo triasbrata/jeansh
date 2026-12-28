@@ -110,6 +110,10 @@ class AgentCommands {
 
   static String wsList() => '$program ws list';
 
+  /// `claude auth login` on the host: what is typed goes in on stdin, and
+  /// closing the channel stops it.
+  static String login() => '$program login';
+
   /// The body goes through printf into stdin: an exec channel has no way to
   /// say end-of-input, which `ws put` reads to.
   static String wsPut(String id, String body, {String? ifUpdated}) =>

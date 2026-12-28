@@ -123,7 +123,8 @@ With `--tail BYTES`, when nothing has been read (`--from 0`), the log is
 longer than BYTES and the session's history index is there, `attached` has
 `"tail": true`, no `gap` is sent, and the replay holds only the log's last
 BYTES, after one `state` banner saying what still holds of the part left out:
-`working`, `not_signed_in`, `bg_refused`, `sleep`, `model`, `settings` (changed
+`working`, `not_signed_in`, `bg_refused`, `sleep`, `model` (the last Claude
+named, left out after a pick of `default` until it names one), `settings` (changed
 since Claude last said), `open` (asks waiting and messages said mid-turn not
 yet read, in the log's order), `bg` and `calls` (background tasks and the
 Agent calls behind them), `usage`, and the `started`, `init`, `status`,
@@ -265,6 +266,27 @@ the file must be a regular file (not a link) owned by the user and mode exactly
 600, other keys and odd values are ignored, and the value is never logged or put
 in meta. The app writes it for the person (see the sign-in card) over an exec
 channel with umask 077.
+
+## Signing in (`login`)
+
+`jeansh-agent login` runs `claude auth login` for the app's sign-in card. What
+claude prints goes to stdout as it is. What the person types comes in on stdin:
+behind a pty claude reads it itself, otherwise it is passed on. Nothing typed is
+read, logged or kept. Closing the channel (stdin's end, or SIGHUP behind a pty)
+stops it, as do ten minutes (`JEANSH_AGENT_LOGIN_LIMIT`).
+
+When claude exits 0, `claude auth status` is asked. The last line on stdout is
+`{"jeansh_login":{"ok":true,"token_removed":B}}`, or `{"ok":false,"reason":R}`
+with `"still_signed_out":true` where the status still says signed out (a Mac
+whose Keychain an SSH session cannot reach). On success the saved
+`~/.config/jeansh/claude.env` is removed, since its token would be used instead
+of the new sign-in, and a stamp is written to `signin` in the state folder.
+
+Each relay compares that stamp with the one it started claude under. When they
+differ it closes claude and starts it again (`--resume`, or new for one nobody
+has spoken to) as soon as that loses nothing: at once when idle, else after the
+turn. A message that arrives first waits for the new claude. A sleeping agent is
+not woken; its next start reads the sign-in anyway.
 
 ## Jobs: commands that outlive claude
 
