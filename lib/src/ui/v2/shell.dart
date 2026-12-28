@@ -1433,6 +1433,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     required String tooltip,
     required VoidCallback onPressed,
     bool on = false,
+    bool mirrored = false,
   }) {
     final p = TermulThemeData.of(context).palette;
     return Semantics(
@@ -1445,6 +1446,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         child: TuiIconButton(
           icon: '·',
           data: icon,
+          mirrored: mirrored,
           color: on ? p.accent : p.dim,
           size: 32,
           tooltip: tooltip,
@@ -1467,6 +1469,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   Widget _toggle(BuildContext context) => _spot(
     context,
     icon: Icons.view_sidebar_outlined,
+    mirrored: true,
     tooltip: _hidden ? 'Show sidebar' : 'Hide sidebar',
     onPressed: () {
       logTap(context, 'Sidebar', 'button');
@@ -1540,6 +1543,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                     _spot(
                       context,
                       icon: Icons.view_sidebar_outlined,
+                      mirrored: true,
                       tooltip: 'Keep the sidebar open',
                       onPressed: () {
                         logTap(context, 'Keep the sidebar open', 'button');

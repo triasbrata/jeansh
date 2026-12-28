@@ -252,8 +252,10 @@ class HomeMode extends StatelessWidget {
     final away = !store.connected;
     final unavailable =
         'Not available while ${host.displayName} is disconnected';
+    // Not faded with the rest: it is a sentence to read.
+    final why = _Line(unavailable, color: p.dim);
     Widget dim(Widget child) =>
-        away ? Opacity(opacity: 0.45, child: child) : child;
+        away && child != why ? Opacity(opacity: 0.45, child: child) : child;
     // A tap under a project is work on it: Files and Git go there too.
     void openAgent(AgentProject project, AgentFocus focus) {
       store.openProject(project.id);
@@ -261,93 +263,88 @@ class HomeMode extends StatelessWidget {
     }
 
     return [
-      dim(
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (!phone && store.projects.isEmpty)
-              ..._noProjects(
-                context,
-                () => unawaited(store.addProject(context)),
-              )
-            else
-              SidebarSection(
-                'Projects',
-                add: 'New project',
-                onAdd: () => unawaited(store.addProject(context)),
-              ),
-            for (final project in store.projects)
-              _project(
-                context,
-                host,
-                ws,
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!phone && store.projects.isEmpty)
+            ..._noProjects(context, () => unawaited(store.addProject(context)))
+          else
+            SidebarSection(
+              'Projects',
+              add: 'New project',
+              onAdd: () => unawaited(store.addProject(context)),
+            ),
+          for (final project in store.projects)
+            _project(
+              context,
+              host,
+              ws,
+              project,
+              current: project.id == current,
+              unfolded: shown.contains(project.id),
+            ),
+          if (store.archived.isNotEmpty) _archived(context),
+          for (final project in unfolded) ...[
+            SidebarSection(
+              'Agents',
+              of: project.name,
+              add: 'New agent',
+              onAdd: () => openAgent(
                 project,
-                current: project.id == current,
-                unfolded: shown.contains(project.id),
-              ),
-            if (store.archived.isNotEmpty) _archived(context),
-            for (final project in unfolded) ...[
-              SidebarSection(
-                'Agents',
-                of: project.name,
-                add: 'New agent',
-                onAdd: () => openAgent(
-                  project,
-                  AgentFocus(
-                    workspace: ws.id,
-                    project: project.id,
-                    newAgent: true,
-                  ),
+                AgentFocus(
+                  workspace: ws.id,
+                  project: project.id,
+                  newAgent: true,
                 ),
               ),
-              if (away)
-                _Line(unavailable, color: p.dim)
-              else if (project.tabs.isEmpty) ...[
-                _Line('No agents yet', color: p.dim),
-                // A phone has no page beside the list to start one from.
-                if (phone)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
-                    child: TuiButton(
-                      label: 'New agent',
-                      logName: 'New agent',
-                      centered: true,
-                      onPressed: () => openAgent(
-                        project,
-                        AgentFocus(
-                          workspace: ws.id,
-                          project: project.id,
-                          newAgent: true,
-                        ),
+            ),
+            if (away)
+              why
+            else if (project.tabs.isEmpty) ...[
+              _Line('No agents yet', color: p.dim),
+              // A phone has no page beside the list to start one from.
+              if (phone)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+                  child: TuiButton(
+                    label: 'New agent',
+                    logName: 'New agent',
+                    centered: true,
+                    onPressed: () => openAgent(
+                      project,
+                      AgentFocus(
+                        workspace: ws.id,
+                        project: project.id,
+                        newAgent: true,
                       ),
                     ),
                   ),
-              ] else
-                for (final tab in project.tabs)
-                  _agent(context, host, ws, project, tab),
-              SidebarSection(
-                'Terminals',
-                of: project.name,
-                add: 'New terminal',
-                onAdd: () {
-                  store.openProject(project.id);
-                  unawaited(_newTerminal(context, host, ws, project));
-                },
-              ),
-              if (away)
-                _Line(unavailable, color: p.dim)
-              // The shells follow the last project's terminals.
-              else if (project != unfolded.last || shells.isEmpty)
-                if (!store.tmux)
-                  _Line('Terminals are in the agent window', color: p.dim)
-                else if (store.terminalsOf(project).isEmpty)
-                  _Line('No terminals yet', color: p.dim),
-              if (!away)
-                for (final terminal in store.terminalsOf(project))
-                  _terminal(host, ws, project, terminal, shells: openShells),
-            ],
+                ),
+            ] else
+              for (final tab in project.tabs)
+                _agent(context, host, ws, project, tab),
+            SidebarSection(
+              'Terminals',
+              of: project.name,
+              add: 'New terminal',
+              onAdd: () {
+                store.openProject(project.id);
+                unawaited(_newTerminal(context, host, ws, project));
+              },
+            ),
+            if (away)
+              why
+            // The shells follow the last project's terminals.
+            else if (project != unfolded.last || shells.isEmpty)
+              if (!store.tmux)
+                _Line('Terminals are in the agent window', color: p.dim)
+              else if (store.terminalsOf(project).isEmpty)
+                _Line('No terminals yet', color: p.dim),
+            if (!away)
+              for (final terminal in store.terminalsOf(project))
+                _terminal(host, ws, project, terminal, shells: openShells),
           ],
-        ),
+        ].map(dim).toList(),
       ),
       // Outside the dimming: a shell's tab is there whatever the workspace's
       // connection is doing.

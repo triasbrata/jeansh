@@ -793,6 +793,16 @@ void main() {
     expect(_in('my box is disconnected ·'), findsOneWidget);
     expect(_row('api'), findsOneWidget);
     expect(_in('Not available while my box is disconnected'), findsNWidgets(2));
+    // The rows are faded; the sentence saying why is not.
+    Finder faded(Finder of) => find.ancestor(
+      of: of,
+      matching: find.byWidgetPredicate((w) => w is Opacity && w.opacity < 1),
+    );
+    expect(faded(_row('api')), findsOneWidget);
+    expect(
+      faded(_in('Not available while my box is disconnected')),
+      findsNothing,
+    );
     expect(_row('busy'), findsNothing);
     expect(rig.connects, isEmpty);
 

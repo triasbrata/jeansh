@@ -341,6 +341,12 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
 
 Finder _named(String label) => find.bySemanticsLabel(label);
 
+bool _mirrored(WidgetTester tester, String tooltip) => tester
+    .widget<TuiIconButton>(
+      find.byWidgetPredicate((w) => w is TuiIconButton && w.tooltip == tooltip),
+    )
+    .mirrored;
+
 /// [text] in the sidebar's Home, the breadcrumb aside.
 Finder _inSidebar(String text) =>
     find.descendant(of: find.byType(HomeMode), matching: find.text(text));
@@ -1185,6 +1191,8 @@ void main() {
       ),
       findsOneWidget,
     );
+    // Its glyph has the bar on the left, the sidebar's side.
+    expect(_mirrored(tester, 'Hide sidebar'), isTrue);
 
     await _tap(tester, _named('Hide sidebar'));
     expect(find.byType(PlaceField), findsNothing);
@@ -1343,6 +1351,7 @@ void main() {
     await _open(tester, prefs: {V2Shell.dockedKey: false}, atHome: true);
     final prefs = await SharedPreferences.getInstance();
     await _tap(tester, _named('Show sidebar'));
+    expect(_mirrored(tester, 'Keep the sidebar open'), isTrue);
     await _tap(tester, _named('Keep the sidebar open'));
     expect(prefs.getBool(V2Shell.dockedKey), isTrue);
     expect(tester.getTopLeft(find.byType(TabsShell)).dx, V2Shell.width);
