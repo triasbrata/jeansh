@@ -575,12 +575,9 @@ class _FilesModeState extends State<FilesMode> {
           'Open in browser tab',
           () => html(page),
         ),
-      _item(
-        phone ? Icons.refresh : null,
-        'Refresh',
-        _refresh,
-        enabled: !_files.reading,
-      ),
+      // Never off: a menu keeps what it opened with, and the controller
+      // queues one asked while it reads.
+      _item(phone ? Icons.refresh : null, 'Refresh', _refresh),
       _item(
         phone ? Icons.unfold_less : null,
         'Collapse all',

@@ -456,15 +456,8 @@ void main() {
 
       await _more(tester, 'Refresh');
 
-      // Reading: the head turns, and ⋮'s Refresh waits.
+      // Reading: the head turns, and the tree stays.
       expect(find.byType(SidebarSpinner), findsOneWidget);
-      await _open(tester, find.byTooltip('Tree actions'));
-      expect(
-        tester.widget<PopupMenuItem<VoidCallback>>(_menuRow('Refresh')).enabled,
-        isFalse,
-      );
-      await tester.tapAt(const Offset(700, 500));
-      await _frames(tester);
       expect(_rowNamed('limiter.go'), findsOneWidget);
 
       browser.held.remove(_auth)!.complete();
@@ -472,6 +465,27 @@ void main() {
 
       expect(_row(tester, 'new.go').git, SidebarGit.added);
       expect(_rowNamed('limiter.go'), findsNothing);
+      expect(find.byType(SidebarSpinner), findsNothing);
+    });
+
+    testWidgets('Refresh asked while a read runs reads once more after it, '
+        'however often it is asked', (tester) async {
+      final fixture = await _pump(tester);
+      final browser = fixture.host.browser;
+      int reads() => browser.listed.where((path) => path == _auth).length;
+      browser.held[_auth] = Completer();
+      final before = reads();
+
+      await _more(tester, 'Refresh');
+      // A menu opened meanwhile offers it still.
+      await _more(tester, 'Refresh');
+      await _more(tester, 'Refresh');
+      expect(reads(), before + 1);
+
+      browser.held.remove(_auth)!.complete();
+      await _frames(tester);
+
+      expect(reads(), before + 2);
       expect(find.byType(SidebarSpinner), findsNothing);
     });
 

@@ -259,6 +259,9 @@ class FilesModeController extends ChangeNotifier {
   /// palette, read the first time they are asked for.
   final Map<String, List<String>> _files = {};
   final Set<String> _reading = {};
+
+  /// Projects a Refresh asked for while they were being read.
+  final Set<String> _again = {};
   final Set<String> _readingFiles = {};
   final Map<String, FilesFailure> _failures = {};
 
@@ -472,7 +475,8 @@ class FilesModeController extends ChangeNotifier {
   ]);
 
   /// Reads the open projects again, the tree staying on show meanwhile. A shut
-  /// one is read when it is next opened.
+  /// one is read when it is next opened. One being read already is read once
+  /// more when that ends, as what it has listed may be old.
   Future<void> refresh() async {
     _files.clear();
     for (final p in _projects) {
@@ -480,6 +484,7 @@ class FilesModeController extends ChangeNotifier {
       _listings.remove(rootOf(p.id));
       _failures.remove(p.id);
     }
+    _again.addAll(_reading);
     await _readAll([
       for (final p in _projects)
         if (isOpen(p.id)) p,
@@ -525,8 +530,10 @@ class FilesModeController extends ChangeNotifier {
     } finally {
       _reading.remove(id);
       _changed();
-      // Moved while this was reading: the new folder is still to be read.
-      if (!_disposed && read != null && read != rootOf(id) && isOpen(id)) {
+      // Asked for again, or moved, while this was reading: still to be read.
+      final again = _again.remove(id);
+      final moved = read != null && read != rootOf(id);
+      if (!_disposed && (again || moved) && isOpen(id)) {
         unawaited(_read(project));
       }
     }

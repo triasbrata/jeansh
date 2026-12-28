@@ -9228,6 +9228,11 @@ touch '${done.path}'
           if (refresh.evaluate().isNotEmpty) {
             await tester.tap(refresh.first);
             await tester.pump(const Duration(seconds: 1));
+            // A menu still open would be tapped for ever: shut it.
+            if (refresh.evaluate().isNotEmpty) {
+              await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+              await tester.pump(const Duration(milliseconds: 600));
+            }
             return false;
           }
           if (inBody(find.text(file)).evaluate().isNotEmpty) return true;
