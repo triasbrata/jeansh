@@ -169,6 +169,8 @@ Future<_Rig> _open(
       'profiles': [Profile.personal.toJson()],
     }),
     'sshbox.telemetry.notice': true,
+    // A tablet, as a test is by default, keeps its sidebar open.
+    V2Shell.dockedKey: true,
     if (read)
       HomeStore.key: jsonEncode({
         'picked': <String, String>{},

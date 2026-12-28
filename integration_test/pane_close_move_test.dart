@@ -220,7 +220,7 @@ Future<void> _launch(WidgetTester tester) async {
     tester,
     () =>
         skip.evaluate().isNotEmpty ||
-        find.byTooltip('Settings').evaluate().isNotEmpty,
+        shellShown,
     'Home, or the first-run slides',
   );
   if (skip.evaluate().isNotEmpty) await tester.tap(skip.first);
@@ -1149,7 +1149,7 @@ Future<void> _h5(WidgetTester tester) async {
   await app.main();
   await _until(
     tester,
-    () => find.byTooltip('Settings').evaluate().isNotEmpty,
+    () => shellShown,
     'Home',
   );
   await _until(

@@ -7,6 +7,7 @@ import '../termul/tui_button.dart';
 import '../termul/tui_dialog.dart';
 import '../termul/tui_field.dart';
 import '../termul/tui_menu.dart';
+import '../termul/tui_on_colour.dart';
 import '../termul/tui_popover.dart';
 import '../termul/tui_swatch.dart';
 import '../termul/tui_tooltip.dart';
@@ -46,14 +47,9 @@ class ProfileDot extends StatelessWidget {
   );
 }
 
-/// The profiles as dots, and +. [vertical] for the collapsed rail.
+/// The profiles as dots, and +.
 class ProfileDots extends StatelessWidget {
-  const ProfileDots({
-    super.key,
-    required this.onDelete,
-    this.vertical = false,
-    this.waiting,
-  });
+  const ProfileDots({super.key, required this.onDelete, this.waiting});
 
   /// Whether an agent of a profile waits for the user: its dot says so.
   final bool Function(String id)? waiting;
@@ -61,15 +57,12 @@ class ProfileDots extends StatelessWidget {
   /// Removes a profile and everything it holds, once the user has said so.
   final Future<void> Function(String id) onDelete;
 
-  final bool vertical;
-
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     return ListenableBuilder(
-      listenable: profileStore,
-      builder: (context, _) => Flex(
-        direction: vertical ? Axis.vertical : Axis.horizontal,
+      listenable: profileStore.live,
+      builder: (context, _) => Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           for (final profile in profileStore.profiles)
@@ -100,7 +93,7 @@ Future<void> showProfileMenu(
   Offset at,
   Future<void> Function(String id) onDelete,
 ) async {
-  final p = TermulThemeData.of(context).palette;
+  final p = TermulThemeData.page(context).palette;
   final last = profileStore.profiles.length < 2;
   Widget icon(IconData data, [Color? color]) =>
       Icon(data, color: color ?? p.text);
@@ -212,7 +205,13 @@ class _Dot extends StatelessWidget {
                   shape: BoxShape.circle,
                   border: Border.all(
                     width: 1.5,
-                    color: selected ? profile.colour.color : Colors.transparent,
+                    // On a look the ring is its ink: the profile's own
+                    // colour can be the ground's.
+                    color: !selected
+                        ? Colors.transparent
+                        : TuiOnColour.maybeOf(context) == null
+                        ? profile.colour.color
+                        : TermulThemeData.of(context).palette.text,
                   ),
                 ),
                 child: Center(child: ProfileDot(profile.colour)),
@@ -293,7 +292,8 @@ class _NewProfileState extends State<_NewProfile> {
     super.dispose();
   }
 
-  bool get _ready => _name.text.trim().isNotEmpty && profileNameError(_name.text) == null;
+  bool get _ready =>
+      _name.text.trim().isNotEmpty && profileNameError(_name.text) == null;
 
   Future<void> _create() async {
     if (!_ready) return;

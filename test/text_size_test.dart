@@ -370,6 +370,11 @@ void main() {
       await tester.tap(find.text('Cancel'));
       await _settle(tester);
 
+      // Under 880 the sidebar is hidden: it comes over the page for its gear.
+      if (find.byTooltip('Settings').evaluate().isEmpty) {
+        await tester.tap(find.byTooltip('Show sidebar'));
+        await _settle(tester);
+      }
       await tester.ensureVisible(find.byTooltip('Settings'));
       await tester.tap(find.byTooltip('Settings'));
       await _settle(tester);
@@ -512,7 +517,8 @@ void main() {
       // The terminal's section is the one long enough to scroll.
       settingsSection.value = 'terminal';
       addTearDown(() => settingsSection.value = null);
-      await _start(tester, _Box(), const Size(800, 400));
+      // 880 and up has the sidebar beside the page, and its gear.
+      await _start(tester, _Box(), const Size(900, 400));
       await tester.tap(find.byTooltip('Settings'));
       await _settle(tester);
       final list = find
@@ -523,7 +529,10 @@ void main() {
           .evaluate()
           .map((e) => (e as StatefulElement).state as ScrollableState)
           .firstWhere((s) => s.position.maxScrollExtent > 0);
-      await wheel(tester, const Offset(400, 200), 100);
+      final over = tester.getCenter(
+        find.byKey(const ValueKey('settings-scroll:terminal')),
+      );
+      await wheel(tester, over, 100);
       expect(uiTextSize.value, 0.9);
       expect(list.position.pixels, 0, reason: 'Ctrl+wheel only zooms');
 

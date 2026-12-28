@@ -47,7 +47,6 @@ import 'package:sshbox/src/ui/v2/home_store.dart';
 import 'package:sshbox/src/ui/v2/machine_picker.dart';
 import 'package:sshbox/src/ui/v2/palette.dart';
 import 'package:sshbox/src/ui/v2/phone_tabs.dart';
-import 'package:sshbox/src/ui/v2/profile_bar.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 import 'package:sshbox/src/ui/v2/workspace_setup.dart';
@@ -282,6 +281,8 @@ Future<void> _settle(WidgetTester tester) async {
 
 Map<String, Object> _prefs({String active = defaultProfileId}) => {
   'sshbox.telemetry.notice': true,
+  // A tablet, as a test is by default, keeps its sidebar open.
+  V2Shell.dockedKey: true,
   'sshbox.hosts.v1': jsonEncode([theirs.toJson()]),
   ProfileStore.storageKey: jsonEncode({
     'active': active,
@@ -373,23 +374,26 @@ List<String> _listed(WidgetTester tester) => [
     if (!tab.terminal) tab.label,
 ];
 
-/// The icon button the sidebar or its rail names [tooltip].
+/// The icon button the sidebar or the strip names [tooltip].
 Finder _button(String tooltip) =>
     find.byWidgetPredicate((w) => w is TuiIconButton && w.tooltip == tooltip);
-
-/// The rail's button for the machine, its tooltip starting with [place].
-Finder _machineButton(String place) => find.byWidgetPredicate(
-  (w) => w is TuiIconButton && w.tooltip.startsWith('$place  '),
-);
 
 String _chordName(String letter) =>
     defaultTargetPlatform == TargetPlatform.macOS ? '⌘$letter' : 'Ctrl+$letter';
 
-/// The app with its sidebar left folded, the work profile showing.
-Future<void> _startRailed(WidgetTester tester) async {
+/// ⌘B on a Mac, Ctrl+Shift+B elsewhere.
+Future<void> _sidebarChord(WidgetTester tester) => _chord(
+  tester,
+  LogicalKeyboardKey.keyB,
+  shift: defaultTargetPlatform != TargetPlatform.macOS,
+);
+
+/// The app with its sidebar left hidden, the work profile showing.
+Future<void> _startHidden(WidgetTester tester) async {
   SharedPreferences.setMockInitialValues({
     ..._prefs(active: work),
     V2Shell.collapsedKey: true,
+    V2Shell.dockedKey: false,
   });
   await _start(tester, _Shell());
 }
@@ -548,12 +552,9 @@ void main() {
     (tester) async {
       await _start(tester, _Shell());
       final search = _button('Search ${_chordName('P')}');
-      final toggle = _button('Hide sidebar');
-      expect(tester.getCenter(search).dy, tester.getCenter(toggle).dy);
-      expect(
-        tester.getRect(search).right,
-        lessThanOrEqualTo(tester.getRect(toggle).left),
-      );
+      // At the right of the sidebar's title row.
+      expect(tester.getRect(search).right, lessThanOrEqualTo(V2Shell.width));
+      expect(tester.getRect(search).left, greaterThan(V2Shell.width / 2));
 
       await tester.tap(search);
       await _settle(tester);
@@ -568,26 +569,14 @@ void main() {
   );
 
   testWidgets(
-    'the rail shows search before the machine button',
+    '⌘B on a Mac, Ctrl+Shift+B elsewhere, hides and shows the sidebar',
     (tester) async {
-      await _startRailed(tester);
-      final down = [
-        _button('Show sidebar'),
-        _button('Search ${_chordName('P')}'),
-        find.byKey(const ValueKey('rail divider')),
-        _button('Go to Home'),
-        _machineButton('work box'),
-      ].map((f) => tester.getCenter(f).dy).toList();
-      expect(down, [...down]..sort());
-      expect(
-        _button('work box  ${_chordName('O')}'),
-        findsOneWidget,
-        reason: 'no workspace read: the machine alone',
-      );
-
-      await tester.tap(_button('Search ${_chordName('P')}'));
-      await _settle(tester);
-      expect(_palette, findsOneWidget);
+      await _start(tester, _Shell());
+      expect(find.byType(PlaceField), findsOneWidget);
+      await _sidebarChord(tester);
+      expect(find.byType(PlaceField), findsNothing);
+      await _sidebarChord(tester);
+      expect(find.byType(PlaceField), findsOneWidget);
     },
     variant: const TargetPlatformVariant({
       TargetPlatform.macOS,
@@ -596,27 +585,54 @@ void main() {
   );
 
   testWidgets(
-    "the rail's machine button opens the picker",
+    'on Linux a terminal keeps Ctrl+B, and Ctrl+Shift+B hides the sidebar '
+    'from it',
     (tester) async {
-      await _startRailed(tester);
-      final button = _machineButton('work box');
-      final picker = find.byKey(machinePickerKey);
-      void beside() {
-        final at = tester.getRect(button);
-        expect(tester.getTopLeft(picker).dx, greaterThan(at.right));
-        expect(tester.getTopLeft(picker).dy, at.top);
-      }
+      final shell = _Shell();
+      await _start(tester, shell);
+      await _openTerminal(tester);
+      shell.sent.clear();
+      await _chord(tester, LogicalKeyboardKey.keyB);
+      expect(find.byType(PlaceField), findsOneWidget);
+      expect(shell.sent, ['\x02']);
+      await _sidebarChord(tester);
+      expect(find.byType(PlaceField), findsNothing);
+      expect(shell.sent, ['\x02']);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
 
-      await tester.tap(button);
-      await _settle(tester);
+  testWidgets(
+    'on an agent\'s tab Ctrl+Shift+B is the view\'s, not the sidebar\'s',
+    (tester) async {
+      await _startAgents(tester);
+      await _openRow(tester, 'one');
+      expect(find.byType(AgentWorkspaceView), findsOneWidget);
+      await _sidebarChord(tester);
+      expect(find.byType(PlaceField), findsOneWidget);
+    },
+    // A tablet with a keyboard takes the same chord.
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
+    'a hidden sidebar comes over the page for ⌘O, the picker under its field',
+    (tester) async {
+      await _startHidden(tester);
+      expect(find.byType(PlaceField), findsNothing);
+      await _chord(tester, LogicalKeyboardKey.keyO);
+      final picker = find.byKey(machinePickerKey);
       expect(picker, findsOneWidget);
-      beside();
+      expect(
+        tester.getTopLeft(picker).dy,
+        greaterThan(tester.getRect(find.byType(PlaceField)).bottom - 1),
+      );
+      // Esc closes the picker, then the sidebar under it.
       await _escape(tester);
       expect(picker, findsNothing);
-
-      // The chord opens it at the same place.
-      await _chord(tester, LogicalKeyboardKey.keyO);
-      beside();
+      expect(find.byType(PlaceField), findsOneWidget);
+      await _escape(tester);
+      expect(find.byType(PlaceField), findsNothing);
     },
     variant: const TargetPlatformVariant({
       TargetPlatform.macOS,
@@ -624,47 +640,18 @@ void main() {
     }),
   );
 
-  testWidgets('the machine button shows a server glyph for a host and a '
-      'computer glyph for this machine', (tester) async {
-    await _startRailed(tester);
-    Finder glyph(String place, IconData icon) =>
-        find.descendant(of: _machineButton(place), matching: find.byIcon(icon));
-    expect(glyph('work box', Icons.dns_outlined), findsOneWidget);
-    expect(glyph('work box', Icons.desktop_windows_outlined), findsNothing);
-    final dot = tester.widget<ProfileDot>(
-      find.descendant(
-        of: find
-            .ancestor(
-              of: _machineButton('work box'),
-              matching: find.byType(Stack),
-            )
-            .first,
-        matching: find.byType(ProfileDot),
-      ),
-    );
-    expect(dot.colour, profileStore.active.colour);
-
-    // A terminal on this computer brings the sidebar to it.
-    await _openTerminal(tester);
-    expect(
-      glyph('This machine', Icons.desktop_windows_outlined),
-      findsOneWidget,
-    );
-    expect(glyph('This machine', Icons.dns_outlined), findsNothing);
-  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
-
-  testWidgets('a short rail, as a phone on its side, keeps ⌂ and the gear', (
-    tester,
-  ) async {
-    await _startRailed(tester);
+  testWidgets('a short window, as a phone on its side, keeps the gear in the '
+      'sidebar over the page', (tester) async {
+    await _startHidden(tester);
     tester.view.physicalSize = const Size(800, 360);
     await _settle(tester);
+    await tester.tap(find.bySemanticsLabel('Show sidebar'));
+    await _settle(tester);
     expect(tester.takeException(), isNull);
-    final updates = _button('Check for updates');
     expect(tester.getRect(_button('Settings')).bottom, lessThanOrEqualTo(360));
     expect(
-      tester.getRect(_button('Go to Home')).bottom,
-      lessThanOrEqualTo(tester.getRect(updates).top),
+      tester.getRect(find.byType(PlaceField)).top,
+      greaterThanOrEqualTo(0),
     );
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 

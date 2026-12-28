@@ -40,6 +40,8 @@ import 'package:sshbox/src/ui/termul/tui_toast.dart' show TuiToastCard;
 import 'package:sshbox/src/ui/tab_order.dart' show TabPosition, tabPosition;
 import 'package:sshbox/src/ui/text_size.dart' show uiTextSize;
 
+import 'shell_finders.dart';
+
 const _phase = String.fromEnvironment('JEANSH_E2E_MWINDOW');
 
 /// Where one run tells the next what it left, and the last run tells the
@@ -538,7 +540,7 @@ Future<void> _launch(WidgetTester tester) async {
     tester,
     () =>
         skip.evaluate().isNotEmpty ||
-        find.byTooltip('Settings').evaluate().isNotEmpty,
+        shellShown,
     'Home, or the first-run slides',
   );
   if (skip.evaluate().isNotEmpty) await tester.tap(skip.first);
@@ -2780,7 +2782,7 @@ Future<void> _mvNewWindow(WidgetTester tester) async {
   await _mvFront(ids[1]);
   // The source is on Home with no tab.
   await _mvTabsAre(tester, a, 0, 'A to be left with no tab');
-  expect(_in(find.byTooltip('Settings'), a), isNotEmpty);
+  expect(_in(shellControl, a), isNotEmpty);
   expect(_mvTerm(a), isNull, reason: 'A still draws a terminal');
   await tester.pump(const Duration(seconds: 3));
   await _mvAlive(tester, b, 'three seconds on');

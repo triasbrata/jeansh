@@ -99,8 +99,8 @@ void main() {
 
     var told = 0;
     void count() => told++;
-    profileStore.addListener(count);
-    addTearDown(() => profileStore.removeListener(count));
+    profileStore.live.addListener(count);
+    addTearDown(() => profileStore.live.removeListener(count));
     await profileStore.setLook(work.id, look, save: false);
     expect(told, 1);
     expect(profileStore.active.colour, look.main);

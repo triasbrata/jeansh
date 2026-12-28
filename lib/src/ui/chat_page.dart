@@ -1832,13 +1832,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
               const SizedBox(width: 16),
               SizedBox(width: 12, height: 12, child: TuiSpinner()),
               const SizedBox(width: 8),
-              Text(
-                // Between Claude's last message and its result, in a chat of
-                // its own.
-                chat.composing
-                    ? 'Starting a new session on the host…'
-                    : 'Claude is working…',
-                style: theme.textTheme.bodySmall,
+              // Wraps where the chat is narrow or its text large.
+              Flexible(
+                child: Text(
+                  // Between Claude's last message and its result, in a chat of
+                  // its own.
+                  chat.composing
+                      ? 'Starting a new session on the host…'
+                      : 'Claude is working…',
+                  style: theme.textTheme.bodySmall,
+                ),
               ),
             ],
           ),

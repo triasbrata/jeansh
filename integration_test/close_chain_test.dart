@@ -118,7 +118,7 @@ Future<void> _launch(WidgetTester tester) async {
     tester,
     () =>
         skip.evaluate().isNotEmpty ||
-        find.byTooltip('Settings').evaluate().isNotEmpty,
+        shellShown,
     'Home, or the first-run slides',
   );
   if (skip.evaluate().isNotEmpty) await tester.tap(skip.first);
@@ -248,7 +248,7 @@ Future<void> _settings(WidgetTester tester, String section) async {
     await tester.tap(_hostsChip);
     await _until(tester, () => _onHome, 'Home');
   }
-  await tester.tap(find.byTooltip('Settings'));
+  await tapSidebarGear(tester);
   await _until(
     tester,
     () => find.byType(SettingsPage).evaluate().isNotEmpty,

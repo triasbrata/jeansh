@@ -31,7 +31,7 @@ Future<T?> showTuiSheet<T>(
   double maxWidth = tuiSheetMaxWidth,
   double maxHeightFactor = 0.9,
 }) {
-  final p = TermulThemeData.of(context).palette;
+  final p = TermulThemeData.page(context).palette;
   final size = MediaQuery.sizeOf(context);
 
   return showModalBottomSheet<T>(

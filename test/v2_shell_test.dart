@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -16,13 +17,13 @@ import 'package:sshbox/src/git/git_diff.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/title_bar.dart' show titleBar;
 import 'package:sshbox/src/ui/host_edit_page.dart';
 import 'package:sshbox/src/ui/settings_index.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
-import 'package:sshbox/src/ui/title_bar.dart';
 import 'package:sshbox/src/ui/terminal_schemes.dart';
 import 'package:sshbox/src/ui/toast.dart';
 import 'package:sshbox/src/ui/tui.dart';
@@ -33,7 +34,11 @@ import 'package:sshbox/src/ui/v2/home_mode.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
 import 'package:sshbox/src/ui/v2/git_body.dart';
 import 'package:sshbox/src/ui/v2/palette.dart';
+import 'package:sshbox/src/ui/termul/tui_look.dart';
+import 'package:sshbox/src/ui/termul/tui_on_colour.dart';
 import 'package:sshbox/src/ui/termul/tui_swatch.dart';
+import 'package:sshbox/src/ui/terminal_page.dart';
+import 'package:sshbox/src/ui/v2/machine_picker.dart';
 import 'package:sshbox/src/ui/v2/phone_chrome.dart';
 import 'package:sshbox/src/ui/v2/phone_tabs.dart';
 import 'package:sshbox/src/ui/v2/profile_bar.dart';
@@ -265,6 +270,8 @@ Future<_Rig> _open(
       ],
     }),
     'sshbox.telemetry.notice': true,
+    // A tablet, as a test is by default, keeps its sidebar open.
+    V2Shell.dockedKey: true,
     ...prefs,
   });
   profileStore.reset();
@@ -335,6 +342,12 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
 
 Finder _named(String label) => find.bySemanticsLabel(label);
 
+bool _mirrored(WidgetTester tester, String tooltip) => tester
+    .widget<TuiIconButton>(
+      find.byWidgetPredicate((w) => w is TuiIconButton && w.tooltip == tooltip),
+    )
+    .mirrored;
+
 /// [text] in the sidebar's Home, the breadcrumb aside.
 Finder _inSidebar(String text) =>
     find.descendant(of: find.byType(HomeMode), matching: find.text(text));
@@ -346,32 +359,53 @@ BoxDecoration _backdrop(WidgetTester tester) =>
             .decoration
         as BoxDecoration;
 
+/// The colours the backdrop should have for the profile showing.
+LookPaint _paint(Brightness brightness) =>
+    lookPaint(profileStore.active.look, brightness);
+
+/// What the sidebar draws with.
+TermulPalette _inSidebarColours(WidgetTester tester) => TermulThemeData.of(
+  tester.element(
+    find.byType(HomeList).evaluate().isEmpty
+        ? find.byType(HomeMode)
+        : find.byType(HomeList),
+  ),
+).palette;
+
 /// The Spaces look, in [brightness].
-ThemeData _spaces(Brightness brightness) => jeanshTheme(
-  termulPaletteOf(null, brightness),
-);
+ThemeData _spaces(Brightness brightness) =>
+    jeanshTheme(termulPaletteOf(null, brightness));
 
 void main() {
-  testWidgets('the sidebar is tinted from the space\'s colour, whatever '
-      'terminal theme is picked', (tester) async {
+  testWidgets('the window wears the profile\'s look, its gradient and one '
+      'grain speck to a device pixel, whatever terminal theme is picked', (
+    tester,
+  ) async {
     addTearDown(() => appTheme.value = AppTheme.defaults);
     await _open(tester, theme: _spaces(Brightness.dark));
-    Color tint(ProfileColour colour, double alpha) => Color.alphaBlend(
-      colour.color.withValues(alpha: alpha),
-      spacesDarkWindow,
-    );
-    List<Color> colours() =>
-        (_backdrop(tester).gradient! as LinearGradient).colors;
-    expect(colours(), [
-      for (final alpha in [.26, .07, .14]) tint(ProfileColour.blue, alpha),
-    ]);
-    // Only a gradient: nothing is blurred, over the card least of all.
+    expect(_backdrop(tester).gradient, _paint(Brightness.dark).gradient);
+    // Only paint: nothing is blurred, over the card least of all.
     expect(find.byType(BackdropFilter), findsNothing);
 
-    // The other profile's colour tints it.
+    TuiGrainPainter grain() => tester
+        .widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((paint) => paint.painter)
+        .whereType<TuiGrainPainter>()
+        .single;
+    expect(grain().opacity, _paint(Brightness.dark).grain);
+    expect(grain().ink, _paint(Brightness.dark).ink);
+    // A noise pixel is a device pixel however the window is scaled.
+    expect(grain().transform.storage[0], 1);
+    tester.view.devicePixelRatio = 2;
+    tester.view.physicalSize = const Size(2400, 1600);
+    await _settle(tester);
+    expect(grain().transform.storage[0], .5);
+    expect(grain().transform.storage[5], .5);
+
+    // The other profile's look.
     await profileStore.select(work);
     await _settle(tester);
-    expect(colours().first, tint(ProfileColour.orange, .26));
+    expect(_backdrop(tester).gradient, _paint(Brightness.dark).gradient);
 
     appTheme.value = (
       mode: ThemeMode.dark,
@@ -380,6 +414,88 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await _open(tester);
     expect(_backdrop(tester).gradient, isNotNull);
+  });
+
+  testWidgets('a look dragged repaints the frame and builds no page again', (
+    tester,
+  ) async {
+    final rig = await _open(tester, theme: _spaces(Brightness.dark));
+    await rig.shell(mine);
+    await _settle(tester);
+    final before = _backdrop(tester).gradient;
+
+    final built = <Type>{};
+    debugOnRebuildDirtyWidget = (element, _) =>
+        built.add(element.widget.runtimeType);
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    await profileStore.setLook(
+      defaultProfileId,
+      profileStore.active.look.copyWith(strength: .7, grain: .9),
+      save: false,
+    );
+    await tester.pump();
+    debugOnRebuildDirtyWidget = null;
+
+    expect(_backdrop(tester).gradient, isNot(before));
+    expect(_backdrop(tester).gradient, _paint(Brightness.dark).gradient);
+    expect(built, contains(TuiLookSurface));
+    for (final page in [TabsShell, HostsPage, TerminalPage, V2Shell]) {
+      expect(built, isNot(contains(page)), reason: '$page');
+    }
+    // The ink did not turn, so the sidebar's rows stayed as they were.
+    expect(built, isNot(contains(HomeMode)));
+  });
+
+  testWidgets('the sidebar comes in the on-colour set: white on a dark look, '
+      'dark ink on a light one', (tester) async {
+    for (final (brightness, ink) in [
+      (Brightness.dark, const Color(0xFFFFFFFF)),
+      (Brightness.light, const Color(0xFF16161D)),
+    ]) {
+      await tester.pumpWidget(const SizedBox());
+      final theme = _spaces(brightness);
+      await _open(tester, theme: theme);
+      expect(_paint(brightness).ink, ink, reason: brightness.name);
+      final p = _inSidebarColours(tester);
+      expect(p.text, ink, reason: brightness.name);
+      expect(p.accent, ink);
+      expect(p.dim, ink.withValues(alpha: .72));
+      expect(p.isLight, brightness == Brightness.light);
+      // A section's caption, and the field, are drawn in it.
+      expect(
+        tester
+            .widget<Text>(
+              find.descendant(
+                of: find.byType(PlaceField),
+                matching: find.text('my box'),
+              ),
+            )
+            .style!
+            .color,
+        ink,
+      );
+      // What floats over it keeps the page's colours.
+      await tester.longPress(_named('Profile Work'));
+      await _settle(tester);
+      final page = theme.extension<TermulThemeData>()!.palette;
+      expect(
+        tester
+            .renderObject<RenderParagraph>(find.text('Rename'))
+            .text
+            .style!
+            .color,
+        page.text,
+      );
+      final panel = find.ancestor(
+        of: find.text('Rename'),
+        matching: find.byWidgetPredicate(
+          (w) => w is Material && w.color != null,
+        ),
+      );
+      expect(tester.widget<Material>(panel.first).color, page.panel);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _settle(tester);
+    }
   });
 
   testWidgets('a phone has no backdrop effect', (tester) async {
@@ -402,10 +518,7 @@ void main() {
     expect(_backdrop(tester).gradient, isNull);
     expect(
       _backdrop(tester).color,
-      Color.alphaBlend(
-        ProfileColour.blue.color.withValues(alpha: .07),
-        spacesDarkWindow,
-      ),
+      _paint(Brightness.dark).gradient.colors.first,
     );
     expect(find.byType(BackdropFilter), findsNothing);
   });
@@ -431,30 +544,21 @@ void main() {
     );
   });
 
-  testWidgets('sidebar text keeps 4.5:1 on the flat fill in dark and light', (
-    tester,
-  ) async {
+  testWidgets('sidebar words keep 4.5:1 on every profile colour, in dark and '
+      'light', (tester) async {
     reduceTransparency.value = true;
     addTearDown(() => reduceTransparency.value = false);
     for (final brightness in Brightness.values) {
-      final theme = _spaces(brightness);
-      final p = theme.extension<TermulThemeData>()!.palette;
       await tester.pumpWidget(const SizedBox());
-      await _open(tester, theme: theme);
+      await _open(tester, theme: _spaces(brightness));
       for (final colour in ProfileColour.values) {
         await profileStore.setColour(defaultProfileId, colour);
         await _settle(tester);
         final fill = _backdrop(tester).color!;
-        for (final (name, ink) in [
-          ('text', p.text),
-          ('muted', p.muted),
-          ('dim', p.dim),
-          ('accent', p.accent),
-          ('yellow', p.yellow),
-          ('red', p.red),
-        ]) {
+        final p = _inSidebarColours(tester);
+        for (final (name, ink) in [('text', p.text), ('dim', p.dim)]) {
           expect(
-            tuiContrast(ink, fill),
+            tuiContrast(ink, fill, over: fill),
             greaterThanOrEqualTo(4.5),
             reason: '$name on ${colour.name}, ${brightness.name}',
           );
@@ -514,10 +618,13 @@ void main() {
   testWidgets('a tablet with the sidebar reports a bug from Settings', (
     tester,
   ) async {
-    // The sidebar at its full width, and as the rail.
-    for (final size in const [Size(1200, 800), Size(720, 450)]) {
+    // The sidebar docked, and where there is no room for that, over the page.
+    for (final size in const [Size(1200, 800), Size(720, 600)]) {
       await _open(tester, size: size);
       await settingsSection.choose('privacy');
+      if (size.width < V2Shell.roomyFrom) {
+        await _tap(tester, _named('Show sidebar'));
+      }
       await _tap(tester, find.byTooltip('Settings'));
       final report = find.descendant(
         of: find.byType(SettingsPage),
@@ -1069,43 +1176,267 @@ void main() {
     expect(rig.sessions.tabOrder.last, 'db:mine-db');
   });
 
-  testWidgets('no row of mode icons; the rail has ⌂, which opens the sidebar '
-      'on Home', (tester) async {
+  testWidgets('no row of mode icons; a hidden sidebar leaves a 6 px frame and '
+      'the strip\'s button, and no rail', (tester) async {
     await _open(tester);
     expect(_named('Files'), findsNothing);
     expect(_named('Git'), findsNothing);
     expect(_named('Database'), findsNothing);
     expect(find.byType(HomeMode), findsOneWidget);
+    expect(tester.getTopLeft(find.byType(TabsShell)).dx, V2Shell.width);
+    // The button is the strip's own, ahead of its tabs.
+    expect(
+      find.descendant(
+        of: find.byType(TabStrip),
+        matching: _named('Hide sidebar'),
+      ),
+      findsOneWidget,
+    );
+    // Its glyph has the bar on the left, the sidebar's side.
+    expect(_mirrored(tester, 'Hide sidebar'), isTrue);
 
     await _tap(tester, _named('Hide sidebar'));
-    expect(find.byType(HomeMode), findsNothing);
-    expect(_named('Show sidebar'), findsOneWidget);
+    expect(find.byType(PlaceField), findsNothing);
+    expect(find.byType(ProfileDots), findsNothing);
+    expect(
+      tester.getRect(find.byType(TabsShell)),
+      const Rect.fromLTRB(6, 6, 1194, 794),
+    );
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getBool(V2Shell.collapsedKey), isTrue);
+    expect(
+      tester.getTopLeft(_named('Show sidebar')).dx,
+      lessThan(tester.getTopLeft(find.byTooltip('Home')).dx),
+    );
 
-    await _tap(tester, find.byTooltip('Go to Home'));
+    await _tap(tester, _named('Show sidebar'));
     expect(prefs.getBool(V2Shell.collapsedKey), isFalse);
-    expect(find.byType(HomeList), findsOneWidget);
-    expect(find.byType(HomeMode), findsNothing);
+    expect(find.byType(PlaceField), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a pointer at the left edge brings the hidden sidebar over the '
+      'page, a menu keeps it, and the page takes it away', (tester) async {
+    await _open(tester, prefs: {V2Shell.collapsedKey: true});
+    expect(find.byType(PlaceField), findsNothing);
+    final tabs = tester.state(find.byType(TabsShell));
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(600, 400));
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(const Offset(2, 400));
+    await _settle(tester);
+    expect(tester.getTopLeft(find.byType(PlaceField)).dx, 16);
+    // Over the page, which keeps its place and is not built anew.
+    expect(tester.getTopLeft(find.byType(TabsShell)).dx, 6);
+    expect(tester.state(find.byType(TabsShell)), same(tabs));
+    // It floats in the on-colour set too.
+    expect(_inSidebarColours(tester).text, _paint(Brightness.light).ink);
+
+    // A menu of its own, out over the page.
+    await tester.tapAt(
+      tester.getCenter(_named('Profile Work')),
+      buttons: kSecondaryButton,
+      kind: PointerDeviceKind.mouse,
+    );
+    await _settle(tester);
+    await mouse.moveTo(const Offset(700, 300));
+    await _settle(tester);
+    expect(find.byType(PlaceField), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await _settle(tester);
+
+    await mouse.moveTo(const Offset(200, 400));
+    await _settle(tester);
+    expect(find.byType(PlaceField), findsOneWidget);
+    await mouse.moveTo(const Offset(600, 400));
+    await _settle(tester);
+    expect(find.byType(PlaceField), findsNothing);
+
+    // Escape takes it too.
+    await mouse.moveTo(const Offset(2, 400));
+    await _settle(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await _settle(tester);
+    expect(find.byType(PlaceField), findsNothing);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getBool(V2Shell.collapsedKey), isTrue);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a Mac\'s window buttons go with the sidebar and come with it', (
+    tester,
+  ) async {
+    final asked = <bool>[];
+    const window = MethodChannel('sshbox/window');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(window, (
+      call,
+    ) async {
+      if (call.method == 'lights') {
+        asked.add((call.arguments as Map)['show'] as bool);
+      }
+      return null;
+    });
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        window,
+        null,
+      ),
+    );
+    await _open(tester);
+    expect(asked, isEmpty);
+    await _tap(tester, _named('Hide sidebar'));
+    expect(asked, [false]);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(600, 400));
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(const Offset(2, 400));
+    await _settle(tester);
+    expect(asked, [false, true]);
+    await mouse.moveTo(const Offset(600, 400));
+    await _settle(tester);
+    expect(asked, [false, true, false]);
+    // A page pushed over the shell has no sidebar to carry them: they show.
+    final navigator = tester.state<NavigatorState>(
+      find.byType(Navigator).first,
+    );
+    unawaited(
+      navigator.push(MaterialPageRoute<void>(builder: (_) => const Scaffold())),
+    );
+    await tester.pumpAndSettle();
+    expect(asked, [false, true, false, true]);
+    navigator.pop();
+    await tester.pumpAndSettle();
+    expect(asked, [false, true, false, true, false]);
+    // A window going leaves them as it found them.
+    await tester.pumpWidget(const SizedBox());
+    expect(asked, [false, true, false, true, false, true]);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a Mac window too narrow for the sidebar keeps its buttons, '
+      'and the strip leaves them room', (tester) async {
+    final asked = <bool>[];
+    const window = MethodChannel('sshbox/window');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(window, (
+      call,
+    ) async {
+      if (call.method == 'lights') {
+        asked.add((call.arguments as Map)['show'] as bool);
+      }
+      return null;
+    });
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        window,
+        null,
+      ),
+    );
+    titleBar.value = (inset: 78, height: 28);
+    addTearDown(() => titleBar.value = (inset: 0, height: 0));
+    await _open(tester, size: const Size(720, 450));
+
+    Future<void> resize(double width) async {
+      tester.view.physicalSize = Size(width, 450);
+      await _settle(tester);
+    }
+
+    // Where the strip's first button starts.
+    double first(String label) => tester.getTopLeft(_named(label)).dx;
+
+    // Hidden for want of room, so nothing takes the buttons away.
+    expect(find.byType(PlaceField), findsNothing);
+    expect(asked, isEmpty);
+    expect(first('Show sidebar'), greaterThanOrEqualTo(78));
+
+    await resize(1200);
+    expect(asked, isEmpty);
+    expect(first('Hide sidebar'), greaterThanOrEqualTo(V2Shell.width));
+    await _tap(tester, _named('Hide sidebar'));
+    expect(asked, [false]);
+    expect(first('Show sidebar'), lessThan(78));
+
+    // Put away, then made narrow: the window needs its buttons back.
+    await resize(720);
+    expect(asked, [false, true]);
+    expect(first('Show sidebar'), greaterThanOrEqualTo(78));
+    await resize(1200);
+    expect(asked, [false, true, false]);
+    expect(first('Show sidebar'), lessThan(78));
+
+    // Full screen has no buttons to leave room for.
+    await resize(720);
+    titleBar.value = (inset: 0, height: 0);
+    await _settle(tester);
+    expect(first('Show sidebar'), lessThan(78));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a tablet\'s sidebar opens over the page: a tap beside it, '
+      'Escape, back and a row opened close it', (tester) async {
+    await _open(tester, prefs: {V2Shell.dockedKey: false}, atHome: true);
+    expect(find.byType(PlaceField), findsNothing);
+    final page = tester.getRect(find.byType(TabsShell));
+    expect(page, const Rect.fromLTRB(6, 6, 1194, 794));
+
+    Future<void> openIt() async {
+      await _tap(tester, _named('Show sidebar'));
+      expect(find.byType(PlaceField), findsOneWidget);
+      // Over the page, which keeps its place.
+      expect(tester.getRect(find.byType(TabsShell)), page);
+    }
+
+    await openIt();
+    await tester.tapAt(const Offset(800, 400));
+    await _settle(tester);
+    expect(find.byType(PlaceField), findsNothing);
+
+    await openIt();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await _settle(tester);
+    expect(find.byType(PlaceField), findsNothing);
+
+    await openIt();
+    await tester.binding.handlePopRoute();
+    await _settle(tester);
+    expect(find.byType(PlaceField), findsNothing);
+
+    // A row that opens a tab: the gear's Settings.
+    await openIt();
+    await _tap(tester, find.byTooltip('Settings'));
+    expect(find.byType(SettingsPage), findsOneWidget);
+    expect(find.byType(PlaceField), findsNothing);
   });
 
-  testWidgets('a sidebar left collapsed comes back so, with a search and the '
-      'profiles down the rail', (tester) async {
-    final rig = await _open(tester, prefs: {V2Shell.collapsedKey: true});
-    expect(rig.field, findsNothing);
-    expect(_named('Profile Work'), findsOneWidget);
-    await _tap(tester, _named('Profile Work'));
-    expect(profileStore.activeId, work);
-    await _tap(tester, _named('Search Ctrl+P'));
-    expect(find.byKey(paletteKey), findsOneWidget);
+  testWidgets('a tablet with room keeps the sidebar docked, and remembers', (
+    tester,
+  ) async {
+    await _open(tester, prefs: {V2Shell.dockedKey: false}, atHome: true);
+    final prefs = await SharedPreferences.getInstance();
+    await _tap(tester, _named('Show sidebar'));
+    expect(_mirrored(tester, 'Keep the sidebar open'), isTrue);
+    await _tap(tester, _named('Keep the sidebar open'));
+    expect(prefs.getBool(V2Shell.dockedKey), isTrue);
+    expect(tester.getTopLeft(find.byType(TabsShell)).dx, V2Shell.width);
+    expect(_named('Keep the sidebar open'), findsNothing);
+
+    // Under the width for it, over the page again; docked with room.
+    tester.view.physicalSize = const Size(800, 800);
+    await _settle(tester);
+    expect(find.byType(PlaceField), findsNothing);
+    await _tap(tester, _named('Show sidebar'));
+    expect(find.byType(PlaceField), findsOneWidget);
+    expect(_named('Keep the sidebar open'), findsNothing);
+    tester.view.physicalSize = const Size(1200, 800);
+    await _settle(tester);
+    expect(tester.getTopLeft(find.byType(TabsShell)).dx, V2Shell.width);
+
+    await _tap(tester, _named('Hide sidebar'));
+    expect(prefs.getBool(V2Shell.dockedKey), isFalse);
+    expect(find.byType(PlaceField), findsNothing);
   });
 
-  testWidgets('⌘⇧F opens Files, from the rail too', (tester) async {
+  testWidgets('⌘⇧F opens Files with the sidebar hidden too', (tester) async {
     final rig = await _open(tester, prefs: {V2Shell.collapsedKey: true});
     expect(rig.controller.searchFiles(), isTrue);
     await _settle(tester);
     expect(find.byKey(FilesModeBody.bodyKey), findsOneWidget);
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('the palette narrows by every word, moves with the arrows and '
       'goes with Enter', (tester) async {
@@ -1344,17 +1675,6 @@ void main() {
     );
   });
 
-  testWidgets("the rail is wide enough to keep the panel clear of the Mac's "
-      'window buttons', (tester) async {
-    addTearDown(() => titleBar.value = (inset: 78, height: 40));
-    final before = titleBar.value;
-    await _open(tester, prefs: {V2Shell.collapsedKey: true});
-    expect(tester.getTopLeft(find.byType(TabsShell)).dx, V2Shell.railWidth + 0);
-    titleBar.value = (inset: 100, height: before.height);
-    await _settle(tester);
-    expect(tester.getTopLeft(find.byType(TabsShell)).dx, 92);
-  });
-
   group('a toast keeps to the page, not the sidebar', () {
     /// A toast that stays up, long enough to be a wide one.
     void say(WidgetTester tester) => showToast(
@@ -1384,7 +1704,7 @@ void main() {
       expect(search.hitTestable(), findsOneWidget);
     });
 
-    testWidgets('over the rail it keeps clear of the rail alone', (
+    testWidgets('with the sidebar hidden it is centred in the window', (
       tester,
     ) async {
       await _open(
@@ -1395,12 +1715,8 @@ void main() {
       );
       say(tester);
       await _settle(tester);
-      // However wide the rail is drawn, the Mac's window buttons making it so.
-      final rail = tester.getTopLeft(find.byType(TabsShell)).dx;
-      expect(rail, lessThan(V2Shell.width));
-      expect(card(tester).left, greaterThanOrEqualTo(rail));
-      expect(card(tester).center.dx, closeTo((1280 + rail) / 2, 1));
-    });
+      expect(card(tester).center.dx, closeTo(1280 / 2, 1));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('a toast already up follows the sidebar folding and a window '
         'made narrow, where there is no sidebar to keep clear of', (
@@ -1412,8 +1728,7 @@ void main() {
       expect(card(tester).left, greaterThanOrEqualTo(V2Shell.width));
 
       await _tap(tester, _named('Hide sidebar'));
-      expect(card(tester).left, greaterThanOrEqualTo(V2Shell.railWidth));
-      expect(card(tester).left, lessThan(V2Shell.width));
+      expect(card(tester).center.dx, closeTo(1280 / 2, 1));
 
       tester.view.physicalSize = const Size(600, 720);
       await _settle(tester);
@@ -1422,7 +1737,7 @@ void main() {
 
       tester.view.physicalSize = const Size(1280, 720);
       await _settle(tester);
-      expect(card(tester).left, greaterThanOrEqualTo(V2Shell.railWidth));
+      expect(card(tester).center.dx, closeTo(1280 / 2, 1));
     });
   });
 
