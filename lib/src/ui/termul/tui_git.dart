@@ -110,7 +110,9 @@ class TuiBranchChip extends StatelessWidget {
                       ],
                     ),
                   ),
-                  if (room.maxWidth >= 40)
+                  // The arrow is a picture too: a short name such as `main`
+                  // stays whole in a folded header without it.
+                  if (room.maxWidth >= 56)
                     Icon(Icons.keyboard_arrow_down, size: 12, color: p.dim),
                 ],
               ),

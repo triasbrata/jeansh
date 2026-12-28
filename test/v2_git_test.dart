@@ -672,6 +672,39 @@ Finder _at(String words) => find.byWidgetPredicate(
 );
 
 void main() {
+  testWidgets('a squeezed branch chip gives up its pictures before the '
+      'name', (tester) async {
+    Future<(int, int)> pictures(double width) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Material(
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: width,
+                child: const TuiBranchChip(
+                  name: 'main',
+                  marks: '*',
+                  label: 'Branch main',
+                  style: TuiBranchChipStyle.compact,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      return (
+        find.byIcon(Icons.account_tree_outlined).evaluate().length,
+        find.byIcon(Icons.keyboard_arrow_down).evaluate().length,
+      );
+    }
+
+    expect(await pictures(120), (1, 1));
+    expect(await pictures(80), (0, 1));
+    // A folded header's room in a sidebar 256 wide.
+    expect(await pictures(58), (0, 0));
+  });
+
   testWidgets('shows the branch, what is staged and changed with their lines, '
       'and the history; a change opens its diff', (tester) async {
     final rig = await _open(tester, before: _changes);
