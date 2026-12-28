@@ -592,8 +592,6 @@ void main() {
     addTearDown(view.resetPhysicalSize);
   });
 
-  // "tab di session chat ketika di click kanan ada menu untuk merge dengan
-  // tab lain": a session in the sidebar is no tab, so a right-click on it
   // An 800 x 600 window leaves a chat 788 x 588 inside the frame, wide enough
   // for its sessions, so the conversation beside them is under 500.
   testWidgets('the working line fits beside the sessions at the largest text', (
@@ -627,6 +625,8 @@ void main() {
     await tester.pump(const Duration(minutes: 1));
   });
 
+  // "tab di session chat ketika di click kanan ada menu untuk merge dengan
+  // tab lain": a session in the sidebar is no tab, so a right-click on it
   // must not reach the tab's menu, while the message area's still does.
   testWidgets("a right-click on a session in the sidebar is not the tab's", (
     tester,
