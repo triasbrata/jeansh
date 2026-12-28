@@ -29,13 +29,13 @@ appId: cloud.brata.terminal
 - assertVisible: "(?s)Refresh.*"
 - assertVisible: "(?s)Collapse all.*"
 - takeScreenshot: v2-files-tree-sheet
-- tapOn: "(?s)Show dotfiles.*"
+- tapOn: "(?s)Show hidden files.*"
 - extendedWaitUntil:
     visible: "(?s)\\.0-v2-hidden.*"
     timeout: 20000
 # Off again, as it is remembered for later flows.
 - tapOn: "Tree actions"
-- tapOn: "(?s)Show dotfiles.*"
+- tapOn: "(?s)Show hidden files.*"
 - extendedWaitUntil:
     notVisible: "(?s)\\.0-v2-hidden.*"
     timeout: 20000

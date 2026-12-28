@@ -43,10 +43,10 @@ Future<T?> showMenuSheet<T>(
             ),
           for (final entry in entries)
             switch (entry) {
-              TuiMenuHeader(:final label) => Padding(
+              TuiMenuHeader(:final label, :final caps) => Padding(
                 padding: const EdgeInsets.fromLTRB(20, 4, 20, 6),
                 child: Text(
-                  label.toUpperCase(),
+                  caps ? label.toUpperCase() : label,
                   style: Theme.of(sheet).textTheme.labelSmall!
                       .copyWith(color: p.muted),
                 ),

@@ -75,7 +75,7 @@
   "lib/src/ui/tmux_panes.dart": 1,
   "lib/src/ui/tui.dart": 44,
   "lib/src/ui/v2/database_body.dart": 5,
-  "lib/src/ui/v2/files_mode.dart": 15,
+  "lib/src/ui/v2/files_mode.dart": 5,
   "lib/src/ui/v2/files_rows.dart": 2,
   "lib/src/ui/v2/git_mode.dart": 2,
   "lib/src/ui/v2/home_mode.dart": 1,

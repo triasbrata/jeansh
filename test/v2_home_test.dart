@@ -470,6 +470,12 @@ Future<void> _fieldMenu(WidgetTester tester) async {
   await _settle(tester);
 }
 
+/// Picks [label] from the ⋮ of Files' head.
+Future<void> _filesAction(WidgetTester tester, String label) async {
+  await _tap(tester, find.byTooltip('Tree actions'));
+  await _tap(tester, find.text(label));
+}
+
 /// The status dot under the machine row [label].
 Color _dotOf(WidgetTester tester, String label) => tester
     .widget<SidebarStatus>(
@@ -2100,7 +2106,7 @@ void main() {
       expect(rig.files, ['mine /srv/api/main.go null null']);
 
       // Picked from the header's menu: Home has it too.
-      await _tap(tester, find.byKey(const ValueKey('files-picker')));
+      await _tap(tester, find.byKey(const ValueKey('files-root')));
       await _tap(tester, find.text('web').last);
       expect(inFiles('app.ts'), findsOneWidget);
       expect(rig.home.project!.id, 'web');
@@ -2276,7 +2282,7 @@ void main() {
       tree.gone = true;
       rig.box.drop();
       await _settle(tester);
-      await _tap(tester, find.byTooltip('Refresh'));
+      await _filesAction(tester, 'Refresh');
       expect(find.textContaining('Could not read'), findsOneWidget);
       expect(_inPanel(find.text('my box is disconnected ·')), findsOneWidget);
 
@@ -2296,7 +2302,7 @@ void main() {
       tree.gone = true;
       rig.box.drop();
       await _settle(tester);
-      await _tap(tester, find.byTooltip('Refresh'));
+      await _filesAction(tester, 'Refresh');
       tree.gone = false;
       rig.box.back();
       await _settle(tester);
