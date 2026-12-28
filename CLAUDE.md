@@ -113,6 +113,24 @@ the host, lets several devices attach, and stores workspaces; `agent/README.md`
 is its protocol. `cd agent && go test ./...` runs its tests, `tools/build_agent.sh`
 cross-builds it into `build/agent/<os>-<arch>/`. Nothing in `lib/` uses it yet.
 
+## Components only
+
+The same component looks and behaves the same on every page. The owner's rule
+of 2026-12-26 (#1026): no PR merges with custom styling at the call site.
+
+- Build UI from the `Tui*` components in `lib/src/ui/termul/` and the shared v2
+  widgets (`lib/src/ui/v2/sidebar_row.dart`, `palette.dart` and their like).
+- Take colours, radii, spacing and text styles from the theme and palette.
+- A new look or state is a variant inside the component, used everywhere. Never
+  style the call site.
+- `test/component_rule_test.dart` holds this in `flutter test`. It counts
+  `Color(0x`, `BorderRadius.circular`, `BoxDecoration(`, `TextStyle(`, Material
+  buttons and `DropdownButton` in each file of `lib/src/ui` outside `termul/`,
+  against `test/component_rule_baseline.json`: no file goes above its number,
+  and a new file has none. When you remove some, lower the number in the same
+  change; never raise one. Shared widgets outside `termul/` are counted too, so
+  a variant there takes its values from the theme, or lives in `termul/`.
+
 ## User acceptance test (UAT)
 
 A feature is **not done when it is merged**. It is done when the user has tried

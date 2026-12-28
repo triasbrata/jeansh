@@ -354,6 +354,40 @@ class AgentChat extends ChangeNotifier {
     return true;
   }
 
+  /// Whether a Send now leaves background sub-agents running: the relay must
+  /// pass it on (`attached`) and Claude must know it (`init`). Where either is
+  /// older it is a plain Stop.
+  bool get sendNowKeepsHelpers => _relaySendNow && _claudeSendNow;
+  bool _relaySendNow = false, _claudeSendNow = false;
+
+  /// Whether [e] still waits for the running turn.
+  bool isQueued(ChatEntry e) => _queuedId(e) != null;
+
+  String? _queuedId(ChatEntry e) {
+    for (final held in _queued.entries) {
+      if (held.value.contains(e)) return held.key;
+    }
+    return null;
+  }
+
+  /// Send now, as ctrl+x ctrl+s in Claude Code's terminal: the running turn
+  /// makes way for what waits, [e] among it, in queue order. Claude says by the
+  /// message's `command_lifecycle` when it takes it up. False when [e] no
+  /// longer waits or there is no live attach.
+  bool sendNow(ChatEntry e) {
+    final uuid = _queuedId(e);
+    if (uuid == null) return false;
+    return _write({
+      'type': 'control_request',
+      'request_id': 'jeansh-$device-send-now-${++_changeCount}',
+      'request': {
+        'subtype': 'interrupt',
+        'send_now': true,
+        'message_uuid': uuid,
+      },
+    });
+  }
+
   /// `sleeping` or `waking` while the relay says so, else null.
   String? get sleep => _sleep;
   String? _sleep;
@@ -1041,6 +1075,30 @@ class AgentChat extends ChangeNotifier {
     });
   }
 
+  /// The content of the last message a person sent, as it was sent: what a
+  /// sign-in sends again. Null where it cannot go again whole (a picture whose
+  /// bytes the echo left out, a message too long to echo).
+  Object? get lastSent => _lastSent;
+  Object? _lastSent;
+
+  bool sendAgain(Object content) => _write({
+    'type': 'user',
+    'message': {'role': 'user', 'content': content},
+  });
+
+  static Object? _wholeContent(Object? line) {
+    final content = switch (line) {
+      {'message': {'content': final Object c}} => c,
+      _ => null,
+    };
+    if (content is String) return content;
+    if (content is! List) return null;
+    final cut = content.any(
+      (b) => b is Map && b['source'] is Map && b['source']['omitted'] == true,
+    );
+    return cut ? null : content;
+  }
+
   bool send(String text) {
     final clean = text.trim();
     if (clean.isEmpty) return false;
@@ -1395,6 +1453,7 @@ class AgentChat extends ChangeNotifier {
         _quietFrom = _entries.length;
         // A Stop asked over the old attach is not answered on this one.
         _stopAsk = null;
+        _relaySendNow = ev['send_now'] == true;
         _tail = ev['tail'] == true;
         if (_tail) {
           // The log's end alone follows: the rest is read beside it.
@@ -1420,6 +1479,7 @@ class AgentChat extends ChangeNotifier {
         _quiet = _tail && _gapped;
       case 'user':
         final sent = ev['message'];
+        _lastSent = _wholeContent(sent);
         if (_working && sent is Map && sent['uuid'] is String) {
           _midTurn.add(sent['uuid'] as String);
         }
@@ -1547,7 +1607,12 @@ class AgentChat extends ChangeNotifier {
         _permission =
             ChatPermission.reported(ev['permission_mode']) ?? _permission;
         final model = ev['model'];
-        if (model is String) _modelAlias = model;
+        if (model is String) {
+          _modelAlias = model;
+          // Default names no model: the one last reported is not it, until a
+          // turn says which it is.
+          if (model == ChatModel.defaultAlias) _modelId = model;
+        }
         final level = ev['effort'];
         // Empty: the pick was taken back.
         if (level is String) _effort = level.isEmpty ? null : level;
@@ -2085,7 +2150,7 @@ class AgentChat extends ChangeNotifier {
     _lastSeq = 0;
     _quietFrom = 0;
     _tail = _gapped = _paged = _working = _notSignedIn = false;
-    _sleep = _restartWaiting = null;
+    _sleep = _restartWaiting = _lastSent = null;
     _historyDone = true;
     _historyEntries = null;
     _historyPage = null;
@@ -2431,6 +2496,10 @@ class AgentChat extends ChangeNotifier {
             ChatPermission.reported(ev['permissionMode']) ?? _permission;
         if (ev['subtype'] == 'init') {
           _slashCommands = SlashCommand.fromInit(ev) ?? _slashCommands;
+          final can = ev['capabilities'];
+          if (can is List) {
+            _claudeSendNow = can.contains('interrupt_send_now_v1');
+          }
         }
       case 'assistant':
         final message = ev['message'];

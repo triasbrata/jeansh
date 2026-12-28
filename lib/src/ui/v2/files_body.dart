@@ -103,14 +103,18 @@ class FilesModeBody extends SidebarModeBody {
       // With no project, and so with no workspace either, Files is on the
       // open terminal's folder.
       final shell = waiting ? null : _shellFor(host);
+      // A terminal that dropped leaves its tree, to say so.
+      final down = shell == null && workspace == null && _isDown(host);
       final files = host == null
           ? null
           : shell != null
-          ? _loose(host)
+          ? _loose(host, shell: shell)
           : workspace != null
           ? _of(host, workspace)
+          : down
+          ? _loose(host)
           : null;
-      if (host != null && shell == null) {
+      if (host != null && shell == null && !down) {
         _files['follow/${host.id}']?.connected = false;
       }
       final touch = ShellScope.phone(context);
@@ -268,9 +272,22 @@ class FilesModeBody extends SidebarModeBody {
     );
   }
 
+  /// Whether the terminal whose folder Files read is down, its tab still
+  /// there: the connection dropped. A tab closed leaves nothing to say it
+  /// over, and this computer has no connection to drop.
+  bool _isDown(HostProfile? host) {
+    if (host == null || isLocalHostId(host.id)) return false;
+    final shell = _files['follow/${host.id}']?.shell;
+    return shell != null &&
+        !shell.isConnected &&
+        sessions.sessions.contains(shell);
+  }
+
   /// The controller for [host] with no workspace: one tree, from the host's
-  /// root or home, read over the shell it follows.
-  _Files _loose(HostProfile host) {
+  /// root or home, read over the shell it follows. With no [shell], that one
+  /// is down: the tree says so, and Retry reads over the sidebar's own
+  /// connection.
+  _Files _loose(HostProfile host, {LiveSession? shell}) {
     final set = host.fileRoot.trim();
     final root = set.isEmpty ? '~' : set;
     final projects = [AgentProject(id: '', name: root, path: root)];
@@ -287,7 +304,23 @@ class FilesModeBody extends SidebarModeBody {
         root,
       ),
     );
-    return _bring(files, projects, '', root, connected: true);
+    final connected = shell != null || store.connected;
+    if (shell != null) {
+      // Back from being down: what could not be read is read again.
+      if (files.down) files.connected = false;
+      files
+        ..shell = shell
+        ..down = false;
+    } else if (!files.down) {
+      files
+        ..down = true
+        ..connected = connected;
+      // It tells its listeners at once, which a build cannot take.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!files.gone) files.controller.dropped();
+      });
+    }
+    return _bring(files, projects, '', root, connected: connected);
   }
 
   /// [files] told of new projects, and read again where it is back.
@@ -327,20 +360,33 @@ class FilesModeBody extends SidebarModeBody {
   }
 
   /// The host as the followed shell's connection reads it, whichever shell
-  /// that is when asked.
-  FilesHost _shellHost(HostProfile host) => FilesHost(
-    name: host.displayName,
-    browser: () =>
-        followedShell(sessions, host)?.fileBrowser ??
-        (throw const FileBrowserException('Not connected.')),
-    run: (command) {
-      final run = followedShell(sessions, host)?.commands;
-      if (run == null) throw const FileBrowserException('Not connected.');
-      return run(command);
-    },
-    isConnected: () => followedShell(sessions, host) != null,
-    reconnect: () async {},
-  );
+  /// that is when asked; with none up, as the sidebar's own does.
+  FilesHost _shellHost(HostProfile host) {
+    HomeLink? link() => store.isLive(host.id) ? store.linkTo(host.id) : null;
+    return FilesHost(
+      name: host.displayName,
+      browser: () =>
+          followedShell(sessions, host)?.fileBrowser ??
+          link()?.browser ??
+          (throw const FileBrowserException('Not connected.')),
+      run: (command) {
+        final run = followedShell(sessions, host)?.commands ?? link()?.commands;
+        if (run == null) throw const FileBrowserException('Not connected.');
+        return run(command);
+      },
+      isConnected: () =>
+          followedShell(sessions, host) != null || store.isLive(host.id),
+      reconnect: _reconnect,
+    );
+  }
+
+  /// Only the host showing has a controller on screen to ask.
+  Future<void> _reconnect() async {
+    final context = _context;
+    if (context != null && context.mounted) {
+      await store.ensureConnected(context);
+    }
+  }
 
   FilesHost _hostOf(HostProfile host) => FilesHost(
     name: host.displayName,
@@ -353,22 +399,18 @@ class FilesModeBody extends SidebarModeBody {
       return run(command);
     },
     isConnected: () => store.linkTo(host.id)?.isConnected() ?? false,
-    // Only the host showing has a controller on screen to ask.
-    reconnect: () async {
-      final context = _context;
-      if (context != null && context.mounted) {
-        await store.ensureConnected(context);
-      }
-    },
+    reconnect: _reconnect,
   );
 
   /// The controller of what is showing, where there is one.
   FilesModeController? get current {
     final host = noHosts() ? null : store.host;
     if (host == null) return null;
-    if (_shellFor(host) != null) return _loose(host).controller;
+    final shell = _shellFor(host);
+    if (shell != null) return _loose(host, shell: shell).controller;
     final workspace = store.workspace;
-    return workspace == null ? null : _of(host, workspace).controller;
+    if (workspace != null) return _of(host, workspace).controller;
+    return _isDown(host) ? _loose(host).controller : null;
   }
 
   /// Hangs the tree of [project], which holds [folder], from it.
@@ -402,5 +444,9 @@ class _Files {
   final FilesModeController controller;
   String said;
   bool connected = false;
+
+  /// The terminal last followed, and whether it has since dropped.
+  LiveSession? shell;
+  bool down = false;
   bool gone = false;
 }

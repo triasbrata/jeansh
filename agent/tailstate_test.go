@@ -194,6 +194,24 @@ func TestTailStateRunOfWords(t *testing.T) {
 
 // A finished restore is one row, where it began; one still going is the
 // banner's, after `live`.
+// A pick of the default names no model, so a device attaching before the next
+// turn must not be told the old one.
+func TestTailStateDefaultModel(t *testing.T) {
+	init := func(model string) string {
+		return `{"type":"system","subtype":"init","model":"` + model + `"}`
+	}
+	pick := func(model string) string { return `{"relay":"settings_changed","model":"` + model + `"}` }
+	if m := state(t, init("claude-a"), pick("default")); m["model"] != nil {
+		t.Errorf("after default: %v", m["model"])
+	}
+	if m := state(t, init("claude-a"), pick("default"), init("claude-b")); m["model"] != "claude-b" {
+		t.Errorf("after a turn: %v", m["model"])
+	}
+	if m := state(t, init("claude-a"), pick("sonnet")); m["model"] != "claude-a" {
+		t.Errorf("after another pick: %v", m["model"])
+	}
+}
+
 func TestTailStateKeepsAFinishedRestore(t *testing.T) {
 	st := newTailState()
 	card := func(id, phase, at string) {

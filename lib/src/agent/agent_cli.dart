@@ -127,6 +127,10 @@ class AgentCommands {
 
   static String wsList() => '$program ws list';
 
+  /// `claude auth login` on the host: what is typed goes in on stdin, and
+  /// closing the channel stops it.
+  static String login() => '$program login';
+
   /// The database questions' channel (#548); an old agent has no such verb.
   static String dbBridge(String label) =>
       '$program db-bridge --label ${agentQuote(label)}';

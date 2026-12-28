@@ -24,11 +24,14 @@ func changedTo(n int) func(env) bool {
 // that has background tasks must not sleep, however long it has been quiet.
 func TestBackgroundTaskPreventsSleep(t *testing.T) {
 	r := newRig(t)
-	r.start("w", "t", "--idle", "400ms")
+	// The idle time is set once the task runs: one that ran from the start
+	// could put a slow host's agent to sleep before the message reached it.
+	r.start("w", "t", "--idle", "0")
 	a := r.attach("A")
 	a.user("BG 3 slow job")
 	a.mustWait("started", resultText("started slow job"))
 	a.mustWait("listed", changedTo(1))
+	r.setIdle("w", "t", "400ms")
 	time.Sleep(1500 * time.Millisecond)
 	if a.count(relayIs("sleeping")) != 0 || r.agentState("w", "t") != "running" {
 		t.Fatal("slept with a background task running")
@@ -45,10 +48,12 @@ func TestBackgroundTaskPreventsSleep(t *testing.T) {
 // agent is busy through it all the same.
 func TestTurnStartedByANotificationPreventsSleep(t *testing.T) {
 	r := newRig(t)
-	r.start("w", "t", "--idle", "150ms")
+	r.start("w", "t", "--idle", "0")
 	a := r.attach("A")
 	a.user("BG 1 short job")
 	a.mustWait("started", resultText("started short job"))
+	// Set while the task holds the agent, before its turn comes.
+	r.setIdle("w", "t", "150ms")
 	// The fake's notification turn takes 300 ms, twice the idle time.
 	a.mustWait("the notification turn", func(e env) bool {
 		o, _ := e.Ev["origin"].(map[string]any)

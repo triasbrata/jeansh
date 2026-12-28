@@ -64,6 +64,33 @@ work
     });
   });
 
+  test('a terminal tmux will not make shows the host\'s own words', () async {
+    final dir = Directory.systemTemp.createTempSync('agent-tmux-err');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    // tmux says why on stderr, which an exec channel does not carry.
+    final tmux = File('${dir.path}/tmux')
+      ..writeAsStringSync(
+        '#!/bin/sh\necho "lost server: broken pipe" >&2\nexit 1\n',
+      );
+    Process.runSync('chmod', ['755', tmux.path]);
+    Future<String> run(String command) async =>
+        (await Process.run(
+              '/bin/sh',
+              ['-c', command],
+              environment: {
+                'HOME': dir.path,
+                'PATH': '/usr/bin:/bin',
+                'SSHBOX_TMUX': tmux.path,
+              },
+              includeParentEnvironment: false,
+            )).stdout
+            as String;
+    final terminals = AgentTerminals(run, 'w', 'p', dir.path);
+    addTearDown(terminals.dispose);
+    expect(await terminals.add(), isNull);
+    expect(terminals.error, 'lost server: broken pipe');
+  }, testOn: '!windows');
+
   group('against a real tmux on a private server', () {
     final tmux = Process.runSync('which', ['tmux']).exitCode == 0;
     late Directory dir;

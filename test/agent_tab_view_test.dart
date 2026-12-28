@@ -108,6 +108,7 @@ Future<(AgentChat, _Wire)> _chat({
   AgentPictures? pictures,
   Future<List<String>> Function(String ws, String tab)? prompts,
   Duration reconnectDelay = const Duration(days: 1),
+  Map<String, dynamic> attached = const {},
 }) async {
   final wire = _Wire();
   final chat = AgentChat(
@@ -120,7 +121,7 @@ Future<(AgentChat, _Wire)> _chat({
     prompts: prompts,
   );
   await chat.connect();
-  wire.relay('attached');
+  wire.relay('attached', attached);
   wire.relay('live');
   return (chat, wire);
 }
@@ -240,15 +241,45 @@ Future<(AgentChat, _Wire)> _working(
   WidgetTester tester, {
   VoidCallback? onUpdateNeeded,
   Widget Function(BuildContext, AgentTabContext)? terminal,
+  Map<String, dynamic> attached = const {},
 }) async {
   _big(tester);
-  final (chat, wire) = await _chat();
+  final (chat, wire) = await _chat(attached: attached);
   await tester.pumpWidget(
     _view(chat, onUpdateNeeded: onUpdateNeeded, terminal: terminal),
   );
   _turn(wire);
   await _settle(tester);
   return (chat, wire);
+}
+
+/// A message sent while the turn runs, as Claude queues it; its uuid.
+String _queue(AgentChat chat, _Wire wire, String text) {
+  chat.send(text);
+  final line = wire.written.last;
+  wire.logged('user', {'by': 'mac', 'message': line});
+  wire.ev({
+    'type': 'command_lifecycle',
+    'state': 'queued',
+    'command_uuid': line['uuid'],
+  });
+  return line['uuid'] as String;
+}
+
+/// What a Send now of the message [uuid] asks.
+Matcher _sendNowOf(String uuid) =>
+    equals({'subtype': 'interrupt', 'send_now': true, 'message_uuid': uuid});
+
+Finder get _sendNow => find.byKey(const ValueKey('send-now'));
+
+/// Ctrl with each of [keys] in turn.
+Future<void> _ctrl(WidgetTester tester, List<LogicalKeyboardKey> keys) async {
+  await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+  for (final key in keys) {
+    await tester.sendKeyEvent(key);
+  }
+  await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+  await _settle(tester);
 }
 
 Future<void> _close(WidgetTester tester, AgentChat chat) async {
@@ -391,14 +422,16 @@ void main() {
         chat.entries.whereType<ChatSaid>().map((e) => e.text),
         isNot(contains('and this too')),
       );
-      expect(find.textContaining('Queued:'), findsOneWidget);
+      expect(find.text('Queued ·'), findsOneWidget);
+      expect(_sendNow, findsOneWidget);
 
       wire.relay('interrupted', {'by': 'mac'});
       life('cancelled', 'the-stopped-turns');
       life('started', id);
       await _settle(tester);
       expect(waiting, findsNothing);
-      expect(find.textContaining('Queued:'), findsNothing);
+      expect(find.text('Queued ·'), findsNothing);
+      expect(_sendNow, findsNothing);
       final last = chat.entries.last as ChatSaid;
       expect(last.text, 'and this too');
       expect(chat.idOf(last), 'u:$id');
@@ -643,6 +676,159 @@ void main() {
       expect(status.hitTestable(), findsNothing);
       await _close(tester, chat);
     });
+
+    testWidgets('Send now on the second queued message interrupts once, '
+        'naming it, and both stay in their order until taken up', (
+      tester,
+    ) async {
+      final (chat, wire) = await _working(tester);
+      final first = _queue(chat, wire, 'first words');
+      final second = _queue(chat, wire, 'second words');
+      await _settle(tester);
+      expect(_sendNow, findsNWidgets(2));
+      expect(find.text('Queued ·'), findsNWidgets(2));
+      // A phone has no shortcut to tell.
+      expect(find.byTooltip('⌃X ⌃S'), findsNothing);
+      final before = wire.written.length;
+      await tester.tap(_sendNow.last);
+      await _settle(tester);
+      expect(wire.written.length, before + 1, reason: 'nothing is re-sent');
+      expect(_stops(wire).single['request'], _sendNowOf(second));
+      expect(chat.queued.map((e) => (e as ChatSaid).text), [
+        'first words',
+        'second words',
+      ]);
+
+      wire.relay('interrupted', {'by': 'mac'});
+      for (final id in [first, second]) {
+        wire.ev({
+          'type': 'command_lifecycle',
+          'state': 'started',
+          'command_uuid': id,
+        });
+      }
+      await _settle(tester);
+      expect(find.text('Interrupted'), findsOneWidget);
+      expect(_sendNow, findsNothing);
+      expect(chat.entries.whereType<ChatSaid>().map((e) => e.text), [
+        'go',
+        'first words',
+        'second words',
+      ]);
+      await _close(tester, chat);
+    });
+
+    testWidgets(
+      'Ctrl+X Ctrl+S in the composer sends the last queued message now, and '
+      'Ctrl+X still cuts',
+      variant: const TargetPlatformVariant({
+        TargetPlatform.macOS,
+        TargetPlatform.linux,
+      }),
+      (tester) async {
+        final (chat, wire) = await _working(tester);
+        const x = LogicalKeyboardKey.keyX, s = LogicalKeyboardKey.keyS;
+        await tester.tap(find.byType(TextField));
+        await _settle(tester);
+        await _ctrl(tester, [x, s]);
+        expect(_stops(wire), isEmpty, reason: 'nothing is queued');
+
+        _queue(chat, wire, 'first words');
+        final last = _queue(chat, wire, 'second words');
+        await _settle(tester);
+        expect(find.byTooltip('⌃X ⌃S'), findsNWidgets(2));
+        await _ctrl(tester, [s]);
+        await _ctrl(tester, [x]);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+        await _ctrl(tester, [s]);
+        await _ctrl(tester, [x]);
+        await tester.pump(const Duration(seconds: 3));
+        await _ctrl(tester, [s]);
+        expect(_stops(wire), isEmpty, reason: 'not the two in a row');
+
+        await _ctrl(tester, [x, s]);
+        expect(_stops(wire).single['request'], _sendNowOf(last));
+        await _close(tester, chat);
+      },
+    );
+
+    testWidgets('Ctrl+X with words selected cuts them', (tester) async {
+      final (chat, wire) = await _working(tester);
+      _queue(chat, wire, 'waiting');
+      await tester.enterText(find.byType(TextField), 'cut me');
+      final text = tester.widget<TextField>(find.byType(TextField)).controller!;
+      text.selection = const TextSelection(baseOffset: 0, extentOffset: 6);
+      await _settle(tester);
+      await _ctrl(tester, [LogicalKeyboardKey.keyX]);
+      expect(text.text, isEmpty);
+      await _close(tester, chat);
+    });
+
+    testWidgets('Send now that cannot go is said, and the message stays '
+        'queued', (tester) async {
+      final (chat, wire) = await _working(tester);
+      _queue(chat, wire, 'kept words');
+      await _settle(tester);
+      // The relay's word on a Claude that would not.
+      wire.relay('interrupt_failed', {'reason': 'Claude would not stop: no'});
+      await _settle(tester);
+      expect(find.text('Claude would not stop: no'), findsOneWidget);
+      expect(_sendNow, findsOneWidget);
+
+      await wire.out.close();
+      await _settle(tester);
+      final before = wire.written.length;
+      await tester.tap(_sendNow);
+      await _settle(tester);
+      expect(wire.written.length, before);
+      expect(find.textContaining('Not sent now: not attached'), findsOneWidget);
+      expect(_sendNow, findsOneWidget);
+      await _close(tester, chat);
+    });
+
+    for (final (what, attached, capabilities, asks) in [
+      (
+        'the relay and Claude know Send now',
+        {'send_now': true},
+        ['interrupt_send_now_v1'],
+        false,
+      ),
+      (
+        'the relay is from before it',
+        <String, dynamic>{},
+        ['interrupt_send_now_v1'],
+        true,
+      ),
+      ('Claude is from before it', {'send_now': true}, <String>[], true),
+    ]) {
+      testWidgets('with a background sub-agent, where $what, Send now '
+          '${asks ? 'asks as Stop does' : 'goes at once'}', (tester) async {
+        final (chat, wire) = await _working(tester, attached: attached);
+        wire.ev({
+          'type': 'system',
+          'subtype': 'init',
+          'capabilities': capabilities,
+        });
+        wire.ev(_task('t1', 'local_agent', 'Review the diff'));
+        final id = _queue(chat, wire, 'hurry');
+        await _settle(tester);
+        await tester.tap(_sendNow);
+        await _settle(tester);
+        if (asks) {
+          expect(_stops(wire), isEmpty);
+          await tester.tap(find.text('Cancel'));
+          await _settle(tester);
+          expect(_stops(wire), isEmpty);
+          await tester.tap(_sendNow);
+          await _settle(tester);
+          await tester.tap(find.text('Stop anyway'));
+          await _settle(tester);
+        }
+        expect(find.textContaining('Stopping also ends'), findsNothing);
+        expect(_stops(wire).single['request'], _sendNowOf(id));
+        await _close(tester, chat);
+      });
+    }
 
     testWidgets('a message that starts a turn is never shown as Queued', (
       tester,
@@ -1342,6 +1528,109 @@ void main() {
       'subtype': 'set_model',
       'model': 'default',
     });
+    chat.dispose();
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a model picked is named by its pick, with no badge, until a '
+      'turn runs on it', (tester) async {
+    _big(tester);
+    final (chat, wire) = await _chat();
+    await tester.pumpWidget(_view(chat));
+    void turn(String model, int window) {
+      wire.ev({
+        'type': 'system',
+        'subtype': 'init',
+        'model': model,
+        'permissionMode': 'default',
+      });
+      wire.ev({
+        'type': 'assistant',
+        'message': {
+          'id': model,
+          'model': model,
+          'content': [
+            {'type': 'text', 'text': 'ok'},
+          ],
+          'usage': {'input_tokens': 1000, 'output_tokens': 10},
+        },
+      });
+      wire.ev({
+        'type': 'result',
+        'modelUsage': {
+          model: {'contextWindow': window},
+        },
+      });
+    }
+
+    Future<void> menu() async {
+      await tester.tap(find.byKey(const ValueKey('model-chip')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    Finder inRow(String alias, String text) => find.descendant(
+      of: find.byKey(ValueKey('choice-$alias')),
+      matching: find.text(text),
+    );
+    Finder onChip(String text) => find.descendant(
+      of: find.byKey(const ValueKey('model-chip')),
+      matching: find.text(text),
+    );
+    Future<void> away() async {
+      await tester.tapAt(const Offset(2, 2));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    turn('claude-opus-5-5', 1000000);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(onChip('Opus 5.5'), findsOneWidget);
+    await menu();
+    expect(inRow('opus', 'Opus 5.5'), findsOneWidget);
+    expect(inRow('opus', '1M context'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('choice-sonnet')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    wire.relay('settings_changed', {'model': 'sonnet'});
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(onChip('Sonnet'), findsOneWidget);
+    await menu();
+    expect(inRow('sonnet', 'Sonnet'), findsOneWidget);
+    expect(inRow('opus', 'Opus'), findsOneWidget);
+    expect(find.text('Opus 5.5'), findsNothing);
+    expect(find.text('1M context'), findsNothing);
+    await away();
+
+    turn('claude-sonnet-5-6', 1000000);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(onChip('Sonnet 5.6'), findsOneWidget);
+    await menu();
+    expect(inRow('sonnet', 'Sonnet 5.6'), findsOneWidget);
+    expect(inRow('sonnet', '1M context'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('choice-default')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    wire.relay('settings_changed', {'model': 'default'});
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // Default names no model until a turn does.
+    expect(onChip('Default'), findsOneWidget);
+    await menu();
+    expect(inRow('default', 'Default'), findsOneWidget);
+    expect(inRow('sonnet', 'Sonnet'), findsOneWidget);
+    expect(find.text('1M context'), findsNothing);
+    await away();
+
+    turn('claude-opus-5-5', 200000);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(onChip('Opus 5.5'), findsOneWidget);
+    await menu();
+    // The row keeps its name: the version is what Default resolved to.
+    expect(inRow('default', 'Default'), findsOneWidget);
+    expect(inRow('default', 'Opus 5.5'), findsNothing);
+    await away();
     chat.dispose();
     await tester.pumpWidget(const SizedBox());
   });

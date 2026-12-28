@@ -77,7 +77,10 @@ jobs:
 
   android:
     needs: version
-    runs-on: namespace-profile-jeansh
+    # GitHub's runner, not Namespace: the release bundle does not fit in the
+    # profile's 8 GB beside Gradle's 8 GB heap (android/gradle.properties), and
+    # the daemon is killed. A public repository's runner has 16 GB.
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: release
     steps:

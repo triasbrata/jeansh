@@ -51,7 +51,7 @@ import 'ui/markdown_rich_editor.dart' show MarkdownRichEditor;
 import 'ui/onboarding_page.dart';
 import 'ui/pane_ops.dart' show closeChord, cycleWindowsChord, isCycleKey;
 import 'ui/settings_page.dart';
-import 'ui/agent/agent_shell.dart' show AgentChrome;
+import 'ui/agent/agent_shell.dart' show agentPhone;
 import 'ui/agent_card.dart';
 import 'ui/agent_window.dart';
 import 'ui/db_tab_pages.dart' show openStatement;
@@ -71,11 +71,6 @@ import 'ui/update_dialog.dart';
 import 'update/updater.dart';
 import 'windows/windows.dart';
 import 'telemetry/app_log.dart';
-
-/// Keeps agents in their own window on a desktop, for tests written against
-/// the window's rail and header, which a card's tab has none of.
-@visibleForTesting
-bool debugAgentWindows = false;
 
 /// What puts a local shell's secret for `jeansh` where its script reads it,
 /// or null where there is no such script: a Mac or Linux desktop alone. The
@@ -200,12 +195,11 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   }
 
   /// The windows other than [from], each named by the tab it is showing,
-  /// numbered where two share a name. An Agent mode window has no tabs of its
-  /// own to take one into.
+  /// numbered where two share a name.
   List<MoveTarget> _moveTargets(AppWindow from) {
     final others = [
       for (final window in _windowSet.windows)
-        if (!identical(window, from) && window.agentHost == null) window,
+        if (!identical(window, from)) window,
     ];
     final names = windowNames([
       for (final window in others) activeTabName(window.sessions),
@@ -603,10 +597,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     fileActions: (
       openTerminal: (host, folder) =>
           unawaited(_openSidebarTerminal(window, host, folder)),
-      typePath: (host, path) =>
-          unawaited(_typeSidebarPath(window, host, path)),
-      openHtml: (host, path) =>
-          unawaited(_openSidebarHtml(window, host, path)),
+      typePath: (host, path) => unawaited(_typeSidebarPath(window, host, path)),
+      openHtml: (host, path) => unawaited(_openSidebarHtml(window, host, path)),
       removed: (host, path) => _sidebarRemoved(window, host, path),
       renamed: (host, from, to) => _sidebarRenamed(window, host, from, to),
       follow: (host, folder) =>
@@ -712,12 +704,10 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
                             ?.findAncestorWidgetOfExactType<TerminalView>() ==
                         null);
     final window = _window;
-    // A window of agents has a ⌘P of its own, and a page over the tabs keeps
-    // its keys.
+    // A page over the tabs keeps its keys.
     if (!chord ||
         link ||
         keys.isAltPressed ||
-        window.agentHost != null ||
         (window.navigator.currentState?.canPop() ?? true)) {
       return KeyEventResult.ignored;
     }
@@ -1134,7 +1124,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     }
   }
 
-  /// The agent a notification spoke of, in its host's Agent window.
+  /// The agent a notification spoke of, where it is already open, else where
+  /// agents open.
   Future<void> _openWaitingAgent(String hostId, String ws, String tab) async {
     final distro = wslDistroOf(hostId);
     final host = isLocalHostId(hostId)
@@ -1151,7 +1142,17 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       }
       return;
     }
-    await _openAgentWindow(_window, host, AgentFocus(workspace: ws, tab: tab));
+    var window = _window;
+    for (final open in _windowSet.windows) {
+      if (open.sessions.agentTabs.any(
+        (t) => t.hostId == hostId && t.agentTabId == tab,
+      )) {
+        window = open;
+        await _windowSet.backend.activate(open.id);
+        break;
+      }
+    }
+    await _openAgent(window, host, AgentFocus(workspace: ws, tab: tab));
   }
 
   /// A link this app made itself: see [_handleLink].
@@ -1333,25 +1334,9 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     );
   }
 
-  /// An Agent mode host: a window of its own on one connection, where the
-  /// runner can open one. Where it cannot (a phone), the same page fills
-  /// the screen, and its back goes to the host list. A window already open
-  /// for the host is brought forward instead of opening a second.
-  /// The SSH terminal of an Agent mode host, from its window's top bar: a
-  /// tab of the tabs window, which is brought forward, where there are windows;
-  /// on a phone the agent page is left and the tab opens under it.
+  /// The SSH terminal of an Agent mode host, from a phone's agent screen: the
+  /// page is left and the tab opens under it.
   Future<void> _openTerminalOf(AppWindow from, HostProfile host) async {
-    if (_windowSet.multi) {
-      // A card's own window is the tabs window.
-      final target = from.agentHost == null
-          ? from
-          : _windowSet.windows.where((w) => w.agentHost == null).firstOrNull;
-      if (target != null) {
-        await _windowSet.backend.activate(target.id);
-        await openHost(host.id, terminal: true, window: target);
-        return;
-      }
-    }
     await _leaveAgentPage(from);
     await openHost(host.id, terminal: true, window: from);
   }
@@ -1363,7 +1348,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     if (navigator != null && navigator.canPop()) await navigator.maybePop();
   }
 
-  /// "Open in Database tab" on an agent's card, in the tabs window.
+  /// "Open in Database tab" on an agent's card, in its window's tabs.
   Future<void> _openDatabaseOf(
     AppWindow from,
     DbConnection db,
@@ -1390,25 +1375,15 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     }
   }
 
-  /// The tabs window, brought forward where there are windows, else what the
-  /// agent page covers.
+  /// [from]'s tabs, a phone's agent page taken off them.
   Future<AppWindow?> _tabsWindowOf(AppWindow from) async {
-    final target = from.agentHost == null
-        ? from
-        : _windowSet.windows.where((w) => w.agentHost == null).firstOrNull;
-    if (target == null) return null;
-    if (target == from) {
-      final context = from.navigator.currentContext;
-      if (context == null || !context.mounted) return null;
-      await _leaveAgentPage(from);
-    } else {
-      await _windowSet.backend.activate(target.id);
-    }
-    return target;
+    final context = from.navigator.currentContext;
+    if (context == null || !context.mounted) return null;
+    await _leaveAgentPage(from);
+    return from;
   }
 
-  /// "Open in Git" in an agent's panel: the tabs window, brought forward where
-  /// there are windows, else what the agent page covers, on Git mode.
+  /// "Open in Git" in an agent's panel: its window's Git mode.
   Future<void> _openGitOf(
     AppWindow from,
     HostProfile host,
@@ -1418,9 +1393,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   ) async {
     final target = await _tabsWindowOf(from);
     if (target == null) return;
-    final shown = await _sidebarOf(
-      target,
-    ).shell.openGit(host.id, workspaceId, projectId, file);
+    final shown = await _sidebarOf(target).shell
+        .openGit(host.id, workspaceId, projectId, file);
     final context = target.navigator.currentContext;
     if (!shown && context != null && context.mounted) {
       showToast(
@@ -1438,46 +1412,43 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     VoidCallback onClose, {
     Widget? Function(PhoneTab pill)? phoneBar,
     ValueNotifier<AgentFocus?>? focus,
-    AgentChrome chrome = AgentChrome.window,
     bool active = true,
     void Function(String workspaceId, AgentTab tab)? onShowAgent,
     void Function(String workspaceId, String tabId)? onAgentRemoved,
     AgentSubTabs? subTabs,
   }) => AgentWindowPage(
-        host: host,
-        sessions: from.sessions,
-        secrets: _secrets,
-        transport: _agentTransport(host),
-        ensure: widget.agentEnsure,
-        onOpenTerminal: () => unawaited(_openTerminalOf(from, host)),
-        onOpenGit: (workspace, project, file) =>
-            unawaited(_openGitOf(from, host, workspace, project, file)),
-        onOpenDatabase: (db, statement, {required run}) =>
-            unawaited(_openDatabaseOf(from, db, statement, run: run)),
-        focus: focus ?? _focusOf(host.id),
-        chrome: chrome,
-        active: active,
-        onShowAgent: onShowAgent,
-        onAgentRemoved: onAgentRemoved,
-        subTabs: subTabs,
-        // In the card a sub-agent and a file are the window's own tabs.
-        onOpenSubTab: chrome != AgentChrome.card
-            ? null
-            : (workspace, tab, chain, title) => from.sessions.openAgent(
-                host,
-                workspaceId: workspace,
-                agentTabId: tab,
-                title: title,
-                chain: chain,
-              ),
-        onOpenFile: chrome != AgentChrome.card
-            ? null
-            : (path, line) => unawaited(
-                _openSidebarFile(from, host, path, line: line),
-              ),
-        onClose: onClose,
-        phoneBar: phoneBar,
-      );
+    host: host,
+    sessions: from.sessions,
+    secrets: _secrets,
+    transport: _agentTransport(host),
+    ensure: widget.agentEnsure,
+    onOpenTerminal: () => unawaited(_openTerminalOf(from, host)),
+    onOpenGit: (workspace, project, file) =>
+        unawaited(_openGitOf(from, host, workspace, project, file)),
+    onOpenDatabase: (db, statement, {required run}) =>
+        unawaited(_openDatabaseOf(from, db, statement, run: run)),
+    focus: focus ?? _focusOf(host.id),
+    active: active,
+    onShowAgent: onShowAgent,
+    onAgentRemoved: onAgentRemoved,
+    subTabs: subTabs,
+    // In the card a sub-agent and a file are the window's own tabs.
+    onOpenSubTab: subTabs == null
+        ? null
+        : (workspace, tab, chain, title) => from.sessions.openAgent(
+            host,
+            workspaceId: workspace,
+            agentTabId: tab,
+            title: title,
+            chain: chain,
+          ),
+    onOpenFile: subTabs == null
+        ? null
+        : (path, line) =>
+              unawaited(_openSidebarFile(from, host, path, line: line)),
+    onClose: onClose,
+    phoneBar: phoneBar,
+  );
 
   /// The page all of [host]'s agent tabs in [window] share.
   Widget _agentCard(AppWindow window, HostProfile host) => AgentCard(
@@ -1494,7 +1465,6 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
         }
       },
       focus: _cardFocusOf(window, host.id),
-      chrome: AgentChrome.card,
       active: active,
       onShowAgent: onShow,
       onAgentRemoved: onRemoved,
@@ -1502,20 +1472,18 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     ),
   );
 
-  /// Where the app's agents open: on a desktop a tab in the card of the window
-  /// asked in, else the Agent mode window or page.
+  /// Where the app's agents open: on a phone the agent's screen, else a tab
+  /// in the card of the window asked in.
   Future<void> _openAgent(
     AppWindow from,
     HostProfile host, [
     AgentFocus? focus,
   ]) async {
-    if (focus != null &&
-        focus.newAgent &&
-        from.agentHost == null &&
-        !debugAgentWindows) {
+    final context = from.navigator.currentContext;
+    if (focus != null && focus.newAgent) {
       await _launchAgent(from, host, project: focus.project);
-    } else if (!isDesktop || debugAgentWindows || from.agentHost != null) {
-      await _openAgentWindow(from, host, focus);
+    } else if (context == null ? !isDesktop : agentPhone(context)) {
+      await _openAgentPage(from, host, focus);
     } else if (focus == null) {
       await _openHostAgents(from, host);
     } else {
@@ -1660,25 +1628,28 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _openAgentWindow(
+  /// "Open in new window" in an agent tab's menu: a window like any other,
+  /// with that agent's tab in its card.
+  Future<void> _openAgentInNewWindow(OpenAgentTab tab) async {
+    final window = await _windowSet.openNew();
+    if (window == null) return;
+    _openAgentTab(
+      window,
+      tab.host,
+      AgentFocus(workspace: tab.workspaceId, tab: tab.agentTabId),
+    );
+  }
+
+  /// A phone's agent screen, over the tabs.
+  Future<void> _openAgentPage(
     AppWindow from,
     HostProfile host, [
     AgentFocus? focus,
   ]) async {
-    // Set before the window shows, and seen by one already open. None clears
+    // Set before the page shows, and seen by one already up. None clears
     // what an earlier visit asked.
     _focusOf(host.id).value = focus;
-    for (final open in _windowSet.windows) {
-      if (open.agentHost?.id == host.id) {
-        await _windowSet.backend.activate(open.id);
-        return;
-      }
-    }
-    if (_windowSet.multi) {
-      final opened = await _windowSet.openNew(agentHost: host);
-      if (opened != null) return;
-    }
-    // A page of this host is up already, where there is one window: the pages
+    // A page of this host is up already: the pages
     // over it close, unless one holds on. A dialog or sheet stays, which
     // closing would answer (the connect sheet as giving up).
     final up = _agentRoutes[host.id];
@@ -1722,7 +1693,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     await Navigator.of(context).push<void>(route);
   }
 
-  /// The Agent page last pushed for each host, where there is one window.
+  /// The Agent page last pushed for each host.
   final _agentRoutes = <String, Route<void>>{};
 
   /// Resume session… on this machine's own shell or a WSL distro's: the tmux
@@ -1913,7 +1884,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   ) async {
     if (LiveSession.hasControl(path)) return _refusePath(window);
     final session =
-        followedShell(window.sessions, host) ?? await _newTerminal(window, host);
+        followedShell(window.sessions, host) ??
+        await _newTerminal(window, host);
     if (session == null) return;
     window.sessions.select(session.id);
     session.sendRaw('${LiveSession.shellQuote(path)} ');
@@ -1926,7 +1898,10 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     HostProfile host,
     String folder,
   ) async {
-    final why = await followedShell(window.sessions, host)?.changeDirectory(folder);
+    final why = await followedShell(
+      window.sessions,
+      host,
+    )?.changeDirectory(folder);
     final context = window.navigator.currentContext;
     if (why == null || context == null || !context.mounted) return;
     showToast(context, why, type: TuiToastType.warning);
@@ -2285,107 +2260,101 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
             valueListenable: onboardingDone,
             builder: (context, done, _) => !done
                 ? OnboardingPage(onDone: onboardingDone.complete)
-                : window.agentHost != null
-                ? _agentPage(
+                : _withSidebar(
                     window,
-                    window.agentHost!,
-                    () => _windowSet.closeWindow(window),
-                  )
-                : _withSidebar(window, TabsShell(
-                    controller: _sidebarOf(window).tabs,
-                    repository: _repository,
-                    secrets: _secrets,
-                    sessions: window.sessions,
-                    agents: _home,
-                    agentCard: (host) => _agentCard(window, host),
-                    onAgentWindow: (tab) => unawaited(
-                      _openAgentWindow(
-                        window,
-                        tab.host,
-                        AgentFocus(
-                          workspace: tab.workspaceId,
-                          tab: tab.agentTabId,
-                        ),
+                    TabsShell(
+                      controller: _sidebarOf(window).tabs,
+                      repository: _repository,
+                      secrets: _secrets,
+                      sessions: window.sessions,
+                      agents: _home,
+                      agentCard: (host) => _agentCard(window, host),
+                      onAgentWindow: _windowSet.multi
+                          ? (tab) => unawaited(_openAgentInNewWindow(tab))
+                          : null,
+                      onCloseWindow: () => _windowSet.closeWindow(window),
+                      groups: window.groups,
+                      // Only where the runner can open a second window.
+                      onMove: _windowSet.multi
+                          ? (move, to) async {
+                              await _windowSet.moveTabs(
+                                window,
+                                move,
+                                to: to?.window,
+                              );
+                            }
+                          : null,
+                      moveTargets: () => _moveTargets(window),
+                      onOpenHost: (hostId) => openHost(
+                        hostId,
+                        newSession: true,
+                        restoredFirst: true,
+                        window: window,
                       ),
-                    ),
-                    onCloseWindow: () => _windowSet.closeWindow(window),
-                    groups: window.groups,
-                    // Only where the runner can open a second window.
-                    onMove: _windowSet.multi
-                        ? (move, to) async {
-                            await _windowSet.moveTabs(
-                              window,
-                              move,
-                              to: to?.window,
+                      onAddHost: () => _addHost(window),
+                      onOpenHostTerminal: (hostId) => openHost(
+                        hostId,
+                        terminal: true,
+                        restoredFirst: true,
+                        window: window,
+                      ),
+                      onDuplicate: (hostId) {
+                        appLog.add('action tab duplicate');
+                        return openHost(
+                          hostId,
+                          newSession: true,
+                          window: window,
+                        );
+                      },
+                      onDuplicateTab: (source) {
+                        final context = window.navigator.currentContext;
+                        if (context == null || !context.mounted) {
+                          return Future.value();
+                        }
+                        appLog.add('action tab duplicate');
+                        return duplicateWithProgram(
+                          context: context,
+                          source: source,
+                          open: () async {
+                            final before = {
+                              for (final s in window.sessions.sessions) s.id,
+                            };
+                            await openHost(
+                              source.host.id,
+                              newSession: true,
+                              window: window,
                             );
-                          }
-                        : null,
-                    moveTargets: () => _moveTargets(window),
-                    onOpenHost: (hostId) => openHost(
-                      hostId,
-                      newSession: true,
-                      restoredFirst: true,
-                      window: window,
+                            return window.sessions.sessions
+                                .where((s) => !before.contains(s.id))
+                                .firstOrNull;
+                          },
+                        );
+                      },
+                      // Home draws the Local card on a desktop alone.
+                      onOpenLocal: () => openHost(
+                        localHostId,
+                        newSession: true,
+                        restoredFirst: true,
+                        window: window,
+                      ),
+                      onOpenLocalAgent: () =>
+                          _openAgent(window, localAgentHost()),
+                      onResumeLocal: () =>
+                          resumeLocal(localHostId, window: window),
+                      onResumeWsl: Platform.isWindows
+                          ? (distro) =>
+                                resumeLocal(wslHost(distro).id, window: window)
+                          : null,
+                      onOpenWsl: Platform.isWindows
+                          ? (distro) => openHost(
+                              wslHost(distro).id,
+                              newSession: true,
+                              restoredFirst: true,
+                              window: window,
+                            )
+                          : null,
                     ),
-                    onAddHost: () => _addHost(window),
-                    onOpenHostTerminal: (hostId) => openHost(
-                      hostId,
-                      terminal: true,
-                      restoredFirst: true,
-                      window: window,
-                    ),
-                    onDuplicate: (hostId) {
-                      appLog.add('action tab duplicate');
-                      return openHost(hostId, newSession: true, window: window);
-                    },
-                    onDuplicateTab: (source) {
-                      final context = window.navigator.currentContext;
-                      if (context == null || !context.mounted) {
-                        return Future.value();
-                      }
-                      appLog.add('action tab duplicate');
-                      return duplicateWithProgram(
-                        context: context,
-                        source: source,
-                        open: () async {
-                          final before = {
-                            for (final s in window.sessions.sessions) s.id,
-                          };
-                          await openHost(
-                            source.host.id,
-                            newSession: true,
-                            window: window,
-                          );
-                          return window.sessions.sessions
-                              .where((s) => !before.contains(s.id))
-                              .firstOrNull;
-                        },
-                      );
-                    },
-                    // Home draws the Local card on a desktop alone.
-                    onOpenLocal: () => openHost(
-                      localHostId,
-                      newSession: true,
-                      restoredFirst: true,
-                      window: window,
-                    ),
-                    onOpenLocalAgent: () =>
-                        _openAgent(window, localAgentHost()),
-                    onResumeLocal: () =>
-                        resumeLocal(localHostId, window: window),
-                    onResumeWsl: Platform.isWindows
-                        ? (distro) =>
-                              resumeLocal(wslHost(distro).id, window: window)
-                        : null,
-                    onOpenWsl: Platform.isWindows
-                        ? (distro) => openHost(
-                            wslHost(distro).id,
-                            newSession: true,
-                            restoredFirst: true,
-                            window: window,
-                          )
-                        : null,
-                  )),
+                  ),
           ),
         );
       },

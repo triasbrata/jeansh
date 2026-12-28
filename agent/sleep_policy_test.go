@@ -108,10 +108,12 @@ func TestIdleTimeIsSetPerHostAndPerAgentAndAppliedLive(t *testing.T) {
 
 func TestNeverNeverSleeps(t *testing.T) {
 	r := newRig(t)
-	r.run(nil, "idle", "--default", "300ms")
 	r.start("w", "t")
 	a := r.attach("A")
 	r.setIdle("w", "t", "never")
+	// The host's time comes after: set first, it could put a slow host's agent
+	// to sleep before "never" reached it.
+	r.run(nil, "idle", "--default", "300ms")
 	time.Sleep(1500 * time.Millisecond)
 	if a.count(relayIs("sleeping")) != 0 || r.agentState("w", "t") != "running" {
 		t.Fatal("an agent set to never sleep slept")
@@ -149,10 +151,12 @@ func TestAgentSettingSurvivesAndIsTakenWhileNotRunning(t *testing.T) {
 // A scheduled job lives in claude's memory: closing claude would end it.
 func TestScheduledJobPreventsSleepUntilItIsCancelled(t *testing.T) {
 	r := newRig(t)
-	r.start("w", "t", "--idle", "300ms")
+	// The idle time is set once the job is there, so no sleep can come before it.
+	r.start("w", "t", "--idle", "0")
 	a := r.attach("A")
 	a.user("CRON every minute")
 	a.mustWait("scheduled", resultText("scheduled every minute"))
+	r.setIdle("w", "t", "300ms")
 	time.Sleep(1500 * time.Millisecond)
 	if a.count(relayIs("sleeping")) != 0 || r.agentState("w", "t") != "running" {
 		t.Fatal("slept with a scheduled job active")
@@ -169,7 +173,7 @@ func TestScheduledJobPreventsSleepUntilItIsCancelled(t *testing.T) {
 // Two jobs hold the agent until both are cancelled, however many are made.
 func TestEveryScheduledJobHoldsTheAgent(t *testing.T) {
 	r := newRig(t)
-	r.start("w", "t", "--idle", "300ms")
+	r.start("w", "t", "--idle", "0")
 	a := r.attach("A")
 	a.user("CRON one")
 	a.mustWait("first", resultText("scheduled one"))
@@ -177,6 +181,7 @@ func TestEveryScheduledJobHoldsTheAgent(t *testing.T) {
 	a.mustWait("second", resultText("scheduled two"))
 	a.user("CRONDEL c001")
 	a.mustWait("one cancelled", resultText("deleted c001"))
+	r.setIdle("w", "t", "300ms")
 	time.Sleep(1200 * time.Millisecond)
 	if a.count(relayIs("sleeping")) != 0 || num(r.listRow("w", "t")["cron"]) != 1 {
 		t.Fatal("slept with a job left, or counted wrongly")
@@ -205,11 +210,12 @@ func TestIdleClockStartsOnlyWhenTheLastJobIsOver(t *testing.T) {
 // and background tasks as before; nothing is held once they are over.
 func TestStatusInListShowsWhatHoldsAndWhenItSleeps(t *testing.T) {
 	r := newRig(t)
-	r.start("w", "t", "--idle", "1500ms")
+	// An idle time no test run reaches: only what `list` says is checked here.
+	r.start("w", "t", "--idle", "1h")
 	a := r.attach("A")
 	waitFor(t, "a time to sleep", 3*time.Second, func() bool { return num(r.listRow("w", "t")["sleep_at"]) > 0 })
 	at := num(r.listRow("w", "t")["sleep_at"])
-	if d := time.Until(time.UnixMilli(at)); d <= 0 || d > 1600*time.Millisecond {
+	if d := time.Until(time.UnixMilli(at)); d <= 59*time.Minute || d > time.Hour {
 		t.Errorf("sleep_at is %v from now", d)
 	}
 	a.user("BG 2 job")

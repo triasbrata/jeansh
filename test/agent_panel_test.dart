@@ -292,12 +292,8 @@ class _Harness {
         sessions: tabs,
         host: _host,
         focus: focus,
-        builder: (context, active, subs, onShow, onRemoved) => view(
-          chrome: AgentChrome.card,
-          subTabs: subs,
-          onShowAgent: onShow,
-          onAgentRemoved: onRemoved,
-        ),
+        builder: (context, active, subs, onShow, onRemoved) =>
+            view(subTabs: subs, onShowAgent: onShow, onAgentRemoved: onRemoved),
       ),
     ),
   );
@@ -310,17 +306,15 @@ class _Harness {
   );
 
   Widget view({
-    AgentChrome chrome = AgentChrome.window,
     AgentSubTabs? subTabs,
     void Function(String workspaceId, AgentTab tab)? onShowAgent,
     void Function(String workspaceId, String tabId)? onAgentRemoved,
   }) {
-    final inCard = chrome == AgentChrome.card;
+    final inCard = subTabs != null;
     return AgentWorkspaceView(
       session: session,
       onClose: () {},
-      chrome: chrome,
-      focus: inCard ? focus : null,
+      focus: focus,
       subTabs: subTabs,
       onShowAgent: onShowAgent,
       onAgentRemoved: onAgentRemoved,
@@ -333,7 +327,7 @@ class _Harness {
               title: title,
               chain: chain,
             ),
-      onOpenFile: !inCard ? null : (path, line) => opened.add('$path:$line'),
+      onOpenFile: (path, line) => opened.add('$path:$line'),
       onOpenTerminal: onOpenTerminal,
       onOpenGit: onOpenGit,
       workspaces: ws,
@@ -845,59 +839,6 @@ void main() {
     });
   });
 
-  group('open in full', () {
-    testWidgets('is a tab beside the agents in the editor, and a file already '
-        'open is shown, not opened twice', (tester) async {
-      final h = _Harness();
-      h.files.files['/srv/svc/a.go'] = 'a';
-      h.files.files['/srv/svc/b.go'] = 'b';
-      await _pump(tester, h);
-      h.wire.edit('t1', 'a.go', 'x', 'y');
-      h.wire.edit('t2', 'b.go', 'x', 'y');
-      await _frames(tester);
-
-      Future<void> openFull(String f) async {
-        await tester.tap(_k('file-row-/srv/svc/$f'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.bySemanticsLabel('Open full'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('Back to the list'));
-        await tester.pumpAndSettle();
-      }
-
-      await openFull('a.go');
-      expect(find.text('EDITOR /srv/svc/a.go'), findsOneWidget);
-      expect(_k('file-tab-/srv/svc/a.go'), findsOneWidget);
-      await openFull('b.go');
-      expect(find.text('EDITOR /srv/svc/b.go'), findsOneWidget);
-      // a.go again: the tab is shown, no second one.
-      await openFull('a.go');
-      expect(find.text('EDITOR /srv/svc/a.go'), findsOneWidget);
-      expect(
-        find.byKey(const ValueKey('file-tab-/srv/svc/a.go')),
-        findsOneWidget,
-      );
-      expect(
-        find.byWidgetPredicate(
-          (w) =>
-              w.key is ValueKey &&
-              '${(w.key as ValueKey).value}'.startsWith('file-tab-'),
-        ),
-        findsNWidgets(2),
-      );
-
-      // Back to the agent by its tab; closing a file leaves the others.
-      await tester.tap(_k('agent-tab-svc-main'));
-      await tester.pumpAndSettle();
-      expect(find.text('EDITOR /srv/svc/a.go'), findsNothing);
-      await tester.tap(find.byTooltip('Close a.go').first);
-      await tester.pumpAndSettle();
-      expect(_k('file-tab-/srv/svc/a.go'), findsNothing);
-      expect(_k('file-tab-/srv/svc/b.go'), findsOneWidget);
-      await _end(tester);
-    });
-  });
-
   group('a narrow window', () {
     Finder field() => find.byWidgetPredicate(
       (w) => w is TuiInput && w.hint.startsWith('Message'),
@@ -912,7 +853,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    for (final width in [650.0, 900.0]) {
+    for (final width in [650.0, 700.0]) {
       testWidgets('at $width the panel is its rail, the conversation keeps its '
           'composer and the panel opens as a page', (tester) async {
         final h = _Harness()..gitRepo(status: '1 .M N... 1 1 1 a b src/a.go');
@@ -938,7 +879,7 @@ void main() {
         await tester.pumpAndSettle();
 
         // A path in the conversation is peeked on the page, and Open full
-        // comes back to the window for the editor's tab.
+        // comes back to the card for the file's tab.
         final state = tester.state(find.byType(AgentWorkspaceView)) as dynamic;
         state.peekForTest('a.go', 1);
         await tester.pumpAndSettle();
@@ -946,7 +887,7 @@ void main() {
         await tester.tap(find.bySemanticsLabel('Open full'));
         await tester.pumpAndSettle();
         expect(find.widgetWithText(AppBar, 'Files'), findsNothing);
-        expect(find.text('EDITOR /srv/svc/a.go'), findsOneWidget);
+        expect(h.opened, ['/srv/svc/a.go:1']);
         // The saved state is the user's: with room again the panel is back.
         expect(agentLayout.panel, AgentPanelState.normal);
         _size(tester, const Size(1400, 800));
@@ -973,59 +914,14 @@ void main() {
         'the conversation can spare', (tester) async {
       final h = _Harness();
       h.files.files['/srv/svc/a.go'] = 'a';
-      await _pump(tester, h, size: const Size(1000, 720));
+      await _pump(tester, h, size: const Size(751, 720));
       expect(tester.getSize(_k('agent-panel')).width, 300);
       final state = tester.state(find.byType(AgentWorkspaceView)) as dynamic;
       state.peekForTest('a.go', 1);
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      // 1000 less the sidebar and its line, less the conversation's 420.
+      // 751 less the conversation's 420.
       expect(tester.getSize(_k('agent-panel')).width, 331);
-      await _end(tester);
-    });
-
-    testWidgets('at 650 the top bar\'s actions are in its menu', (
-      tester,
-    ) async {
-      var terminals = 0;
-      final h = _Harness()..onOpenTerminal = () => terminals++;
-      await _pump(tester, h, size: const Size(650, 720));
-      expect(tester.takeException(), isNull);
-      h.host.hooksInstalled = false;
-      expect(_k('agent-wake-hooks'), findsNothing);
-      expect(_k('agent-ssh-terminal'), findsNothing);
-      expect(_k('agent-status-chip'), findsNothing);
-      await tester.tap(_k('agent-header-more'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('dev box · SSH · '), findsOneWidget);
-      await tester.tap(find.text('SSH terminal'));
-      await tester.pumpAndSettle();
-      expect(terminals, 1);
-      await tester.tap(_k('agent-header-more'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Wake sleeping agents…'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Add a hook'), findsOneWidget);
-      await tester.tap(find.text('Not now'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Search agents and conversations'));
-      await tester.pumpAndSettle();
-      expect(_k('palette-field'), findsOneWidget);
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pumpAndSettle();
-      await _end(tester);
-    });
-
-    testWidgets('at 900 only the search field gives way', (tester) async {
-      final h = _Harness()..onOpenTerminal = () {};
-      await _pump(tester, h, size: const Size(900, 720));
-      expect(tester.takeException(), isNull);
-      expect(_k('agent-search'), findsNothing);
-      expect(find.byTooltip('Search agents and conversations'), findsOneWidget);
-      expect(_k('agent-wake-hooks'), findsOneWidget);
-      expect(_k('agent-ssh-terminal'), findsOneWidget);
-      expect(_k('agent-status-chip'), findsOneWidget);
-      expect(_k('agent-header-more'), findsNothing);
       await _end(tester);
     });
   });
@@ -1255,11 +1151,12 @@ void main() {
       await tester.tap(find.byTooltip('Back to the list'));
       await tester.pumpAndSettle();
       final at = tester.getCenter(_k('file-row-/srv/svc/a.go'));
+      final before = h.opened.length;
       await tester.tapAt(at);
       await tester.pump(const Duration(milliseconds: 400));
       await tester.tapAt(at);
       await tester.pumpAndSettle();
-      expect(find.text('EDITOR /srv/svc/a.go'), findsNothing);
+      expect(h.opened, hasLength(before));
       await tester.tap(find.byTooltip('Back to the list'));
       await tester.pumpAndSettle();
       await tester.pump(const Duration(milliseconds: 400));
@@ -1267,7 +1164,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 80));
       await tester.tapAt(at);
       await tester.pumpAndSettle();
-      expect(find.text('EDITOR /srv/svc/a.go'), findsOneWidget);
+      expect(h.opened, hasLength(before + 1));
+      expect(h.opened.last, '/srv/svc/a.go:null');
       await _end(tester);
     });
 
@@ -1419,76 +1317,6 @@ void main() {
       await _frames(tester);
       expect(_k('sub-view'), findsNothing);
       expect(_k('sub-a1'), findsOneWidget);
-      await _end(tester);
-    });
-
-    testWidgets('Open gives the sub-agent a tab of its own with where it is, '
-        'nested ones add a level, and it is never a sidebar agent', (
-      tester,
-    ) async {
-      final h = _Harness();
-      await _pump(tester, h);
-      h.wire.subAgent('a1', 'Explore', 'Looking');
-      // It starts one of its own.
-      h.wire.ev({
-        'type': 'assistant',
-        'parent_tool_use_id': 'a1',
-        'message': {
-          'content': [
-            {
-              'type': 'tool_use',
-              'id': 'a2',
-              'name': 'Agent',
-              'input': {'subagent_type': 'Search', 'prompt': 'deeper'},
-            },
-          ],
-        },
-      });
-      await _frames(tester);
-      // Only the agent's own are rows.
-      expect(_k('sub-a2'), findsNothing);
-      await tester.tap(_k('sub-a1'));
-      await _frames(tester);
-      await tester.tap(_k('sub-open'));
-      await _frames(tester);
-      expect(inRow('sub-crumbs', 'main'), findsOneWidget);
-      expect(inRow('sub-crumbs', 'Explore'), findsOneWidget);
-      expect(
-        tester.widget<TuiText>(_k('sub-status')).data,
-        startsWith('running · 1 tool'),
-      );
-      expect(_k('sub-tab-blur/svc-main/a1'), findsOneWidget);
-      expect(h.ws.workspaces.single.allTabs, hasLength(1));
-
-      await tester.tap(
-        find.descendant(
-          of: find.byType(SubAgentTabView),
-          matching: _k('sub-open-a2'),
-        ),
-      );
-      await _frames(tester);
-      expect(inRow('sub-crumbs', 'Search'), findsOneWidget);
-      await tester.tap(_k('sub-crumb-0'));
-      await _frames(tester);
-      expect(inRow('sub-crumbs', 'Search'), findsNothing);
-      expect(inRow('sub-crumbs', 'Explore'), findsOneWidget);
-      // The agent's crumb goes back to its conversation; the tab stays.
-      await tester.tap(_k('sub-crumb-agent'));
-      await _frames(tester);
-      expect(_k('sub-crumbs'), findsNothing);
-      await tester.tap(_k('sub-tab-blur/svc-main/a1'));
-      await _frames(tester);
-      expect(_k('sub-crumbs'), findsOneWidget);
-      h.wire.taskEnded('a1', 'completed');
-      await _frames(tester);
-      expect(
-        tester.widget<TuiText>(_k('sub-status')).data,
-        startsWith('done · 1 tool'),
-      );
-      await tester.tap(_k('sub-close'));
-      await _frames(tester);
-      expect(_k('sub-crumbs'), findsNothing);
-      expect(_k('sub-tab-blur/svc-main/a1'), findsNothing);
       await _end(tester);
     });
 
@@ -1728,7 +1556,14 @@ void main() {
         () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
       );
       final h = _Harness()..taskOutput = 'ready on port 3000\n';
-      await _pump(tester, h);
+      _size(tester, const Size(1400, 800));
+      h.openTab();
+      await tester.pumpWidget(h.card());
+      await tester.pumpAndSettle();
+      h.wire
+        ..relay('attached')
+        ..relay('live');
+      await tester.pump(const Duration(milliseconds: 50));
       h.wire.subAgent('a1', 'Explore', 'Looking at the tests');
       h.wire.background('b1', 'bg1', 'npm run dev');
       await _frames(tester);
@@ -1955,8 +1790,8 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('they belong to their agent: another shows none of them, the '
-        'row counts them and Remove says they stop', (tester) async {
+    testWidgets('they belong to their agent: another shows none of them, and '
+        'Remove says they stop', (tester) async {
       final h = _Harness();
       h.host.files['blur'] = _ws()
         ..['projects'][0]['tabs'] = [
@@ -1972,18 +1807,22 @@ void main() {
       h.wire.subAgent('a1', 'Explore', 'Looking');
       await _frames(tester);
       // Two processes and a background sub-agent, which has no tab down here.
-      expect(find.textContaining('Idle · 3 running'), findsOneWidget);
       expect(_k('process-tab-t-a1'), findsNothing);
-      await tester.tap(find.text('svc · other'));
-      await _frames(tester);
+      Future<void> ask(String tab, {AgentMenuAction? action}) async {
+        h.focus.value = AgentFocus(
+          workspace: 'blur',
+          project: 'svc',
+          tab: tab,
+          action: action,
+        );
+        await _frames(tester, 8);
+      }
+
+      await ask('svc-other');
       expect(_k('processes-of'), findsNothing);
-      await tester.tap(find.text('svc · main'));
-      await _frames(tester);
+      await ask('svc-main');
       expect(_k('process-tab-bg1'), findsOneWidget);
-      await tester.longPress(find.text('svc · main'));
-      await _frames(tester, 8);
-      await tester.tap(find.text('Remove agent…'));
-      await _frames(tester, 8);
+      await ask('svc-main', action: AgentMenuAction.removeAgent);
       expect(
         find.text(
           'Its conversation leaves this list. 3 running jobs will stop.',
@@ -2020,18 +1859,14 @@ void main() {
       List<Map<String, dynamic>> past = const [],
     ]) => h.wire.ev({'relay': 'schedules', 'jobs': jobs, 'past': past});
 
-    testWidgets('a tab of their own while one is to come, on the row too, and '
-        'cancelled by asking the agent', (tester) async {
+    testWidgets('a tab of their own while one is to come, cancelled by asking '
+        'the agent', (tester) async {
       final h = _Harness();
       h.host.states['blur/svc-main'] = 'running';
       await _pump(tester, h);
       expect(_k('schedules-tab'), findsNothing);
       schedules(h, [job(const [])]);
       await _frames(tester);
-      expect(
-        find.textContaining('Idle · 1 schedule · next in 4 min'),
-        findsOneWidget,
-      );
       await tester.tap(_k('schedules-tab'));
       await _frames(tester);
       expect(inside('schedule-s1', 'check the deploy'), findsOneWidget);
@@ -2107,31 +1942,6 @@ void main() {
       await goes();
       await _end(tester);
     });
-
-    testWidgets('a long line under a row of the side list is cut, under the '
-        'name', (tester) async {
-      final h = _Harness();
-      h.host.states['blur/svc-main'] = 'running';
-      h.host.holds['blur/svc-main'] = {
-        'bg': 1,
-        'cron': 1,
-        'next_run': DateTime.now()
-            .add(const Duration(minutes: 3, seconds: 30))
-            .millisecondsSinceEpoch,
-      };
-      unawaited(agentLayout.choose(AgentTabsPlace.side));
-      _size(tester, const Size(1000, 800));
-      await tester.pumpWidget(h.app());
-      // An overflow anywhere in the row would fail the test here.
-      await tester.pumpAndSettle();
-      final note = find.textContaining('1 schedule · next in');
-      expect(note, findsOneWidget);
-      expect(
-        tester.getTopLeft(note).dy,
-        greaterThan(tester.getTopLeft(find.text('svc · main')).dy),
-      );
-      await _end(tester);
-    });
   });
 
   group('a reload', () {
@@ -2165,10 +1975,13 @@ void main() {
         'past': <Object>[],
       });
       await _frames(tester);
-      await tester.longPress(find.text('svc · main'));
-      await _frames(tester);
-      await tester.tap(find.text('Reload agent…'));
-      await _frames(tester);
+      h.focus.value = AgentFocus(
+        workspace: 'blur',
+        project: 'svc',
+        tab: 'svc-main',
+        action: AgentMenuAction.reloadAgent,
+      );
+      await _frames(tester, 8);
       expect(find.text('Reload main?'), findsOneWidget);
       for (final line in [
         '• npm run dev',

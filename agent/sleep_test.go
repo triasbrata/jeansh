@@ -133,14 +133,20 @@ func TestPendingAskPreventsSleep(t *testing.T) {
 
 func TestTurnInProgressPreventsSleep(t *testing.T) {
 	r := newRig(t)
-	r.start("w", "t", "--idle", "300ms")
+	r.start("w", "t", "--idle", "0")
+	r.start("w", "clock", "--idle", "0")
 	a := r.attach("A")
-	a.user("SLOW one")
-	// the answer takes 1.5 s, longer than the idle time: no sleep meanwhile
-	a.mustWait("slow answer", resultText("slow done"))
-	if a.count(relayIs("sleeping")) != 0 {
-		t.Fatal("slept in the middle of a turn")
+	// This turn lasts until a Stop ends it.
+	a.user("HANG")
+	a.mustWait("the running tool", toolUse)
+	r.setIdle("w", "t", "100ms")
+	// As above, a second agent with a longer idle time is the clock.
+	r.setIdle("w", "clock", "500ms")
+	waitFor(t, "the clock agent asleep", 30*time.Second, func() bool { return r.agentState("w", "clock") == "sleeping" })
+	if st := r.agentState("w", "t"); st != "running" {
+		t.Fatalf("slept in the middle of a turn: %s", st)
 	}
+	a.send(stopMsg("stop-1"))
 	a.mustWait("sleeps after the turn", relayIs("sleeping"))
 }
 

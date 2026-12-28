@@ -188,10 +188,11 @@ func TestPresendAnswersToTheTabAndWsTabToo(t *testing.T) {
 func TestPresendSaysWhenTheAgentIsNotReachableAndStillExitsZero(t *testing.T) {
 	// A claude that registers nothing: the wake works, the wait times out.
 	r := newRig(t, "JEANSH_AGENT_HOOK_WAIT=700ms")
-	r.start("w", "t", "--name", "bob", "--idle", "600ms")
+	r.start("w", "t", "--name", "bob", "--idle", "0")
 	a := r.attach("A")
 	a.user("hello")
 	a.mustWait("answer", resultText("echo: hello"))
+	r.setIdle("w", "t", "600ms")
 	a.mustWait("sleeping", relayIs("sleeping"))
 	out, code := r.run(sendHook("bob"), "hook", "presend")
 	if code != 0 {
@@ -231,7 +232,7 @@ func helloCmdIn(r *rig, ws, tab, cmd string) map[string]any {
 
 func TestListAgentsHookNamesTheSleepingOnes(t *testing.T) {
 	r := peerRig(t)
-	r.start("w", "t", "--name", "bob", "--idle", "600ms")
+	r.start("w", "t", "--name", "bob", "--idle", "0")
 	out, code := r.run(nil, "hook", "listagents")
 	if code != 0 || out != "" {
 		t.Fatalf("awake agent listed: %d %q", code, out)
@@ -239,6 +240,7 @@ func TestListAgentsHookNamesTheSleepingOnes(t *testing.T) {
 	a := r.attach("A")
 	a.user("hello")
 	a.mustWait("answer", resultText("echo: hello"))
+	r.setIdle("w", "t", "600ms")
 	a.mustWait("sleeping", relayIs("sleeping"))
 	out, _ = r.run(nil, "hook", "listagents")
 	var j struct {

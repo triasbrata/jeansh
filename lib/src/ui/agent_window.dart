@@ -8,7 +8,6 @@ import '../agent/agent_ensure.dart';
 import '../agent/agent_focus.dart';
 import '../agent/agent_install.dart';
 import '../agent/workspace.dart' show AgentTab;
-import '../app_name.dart';
 import '../data/secret_store.dart';
 import '../db/ai/ade_databases.dart';
 import '../db/ai/db_bridge.dart' show dbTapGate;
@@ -39,7 +38,7 @@ typedef AgentEnsure = Future<AgentInstall> Function(
   BuildContext context,
 );
 
-/// An Agent mode window: one SSH connection to [host] with Claude Code agents
+/// The Agent mode page, a tab of a window or a phone's screen: one SSH connection to [host] with Claude Code agents
 /// kept alive on it by jeansh-agent. First the connection, then the consent
 /// to install the helper (declining explains and closes the window, with
 /// nothing installed), then the workspaces.
@@ -56,7 +55,6 @@ class AgentWindowPage extends StatefulWidget {
     this.onOpenDatabase,
     this.phoneBar,
     this.focus,
-    this.chrome = AgentChrome.window,
     this.active = true,
     this.onShowAgent,
     this.onAgentRemoved,
@@ -95,8 +93,6 @@ class AgentWindowPage extends StatefulWidget {
   /// What the sidebar asks this window to show.
   final ValueListenable<AgentFocus?>? focus;
 
-  /// [AgentChrome.card] where the page is a tab of a window, not one itself.
-  final AgentChrome chrome;
   final bool active;
   final void Function(String workspaceId, AgentTab tab)? onShowAgent;
   final void Function(String workspaceId, String tabId)? onAgentRemoved;
@@ -126,8 +122,7 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
   /// The databases the agents here may ask for, while the window is open.
   AdeDatabases? _databases;
 
-  String get _closeLabel =>
-      widget.chrome == AgentChrome.card ? 'Close tab' : 'Close window';
+  String get _closeLabel => agentPhone(context) ? 'Close window' : 'Close tab';
 
   AdeDatabases _databasesOf(LiveSession session) {
     final databases = AdeDatabases(
@@ -264,7 +259,6 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
             onOpenGit: widget.onOpenGit,
             phoneBar: widget.phoneBar,
             focus: widget.focus,
-            chrome: widget.chrome,
             active: widget.active,
             onShowAgent: widget.onShowAgent,
             subTabs: widget.subTabs,
@@ -415,55 +409,6 @@ class _Notice extends StatelessWidget {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-/// What this machine's Agent window tells about reaching its workspaces from
-/// a phone or another computer, as an ⓘ beside the status chip: they live where
-/// a server's do, so an ordinary SSH host with Agent mode opens them live.
-/// Jeansh turns none of it on. Hover or a tap shows the steps.
-class OtherDevicesInfo extends StatelessWidget {
-  const OtherDevicesInfo({super.key});
-
-  static const steps = [
-    'Turn on Remote Login (macOS), sshd (Linux) or OpenSSH Server (Windows).',
-    'Add this machine as a host, with Agent mode on.',
-    'Open it from the other device.',
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    final style = Theme.of(context).textTheme.bodySmall
-        ?.copyWith(color: p.text);
-    return Tooltip(
-      key: const ValueKey('other-devices-info'),
-      triggerMode: TooltipTriggerMode.tap,
-      showDuration: const Duration(seconds: 12),
-      waitDuration: const Duration(milliseconds: 200),
-      constraints: const BoxConstraints(maxWidth: 360),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: p.sidebar,
-        border: Border.all(color: p.border),
-      ),
-      richMessage: TextSpan(
-        style: style,
-        children: [
-          const TextSpan(
-            text: 'Open from other devices\n',
-            style: TextStyle(fontWeight: FontWeight.bold),
-          ),
-          for (var i = 0; i < steps.length; i++)
-            TextSpan(text: '${i + 1}. ${steps[i]}\n'),
-          const TextSpan(text: '$appName does not turn it on.'),
-        ],
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(4),
-        child: Icon(Icons.info_outline, size: 16, color: p.muted),
       ),
     );
   }

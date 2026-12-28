@@ -4,7 +4,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:sshbox/src/agent/agent_layout.dart';
 import 'package:sshbox/src/system_fonts.dart';
 import 'package:sshbox/src/ui/settings_index.dart';
 import 'package:sshbox/src/ui/tab_order.dart';
@@ -99,9 +98,8 @@ void main() {
       expect(find.text('Telemetry'), findsNothing);
     });
 
-    testWidgets('Tabs has one Tab position choice, which Agent mode windows '
-        'follow, and no second Agent tabs switch', (tester) async {
-      agentLayout.reset();
+    testWidgets('Tabs has one Tab position choice and no second Agent tabs '
+        'switch', (tester) async {
       await _open(tester, section: 'tabs', size: const Size(1000, 1400));
       expect(_anchors(tester), contains('tabs.position'));
       expect(_anchors(tester), isNot(contains('tabs.agent')));
@@ -111,7 +109,6 @@ void main() {
         ),
         findsNothing,
       );
-      expect(agentLayout.place, AgentTabsPlace.top);
       await tester.tap(
         find.descendant(
           of: find.byType(TuiSelect<TabPosition>),
@@ -121,9 +118,9 @@ void main() {
         ),
       );
       await tester.pump();
-      expect(agentLayout.place, AgentTabsPlace.side);
+      expect(tabPosition.value, TabPosition.left);
       await tester.pumpAndSettle();
-      agentLayout.reset();
+      tabPosition.value = TabPosition.top;
     });
 
     testWidgets('Home and End go to the ends of the list', (tester) async {
