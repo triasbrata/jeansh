@@ -10041,18 +10041,22 @@ touch '${done.path}'
     // What the sidebar remembered of this host in an earlier test, and what
     // was answered about the wake hooks.
     final prefs = await SharedPreferences.getInstance();
-    final kept = <String, String>{};
+    // Text, and for what a host last said about its hooks a yes or no.
+    final kept = <String, Object>{};
     for (final key in prefs.getKeys().toList()) {
       if (key == 'sshbox.v2.home' ||
           key.startsWith('sshbox.agent.wakeHooks.')) {
-        kept[key] = prefs.getString(key) ?? '';
+        kept[key] = prefs.get(key)!;
         await prefs.remove(key);
       }
     }
     // The tests after these meet the sidebar as they did.
     addTearDown(() async {
       for (final e in kept.entries) {
-        await prefs.setString(e.key, e.value);
+        await switch (e.value) {
+          final bool said => prefs.setBool(e.key, said),
+          final text => prefs.setString(e.key, text as String),
+        };
       }
     });
     await adeLaunch(tester);
