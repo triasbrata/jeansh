@@ -19,6 +19,15 @@ enum SidebarChevron {
   blank,
 }
 
+/// A row of the file tree, the library's "Tree row": a step of
+/// [SidebarRow.treeIndent] a level, a file keeping only its chevron's room, a
+/// folder's icon in the accent and a file's left neutral.
+enum SidebarTree { folder, file }
+
+/// What git says of a tree row's file: its name takes the colour, its letter
+/// stands at the right edge, and a deleted one is struck through.
+enum SidebarGit { modified, added, deleted }
+
 /// One row of the v2 sidebar: chevron, icon, label, then what belongs to it —
 /// a dim detail and a count after the label, a mark at the right edge, a
 /// second line under the label — with the selected row drawn filled.
@@ -52,6 +61,8 @@ class SidebarRow extends StatelessWidget {
     this.onTap,
     this.logName,
     this.touch = false,
+    this.tree,
+    this.git,
   });
 
   final String label;
@@ -117,9 +128,15 @@ class SidebarRow extends StatelessWidget {
   /// Tall enough for a finger, as on a phone.
   final bool touch;
 
+  /// Null outside the file tree.
+  final SidebarTree? tree;
+  final SidebarGit? git;
+
   static const double minHeight = 30;
   static const double touchHeight = 44;
   static const double indent = 16;
+  static const double treeHeight = 28;
+  static const double treeIndent = 14;
 
   /// The label, what matches [emphasize] in [strong].
   TextSpan _marked(TextStyle strong) {
@@ -156,11 +173,29 @@ class SidebarRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
+    final gitInk = switch (git) {
+      null => null,
+      SidebarGit.modified => p.yellow,
+      SidebarGit.added => p.green,
+      SidebarGit.deleted => p.red,
+    };
+    final letter =
+        mark ??
+        switch (git) {
+          null => null,
+          SidebarGit.modified => 'M',
+          SidebarGit.added => 'A',
+          SidebarGit.deleted => 'D',
+        };
     final base = Theme.of(context).textTheme.bodyMedium!.copyWith(
       fontSize: 13,
       height: 1.3,
-      color: tone ?? p.text,
-      fontWeight: bold || selected ? FontWeight.w600 : FontWeight.w400,
+      color: tone ?? gitInk ?? p.text,
+      fontWeight: bold || (selected && tree == null)
+          ? FontWeight.w600
+          : FontWeight.w400,
+      decoration: git == SidebarGit.deleted ? TextDecoration.lineThrough : null,
+      decorationColor: gitInk,
     );
     final mono = TextStyle(
       fontFamily: TermulFonts.mono,
@@ -169,7 +204,7 @@ class SidebarRow extends StatelessWidget {
     );
     final lead = switch (chevron) {
       null => null,
-      SidebarChevron.blank => const SizedBox(width: 22),
+      SidebarChevron.blank => SizedBox(width: tree == null ? 22 : 14),
       SidebarChevron.loading => const SizedBox(
         width: 14,
         child: SidebarSpinner(size: 14),
@@ -257,12 +292,17 @@ class SidebarRow extends StatelessWidget {
           hoverColor: p.selection.withValues(alpha: p.selection.a / 2),
           child: ConstrainedBox(
             constraints: BoxConstraints(
-              minHeight: touch ? touchHeight : minHeight,
+              minHeight: touch
+                  ? touchHeight
+                  : tree == null
+                  ? minHeight
+                  : treeHeight,
             ),
             child: Padding(
               padding: EdgeInsets.fromLTRB(
                 // A chevron to tap takes the left edge into its own room.
-                (onChevron == null ? 4 : 0) + indent * depth,
+                (onChevron == null ? 4 : 0) +
+                    (tree == null ? indent : treeIndent) * depth,
                 subtitle == null ? 0 : 4,
                 8,
                 subtitle == null ? 0 : 4,
@@ -303,20 +343,26 @@ class SidebarRow extends StatelessWidget {
                       child: Icon(
                         icon,
                         size: 15,
-                        color: iconColor ?? (selected ? p.accent : p.dim),
+                        color:
+                            iconColor ??
+                            switch (tree) {
+                              SidebarTree.folder => p.accent,
+                              SidebarTree.file => p.muted,
+                              null => selected ? p.accent : p.dim,
+                            },
                       ),
                     ),
                     const SizedBox(width: 7),
                   ],
                   Expanded(child: body),
-                  if (mark != null) ...[
+                  if (letter != null) ...[
                     const SizedBox(width: 6),
                     Text(
-                      mark!,
+                      letter,
                       style: mono.copyWith(
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
-                        color: markColor,
+                        color: markColor ?? gitInk,
                       ),
                     ),
                   ],

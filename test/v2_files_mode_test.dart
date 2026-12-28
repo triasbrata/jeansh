@@ -18,6 +18,14 @@ import 'fake_file_browser.dart';
 const _auth = '/home/me/edot/svc-auth';
 const _order = '/home/me/edot/svc-order';
 const _web = '/home/me/edot/web-admin';
+const _infra = '/srv/infra';
+
+/// Three projects whose folders lie in different places.
+const _apart = [
+  AgentProject(id: 'svc-auth', name: 'svc-auth', path: '~/edot/svc-auth'),
+  AgentProject(id: 'svc-order', name: 'svc-order', path: _order),
+  AgentProject(id: 'infra', name: 'infra', path: _infra),
+];
 
 const _projects = [
   AgentProject(id: 'svc-auth', name: 'svc-auth', path: '~/edot/svc-auth'),
@@ -50,6 +58,7 @@ class _Browser extends FakeFileBrowser {
     '$_auth/tmp': [],
     _order: [_file('$_order/middleware.go')],
     _web: [],
+    _infra: [_file('$_infra/main.tf')],
   };
 
   /// Folders [list] refuses.
@@ -62,6 +71,16 @@ class _Browser extends FakeFileBrowser {
 
   @override
   Future<String> resolveHome() async => home;
+
+  @override
+  Future<FileStamp> writeText(
+    String path,
+    String content, {
+    FileStamp? expected,
+  }) async {
+    dirs[RemotePath.parent(path)]?.add(_file(path));
+    return super.writeText(path, content, expected: expected);
+  }
 
   @override
   Future<List<RemoteEntry>> list(String path) async {
@@ -101,6 +120,12 @@ class _Host {
     '? gateway.go',
   ];
 
+  /// What the other projects' walks find.
+  final otherFiles = <String, List<String>>{};
+
+  /// What git says of a folder other than [status].
+  final statusOf = <String, List<String>>{};
+
   Map<String, List<String>> matches = {
     _auth: [
       './internal/limiter.go:40:func (l *Limiter) rateLimit(c string)',
@@ -114,12 +139,28 @@ class _Host {
   Stream<String> run(String command) {
     commands.add(command);
     if (command.contains('status --porcelain')) {
-      return Stream.fromIterable(status);
+      final own = statusOf.entries
+          .where((e) => command.contains("sh '${e.key}'"))
+          .firstOrNull;
+      return Stream.fromIterable(own?.value ?? status);
     }
     if (command.contains('find . ')) {
       final answer = files;
       if (answer == null) return Stream.error(StateError('gone'));
-      return Stream.fromIterable(answer);
+      final elsewhere = [
+        _order,
+        _web,
+        _infra,
+      ].any((f) => command.contains("sh '$f'"));
+      return Stream.fromIterable(
+        elsewhere
+            ? otherFiles.entries
+                      .where((e) => command.contains("sh '${e.key}'"))
+                      .firstOrNull
+                      ?.value ??
+                  ['JEND']
+            : answer,
+      );
     }
     if (holdSearches) {
       final stream = StreamController<String>(onCancel: () => cancelled++);
@@ -260,13 +301,16 @@ void main() {
       host.browser.held[_auth] = Completer();
       await _pump(tester, host: host);
 
-      expect(find.text('Reading ~/edot/svc-auth…'), findsOneWidget);
+      // The toolbar's, and the chevron of the root being read. The others
+      // are already there, shut.
       expect(find.byType(SidebarSpinner), findsNWidgets(2));
+      expect(_row(tester, 'svc-order').chevron, SidebarChevron.closed);
 
       host.browser.held.remove(_auth)!.complete();
       await _frames(tester);
 
-      expect(find.text('svc-auth'), findsOneWidget);
+      // The header and the root row.
+      expect(find.text('svc-auth'), findsNWidgets(2));
       // Too long for the row in the test's wide font: its front gives way.
       expect(find.text('…/svc-auth'), findsOneWidget);
       // The dotfiles toggle sits at the toolbar's right edge.
@@ -275,9 +319,9 @@ void main() {
         tester.getTopRight(find.byType(FilesMode)).dx,
       );
       expect(_row(tester, 'internal').chevron, SidebarChevron.closed);
-      expect(_row(tester, 'gateway.go').mark, 'A');
+      expect(_row(tester, 'gateway.go').git, SidebarGit.added);
       expect(_rowNamed('.env'), findsNothing);
-      // Only this project's tree.
+      // Only the selected project is open.
       expect(_rowNamed('middleware.go'), findsNothing);
 
       showDotfiles.value = true;
@@ -298,8 +342,8 @@ void main() {
       fixture.host.browser.held.remove('$_auth/internal')!.complete();
       await _frames(tester);
       expect(_row(tester, 'internal').chevron, SidebarChevron.open);
-      expect(_row(tester, 'limiter.go').depth, 1);
-      expect(_row(tester, 'limiter.go').mark, 'M');
+      expect(_row(tester, 'limiter.go').depth, 3);
+      expect(_row(tester, 'limiter.go').git, SidebarGit.modified);
 
       await _tap(tester, _rowNamed('tmp'));
       expect(find.text('This folder is empty'), findsOneWidget);
@@ -382,7 +426,7 @@ void main() {
       browser.held.remove(_auth)!.complete();
       await _frames(tester);
 
-      expect(_row(tester, 'new.go').mark, 'A');
+      expect(_row(tester, 'new.go').git, SidebarGit.added);
       expect(_rowNamed('limiter.go'), findsNothing);
       expect(find.byTooltip('Refresh'), findsOneWidget);
     });
@@ -532,7 +576,10 @@ void main() {
       await _frames(tester);
       await _type(tester, 'lim');
 
-      expect(fixture.host.commands.last, contains("sh '$_auth/internal'"));
+      expect(
+        fixture.host.commands.where((c) => c.contains('find . ')),
+        contains(contains("sh '$_auth/internal'")),
+      );
       expect(_rowNamed('limiter.go'), findsOneWidget);
       expect(
         fixture.controller.names().map((file) => file.path),
@@ -580,7 +627,8 @@ void main() {
       await _tap(tester, find.text('~/edot'));
 
       expect(said(tester), '~/edot');
-      expect(_rowNamed('svc-order'), findsOneWidget);
+      // The folder under the root hung higher, and the project's own row.
+      expect(_rowNamed('svc-order'), findsNWidgets(2));
       await _tap(tester, back());
       expect(_rowNamed('gateway.go'), findsOneWidget);
     });
@@ -934,13 +982,14 @@ void main() {
     testWidgets('switches project from the list Home has', (tester) async {
       final fixture = await _pump(tester);
 
-      await _tap(tester, find.text('svc-auth'));
+      await _tap(tester, find.byKey(const ValueKey('files-picker')));
       // The menu grows open; its last rows take no tap until it has.
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('PROJECTS IN EDOT'), findsOneWidget);
-      expect(find.text('svc-order'), findsOneWidget);
-      expect(find.text('web-admin'), findsOneWidget);
-      await _tap(tester, find.text('svc-order'));
+      // Each under the tree's own row of it.
+      expect(find.text('svc-order'), findsNWidgets(2));
+      expect(find.text('web-admin'), findsNWidgets(2));
+      await _tap(tester, find.text('svc-order').last);
 
       expect(fixture.picked, ['svc-order']);
       expect(_rowNamed('middleware.go'), findsOneWidget);
@@ -985,7 +1034,7 @@ void main() {
       expect(_rowNamed('limiter_test.go'), findsOneWidget);
       expect(_rowNamed('gateway.go'), findsNothing);
       expect(_rowNamed('.cache'), findsNothing);
-      expect(find.text("2 files match 'LIM' in svc-auth"), findsOneWidget);
+      expect(find.text("2 files match 'LIM' in edot"), findsOneWidget);
 
       showDotfiles.value = true;
       await _frames(tester);
@@ -995,19 +1044,19 @@ void main() {
         tester.getTopLeft(_rowNamed('.cache')).dy,
         lessThan(tester.getTopLeft(_rowNamed('internal')).dy),
       );
-      expect(find.text("3 files match 'LIM' in svc-auth"), findsOneWidget);
+      expect(find.text("3 files match 'LIM' in edot"), findsOneWidget);
 
       await _type(tester, 'gate');
-      expect(find.text("1 file matches 'gate' in svc-auth"), findsOneWidget);
+      expect(find.text("1 file matches 'gate' in edot"), findsOneWidget);
       await _tap(tester, _rowNamed('gateway.go'));
       expect(fixture.opened.single.path, '$_auth/gateway.go');
 
       await _tap(tester, find.byTooltip('Clear'));
       expect(_rowNamed('tmp'), findsOneWidget);
-      // Read once, however much is typed.
+      // Each project read once, however much is typed.
       expect(
         fixture.host.commands.where((c) => c.contains('find . ')),
-        hasLength(1),
+        hasLength(3),
       );
     });
 
@@ -1039,7 +1088,7 @@ void main() {
       expect(_row(tester, 'limits').chevron, SidebarChevron.open);
       expect(_rowNamed('limit.js'), findsNothing);
       expect(
-        find.text("1 file and 1 folder match 'lim' in svc-auth"),
+        find.text("1 file and 1 folder match 'lim' in edot"),
         findsOneWidget,
       );
       // The palette names files alone.
@@ -1048,10 +1097,7 @@ void main() {
       ]);
       await _type(tester, 'node_mod');
       expect(_rowNamed('node_modules'), findsOneWidget);
-      expect(
-        find.text("1 folder matches 'node_mod' in svc-auth"),
-        findsOneWidget,
-      );
+      expect(find.text("1 folder matches 'node_mod' in edot"), findsOneWidget);
 
       await _tap(tester, find.byTooltip('Clear'));
       await _tap(tester, _rowNamed('node_modules'));
@@ -1059,7 +1105,7 @@ void main() {
       expect(_rowNamed('limit.js'), findsOneWidget);
       expect(_rowNamed('rate-limit'), findsOneWidget);
       expect(
-        find.text("2 files and 2 folders match 'lim' in svc-auth"),
+        find.text("2 files and 2 folders match 'lim' in edot"),
         findsOneWidget,
       );
       // A folder under it, still shut, is not looked in.
@@ -1091,10 +1137,10 @@ void main() {
       await _type(tester, 'LIMIT');
 
       // The folder itself, under the ones leading to it, not its files.
-      expect(_row(tester, 'limits').depth, 1);
+      expect(_row(tester, 'limits').depth, 3);
       expect(_row(tester, 'limits').icon, Icons.folder_outlined);
       expect(_rowNamed('rate.go'), findsNothing);
-      expect(find.text("1 folder matches 'LIMIT' in svc-auth"), findsOneWidget);
+      expect(find.text("1 folder matches 'LIMIT' in edot"), findsOneWidget);
     });
 
     testWidgets('says when nothing matches', (tester) async {
@@ -1102,7 +1148,7 @@ void main() {
 
       await _type(tester, 'zzz');
 
-      expect(find.text("No files match 'zzz' in svc-auth"), findsOneWidget);
+      expect(find.text("No files match 'zzz' in edot"), findsOneWidget);
     });
 
     testWidgets('says when the names cannot be read, and tries again', (
@@ -1606,68 +1652,19 @@ void main() {
       expect(find.byType(FilesNameField), findsOneWidget);
     });
 
-    testWidgets('a phone searches only the project its scope line names', (
+    testWidgets('a phone searches every project, as a desktop does', (
       tester,
     ) async {
       final host = _Host();
-      host.matches[_web] = ['./src/rate.ts:3:rate()', 'JEND 1'];
       final fixture = await _pump(tester, host: host)
         ..phone = true
         ..width = 393;
       await _show(tester, fixture);
-      Future<void> pick(String from, String to) async {
-        // The line's name first: it is above the results' group of the same.
-        for (final name in [find.text(from).first, find.text(to)]) {
-          await tester.tap(name);
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 500));
-        }
-      }
 
-      // The folders each search looked in.
-      List<String> searched() => [
-        for (final folder in [_auth, _order, _web])
-          if (host.commands.any(
-            (c) => c.contains('grep') && c.contains("sh '$folder' "),
-          ))
-            folder,
-      ];
-
-      await _tap(tester, find.text('Content'));
-      expect(
-        find.text('Search runs across svc-auth as you type, ignoring case.'),
-        findsOneWidget,
-      );
-      host.commands.clear();
       await _search(tester, 'rate');
-      expect(searched(), [_auth]);
-      expect(find.text('2 results'), findsOneWidget);
-      expect(_rowNamed('middleware.go'), findsNothing);
 
-      // Another project from the line: the same words, in it alone.
-      host.commands.clear();
-      await pick('svc-auth', 'web-admin');
-      await _frames(tester);
-      expect(searched(), [_web]);
-      expect(_rowNamed('rate.ts'), findsOneWidget);
-      expect(_rowNamed('limiter.go'), findsNothing);
-
-      // Switched while filtering names: searched when Content is back.
-      await _tap(tester, find.text('Name'));
-      await pick('web-admin', 'svc-order');
-      host.commands.clear();
-      await _tap(tester, find.text('Content'));
-      expect(searched(), [_order]);
+      expect(find.text('3 results in 2 projects'), findsOneWidget);
       expect(_rowNamed('middleware.go'), findsOneWidget);
-
-      // Wide again: the desktop's covers the workspace.
-      host.commands.clear();
-      fixture
-        ..phone = false
-        ..width = 236;
-      await _show(tester, fixture);
-      await _frames(tester);
-      expect(searched(), [_auth, _order, _web]);
     });
 
     testWidgets('a stopped search leaves no process (the fake host sees the '
@@ -1816,6 +1813,196 @@ void main() {
     await first.controller.refresh();
     await _frames(tester);
     expect(tester.takeException(), isNull);
+  });
+
+  group('one tree for the workspace', () {
+    int depth(WidgetTester tester, String name) => _row(tester, name).depth;
+
+    /// Whether the host was asked anything about [folder].
+    bool asked(_Host host, String folder) =>
+        host.browser.listed.contains(folder) ||
+        host.commands.any((c) => c.contains("sh '$folder'"));
+
+    Future<void> menu(WidgetTester tester, Finder row) async {
+      await tester.longPress(row);
+      await _frames(tester);
+      // A menu grows open; its rows take no tap until it has.
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    Future<void> pick(WidgetTester tester, String action) async {
+      await _tap(tester, find.text(action));
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    Future<void> name(WidgetTester tester, String name) async {
+      await tester.enterText(find.byType(TextField).last, name);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await _frames(tester);
+    }
+
+    testWidgets('the workspace over its projects, the current one open, and a '
+        'shut one asked nothing', (tester) async {
+      final fixture = await _pump(tester, projects: _apart);
+      final host = fixture.host;
+
+      expect(depth(tester, 'edot'), 0);
+      expect(depth(tester, 'internal'), 2);
+      for (final project in ['svc-order', 'infra']) {
+        expect(depth(tester, project), 1);
+        expect(_row(tester, project).chevron, SidebarChevron.closed);
+      }
+      expect(find.text('Search in edot'), findsOneWidget);
+      expect(asked(host, _order), isFalse);
+      expect(asked(host, _infra), isFalse);
+      // Nor by Refresh.
+      await _tap(tester, find.byTooltip('Refresh'));
+      expect(asked(host, _infra), isFalse);
+
+      await _tap(tester, _rowNamed('infra'));
+
+      expect(depth(tester, 'main.tf'), 2);
+      expect(asked(host, _infra), isTrue);
+      expect(asked(host, _order), isFalse);
+      expect(_rowNamed('gateway.go'), findsOneWidget);
+
+      await _tap(tester, _rowNamed('edot'));
+      expect(_rowNamed('svc-auth'), findsNothing);
+      expect(_rowNamed('main.tf'), findsNothing);
+    });
+
+    testWidgets('one project is the root itself, with no workspace row', (
+      tester,
+    ) async {
+      await _pump(tester, projects: const [_Projects.one]);
+
+      expect(_rowNamed('edot'), findsNothing);
+      expect(depth(tester, 'svc-auth'), 0);
+      expect(depth(tester, 'internal'), 1);
+      expect(find.text('Search in svc-auth'), findsOneWidget);
+
+      await _tap(tester, _rowNamed('svc-auth'));
+      expect(_rowNamed('internal'), findsNothing);
+    });
+
+    testWidgets('a missing folder says so under its own root, and holds up '
+        'nothing', (tester) async {
+      final host = _Host();
+      host.browser.refused.add(_auth);
+      host.browser.held[_infra] = Completer();
+      final fixture = await _pump(tester, host: host, projects: _apart);
+      // The missing one is the current one.
+      expect(find.text('Could not read ~/edot/svc-auth'), findsOneWidget);
+      expect(fixture.controller.hostDropped.value, isFalse);
+
+      // One still on its way holds up no other.
+      await _tap(tester, _rowNamed('infra'));
+      await _tap(tester, _rowNamed('svc-order'));
+
+      expect(_row(tester, 'infra').chevron, SidebarChevron.loading);
+      expect(_rowNamed('middleware.go'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('Could not read ~/edot/svc-auth')).dy,
+        lessThan(tester.getTopLeft(_rowNamed('svc-order')).dy),
+      );
+      host.browser.held.remove(_infra)!.complete();
+      await _frames(tester);
+    });
+
+    testWidgets('a name is looked for in every project, each match under its '
+        'own', (tester) async {
+      final host = _Host()..otherFiles[_infra] = ['limits.tf', 'JEND'];
+      await _pump(tester, host: host, projects: _apart);
+
+      await _type(tester, 'lim');
+
+      expect(depth(tester, 'svc-auth'), 1);
+      expect(depth(tester, 'infra'), 1);
+      expect(_rowNamed('svc-order'), findsNothing);
+      expect(
+        tester.getTopLeft(_rowNamed('limits.tf')).dy,
+        greaterThan(tester.getTopLeft(_rowNamed('infra')).dy),
+      );
+      expect(find.text("3 files match 'lim' in edot"), findsOneWidget);
+    });
+
+    testWidgets('neither the workspace nor a project can be renamed or '
+        'deleted', (tester) async {
+      await _pump(tester, projects: _apart);
+
+      await menu(tester, _rowNamed('edot'));
+      expect(find.byWidgetPredicate((w) => w is PopupMenuItem), findsNothing);
+
+      await menu(tester, _rowNamed('svc-auth'));
+      expect(find.text('New file…'), findsOneWidget);
+      expect(find.text('Rename…'), findsNothing);
+      expect(find.text('Delete…'), findsNothing);
+      await tester.tapAt(const Offset(700, 500));
+      await _frames(tester);
+
+      // A folder inside one has both.
+      await menu(tester, _rowNamed('internal'));
+      expect(find.text('Rename…'), findsOneWidget);
+      expect(find.text('Delete…'), findsOneWidget);
+    });
+
+    testWidgets('a file action lands in the project of its row', (
+      tester,
+    ) async {
+      final fixture = await _pump(tester, projects: _apart);
+      final host = fixture.host;
+
+      // A shut project: its root is found, and it opens.
+      await menu(tester, _rowNamed('infra'));
+      expect(host.browser.listed, isNot(contains(_infra)));
+      await pick(tester, 'New file…');
+      host.statusOf[_infra] = ['? vars.tf'];
+      await name(tester, 'vars.tf');
+
+      expect(host.browser.contents, contains('$_infra/vars.tf'));
+      expect(host.browser.contents, isNot(contains('$_auth/vars.tf')));
+      // And it is that project's git that is asked again.
+      expect(_row(tester, 'vars.tf').git, SidebarGit.added);
+      expect(depth(tester, 'vars.tf'), 2);
+      // The selected project is still the selected one.
+      expect(fixture.controller.projectId, 'svc-auth');
+
+      await menu(tester, _rowNamed('main.tf'));
+      host.statusOf[_infra] = ['1 .M N... 100644 100644 100644 a b vars.tf'];
+      await pick(tester, 'Delete…');
+      await pick(tester, 'Delete');
+
+      expect(host.browser.deleted, ['$_infra/main.tf']);
+      expect(_row(tester, 'vars.tf').git, SidebarGit.modified);
+    });
+
+    testWidgets('git marks every project, and keeps a deleted file struck', (
+      tester,
+    ) async {
+      final host = _Host()
+        ..statusOf[_order] = [
+          '1 .M N... 100644 100644 100644 a b middleware.go',
+          '1 .D N... 100644 100644 000000 a b gone.go',
+        ];
+      final fixture = await _pump(tester, host: host, projects: _apart);
+
+      await _tap(tester, _rowNamed('svc-order'));
+
+      expect(_row(tester, 'middleware.go').git, SidebarGit.modified);
+      expect(_row(tester, 'gone.go').git, SidebarGit.deleted);
+      expect(tester.widget<Text>(find.text('D')).style!.color, isNotNull);
+      // At the right edge, in the other letters' column.
+      expect(
+        tester.getTopRight(find.text('D')).dx,
+        tester.getTopRight(find.text('M').first).dx,
+      );
+      // Nothing to open, rename or delete.
+      expect(_row(tester, 'gone.go').onTap, isNull);
+      await menu(tester, _rowNamed('gone.go'));
+      expect(find.text('Copy path'), findsOneWidget);
+      expect(find.text('Delete…'), findsNothing);
+      expect(fixture.opened, isEmpty);
+    });
   });
 
   testWidgets('taps are logged by fixed words, never by what was tapped', (

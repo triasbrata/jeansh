@@ -64,6 +64,7 @@ Future<void> runDownload(
                     anchor: job.anchor,
                     name: job.name,
                     zip: false,
+                    project: job.project,
                   ),
                 ),
               )
@@ -88,8 +89,11 @@ Future<void> pickAndUpload(
   BuildContext context,
   FilesModeController files,
   String folder, {
+  String? project,
   bool sheet = false,
 }) async {
+  // Taken now: another may be selected while the picker is up.
+  project ??= files.projectId;
   appLog.add('action files upload');
   final app = Navigator.of(context, rootNavigator: true).context;
   void say(String message, TuiToastType type) {
@@ -146,6 +150,7 @@ Future<void> pickAndUpload(
         name: name,
         localPath: localPath,
         replace: replace,
+        project: project,
       ),
     );
   }
@@ -255,6 +260,7 @@ Future<bool> confirmDelete(
   BuildContext context,
   FilesModeController files,
   RemoteEntry entry, {
+  String? project,
   bool sheet = false,
 }) async {
   final app = Navigator.of(context, rootNavigator: true).context;
@@ -285,7 +291,7 @@ Future<bool> confirmDelete(
           cancelLabel: 'Cancel',
         );
   if (confirmed != true) return false;
-  final error = await files.delete(entry);
+  final error = await files.delete(entry, project);
   if (error == null) {
     if (app.mounted) _sayDone(app, 'Deleted ${entry.name}');
     return true;
