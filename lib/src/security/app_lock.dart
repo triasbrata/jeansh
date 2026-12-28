@@ -140,7 +140,11 @@ class AppLock extends ChangeNotifier {
   int _failures = 0;
   DateTime? _until;
   bool _locked = false;
-  bool _covered = false;
+
+  /// The app is not the one in front, as its last state said. Kept with the
+  /// lock off or locked too: an app already inactive is told nothing more, so
+  /// a lock turned on or opened then must know it.
+  bool _away = false;
   DateTime? _leftAt;
   Timer? _idle;
   Timer? _leaveTimer;
@@ -162,9 +166,9 @@ class AppLock extends ChangeNotifier {
 
   bool get locked => _enabled && _locked;
 
-  /// Whether the app is covered without being locked: it has gone inactive
-  /// and its snapshot may be taken.
-  bool get covered => _enabled && _hide && _covered;
+  /// Whether the app is covered without being locked: it is inactive and its
+  /// snapshot may be taken. Under a lock screen it makes no difference.
+  bool get covered => _enabled && _hide && _away && _snapshotsOnInactive;
 
   int get failures => _failures;
 
@@ -253,7 +257,6 @@ class AppLock extends ChangeNotifier {
   Future<void> _turnOff() async {
     _enabled = false;
     _locked = false;
-    _covered = false;
     _biometricsOn = false;
     _idle?.cancel();
     _leaveTimer?.cancel();
@@ -341,7 +344,6 @@ class AppLock extends ChangeNotifier {
 
   Future<void> _opened() async {
     _locked = false;
-    _covered = false;
     await _clearFailures();
     appLog.add('app lock unlocked');
     touch();
@@ -366,14 +368,15 @@ class AppLock extends ChangeNotifier {
 
   /// The app's lifecycle, forwarded by the gate.
   void lifecycle(AppLifecycleState state) {
+    final wasAway = _away;
+    if (state != AppLifecycleState.detached) {
+      _away = state != AppLifecycleState.resumed;
+    }
     if (!_enabled) return;
     switch (state) {
       case AppLifecycleState.inactive:
         // The app switcher's snapshot is taken from here on iOS and macOS.
-        if (_hide && _snapshotsOnInactive && !_locked) {
-          _covered = true;
-          notifyListeners();
-        }
+        if (covered && !_locked) notifyListeners();
       case AppLifecycleState.hidden:
       case AppLifecycleState.paused:
         _leftAt ??= _now();
@@ -392,10 +395,7 @@ class AppLock extends ChangeNotifier {
             !_now().isBefore(left.add(Duration(seconds: _leaveSeconds)))) {
           lock();
         }
-        if (_covered) {
-          _covered = false;
-          notifyListeners();
-        }
+        if (wasAway) notifyListeners();
         touch();
       case AppLifecycleState.detached:
         break;

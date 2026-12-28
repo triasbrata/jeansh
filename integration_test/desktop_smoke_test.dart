@@ -246,6 +246,15 @@ const _settleStep = Duration(milliseconds: 100);
 /// A generous settle: this is a real app doing real work at launch — reading
 /// preferences off disk, asking the keychain, starting notifications — not a
 /// widget tree pumped in memory.
+/// Every state the app is told it is in, for a failure to say.
+class _LifecycleEar with WidgetsBindingObserver {
+  _LifecycleEar(this.heard);
+  final List<String> heard;
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) =>
+      heard.add(state.name);
+}
+
 Future<void> _launch(WidgetTester tester) =>
     _timed('launch', () => _launchTimed(tester));
 
@@ -19229,6 +19238,28 @@ touch '${done.path}'
         expect(r.exitCode, 0, reason: 'osascript: ${r.stderr}');
       }
 
+      // #1053: this gave up waiting for the cover now and then, and the log
+      // did not say who was in front. A failure now does.
+      final heard = <String>[];
+      final ear = _LifecycleEar(heard);
+      WidgetsBinding.instance.addObserver(ear);
+      addTearDown(() => WidgetsBinding.instance.removeObserver(ear));
+      Future<void> naming(FutureOr<void> Function() check) async {
+        try {
+          await check();
+        } on TestFailure catch (failure) {
+          final front = await Process.run('osascript', [
+            '-e',
+            'tell application "System Events" to get name of first process '
+                'whose frontmost is true',
+          ]);
+          fail(
+            '${failure.message}\nIn front: '
+            '${'${front.stdout}${front.stderr}'.trim()}; the app heard: $heard',
+          );
+        }
+      }
+
       await _launch(tester);
       await appLock.enable('1234');
       addTearDown(() async {
@@ -19236,7 +19267,7 @@ touch '${done.path}'
         if (appLock.enabled) await appLock.disable('1234');
       });
       final cover = find.byKey(const ValueKey('app-lock-cover'));
-      expect(cover, findsNothing);
+      await naming(() => expect(cover, findsNothing));
 
       Future<void> front(String app) => osa(
         'tell application "System Events" to set frontmost of process '
@@ -19245,11 +19276,13 @@ touch '${done.path}'
 
       // Another app in front: covered.
       await osa('tell application "Finder" to activate');
-      await _until(
-        tester,
-        () => cover.evaluate().isNotEmpty,
-        'the cover once Finder is in front',
-        timeout: const Duration(seconds: 20),
+      await naming(
+        () => _until(
+          tester,
+          () => cover.evaluate().isNotEmpty,
+          'the cover once Finder is in front',
+          timeout: const Duration(seconds: 20),
+        ),
       );
       debugPrint('COVER PASS: Finder in front covers the app');
 
