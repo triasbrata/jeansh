@@ -70,7 +70,7 @@
   "lib/src/ui/tab_tag_ui.dart": 1,
   "lib/src/ui/tabs_shell.dart": 14,
   "lib/src/ui/terminal_pane_host.dart": 1,
-  "lib/src/ui/terminal_schemes.dart": 11,
+  "lib/src/ui/terminal_schemes.dart": 10,
   "lib/src/ui/title_bar.dart": 1,
   "lib/src/ui/tmux_panes.dart": 1,
   "lib/src/ui/tui.dart": 44,
