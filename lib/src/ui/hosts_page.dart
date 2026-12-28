@@ -19,6 +19,7 @@ import '../session/local_transport.dart';
 import '../session/port_forwards.dart';
 import '../session/session_log.dart';
 import '../session/session_manager.dart';
+import '../update/updater.dart';
 import 'v2/home_list.dart' show agentStanding;
 import 'v2/home_store.dart';
 import 'connect_sheet.dart';
@@ -814,37 +815,42 @@ class _HostsPageState extends State<HostsPage> {
               if (databases > 0) count(databases, 'database'),
             ].join(' · '),
     );
-    final buttons = Wrap(
-      spacing: 10,
-      runSpacing: 10,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        // While a newer release is out.
-        const UpdateChip(),
-        // A wide page has these two as tiles under its cards.
-        if (compact && !empty) ...[
-          Semantics(
-            container: true,
-            child: TuiButton(
-              label: 'Add database',
-              logName: 'Add database',
-              focusable: true,
-              variant: TuiButtonVariant.secondary,
-              onPressed: () => _editDatabase(),
+    // Built with the update in hand: a chip that draws nothing would still
+    // take a gap in the line, ahead of the first button.
+    final buttons = ValueListenableBuilder<Update?>(
+      valueListenable: updateAvailable,
+      builder: (context, update, _) => Wrap(
+        spacing: 10,
+        runSpacing: 10,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          // While a newer release is out.
+          if (update != null) const UpdateChip(),
+          // A wide page has these two as tiles under its cards.
+          if (compact && !empty) ...[
+            Semantics(
+              container: true,
+              child: TuiButton(
+                label: 'Add database',
+                logName: 'Add database',
+                focusable: true,
+                variant: TuiButtonVariant.secondary,
+                onPressed: () => _editDatabase(),
+              ),
             ),
-          ),
-          Semantics(
-            container: true,
-            child: TuiButton(
-              label: 'Add host',
-              logName: 'Add host',
-              focusable: true,
-              prefix: '+',
-              onPressed: () => _openEditor(),
+            Semantics(
+              container: true,
+              child: TuiButton(
+                label: 'Add host',
+                logName: 'Add host',
+                focusable: true,
+                prefix: '+',
+                onPressed: () => _openEditor(),
+              ),
             ),
-          ),
+          ],
         ],
-      ],
+      ),
     );
     return compact
         ? Column(

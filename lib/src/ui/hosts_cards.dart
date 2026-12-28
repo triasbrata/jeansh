@@ -117,6 +117,10 @@ class HostsLink extends StatelessWidget {
     required this.onTap,
     this.trailing,
     this.logName,
+    this.live = false,
+    this.menu,
+    this.onLongPress,
+    this.onSecondaryTapUp,
   });
 
   final IconData icon;
@@ -127,6 +131,14 @@ class HostsLink extends StatelessWidget {
 
   /// For a title that names a host or a database, which the log never holds.
   final String? logName;
+
+  /// Something of it is running: [trailing] in the green of a session up.
+  final bool live;
+
+  /// Its ⋮, before the chevron, and what else opens it.
+  final Widget? menu;
+  final VoidCallback? onLongPress;
+  final GestureTapUpCallback? onSecondaryTapUp;
 
   @override
   Widget build(BuildContext context) {
@@ -144,6 +156,8 @@ class HostsLink extends StatelessWidget {
         borderRadius: BorderRadius.circular(8),
         child: InkWell(
           onTap: tap,
+          onLongPress: onLongPress,
+          onSecondaryTapUp: onSecondaryTapUp,
           borderRadius: BorderRadius.circular(8),
           child: Padding(
             padding: const EdgeInsets.all(12),
@@ -176,11 +190,12 @@ class HostsLink extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
+                ?menu,
                 if (trailing case final trailing?)
                   Text(
                     trailing,
                     style: theme.textTheme.labelSmall!.copyWith(
-                      color: trailing == 'Connected' ? p.green : p.dim,
+                      color: live || trailing == 'Connected' ? p.green : p.dim,
                     ),
                   )
                 else
@@ -542,8 +557,26 @@ class HomeRow extends StatelessWidget {
       );
     }
 
+    if (style == HomeRowStyle.shell) {
+      return HostsLink(
+        icon: Icons.terminal,
+        title: title,
+        subtitle: endpoint,
+        trailing: status.isEmpty ? null : status,
+        live: running,
+        // Not its title: a distro's name is the user's.
+        logName: 'row',
+        menu: more,
+        onTap: onOpen,
+        onLongPress: longPress,
+        onSecondaryTapUp: secondary,
+      );
+    }
+
     final Widget body = switch (style) {
-      HomeRowStyle.card || HomeRowStyle.open => const SizedBox.shrink(),
+      HomeRowStyle.card ||
+      HomeRowStyle.open ||
+      HomeRowStyle.shell => const SizedBox.shrink(),
       HomeRowStyle.database => Padding(
         padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
         child: Row(
@@ -602,22 +635,6 @@ class HomeRow extends StatelessWidget {
           ),
         ),
       ),
-      HomeRowStyle.shell => Padding(
-        padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
-        child: Row(
-          children: [
-            Icon(Icons.terminal, size: 20, color: p.accent),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [name, where, if (status.isNotEmpty) how],
-              ),
-            ),
-            ?more,
-          ],
-        ),
-      ),
     };
 
     final radius = BorderRadius.circular(10);
@@ -625,20 +642,17 @@ class HomeRow extends StatelessWidget {
     // into the grid line's node, a tablet's whole width, and a tap at that
     // node's centre, where Maestro and a screen reader tap, landed beside
     // the card and opened nothing.
-    return Padding(
-      padding: EdgeInsets.only(bottom: style == HomeRowStyle.shell ? 8 : 0),
-      child: Semantics(
-        container: true,
-        child: Material(
-          color: p.surface,
-          borderRadius: radius,
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onOpen,
-            onLongPress: longPress,
-            onSecondaryTapUp: secondary,
-            child: body,
-          ),
+    return Semantics(
+      container: true,
+      child: Material(
+        color: p.surface,
+        borderRadius: radius,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onOpen,
+          onLongPress: longPress,
+          onSecondaryTapUp: secondary,
+          child: body,
         ),
       ),
     );

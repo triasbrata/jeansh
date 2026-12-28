@@ -333,6 +333,11 @@ void main() {
       expect(find.byType(TuiAddTile), findsNothing);
       // This machine's shell is a shortcut while there are no cards.
       expect(find.text('This machine'), findsOneWidget);
+      // In a shortcut's own row, so its name is the size of the others'.
+      expect(
+        tester.widget<Text>(find.text('This machine')).style,
+        tester.widget<Text>(find.text('Port forwarding')).style,
+      );
       await tester.ensureVisible(find.text('This machine'));
       await tester.tap(find.text('This machine'));
       expect(did, ['local']);
@@ -359,5 +364,10 @@ void main() {
     expect(find.bySemanticsLabel('Add host'), findsOneWidget);
     expect(find.bySemanticsLabel('Add database'), findsOneWidget);
     expect(find.byType(HostEditPage), findsNothing);
+    // Nothing sits ahead of the first button.
+    expect(
+      tester.getTopLeft(find.bySemanticsLabel('Add database')).dx,
+      tester.getTopLeft(find.text('Home')).dx,
+    );
   });
 }

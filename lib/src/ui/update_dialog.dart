@@ -160,13 +160,10 @@ class UpdateChip extends StatelessWidget {
     valueListenable: updateAvailable,
     builder: (context, update, _) => update == null
         ? const SizedBox.shrink()
-        : Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: TuiButton(
-              label: 'Update ${update.version}',
-              prefix: '↑',
-              onPressed: () => showUpdate(context, update),
-            ),
+        : TuiButton(
+            label: 'Update ${update.version}',
+            prefix: '↑',
+            onPressed: () => showUpdate(context, update),
           ),
   );
 }
