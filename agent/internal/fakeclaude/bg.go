@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -18,7 +19,9 @@ import (
 // parent_tool_use_id, the Agent call that started it.
 //
 //	BG secs name   a Bash call with run_in_background: a task that ends by
-//	               itself after secs seconds (or on stop_task)
+//	               itself after secs seconds (or on stop_task); a name that
+//	               starts with HANG keeps the turn that follows its end open
+//	               until a Stop
 //	SUB secs desc  an Agent call that starts a sub-agent, which does a tool
 //	               call of its own and ends after secs seconds
 //	SUBSUB secs d  like SUB, and the sub-agent starts a sub-agent of its own
@@ -151,7 +154,12 @@ func bgEnd(t *bgTask, status, summary string) bool {
 	if status != "killed" {
 		// The turn Claude starts when a notification arrives.
 		bgSystem("init", map[string]any{"model": "fake"})
-		time.Sleep(300 * time.Millisecond)
+		if strings.HasPrefix(t.desc, "HANG") {
+			// Only the init is out, so only it says that a turn runs.
+			<-interruptible("").abort
+		} else {
+			time.Sleep(300 * time.Millisecond)
+		}
 		text := "task done: " + t.desc
 		emit(map[string]any{"type": "assistant", "session_id": sid, "message": map[string]any{
 			"role": "assistant", "content": []any{map[string]any{"type": "text", "text": text}}}})
