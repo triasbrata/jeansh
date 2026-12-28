@@ -115,6 +115,10 @@ Future<void> _settle(WidgetTester tester) async {
 /// The app, whose check at startup offers [release]'s update.
 Future<void> _start(WidgetTester tester, _Release release) async {
   addTearDown(() => release.downloads.deleteSync(recursive: true));
+  // Room for the sidebar, whose gear the tests tap: under 880 it is hidden.
+  tester.view.physicalSize = const Size(1200, 800);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
   SharedPreferences.setMockInitialValues({'sshbox.telemetry.notice': true});
   updater = release.updater;
   FlutterLocalNotificationsPlatform.instance = _BareNotifications();

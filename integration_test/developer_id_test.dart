@@ -202,7 +202,7 @@ Future<void> _body(WidgetTester tester) async {
         tester,
         () =>
             find.text('Skip').evaluate().isNotEmpty ||
-            find.byTooltip('Settings').evaluate().isNotEmpty,
+            shellShown,
         'Home, or the first-run slides',
       );
       if (find.text('Skip').evaluate().isNotEmpty) {

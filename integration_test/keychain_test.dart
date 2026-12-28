@@ -24,6 +24,8 @@ import 'package:xterm2/xterm.dart';
 
 import 'login_shell.dart';
 
+import 'shell_finders.dart';
+
 final _user = Platform.environment['SSH_USER'] ?? '';
 final _password = Platform.environment['SSH_PASSWORD'] ?? '';
 final _port = int.tryParse(Platform.environment['SSH_PORT'] ?? '') ?? 22;
@@ -134,7 +136,7 @@ void main() {
         tester,
         () =>
             find.text('Skip').evaluate().isNotEmpty ||
-            find.byTooltip('Settings').evaluate().isNotEmpty,
+            shellShown,
         'Home, or the first-run slides',
       );
       if (find.text('Skip').evaluate().isNotEmpty) {

@@ -270,7 +270,7 @@ Future<void> _launchTimed(WidgetTester tester) async {
     tester,
     () =>
         skip.evaluate().isNotEmpty ||
-        find.byTooltip('Settings').evaluate().isNotEmpty,
+        shellShown,
     'Home, or the first-run slides',
   );
   if (skip.evaluate().isNotEmpty) await tester.tap(skip.first);
@@ -647,7 +647,7 @@ Future<void> _settings(
   String section = 'terminal',
 ]) async {
   await settingsSection.choose(section);
-  await tester.tap(find.byTooltip('Settings'));
+  await tapSidebarGear(tester);
   // Waited for, not assumed after a fixed time: on 22.04's runner Settings
   // was not on screen yet 600 ms after the tap.
   await _until(
@@ -3158,7 +3158,7 @@ void main() {
     await tester.pumpAndSettle();
     await _backHome(tester);
     expect(
-      MediaQuery.textScalerOf(tester.element(find.byTooltip('Settings')))
+      MediaQuery.textScalerOf(shellElement)
           .scale(13),
       closeTo(13 * UiTextSize.max, 0.01),
     );
@@ -3209,7 +3209,7 @@ void main() {
     await _launch(tester);
 
     await settingsSection.choose('updates');
-    await tester.tap(find.byTooltip('Settings'));
+    await tapSidebarGear(tester);
     await tester.pumpAndSettle(_settleStep);
 
     // Asserted before scrolling, so a Settings page that never opened fails
@@ -15171,7 +15171,7 @@ touch '${done.path}'
       await _launch(tester);
       Future<void> download() async {
         if (Platform.isWindows) {
-          final context = tester.element(find.byTooltip('Settings'));
+          final context = shellElement;
           unawaited(
             downloadFile(
               context,
@@ -15548,7 +15548,7 @@ touch '${done.path}'
 
       await _launch(tester);
       final navigator = Navigator.of(
-        tester.element(find.byTooltip('Settings')),
+        shellElement,
         rootNavigator: true,
       );
       Future<void> openDrawer(
@@ -15745,7 +15745,7 @@ touch '${done.path}'
 
       await _launch(tester);
       final navigator = Navigator.of(
-        tester.element(find.byTooltip('Settings')),
+        shellElement,
         rootNavigator: true,
       );
       unawaited(
@@ -15874,7 +15874,7 @@ touch '${done.path}'
         final picker = _PickFolder.install();
         await _launch(tester);
         final navigator = Navigator.of(
-          tester.element(find.byTooltip('Settings')),
+          shellElement,
           rootNavigator: true,
         );
         Future<void> run(_MemoryHost host, String out) async {
@@ -16308,7 +16308,7 @@ touch '${done.path}'
       addTearDown(session.dispose);
       await _launch(tester);
       final navigator = Navigator.of(
-        tester.element(find.byTooltip('Settings')),
+        shellElement,
         rootNavigator: true,
       );
       unawaited(

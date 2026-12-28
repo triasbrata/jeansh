@@ -19,6 +19,8 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/ui/hosts_page.dart' show HostsPage;
 import 'package:sshbox/src/ui/tui.dart' show TuiDialog;
 
+import 'shell_finders.dart';
+
 const dbStep = Duration(milliseconds: 100);
 
 final dbSkip = !Platform.isLinux
@@ -141,7 +143,7 @@ Future<void> dbLaunchWith(
   final skip = dbHas('Skip', exact: true);
   await dbUntil(
     tester,
-    () => dbOn(skip) || dbOn(find.byTooltip('Settings')),
+    () => dbOn(skip) || shellShown,
     'Home, or the first-run slides',
   );
   if (dbOn(skip)) await tester.tap(skip.first);
