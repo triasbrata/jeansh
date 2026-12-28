@@ -22,7 +22,7 @@ appId: cloud.brata.terminal
     direction: DOWN
 - tapOn: "Settings"
 - extendedWaitUntil:
-    visible: "Security"
+    visible: "Search settings"
     timeout: 10000
 - assertVisible: "Theme"
 - assertVisible: "Search settings"
@@ -46,7 +46,7 @@ appId: cloud.brata.terminal
     visible: "Search settings"
     timeout: 10000
 - assertNotVisible: "App lock"
-- assertVisible: "Security"
+- assertVisible: "Theme"
 
 # The phone's own back does the same from a section.
 - scrollUntilVisible:
