@@ -162,6 +162,7 @@ import 'package:sshbox/src/ui/connect_sheet.dart' show AuthPromptForm;
 
 import 'win_desk.dart' show winRect, winWindows;
 import 'win_ole_drag.dart';
+import 'first_window_pointers.dart';
 import 'shard_plan.dart';
 import 'shell_finders.dart';
 
@@ -26069,28 +26070,21 @@ sequenceDiagram
       final strip = tester.widget<TabsShell>(find.byType(TabsShell));
       final id = 'agent:${strip.sessions.agentTabs.single.id}';
       final before = ui.PlatformDispatcher.instance.views.length;
-      // The new window opens under the X pointer, which reports into it at
-      // once, before the test binding has a render view for it: its live
-      // binding looked that view up with firstWhere and threw "Bad state: No
-      // element" (run 49772678579). Real pointer events go straight to the
-      // gesture binding here, which ignores a view it does not know.
-      final binding = IntegrationTestWidgetsFlutterBinding.instance;
-      binding.shouldPropagateDevicePointerEvents = true;
-      try {
-        strip.controller!
-            .menuOf(id)
-            .firstWhere((e) => e.$1 == 'Open in new window')
-            .$2();
-        await _until(
-          tester,
-          () => ui.PlatformDispatcher.instance.views.length == before + 1,
-          'a second window for the agent',
-          timeout: const Duration(seconds: 30),
-        );
-      } finally {
-        // Unset before the test ends: the framework checks it.
-        binding.shouldPropagateDevicePointerEvents = false;
-      }
+      // The new window opens under the X pointer: see the function's doc.
+      hearOnlyFirstWindow(
+        ui.PlatformDispatcher.instance,
+        tester.view.viewId,
+      );
+      strip.controller!
+          .menuOf(id)
+          .firstWhere((e) => e.$1 == 'Open in new window')
+          .$2();
+      await _until(
+        tester,
+        () => ui.PlatformDispatcher.instance.views.length == before + 1,
+        'a second window for the agent',
+        timeout: const Duration(seconds: 30),
+      );
     },
   );
 }
