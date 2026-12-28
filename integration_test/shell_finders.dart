@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/ui/key_bar.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart' show TabStrip;
+import 'package:sshbox/src/ui/termul/tui_button.dart' show TuiButton;
 import 'package:sshbox/src/ui/termul/tui_input.dart' show TuiInput;
+import 'package:sshbox/src/ui/termul/tui_tabs.dart' show TuiPanelTabs;
 import 'package:sshbox/src/ui/v2/home_mode.dart' show SidebarSection;
+import 'package:sshbox/src/ui/v2/right_panel.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 
 /// [test] on every widget but a sidebar row's: v2's sidebar lists This
@@ -56,6 +60,26 @@ Future<void> tapShellAction(WidgetTester tester, String action) async {
   await frames(3);
   await tester.tap(entry.last);
   await frames(6);
+}
+
+/// Opens the window's Files and Git panel on [tab], 'Files' or 'Git', and has
+/// it shut again for the test after.
+Future<void> openShellPanel(WidgetTester tester, String tab) async {
+  addTearDown(() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(RightPanelController.openKey);
+  });
+  final show = find.byTooltip(RightPanelButton.open);
+  if (show.evaluate().isNotEmpty) {
+    await tester.tap(show);
+    await tester.pump(const Duration(milliseconds: 600));
+  }
+  await tester.tap(
+    find.descendant(
+      of: find.byType(TuiPanelTabs),
+      matching: find.byWidgetPredicate((w) => w is TuiButton && w.label == tab),
+    ),
+  );
 }
 
 // ---- an agent in the card (#870) -------------------------------------------

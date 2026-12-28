@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:re_editor/re_editor.dart';
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/agent/agent_layout.dart';
 import 'package:sshbox/src/agent/agent_focus.dart';
 import 'package:sshbox/src/agent/agent_install.dart';
 import 'package:sshbox/src/agent/agent_search.dart';
@@ -397,6 +398,9 @@ Future<void> _gear(WidgetTester tester) async {
 }
 
 void main() {
+  // One for the run, and shut by the right panel where a test opens it.
+  setUp(agentLayout.reset);
+
   setUp(() => SharedPreferences.setMockInitialValues(_prefs()));
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
   // The Local shell as a plain one, which [_Shell] is.
@@ -638,10 +642,10 @@ void main() {
     expect(tester.takeException(), isNull);
     final updates = _button('Check for updates');
     expect(tester.getRect(_button('Settings')).bottom, lessThanOrEqualTo(360));
-    await tester.ensureVisible(_button('Git'));
+    await tester.ensureVisible(_button('Database'));
     await _settle(tester);
     expect(
-      tester.getRect(_button('Git')).bottom,
+      tester.getRect(_button('Database')).bottom,
       lessThanOrEqualTo(tester.getRect(updates).top),
     );
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));

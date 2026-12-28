@@ -24,6 +24,7 @@ import 'package:sshbox/src/ui/termul/tui_button.dart';
 import 'package:sshbox/src/ui/chat_page.dart' show FolderPicker;
 import 'package:sshbox/src/ui/file_editor_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
+import 'package:sshbox/src/ui/v2/right_panel.dart';
 import 'package:sshbox/src/ui/v2/no_workspace.dart';
 import 'package:sshbox/src/ui/v2/files_body.dart';
 import 'package:sshbox/src/ui/v2/files_mode.dart';
@@ -329,6 +330,13 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
 
 Finder _named(String label) => find.bySemanticsLabel(label);
 
+Finder _inPanel(Finder matching) =>
+    find.descendant(of: find.byKey(RightPanel.panelKey), matching: matching);
+
+/// Opens the right panel, on Files as it starts.
+Future<void> _side(WidgetTester tester) =>
+    _tap(tester, _named(RightPanelButton.open));
+
 Finder _in(String text) =>
     find.descendant(of: find.byType(HomeMode), matching: find.text(text));
 
@@ -343,7 +351,8 @@ Finder _under(String label, String words) =>
 
 Future<void> _menu(WidgetTester tester, String row, String item) async {
   await tester.tapAt(
-    tester.getCenter(_row(row)),
+    // The sidebar's, the first, where the panel's tree names it too.
+    tester.getCenter(_row(row).first),
     buttons: kSecondaryButton,
     kind: PointerDeviceKind.mouse,
   );
@@ -1291,7 +1300,7 @@ void main() {
     testWidgets('a tab followed connects no host never read, until it is '
         'picked', (tester) async {
       final rig = await _open(tester, prefs: _cached(), before: both);
-      await _tap(tester, _named('Files'));
+      await _side(tester);
       expect(rig.connects, ['mine'], reason: 'read before');
 
       final session = rig.sessions.open(
@@ -1665,7 +1674,7 @@ void main() {
     Finder inFiles(String label) =>
         find.descendant(of: find.byType(FilesMode), matching: _row(label));
 
-    /// The sidebar on the shop workspace, connected, in Files mode.
+    /// The sidebar on the shop workspace, connected, the panel on Files.
     Future<_Rig> files(WidgetTester tester, {_Tree? tree}) async {
       final rig = await _open(
         tester,
@@ -1675,17 +1684,19 @@ void main() {
         },
       );
       await _tap(tester, find.text('Create a workspace'));
-      await _tap(tester, _named('Files'));
+      await _side(tester);
       return rig;
     }
 
     testWidgets('with no host saved, offers to add one', (tester) async {
       final rig = await _open(tester, hosts: const []);
-      await _tap(tester, _named('Files'));
-      // The mode's own, not the Hosts page's beside it.
-      final add = find.descendant(
-        of: find.byType(NoWorkspace),
-        matching: find.text('Add host'),
+      await _side(tester);
+      // The panel's own, not the Hosts page's or the sidebar's beside it.
+      final add = _inPanel(
+        find.descendant(
+          of: find.byType(NoWorkspace),
+          matching: find.text('Add host'),
+        ),
       );
       expect(add, findsOneWidget);
       expect(find.byType(FilesMode), findsNothing);
@@ -1701,11 +1712,11 @@ void main() {
     ) async {
       final rig = await _open(tester);
       expect(rig.connects, isEmpty);
-      await _tap(tester, _named('Files'));
+      await _side(tester);
       expect(rig.connects, ['mine']);
       expect(_at('my box'), findsOneWidget);
-      expect(find.text('No workspace yet'), findsOneWidget);
-      await _tap(tester, find.text('Create a workspace'));
+      expect(_inPanel(find.text('No workspace yet')), findsOneWidget);
+      await _tap(tester, _inPanel(find.text('Create a workspace')));
       expect(rig.connects, ['mine']);
       await rig.end(tester);
     });
@@ -1715,16 +1726,19 @@ void main() {
       (tester) async {
         final gate = Completer<void>();
         final rig = await _open(tester, before: (rig) => rig.gate = gate);
-        await tester.tap(_named('Files'));
+        await tester.tap(_named(RightPanelButton.open));
         // The frame before the connection is asked for, and the ones after.
         await tester.pump();
-        expect(find.text('Create a workspace'), findsNothing);
+        expect(_inPanel(find.text('Create a workspace')), findsNothing);
         await _settle(tester);
-        expect(find.textContaining('Connecting to my box'), findsOneWidget);
-        expect(find.text('Create a workspace'), findsNothing);
+        expect(
+          _inPanel(find.textContaining('Connecting to my box')),
+          findsOneWidget,
+        );
+        expect(_inPanel(find.text('Create a workspace')), findsNothing);
         gate.complete();
         await _settle(tester);
-        expect(find.text('Create a workspace'), findsOneWidget);
+        expect(_inPanel(find.text('Create a workspace')), findsOneWidget);
         await rig.end(tester);
       },
     );
@@ -1732,15 +1746,18 @@ void main() {
     testWidgets('its empty states have buttons for a thumb on a phone alone', (
       tester,
     ) async {
+      // The last: the panel's beside the sidebar, the screen's on a phone.
       double height(String button) => tester
           .getSize(
-            find.ancestor(
-              of: find.descendant(
-                of: find.byType(NoWorkspace),
-                matching: find.text(button),
-              ),
-              matching: find.byType(TuiButton),
-            ),
+            find
+                .ancestor(
+                  of: find.descendant(
+                    of: find.byType(NoWorkspace),
+                    matching: find.text(button),
+                  ),
+                  matching: find.byType(TuiButton),
+                )
+                .last,
           )
           .height;
       Future<void> narrow() async {
@@ -1757,7 +1774,7 @@ void main() {
         // A window of its own for each.
         await tester.pumpWidget(const SizedBox.shrink());
         final rig = await _open(tester, hosts: hosts);
-        await _tap(tester, _named('Files'));
+        await _side(tester);
         expect(height(button), lessThan(44), reason: button);
 
         await narrow();
@@ -1775,7 +1792,7 @@ void main() {
       expect(rig.files, ['mine /srv/api/main.go null null']);
 
       // Picked from the header's menu: Home has it too.
-      await _tap(tester, find.text('api').first);
+      await _tap(tester, find.byKey(const ValueKey('files-picker')));
       await _tap(tester, find.text('web').last);
       expect(inFiles('app.ts'), findsOneWidget);
       expect(rig.home.project!.id, 'web');
@@ -1809,7 +1826,7 @@ void main() {
         },
       );
       await _tap(tester, find.text('Create a workspace'));
-      await _tap(tester, _named('Files'));
+      await _side(tester);
       final mode = tester.widget<FilesMode>(find.byType(FilesMode));
       mode.onOpenTerminal!('/srv/api');
       mode.onTypePath!('/srv/api/a');
@@ -1889,9 +1906,8 @@ void main() {
           .controller
           .defaultProjectId;
       expect(known(), isNull);
-      await _tap(tester, _named('Home'));
       await _menu(tester, 'web', 'Set as default');
-      await _tap(tester, _named('Files'));
+      await _settle(tester);
       expect(known(), 'web');
       await rig.end(tester);
     });
@@ -1928,7 +1944,7 @@ void main() {
     testWidgets('searches every project and opens a result at its line, the '
         'word marked', (tester) async {
       final rig = await files(tester);
-      await _tap(tester, _named('Home'));
+      await _tap(tester, _named(RightPanelButton.shut));
       expect(rig.controller.searchFiles(), isTrue);
       await _settle(tester);
       expect(find.byType(FilesMode), findsOneWidget);
@@ -1954,14 +1970,14 @@ void main() {
       await _settle(tester);
       await _tap(tester, find.byTooltip('Refresh'));
       expect(find.textContaining('Could not read'), findsOneWidget);
-      expect(find.text('my box is disconnected ·'), findsOneWidget);
+      expect(_inPanel(find.text('my box is disconnected ·')), findsOneWidget);
 
       // Retry connects again from here.
       tree.gone = false;
-      await _tap(tester, _named('Retry'));
+      await _tap(tester, _inPanel(_named('Retry')));
       expect(rig.connects, ['mine', 'mine']);
       expect(inFiles('main.go'), findsOneWidget);
-      expect(find.text('my box is disconnected ·'), findsNothing);
+      expect(_inPanel(find.text('my box is disconnected ·')), findsNothing);
       await rig.end(tester);
     });
 
@@ -1991,7 +2007,7 @@ void main() {
           rig.browser = _Tree();
         },
       );
-      await _tap(tester, _named('Files'));
+      await _side(tester);
       expect(rig.connects, ['mine']);
       expect(inFiles('main.go'), findsOneWidget);
       await rig.end(tester);
@@ -2008,11 +2024,11 @@ void main() {
           rig.reachable = false;
         },
       );
-      await _tap(tester, _named('Files'));
+      await _side(tester);
       expect(rig.connects, ['mine']);
       expect(find.textContaining('Could not read'), findsOneWidget);
-      await _tap(tester, _named('Home').first);
-      await _tap(tester, _named('Files'));
+      await _tap(tester, _named(RightPanelButton.shut));
+      await _side(tester);
       expect(rig.connects, ['mine']);
       rig.reachable = true;
       await _tap(tester, _named('Retry'));
