@@ -1207,6 +1207,11 @@ class _LocalSession
   /// Closing it closes its stdin, which ends a tmux client however many
   /// shells stand in front of it, as sshd closing a channel does, and kills
   /// the process too.
+  ///
+  /// Its output is read to its end even once the caller has let go of it. A
+  /// tmux control client does not end while what tmux has for it cannot be
+  /// written, and one left so holds its server at `kill-server`, which then
+  /// turns every new client away: `server exited unexpectedly`.
   @override
   Future<CommandChannel> open(String command) async {
     if (_disposed) {
@@ -1232,8 +1237,22 @@ class _LocalSession
 
     _channels.add(close);
     unawaited(process.exitCode.then((_) => _channels.remove(close)));
+    final output = StreamController<Uint8List>();
+    final reading = process.stdout.listen(
+      (data) => output.add(Uint8List.fromList(data)),
+      onError: output.addError,
+      onDone: output.close,
+    );
+    // Cancelled, it reads on and drops what comes: cancelling [reading]
+    // would shut the pipe.
+    output
+      ..onPause = reading.pause
+      ..onResume = reading.resume
+      ..onCancel = () {
+        if (reading.isPaused) reading.resume();
+      };
     return (
-      output: process.stdout.map(Uint8List.fromList),
+      output: output.stream,
       write: (Uint8List data) {
         if (!closed) process.stdin.add(data);
       },

@@ -309,6 +309,26 @@ class LiveSession extends ChangeNotifier {
   /// back from an earlier run, until it has connected.
   bool _checkTmux;
 
+  /// The folder this machine's tmux tab was last seen in: where the new
+  /// session starts when the one it had is gone after a restart. Saved with
+  /// the tab, the last one only.
+  String? _folder;
+  Timer? _folderPoll;
+
+  /// How often [_folder] is read: a `cd` tells nobody.
+  @visibleForTesting
+  static Duration folderEvery = const Duration(seconds: 5);
+
+  bool _startedAgain = false;
+
+  /// True once, after this tab made a new session by itself because the one it
+  /// had is gone: what ran in that one is not running any more.
+  bool takeStartedAgain() {
+    final again = _startedAgain;
+    _startedAgain = false;
+    return again;
+  }
+
   /// Whether this tab last ran a plain shell, and whether it ever had a tmux
   /// session: one that only ran plain is saved as such, so a later run has no
   /// session to go looking for under [tmuxName].
@@ -1224,20 +1244,29 @@ class LiveSession extends ChangeNotifier {
         _pickTmux = false;
         _hadTmux = true;
       }
+      // A session the app made on this machine, gone when its tab is brought
+      // back: nobody else has a stake in it, so a new one is made where it
+      // was. Any other is asked about.
+      var gone = false;
       if (useTmux && _checkTmux && await _tmuxMissing(session)) {
-        await session.dispose();
-        if (current()) {
-          _tmuxGone = true;
-          // This machine's own did not restart under the app.
-          _error = isLocalHostId(host.id)
-              ? 'The tmux session $tmuxName has ended.'
-              : 'The tmux session $tmuxName is no longer on '
-                    '${host.displayName}: the host restarted, or the session '
-                    'was ended there.';
+        gone = _restored && isLocalHostId(host.id) && !_attachTmuxOnly;
+        if (!gone) {
+          await session.dispose();
+          if (current()) {
+            _tmuxGone = true;
+            // This machine's own did not restart under the app.
+            _error = isLocalHostId(host.id)
+                ? 'The tmux session $tmuxName has ended.'
+                : 'The tmux session $tmuxName is no longer on '
+                      '${host.displayName}: the host restarted, or the session '
+                      'was ended there.';
+          }
+          return;
         }
-        return;
       }
-      final tmux = useTmux ? await _attachTmux(session) : null;
+      final tmux = useTmux
+          ? await _attachTmux(session, folder: gone ? _folder : null)
+          : null;
       if (useTmux && tmux == null) {
         // The plain shell the host would have had without the switch. Why
         // goes in the app log: in full for this machine's own, while what a
@@ -1265,7 +1294,9 @@ class LiveSession extends ChangeNotifier {
       // A files-only session runs no shell, plain or otherwise.
       _ranPlain = !filesOnly && tmux == null;
       _staysPlain = isLocalHostId(host.id) && tmuxTab && tmux == null;
-      _hadTmux = _hadTmux || tmux != null;
+      // One gone is not missed again, should no new one have started.
+      _hadTmux = (_hadTmux && !gone) || tmux != null;
+      _startedAgain = gone;
       // A tab that only ever attaches keeps asking: the session is somebody
       // else's, and it can be gone by the next reconnect.
       _checkTmux = _attachTmuxOnly;
@@ -1279,6 +1310,7 @@ class LiveSession extends ChangeNotifier {
       session.status.addListener(_onStatusChanged);
       _session = session;
       _releaseInput();
+      _watchFolder();
       // A page laid out while this waited — at a sign-in, beside its web
       // tab — had no shell yet to tell its size to.
       if (_size != opened) session.resize(_size.$1, _size.$2, 0, 0);
@@ -1348,7 +1380,10 @@ class LiveSession extends ChangeNotifier {
 
   /// Starts this tab's tmux session on the connection [session] holds, and
   /// says why not when it cannot.
-  Future<TmuxSession?> _attachTmux(TerminalSession session) async {
+  Future<TmuxSession?> _attachTmux(
+    TerminalSession session, {
+    String? folder,
+  }) async {
     appLog.add('tmux: attach session $id${_attachTmuxOnly ? ' existing' : ''}');
     final TmuxSession tmux;
     try {
@@ -1358,7 +1393,7 @@ class LiveSession extends ChangeNotifier {
         channel: await host.open(
           _attachTmuxOnly
               ? TmuxSession.attachExisting(tmuxName)
-              : TmuxSession.command(tmuxName),
+              : _from(folder, TmuxSession.command(tmuxName)),
         ),
         newTerminal: _newTerminal,
         transform: (data) => outputTransform?.call(data) ?? data,
@@ -1387,6 +1422,32 @@ class LiveSession extends ChangeNotifier {
     tmux.dispose();
     _tmuxProblem = tmux.problem ?? 'tmux did not answer.';
     return null;
+  }
+
+  /// [command] run from [folder], where `new-session` then starts its shell:
+  /// a folder that is gone leaves it in the home. Not tmux's `-c`, which reads
+  /// a `#` in a folder's name as a format.
+  static String _from(String? folder, String command) => folder == null
+      ? command
+      : 'cd -- ${TmuxSession.quoteArgument(folder)} 2>/dev/null; $command';
+
+  /// Keeps [_folder] up with this machine's tmux tab, for as long as the
+  /// connection is up.
+  void _watchFolder() {
+    _folderPoll?.cancel();
+    _folderPoll = null;
+    if (!isLocalHostId(host.id) || !ownTmux || _tmux == null) return;
+    unawaited(_readFolder());
+    _folderPoll = Timer.periodic(folderEvery, (_) => unawaited(_readFolder()));
+  }
+
+  Future<void> _readFolder() async {
+    final tmux = _tmux;
+    if (tmux == null || !isConnected) return;
+    final cwd = (await tmux.foreground())?.cwd;
+    if (_disposed || cwd == null || cwd.isEmpty || cwd == _folder) return;
+    _folder = cwd;
+    _notify();
   }
 
   /// Whether this tab's tmux session is gone from the host, asked before a
@@ -2072,6 +2133,8 @@ printf "sshbox\t%s\t%s\t%s\t%s\t%s\t1\n" "${p#/proc/}" "$t" "$(cat "$f/comm" 2>/
   /// it running, to come back to.
   Future<void> _teardown({bool kill = false}) async {
     forwarder.stop();
+    _folderPoll?.cancel();
+    _folderPoll = null;
     final tmux = _tmux;
     _tmux = null;
     if (kill) await tmux?.kill();
@@ -3505,6 +3568,7 @@ class SessionManager extends ChangeNotifier {
             if (isLocalHostId(session.host.id)) 'profile': session.host.profile,
             if (session._ranPlain && !session._hadTmux) 'plain': true,
             if (session.tmuxForced) 'tmuxForced': true,
+            'folder': ?session._folder,
             // Whether the chat tab was on the strip, never what was said in
             // it: the conversation lives in the Claude the host ran, and that
             // went when the app did.
@@ -3602,6 +3666,8 @@ class SessionManager extends ChangeNotifier {
           filesOnly: tab['filesOnly'] == true,
         );
         session.tmuxForced = forced;
+        final folder = tab['folder'];
+        if (local != null && folder is String) session._folder = folder;
         // A tab that only ran plain has no session to miss: it starts one.
         if (tab['plain'] == true) {
           session._ranPlain = true;

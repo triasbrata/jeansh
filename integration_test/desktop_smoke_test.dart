@@ -18172,6 +18172,148 @@ touch '${done.path}'
     if (!ok) failures.add('$step: $what');
   }
 
+  // #1043: the run's tmux server gone while the app is closed, as after the
+  // machine restarted. Each Local tab brought back starts a new session by
+  // itself, under its old name and in the folder it was in, and says so once.
+  _test(
+    'Local tabs whose tmux sessions are gone start again by themselves',
+    skip: tmuxOnly,
+    (tester) async {
+      addTearDown(_tmuxEnd);
+      final folders = [_shortScratch(), _shortScratch()];
+      Future<String> saved() async =>
+          (await SharedPreferences.getInstance()).getString('sshbox.tabs.v1') ??
+          '';
+      TerminalView? focused() => find
+          .byType(TerminalView)
+          .evaluate()
+          .map((element) => element.widget as TerminalView)
+          .where((view) => view.focusNode?.hasFocus ?? false)
+          .firstOrNull;
+      // Hosts, and the Local shell's card tapped: a new tab, or the next one
+      // brought back and not yet connected.
+      Future<TerminalView> tapCard() async {
+        await tester.tap(find.byTooltip('Hosts').first);
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.ensureVisible(_homeCard('Local shell'));
+        await tester.pump();
+        await tester.tap(_homeCard('Local shell'));
+        await _until(tester, () {
+          final view = focused();
+          return view != null && _drewSomething(view);
+        }, 'the Local shell to open and draw its prompt');
+        return focused()!;
+      }
+
+      Future<String> folderOf(String session) async {
+        final shown = await Process.run('tmux', [
+          'display',
+          '-p',
+          '-t',
+          '=$session:',
+          '#{pane_current_path}',
+        ]);
+        return '${shown.stdout}'.trim();
+      }
+
+      await _launch(tester);
+      final names = <String>[];
+      var view = await _localShell(tester, tmux: true);
+      for (final folder in folders) {
+        if (folder != folders.first) view = await tapCard();
+        await _until(
+          tester,
+          () async => (await _sshboxNames()).length == names.length + 1,
+          "the tab's sshbox- session",
+        );
+        names.add(
+          (await _sshboxNames()).where((n) => !names.contains(n)).single,
+        );
+        _run(view, 'cd ${folder.path}');
+        // The folder is read every few seconds and saved with the tab.
+        await _until(
+          tester,
+          () async => (await saved()).contains(folder.path),
+          "the tab's folder to be saved",
+        );
+      }
+
+      // This run's own server and clients, by pid, while the app is up.
+      final server =
+          '${(await Process.run('tmux', ['display', '-p', '#{pid}'])).stdout}'
+              .trim();
+      final clients =
+          '${(await Process.run('tmux', ['list-clients', '-F', '#{client_pid}'])).stdout}'
+              .trim()
+              .split('\n');
+      expect(clients, hasLength(2), reason: 'a client for each tab');
+      bool running(String pid) {
+        try {
+          return !File('/proc/$pid/status')
+              .readAsStringSync()
+              .contains(RegExp(r'^State:\s+Z', multiLine: true));
+        } on FileSystemException {
+          return false;
+        }
+      }
+
+      String signals(String pid) => running(pid)
+          ? File('/proc/$pid/status')
+                .readAsLinesSync()
+                .where((l) => l.startsWith(RegExp('Sig(Blk|Ign|Cgt)')))
+                .join(' ')
+          : 'gone';
+      debugPrint('tmux client signals: ${signals(clients.first)}');
+      // A failure here must not leave them to the tests after this one.
+      addTearDown(() {
+        for (final pid in [...clients, server].where(running)) {
+          Process.killPid(int.parse(pid), ProcessSignal.sigkill);
+        }
+      });
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 500));
+      // A client left behind holds the server at kill-server, which then
+      // turns every new one away: the next launch's, and the tests' after.
+      await _until(
+        tester,
+        () => !clients.any(running),
+        'the tmux clients to end with the app',
+      );
+      await _tmuxEnd();
+      await _until(tester, () => !running(server), 'the tmux server to end');
+      shownToasts.clear();
+      await _launch(tester);
+
+      for (var i = 0; i < names.length; i++) {
+        final view = await tapCard();
+        await _until(
+          tester,
+          () async => (await _sshboxNames()).length == i + 1,
+          'a new session for the tab brought back',
+        );
+        expect(await _sshboxNames(), contains(names[i]));
+        await _until(
+          tester,
+          () async => await folderOf(names[i]) == folders[i].path,
+          'the new session in the folder the tab was in',
+        );
+        _run(view, 'echo back-\$((6 * 7))');
+        await _until(
+          tester,
+          () => _text(view).any((l) => l == 'back-42'),
+          'the tab brought back to answer',
+        );
+        expect(_textHas('has ended'), findsNothing);
+        expect(
+          shownToasts.where((m) => m.startsWith('The earlier session ended')),
+          hasLength(i + 1),
+        );
+      }
+      await _closeTabs(tester);
+    },
+  );
+
   // Settings carries both controls and saves them: the select to Keep it
   // running, the limit field to a number, a bad number refused.
   _test(
