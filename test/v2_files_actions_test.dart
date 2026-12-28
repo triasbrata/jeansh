@@ -368,7 +368,7 @@ void main() {
     ) async {
       await _pump(tester, defaultProjectId: 'p');
 
-      await _tap(tester, find.text('svc-auth'));
+      await _tap(tester, find.byKey(const ValueKey('files-picker')));
 
       expect(find.text('PROJECTS IN EDOT'), findsOneWidget);
       expect(find.text('svc-auth · default'), findsOneWidget);
@@ -405,7 +405,7 @@ void main() {
       expect(fixture.browser.contents['$_root/dev/util.dart'], '');
       expect(_naming, isFalse);
       expect(fixture.opened, ['$_root/dev/util.dart']);
-      expect(_row(tester, 'util.dart').depth, 1);
+      expect(_row(tester, 'util.dart').depth, 2);
     });
 
     testWidgets('something new shows the whole tree again', (tester) async {
@@ -730,12 +730,12 @@ void main() {
 
       await _pick(tester, 'notes.txt', 'Download');
       expect(find.text('Downloading · 47%'), findsOneWidget);
-      expect(find.byType(SidebarRow), findsNWidgets(4));
+      expect(find.byType(SidebarRow), findsNWidgets(5));
 
       await _tap(tester, find.byTooltip('Cancel transfer'));
 
       expect(find.textContaining('Downloading'), findsNothing);
-      expect(find.byType(SidebarRow), findsNWidgets(3));
+      expect(find.byType(SidebarRow), findsNWidgets(4));
       expect(transfers.items.first.state, TransferState.cancelled);
     });
 
@@ -746,7 +746,7 @@ void main() {
       await _pick(tester, 'notes.txt', 'Download');
 
       expect(picker.saved?.name, 'notes.txt');
-      expect(find.byType(SidebarRow), findsNWidgets(3));
+      expect(find.byType(SidebarRow), findsNWidgets(4));
       await tester.pump(const Duration(seconds: 6));
     });
 
@@ -811,7 +811,7 @@ void main() {
 
       await _pick(tester, 'notes.txt', 'Download');
 
-      expect(find.byType(SidebarRow), findsNWidgets(3));
+      expect(find.byType(SidebarRow), findsNWidgets(4));
     });
 
     testWidgets('a zip says it is compressing first', (tester) async {
@@ -863,7 +863,7 @@ void main() {
       await _tap(tester, find.text('Download folder'));
 
       expect(dialog.directoryAsked, 1);
-      expect(find.byType(SidebarRow), findsNWidgets(3));
+      expect(find.byType(SidebarRow), findsNWidgets(4));
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   });
 
@@ -875,7 +875,7 @@ void main() {
 
       await _pick(tester, 'dev', 'Upload here…');
       expect(find.text('Uploading · 0%'), findsOneWidget);
-      expect(_row(tester, 'report.csv').depth, 1);
+      expect(_row(tester, 'report.csv').depth, 2);
 
       browser.hold!.complete();
       await _frames(tester);
@@ -1046,8 +1046,8 @@ void main() {
         'Collapse all',
         'Show dotfiles',
       ]);
-      // The project's name heads the sheet.
-      expect(find.text('svc-auth'), findsNWidgets(2));
+      // The project's name heads the sheet, over the line and the root row.
+      expect(find.text('svc-auth'), findsNWidgets(3));
       expect(
         tester.widget<TuiSheetOption>(option('Open in browser tab')).enabled,
         isFalse,
@@ -1191,10 +1191,7 @@ void main() {
       expect(
         height(
           tester,
-          find.ancestor(
-            of: find.text('svc-auth'),
-            matching: find.byType(InkWell),
-          ),
+          find.byKey(const ValueKey('files-picker')),
         ),
         greaterThanOrEqualTo(44),
       );
@@ -1370,7 +1367,7 @@ void main() {
     testWidgets('the project switcher is a sheet', (tester) async {
       await _pump(tester, phone: screen, defaultProjectId: 'p');
 
-      await _tap(tester, find.text('svc-auth'));
+      await _tap(tester, find.byKey(const ValueKey('files-picker')));
 
       expect(find.text('PROJECTS IN EDOT'), findsOneWidget);
       expect(

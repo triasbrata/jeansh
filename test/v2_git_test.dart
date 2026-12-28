@@ -553,7 +553,8 @@ Finder _change(String path) {
       .byWidgetPredicate(
         (w) =>
             w is SidebarRow &&
-            w.mark != null &&
+            w.git != null &&
+            w.tree == null &&
             w.label == path.substring(cut + 1) &&
             w.detail == (cut > 0 ? path.substring(0, cut) : null),
         description: 'change $path',
@@ -2067,14 +2068,29 @@ void main() {
         host.workspace();
       },
     );
-    SidebarRow row(String path) => tester.widget<SidebarRow>(_change(path));
     final p = TermulThemeData.of(tester.element(find.byType(GitMode))).palette;
+    Color? letter(String path, String text) => tester
+        .widget<Text>(
+          find.descendant(of: _change(path), matching: find.text(text)),
+        )
+        .style
+        ?.color;
+    Color? icon(String path) => tester
+        .widget<Icon>(
+          find.descendant(
+            of: _change(path),
+            matching: find.byIcon(Icons.insert_drive_file_outlined),
+          ),
+        )
+        .color;
     expect(
-      (row('limiter.go').mark, row('limiter.go').markColor),
-      ('M', p.yellow),
+      (letter('limiter.go', 'M'), icon('limiter.go')),
+      (p.yellow, p.yellow),
     );
-    final added = row('$deep/bucket.go');
-    expect((added.mark, added.markColor), ('A', p.green));
+    expect(
+      (letter('$deep/bucket.go', 'A'), icon('$deep/bucket.go')),
+      (p.green, p.green),
+    );
 
     bool cut(Finder text) => tester
         .renderObject<RenderParagraph>(

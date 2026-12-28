@@ -878,13 +878,14 @@ class _GitModeState extends State<GitMode> {
     final repo = git.repo!;
     final change = staged ? entry.staged! : entry.worktree!;
     final conflicted = change == GitChange.conflicted;
-    // The file tree's letters and colours: a new file is an A, tracked or not.
-    final (letter, colour) = switch (change) {
-      GitChange.added || GitChange.untracked => ('A', _p.green),
-      GitChange.modified => (change.code, _p.yellow),
-      GitChange.deleted => (change.code, _p.red),
-      GitChange.conflicted => ('!', _p.red),
-      GitChange.renamed || GitChange.copied => (change.code, _p.accent),
+    // As the file tree says it: a new file is an A, tracked or not.
+    final said = switch (change) {
+      GitChange.added || GitChange.untracked => SidebarGit.added,
+      GitChange.modified => SidebarGit.modified,
+      GitChange.deleted => SidebarGit.deleted,
+      GitChange.renamed => SidebarGit.renamed,
+      GitChange.copied => SidebarGit.copied,
+      GitChange.conflicted => SidebarGit.conflicted,
     };
     final key = GitModeController.fileKey(repo, entry.path, staged: staged);
     // A phone's row has no room for them: they are the diff's own title's.
@@ -918,7 +919,6 @@ class _GitModeState extends State<GitMode> {
       icon: conflicted
           ? Icons.warning_amber_rounded
           : Icons.insert_drive_file_outlined,
-      iconColor: colour,
       detail: cut > 0 ? entry.path.substring(0, cut) : null,
       detailYields: true,
       beforeMark: counts == null && !always
@@ -948,8 +948,7 @@ class _GitModeState extends State<GitMode> {
                 action,
               ],
             ),
-      mark: letter,
-      markColor: colour,
+      git: said,
       markLabel: change.label,
       selected: widget.activeKey == key,
       logName: 'Git change',

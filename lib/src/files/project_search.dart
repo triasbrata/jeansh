@@ -174,9 +174,12 @@ String projectStatusCommand(String folder) => _sh(
 );
 
 /// The marks the tree shows, by path relative to the folder: `A` for a new
-/// file, `M` for a changed one. A deleted file has no row to mark.
+/// file, `M` for a changed one, `D` for a deleted one.
 Map<String, String> parseProjectStatus(List<String> lines) => {
   for (final file in parseGitStatus(lines.join('\n')).files)
-    if (file.staged != 'D' && file.unstaged != 'D')
-      file.path: file.untracked || file.staged == 'A' ? 'A' : 'M',
+    file.path: file.staged == 'D' || file.unstaged == 'D'
+        ? 'D'
+        : file.untracked || file.staged == 'A'
+        ? 'A'
+        : 'M',
 };
