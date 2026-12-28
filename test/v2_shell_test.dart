@@ -1284,9 +1284,21 @@ void main() {
     await mouse.moveTo(const Offset(600, 400));
     await _settle(tester);
     expect(asked, [false, true, false]);
+    // A page pushed over the shell has no sidebar to carry them: they show.
+    final navigator = tester.state<NavigatorState>(
+      find.byType(Navigator).first,
+    );
+    unawaited(
+      navigator.push(MaterialPageRoute<void>(builder: (_) => const Scaffold())),
+    );
+    await tester.pumpAndSettle();
+    expect(asked, [false, true, false, true]);
+    navigator.pop();
+    await tester.pumpAndSettle();
+    expect(asked, [false, true, false, true, false]);
     // A window going leaves them as it found them.
     await tester.pumpWidget(const SizedBox());
-    expect(asked, [false, true, false, true]);
+    expect(asked, [false, true, false, true, false, true]);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('a tablet\'s sidebar opens over the page: a tap beside it, '

@@ -186,7 +186,17 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     super.didChangeDependencies();
     _navigator = Navigator.of(context);
     settingsTabHosts[_navigator!] = this;
+    // A page pushed over the shell runs this; a menu or a dialog does not.
+    final covered = ModalRoute.of(context)?.secondaryAnimation;
+    if (covered != _covered) {
+      _covered?.removeStatusListener(_onCover);
+      _covered = covered?..addStatusListener(_onCover);
+    }
   }
+
+  Animation<double>? _covered;
+
+  void _onCover(AnimationStatus _) => setState(() {});
 
   @override
   bool openSettingsTab() {
@@ -346,6 +356,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     }
     profileStore.removeListener(_loadHosts);
     FocusManager.instance.removeEarlyKeyEventHandler(_onEscape);
+    _covered?.removeStatusListener(_onCover);
     if (!_lights) showWindowLights(true, _view);
     widget.sessions.removeListener(_follow);
     widget.sessions.askedAgain.removeListener(_askedAgain);
@@ -1067,7 +1078,11 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         if (_wasBeside && !beside) _tabsShown = true;
         _wasBeside = beside;
         if (!beside || !_hidden) _over = false;
-        _showLights(context, !beside || !_hidden || _over);
+        // A page over the shell has no sidebar, and keeps the Mac's buttons.
+        _showLights(
+          context,
+          !beside || !_hidden || _over || !(_covered?.isDismissed ?? true),
+        );
         // Windows and Linux draw the window's buttons over the strip's own
         // right end, so the panel stays flush there beside the sidebar.
         // With it hidden the look frames the card on every side.
