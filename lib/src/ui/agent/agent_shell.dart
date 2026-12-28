@@ -57,6 +57,7 @@ import 'agent_panel.dart';
 import 'process_view.dart';
 import 'schedules_view.dart';
 import 'sub_agent_view.dart';
+import 'wake_hooks.dart';
 import '../../files/file_browser.dart'
     show FileBrowser, FileBrowserException, RemoteEntryKind, RemotePath;
 import '../../files/local_file_browser.dart' show windowsLocalBrowser;
@@ -873,14 +874,25 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     );
     _idleSent = agentDefaults.idle.value;
     agentDefaults.idle.addListener(_pushIdleDefault);
+    _dropHookLink = AgentWakeHooks.register(
+      AgentHookLink(
+        host: widget.session.host,
+        cli: _ws.cli,
+        isConnected: () => widget.session.isConnected,
+        changes: widget.session,
+      ),
+    );
     unawaited(_wakeHooksFirstRun());
     _poll = Timer.periodic(widget.pollEvery, (_) {
       if (widget.session.isConnected) unawaited(_ws.refreshStates());
     });
   }
 
+  late final VoidCallback _dropHookLink;
+
   @override
   void dispose() {
+    _dropHookLink();
     HardwareKeyboard.instance.removeHandler(_onKey);
     WidgetsBinding.instance.removeObserver(this);
     for (final g in _gits.values) {
@@ -2319,17 +2331,6 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     await _guard(() => _ws.resetTabName(wsId, e.tab.id, firstPrompt: first));
   }
 
-  static const _wakeHooksDetail =
-      'Claude Code looks a message\'s receiver up among running sessions, and '
-      'a sleeping agent is none, so the sender is told it does not exist. The '
-      'hook runs just before a send, wakes the agent it is for and waits a '
-      'moment, so the message arrives. It is a line for SendMessage and one '
-      'for ListAgents in settings.json; every other setting stays as it is, '
-      'the old file is kept as settings.json.jeansh-bak, and it can be '
-      'removed again from the alarm button of the top bar. Messages between '
-      'sessions of different permission modes may still be held for approval '
-      'by Claude Code.';
-
   /// The first time Agent mode opens on a host: asks once before touching
   /// ~/.claude/settings.json there, and remembers the answer.
   Future<void> _wakeHooksFirstRun() async {
@@ -2341,55 +2342,17 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       await AgentWakeHooks.remember(host.id, 'installed');
       return;
     }
-    final ok = await showTuiConfirmDialog(
+    final ok = await confirmWakeHooks(
       context,
-      title: 'Wake sleeping agents',
-      message:
-          'Add a hook to ~/.claude/settings.json on ${host.displayName} so a '
-          'sleeping agent wakes up when another Claude session sends it a '
-          'message?',
-      detail: _wakeHooksDetail,
-      confirmLabel: 'Install',
-      cancelLabel: 'Not now',
-      confirmVariant: TuiButtonVariant.primary,
+      hostName: host.displayName,
+      installed: false,
     );
     if (!mounted) return;
     if (!ok) {
       await AgentWakeHooks.remember(host.id, 'declined');
       return;
     }
-    await _setWakeHooks(true);
-  }
-
-  /// Installs or removes the hooks, and says how it went.
-  Future<void> _setWakeHooks(bool on) async {
-    final host = widget.session.host;
-    try {
-      if (on) {
-        await _ws.cli.hookInstall();
-      } else {
-        await _ws.cli.hookUninstall();
-      }
-      await AgentWakeHooks.remember(host.id, on ? 'installed' : 'declined');
-      if (mounted) {
-        showToast(
-          context,
-          on
-              ? 'A sleeping agent now wakes for another session\'s message.'
-              : 'The wake hooks are removed from settings.json.',
-        );
-      }
-    } on AgentCliException catch (e) {
-      if (mounted) showToast(context, e.message, type: TuiToastType.warning);
-    } catch (_) {
-      if (mounted) {
-        showToast(
-          context,
-          'The host did not take that.',
-          type: TuiToastType.warning,
-        );
-      }
-    }
+    await changeWakeHooks(context, _ws.cli, host.id, install: true);
   }
 
   /// The alarm button: installs or removes the hooks on this host, later.
@@ -2397,32 +2360,18 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     final installed = await _ws.cli.hookStatus();
     if (!mounted) return;
     if (installed == null) {
-      showToast(
-        context,
-        'This host\'s jeansh-agent has no wake hooks, or its settings.json '
-        'is not valid JSON.',
-        type: TuiToastType.warning,
-      );
+      showToast(context, noWakeHooks, type: TuiToastType.warning);
       return;
     }
     final host = widget.session.host;
-    final ok = await showTuiConfirmDialog(
+    final ok = await confirmWakeHooks(
       context,
-      title: 'Wake sleeping agents',
-      message: installed
-          ? 'The wake hook is in ~/.claude/settings.json on '
-                '${host.displayName}. Remove it?'
-          : 'Add a hook to ~/.claude/settings.json on ${host.displayName} so '
-                'a sleeping agent wakes up when another Claude session '
-                'sends it a message?',
-      detail: _wakeHooksDetail,
-      confirmLabel: installed ? 'Remove' : 'Install',
-      cancelLabel: installed ? 'Keep it' : 'Not now',
-      confirmVariant: installed
-          ? TuiButtonVariant.danger
-          : TuiButtonVariant.primary,
+      hostName: host.displayName,
+      installed: installed,
     );
-    if (ok && mounted) await _setWakeHooks(!installed);
+    if (ok && mounted) {
+      await changeWakeHooks(context, _ws.cli, host.id, install: !installed);
+    }
   }
 
   Future<void> _removeTab(Workspace w, AgentTab t) async {

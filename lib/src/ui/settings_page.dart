@@ -42,6 +42,7 @@ import 'composer_chips.dart'
         modeIcon,
         showModelEffortMenu;
 import 'key_bar.dart';
+import 'settings_hooks.dart';
 import 'settings_index.dart';
 import 'settings_rows.dart';
 import 'dictation_ui.dart';
@@ -3819,6 +3820,7 @@ class _NewAgentsSection extends StatelessWidget {
             ),
           ),
           const SettingAnchor(id: 'agents.notify', child: _NotifyNeedsYouRow()),
+          const SettingAnchor(id: 'agents.hooks', child: HooksPerHost()),
         ],
       );
     },

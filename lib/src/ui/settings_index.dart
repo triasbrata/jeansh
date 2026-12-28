@@ -457,6 +457,13 @@ final List<SettingEntry> settingsIndex = [
     help: 'Permission requests and questions',
     keywords: ['notify', 'notification', 'permission', 'question', 'agent'],
   ),
+  const SettingEntry(
+    'agents.hooks',
+    'Hooks per host',
+    'agents',
+    help: 'the wake hook in Claude Code\'s settings file on each host',
+    keywords: ['hook', 'hooks', 'wake', 'settings.json', 'install', 'remove'],
+  ),
   SettingEntry(
     'local.tmux',
     'Use tmux in the Local shell',

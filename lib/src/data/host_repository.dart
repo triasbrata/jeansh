@@ -24,6 +24,9 @@ class HostRepository {
   /// Counts the saves, so what lists hosts outside Home reads them again.
   final ValueNotifier<int> changes = ValueNotifier(0);
 
+  /// The same for every repository there is, for what has none of the app's.
+  static final ValueNotifier<int> saves = ValueNotifier(0);
+
   Future<List<HostProfile>> load() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(storageKey);
@@ -55,6 +58,7 @@ class HostRepository {
       jsonEncode(hosts.map((host) => host.toJson()).toList()),
     );
     changes.value++;
+    saves.value++;
   }
 
   /// Inserts, or replaces in place so the list order stays stable while editing.

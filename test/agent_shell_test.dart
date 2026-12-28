@@ -1136,6 +1136,17 @@ void main() {
       await _end(tester);
     });
 
+    testWidgets('the page lends its connection to Settings while it is open', (
+      tester,
+    ) async {
+      int lent() => AgentWakeHooks.linked.where((h) => h.id == 'box').length;
+      final before = lent();
+      await opens(tester, _Harness());
+      expect(lent(), before + 1);
+      await _end(tester);
+      expect(lent(), before);
+    });
+
     testWidgets('a settings.json that is not JSON is said, not forced', (
       tester,
     ) async {

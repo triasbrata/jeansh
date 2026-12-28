@@ -280,7 +280,11 @@ class _Live {
   late VoidCallback listener;
   bool up = true;
 
+  /// Takes [AgentWakeHooks]'s loan of this connection back.
+  VoidCallback? dropHookLink;
+
   void dispose() {
+    dropHookLink?.call();
     link.changes.removeListener(listener);
     model.onStates = null;
     for (final t in terminals.values) {
@@ -920,6 +924,14 @@ class HomeStore extends ChangeNotifier {
       live.model.onStates = (reading) =>
           agentNotices.read(live.host, live.model, reading);
       _live[host.id] = live;
+      live.dropHookLink = AgentWakeHooks.register(
+        AgentHookLink(
+          host: host,
+          cli: live.model.cli,
+          isConnected: link.isConnected,
+          changes: link.changes,
+        ),
+      );
       _poll ??= Timer.periodic(pollEvery, (_) => unawaited(refresh()));
       await live.model.load();
       return true;
