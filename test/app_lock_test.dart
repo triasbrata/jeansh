@@ -411,5 +411,24 @@ void main() {
       lock.lifecycle(AppLifecycleState.inactive);
       expect(lock.covered, isFalse);
     });
+
+    // #1053: nothing more is said to an app that is already inactive.
+    test('turned on with another app already in front: covered', () async {
+      await lock.disable('1234');
+      lock.lifecycle(AppLifecycleState.inactive);
+      await lock.enable('1234');
+      expect(lock.covered, isTrue);
+      lock.lifecycle(AppLifecycleState.resumed);
+      expect(lock.covered, isFalse);
+    });
+
+    test('opened with another app in front: covered', () async {
+      lock.lock();
+      lock.lifecycle(AppLifecycleState.inactive);
+      expect(await lock.unlock('1234'), UnlockResult.ok);
+      expect(lock.covered, isTrue);
+      lock.lifecycle(AppLifecycleState.resumed);
+      expect(lock.covered, isFalse);
+    });
   });
 }
