@@ -74,6 +74,7 @@ class FlutterWindow : public Win32Window {
   // changes. See flutter_window.cpp.
   void RestorePlacement();
   void ApplyPlacement(RECT rect, bool maximized);
+  void FitPlacement();
   void SavePlacement();
 
   // The project to run, for the first window.
