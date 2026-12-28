@@ -40,7 +40,9 @@ appId: cloud.brata.terminal
 - extendedWaitUntil:
     notVisible: "(?s)New branch….*"
     timeout: 10000
-# History is below the changes, off a phone's screen.
+# History is turned on from the menu, below the changes, off a phone's screen.
+- tapOn: "Git actions"
+- tapOn: "History"
 - scrollUntilVisible:
     element:
       text: "(?s).*first e2e commit.*"
