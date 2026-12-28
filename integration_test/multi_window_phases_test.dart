@@ -474,6 +474,22 @@ Future<void> _newWindow(WidgetTester tester, String from, int count) async {
   // What the window server says of the new window before it is placed.
   _openedAt = await _rect(ids[count - 1]);
   _trace('window $count opened at $_openedAt');
+  // Wholly on the screen as it opens, its buttons in reach (#1049): the
+  // Windows runner fits it, where macOS does so itself.
+  if (Platform.isWindows) {
+    final [x, y, width, height] = _openedAt.split(' ').map(int.parse).toList();
+    final (screenWidth, screenHeight) = winScreen();
+    expect(
+      x >= 0 &&
+          y >= 0 &&
+          x + width <= screenWidth &&
+          y + height <= screenHeight,
+      isTrue,
+      reason:
+          'window $count opened off the $screenWidth x $screenHeight screen: '
+          '$_openedAt',
+    );
+  }
   // A third window opens at the runner's own size, which on Windows is wider
   // than the screen, its buttons off it: it is put inside, over the others.
   if (count == 3 && (Platform.isWindows || Platform.isMacOS)) {

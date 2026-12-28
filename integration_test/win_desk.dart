@@ -80,6 +80,14 @@ final _sendMessage = _user32
       int Function(int, int, int, int)
     >('SendMessageW');
 
+final _getSystemMetrics = _user32
+    .lookupFunction<Int32 Function(Int32), int Function(int)>(
+      'GetSystemMetrics',
+    );
+
+/// The primary screen's size, in physical pixels.
+(int, int) winScreen() => (_getSystemMetrics(0), _getSystemMetrics(1));
+
 /// Wren's visible top-level windows, oldest handle first.
 List<String> winWindows() {
   final cls = 'FLUTTER_RUNNER_WIN32_WINDOW'.toNativeUtf16();

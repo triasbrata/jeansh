@@ -335,6 +335,16 @@ void FlutterWindow::RestorePlacement() {
   ApplyPlacement({v[0], v[1], v[2], v[3]}, v[4] != 0);
 }
 
+// A new window with no saved place is where the cascade put it, at the
+// runner's own size, which on a small display reaches past the screen and
+// takes the window's buttons with it: fitted as a saved place is (#1049).
+void FlutterWindow::FitPlacement() {
+  RECT rect;
+  if (!IsZoomed(GetHandle()) && GetWindowRect(GetHandle(), &rect)) {
+    ApplyPlacement(rect, false);
+  }
+}
+
 // Puts the window at |rect|, in physical pixels, brought wholly onto a
 // monitor it can be moved from, and says whether it shows maximized.
 void FlutterWindow::ApplyPlacement(RECT rect, bool maximized) {
@@ -566,7 +576,11 @@ void FlutterWindow::OnWindowsCall(
       unsigned int step = 40 * static_cast<unsigned int>(id % 8);
       SetWindowPos(window->GetHandle(), nullptr, 10 + step, 10 + step, 0, 0,
                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-      if (framed) window->ApplyPlacement(rect, maximized);
+      if (framed) {
+        window->ApplyPlacement(rect, maximized);
+      } else {
+        window->FitPlacement();
+      }
       window->Show();
       g_windows.others.push_back(window);
       NotifyWindows("opened",
@@ -588,7 +602,11 @@ void FlutterWindow::OnWindowsCall(
       result->Error("no-window", "The window could not be made");
       return;
     }
-    if (framed) window->ApplyPlacement(rect, maximized);
+    if (framed) {
+      window->ApplyPlacement(rect, maximized);
+    } else {
+      window->FitPlacement();
+    }
     window->Show();
     g_windows.others.push_back(window);
     NotifyWindows("opened", flutter::EncodableValue(flutter::EncodableMap{
