@@ -133,10 +133,8 @@ Finder _card(String name) =>
     find.ancestor(of: find.text(name), matching: find.byType(HomeRow)).first;
 
 /// The host editor, when it is in a dialog.
-Finder _dialog() => find.ancestor(
-  of: find.byType(HostEditPage),
-  matching: find.byType(Dialog),
-);
+Finder _dialog() =>
+    find.ancestor(of: find.byType(HostEditPage), matching: find.byType(Dialog));
 
 /// The one card's menu, then Edit.
 Future<void> _edit(WidgetTester tester) async {
@@ -170,12 +168,9 @@ Color _headerColour(WidgetTester tester, String name) {
 void main() {
   setUp(sessionLog.entries.clear);
 
-  testWidgets('the header greets, counts, and adds a host', (tester) async {
+  testWidgets('the header says Home, counts, and adds a host', (tester) async {
     await _pump(tester, [_host('a'), _host('b')]);
-    expect(
-      find.textContaining(RegExp(r'^Good (morning|afternoon|evening)$')),
-      findsOneWidget,
-    );
+    expect(find.text('Home'), findsOneWidget);
     expect(find.text('2 hosts · 0 connected'), findsOneWidget);
 
     await tester.tap(find.bySemanticsLabel('Add host'));
@@ -239,7 +234,7 @@ void main() {
       _host('loose'),
     ], size: const Size(400, 900));
 
-    expect(find.text('Hosts'), findsOneWidget);
+    expect(find.text('Home'), findsOneWidget);
     double top(String text) => tester.getTopLeft(find.text(text).first).dy;
     expect(top('PRODUCTION'), lessThan(top('prod0')));
     expect(top('prod1'), lessThan(top('STAGING')));
@@ -476,14 +471,6 @@ void main() {
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
     expect(_dialog(), findsOneWidget);
-  });
-
-  test('the greeting follows the time of day', () {
-    expect(greeting(0), 'Good morning');
-    expect(greeting(11), 'Good morning');
-    expect(greeting(12), 'Good afternoon');
-    expect(greeting(17), 'Good afternoon');
-    expect(greeting(18), 'Good evening');
   });
 
   testWidgets('each shortcut goes where it says', (tester) async {

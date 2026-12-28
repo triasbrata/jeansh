@@ -21,7 +21,7 @@ env:
           timeout: 15000
       # The header and the bar, over the host list.
       - assertVisible: "Profile Personal"
-      - assertVisible: "(?s)Search, Personal . Hosts"
+      - assertVisible: "(?s)Search, Personal . Home"
       - assertVisible: "Tabs, 0 open"
       - assertVisible: "Home mode"
       - assertVisible: "Files mode"
@@ -71,9 +71,9 @@ env:
       - extendedWaitUntil:
           notVisible: "New profile"
           timeout: 10000
-      # Home's Hosts row, and a shell from its card: the screen is the tab's,
-      # with neither the header over it nor the bar under it.
-      - tapOn: "Hosts"
+      # The sidebar's Home row, and a shell from its card: the screen is the
+      # tab's, with neither the header over it nor the bar under it.
+      - tapOn: "Home"
       - tapOn: '(?s).*${HOST_LABEL}.*\n.*'
       - tapOn:
           text: "Trust & connect"
@@ -244,5 +244,5 @@ env:
           visible: "Files mode"
           timeout: 10000
       - assertVisible: "0-phone-shell.txt"
-      # No shell was opened for the file: only Hosts is left.
+      # No shell was opened for the file: only Home is left.
       - assertVisible: "Tabs, 0 open"

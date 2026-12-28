@@ -28,6 +28,7 @@ import 'package:sshbox/src/ui/toast.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/database_body.dart';
 import 'package:sshbox/src/ui/v2/files_body.dart';
+import 'package:sshbox/src/ui/v2/home_list.dart';
 import 'package:sshbox/src/ui/v2/home_mode.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
 import 'package:sshbox/src/ui/v2/git_body.dart';
@@ -246,6 +247,7 @@ Future<_Rig> _open(
   Widget? child,
   bool toasts = false,
   ThemeData? theme,
+  bool atHome = false,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -309,6 +311,12 @@ Future<_Rig> _open(
       ),
     ),
   );
+  // A rail stays one: asking for the machine would open it.
+  if (!atHome &&
+      size.width >= V2Shell.roomyFrom &&
+      prefs[V2Shell.collapsedKey] != true) {
+    rig.controller.showPlace();
+  }
   await _settle(tester);
   return rig;
 }
@@ -463,15 +471,16 @@ void main() {
     final rig = await _open(tester);
     expect(rig.field, findsOneWidget);
     expect(rig.crumbs(tester), 'my box');
-    expect(_named('Hosts'), findsWidgets);
-    expect(_named('Home'), findsOneWidget, reason: 'the mode, not a tab');
+    expect(find.byTooltip('Home'), findsOneWidget, reason: 'the first tab');
+    expect(find.byTooltip('Go to Home'), findsOneWidget);
+    expect(find.byTooltip('Database'), findsNothing, reason: 'no mode icons');
     expect(find.byType(PhoneModeBar), findsNothing);
 
     tester.view.physicalSize = const Size(400, 800);
     await _settle(tester);
     // Still on Hosts, with the profile and the field over it.
     expect(find.byType(PhoneHeader), findsOneWidget);
-    expect(rig.crumbs(tester), 'Personal › Hosts');
+    expect(rig.crumbs(tester), 'Personal › Home');
     expect(find.byType(HostsPage), findsOneWidget);
     expect(find.byType(HomeMode), findsNothing);
     expect(tester.widget<PhoneModeBar>(find.byType(PhoneModeBar)).mode, isNull);
@@ -728,9 +737,9 @@ void main() {
       await _settle(tester);
       expect(find.byKey(FilesModeBody.bodyKey), findsOneWidget);
 
-      // Hosts, from Home's own row, though it never stopped being the tab.
+      // The Home page, from its own row, though it never stopped being the tab.
       await _tap(tester, bar('Home'));
-      await _tap(tester, _inSidebar('Hosts'));
+      await _tap(tester, _inSidebar('Home'));
       expect(tabsShown(tester), isTrue);
       expect(find.byType(HostsPage), findsOneWidget);
     });
@@ -781,7 +790,7 @@ void main() {
       expect(ShellScope.phone(tester.element(home)), isTrue);
       tester.view.physicalSize = const Size(1200, 800);
       await _settle(tester);
-      expect(ShellScope.phone(tester.element(home)), isFalse);
+      expect(ShellScope.phone(tester.element(find.byType(HomeList))), isFalse);
     });
 
     testWidgets('Hosts has no tab strip, and a tab has a bar in its place', (
@@ -847,8 +856,8 @@ void main() {
       await back(tester);
       await _tap(tester, bar('Home'));
       expect(home, findsOneWidget);
-      expect(tester.widget<HomeMode>(home).listShells, isTrue);
-      // The shell has its own line, so Hosts is not marked with it.
+      expect(tester.widget<HomeMode>(home).phone, isTrue);
+      // The shell has its own line, so the Home row is not marked with it.
       expect(
         tester
             .widgetList<SidebarRow>(find.byType(SidebarRow))
@@ -903,7 +912,7 @@ void main() {
       await _tap(tester, _named('New tab'));
       expect(find.byType(PhoneHeader), findsOneWidget);
       expect(find.byType(PhoneModeBar), findsOneWidget);
-      expect(rig.crumbs(tester), 'Personal › Hosts');
+      expect(rig.crumbs(tester), 'Personal › Home');
       expect(_named('Tabs, 1 open'), findsOneWidget);
     });
 
@@ -971,45 +980,24 @@ void main() {
     expect(_inSidebar('No workspace yet'), findsNothing);
   });
 
-  testWidgets('Open tabs lists what is not a shell, a tap shows it, the field '
-      'says where that is, and ✕ closes it', (tester) async {
+  testWidgets('beside the strip there is no Open tabs: a shell is under '
+      'Terminals with its open mark, and Transfers is the strip\'s alone', (
+    tester,
+  ) async {
     final rig = await _open(tester);
-    expect(_inSidebar('Open tabs'), findsNothing);
     await rig.shell(mine);
-    rig.database('orders');
-    await _settle(tester);
-    expect(_inSidebar('Open tabs'), findsOneWidget);
-    expect(_inSidebar('orders'), findsOneWidget);
-    expect(
-      _inSidebar('my box'),
-      findsOneWidget,
-      reason: 'its shell under Terminals',
-    );
-    expect(rig.crumbs(tester), 'my box', reason: "the database tab's machine");
-
-    // A plain shell is under Hosts.
-    await _tap(tester, _inSidebar('my box'));
-    expect(rig.crumbs(tester), 'my box');
-
-    await _tap(tester, _inSidebar('orders'));
-    expect(rig.sessions.activeDb?.db.id, 'orders');
-
     rig.sessions.showTransfers();
     await _settle(tester);
-    expect(_inSidebar('Transfers'), findsOneWidget);
-
-    await _tap(tester, _inSidebar('Hosts'));
-    expect(rig.sessions.activeDb, isNull);
-    expect(rig.sessions.activeId, isNull);
-
-    await _tap(tester, _named('Close orders'));
-    // Asked first, as the strip's own ✕ asks.
-    final confirm = find.descendant(
-      of: find.byType(Dialog),
-      matching: find.bySemanticsLabel('Close'),
+    expect(_inSidebar('Open tabs'), findsNothing);
+    expect(_inSidebar('Transfers'), findsNothing);
+    final shell = find.ancestor(
+      of: _inSidebar('my box'),
+      matching: find.byType(SidebarRow),
     );
-    if (confirm.evaluate().isNotEmpty) await _tap(tester, confirm);
-    expect(rig.sessions.dbTabs, isEmpty);
+    expect(tester.widget<SidebarRow>(shell).openMark, isTrue);
+    // Transfers joins the strip without taking the screen.
+    expect(tester.widget<SidebarRow>(shell).selected, isTrue);
+    expect(rig.crumbs(tester), 'my box');
   });
 
   testWidgets('each profile keeps its own tabs: switching closes nothing and '
@@ -1084,23 +1072,24 @@ void main() {
     expect(rig.sessions.tabOrder.last, 'db:mine-db');
   });
 
-  testWidgets('Home and Database swap the body; the rail keeps them, and a '
-      'mode tapped there opens the sidebar again', (tester) async {
+  testWidgets('no row of mode icons; the rail has ⌂, which opens the sidebar '
+      'on Home', (tester) async {
     await _open(tester);
     expect(_named('Files'), findsNothing);
     expect(_named('Git'), findsNothing);
-    await _tap(tester, _named('Database'));
-    expect(find.byKey(DatabaseModeBody.bodyKey), findsOneWidget);
-    expect(_inSidebar('Hosts'), findsNothing);
+    expect(_named('Database'), findsNothing);
+    expect(find.byType(HomeMode), findsOneWidget);
 
     await _tap(tester, _named('Hide sidebar'));
-    expect(find.byKey(DatabaseModeBody.bodyKey), findsNothing);
+    expect(find.byType(HomeMode), findsNothing);
     expect(_named('Show sidebar'), findsOneWidget);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getBool(V2Shell.collapsedKey), isTrue);
 
-    await _tap(tester, _named('Home').first);
+    await _tap(tester, find.byTooltip('Go to Home'));
     expect(prefs.getBool(V2Shell.collapsedKey), isFalse);
+    expect(find.byType(HomeList), findsOneWidget);
+    expect(find.byType(HomeMode), findsNothing);
   });
 
   testWidgets('a sidebar left collapsed comes back so, with a search and the '
@@ -1133,9 +1122,12 @@ void main() {
     Finder inPalette(String text) =>
         find.descendant(of: find.byType(Dialog), matching: find.text(text));
     // A line by its label: a database's line says its host too.
-    Finder line(String label) => find.byWidgetPredicate(
-      (w) =>
-          w is SidebarRow && w.label == label && w.icon == Icons.dns_outlined,
+    Finder line(String label) => find.descendant(
+      of: find.byType(Dialog),
+      matching: find.byWidgetPredicate(
+        (w) =>
+            w is SidebarRow && w.label == label && w.icon == Icons.dns_outlined,
+      ),
     );
     expect(inPalette('orders'), findsOneWidget);
     expect(line('my box'), findsOneWidget);
@@ -1344,14 +1336,13 @@ void main() {
     expect(find.byType(Dialog), findsNothing);
   });
 
-  testWidgets('with the tabs at the side, their first row is Hosts beside the '
+  testWidgets('with the tabs at the side, their first row is Home beside the '
       'sidebar', (tester) async {
     addTearDown(() => tabPosition.value = TabPosition.top);
     tabPosition.value = TabPosition.left;
     await _open(tester);
-    expect(_named('Hosts'), findsWidgets);
     expect(
-      find.descendant(of: find.byType(TabStrip), matching: find.text('Hosts')),
+      find.descendant(of: find.byType(TabStrip), matching: find.text('Home')),
       findsOneWidget,
     );
   });

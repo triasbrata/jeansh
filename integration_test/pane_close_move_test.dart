@@ -1101,8 +1101,8 @@ Future<void> _h3(WidgetTester tester) async {
   );
   _trace('h3: Resume joined mine with tmux off');
   // Home, and the row tapped: a new tab that is a plain shell.
-  // The first tab's chip, Hosts in v2; the sidebar's own Home is not it.
-  await _click(tester, tester.getCenter(find.byTooltip('Hosts').first));
+  // The first tab's chip, Home; the sidebar's ⌂ says "Go to Home", not it.
+  await _click(tester, tester.getCenter(find.byTooltip('Home').first));
   await _until(
     tester,
     () => _homeCard('Local shell').evaluate().isNotEmpty,

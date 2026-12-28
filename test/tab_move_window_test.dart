@@ -291,6 +291,9 @@ Future<_AgentShell> _startApp(WidgetTester tester, _Runner runner) async {
   final home = tester.widget<V2Shell>(find.byType(V2Shell)).home;
   unawaited(home.ensureConnected(tester.element(find.byType(V2Shell))));
   await _settle(tester);
+  // On the machine, not on Home, which lists no agents.
+  tester.widget<V2Shell>(find.byType(V2Shell)).controller!.showPlace();
+  await _settle(tester);
   return shell;
 }
 

@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../agent/workspace.dart';
-import '../../data/profile_store.dart';
 import '../../models/host_profile.dart';
 import '../../session/local_transport.dart' show isLocalHostId;
 import '../../telemetry/tap_log.dart';
@@ -15,7 +14,6 @@ import '../termul/termul_theme.dart';
 import '../termul/tui_button.dart';
 import '../termul/tui_menu.dart';
 import 'home_store.dart';
-import 'profile_bar.dart';
 import 'sidebar_row.dart';
 
 /// Marks the picker's panel, for tests.
@@ -25,24 +23,27 @@ const machinePickerKey = ValueKey('machine picker');
 String get machinePickerChord =>
     defaultTargetPlatform == TargetPlatform.macOS ? '⌘O' : 'Ctrl+O';
 
-/// The field at the top of the sidebar: the profile's colour, the machine and
-/// its workspace. Short of room, the workspace is cut first.
+/// The field at the top of the sidebar, ⌂ › machine › workspace: ⌂ goes to
+/// Home, the rest opens the picker. On Home it says that alone. Short of room,
+/// the workspace is cut first.
 class PlaceField extends StatelessWidget {
   const PlaceField({
     super.key,
-    required this.colour,
+    this.atHome = false,
     required this.machine,
     required this.workspace,
+    required this.onHome,
     required this.onTap,
     required this.onMenu,
     this.focused = false,
   });
 
-  final ProfileColour colour;
+  final bool atHome;
   final String machine;
 
   /// Null where the machine has none to show.
   final String? workspace;
+  final VoidCallback onHome;
   final VoidCallback onTap;
 
   /// A right-click or a long press, at this global position.
@@ -61,6 +62,7 @@ class PlaceField extends StatelessWidget {
     final plain = Theme.of(context).textTheme.bodyMedium!
         .copyWith(fontSize: 13, color: p.text);
     final strong = plain.copyWith(fontWeight: FontWeight.w600);
+    final dim = plain.copyWith(color: p.dim);
     Widget name(String text, TextStyle style) => Text(
       text,
       maxLines: 1,
@@ -68,90 +70,117 @@ class PlaceField extends StatelessWidget {
       overflow: TextOverflow.ellipsis,
       style: style,
     );
+    final mark = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 7),
+      child: Text('›', style: dim),
+    );
+    final home = Icon(Icons.home_outlined, size: 15, color: p.dim);
     final ws = workspace;
-    return Semantics(
+
+    /// A part of the field that answers a tap, said as one button; with [menu]
+    /// a right-click on it opens the menu.
+    Widget part(
+      String label,
+      VoidCallback tap,
+      String log,
+      Widget child, {
+      bool menu = false,
+    }) => Semantics(
       container: true,
       button: true,
-      label: 'Machine and workspace, ${[machine, ?ws].join(' › ')}',
+      label: label,
       excludeSemantics: true,
-      onTap: onTap,
-      child: Material(
-        // White on the light glass, as the sidebar's wells are.
-        color: (p.isLight ? p.panel : p.surface).withValues(alpha: 0.7),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(8),
-          side: focused
-              ? BorderSide(color: p.accent, width: 1.5)
-              : BorderSide.none,
+      onTap: tap,
+      child: InkWell(
+        onTap: () {
+          logTap(context, log, 'button');
+          tap();
+        },
+        onSecondaryTapUp: menu ? (d) => onMenu(d.globalPosition) : null,
+        borderRadius: TermulInputs.radius,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 36),
+          child: child,
         ),
-        child: GestureDetector(
-          onLongPressStart: (d) => onMenu(d.globalPosition),
-          child: InkWell(
-            onTap: () {
-              logTap(context, 'Machine field', 'button');
-              onTap();
-            },
-            onSecondaryTapUp: (d) => onMenu(d.globalPosition),
-            borderRadius: BorderRadius.circular(8),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 36),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 0, 8, 0),
+      ),
+    );
+
+    return Material(
+      // White on the light glass, as the sidebar's wells are.
+      color: (p.isLight ? p.panel : p.surface).withValues(alpha: 0.7),
+      shape: RoundedRectangleBorder(
+        borderRadius: TermulInputs.radius,
+        side: focused
+            ? BorderSide(color: p.accent, width: 1.5)
+            : BorderSide.none,
+      ),
+      child: atHome
+          ? part(
+              'Home',
+              onHome,
+              'Home',
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: Row(
                   children: [
-                    ProfileDot(colour),
+                    home,
                     const SizedBox(width: 8),
-                    Expanded(
-                      child: LayoutBuilder(
-                        builder: (context, room) => Row(
-                          children: [
-                            ConstrainedBox(
-                              constraints: BoxConstraints(
-                                maxWidth: max(
-                                  0,
-                                  room.maxWidth - (ws == null ? 0 : _kept),
-                                ),
-                              ),
-                              child: name(machine, ws == null ? strong : plain),
-                            ),
-                            if (ws != null) ...[
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 7,
-                                ),
-                                child: Text(
-                                  '›',
-                                  style: plain.copyWith(color: p.dim),
-                                ),
-                              ),
-                              Flexible(child: name(ws, strong)),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5,
-                        vertical: 1,
-                      ),
-                      decoration: BoxDecoration(
-                        color: p.surface,
-                        borderRadius: BorderRadius.circular(5),
-                      ),
-                      child: Text(
-                        machinePickerChord,
-                        style: plain.copyWith(fontSize: 11, color: p.dim),
-                      ),
-                    ),
+                    Flexible(child: name('Home', strong)),
                   ],
                 ),
               ),
+            )
+          : Row(
+              children: [
+                Tooltip(
+                  message: 'Go to Home',
+                  excludeFromSemantics: true,
+                  child: part(
+                    'Home',
+                    onHome,
+                    'Home',
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 10, 0, 10),
+                      child: home,
+                    ),
+                  ),
+                ),
+                mark,
+                Expanded(
+                  child: GestureDetector(
+                    onLongPressStart: (d) => onMenu(d.globalPosition),
+                    child: part(
+                      'Machine and workspace, ${[machine, ?ws].join(' › ')}',
+                      onTap,
+                      'Machine field',
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: LayoutBuilder(
+                          builder: (context, room) => Row(
+                            children: [
+                              ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxWidth: max(
+                                    0,
+                                    room.maxWidth - (ws == null ? 0 : _kept),
+                                  ),
+                                ),
+                                child: name(machine, ws == null ? strong : dim),
+                              ),
+                              if (ws != null) ...[
+                                mark,
+                                Flexible(child: name(ws, strong)),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                      menu: true,
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ),
-        ),
-      ),
     );
   }
 }

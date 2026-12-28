@@ -768,6 +768,24 @@ class HomeStore extends ChangeNotifier {
     };
   }
 
+  /// The agents of [hostId] by the sidebar's own connection to it: how many
+  /// there are, work and wait for the user. Null where it has none up.
+  ({int agents, int working, int needsYou})? countsOf(String hostId) {
+    final live = _live[hostId];
+    if (live == null || !live.link.isConnected()) return null;
+    final all = [
+      for (final ws in live.model.workspaces)
+        for (final tab in ws.allTabs)
+          _statusOf(live.model.infoOf(ws.id, tab.id)),
+    ];
+    int of(HomeAgentStatus status) => all.where((s) => s == status).length;
+    return (
+      agents: all.length,
+      working: of(HomeAgentStatus.working),
+      needsYou: of(HomeAgentStatus.needsYou),
+    );
+  }
+
   /// Whether an agent of [profile] waits for the user, on a host the sidebar
   /// is connected to.
   bool waiting(String profile) => _live.values.any(

@@ -234,7 +234,14 @@ Future<_AgentShell> _startAgents(
     unawaited(home.ensureConnected(tester.element(find.byType(V2Shell))));
     await _settle(tester);
   }
+  await _onMachine(tester);
   return shell;
+}
+
+/// The sidebar on the machine picked rather than on Home.
+Future<void> _onMachine(WidgetTester tester) async {
+  tester.widget<V2Shell>(find.byType(V2Shell)).controller!.showPlace();
+  await _settle(tester);
 }
 
 Finder _agentRow(String name) => find.byWidgetPredicate(
@@ -360,7 +367,7 @@ NavigatorState _navigator(WidgetTester tester) =>
 SessionManager _sessions(WidgetTester tester) =>
     tester.widget<V2Shell>(find.byType(V2Shell, skipOffstage: false)).sessions;
 
-/// What the sidebar lists under Open tabs.
+/// The tabs open that are not shells.
 List<String> _listed(WidgetTester tester) => [
   for (final tab in shellTabs(_sessions(tester)))
     if (!tab.terminal) tab.label,
@@ -556,8 +563,8 @@ void main() {
         _button('Show sidebar'),
         _button('Search ${_chordName('P')}'),
         find.byKey(const ValueKey('rail divider')),
+        _button('Go to Home'),
         _machineButton('work box'),
-        _button('Home'),
       ].map((f) => tester.getCenter(f).dy).toList();
       expect(down, [...down]..sort());
       expect(
@@ -634,18 +641,17 @@ void main() {
     expect(glyph('This machine', Icons.dns_outlined), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
-  testWidgets('a short rail, as a phone on its side, scrolls its modes and '
-      'keeps the gear', (tester) async {
+  testWidgets('a short rail, as a phone on its side, keeps ⌂ and the gear', (
+    tester,
+  ) async {
     await _startRailed(tester);
     tester.view.physicalSize = const Size(800, 360);
     await _settle(tester);
     expect(tester.takeException(), isNull);
     final updates = _button('Check for updates');
     expect(tester.getRect(_button('Settings')).bottom, lessThanOrEqualTo(360));
-    await tester.ensureVisible(_button('Database'));
-    await _settle(tester);
     expect(
-      tester.getRect(_button('Database')).bottom,
+      tester.getRect(_button('Go to Home')).bottom,
       lessThanOrEqualTo(tester.getRect(updates).top),
     );
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
@@ -1306,8 +1312,10 @@ void main() {
     testWidgets('its menu in the picker says how to reach it, and SSH '
         'terminal there is a shell of its own', (tester) async {
       await _start(tester, _Noting());
+      await _onMachine(tester);
       // The ⋯ of the machine's row, which the arrows show.
       Future<void> machineMenu() async {
+        await _onMachine(tester);
         await tester.tap(find.byType(PlaceField));
         await _settle(tester);
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
@@ -1955,7 +1963,7 @@ void main() {
 
       // The tab's ✕ closes it: a tab has no Back inside it.
       expect(find.bySemanticsLabel('Back'), findsNothing);
-      await tester.tap(find.bySemanticsLabel('Close Settings').last);
+      await tester.tap(find.byTooltip('Close Settings'));
       await _settle(tester);
       expect(find.byType(SettingsPage), findsNothing);
 
@@ -2231,7 +2239,7 @@ void main() {
     await _start(tester, _Shell());
     expect(find.text('work cache'), findsWidgets);
     await _openTerminal(tester);
-    await tester.tap(find.byTooltip('Hosts'));
+    await tester.tap(find.byTooltip('Home'));
     await _settle(tester);
     await tester.tap(find.text('you@127.0.0.1:1'));
     await _settle(tester);
@@ -2675,7 +2683,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('sub-open')));
       await _settle(tester);
       expect(find.byType(SubAgentTabView), findsOneWidget);
-      // Its chip, on the strip beside its agent's; Open tabs leaves it out.
+      // Its chip, on the strip beside its agent's.
       expect(
         find.descendant(
           of: find.byType(TabStrip),
@@ -2687,17 +2695,14 @@ void main() {
         [for (final t in shellTabs(_sessions(tester))) t.label],
         ['one', 'Explore'],
       );
+      // The sidebar has no rows of open tabs: its agent is marked open.
       expect(
-        [
-          for (final row in tester.widgetList<SidebarRow>(
-            find.byWidgetPredicate(
-              (w) => w is SidebarRow && w.logName == 'Open tab',
-            ),
-          ))
-            row.label,
-        ],
-        ['one'],
+        find.byWidgetPredicate(
+          (w) => w is SidebarRow && w.logName == 'Open tab',
+        ),
+        findsNothing,
       );
+      expect(tester.widget<SidebarRow>(_agentRow('one')).openMark, isTrue);
       final menu = tester
           .widget<TabsShell>(find.byType(TabsShell))
           .controller!

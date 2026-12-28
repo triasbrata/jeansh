@@ -140,7 +140,7 @@ final sidebarNewAgent = find.byWidgetPredicate(
 /// project is unfolded and each has one.
 Finder sidebarNewAgentOf(String project) => find.descendant(
   of: find.byWidgetPredicate(
-    (w) => w is SidebarSection && w.title == 'Agents · $project',
+    (w) => w is SidebarSection && w.title == 'Agents' && w.of == project,
   ),
   matching: sidebarNewAgent,
 );

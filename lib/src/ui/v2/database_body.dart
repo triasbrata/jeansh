@@ -54,13 +54,12 @@ class DatabaseModeBody extends SidebarModeBody {
   final bool Function() noHosts;
   final FavoriteQueries favorites;
 
-  late final _model = _Model(this);
-  var _read = false;
+  _Model? _made;
+  _Model get _model => _made ??= _Model(this);
 
   @override
   Widget build(BuildContext context) {
     final model = _model..touch = ShellScope.phone(context);
-    _read = true;
     final touch = model.touch;
     return ListenableBuilder(
       listenable: Listenable.merge([model, store, sessions, sessions.dbLinks]),
@@ -83,10 +82,27 @@ class DatabaseModeBody extends SidebarModeBody {
     );
   }
 
-  @override
-  void dispose() {
-    if (_read) _model.dispose();
+  /// Home's Databases in the sidebar: every connection in one list, its tree
+  /// under its row, then the saved queries.
+  Widget homeSection() => _section((context, model) => model.homeRows(context));
+
+  /// A workspace's: the connections that are open, and nothing where none is.
+  Widget openSection() => _section((context, model) => model.openRows(context));
+
+  Widget _section(List<Widget> Function(BuildContext, _Model) rows) {
+    final model = _model..touch = false;
+    return ListenableBuilder(
+      listenable: Listenable.merge([model, sessions, sessions.dbLinks]),
+      builder: (context, _) => Column(
+        key: bodyKey,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: rows(context, model),
+      ),
+    );
   }
+
+  @override
+  void dispose() => _made?.dispose();
 
   Widget _list(BuildContext context, _Model model) {
     final rows = [
@@ -101,25 +117,8 @@ class DatabaseModeBody extends SidebarModeBody {
           onAdd: () => unawaited(model.add(context)),
           touch: model.touch,
         )
-      else ...[
-        ...model.thisMachineGroup(context),
-        for (final db in model.shown)
-          if (!db.direct) ...model.connection(context, db),
-        if (model.sql.isNotEmpty) ...[
-          SidebarSection('Saved queries', touch: model.touch),
-          for (final (db, query) in model.queries)
-            model.savedQuery(context, db, query),
-          Builder(
-            builder: (row) => SidebarRow(
-              label: 'New query',
-              icon: Icons.add,
-              touch: model.touch,
-              logName: 'New query',
-              onTap: () => unawaited(model.newQuery(row)),
-            ),
-          ),
-        ],
-      ],
+      else
+        ...model.everyRow(context),
     ];
     return ListView.builder(
       // A tab covering a phone's screen disposes it: back comes to the same
@@ -256,6 +255,68 @@ class _Model extends ChangeNotifier {
             ),
     ];
   }
+
+  List<Widget> homeRows(BuildContext context) {
+    final all = databases;
+    final none = all != null && all.isEmpty;
+    void addOne() => unawaited(add(context));
+    return [
+      SidebarSection(
+        'Databases',
+        add: none ? null : 'Add database',
+        onAdd: addOne,
+      ),
+      if (none)
+        SidebarRow(
+          label: 'Add database',
+          icon: Icons.add,
+          logName: 'Add database',
+          onTap: addOne,
+        )
+      else if (all != null)
+        ...everyRow(context),
+    ];
+  }
+
+  /// Every connection, then the saved queries.
+  List<Widget> everyRow(BuildContext context) => [
+    ...thisMachineGroup(context),
+    for (final db in shown)
+      if (!db.direct) ...connection(context, db),
+    ...savedQueries(context),
+  ];
+
+  /// Connected, on the way or in trouble, or with a tab of its own.
+  List<Widget> openRows(BuildContext context) {
+    bool isOpen(DbConnection db) {
+      final link = _links.of(db.id);
+      return link.state != DbLinkState.off ||
+          link.dropped ||
+          _sessions.dbTabs.any((tab) => tab.db.id == db.id);
+    }
+
+    final open = databases == null ? const [] : shown.where(isOpen).toList();
+    return [
+      if (open.isNotEmpty) const SidebarSection('Databases', of: 'open'),
+      for (final db in open) ...connection(context, db),
+    ];
+  }
+
+  List<Widget> savedQueries(BuildContext context) => [
+    if (sql.isNotEmpty) ...[
+      SidebarSection('Saved queries', touch: touch),
+      for (final (db, query) in queries) savedQuery(context, db, query),
+      Builder(
+        builder: (row) => SidebarRow(
+          label: 'New query',
+          icon: Icons.add,
+          touch: touch,
+          logName: 'New query',
+          onTap: () => unawaited(newQuery(row)),
+        ),
+      ),
+    ],
+  ];
 
   List<DbConnection> get sql => [
     for (final db in shown)

@@ -199,8 +199,8 @@ void main() {
     await _dtap(tester, _dlg('Close'), 'Close');
 
     // The same app, MySQL: nothing there.
-    await dbTap(tester, find.byTooltip('Hosts'), 'Hosts');
-    await dbUntil(tester, () => dbOn(dbHas('MySQL p2', exact: true)), 'Hosts');
+    await dbTap(tester, find.byTooltip('Home'), 'Home');
+    await dbUntil(tester, () => dbOn(dbHas('MySQL p2', exact: true)), 'Home');
     await dbTap(tester, dbHas('MySQL p2', exact: true), 'the MySQL card');
     await dbUntil(tester, () => dbOn(dbHas('people', exact: true)), 'tables');
     await tester.tap(dbHas('people', exact: true).first);
@@ -208,7 +208,13 @@ void main() {
     await _openSqlTab(tester);
     await dbTap(tester, dbButton('Favorites'), 'Favorites');
     await dbUntil(tester, () => dbOn(_key('favorites-empty')), 'no favorites');
-    expect(dbOn(dbHas('PG only')), isFalse);
+    // In the dialog: the sidebar on Home lists every connection's.
+    expect(
+      dbOn(
+        find.descendant(of: find.byType(TuiDialog), matching: dbHas('PG only')),
+      ),
+      isFalse,
+    );
   });
 
   dbTest('a query starred in a sidebar query tab is offered in Favorites', (
@@ -232,7 +238,6 @@ void main() {
       'PG side',
       openCard: false,
     );
-    await dbTap(tester, find.byTooltip('Database'), 'Database mode');
     await dbTap(tester, dbHas('New query', exact: true), 'New query');
     await dbUntil(tester, () async {
       final trust = dbHas('Trust & connect', exact: true);
