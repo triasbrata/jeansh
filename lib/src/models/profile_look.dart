@@ -74,6 +74,8 @@ class ProfileColour {
   final String name;
   final int argb;
 
+  String get label => '${name[0].toUpperCase()}${name.substring(1)}';
+
   @override
   bool operator ==(Object other) =>
       other is ProfileColour && other.name == name && other.argb == argb;

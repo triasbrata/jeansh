@@ -30,8 +30,6 @@ extension ProfileColourLook on ProfileColour {
   /// The same in every theme: it says which profile, not what the app
   /// looks like.
   Color get color => Color(argb);
-
-  String get label => '${name[0].toUpperCase()}${name.substring(1)}';
 }
 
 class ProfileDot extends StatelessWidget {
