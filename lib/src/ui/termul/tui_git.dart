@@ -333,7 +333,8 @@ class TuiRepoHeader extends StatelessWidget {
                           constraints: chip == null
                               ? BoxConstraints(maxWidth: room.maxWidth)
                               : BoxConstraints(
-                                  minWidth: math.min(52, room.maxWidth),
+                                  // Given up where there is little to spare.
+                                  minWidth: room.maxWidth >= 112 ? 52 : 0,
                                   maxWidth: math.max(52, room.maxWidth - 52),
                                 ),
                           child: Align(
