@@ -1,7 +1,5 @@
-import 'dart:ffi';
 import 'dart:io';
 
-import 'package:ffi/ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/agent/agent_terminals.dart';
 import 'package:sshbox/src/data/secret_store.dart';
@@ -10,6 +8,8 @@ import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/session/tmux.dart';
 import 'package:sshbox/src/telemetry/app_log.dart';
 import 'package:xterm2/xterm.dart';
+
+import 'coalition.dart';
 
 /// A Mac's tmux server as a launchd job of its own (#1042): with a tmux and a
 /// launchctl of the test's own everywhere, and on a Mac with the real ones,
@@ -268,12 +268,12 @@ void main() {
       expect(await attached.attached, isTrue, reason: attached.problem);
 
       final server = int.parse(await ask(['display-message', '-p', '#{pid}']));
-      final (mine, theirs) = (_coalitions(pid), _coalitions(server));
+      final (mine, theirs) = (coalitions(pid), coalitions(server));
       expect(theirs.$1, isNot(mine.$1), reason: 'resource coalition');
       expect(theirs.$2, isNot(mine.$2), reason: 'jetsam coalition');
       // It answers for itself, to macOS privacy too: not for whoever asked
       // for it, so their grants do not reach what runs in it.
-      expect(_responsible(server), server);
+      expect(responsible(server), server);
 
       final global = await ask(['-u', 'show-environment', '-g']);
       expect(global, contains('ODD=${env['ODD']}'));
@@ -299,27 +299,3 @@ void main() {
         : false,
   );
 }
-
-/// The resource and jetsam coalitions of process [pid], as macOS has them.
-(int, int) _coalitions(int pid) {
-  final procPidInfo = DynamicLibrary.process()
-      .lookupFunction<
-        Int32 Function(Int32, Int32, Uint64, Pointer<Uint64>, Int32),
-        int Function(int, int, int, Pointer<Uint64>, int)
-      >('proc_pidinfo');
-  // PROC_PIDCOALITIONINFO: the two ids, then three words kept back.
-  const flavor = 20, words = 5;
-  final info = calloc<Uint64>(words);
-  try {
-    expect(procPidInfo(pid, flavor, 0, info, words * 8), words * 8);
-    return (info[0], info[1]);
-  } finally {
-    calloc.free(info);
-  }
-}
-
-/// The process macOS holds answerable for [pid].
-int _responsible(int pid) => DynamicLibrary.process()
-    .lookupFunction<Int32 Function(Int32), int Function(int)>(
-      'responsibility_get_pid_responsible_for_pid',
-    )(pid);

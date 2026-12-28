@@ -7,7 +7,8 @@ import 'package:flutter_pty/flutter_pty.dart';
 
 import '../data/secret_store.dart';
 import '../files/file_browser.dart';
-import '../agent/agent_program.dart' show parseWindowsShell;
+import '../agent/agent_cli.dart' show agentQuote;
+import '../agent/agent_program.dart' show agentProgramToken, parseWindowsShell;
 import '../files/local_file_browser.dart';
 import '../files/sftp_file_browser.dart' show SftpFileBrowser;
 import '../models/host_profile.dart';
@@ -264,41 +265,24 @@ class LaunchdTmuxServer {
       // A server runs, or there is no tmux, which the command itself says.
       if (probe.exitCode != 0 || lines.length < 2) return;
       final [tmux, uid] = lines.sublist(lines.length - 2);
-      // 0700 before the environment goes in, and gone once launchd has it.
-      final dir = _UnixLocalSession._private(
-        Directory.systemTemp.createTempSync('jeansh-tmux-'),
-        '700',
+      final job = await LaunchdJob.load(
+        launchctl: launchctl,
+        uid: uid,
+        kind: 'tmux-server',
+        environment: environment,
+        jobEnvironment: environment,
+        arguments: (_) => TmuxSession.serverStart(tmux),
       );
-      final label =
-          'dev.triasbrata.sshbox.tmux-server.${SftpFileBrowser.randomName()}';
       try {
-        final plist = File('${dir.path}/$label.plist')
-          ..writeAsStringSync(
-            _plist(label, TmuxSession.serverStart(tmux), environment),
-          );
-        // Taken off launchd however this ends, a bootstrap that hung included.
-        try {
-          final loaded = await run(launchctl, [
-            'bootstrap',
-            'gui/$uid',
-            plist.path,
-          ]);
-          if (loaded.exitCode != 0) {
-            throw 'launchctl bootstrap exited ${loaded.exitCode}: '
-                '${(loaded.stderr as String).trim()}';
-          }
-          final waited = Stopwatch()..start();
-          while ((await run(tmux, ['list-sessions'])).stdout == '') {
-            if (waited.elapsed > serverWait) throw 'no server came up';
-            await Future<void>.delayed(const Duration(milliseconds: 20));
-          }
-        } finally {
-          await run(launchctl, ['bootout', 'gui/$uid/$label']);
+        final waited = Stopwatch()..start();
+        while ((await run(tmux, ['list-sessions'])).stdout == '') {
+          if (waited.elapsed > serverWait) throw 'no server came up';
+          await Future<void>.delayed(const Duration(milliseconds: 20));
         }
-        appLog.add('tmux: server started as a launchd job of its own');
       } finally {
-        dir.deleteSync(recursive: true);
+        await job.remove();
       }
+      appLog.add('tmux: server started as a launchd job of its own');
     } on Object catch (error) {
       appLog.warn(
         'tmux: no launchd job for the server ($error); it starts inside the '
@@ -306,6 +290,73 @@ class LaunchdTmuxServer {
       );
     }
   }
+}
+
+/// A job of this user's that launchd runs once, so that what it starts is in a
+/// coalition of its own rather than the app's: macOS ends an app's background
+/// activity by coalition, and a child stays in its parent's (#1042, #1048).
+///
+/// Not at login (its plist is in no LaunchAgents folder), never restarted (no
+/// `KeepAlive`), and [remove] takes it off launchd again, which what detached
+/// from it outlives.
+class LaunchdJob {
+  LaunchdJob._(this._launchctl, this._target, this._dir, this._environment);
+
+  final String _launchctl, _target;
+  final Directory _dir;
+  final Map<String, String> _environment;
+
+  /// Loads the job, its name saying [kind]. [arguments] is given the job's own
+  /// folder, 0700 and gone with the job. [jobEnvironment] is written into the
+  /// plist; `launchctl` itself runs in [environment]. Throws where launchd
+  /// will not have it, with nothing left loaded.
+  static Future<LaunchdJob> load({
+    required String launchctl,
+    required String uid,
+    required String kind,
+    required Map<String, String> environment,
+    required FutureOr<List<String>> Function(Directory dir) arguments,
+    Map<String, String> jobEnvironment = const {},
+  }) async {
+    // 0700 before anything goes in.
+    final dir = _UnixLocalSession._private(
+      Directory.systemTemp.createTempSync('jeansh-$kind-'),
+      '700',
+    );
+    final label = 'dev.triasbrata.sshbox.$kind.${SftpFileBrowser.randomName()}';
+    final job = LaunchdJob._(launchctl, 'gui/$uid/$label', dir, environment);
+    // Taken off launchd however this fails, a bootstrap that hung included.
+    try {
+      final plist = File(
+        '${dir.path}/$label.plist',
+      )..writeAsStringSync(_plist(label, await arguments(dir), jobEnvironment));
+      final loaded = await job._run(['bootstrap', 'gui/$uid', plist.path]);
+      if (loaded.exitCode != 0) {
+        throw 'launchctl bootstrap exited ${loaded.exitCode}: '
+            '${(loaded.stderr as String).trim()}';
+      }
+    } on Object {
+      await job.remove();
+      rethrow;
+    }
+    return job;
+  }
+
+  Future<void> remove() async {
+    try {
+      await _run(['bootout', _target]);
+    } finally {
+      if (_dir.existsSync()) _dir.deleteSync(recursive: true);
+    }
+  }
+
+  Future<ProcessResult> _run(List<String> arguments) => Process.run(
+    _launchctl,
+    arguments,
+    workingDirectory: _environment['HOME'],
+    environment: _environment,
+    includeParentEnvironment: false,
+  ).timeout(const Duration(seconds: 10));
 
   static String _plist(
     String label,
@@ -344,6 +395,130 @@ class LaunchdTmuxServer {
   }
 }
 
+/// Starts this Mac's jeansh-agent relays from a [LaunchdJob] (#1048). A relay
+/// started as the app's child is in the app's coalition, so closing Jeansh's
+/// background process ends an agent in the middle of a turn. The job runs the
+/// helper's own command, which detaches the relay as it always has, inside a
+/// running tmux server or on its own; either way the job is then taken off
+/// launchd and the relay stays.
+///
+/// The command and its environment reach the job through a pipe with a name,
+/// and its answer comes back through another: a token in the app's environment
+/// is never in a plist, on a disk or on a command line.
+class LaunchdRelay {
+  LaunchdRelay({
+    this.launchctl = '/bin/launchctl',
+    this.jobWait = const Duration(seconds: 5),
+  });
+
+  /// The app's one.
+  static final shared = LaunchdRelay();
+
+  final String launchctl;
+
+  /// How long the job is waited for to take its command.
+  final Duration jobWait;
+
+  /// Told to a `list` or an `attach` the app runs as its own child: a relay
+  /// too old to reload, which those replace (see agent/replace.go), is left
+  /// for the next `start`, which replaces it from a job.
+  static const keepRelayEnv = 'JEANSH_AGENT_KEEP_OLD_RELAY';
+
+  /// Whether [command] can start a relay that is to outlive it.
+  static bool startsRelay(String command) =>
+      command.startsWith('$agentProgramToken start ') ||
+      command.startsWith('$agentProgramToken import adopt ');
+
+  /// Whether [command] would replace an old relay on its way, see
+  /// [keepRelayEnv].
+  static bool mayReplaceRelay(String command) =>
+      command.startsWith('$agentProgramToken list') ||
+      command.startsWith('$agentProgramToken attach ');
+
+  /// What the job runs, its folder as `$1`: the answer goes to `out`, what
+  /// to run is read from `in`.
+  static const _jobScript =
+      r'exec >"$1/out"; s=$(/bin/cat "$1/in") && eval "$s"';
+
+  /// [command] run by a job of its own in [environment], as a process that
+  /// prints what it prints. Null where launchd will not have it, so that the
+  /// caller runs it as before; never once the job has taken the command.
+  Future<Process?> run(String command, Map<String, String> environment) async {
+    Process? output, input;
+    LaunchdJob? job;
+    try {
+      final uid = await Process.run('/usr/bin/id', ['-u']);
+      job = await LaunchdJob.load(
+        launchctl: launchctl,
+        uid: (uid.stdout as String).trim(),
+        kind: 'relay-start',
+        environment: environment,
+        arguments: (dir) async {
+          final (into, from) = ('${dir.path}/in', '${dir.path}/out');
+          final made = await Process.run('/usr/bin/mkfifo', [
+            '-m',
+            '600',
+            into,
+            from,
+          ]);
+          if (made.exitCode != 0) throw 'mkfifo exited ${made.exitCode}';
+          // Both wait in open() for the job's end of the pipe.
+          output = await Process.start('/bin/cat', [from]);
+          input = await Process.start('/bin/sh', [
+            '-c',
+            r'exec /bin/cat >"$1"',
+            'sh',
+            into,
+          ]);
+          input!.stdin.write(_script(command, environment));
+          input!.stdin.close().ignore();
+          return ['/bin/sh', '-c', _jobScript, 'sh', dir.path];
+        },
+      );
+      await input!.exitCode.timeout(jobWait);
+    } on Object catch (error) {
+      // The job goes before its writer, so it never runs half a command.
+      await job?.remove().catchError((Object _) {});
+      input?.kill();
+      output?.kill();
+      appLog.warn(
+        'agent: no launchd job for the relay ($error); it starts inside the '
+        'app, and ends when macOS ends the app\'s background activity',
+      );
+      return null;
+    }
+    unawaited(
+      output!.exitCode
+          .then((_) => job!.remove())
+          .catchError((Object error) => appLog.warn('agent: job left: $error')),
+    );
+    return output;
+  }
+
+  /// The `sh` the job runs: [environment] in place of launchd's, then
+  /// [command] in the login home, in the shell's place so that no shell of
+  /// ours stays between launchd and the helper.
+  static String _script(String command, Map<String, String> environment) => [
+    'unset XPC_SERVICE_NAME XPC_FLAGS OSLogRateLimit',
+    for (final MapEntry(:key, :value) in environment.entries)
+      // A name no shell takes, or one bash will not let be set, would end it.
+      if (_shellName.hasMatch(key) && !_readOnly.contains(key))
+        'export $key=${agentQuote(value)}',
+    r'cd "$HOME"',
+    'exec $command',
+  ].join('\n');
+
+  static final _shellName = RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$');
+  static const _readOnly = {
+    'UID',
+    'EUID',
+    'PPID',
+    'BASHOPTS',
+    'SHELLOPTS',
+    'BASH_VERSINFO',
+  };
+}
+
 /// A shell on this machine, for the desktop builds — the one thing a phone
 /// cannot have: iOS forbids `fork`/`exec` outright, and Android's W^X rules
 /// stop an app executing anything from its own data directory.
@@ -367,8 +542,8 @@ class LocalTransport implements SessionTransport {
   /// [windows] and [environment] stand in for [Platform.isWindows] and
   /// [Platform.environment], for tests, [distros] for [wslDistros],
   /// [startProcess] for [Process.start] and [tmp] for a WSL distro's `/tmp`.
-  /// [tmuxServer] is by default this Mac's own, and none where [environment]
-  /// stands in for the machine.
+  /// [tmuxServer] and [relays] are by default this Mac's own, and none where
+  /// [environment] stands in for the machine.
   LocalTransport({
     this.shell,
     this.wslDistro,
@@ -380,6 +555,7 @@ class LocalTransport implements SessionTransport {
     Map<String, String>? environment,
     Future<List<String>> Function()? distros,
     LaunchdTmuxServer? tmuxServer,
+    LaunchdRelay? relays,
   }) : _windows = windows ?? Platform.isWindows,
        _env = environment ?? Platform.environment,
        _distros = distros ?? wslDistros,
@@ -387,12 +563,21 @@ class LocalTransport implements SessionTransport {
            tmuxServer ??
            (environment == null && windows != true && Platform.isMacOS
                ? LaunchdTmuxServer.shared
+               : null),
+       relays =
+           relays ??
+           (environment == null && windows != true && Platform.isMacOS
+               ? LaunchdRelay.shared
                : null);
 
   /// What starts the tmux server before a command that would fork one inside
   /// the app: a Mac only.
   @visibleForTesting
   final LaunchdTmuxServer? tmuxServer;
+
+  /// What starts a jeansh-agent relay outside the app: a Mac only.
+  @visibleForTesting
+  final LaunchdRelay? relays;
 
   /// The program a session runs, defaulting to the user's login shell and
   /// falling back to `/bin/bash`, which macOS still ships; PowerShell on
@@ -647,6 +832,11 @@ class LocalTransport implements SessionTransport {
   /// binary Settings gives, for `TmuxSession`'s finder to take first.
   Future<Process> _process(String command, Map<String, String> extra) async {
     await _ready(command, extra);
+    final relays = this.relays;
+    if (relays != null && LaunchdRelay.startsRelay(command)) {
+      final job = await relays.run(command, _commandEnv(extra));
+      if (job != null) return job;
+    }
     final bash = _commandLine(command) == null ? _windowsBash() : null;
     final line = bash ?? _commandLine(command);
     if (line == null) {
@@ -661,6 +851,8 @@ class LocalTransport implements SessionTransport {
       environment: _commandEnv({
         ...extra,
         if (bash != null) 'JEANSH_CMD': command,
+        if (relays != null && LaunchdRelay.mayReplaceRelay(command))
+          LaunchdRelay.keepRelayEnv: '1',
       }),
       includeParentEnvironment: false,
     );
