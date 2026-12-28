@@ -22,11 +22,15 @@ appId: cloud.brata.terminal
     direction: DOWN
 - tapOn: "Settings"
 - extendedWaitUntil:
-    visible: "Security"
+    visible: "Search settings"
     timeout: 10000
 - assertVisible: "Theme"
 - assertVisible: "Search settings"
 - takeScreenshot: settings-nav-list
+- scrollUntilVisible:
+    element:
+      text: "Security"
+    direction: DOWN
 - tapOn: "Security"
 # Only the app lock's settings: not the theme's.
 - extendedWaitUntil:
@@ -42,9 +46,13 @@ appId: cloud.brata.terminal
     visible: "Search settings"
     timeout: 10000
 - assertNotVisible: "App lock"
-- assertVisible: "Security"
+- assertVisible: "Theme"
 
 # The phone's own back does the same from a section.
+- scrollUntilVisible:
+    element:
+      text: "Security"
+    direction: DOWN
 - tapOn: "Security"
 - extendedWaitUntil:
     visible: "App lock"

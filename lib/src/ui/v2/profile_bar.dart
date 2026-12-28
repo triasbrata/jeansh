@@ -166,7 +166,7 @@ Future<void> newProfile(BuildContext context) =>
     showDialog<void>(context: context, builder: (_) => const _NewProfile());
 
 /// Why [name] will not do for a profile other than [except], or null.
-String? _taken(String name, {String? except}) =>
+String? profileNameError(String name, {String? except}) =>
     profileStore.nameTaken(name, except: except)
     ? "A profile named '${name.trim()}' already exists"
     : null;
@@ -264,11 +264,11 @@ class _RenameState extends State<_Rename> {
     controller: _name,
     autofocus: true,
     helper: 'Enter to save · Esc to cancel',
-    errorText: _taken(_name.text, except: widget.profile.id),
+    errorText: profileNameError(_name.text, except: widget.profile.id),
     onChanged: (_) => setState(() {}),
     onSubmitted: (name) {
       if (name.trim().isEmpty ||
-          _taken(name, except: widget.profile.id) != null) {
+          profileNameError(name, except: widget.profile.id) != null) {
         return;
       }
       Navigator.of(context).pop(name.trim());
@@ -293,7 +293,7 @@ class _NewProfileState extends State<_NewProfile> {
     super.dispose();
   }
 
-  bool get _ready => _name.text.trim().isNotEmpty && _taken(_name.text) == null;
+  bool get _ready => _name.text.trim().isNotEmpty && profileNameError(_name.text) == null;
 
   Future<void> _create() async {
     if (!_ready) return;
@@ -324,7 +324,7 @@ class _NewProfileState extends State<_NewProfile> {
             hint: 'Name',
             controller: _name,
             autofocus: true,
-            errorText: _taken(_name.text),
+            errorText: profileNameError(_name.text),
             onChanged: (_) => setState(() {}),
             onSubmitted: (_) => _create(),
           ),
