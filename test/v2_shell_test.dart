@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -471,7 +472,11 @@ void main() {
       await _settle(tester);
       final page = theme.extension<TermulThemeData>()!.palette;
       expect(
-        TermulThemeData.of(tester.element(find.text('Rename'))).palette.text,
+        tester
+            .renderObject<RenderParagraph>(find.text('Rename'))
+            .text
+            .style!
+            .color,
         page.text,
       );
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
