@@ -1,6 +1,8 @@
 // Jeansh's own, not termul's: the Git pieces of the v2 design (library "Git /
 // Repo header", "Git / Sync button" and the branch chip).
 
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../telemetry/tap_log.dart';
@@ -320,18 +322,34 @@ class TuiRepoHeader extends StatelessWidget {
                 const SizedBox(width: 4),
                 Icon(Icons.folder_outlined, size: 15, color: p.accent),
                 const SizedBox(width: 7),
-                // A fixed share each, so that the chips stand in a column.
                 Expanded(
-                  flex: 9,
-                  child: Align(alignment: Alignment.centerLeft, child: title),
-                ),
-                if (chip != null) ...[
-                  const SizedBox(width: 4),
-                  Expanded(
-                    flex: 11,
-                    child: Align(alignment: Alignment.centerLeft, child: chip),
+                  child: LayoutBuilder(
+                    builder: (context, room) => Row(
+                      children: [
+                        // The name is laid out first, and leaves the chip
+                        // room for a few letters. Short names are as wide as
+                        // each other, so their chips stand in a column.
+                        ConstrainedBox(
+                          constraints: chip == null
+                              ? BoxConstraints(maxWidth: room.maxWidth)
+                              : BoxConstraints(
+                                  minWidth: math.min(52, room.maxWidth),
+                                  maxWidth: math.max(52, room.maxWidth - 52),
+                                ),
+                          child: Align(
+                            widthFactor: 1,
+                            alignment: Alignment.centerLeft,
+                            child: title,
+                          ),
+                        ),
+                        if (chip != null) ...[
+                          const SizedBox(width: 4),
+                          Flexible(child: chip!),
+                        ],
+                      ],
+                    ),
                   ),
-                ],
+                ),
                 ...trailing,
               ],
             ),
