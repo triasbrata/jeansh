@@ -456,7 +456,10 @@ already; until then the old relay sleeps by the idle time it was started with.
 Such a relay cannot take a newer helper by itself. Once it is asleep with
 nothing in the background, the next `list`, `attach` or `start` puts the current
 helper's relay in its place, asleep, on the same conversation and settings (not
-on Windows). An awake or working relay is left alone.
+on Windows). An awake or working relay is left alone. A `list` or
+`attach` run with `JEANSH_AGENT_KEEP_OLD_RELAY` set leaves it for the next `start`:
+the app on a Mac sets it for this machine, where a relay started from its own child
+would end with the app's background activity (it runs `start` as a launchd job).
 
 `list` gives each agent `idle_secs` (0 = never), `idle_set` (its own, if any), and for
 a running one `bg` (background tasks), `cron` (scheduled jobs), `sleep_at` (unix ms it

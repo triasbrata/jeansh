@@ -470,6 +470,9 @@ class LaunchdRelay {
             'sh',
             into,
           ]);
+          // The writer says nothing; read, so that its pipes are let go.
+          unawaited(input!.stdout.drain<void>());
+          unawaited(input!.stderr.drain<void>());
           input!.stdin.write(_script(command, environment));
           input!.stdin.close().ignore();
           return ['/bin/sh', '-c', _jobScript, 'sh', dir.path];
@@ -481,6 +484,8 @@ class LaunchdRelay {
       await job?.remove().catchError((Object _) {});
       input?.kill();
       output?.kill();
+      unawaited(output?.stdout.drain<void>());
+      unawaited(output?.stderr.drain<void>());
       appLog.warn(
         'agent: no launchd job for the relay ($error); it starts inside the '
         'app, and ends when macOS ends the app\'s background activity',

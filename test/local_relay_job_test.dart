@@ -15,7 +15,7 @@ import 'coalition.dart';
 /// launchd, the real helper and the fake claude, in a HOME of the test's own.
 
 /// Not a secret: it stands in for a token in the app's environment.
-const _token = "sk-test-1048 it's <a&b> \"é\" \$HOME `x`";
+const _token = "tok-1048 it's <a&b> \"é\" \$HOME `x`";
 
 Future<String> _script(String path, String body) async {
   await File(path).writeAsString('#!/bin/sh\n$body\n');
@@ -174,7 +174,7 @@ fi''';
       expect(had, isNot(contains(LaunchdRelay.keepRelayEnv)));
 
       final plist = await File('${dir.path}/job.plist').readAsString();
-      expect(plist, isNot(contains('sk-test-1048')));
+      expect(plist, isNot(contains('tok-1048')));
       expect(plist, isNot(contains("it's a name")));
       expect(plist, isNot(contains('KeepAlive')));
 
@@ -320,10 +320,10 @@ fi''';
         '-p',
         '$relay',
       ]);
-      expect(ps.stdout, contains('JEANSH_TOKEN=sk-test-1048'));
+      expect(ps.stdout, contains('JEANSH_TOKEN=tok-1048'));
       expect(
         await File('$d/job.plist').readAsString(),
-        isNot(contains('sk-test-1048')),
+        isNot(contains('tok-1048')),
       );
       await _until(
         () async => !(await Process.run('/bin/launchctl', [
