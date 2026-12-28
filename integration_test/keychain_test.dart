@@ -22,6 +22,8 @@ import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:xterm2/xterm.dart';
 
+import 'login_shell.dart';
+
 final _user = Platform.environment['SSH_USER'] ?? '';
 final _password = Platform.environment['SSH_PASSWORD'] ?? '';
 final _port = int.tryParse(Platform.environment['SSH_PORT'] ?? '') ?? 22;
@@ -62,18 +64,11 @@ Future<void> _sudo(List<String> args, {int ok = 0}) async {
   expect(done.exitCode, ok, reason: 'sudo $args: ${done.stderr}');
 }
 
-/// What the throwaway user runs now, by command name.
-Future<List<String>> _theirs() async {
-  final done = await Process.run('ps', ['-u', _user, '-o', 'comm=']);
-  return '${done.stdout}'
-      .split('\n')
-      .map((s) => s.trim())
-      .where((s) => s.isNotEmpty)
-      .toList();
+/// What the throwaway user runs now: each process's terminal and name.
+Future<String> _theirs() async {
+  final done = await Process.run('ps', ['-u', _user, '-o', 'tty=,comm=']);
+  return '${done.stdout}';
 }
-
-bool _hasShell(List<String> comms) =>
-    comms.any((c) => c.endsWith('sh') && !c.contains('sshd'));
 
 Future<void> _setServerPassword(String password) async {
   if (Platform.isMacOS) {
@@ -152,23 +147,36 @@ void main() {
           : find.byType(TerminalView).evaluate().first.widget as TerminalView;
 
       // Connected: a terminal drawn and the user's shell running on the host.
+      // On a reconnect the terminal is there from the start, so the shell is
+      // what says the app is connected.
       Future<void> shellUp(String what) async {
         await _until(tester, () => shown() != null, '$what: the terminal');
-        for (var i = 0; i < 100 && !_hasShell(await _theirs()); i++) {
+        var theirs = await _theirs();
+        for (var i = 0; i < 100 && !hasLoginShell(theirs); i++) {
           await Future<void>.delayed(const Duration(milliseconds: 200));
           await tester.pump();
+          theirs = await _theirs();
         }
-        if (!_hasShell(await _theirs())) {
-          debugPrint('keychain: no shell for $what; their processes: ${await _theirs()}');
+        // Decided and reported from one reading of the processes, and said in
+        // the failure itself: a second reading can differ, and lines printed
+        // beside the failure were never seen (#1063).
+        if (!hasLoginShell(theirs)) {
           final log = await Process.run('sudo', [
             'tail', '-n', '30', '/private/tmp/e2e_sshd/sshd.log',
           ]);
-          debugPrint('sshd.log: ${log.stdout}${log.stderr}');
-          debugPrint(
-            'on screen: ${find.byType(Text).evaluate().map((e) => (e.widget as Text).data).whereType<String>().toList()}',
+          final texts = find
+              .byType(Text)
+              .evaluate()
+              .map((e) => (e.widget as Text).data)
+              .whereType<String>()
+              .toList();
+          fail(
+            '$what: no login shell.\n'
+            'Their processes (terminal, name):\n$theirs'
+            'sshd.log:\n${log.stdout}${log.stderr}'
+            'On screen: $texts',
           );
         }
-        expect(_hasShell(await _theirs()), isTrue, reason: '$what: a shell');
         expect(_reconnect.evaluate(), isEmpty, reason: '$what: not ended');
       }
 
@@ -180,7 +188,7 @@ void main() {
           () => _reconnect.evaluate().isNotEmpty,
           'the tab to offer Reconnect',
         );
-        expect(_hasShell(await _theirs()), isFalse, reason: 'cut');
+        expect(hasLoginShell(await _theirs()), isFalse, reason: 'cut');
       }
 
       Future<void> reconnect() async {
