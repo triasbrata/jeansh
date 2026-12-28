@@ -426,9 +426,10 @@ class LaunchdRelay {
   /// Whether macOS would end the tmux server of this pid with the app.
   final bool Function(int server) endsWithApp;
 
-  /// How macOS names the app's own launchd job, before two numbers that are
-  /// new at every launch. What the app forks has that name in its environment;
-  /// launchd gives what a job of the app's starts another (`0`).
+  /// How macOS names the app's own launchd job (a preview build's too),
+  /// before numbers that are new at every launch. What the app forks has that
+  /// name in its environment; launchd gives what a job of the app's starts
+  /// another (`0`).
   static const appJobPrefix = 'application.dev.triasbrata.sshbox.';
 
   static bool _inAppCoalition(int server) {
