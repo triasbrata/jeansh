@@ -539,8 +539,9 @@ class TmuxSession {
 
   /// Run just before `new-session`, which then starts the shell in the folder
   /// its client is in. Never tmux's `-c`: that is read as a format, so a `#`
-  /// in a folder's name changes it. After [findTmux], so that a relative entry
-  /// on PATH is not looked up in the folder.
+  /// in a folder's name changes it, and a `#(…)` there is run as a command.
+  /// After [findTmux], so that a relative entry on PATH is not looked up in
+  /// the folder.
   static const enterFolder = r'cd -- "$d" >/dev/null 2>&1 || cd; ';
 
   /// What the host runs for a terminal under an agent (Agent mode): the same
