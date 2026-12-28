@@ -22,7 +22,6 @@ import '../platform.dart';
 import '../session/open_command.dart';
 import '../system_fonts.dart';
 import '../terminal_prefs.dart';
-import '../data/profile_store.dart';
 import '../telemetry/app_log.dart';
 import '../telemetry/crash_reporting.dart';
 import '../telemetry/telemetry.dart';
@@ -44,13 +43,12 @@ import 'composer_chips.dart'
 import 'key_bar.dart';
 import 'settings_hooks.dart';
 import 'settings_index.dart';
+import 'settings_profiles.dart';
 import 'settings_rows.dart';
 import 'dictation_ui.dart';
 import 'termul/tui_side_list.dart';
-import 'termul/tui_swatch.dart';
 import 'terminal_page.dart' show openUrl;
 import 'update_dialog.dart';
-import 'v2/profile_bar.dart' show ProfileColourLook, profileColourOrder;
 import 'security_settings.dart';
 import '../security/app_lock.dart';
 import 'terminal_schemes.dart';
@@ -1081,6 +1079,7 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Widget _body(String id) => switch (id) {
+    'profiles' => const ProfilesSection(),
     'theme' => const _ThemeSection(),
     'terminal' => const _TerminalSection(),
     'keyboard' => const _KeyboardSection(),
@@ -1542,7 +1541,6 @@ class _ThemeSection extends StatelessWidget {
     return ListenableBuilder(
       listenable: Listenable.merge([
         appTheme,
-        profileStore,
         uiTextSize,
         contentTextSize,
         terminalSettings,
@@ -1553,7 +1551,6 @@ class _ThemeSection extends StatelessWidget {
         final look = appTheme.value;
         final wide = SettingsScope.of(context)?.wide ?? true;
         final size = contentTextSize.value ?? terminalSettings.value.fontSize;
-        final space = profileStore.active.colour;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1591,29 +1588,6 @@ class _ThemeSection extends StatelessWidget {
                     value: look.mode,
                     onChanged: (mode) => appTheme.choose(mode: mode),
                   ),
-                ),
-              ),
-            ),
-            SettingAnchor(
-              id: 'theme.space_colour',
-              child: SettingRow(
-                title: 'Space colour',
-                subtitle: 'Tints the backdrop in this space',
-                below: Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final colour in profileColourOrder)
-                      TuiSwatch(
-                        color: colour.color,
-                        label: colour.label,
-                        selected: colour == space,
-                        onTap: () => profileStore.setColour(
-                          profileStore.activeId,
-                          colour,
-                        ),
-                      ),
-                  ],
                 ),
               ),
             ),
