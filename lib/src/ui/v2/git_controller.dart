@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:flutter/material.dart';
 
@@ -6,11 +7,46 @@ import '../../files/file_browser.dart' show RemotePath;
 import '../../git/git_diff.dart';
 import '../../git/git_repo.dart';
 
+/// Lets [size] reads run at once, the rest in the order they came: each takes a
+/// channel of the connection, and a server allows about ten.
+class GitReadGate {
+  GitReadGate(this.size);
+
+  final int size;
+  int _running = 0;
+  final _waiting = Queue<Completer<void>>();
+
+  Future<void> run(Future<void> Function() read) async {
+    if (_running < size) {
+      _running++;
+    } else {
+      final turn = Completer<void>();
+      _waiting.add(turn);
+      await turn.future;
+    }
+    try {
+      await read();
+    } finally {
+      // The place goes straight to the next, if there is one.
+      if (_waiting.isEmpty) {
+        _running--;
+      } else {
+        _waiting.removeFirst().complete();
+      }
+    }
+  }
+}
+
 /// What the sidebar's Git mode knows of one project's repository, and what it
 /// does to it. It outlives the mode, so a message typed and not committed is
 /// still there when the mode shows again.
 class GitModeController extends ChangeNotifier {
-  GitModeController({required this.run, required this.folder});
+  GitModeController({required this.run, required this.folder, this.gate});
+
+  /// What the reads of one connection's repositories wait their turn at.
+  final GitReadGate? gate;
+
+  Future<void> _turn(Future<void> Function() read) => gate?.run(read) ?? read();
 
   /// How a command reaches the project's host.
   final GitRunner run;
@@ -23,8 +59,8 @@ class GitModeController extends ChangeNotifier {
   /// back leaves them as they were.
   final shut = <String>{};
 
-  /// Where the lists were scrolled to, kept for the same reason.
-  double scroll = 0;
+  /// Whether the history is listed, which the header's menu turns on.
+  bool history = false;
 
   final message = TextEditingController();
   final branchName = TextEditingController();
@@ -40,6 +76,10 @@ class GitModeController extends ChangeNotifier {
 
   List<GitRepo> get repos => _repos?.repos ?? const [];
   GitRepo? get repo => _repos?.selected;
+
+  /// The checkout [folder] itself is in, once looked for: projects with one
+  /// between them are one section. Null for a folder that is in none.
+  String? get checkout => _repos?.checkout;
 
   /// The repository what is below was read from.
   String? _loaded;
@@ -78,13 +118,13 @@ class GitModeController extends ChangeNotifier {
   /// Something is being changed: the buttons wait for it.
   bool acting = false;
 
-  /// `Pushing main…`, while a push or a pull runs.
+  /// `Syncing main…`, while a sync runs.
   String? progress;
 
   /// The last push was refused because the remote has moved.
   bool rejected = false;
 
-  /// What stopped the last push or pull.
+  /// What stopped the last sync.
   String? syncError;
   String? branchError;
   String? commitError;
@@ -146,28 +186,39 @@ class GitModeController extends ChangeNotifier {
   /// time, and with [fetch].
   Future<void> refresh({bool fetch = false}) async {
     final generation = ++_generation;
+    bool outdated() => _disposed || generation != _generation;
     reading = true;
     _tell();
     try {
-      final start = _start ??= await _resolve();
-      final found = _repos ??= GitRepos(run: run, start: start);
-      // A repository already found is looked for again only when asked.
-      if (fetch || found.selected == null) {
-        await (_finding ??= found.discover().whenComplete(
-          () => _finding = null,
-        ));
-      }
-      if (_disposed || generation != _generation) return;
-      if (found.failed) throw GitException(found.problem!);
-      notRepository = found.selected == null;
-      await _read(generation);
-      if (_disposed || generation != _generation) return;
+      await _turn(() async {
+        // Outdated while it waited for its turn.
+        if (outdated()) return;
+        final start = _start ??= await _resolve();
+        final found = _repos ??= GitRepos(run: run, start: start);
+        // A repository already found is looked for again only when asked.
+        if (fetch || found.selected == null) {
+          await (_finding ??= found.discover().whenComplete(
+            () => _finding = null,
+          ));
+        }
+        if (outdated()) return;
+        if (found.failed) throw GitException(found.problem!);
+        notRepository = found.selected == null;
+        await _read(generation);
+      });
+      if (outdated()) return;
       readError = null;
       loaded = true;
       if (repo != null && (fetch || !_fetched)) {
-        _fetched = true;
-        await _fetch();
-        await _readSync(generation);
+        // What is on the host is shown while the remote is asked, which waits
+        // for a turn of its own, behind the others' first reads.
+        _tell();
+        await _turn(() async {
+          if (outdated()) return;
+          _fetched = true;
+          await _fetch();
+          await _readSync(generation);
+        });
       }
     } catch (error) {
       if (_disposed || generation != _generation) return;
@@ -314,6 +365,11 @@ class GitModeController extends ChangeNotifier {
     await refresh();
   }
 
+  void showHistory(bool shown) {
+    history = shown;
+    _tell();
+  }
+
   Future<String?> stageAll() => _act((repo) => repo.stageAll());
   Future<String?> stage(String path) => _act((repo) => repo.stage(path));
   Future<String?> unstage(String path) => _act((repo) => repo.unstage(path));
@@ -341,11 +397,29 @@ class GitModeController extends ChangeNotifier {
     return sha;
   }
 
-  Future<void> push() async {
+  /// Pulls, then pushes what the remote has not. A pull that stops, on a
+  /// conflict or because git refuses, ends it there: nothing is pushed. A
+  /// branch that tracks nothing yet is published.
+  Future<void> pullThenPush() async {
+    if (repo == null || acting) return;
     rejected = false;
     syncError = null;
-    progress = 'Pushing $branch…';
+    progress = 'Syncing $branch…';
     await _act((repo) async {
+      if ((await repo.sync()).upstream) {
+        try {
+          await repo.pull();
+        } on GitConflicts catch (error) {
+          syncError = error.message;
+          return;
+        } on GitException catch (error) {
+          syncError = 'Pull failed: ${_reason(error.message)}';
+          return;
+        }
+        // Nothing of ours to send, which a remote only read from would still
+        // refuse.
+        if ((await repo.sync()).ahead == 0) return;
+      }
       try {
         await repo.push();
       } on GitPushRejected {
@@ -354,21 +428,6 @@ class GitModeController extends ChangeNotifier {
         await _fetch();
       } on GitException catch (error) {
         syncError = 'Push failed: ${_reason(error.message)}';
-      }
-    });
-  }
-
-  Future<void> pull() async {
-    rejected = false;
-    syncError = null;
-    progress = 'Pulling $branch…';
-    await _act((repo) async {
-      try {
-        await repo.pull();
-      } on GitConflicts catch (error) {
-        syncError = error.message;
-      } on GitException catch (error) {
-        syncError = 'Pull failed: ${_reason(error.message)}';
       }
     });
   }

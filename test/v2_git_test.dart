@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -28,6 +29,7 @@ import 'package:sshbox/src/ui/terminal_page.dart';
 import 'package:sshbox/src/ui/toast.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/files_body.dart';
+import 'package:sshbox/src/ui/v2/files_controller.dart';
 import 'package:sshbox/src/ui/v2/followed_shell.dart';
 import 'package:sshbox/src/ui/v2/git_body.dart';
 import 'package:sshbox/src/ui/v2/git_mode.dart';
@@ -65,6 +67,13 @@ class _Host extends ChangeNotifier {
   final asked = <String>[];
   bool up = true;
 
+  /// The git commands under way, held ones among them, and the most at once.
+  int live = 0;
+  int most = 0;
+
+  /// Run ahead of each command, to hold or to fail some of them.
+  Future<void> Function(String command)? before;
+
   /// Keeps a push from finishing until it is completed.
   Completer<void>? holdPush;
 
@@ -86,6 +95,18 @@ class _Host extends ChangeNotifier {
 
   Stream<String> lines(String command) async* {
     asked.add(command);
+    final counted = command.contains('git ') ? 1 : 0;
+    live += counted;
+    if (live > most) most = live;
+    try {
+      yield* _lines(command);
+    } finally {
+      live -= counted;
+    }
+  }
+
+  Stream<String> _lines(String command) async* {
+    await before?.call(command);
     if (command.contains("'push'")) await holdPush?.future;
     if (command.contains("'status'")) await holdStatus?.future;
     if (command.contains('--exclude=.git')) await holdSearch?.future;
@@ -196,6 +217,22 @@ class _Host extends ChangeNotifier {
       git(name, ['config', 'user.name', 'Ada']);
       git(name, ['config', 'user.email', 'ada@example.com']);
     }
+  }
+
+  /// The workspace read from the host, with a project of each name at its
+  /// folder.
+  void projects(Map<String, String> folders) {
+    agent.files['shop'] = {
+      'v': 2,
+      'id': 'shop',
+      'name': 'shop',
+      'projects': [
+        for (final MapEntry(:key, :value) in folders.entries)
+          {'id': key, 'name': key, 'path': value, 'tabs': <Object>[]},
+      ],
+      'updated': 'u0',
+      'by': 'x',
+    };
   }
 
   /// The workspace read from the host: one project, at [folder].
@@ -491,13 +528,78 @@ Finder _inSheet(String text) =>
 Future<void> _rightClick(WidgetTester tester, Finder finder) async {
   await tester.ensureVisible(finder);
   await tester.pump();
-  await tester.tapAt(
+  final mouse = await tester.startGesture(
     tester.getCenter(finder),
     buttons: kSecondaryButton,
     kind: PointerDeviceKind.mouse,
   );
+  await mouse.up();
+  await mouse.removePointer();
   await _settle(tester, 15);
 }
+
+/// Opens a section's ⋮ menu, the [at]th, and picks [item] from it, on a
+/// desktop or a phone.
+Future<void> _menu(WidgetTester tester, String item, {int at = 0}) async {
+  await _tap(tester, _action('Git actions').at(at));
+  await _tap(tester, find.text(item));
+}
+
+/// The row of the change to [path]; the last, what is not staged, where both
+/// lists have one.
+Finder _change(String path) {
+  final cut = path.lastIndexOf('/');
+  return find
+      .byWidgetPredicate(
+        (w) =>
+            w is SidebarRow &&
+            w.git != null &&
+            w.tree == null &&
+            w.label == path.substring(cut + 1) &&
+            w.detail == (cut > 0 ? path.substring(0, cut) : null),
+        description: 'change $path',
+      )
+      .last;
+}
+
+/// Taps [tooltip] on the row of [path], which the pointer on the row shows.
+Future<void> _onRow(WidgetTester tester, String path, String tooltip) async {
+  await tester.ensureVisible(_change(path));
+  await tester.pump();
+  final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+  await mouse.addPointer(location: tester.getCenter(_change(path)));
+  await tester.pump();
+  await tester.tap(_action(tooltip));
+  await mouse.removePointer();
+  await _settle(tester);
+}
+
+Future<void> _stage(WidgetTester tester, String path) =>
+    _onRow(tester, path, 'Stage $path');
+
+/// The [at]th Sync button, as what it shows: `↑ahead ↓behind`.
+String _counts(WidgetTester tester, {int at = 0}) {
+  final button = tester.widget<TuiSyncButton>(
+    find.byType(TuiSyncButton).at(at),
+  );
+  return '↑${button.ahead} ↓${button.behind}';
+}
+
+/// The header of the section called [name], among several.
+Finder _section(String name) => find.byWidgetPredicate(
+  (w) => w is TuiRepoHeader && w.name == name,
+  description: 'section $name',
+);
+
+bool _opened(WidgetTester tester, String name) =>
+    tester.widget<TuiRepoHeader>(_section(name)).open;
+
+Finder _inSection(String name, Finder what) =>
+    find.descendant(of: _section(name), matching: what);
+
+/// Folds or unfolds the section called [name].
+Future<void> _fold(WidgetTester tester, String name) =>
+    _tap(tester, _inSection(name, find.text(name)));
 
 /// The diff tab's own command, run.
 Future<String> _read(WidgetTester tester, GitDiff diff) async =>
@@ -570,6 +672,39 @@ Finder _at(String words) => find.byWidgetPredicate(
 );
 
 void main() {
+  testWidgets('a squeezed branch chip gives up its pictures before the '
+      'name', (tester) async {
+    Future<(int, int)> pictures(double width) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Material(
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: width,
+                child: const TuiBranchChip(
+                  name: 'main',
+                  marks: '*',
+                  label: 'Branch main',
+                  style: TuiBranchChipStyle.compact,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      return (
+        find.byIcon(Icons.account_tree_outlined).evaluate().length,
+        find.byIcon(Icons.keyboard_arrow_down).evaluate().length,
+      );
+    }
+
+    expect(await pictures(120), (1, 1));
+    expect(await pictures(80), (0, 1));
+    // A folded header's room in a sidebar 256 wide.
+    expect(await pictures(58), (0, 0));
+  });
+
   testWidgets('shows the branch, what is staged and changed with their lines, '
       'and the history; a change opens its diff', (tester) async {
     final rig = await _open(tester, before: _changes);
@@ -581,16 +716,23 @@ void main() {
       tester.getSemantics(_named('Branch main')),
       isSemantics(hasTapAction: true, isButton: true),
     );
-    expect(_in('↑0 ↓0'), findsOneWidget);
-    expect(_enabled(tester, 'Push'), isFalse);
-    expect(_enabled(tester, 'Pull'), isFalse);
-    expect(_row('Staged (1)'), findsOneWidget);
+    // In step with the remote: the arrows alone, no count of nothing.
+    expect(_counts(tester), '↑0 ↓0');
+    expect(find.text('0↑'), findsNothing);
+    expect(find.text('0↓'), findsNothing);
+    expect(_named('Push'), findsNothing);
+    expect(_named('Pull'), findsNothing);
+    expect(_action('Refresh'), findsNothing);
+    expect(_row('Staged Changes (1)'), findsOneWidget);
     expect(_row('Changes (1)'), findsOneWidget);
     expect(_row('limiter_test.go'), findsOneWidget);
     expect(_in('+3'), findsOneWidget);
     expect(find.textContaining('+2 -1', findRichText: true), findsOneWidget);
     expect(_named(RegExp('Added')), findsOneWidget);
     expect(_named(RegExp('Modified')), findsOneWidget);
+    // History is the menu's.
+    expect(_in('HISTORY'), findsNothing);
+    await _menu(tester, 'History');
     expect(_in('HISTORY'), findsOneWidget);
     expect(_row('edit limiter.go'), findsOneWidget);
     expect(find.textContaining('· you ·'), findsOneWidget);
@@ -648,14 +790,15 @@ void main() {
   testWidgets('stages, unstages and commits; the message is kept when the mode '
       'is left, and the new commit is marked in History', (tester) async {
     final rig = await _open(tester, before: _changes);
+    await _menu(tester, 'History');
 
     await _tap(tester, _named('Unstage limiter_test.go'));
-    expect(_row('Staged (1)'), findsNothing);
+    expect(_row('Staged Changes (1)'), findsNothing);
     expect(_row('Changes (2)'), findsOneWidget);
     expect(_enabled(tester, 'Commit'), isFalse);
-    await _tap(tester, _named('Stage limiter.go'));
-    await _tap(tester, _named('Stage limiter_test.go'));
-    expect(_row('Staged (2)'), findsOneWidget);
+    await _stage(tester, 'limiter.go');
+    await _stage(tester, 'limiter_test.go');
+    expect(_row('Staged Changes (2)'), findsOneWidget);
     expect(_row('Changes (2)'), findsNothing);
     expect(_enabled(tester, 'Commit 2 files'), isFalse);
 
@@ -675,18 +818,19 @@ void main() {
     );
     expect(shownToasts, ['Committed $sha']);
     expect(_in('No changes'), findsOneWidget);
-    expect(_in('↑1 ↓0'), findsOneWidget);
-    expect(_enabled(tester, 'Push'), isTrue);
+    expect(_counts(tester), '↑1 ↓0');
+    expect(find.text('1↑'), findsOneWidget);
+    expect(find.text('0↓'), findsNothing);
     expect(_enabled(tester, 'Commit'), isFalse);
     expect(tester.widget<SidebarRow>(_row('Add a limiter')).selected, isTrue);
 
-    await _tap(tester, _named('Push'));
-    expect(_in('↑0 ↓0'), findsOneWidget);
+    await _tap(tester, _named('Sync'));
+    expect(_counts(tester), '↑0 ↓0');
     await _end(tester, rig);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
-  testWidgets('a push the remote is ahead of says to pull first, and Pull '
-      'brings it; refresh asks the remote', (tester) async {
+  testWidgets('Sync pulls then pushes; a push the remote refuses says so, and '
+      'the next Sync brings it through', (tester) async {
     final rig = await _open(
       tester,
       before: (host) {
@@ -699,25 +843,34 @@ void main() {
       rig.host.git('theirs', ['push', '--quiet']);
       rig.host.commit('api', 'mine.txt', 'm\n');
     });
-    await _tap(tester, _named('Refresh'));
-    expect(_in('↑1 ↓1'), findsOneWidget);
+    await _menu(tester, 'Refresh');
+    expect(_counts(tester), '↑1 ↓1');
+    expect(find.text('1↑'), findsOneWidget);
+    expect(find.text('1↓'), findsOneWidget);
 
-    await _tap(tester, _named('Push'));
+    // The remote moves after the pull and before the push.
+    final held = rig.host.holdPush = Completer<void>();
+    await _tap(tester, _named('Sync'));
+    expect(_in('Syncing main…'), findsOneWidget);
+    expect(
+      tester.widget<TuiSyncButton>(find.byType(TuiSyncButton)).onPressed,
+      isNull,
+    );
+    await tester.runAsync(() async {
+      rig.host.commit('theirs', 'later.txt', 'l\n');
+      rig.host.git('theirs', ['push', '--quiet']);
+    });
+    held.complete();
+    rig.host.holdPush = null;
+    await _settle(tester);
     const said = 'Push rejected: the remote has new commits. Pull first.';
     expect(_in(said), findsOneWidget);
+    expect(_in('Syncing main…'), findsNothing);
 
     // The card's own button.
-    await _tap(tester, _named('Pull').last);
+    await _tap(tester, _button('Sync'));
     expect(_in(said), findsNothing);
-    expect(_in('↑2 ↓0'), findsOneWidget);
-    final held = rig.host.holdPush = Completer<void>();
-    await _tap(tester, _named('Push'));
-    expect(_in('Pushing main…'), findsOneWidget);
-    expect(_enabled(tester, 'Push'), isFalse);
-    held.complete();
-    await _settle(tester);
-    expect(_in('Pushing main…'), findsNothing);
-    expect(_in('↑0 ↓0'), findsOneWidget);
+    expect(_counts(tester), '↑0 ↓0');
     await _end(tester, rig);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
@@ -734,8 +887,9 @@ void main() {
       },
     );
 
-    await _tap(tester, _named('Pull'));
+    await _tap(tester, _named('Sync'));
     expect(_in('Pull stopped: conflicts in 1 file'), findsOneWidget);
+    expect(rig.host.asked.where((c) => c.contains("'push'")), isEmpty);
     expect(_named(RegExp('Conflicted')), findsOneWidget);
     expect(_row('Changes (1)'), findsOneWidget);
     expect(rig.host.read('api/limiter.go'), contains('<<<<<<<'));
@@ -766,8 +920,8 @@ void main() {
       },
     );
     // No remote, and two files of one name told apart by their folders.
-    expect(_in('No remote'), findsOneWidget);
-    expect(_enabled(tester, 'Push'), isFalse);
+    final sync = tester.widget<TuiSyncButton>(find.byType(TuiSyncButton));
+    expect((sync.label, sync.onPressed), ('No remote', null));
     expect(_row('note.txt'), findsNWidgets(2));
     expect(_in('a'), findsOneWidget);
     expect(_in('b'), findsOneWidget);
@@ -810,14 +964,14 @@ void main() {
     // What git will not do is said.
     shownToasts.clear();
     rig.host.write('api/.git/index.lock', '');
-    await _tap(tester, _named('Stage b/note.txt'));
+    await _stage(tester, 'b/note.txt');
     expect(shownToasts.single, contains('index.lock'));
     File(rig.host.path('api/.git/index.lock')).deleteSync();
 
     // Stage, from the menu; a staged row has none.
     await _rightClick(tester, _row('note.txt'));
     await _tap(tester, find.text('Stage'));
-    expect(_row('Staged (1)'), findsOneWidget);
+    expect(_row('Staged Changes (1)'), findsOneWidget);
     await _rightClick(tester, _row('note.txt'));
     expect(find.text('Open diff'), findsNothing);
     await _end(tester, rig);
@@ -857,7 +1011,7 @@ void main() {
     expect(_in(refused), findsOneWidget);
     expect(_named('Branch main'), findsOneWidget);
     // The next change takes the refusal away: its count is out of date.
-    await _tap(tester, _named('Stage limiter.go'));
+    await _stage(tester, 'limiter.go');
     expect(_in(refused), findsNothing);
     await _tap(tester, _named('Unstage limiter.go'));
 
@@ -895,7 +1049,7 @@ void main() {
     await tester.runAsync(
       () async => rig.host.git('api', ['checkout', '--', 'limiter.go']),
     );
-    await _tap(tester, _named('Refresh'));
+    await _menu(tester, 'Refresh');
     await _tap(tester, _named('Branch feature/x'));
     await _tap(tester, find.text('other'));
     expect(_named('Branch feature/x'), findsOneWidget, reason: 'not yet asked');
@@ -954,7 +1108,7 @@ void main() {
 
     expect(_in('Commit failed: user.name is not set'), findsOneWidget);
     expect(find.text('Try'), findsOneWidget);
-    expect(_row('Staged (1)'), findsOneWidget);
+    expect(_row('Staged Changes (1)'), findsOneWidget);
     await _end(tester, rig);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
@@ -975,6 +1129,7 @@ void main() {
     await _tap(tester, _named('Initialize'));
     expect(_in('Not a Git repository'), findsNothing);
     expect(_row('readme'), findsOneWidget);
+    await _menu(tester, 'History');
     expect(_in('No commits yet'), findsOneWidget);
     await _end(tester, rig);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
@@ -1169,7 +1324,7 @@ void main() {
     );
     expect(_row('Changes (2)'), findsOneWidget);
     await _tap(tester, _named('Stage All'));
-    expect(_row('Staged (2)'), findsOneWidget);
+    expect(_row('Staged Changes (2)'), findsOneWidget);
     expect(_row('Changes (2)'), findsNothing);
     expect(_action('Stage All'), findsNothing);
     final staged = await tester.runAsync(
@@ -1213,6 +1368,7 @@ void main() {
   testWidgets('the branch menu lists the remote’s branches, and one picked is '
       'checked out as a local branch tracking it', (tester) async {
     final rig = await _open(tester, before: released);
+    await _menu(tester, 'History');
     await _tap(tester, _named('Branch main'));
     expect(find.text('BRANCHES'), findsOneWidget);
     expect(find.text('REMOTE'), findsOneWidget);
@@ -1236,7 +1392,7 @@ void main() {
     await tester.runAsync(
       () async => rig.host.write('api/limiter.go', 'edited\n'),
     );
-    await _tap(tester, _named('Refresh'));
+    await _menu(tester, 'Refresh');
     shownToasts.clear();
     await _tap(tester, _named('Branch release/1.4'));
     await _tap(tester, find.text('main'));
@@ -1258,6 +1414,7 @@ void main() {
         host.git('api', ['switch', '--quiet', 'main']);
       },
     );
+    await _menu(tester, 'History');
     expect(_named('History of main'), findsOneWidget);
     expect(_row('edit other.txt'), findsNothing);
     expect(_row('Switch to main'), findsNothing);
@@ -1271,7 +1428,7 @@ void main() {
     expect(_in('since it parted from main'), findsOneWidget);
     expect(rig.host.asked.where((c) => c.contains("'switch'")), isEmpty);
     // A refresh keeps looking at it.
-    await _tap(tester, _named('Refresh'));
+    await _menu(tester, 'Refresh');
     expect(_row('edit other.txt'), findsOneWidget);
 
     await _tap(tester, _row('Changes on other'));
@@ -1316,7 +1473,7 @@ void main() {
         'refs/remotes/origin/release/1.4',
       ]),
     );
-    await _tap(tester, _named('Refresh'));
+    await _menu(tester, 'Refresh');
     expect(_named('History of main'), findsOneWidget);
     expect(_row('edit release.txt'), findsNothing);
 
@@ -1345,6 +1502,7 @@ void main() {
         sha = host.git('api', ['rev-parse', '--short', 'HEAD']);
       },
     );
+    await _menu(tester, 'History');
     await _tap(tester, _named('History of $sha'));
     await _tap(tester, find.text('other'));
     expect(_row('edit other.txt'), findsOneWidget);
@@ -1371,6 +1529,7 @@ void main() {
       },
     );
     await _phone(tester);
+    await _menu(tester, 'History');
     bool marked(String label) => tester
         .widget<TuiSheetOption>(
           find.byWidgetPredicate(
@@ -1402,6 +1561,7 @@ void main() {
         host.workspace();
       },
     );
+    await _menu(tester, 'History');
 
     // Newest first, so 3 is the 50th and 2 the first left out.
     await tester.scrollUntilVisible(
@@ -1423,6 +1583,7 @@ void main() {
   ) async {
     final rig = await _open(tester, before: released);
     await _phone(tester);
+    await _menu(tester, 'History');
     expect(
       tester.getSize(_named('History of main')).height,
       greaterThanOrEqualTo(44),
@@ -1605,12 +1766,13 @@ void main() {
       bool phone() => tester.widget<GitMode>(find.byType(GitMode)).phone;
       expect(phone(), isFalse);
       // The sidebar stays as it was, its field naming where this is.
-      expect(tester.getSize(_action('Refresh')), const Size(24, 24));
+      expect(tester.getSize(_action('Git actions')), const Size(24, 24));
       expect(tester.getSize(_row('limiter.go')).height, lessThan(44));
       expect(_at('my box › shop'), findsOneWidget);
       expect(_row('shop · my box'), findsNothing);
 
       await _phone(tester);
+      await _menu(tester, 'History');
 
       expect(phone(), isTrue);
       // The workspace row above the lists is a thumb's too.
@@ -1619,7 +1781,7 @@ void main() {
         greaterThanOrEqualTo(44),
       );
       for (final tooltip in [
-        'Refresh',
+        'Git actions',
         'Stage limiter.go',
         'Unstage limiter_test.go',
       ]) {
@@ -1630,7 +1792,7 @@ void main() {
         );
       }
       for (final label in [
-        'Staged (1)',
+        'Staged Changes (1)',
         'Changes (1)',
         'limiter.go',
         'edit limiter.go',
@@ -1641,13 +1803,11 @@ void main() {
           reason: label,
         );
       }
-      for (final label in ['Push', 'Pull', 'Commit 1 file']) {
-        expect(
-          _height(tester, _button(label)),
-          greaterThanOrEqualTo(44),
-          reason: label,
-        );
-      }
+      expect(
+        _height(tester, _button('Commit 1 file')),
+        greaterThanOrEqualTo(44),
+      );
+      expect(tester.getSize(find.byType(TuiSyncButton)), const Size(44, 44));
       expect(
         tester
             .getSize(
@@ -1660,7 +1820,7 @@ void main() {
       // The header is as tall while it reads.
       final held = rig.host.holdStatus = Completer<void>();
       final header = tester.getTopLeft(_named('Branch main'));
-      await _tap(tester, _named('Refresh'));
+      await _menu(tester, 'Refresh');
       expect(find.byType(SidebarSpinner), findsOneWidget);
       expect(tester.getTopLeft(_named('Branch main')), header);
       held.complete();
@@ -1677,24 +1837,27 @@ void main() {
       final letter = inRow('limiter_test.go', find.text('A'));
       final unstage = _action('Unstage limiter_test.go');
       // In the sidebar, as before.
-      expect(_in('STAGED (1)'), findsNothing);
-      expect(x(letter), lessThan(x(unstage)));
+      expect(_in('STAGED CHANGES (1)'), findsNothing);
+      expect(x(letter), greaterThan(x(unstage)));
       expect(_in('+3'), findsOneWidget);
 
       await _phone(tester);
 
-      expect(_in('STAGED (1)'), findsOneWidget);
+      expect(_in('STAGED CHANGES (1)'), findsOneWidget);
       expect(_in('CHANGES (1)'), findsOneWidget);
       // A screen reader is not given capitals to spell out.
-      expect(_named(RegExp(r'Staged \(1\)')), findsOneWidget);
+      expect(_named(RegExp(r'Staged Changes \(1\)')), findsOneWidget);
       expect(x(letter), greaterThan(x(unstage)));
-      final icon = find.byIcon(Icons.description_outlined);
+      final icon = find.byIcon(Icons.insert_drive_file_outlined);
       expect(inRow('limiter_test.go', icon), findsOneWidget);
       expect(_in('+3'), findsNothing);
       // A chevron only where there is something shut to say so.
-      final shut = inRow('Staged (1)', find.byIcon(Icons.keyboard_arrow_right));
+      final shut = inRow(
+        'Staged Changes (1)',
+        find.byIcon(Icons.keyboard_arrow_right),
+      );
       expect(shut, findsNothing);
-      await _tap(tester, _in('STAGED (1)'));
+      await _tap(tester, _in('STAGED CHANGES (1)'));
       expect(shut, findsOneWidget);
       expect(_row('limiter_test.go'), findsNothing);
       await _end(tester, rig);
@@ -1797,7 +1960,7 @@ void main() {
         },
       );
       await _phone(tester);
-      await _tap(tester, _named('Pull'));
+      await _tap(tester, _named('Sync'));
 
       await tester.longPress(_row('limiter.go'));
       await _settle(tester, 15);
@@ -1827,13 +1990,21 @@ void main() {
         rig.host.git('theirs', ['push', '--quiet']);
         rig.host.commit('api', 'mine.txt', 'm\n');
       });
-      await _tap(tester, _named('Refresh'));
-      await _tap(tester, _named('Push'));
-      // The sync row's button and the card's own.
-      expect(_height(tester, _button('Pull').last), greaterThanOrEqualTo(44));
+      await _menu(tester, 'Refresh');
+      // The remote moves between the pull and the push.
+      final held = rig.host.holdPush = Completer<void>();
+      await _tap(tester, _named('Sync'));
+      await tester.runAsync(() async {
+        rig.host.commit('theirs', 'later.txt', 'l\n');
+        rig.host.git('theirs', ['push', '--quiet']);
+      });
+      held.complete();
+      rig.host.holdPush = null;
+      await _settle(tester);
+      expect(_height(tester, _button('Sync')), greaterThanOrEqualTo(44));
 
       Directory(rig.host.path('api/.git')).renameSync(rig.host.path('gone'));
-      await _tap(tester, _named('Refresh'));
+      await _menu(tester, 'Refresh');
       expect(_height(tester, _button('Initialize')), greaterThanOrEqualTo(44));
 
       rig.reachable = false;
@@ -1868,7 +2039,7 @@ void main() {
                 .first,
           )
           .position;
-      await _tap(tester, _row('Staged (1)'));
+      await _tap(tester, _row('Staged Changes (1)'));
       place().jumpTo(300);
       await tester.pump();
 
@@ -1879,7 +2050,7 @@ void main() {
       expect(place().pixels, 300);
       place().jumpTo(0);
       await tester.pump();
-      expect(_row('Staged (1)'), findsOneWidget);
+      expect(_row('Staged Changes (1)'), findsOneWidget);
       expect(_row('staged.txt'), findsNothing);
       await _end(tester, rig);
     }, variant: mac);
@@ -1917,6 +2088,340 @@ void main() {
     expect(_height(tester, _button('Add host')), greaterThanOrEqualTo(44));
     await _end(tester, rig);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a change’s row is coloured as the file tree has it, its path '
+      'gives way before its name, and the bin asks first', (tester) async {
+    const deep = 'a/very/long/way/down/to/where/the/limiter/keeps/its/state';
+    final rig = await _open(
+      tester,
+      before: (host) {
+        host.repository('api');
+        host.write('api/limiter.go', 'edited\n');
+        host.write('api/$deep/bucket.go', 'b\n');
+        host.workspace();
+      },
+    );
+    final p = TermulThemeData.of(tester.element(find.byType(GitMode))).palette;
+    Color? letter(String path, String text) => tester
+        .widget<Text>(
+          find.descendant(of: _change(path), matching: find.text(text)),
+        )
+        .style
+        ?.color;
+    Color? icon(String path) => tester
+        .widget<Icon>(
+          find.descendant(
+            of: _change(path),
+            matching: find.byIcon(Icons.insert_drive_file_outlined),
+          ),
+        )
+        .color;
+    expect(
+      (letter('limiter.go', 'M'), icon('limiter.go')),
+      (p.yellow, p.yellow),
+    );
+    expect(
+      (letter('$deep/bucket.go', 'A'), icon('$deep/bucket.go')),
+      (p.green, p.green),
+    );
+
+    bool cut(Finder text) => tester
+        .renderObject<RenderParagraph>(
+          find.descendant(of: text, matching: find.byType(RichText)),
+        )
+        .didExceedMaxLines;
+    final shown = _change('$deep/bucket.go');
+    expect(cut(find.descendant(of: shown, matching: find.text(deep))), isTrue);
+    expect(
+      tester
+          .renderObject<RenderParagraph>(
+            find.descendant(
+              of: shown,
+              matching: find.byWidgetPredicate(
+                (w) => w is RichText && w.text.toPlainText() == 'bucket.go',
+              ),
+            ),
+          )
+          .didExceedMaxLines,
+      isFalse,
+    );
+
+    // Out of the way until the row is pointed at.
+    expect(_action('Discard limiter.go'), findsNothing);
+    await _onRow(tester, 'limiter.go', 'Discard limiter.go');
+    expect(find.byIcon(Icons.delete_outline), findsNothing);
+    expect(find.text('Discard changes to limiter.go?'), findsOneWidget);
+    expect(rig.host.read('api/limiter.go'), 'edited\n');
+    await _tap(tester, _named('Discard'));
+    expect(rig.host.read('api/limiter.go'), 'one\ntwo\n');
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  group('several projects', () {
+    final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
+
+    /// `backend`, three changes; `web`, one commit ahead of its remote and one
+    /// behind; `infra`, clean.
+    void three(_Host host) {
+      host.cloned();
+      Directory(host.path('api')).renameSync(host.path('web'));
+      host.commit('theirs', 'theirs.txt', 't\n');
+      host.git('theirs', ['push', '--quiet']);
+      host.commit('web', 'mine.txt', 'm\n');
+      host.git('web', ['fetch', '--quiet']);
+      host.repository('backend');
+      host.write('backend/limiter.go', 'edited\n');
+      host.write('backend/staged.txt', 's\n');
+      host.git('backend', ['add', 'staged.txt']);
+      host.write('backend/new.txt', 'n\n');
+      host.repository('infra');
+      host.projects({
+        for (final name in ['backend', 'web', 'infra']) name: host.path(name),
+      });
+    }
+
+    testWidgets('each has a section, the one picked open; a folded one says '
+        'its branch, what to sync and how much changed, and no count of '
+        'nothing', (tester) async {
+      final rig = await _open(tester, before: three);
+      Finder name(String text) => _inSection(text, find.text(text));
+      expect(find.byType(TuiRepoHeader), findsNWidgets(3));
+      // In the workspace's order.
+      expect(
+        tester.getTopLeft(name('backend')).dy,
+        lessThan(tester.getTopLeft(name('web')).dy),
+      );
+      expect(
+        tester.getTopLeft(name('web')).dy,
+        lessThan(tester.getTopLeft(name('infra')).dy),
+      );
+      // No header of one repository above them.
+      expect(find.textContaining('Git · '), findsNothing);
+      expect(
+        [
+          for (final n in ['backend', 'web', 'infra']) _opened(tester, n),
+        ],
+        [true, false, false],
+      );
+      // The open one has its commit box and its lists.
+      expect(find.widgetWithText(TuiButton, 'Commit 1 file'), findsOneWidget);
+      expect(_row('Staged Changes (1)'), findsOneWidget);
+      expect(_row('Changes (2)'), findsOneWidget);
+
+      expect(
+        tester
+            .widget<TuiBranchChip>(
+              _inSection('web', find.byType(TuiBranchChip)),
+            )
+            .name,
+        'main',
+      );
+      expect(_inSection('web', find.text('1↑')), findsOneWidget);
+      expect(_inSection('web', find.text('1↓')), findsOneWidget);
+      // Clean and with no remote: no arrows, no count.
+      expect(_inSection('infra', find.textContaining('↑')), findsNothing);
+      expect(_inSection('infra', find.textContaining('↓')), findsNothing);
+      expect(_inSection('infra', find.text('0')), findsNothing);
+      // Folding the open one, its count and marks show.
+      await _fold(tester, 'backend');
+      expect(_inSection('backend', find.text('3')), findsOneWidget);
+      expect(_inSection('backend', find.text('*+')), findsOneWidget);
+      expect(_row('Changes (2)'), findsNothing);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('what is folded and unfolded is kept while the mode is away', (
+      tester,
+    ) async {
+      final rig = await _open(tester, before: three);
+      await _fold(tester, 'backend');
+      await _fold(tester, 'web');
+      expect(_row('edit mine.txt'), findsNothing);
+
+      await _tap(tester, _named('Home').first);
+      expect(find.byType(GitMode), findsNothing);
+      await _tap(tester, _named('Git').first);
+
+      expect(
+        [
+          for (final n in ['backend', 'web', 'infra']) _opened(tester, n),
+        ],
+        [false, true, false],
+      );
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('a folded one syncs where it is, and opens when the sync '
+        'stops', (tester) async {
+      final rig = await _open(tester, before: three);
+      final button = _inSection('web', find.byType(TuiSyncButton));
+
+      await _tap(tester, button);
+
+      expect(_opened(tester, 'web'), isFalse);
+      expect(tester.widget<TuiSyncButton>(button).ahead, 0);
+      expect(tester.widget<TuiSyncButton>(button).behind, 0);
+
+      await tester.runAsync(() async {
+        rig.host.git('web', ['remote', 'set-url', 'origin', '/nowhere']);
+      });
+      await _tap(tester, button);
+
+      expect(_opened(tester, 'web'), isTrue);
+      expect(find.textContaining('Pull failed: '), findsOneWidget);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('two in one repository share a section, named for it', (
+      tester,
+    ) async {
+      final rig = await _open(
+        tester,
+        before: (host) {
+          host.repository('mono');
+          host.write('mono/app/main.go', 'a\n');
+          host.write('mono/lib/util.go', 'b\n');
+          host.repository('web');
+          host.projects({
+            'app': host.path('mono/app'),
+            'lib': host.path('mono/lib'),
+            'web': host.path('web'),
+          });
+        },
+      );
+
+      expect(find.byType(TuiRepoHeader), findsNWidgets(2));
+      expect(_section('mono'), findsOneWidget);
+      expect(_section('web'), findsOneWidget);
+      expect(_opened(tester, 'mono'), isTrue);
+      expect(_row('Changes (2)'), findsOneWidget);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('one that fails or is slow holds up no other', (tester) async {
+      final held = Completer<void>();
+      final rig = await _open(
+        tester,
+        before: (host) {
+          for (final name in ['good', 'slow', 'broken']) {
+            host.repository(name);
+          }
+          host.write('good/limiter.go', 'edited\n');
+          Directory(host.path('bare')).createSync();
+          host.projects({
+            for (final name in ['good', 'slow', 'broken', 'bare'])
+              name: host.path(name),
+          });
+          host.before = (command) async {
+            if (!command.contains("'status'")) return;
+            if (command.contains("/slow'")) await held.future;
+            if (command.contains("/broken'")) {
+              throw const GitException('the disk is on fire');
+            }
+          };
+        },
+      );
+
+      expect(_row('Changes (1)'), findsOneWidget);
+      expect(_inSection('broken', find.text('Could not read')), findsOneWidget);
+      expect(_inSection('bare', find.text('Not a repository')), findsOneWidget);
+      expect(_inSection('slow', find.byType(SidebarSpinner)), findsOneWidget);
+      expect(_inSection('slow', find.byType(TuiBranchChip)), findsNothing);
+
+      // Today's offers, once opened.
+      await _fold(tester, 'broken');
+      expect(_in('the disk is on fire'), findsOneWidget);
+      await _fold(tester, 'bare');
+      expect(_button('Initialize'), findsOneWidget);
+
+      held.complete();
+      await _settle(tester);
+      expect(_inSection('slow', find.byType(TuiBranchChip)), findsOneWidget);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('twelve are read no more at a time than Files searches, and a '
+        'slow one stops none of the rest', (tester) async {
+      final held = Completer<void>();
+      final rig = await _open(
+        tester,
+        before: (host) {
+          for (var i = 0; i < 12; i++) {
+            host.repository('p$i');
+          }
+          host.projects({for (var i = 0; i < 12; i++) 'p$i': host.path('p$i')});
+          host.before = (command) async {
+            if (command.contains("/p1'") && command.contains("'status'")) {
+              await held.future;
+            }
+          };
+        },
+      );
+
+      expect(rig.host.most, FilesModeController.parallel);
+      // The other eleven are read, the held one keeping its place.
+      expect(find.byType(TuiBranchChip), findsNWidgets(11));
+      expect(_inSection('p1', find.byType(SidebarSpinner)), findsOneWidget);
+
+      held.complete();
+      await _settle(tester);
+      expect(find.byType(TuiBranchChip), findsNWidgets(12));
+      expect(rig.host.most, FilesModeController.parallel);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('each menu reads and branches its own repository', (
+      tester,
+    ) async {
+      final rig = await _open(tester, before: three);
+      await _fold(tester, 'web');
+      await tester.runAsync(() async => rig.host.write('web/later.txt', 'l\n'));
+      expect(_row('later.txt'), findsNothing);
+
+      // The second open section's ⋮.
+      await _menu(tester, 'Refresh', at: 1);
+      expect(_row('later.txt'), findsOneWidget);
+
+      await _menu(tester, 'New branch…', at: 1);
+      await tester.enterText(
+        find.widgetWithText(TuiInput, 'Branch name'),
+        'topic',
+      );
+      await _tap(tester, _named('Create'));
+      expect(rig.host.git('web', ['branch', '--show-current']), 'topic');
+      expect(rig.host.git('backend', ['branch', '--show-current']), 'main');
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('one project has no section to fold', (tester) async {
+      final rig = await _open(tester, before: _changes);
+      expect(find.byType(TuiRepoHeader), findsNothing);
+      expect(_in('Git · svc'), findsOneWidget);
+      expect(_named('Branch main'), findsOneWidget);
+      expect(_row('Changes (1)'), findsOneWidget);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('on a phone a header and its buttons take a thumb', (
+      tester,
+    ) async {
+      final rig = await _open(tester, before: three);
+      await _phone(tester);
+      for (final name in ['backend', 'web', 'infra']) {
+        expect(
+          tester.getSize(_section(name)).height,
+          greaterThanOrEqualTo(44),
+          reason: name,
+        );
+      }
+      expect(
+        tester.getSize(_inSection('web', find.byType(TuiSyncButton))).height,
+        greaterThanOrEqualTo(44),
+      );
+      expect(tester.takeException(), isNull);
+      await _end(tester, rig);
+    }, variant: mac);
+  });
 
   group('the controller', () {
     late _Host host;
@@ -2009,14 +2514,17 @@ void main() {
       );
       await git.refresh();
 
-      failing = "'push'";
-      await git.push();
+      await git.pullThenPush();
       expect(
         git.syncError,
         'Push failed: There is no remote to push this branch to.',
       );
+      host.git('api', ['clone', '--quiet', '--bare', '.', host.path('o.git')]);
+      host.git('api', ['remote', 'add', 'origin', host.path('o.git')]);
+      host.git('api', ['fetch', '--quiet', 'origin']);
+      host.git('api', ['branch', '--quiet', '-u', 'origin/main']);
       failing = "'pull'";
-      await git.pull();
+      await git.pullThenPush();
       expect(git.syncError, 'Pull failed: no');
 
       failing = "'commit'";
@@ -2072,6 +2580,112 @@ void main() {
         expect(git.readError, isNull);
       },
     );
+
+    group('sync', () {
+      /// `api` and `theirs`, clones of one remote.
+      Future<GitModeController> cloned() async {
+        Directory(host.path('api')).deleteSync(recursive: true);
+        host.cloned();
+        final git = controller();
+        await git.refresh();
+        return git;
+      }
+
+      void theirs(String file, String text) {
+        host.commit('theirs', file, text);
+        host.git('theirs', ['push', '--quiet']);
+      }
+
+      String head(String dir) => host.git(dir, ['rev-parse', 'main']);
+      Iterable<String> pushes() =>
+          host.asked.where((c) => c.contains("'push'"));
+
+      test('ahead only pushes', () async {
+        final git = await cloned();
+        host.commit('api', 'mine.txt', 'm\n');
+
+        await git.pullThenPush();
+
+        expect(head('origin.git'), head('api'));
+        expect((git.sync!.ahead, git.sync!.behind), (0, 0));
+        expect(git.syncError, isNull);
+      });
+
+      test('behind only pulls, and pushes nothing', () async {
+        final git = await cloned();
+        theirs('theirs.txt', 't\n');
+
+        await git.pullThenPush();
+
+        expect(head('api'), head('theirs'));
+        expect(pushes(), isEmpty);
+        expect(git.syncError, isNull);
+      });
+
+      test('ahead and behind pulls, then pushes', () async {
+        final git = await cloned();
+        theirs('theirs.txt', 't\n');
+        host.commit('api', 'mine.txt', 'm\n');
+
+        await git.pullThenPush();
+
+        expect(head('origin.git'), head('api'));
+        expect(host.read('api/theirs.txt'), 't\n');
+        expect((git.sync!.ahead, git.sync!.behind), (0, 0));
+      });
+
+      test('a pull that conflicts pushes nothing', () async {
+        final git = await cloned();
+        theirs('limiter.go', 'theirs\n');
+        host.commit('api', 'limiter.go', 'mine\n');
+        final remote = head('origin.git');
+
+        await git.pullThenPush();
+
+        expect(git.syncError, 'Pull stopped: conflicts in 1 file');
+        expect(pushes(), isEmpty);
+        expect(head('origin.git'), remote);
+        expect(git.status.single.worktree, GitChange.conflicted);
+      });
+
+      test('a pull git refuses pushes nothing', () async {
+        final git = await cloned();
+        host.commit('api', 'mine.txt', 'm\n');
+        final remote = head('origin.git');
+        // It cannot be pulled from, though it could be pushed to.
+        host.git('api', ['config', 'remote.origin.url', host.path('nowhere')]);
+        host.git('api', [
+          'config',
+          'remote.origin.pushurl',
+          host.path('origin.git'),
+        ]);
+
+        await git.pullThenPush();
+
+        expect(git.syncError, startsWith('Pull failed: '));
+        expect(pushes(), isEmpty);
+        expect(head('origin.git'), remote);
+        expect(git.progress, isNull);
+      });
+
+      test('a branch with no upstream is published', () async {
+        final git = await cloned();
+        host.git('api', ['switch', '--quiet', '-c', 'topic']);
+        host.commit('api', 'topic.txt', 'x\n');
+        await git.refresh();
+        expect(git.sync!.upstream, isFalse);
+        expect(git.sync!.publishTo, 'origin');
+
+        await git.pullThenPush();
+
+        expect(
+          host.git('origin.git', ['rev-parse', 'topic']),
+          host.git('api', ['rev-parse', 'topic']),
+        );
+        expect(git.sync!.upstream, isTrue);
+        expect(git.syncError, isNull);
+      });
+    });
 
     test('a switch git refuses says why, and an init that fails too', () async {
       var fail = false;
@@ -2145,7 +2759,7 @@ void main() {
       await _settle(tester);
       // Nothing tells of a cd: Refresh asks.
       expect(_in('Git · api'), findsOneWidget);
-      await _tap(tester, _action('Refresh'));
+      await _menu(tester, 'Refresh');
       expect(_in('Git · web'), findsOneWidget);
       expect(find.text('half a message'), findsOneWidget);
       await _tap(tester, _action('Open in terminal'));

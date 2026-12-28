@@ -86,16 +86,28 @@ class TuiBadge extends StatelessWidget {
 
 /// Numeric counter chip — unread counts, tab badges.
 class TuiCountBadge extends StatelessWidget {
-  const TuiCountBadge({super.key, required this.count, this.max = 99});
+  const TuiCountBadge({
+    super.key,
+    required this.count,
+    this.max = 99,
+    this.pill = false,
+    this.suffix = '',
+  });
 
   final int count;
   final int max;
+
+  /// Jeansh: rounded at both ends, as the v2 design draws a count.
+  final bool pill;
+
+  /// Jeansh: what stands after the number, such as `↑`.
+  final String suffix;
 
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     if (count <= 0) return const SizedBox.shrink();
-    final text = count > max ? '$max+' : '$count';
+    final text = '${count > max ? '$max+' : '$count'}$suffix';
     return Semantics(
       label: '$count items',
       child: Container(
@@ -104,6 +116,9 @@ class TuiCountBadge extends StatelessWidget {
         decoration: BoxDecoration(
           color: p.accent,
           border: Border.all(color: p.accent),
+          borderRadius: pill
+              ? const BorderRadius.all(Radius.circular(9))
+              : null,
         ),
         alignment: Alignment.center,
         child: Text(

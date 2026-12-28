@@ -19,20 +19,68 @@ import 'sidebar_row.dart';
 
 export 'git_controller.dart';
 
-/// The sidebar's Git mode, the one place to commit: the branch, what is ahead
-/// and behind, what is staged and changed, a box to commit from, and the
-/// history. A change or a commit tapped opens its diff in a tab.
+/// One project of the workspace, as Git mode lists it.
+typedef GitProject = ({
+  GitModeController controller,
+
+  /// The project's name; null to be named for the repository, or else the
+  /// folder, as a followed terminal's Git is.
+  String? title,
+
+  /// The project the sidebar is on, whose section starts open.
+  bool picked,
+
+  /// Takes a terminal to the repository's folder; null leaves the button out.
+  void Function(String folder)? onOpenTerminal,
+});
+
+/// What Git mode remembers of its list while the window is.
+class GitViewState extends ChangeNotifier {
+  /// Where the list was scrolled to.
+  double scroll = 0;
+
+  /// The sections folded or unfolded by hand.
+  final _open = <Object, bool>{};
+
+  bool? isOpen(Object section) => _open[section];
+
+  void setOpen(Object section, bool open) {
+    _open[section] = open;
+    notifyListeners();
+  }
+}
+
+/// The projects of one checkout: one section.
+class _Section {
+  _Section(this.projects);
+
+  final List<GitProject> projects;
+
+  GitProject get first => projects.first;
+  GitModeController get git => first.controller;
+
+  /// What its fold is remembered by.
+  Object get key => git.checkout ?? git;
+
+  bool get picked => projects.any((p) => p.picked);
+
+  String get name => first.title ?? RemotePath.basename(git.folder);
+}
+
+/// The sidebar's Git mode, the one place to commit: for each repository of
+/// [projects], the branch, what is ahead and behind, a box to commit from, what
+/// is staged and changed, and the history. A change or a commit tapped opens its
+/// diff in a tab. It says nothing of where it stands, the sidebar or elsewhere.
 class GitMode extends StatefulWidget {
   const GitMode({
     super.key,
-    required this.controller,
-    required this.title,
+    required this.projects,
+    required this.view,
     required this.hostName,
     required this.connected,
     this.connecting = false,
     required this.onRetry,
     required this.onOpenDiff,
-    this.onOpenTerminal,
     this.onRefresh,
     this.activeKey,
     this.phone = false,
@@ -40,11 +88,9 @@ class GitMode extends StatefulWidget {
     this.canInit = true,
   });
 
-  final GitModeController controller;
-
-  /// The project's name; null to be named for the repository, or else the
-  /// folder, as a followed terminal's Git is.
-  final String? title;
+  /// One or more. With one there is nothing to fold.
+  final List<GitProject> projects;
+  final GitViewState view;
   final String hostName;
   final bool connected;
 
@@ -54,9 +100,6 @@ class GitMode extends StatefulWidget {
   /// Connects the host again.
   final Future<void> Function() onRetry;
   final void Function(GitDiff diff) onOpenDiff;
-
-  /// Takes a terminal to the repository's folder; null leaves the button out.
-  final void Function(String folder)? onOpenTerminal;
 
   /// Refresh was asked for, ahead of the read it starts.
   final VoidCallback? onRefresh;
@@ -79,13 +122,10 @@ class GitMode extends StatefulWidget {
 }
 
 class _GitModeState extends State<GitMode> {
-  GitModeController get _git => widget.controller;
-
-  // Not PageStorage: the message box inside the list would share its slot.
   late final ScrollController _scroll = ScrollController(
-    initialScrollOffset: _git.scroll,
+    initialScrollOffset: widget.view.scroll,
     keepScrollOffset: false,
-  )..addListener(() => _git.scroll = _scroll.offset);
+  )..addListener(() => widget.view.scroll = _scroll.offset);
 
   @override
   void dispose() {
@@ -102,20 +142,42 @@ class _GitModeState extends State<GitMode> {
   @override
   void initState() {
     super.initState();
-    _read();
+    _read(widget.projects);
   }
 
   @override
   void didUpdateWidget(GitMode old) {
     super.didUpdateWidget(old);
-    if (widget.connected && !old.connected) _read();
+    final back = widget.connected && !old.connected;
+    // All of them on a reconnect, else what is new here or newly picked.
+    _read([
+      for (final project in widget.projects)
+        if (back ||
+            !old.projects.any(
+              (was) =>
+                  was.controller == project.controller &&
+                  (was.picked || !project.picked),
+            ))
+          project,
+    ]);
   }
 
   /// After the frame: a read tells its listeners at once, which a build
-  /// cannot take.
-  void _read() => WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (mounted && widget.connected) unawaited(_git.refresh());
-  });
+  /// cannot take. Each is on its own, so that a repository slow to answer or
+  /// failing holds up no other.
+  void _read(List<GitProject> projects) {
+    if (projects.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.connected) return;
+      // The one on show first: the others may have to wait behind it.
+      for (final git in {
+        for (final p in projects.where((p) => p.picked)) p.controller,
+        for (final p in projects) p.controller,
+      }) {
+        unawaited(git.refresh());
+      }
+    });
+  }
 
   Future<void> _say(Future<String?> change) async {
     final why = await change;
@@ -127,31 +189,168 @@ class _GitModeState extends State<GitMode> {
   TermulPalette get _p => TermulThemeData.of(context).palette;
   TextStyle get _small => Theme.of(context).textTheme.bodySmall!;
 
+  /// One section a checkout, in the order of the projects.
+  List<_Section> _sections() {
+    final found = <Object, _Section>{};
+    for (final project in widget.projects) {
+      final key = project.controller.checkout ?? project.controller;
+      (found[key] ??= _Section([])).projects.add(project);
+    }
+    return [...found.values];
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: _git,
-    builder: (context, _) => Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (widget.connected || !widget.connecting) _header(),
-        Expanded(
-          child: ListView(
-            controller: _scroll,
-            padding: const EdgeInsets.only(bottom: 8),
-            children: _body(),
+    listenable: Listenable.merge([
+      widget.view,
+      for (final project in widget.projects) project.controller,
+    ]),
+    builder: (context, _) {
+      final several = widget.projects.length > 1;
+      final sections = _sections();
+      final offline = _offline();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!several && (widget.connected || !widget.connecting))
+            _header(sections.first),
+          Expanded(
+            child: CustomScrollView(
+              controller: _scroll,
+              slivers: [
+                if (offline != null)
+                  SliverList.list(children: [offline])
+                else
+                  // A sliver each, so that rows arriving in one leave another's
+                  // message box as it was.
+                  for (final section in sections)
+                    SliverList.list(
+                      key: ObjectKey(section.git),
+                      children: several
+                          ? _folding(section)
+                          : _body(section, indented: false),
+                    ),
+                const SliverToBoxAdapter(child: SizedBox(height: 8)),
+              ],
+            ),
           ),
-        ),
-      ],
-    ),
+        ],
+      );
+    },
   );
 
-  String get _name => widget.title ?? RemotePath.basename(_git.folder);
+  Widget? _offline() {
+    if (widget.connected) return null;
+    if (widget.connecting) {
+      return GitHostCard.connecting(hostName: widget.hostName);
+    }
+    return _Card(
+      phone: widget.phone,
+      icon: Icons.warning_amber_rounded,
+      title: 'Could not read Git status',
+      detail:
+          '${widget.hostName} is not connected. Retry reconnects, then reads '
+          'the status again.',
+      action: 'Retry',
+      alarm: true,
+      onPressed: () => unawaited(widget.onRetry()),
+    );
+  }
 
-  Widget _header() {
-    final several = _git.repos.length > 1;
-    final ofRepo = several || widget.title == null;
+  /// A section of several: its header, then what is under it when open.
+  List<Widget> _folding(_Section section) {
+    final git = section.git;
+    final open = widget.view.isOpen(section.key) ?? section.picked;
+    // Named for its repository where one stands for several projects, or a
+    // folder holds several.
+    final ofRepo = section.projects.length > 1 || git.repos.length > 1;
+    final wrong = git.readError != null
+        ? 'Could not read'
+        : git.notRepository
+        ? 'Not a repository'
+        : null;
+    return [
+      TuiRepoHeader(
+        name: ofRepo ? git.repo?.name ?? section.name : section.name,
+        open: open,
+        touch: widget.phone,
+        onToggle: () => widget.view.setOpen(section.key, !open),
+        onPickName: open && git.repos.length > 1
+            ? (anchor) => unawaited(_pickRepo(anchor, git))
+            : null,
+        chip: open
+            ? null
+            : wrong != null
+            ? Text(
+                wrong,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: _small.copyWith(
+                  color: git.readError != null ? _p.red : _p.dim,
+                ),
+              )
+            : git.loaded && git.repo != null
+            ? _branchChip(section, TuiBranchChipStyle.compact)
+            : null,
+        trailing: [if (open) ..._actions(section) else ..._folded(section)],
+      ),
+      if (open) ...[
+        if (git.loaded && git.repo != null && !git.naming && wrong == null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(_indent, 2, 4, 2),
+            child: Row(
+              children: [
+                Flexible(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 170),
+                    child: _branchChip(section, TuiBranchChipStyle.compact),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                ?_syncButton(section),
+              ],
+            ),
+          ),
+        ..._body(section, indented: true),
+        const SizedBox(height: 8),
+      ],
+    ];
+  }
+
+  static const double _indent = SidebarRow.indent;
+
+  /// What a folded section says at its right end: what there is to sync, and
+  /// how many files have changed. Each has its own room, so that they line up.
+  List<Widget> _folded(_Section section) {
+    final git = section.git;
+    return [
+      ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 48),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          widthFactor: 1,
+          child: git.loaded ? _syncButton(section) : null,
+        ),
+      ),
+      ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 22),
+        child: Center(
+          widthFactor: 1,
+          child: git.reading && !git.loaded
+              ? const SidebarSpinner(size: 14)
+              : TuiCountBadge(count: git.status.length, pill: true),
+        ),
+      ),
+    ];
+  }
+
+  /// The one repository's header: whose Git this is, and what to do with it.
+  Widget _header(_Section section) {
+    final git = section.git;
+    final several = git.repos.length > 1;
+    final ofRepo = several || section.first.title == null;
     final label = Text(
-      'Git · ${ofRepo ? _git.repo?.name ?? _name : _name}',
+      'Git · ${ofRepo ? git.repo?.name ?? section.name : section.name}',
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: _small.copyWith(color: _p.muted, fontWeight: FontWeight.w700),
@@ -169,7 +368,7 @@ class _GitModeState extends State<GitMode> {
                       button: true,
                       label: 'Repository',
                       child: InkWell(
-                        onTap: () => unawaited(_pickRepo(anchor)),
+                        onTap: () => unawaited(_pickRepo(anchor, git)),
                         child: forFinger(
                           touch: widget.phone,
                           Row(
@@ -187,52 +386,103 @@ class _GitModeState extends State<GitMode> {
                     ),
                   ),
           ),
-          if ((widget.onOpenTerminal, _git.repo) case (
-            final open?,
-            final repo?,
-          ))
-            SidebarAction(
-              icon: Icons.terminal,
-              tooltip: 'Open in terminal',
-              logName: 'Git open in terminal',
-              touch: widget.phone,
-              onPressed: widget.connected ? () => open(repo.root) : null,
-            ),
-          if (widget.onPanel case final panel?)
-            SidebarAction(
-              icon: Icons.view_sidebar_outlined,
-              tooltip: 'Open Git panel',
-              logName: 'Git panel',
-              touch: widget.phone,
-              onPressed: panel,
-            ),
-          if (_git.reading)
-            SizedBox.square(
-              dimension: widget.phone ? SidebarRow.touchHeight : 24,
-              child: const Center(child: SidebarSpinner(size: 14)),
-            )
-          else
-            SidebarAction(
-              icon: Icons.refresh,
-              tooltip: 'Refresh',
-              logName: 'Refresh git',
-              touch: widget.phone,
-              onPressed: widget.connected && !_git.acting
-                  ? () {
-                      widget.onRefresh?.call();
-                      unawaited(_git.refresh(fetch: true));
-                    }
-                  : null,
-            ),
+          ..._actions(section),
         ],
       ),
     );
   }
 
-  Future<void> _pickRepo(BuildContext anchor) async {
+  /// The buttons of a section's header: the terminal, the panel, and the menu.
+  List<Widget> _actions(_Section section) {
+    final git = section.git;
+    return [
+      if ((section.first.onOpenTerminal, git.repo) case (
+        final open?,
+        final repo?,
+      ))
+        SidebarAction(
+          icon: Icons.terminal,
+          tooltip: 'Open in terminal',
+          logName: 'Git open in terminal',
+          touch: widget.phone,
+          onPressed: widget.connected ? () => open(repo.root) : null,
+        ),
+      if (widget.onPanel case final panel?)
+        SidebarAction(
+          icon: Icons.view_sidebar_outlined,
+          tooltip: 'Open Git panel',
+          logName: 'Git panel',
+          touch: widget.phone,
+          onPressed: panel,
+        ),
+      if (git.reading)
+        SizedBox.square(
+          dimension: widget.phone ? SidebarRow.touchHeight : 24,
+          child: const Center(child: SidebarSpinner(size: 14)),
+        ),
+      Builder(
+        builder: (anchor) => SidebarAction(
+          icon: Icons.more_vert,
+          tooltip: 'Git actions',
+          logName: 'Git actions',
+          touch: widget.phone,
+          onPressed: () => unawaited(_menu(anchor, section)),
+        ),
+      ),
+    ];
+  }
+
+  Future<void> _menu(BuildContext anchor, _Section section) async {
+    final git = section.git;
+    final idle = widget.connected && !git.acting;
+    final ready = idle && git.loaded && git.repo != null;
+    final picked = await _choose<VoidCallback>(anchor, [
+      TuiMenuItem(
+        value: () => _refresh(section),
+        label: 'Refresh',
+        enabled: idle,
+        logName: 'Refresh git',
+      ),
+      TuiMenuItem(
+        value: () {
+          if (anchor.mounted) {
+            unawaited(_pickBranch(anchor, section, create: false));
+          }
+        },
+        label: 'Switch branch…',
+        enabled: ready,
+        logName: 'Branch',
+      ),
+      TuiMenuItem(
+        value: git.startBranch,
+        label: 'New branch…',
+        enabled: ready,
+        logName: 'New branch',
+      ),
+      const TuiMenuDivider(),
+      TuiMenuItem(
+        value: () => git.showHistory(!git.history),
+        label: 'History',
+        shortcut: git.history ? '✓' : null,
+        checked: git.history,
+        enabled: git.loaded && git.repo != null,
+        logName: 'History',
+      ),
+    ]);
+    picked?.call();
+  }
+
+  void _refresh(_Section section) {
+    widget.onRefresh?.call();
+    for (final git in {for (final p in section.projects) p.controller}) {
+      unawaited(git.refresh(fetch: true));
+    }
+  }
+
+  Future<void> _pickRepo(BuildContext anchor, GitModeController git) async {
     final picked = await _choose<String>(anchor, [
       const TuiMenuHeader('Repositories'),
-      for (final repo in _git.repos)
+      for (final repo in git.repos)
         TuiMenuItem(
           value: repo.root,
           // A worktree's folder name rarely says whose it is.
@@ -241,72 +491,87 @@ class _GitModeState extends State<GitMode> {
               '${repo.name} (worktree of ${RemotePath.basename(main)})',
             null => repo.name,
           },
-          checked: repo.root == _git.repo?.root,
+          checked: repo.root == git.repo?.root,
         ),
     ]);
-    if (picked != null) _git.pick(picked);
+    if (picked != null) git.pick(picked);
   }
 
-  List<Widget> _body() {
-    if (!widget.connected && widget.connecting) {
-      return [GitHostCard.connecting(hostName: widget.hostName)];
-    }
-    if (!widget.connected || _git.readError != null) {
+  /// What stands under a section's header.
+  List<Widget> _body(_Section section, {required bool indented}) {
+    final git = section.git;
+    if (git.readError != null) {
       return [
         _Card(
           phone: widget.phone,
           icon: Icons.warning_amber_rounded,
           title: 'Could not read Git status',
-          detail: widget.connected
-              ? _git.readError!
-              : '${widget.hostName} is not connected. Retry reconnects, then '
-                    'reads the status again.',
+          detail: git.readError!,
           action: 'Retry',
           alarm: true,
-          onPressed: () => unawaited(
-            widget.connected ? _git.refresh(fetch: true) : widget.onRetry(),
-          ),
+          onPressed: () => unawaited(git.refresh(fetch: true)),
         ),
       ];
     }
-    if (_git.notRepository) {
+    if (git.notRepository) {
       return [
         _Card(
           phone: widget.phone,
           icon: Icons.account_tree_outlined,
           title: 'Not a Git repository',
-          detail: '$_name is not under version control.',
+          detail: '${section.name} is not under version control.',
           action: widget.canInit ? 'Initialize' : null,
-          onPressed: _git.acting ? null : () => unawaited(_git.init()),
+          onPressed: git.acting ? null : () => unawaited(git.init()),
         ),
       ];
     }
-    final repo = _git.repo;
-    if (repo == null || !_git.loaded) return const [];
-    final staged = _git.staged;
-    final unstaged = _git.unstaged;
+    final repo = git.repo;
+    if (repo == null || !git.loaded) return const [];
+    final staged = git.staged;
+    final unstaged = git.unstaged;
     return [
-      _git.naming ? _newBranch() : _branchRow(),
-      if (_git.branchError case final why?) _error(why),
-      if (_git.sync case final sync?) _syncRow(sync),
-      if (_git.progress case final progress?) _progress(progress),
-      if (_git.rejected)
+      if (git.naming)
+        _newBranch(git)
+      else if (!indented)
+        Row(
+          children: [
+            Expanded(child: _branchChip(section, TuiBranchChipStyle.full)),
+            const SizedBox(width: 6),
+            ?_syncButton(section),
+          ],
+        ),
+      if (git.branchError case final why?) _error(why),
+      if (git.progress case final progress?) _progress(progress),
+      if (git.rejected)
         _Card(
           phone: widget.phone,
           icon: Icons.warning_amber_rounded,
           title: const GitPushRejected().message,
-          action: 'Pull',
+          action: 'Sync',
           alarm: true,
-          onPressed: _git.acting ? null : () => unawaited(_git.pull()),
+          onPressed: git.acting ? null : () => unawaited(_sync(section)),
         ),
-      if (_git.syncError case final why?) _error(why),
-      if (staged.isNotEmpty) ..._section('Staged', staged, repo, staged: true),
+      if (git.syncError case final why?) _error(why),
+      _commitBox(git, staged.length, indented: indented),
+      if (git.commitError case final why?) _error(why),
+      if (staged.isNotEmpty)
+        ..._changes(
+          section,
+          'Staged',
+          staged,
+          staged: true,
+          indented: indented,
+        ),
       if (unstaged.isNotEmpty)
-        ..._section('Changes', unstaged, repo, staged: false),
-      if (_git.status.isEmpty) _note('No changes'),
-      _commitBox(staged.length),
-      if (_git.commitError case final why?) _error(why),
-      ..._history(repo),
+        ..._changes(
+          section,
+          'Changes',
+          unstaged,
+          staged: false,
+          indented: indented,
+        ),
+      if (git.status.isEmpty) _note('No changes'),
+      if (git.history) ..._history(section),
     ];
   }
 
@@ -320,85 +585,39 @@ class _GitModeState extends State<GitMode> {
     child: Text(text, style: _small.copyWith(color: _p.red)),
   );
 
-  /// A box naming a branch, which opens [pick]'s menu under it.
-  Widget _picker({
-    required String text,
-    required String label,
-    required Future<void> Function(BuildContext anchor) pick,
-    bool bordered = false,
-  }) => Builder(
-    builder: (anchor) {
-      final open = _git.acting ? null : () => unawaited(pick(anchor));
-      final radius = BorderRadius.circular(8);
-      return Semantics(
-        container: true,
-        button: true,
-        label: label,
-        excludeSemantics: true,
-        onTap: open,
-        child: Material(
-          color: bordered
-              ? Colors.transparent
-              : _p.surface.withValues(alpha: 0.7),
-          shape: RoundedRectangleBorder(
-            borderRadius: radius,
-            side: bordered ? BorderSide(color: _p.border) : BorderSide.none,
-          ),
-          child: InkWell(
-            borderRadius: radius,
-            onTap: open,
-            child: Container(
-              constraints: BoxConstraints(
-                minHeight: widget.phone ? SidebarRow.touchHeight : 0,
-              ),
-              padding: EdgeInsets.symmetric(
-                horizontal: 10,
-                vertical: bordered ? 6 : 9,
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.account_tree_outlined, size: 15, color: _p.dim),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      text,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodyMedium!.copyWith(
-                        fontSize: bordered ? 12 : 13,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  Icon(Icons.keyboard_arrow_down, size: 14, color: _p.dim),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
-    },
-  );
-
-  Widget _branchRow() => _picker(
-    text: _git.branch,
-    label: 'Branch ${_git.branch}',
-    pick: _pickBranch,
-  );
+  /// The branch checked out, marked `*` for changes and `+` for what is
+  /// staged where there is no list under it to say so.
+  Widget _branchChip(_Section section, TuiBranchChipStyle style) {
+    final git = section.git;
+    final marks = style == TuiBranchChipStyle.compact
+        ? '${git.unstaged.isEmpty ? '' : '*'}${git.staged.isEmpty ? '' : '+'}'
+        : '';
+    return TuiBranchChip(
+      name: git.branch,
+      marks: marks,
+      label: 'Branch ${git.branch}',
+      style: style,
+      touch: widget.phone,
+      onPressed: git.acting
+          ? null
+          : (anchor) => unawaited(_pickBranch(anchor, section)),
+    );
+  }
 
   /// The branches, local then remote, [chosen]'s marked.
   List<TuiMenuEntry<VoidCallback>> _branchEntries(
+    GitModeController git,
     void Function(GitBranch branch) pick, {
     required bool Function(GitBranch branch) chosen,
     required String logName,
   }) {
     final icon = Icon(Icons.account_tree_outlined, color: _p.dim);
     final remote = [
-      for (final branch in _git.branches)
+      for (final branch in git.branches)
         if (branch.ref.startsWith('refs/remotes/')) branch,
     ];
     final local = [
-      for (final branch in _git.branches)
+      for (final branch in git.branches)
         if (!branch.ref.startsWith('refs/remotes/')) branch,
     ];
     TuiMenuItem<VoidCallback> item(GitBranch branch) => TuiMenuItem(
@@ -417,36 +636,50 @@ class _GitModeState extends State<GitMode> {
     ];
   }
 
-  Future<void> _pickBranch(BuildContext anchor) async {
+  /// The menu to switch from, with New branch… at its foot unless [create] is
+  /// false, where the menu it came from has its own.
+  Future<void> _pickBranch(
+    BuildContext anchor,
+    _Section section, {
+    bool create = true,
+  }) async {
+    final git = section.git;
     logTap(context, 'Branch', 'row');
     final picked = await _choose<VoidCallback>(anchor, [
       ..._branchEntries(
-        (branch) => unawaited(_confirmSwitch(branch)),
+        git,
+        (branch) => unawaited(_confirmSwitch(section, branch)),
         chosen: (branch) => branch.current,
         logName: 'Switch branch',
       ),
-      const TuiMenuDivider(),
-      TuiMenuItem(
-        value: _git.startBranch,
-        label: 'New branch…',
-        leading: Icon(Icons.add, color: _p.dim),
-        logName: 'New branch',
-      ),
+      if (create) ...[
+        const TuiMenuDivider(),
+        TuiMenuItem(
+          // The field is under the header, so a folded section opens.
+          value: () {
+            widget.view.setOpen(section.key, true);
+            git.startBranch();
+          },
+          label: 'New branch…',
+          leading: Icon(Icons.add, color: _p.dim),
+          logName: 'New branch',
+        ),
+      ],
     ]);
     picked?.call();
   }
 
   /// Whose history is listed: any branch, without switching to it.
-  Future<void> _pickHistory(BuildContext anchor) async {
+  Future<void> _pickHistory(BuildContext anchor, GitModeController git) async {
     logTap(context, 'History branch', 'row');
-    final viewed = _git.viewed;
+    final viewed = git.viewed;
     final picked = await _choose<VoidCallback>(anchor, [
       // A detached head has no branch to stand for it, so it gets an entry
       // of its own, as in v1, to come back to.
-      if (_git.detached) ...[
+      if (git.detached) ...[
         TuiMenuItem(
-          value: () => unawaited(_git.view(null)),
-          label: '${_git.branch} (checked out)',
+          value: () => unawaited(git.view(null)),
+          label: '${git.branch} (checked out)',
           leading: Icon(Icons.commit, color: _p.dim),
           shortcut: viewed == null ? '✓' : null,
           checked: viewed == null,
@@ -455,7 +688,8 @@ class _GitModeState extends State<GitMode> {
         const TuiMenuDivider(),
       ],
       ..._branchEntries(
-        (branch) => unawaited(_git.view(branch)),
+        git,
+        (branch) => unawaited(git.view(branch)),
         chosen: (branch) =>
             viewed == null ? branch.current : branch.ref == viewed.ref,
         logName: 'View branch',
@@ -467,38 +701,43 @@ class _GitModeState extends State<GitMode> {
   /// Checks [target] out once the user has said so: the files change under
   /// whatever runs over them. A refusal (a merge half done, changes not
   /// committed) comes after, in the row below the branch, as in v1's toast.
-  Future<void> _confirmSwitch(GitBranch target) async {
+  Future<void> _confirmSwitch(_Section section, GitBranch target) async {
+    final git = section.git;
     final confirmed = await showTuiConfirmDialog(
       context,
       title: 'Switch branch',
-      message: 'Switch from ${_git.branch} to ${target.name}?',
+      message: 'Switch from ${git.branch} to ${target.name}?',
       detail:
-          'The files in ${_git.repo?.name ?? widget.title} change to that '
+          'The files in ${git.repo?.name ?? section.name} change to that '
           'branch\'s, under anything running over them.',
       confirmLabel: 'Switch',
       cancelLabel: 'Cancel',
       confirmVariant: TuiButtonVariant.primary,
     );
     if (!confirmed || !mounted) return;
-    if (await _git.switchTo(target) && mounted) {
+    final switched = await git.switchTo(target);
+    if (!mounted) return;
+    if (switched) {
       showToast(
         context,
-        'Switched to ${_git.branch}',
+        'Switched to ${git.branch}',
         type: TuiToastType.success,
       );
+    } else if (git.branchError != null) {
+      widget.view.setOpen(section.key, true);
     }
   }
 
   /// The branch row turned into a field, for a branch made from HEAD.
-  Widget _newBranch() => Column(
+  Widget _newBranch(GitModeController git) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       CallbackShortcuts(
         bindings: {
-          const SingleActivator(LogicalKeyboardKey.escape): _git.cancelBranch,
+          const SingleActivator(LogicalKeyboardKey.escape): git.cancelBranch,
         },
         child: TuiInput(
-          controller: _git.branchName,
+          controller: git.branchName,
           hint: 'Branch name',
           autofocus: true,
           textInputAction: TextInputAction.done,
@@ -507,7 +746,7 @@ class _GitModeState extends State<GitMode> {
             size: 15,
             color: _p.accent,
           ),
-          onSubmitted: (_) => unawaited(_git.createBranch()),
+          onSubmitted: (_) => unawaited(git.createBranch()),
         ),
       ),
       const SizedBox(height: 6),
@@ -520,7 +759,7 @@ class _GitModeState extends State<GitMode> {
               label: 'Cancel',
               logName: 'Cancel',
               variant: TuiButtonVariant.secondary,
-              onPressed: _git.cancelBranch,
+              onPressed: git.cancelBranch,
             ),
           ),
           forFinger(
@@ -528,68 +767,47 @@ class _GitModeState extends State<GitMode> {
             TuiButton(
               label: 'Create',
               logName: 'Create branch',
-              onPressed: _git.acting
+              onPressed: git.acting
                   ? null
-                  : () => unawaited(_git.createBranch()),
+                  : () => unawaited(git.createBranch()),
             ),
           ),
         ],
       ),
-      if (_git.nameError case final why?) _error(why),
+      if (git.nameError case final why?) _error(why),
       const SizedBox(height: 4),
     ],
   );
 
-  Widget _syncRow(GitSync sync) {
-    final counts = sync.upstream
-        ? '↑${sync.ahead} ↓${sync.behind}'
-        : sync.publishTo == null
-        ? 'No remote'
-        : 'Not published';
-    final push = sync.upstream ? sync.ahead > 0 : sync.publishTo != null;
-    final pull = sync.upstream && sync.behind > 0;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 6, 0, 2),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              counts,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontFamily: TermulFonts.mono,
-                fontSize: 12,
-                color: _p.dim,
-              ),
-            ),
-          ),
-          forFinger(
-            touch: widget.phone,
-            TuiButton(
-              label: 'Push',
-              logName: 'Push',
-              variant: TuiButtonVariant.secondary,
-              onPressed: push && !_git.acting
-                  ? () => unawaited(_git.push())
-                  : null,
-            ),
-          ),
-          const SizedBox(width: 6),
-          forFinger(
-            touch: widget.phone,
-            TuiButton(
-              label: 'Pull',
-              logName: 'Pull',
-              variant: TuiButtonVariant.secondary,
-              onPressed: pull && !_git.acting
-                  ? () => unawaited(_git.pull())
-                  : null,
-            ),
-          ),
-        ],
-      ),
+  /// Pull then push, in one; a branch that tracks nothing is published. Null
+  /// until the remote has been read.
+  Widget? _syncButton(_Section section) {
+    final git = section.git;
+    final sync = git.sync;
+    if (sync == null) return null;
+    final can = sync.upstream || sync.publishTo != null;
+    return TuiSyncButton(
+      label: sync.upstream
+          ? 'Sync'
+          : can
+          ? 'Publish branch'
+          : 'No remote',
+      logName: 'Sync',
+      ahead: sync.ahead,
+      behind: sync.behind,
+      busy: git.progress == null ? null : const SidebarSpinner(size: 14),
+      touch: widget.phone,
+      onPressed: can && !git.acting ? () => unawaited(_sync(section)) : null,
     );
+  }
+
+  Future<void> _sync(_Section section) async {
+    final git = section.git;
+    await git.pullThenPush();
+    // Why it stopped is said under the header.
+    if (mounted && (git.syncError != null || git.rejected)) {
+      widget.view.setOpen(section.key, true);
+    }
   }
 
   Widget _progress(String words) => Padding(
@@ -603,22 +821,20 @@ class _GitModeState extends State<GitMode> {
     ),
   );
 
-  List<Widget> _section(
-    String title,
-    List<GitStatusEntry> entries,
-    GitRepo repo, {
+  List<Widget> _changes(
+    _Section section,
+    String kind,
+    List<GitStatusEntry> entries, {
     required bool staged,
+    required bool indented,
   }) {
-    final open = !_git.shut.contains(title);
-    // Two files of one name are told apart by their folders.
-    final names = <String, int>{};
-    for (final entry in entries) {
-      final name = RemotePath.basename(entry.path);
-      names[name] = (names[name] ?? 0) + 1;
-    }
+    final git = section.git;
+    final open = !git.shut.contains(kind);
+    final depth = indented ? 1 : 0;
     return [
       SidebarRow(
-        label: '$title (${entries.length})',
+        label: '${staged ? 'Staged Changes' : 'Changes'} (${entries.length})',
+        depth: depth,
         // A phone's heading is small capitals, a chevron only where it is
         // shut and there is something to say so.
         caps: widget.phone,
@@ -629,81 +845,115 @@ class _GitModeState extends State<GitMode> {
             : SidebarChevron.open,
         bold: true,
         tone: _p.muted,
-        logName: '$title section',
+        logName: '$kind section',
         touch: widget.phone,
         onTap: () => setState(() {
-          if (!_git.shut.remove(title)) _git.shut.add(title);
+          if (!git.shut.remove(kind)) git.shut.add(kind);
         }),
         trailing: staged
             ? null
             : SidebarAction(
                 icon: Icons.add,
-                words: true,
                 tooltip: 'Stage All',
                 logName: 'Stage All',
                 touch: widget.phone,
-                onPressed: _git.acting
+                onPressed: git.acting
                     ? null
-                    : () => unawaited(_say(_git.stageAll())),
+                    : () => unawaited(_say(git.stageAll())),
               ),
       ),
       if (open)
         for (final entry in entries)
-          _file(
-            entry,
-            repo,
-            staged: staged,
-            folder: names[RemotePath.basename(entry.path)]! > 1,
-          ),
+          _file(section, entry, staged: staged, depth: depth),
     ];
   }
 
   Widget _file(
-    GitStatusEntry entry,
-    GitRepo repo, {
+    _Section section,
+    GitStatusEntry entry, {
     required bool staged,
-    required bool folder,
+    required int depth,
   }) {
+    final git = section.git;
+    final repo = git.repo!;
     final change = staged ? entry.staged! : entry.worktree!;
+    final conflicted = change == GitChange.conflicted;
+    // As the file tree says it: a new file is an A, tracked or not.
+    final said = switch (change) {
+      GitChange.added || GitChange.untracked => SidebarGit.added,
+      GitChange.modified => SidebarGit.modified,
+      GitChange.deleted => SidebarGit.deleted,
+      GitChange.renamed => SidebarGit.renamed,
+      GitChange.copied => SidebarGit.copied,
+      GitChange.conflicted => SidebarGit.conflicted,
+    };
     final key = GitModeController.fileKey(repo, entry.path, staged: staged);
-    final counts = (staged
-        ? _git.stagedCounts
-        : _git.unstagedCounts)[entry.path];
+    // A phone's row has no room for them: they are the diff's own title's.
+    final counts = widget.phone
+        ? null
+        : (staged ? git.stagedCounts : git.unstagedCounts)[entry.path];
     final cut = entry.path.lastIndexOf('/');
     void open() =>
-        widget.onOpenDiff(_git.fileDiff(repo, entry.path, staged: staged));
+        widget.onOpenDiff(git.fileDiff(repo, entry.path, staged: staged));
     void move() => unawaited(
-      _say(staged ? _git.unstage(entry.path) : _git.stage(entry.path)),
+      _say(staged ? git.unstage(entry.path) : git.stage(entry.path)),
     );
     final menu = staged
         ? null
         : (Offset at) =>
-              unawaited(_fileMenu(at, entry, open: open, stage: move));
+              unawaited(_fileMenu(at, git, entry, open: open, stage: move));
     final action = SidebarAction(
       icon: staged ? Icons.remove : Icons.add,
       tooltip: staged ? 'Unstage ${entry.path}' : 'Stage ${entry.path}',
       logName: staged ? 'Unstage' : 'Stage',
       touch: widget.phone,
-      onPressed: _git.acting ? null : move,
+      onPressed: git.acting ? null : move,
     );
+    // What a staged row and a phone's show all the time, the rest under the
+    // pointer.
+    final always = staged || widget.phone;
     final row = SidebarRow(
       key: ValueKey(key),
       label: RemotePath.basename(entry.path),
-      // On a phone the letter is past the button and a file's icon leads;
-      // the lines gained and lost are the diff's own title to say.
-      icon: widget.phone ? Icons.description_outlined : null,
-      leading: widget.phone ? null : _Letter(change),
-      after: widget.phone ? null : _Lines(counts),
-      detail: folder && cut > 0 ? entry.path.substring(0, cut) : null,
-      selected: widget.activeKey == key,
-      logName: 'Git change',
-      onTap: open,
-      trailing: !widget.phone
-          ? action
+      depth: depth,
+      icon: conflicted
+          ? Icons.warning_amber_rounded
+          : Icons.insert_drive_file_outlined,
+      detail: cut > 0 ? entry.path.substring(0, cut) : null,
+      detailYields: true,
+      beforeMark: counts == null && !always
+          ? null
           : Row(
               mainAxisSize: MainAxisSize.min,
-              children: [action, const SizedBox(width: 4), _Letter(change)],
+              children: [
+                if (counts != null) _Lines(counts),
+                if (always) action,
+              ],
             ),
+      hoverActions: always
+          ? null
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // A conflict is settled by hand: there is nothing to go back to.
+                if (!conflicted)
+                  SidebarAction(
+                    icon: Icons.delete_outline,
+                    tooltip: 'Discard ${entry.path}',
+                    logName: 'Discard',
+                    onPressed: git.acting
+                        ? null
+                        : () => unawaited(_discard(git, entry)),
+                  ),
+                action,
+              ],
+            ),
+      git: said,
+      markLabel: change.label,
+      selected: widget.activeKey == key,
+      logName: 'Git change',
+      touch: widget.phone,
+      onTap: open,
     );
     if (menu == null) return row;
     return GestureDetector(
@@ -715,6 +965,7 @@ class _GitModeState extends State<GitMode> {
 
   Future<void> _fileMenu(
     Offset at,
+    GitModeController git,
     GitStatusEntry entry, {
     required VoidCallback open,
     required VoidCallback stage,
@@ -734,7 +985,7 @@ class _GitModeState extends State<GitMode> {
       ),
       const TuiMenuDivider(),
       TuiMenuItem(
-        value: () => unawaited(_discard(entry)),
+        value: () => unawaited(_discard(git, entry)),
         label: 'Discard changes…',
         leading: Icon(Icons.delete_outline, color: _p.dim),
         // A conflict is settled by hand: there is no one version to go back to.
@@ -745,7 +996,7 @@ class _GitModeState extends State<GitMode> {
     await showModeActions(context, at, entries, sheet: widget.phone);
   }
 
-  Future<void> _discard(GitStatusEntry entry) async {
+  Future<void> _discard(GitModeController git, GitStatusEntry entry) async {
     final title = 'Discard changes to ${RemotePath.basename(entry.path)}?';
     final message = entry.worktree == GitChange.untracked
         ? 'The file is deleted. This cannot be undone.'
@@ -766,114 +1017,125 @@ class _GitModeState extends State<GitMode> {
             confirmLabel: 'Discard',
             cancelLabel: 'Cancel',
           );
-    if (sure == true && mounted) await _say(_git.discard(entry));
+    if (sure == true && mounted) await _say(git.discard(entry));
   }
 
-  Widget _commitBox(int staged) => Padding(
-    padding: const EdgeInsets.only(top: 8),
-    child: Container(
-      padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(
-        color: _p.surface.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          TuiInput(
-            controller: _git.message,
-            prompt: '',
-            hint: 'Message',
-            minLines: 2,
-            maxLines: 5,
-            textInputAction: TextInputAction.newline,
-          ),
-          const SizedBox(height: 8),
-          ValueListenableBuilder(
-            valueListenable: _git.message,
-            builder: (context, message, _) => forFinger(
-              touch: widget.phone,
-              TuiButton(
-                label: staged == 0
-                    ? 'Commit'
-                    : 'Commit $staged ${staged == 1 ? 'file' : 'files'}',
-                logName: 'Commit',
-                centered: true,
-                onPressed:
-                    staged == 0 || message.text.trim().isEmpty || _git.acting
-                    ? null
-                    : () => unawaited(_commit()),
-              ),
+  Widget _commitBox(
+    GitModeController git,
+    int staged, {
+    required bool indented,
+  }) => Padding(
+    padding: EdgeInsets.fromLTRB(indented ? _indent : 0, 8, 0, 4),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TuiInput(
+          controller: git.message,
+          prompt: '',
+          hint: 'Message',
+          minLines: 2,
+          maxLines: 5,
+          textInputAction: TextInputAction.newline,
+        ),
+        const SizedBox(height: 8),
+        ValueListenableBuilder(
+          valueListenable: git.message,
+          builder: (context, message, _) => forFinger(
+            touch: widget.phone,
+            TuiButton(
+              label: staged == 0
+                  ? 'Commit'
+                  : 'Commit $staged ${staged == 1 ? 'file' : 'files'}',
+              logName: 'Commit',
+              centered: true,
+              onPressed:
+                  staged == 0 || message.text.trim().isEmpty || git.acting
+                  ? null
+                  : () => unawaited(_commit(git)),
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     ),
   );
 
-  Future<void> _commit() async {
-    final sha = await _git.commit();
+  Future<void> _commit(GitModeController git) async {
+    final sha = await git.commit();
     if (sha != null && mounted) {
       showToast(context, 'Committed $sha', type: TuiToastType.success);
     }
   }
 
-  List<Widget> _history(GitRepo repo) => [
-    Padding(
-      padding: const EdgeInsets.fromLTRB(8, 12, 8, 4),
-      child: Text(
-        'HISTORY',
-        style: _small.copyWith(
-          color: _p.muted,
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
+  List<Widget> _history(_Section section) {
+    final git = section.git;
+    final repo = git.repo!;
+    final whose = 'History of ${git.viewed?.name ?? git.branch}';
+    return [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(8, 12, 8, 4),
+        child: Text(
+          'HISTORY',
+          style: _small.copyWith(
+            color: _p.muted,
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+          ),
         ),
       ),
-    ),
-    if (_git.branches.isNotEmpty)
-      _picker(
-        text: 'History of ${_git.viewed?.name ?? _git.branch}',
-        label: 'History of ${_git.viewed?.name ?? _git.branch}',
-        pick: _pickHistory,
-        bordered: true,
-      ),
-    if (_git.viewed case final other?) ...[
-      SidebarRow(
-        label: 'Changes on ${other.name}',
-        icon: Icons.difference_outlined,
-        iconColor: _p.accent,
-        selected:
-            widget.activeKey == GitModeController.compareKey(repo, other.ref),
-        logName: 'Branch changes',
-        touch: widget.phone,
-        subtitle: Text(
-          'since it parted from ${_git.branch}',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: _small.copyWith(fontSize: 11, color: _p.dim),
+      if (git.branches.isNotEmpty)
+        TuiBranchChip(
+          name: whose,
+          label: whose,
+          style: TuiBranchChipStyle.outlined,
+          touch: widget.phone,
+          onPressed: git.acting
+              ? null
+              : (anchor) => unawaited(_pickHistory(anchor, git)),
         ),
-        onTap: () => widget.onOpenDiff(_git.compareDiff(repo, other)),
-      ),
-      SidebarRow(
-        label: 'Switch to ${other.name}',
-        icon: Icons.account_tree_outlined,
-        logName: 'Switch branch',
-        touch: widget.phone,
-        onTap: _git.acting ? null : () => unawaited(_confirmSwitch(other)),
-      ),
-    ],
-    // Empty only until its read is back, when a branch was just picked.
-    if (_git.log.isEmpty && !_git.reading) _note('No commits yet'),
-    for (final commit in _git.log) _commitRow(repo, commit),
-  ];
+      if (git.viewed case final other?) ...[
+        SidebarRow(
+          label: 'Changes on ${other.name}',
+          icon: Icons.difference_outlined,
+          iconColor: _p.accent,
+          selected:
+              widget.activeKey == GitModeController.compareKey(repo, other.ref),
+          logName: 'Branch changes',
+          touch: widget.phone,
+          subtitle: Text(
+            'since it parted from ${git.branch}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: _small.copyWith(fontSize: 11, color: _p.dim),
+          ),
+          onTap: () => widget.onOpenDiff(git.compareDiff(repo, other)),
+        ),
+        SidebarRow(
+          label: 'Switch to ${other.name}',
+          icon: Icons.account_tree_outlined,
+          logName: 'Switch branch',
+          touch: widget.phone,
+          onTap: git.acting
+              ? null
+              : () => unawaited(_confirmSwitch(section, other)),
+        ),
+      ],
+      // Empty only until its read is back, when a branch was just picked.
+      if (git.log.isEmpty && !git.reading) _note('No commits yet'),
+      for (final commit in git.log) _commitRow(git, repo, commit),
+    ];
+  }
 
-  Widget _commitRow(GitRepo repo, GitCommitEntry commit) {
+  Widget _commitRow(
+    GitModeController git,
+    GitRepo repo,
+    GitCommitEntry commit,
+  ) {
     final key = GitModeController.commitKey(repo, commit.sha);
-    final who = commit.author == _git.userName ? 'you' : commit.author;
+    final who = commit.author == git.userName ? 'you' : commit.author;
     return SidebarRow(
       key: ValueKey(key),
       label: commit.subject,
-      selected: widget.activeKey == key || _git.committed == commit.sha,
+      selected: widget.activeKey == key || git.committed == commit.sha,
       logName: 'Git commit',
       touch: widget.phone,
       subtitle: Text(
@@ -883,49 +1145,9 @@ class _GitModeState extends State<GitMode> {
         style: _small.copyWith(fontSize: 11, color: _p.dim),
       ),
       onTap: () => unawaited(() async {
-        final diff = await _git.commitDiff(repo, commit);
+        final diff = await git.commitDiff(repo, commit);
         if (mounted) widget.onOpenDiff(diff);
       }()),
-    );
-  }
-}
-
-/// Git's letter for a change, in a box of its colour.
-class _Letter extends StatelessWidget {
-  const _Letter(this.change);
-
-  final GitChange change;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    final colour = switch (change) {
-      GitChange.added || GitChange.untracked => p.green,
-      GitChange.deleted || GitChange.conflicted => p.red,
-      GitChange.modified => p.yellow,
-      GitChange.renamed || GitChange.copied => p.accent,
-    };
-    return Semantics(
-      label: change.label,
-      excludeSemantics: true,
-      child: Container(
-        constraints: const BoxConstraints(minWidth: 16),
-        padding: const EdgeInsets.symmetric(vertical: 1),
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: colour.withValues(alpha: 0.16),
-          borderRadius: BorderRadius.circular(4),
-        ),
-        child: Text(
-          change.code,
-          style: TextStyle(
-            fontFamily: TermulFonts.mono,
-            fontSize: 10,
-            fontWeight: FontWeight.w700,
-            color: colour,
-          ),
-        ),
-      ),
     );
   }
 }
@@ -934,30 +1156,32 @@ class _Letter extends StatelessWidget {
 class _Lines extends StatelessWidget {
   const _Lines(this.counts);
 
-  final GitCounts? counts;
+  final GitCounts counts;
 
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final added = counts?.added ?? 0;
-    final removed = counts?.removed ?? 0;
+    final style = Theme.of(context).textTheme.bodySmall!
+        .copyWith(fontFamily: TermulFonts.mono, fontSize: 11);
+    final added = counts.added ?? 0;
+    final removed = counts.removed ?? 0;
     return Text.rich(
       TextSpan(
         children: [
           if (added > 0)
             TextSpan(
               text: '+$added',
-              style: TextStyle(color: p.green),
+              style: style.copyWith(color: p.green),
             ),
           if (added > 0 && removed > 0) const TextSpan(text: ' '),
           if (removed > 0)
             TextSpan(
               text: '-$removed',
-              style: TextStyle(color: p.red),
+              style: style.copyWith(color: p.red),
             ),
         ],
       ),
-      style: TextStyle(fontFamily: TermulFonts.mono, fontSize: 11),
+      style: style,
     );
   }
 }

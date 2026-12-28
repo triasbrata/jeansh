@@ -752,6 +752,12 @@ class GitRepos extends ChangeNotifier {
   GitRepo? _selected;
   GitRepo? get selected => _selected;
 
+  /// The top of the checkout [start] is in, as git writes it, so that two
+  /// folders of one checkout are told apart from two checkouts however their
+  /// paths are spelled. Null where [start] is in none.
+  String? _checkout;
+  String? get checkout => _checkout;
+
   /// Null until the first [discover], then git's reason when there is none to
   /// show: no git on the host, or nothing checked out under [start].
   String? _problem;
@@ -844,6 +850,8 @@ class GitRepos extends ChangeNotifier {
     // A root read back from find reaches git only as "$root", a variable
     // inside double quotes, which the shell never looks into.
     final command =
+        'printf "top %s\\n" "\$(cd $quoted 2>/dev/null && '
+        'git rev-parse --show-toplevel 2>/dev/null)"; '
         '{ cd $quoted && git rev-parse --show-toplevel; '
         'find $quoted -mindepth 2 -maxdepth 3 -name .git -prune '
         r'-exec dirname {} \; ; } 2>/dev/null | '
@@ -874,8 +882,11 @@ class GitRepos extends ChangeNotifier {
       }
     }
 
+    _checkout = null;
     await for (final line in run(command)) {
-      if (line.startsWith('/')) {
+      if (line.startsWith('top /')) {
+        _checkout = line.substring('top '.length);
+      } else if (line.startsWith('/')) {
         end();
         main = null;
         roots.putIfAbsent(line, () => null);

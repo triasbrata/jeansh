@@ -77,7 +77,7 @@
   "lib/src/ui/v2/database_body.dart": 5,
   "lib/src/ui/v2/files_mode.dart": 15,
   "lib/src/ui/v2/files_rows.dart": 2,
-  "lib/src/ui/v2/git_mode.dart": 12,
+  "lib/src/ui/v2/git_mode.dart": 2,
   "lib/src/ui/v2/home_mode.dart": 1,
   "lib/src/ui/v2/machine_picker.dart": 7,
   "lib/src/ui/v2/menu_sheet.dart": 1,
@@ -86,7 +86,7 @@
   "lib/src/ui/v2/phone_tabs.dart": 11,
   "lib/src/ui/v2/profile_bar.dart": 13,
   "lib/src/ui/v2/shell.dart": 15,
-  "lib/src/ui/v2/sidebar_row.dart": 6,
+  "lib/src/ui/v2/sidebar_row.dart": 5,
   "lib/src/ui/v2/terminal_bars.dart": 7,
   "lib/src/ui/v2/workspace_setup.dart": 3
 }

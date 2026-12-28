@@ -278,6 +278,28 @@ Future<void> _launchTimed(WidgetTester tester) async {
 /// Pumps until [done] says so, failing with [what] after [timeout]. A live
 /// terminal never settles — its cursor blinks — so pumpAndSettle cannot wait
 /// on one.
+/// Picks [item] from the ⋮ of the sidebar's Git, where Refresh and History
+/// are. Does nothing while that cannot be reached.
+Future<void> _gitMenu(WidgetTester tester, String item) async {
+  final actions = find
+      .descendant(
+        of: find.byKey(const ValueKey('git-body')),
+        matching: find.byTooltip('Git actions'),
+      )
+      .hitTestable();
+  if (actions.evaluate().isEmpty) return;
+  await tester.tap(actions.first);
+  await tester.pump(const Duration(milliseconds: 600));
+  await tester.tap(find.text(item).last);
+  await tester.pump(const Duration(milliseconds: 600));
+  // An entry that is off keeps the menu up.
+  if (find.text(item).hitTestable().evaluate().isNotEmpty &&
+      actions.evaluate().isEmpty) {
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump(const Duration(milliseconds: 600));
+  }
+}
+
 Future<void> _until(
   WidgetTester tester,
   FutureOr<bool> Function() done,
@@ -9104,10 +9126,8 @@ touch '${done.path}'
             return false;
           }
           // Read before the cd had run, so asked again.
-          final refresh = inBody(find.byTooltip('Refresh')).hitTestable();
-          if (inBody(find.text('followed.txt')).evaluate().isEmpty &&
-              refresh.evaluate().isNotEmpty) {
-            await tester.tap(refresh.first);
+          if (inBody(find.text('followed.txt')).evaluate().isEmpty) {
+            await _gitMenu(tester, 'Refresh');
             await tester.pump(const Duration(seconds: 1));
           }
           return inBody(find.text('followed.txt')).evaluate().isNotEmpty;
@@ -9808,7 +9828,7 @@ touch '${done.path}'
 
       // Clean, a confirmed switch goes through.
       await adeSh('cd $adeAlpha && git checkout -- base.txt');
-      await tester.tap(inBody(find.byTooltip('Refresh')).first);
+      await _gitMenu(tester, 'Refresh');
       await _until(
         tester,
         () => inBody(find.text('base.txt')).evaluate().isEmpty,
@@ -9839,7 +9859,9 @@ touch '${done.path}'
         await tester.pump(const Duration(milliseconds: 600));
       }
 
-      // History of another branch, and from there the switch to it.
+      // History, which the menu turns on: another branch's, and from there the
+      // switch to it.
+      await _gitMenu(tester, 'History');
       await choose(find.bySemanticsLabel('History of e2e-other'), 'main');
       await tester.tap(inBody(find.text('Switch to main')));
       await _until(
@@ -9898,7 +9920,7 @@ touch '${done.path}'
       );
 
       await adeSh('cd $adeAlpha && echo two > base.txt && echo new > new.txt');
-      await tester.tap(inBody(find.byTooltip('Refresh')).first);
+      await _gitMenu(tester, 'Refresh');
       await _until(
         tester,
         () => inBody(find.text('new.txt')).evaluate().isNotEmpty,
@@ -9907,7 +9929,7 @@ touch '${done.path}'
       await tester.tap(inBody(find.byTooltip('Stage All')));
       await _until(
         tester,
-        () => inBody(find.text('Staged (2)')).evaluate().isNotEmpty,
+        () => inBody(find.text('Staged Changes (2)')).evaluate().isNotEmpty,
         'both staged',
       );
       expect(
@@ -9995,13 +10017,13 @@ touch '${done.path}'
       await _until(tester, () => mode.evaluate().isNotEmpty, "a phone's bar");
       await tester.tap(mode);
       await tester.pump(const Duration(milliseconds: 600));
-      await tester.tap(inBody(find.byTooltip('Refresh')).first);
+      await _gitMenu(tester, 'Refresh');
       await _until(
         tester,
         () => inBody(find.text('CHANGES (1)')).evaluate().isNotEmpty,
         "the phone's headings, with the new file",
       );
-      expect(inBody(find.text('STAGED (2)')), findsOneWidget);
+      expect(inBody(find.text('STAGED CHANGES (2)')), findsOneWidget);
       await tester.tap(inBody(find.text('wide.txt')));
       final long = find.textContaining('x' * 200, findRichText: true);
       await _until(tester, () => long.evaluate().isNotEmpty, 'the new file');
