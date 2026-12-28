@@ -71,6 +71,7 @@ import 'package:sshbox/src/ui/file_browser_page.dart' show FileBrowserPage;
 import 'package:sshbox/src/ui/git_page.dart' show GitPage;
 import 'package:sshbox/src/ui/pane_chrome.dart' show PaneChrome;
 import 'package:sshbox/src/files/html_site.dart' show HtmlSite;
+import 'package:sshbox/src/ui/v2/right_panel.dart';
 import 'package:sshbox/src/ui/v2/home_mode.dart' show HomeMode;
 import 'package:sshbox/src/ui/v2/home_store.dart' show HomeStore;
 import 'package:sshbox/src/ui/v2/machine_picker.dart';
@@ -1237,9 +1238,8 @@ bool get _signInHasTerminal => find.byType(TerminalView).evaluate().isNotEmpty;
 
 /// Opens the Git panel from a Local shell and picks [repo] in it.
 Future<void> _gitPanelOn(WidgetTester tester, Directory repo) async {
-  // The key bar's own Git button: v2's sidebar has one of that name too, in
-  // its mode bar. A Local shell has no host in the sidebar, so the key bar's
-  // opens the Git panel as a tab, as it did.
+  // The key bar's own Git button. A Local shell has no host in the sidebar, so
+  // it opens the Git panel as a tab, as it did.
   await tapShellAction(tester, 'Git');
   await _pickRepo(tester, repo);
 }
@@ -4812,7 +4812,8 @@ touch '${done.path}'
       // And the panel's: one a test left expanded narrows the conversation
       // for every test after it.
       if (key.startsWith('sshbox.agent.scroll.') ||
-          key.startsWith('sshbox.agent.panel.')) {
+          key.startsWith('sshbox.agent.panel.') ||
+          key.startsWith('sshbox.v2.panel.')) {
         await prefs.remove(key);
       }
     }
@@ -8542,11 +8543,12 @@ touch '${done.path}'
       final back = inBody(find.byTooltip('Back to the previous folder'));
       final path = inBody(find.byKey(const ValueKey('files-path')));
       Future<void> open() async {
-        await tester.tap(find.byTooltip('Files'));
+        await openShellPanel(tester, 'Files');
         var connecting = false;
         await _until(
           tester,
           () async {
+            await pickShellPanelTab(tester, 'Files');
             // Awaited, and only what a tap can reach: a tap left running
             // meets the next pump, and one at a button still covered says
             // so in the log on every turn.
@@ -8730,11 +8732,12 @@ touch '${done.path}'
       );
 
       // The wide window reads the workspace, and opens a shell in sub.
-      await tester.tap(find.byTooltip('Files'));
+      await openShellPanel(tester, 'Files');
       var connecting = false;
       await _until(
         tester,
         () async {
+          await pickShellPanelTab(tester, 'Files');
           final trust = _label('Trust & connect').hitTestable();
           final create = find
               .descendant(of: files, matching: _label('Create a workspace'))
@@ -8811,8 +8814,9 @@ touch '${done.path}'
     },
   );
 
-  // A host whose jeansh-agent holds no workspace: the sidebar says so, wide
-  // and narrow, and its button makes the first one on the host.
+  // A host whose jeansh-agent holds no workspace: Files says so, in the right
+  // panel of a wide window and on its own screen in a narrow one, and its
+  // button makes the first one on the host.
   _test(
     'agent mode: the sidebar says a host has no workspace and makes one, in a '
     'wide window and a narrow one',
@@ -8844,10 +8848,11 @@ touch '${done.path}'
       // the button does, and asks for one. Asked once, and cancelled.
       var asked = false;
       var shown = false;
-      await tester.tap(find.byTooltip('Files'));
+      await openShellPanel(tester, 'Files');
       await _until(
         tester,
         () async {
+          await pickShellPanelTab(tester, 'Files');
           final trust = _label('Trust & connect').hitTestable();
           if (trust.evaluate().isNotEmpty) {
             await tester.tap(trust.first);
@@ -8872,17 +8877,19 @@ touch '${done.path}'
           }
           return shown && title.evaluate().isNotEmpty;
         },
-        'the sidebar Files saying the host has no workspace',
+        'the panel\'s Files saying the host has no workspace',
         timeout: const Duration(seconds: 70),
       );
       await tester.pump(const Duration(milliseconds: 600));
       // Beside the sidebar the field names the host, with no workspace.
       expect(_place(adeLabel, null), findsOneWidget);
       expect(detail, findsOneWidget);
+      final panel = find.byKey(RightPanel.panelKey);
+      expect(find.descendant(of: panel, matching: title), findsOneWidget);
       expect(
-        tester.getTopLeft(title).dx,
+        tester.getTopLeft(title).dx - tester.getTopLeft(panel).dx,
         lessThan(40),
-        reason: 'a wide window says it at the sidebar\'s left',
+        reason: 'a wide window says it at the right panel\'s left',
       );
 
       tester.view.physicalSize = const Size(420, 900);
@@ -9102,21 +9109,7 @@ touch '${done.path}'
 
       final body = find.byKey(const ValueKey('git-body'));
       Finder inBody(Finder f) => find.descendant(of: body, matching: f);
-      // The key bar has a Git button too: this is the sidebar's.
-      final keyBar = find
-          .descendant(
-            of: find.byType(TerminalKeyBar),
-            matching: find.byTooltip('Git'),
-          )
-          .evaluate()
-          .toSet();
-      await tester.tap(
-        find.byElementPredicate(
-          (e) =>
-              !keyBar.contains(e) &&
-              find.byTooltip('Git').evaluate().contains(e),
-        ),
-      );
+      await openShellPanel(tester, 'Git');
       await _until(
         tester,
         () async {
@@ -9126,6 +9119,8 @@ touch '${done.path}'
             await tester.tap(no.first);
             return false;
           }
+          // The question may have come up before the Git tab was tapped.
+          await pickShellPanelTab(tester, 'Git');
           // Read before the cd had run, so asked again.
           if (inBody(find.text('followed.txt')).evaluate().isEmpty) {
             await _gitMenu(tester, 'Refresh');
@@ -9193,21 +9188,7 @@ touch '${done.path}'
       Finder drawn(String folder) => find.byWidgetPredicate(
         (w) => w is SidebarRow && w.label == folder && w.selected,
       );
-      // The key bar has a files button too: this is the sidebar's.
-      final keyBar = find
-          .descendant(
-            of: find.byType(TerminalKeyBar),
-            matching: find.byTooltip('Files'),
-          )
-          .evaluate()
-          .toSet();
-      await tester.tap(
-        find.byElementPredicate(
-          (e) =>
-              !keyBar.contains(e) &&
-              find.byTooltip('Files').evaluate().contains(e),
-        ),
-      );
+      await openShellPanel(tester, 'Files');
       // Reads again until the tree shows [file]: the first read may have run
       // before the cd had.
       var asked = false;
@@ -9221,6 +9202,7 @@ touch '${done.path}'
             await tester.tap(no.first);
             return false;
           }
+          await pickShellPanelTab(tester, 'Files');
           if (inBody(find.text(file)).evaluate().isNotEmpty) return true;
           final refresh = inBody(find.byTooltip('Refresh')).hitTestable();
           if (refresh.evaluate().isNotEmpty) {
@@ -9288,38 +9270,26 @@ touch '${done.path}'
       expect(find.text('Create a workspace on this machine.'), findsOneWidget);
 
       final files = find.byKey(const ValueKey('files-body'));
-      await tester.tap(find.byTooltip('Files').hitTestable().first);
-      await _until(
-        tester,
-        () => find
+      await openShellPanel(tester, 'Files');
+      await _until(tester, () async {
+        await pickShellPanelTab(tester, 'Files');
+        return find
             .descendant(of: files, matching: find.text('here.txt'))
             .evaluate()
-            .isNotEmpty,
-        "the Local shell's folder in Files",
-      );
+            .isNotEmpty;
+      }, "the Local shell's folder in Files");
 
       final git = find.byKey(const ValueKey('git-body'));
-      // The key bar has a Git button too: this is the sidebar's.
-      final keyBar = find
-          .descendant(
-            of: find.byType(TerminalKeyBar),
-            matching: find.byTooltip('Git'),
-          )
-          .evaluate()
-          .toSet();
-      await tester.tap(
-        find.byElementPredicate(
-          (e) =>
-              !keyBar.contains(e) &&
-              find.byTooltip('Git').evaluate().contains(e),
-        ),
-      );
+      await openShellPanel(tester, 'Git');
       await _until(
         tester,
-        () => find
-            .descendant(of: git, matching: find.text('here.txt'))
-            .evaluate()
-            .isNotEmpty,
+        () async {
+          await pickShellPanelTab(tester, 'Git');
+          return find
+              .descendant(of: git, matching: find.text('here.txt'))
+              .evaluate()
+              .isNotEmpty;
+        },
         "the folder's repository in Git",
         timeout: const Duration(seconds: 40),
       );
@@ -9719,10 +9689,11 @@ touch '${done.path}'
 
       final body = find.byKey(const ValueKey('git-body'));
       Finder inBody(Finder f) => find.descendant(of: body, matching: f);
-      await tester.tap(find.byTooltip('Git'));
+      await openShellPanel(tester, 'Git');
       await _until(
         tester,
-        () {
+        () async {
+          await pickShellPanelTab(tester, 'Git');
           // The mode connects the sidebar by itself, which is not up after a
           // start: a host key to trust the first time, and never the empty
           // state that offers to create a workspace the host has.
@@ -9761,6 +9732,9 @@ touch '${done.path}'
         () => before.evaluate().isNotEmpty && after.evaluate().isNotEmpty,
         'the diff in a tab',
       );
+      // The panel takes a third of the page: shut, the diff has a wide one.
+      await tester.tap(find.byTooltip(RightPanelButton.shut));
+      await tester.pump(const Duration(milliseconds: 600));
       expect(
         tester.getSize(find.byType(GitDiffPage)).width,
         greaterThanOrEqualTo(900),
@@ -9781,6 +9755,8 @@ touch '${done.path}'
         lessThan(tester.getCenter(after.first).dx),
         reason: 'the old line is not on the left',
       );
+      await openShellPanel(tester, 'Git');
+      await tester.pump(const Duration(milliseconds: 600));
 
       Future<void> pickOther() async {
         await tester.tap(find.bySemanticsLabel('Branch main'));
@@ -26071,10 +26047,7 @@ sequenceDiagram
       final id = 'agent:${strip.sessions.agentTabs.single.id}';
       final before = ui.PlatformDispatcher.instance.views.length;
       // The new window opens under the X pointer: see the function's doc.
-      hearOnlyFirstWindow(
-        ui.PlatformDispatcher.instance,
-        tester.view.viewId,
-      );
+      hearOnlyFirstWindow(ui.PlatformDispatcher.instance, tester.view.viewId);
       strip.controller!
           .menuOf(id)
           .firstWhere((e) => e.$1 == 'Open in new window')

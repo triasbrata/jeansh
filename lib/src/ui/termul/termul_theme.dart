@@ -98,6 +98,23 @@ abstract final class TermulButtons {
     border: Colors.transparent,
   );
 
+  /// The accent's wash under the accent's ink: the design's "Soft" button,
+  /// such as the panel tab showing.
+  static TermulButtonColors soft(TermulPalette p) {
+    final hover = Color.alphaBlend(
+      p.accent.withValues(alpha: .08),
+      p.selection,
+    );
+    return (
+      fill: p.selection,
+      hover: hover,
+      pressed: Color.alphaBlend(p.accent.withValues(alpha: .08), hover),
+      ink: p.accent,
+      hoverInk: p.accent,
+      border: Colors.transparent,
+    );
+  }
+
   /// A bare button in the accent, as the changes bar draws Discard and
   /// Preview.
   static TermulButtonColors link(TermulPalette p) => (

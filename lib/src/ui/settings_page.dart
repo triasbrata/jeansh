@@ -1738,17 +1738,20 @@ class _DesignLanguages extends StatelessWidget {
       for (final (name, line, built) in _languages)
         _DesignCard(name: name, line: line, built: built),
     ];
-    if (!wide) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 8,
-        children: cards,
-      );
-    }
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      spacing: 16,
-      children: [for (final card in cards) Expanded(child: card)],
+    // A page beside the right panel can be wide and still have no room for
+    // the cards side by side.
+    return LayoutBuilder(
+      builder: (context, box) => !wide || box.maxWidth < 300
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 8,
+              children: cards,
+            )
+          : Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 16,
+              children: [for (final card in cards) Expanded(child: card)],
+            ),
     );
   }
 }

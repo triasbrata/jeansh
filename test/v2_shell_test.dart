@@ -1084,23 +1084,22 @@ void main() {
     expect(rig.sessions.tabOrder.last, 'db:mine-db');
   });
 
-  testWidgets('the four modes swap the body; the rail keeps them, and a mode '
-      'tapped there opens the sidebar again', (tester) async {
+  testWidgets('Home and Database swap the body; the rail keeps them, and a '
+      'mode tapped there opens the sidebar again', (tester) async {
     await _open(tester);
+    expect(_named('Files'), findsNothing);
+    expect(_named('Git'), findsNothing);
     await _tap(tester, _named('Database'));
     expect(find.byKey(DatabaseModeBody.bodyKey), findsOneWidget);
     expect(_inSidebar('Hosts'), findsNothing);
-    await _tap(tester, _named('Git'));
-    expect(find.byKey(GitModeBody.bodyKey), findsOneWidget);
 
     await _tap(tester, _named('Hide sidebar'));
-    expect(find.byKey(GitModeBody.bodyKey), findsNothing);
+    expect(find.byKey(DatabaseModeBody.bodyKey), findsNothing);
     expect(_named('Show sidebar'), findsOneWidget);
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getBool(V2Shell.collapsedKey), isTrue);
 
-    await _tap(tester, _named('Files'));
-    expect(find.byKey(FilesModeBody.bodyKey), findsOneWidget);
+    await _tap(tester, _named('Home').first);
     expect(prefs.getBool(V2Shell.collapsedKey), isFalse);
   });
 

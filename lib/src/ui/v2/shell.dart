@@ -46,6 +46,7 @@ import 'machine_picker.dart';
 import 'palette.dart';
 import 'phone_chrome.dart';
 import 'profile_bar.dart';
+import 'right_panel.dart';
 import 'shell_scope.dart';
 import 'sidebar_mode.dart';
 import 'update_popover.dart';
@@ -60,10 +61,10 @@ class V2ShellController {
   /// ⌘O: the machine and workspace picker. False where there is no sidebar.
   bool openPicker() => _state?._pick() ?? false;
 
-  /// ⌘⇧F: the Files mode and its search. False where there is no sidebar.
+  /// ⌘⇧F: Files and its search. False where there is no sidebar.
   bool searchFiles() => _state?._searchFiles() ?? false;
 
-  /// An agent's "Open in Git": the Git mode on that project of that host, with
+  /// An agent's "Open in Git": Git on that project of that host, with
   /// [file]'s diff. False where it could not be shown.
   Future<bool> openGit(
     String hostId,
@@ -196,6 +197,24 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   }
 
   SidebarMode _mode = SidebarMode.home;
+
+  /// Beside the tabs Files and Git are the right panel's, not the sidebar's.
+  static final _sideModes = [
+    for (final mode in SidebarMode.values)
+      if (_panelTab(mode) == null) mode,
+  ];
+
+  static RightPanelTab? _panelTab(SidebarMode mode) => switch (mode) {
+    SidebarMode.files => RightPanelTab.files,
+    SidebarMode.git => RightPanelTab.git,
+    _ => null,
+  };
+
+  /// The sidebar's mode: a narrow window's Files or Git screen is Home there.
+  SidebarMode get _sideMode =>
+      _panelTab(_mode) == null ? _mode : SidebarMode.home;
+
+  final _right = RightPanelController();
   bool _collapsed = false;
   bool _beside = false;
 
@@ -295,6 +314,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     widget.repository.changes.addListener(_loadHosts);
     _loadHosts();
     _loadCollapsed();
+    unawaited(_right.load());
   }
 
   @override
@@ -311,6 +331,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     for (final body in _bodies.values) {
       body.dispose();
     }
+    _right.dispose();
     super.dispose();
   }
 
@@ -342,6 +363,8 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     final now = _activeTab();
     final before = _seen;
     if (now == before && !asked) return;
+    // What was opened is under a panel that is over the card.
+    _right.dismissOver();
     final open = {for (final tab in shellTabs(widget.sessions)) tab.id};
     final known = _known;
     _known = open;
@@ -463,7 +486,11 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   }
 
   /// Shows [mode]'s body, opening the sidebar for it when it is a rail.
+  /// Beside the tabs, Files and Git open the right panel instead.
   void _show(SidebarMode mode) {
+    if (_beside) {
+      if (_panelTab(mode) case final tab?) return _right.show(tab);
+    }
     setState(() {
       _mode = mode;
       _tabsShown = false;
@@ -474,7 +501,17 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
 
   bool _searchFiles() {
     _show(SidebarMode.files);
-    _bodies[SidebarMode.files]!.search();
+    final files = _bodies[SidebarMode.files]!;
+    if (_beside) {
+      // Its box can take the keys once the panel shows it.
+      WidgetsBinding.instance
+        ..addPostFrameCallback((_) {
+          if (mounted) files.search();
+        })
+        ..scheduleFrame();
+    } else {
+      files.search();
+    }
     return true;
   }
 
@@ -490,7 +527,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     home
       ..pickWorkspace(workspaceId)
       ..openProject(projectId);
-    // The mode says for itself what it cannot read.
+    // Git says for itself what it cannot read.
     _show(SidebarMode.git);
     final project = home.project;
     if (project?.id != projectId) return false;
@@ -501,7 +538,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     return true;
   }
 
-  /// A terminal's Git button: the Git mode, when what it shows is that
+  /// A terminal's Git button: the panel's Git, when what it shows is that
   /// terminal's host. The host picked in the sidebar is never switched.
   bool _showGit(String hostId) {
     final home = widget.home;
@@ -788,7 +825,9 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
             for (final mode in SidebarMode.values)
               (
                 label: '${mode.label} mode',
-                detail: 'sidebar',
+                detail: _beside && _panelTab(mode) != null
+                    ? 'panel'
+                    : 'sidebar',
                 icon: mode.icon,
                 run: () => _show(mode),
               ),
@@ -1013,6 +1052,10 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                       showGit: _showGit,
                       showFolder: _showFolder,
                       openPalette: beside ? _palette : null,
+                      besidePages: beside ? _besidePages : null,
+                      panelButton: beside
+                          ? RightPanelButton(controller: _right)
+                          : null,
                       toModes: _showModes,
                       child: widget.child,
                     ),
@@ -1106,7 +1149,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   );
 
   Widget _modeBody(BuildContext context, {bool phone = false}) =>
-      _mode == SidebarMode.home
+      (phone ? _mode : _sideMode) == SidebarMode.home
       ? ListenableBuilder(
           listenable: Listenable.merge([
             widget.sessions,
@@ -1124,7 +1167,21 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
             listShells: phone,
           ),
         )
-      : _bodies[_mode]!.build(context);
+      : _bodies[phone ? _mode : _sideMode]!.build(context);
+
+  /// The right panel beside the pages: [FilesModeBody] and [GitModeBody], the
+  /// sidebar's own, on its host, workspace and project.
+  Widget _besidePages(Widget pages) => RightPanelFrame(
+    controller: _right,
+    pages: pages,
+    panel: (context) => RightPanel(
+      tab: _right.tab,
+      changes: (_bodies[SidebarMode.git]! as GitModeBody).changes,
+      onTab: _right.select,
+      files: _bodies[SidebarMode.files]!.build(context),
+      git: _bodies[SidebarMode.git]!.build(context),
+    ),
+  );
 
   /// The band beside the Mac's window buttons: it moves the window.
   Widget _band({required Widget child}) => SizedBox(
@@ -1344,13 +1401,13 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  for (final mode in SidebarMode.values)
+                  for (final mode in _sideModes)
                     Expanded(
                       child: _spot(
                         context,
                         icon: mode.icon,
                         tooltip: mode.label,
-                        on: mode == _mode,
+                        on: mode == _sideMode,
                         onPressed: () => _show(mode),
                       ),
                     ),
@@ -1440,12 +1497,12 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                             children: [
                               Column(
                                 children: [
-                                  for (final mode in SidebarMode.values)
+                                  for (final mode in _sideModes)
                                     _spot(
                                       context,
                                       icon: mode.icon,
                                       tooltip: mode.label,
-                                      on: mode == _mode,
+                                      on: mode == _sideMode,
                                       onPressed: () => _show(mode),
                                     ),
                                 ],

@@ -104,7 +104,12 @@ class TuiIconButton extends StatefulWidget {
     this.iconSize = TermulButtons.icon,
     this.data,
     this.color,
+    this.selected,
   });
+
+  /// Jeansh: whether what the button opens is showing: washed and inked in
+  /// the accent while it is. Null for a button that opens nothing.
+  final bool? selected;
 
   /// Mono glyph or short mark (`×`, `⚙`, `＋`, …).
   final String icon;
@@ -133,49 +138,63 @@ class _TuiIconButtonState extends State<TuiIconButton> {
     final side =
         widget.size ??
         (isDesktop ? TermulButtons.square : TermulButtons.phoneSquare);
-    final ink = widget.color ?? (enabled && _hover ? p.text : p.muted);
+    final on = widget.selected ?? false;
+    final ink =
+        widget.color ??
+        (on ? p.accent : (enabled && _hover ? p.text : p.muted));
 
-    return TuiTooltip(
-      message: widget.tooltip,
-      child: Semantics(
-        container: true,
-        button: true,
-        enabled: enabled,
-        label: widget.tooltip,
-        child: InkWell(
-          onTap: widget.onPressed,
-          onHover: (hover) => setState(() => _hover = hover),
-          hoverColor: TermulButtons.iconHover(p),
-          highlightColor: TermulButtons.iconPressed(p),
-          borderRadius: TermulButtons.radius,
-          child: Opacity(
-            opacity: enabled ? 1 : TermulButtons.disabled,
-            child: SizedBox(
-              width: side,
-              height: side,
-              child: Center(
-                // A glyph, not words: a drag over the text beside it never
-                // takes it along.
-                child: ExcludeSemantics(
-                  child: SelectionContainer.disabled(
-                    child: widget.data != null
-                        ? Icon(widget.data, size: widget.iconSize, color: ink)
-                        : Text(
-                            widget.icon,
-                            style: TextStyle(
-                              fontFamily: TermulFonts.ui,
-                              fontSize: widget.iconSize,
-                              height: 1,
-                              color: ink,
-                            ),
+    final button = Semantics(
+      container: true,
+      button: true,
+      enabled: enabled,
+      selected: widget.selected,
+      label: widget.tooltip,
+      child: InkWell(
+        onTap: widget.onPressed,
+        onHover: (hover) => setState(() => _hover = hover),
+        hoverColor: TermulButtons.iconHover(p),
+        highlightColor: TermulButtons.iconPressed(p),
+        borderRadius: TermulButtons.radius,
+        child: Opacity(
+          opacity: enabled ? 1 : TermulButtons.disabled,
+          child: Ink(
+            width: side,
+            height: side,
+            decoration: BoxDecoration(
+              color: on ? p.selection : null,
+              borderRadius: TermulButtons.radius,
+            ),
+            child: Center(
+              // A glyph, not words: a drag over the text beside it never
+              // takes it along.
+              child: ExcludeSemantics(
+                child: SelectionContainer.disabled(
+                  child: widget.data != null
+                      ? Icon(widget.data, size: widget.iconSize, color: ink)
+                      : Text(
+                          widget.icon,
+                          style: TextStyle(
+                            fontFamily: TermulFonts.ui,
+                            fontSize: widget.iconSize,
+                            height: 1,
+                            color: ink,
                           ),
-                  ),
+                        ),
                 ),
               ),
             ),
           ),
         ),
       ),
+    );
+
+    return TuiTooltip(
+      message: widget.tooltip,
+      // A button with an open state inks on a surface of its own: the wash
+      // would be hidden under a bar that paints its background.
+      child: widget.selected == null
+          ? button
+          : Material(type: MaterialType.transparency, child: button),
     );
   }
 }

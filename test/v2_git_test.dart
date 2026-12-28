@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/agent/agent_install.dart';
+import 'package:sshbox/src/agent/agent_layout.dart';
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/data/secret_store.dart';
@@ -36,6 +37,7 @@ import 'package:sshbox/src/ui/v2/git_mode.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
 import 'package:sshbox/src/ui/v2/machine_picker.dart';
 import 'package:sshbox/src/ui/v2/palette.dart';
+import 'package:sshbox/src/ui/v2/right_panel.dart';
 import 'package:sshbox/src/ui/v2/home_mode.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
@@ -619,7 +621,11 @@ Future<_Rig> _open(
   tester.view.physicalSize = const Size(1200, 1100);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  SharedPreferences.setMockInitialValues({'sshbox.telemetry.notice': true});
+  // The panel opens on Git, so that Files reads nothing a test did not ask.
+  SharedPreferences.setMockInitialValues({
+    'sshbox.telemetry.notice': true,
+    RightPanelController.tabKey: 'git',
+  });
   // A host that has had jeansh-agent put on it, as one in use.
   await agentConsent.load();
   await agentConsent.record('mine', '1.2.3');
@@ -644,9 +650,25 @@ Future<_Rig> _open(
     // Home's button connects and reads the workspace.
     await _tap(tester, find.text('Create a workspace'));
   }
-  await _tap(tester, _named('Git').first);
+  await _side(tester, 'Git');
   await _settle(tester);
   return rig;
+}
+
+Finder _inPanel(Finder matching) =>
+    find.descendant(of: find.byKey(RightPanel.panelKey), matching: matching);
+
+Finder _inGit(Finder matching) =>
+    find.descendant(of: find.byKey(GitModeBody.bodyKey), matching: matching);
+
+Finder _panelTab(String label) =>
+    find.descendant(of: find.byType(TuiPanelTabs), matching: _button(label));
+
+/// Opens the right panel, where it is shut, on [tab].
+Future<void> _side(WidgetTester tester, String tab) async {
+  final open = _named(RightPanelButton.open);
+  if (open.evaluate().isNotEmpty) await _tap(tester, open);
+  await _tap(tester, _panelTab(tab));
 }
 
 /// Takes the window down and lets go of the connection and its timer.
@@ -759,8 +781,8 @@ void main() {
   testWidgets('an agent’s Open in Git shows the mode on its project, with the '
       'file’s diff', (tester) async {
     final rig = await _open(tester, before: _changes);
-    // From another mode, as the agent's window leaves the tabs window.
-    await _tap(tester, _named('Home').first);
+    // From a shut panel, as the agent's window leaves the tabs window.
+    await _tap(tester, _named(RightPanelButton.shut));
     expect(find.byKey(GitModeBody.bodyKey).hitTestable(), findsNothing);
 
     Future<bool> ask(String project, String? file) async {
@@ -808,7 +830,7 @@ void main() {
 
     // Away and back.
     await _tap(tester, _named('Home').first);
-    await _tap(tester, _named('Git').first);
+    await _tap(tester, _panelTab('Git'));
     expect(find.text('Add a limiter'), findsOneWidget);
 
     shownToasts.clear();
@@ -1179,7 +1201,8 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.textContaining('is disconnected'), findsNothing);
+    // The sidebar's own word of it aside.
+    expect(_inGit(find.textContaining('is disconnected')), findsNothing);
     expect(_row('limiter.go'), findsNothing);
 
     await _tap(tester, _named('Retry'));
@@ -1628,7 +1651,7 @@ void main() {
         },
         connect: connect,
       );
-      await _tap(tester, _named('Home').first);
+      await _tap(tester, _named(RightPanelButton.shut));
       final session = rig.sessions.open(
         on,
         transport: (_, _) => _Term(rig.host),
@@ -1651,8 +1674,8 @@ void main() {
       await _tap(tester, find.text('Git').last);
     }
 
-    testWidgets('shows the sidebar’s Git mode for the sidebar’s own host, a '
-        'railed sidebar opened, and opens no panel', (tester) async {
+    testWidgets('opens the panel on Git for the sidebar’s own host, the '
+        'sidebar left a rail, and no tab', (tester) async {
       final rig = await terminal(tester);
       expect(find.byKey(GitModeBody.bodyKey), findsNothing);
       await _tap(tester, _named('Hide sidebar'));
@@ -2064,7 +2087,7 @@ void main() {
       before: (host) => host.workspace(project: false),
     );
     expect(_in('Git shows the repository of a project.'), findsOneWidget);
-    await _tap(tester, _named('New project'));
+    await _tap(tester, _inPanel(_named('New project')));
     expect(find.text('New project'), findsWidgets);
     await _end(tester, rig);
 
@@ -2075,7 +2098,7 @@ void main() {
     await _end(tester, rig);
 
     rig = await _open(tester, before: (_) {}, connect: false);
-    expect(_named('Create a workspace'), findsOneWidget);
+    expect(_inPanel(_named('Create a workspace')), findsOneWidget);
     await _phone(tester);
     expect(
       _height(tester, _button('Create a workspace')),
@@ -2238,9 +2261,9 @@ void main() {
       await _fold(tester, 'web');
       expect(_row('edit mine.txt'), findsNothing);
 
-      await _tap(tester, _named('Home').first);
+      await _tap(tester, _named(RightPanelButton.shut));
       expect(find.byType(GitMode), findsNothing);
-      await _tap(tester, _named('Git').first);
+      await _side(tester, 'Git');
 
       expect(
         [
@@ -2715,7 +2738,7 @@ void main() {
 
   group('with no workspace, an open terminal', () {
     final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
-    final noWorkspace = find.text('No workspace yet');
+    final noWorkspace = _inPanel(find.text('No workspace yet'));
 
     /// A terminal of the host's, in [folder] under the sandbox.
     Future<(LiveSession, _Term)> shell(
@@ -2778,7 +2801,7 @@ void main() {
       rig.sessions.close(session.id);
       await _settle(tester);
       await _tap(tester, _named('Git mode'));
-      expect(noWorkspace, findsOneWidget);
+      expect(find.text('No workspace yet'), findsOneWidget);
       expect(await _read(tester, diff), 'Not connected.');
       await _end(tester, rig);
     }, variant: mac);
@@ -2876,7 +2899,7 @@ void main() {
 
   group('with no workspace, Files', () {
     final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
-    final noWorkspace = find.text('No workspace yet');
+    final noWorkspace = _inPanel(find.text('No workspace yet'));
 
     Finder files(String text) => find.descendant(
       of: find.byKey(FilesModeBody.bodyKey),
@@ -2904,7 +2927,7 @@ void main() {
       void Function(_Host host) before,
     ) async {
       final rig = await _open(tester, before: before, connect: false);
-      await _tap(tester, _named('Files').first);
+      await _tap(tester, _panelTab('Files'));
       return rig;
     }
 
@@ -2954,10 +2977,16 @@ void main() {
       await shell(tester, rig, 'web');
       expect(rig.connects, 1);
 
-      await tester.tap(_named('Files').first);
+      await tester.tap(_panelTab('Files'));
       await tester.pump();
       // Its workspaces may yet say the terminal is not what to show.
-      expect(find.byType(ShellFolder), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(FilesModeBody.bodyKey),
+          matching: find.byType(ShellFolder),
+        ),
+        findsNothing,
+      );
       await _settle(tester);
       expect(rig.connects, 2);
       expect(_row('page.ts'), findsOneWidget);
@@ -3013,8 +3042,8 @@ void main() {
       expect(_row('api'), findsNothing);
       // Another tab, another mode and back: it is still there.
       rig.sessions.select(null);
-      await _tap(tester, _named('Git').first);
-      await _tap(tester, _named('Files').first);
+      await _tap(tester, _panelTab('Git'));
+      await _tap(tester, _panelTab('Files'));
       expect(files('Could not read ~'), findsOneWidget);
 
       await _tap(tester, _named('Retry'));
@@ -3096,7 +3125,7 @@ void main() {
         connect: false,
         saved: (host) => mine.copyWith(fileRoot: host.path('api')),
       );
-      await _tap(tester, _named('Files').first);
+      await _tap(tester, _panelTab('Files'));
       final (_, term) = await shell(tester, rig, 'web');
 
       expect(files('~/web'), findsOneWidget);
@@ -3174,7 +3203,7 @@ void main() {
         holdConnect: true,
       );
       await shell(tester, rig, 'api');
-      await _tap(tester, _named('Files').first);
+      await _tap(tester, _panelTab('Files'));
       expect(_row('api'), findsNothing);
 
       rig.holdConnect!.complete();
@@ -3192,7 +3221,7 @@ void main() {
           host.workspace(project: false);
         },
       );
-      await _tap(tester, _named('Files').first);
+      await _tap(tester, _panelTab('Files'));
       // With no terminal, the workspace says it has none.
       expect(find.text('This workspace has no project.'), findsOneWidget);
       expect(_row('New project'), findsNothing);
@@ -3224,7 +3253,7 @@ void main() {
 
   group('This machine', () {
     final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
-    final noWorkspace = find.text('No workspace yet');
+    final noWorkspace = _inPanel(find.text('No workspace yet'));
 
     final closes = find.byWidgetPredicate(
       (w) => w is SidebarAction && w.tooltip.startsWith('Close '),
@@ -3262,8 +3291,8 @@ void main() {
         machine: true,
       );
       await _tap(tester, _named('Home').first);
-      // The sidebar's and the Hosts page's beside it.
-      expect(_button('Add host'), findsNWidgets(2));
+      // The sidebar's, the panel's and the Hosts page's between them.
+      expect(_button('Add host'), findsNWidgets(3));
       await shell(tester, rig, rig.host.path('api'));
 
       expect(find.text('This machine'), findsOneWidget);
@@ -3271,13 +3300,14 @@ void main() {
       expect(_button('Add host'), findsNothing);
       expect(find.text('TERMINALS'), findsOneWidget);
       expect(_inHome(rig.host.path('api')), findsOneWidget);
-      expect(noWorkspace, findsOneWidget);
+      // The sidebar's Home: the panel follows the shell's folder.
+      expect(find.text('No workspace yet'), findsOneWidget);
       expect(find.text('Create a workspace on this machine.'), findsOneWidget);
 
-      await _tap(tester, _named('Files').first);
+      await _tap(tester, _panelTab('Files'));
       expect(_row('limiter.go'), findsOneWidget);
       expect(noWorkspace, findsNothing);
-      await _tap(tester, _named('Git').first);
+      await _tap(tester, _panelTab('Git'));
       expect(_in('Git · api'), findsOneWidget);
       // A database needs no saved host: one with none is dialled from here.
       await _tap(tester, _named('Database').first);
@@ -3289,7 +3319,7 @@ void main() {
       await _tap(tester, _named('Home').first);
       await _tap(tester, closes.first);
       expect(find.text('TERMINALS'), findsNothing);
-      await _tap(tester, _named('Files').first);
+      await _tap(tester, _panelTab('Files'));
       expect(noWorkspace, findsOneWidget);
       await _end(tester, rig);
     }, variant: mac);
@@ -3343,9 +3373,9 @@ void main() {
       expect(rig.connects, before);
       expect(rig.home.otherHosts.map((h) => h.id), ['mine']);
       // Nor by showing Files.
-      await _tap(tester, _named('Files'));
+      await _tap(tester, _panelTab('Files'));
       expect(rig.connects, before);
-      expect(_button('Create a workspace'), findsOneWidget);
+      expect(_inPanel(_button('Create a workspace')), findsOneWidget);
       await _tap(tester, _named('Home').first);
 
       // A shell opened on a saved host takes the sidebar back; after that,
@@ -3368,7 +3398,7 @@ void main() {
 
       await _settle(tester);
       // The setup card asks first: nothing is connected until it is told to.
-      await _tap(tester, _button('Create a workspace'));
+      await _tap(tester, _inPanel(_button('Create a workspace')));
       expect(rig.connects, before);
       await _tap(tester, _button('Set up'));
       expect(rig.connects, before + 1);
@@ -3523,8 +3553,8 @@ void main() {
     final detail = find.text('Create a workspace on my box.');
 
     /// The button asks for the workspace's name, in the setup card.
-    Future<void> asks(WidgetTester tester) async {
-      await _tap(tester, _button('Create a workspace'));
+    Future<void> asks(WidgetTester tester, Finder button) async {
+      await _tap(tester, button);
       expect(find.text('Name your workspace'), findsOneWidget);
       await _tap(
         tester,
@@ -3537,16 +3567,27 @@ void main() {
         'naming the host alone', (tester) async {
       final rig = await _open(tester, before: (_) {}, connect: false);
       // Database needs no workspace: its connections alone.
+      await _tap(tester, _named(RightPanelButton.shut));
       await _tap(tester, _named('Database').first);
       expect(title, findsNothing);
       expect(_action('Add connection'), findsOneWidget);
-      for (final mode in ['Git', 'Files', 'Home']) {
-        await _tap(tester, _named(mode).first);
-        expect(_at('my box'), findsOneWidget, reason: mode);
-        expect(title, findsOneWidget, reason: mode);
-        expect(detail, findsOneWidget, reason: mode);
-        expect(tester.getTopLeft(title).dx, lessThan(40), reason: mode);
-        await asks(tester);
+      await _tap(tester, _named('Home').first);
+      expect(_at('my box'), findsOneWidget);
+      expect(title, findsOneWidget);
+      expect(detail, findsOneWidget);
+      expect(tester.getTopLeft(title).dx, lessThan(40));
+      await asks(tester, _button('Create a workspace'));
+      for (final tab in ['Git', 'Files']) {
+        await _side(tester, tab);
+        expect(_inPanel(title), findsOneWidget, reason: tab);
+        expect(_inPanel(detail), findsOneWidget, reason: tab);
+        final panel = tester.getTopLeft(find.byKey(RightPanel.panelKey));
+        expect(
+          tester.getTopLeft(_inPanel(title)).dx - panel.dx,
+          lessThan(40),
+          reason: tab,
+        );
+        await asks(tester, _inPanel(_button('Create a workspace')));
       }
       await _end(tester, rig);
     }, variant: mac);
@@ -3577,7 +3618,7 @@ void main() {
           // In the middle of the room under the switcher, not at its head.
           expect(tester.getTopLeft(title).dy, greaterThan(200), reason: mode);
         }
-        await asks(tester);
+        await asks(tester, _button('Create a workspace'));
       }
       await _end(tester, rig);
     }, variant: mac);
@@ -3591,10 +3632,10 @@ void main() {
         connect: false,
         reachable: false,
       );
-      await _tap(tester, _named('Files').first);
+      await _tap(tester, _panelTab('Files'));
       expect(_at('my box'), findsOneWidget);
-      expect(title, findsNothing);
-      expect(detail, findsOneWidget);
+      expect(_inPanel(title), findsNothing);
+      expect(_inPanel(detail), findsOneWidget);
       await _end(tester, rig);
     }, variant: mac);
 
@@ -3608,9 +3649,14 @@ void main() {
       );
       final add = find.text('Add a host, then create a workspace on it.');
       for (final mode in ['Git', 'Files']) {
-        await _tap(tester, _named(mode).first);
-        expect(add, findsOneWidget, reason: mode);
-        expect(tester.getTopLeft(title).dx, lessThan(40), reason: mode);
+        await _tap(tester, _panelTab(mode));
+        expect(_inPanel(add), findsOneWidget, reason: mode);
+        final panel = tester.getTopLeft(find.byKey(RightPanel.panelKey));
+        expect(
+          tester.getTopLeft(_inPanel(title)).dx - panel.dx,
+          lessThan(40),
+          reason: mode,
+        );
       }
       await _phone(tester);
       for (final mode in ['Git mode', 'Files mode']) {
@@ -3621,6 +3667,347 @@ void main() {
       }
       await _tap(tester, _button('Add host'));
       expect(find.byType(HostEditPage), findsOneWidget);
+      await _end(tester, rig);
+    }, variant: mac);
+  });
+
+  group('the right panel', () {
+    final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
+    setUp(agentLayout.reset);
+    tearDown(agentLayout.reset);
+
+    final panel = find.byKey(RightPanel.panelKey);
+    Finder show() => _named(RightPanelButton.open);
+    Finder hide() => _named(RightPanelButton.shut);
+    double wide(WidgetTester tester) => tester.getSize(panel).width;
+
+    Future<void> resize(WidgetTester tester, double width) async {
+      tester.view.physicalSize = Size(width, 1100);
+      await _settle(tester);
+    }
+
+    String? badge(WidgetTester tester) {
+      final found = find.descendant(
+        of: find.byType(TuiPanelTabs),
+        matching: find.byType(TuiCountBadge),
+      );
+      return found.evaluate().isEmpty
+          ? null
+          : '${tester.widget<TuiCountBadge>(found).count}';
+    }
+
+    /// A terminal tab of the host's, showing.
+    Future<LiveSession> terminal(WidgetTester tester, _Rig rig) async {
+      final session = rig.sessions.open(
+        mine,
+        transport: (_, _) => _Term(rig.host),
+      );
+      await tester.runAsync(() => session.connect(secrets: rig.secrets));
+      await _settle(tester);
+      return session;
+    }
+
+    testWidgets('the strip\'s button opens and shuts it, and the next window '
+        'finds it open, on its tab and as wide', (tester) async {
+      final rig = await _open(tester, before: _changes);
+      expect(panel, findsOneWidget);
+      expect(tester.getTopRight(panel).dx, closeTo(1192, 1));
+      expect(wide(tester), 336);
+
+      await _tap(tester, hide());
+      expect(panel, findsNothing);
+      await _tap(tester, show());
+      expect(find.byKey(GitModeBody.bodyKey), findsOneWidget);
+      await tester.drag(
+        find.byKey(TuiSidePanelFrame.gripKey),
+        const Offset(-40, 0),
+      );
+      await _settle(tester);
+
+      await tester.pumpWidget(const SizedBox());
+      await rig.show(tester);
+      await _settle(tester);
+      expect(wide(tester), 376);
+      expect(find.byKey(GitModeBody.bodyKey), findsOneWidget);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('is dragged no narrower than 280, and no wider than leaves '
+        'the card 480', (tester) async {
+      final rig = await _open(tester, before: _changes);
+      final grip = find.byKey(TuiSidePanelFrame.gripKey);
+
+      await tester.drag(grip, const Offset(600, 0));
+      await _settle(tester);
+      expect(wide(tester), 280);
+      await tester.drag(grip, const Offset(-600, 0));
+      await _settle(tester);
+      // The card is 1200 less the sidebar's 256 and its own inset of 8.
+      expect(wide(tester), 1200 - 256 - 8 - 480);
+
+      // A smaller card takes the room from the panel, not from the page.
+      await resize(tester, 1080);
+      expect(wide(tester), 1080 - 256 - 8 - 480);
+      await resize(tester, 1200);
+      expect(wide(tester), 1200 - 256 - 8 - 480);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('Git\'s tab counts the files changed, none saying nothing', (
+      tester,
+    ) async {
+      final rig = await _open(tester, before: _changes);
+      expect(badge(tester), '2');
+      // Counted while Files shows too.
+      await _tap(tester, _panelTab('Files'));
+      await tester.runAsync(
+        () async => rig.host.write('api/another.go', 'new\n'),
+      );
+      expect(badge(tester), '2');
+      await _tap(tester, _panelTab('Git'));
+      // Staging reads the status again.
+      await _stage(tester, 'limiter.go');
+      expect(badge(tester), '3');
+      await tester.runAsync(() async {
+        rig.host.git('api', ['add', '--all']);
+        rig.host.git('api', ['commit', '--quiet', '-m', 'all']);
+      });
+      rig.host.drop();
+      await _settle(tester);
+      rig.host.back();
+      await _settle(tester);
+      expect(badge(tester), null);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('counts every project of the workspace', (tester) async {
+      final rig = await _open(
+        tester,
+        before: (host) {
+          host.repository('api');
+          host.repository('web');
+          host.write('api/limiter.go', 'api\n');
+          host.write('web/limiter.go', 'web\n');
+          host.write('web/new.go', 'new\n');
+          host.projects({'api': '~/api', 'web': '~/web'});
+        },
+      );
+      expect(badge(tester), '3');
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('the palette\'s modes, a search in files and an agent\'s Open '
+        'in Git open it on their tab', (tester) async {
+      final rig = await _open(tester, before: _changes);
+      await _tap(tester, hide());
+      Future<void> pick(String text) async {
+        expect(rig.shell.openPalette(), isTrue);
+        await _settle(tester);
+        await tester.enterText(
+          find.descendant(
+            of: find.byKey(paletteKey),
+            matching: find.byType(TextField),
+          ),
+          text,
+        );
+        await _settle(tester);
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await _settle(tester);
+      }
+
+      await pick('Files mode');
+      expect(find.byKey(FilesModeBody.bodyKey), findsOneWidget);
+      await _tap(tester, hide());
+      await pick('Git mode');
+      expect(find.byKey(GitModeBody.bodyKey), findsOneWidget);
+      await _tap(tester, hide());
+
+      expect(rig.shell.searchFiles(), isTrue);
+      await _settle(tester);
+      expect(find.byKey(FilesModeBody.bodyKey), findsOneWidget);
+      final box = tester.widget<TextField>(
+        find.descendant(
+          of: find.byKey(FilesModeBody.bodyKey),
+          matching: find.byType(TextField),
+        ),
+      );
+      expect(box.focusNode!.hasFocus, isTrue);
+      await _tap(tester, hide());
+
+      rig.shell.openGit('mine', 'shop', 'api', 'limiter.go');
+      await _settle(tester);
+      expect(find.byKey(GitModeBody.bodyKey), findsOneWidget);
+      expect(rig.opened.single.title, contains('limiter.go'));
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('a change of tab keeps it built, with what was typed, folded '
+        'and scrolled', (tester) async {
+      final rig = await _open(
+        tester,
+        before: (host) {
+          _changes(host);
+          for (var i = 0; i < 80; i++) {
+            host.write('api/more_$i.go', '$i\n');
+          }
+        },
+      );
+      final one = await terminal(tester, rig);
+      final two = await terminal(tester, rig);
+      final message = find.descendant(
+        of: find.byKey(GitModeBody.bodyKey),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(message, 'half a message');
+      // In view already: scrolling to it would leave the list bouncing.
+      await tester.tap(_row('Staged Changes (1)'));
+      await _settle(tester);
+      expect(_row('limiter_test.go'), findsNothing);
+      final list = find
+          .descendant(
+            of: find.byKey(GitModeBody.bodyKey),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.drag(list, const Offset(0, -300));
+      await _settle(tester);
+      double scrolled() => tester.state<ScrollableState>(list).position.pixels;
+      final at = scrolled();
+      expect(at, greaterThan(0));
+      final state = tester.state(find.byType(GitMode));
+
+      rig.sessions.select(one.id);
+      await _settle(tester);
+      rig.sessions.select(two.id);
+      await _settle(tester);
+      expect(tester.state(find.byType(GitMode)), same(state));
+
+      // And to Files and back.
+      await _tap(tester, _panelTab('Files'));
+      await _tap(tester, _panelTab('Git'));
+      expect(tester.state(find.byType(GitMode)), same(state));
+      expect(scrolled(), at);
+      tester.state<ScrollableState>(list).position.jumpTo(0);
+      await tester.pump();
+      expect(
+        tester.widget<TextField>(message).controller!.text,
+        'half a message',
+      );
+      expect(_row('limiter_test.go'), findsNothing);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('with no room beside the page it opens over it, and only when '
+        'asked; with room again it is docked', (tester) async {
+      final rig = await _open(tester, before: _changes);
+      await tester.enterText(
+        find.descendant(
+          of: find.byKey(GitModeBody.bodyKey),
+          matching: find.byType(TextField),
+        ),
+        'half a message',
+      );
+      final state = tester.state(find.byType(GitMode));
+      final page = find.byType(TabsShell);
+      final scrim = find.byKey(TuiSidePanelFrame.scrimKey);
+
+      // Docked and no longer fitting: shut, to its button.
+      await resize(tester, 1000);
+      expect(panel, findsNothing);
+      expect(show(), findsOneWidget);
+      // With room it is back.
+      await resize(tester, 1200);
+      expect(panel, findsOneWidget);
+      expect(scrim, findsNothing);
+
+      await resize(tester, 1000);
+      await _tap(tester, show());
+      expect(panel, findsOneWidget);
+      expect(scrim, findsOneWidget);
+      expect(tester.getTopRight(panel).dx, closeTo(992, 1));
+      expect(tester.getSize(page).width, greaterThan(700));
+      await tester.tapAt(tester.getTopLeft(scrim) + const Offset(40, 200));
+      await _settle(tester);
+      expect(panel, findsNothing);
+
+      await _tap(tester, show());
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _settle(tester);
+      expect(panel, findsNothing);
+
+      // Over the page when the room comes: docked, as it was left.
+      await _tap(tester, show());
+      await resize(tester, 1200);
+      expect(scrim, findsNothing);
+      expect(panel, findsOneWidget);
+      expect(
+        tester.state(find.byType(GitMode)),
+        isNot(same(state)),
+        reason: 'it was shut in between',
+      );
+      expect(_in('half a message'), findsOneWidget, reason: 'text is kept');
+      final over = tester.state(find.byType(GitMode));
+      await resize(tester, 1000);
+      await _tap(tester, show());
+      await resize(tester, 1200);
+      expect(tester.state(find.byType(GitMode)), isNot(same(over)));
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('over the page or beside it, it is the same panel', (
+      tester,
+    ) async {
+      final rig = await _open(tester, before: _changes);
+      await resize(tester, 1000);
+      await _tap(tester, show());
+      final state = tester.state(find.byType(GitMode));
+
+      await resize(tester, 1200);
+
+      expect(tester.state(find.byType(GitMode)), same(state));
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('it and an agent\'s panel are never both open', (tester) async {
+      final rig = await _open(tester, before: _changes);
+      // Opening this one shut the agent's.
+      expect(agentLayout.panel, AgentPanelState.closed);
+
+      unawaited(agentLayout.setPanel(AgentPanelState.normal));
+      await _settle(tester);
+      expect(panel, findsNothing);
+      expect(agentLayout.panel, AgentPanelState.normal);
+
+      await _tap(tester, show());
+      expect(panel, findsOneWidget);
+      expect(agentLayout.panel, AgentPanelState.closed);
+
+      unawaited(agentLayout.setPanel(AgentPanelState.expanded));
+      await _settle(tester);
+      expect(panel, findsNothing);
+      // Its rail is not the panel: both stand.
+      await _tap(tester, show());
+      unawaited(agentLayout.setPanel(AgentPanelState.minimized));
+      await _settle(tester);
+      expect(panel, findsOneWidget);
+      await _end(tester, rig);
+    }, variant: mac);
+
+    testWidgets('the sidebar has Home and Database alone; a phone keeps Files '
+        'and Git as screens', (tester) async {
+      final rig = await _open(tester, before: _changes);
+      expect(_named('Git mode'), findsNothing);
+      expect(
+        find.byWidgetPredicate((w) => w is Tooltip && w.message == 'Files'),
+        findsNothing,
+      );
+      await _phone(tester);
+      expect(panel, findsNothing);
+      expect(show(), findsNothing);
+      expect(hide(), findsNothing);
+      expect(find.byKey(GitModeBody.bodyKey), findsOneWidget);
+      await _tap(tester, _named('Files mode'));
+      expect(find.byKey(FilesModeBody.bodyKey), findsOneWidget);
       await _end(tester, rig);
     }, variant: mac);
   });
