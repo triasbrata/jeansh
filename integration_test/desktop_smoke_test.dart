@@ -2874,9 +2874,11 @@ final _onePixelPng = base64.decode(
   'CB0C8AAAAASUVORK5CYII=',
 );
 
-/// A Mac's window made 1000 wide through System Events, as a hand would drag
+/// A Mac's window made 870 wide through System Events, as a hand would drag
 /// it, and put back to its own size when the test ends. The window opens 800
-/// wide, which is narrower than a layout that wants 840 dp.
+/// wide, which leaves the chat's page under the 760 dp its sessions want.
+/// Not 880 or more (V2Shell.roomyFrom): there the shell's full sidebar opens
+/// and the page is narrower than it was.
 Future<void> _macWidenWindow(WidgetTester tester) async {
   Future<String> mac(String command) async {
     final done = await Process.run('osascript', [
@@ -2889,11 +2891,11 @@ Future<void> _macWidenWindow(WidgetTester tester) async {
 
   final was = (await mac('get size of window 1')).split(RegExp(r',\s*'));
   addTearDown(() => mac('set size of window 1 to {${was[0]}, ${was[1]}}'));
-  await mac('set size of window 1 to {1000, 760}');
+  await mac('set size of window 1 to {870, 760}');
   await _until(
     tester,
-    () => tester.view.physicalSize.width / tester.view.devicePixelRatio >= 900,
-    'the window to be wider than 900 dp',
+    () => tester.view.physicalSize.width / tester.view.devicePixelRatio >= 860,
+    'the window to be 870 dp wide',
   );
   await tester.pump(const Duration(milliseconds: 500));
 }
@@ -3384,7 +3386,8 @@ touch '${done.path}'
     'a path with escaped or quoted spaces opens as one link, and no more',
     skip: Platform.isWindows ? _powershell : null,
     (tester) async {
-      final dir = _scratch();
+      // Short: the last line, path and command, has to stay on one row.
+      final dir = _shortScratch();
       final d = dir.path;
       File('$d/ini file(20).txt').writeAsStringSync('first\n');
       File('$d/other file.txt').writeAsStringSync('second\n');
@@ -17075,9 +17078,9 @@ touch '${done.path}'
       final list = find.byType(TuiChatSessionList);
 
       await _launch(tester);
-      // The sessions sit in a sidebar, and fold to a rail, from 840 dp wide.
-      // A Mac's window opens 800 wide (MainMenu.xib), where the chat has the
-      // drawer only; Linux's Xvfb window is 1280. So the Mac's is widened
+      // The sessions sit in a sidebar, and fold to a rail, from a 760 dp chat
+      // page. A Mac's window opens 800 wide (MainMenu.xib), where the chat has
+      // the drawer only; Linux's Xvfb window is 1280. So the Mac's is widened
       // for the test, as a person would drag it, and put back after.
       if (Platform.isMacOS) await _macWidenWindow(tester);
       await _localShell(tester);
@@ -20278,7 +20281,8 @@ touch '${done.path}'
         ? 'a Windows Local shell is PowerShell, which has no sh script'
         : null,
     (tester) async {
-      final dir = _scratch();
+      // Short: each refusal is looked for on one row, after the whole path.
+      final dir = _shortScratch();
       final file = File('${dir.path}/e2e-open.txt')
         ..writeAsStringSync('hello from jeansh\n');
       final folder = Directory('${dir.path}/a-folder')..createSync();
