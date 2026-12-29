@@ -15,6 +15,7 @@ import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/git/git_diff.dart';
 import 'package:sshbox/src/models/host_profile.dart';
+import 'package:sshbox/src/models/project_colour.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/title_bar.dart' show titleBar;
@@ -1969,7 +1970,15 @@ void main() {
         inStrip(find.byIcon(Icons.auto_awesome)),
       );
       expect(icon.size, 16);
-      expect(icon.color, picked ? palette.accent : palette.dim);
+      // Its project's colour, `api`'s by place, picked or not.
+      expect(
+        icon.color,
+        tuiProjectInk(
+          tester.element(find.byType(TabStrip)),
+          Color(ProjectColour.given.first),
+          on: picked ? palette.surface : palette.sidebar,
+        ),
+      );
       final box = inStrip(
         find.ancestor(of: find.text(name), matching: find.byType(Material)),
       ).first;
