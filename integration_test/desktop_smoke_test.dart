@@ -1743,6 +1743,9 @@ func post(_ type: CGEventType, _ button: CGMouseButton = .left) {
   let e = CGEvent(mouseEventSource: nil, mouseType: type,
                   mouseCursorPosition: at, mouseButton: button)!
   e.flags = flags
+  // As the hardware stamps a real one: a double-click is told from the
+  // presses' own times (#1088), and a made-up event may carry none.
+  e.timestamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
   if clickState > 0 {
     e.setIntegerValueField(.mouseEventClickState, value: clickState)
   }

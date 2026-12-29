@@ -3,7 +3,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/gestures.dart' show kDoubleTapSlop, kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 
 import '../../agent/agent_files.dart';
@@ -13,6 +12,7 @@ import '../../agent/agent_chat.dart';
 import '../../agent/agent_layout.dart';
 import '../../agent/agent_working.dart';
 import '../../files/file_browser.dart';
+import '../double_click.dart';
 import '../tui.dart';
 import 'sub_agent_view.dart';
 
@@ -158,27 +158,26 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
   final List<String> _subs = [];
   int _handled = 0;
 
-  /// The file row last clicked, until a second click can no longer follow: a
-  /// double-click opens the file as a tab. Watched here rather than by the row,
-  /// which the first click replaces with the peek.
-  ({String path, Offset at})? _clicked;
-  Timer? _clickTimer;
-  Offset _pressed = Offset.zero;
+  /// The last press, and the file row last clicked with the press that
+  /// clicked it: a second press there in time is a double-click, which opens
+  /// the file as a tab. Watched here rather than by the row, which the first
+  /// click replaces with the peek.
+  PointerDownEvent? _pressed;
+  ({String path, PointerDownEvent press})? _clicked;
 
   void _press(PointerDownEvent e) {
-    _pressed = e.position;
-    final c = _clicked;
-    if (c == null || (e.position - c.at).distance > kDoubleTapSlop) return;
-    _clickTimer?.cancel();
+    final last = _clicked;
     _clicked = null;
-    widget.onOpenFull(c.path, null);
+    _pressed = e;
+    if (last != null && isDoubleClick(last.press, e)) {
+      widget.onOpenFull(last.path, null);
+    }
   }
 
   void _clickFile(String path) {
     if (widget.details) return widget.onOpenFull(path, null);
-    _clickTimer?.cancel();
-    _clicked = (path: path, at: _pressed);
-    _clickTimer = Timer(kDoubleTapTimeout, () => _clicked = null);
+    if (_pressed case final press?) _clicked = (path: path, press: press);
+    _pressed = null;
     _openFile(path);
   }
 
@@ -209,7 +208,6 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
 
   @override
   void dispose() {
-    _clickTimer?.cancel();
     agentLayout.removeListener(_changed);
     widget.git?.removeListener(_changed);
     super.dispose();
