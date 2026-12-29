@@ -181,6 +181,24 @@ class FilesModeController extends ChangeNotifier {
   final nameText = TextEditingController();
   final contentText = TextEditingController();
 
+  /// The tree is folded under the workspace's name. Nothing else changes: what
+  /// is open, picked, scrolled to and on its way stays as it is.
+  bool get treeShut => _treeShut;
+  var _treeShut = false;
+
+  void toggleTree() {
+    _treeShut = !_treeShut;
+    _changed();
+  }
+
+  /// Opens the tree again, for something that is to be seen in it.
+  void openTree() {
+    if (_treeShut) toggleTree();
+  }
+
+  /// The sections shut under the tree, kept apart for each workspace.
+  final shutBelow = <String>{};
+
   /// The box's focus, which [searchContent] takes.
   final focus = FocusNode();
 
@@ -363,6 +381,7 @@ class FilesModeController extends ChangeNotifier {
   /// Opens the folders down to [path], a search result in the project [id],
   /// so the tree has it on show once the search is left, as v1's drawer did.
   Future<void> reveal(String path, String id) async {
+    openTree();
     final top = await folderOf(id);
     if (top == null || !RemotePath.isWithin(path, top)) return;
     _open.add(id);
@@ -395,6 +414,7 @@ class FilesModeController extends ChangeNotifier {
   /// Hangs the tree of project [id], which holds [folder], from it: read or
   /// not yet.
   Future<void> hangAt(String id, String folder) {
+    openTree();
     // Not selectProject: it reads the project's own root, which a read of
     // [folder] would then wait behind.
     final switched = id != _projectId;
@@ -1151,6 +1171,7 @@ class FilesModeController extends ChangeNotifier {
 
   /// ⌘⇧F: shows the content search and puts the caret in its box.
   void searchContent() {
+    openTree();
     if (_mode == FilesSearchMode.content) {
       _searchDropped();
     } else {

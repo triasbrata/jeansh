@@ -790,6 +790,21 @@ void main() {
       await tester.pump(const Duration(seconds: 6));
     });
 
+    testWidgets('into a folded tree opens it again', (tester) async {
+      useFakePicker().next = [PhoneFile('a.bin')];
+      final browser = _Browser()..hold = Completer();
+      final fixture = await _pump(tester, browser: browser);
+      await _tap(tester, find.bySemanticsLabel('Fold svc-auth'));
+      expect(_rowNamed('notes.txt'), findsNothing);
+
+      await _tap(tester, find.byTooltip('Tree actions'));
+      await _tap(tester, find.text('Upload here…'));
+
+      expect(fixture.controller.treeShut, isFalse);
+      expect(find.byTooltip('Cancel transfer'), findsOneWidget);
+      await _tap(tester, find.byTooltip('Cancel transfer'));
+    });
+
     testWidgets('an upload stopped with ✕ says nothing', (tester) async {
       useFakePicker().next = [PhoneFile('a.bin')];
       final browser = _Browser()..hold = Completer();
@@ -810,12 +825,12 @@ void main() {
 
       await _pick(tester, 'notes.txt', 'Download');
       expect(find.text('Downloading · 47%'), findsOneWidget);
-      expect(find.byType(SidebarRow), findsNWidgets(4));
+      expect(find.byType(SidebarRow), findsNWidgets(5));
 
       await _tap(tester, find.byTooltip('Cancel transfer'));
 
       expect(find.textContaining('Downloading'), findsNothing);
-      expect(find.byType(SidebarRow), findsNWidgets(3));
+      expect(find.byType(SidebarRow), findsNWidgets(4));
       expect(transfers.items.first.state, TransferState.cancelled);
     });
 
@@ -826,7 +841,7 @@ void main() {
       await _pick(tester, 'notes.txt', 'Download');
 
       expect(picker.saved?.name, 'notes.txt');
-      expect(find.byType(SidebarRow), findsNWidgets(3));
+      expect(find.byType(SidebarRow), findsNWidgets(4));
       await tester.pump(const Duration(seconds: 6));
     });
 
@@ -924,7 +939,7 @@ void main() {
 
       await _pick(tester, 'notes.txt', 'Download');
 
-      expect(find.byType(SidebarRow), findsNWidgets(3));
+      expect(find.byType(SidebarRow), findsNWidgets(4));
     });
 
     testWidgets('a zip says it is compressing first', (tester) async {
@@ -976,7 +991,7 @@ void main() {
       await _tap(tester, find.text('Download folder'));
 
       expect(dialog.directoryAsked, 1);
-      expect(find.byType(SidebarRow), findsNWidgets(3));
+      expect(find.byType(SidebarRow), findsNWidgets(4));
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   });
 
@@ -1526,7 +1541,11 @@ void main() {
       await tester.enterText(find.byType(TextField), 'first');
       await tester.pump(FilesModeController.debounce);
       await _frames(tester);
-      expect(height(tester, _rowNamed('svc-auth')), 44);
+      // The group's heading, not the head's row, which names the project too.
+      final group = find.byWidgetPredicate(
+        (w) => w is SidebarRow && w.label == 'svc-auth',
+      );
+      expect(height(tester, group), 44);
       expect(height(tester, _rowNamed('notes.txt')), greaterThanOrEqualTo(44));
     });
   });

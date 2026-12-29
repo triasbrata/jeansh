@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../chat/claude_chat.dart';
 
 /// Background work in an Agent mode conversation: shells started with
@@ -67,6 +69,12 @@ class BackgroundTask {
 
   /// Runs as part of the turn rather than in the background.
   bool foreground = false;
+
+  /// False where Claude said this sub-agent takes no SendMessage.
+  bool acceptsMessages = true;
+
+  /// The task of a workflow script, whose agents take none.
+  bool workflow = false;
   BgStatus status = BgStatus.running;
   DateTime? startedAt;
   DateTime? endedAt;
@@ -94,6 +102,19 @@ class BackgroundTask {
   bool get running => status == BgStatus.running;
   bool get isSubAgent => kind == BgKind.agent;
 
+  /// [at] is when a run of it started: the latest is the present one.
+  void since(DateTime? at) {
+    final was = startedAt;
+    if (at != null && (was == null || at.isAfter(was))) startedAt = at;
+  }
+
+  /// It runs again, whatever it had ended as.
+  void runAgain() {
+    status = BgStatus.running;
+    endedAt = null;
+    duration = null;
+  }
+
   /// How long it has run, or ran: Claude's own figure once it ended, else
   /// from its start to [now].
   Duration? elapsed(DateTime now) {
@@ -115,6 +136,111 @@ class BackgroundTask {
 /// screen; tab and newline stay.
 String stripControls(String s) =>
     s.replaceAll(RegExp(r'[\x00-\x08\x0b-\x1f\x7f-\x9f]'), '');
+
+/// [text] as both sides of a message to a sub-agent are compared: line ends and
+/// control characters are not the same on every way it travels.
+String normalTold(String text) =>
+    stripControls(text.replaceAll('\r\n', '\n')).trim();
+
+/// A SendMessage whose result says the message did not arrive.
+bool undelivered(ChatToolRun run) {
+  final text = (run.rawResult ?? run.result)?.trim() ?? '';
+  if (!text.startsWith('{')) return false;
+  try {
+    final v = jsonDecode(text);
+    return v is Map && v['success'] == false;
+  } on FormatException {
+    return false;
+  }
+}
+
+/// A sub-agent's conversation as its transcript was [read], with what only the
+/// [live] events have: the file is cut at the front and may be behind. What it
+/// was told that the transcript lacks goes after the last of its own that came
+/// before.
+List<ChatEntry> mergeSubHistory(List<ChatEntry> read, List<ChatEntry> live) {
+  bool told(ChatEntry e) => e is ChatSaid && e.mine;
+  bool same(ChatEntry a, ChatEntry b) => a is ChatToolRun && b is ChatToolRun
+      ? a.id == b.id
+      : a is ChatSaid && b is ChatSaid && a.mine == b.mine && a.text == b.text;
+  // A call that ended since the file was written keeps its result.
+  final ended = {
+    for (final e in live.whereType<ChatToolRun>())
+      if (e.done) e.id: e,
+  };
+  final own = [
+    for (final e in live)
+      if (!told(e)) e,
+  ];
+  // The most both have in the same order, each entry once: a text said twice
+  // is two entries. most[i][j] counts it from read[i] and own[j] on.
+  final most = List.generate(
+    read.length + 1,
+    (_) => List.filled(own.length + 1, 0),
+  );
+  for (var i = read.length - 1; i >= 0; i--) {
+    for (var j = own.length - 1; j >= 0; j--) {
+      most[i][j] = same(read[i], own[j])
+          ? most[i + 1][j + 1] + 1
+          : most[i + 1][j] > most[i][j + 1]
+          ? most[i + 1][j]
+          : most[i][j + 1];
+    }
+  }
+  final pairs = <int, int>{};
+  for (var i = 0, j = 0; i < read.length && j < own.length;) {
+    if (same(read[i], own[j])) {
+      pairs[i++] = j++;
+    } else if (most[i + 1][j] >= most[i][j + 1]) {
+      i++;
+    } else {
+      j++;
+    }
+  }
+  final out = <ChatEntry>[];
+  // The entry of [out] that stands for each of [own].
+  final kept = Map<ChatEntry, ChatEntry>.identity();
+  var next = 0;
+  void ownUpTo(int end) {
+    for (; next < end; next++) {
+      out.add(kept[own[next]] = own[next]);
+    }
+  }
+
+  // What came before the first line the file still has.
+  if (pairs.isNotEmpty) ownUpTo(pairs.values.first);
+  for (var i = 0; i < read.length; i++) {
+    final e = read[i];
+    final j = pairs[i];
+    if (j != null) ownUpTo(j);
+    out.add(e is ChatToolRun && !e.done ? ended[e.id] ?? e : e);
+    if (j != null) {
+      kept[own[j]] = out.last;
+      next = j + 1;
+    }
+  }
+  ownUpTo(own.length);
+  final have = [
+    for (final e in out)
+      if (told(e)) normalTold((e as ChatSaid).text),
+  ];
+  ChatEntry? before;
+  // Where the last one went, so two after one entry keep their order.
+  var from = 0;
+  for (final e in live) {
+    if (!told(e)) {
+      before = e;
+      continue;
+    }
+    if (have.remove(normalTold((e as ChatSaid).text))) continue;
+    final after = before == null ? null : kept[before];
+    var at = after == null ? 0 : out.indexWhere((o) => identical(o, after)) + 1;
+    if (at < from) at = from;
+    out.insert(at, e);
+    from = at + 1;
+  }
+  return out;
+}
 
 /// The text of a tool result's content, which is a string or a list of
 /// blocks, cut at 4000 characters.
@@ -236,7 +362,13 @@ class BackgroundTasks {
 
   void _fill(BackgroundTask t, Map<String, dynamic> ev) {
     final tool = _id(ev['tool_use_id']);
-    if (tool != null) t.toolUseId = tool;
+    // A sub-agent started again is reported under the SendMessage call, and
+    // speaks under its Agent call still: the first one stays.
+    if (tool != null && (t.toolUseId == null || !t.isSubAgent)) {
+      t.toolUseId = tool;
+    }
+    if (ev['accepts_messages'] == false) t.acceptsMessages = false;
+    if (ev['task_type'] == 'local_workflow') t.workflow = true;
     final desc = BackgroundTask.text(ev['description'], 300);
     if (desc.isNotEmpty) t.description = desc;
     final sub = BackgroundTask.text(ev['subagent_type'], 60);
@@ -245,7 +377,7 @@ class BackgroundTasks {
     if (parent != null) t.parentTaskId = parent;
     if (ev['owned_by_subagent'] == true) t.ownedBySubagent = true;
     if (ev['is_backgrounded'] == false) t.foreground = true;
-    t.startedAt ??= _ms(ev['start_time']);
+    t.since(_ms(ev['start_time']));
   }
 
   static void _name(BackgroundTask t, Map<String, dynamic> ev) {
@@ -255,11 +387,14 @@ class BackgroundTasks {
   void _started(Map<String, dynamic> ev) {
     final id = _id(ev['task_id']);
     if (id == null) return;
+    final ended = _tasks[id]?.running == false;
     final t = _task(id, ev, create: true)!;
+    // A task started again, as a SendMessage does to an ended sub-agent.
+    if (ended && t.isSubAgent) t.runAgain();
     _fill(t, ev);
     _name(t, ev);
     final written = ev['written_at'];
-    if (written is String) t.startedAt ??= DateTime.tryParse(written);
+    if (written is String) t.since(DateTime.tryParse(written));
     // A task started again under one id is running again.
     if (!t.running && t.endedAt == null) t.status = BgStatus.running;
   }
@@ -343,7 +478,7 @@ class BackgroundTasks {
       final t = _task(id, item, create: true)!;
       _fill(t, item);
       _name(t, item);
-      if (!t.running && t.endedAt == null) t.status = BgStatus.running;
+      if (!t.running && t.endedAt == null) t.runAgain();
     }
     for (final t in _tasks.values) {
       if (t.running && !t.ownedBySubagent && !named.contains(t.taskId)) {
@@ -416,10 +551,15 @@ class SubAgentRun {
 
   static const maxEntries = 1000;
 
+  /// How many messages [apply] was given: a view tells from it that the
+  /// sub-agent did something, also once [entries] is at [maxEntries].
+  int heard = 0;
+
   /// Applies one of its events; true when it changed what is on show.
   bool apply(Map<String, dynamic> ev) {
     final message = ev['message'];
     if (message is! Map<String, dynamic>) return false;
+    heard++;
     final content = message['content'];
     if (ev['type'] == 'assistant') {
       if (content is String) {
@@ -456,8 +596,15 @@ class SubAgentRun {
       _cap();
       return changed;
     }
-    if (ev['type'] == 'user' && content is List) {
-      var changed = false;
+    if (ev['type'] == 'user') {
+      // What the main agent sends it Claude Code keeps as a meta line.
+      final origin = ev['origin'];
+      var changed =
+          (ev['isMeta'] != true ||
+              (origin is Map && origin['kind'] == 'coordinator')) &&
+          ev['isCompactSummary'] != true &&
+          _told(content);
+      if (content is! List) return changed;
       for (final block in content) {
         if (block is! Map<String, dynamic> || block['type'] != 'tool_result') {
           continue;
@@ -474,9 +621,73 @@ class SubAgentRun {
     return false;
   }
 
+  /// What Claude Code puts in a user line by itself.
+  static const _notTold = [
+    '<system-reminder>',
+    '<task-notification>',
+    '<local-command-',
+    '[Request interrupted by user',
+    'Caveat: ',
+  ];
+
+  /// How Claude Code words a message that started it again.
+  static final _wrapped = RegExp(
+    r'^The coordinator sent a message while you were working:\n'
+    r'([\s\S]*)\n\n'
+    r'(?:Address this before|After) completing your current task[^\n]*$',
+  );
+
+  bool _prompted = false;
+
+  /// A message the main agent passed to it, at once, where it was passed on.
+  void tell(String words) {
+    entries.add(ChatSaid(stripControls(words), mine: true)..unread = true);
+    _cap();
+  }
+
+  /// Keeps what it was told after its prompt, as a message passed on to it;
+  /// true when there is such a text.
+  bool _told(Object? content) {
+    final said = switch (content) {
+      String s => s,
+      List l => [
+        for (final b in l)
+          if (b is Map && b['type'] == 'text' && b['text'] is String)
+            b['text'] as String,
+      ].join('\n'),
+      _ => '',
+    }.trim();
+    final text = _wrapped.firstMatch(said)?[1] ?? said;
+    final asked = call?.input['prompt'];
+    final prompt = asked is String ? asked.trim() : '';
+    if (text.isEmpty || _notTold.any(text.startsWith)) return false;
+    // With no call known, the first thing said to it is its prompt all the
+    // same.
+    if (prompt.isEmpty && entries.isEmpty && !_prompted) {
+      _prompted = true;
+      return false;
+    }
+    if (text == prompt ||
+        (entries.isEmpty && prompt.isNotEmpty && text.contains(prompt))) {
+      return false;
+    }
+    // The one shown where it was passed on gives way to where it was read.
+    final shown = entries.indexWhere(
+      (e) =>
+          e is ChatSaid && e.unread && normalTold(e.text) == normalTold(text),
+    );
+    if (shown >= 0) entries.removeAt(shown);
+    entries.add(ChatSaid(stripControls(text), mine: true));
+    _cap();
+    return true;
+  }
+
+  /// The oldest go, but not what it was told: a message no longer here would
+  /// be taken for one it never read.
   void _cap() {
-    if (entries.length > maxEntries) {
-      entries.removeRange(0, entries.length - maxEntries);
+    var over = entries.length - maxEntries;
+    if (over > 0) {
+      entries.removeWhere((e) => !(e is ChatSaid && e.mine) && over-- > 0);
     }
   }
 }

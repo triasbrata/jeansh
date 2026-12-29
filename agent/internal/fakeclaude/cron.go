@@ -161,7 +161,8 @@ func cronPeriod() time.Duration {
 	return time.Minute
 }
 
-func cronTranscript(prompt, uuid string) {
+// transcriptDir is where this session's transcript and what is beside it go.
+func transcriptDir() string {
 	dir := os.Getenv("CLAUDE_CONFIG_DIR")
 	if dir == "" {
 		home := os.Getenv("USERPROFILE") // Windows; HOME there may be an MSYS path
@@ -173,14 +174,26 @@ func cronTranscript(prompt, uuid string) {
 		}
 		dir = filepath.Join(home, ".claude")
 	}
-	p := filepath.Join(dir, "projects", "-fake", sid+".jsonl")
-	os.MkdirAll(filepath.Dir(p), 0o700)
-	b, _ := json.Marshal(map[string]any{"type": "user", "isMeta": true, "uuid": uuid,
-		"message": map[string]any{"role": "user", "content": prompt}})
-	if f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
-		f.Write(append(b, '\n'))
-		f.Close()
+	return filepath.Join(dir, "projects", "-fake")
+}
+
+// appendLines adds lines to a transcript, making it and its folder.
+func appendLines(path string, lines ...map[string]any) {
+	os.MkdirAll(filepath.Dir(path), 0o700)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return
 	}
+	defer f.Close()
+	for _, l := range lines {
+		b, _ := json.Marshal(l)
+		f.Write(append(b, '\n'))
+	}
+}
+
+func cronTranscript(prompt, uuid string) {
+	appendLines(filepath.Join(transcriptDir(), sid+".jsonl"), map[string]any{"type": "user",
+		"isMeta": true, "uuid": uuid, "message": map[string]any{"role": "user", "content": prompt}})
 }
 
 // cronWatch fires j when its time comes, until it is cancelled.
