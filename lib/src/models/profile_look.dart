@@ -116,9 +116,16 @@ Offset fieldDot(Color colour) {
 Offset _at(double angle, double distance) =>
     _centre + Offset.fromDirection(angle, distance);
 
-/// The furthest and nearest a small dot goes from the centre as the main one
-/// moves it: any nearer and its angle from the main one is lost.
-const _widest = .5, _narrowest = .05;
+/// The nearest a small dot comes to the centre, though the main one goes all
+/// the way in: any nearer and its hue is lost.
+const _smallest = .15;
+
+/// How near a small dot comes to the main one, and two small ones to each
+/// other, as an angle round the centre: they never lie on top of each other.
+const _apart = 15 * math.pi / 180;
+
+/// [angle] within half a turn either way.
+double _half(double angle) => math.atan2(math.sin(angle), math.cos(angle));
 
 @immutable
 class ProfileLook {
@@ -160,6 +167,19 @@ class ProfileLook {
     for (final dot in dots.skip(1)) fieldColour(dot),
   ];
 
+  /// All the colours mixed into one: the main one's own while it is alone.
+  Color get mix {
+    final all = colours;
+    double mean(double Function(Color) part) =>
+        all.map(part).reduce((a, b) => a + b) / all.length;
+    return Color.from(
+      alpha: 1,
+      red: mean((c) => c.r),
+      green: mean((c) => c.g),
+      blue: mean((c) => c.b),
+    );
+  }
+
   ProfileLook copyWith({
     ProfileColour? preset,
     List<Offset>? dots,
@@ -172,45 +192,50 @@ class ProfileLook {
     grain: grain ?? this.grain,
   );
 
-  /// Dot [index] put at [to]. The main one takes the others with it, so the
-  /// colours stay in harmony: each keeps its angle from it, and how much
-  /// further out it is.
+  /// Dot [index] put as near to [to] as it goes. The main one goes anywhere
+  /// within the circle of full colours and takes the small ones round with it,
+  /// each at its angle from it and as far out as it is. A small one turns
+  /// round that circle, the main one staying, and the other small one mirrors
+  /// it on the main one's other side.
   ProfileLook move(int index, Offset to) {
-    final at = Offset(to.dx.clamp(0.0, 1.0), to.dy.clamp(0.0, 1.0));
-    final old = dots;
-    if (index != 0) {
-      return copyWith(
-        dots: [for (var i = 0; i < old.length; i++) i == index ? at : old[i]],
-      );
+    final from = dots.first - _centre;
+    final next = to - _centre;
+    if (index == 0) {
+      return _around(_at(next.direction, math.min(next.distance, _full)), [
+        for (final dot in dots.skip(1))
+          (dot - _centre).direction - from.direction,
+      ]);
     }
-    final from = old.first - _centre;
-    final next = at - _centre;
-    final turn = next.direction - from.direction;
-    final out = next.distance - from.distance;
+    final angle = _half(next.direction - from.direction);
+    final most = dots.length > 2 ? math.pi - _apart : math.pi;
+    final turn = angle.abs().clamp(_apart, most) * (angle < 0 ? -1 : 1);
+    return _around(dots.first, [
+      for (var i = 1; i < dots.length; i++) i == index ? turn : -turn,
+    ]);
+  }
+
+  /// The main dot at [main], and small ones at [angles] from it.
+  ProfileLook _around(Offset main, List<double> angles) {
+    final from = main - _centre;
+    final out = from.distance.clamp(_smallest, _full);
     return copyWith(
       dots: [
-        at,
-        for (final dot in old.skip(1))
-          _at(
-            (dot - _centre).direction + turn,
-            ((dot - _centre).distance + out).clamp(_narrowest, _widest),
-          ),
+        main,
+        for (final angle in angles) _at(from.direction + angle, out),
       ],
     );
   }
 
-  /// One dot more: 40° one side of the main one, then 40° the other.
+  /// One dot more: 40° one side of the main one, then as far the other side
+  /// of it as the first is.
   ProfileLook add() {
-    final old = dots;
-    if (old.length >= maxDots) return this;
-    final main = old.first - _centre;
-    final turn = (old.length == 1 ? 40 : -40) * math.pi / 180;
-    return copyWith(
-      dots: [
-        ...old,
-        _at(main.direction + turn, main.distance.clamp(.2, _widest)),
-      ],
+    if (dots.length >= maxDots) return this;
+    if (dots.length == 1) return _around(dots.first, [40 * math.pi / 180]);
+    final angle = _half(
+      (dots[1] - _centre).direction - (dots.first - _centre).direction,
     );
+    final turn = angle.abs().clamp(_apart, math.pi - _apart) * angle.sign;
+    return _around(dots.first, [turn, -turn]);
   }
 
   ProfileLook remove() {

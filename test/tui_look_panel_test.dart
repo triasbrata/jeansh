@@ -110,9 +110,8 @@ void main() {
       expect((chosen.dots[2] - moved.dots[2]).distance, lessThan(1e-9));
     });
 
-    testWidgets('a finger drags a small dot alone, and the page stays put', (
-      tester,
-    ) async {
+    testWidgets('a finger drags a small dot round, the main one and the '
+        'page staying put', (tester) async {
       final rig = await _open(
         tester,
         const ProfileLook(preset: ProfileColour.cobalt).add(),
@@ -128,7 +127,9 @@ void main() {
       expect(tester.getTopLeft(find.byType(TuiColourField)), top);
       expect(rig.done, hasLength(1));
       expect(rig.look.dots.first, start.dots.first);
-      expect(rig.look.dots[1].dy, closeTo(start.dots[1].dy + .3, 1e-6));
+      final moved = start.move(1, start.dots[1] + const Offset(0, .3));
+      expect((moved.dots[1] - start.dots[1]).distance, greaterThan(.1));
+      expect((rig.look.dots[1] - moved.dots[1]).distance, lessThan(1e-6));
     });
 
     testWidgets('a click chooses nothing, then the arrows move the dot', (

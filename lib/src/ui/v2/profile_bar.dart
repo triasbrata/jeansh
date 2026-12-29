@@ -1,31 +1,17 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
 import '../../data/profile_store.dart';
 import '../right_click.dart';
+import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
 import '../termul/tui_button.dart';
 import '../termul/tui_dialog.dart';
 import '../termul/tui_field.dart';
+import '../termul/tui_look_panel.dart';
 import '../termul/tui_menu.dart';
-import '../termul/tui_on_colour.dart';
 import '../termul/tui_popover.dart';
-import '../termul/tui_swatch.dart';
 import '../termul/tui_tooltip.dart';
-
-/// The colours as Settings and the profile menu lay them out: the design's
-/// order, its lavender first.
-const profileColourOrder = [
-  ProfileColour.purple,
-  ProfileColour.blue,
-  ProfileColour.teal,
-  ProfileColour.green,
-  ProfileColour.amber,
-  ProfileColour.orange,
-  ProfileColour.pink,
-  ProfileColour.magenta,
-  ProfileColour.slate,
-  ProfileColour.cyan,
-];
 
 extension ProfileColourLook on ProfileColour {
   /// The same in every theme: it says which profile, not what the app
@@ -106,26 +92,18 @@ Future<void> showProfileMenu(
   final last = profileStore.profiles.length < 2;
   Widget icon(IconData data, [Color? color]) =>
       Icon(data, color: color ?? p.text);
-  final picked = await showMenuAt<Object>(context, at, [
+  final picked = await showMenuAt<String>(context, at, [
     TuiMenuItem(
       value: 'rename',
       label: 'Rename',
       logName: 'Rename',
       leading: icon(Icons.edit_outlined),
     ),
-    TuiMenuSwatches(
-      label: 'Colour',
+    TuiMenuItem(
+      value: 'colour',
+      label: 'Colour…',
       logName: 'Profile colour',
       leading: icon(Icons.palette_outlined),
-      swatches: [
-        for (final colour in profileColourOrder)
-          (
-            value: colour,
-            color: colour.color,
-            label: colour.label,
-            selected: colour == profile.colour,
-          ),
-      ],
     ),
     TuiMenuItem(
       value: 'delete',
@@ -139,8 +117,14 @@ Future<void> showProfileMenu(
   ]);
   if (picked == null || !context.mounted) return;
   switch (picked) {
-    case final ProfileColour colour:
-      await profileStore.setColour(profile.id, colour);
+    case 'colour':
+      await showTuiPopover<void>(
+        context,
+        at: at,
+        width: TuiLookPanel.width,
+        framed: false,
+        builder: (_) => _ProfileLookPanel(profile.id),
+      );
     case 'rename':
       final name = await showTuiPopover<String>(
         context,
@@ -202,49 +186,36 @@ class _Dot extends StatelessWidget {
         onSecondaryTapUp: rightClick(onMenu),
         onLongPressStart: (press) => onMenu(press.globalPosition),
         child: SizedBox(
-          width: 28,
+          // A finger needs more room than a mouse.
+          width: switch (defaultTargetPlatform) {
+            TargetPlatform.android || TargetPlatform.iOS => 28,
+            _ => 12,
+          },
           height: 28,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              Container(
-                width: 18,
-                height: 18,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    width: 1.5,
-                    // On a look the ring is its ink: the profile's own
-                    // colour can be the ground's.
-                    color: !selected
-                        ? Colors.transparent
-                        : TuiOnColour.maybeOf(context) == null
-                        ? profile.colour.color
-                        : TermulThemeData.of(context).palette.text,
-                  ),
-                ),
-                child: Center(child: ProfileDot(profile.colour)),
+          child: Center(
+            child: Container(
+              key: waiting ? ValueKey('waiting-${profile.id}') : null,
+              width: 6,
+              height: 6,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: _colour(TermulThemeData.of(context).palette),
               ),
-              if (waiting)
-                Positioned(
-                  top: 3,
-                  right: 3,
-                  child: Container(
-                    key: ValueKey('waiting-${profile.id}'),
-                    width: 7,
-                    height: 7,
-                    decoration: BoxDecoration(
-                      color: TermulThemeData.of(context).palette.yellow,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                ),
-            ],
+            ),
           ),
         ),
       ),
     ),
   );
+
+  /// The bar's own ink, full for the profile on show, whose colour the ground
+  /// already is. Another one that waits is lit; in the one on show the waiting
+  /// agent is in the list.
+  Color _colour(TermulPalette p) => selected
+      ? p.text
+      : waiting
+      ? p.yellow
+      : p.text.withValues(alpha: .35);
 }
 
 /// The rename beside the dot: Enter pops the new name, Esc nothing.
@@ -284,6 +255,30 @@ class _RenameState extends State<_Rename> {
   );
 }
 
+/// The look of profile [id], shown in the app as it is dragged and written
+/// when the drag ends, as in Settings › Profiles.
+class _ProfileLookPanel extends StatelessWidget {
+  const _ProfileLookPanel(this.id);
+
+  final String id;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: profileStore.live,
+    builder: (context, _) {
+      final profile = profileStore.profiles
+          .where((p) => p.id == id)
+          .firstOrNull;
+      if (profile == null) return const SizedBox.shrink();
+      return TuiLookPanel(
+        look: profile.look,
+        onChanged: (look) => profileStore.setLook(id, look, save: false),
+        onChangeEnd: (look) => profileStore.setLook(id, look),
+      );
+    },
+  );
+}
+
 class _NewProfile extends StatefulWidget {
   const _NewProfile();
 
@@ -293,7 +288,7 @@ class _NewProfile extends StatefulWidget {
 
 class _NewProfileState extends State<_NewProfile> {
   final _name = TextEditingController();
-  ProfileColour _colour = ProfileColour.green;
+  var _look = const ProfileLook(preset: ProfileColour.green);
 
   @override
   void dispose() {
@@ -306,7 +301,7 @@ class _NewProfileState extends State<_NewProfile> {
 
   Future<void> _create() async {
     if (!_ready) return;
-    await profileStore.create(_name.text, _colour);
+    await profileStore.create(_name.text, _look.preset, look: _look);
     if (mounted) Navigator.of(context).pop();
   }
 
@@ -324,42 +319,39 @@ class _NewProfileState extends State<_NewProfile> {
         ),
         TuiButton(label: 'Create', onPressed: _ready ? _create : null),
       ],
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          TuiField(
-            label: 'Name',
-            hint: 'Name',
-            controller: _name,
-            autofocus: true,
-            errorText: profileNameError(_name.text),
-            onChanged: (_) => setState(() {}),
-            onSubmitted: (_) => _create(),
-          ),
-          const SizedBox(height: 12),
-          Text('Colour', style: small.copyWith(color: p.muted)),
-          const SizedBox(height: 6),
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final colour in profileColourOrder)
-                TuiSwatch(
-                  color: colour.color,
-                  label: colour.label,
-                  selected: _colour == colour,
-                  size: 30,
-                  onTap: () => setState(() => _colour = colour),
-                ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(
-            'Hosts, SSH keys, known hosts and workspaces stay inside this '
-            'profile.',
-            style: small.copyWith(color: p.dim),
-          ),
-        ],
+      // The panel is tall: a short window scrolls it, the buttons staying.
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TuiField(
+              label: 'Name',
+              hint: 'Name',
+              controller: _name,
+              autofocus: true,
+              errorText: profileNameError(_name.text),
+              onChanged: (_) => setState(() {}),
+              onSubmitted: (_) => _create(),
+            ),
+            const SizedBox(height: 12),
+            Text('Colour', style: small.copyWith(color: p.muted)),
+            const SizedBox(height: 6),
+            Center(
+              child: TuiLookPanel(
+                look: _look,
+                onChanged: (look) => setState(() => _look = look),
+                onChangeEnd: (look) => setState(() => _look = look),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Hosts, SSH keys, known hosts and workspaces stay inside this '
+              'profile.',
+              style: small.copyWith(color: p.dim),
+            ),
+          ],
+        ),
       ),
     );
   }
