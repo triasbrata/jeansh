@@ -2,9 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../app_name.dart';
 import '../data/profile_store.dart';
 import 'settings_index.dart';
 import 'settings_page.dart' show appTheme;
+import 'settings_rows.dart';
+import 'setup/setup_wizard.dart';
 import 'termul/tui_terminal_theme.dart';
 import 'terminal_schemes.dart';
 import 'tui.dart';
@@ -48,7 +51,23 @@ class ProfilesSection extends StatelessWidget {
         id: 'profiles.terminal_colours',
         child: _TerminalColours(Color(profile.colour.argb)),
       );
-      return Padding(
+      final again = SettingAnchor(
+        id: 'profiles.setup',
+        child: Builder(
+          builder: (context) => SettingRow(
+            title: 'Set up $appName again',
+            subtitle:
+                'Today\'s answers are filled in. Nothing changes until you do.',
+            control: TuiButton(
+              label: 'Set up again…',
+              logName: 'Set up again',
+              variant: TuiButtonVariant.secondary,
+              onPressed: () => openSetupAgain(context),
+            ),
+          ),
+        ),
+      );
+      final columns = Padding(
         padding: const EdgeInsets.symmetric(vertical: 14),
         child: LayoutBuilder(
           builder: (context, box) => box.maxWidth < _beside
@@ -74,6 +93,10 @@ class ProfilesSection extends StatelessWidget {
                   ],
                 ),
         ),
+      );
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [columns, again],
       );
     },
   );

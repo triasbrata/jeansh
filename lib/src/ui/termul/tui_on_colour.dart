@@ -9,6 +9,7 @@ import '../tui.dart' show tuiContrasted;
 import 'termul_palette.dart';
 import 'termul_theme.dart';
 import 'tui_look.dart';
+import 'tui_tooltip.dart';
 
 const _white = Color(0xFFFFFFFF);
 const _darkInk = Color(0xFF16161D);
@@ -51,7 +52,7 @@ TermulPalette onColourPalette(Color ink) {
     dim: secondary,
     accent: ink,
     deep: ink,
-    green: white ? const Color(0xFF4FD1A0) : const Color(0xFF0A6B45),
+    green: white ? const Color(0xFF4FD1A0) : const Color(0xFF08613E),
     yellow: white ? const Color(0xFFFFD36B) : const Color(0xFF7A4E00),
     red: white ? const Color(0xFFFFB3C0) : const Color(0xFF9B1031),
     blue: ink,
@@ -155,6 +156,22 @@ Color tuiGlass(BuildContext context, double alpha) {
   final p = TermulThemeData.of(context).palette;
   if (TuiOnColour.maybeOf(context) != null) return p.panel;
   return (p.isLight ? p.panel : p.surface).withValues(alpha: alpha);
+}
+
+/// A large panel of glass on a look, as the first start's picture stands in.
+class TuiGlass extends StatelessWidget {
+  const TuiGlass({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: tuiGlass(context, .5),
+      borderRadius: TermulCards.setupRadius,
+    ),
+    child: child,
+  );
 }
 
 /// How a colour will stand on the sidebar, under its caption: [child], a row
@@ -361,3 +378,69 @@ class TuiGrainPainter extends CustomPainter {
   bool shouldRepaint(TuiGrainPainter old) =>
       old.ink != ink || old.opacity != opacity || old.pixelRatio != pixelRatio;
 }
+
+/// An icon of the sidebar's own, on its wash while [on]: search, the toggle,
+/// updates and the gear.
+class TuiSidebarSpot extends StatelessWidget {
+  const TuiSidebarSpot({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.on = false,
+    this.mirrored = false,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+  final bool on;
+  final bool mirrored;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return Semantics(
+      selected: on,
+      child: Container(
+        decoration: BoxDecoration(
+          color: on ? p.selection : null,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: TuiIconButton(
+          icon: '·',
+          data: icon,
+          mirrored: mirrored,
+          color: on ? p.accent : p.dim,
+          size: 32,
+          tooltip: tooltip,
+          onPressed: onPressed,
+        ),
+      ),
+    );
+  }
+}
+
+/// The well at the sidebar's foot: white on the light glass, whose own colour
+/// the surface is.
+class TuiSidebarWell extends StatelessWidget {
+  const TuiSidebarWell({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+    decoration: BoxDecoration(
+      color: tuiGlass(context, 0.5),
+      borderRadius: BorderRadius.circular(10),
+    ),
+    child: child,
+  );
+}
+
+/// The tab strip's bar: the sidebar's colour, over a hairline.
+BoxDecoration tuiBarDecoration(TermulPalette p) => BoxDecoration(
+  color: p.sidebar,
+  border: Border(bottom: BorderSide(color: p.border)),
+);

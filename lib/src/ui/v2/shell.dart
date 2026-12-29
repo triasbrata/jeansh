@@ -29,7 +29,6 @@ import '../termul/termul_theme.dart';
 import '../termul/tui_look.dart';
 import '../termul/tui_menu.dart';
 import '../termul/tui_on_colour.dart';
-import '../termul/tui_tooltip.dart';
 import '../title_bar.dart';
 import '../toast.dart' show ToastLayer;
 import '../update_dialog.dart';
@@ -1535,37 +1534,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     ),
   );
 
-  Widget _spot(
-    BuildContext context, {
-    required IconData icon,
-    required String tooltip,
-    required VoidCallback onPressed,
-    bool on = false,
-    bool mirrored = false,
-  }) {
-    final p = TermulThemeData.of(context).palette;
-    return Semantics(
-      selected: on,
-      child: Container(
-        decoration: BoxDecoration(
-          color: on ? p.selection : null,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: TuiIconButton(
-          icon: '·',
-          data: icon,
-          mirrored: mirrored,
-          color: on ? p.accent : p.dim,
-          size: 32,
-          tooltip: tooltip,
-          onPressed: onPressed,
-        ),
-      ),
-    );
-  }
-
-  Widget _search(BuildContext context) => _spot(
-    context,
+  Widget _search(BuildContext context) => TuiSidebarSpot(
     icon: Icons.search,
     tooltip: defaultTargetPlatform == TargetPlatform.macOS
         ? 'Search ⌘P'
@@ -1574,8 +1543,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     onPressed: _palette,
   );
 
-  Widget _toggle(BuildContext context) => _spot(
-    context,
+  Widget _toggle(BuildContext context) => TuiSidebarSpot(
     icon: Icons.view_sidebar_outlined,
     mirrored: true,
     tooltip: _hidden ? 'Show sidebar' : 'Hide sidebar',
@@ -1590,8 +1558,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     builder: (context, update, _) => Stack(
       children: [
         Builder(
-          builder: (icon) => _spot(
-            context,
+          builder: (icon) => TuiSidebarSpot(
             icon: Icons.file_download_outlined,
             tooltip: update == null
                 ? 'Check for updates'
@@ -1619,21 +1586,11 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     ),
   );
 
-  Widget _gear(BuildContext context) => _spot(
-    context,
+  Widget _gear(BuildContext context) => TuiSidebarSpot(
     icon: Icons.settings_outlined,
     tooltip: 'Settings',
     onPressed: _settings,
   );
-
-  /// A well on the sidebar: white on the light glass, whose own colour the
-  /// surface is.
-  BoxDecoration _well(BuildContext context) {
-    return BoxDecoration(
-      color: tuiGlass(context, 0.5),
-      borderRadius: BorderRadius.circular(10),
-    );
-  }
 
   Widget _sidebar(BuildContext context) {
     final body = _modeBody(context);
@@ -1648,8 +1605,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
               child: Row(
                 children: [
                   if (_over && _tablet && _roomy)
-                    _spot(
-                      context,
+                    TuiSidebarSpot(
                       icon: Icons.view_sidebar_outlined,
                       mirrored: true,
                       tooltip: 'Keep the sidebar open',
@@ -1695,9 +1651,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
           ),
           Padding(
             padding: const EdgeInsets.all(10),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-              decoration: _well(context),
+            child: TuiSidebarWell(
               child: Row(
                 children: [
                   _updates(context),

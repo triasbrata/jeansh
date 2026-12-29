@@ -20,6 +20,28 @@ void main() {
     expect(tuiToolGlyph('Unknown'), '▸');
   });
 
+  testWidgets('the user bubble is rounded', (tester) async {
+    await pumpHost(tester, const TuiChatBubble(text: 'hello'));
+    final box = tester.widget<Container>(
+      find.ancestor(of: find.text('hello'), matching: find.byType(Container)),
+    );
+    expect(
+      (box.decoration! as BoxDecoration).borderRadius,
+      TuiChatBubble.radius,
+    );
+  });
+
+  testWidgets('a tool row opens by an icon, not a font glyph', (tester) async {
+    await pumpHost(
+      tester,
+      const TuiToolRow(name: 'Bash', summary: 'ls', result: 'a'),
+    );
+    expect(find.byIcon(Icons.arrow_right), findsOneWidget);
+    await tester.tap(find.text('ls'));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.arrow_drop_down), findsOneWidget);
+  });
+
   testWidgets('bubble shows delivery note', (tester) async {
     await pumpHost(
       tester,

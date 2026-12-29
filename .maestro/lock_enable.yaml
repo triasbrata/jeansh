@@ -6,12 +6,12 @@ appId: cloud.brata.terminal
 - stopApp
 - launchApp:
     clearState: true
-# The profile card first, its name and colour filled in already.
+# The first start's setup first, which Skip setup leaves.
 - extendedWaitUntil:
-    visible: "(Continue|Add host)"
+    visible: "(Skip setup|Add host)"
     timeout: 15000
 - tapOn:
-    text: "Continue"
+    text: "Skip setup"
     optional: true
 - extendedWaitUntil:
     visible: "Add host"
