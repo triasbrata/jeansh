@@ -193,14 +193,15 @@ void main() {
       final made = await model.create(name: 'shop', path: '/srv/api');
       expect(made!.projects.single.colour, newProjectColour(const []));
 
-      // The first wears what a person picked, the second's place would too.
-      await model.setProjectColour(made.id, 'api', teal);
+      // A person picks a blue for the first: the next does not look like it.
+      final blue = ProjectColour(ProfileColour.blue.argb);
+      await model.setProjectColour(made.id, 'api', blue);
       await model.addProject(made.id, name: 'web', path: '/srv/web');
       final colours = [
         for (final p in model.workspaces.single.projects) p.colour,
       ];
-      expect(colours.first, teal);
-      expect(colours.last, newProjectColour([teal]));
+      expect(colours.first, blue);
+      expect(colours.last!.argb, ProjectColour.given[1]);
 
       final plan = planImport(model.workspaces.single, const [
         ImportSession(sessionId: 's1', cwd: '/srv/docs'),

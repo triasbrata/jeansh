@@ -25,7 +25,8 @@ import 'package:sshbox/src/ui/termul/tui_look.dart';
 import 'package:sshbox/src/ui/termul/tui_look_panel.dart';
 import 'package:sshbox/src/ui/termul/tui_on_colour.dart';
 import 'package:sshbox/src/ui/termul/tui_swatch.dart';
-import 'package:sshbox/src/ui/tui.dart' show tuiContrast;
+import 'package:sshbox/src/ui/tui.dart'
+    show TermulPalette, jeanshTheme, tuiContrast;
 import 'package:sshbox/src/ui/v2/home_mode.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
@@ -630,6 +631,8 @@ void main() {
       // api's and web's shells, then the plain one.
       expect(inks(Icons.terminal), [on(given[0]), on(given[1]), p.muted]);
       expect(inks(Icons.description_outlined), [on(given[0]), p.muted]);
+      // Settings shows, and is picked: neutral, not the accent.
+      expect(inks(Icons.settings_outlined), [p.text]);
       // api's database wears the colour in place of its brand mark.
       expect(
         IconTheme.of(tester.element(inStrip(Icons.storage))).color,
@@ -651,6 +654,32 @@ void main() {
       expect(tuiContrast(shown, tuiHardestFill(look)), greaterThanOrEqualTo(3));
       expect(tester.widget<SidebarRow>(_row('api')).colour, pale.picked);
       await rig.end(tester);
+    });
+
+    testWidgets('a picked row of no project is neutral on a flat sidebar too', (
+      tester,
+    ) async {
+      // With a look the ink and the accent are one colour, so no rig above
+      // can tell them apart.
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: jeanshTheme(TermulPalette.paper),
+          home: Material(
+            child: SidebarRow(
+              label: 'my box',
+              icon: Icons.terminal,
+              selected: true,
+              neutral: true,
+              onTap: () {},
+            ),
+          ),
+        ),
+      );
+      expect(
+        ink(tester, find.byType(SidebarRow), Icons.terminal),
+        TermulPalette.paper.text,
+      );
+      expect(TermulPalette.paper.text, isNot(TermulPalette.paper.accent));
     });
 
     Future<void> openPanel(WidgetTester tester) async {
