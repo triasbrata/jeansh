@@ -104,12 +104,7 @@ class _Name extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final style = TextStyle(
-      color: p.text,
-      fontSize: 14,
-      fontWeight: FontWeight.w600,
-      fontFamily: TermulFonts.mono,
-    );
+    final style = TermulInputs.text(p).copyWith(fontWeight: FontWeight.w600);
     final query = this.query;
     if (query == null) return Text(title, style: style);
     return ValueListenableBuilder<String>(
@@ -234,11 +229,8 @@ class _Segment extends StatelessWidget {
                 ],
                 Text(
                   label,
-                  style: TextStyle(
-                    color: color,
-                    fontSize: 12,
+                  style: TermulInputs.note(p, color).copyWith(
                     fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    fontFamily: TermulFonts.mono,
                   ),
                 ),
               ],
@@ -304,11 +296,10 @@ class SelectBox extends StatelessWidget {
                     value,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: p.text,
-                      fontSize: 12,
-                      fontFamily: family ?? TermulFonts.mono,
-                    ),
+                    style: TermulInputs.note(
+                      p,
+                      p.text,
+                    ).copyWith(fontFamily: family),
                   ),
                 ),
                 const SizedBox(width: 8),
