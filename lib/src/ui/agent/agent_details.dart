@@ -11,7 +11,8 @@ import 'process_view.dart';
 import 'schedules_view.dart';
 import 'sub_agent_view.dart';
 
-/// One sheet, scrolled as a whole: [working] (files, agents, Git changes),
+/// One sheet, scrolled as a whole: [working] (files, sub-agents, sessions,
+/// Git changes),
 /// then what runs in the background and what is scheduled, where there is any.
 class AgentDetails extends StatelessWidget {
   const AgentDetails({

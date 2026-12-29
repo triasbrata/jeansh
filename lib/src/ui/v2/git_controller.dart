@@ -3,6 +3,7 @@ import 'dart:collection';
 
 import 'package:flutter/material.dart';
 
+import '../../agent/agent_files.dart' show resolveAgentPath;
 import '../../files/file_browser.dart' show RemotePath;
 import '../../git/git_diff.dart';
 import '../../git/git_repo.dart';
@@ -80,6 +81,18 @@ class GitModeController extends ChangeNotifier {
   /// The checkout [folder] itself is in, once looked for: projects with one
   /// between them are one section. Null for a folder that is in none.
   String? get checkout => _repos?.checkout;
+
+  /// Whether [path], as git names it, is one of [files], absolute paths.
+  bool isOneOf(String path, Set<String> files) {
+    final repo = this.repo;
+    if (repo == null) return false;
+    // Git names the root by its real path: where the project's folder is that
+    // root, its own spelling of it, which an agent may use, counts too.
+    return [
+      repo.root,
+      if (repo.root == checkout) _start,
+    ].nonNulls.any((root) => files.contains(resolveAgentPath(path, root)));
+  }
 
   /// The repository what is below was read from.
   String? _loaded;

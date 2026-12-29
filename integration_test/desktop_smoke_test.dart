@@ -4815,10 +4815,9 @@ touch '${done.path}'
     // names, which every test reuses.
     final prefs = await SharedPreferences.getInstance();
     for (final key in prefs.getKeys().toList()) {
-      // And the panel's: one a test left expanded narrows the conversation
+      // And the right panel's: one a test left open narrows the conversation
       // for every test after it.
       if (key.startsWith('sshbox.agent.scroll.') ||
-          key.startsWith('sshbox.agent.panel.') ||
           key.startsWith('sshbox.v2.panel.')) {
         await prefs.remove(key);
       }
@@ -5063,18 +5062,54 @@ touch '${done.path}'
 
   Finder adeStatus(String text) => find.textContaining(text);
 
-  // ---- #494: the File and Git panel ----------------------------------------
+  // ---- #494: an agent's files and git ---------------------------------------
   const adeAlpha = '$adeHome/work/alpha';
   const adeGitPrep =
       'cd $adeAlpha && git init -q -b main && '
       "printf 'one\\ntwo\\nthree\\n' > base.txt && git add base.txt && "
       'git -c user.name=e2e -c user.email=e2e@example.com commit -q -m init';
 
-  /// Text inside the right panel only: the conversation repeats what is sent.
-  Finder inPanel(String text) => find.descendant(
-    of: agentPanel,
-    matching: find.textContaining(text, findRichText: true),
+  /// The rows naming [name] in the right panel's Git tab, the sidebar's Git
+  /// mode.
+  Finder adeGitRow(String name) => find.descendant(
+    of: find.byKey(const ValueKey('git-body')),
+    matching: find.byWidgetPredicate(
+      (w) => w is SidebarRow && w.git != null && w.label == name,
+    ),
   );
+
+  /// Opens the right panel's Git tab and waits until it lists [name].
+  Future<void> adeGitTab(WidgetTester tester, String name) async {
+    await openShellPanel(tester, 'Git');
+    await _until(
+      tester,
+      () async {
+        await pickShellPanelTab(tester, 'Git');
+        // The sidebar's own connection, which asks to trust the host the
+        // first time.
+        final trust = _label('Trust & connect').hitTestable();
+        final retry = find
+            .descendant(
+              of: find.byKey(const ValueKey('git-body')),
+              matching: _label('Retry'),
+            )
+            .hitTestable();
+        for (final button in [trust, retry]) {
+          if (button.evaluate().isNotEmpty) {
+            await tester.tap(button.first);
+            return false;
+          }
+        }
+        if (adeGitRow(name).evaluate().isEmpty) {
+          await _gitMenu(tester, 'Refresh');
+          await tester.pump(const Duration(seconds: 1));
+        }
+        return adeGitRow(name).evaluate().isNotEmpty;
+      },
+      '$name in the Git tab',
+      timeout: const Duration(seconds: 70),
+    );
+  }
 
   Future<void> adeKeys(
     WidgetTester tester,
@@ -5101,6 +5136,18 @@ touch '${done.path}'
     timeout: Duration(seconds: seconds),
   );
 
+  /// The agent's lists as a page, in a window too narrow for the right panel.
+  Future<Finder> adeFilesPage(WidgetTester tester) async {
+    tester.view.physicalSize = const Size(650, 720);
+    final button = find.byKey(const ValueKey('agent-files-button'));
+    await adeWait(tester, button, 'the button to the lists');
+    await tester.tap(button);
+    final page = find.byKey(const ValueKey('agent-files-page'));
+    await adeWait(tester, page, 'the Files page');
+    await tester.pump(const Duration(milliseconds: 600));
+    return page;
+  }
+
   /// The right panel's Agent tab (#1094): the sub-agents and the files the
   /// agent changed. Its sections are there before anything is in them.
   Future<void> adeAgentTab(WidgetTester tester) async {
@@ -5117,24 +5164,27 @@ touch '${done.path}'
   Finder adeChanged(String name) =>
       find.byKey(ValueKey('changed-$adeAlpha/$name'));
 
-  /// The peek at a file the agent changed, by the path in its answer: its row
-  /// in the Agent tab opens a diff tab instead.
-  Future<void> adePeekByPath(WidgetTester tester, String name) async {
+  /// Has the agent name [name] at [line] and taps that path in its answer,
+  /// which opens the file in a tab.
+  Future<void> adeOpenByPath(
+    WidgetTester tester,
+    String name, {
+    int line = 1,
+  }) async {
     await adeWait(
       tester,
       adeStatus('Sleeping. A message wakes it.'),
       'the agent to sleep before the next message',
     );
     await tester.pump(const Duration(seconds: 1));
-    await adeSend(tester, 'SAY $name:1');
-    final said = find.textContaining('$name:1', findRichText: true);
+    await adeSend(tester, 'SAY $name:$line');
+    final said = find.textContaining('$name:$line', findRichText: true);
     await _until(
       tester,
       () => said.evaluate().length >= 2,
       'the answer with the path',
     );
     await tester.tap(said.last);
-    await adeWait(tester, _label('Full file'), 'the peek');
   }
 
   /// The launcher's composer, for what is typed: already there where nothing
@@ -8444,19 +8494,12 @@ touch '${done.path}'
 
   _test(
     'agent mode: the Agent tab lists a sub-agent the agent started, opens it '
-    'and stops it, and the panel beside the conversation closes with its ×',
+    'and stops it',
     skip: adeSkip,
     (tester) async {
       await adeStart(tester, prep: adeGitPrep);
       await adeSend(tester, 'SUB 600 reviewer');
       await adeAnswer(tester, 'launched reviewer');
-      await adeWait(tester, find.byKey(const ValueKey('section-git')), 'GIT');
-      await tester.tap(find.byKey(const ValueKey('panel-close')));
-      await tester.pump(const Duration(milliseconds: 600));
-      expect(agentPanel, findsNothing);
-      expect(find.byKey(const ValueKey('agent-panel-rail')), findsNothing);
-      await tester.tap(find.byKey(const ValueKey('panel-reopen')));
-      await adeWait(tester, agentPanel, 'the panel back');
       await adeAgentTab(tester);
       await adeWait(
         tester,
@@ -8514,11 +8557,12 @@ touch '${done.path}'
     },
   );
 
-  // An untracked folder is a folder in GIT: a click lists its files inline, a
-  // file peeks, and Recently opened gets the file and never the folder.
+  // An untracked folder is a folder in Git changes: a click lists its files
+  // inline, a file opens in a tab, and Recently opened gets the file and never
+  // the folder.
   _test(
-    'agent mode: an untracked folder is a folder in GIT that opens inline, and '
-    'recents get the file and not the folder',
+    'agent mode: an untracked folder is a folder in Git changes that opens '
+    'inline, and recents get the file and not the folder',
     skip: adeSkip,
     (tester) async {
       await adeStart(tester, prep: adeGitPrep);
@@ -8526,44 +8570,40 @@ touch '${done.path}'
         "cd $adeAlpha && mkdir -p notes && echo first > notes/one.txt && "
         'echo second > notes/two.txt',
       );
+      await adeFilesPage(tester);
       await adeWait(tester, find.byKey(const ValueKey('section-git')), 'GIT');
-      await tester.tap(find.byTooltip('Refresh'));
-      await adeWait(
-        tester,
-        find.byKey(const ValueKey('git-notes')),
-        'the folder row in GIT',
-      );
+      await tester.tap(find.byKey(const ValueKey('git-refresh')));
+      final folder = find.byKey(const ValueKey('git-notes'));
+      await adeWait(tester, folder, 'the folder row in Git changes');
       expect(find.text('notes/'), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('git-notes')));
-      await adeWait(
-        tester,
-        find.byKey(const ValueKey('git-file-notes/one.txt')),
-        'the folder\'s first file',
-      );
+      await tester.ensureVisible(folder);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(folder);
+      final one = find.byKey(const ValueKey('git-file-notes/one.txt'));
+      await adeWait(tester, one, 'the folder\'s first file');
       expect(
         find.byKey(const ValueKey('git-file-notes/two.txt')),
         findsOneWidget,
       );
-      expect(find.text('That is a directory, not a file.'), findsNothing);
-      await tester.tap(find.byKey(const ValueKey('git-file-notes/one.txt')));
-      await adeWait(tester, inPanel('first'), 'the peeked file');
-      await tester.tap(find.byTooltip('Back to the list'));
-      await tester.pump(const Duration(milliseconds: 500));
-      final recents = adeKeyed('recent-');
-      await _until(
+      await tester.ensureVisible(one);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(one);
+      await adeWait(tester, find.byType(FileEditorPage), 'the file tab');
+      // Back on the agent in a wide window, the right panel lists it.
+      tester.view.physicalSize = const Size(1400, 900);
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(agentTab('Hello'));
+      await openShellPanel(tester, 'Files');
+      await adeWait(
         tester,
-        () => recents.evaluate().isNotEmpty,
-        'Recently opened',
+        find.byKey(ValueKey('recent-$adeAlpha/notes/one.txt')),
+        'the file under Recently opened',
+        seconds: 60,
       );
       expect(
         find.byKey(ValueKey('recent-$adeAlpha/notes')),
         findsNothing,
         reason: 'a folder is never a recent one',
-      );
-      expect(
-        find.byKey(ValueKey('recent-$adeAlpha/notes/one.txt')),
-        findsOneWidget,
-        reason: 'the file, and not the folder',
       );
     },
   );
@@ -10479,20 +10519,19 @@ touch '${done.path}'
   );
 
   _test(
-    'agent mode: Open in Git on a change leaves the agent for Git mode with '
+    'agent mode: Open in Git on a changed file leaves the agent for Git with '
     'the file’s diff',
     skip: adeSkip,
     (tester) async {
       await adeStart(tester, prep: adeGitPrep);
-      await adeSh("cd $adeAlpha && printf 'one\\nTWO\\nthree\\n' > base.txt");
-      await adeWait(tester, find.byKey(const ValueKey('section-git')), 'GIT');
-      await tester.tap(find.byTooltip('Refresh'));
-      final row = find.byKey(const ValueKey('git-base.txt'));
-      await adeWait(tester, row, 'the changed file in GIT');
-      await tester.tap(row);
-      final open = _label('Open in Git');
-      await adeWait(tester, open, 'Open in Git on the peek');
-      await tester.tap(open);
+      await adeSend(tester, 'EDIT base.txt two TWO');
+      await adeAnswer(tester, 'edited base.txt');
+      await adeAgentTab(tester);
+      final row = adeChanged('base.txt');
+      await adeWait(tester, row, 'the Agent tab to list base.txt');
+      await tester.tap(row, buttons: kSecondaryButton);
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(_label('Open in Git'));
       await adeWait(
         tester,
         find.byKey(const ValueKey('git-body')),
@@ -10506,14 +10545,13 @@ touch '${done.path}'
         seconds: 60,
       );
       expect(_textHas('base.txt · diff'), findsWidgets);
-      expect(agentPanel, findsNothing);
     },
   );
 
   _test(
-    'agent mode: a git project shows its branch, a changed and a new file, a '
-    'click opens the diff, and a folder that is no repository has no Git '
-    'section',
+    'agent mode: a git project shows its branch, a changed and a new file in '
+    'the Git tab, a click opens the diff, and a folder that is no repository '
+    'has no Git changes',
     skip: adeSkip,
     (tester) async {
       await adeStart(tester, prep: adeGitPrep);
@@ -10521,41 +10559,22 @@ touch '${done.path}'
         "cd $adeAlpha && printf 'one\\nTWO\\nthree\\n' > base.txt && "
         'echo fresh > fresh.txt',
       );
-      await adeWait(tester, find.byKey(const ValueKey('section-git')), 'GIT');
-      await tester.tap(find.byTooltip('Refresh'));
+      await adeGitTab(tester, 'base.txt');
+      expect(adeGitRow('fresh.txt'), findsOneWidget);
+      expect(find.bySemanticsLabel('Branch main'), findsOneWidget);
+      await tester.tap(adeGitRow('base.txt').first);
       await adeWait(
         tester,
-        find.byKey(const ValueKey('git-base.txt')),
-        'the changed file in GIT',
-      );
-      await adeWait(
-        tester,
-        find.byKey(const ValueKey('git-fresh.txt')),
-        'the new file in GIT',
-      );
-      expect(inPanel('main'), findsWidgets, reason: 'the branch');
-      expect(
         find.descendant(
-          of: find.byKey(const ValueKey('git-fresh.txt')),
-          matching: find.text('new'),
+          of: find.byType(GitDiffPage),
+          matching: find.textContaining('TWO', findRichText: true),
         ),
-        findsOneWidget,
+        'the new line in the diff',
+        seconds: 60,
       );
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('git-base.txt')),
-          matching: find.text('M'),
-        ),
-        findsOneWidget,
-      );
-      await tester.tap(find.byKey(const ValueKey('git-base.txt')));
-      await adeWait(
-        tester,
-        find.byKey(const ValueKey('peek-diff')),
-        'the diff against HEAD',
-      );
-      expect(inPanel('TWO'), findsWidgets, reason: 'the new line');
-      // A project whose folder is no repository: files only.
+      await tester.tap(agentTab('Hello'));
+      await tester.pump(const Duration(milliseconds: 600));
+      // A project whose folder is no repository: no changes to list.
       await tester.tap(sidebarNewProject);
       await tester.pump(const Duration(milliseconds: 400));
       await adeFill(tester, 'beta', '$adeHome/other/beta');
@@ -10569,74 +10588,44 @@ touch '${done.path}'
       await tester.tap(sidebarProject('beta'));
       // In the card the project picked gets its first agent by itself.
       await adeWait(tester, agentTab('Agent 1'), 'the plain folder\'s agent');
-      // Nothing read yet, so no FILES heading either (#1094).
-      await adeWait(tester, agentPanel, 'the panel of the plain folder');
+      await adeFilesPage(tester);
+      await adeWait(
+        tester,
+        _textHas('No sub-agents yet'),
+        'the lists of the plain folder',
+      );
       await tester.pump(const Duration(seconds: 2));
       expect(find.byKey(const ValueKey('section-git')), findsNothing);
     },
   );
 
   _test(
-    'agent mode: a file peeked at that the agent changes again says so, and '
-    'Reload shows the new content',
-    skip: adeSkip,
-    (tester) async {
-      await adeStart(tester, prep: adeGitPrep);
-      await adeSend(tester, 'WRITE notes.txt first-body');
-      await adeAnswer(tester, 'wrote notes.txt');
-      await adePeekByPath(tester, 'notes.txt');
-      await tester.tap(_label('Full file'));
-      await adeWait(tester, inPanel('first-body'), 'the file read');
-      expect(find.byKey(const ValueKey('peek-banner')), findsNothing);
-      await adeWait(
-        tester,
-        adeStatus('Sleeping. A message wakes it.'),
-        'the agent to sleep before the next message',
-      );
-      await tester.pump(const Duration(seconds: 1));
-      await adeSend(tester, 'EDIT notes.txt first-body second-body');
-      await adeAnswer(tester, 'edited notes.txt');
-      await adeWait(
-        tester,
-        find.byKey(const ValueKey('peek-banner')),
-        'the banner',
-      );
-      expect(inPanel('Changed by the agent · reload'), findsOneWidget);
-      expect(inPanel('second-body'), findsNothing, reason: 'not yet shown');
-      await tester.tap(_label('Reload'));
-      await adeWait(tester, inPanel('second-body'), 'the new content');
-      expect(find.byKey(const ValueKey('peek-banner')), findsNothing);
-      expect(inPanel('first-body'), findsNothing);
-    },
-  );
-
-  _test(
-    'agent mode: a path in the agent\'s answer is a link that peeks at it, '
-    'and a URL is not',
+    'agent mode: a path in the agent\'s answer is a link that opens the file '
+    'at its line, a missing one says so, and a URL is not one',
     skip: adeSkip,
     (tester) async {
       await adeStart(tester, prep: adeGitPrep);
       await adeSh("printf 'l1\\nl2\\nl3\\nl4\\n' > $adeAlpha/linkme.txt");
-      await adeSend(tester, 'SAY linkme.txt:3');
-      await _until(
-        tester,
-        () =>
-            find
-                .textContaining('linkme.txt:3', findRichText: true)
-                .evaluate()
-                .length >=
-            2,
-        'the answer with the path',
-      );
-      await tester.tap(
-        find.textContaining('linkme.txt:3', findRichText: true).last,
-      );
+      await adeOpenByPath(tester, 'linkme.txt', line: 3);
+      await adeWait(tester, find.byType(CodeEditor), 'the file in a tab');
+      await tester.pump(const Duration(seconds: 1));
+      final code = tester.widget<CodeEditor>(find.byType(CodeEditor));
+      expect(code.controller!.text, contains('l4'));
+      expect(code.controller!.selection.baseIndex, 2, reason: 'line 3');
+      Iterable<String> open() => tester
+          .widget<TabsShell>(find.byType(TabsShell))
+          .sessions
+          .sessions
+          .expand((s) => s.openFiles);
+      await tester.tap(agentTab('Hello'));
+      await tester.pump(const Duration(milliseconds: 600));
+      await adeOpenByPath(tester, 'missing.txt');
       await adeWait(
         tester,
-        find.byKey(const ValueKey('peek-tab-file:$adeAlpha/linkme.txt')),
-        'the peek of the path',
+        _textHas('Not found: $adeAlpha/missing.txt'),
+        'the missing file said',
       );
-      await adeWait(tester, inPanel('l4'), 'the file read in the peek');
+      expect(open(), ['$adeAlpha/linkme.txt'], reason: 'no empty tab');
       await adeWait(
         tester,
         adeStatus('Sleeping. A message wakes it.'),
@@ -10649,34 +10638,24 @@ touch '${done.path}'
         find.textContaining('example.com/readme.txt', findRichText: true).last,
       );
       await tester.pump(const Duration(seconds: 1));
-      expect(
-        find.byWidgetPredicate(
-          (w) =>
-              w.key is ValueKey &&
-              '${(w.key as ValueKey).value}'.startsWith('peek-tab-'),
-        ),
-        findsOneWidget,
-        reason: 'a URL opened a peek beside the path\'s',
-      );
+      expect(open(), ['$adeAlpha/linkme.txt'], reason: 'a URL opened a file');
     },
   );
 
   _test(
-    'agent mode: Open full makes one file tab beside the agents, saving writes '
-    'the host, and opening the same file again selects that tab',
+    'agent mode: a file opened from the answer is one file tab beside the '
+    'agents, saving writes the host, and opening it again selects that tab',
     skip: adeSkip,
     (tester) async {
       await adeStart(tester, prep: adeGitPrep);
       await adeSend(tester, 'WRITE notes.txt original-text');
       await adeAnswer(tester, 'wrote notes.txt');
-      await adePeekByPath(tester, 'notes.txt');
-      await adeWait(tester, _label('Open full'), 'the peek\'s Open full');
       final tab = find.descendant(
         of: find.byType(TabStrip),
         matching: find.textContaining('notes.txt'),
       );
       expect(tab, findsNothing);
-      await tester.tap(_label('Open full'));
+      await adeOpenByPath(tester, 'notes.txt');
       await adeWait(tester, tab, 'the file tab');
       // The strip takes the agent's name at the sidebar's next read of the
       // host, up to five seconds after the card has it.
@@ -10707,12 +10686,11 @@ touch '${done.path}'
         onHost = await adeSh('cat $adeAlpha/notes.txt');
       }
       expect(onHost, contains('saved-from-the-tab'), reason: 'the host file');
-      // The agent's tab again, the peek again, Open full again: one tab.
+      // The agent's tab again, the path again: one tab.
       await tester.tap(agentTab('Hello'));
       await tester.pump(const Duration(milliseconds: 600));
-      await adeWait(tester, _label('Open full'), 'the peek again');
-      await tester.tap(_label('Open full'));
-      await tester.pump(const Duration(milliseconds: 600));
+      await adeOpenByPath(tester, 'notes.txt');
+      await tester.pump(const Duration(seconds: 1));
       expect(tab, findsOneWidget, reason: 'a second tab for the same file');
       expect(
         tester
@@ -10727,21 +10705,13 @@ touch '${done.path}'
   );
 
   _test(
-    'agent mode: Ctrl+Shift+B folds the panel to a rail with badges, the Git '
-    'icon brings it back on Git, it expands to half the window, and the '
-    'state and the divider survive a restart',
+    'agent mode: Ctrl+Shift+B opens and shuts the right panel, which lists '
+    'what the agent read and changed, and stays open over a restart',
     skip: adeSkip,
     (tester) async {
       await adeStart(tester, prep: adeGitPrep);
       await adeSend(tester, 'WRITE notes.txt alpha');
       await adeAnswer(tester, 'wrote notes.txt');
-      await adeWait(
-        tester,
-        find.byKey(const ValueKey('git-notes.txt')),
-        'the new file in GIT after the turn',
-      );
-      // A file only read is the FILES section's, the changed one the Agent
-      // tab's.
       await adeWait(
         tester,
         adeStatus('Sleeping. A message wakes it.'),
@@ -10750,87 +10720,40 @@ touch '${done.path}'
       await tester.pump(const Duration(seconds: 1));
       await adeSend(tester, 'READ base.txt');
       await adeAnswer(tester, 'read base.txt');
-      await adeWait(
-        tester,
-        find.byKey(const ValueKey('file-row-$adeAlpha/base.txt')),
-        'the read file in FILES',
-      );
-      expect(
-        find.byKey(const ValueKey('file-row-$adeAlpha/notes.txt')),
-        findsNothing,
-      );
+      final panel = find.byKey(RightPanel.panelKey);
+      expect(panel, findsNothing, reason: 'an agent opens no panel');
       // Plain Ctrl+B is not ours.
       await adeKeys(tester, LogicalKeyboardKey.keyB);
-      expect(agentPanel, findsOneWidget, reason: 'Ctrl+B folded the panel');
+      expect(panel, findsNothing);
       await adeKeys(tester, LogicalKeyboardKey.keyB, shift: true);
-      final rail = find.byKey(const ValueKey('agent-panel-rail'));
-      await adeWait(tester, rail, 'the rail');
-      expect(agentPanel, findsNothing);
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('rail-file')),
-          matching: find.text('1'),
-        ),
-        findsOneWidget,
-        reason: 'one read file as the File badge',
-      );
-      expect(find.byKey(const ValueKey('rail-agents')), findsOneWidget);
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('rail-git')),
-          matching: find.text('1'),
-        ),
-        findsOneWidget,
-        reason: 'one changed file as the Git badge',
-      );
-      await tester.tap(find.byKey(const ValueKey('rail-git')));
-      await adeWait(tester, agentPanel, 'the panel back');
-      expect(
-        find.byKey(const ValueKey('git-notes.txt')),
-        findsOneWidget,
-        reason: 'the Git section is open',
-      );
-      // Expanded: half the window.
-      final screen =
-          tester.view.physicalSize.width / tester.view.devicePixelRatio;
-      final normal = tester.getSize(agentPanel).width;
-      await tester.tap(find.byKey(const ValueKey('panel-expand')));
-      await tester.pump(const Duration(milliseconds: 600));
-      final wide = tester.getSize(agentPanel).width;
-      expect(wide, closeTo(screen * 0.5, 2));
-      expect(wide, greaterThan(normal + 50));
-      // The divider between the two sections, dragged.
-      final gitTop = tester
-          .getTopLeft(find.byKey(const ValueKey('section-git')))
-          .dy;
-      await tester.drag(
-        find.byKey(const ValueKey('agent-panel-split')),
-        const Offset(0, -80),
-      );
-      await tester.pump(const Duration(milliseconds: 600));
-      final moved = tester
-          .getTopLeft(find.byKey(const ValueKey('section-git')))
-          .dy;
-      expect(moved, lessThan(gitTop - 40), reason: 'the divider did not move');
-      await adeRestart(tester);
-      await adeTapCard(tester, adeLabel);
-      await adeWait(tester, agentPanel, 'the panel after the restart');
+      await adeWait(tester, panel, 'the right panel');
+      await adeKeys(tester, LogicalKeyboardKey.keyB, shift: true);
+      expect(panel, findsNothing, reason: 'the chord again did not shut it');
+      await openShellPanel(tester, 'Files');
       await adeWait(
         tester,
-        find.byKey(const ValueKey('section-git')),
-        'the sections after the restart',
-      );
-      await tester.pump(const Duration(seconds: 1));
-      expect(
-        tester.getSize(agentPanel).width,
-        closeTo(screen * 0.5, 2),
-        reason: 'expanded was not kept',
+        find.byKey(const ValueKey('used-$adeAlpha/base.txt')),
+        'the read file above the tree',
+        seconds: 60,
       );
       expect(
-        tester.getTopLeft(find.byKey(const ValueKey('section-git'))).dy,
-        closeTo(moved, 3),
-        reason: 'the divider was not kept',
+        find.byKey(const ValueKey('used-$adeAlpha/notes.txt')),
+        findsNothing,
       );
+      await adeAgentTab(tester);
+      await adeWait(tester, adeChanged('notes.txt'), 'the changed file');
+      await adeGitTab(tester, 'notes.txt');
+      expect(
+        find.descendant(
+          of: adeGitRow('notes.txt'),
+          matching: find.byTooltip(SidebarRow.byAgentTip),
+        ),
+        findsOneWidget,
+        reason: 'the file the agent wrote is marked',
+      );
+      await adeRestart(tester);
+      await adeTapCard(tester, adeLabel);
+      await adeWait(tester, panel, 'the panel after the restart');
     },
   );
 
@@ -11288,10 +11211,6 @@ touch '${done.path}'
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
-      // With the panel expanded the conversation is narrow: walking back to a
-      // place in it takes many steps.
-      await tester.tap(find.byKey(const ValueKey('panel-expand')));
-      await tester.pump(const Duration(milliseconds: 600));
       await adeSend(tester, 'LONG 400');
       try {
         await adeWait(
@@ -11441,20 +11360,20 @@ touch '${done.path}'
   );
 
   _test(
-    'agent mode: in a narrow window the side panel folds to its rail and '
-    'opens as a page',
+    'agent mode: in a narrow window the agent\'s lists are a page behind one '
+    'button',
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
       tester.view.physicalSize = const Size(650, 720);
-      final rail = find.byKey(const ValueKey('agent-panel-rail'));
-      await _until(tester, () => rail.evaluate().isNotEmpty, 'the rail');
+      final button = find.byKey(const ValueKey('agent-files-button'));
+      await _until(tester, () => button.evaluate().isNotEmpty, 'the button');
       await tester.pump(const Duration(milliseconds: 600));
       final field = tester.getRect(agentComposer);
       debugPrint('shell at 650 px: field $field');
       expect(field.width, greaterThanOrEqualTo(280), reason: 'the field');
-      expect(find.byKey(const ValueKey('agent-panel')), findsNothing);
-      await tester.tap(find.byKey(const ValueKey('rail-file')));
+      expect(find.byTooltip(RightPanelButton.open), findsNothing);
+      await tester.tap(button);
       final page = find.widgetWithText(AppBar, 'Files');
       await _until(tester, () => page.evaluate().isNotEmpty, 'the Files page');
       await tester.pump(const Duration(milliseconds: 600));
@@ -13098,44 +13017,56 @@ touch '${done.path}'
   }
 
   Future<void> ladeWinPanels(WidgetTester tester) async {
+    final sessions = tester.widget<TabsShell>(find.byType(TabsShell)).sessions;
+    final agent = sessions.activeAgent!;
+    Future<void> back() async {
+      sessions.select(null, agent: agent);
+      await tester.pump(const Duration(milliseconds: 600));
+    }
+
+    final size = tester.view.physicalSize;
+    final page = await adeFilesPage(tester);
     await adeWait(tester, find.byKey(const ValueKey('section-git')), 'GIT');
-    await tester.tap(find.byTooltip('Refresh'));
-    await adeWait(
-      tester,
-      find.byKey(const ValueKey('git-base.txt')),
-      'the changed file in GIT',
+    await tester.tap(find.byKey(const ValueKey('git-refresh')));
+    final fresh = find.byKey(const ValueKey('git-fresh.txt'));
+    final base = find.byKey(const ValueKey('git-base.txt'));
+    await adeWait(tester, base, 'the changed file in GIT');
+    await adeWait(tester, fresh, 'the new file in GIT');
+    expect(
+      find.descendant(of: page, matching: find.textContaining('main')),
+      findsWidgets,
+      reason: 'the branch',
     );
-    await adeWait(
-      tester,
-      find.byKey(const ValueKey('git-fresh.txt')),
-      'the new file in GIT',
-    );
-    expect(inPanel('main'), findsWidgets, reason: 'the branch');
     // A file that is not in git yet is read through the file browser.
-    await tester.tap(find.byKey(const ValueKey('git-fresh.txt')));
-    await adeWait(
-      tester,
-      find.byKey(const ValueKey('peek-file')),
-      'the new file read',
-    );
+    await tester.ensureVisible(fresh);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(fresh);
+    await adeWait(tester, find.byType(CodeEditor), 'the new file read');
     await _until(
       tester,
-      () => inPanel('fresh-content-xyz').evaluate().isNotEmpty,
+      () => tester
+          .widget<CodeEditor>(find.byType(CodeEditor))
+          .controller!
+          .text
+          .contains('fresh-content-xyz'),
       'the new file\'s content',
     );
-    await tester.tap(find.byTooltip('Back to the list'));
+    await back();
+    await adeFilesPage(tester);
+    await adeWait(tester, base, 'the list again');
+    await tester.ensureVisible(base);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(base);
     await adeWait(
       tester,
-      find.byKey(const ValueKey('git-base.txt')),
-      'the list again',
-    );
-    await tester.tap(find.byKey(const ValueKey('git-base.txt')));
-    await adeWait(
-      tester,
-      find.byKey(const ValueKey('peek-diff')),
+      find.descendant(
+        of: find.byType(GitDiffPage),
+        matching: find.textContaining('TWO', findRichText: true),
+      ),
       'the diff against HEAD',
     );
-    expect(inPanel('TWO'), findsWidgets, reason: 'the new line');
+    tester.view.physicalSize = size;
+    await back();
 
     // The terminal: PowerShell in the project folder, then Git Bash.
     expect(find.byKey(const ValueKey('terminal-ends-note')), findsOneWidget);

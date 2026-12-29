@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/agent/agent_install.dart';
+import 'package:sshbox/src/agent/agent_files.dart' show ChangedFile;
 import 'package:sshbox/src/agent/agent_layout.dart';
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/profile_store.dart';
@@ -29,6 +30,9 @@ import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/terminal_page.dart';
 import 'package:sshbox/src/ui/toast.dart';
 import 'package:sshbox/src/ui/tui.dart';
+import 'package:sshbox/src/ui/v2/agent_tab.dart';
+import 'package:sshbox/src/ui/v2/files_mode.dart' show FilesMode;
+import 'package:sshbox/src/ui/v2/shell_scope.dart';
 import 'package:sshbox/src/ui/v2/files_body.dart';
 import 'package:sshbox/src/ui/v2/files_controller.dart';
 import 'package:sshbox/src/ui/v2/followed_shell.dart';
@@ -699,6 +703,31 @@ Finder _at(String words) => find.byWidgetPredicate(
   (w) => w is PlaceField && [w.machine, ?w.workspace].join(' › ') == words,
   description: 'field $words',
 );
+
+/// The lists of an agent that changed `limiter.go` in [root] and read
+/// `notes.md`.
+class _Pane implements AgentPaneSource {
+  _Pane(this.root);
+
+  final String root;
+  final opened = <String>[];
+
+  @override
+  final ValueNotifier<int> paneChanges = ValueNotifier(0);
+
+  @override
+  AgentPane? agentPane(String workspaceId, String tabId) => AgentPane(
+    subAgents: const [],
+    changed: [ChangedFile(path: '$root/limiter.go')],
+    read: ['$root/notes.md'],
+    root: root,
+    onOpenSub: (_) {},
+    onStop: (_) {},
+    onOpenAgent: (_) {},
+    onDiff: (_) {},
+    onOpen: opened.add,
+  );
+}
 
 void main() {
   testWidgets('a squeezed branch chip gives up its pictures before the '
@@ -3993,28 +4022,71 @@ void main() {
       await _end(tester, rig);
     }, variant: mac);
 
-    testWidgets('it and an agent\'s panel are never both open', (tester) async {
+    testWidgets('while an agent\'s tab shows, Git marks what it changed and '
+        'Files lists what it used above the tree; a shell tab has neither', (
+      tester,
+    ) async {
       final rig = await _open(tester, before: _changes);
-      // Opening this one shut the agent's.
-      expect(agentLayout.panel, AgentPanelState.closed);
-
-      unawaited(agentLayout.setPanel(AgentPanelState.normal));
+      // Room for three tabs and a count in the test's wide font.
+      await tester.drag(
+        find.byKey(TuiSidePanelFrame.gripKey),
+        const Offset(-80, 0),
+      );
       await _settle(tester);
-      expect(panel, findsNothing);
-      expect(agentLayout.panel, AgentPanelState.normal);
-
-      await _tap(tester, show());
-      expect(panel, findsOneWidget);
-      expect(agentLayout.panel, AgentPanelState.closed);
-
-      unawaited(agentLayout.setPanel(AgentPanelState.expanded));
+      final pane = _Pane('${rig.host.sandbox.path}/api');
+      addTearDown(pane.paneChanges.dispose);
+      ShellScope.agentPanesOf(tester.element(find.byType(TabsShell)))!
+          .add(mine.id, pane);
       await _settle(tester);
-      expect(panel, findsNothing);
-      // Its rail is not the panel: both stand.
-      await _tap(tester, show());
-      unawaited(agentLayout.setPanel(AgentPanelState.minimized));
+      Finder mark(String file) => find.descendant(
+        of: _change(file),
+        matching: find.byTooltip(SidebarRow.byAgentTip),
+      );
+      final used = find.descendant(
+        of: panel,
+        matching: find.byType(AgentUsedSection),
+      );
+      Finder panelTab(String label) => find.descendant(
+        of: panel,
+        matching: find.byWidgetPredicate(
+          (w) => w is TuiButton && w.label == label,
+        ),
+      );
+      Future<void> nothing() async {
+        expect(find.byTooltip(SidebarRow.byAgentTip), findsNothing);
+        await _tap(tester, panelTab('Files'));
+        expect(find.byKey(FilesModeBody.bodyKey), findsOneWidget);
+        expect(used, findsNothing);
+        await _tap(tester, panelTab('Git'));
+      }
+
+      await nothing();
+      rig.sessions.openAgent(
+        mine,
+        workspaceId: 'shop',
+        agentTabId: 'a',
+        title: 'a',
+      );
       await _settle(tester);
-      expect(panel, findsOneWidget);
+      await _tap(tester, panelTab('Git'));
+      expect(mark('limiter.go'), findsOneWidget);
+      expect(mark('limiter_test.go'), findsNothing);
+      await _tap(tester, panelTab('Files'));
+      expect(used, findsOneWidget);
+      final tree = find.descendant(
+        of: find.byKey(FilesModeBody.bodyKey),
+        matching: find.byType(FilesMode),
+      );
+      expect(
+        tester.getBottomLeft(used).dy,
+        lessThanOrEqualTo(tester.getTopLeft(tree).dy),
+      );
+      await _tap(tester, _row('notes.md'));
+      expect(pane.opened, ['${pane.root}/notes.md']);
+      await _tap(tester, panelTab('Git'));
+
+      await terminal(tester, rig);
+      await nothing();
       await _end(tester, rig);
     }, variant: mac);
 

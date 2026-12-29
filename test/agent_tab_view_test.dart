@@ -136,7 +136,7 @@ Widget _view(
   Future<List<({String path, String name})>> Function()? pickFiles,
   Future<({String path, String name})?> Function()? clipboardPicture,
   Widget Function(BuildContext, AgentTabContext)? terminal,
-  void Function(String, int?)? onPeek,
+  void Function(String, int?)? onOpenPath,
   VoidCallback? onUpdateNeeded,
   AdeDatabases? databases,
 }) {
@@ -174,7 +174,7 @@ Widget _view(
               run: run,
               pickFiles: pickFiles,
               clipboardPicture: clipboardPicture,
-              onPeek: onPeek,
+              onOpenPath: onOpenPath,
               onUpdateNeeded: onUpdateNeeded,
               databases: databases,
             ),
@@ -5713,11 +5713,11 @@ void main() {
       },
     });
 
-    // onPeek is set, as in the app: the message goes through the path linker.
+    // onOpenPath is set, as in the app: the message goes through the path linker.
     Future<(AgentChat, _Wire)> open(WidgetTester tester) async {
       _big(tester);
       final (chat, wire) = await _chat();
-      await tester.pumpWidget(_view(chat, onPeek: (_, _) {}));
+      await tester.pumpWidget(_view(chat, onOpenPath: (_, _) {}));
       return (chat, wire);
     }
 
@@ -5819,7 +5819,7 @@ void main() {
       wire.relay('live');
       say(wire, 'live message');
       await tester.pump(const Duration(milliseconds: 50));
-      await tester.pumpWidget(_view(chat, reveal: 'h1', onPeek: (_, _) {}));
+      await tester.pumpWidget(_view(chat, reveal: 'h1', onOpenPath: (_, _) {}));
       for (var i = 0; i < 40; i++) {
         await tester.pump(const Duration(milliseconds: 40));
       }

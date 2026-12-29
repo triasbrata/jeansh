@@ -1,4 +1,4 @@
-/// What an agent is working with, as its right panel lists it: the files it
+/// What an agent is working with, as its lists say it: the files it
 /// read or edited, the sub-agents it started and the sessions it talks with.
 library;
 
