@@ -107,6 +107,8 @@ const Map<String, SyncKind?> syncKeys = {
   'sshbox.update.checked': null,
   'sshbox.profile.named': null,
   'sshbox.sync.*': null,
+  // Where sync moved a machine or a database from, until it is allowed.
+  'sshbox.sync.moved': null,
 
   // Settings in no kind of the first version.
   'sshbox.agent.*': null,

@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../telemetry/app_log.dart';
 import 'icloud_folder.dart';
+import 'moved_gate.dart';
 import 'sync_doc.dart';
 import 'sync_keys.dart';
 import 'sync_local.dart';
@@ -285,67 +286,75 @@ class SettingsSync extends ChangeNotifier {
       };
       final remote = _parse(files.values);
       final changed = <String>{};
+      // Where everything connects before the writes, to note what moves.
+      final places = placesIn(prefs);
 
-      for (final MapEntry(key: kind, value: local) in here.entries) {
-        final join = !joined.contains(kind.name);
-        final prefix = '${kind.name}/';
-        final theirs = {
-          for (final e in remote.entries)
-            if (e.key.startsWith(prefix)) e.key: e.value,
-        };
-        void observe() {
-          for (final item in theirs.values) {
-            item.stamps.forEach(clock.observe);
-          }
-        }
-
-        // What this device holds wins when it first joins. After that a
-        // change made here is newer only than what this device had seen.
-        if (join) observe();
-        _changes(kind, local, items, clock, join: join);
-        observe();
-        for (final e in theirs.entries) {
-          (items[e.key] ??= SyncItem()).merge(e.value);
-        }
-        // Joining drops nothing here, not even what was deleted elsewhere.
-        if (join) {
-          for (final MapEntry(key: id, value: values) in local.entries) {
-            final item = items['$prefix$id'];
-            if (values != null &&
-                item != null &&
-                !item.alive &&
-                !untouched(kind, id, values)) {
-              _stamp(item, values, clock.next());
+      try {
+        for (final MapEntry(key: kind, value: local) in here.entries) {
+          final join = !joined.contains(kind.name);
+          final prefix = '${kind.name}/';
+          final theirs = {
+            for (final e in remote.entries)
+              if (e.key.startsWith(prefix)) e.key: e.value,
+          };
+          void observe() {
+            for (final item in theirs.values) {
+              item.stamps.forEach(clock.observe);
             }
           }
-        }
 
-        final alive = <String, SyncValues>{};
-        final dead = <String>{};
-        for (final e in items.entries) {
-          if (!e.key.startsWith(prefix)) continue;
-          final id = e.key.substring(prefix.length);
-          if (local.containsKey(id) && local[id] == null) continue;
-          if (e.value.alive) {
-            alive[id] = e.value.values;
-          } else {
-            dead.add(id);
+          // What this device holds wins when it first joins. After that a
+          // change made here is newer only than what this device had seen.
+          if (join) observe();
+          _changes(kind, local, items, clock, join: join);
+          observe();
+          for (final e in theirs.entries) {
+            (items[e.key] ??= SyncItem()).merge(e.value);
           }
-        }
-        // A write that fails ends the pass with nothing kept: the next one
-        // starts over.
-        final written = writeLocal(kind, prefs, alive, dead);
-        changed.addAll(written.keys);
-        writes.add(written.done);
-        // A deletion that was carried out is its mark alone. What is still
-        // here keeps its fields, to tell a later change from what was left.
-        if (dead.isNotEmpty) {
-          final left = readLocal(kind, prefs);
-          for (final id in dead) {
-            if (!left.containsKey(id)) items['$prefix$id']!.fields.clear();
+          // Joining drops nothing here, not even what was deleted elsewhere.
+          if (join) {
+            for (final MapEntry(key: id, value: values) in local.entries) {
+              final item = items['$prefix$id'];
+              if (values != null &&
+                  item != null &&
+                  !item.alive &&
+                  !untouched(kind, id, values)) {
+                _stamp(item, values, clock.next());
+              }
+            }
           }
+
+          final alive = <String, SyncValues>{};
+          final dead = <String>{};
+          for (final e in items.entries) {
+            if (!e.key.startsWith(prefix)) continue;
+            final id = e.key.substring(prefix.length);
+            if (local.containsKey(id) && local[id] == null) continue;
+            if (e.value.alive) {
+              alive[id] = e.value.values;
+            } else {
+              dead.add(id);
+            }
+          }
+          // A write that fails ends the pass with nothing kept: the next one
+          // starts over.
+          final written = writeLocal(kind, prefs, alive, dead);
+          changed.addAll(written.keys);
+          writes.add(written.done);
+          // A deletion that was carried out is its mark alone. What is still
+          // here keeps its fields, to tell a later change from what was left.
+          if (dead.isNotEmpty) {
+            final left = readLocal(kind, prefs);
+            for (final id in dead) {
+              if (!left.containsKey(id)) items['$prefix$id']!.fields.clear();
+            }
+          }
+          joined.add(kind.name);
         }
-        joined.add(kind.name);
+      } finally {
+        // In the same breath as the writes, and after a failed one too: no
+        // connect sees a new place without its note.
+        if (noteMoves(prefs, places) case final noted?) writes.add(noted);
       }
 
       final newer = files.values.any((f) => (f['format'] as int) > format);

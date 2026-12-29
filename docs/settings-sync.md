@@ -59,6 +59,29 @@ never deletes anything: only a deletion mark does.
 - A deletion that arrives removes the host or connection from the list. Its password or key stays in this Mac's
   keychain.
 
+## A saved secret and a move
+
+Whoever can write the folder can change where a machine or a database connects. So a password or key saved on this
+Mac does not go to the new place without a word (`moved_gate.dart`).
+
+- When sync changes where a machine (address, alternative address, port, login, jump host, sign-in method) or a
+  database (kind, machine, address, port, user) connects, this Mac notes where it connected before. The note is its
+  own and is never synced. A machine or connection sync removed is noted too, since its secrets stay here and it may
+  come back somewhere else.
+- The next connect that would read a saved secret asks first, before anything is read or dialled: "NAME was changed
+  on another Mac. It used to connect to OLD, now to NEW. Use the saved password there?" **Use it** clears the note.
+  **Cancel** connects nothing and keeps it.
+- A jump host's move counts for the machines behind it, and a machine's for the databases reached through it.
+- A connect nobody opened does not ask: a port forward's retry and an agent's database query are refused until the
+  person opens one of them.
+- Changing where it connects by hand on this Mac, or sync moving it back, drops the note. Several moves in a row keep
+  the first place. An answer is for the place it named: a later move is asked about again.
+- Nothing is asked for an item new to this Mac, or where no secret is saved for it or for what is reached through it.
+  No saved secret is deleted.
+
+Every SSH connect goes through it (`Dartssh2Transport`, so jump hosts, reconnects, files and test connections), and
+so does every database connect (`DbSession.open`).
+
 ## Off
 
 Turning a kind off stops it on this device and takes it out of this device's file; other devices keep theirs.

@@ -9,6 +9,7 @@ import '../data/secret_store.dart';
 import '../files/file_browser.dart';
 import '../files/folder_archive.dart';
 import '../models/host_profile.dart';
+import '../sync/moved_gate.dart';
 import 'auth_prompt.dart';
 import 'dartssh2_transport.dart';
 import 'isolate_wire.dart';
@@ -591,7 +592,7 @@ class _Server {
 
 /// The credentials, read by the isolate that cannot reach the key store —
 /// [SecretStore] is a Flutter plugin, and plugins live where the UI is.
-class _WireSecrets implements SecretStore {
+class _WireSecrets implements AsksAboutMoves {
   _WireSecrets(this._wire);
 
   final IsolateWire _wire;
@@ -599,6 +600,11 @@ class _WireSecrets implements SecretStore {
   @override
   Future<String?> read(String key) async =>
       await _wire.call('secret', [key]) as String?;
+
+  @override
+  Future<void> askAboutMoves(List<HostProfile> chain) async {
+    await _wire.call('moved', [chain]);
+  }
 
   @override
   Future<void> write(String key, String? value) async =>
@@ -772,6 +778,11 @@ class _ProxySession
     switch (method) {
       case 'secret':
         return _secrets!.read(args[0]! as String);
+      case 'moved':
+        return movedGate.check(
+          _secrets!,
+          chain: (args[0]! as List).cast<HostProfile>(),
+        );
       case 'hosts':
         return HostRepository(_secrets!).load();
       case 'pinned':

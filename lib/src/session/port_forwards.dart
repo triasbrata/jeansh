@@ -9,6 +9,7 @@ import '../data/host_repository.dart';
 import '../data/known_host_store.dart';
 import '../data/secret_store.dart';
 import '../models/forward_setting.dart';
+import '../sync/moved_gate.dart';
 import 'isolate_transport.dart';
 import 'local_forwarder.dart';
 import 'session_manager.dart' show LiveSession;
@@ -217,6 +218,8 @@ class PortForwards extends ChangeNotifier {
     final attempt = ++run._attempt;
     bool current() => attempt == run._attempt;
     var keyRefused = false;
+    // A retry is nobody opening it, so a moved host is refused, not asked about.
+    final retrying = run.status == ForwardStatus.reconnecting;
     run._name = run.setting.displayName(null);
     try {
       final host = (await HostRepository(_secrets).load())
@@ -228,6 +231,8 @@ class PortForwards extends ChangeNotifier {
         );
       }
       run._name = run.setting.displayName(host);
+      await movedGate.checkHost(_secrets, host, quiet: retrying);
+      if (!current()) return;
       final transport =
           _transport ??
           IsolateTransport(
@@ -300,7 +305,10 @@ class PortForwards extends ChangeNotifier {
         error is SshSessionException ? error.message : '$error',
         // A first connect says why and stops, as does a key the user did
         // not trust: asking again every 30 seconds would be no answer.
-        retry: run.status != ForwardStatus.connecting && !keyRefused,
+        retry:
+            run.status != ForwardStatus.connecting &&
+            !keyRefused &&
+            error is! MovedException,
       );
     }
   }

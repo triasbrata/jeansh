@@ -12,6 +12,7 @@ import 'package:sshbox/src/db/history/mongo_query_history.dart';
 import 'package:sshbox/src/db/safety/safety_settings.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/sync/icloud_folder.dart';
+import 'package:sshbox/src/sync/moved_gate.dart';
 import 'package:sshbox/src/sync/reload_synced.dart';
 import 'package:sshbox/src/sync/settings_sync.dart';
 import 'package:sshbox/src/sync/sync_local.dart';
@@ -160,6 +161,80 @@ void main() {
     await a.sync.syncNow();
     expect(a.sync.on, isFalse);
     expect(_folder.existsSync(), isFalse);
+  });
+
+  group('a move sync writes is noted on the device it arrives on', () {
+    Map<String, dynamic> notes(_Device device) =>
+        jsonDecode(device.prefs.map[movedKey] as String? ?? '{}')
+            as Map<String, dynamic>;
+
+    test('where a machine connected before, and not on the device that moved '
+        'it', () async {
+      final (a, b) = await _pair();
+      a.edit('1', (h) => h.copyWith(host: 'moved.test'));
+      await a.pull();
+      await b.pull();
+
+      expect(b.host('1').host, 'moved.test');
+      final note = notes(b)['h:1'] as Map<String, dynamic>;
+      expect((note['old'] as Map)['host'], 'example.test');
+      expect((note['new'] as Map)['host'], 'moved.test');
+      expect(note['name'], 'box 1');
+      expect(notes(a), isEmpty);
+    });
+
+    test('and no note for a change that moves nothing', () async {
+      final (a, b) = await _pair();
+      a.edit('1', (h) => h.copyWith(label: 'renamed'));
+      await a.pull();
+      await b.pull();
+
+      expect(b.host('1').label, 'renamed');
+      expect(notes(b), isEmpty);
+    });
+
+    test('at the first turn on too, where the folder has it elsewhere', () async {
+      final a = _Device('a')..saveHosts([_host('1')]);
+      final b = _Device('b')
+        ..saveHosts([_host('1').copyWith(host: 'folder.test')]);
+      await b.turnOn();
+      await a.turnOn();
+      await b.pull();
+
+      final moved = [
+        for (final device in [a, b])
+          if (notes(device).containsKey('h:1')) device,
+      ];
+      // Whichever of the two addresses wins, the device that lost it notes it.
+      expect(moved, hasLength(1));
+      expect(
+        ((notes(moved.single)['h:1'] as Map)['new'] as Map)['host'],
+        moved.single.host('1').host,
+      );
+    });
+
+    test('a database as well', () async {
+      const db = DbConnection(
+        id: 'd',
+        kind: DbKind.postgres,
+        hostId: '1',
+        port: 5432,
+      );
+      final a = _Device('a')
+        ..saveHosts([_host('1')])
+        ..prefs.map[databasesKey] = jsonEncode([db.toJson()]);
+      final b = _Device('b');
+      await a.turnOn();
+      await b.turnOn();
+      expect(notes(b), isEmpty);
+      a.prefs.map[databasesKey] = jsonEncode([
+        {...db.toJson(), 'address': 'other.test'},
+      ]);
+      await a.pull();
+      await b.pull();
+
+      expect(((notes(b)['d:d'] as Map)['old'] as Map)['address'], 'localhost');
+    });
   });
 
   test('a change on one device arrives on the other', () async {
