@@ -16,9 +16,13 @@ import (
 // sender and every agent, awake or woken):
 //
 //	in   a user line whose origin is {"kind":"peer","from":<sender>}: a message
-//	     another Claude session sent to this one
+//	     another Claude session sent to this one, with its `name` and `body`
+//	     where claude writes them
 //	out  an assistant tool_use of SendMessage whose `to` names a session, whose
 //	     answer was not an error: a message this one sent
+//
+// `from` is what a reply is addressed to (a socket address for a session of the
+// same machine), so a send to it belongs to the name it was seen with here.
 //
 // A message that claude holds or refuses (`crossSessionInbound`) is never
 // written to the transcript and so is never listed.
@@ -27,6 +31,8 @@ const (
 	peersTail       = 512 << 10
 	peersCap        = 50
 	peersPreviewMax = 200
+	// What a session known only by its address is called.
+	peersUnnamed = "Unnamed session"
 )
 
 type peerView struct {
@@ -43,9 +49,10 @@ type peerView struct {
 }
 
 type peerMsg struct {
-	name, preview, uuid string
-	at                  int64
-	in                  bool
+	name, from    string // name: who a send was to, or signed a message
+	preview, uuid string
+	at            int64
+	in            bool
 }
 
 func peerPreview(s string) string {
@@ -61,6 +68,29 @@ func peerPreview(s string) string {
 		s = string(r[:peersPreviewMax])
 	}
 	return s
+}
+
+// unwrapPeer is a received message without what claude puts round it: a
+// lead-in, a tag, and its own advice after the closing one.
+func unwrapPeer(s string) string {
+	for _, tag := range []string{"cross-session-message", "agent-message"} {
+		_, rest, ok := strings.Cut(s, "<"+tag)
+		if !ok {
+			continue
+		}
+		if _, rest, ok = strings.Cut(rest, ">"); !ok {
+			continue
+		}
+		if end := strings.LastIndex(rest, "</"+tag+">"); end >= 0 {
+			rest = rest[:end]
+		}
+		return rest
+	}
+	return s
+}
+
+func isPeerAddress(s string) bool {
+	return strings.HasPrefix(s, "uds:") || strings.HasPrefix(s, "bridge:")
 }
 
 // sendTarget is the receiver a SendMessage names: "name" or "name [ref]".
@@ -128,6 +158,8 @@ func scanPeers(transcript string) []peerView {
 			Origin    struct {
 				Kind string `json:"kind"`
 				From string `json:"from"`
+				Name string `json:"name"`
+				Body string `json:"body"`
 			} `json:"origin"`
 			Message struct {
 				Content json.RawMessage `json:"content"`
@@ -141,10 +173,13 @@ func scanPeers(transcript string) []peerView {
 			at = t.UnixMilli()
 		}
 		switch {
-		case ev.Type == "user" && ev.Origin.Kind == "peer" && ev.Origin.From != "":
-			m := &peerMsg{name: peerPreview(ev.Origin.From), preview: peerPreview(contentText(ev.Message.Content)),
-				uuid: ev.UUID, at: at, in: true}
-			if m.name != "" {
+		case ev.Type == "user" && ev.Origin.Kind == "peer":
+			m := &peerMsg{name: peerPreview(ev.Origin.Name), from: peerPreview(ev.Origin.From),
+				preview: peerPreview(ev.Origin.Body), uuid: ev.UUID, at: at, in: true}
+			if m.preview == "" {
+				m.preview = peerPreview(unwrapPeer(contentText(ev.Message.Content)))
+			}
+			if m.name != "" || m.from != "" {
 				msgs = append(msgs, m)
 			}
 		case ev.Type == "assistant":
@@ -208,12 +243,31 @@ func scanPeers(transcript string) []peerView {
 			msgs = append(msgs, &m)
 		}
 	}
+	// The name each address was last seen with, wherever in the tail that is:
+	// a reply is usually sent after it, but not always.
+	named := map[string]string{}
+	for _, m := range msgs {
+		if m.from != "" && m.name != "" {
+			named[m.from] = m.name
+		}
+	}
 	agg := map[string]*peerView{}
 	for _, m := range msgs {
-		key := strings.ToLower(m.name)
+		// A send has only what it was addressed to; an older claude's message
+		// only where it came from.
+		who := m.name
+		if who == "" {
+			who = m.from
+		}
+		if m.name == "" || !m.in {
+			if n, ok := named[who]; ok {
+				who = n
+			}
+		}
+		key := strings.ToLower(who)
 		p := agg[key]
 		if p == nil {
-			p = &peerView{Name: m.name}
+			p = &peerView{Name: who}
 			agg[key] = p
 		}
 		dir := "out"
@@ -227,7 +281,7 @@ func scanPeers(transcript string) []peerView {
 		}
 		p.Count++
 		if m.at >= p.LastAt {
-			p.LastAt, p.LastPreview, p.UUID, p.Name = m.at, m.preview, m.uuid, m.name
+			p.LastAt, p.LastPreview, p.UUID, p.Name = m.at, m.preview, m.uuid, who
 		}
 	}
 	out := make([]peerView, 0, len(agg))
@@ -242,6 +296,12 @@ func scanPeers(transcript string) []peerView {
 	})
 	if len(out) > peersCap {
 		out = out[:peersCap]
+	}
+	// Last, so that several of them stay apart and keep their order.
+	for i := range out {
+		if isPeerAddress(out[i].Name) {
+			out[i].Name = peersUnnamed
+		}
 	}
 	return out
 }
