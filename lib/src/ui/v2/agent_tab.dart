@@ -351,7 +351,7 @@ class _AgentTabBodyState extends State<AgentTabBody> {
     final stop = running && sub.taskId != null && !sub.stopping
         ? SidebarAction(
             key: ValueKey('sub-stop-${sub.id}'),
-            icon: Icons.stop_rounded,
+            icon: Icons.close,
             tooltip: 'Stop ${sub.name}',
             logName: 'Agent stop sub-agent',
             touch: widget.touch,
