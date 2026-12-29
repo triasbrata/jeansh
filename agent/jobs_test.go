@@ -335,9 +335,9 @@ func TestWakeupOfAKilledClaudeIsSent(t *testing.T) {
 	}
 	r.start("w", "t", "--resume", sid)
 	b := r.attach("B")
-	b.mustWait("sent", resultText("echo: wake"))
+	b.mustWait("sent", resultText("echo: "+wakeupDue+relayNote+"\nwake"))
 	time.Sleep(time.Second)
-	if got := b.told(); len(got) != 1 || got[0] != "wake" {
+	if got := b.told(); len(got) != 1 || got[0] != wakeupDue+relayNote+"\nwake" {
 		t.Errorf("told %q", got)
 	}
 }
@@ -412,7 +412,9 @@ func TestRelayLines(t *testing.T) {
 		l.Message.Content = raw
 		return typedPrompt(&l)
 	}
-	for _, text := range append(lines, strings.Join(lines, "\n")) {
+	// Each line alone, the job and wakeup lines joined, and a held wakeup's
+	// line with its prompt under it.
+	for _, text := range append(lines, strings.Join(lines, "\n"), wakeupDue+relayNote+"\ncheck the deploy\nand say") {
 		if !relaySaid(text) || said(text) != "" || said([]any{map[string]any{"type": "text", "text": text}}) != "" {
 			t.Errorf("taken for the user's: %q", text)
 		}
@@ -422,6 +424,8 @@ func TestRelayLines(t *testing.T) {
 		"[jeansh] is this you?",
 		"[jeansh] job a1 finished",
 		lines[0] + "\nwhat does this mean?",
+		// Only the wakeup's line, as it is sent now, has words under it.
+		wakeupDue + "\nwhat does this mean?",
 	} {
 		if relaySaid(text) || said(text) != text {
 			t.Errorf("not taken for the user's: %q, prompt %q", text, said(text))
@@ -454,6 +458,32 @@ func TestRelayLines(t *testing.T) {
 		!strings.HasPrefix(got[1], "[jeansh] job a2 ") || !strings.HasSuffix(got[0], relayNote) ||
 		!strings.HasSuffix(got[1], relayNote) || !relaySaid(text) {
 		t.Errorf("told %q", text)
+	}
+}
+
+// A held wakeup's prompt goes under the wakeup's line, but for a slash command,
+// which claude expands only at the start of a message.
+func TestHeldWakeupGoesUnderItsLine(t *testing.T) {
+	line := wakeupDue + relayNote
+	for prompt, want := range map[string]string{
+		"check the deploy":            line + "\ncheck the deploy",
+		"/loop check the deploy":      "/loop check the deploy",
+		"<<autonomous-loop-dynamic>>": line,
+		"":                            line,
+	} {
+		s := &server{dir: t.TempDir(), meta: &meta{}, maxLog: defaultLogMax, state: "running",
+			childAlive: true, held: &heldWakeup{Due: 1, Prompt: prompt}}
+		if err := s.openLog(); err != nil {
+			t.Fatal(err)
+		}
+		var l tline
+		err := json.Unmarshal(s.wakeupSyncLocked(), &l)
+		s.logF.Close()
+		var got string
+		json.Unmarshal(l.Message.Content, &got)
+		if err != nil || got != want {
+			t.Errorf("%q: sent %q, want %q (%v)", prompt, got, want, err)
+		}
 	}
 }
 

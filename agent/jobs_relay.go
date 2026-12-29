@@ -270,13 +270,18 @@ var relayLineRe = regexp.MustCompile(`^(\[jeansh\] job [A-Za-z0-9_-]+ ` +
 	regexp.QuoteMeta(wakeupDue) + `)(` + regexp.QuoteMeta(relayNote) + `)?$`)
 
 // relaySaid says that the text of a user line is the relay's own, not typed:
-// the ask after a reload, or nothing but job and wakeup lines. A message that
-// only mentions [jeansh] is the user's.
+// the ask after a reload, a held wakeup's line with its prompt under it, or
+// nothing but job and wakeup lines. A message that only mentions [jeansh] is
+// the user's.
 func relaySaid(text string) bool {
 	if strings.HasPrefix(text, restoreMarker+" Claude Code was restarted") {
 		return true
 	}
-	for _, line := range strings.Split(strings.TrimSpace(text), "\n") {
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	if strings.TrimRight(lines[0], "\r") == wakeupDue+relayNote {
+		return true
+	}
+	for _, line := range lines {
 		if !relayLineRe.MatchString(strings.TrimRight(line, "\r")) {
 			return false
 		}
@@ -427,9 +432,14 @@ func (s *server) wakeupSyncLocked() (write []byte) {
 		s.state != "exited" && !(s.state == "sleeping" && s.childAlive) {
 		s.held = nil
 		text := w.Prompt
+		switch {
 		// A loop's sentinel is for claude's own timer to expand, not a prompt.
-		if text == "" || strings.HasPrefix(text, "<<") {
+		case text == "" || strings.HasPrefix(text, "<<"):
 			text = wakeupDue + relayNote
+		// claude expands a slash command, as a /loop's prompt is, only at the
+		// start of a message: that one goes as it is.
+		case !strings.HasPrefix(text, "/"):
+			text = wakeupDue + relayNote + "\n" + text
 		}
 		write = s.injectLocked(text)
 	}

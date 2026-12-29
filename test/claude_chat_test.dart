@@ -2218,6 +2218,14 @@ void main() {
         },
       },
       {'type': 'user', 'message': {'role': 'user', 'content': mention}},
+      {
+        'type': 'user',
+        'message': {
+          'role': 'user',
+          'content':
+              '[jeansh] the wakeup you scheduled is due.$relayNote\ncheck it',
+        },
+      },
     ].map(jsonEncode).join('\n');
     final host = _hostWithHistory('${utf8.encode(text).length}\n$text\n');
     final chat = ClaudeChat(open: host.open);
@@ -2242,6 +2250,7 @@ void main() {
         ('Background command ended without a result', false, '/tmp/a4.output'),
         ('Scheduled wakeup', false, null),
         ('Scheduled wakeup', false, null),
+        ('Scheduled wakeup', false, 'check it'),
       ],
     );
   });

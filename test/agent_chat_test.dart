@@ -372,6 +372,11 @@ void main() {
       'Scheduled wakeup',
     ];
     const mention = 'why [jeansh] job a1 finished, exit 0, log /x?';
+    const wakeup =
+        '[jeansh] the wakeup you scheduled is due.$relayNote\n'
+        'check the deploy\nand say';
+    // Without the note no helper sent words under the line: typed, then.
+    const typed = '[jeansh] the wakeup you scheduled is due.\nis this you?';
     Map<String, dynamic> line(String content) => {
       'type': 'user',
       'message': {'role': 'user', 'content': content},
@@ -397,27 +402,31 @@ void main() {
     test('live: joined, one row each, and not what was sent last', () async {
       final (chat, attach, _) = await _open();
       attach.logged('user', relayed(lines.join('\n')));
-      // A held wakeup goes with its own prompt: only `by` tells.
+      attach.logged('user', relayed(wakeup));
+      // An older helper sends a wakeup's prompt bare: only `by` tells.
       attach.logged('user', relayed('check the deploy'));
       await attach.flush();
-      expect(notices(chat), [...rows, 'Scheduled wakeup']);
+      expect(notices(chat), [...rows, 'Scheduled wakeup', 'Scheduled wakeup']);
       expectNobodys(chat);
       expect(chat.lastSent, isNull);
       final details = chat.entries.whereType<ChatNotice>().map((n) => n.details);
       expect(details.first, '/tmp/a1.output');
-      expect(details.last, 'check the deploy');
+      expect(details.skip(rows.length), [
+        'check the deploy\nand say',
+        'check the deploy',
+      ]);
       chat.dispose();
     });
 
     test('after a reattach: the log replayed', () async {
       final (chat, attach, _) = await _open();
       attach.relay('attached', {'protocol': 1});
-      for (final l in lines) {
+      for (final l in [...lines, wakeup]) {
         attach.logged('user', relayed(l));
       }
-      attach.relay('live', {'upto': lines.length});
+      attach.relay('live', {'upto': lines.length + 1});
       await attach.flush();
-      expect(notices(chat), rows);
+      expect(notices(chat), [...rows, 'Scheduled wakeup']);
       expectNobodys(chat);
       chat.dispose();
     });
@@ -443,11 +452,17 @@ void main() {
           }),
           jsonEncode({...line(mention), 'uuid': 'u3'}),
           jsonEncode({...line('[jeansh] is this you?'), 'uuid': 'u4'}),
+          jsonEncode({...line(wakeup), 'uuid': 'u5'}),
+          jsonEncode({...line(typed), 'uuid': 'u6'}),
         ],
       );
       expect(await chat.reveal('u1'), isTrue);
-      expect(notices(chat).where(rows.contains), [...rows, rows.first]);
-      expect(users(chat), [mention, '[jeansh] is this you?']);
+      expect(notices(chat).where(rows.contains), [
+        ...rows,
+        rows.first,
+        'Scheduled wakeup',
+      ]);
+      expect(users(chat), [mention, '[jeansh] is this you?', typed]);
       chat.dispose();
     });
 

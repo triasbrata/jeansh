@@ -2913,7 +2913,8 @@ class AgentChat extends ChangeNotifier {
   bool _relaySaid(String text, {Object? by, required bool transcript}) {
     if (!transcript && by != 'jeansh') return false;
     var rows = relayRows(text);
-    // A wakeup is sent with its own prompt where it has one.
+    // A wakeup's prompt that went unmarked: a slash command, or an older
+    // helper's.
     if (by == 'jeansh') {
       rows ??= [ChatNotice('Scheduled wakeup', details: text)];
     }

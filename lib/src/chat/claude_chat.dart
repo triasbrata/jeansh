@@ -319,12 +319,20 @@ final _relayLine = RegExp(
   '(?:${RegExp.escape(relayNote)})?\$',
 );
 
-/// The rows for a message that is nothing but lines of jeansh-agent's own, one
-/// a line: how a background command ended, or a wakeup that came due. Null for
-/// any other message, one that only mentions `[jeansh]` too.
+/// The line a held wakeup's own prompt is sent under.
+const _wakeupLine = '[jeansh] the wakeup you scheduled is due.$relayNote';
+
+/// The rows for a message of jeansh-agent's own: nothing but its lines, one
+/// row each, saying how a background command ended or that a wakeup came due;
+/// or a wakeup's line with its prompt under it. Null for any other message,
+/// one that only mentions `[jeansh]` too.
 List<ChatNotice>? relayRows(String text) {
   final rows = <ChatNotice>[];
-  for (final line in const LineSplitter().convert(text.trim())) {
+  final lines = const LineSplitter().convert(text.trim());
+  if (lines.length > 1 && lines.first == _wakeupLine) {
+    return [ChatNotice('Scheduled wakeup', details: lines.skip(1).join('\n'))];
+  }
+  for (final line in lines) {
     final m = _relayLine.firstMatch(line);
     if (m == null) return null;
     if (m[4] != null) {

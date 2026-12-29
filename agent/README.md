@@ -376,7 +376,10 @@ stop is a file the supervisor looks for. The relay keeps its own index in the ag
   `… was stopped by the user, exit N, …`, or `… ended without a result, …`. Each line ends
   with ` (an automatic event from jeansh-agent, not a message or an answer from the user)`,
   as does a held wakeup's `[jeansh] the wakeup you scheduled is due.`; older helpers sent
-  them without it. These lines are not the user's: not prompts, not search hits. Nothing
+  them without it. A held wakeup's own prompt goes on the lines under that wakeup line,
+  except one starting with `/` (a `/loop`'s), which goes as it is, claude expanding a
+  command only at the start. These messages are not the user's: not prompts, not search
+  hits. Nothing
   the command wrote is in them. An agent whose claude has exited is told at the next `start`.
 - **Resume.** A `SessionStart` (`resume`) hook in the agent's `--settings` file (`hook
   session-start`) tells claude which jobs still run and that claude's "stopped" notice for
