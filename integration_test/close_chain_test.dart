@@ -10,7 +10,7 @@
 //       no tab left it ends the app
 //   k2  Settings' Ask before closing on: the chord and a tab's ✕ ask "Close
 //       this tab?", Keep it keeps and Close tab closes; off, the ✕ closes at once
-//   k3  the same on the side tab list (Tab position Left): its ✕ asks, the
+//   k3  the same on the sidebar's rows (Tab layout Vertical): a ✕ asks, the
 //       chord closes a tab and then the window
 
 import 'dart:async';
@@ -25,9 +25,10 @@ import 'package:sshbox/src/ui/hosts_page.dart' show HostsPage;
 import 'package:sshbox/src/ui/settings_index.dart' show settingsSection;
 import 'package:sshbox/src/ui/settings_page.dart'
     show SettingsPage, askBeforeClosing, localTmux;
-import 'package:sshbox/src/ui/tab_order.dart' show TabPosition, tabPosition;
+import 'package:sshbox/src/ui/tab_order.dart' show TabLayout, tabLayout;
 import 'package:sshbox/src/ui/termul/tui_sheet.dart' show TuiSheetOption;
 import 'package:sshbox/src/ui/termul/tui_switch.dart' show TuiSwitch;
+import 'package:sshbox/src/ui/v2/sidebar_row.dart' show SidebarRow;
 import 'package:xterm2/xterm.dart';
 
 import 'shell_finders.dart';
@@ -159,6 +160,14 @@ Finder get _firstClose => byWidgetOutsideSidebar(
       (w.message ?? '').startsWith('Close ') &&
       !(w.message ?? '').toLowerCase().contains('pane'),
 ).first;
+
+/// The sidebar rows' ✕s, one a tab listed there.
+Finder get _sidebarCloses => find.descendant(
+  of: find.byType(SidebarRow),
+  matching: find.byWidgetPredicate(
+    (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
+  ),
+);
 
 /// The Hosts page is showing. Not "a Settings button is on screen": v2's
 /// sidebar has one on every page. The page of a tab shown instead is offstage
@@ -398,51 +407,44 @@ Future<void> _k2(WidgetTester tester) async {
 
 Future<void> _k3(WidgetTester tester) async {
   await _shells(tester, 2);
-  await tabPosition.choose(TabPosition.left);
-  // The side list is for a window without the sidebar, under 720 wide.
-  final window = (await _xdo([
-    'search',
-    '--onlyvisible',
-    '--name',
-    r'^Wren$',
-  ])).split('\n').first;
-  await _xdo(['windowsize', window, '700', '700']);
-  await _until(
-    tester,
-    () => tester.view.physicalSize.width / tester.view.devicePixelRatio < 720,
-    'the window to lose the sidebar',
-  );
+  await tabLayout.choose(TabLayout.vertical);
   await tester.pump(const Duration(seconds: 1));
   await askBeforeClosing.choose(true);
-  final closes = _closes();
-  expect(
-    (tester.getCenter(find.byWidget(closes[0].widget)).dx -
-            tester.getCenter(find.byWidget(closes[1].widget)).dx)
-        .abs(),
-    lessThan(4),
-    reason: 'the tabs are not stacked in a side list',
-  );
-  _trace('k3: Left, the ✕s are in a column');
+  expect(_closes(), isEmpty, reason: 'a tab is still on top');
+  await _until(tester, () => _sidebarCloses.evaluate().length == 2, 'two rows');
+  _trace('k3: Vertical, the ✕s are in the sidebar');
 
-  await tester.tap(_firstClose);
-  await _until(tester, () => _asking, 'the side list ✕ to ask');
+  await tester.tap(_sidebarCloses.first);
+  await _until(tester, () => _asking, 'the row ✕ to ask');
   await tester.tap(_label('Keep it'));
   await tester.pump(const Duration(milliseconds: 700));
-  expect(_closes(), hasLength(2), reason: 'Keep it closed the tab');
-  await tester.tap(_firstClose);
-  await _until(tester, () => _asking, 'the side list ✕ to ask again');
+  expect(
+    _sidebarCloses.evaluate(),
+    hasLength(2),
+    reason: 'Keep it closed the tab',
+  );
+  await tester.tap(_sidebarCloses.first);
+  await _until(tester, () => _asking, 'the row ✕ to ask again');
   await tester.tap(_label('Close tab').last);
-  await _until(tester, () => _closes().length == 1, 'Close to close the tab');
-  _trace('k3: the side list ✕ asked, Keep it kept, Close closed');
+  await _until(
+    tester,
+    () => _sidebarCloses.evaluate().length == 1,
+    'Close to close the tab',
+  );
+  _trace('k3: the row ✕ asked, Keep it kept, Close closed');
 
   // The chord, asked too: a tab, then the window.
   await _chord(tester);
   await _until(tester, () => _asking, 'the chord to ask');
   await tester.tap(_label('Close tab').last);
-  await _until(tester, () => _closes().isEmpty, 'the chord to close the tab');
+  await _until(
+    tester,
+    () => _sidebarCloses.evaluate().isEmpty,
+    'the chord to close the tab',
+  );
   await _until(tester, () => _onHome, 'Home');
   _trace('k3: the chord closed the last tab');
-  await _endsApp(tester, 'the chord on Home, Left');
+  await _endsApp(tester, 'the chord on Home, Vertical');
 }
 
 // ---- A group's panes.

@@ -22,7 +22,6 @@ import 'package:sshbox/src/ui/host_edit_page.dart';
 import 'package:sshbox/src/ui/settings_index.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
-import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/terminal_schemes.dart';
 import 'package:sshbox/src/ui/toast.dart';
@@ -682,67 +681,6 @@ void main() {
     expect(find.byType(PhoneModeBar), findsNothing);
     expect(find.byType(HostsPage), findsOneWidget);
     expect(tester.getTopLeft(find.byType(TabsShell)).dx, greaterThan(0));
-  });
-
-  testWidgets('with the sidebar beside them, Left and Right add no second '
-      'list: the tabs stay on top', (tester) async {
-    addTearDown(() => tabPosition.value = TabPosition.top);
-    final rig = await _open(tester);
-    await rig.shell(mine);
-    await _settle(tester);
-    for (final width in const [1200.0, 720.0]) {
-      for (final side in const [TabPosition.left, TabPosition.right]) {
-        tester.view.physicalSize = Size(width, 800);
-        tabPosition.value = side;
-        await _settle(tester);
-        final why = '$side at $width';
-        final panel = tester.getRect(find.byType(TabsShell));
-        final strip = tester.getRect(find.byType(TabStrip));
-        expect(
-          find.byKey(const ValueKey('tab-strip-handle')),
-          findsNothing,
-          reason: why,
-        );
-        expect((strip.top, strip.width), (panel.top, panel.width), reason: why);
-        expect(strip.height, lessThan(60), reason: why);
-      }
-    }
-  });
-
-  testWidgets('a window too narrow for the sidebar keeps the side chosen, and '
-      'the column gives way to the page', (tester) async {
-    tabPosition.value = TabPosition.left;
-    addTearDown(() => tabPosition.value = TabPosition.top);
-    final rig = await _open(tester);
-    await rig.shell(mine);
-    await _settle(tester);
-    tester.view.physicalSize = const Size(719, 800);
-    await _settle(tester);
-    final handle = find.byKey(const ValueKey('tab-strip-handle'));
-    final panel = tester.getRect(find.byType(TabsShell));
-    expect(panel.width, 719);
-    double column() =>
-        tester.getRect(find.byType(TabStrip)).width +
-        tester.getRect(handle).width;
-    expect(handle, findsOneWidget, reason: 'a side column');
-
-    // Wider than the window has room for: held down, and kept as it was set.
-    rig.sessions.setSideWidth(480);
-    await _settle(tester);
-    final held = column();
-    expect(held, lessThanOrEqualTo(panel.width - 240 + 12));
-    await tester.tapAt(tester.getCenter(handle), kind: PointerDeviceKind.mouse);
-    await _settle(tester);
-    expect(rig.sessions.sideWidth, 480);
-
-    // A drag starts from the width seen.
-    await tester.drag(
-      handle,
-      const Offset(-50, 0),
-      kind: PointerDeviceKind.mouse,
-    );
-    await _settle(tester);
-    expect(rig.sessions.sideWidth, panel.width - 240 - 50);
   });
 
   group('on a phone', () {
@@ -1662,17 +1600,6 @@ void main() {
     );
     expect(rig.opened, ['mine']);
     expect(find.byType(Dialog), findsNothing);
-  });
-
-  testWidgets('with the tabs at the side, their first row is Home beside the '
-      'sidebar', (tester) async {
-    addTearDown(() => tabPosition.value = TabPosition.top);
-    tabPosition.value = TabPosition.left;
-    await _open(tester);
-    expect(
-      find.descendant(of: find.byType(TabStrip), matching: find.text('Home')),
-      findsOneWidget,
-    );
   });
 
   group('a toast keeps to the page, not the sidebar', () {

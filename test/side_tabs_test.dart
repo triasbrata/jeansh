@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
@@ -233,55 +232,5 @@ void main() {
       handle.dispose();
       await tester.runAsync(m.closeAll);
     });
-  });
-
-  group('the shell', () {
-    Future<void> shell(
-      WidgetTester tester,
-      TabPosition position,
-      Size size,
-    ) async {
-      tabPosition.value = position;
-      addTearDown(() => tabPosition.value = TabPosition.top);
-      tester.view.physicalSize = size;
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final m = SessionManager();
-      await tester.runAsync(() => _open(m, 2));
-      addTearDown(() => tester.runAsync(m.closeAll));
-      await tester.pumpWidget(
-        MaterialApp(
-          home: TabsShell(
-            repository: HostRepository(_NoSecrets()),
-            secrets: _NoSecrets(),
-            sessions: m,
-            onOpenHost: (_) async {},
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-    }
-
-    for (final side in [TabPosition.left, TabPosition.right]) {
-      testWidgets('${side.name} on a desktop window: the row and the bug '
-          'button both there', (tester) async {
-        final handle = tester.ensureSemantics();
-        await shell(tester, side, const Size(1000, 700));
-        expect(find.text('New tab'), findsOneWidget);
-        expect(find.text('+'), findsNothing);
-        expect(bugFinder(), findsOneWidget);
-        handle.dispose();
-      });
-
-      testWidgets('${side.name} on a phone-width window falls back to the '
-          'top strip, with its + and bug button', (tester) async {
-        final handle = tester.ensureSemantics();
-        await shell(tester, side, const Size(400, 800));
-        expect(find.text('New tab'), findsNothing);
-        expect(find.text('+'), findsOneWidget);
-        expect(bugFinder(), findsOneWidget);
-        handle.dispose();
-      });
-    }
   });
 }

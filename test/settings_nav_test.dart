@@ -8,7 +8,6 @@ import 'package:sshbox/src/system_fonts.dart';
 import 'package:sshbox/src/ui/settings_index.dart';
 import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
-import 'package:sshbox/src/ui/tui.dart' show TuiSelect;
 import 'package:sshbox/src/ui/termul/tui_side_list.dart';
 
 /// The settings on screen, by anchor id.
@@ -103,7 +102,7 @@ void main() {
       expect(find.text('Telemetry'), findsNothing);
     });
 
-    testWidgets('Tabs has one Tab position choice and no second Agent tabs '
+    testWidgets('Tabs has one Tab layout choice and no second Agent tabs '
         'switch', (tester) async {
       await _open(tester, section: 'tabs', size: const Size(1000, 1400));
       expect(_anchors(tester), contains('tabs.position'));
@@ -114,18 +113,11 @@ void main() {
         ),
         findsNothing,
       );
-      await tester.tap(
-        find.descendant(
-          of: find.byType(TuiSelect<TabPosition>),
-          matching: find.byWidgetPredicate(
-            (w) => w is Text && w.data?.toLowerCase() == 'left',
-          ),
-        ),
-      );
+      await tester.tap(find.text('Vertical').first);
       await tester.pump();
-      expect(tabPosition.value, TabPosition.left);
+      expect(tabLayout.value, TabLayout.vertical);
       await tester.pumpAndSettle();
-      tabPosition.value = TabPosition.top;
+      tabLayout.value = TabLayout.horizontal;
     });
 
     testWidgets('Home and End go to the ends of the list', (tester) async {

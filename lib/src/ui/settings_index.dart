@@ -109,7 +109,7 @@ final List<SettingsSection> settingsSections = [
   const SettingsSection(
     id: 'tabs',
     title: 'Tabs',
-    summary: 'Where the tabs are, and what Duplicate tab does.',
+    summary: 'Where the open tabs are listed, and what Duplicate tab does.',
     icon: Icons.tab_outlined,
   ),
   const SettingsSection(
@@ -382,10 +382,19 @@ final List<SettingEntry> settingsIndex = [
   ),
   const SettingEntry(
     'tabs.position',
-    'Tab position',
+    'Tab layout',
     'tabs',
-    help: 'the tab strip along the top or down a side, an Agent window too',
-    keywords: ['top', 'left', 'right', 'side', 'strip', 'vertical'],
+    help: 'tabs along the top or listed in the sidebar',
+    keywords: [
+      'horizontal',
+      'vertical',
+      'position',
+      'top',
+      'left',
+      'side',
+      'sidebar',
+      'strip',
+    ],
   ),
   const SettingEntry(
     'tabs.duplicate',

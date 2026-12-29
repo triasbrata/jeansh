@@ -20,7 +20,6 @@ import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/key_bar.dart';
-import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/termul/tui_button.dart';
@@ -313,59 +312,17 @@ void main() {
     expect(find.byType(PhoneHeader), findsNothing);
   });
 
-  testWidgets('a window of 600 or more with the tabs chosen down a side has '
-      'them there, not in a bar', (tester) async {
-    tabPosition.value = TabPosition.left;
-    addTearDown(() => tabPosition.value = TabPosition.top);
-    final rig = await _open(tester, size: const Size(650, 800));
-    await rig.shell(mine);
-    await _settle(tester);
-    expect(_bar, findsNothing);
-    final strip = tester.getRect(find.byType(TabStrip));
-    expect((strip.left, strip.width < 325), (0, true));
-
-    // Under 600 the bar is back, and on top chosen it is there from the start.
-    tester.view.physicalSize = const Size(590, 800);
-    await _settle(tester);
-    expect(_bar, findsOneWidget);
-    tester.view.physicalSize = const Size(650, 800);
-    tabPosition.value = TabPosition.top;
-    await _settle(tester);
-    expect(_bar, findsOneWidget);
-  });
-
-  testWidgets('the tabs go down the right side from 600 to 719 wide, as the '
-      'note in Settings says', (tester) async {
-    tabPosition.value = TabPosition.right;
-    addTearDown(() => tabPosition.value = TabPosition.top);
+  testWidgets('a window too narrow for the sidebar keeps the bar, Vertical '
+      'picked or not', (tester) async {
+    tabLayout.value = TabLayout.vertical;
+    addTearDown(() => tabLayout.value = TabLayout.horizontal);
     final rig = await _open(tester, size: const Size(600, 800));
     await rig.shell(mine);
     await _settle(tester);
     for (final width in const [600.0, 719.0]) {
       tester.view.physicalSize = Size(width, 800);
       await _settle(tester);
-      expect(_bar, findsNothing, reason: '$width');
-      final strip = tester.getRect(find.byType(TabStrip));
-      expect(
-        (strip.right, strip.width < width / 2),
-        (width, true),
-        reason: '$width',
-      );
-    }
-    tester.view.physicalSize = const Size(599, 800);
-    await _settle(tester);
-    expect(_bar, findsOneWidget);
-
-    tester.view.physicalSize = const Size(650, 800);
-    await tester.pumpWidget(
-      const MaterialApp(home: SettingsPage(initialSection: 'tabs')),
-    );
-    await _settle(tester);
-    for (final said in const [
-      'In a narrower window, Left and Right list the tabs down the side',
-      'under 600 wide they stay on top, or in a phone’s bar',
-    ]) {
-      expect(find.textContaining(said), findsOneWidget, reason: said);
+      expect(_bar, findsOneWidget, reason: '$width');
     }
   });
 

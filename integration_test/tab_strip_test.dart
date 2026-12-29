@@ -1,4 +1,4 @@
-// Reordering tabs by drag, and the Tab position setting (#392), on the real
+// Reordering tabs by drag, and the Tab layout setting (#392, #1006), on the real
 // Linux build with real X input from xdotool (a press, a move, a release), run
 // a phase a process (--dart-define=JEANSH_E2E_STRIP=r1..s3) by
 // tools/e2e_desktop.sh's strip-phases target under a window manager. A pair of
@@ -8,12 +8,11 @@
 //       nothing (the click selects); a drag of the first tab past the third
 //       puts it last
 //   r2  started again: the three tabs are back and the order was kept
-//   s1  Settings › Tabs › Tab position Left: the strip is a list at the left
-//       edge, 200 wide, tabs stacked; a drag of its divider changes the width;
-//       a drag in the list reorders
-//   s2  started again: Left and the width were kept
-//   s3  Top keeps the strip on top; with Left chosen, a window under 600 wide
-//       keeps it on top too
+//   s1  Settings › Tabs › Tab layout Vertical: no tabs on top, a row a tab in
+//       the sidebar; a drag in Open reorders
+//   s2  started again: Vertical and the order were kept
+//   s3  Horizontal keeps the tabs on top; with Vertical chosen, a window with
+//       no sidebar keeps them on top too
 
 import 'dart:async';
 import 'dart:convert';
@@ -22,7 +21,6 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -30,9 +28,9 @@ import 'package:sshbox/main.dart' as app;
 import 'package:sshbox/src/ui/settings_index.dart' show settingsSection;
 import 'package:sshbox/src/ui/settings_page.dart' show SettingsPage, localTmux;
 import 'package:sshbox/src/ui/tab_tags.dart' show tagColor;
-import 'package:sshbox/src/ui/tabs_shell.dart' show TabStrip;
-import 'package:sshbox/src/ui/termul/termul_theme.dart' show TermulThemeData;
 import 'package:sshbox/src/ui/termul/tui_dialog.dart' show TuiDialog;
+import 'package:sshbox/src/ui/termul/termul_theme.dart' show TermulThemeData;
+import 'package:sshbox/src/ui/v2/sidebar_row.dart' show SidebarRow;
 import 'package:xterm2/xterm.dart';
 
 import 'shell_finders.dart';
@@ -80,10 +78,6 @@ void main() {
           await _g3(tester);
         case 'g4':
           await _g4(tester);
-        case 'n1':
-          await _n1(tester);
-        case 'n2':
-          await _n2(tester);
         default:
           fail('No phase $_phase');
       }
@@ -555,262 +549,133 @@ Future<void> _backHome(WidgetTester tester) async {
   await tester.pump(const Duration(milliseconds: 800));
 }
 
-Future<void> _choose(WidgetTester tester, String position) async {
+Future<void> _choose(WidgetTester tester, String layout) async {
   await _settings(tester, 'tabs');
-  final select = find.byWidgetPredicate(
-    (w) => '${w.runtimeType}' == 'TuiSelect<TabPosition>',
-  );
-  await tester.scrollUntilVisible(
-    select,
-    300,
-    scrollable: find
-        .descendant(
-          of: find.byKey(const ValueKey('settings-scroll:tabs')),
-          matching: find.byType(Scrollable),
-        )
-        .first,
-  );
-  await tester.ensureVisible(select);
+  // The segment, over the card of the same name.
+  final segment = _label(layout).first;
+  await tester.ensureVisible(segment);
   await tester.pump(const Duration(milliseconds: 300));
-  await tester.tap(find.descendant(of: select, matching: _label(position)));
+  await tester.tap(segment);
   await tester.pump(const Duration(milliseconds: 600));
   await _backHome(tester);
 }
 
-/// Beside the sidebar (720 wide and over) there is no side list: [_choose]
-/// first checks that nothing moved, then the window is narrowed to where there
-/// is no sidebar, for the list.
-Future<void> _noSidebar(WidgetTester tester) async {
-  expect(
-    find.byKey(const ValueKey('tab-strip-handle')),
-    findsNothing,
-    reason: 'a side list beside the sidebar at ${_logical(tester)}',
+/// The sidebar's rows that are tabs, top to bottom: each has a ✕.
+List<Rect> _rows(WidgetTester tester) {
+  final rows = find.ancestor(
+    of: find.byWidgetPredicate(
+      (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
+    ),
+    matching: find.byType(SidebarRow),
   );
-  _ok('a wide window: no side list beside the sidebar');
-  await _narrow(tester);
+  return [
+    for (final row in rows.evaluate())
+      tester.getRect(find.byWidget(row.widget)),
+  ]..sort((a, b) => a.top.compareTo(b.top));
 }
 
-/// A window wide enough for the sidebar again.
-Future<void> _widen(WidgetTester tester) async {
+/// The sidebar lists the [count] tabs and the strip none.
+Future<void> _inSidebar(WidgetTester tester, int count) => _until(
+  tester,
+  () => _chips(tester).isEmpty && _rows(tester).length == count,
+  '$count tabs in the sidebar and none on top',
+);
+
+Size _logical(WidgetTester tester) =>
+    tester.view.physicalSize / tester.view.devicePixelRatio;
+
+Future<void> _resize(WidgetTester tester, int width) async {
   final id = await _window();
   final ratio = tester.view.devicePixelRatio;
   await _xdo([
     'windowsize',
     id,
-    '${(1280 * ratio).round()}',
+    '${(width * ratio).round()}',
     '${(700 * ratio).round()}',
   ]);
-  await _until(
-    tester,
-    () => _logical(tester).width >= 880,
-    'a window wide enough for the sidebar',
-  );
+  // Not to the pixel: GTK keeps a margin of its own out of what is asked.
+  await _until(tester, () {
+    final now = _logical(tester).width;
+    return now <= width + 8 && now > width - 100;
+  }, 'the window to be $width wide');
   await tester.pump(const Duration(seconds: 1));
 }
 
-/// A window narrower than the sidebar needs and wide enough for a side list.
-/// What is asked of the window manager is not quite what the app gets (GTK
-/// keeps a margin of its own), so any width in that range will do.
-Future<void> _narrow(WidgetTester tester) async {
-  final id = await _window();
-  final ratio = tester.view.devicePixelRatio;
-  await _xdo([
-    'windowsize',
-    id,
-    '${(700 * ratio).round()}',
-    '${(700 * ratio).round()}',
-  ]);
-  await _until(
-    tester,
-    () => _logical(tester).width < 720 && _logical(tester).width >= 600,
-    'a window between 600 and 720 wide',
-  );
-  await tester.pump(const Duration(seconds: 1));
-  _trace('narrowed to ${_logical(tester)}');
-}
-
-Rect _handle(WidgetTester tester) =>
-    tester.getRect(find.byKey(const ValueKey('tab-strip-handle')));
-
-/// Where the strip's own column starts: the window's edge on v1, the
-/// sidebar's right edge in v2, where the side list sits beside it.
-double _edge(WidgetTester tester) =>
-    tester.getTopLeft(find.byType(TabStrip).first).dx;
-
-/// How wide the side list is, from its own left edge to its divider.
-double _listWidth(WidgetTester tester) => _handle(tester).right - _edge(tester);
-
-/// s1: Left, the list at the edge, the width by its divider, a reorder in it.
+/// s1: Vertical, the tabs in the sidebar, a reorder in Open.
 Future<void> _s1(WidgetTester tester) async {
   await _threeShells(tester);
-  expect(_isVertical(tester), isFalse);
-  await _choose(tester, 'Left');
-  await _noSidebar(tester);
+  await _choose(tester, 'Vertical');
+  await _inSidebar(tester, 3);
+  _trace('s1: Vertical: three rows in the sidebar, no tab on top');
+
+  // Home's sidebar has no row for a shell: the three are under Open.
+  await tester.tap(find.byTooltip('Go to Home').first);
   await _until(
     tester,
-    () => _isVertical(tester),
-    'the strip to move to the left',
+    () => find.text('OPEN').evaluate().isNotEmpty,
+    'Open in the sidebar',
   );
-  var chips = _chips(tester);
-  expect(
-    chips.first.left - _edge(tester),
-    lessThan(2),
-    reason: 'the list is not at the left edge',
-  );
-  expect(
-    (_listWidth(tester) - 200).abs(),
-    lessThan(4),
-    reason: 'the list is not 200 wide: ${_handle(tester)}',
-  );
-  expect(chips[1].top, greaterThan(chips[0].top), reason: 'tabs not stacked');
-  _trace(
-    's1: Left: the list is at x=${chips.first.left}, ${_handle(tester).right} wide, tabs stacked',
-  );
-
-  // The divider dragged 120 px wider.
-  final handle = _handle(tester);
+  await _inSidebar(tester, 3);
+  // The first row dragged down past the third.
+  final rows = _rows(tester);
   await _drag(
     tester,
-    handle.center,
-    handle.center + const Offset(120, 0),
-    held: () async => _trace(
-      's1: with the button still down the list is ${_handle(tester).right} wide',
-    ),
-  );
-  await tester.pump(const Duration(seconds: 2));
-  // Whether the real mouse did it: the rest runs either way, from a gesture
-  // of the test's own where it did not, and the phase says so at its end.
-  final realDragWorked = (_listWidth(tester) - 320).abs() < 6;
-  // What the app kept of it, and what is drawn.
-  final kept = (jsonDecode(await _savedTabs()) as Map)['sideWidth'];
-  _trace(
-    's1: after the divider drag, kept sideWidth $kept, drawn ${_handle(tester)}',
-  );
-  if ((_listWidth(tester) - 320).abs() >= 6) {
-    // The same real drag from other places on the handle.
-    for (final from in [
-      Offset(_handle(tester).left + 1, 130),
-      Offset(_handle(tester).left + 1, _handle(tester).center.dy),
-    ]) {
-      await _drag(tester, from, from + const Offset(120, 0));
-      await tester.pump(const Duration(seconds: 1));
-      _trace('s1: a real drag from $from gives ${_handle(tester).right}');
-      if ((_listWidth(tester) - 320).abs() < 6) break;
-    }
-  }
-  if ((_listWidth(tester) - 320).abs() >= 6) {
-    // A mouse drag the test makes itself, in Flutter's own events: whether
-    // the handle takes a mouse at all.
-    final mouse = await tester.startGesture(
-      _handle(tester).center,
-      kind: PointerDeviceKind.mouse,
-    );
-    for (var i = 0; i < 12; i++) {
-      await mouse.moveBy(const Offset(10, 0));
-      await tester.pump(const Duration(milliseconds: 30));
-    }
-    await mouse.up();
-    await tester.pump(const Duration(seconds: 1));
-    _trace(
-      's1: a mouse drag of 120 px made by the test gives ${_handle(tester).right}',
-    );
-  }
-  if ((_listWidth(tester) - 320).abs() >= 6) {
-    // Said before failing: whether the app answers a drag of its handle at
-    // all, from a gesture the test makes itself.
-    await tester.drag(
-      find.byKey(const ValueKey('tab-strip-handle')),
-      const Offset(120, 0),
-    );
-    await tester.pump(const Duration(seconds: 1));
-    _trace(
-      's1: the real drag moved nothing; a test gesture of 120 px gives ${_handle(tester).right}',
-    );
-  }
-  await _until(
-    tester,
-    () => (_listWidth(tester) - 320).abs() < 6,
-    'the list to widen to 320',
-  );
-  _trace('s1: the divider drag set the width to ${_handle(tester).right}');
-  await tester.pump(const Duration(seconds: 1));
-  _note('width').writeAsStringSync('${_listWidth(tester)}');
-
-  // Reorder in the list: the first tab dragged down past the third.
-  expect(await _order(tester), ['TAB1', 'TAB2', 'TAB3']);
-  chips = _chips(tester);
-  await _drag(
-    tester,
-    chips[0].center,
-    chips[2].bottomCenter + const Offset(0, 30),
+    rows[0].center,
+    rows[2].bottomCenter + const Offset(0, 12),
   );
   await _until(
     tester,
     () async => (await _savedOrder()).isNotEmpty,
     'the new order to be saved',
   );
+  final saved = await _savedOrder();
+  _note('order').writeAsStringSync(jsonEncode(saved));
+  _trace('s1: dragged down Open: $saved');
+
+  // Along the top, the chips are in that order.
+  await _choose(tester, 'Horizontal');
+  await _until(tester, () => _chips(tester).length == 3, 'the chips on top');
   expect(await _order(tester), ['TAB2', 'TAB3', 'TAB1']);
-  _trace('s1: dragged down the list: ${await _order(tester)}');
-  expect(
-    realDragWorked,
-    isTrue,
-    reason: 'a real mouse drag of the divider moved nothing (see the trace)',
-  );
+  await _choose(tester, 'Vertical');
 }
 
-/// s2: started again, the list and its width are kept.
+/// s2: started again, Vertical and the order are kept.
 Future<void> _s2(WidgetTester tester) async {
   await _launch(tester);
-  await _until(tester, () => _chips(tester).length == 3, 'the three tabs back');
-  await _narrow(tester);
-  await _until(
-    tester,
-    () => _isVertical(tester),
-    'the strip at the side again',
-  );
-  final width = double.parse(_note('width').readAsStringSync());
+  await _inSidebar(tester, 3);
   expect(
-    (_listWidth(tester) - width).abs(),
-    lessThan(4),
-    reason: 'the width was not kept: ${_handle(tester)} was $width',
+    await _savedOrder(),
+    jsonDecode(_note('order').readAsStringSync()),
+    reason: 'the order was not kept',
   );
-  expect(_chips(tester).first.left - _edge(tester), lessThan(2));
-  _trace('s2: restarted, Left and ${_handle(tester).right} wide kept');
+  _trace('s2: restarted, Vertical and the order kept');
 }
 
-/// s3: Top keeps the strip on top; Left in a window under 600 wide is Top.
+/// s3: Horizontal keeps the tabs on top; Vertical with no sidebar is the same.
 Future<void> _s3(WidgetTester tester) async {
   await _threeShells(tester);
-  // Top, the default: the chips side by side.
+  // Horizontal, the default: the chips side by side.
   expect(_isVertical(tester), isFalse);
-  _trace('s3: Top by default: chips in a row at y=${_chips(tester).first.top}');
-  await _choose(tester, 'Left');
-  await _noSidebar(tester);
-  await _until(tester, () => _isVertical(tester), 'Left');
+  expect(_chips(tester), hasLength(3));
+  _trace('s3: Horizontal by default: chips at y=${_chips(tester).first.top}');
+  await _choose(tester, 'Vertical');
+  await _inSidebar(tester, 3);
 
-  // A window under 600 wide.
-  final id = await _window();
-  await _xdo(['windowsize', id, '500', '700']);
-  await _until(
-    tester,
-    () => tester.view.physicalSize.width / tester.view.devicePixelRatio < 600,
-    'the window to be under 600 wide',
-  );
-  await tester.pump(const Duration(seconds: 1));
-  expect(_isVertical(tester), isFalse, reason: 'Left held in a narrow window');
-  _trace(
-    's3: with Left chosen, a ${tester.view.physicalSize.width}-wide window keeps Top',
-  );
+  // Under 720 there is no sidebar; under 600 neither.
+  for (final width in [700, 500]) {
+    await _resize(tester, width);
+    await _until(
+      tester,
+      () => _chips(tester).isNotEmpty && !_isVertical(tester),
+      'the tabs on top at $width',
+    );
+    _trace('s3: with Vertical chosen, $width wide keeps them on top');
+  }
 
-  // Back over 600: Left again.
-  await _xdo(['windowsize', id, '700', '700']);
-  await _until(tester, () => _isVertical(tester), 'Left again at 700 wide');
-  _trace('s3: and Left again at 700 wide');
-
-  // Wide enough for the sidebar: one list again, the top strip.
-  await _xdo(['windowsize', id, '1200', '700']);
-  await _until(tester, () => !_isVertical(tester), 'the top strip when wide');
-  _ok('s3: beside the sidebar the tabs are on top whatever is chosen');
+  // Wide again: the sidebar has them.
+  await _resize(tester, 1280);
+  await _inSidebar(tester, 3);
+  _ok('s3: with the sidebar back the tabs are in it');
 }
 
 // ---- Tab tags (#449).
@@ -1154,339 +1019,4 @@ Future<void> _g4(WidgetTester tester) async {
     reason: 'the untagged tab has a line',
   );
   _ok('g4: the untagged tab stays plain');
-}
-
-// ---- Side tabs (#452): New tab under the last tab, Report a bug in the foot.
-
-Rect? _rectOf(WidgetTester tester, Finder f) =>
-    f.evaluate().isEmpty ? null : tester.getRect(f.first);
-
-Size _logical(WidgetTester tester) =>
-    tester.view.physicalSize / tester.view.devicePixelRatio;
-
-/// The New tab row beside a column: its words, which the top strip's + has not.
-Finder get _newTabRow => find.text('New tab');
-Finder get _plusButton =>
-    find.descendant(of: find.byTooltip('New tab'), matching: find.text('+'));
-Finder get _bugIcon => find.byIcon(Icons.bug_report_outlined);
-
-Future<void> _resizeTo(
-  WidgetTester tester,
-  double height, {
-  double width = 1280,
-}) async {
-  final id = await _window();
-  final ratio = tester.view.devicePixelRatio;
-  await _xdo([
-    'windowsize',
-    id,
-    '${(width * ratio).round()}',
-    '${(height * ratio).round()}',
-  ]);
-  await tester.pump(const Duration(seconds: 1));
-  await _until(
-    tester,
-    () => (_logical(tester).height - height).abs() < 8,
-    'the window to be $height tall',
-  );
-}
-
-/// What a column holds, as the feature draws it: New tab right after the last
-/// tab, no + at the foot, Report a bug in the foot, whatever the list's length.
-Future<void> _sideColumn(WidgetTester tester, String side) async {
-  final view = _logical(tester);
-  final chips = _chips(tester);
-  final row = _rectOf(tester, _newTabRow);
-  expect(row, isNotNull, reason: '$side: no New tab row');
-  _ok('n $side: a New tab row is drawn');
-  expect(
-    _plusButton.evaluate(),
-    isEmpty,
-    reason: '$side: a square + is still drawn',
-  );
-  _ok("n $side: and no square + at the column's foot");
-  expect(
-    find.byTooltip('New tab').evaluate().length,
-    1,
-    reason: '$side: more than one New tab control',
-  );
-  _ok('n $side: with one New tab control');
-  final lastBottom = chips.map((c) => c.bottom).reduce((a, b) => a > b ? a : b);
-  expect(
-    row!.top - lastBottom,
-    lessThan(16),
-    reason:
-        '$side: the row ($row) is not right after the last tab ($lastBottom)',
-  );
-  expect(
-    row.top - lastBottom,
-    greaterThan(-2),
-    reason: "$side: the row overlaps the last tab",
-  );
-  _ok('n $side: the row sits right after the last tab');
-  final bug = _rectOf(tester, _bugIcon);
-  expect(bug, isNotNull, reason: '$side: no bug icon');
-  expect(
-    bug!.bottom,
-    lessThanOrEqualTo(view.height + 1),
-    reason: '$side: the bug icon ($bug) is below the window ($view)',
-  );
-  expect(
-    bug.top,
-    greaterThan(row.bottom - 1),
-    reason: '$side: the bug icon is not under the row',
-  );
-  _ok('n $side: Report a bug is under the row, in the window');
-  if (side == 'right') {
-    expect(
-      bug.right,
-      greaterThan(view.width - 60),
-      reason: 'the bug icon is not at the right edge: $bug',
-    );
-  } else {
-    // The column's own left edge: the v2 sidebar is left of it in a wide
-    // window.
-    final column = tester.getRect(find.byType(TabStrip));
-    expect(
-      bug.left,
-      lessThan(column.left + 60),
-      reason: 'the bug icon is not at the left edge of $column: $bug',
-    );
-  }
-  _ok("n $side: at the column's own edge");
-}
-
-/// The bug button's three states: one click slides the label out, which never
-/// covers a tab; a second opens the report; a click elsewhere folds it.
-Future<void> _bugFlow(WidgetTester tester, String side) async {
-  final icon = _rectOf(tester, _bugIcon)!;
-  await _click(tester, icon.center);
-  await _until(
-    tester,
-    () => find.text('Report a bug').evaluate().isNotEmpty,
-    '$side: the first click to slide Report a bug out',
-  );
-  _ok('n $side bug: the first click slides "Report a bug" out');
-  expect(
-    find.byType(TuiDialog).evaluate(),
-    isEmpty,
-    reason: 'the first click opened the report',
-  );
-  _ok('n $side bug: and opens no report yet');
-  final label = _rectOf(tester, find.text('Report a bug'))!;
-  for (final chip in _chips(tester)) {
-    expect(
-      label.overlaps(chip),
-      isFalse,
-      reason: '$side: the label $label covers a tab $chip',
-    );
-  }
-  _ok('n $side bug: the label covers no tab');
-  // A click on the page folds it.
-  final view = _logical(tester);
-  await _click(tester, Offset(view.width / 2, view.height / 2));
-  await tester.pump(const Duration(milliseconds: 600));
-  expect(
-    find.text('Report a bug').evaluate(),
-    isEmpty,
-    reason: '$side: a click elsewhere did not fold it',
-  );
-  _ok('n $side bug: a click elsewhere folds it');
-  expect(
-    find.byType(TuiDialog).evaluate(),
-    isEmpty,
-    reason: 'folding opened the report',
-  );
-  _ok('n $side bug: and opens no report');
-  // Two clicks open the report.
-  await _click(tester, _rectOf(tester, _bugIcon)!.center);
-  await _until(
-    tester,
-    () => find.text('Report a bug').evaluate().isNotEmpty,
-    '$side: the label out again',
-  );
-  await _click(tester, _rectOf(tester, _bugIcon)!.center);
-  await _until(
-    tester,
-    () => find.byType(TuiDialog).evaluate().isNotEmpty,
-    '$side: the second click to open the report',
-  );
-  _ok('n $side bug: the second click opens the report');
-  await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-  await tester.pump(const Duration(milliseconds: 600));
-}
-
-/// n1: Left. The row and foot, then a window too short for the list: the row
-/// and the bug icon stay in view while the list scrolls under them.
-Future<void> _n1(WidgetTester tester) async {
-  await _threeShells(tester, 3);
-  // The top strip first, beside the sidebar: tabs alone (#859).
-  expect(
-    _plusButton.evaluate(),
-    isEmpty,
-    reason: 'top: a + beside the sidebar',
-  );
-  expect(
-    _bugIcon.evaluate(),
-    isEmpty,
-    reason: 'top: a bug icon beside the sidebar',
-  );
-  expect(
-    _newTabRow.evaluate(),
-    isEmpty,
-    reason: 'top: a New tab row in the top strip',
-  );
-  _ok('n top: beside the sidebar no +, no bug icon and no New tab row');
-  await _choose(tester, 'Left');
-  await _noSidebar(tester);
-  await _until(
-    tester,
-    () => _isVertical(tester),
-    'the strip to move to the left',
-  );
-  await _sideColumn(tester, 'left');
-  await _bugFlow(tester, 'left');
-
-  // Tapping the row opens a new tab (Home's list): a chip was not tapped.
-  final before = _chips(tester).length;
-  await _click(tester, _rectOf(tester, _newTabRow)!.center);
-  await _until(
-    tester,
-    () => _homeCard('This machine').evaluate().isNotEmpty,
-    'New tab to show Home',
-  );
-  _ok('n left: a tap on the row opens a new tab (Home)');
-  expect(_chips(tester).length, before, reason: 'the row added a tab at once');
-  _ok('n left: and makes no tab by itself');
-
-  // More tabs than a short window holds.
-  await tester.ensureVisible(_homeCard('This machine'));
-  await tester.pump();
-  await tester.tap(_homeCard('This machine'));
-  await _until(
-    tester,
-    () => _chips(tester).length == before + 1,
-    'a fourth tab',
-    timeout: const Duration(seconds: 30),
-  );
-  // A short window if the window manager allows one, then tabs until the list
-  // is longer than the column holds. The first chip is always on screen, so
-  // its menu is the one that duplicates.
-  try {
-    await _resizeTo(tester, 420, width: 700);
-  } catch (error) {
-    _trace('n1: the window would not go 420 tall: ${_logical(tester)}');
-  }
-  await tester.pump(const Duration(seconds: 1));
-  for (var n = before + 2; n <= 30; n++) {
-    final row = _rectOf(tester, _newTabRow)!;
-    if (_chips(tester).last.bottom > row.top + 4) break;
-    await tester.tapAt(
-      _chips(tester).first.center,
-      kind: PointerDeviceKind.mouse,
-      buttons: kSecondaryMouseButton,
-    );
-    await _until(
-      tester,
-      () => _label('Duplicate session').evaluate().isNotEmpty,
-      'the tab menu',
-    );
-    await tester.pump(const Duration(milliseconds: 600));
-    await tester.tap(_label('Duplicate session'));
-    await _until(
-      tester,
-      () => _chips(tester).length == n,
-      '$n tabs',
-      timeout: const Duration(seconds: 30),
-    );
-  }
-  final view = _logical(tester);
-  final rowBefore = _rectOf(tester, _newTabRow)!;
-  final bugBefore = _rectOf(tester, _bugIcon)!;
-  expect(
-    rowBefore.bottom,
-    lessThanOrEqualTo(view.height),
-    reason: 'the row ($rowBefore) is cut off in $view',
-  );
-  expect(
-    bugBefore.bottom,
-    lessThanOrEqualTo(view.height + 1),
-    reason: 'the bug icon ($bugBefore) is cut off in $view',
-  );
-  _ok(
-    'n left: with a list longer than the column the row and Report a bug are in view',
-  );
-  final listed = _chips(tester);
-  final firstTop = listed.first.top;
-  // The list scrolled with the real wheel.
-  final id = await _window();
-  await _focusWindow();
-  await _xdo([
-    'mousemove',
-    '--window',
-    id,
-    ..._px(tester, const Offset(80, 150)),
-  ]);
-  for (var i = 0; i < 6; i++) {
-    await _xdo(['click', '5']);
-    await tester.pump(const Duration(milliseconds: 120));
-  }
-  await tester.pump(const Duration(milliseconds: 600));
-  expect(
-    _chips(tester).first.top,
-    lessThan(firstTop),
-    reason: 'the list did not scroll',
-  );
-  _ok('n left: the list scrolls');
-  expect(
-    _rectOf(tester, _newTabRow),
-    rowBefore,
-    reason: 'the row moved with the list',
-  );
-  expect(
-    _rectOf(tester, _bugIcon),
-    bugBefore,
-    reason: 'the bug icon moved with the list',
-  );
-  _ok('n left: while the row and Report a bug stay where they were');
-  try {
-    await _resizeTo(tester, 900, width: 700);
-  } catch (_) {}
-}
-
-/// n2: Right, then back to Top.
-Future<void> _n2(WidgetTester tester) async {
-  await _threeShells(tester, 3);
-  await _choose(tester, 'Right');
-  await _noSidebar(tester);
-  await _until(
-    tester,
-    () => _isVertical(tester),
-    'the strip to move to the right',
-  );
-  expect(
-    _chips(tester).first.right,
-    greaterThan(_logical(tester).width - 2),
-    reason: 'the list is not at the right edge',
-  );
-  await _sideColumn(tester, 'right');
-  await _bugFlow(tester, 'right');
-  // A narrow window's shell tab has no way to Settings: the sidebar of a wide
-  // one does, and the strip is looked at narrow again.
-  await _widen(tester);
-  await _choose(tester, 'Top');
-  await _narrow(tester);
-  await _until(
-    tester,
-    () => !_isVertical(tester),
-    'the strip to go back to the top',
-  );
-  expect(_plusButton.evaluate(), isNotEmpty, reason: 'top again: no +');
-  expect(_newTabRow.evaluate(), isEmpty, reason: 'top again: a New tab row');
-  expect(_bugIcon.evaluate(), isNotEmpty, reason: 'top again: no bug icon');
-  _ok('n top again: the + and the bug icon are back, with no New tab row');
-  await _widen(tester);
-  expect(_plusButton.evaluate(), isEmpty, reason: 'wide again: a +');
-  expect(_bugIcon.evaluate(), isEmpty, reason: 'wide again: a bug icon');
-  _ok('n wide again: beside the sidebar both are gone');
 }

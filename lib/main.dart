@@ -47,7 +47,7 @@ Future<void> startApp({Future<void> Function()? seed}) async {
   await appTheme.load();
   await uiFont.load();
   await gitInDrawer.load();
-  await tabPosition.load();
+  await tabLayout.load();
   await duplicateTab.load();
   await duplicateTrust.load();
   await chatEnterSends.load();
