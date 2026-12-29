@@ -41,6 +41,7 @@ import 'package:webview_flutter_platform_interface/webview_flutter_platform_inte
 
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/termul/tui_menu.dart';
+
 import 'fake_drop.dart';
 import 'fake_web_view.dart';
 
@@ -416,12 +417,12 @@ void main() {
       var opened = 0;
       await _pumpHome(tester, onOpenLocal: () async => opened++);
 
-      expect(find.text('Local shell'), findsOneWidget);
+      expect(find.text('This machine'), findsOneWidget);
       // No hosts saved yet, and the empty state would have stood in front of
       // it.
       expect(find.text('A shell on this machine'), findsOneWidget);
 
-      await tester.tap(find.text('Local shell'));
+      await tester.tap(find.text('This machine'));
       await tester.pump();
       expect(opened, 1);
     }, variant: _desktop);
@@ -549,7 +550,7 @@ void main() {
         ],
       );
 
-      expect(find.text('Local shell'), findsNothing);
+      expect(find.text('This machine'), findsNothing);
       expect(find.text('box'), findsOneWidget);
     }, variant: _phone);
   });
@@ -573,12 +574,12 @@ void main() {
       ),
     );
 
-    testWidgets('is drawn natively where there is no web view', (
-      tester,
-    ) async {
+    testWidgets('is drawn natively where there is no web view', (tester) async {
       // No web view platform set: a WebViewController here would throw, as
       // it does on a real Linux or Windows build.
-      await tester.pumpWidget(preview('```mermaid\ngraph TD\n  A --> B\n```\n'));
+      await tester.pumpWidget(
+        preview('```mermaid\ngraph TD\n  A --> B\n```\n'),
+      );
 
       expect(find.byType(MermaidCanvas), findsOneWidget);
       expect(find.byType(MermaidView), findsNothing);
@@ -601,7 +602,9 @@ void main() {
       tester,
     ) async {
       WebViewPlatform.instance = FakeWebViewPlatform();
-      await tester.pumpWidget(preview('```mermaid\ngraph TD\n  A --> B\n```\n'));
+      await tester.pumpWidget(
+        preview('```mermaid\ngraph TD\n  A --> B\n```\n'),
+      );
 
       expect(find.byType(MermaidCanvas), findsOneWidget);
       expect(find.byType(MermaidView), findsNothing);
@@ -855,7 +858,7 @@ void main() {
         findWslDistros: () async => ['Ubuntu-22.04', 'Debian'],
       );
 
-      expect(find.text('Local shell'), findsOneWidget);
+      expect(find.text('This machine'), findsOneWidget);
       expect(find.text('Ubuntu-22.04'), findsOneWidget);
       expect(find.text('Debian'), findsOneWidget);
       expect(find.text('A WSL shell'), findsNWidgets(2));
@@ -894,7 +897,7 @@ void main() {
         findWslDistros: () async => ['Ubuntu'],
       );
 
-      expect(find.text('Local shell'), findsOneWidget);
+      expect(find.text('This machine'), findsOneWidget);
       expect(find.text('Ubuntu'), findsNothing);
     }, variant: _desktop);
 

@@ -137,7 +137,7 @@ void main() {
     );
     for (final (what, finder) in [
       ('the title', find.text('Welcome to Wren')),
-      ('the words', find.text('No hosts yet')),
+      ('the words', find.text('Add an SSH host')),
       ('Add host', find.bySemanticsLabel('Add host')),
     ]) {
       expect(

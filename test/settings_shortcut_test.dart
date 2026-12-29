@@ -6,12 +6,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:sshbox/src/ui/termul/tui_side_list.dart';
 import 'package:sshbox/src/app.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
+import 'package:sshbox/src/ui/termul/tui_side_list.dart';
 import 'package:xterm2/xterm.dart';
 
 /// A local shell that is up at once, says what [say] gives it, and keeps
@@ -96,7 +97,7 @@ Future<void> _pressCmdComma(WidgetTester tester) async {
 /// for the kitty keyboard protocol, as Claude Code does — under which xterm2
 /// sends a ⌘ key on to the program.
 Future<void> _openTerminal(WidgetTester tester, _Shell shell) async {
-  await tester.tap(find.text('Local shell'));
+  await _tapMachine(tester);
   await _settle(tester);
   shell.say('\x1b[>1u');
   await tester.tap(find.byType(TerminalView));
@@ -108,6 +109,18 @@ Future<void> _openTerminal(WidgetTester tester, _Shell shell) async {
     reason: 'the terminal holds the focus',
   );
   shell.sent.clear();
+}
+
+/// Home's way to this machine's own shell, scrolled to first: on a page with
+/// nothing saved it is under the welcome's cards.
+Future<void> _tapMachine(WidgetTester tester) async {
+  final card = find.descendant(
+    of: find.byType(HostsPage),
+    matching: find.text('This machine'),
+  );
+  await tester.ensureVisible(card);
+  await tester.pump();
+  await tester.tap(card);
 }
 
 void main() {
@@ -135,7 +148,13 @@ void main() {
       tester,
     ) async {
       await _start(tester, _Shell());
-      expect(find.text('Local shell'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(HostsPage),
+          matching: find.text('This machine'),
+        ),
+        findsOneWidget,
+      );
       expect(_settings, findsNothing);
 
       await _pressCmdComma(tester);
@@ -143,7 +162,13 @@ void main() {
 
       await _pressCmdComma(tester);
       expect(_settings, findsNothing);
-      expect(find.text('Local shell'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(HostsPage),
+          matching: find.text('This machine'),
+        ),
+        findsOneWidget,
+      );
 
       // And once more: it opens again.
       await _pressCmdComma(tester);
@@ -192,7 +217,13 @@ void main() {
       await _pressCmdComma(tester);
       expect(find.byType(KeyBarSettingsPage), findsNothing);
       expect(_settings, findsNothing);
-      expect(find.text('Local shell'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(HostsPage),
+          matching: find.text('This machine'),
+        ),
+        findsOneWidget,
+      );
     }, variant: desktops);
 
     testWidgets('opened by the ⚙ tap, it toggles the same way', (tester) async {

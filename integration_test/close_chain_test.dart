@@ -202,9 +202,9 @@ Future<void> _chord(WidgetTester tester) => _key(tester, 'ctrl+shift+w');
 
 Future<void> _shells(WidgetTester tester, int count) async {
   await _launch(tester);
-  await tester.ensureVisible(_homeCard('Local shell'));
+  await tester.ensureVisible(_homeCard('This machine'));
   await tester.pump();
-  await tester.tap(_homeCard('Local shell'));
+  await tester.tap(_homeCard('This machine'));
   await _until(
     tester,
     () => _focused() != null && _lines(_focused()!).isNotEmpty,

@@ -369,9 +369,9 @@ Future<TerminalView> _localShell(
   // its tabs, goes first, so one failure does not become the next test's.
   await _closeTabs(tester);
   // The card, not a tab of the same name brought back from a run before.
-  await tester.ensureVisible(_homeCard('Local shell'));
+  await tester.ensureVisible(_homeCard('This machine'));
   await tester.pump();
-  await tester.tap(_homeCard('Local shell'));
+  await tester.tap(_homeCard('This machine'));
   // Ready once a terminal holds focus and its shell has drawn a prompt: typed
   // before that, a command can reach a terminal with no shell behind it yet.
   // The focused one, where a tab shows several panes; looked up afresh each
@@ -683,7 +683,7 @@ Future<void> _backHome(WidgetTester tester) async {
   );
   await _until(
     tester,
-    () => _homeCard('Local shell').evaluate().isNotEmpty,
+    () => _homeCard('This machine').evaluate().isNotEmpty,
     'Home again',
   );
   await tester.pump(const Duration(milliseconds: 600));
@@ -3192,7 +3192,7 @@ void main() {
     // the plugin loaded on this embedder.
     // Home's card, not a Local shell tab a test before left open and a
     // launch brought back, which bears the same name.
-    expect(_homeCard('Local shell'), findsOneWidget);
+    expect(_homeCard('This machine'), findsOneWidget);
   });
 
   // Deliberately not tested here: that a desktop drops the key bar and the
@@ -9303,8 +9303,16 @@ touch '${done.path}'
       );
       expect(find.text('This machine'), findsWidgets);
       expect(find.text('TERMINALS'), findsOneWidget);
-      expect(find.text('No projects yet'), findsOneWidget);
-      expect(find.text('Open folder'), findsOneWidget);
+      // The sidebar's: the Home page has its own, out of sight behind the tab.
+      for (final words in ['No projects yet', 'Open folder']) {
+        expect(
+          find.descendant(
+            of: find.byType(HomeMode),
+            matching: find.text(words),
+          ),
+          findsOneWidget,
+        );
+      }
 
       final files = find.byKey(const ValueKey('files-body'));
       await openShellPanel(tester, 'Files');
@@ -12377,10 +12385,10 @@ touch '${done.path}'
   /// Home's Local row, its menu's Agent mode, up to the setup card or the
   /// workspaces.
   Future<void> ladeOpen(WidgetTester tester) async {
-    await tester.ensureVisible(_homeCard('Local shell'));
+    await tester.ensureVisible(_homeCard('This machine'));
     await tester.pump();
     await tester.tapAt(
-      tester.getCenter(_homeCard('Local shell')),
+      tester.getCenter(_homeCard('This machine')),
       buttons: kSecondaryMouseButton,
       kind: PointerDeviceKind.mouse,
     );
@@ -14653,7 +14661,7 @@ touch '${done.path}'
     await tester.pump(const Duration(milliseconds: 600));
     // Opening the Local shell by its card puts its title nowhere in the log.
     await _localShell(tester);
-    expect(appLog.current, isNot(contains('tap Local shell')));
+    expect(appLog.current, isNot(contains('tap This machine')));
     expect(logged('tap button (home)'), cards);
     await _closeTabs(tester);
   });
@@ -18187,13 +18195,13 @@ touch '${done.path}'
     (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
   );
 
-  /// A right-click on Home's Local shell row and its Resume session… item,
+  /// A right-click on Home's This machine card and its Resume session… item,
   /// the list waited for.
   Future<void> openResume(WidgetTester tester) async {
-    await tester.ensureVisible(_homeCard('Local shell'));
+    await tester.ensureVisible(_homeCard('This machine'));
     await tester.pump();
     await tester.tapAt(
-      tester.getCenter(_homeCard('Local shell')),
+      tester.getCenter(_homeCard('This machine')),
       buttons: kSecondaryMouseButton,
       kind: PointerDeviceKind.mouse,
     );
@@ -18238,14 +18246,14 @@ touch '${done.path}'
           .map((element) => element.widget as TerminalView)
           .where((view) => view.focusNode?.hasFocus ?? false)
           .firstOrNull;
-      // Home, and the Local shell's card tapped: a new tab, or the next one
+      // Home, and this machine's card tapped: a new tab, or the next one
       // brought back and not yet connected.
       Future<TerminalView> tapCard() async {
         await tester.tap(find.byTooltip('Home').first);
         await tester.pump(const Duration(milliseconds: 300));
-        await tester.ensureVisible(_homeCard('Local shell'));
+        await tester.ensureVisible(_homeCard('This machine'));
         await tester.pump();
-        await tester.tap(_homeCard('Local shell'));
+        await tester.tap(_homeCard('This machine'));
         await _until(tester, () {
           final view = focused();
           return view != null && _drewSomething(view);
@@ -18715,9 +18723,9 @@ touch '${done.path}'
       // The same host again in this run: no second toast.
       await _closeTabs(tester);
       await tester.pump(const Duration(seconds: 1));
-      await tester.ensureVisible(_homeCard('Local shell'));
+      await tester.ensureVisible(_homeCard('This machine'));
       await tester.pump();
-      await tester.tap(_homeCard('Local shell'));
+      await tester.tap(_homeCard('This machine'));
       await _until(
         tester,
         () => find.byType(TerminalView).evaluate().isNotEmpty,
@@ -20636,7 +20644,7 @@ touch '${done.path}'
         tester,
         () =>
             find.byType(SettingsPage, skipOffstage: false).evaluate().isEmpty &&
-            _homeCard('Local shell').evaluate().isNotEmpty,
+            _homeCard('This machine').evaluate().isNotEmpty,
         'Ctrl+, to close Settings opened by its button, back on Home',
         timeout: const Duration(seconds: 8),
       );

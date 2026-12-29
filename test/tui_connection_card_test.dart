@@ -101,9 +101,8 @@ void main() {
     expect(taps, 1);
   });
 
-  testWidgets('Home draws a production database as a connection card', (
-    tester,
-  ) async {
+  testWidgets('a phone\'s Home draws a production database as a '
+      'connection card', (tester) async {
     await tester.pumpWidget(
       _app(
         HomeRow.database(
@@ -112,6 +111,7 @@ void main() {
           onOpen: () {},
           onEdit: () {},
           onDelete: () {},
+          compact: true,
           lastUsed: DateTime(2026, 1, 10, 10),
           now: DateTime(2026, 1, 10, 12),
         ),
@@ -133,6 +133,7 @@ void main() {
           onOpen: () {},
           onEdit: () {},
           onDelete: () {},
+          compact: true,
         ),
       ),
     );
