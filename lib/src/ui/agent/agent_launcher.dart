@@ -18,8 +18,9 @@ import '../composer_chips.dart'
         composerModes,
         composerSheetBelow,
         confirmBypass,
+        modeColour,
         modeIcon,
-        showComposerPopup;
+        showComposerMenu;
 import '../attach_gate.dart';
 import '../dictation_ui.dart';
 import '../slash_command_menu.dart';
@@ -580,6 +581,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
       icon: Icons.folder_outlined,
       tint: widget.colours[id],
       leading: (v) => TuiProjectIcon(widget.colours[v]),
+      picked: id,
       label: id.isEmpty ? 'No project' : _projectName(id),
       framed: picked,
       options: choices.length > 1 ? choices : const [],
@@ -791,37 +793,30 @@ class _AgentLauncherState extends State<AgentLauncher> {
   }
 
   Future<void> _attachMenu(BuildContext anchor) async {
-    final picked = await showComposerPopup<String>(
+    final picked = await showComposerMenu<String>(
       context,
       anchor: anchor,
       width: 260,
       fromLeft: true,
-      builder: (ctx, close) => Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // A sheet on a phone is away from the button, so it says what it
-          // is.
-          if (MediaQuery.sizeOf(ctx).width < composerSheetBelow)
-            const Padding(
-              padding: EdgeInsets.only(left: 10, bottom: 8),
-              child: TuiText('Add to message', bold: true),
-            ),
-          _MenuRow(
-            key: const ValueKey('attach-photo'),
-            icon: Icons.image_outlined,
-            label: 'Photo…',
-            onTap: () => close('photo'),
+      flip: true,
+      entries: [
+        // A sheet on a phone is away from the button, so it says what it is.
+        if (MediaQuery.sizeOf(context).width < composerSheetBelow)
+          const TuiMenuHeader('Add to message', caps: false),
+        const TuiMenuItem(
+          key: ValueKey('attach-photo'),
+          value: 'photo',
+          label: 'Photo…',
+          leading: Icon(Icons.image_outlined),
+        ),
+        if (widget.loadFiles != null)
+          const TuiMenuItem(
+            key: ValueKey('attach-mention'),
+            value: 'mention',
+            label: 'Mention a file',
+            leading: Icon(Icons.alternate_email),
           ),
-          if (widget.loadFiles != null)
-            _MenuRow(
-              key: const ValueKey('attach-mention'),
-              icon: Icons.alternate_email,
-              label: 'Mention a file',
-              onTap: () => close('mention'),
-            ),
-        ],
-      ),
+      ],
     );
     if (!mounted) return;
     if (picked == 'photo') await _pickImages();
@@ -1014,6 +1009,9 @@ class _AgentLauncherState extends State<AgentLauncher> {
       matches: _mentionMatches,
       at: _mentionAt,
       onPick: _pickMention,
+      onHover: (i) {
+        if (i != _mentionAt) setState(() => _mentionAt = i);
+      },
       truncated: read?.data?.truncated ?? false,
       loading: read?.connectionState == ConnectionState.waiting,
       failed: read?.hasError ?? false ? '${read!.error}' : null,
@@ -1112,6 +1110,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
                               _projectChip(),
                               _Chip<String>(
                                 keyName: 'machine',
+                                composer: true,
                                 icon: Icons.dns_outlined,
                                 label: widget.machine,
                                 tip: 'This window works on one machine',
@@ -1231,9 +1230,11 @@ class _AgentLauncherState extends State<AgentLauncher> {
 
   Widget _projectChip() => _Chip<String>(
     keyName: 'project',
+    composer: true,
     icon: Icons.folder_outlined,
     tint: widget.colours[_projectId],
     leading: (v) => TuiProjectIcon(widget.colours[v]),
+    picked: _projectId,
     label: _projectName(),
     overridden: _project != null,
     options: widget.projects.length > 1
@@ -1251,10 +1252,12 @@ class _AgentLauncherState extends State<AgentLauncher> {
         .label;
     return _Chip<String>(
       keyName: 'model',
+      composer: true,
       icon: Icons.auto_awesome_outlined,
       // The icon says what it is where there is no room for the word.
       label: MediaQuery.sizeOf(context).width < 600 ? label : '$label model',
       overridden: _model != null,
+      picked: _modelAlias,
       options: [for (final m in ChatModel.choices) (m.alias, m.label)],
       onPicked: (v) {
         setState(() => _model = v);
@@ -1270,7 +1273,10 @@ class _AgentLauncherState extends State<AgentLauncher> {
     );
     return _Chip<String>(
       keyName: 'permission',
+      composer: true,
       icon: modeIcon(mode),
+      dot: (p) => modeColour(p, mode),
+      picked: mode.flag,
       label: mode.label,
       overridden: _permission != null,
       options: [for (final m in composerModes) (m.flag, m.label)],
@@ -1393,9 +1399,12 @@ class _Chip<T> extends StatelessWidget {
     required this.keyName,
     required this.label,
     this.icon,
+    this.dot,
     this.tint,
     this.leading,
+    this.picked,
     this.tip,
+    this.composer = false,
     this.overridden = false,
     this.framed = false,
     this.options = const [],
@@ -1406,12 +1415,19 @@ class _Chip<T> extends StatelessWidget {
   final String label;
   final IconData? icon;
 
+  /// A mode's spot of colour, in place of [icon] on a composer's chip.
+  final Color Function(TermulPalette p)? dot;
+
   /// A project's colour, the icon's in place of the words'.
   final Color? tint;
 
-  /// The icon before each of [options].
+  /// The icon before each of [options], and the one ticked.
   final Widget Function(T value)? leading;
+  final T? picked;
   final String? tip;
+
+  /// Under the message being written: the composer's own chip.
+  final bool composer;
 
   /// Set for this agent, or on: drawn in the accent.
   final bool overridden;
@@ -1422,28 +1438,62 @@ class _Chip<T> extends StatelessWidget {
   final void Function(T)? onPicked;
   final VoidCallback? onTap;
 
+  Future<void> _menu(BuildContext context, BuildContext anchor) async {
+    final picked = await showComposerMenu<T>(
+      context,
+      anchor: anchor,
+      width: 240,
+      fromLeft: true,
+      // Under the chip where there is more room: the launcher may be at the
+      // top of the window.
+      flip: true,
+      entries: [
+        for (final (v, l) in options)
+          TuiMenuItem<T>(
+            value: v,
+            label: l,
+            leading: leading?.call(v),
+            checked: v == this.picked,
+          ),
+      ],
+    );
+    if (picked != null) onPicked?.call(picked);
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final color = overridden ? p.accent : p.text;
+    final iconColor = switch (tint) {
+      final picked? => tuiProjectInk(context, picked, on: p.panel),
+      null => null,
+    };
+    if (composer) {
+      return TuiChip(
+        key: ValueKey('launcher-chip-$keyName'),
+        label: label,
+        // The whole name, where the chip cuts it.
+        tip: [label, ?tip].join('\n'),
+        dot: dot?.call(p),
+        icon: dot == null ? icon : null,
+        tint: iconColor,
+        words: [label],
+        ink: overridden ? p.accent : null,
+        chevron: options.isNotEmpty,
+        onTap: options.isEmpty ? null : (anchor) => _menu(context, anchor),
+      );
+    }
     Widget chip = Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: TermulInputs.radius,
         border: Border.all(color: overridden || framed ? p.accent : p.border),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (icon != null) ...[
-            Icon(
-              icon,
-              size: 14,
-              color: switch (tint) {
-                final picked? => tuiProjectInk(context, picked, on: p.panel),
-                null => color,
-              },
-            ),
+            Icon(icon, size: 14, color: iconColor ?? color),
             const SizedBox(width: 6),
           ],
           Flexible(
@@ -1468,7 +1518,7 @@ class _Chip<T> extends StatelessWidget {
         toggled: keyName == 'sessions' ? overridden : null,
         child: InkWell(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: TermulInputs.radius,
           child: chip,
         ),
       );
@@ -1476,65 +1526,14 @@ class _Chip<T> extends StatelessWidget {
     if (options.isEmpty) {
       return KeyedSubtree(key: ValueKey('launcher-chip-$keyName'), child: chip);
     }
-    return PopupMenuButton<T>(
+    return Builder(
       key: ValueKey('launcher-chip-$keyName'),
-      tooltip: '',
-      padding: EdgeInsets.zero,
-      onSelected: onPicked,
-      itemBuilder: (_) => [
-        for (final (v, l) in options)
-          PopupMenuItem<T>(
-            value: v,
-            child: leading == null
-                ? Text(l)
-                : Row(
-                    spacing: 8,
-                    children: [
-                      leading!(v),
-                      Flexible(child: Text(l)),
-                    ],
-                  ),
-          ),
-      ],
-      child: chip,
-    );
-  }
-}
-
-/// A row of the + menu.
-class _MenuRow extends StatelessWidget {
-  const _MenuRow({
-    super.key,
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    return InkWell(
-      onTap: onTap,
-      hoverColor: p.selection,
-      borderRadius: BorderRadius.circular(8),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-        child: Row(
-          children: [
-            Icon(icon, size: 16, color: p.dim),
-            const SizedBox(width: 10),
-            Expanded(
-              child: TuiText(
-                label,
-                size: 13,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
+      builder: (anchor) => Semantics(
+        button: true,
+        child: InkWell(
+          onTap: () => _menu(context, anchor),
+          borderRadius: TermulInputs.radius,
+          child: chip,
         ),
       ),
     );

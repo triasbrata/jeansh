@@ -10,6 +10,7 @@ class AgentProcess {
   const AgentProcess({
     required this.id,
     required this.command,
+    this.said = '',
     required this.status,
     this.startedAt,
     this.span,
@@ -24,6 +25,13 @@ class AgentProcess {
   /// Claude's task id, which a jeansh job shares.
   final String id;
   final String command;
+
+  /// What the agent said it is for; empty where that is not known.
+  final String said;
+
+  /// What it is called: what it is for, else the command itself.
+  String get title => said.isEmpty ? command : said;
+
   final BgStatus status;
   final DateTime? startedAt;
 
@@ -46,6 +54,9 @@ class AgentProcess {
   final String? toolUseId;
 
   bool get running => status == BgStatus.running;
+
+  /// Nothing more to look at: it ended well, or nobody knows how it ended.
+  bool get over => status == BgStatus.completed || status == BgStatus.ended;
 
   /// `running · 41s`, `stopped by you · 3m02s`, `exited 0 · 2m14s`, `exit 1`.
   String outcome(DateTime now, String Function(Duration) span) {
@@ -121,6 +132,7 @@ AgentProcess _process(
   return AgentProcess(
     id: item.id,
     command: BackgroundTask.text(command ?? item.id, 4000),
+    said: task?.description.trim() ?? '',
     status: item.status,
     startedAt: job?.started ?? task?.startedAt,
     span: task?.duration,

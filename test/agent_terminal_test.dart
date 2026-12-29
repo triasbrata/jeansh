@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -932,6 +933,40 @@ void main() {
         await _end(tester);
       });
     }
+
+    testWidgets('more tabs than the bar has room for scroll with a wheel, and '
+        'the one picked is in sight', (tester) async {
+      final h = _Harness();
+      for (var n = 1; n <= 20; n++) {
+        h.tmux.sessions['ade_blur_svc_$n'] = (title: '', running: 'zsh');
+      }
+      await _pump(tester, h, size: const Size(900, 800));
+      final minimize = tester.getRect(_k('terminal-minimize'));
+      bool inSight(int n) {
+        final tab = tester.getRect(_k('terminal-tab-$n'));
+        return tab.left >= tester.getRect(_k('terminal-fold')).right - 1 &&
+            tab.right <= minimize.left;
+      }
+
+      expect(inSight(20), isFalse);
+      final mouse = TestPointer(1, PointerDeviceKind.mouse)
+        ..hover(tester.getCenter(_k('terminal-tab-1')));
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, 5000)));
+      await _frames(tester);
+      expect(inSight(20), isTrue);
+      expect(inSight(1), isFalse);
+      await tester.tap(_k('terminal-tab-20'));
+      await _frames(tester);
+      h.focus.value = AgentFocus(
+        workspace: 'blur',
+        project: 'svc',
+        terminal: 1,
+      );
+      await _frames(tester, 10);
+      expect(inSight(1), isTrue);
+      expect(tester.takeException(), isNull);
+      await _end(tester);
+    });
 
     testWidgets('a folder too long for the bar is cut short, before a tab is', (
       tester,
