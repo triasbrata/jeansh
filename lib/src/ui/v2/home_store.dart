@@ -707,10 +707,15 @@ class HomeStore extends ChangeNotifier {
   /// the app closes.
   final _colours = <String, ProjectColour>{};
 
+  /// [projectColours] of each list of projects asked about, which takes longer
+  /// than a row can give: a tree asks for thousands. A list with a project or a
+  /// saved colour changed is a new one, and is worked out again.
+  final _savedColours = Expando<Map<String, ProjectColour>>();
+
   /// The colour of [project] of [ws] on [hostId]; null where there is none.
   ProjectColour? projectColourOf(String hostId, Workspace ws, String project) =>
       _colours['$hostId/${ws.id}/$project'] ??
-      projectColours(ws.projects)[project];
+      (_savedColours[ws.projects] ??= projectColours(ws.projects))[project];
 
   /// The colour of the project at [place] on [hostId], whichever machine is
   /// picked; null where [place] is of none.

@@ -2,10 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
 import 'package:sshbox/src/agent/agent_peers.dart';
+import 'package:sshbox/src/agent/agent_working.dart';
+import 'package:sshbox/src/ui/v2/agent_tab.dart';
 
 Map<String, dynamic> _peer(
   String name, {
@@ -24,6 +27,36 @@ Map<String, dynamic> _peer(
 };
 
 void main() {
+  testWidgets('two sessions nobody named are two rows', (tester) async {
+    final peers = AgentPeer.parseList([
+      _peer('Unnamed session', preview: 'first'),
+      _peer('Unnamed session', preview: 'second', uuid: 'u2'),
+    ]);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Material(
+          child: AgentTabBody(
+            shut: {},
+            pane: AgentPane(
+              subAgents: const [],
+              peers: [for (final p in peers) PanelPeer(peer: p)],
+              changed: const [],
+              root: '/p',
+              onOpenSub: (_) {},
+              onStop: (_) {},
+              onOpenAgent: (_) {},
+              onDiff: (_) {},
+              onOpen: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.text('Sessions (2)'), findsOneWidget);
+    expect(find.text('Unnamed session'), findsNWidgets(2));
+  });
+
   test('reads what the relay sends: who, which way, when, how often', () {
     final l = AgentPeer.parseList([
       _peer('alice', direction: 'both', count: 4, preview: 'on it'),

@@ -146,7 +146,19 @@ class AgentPanes extends ChangeNotifier {
   }
 }
 
-/// One folding list of the agent's, its count in its heading.
+/// Gives the sections under it their own set of the ones folded shut, where a
+/// place keeps its folds apart, as Files does for each workspace.
+class SectionFolds extends InheritedWidget {
+  const SectionFolds({super.key, required this.shut, required super.child});
+
+  final Set<String> shut;
+
+  @override
+  bool updateShouldNotify(SectionFolds old) => !identical(old.shut, shut);
+}
+
+/// One folding list of the agent's, its count in its heading. Where its height
+/// is bounded, the heading stays and the rows scroll under it.
 class _Section extends StatefulWidget {
   const _Section({
     required this.name,
@@ -174,8 +186,19 @@ class _SectionState extends State<_Section> {
   @override
   Widget build(BuildContext context) {
     final name = widget.name;
-    final open = !widget.shut.contains(name);
-    return Column(
+    final shut =
+        context.dependOnInheritedWidgetOfExactType<SectionFolds>()?.shut ??
+        widget.shut;
+    final open = !shut.contains(name);
+    final rows = [
+      if (widget.count == 0 && widget.empty != null)
+        Padding(
+          padding: const EdgeInsets.all(8),
+          child: TuiText(widget.empty!, size: 12, tone: TuiTextTone.muted),
+        ),
+      ...widget.rows,
+    ];
+    Widget column(bool bounded) => Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -187,17 +210,26 @@ class _SectionState extends State<_Section> {
           logName: 'Agent tab section',
           touch: widget.touch,
           onTap: () => setState(() {
-            if (!widget.shut.remove(name)) widget.shut.add(name);
+            if (!shut.remove(name)) shut.add(name);
           }),
         ),
-        if (open && widget.count == 0 && widget.empty != null)
-          Padding(
-            padding: const EdgeInsets.all(8),
-            child: TuiText(widget.empty!, size: 12, tone: TuiTextTone.muted),
-          ),
-        if (open) ...widget.rows,
+        if (open && bounded)
+          Flexible(
+            child: SingleChildScrollView(
+              primary: false,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: rows,
+              ),
+            ),
+          )
+        else if (open)
+          ...rows,
         const SizedBox(height: 8),
       ],
+    );
+    return LayoutBuilder(
+      builder: (context, room) => column(room.hasBoundedHeight),
     );
   }
 }
@@ -280,6 +312,7 @@ class _AgentTabBodyState extends State<AgentTabBody> {
   @override
   Widget build(BuildContext context) {
     final pane = widget.pane;
+    final names = <String>{};
     final sections = [
       _Section(
         name: 'Sub-agents',
@@ -294,7 +327,11 @@ class _AgentTabBodyState extends State<AgentTabBody> {
           name: 'Sessions',
           count: pane.peers.length,
           shut: widget.shut,
-          rows: [for (final peer in pane.peers) _peer(peer)],
+          rows: [
+            for (final peer in pane.peers)
+              // Two sessions nobody named read the same.
+              _peer(peer, keyed: names.add(peer.peer.name)),
+          ],
           touch: widget.touch,
         ),
       _Section(
@@ -319,11 +356,11 @@ class _AgentTabBodyState extends State<AgentTabBody> {
           );
   }
 
-  Widget _peer(PanelPeer s) {
+  Widget _peer(PanelPeer s, {required bool keyed}) {
     final agent = s.agent;
     final line = s.peer.lastPreview;
     return SidebarRow(
-      key: ValueKey('peer-${s.peer.name}'),
+      key: keyed ? ValueKey('peer-${s.peer.name}') : null,
       label: s.peer.name,
       icon: Icons.forum_outlined,
       detail: s.status.isEmpty ? null : s.status,
@@ -351,7 +388,7 @@ class _AgentTabBodyState extends State<AgentTabBody> {
     final stop = running && sub.taskId != null && !sub.stopping
         ? SidebarAction(
             key: ValueKey('sub-stop-${sub.id}'),
-            icon: Icons.stop_rounded,
+            icon: Icons.close,
             tooltip: 'Stop ${sub.name}',
             logName: 'Agent stop sub-agent',
             touch: widget.touch,

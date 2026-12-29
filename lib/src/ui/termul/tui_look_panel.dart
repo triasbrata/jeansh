@@ -27,13 +27,9 @@ const _valueStep = .05;
 /// What a screen reader's swipe turns a dot by: ten degrees of hue.
 const _turn = 10 * math.pi / 180;
 
-/// The main colour [look] has, lightened or darkened until it shows on the
-/// panel.
-Color _shade(ProfileLook look, BuildContext context) => tuiContrasted(
-  Color(look.main.argb),
-  TermulThemeData.of(context).palette.panel,
-  3,
-);
+/// [look]'s colours mixed, lightened or darkened until they show on the panel.
+Color _shade(ProfileLook look, BuildContext context) =>
+    tuiContrasted(look.mix, TermulThemeData.of(context).palette.panel, 3);
 
 /// The colour field, the presets, the strength and the grain; without its
 /// [texture], or for [oneColour] alone.
@@ -229,7 +225,7 @@ class TuiColourField extends StatelessWidget {
     final count = oneColour ? 1 : look.dots.length;
     final ground = Color.lerp(
       p.isLight ? _white : const Color(0xFF1B1C22),
-      Color(look.main.argb),
+      oneColour ? Color(look.main.argb) : look.mix,
       p.isLight ? .12 : .22,
     )!;
     return AspectRatio(
@@ -368,6 +364,10 @@ class _FieldDotState extends State<_FieldDot> {
     return centre + Offset.fromDirection(from.direction + by, from.distance);
   }
 
+  /// Where a turn [by] would leave the dot: one next to another stays there.
+  Offset _after(double by) =>
+      widget.look.move(widget.index, _turned(by)).dots[widget.index];
+
   @override
   Widget build(BuildContext context) {
     final main = widget.index == 0;
@@ -393,8 +393,8 @@ class _FieldDotState extends State<_FieldDot> {
           slider: true,
           label: '${const ['Main', 'Second', 'Third'][widget.index]} colour',
           value: _say(_at),
-          increasedValue: _say(_turned(_turn)),
-          decreasedValue: _say(_turned(-_turn)),
+          increasedValue: _say(_after(_turn)),
+          decreasedValue: _say(_after(-_turn)),
           onIncrease: () => widget.onChangeEnd(
             widget.look.move(widget.index, _turned(_turn)),
           ),
@@ -483,7 +483,7 @@ class _Dot extends CustomPainter {
 }
 
 /// Nine presets to a page, with arrows to the other pages. The one picked
-/// last is ringed, and shows the look's main colour.
+/// last is ringed, and shows the look's colours mixed.
 class TuiPresetRow extends StatefulWidget {
   const TuiPresetRow({super.key, required this.look, required this.onPick});
 
@@ -548,11 +548,9 @@ class _TuiPresetRowState extends State<TuiPresetRow> {
             for (final colour
                 in ProfileColour.presets.skip(_page * _per).take(_per))
               TuiSwatch(
-                color: Color(
-                  colour == widget.look.preset
-                      ? widget.look.main.argb
-                      : colour.argb,
-                ),
+                color: colour == widget.look.preset
+                    ? widget.look.mix
+                    : Color(colour.argb),
                 label: colour.label,
                 selected: colour == widget.look.preset,
                 size: 27,

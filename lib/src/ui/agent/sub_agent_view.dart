@@ -1,15 +1,19 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../agent/agent_background.dart';
 import '../../agent/agent_chat.dart';
 import '../../agent/agent_working.dart';
+import '../../agent/sub_message.dart';
 import '../../chat/claude_chat.dart';
 import '../chat_page.dart' show drawAgentEntry;
+import '../composer_chips.dart' show composerSheetBelow;
 import '../copy_on_select.dart';
+import '../toast.dart';
 import '../tui.dart';
-import 'agent_composer.dart' show agentColumnWidth;
+import 'agent_composer.dart';
 
 /// `41s`, `1m12s`, `1h02m`: how long something ran.
 String shortSpan(Duration d) {
@@ -52,8 +56,9 @@ String subSummary(AgentChat chat, String id, {String? lead}) {
   ].join(' · ');
 }
 
-/// A sub-agent's own conversation, read only and live: what it was asked, what
-/// it said and the tools it ran. There is nothing to type into.
+/// A sub-agent's own conversation, live: what it was asked and told, what it
+/// said and the tools it ran, and under it a box for words to it, which the
+/// main agent passes on. Read only, with the reason, where it takes none.
 class SubAgentView extends StatefulWidget {
   const SubAgentView({
     super.key,
@@ -82,13 +87,36 @@ class _SubAgentViewState extends State<SubAgentView> {
   final _scroll = ScrollController();
   Timer? _tick;
   int _drawn = 0;
+  final _text = TextEditingController();
+  final _focus = FocusNode();
+
+  /// Looks for a message passed on in the sub-agent's transcript, once its
+  /// events said more since the last look: Claude Code does not say when it
+  /// is read.
+  Timer? _look;
+  String? _lookedAt;
+  static const _lookAfter = Duration(seconds: 2);
+
+  /// The lost messages Try again was tapped on.
+  final _retried = <ChatEntry>{};
 
   @override
   void initState() {
     super.initState();
     widget.chat.addListener(_changed);
+    _text.addListener(_keepDraft);
     _load();
     _keepTime();
+  }
+
+  String get _draftKey => '${widget.chat.ws}/${widget.chat.tab}/${widget.id}';
+
+  void _keepDraft() {
+    if (_text.text.isEmpty) {
+      subDrafts.remove(_draftKey);
+    } else {
+      subDrafts[_draftKey] = _text.text;
+    }
   }
 
   @override
@@ -98,14 +126,22 @@ class _SubAgentViewState extends State<SubAgentView> {
       old.chat.removeListener(_changed);
       widget.chat.addListener(_changed);
     }
-    if (old.chat != widget.chat || old.id != widget.id) _load();
+    if (old.chat != widget.chat || old.id != widget.id) {
+      _lookedAt = null;
+      _look?.cancel();
+      _look = null;
+      _load();
+    }
   }
 
   @override
   void dispose() {
     _tick?.cancel();
+    _look?.cancel();
     widget.chat.removeListener(_changed);
     _scroll.dispose();
+    _text.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
@@ -114,9 +150,114 @@ class _SubAgentViewState extends State<SubAgentView> {
   void _load() {
     final chat = widget.chat;
     final id = widget.id;
+    // Not heard by the listener, which would take the draft back.
+    _text.removeListener(_keepDraft);
+    _text.text = subDrafts[_draftKey] ?? '';
+    _text.addListener(_keepDraft);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(chat.loadSubAgentHistory(id));
+      if (!mounted) return;
+      unawaited(chat.loadSubAgentHistory(id));
+      _watch();
     });
+  }
+
+  /// The messages the main conversation holds for this sub-agent.
+  List<SubRelay> _relays() {
+    final chat = widget.chat;
+    final taskId = subTaskOf(chat, widget.id)?.taskId;
+    if (taskId == null) return const [];
+    return subRelays([...chat.drawn, ...chat.queued], taskId: taskId);
+  }
+
+  Map<ChatEntry, SubRelay> _matched(List<SubRelay> relays) => matchTold(
+    (widget.chat.subAgentRun(widget.id)?.entries ?? const <ChatEntry>[])
+        .whereType<ChatSaid>()
+        .where((e) => e.mine),
+    relays,
+  );
+
+  /// Looks again while a message passed on was not seen read: for a new one,
+  /// and for each new thing the sub-agent did.
+  void _watch() {
+    final now = _unseen();
+    if (now == null || now == _lookedAt || _look != null) return;
+    _look = Timer(_lookAfter, () async {
+      _lookedAt = _unseen();
+      await widget.chat.loadSubAgentHistory(widget.id);
+      if (!mounted) return;
+      _look = null;
+      _watch();
+    });
+  }
+
+  /// How far the sub-agent is, while something passed on to it was not seen in
+  /// its transcript; null when nothing is.
+  String? _unseen() {
+    final run = widget.chat.subAgentRun(widget.id);
+    final relays = _relays();
+    final matched = _matched(relays).values.toSet();
+    final unread = [
+      for (final e in run?.entries ?? const <ChatEntry>[])
+        if (e is ChatSaid && e.unread) e,
+    ].length;
+    final passed = relays
+        .where((r) => r.state == SubRelayState.passed && !matched.contains(r))
+        .length;
+    if (unread + passed == 0) return null;
+    final state = _stateOf(widget.chat, widget.id);
+    return '$unread $passed ${run?.heard} $state';
+  }
+
+  /// Asks the main agent to pass [words] on; false where it could not be sent.
+  bool _pass(String words) {
+    final taskId = subTaskOf(widget.chat, widget.id)?.taskId;
+    if (taskId == null) return false;
+    final sent = widget.chat.send(
+      subMessageText(taskId, subNameOf(widget.chat, widget.id), words),
+    );
+    if (!sent) {
+      showToast(
+        context,
+        'Not sent: not attached to the agent yet.',
+        type: TuiToastType.warning,
+      );
+    }
+    return sent;
+  }
+
+  /// Once for a lost message, however often it is tapped before the new one is
+  /// in the conversation.
+  void _tryAgain(SubRelay relay) {
+    if (!_retried.add(relay.entry)) return;
+    if (!_pass(relay.words)) _retried.remove(relay.entry);
+    setState(() {});
+  }
+
+  void _send() {
+    final words = _text.text.trim();
+    if (words.isNotEmpty && _pass(words)) _text.clear();
+    _focus.requestFocus();
+  }
+
+  /// Enter sends and Shift+Enter makes a new line, as in the main box.
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    final key = event.logicalKey;
+    final composing = _text.value.composing;
+    if (event is! KeyDownEvent ||
+        (key != LogicalKeyboardKey.enter &&
+            key != LogicalKeyboardKey.numpadEnter) ||
+        (composing.isValid && !composing.isCollapsed)) {
+      return KeyEventResult.ignored;
+    }
+    if (HardwareKeyboard.instance.isShiftPressed) {
+      final at = _text.selection;
+      if (at.isValid) {
+        _text.value = _text.value.replaced(at, '\n');
+      }
+    } else {
+      _send();
+    }
+    return KeyEventResult.handled;
   }
 
   /// The running time counts while it runs.
@@ -134,13 +275,16 @@ class _SubAgentViewState extends State<SubAgentView> {
 
   void _changed() {
     if (!mounted) return;
-    final n = widget.chat.subAgentRun(widget.id)?.entries.length ?? 0;
+    final n =
+        (widget.chat.subAgentRun(widget.id)?.entries.length ?? 0) +
+        _relays().length;
     final following =
         !_scroll.hasClients ||
         _scroll.position.maxScrollExtent - _scroll.position.pixels <= 2;
     final grew = n != _drawn;
     _drawn = n;
     _keepTime();
+    _watch();
     setState(() {});
     // Followed while the reader is at the end, left where they put it
     // otherwise.
@@ -158,7 +302,32 @@ class _SubAgentViewState extends State<SubAgentView> {
     final p = TermulThemeData.of(context).palette;
     final run = widget.chat.subAgentRun(widget.id);
     final prompt = run?.call?.input['prompt'];
+    final relays = _relays();
+    final told = _matched(relays);
     final entries = run?.entries ?? const <ChatEntry>[];
+    final seen = told.values.toSet();
+    // A sub-agent that has ended is not waited for.
+    final running = _stateOf(widget.chat, widget.id) == SubAgentState.running;
+    Widget waits(Key key) =>
+        TuiText('Waiting', key: key, size: 11, tone: TuiTextTone.muted);
+    final waiting = [
+      for (final (i, r) in relays.indexed)
+        // One sent again stands for the one that was not passed on.
+        if (!seen.contains(r) &&
+            !(r.state == SubRelayState.notPassed &&
+                relays.skip(i + 1).any((later) => later.words == r.words)))
+          r,
+    ];
+    final readOnly = subReadOnlyReason(
+      widget.chat,
+      widget.id,
+      subTaskOf(widget.chat, widget.id),
+    );
+    Widget bubble(String words, {Widget? footer}) => drawAgentEntry(
+      ChatSaid(words, mine: true),
+      onTapLink: widget.onTapLink,
+      footer: footer,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -180,14 +349,23 @@ class _SubAgentViewState extends State<SubAgentView> {
                       ),
                       child: TuiText(stripControls(prompt.trim()), size: 12),
                     ),
-                  if (entries.isEmpty)
+                  if (entries.isEmpty && waiting.isEmpty)
                     const TuiText(
                       'Nothing yet.',
                       size: 11,
                       tone: TuiTextTone.dim,
                     ),
                   for (final e in entries) ...[
-                    drawAgentEntry(e, onTapLink: widget.onTapLink),
+                    // What it was told: as really sent, where that is known.
+                    if (e is ChatSaid && e.mine)
+                      bubble(
+                        told[e]?.sent ?? told[e]?.words ?? e.text,
+                        footer: e.unread && running
+                            ? waits(const ValueKey('sub-unread'))
+                            : null,
+                      )
+                    else
+                      drawAgentEntry(e, onTapLink: widget.onTapLink),
                     if (e is ChatToolRun && e.isSubAgentCall)
                       Align(
                         alignment: Alignment.centerLeft,
@@ -200,12 +378,47 @@ class _SubAgentViewState extends State<SubAgentView> {
                         ),
                       ),
                   ],
+                  for (final (i, r) in waiting.indexed)
+                    bubble(
+                      r.words,
+                      footer: r.state == SubRelayState.notPassed
+                          ? Row(
+                              key: ValueKey('sub-not-passed-$i'),
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const TuiText(
+                                  'Not passed on',
+                                  size: 11,
+                                  tone: TuiTextTone.red,
+                                ),
+                                if (readOnly == null) ...[
+                                  const SizedBox(width: 8),
+                                  TuiButton(
+                                    key: ValueKey('sub-try-again-$i'),
+                                    label: 'Try again',
+                                    variant: TuiButtonVariant.link,
+                                    logName: 'Agent sub-agent try again',
+                                    onPressed: _retried.contains(r.entry)
+                                        ? null
+                                        : () => _tryAgain(r),
+                                  ),
+                                ],
+                              ],
+                            )
+                          // Otherwise nothing is known, and nothing is marked.
+                          : r.waits(
+                              working: widget.chat.working,
+                              running: running,
+                            )
+                          ? waits(ValueKey('sub-waiting-$i'))
+                          : null,
+                    ),
                 ],
               ),
             ),
           ),
         ),
-        if (widget.footer)
+        if (widget.footer || readOnly != null)
           Container(
             key: const ValueKey('sub-footer'),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -213,12 +426,75 @@ class _SubAgentViewState extends State<SubAgentView> {
               border: Border(top: BorderSide(color: p.border)),
             ),
             child: TuiText(
-              subSummary(widget.chat, widget.id, lead: 'Read-only'),
+              readOnly == null
+                  ? subSummary(widget.chat, widget.id)
+                  : '${subSummary(widget.chat, widget.id, lead: 'Read-only')}'
+                        ' · $readOnly',
               size: 11,
               tone: TuiTextTone.muted,
             ),
           ),
+        if (readOnly == null)
+          _composer(
+            context,
+            queued: relays.any((r) => widget.chat.isQueued(r.entry)),
+          ),
       ],
+    );
+  }
+
+  Widget _composer(BuildContext context, {required bool queued}) {
+    final phone = MediaQuery.sizeOf(context).width < composerSheetBelow;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 6, bottom: 4),
+            child: TuiText(
+              queued
+                  ? "Waits for the main agent's turn"
+                  : 'The main agent passes this on.',
+              key: const ValueKey('sub-composer-note'),
+              size: 11,
+              tone: TuiTextTone.muted,
+            ),
+          ),
+          AgentComposer.text(
+            focus: _focus,
+            field: Focus(
+              canRequestFocus: false,
+              skipTraversal: true,
+              onKeyEvent: _onKey,
+              child: TuiInput(
+                key: const ValueKey('sub-field'),
+                controller: _text,
+                focusNode: _focus,
+                framed: false,
+                prompt: '',
+                hint: 'Message ${subNameOf(widget.chat, widget.id)}…',
+                maxLines: 6,
+                textInputAction: phone
+                    ? TextInputAction.newline
+                    : TextInputAction.send,
+                onSubmitted: (_) => _send(),
+              ),
+            ),
+            end: [
+              const Spacer(),
+              TuiButton(
+                key: const ValueKey('sub-send'),
+                label: 'Send',
+                logName: 'Agent sub-agent send',
+                icon: Icons.arrow_upward,
+                onPressed: _send,
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

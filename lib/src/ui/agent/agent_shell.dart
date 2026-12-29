@@ -8,6 +8,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../agent/sub_message.dart';
 import '../../agent/agent_attach.dart' show AttachedImage;
 import '../../agent/agent_background.dart' show stripControls;
 import '../../agent/agent_chat.dart';
@@ -870,7 +871,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     if (chat.moreBefore) return;
     final first = chat.entries
         .whereType<ChatSaid>()
-        .where((e) => e.mine)
+        .where((e) => e.mine && parseSubMessage(e.text) == null)
         .firstOrNull;
     if (first == null) return;
     _naming.add(key);
