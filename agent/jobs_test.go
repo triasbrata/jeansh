@@ -145,7 +145,7 @@ func TestJobsMatrix(t *testing.T) {
 					if stopped {
 						how = "was stopped by the user"
 					}
-					want := fmt.Sprintf("[jeansh] job %s %s, exit %d, log %s", j.ID, how, exit, j.Log)
+					want := fmt.Sprintf("[jeansh] job %s %s, exit %d, log %s%s", j.ID, how, exit, j.Log, relayNote)
 					a.mustWait("told", resultText("echo: [jeansh] job "+j.ID))
 					time.Sleep(time.Second)
 					if got := a.told(); len(got) != 1 || got[0] != want {
@@ -335,9 +335,9 @@ func TestWakeupOfAKilledClaudeIsSent(t *testing.T) {
 	}
 	r.start("w", "t", "--resume", sid)
 	b := r.attach("B")
-	b.mustWait("sent", resultText("echo: wake"))
+	b.mustWait("sent", resultText("echo: "+wakeupDue+relayNote+"\nwake"))
 	time.Sleep(time.Second)
-	if got := b.told(); len(got) != 1 || got[0] != "wake" {
+	if got := b.told(); len(got) != 1 || got[0] != wakeupDue+relayNote+"\nwake" {
 		t.Errorf("told %q", got)
 	}
 }
@@ -379,6 +379,111 @@ func TestInstalledClaudeIsReported(t *testing.T) {
 	}
 	if out, _ := r.run(nil, "list"); !strings.Contains(out, `"claude_installed":"2.0.0 (fake)"`) {
 		t.Errorf("list %s", out)
+	}
+}
+
+// Each line the relay says to claude as the user ends by saying it is not the
+// user's, two jobs ending together make two lines of one message, and such a
+// message, in the old shape too, is nobody's prompt.
+func TestRelayLines(t *testing.T) {
+	zero, three := 0, 3
+	var lines []string
+	for _, c := range []struct {
+		j    jobState
+		want string
+	}{
+		{jobState{jobMeta: jobMeta{ID: "a1"}, RC: &zero, Log: "/tmp/a b/a1.output"},
+			"[jeansh] job a1 finished, exit 0, log /tmp/a b/a1.output"},
+		{jobState{jobMeta: jobMeta{ID: "a2"}, RC: &three, StoppedBy: "user", Log: `C:\t\a2.output`},
+			`[jeansh] job a2 was stopped by the user, exit 3, log C:\t\a2.output`},
+		{jobState{jobMeta: jobMeta{ID: "a3"}, Log: "/tmp/a3.output"},
+			"[jeansh] job a3 ended without a result, log /tmp/a3.output"},
+	} {
+		got := jobNews(c.j)
+		if got != c.want+relayNote {
+			t.Errorf("told %q", got)
+		}
+		lines = append(lines, got, c.want) // the old shape too
+	}
+	lines = append(lines, wakeupDue, wakeupDue+relayNote)
+	said := func(content any) string {
+		raw, _ := json.Marshal(content)
+		l := tline{Type: "user"}
+		l.Message.Content = raw
+		return typedPrompt(&l)
+	}
+	// Each line alone, the job and wakeup lines joined, and a held wakeup's
+	// line with its prompt under it.
+	for _, text := range append(lines, strings.Join(lines, "\n"), wakeupDue+relayNote+"\ncheck the deploy\nand say") {
+		if !relaySaid(text) || said(text) != "" || said([]any{map[string]any{"type": "text", "text": text}}) != "" {
+			t.Errorf("taken for the user's: %q", text)
+		}
+	}
+	for _, text := range []string{
+		"why does it say [jeansh] job a1 finished, exit 0, log /x ?",
+		"[jeansh] is this you?",
+		"[jeansh] job a1 finished",
+		lines[0] + "\nwhat does this mean?",
+		// Only the wakeup's line, as it is sent now, has words under it.
+		wakeupDue + "\nwhat does this mean?",
+	} {
+		if relaySaid(text) || said(text) != text {
+			t.Errorf("not taken for the user's: %q, prompt %q", text, said(text))
+		}
+	}
+
+	tmp := t.TempDir()
+	var refs []*jobRef
+	for _, id := range []string{"a1", "a2"} {
+		dir := filepath.Join(tmp, shimSession, jobsDirName, id)
+		os.MkdirAll(dir, 0o700)
+		os.WriteFile(filepath.Join(dir, "meta"), []byte(`{"claude":41}`), 0o600)
+		os.WriteFile(filepath.Join(dir, "rc"), []byte("0\n"), 0o600)
+		refs = append(refs, &jobRef{ID: id, Dir: dir, Claude: 41, wrapped: true})
+	}
+	s := &server{dir: tmp, meta: &meta{SessionID: shimSession, ClaudePid: 42}, maxLog: defaultLogMax,
+		state: "running", childAlive: true, jobs: refs}
+	if err := s.openLog(); err != nil {
+		t.Fatal(err)
+	}
+	defer s.logF.Close()
+	var line tline
+	if err := json.Unmarshal(s.jobsSyncLocked(), &line); err != nil {
+		t.Fatal(err)
+	}
+	var text string
+	json.Unmarshal(line.Message.Content, &text)
+	got := strings.Split(text, "\n")
+	if len(got) != 2 || !strings.HasPrefix(got[0], "[jeansh] job a1 finished, exit 0, log ") ||
+		!strings.HasPrefix(got[1], "[jeansh] job a2 ") || !strings.HasSuffix(got[0], relayNote) ||
+		!strings.HasSuffix(got[1], relayNote) || !relaySaid(text) {
+		t.Errorf("told %q", text)
+	}
+}
+
+// A held wakeup's prompt goes under the wakeup's line, but for a slash command,
+// which claude expands only at the start of a message.
+func TestHeldWakeupGoesUnderItsLine(t *testing.T) {
+	line := wakeupDue + relayNote
+	for prompt, want := range map[string]string{
+		"check the deploy":            line + "\ncheck the deploy",
+		"/loop check the deploy":      "/loop check the deploy",
+		"<<autonomous-loop-dynamic>>": line,
+		"":                            line,
+	} {
+		s := &server{dir: t.TempDir(), meta: &meta{}, maxLog: defaultLogMax, state: "running",
+			childAlive: true, held: &heldWakeup{Due: 1, Prompt: prompt}}
+		if err := s.openLog(); err != nil {
+			t.Fatal(err)
+		}
+		var l tline
+		err := json.Unmarshal(s.wakeupSyncLocked(), &l)
+		s.logF.Close()
+		var got string
+		json.Unmarshal(l.Message.Content, &got)
+		if err != nil || got != want {
+			t.Errorf("%q: sent %q, want %q (%v)", prompt, got, want, err)
+		}
 	}
 }
 

@@ -350,7 +350,7 @@ func messageText(l *tline) (string, bool) {
 	}
 	if c[0] == '"' {
 		var s string
-		if json.Unmarshal(c, &s) != nil || (l.Type == "user" && isInjected(s)) {
+		if json.Unmarshal(c, &s) != nil || (l.Type == "user" && (isInjected(s) || relaySaid(s))) {
 			return "", false
 		}
 		return s, s != ""
@@ -372,10 +372,11 @@ func messageText(l *tline) (string, bool) {
 		}
 		parts = append(parts, b.Text)
 	}
-	if len(parts) == 0 {
+	text := strings.Join(parts, "\n")
+	if len(parts) == 0 || l.Type == "user" && relaySaid(text) {
 		return "", false
 	}
-	return strings.Join(parts, "\n"), true
+	return text, true
 }
 
 // prefilter is a cheap test on the raw line: can it hold the first word?
