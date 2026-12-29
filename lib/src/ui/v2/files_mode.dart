@@ -79,7 +79,8 @@ class FilesMode extends StatefulWidget {
   /// Puts a path at a shell's prompt; null leaves Type path out.
   final void Function(String path)? onTypePath;
 
-  /// The colour a project's folder icon wears, by its id.
+  /// The colour a project's folder icons wear, its row's and every folder's
+  /// under it, by its id.
   final Color? Function(String project)? colourOf;
 
   /// Shows an HTML file in a web tab; null where there are none.
@@ -987,6 +988,7 @@ class _FilesModeState extends State<FilesMode> {
     files: _files,
     edit: edit,
     depth: depth,
+    colour: widget.colourOf?.call(edit.project),
     onSubmit: () => unawaited(_commit()),
     touch: widget.phone,
   );
@@ -1114,6 +1116,7 @@ class _FilesModeState extends State<FilesMode> {
                 : SidebarChevron.open)
           : SidebarChevron.closed,
       icon: folder ? Icons.folder_outlined : Icons.insert_drive_file_outlined,
+      colour: folder ? widget.colourOf?.call(project.id) : null,
       git: git,
       selected: _menuFor != null
           ? entry.path == _menuFor

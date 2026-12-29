@@ -19,6 +19,7 @@ import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/models/host_profile.dart';
+import 'package:sshbox/src/models/project_colour.dart';
 import 'package:sshbox/src/platform.dart';
 import 'package:sshbox/src/session/local_transport.dart';
 import 'package:sshbox/src/session/session_manager.dart';
@@ -165,6 +166,20 @@ class _Tree extends _Folders {
         ),
     ];
   }
+}
+
+/// [_Tree] with a folder in the api project.
+class _Sub extends _Tree {
+  @override
+  Future<List<RemoteEntry>> list(String path) async => [
+    if (path == '/srv/api')
+      const RemoteEntry(
+        name: 'pkg',
+        path: '/srv/api/pkg',
+        kind: RemoteEntryKind.directory,
+      ),
+    ...await super.list(path),
+  ];
 }
 
 /// A host's side of one connection: jeansh-agent, and a tmux with its
@@ -2565,6 +2580,42 @@ void main() {
       rig.home.openProject('api');
       await _settle(tester);
       expect(inFiles('main.go'), findsOneWidget);
+      await rig.end(tester);
+    });
+
+    testWidgets("a folder wears its project's colour, a changed one at once", (
+      tester,
+    ) async {
+      final rig = await files(tester, tree: _Sub());
+      Color ink() => tester
+          .widget<Icon>(
+            find.descendant(
+              of: inFiles('pkg'),
+              matching: find.byIcon(Icons.folder_outlined),
+            ),
+          )
+          .color!;
+      Color worn(Color picked) =>
+          tuiProjectInk(tester.element(inFiles('pkg')), picked);
+      final given = rig.home
+          .projectColourOf('mine', rig.home.workspace!, 'api')!
+          .picked;
+      expect(ink(), worn(given));
+
+      const red = ProjectColour(0xFFE0407A);
+      unawaited(
+        rig.home.setProjectColour(
+          tester.element(find.byType(FilesMode)),
+          'mine',
+          'shop',
+          'api',
+          red,
+        ),
+      );
+      await _settle(tester);
+
+      expect(ink(), worn(red.picked));
+      expect(worn(red.picked), isNot(worn(given)));
       await rig.end(tester);
     });
 

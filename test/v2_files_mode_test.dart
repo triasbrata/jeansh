@@ -9,9 +9,13 @@ import 'package:sshbox/src/agent/workspace.dart';
 import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/files/transfers.dart';
 import 'package:sshbox/src/telemetry/app_log.dart';
+import 'package:sshbox/src/ui/termul/termul_palette.dart';
+import 'package:sshbox/src/ui/termul/termul_theme.dart';
 import 'package:sshbox/src/ui/termul/tui_chrome.dart' show TuiSectionLabel;
+import 'package:sshbox/src/ui/termul/tui_on_colour.dart';
 import 'package:sshbox/src/ui/termul/tui_tooltip.dart' show TuiIconButton;
 import 'package:sshbox/src/ui/settings_page.dart' show showDotfiles;
+import 'package:sshbox/src/ui/tui.dart' show jeanshTheme, tuiContrast;
 import 'package:sshbox/src/ui/v2/agent_tab.dart';
 import 'package:sshbox/src/ui/v2/files_mode.dart';
 import 'package:sshbox/src/ui/v2/files_rows.dart';
@@ -2477,6 +2481,166 @@ void main() {
       expect(_rowNamed('used0.go'), findsNothing);
       expect(tester.takeException(), isNull);
     });
+  });
+
+  group('folders wear their project\'s colour', () {
+    const teal = Color(0xFF3FE6F2);
+    const pale = Color(0xFFF0FFB0);
+    final colours = <String, Color?>{'svc-auth': teal, 'svc-order': pale};
+
+    Color ink(WidgetTester tester, String row, [IconData icon = Icons.folder_outlined]) =>
+        tester
+            .widget<Icon>(
+              find.descendant(of: _rowNamed(row), matching: find.byIcon(icon)),
+            )
+            .color!;
+
+    TermulPalette palette(WidgetTester tester) =>
+        TermulThemeData.of(tester.element(find.byType(FilesMode))).palette;
+
+    Color worn(WidgetTester tester, Color picked) =>
+        tuiProjectInk(tester.element(find.byType(FilesMode)), picked);
+
+    _Host nested() {
+      final host = _Host();
+      host.browser.dirs['$_auth/internal'] = [
+        _dir('$_auth/internal/deep'),
+        _file('$_auth/internal/limiter.go'),
+      ];
+      host.browser.dirs['$_order/pkg'] = [];
+      host.browser.dirs[_order] = [_dir('$_order/pkg')];
+      return host;
+    }
+
+    Future<_Fixture> pumpColoured(WidgetTester tester) => _pump(
+      tester,
+      host: nested(),
+      colourOf: (id) => colours[id],
+    );
+
+    testWidgets('at any depth, each project its own, files and marks as they '
+        'were', (tester) async {
+      await pumpColoured(tester);
+      await _tap(tester, _rowNamed('internal'));
+      await _tap(tester, _rowNamed('svc-order'));
+
+      expect(ink(tester, 'svc-auth'), worn(tester, teal));
+      expect(ink(tester, 'internal'), worn(tester, teal));
+      expect(ink(tester, 'deep'), worn(tester, teal));
+      expect(ink(tester, 'svc-order'), worn(tester, pale));
+      expect(ink(tester, 'pkg'), worn(tester, pale));
+      expect(
+        ink(tester, 'gateway.go', Icons.insert_drive_file_outlined),
+        palette(tester).muted,
+      );
+      expect(_row(tester, 'gateway.go').colour, isNull);
+      expect(_row(tester, 'limiter.go').git, SidebarGit.modified);
+    });
+
+    testWidgets('a colour changed while the tree shows is worn at once', (
+      tester,
+    ) async {
+      final fixture = await pumpColoured(tester);
+      expect(ink(tester, 'internal'), worn(tester, teal));
+
+      await _show(tester, fixture, colourOf: (_) => const Color(0xFFE0407A));
+
+      expect(ink(tester, 'internal'), worn(tester, const Color(0xFFE0407A)));
+    });
+
+    testWidgets('one project, its contents at the top', (tester) async {
+      await _pump(
+        tester,
+        projects: const [_Projects.one],
+        colourOf: (_) => teal,
+      );
+      expect(ink(tester, 'internal'), worn(tester, teal));
+    });
+
+    testWidgets('in what a name filter finds', (tester) async {
+      final fixture = await pumpColoured(tester);
+      await _type(tester, 'limiter');
+
+      expect(ink(tester, 'internal'), worn(tester, teal));
+      expect(fixture.controller.mode, FilesSearchMode.name);
+    });
+
+    testWidgets('with no colour picked, the accent as before', (tester) async {
+      await _pump(tester);
+      expect(ink(tester, 'internal'), palette(tester).accent);
+      expect(ink(tester, 'svc-auth'), palette(tester).accent);
+    });
+
+    testWidgets('a folder being renamed or made keeps it', (tester) async {
+      await pumpColoured(tester);
+      Color field() => tester
+          .widget<Icon>(
+            find.descendant(
+              of: find.byType(FilesNameField),
+              matching: find.byIcon(Icons.folder_outlined),
+            ),
+          )
+          .color!;
+
+      await _tap(tester, find.byTooltip('New folder'));
+
+      expect(
+        field(),
+        tuiProjectInk(
+          tester.element(find.byType(FilesNameField)),
+          teal,
+          on: palette(tester).bg,
+        ),
+      );
+    });
+
+    for (final theme in [TermulPalette.paper, TermulPalette.paperDark]) {
+      testWidgets('reads at 3:1 or more on the panel and on a picked row, '
+          '${theme.isLight ? 'light' : 'dark'}', (tester) async {
+        for (final picked in [
+          teal,
+          pale,
+          const Color(0xFF101840),
+          const Color(0xFF808080),
+          const Color(0xFFE0407A),
+        ]) {
+          final controller = FilesModeController(
+            host: nested().asFilesHost(),
+            projects: _projects,
+            projectId: 'svc-auth',
+            workspaceName: 'edot',
+          );
+          addTearDown(controller.dispose);
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: jeanshTheme(theme),
+              home: Scaffold(
+                body: FilesMode(
+                  controller: controller,
+                  colourOf: (_) => picked,
+                  onOpenFile: (path, {line, highlight}) {},
+                ),
+              ),
+            ),
+          );
+          await _frames(tester);
+          final p = palette(tester);
+          final panel = Theme.of(
+            tester.element(find.byType(FilesMode)),
+          ).scaffoldBackgroundColor;
+          for (final ground in [
+            panel,
+            Color.alphaBlend(p.selection, panel),
+          ]) {
+            expect(
+              tuiContrast(ink(tester, 'internal'), ground),
+              greaterThanOrEqualTo(3),
+              reason: '$picked on $ground',
+            );
+          }
+        }
+      });
+    }
   });
 
   testWidgets('taps are logged by fixed words, never by what was tapped', (
