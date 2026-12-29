@@ -901,6 +901,10 @@ class _AgentTabViewState extends State<AgentTabView> {
     final focus = FocusManager.instance.primaryFocus;
     final at = focus?.context;
     if (focus == _focus) return false;
+    // Space on a card's button is that button's.
+    if (ch == ' ' && at?.findAncestorStateOfType<AskGate>() != null) {
+      return false;
+    }
     if (at != null &&
         (at.widget is EditableText ||
             at.findAncestorWidgetOfExactType<EditableText>() != null ||

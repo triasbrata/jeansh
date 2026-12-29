@@ -6626,6 +6626,11 @@ void main() {
       await tabTo(tester, 'r2');
       await press(tester, LogicalKeyboardKey.space);
       expect(answers(wire), {'r1': 'allow', 'r2': 'allow'});
+      // And is not typed into the box as well.
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        isEmpty,
+      );
       await close(tester, chat);
     }, variant: linux);
 
@@ -6815,6 +6820,37 @@ void main() {
         await close(tester, chat);
       }, variant: linux);
     }
+
+    testWidgets('never while part of the command is unseen; opened and seen '
+        'whole, it may', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      final ask = _ask('r1');
+      (ask['request'] as Map)['input'] = {
+        'command': [
+          for (var i = 0; i < 12; i++) 'echo step $i',
+          'rm -rf /srv',
+        ].join('\n'),
+      };
+      wire.ev(ask);
+      await rest(tester);
+      expect(find.text('Show all'), findsOneWidget);
+      await press(tester, LogicalKeyboardKey.enter);
+      await tabTo(tester, 'r1');
+      await press(tester, LogicalKeyboardKey.enter);
+      await press(tester, LogicalKeyboardKey.space);
+      // A click on Allow opens the rest and allows nothing yet.
+      expect(wire.written, isEmpty);
+      await tester.tap(find.text('Show all'));
+      await rest(tester);
+      await tester.ensureVisible(allow('r1'));
+      await rest(tester);
+      await tester.tap(allow('r1'));
+      await frames(tester);
+      expect(answers(wire), {'r1': 'allow'});
+      await close(tester, chat);
+    }, variant: linux);
 
     testWidgets('never for a card scrolled out of view', (tester) async {
       _big(tester);
@@ -7039,6 +7075,18 @@ void main() {
       expect(find.text('Denied by you'), findsOneWidget);
       expect(find.text('Allow once & retry'), findsOneWidget);
       expect(find.text('Allow always…'), findsOneWidget);
+      // Its button, as it appears, takes no key; after a moment it does.
+      Focus.of(
+        tester.element(find.text('Allow once & retry')),
+      ).requestFocus();
+      await tester.pump();
+      final before = wire.written.length;
+      await press(tester, LogicalKeyboardKey.enter);
+      await press(tester, LogicalKeyboardKey.space);
+      expect(wire.written, hasLength(before));
+      await rest(tester);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(wire.written, hasLength(greaterThan(before)));
       await close(tester, chat);
     });
   });
