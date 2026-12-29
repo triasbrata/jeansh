@@ -42,6 +42,9 @@ class HomeMode extends StatelessWidget {
     required this.onAddHost,
     required this.onOpenAgent,
     this.onOpenTerminal,
+    this.onNewTab,
+    this.onNewTerminal,
+    this.onOpenSession,
     this.phone = false,
     this.listsTabs = false,
     this.databases,
@@ -71,6 +74,15 @@ class HomeMode extends StatelessWidget {
 
   /// A plain shell on the host; null leaves "SSH terminal" out.
   final void Function(String hostId)? onOpenTerminal;
+
+  /// The launcher, as New Tab opens it; null and it opens its menu.
+  final void Function(HostProfile host)? onNewTab;
+
+  /// A new terminal of no project.
+  final void Function(HostProfile host)? onNewTerminal;
+
+  /// A tab on the host's tmux session of that name, a terminal of no project.
+  final void Function(HostProfile host, String session)? onOpenSession;
 
   @override
   Widget build(BuildContext context) {
@@ -171,7 +183,21 @@ class HomeMode extends StatelessWidget {
                 ),
           ],
         ],
-      null: [],
+      null: [
+        if (!away && ws != null)
+          for (final terminal in store.looseTerminals)
+            _terminal(
+              context,
+              host!,
+              ws,
+              null,
+              terminal,
+              shells: shells,
+              list: list,
+              every: every,
+              stood: stood,
+            ),
+      ],
     };
     final connections = {
       for (final id in own.keys)
@@ -267,21 +293,28 @@ class HomeMode extends StatelessWidget {
     ];
   }
 
-  /// The row under the projects that starts something in the picked one, on
-  /// All projects the default.
+  /// The row under the projects that starts something: a click opens the
+  /// launcher, its chevron the menu. With no project the launcher has nothing
+  /// to offer, and the row opens the menu.
   Widget _newTab(BuildContext context, HostProfile host) => Builder(
-    builder: (row) => SidebarRow(
-      label: 'New Tab',
-      icon: Icons.add,
-      touch: phone,
-      trailing: Icon(
-        Icons.expand_more,
-        size: 15,
-        color: TermulThemeData.of(row).palette.muted,
-      ),
-      logName: 'New tab',
-      onTap: () => unawaited(_newTabMenu(context, row, host)),
-    ),
+    builder: (row) {
+      void menu() => unawaited(_newTabMenu(context, row, host));
+      final launch = store.projects.isEmpty ? null : onNewTab;
+      return SidebarRow(
+        label: 'New Tab',
+        icon: Icons.add,
+        touch: phone,
+        trailing: SidebarAction(
+          icon: Icons.expand_more,
+          tooltip: 'New tab menu',
+          logName: 'New tab menu',
+          touch: phone,
+          onPressed: menu,
+        ),
+        logName: 'New tab',
+        onTap: launch == null ? menu : () => launch(host),
+      );
+    },
   );
 
   Future<void> _newTabMenu(
@@ -318,13 +351,8 @@ class HomeMode extends StatelessWidget {
         logName: 'New agent',
       ),
       _action('New terminal', Icons.terminal, () {
-        // With no project there is the host's plain shell.
-        if (ws == null || project == null) {
-          onOpenTerminal?.call(host.id);
-          return;
-        }
-        store.showProject(project.id);
-        unawaited(_newTerminal(context, host, ws, project));
+        // With no workspace there is the host's plain shell.
+        ws == null ? onOpenTerminal?.call(host.id) : onNewTerminal?.call(host);
       }, logName: 'New terminal'),
       if (database != null)
         _action(
@@ -342,18 +370,12 @@ class HomeMode extends StatelessWidget {
   Widget _held(BuildContext context, ShellTab tab, Widget row) {
     final phone = !isDesktop && ShellScope.phone(context);
     void open(Offset at) {
-      final menu = tabs.menuOf(tab.id);
+      final menu = _tabMenu(context, tab);
       if (!phone) {
         unawaited(showActionsAt(context, at, tabMenuEntries(menu)));
         return;
       }
-      unawaited(
-        showTabSheet(context, tab.label, [
-          for (final entry in menu)
-            if (entry.$1 != 'Close pane' && !entry.$1.startsWith('Move '))
-              entry,
-        ], icons: false),
-      );
+      unawaited(showTabSheet(context, tab.label, menu, icons: false));
     }
 
     return GestureDetector(
@@ -362,6 +384,16 @@ class HomeMode extends StatelessWidget {
       onLongPressStart: (d) => open(d.globalPosition),
       child: row,
     );
+  }
+
+  /// [tab]'s own menu, without what a phone has no panes or windows for.
+  List<(String, VoidCallback)> _tabMenu(BuildContext context, ShellTab tab) {
+    final menu = tabs.menuOf(tab.id);
+    if (isDesktop || !ShellScope.phone(context)) return menu;
+    return [
+      for (final entry in menu)
+        if (entry.$1 != 'Close pane' && !entry.$1.startsWith('Move ')) entry,
+    ];
   }
 
   /// [host]'s agent window, asked to do what a menu here says, after which
@@ -702,13 +734,14 @@ class HomeMode extends StatelessWidget {
         open,
   ];
 
-  /// A project's terminal; open as a tab where a shell of [shells] is
-  /// attached to its tmux session, and then its row, which [stood] is told.
+  /// A terminal of [project], or of none; open as a tab where a shell of
+  /// [shells] is attached to its tmux session, and then its row, which [stood]
+  /// is told.
   Widget _terminal(
     BuildContext context,
     HostProfile host,
     Workspace ws,
-    AgentProject project,
+    AgentProject? project,
     TerminalTab terminal, {
     required List<(ShellTab, LiveSession)> shells,
     required SidebarTabs? list,
@@ -724,32 +757,141 @@ class HomeMode extends StatelessWidget {
     final held = attached.isEmpty ? null : list?.row(attached.first.id);
     final shown = attached.firstOrNull;
     final actions = held == null ? null : list!.actions(held);
-    final row = SidebarRow(
-      label: terminal.label,
-      icon: Icons.terminal,
-      subtitle: SidebarStatus(
-        every ? 'Terminal · ${project.name}' : project.path,
+    void menu(Offset at) =>
+        _terminalMenu(context, at, project, terminal, attached);
+    return GestureDetector(
+      // The same key a row with a tab has anywhere in the list.
+      key: ValueKey(
+        shown == null ? 'terminal:${terminal.session}' : 'held:${shown.id}',
       ),
-      logName: 'Terminal',
-      touch: phone,
-      openMark: !every && attached.isNotEmpty,
-      selected: attached.any((tab) => tab.active),
-      hoverActions: isDesktop ? actions : null,
-      trailing: isDesktop ? null : actions,
-      onTap: () {
-        if (shown != null) return shown.select();
-        store.showProject(project.id);
-        onOpenAgent(
-          host,
-          AgentFocus(
-            workspace: ws.id,
-            project: project.id,
-            terminal: terminal.n,
-          ),
-        );
-      },
+      onSecondaryTapUp: (d) => menu(d.globalPosition),
+      onLongPressStart: (d) => menu(d.globalPosition),
+      child: SidebarRow(
+        label: terminal.label,
+        icon: Icons.terminal,
+        subtitle: SidebarStatus(
+          !every
+              ? project?.path ?? '~'
+              : project == null
+              ? 'Terminal'
+              : 'Terminal · ${project.name}',
+        ),
+        logName: 'Terminal',
+        touch: phone,
+        openMark: !every && attached.isNotEmpty,
+        selected: attached.any((tab) => tab.active),
+        hoverActions: isDesktop ? actions : null,
+        trailing: isDesktop ? null : actions,
+        onTap: () {
+          if (shown != null) return shown.select();
+          if (project == null) {
+            onOpenSession?.call(host, terminal.session);
+            return;
+          }
+          store.showProject(project.id);
+          onOpenAgent(
+            host,
+            AgentFocus(
+              workspace: ws.id,
+              project: project.id,
+              terminal: terminal.n,
+            ),
+          );
+        },
+      ),
     );
-    return shown == null ? row : _held(context, shown, row);
+  }
+
+  /// A terminal row's menu: where it is listed, ending one of no project (a
+  /// project's ends in its window), and its open tab's own entries.
+  void _terminalMenu(
+    BuildContext context,
+    Offset at,
+    AgentProject? project,
+    TerminalTab terminal,
+    List<ShellTab> attached,
+  ) {
+    void move(String to) =>
+        unawaited(store.moveTerminal(context, terminal, to));
+    void projects() => unawaited(
+      showModeActions(
+        context,
+        at,
+        [
+          for (final p in store.projects)
+            TuiMenuItem(
+              value: () => move(p.id),
+              label: p.name,
+              checked: p.id == project?.id,
+              logName: 'Move terminal to project',
+            ),
+          TuiMenuItem(
+            value: () => move(''),
+            label: 'No project',
+            checked: project == null,
+            logName: 'Move terminal to no project',
+          ),
+        ],
+        sheet: phone,
+        title: 'Move to project',
+      ),
+    );
+    final tab = attached.firstOrNull;
+    unawaited(
+      showModeActions(
+        context,
+        at,
+        [
+          _action(
+            'Move to project',
+            Icons.drive_file_move_outline,
+            projects,
+            logName: 'Move terminal',
+          ),
+          if (project == null)
+            _action(
+              'Close terminal…',
+              Icons.delete_outline,
+              () => unawaited(_closeTerminal(context, terminal, attached)),
+              logName: 'Close terminal',
+              destructive: true,
+            ),
+          if (tab != null) ...[
+            const TuiMenuDivider(),
+            ...tabMenuEntries(_tabMenu(context, tab)),
+          ],
+        ],
+        sheet: phone,
+        title: terminal.label,
+      ),
+    );
+  }
+
+  /// Ends a terminal of no project, asking where something runs in it.
+  Future<void> _closeTerminal(
+    BuildContext context,
+    TerminalTab terminal,
+    List<ShellTab> attached,
+  ) async {
+    final busy = await store.terminalBusy(terminal);
+    if (!context.mounted) return;
+    if (busy) {
+      final ok = await showTuiConfirmDialog(
+        context,
+        title: 'Close terminal',
+        message: 'Close ${terminal.label}?',
+        detail: 'Something is running in it. Closing ends it.',
+        confirmLabel: 'Close',
+        cancelLabel: 'Keep it',
+      );
+      if (!ok) return;
+    }
+    if (!await store.closeTerminal(terminal)) return;
+    for (final session in sessions.sessions.toList()) {
+      if (session.tmuxName == terminal.session) {
+        await sessions.close(session.id);
+      }
+    }
   }
 
   Future<void> _newTerminal(

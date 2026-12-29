@@ -93,6 +93,7 @@ class TabsShell extends StatefulWidget {
     required this.secrets,
     required this.sessions,
     required this.onOpenHost,
+    this.onPlus,
     this.onOpenHostTerminal,
     this.onAddHost,
     this.onDuplicate,
@@ -113,6 +114,9 @@ class TabsShell extends StatefulWidget {
     this.agentCard,
     this.onAgentWindow,
   });
+
+  /// The strip's +: true where it opened the launcher, else it goes to Home.
+  final bool Function()? onPlus;
 
   /// What an agent tab's chip is drawn from, and what connects its host
   /// again: the sidebar's store. Null shows no state on one.
@@ -1442,6 +1446,7 @@ class _TabsShellState extends State<TabsShell> {
       databases: shownDbs,
       activeIndex: stripIndex,
       onSelect: widget.sessions.select,
+      onPlus: widget.onPlus,
       onSelectDatabase: (tab) => widget.sessions.select(null, db: tab),
       onClose: _askThenCloseTab,
       onClosePane: (id) async {
@@ -1628,6 +1633,7 @@ class TabStrip extends StatefulWidget {
     this.databases = const [],
     required this.activeIndex,
     required this.onSelect,
+    this.onPlus,
     this.onSelectDatabase,
     required this.onClose,
     this.onClosePane,
@@ -1714,6 +1720,9 @@ class TabStrip extends StatefulWidget {
   final int activeIndex;
   final void Function(int? id, {TabKind kind, String? path, WebTab? web})
   onSelect;
+
+  /// The + opens the launcher where this answers true.
+  final bool Function()? onPlus;
   final void Function(DbTab tab)? onSelectDatabase;
   final void Function(TabRef tab) onClose;
 
@@ -2114,6 +2123,12 @@ IconData _pageIcon(AppPage page) => switch (page) {
 };
 
 class _TabStripState extends State<TabStrip> {
+  /// The + at the strip's end.
+  void _plus() {
+    if (widget.onPlus?.call() ?? false) return;
+    widget.onSelect(null);
+  }
+
   /// Each tab's menu, by id, as this strip last drew it: a right-click inside
   /// the tab's page opens the same one (see [TabMenu]).
   final Map<String, List<(String, VoidCallback)>> menus = {};
@@ -3470,7 +3485,7 @@ class _TabStripState extends State<TabStrip> {
                           ),
                           _NewTabRow(
                             iconsOnly: icons,
-                            onTap: () => widget.onSelect(null),
+                            onTap: _plus,
                           ),
                         ],
                       ),
@@ -3624,7 +3639,7 @@ class _TabStripState extends State<TabStrip> {
     final addTab = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        _AddTab(onTap: () => widget.onSelect(null)),
+        _AddTab(onTap: _plus),
         const _BugButton(),
       ],
     );
