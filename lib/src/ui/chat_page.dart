@@ -13,6 +13,7 @@ import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
+import '../agent/sub_message.dart';
 import '../security/app_lock.dart';
 import '../windows/windows.dart' show WindowKey;
 import '../chat/claude_chat.dart';
@@ -34,6 +35,7 @@ import '../session/local_transport.dart' show localHostId;
 import '../session/session_manager.dart';
 import '../session/terminal_session.dart' show uploadName;
 import '../telemetry/tap_log.dart';
+import 'agent/sub_message_row.dart';
 import 'agent/restore_card.dart';
 import 'agent/quote_reply.dart';
 import 'chat_ask_card.dart';
@@ -2656,6 +2658,10 @@ Widget _drawEntry(
   Widget Function(ChatQuestion question)? question,
   Widget Function(ChatPermissionRequest request)? permission,
 }) => switch (entry) {
+  ChatSaid(mine: true) when parseSubMessage(entry.text) != null => _subRow(
+    entry,
+    null,
+  ),
   ChatSaid(mine: true) => _Bubble(
     said: entry,
     // Only the newest message of the user's can be gone back to.
@@ -2697,6 +2703,16 @@ Widget _drawEntry(
   ChatDbRequest() => const SizedBox.shrink(),
 };
 
+Widget _subRow(ChatSaid said, Widget? footer) {
+  final m = parseSubMessage(said.text)!;
+  return SubMessageRow(
+    said: said,
+    name: m.name,
+    words: m.words,
+    footer: footer,
+  );
+}
+
 /// One entry of an Agent mode tab's conversation, drawn with the very widgets
 /// Chat mode uses: Markdown with tables and code blocks, tool rows with their
 /// input as a tree, notices. [question] and [permission] draw the two entries
@@ -2715,6 +2731,10 @@ Widget drawAgentEntry(
   Widget Function(ChatDbRequest request)? database,
   void Function(String selected, double near)? onQuote,
 }) => switch (entry) {
+  ChatSaid(mine: true) when parseSubMessage(entry.text) != null => _subRow(
+    entry,
+    footer,
+  ),
   ChatSaid(mine: true) => _Bubble(
     said: entry,
     header: header,

@@ -82,7 +82,7 @@ String _lastLine(String text) {
 
 String _lineOf(SubAgentRun? run, BackgroundTask? task) {
   for (final e in (run?.entries ?? const <ChatEntry>[]).reversed) {
-    if (e is ChatSaid) return _lastLine(e.text);
+    if (e is ChatSaid && !e.mine) return _lastLine(e.text);
     if (e is ChatToolRun) return '${e.title} ${e.summary}'.trim();
   }
   return task?.description ?? run?.description ?? '';

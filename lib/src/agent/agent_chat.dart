@@ -12,6 +12,7 @@ import '../telemetry/app_log.dart';
 import '../session/terminal_session.dart' show CommandChannel;
 import 'agent_attach.dart';
 import 'agent_background.dart';
+import 'sub_message.dart';
 import 'agent_jobs.dart';
 import 'agent_peers.dart';
 import 'agent_schedules.dart';
@@ -156,7 +157,11 @@ class AgentChat extends ChangeNotifier {
   /// host's index tells it.
   String? get firstSaid => moreBefore
       ? _sessionPrompts.firstOrNull?.text
-      : _entries.whereType<ChatSaid>().where((e) => e.mine).firstOrNull?.text;
+      : _entries
+            .whereType<ChatSaid>()
+            .where((e) => e.mine && parseSubMessage(e.text) == null)
+            .firstOrNull
+            ?.text;
 
   List<String> get pastPrompts {
     if (_sessionPrompts.isEmpty) return _pastPrompts;
@@ -619,9 +624,8 @@ class AgentChat extends ChangeNotifier {
   /// Reads a sub-agent's own transcript from the host and makes it the run's
   /// conversation, for what the relay's log no longer holds (after a gap, or
   /// on a device that came late): the files are found by the Agent call's id,
-  /// as Chat mode finds them. Never replaces more with less: what the live
-  /// events already gave stays when it is the longer. True when the
-  /// transcript was taken.
+  /// as Chat mode finds them. What only the live events have stays
+  /// ([mergeSubHistory]). True when the transcript was taken.
   Future<bool> loadSubAgentHistory(String toolUseId) async {
     final session = sessionId;
     final list = subAgents;
@@ -643,7 +647,7 @@ class AgentChat extends ChangeNotifier {
       final fresh = SubAgentRun(
         toolUseId,
         onAgentCall: (call) => _registerCall(call, parent: toolUseId),
-      );
+      )..call = _subRuns[toolUseId]?.call;
       for (final line in read) {
         final t = line.trim();
         if (!t.startsWith('{')) continue;
@@ -658,13 +662,15 @@ class AgentChat extends ChangeNotifier {
         }
       }
       final run = _subRun(toolUseId);
-      if (fresh.entries.length < run.entries.length) return false;
+      final merged = mergeSubHistory(fresh.entries, run.entries);
       run.entries
         ..clear()
-        ..addAll(fresh.entries);
+        ..addAll(merged);
       run.tools
         ..clear()
-        ..addAll(fresh.tools);
+        ..addEntries([
+          for (final e in merged.whereType<ChatToolRun>()) MapEntry(e.id, e),
+        ]);
       notifyListeners();
       return true;
     } catch (_) {
@@ -728,6 +734,12 @@ class AgentChat extends ChangeNotifier {
   void _lifecycle(Map<String, dynamic> ev) {
     final id = ev['command_uuid'];
     if (id is! String) return;
+    // Claude has it in hand: a turn that ended meanwhile was not its.
+    if (ev['state'] == 'queued' || ev['state'] == 'started') {
+      for (final e in _entries) {
+        if (e is ChatSaid && _uuids[e] == id) e.turnOver = false;
+      }
+    }
     if (ev['state'] == 'queued') {
       if (!_midTurn.contains(id)) return;
       final held = [
@@ -759,6 +771,16 @@ class AgentChat extends ChangeNotifier {
   /// The transcript uuid of the message an entry was made from, where the
   /// event or line carried one.
   final Map<ChatEntry, String> _uuids = {};
+
+  /// A turn ended: the user's messages it had taken up are done with, one sent
+  /// mid-turn and never said to wait among them. One that waits is not in
+  /// [entries]. Their ids stay in [_midTurn]: Claude may yet say that one
+  /// waits, having crossed the turn's end.
+  void _endTurn() {
+    for (final e in _entries) {
+      if (e is ChatSaid && e.mine) e.turnOver = true;
+    }
+  }
 
   /// The entry made from the message [uuid], if it is on show.
   /// A name for each entry that stays the same when the conversation is read
@@ -1546,6 +1568,7 @@ class AgentChat extends ChangeNotifier {
         _working = false;
         _stopAsk = null;
       case 'interrupted':
+        _endTurn();
         _working = false;
         _stopAsk = null;
         _entries.add(ChatNotice(_interrupted));
@@ -1553,6 +1576,7 @@ class AgentChat extends ChangeNotifier {
         _stopAsk = null;
         _entries.add(_relayRow(kind, ev)!);
       case 'interrupt_idle':
+        _endTurn();
         _working = false;
         _stopAsk = null;
       case 'db_ask':
@@ -1574,9 +1598,13 @@ class AgentChat extends ChangeNotifier {
       case 'waking':
         _sleep = 'waking';
       case 'wake_failed':
+        // What was to wake it is not read.
+        _endTurn();
+        _working = false;
         _sleep = null;
         _entries.add(_relayRow(kind, ev)!);
       case 'exited':
+        _endTurn();
         for (final id in _queued.keys.toList()) {
           _release(id, lost: 'The agent stopped before it read this.');
         }
@@ -2613,6 +2641,7 @@ class AgentChat extends ChangeNotifier {
     if (!transcript && eventIsNotLoggedIn(ev)) {
       _notSignedIn = true;
       _working = false;
+      _endTurn();
       return;
     }
     if (!transcript && _notSignedIn) {
@@ -2637,6 +2666,7 @@ class AgentChat extends ChangeNotifier {
           if (id is String) _note(_bg.byId(id));
         }
       case 'result':
+        _endTurn();
         _working = false;
         _stopAsk = null;
         _entries.addAll(_resultRows(ev));
@@ -2726,10 +2756,19 @@ class AgentChat extends ChangeNotifier {
 
   /// A `<task-notification>` a transcript keeps as a user line: the row
   /// [_note] makes of the event, for the history a gap is read from.
-  bool _transcriptNotice(String text) {
+  bool _transcriptNotice(String text, DateTime? at) {
     final n = TaskNotificationText.parse(text);
     if (n == null) return false;
     final known = _bg.byId(n.taskId);
+    // The end of an earlier run says nothing of the one that runs now.
+    final since = known?.startedAt;
+    if (known != null &&
+        known.running &&
+        at != null &&
+        since != null &&
+        at.isBefore(since)) {
+      return true;
+    }
     final task = known != null && !known.running
         ? known
         : _bg.apply(n.asEvent());
@@ -2807,14 +2846,17 @@ class AgentChat extends ChangeNotifier {
     if (content is String) {
       _notRefused(content);
       if (fromRelay || transcript) {
-        if (transcript && _transcriptNotice(content)) return;
+        if (transcript &&
+            _transcriptNotice(content, parseStamp(ev['timestamp']))) {
+          return;
+        }
         if (transcript && _interruptedLine(content)) return;
         if (_localCommand(content)) return;
         if (_relaySaid(content, by: by, transcript: transcript)) return;
         if (content.startsWith(restoreAskPrefix)) {
           _entries.add(ChatAsked(content));
         } else if (content.trim().isNotEmpty) {
-          _entries.add(ChatSaid(content, mine: true));
+          _entries.add(ChatSaid(content, mine: true)..past = transcript);
         }
       }
       return;
@@ -2852,7 +2894,11 @@ class AgentChat extends ChangeNotifier {
         case 'text':
           final t = block['text'];
           if (t is String) _notRefused(t);
-          if (t is String && transcript && _transcriptNotice(t)) continue;
+          if (t is String &&
+              transcript &&
+              _transcriptNotice(t, parseStamp(ev['timestamp']))) {
+            continue;
+          }
           if (t is String && transcript && _interruptedLine(t)) continue;
           if (t is String && mine && _localCommand(t)) continue;
           if (t is String &&
@@ -2865,7 +2911,9 @@ class AgentChat extends ChangeNotifier {
             continue;
           }
           if (t is String && t.trim().isNotEmpty && mine) {
-            _entries.add(ChatSaid(t, mine: true, pictures: pictures));
+            _entries.add(
+              ChatSaid(t, mine: true, pictures: pictures)..past = transcript,
+            );
             pictures = const [];
           }
         case 'tool_result':
@@ -2874,6 +2922,7 @@ class AgentChat extends ChangeNotifier {
           final result = _resultText(block['content']);
           final run = _tools[id];
           if (run != null) {
+            final first = !run.done;
             final outcome = ToolOutcome.read(
               result,
               isError: block['is_error'] == true,
@@ -2889,6 +2938,7 @@ class AgentChat extends ChangeNotifier {
             if (run.denied && !_deniedCalls.contains(id)) {
               _justRefused.add(run);
             }
+            if (first && !transcript) _toldSubAgent(run);
           }
           final ask = _asks[id];
           if (ask != null && ask.answers == null && !ask.declined) {
@@ -2909,6 +2959,25 @@ class AgentChat extends ChangeNotifier {
     if (mine && pictures.isNotEmpty) {
       _entries.add(ChatSaid('', mine: true, pictures: pictures));
     }
+  }
+
+  /// A message passed on to a sub-agent stands in its conversation where it
+  /// was passed on; its transcript says later where it was read. A page of the
+  /// transcript is out of that order.
+  void _toldSubAgent(ChatToolRun run) {
+    final message = run.input['message'];
+    final to = run.input['to'];
+    if (run.name != 'SendMessage' ||
+        to is! String ||
+        message is! String ||
+        run.failed ||
+        undelivered(run)) {
+      return;
+    }
+    final task = _bg.byId(to);
+    final call = task?.toolUseId;
+    if (task == null || !task.isSubAgent || call == null) return;
+    _subRun(call).tell(message);
   }
 
   /// The rows of a message that is jeansh-agent's own and not the user's:
