@@ -280,6 +280,7 @@ class _AgentTabBodyState extends State<AgentTabBody> {
   @override
   Widget build(BuildContext context) {
     final pane = widget.pane;
+    final names = <String>{};
     final sections = [
       _Section(
         name: 'Sub-agents',
@@ -294,7 +295,11 @@ class _AgentTabBodyState extends State<AgentTabBody> {
           name: 'Sessions',
           count: pane.peers.length,
           shut: widget.shut,
-          rows: [for (final peer in pane.peers) _peer(peer)],
+          rows: [
+            for (final peer in pane.peers)
+              // Two sessions nobody named read the same.
+              _peer(peer, keyed: names.add(peer.peer.name)),
+          ],
           touch: widget.touch,
         ),
       _Section(
@@ -319,11 +324,11 @@ class _AgentTabBodyState extends State<AgentTabBody> {
           );
   }
 
-  Widget _peer(PanelPeer s) {
+  Widget _peer(PanelPeer s, {required bool keyed}) {
     final agent = s.agent;
     final line = s.peer.lastPreview;
-    // No key by name: two sessions nobody named read the same.
     return SidebarRow(
+      key: keyed ? ValueKey('peer-${s.peer.name}') : null,
       label: s.peer.name,
       icon: Icons.forum_outlined,
       detail: s.status.isEmpty ? null : s.status,
