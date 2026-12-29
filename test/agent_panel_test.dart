@@ -28,6 +28,8 @@ import 'package:sshbox/src/ui/tui.dart';
 
 import 'fake_agent_host.dart';
 
+import 'support/timed_click.dart';
+
 const _host = HostProfile(
   id: 'box',
   label: 'dev box',
@@ -1152,20 +1154,38 @@ void main() {
       await tester.pumpAndSettle();
       final at = tester.getCenter(_k('file-row-/srv/svc/a.go'));
       final before = h.opened.length;
-      await tester.tapAt(at);
-      await tester.pump(const Duration(milliseconds: 400));
-      await tester.tapAt(at);
+      await clickAt(tester, at, 1000);
+      await tester.pumpAndSettle();
+      await clickAt(tester, at, 1400);
       await tester.pumpAndSettle();
       expect(h.opened, hasLength(before));
       await tester.tap(find.byTooltip('Back to the list'));
       await tester.pumpAndSettle();
-      await tester.pump(const Duration(milliseconds: 400));
-      await tester.tapAt(at);
-      await tester.pump(const Duration(milliseconds: 80));
-      await tester.tapAt(at);
+      await clickAt(tester, at, 5000);
+      await tester.pumpAndSettle();
+      await clickAt(tester, at, 5080);
       await tester.pumpAndSettle();
       expect(h.opened, hasLength(before + 1));
       expect(h.opened.last, '/srv/svc/a.go:null');
+      await _end(tester);
+    });
+
+    // #1088: the peek can take longer than the double-click time to build
+    // while the second press waits. The presses' own times still count.
+    testWidgets('a double-click the app gets to late still opens the tab', (
+      tester,
+    ) async {
+      final h = _Harness();
+      h.files.files['/srv/svc/a.go'] = 'a';
+      await _pump(tester, h);
+      h.wire.call('r1', 'Read', {'file_path': '/srv/svc/a.go'});
+      await _frames(tester);
+      final at = tester.getCenter(_k('file-row-/srv/svc/a.go'));
+      await clickAt(tester, at, 1000);
+      await tester.pump(const Duration(seconds: 2));
+      await clickAt(tester, at, 1060);
+      await tester.pumpAndSettle();
+      expect(h.opened, contains('/srv/svc/a.go:null'));
       await _end(tester);
     });
 

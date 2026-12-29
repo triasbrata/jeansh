@@ -12,6 +12,8 @@ import 'package:sshbox/src/ui/pan_zoom_heal.dart';
 import 'package:sshbox/src/ui/terminal_page.dart';
 import 'package:xterm2/xterm.dart';
 
+import 'support/timed_click.dart';
+
 class _NoSecrets implements SecretStore {
   @override
   Future<String?> read(String key) async => null;
@@ -233,7 +235,7 @@ void main() {
           render.cellSize.center(Offset.zero),
     );
     for (var i = 0; i < 2; i++) {
-      await tester.tapAt(word, kind: PointerDeviceKind.mouse);
+      await clickAt(tester, word, 1000 + i * 60);
       await tester.pump(const Duration(milliseconds: 60));
     }
     await tester.pump(const Duration(milliseconds: 500));
@@ -482,16 +484,10 @@ void main() {
       required int clicks,
     }) async {
       for (var i = 1; i < clicks; i++) {
-        await tester.tapAt(
-          cellAt(tester, col, 10),
-          kind: PointerDeviceKind.mouse,
-        );
+        await clickAt(tester, cellAt(tester, col, 10), 1000 + i * 60);
         await tester.pump(const Duration(milliseconds: 60));
       }
-      return tester.startGesture(
-        cellAt(tester, col, 10),
-        kind: PointerDeviceKind.mouse,
-      );
+      return pressAt(tester, cellAt(tester, col, 10), 1000 + clicks * 60);
     }
 
     for (final hold in [0, 200]) {
@@ -660,16 +656,12 @@ void main() {
         session.terminal.write(text * 30);
         await tester.pump();
 
+        var clock = 0;
         Future<String?> afterGap(int gap) async {
-          await tester.tapAt(
-            cellAt(tester, 14, 10),
-            kind: PointerDeviceKind.mouse,
-          );
+          clock += 10000;
+          await clickAt(tester, cellAt(tester, 14, 10), clock);
           await tester.pump(Duration(milliseconds: gap));
-          final g = await tester.startGesture(
-            cellAt(tester, 14, 10),
-            kind: PointerDeviceKind.mouse,
-          );
+          final g = await pressAt(tester, cellAt(tester, 14, 10), clock + gap);
           await tester.pump(const Duration(milliseconds: 200));
           for (var col = 15; col <= 20; col++) {
             await g.moveTo(cellAt(tester, col, 10));
@@ -686,6 +678,23 @@ void main() {
         expect(await afterGap(past), isNot('this is a'));
       }, variant: TargetPlatformVariant.only(platform));
     }
+
+    // #1088: the app can take longer than the interval over the first click
+    // while the second press waits. Its own time still says double click.
+    testWidgets('counts a press the app gets to late by the time it was '
+        'made', (tester) async {
+      await pumpPage(tester);
+      session.terminal.write(text * 30);
+      await tester.pump();
+
+      await clickAt(tester, cellAt(tester, 14, 10), 1000);
+      await tester.pump(const Duration(seconds: 2));
+      final g = await pressAt(tester, cellAt(tester, 14, 10), 1060);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(selected(tester), 'this');
+      await g.up();
+      await tester.pump(const Duration(milliseconds: 500));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     // A press while the gesture is still held, from the same device, shows
     // its up never came: a right click, say, after a window blurred mid-drag.
