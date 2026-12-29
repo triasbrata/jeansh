@@ -4089,7 +4089,7 @@ void main() {
     }, variant: mac);
 
     testWidgets('while an agent\'s tab shows, Git marks what it changed and '
-        'Files lists what it used above the tree; a shell tab has neither', (
+        'Files lists what it used under the tree; a shell tab has neither', (
       tester,
     ) async {
       final rig = await _open(tester, before: _changes);
@@ -4143,9 +4143,11 @@ void main() {
         of: find.byKey(FilesModeBody.bodyKey),
         matching: find.byType(FilesMode),
       );
+      // At the foot of the panel, inside the tree's own widget.
+      expect(find.descendant(of: tree, matching: used), findsOneWidget);
       expect(
         tester.getBottomLeft(used).dy,
-        lessThanOrEqualTo(tester.getTopLeft(tree).dy),
+        closeTo(tester.getBottomLeft(tree).dy, 1),
       );
       await _tap(tester, _row('notes.md'));
       expect(pane.opened, ['${pane.root}/notes.md']);

@@ -21,6 +21,7 @@ import '../termul/components.dart';
 import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
 import '../toast.dart';
+import 'agent_tab.dart' show SectionFolds;
 import 'files_actions.dart';
 import 'files_controller.dart';
 import 'menu_sheet.dart';
@@ -54,6 +55,7 @@ class FilesMode extends StatefulWidget {
     this.onRefresh,
     this.phone = false,
     this.onPanel,
+    this.below,
   });
 
   final FilesModeController controller;
@@ -77,7 +79,8 @@ class FilesMode extends StatefulWidget {
   /// Puts a path at a shell's prompt; null leaves Type path out.
   final void Function(String path)? onTypePath;
 
-  /// The colour a project's folder icon wears, by its id.
+  /// The colour a project's folder icons wear, its row's and every folder's
+  /// under it, by its id.
   final Color? Function(String project)? colourOf;
 
   /// Shows an HTML file in a web tab; null where there are none.
@@ -102,6 +105,14 @@ class FilesMode extends StatefulWidget {
 
   /// Opens the terminal's own file drawer; null leaves the button out.
   final VoidCallback? onPanel;
+
+  /// What stands under the tree, such as the files an agent used: at the
+  /// bottom, or right under the head while the tree is folded. Its header
+  /// stays in view. It takes at most [_belowShare] of the height under an open
+  /// tree, with a hairline between, and all there is left under a folded one.
+  final Widget? below;
+
+  static const _belowShare = 0.4;
 
   @override
   State<FilesMode> createState() => _FilesModeState();
@@ -190,25 +201,76 @@ class _FilesModeState extends State<FilesMode> {
 
   Widget _body() => Material(
     type: MaterialType.transparency,
-    child: !_files.supported
-        ? Align(
-            alignment: Alignment.topLeft,
-            child: _note('Files on a Windows host are not supported yet.'),
-          )
-        : Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _box(),
-              const SizedBox(height: 6),
-              _head(),
-              Expanded(
-                child: _files.mode == FilesSearchMode.name
-                    ? _tree()
-                    : _results(),
-              ),
-            ],
-          ),
+    child: LayoutBuilder(builder: (context, room) => _column(room.maxHeight)),
   );
+
+  /// The tree or the results as last built while open. Folded, this is handed
+  /// back as it is: no row is built, and all the rows held is kept.
+  Widget _shown = const SizedBox.shrink();
+
+  Widget _column(double height) {
+    // With no project there is no head to open it from.
+    final open = !_files.treeShut || _files.project == null;
+    if (open && _files.supported) {
+      _shown = _files.mode == FilesSearchMode.name ? _tree() : _results();
+    }
+    // Never less than the section's own header and the gap under it.
+    final header =
+        (widget.phone ? SidebarRow.touchHeight : SidebarRow.minHeight) + 8;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (!_files.supported)
+          Expanded(
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: _note('Files on a Windows host are not supported yet.'),
+            ),
+          )
+        else ...[
+          _box(),
+          const SizedBox(height: 6),
+          _head(),
+          // Offstage rather than gone, at no height, so that it opens as it
+          // was left.
+          Flexible(
+            flex: open ? 1 : 0,
+            fit: FlexFit.tight,
+            child: SizedBox(
+              height: open ? null : 0,
+              child: Visibility(
+                visible: open,
+                maintainState: true,
+                child: _shown,
+              ),
+            ),
+          ),
+        ],
+        if (widget.below case final below?) ...[
+          if (open)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(8, 6, 8, 6),
+              child: TuiDivider(),
+            )
+          else
+            const SizedBox.shrink(),
+          // The same widgets open and folded, so that the section keeps what
+          // it was scrolled to.
+          Flexible(
+            flex: open ? 0 : 1,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: open
+                    ? math.max(height * FilesMode._belowShare, header)
+                    : double.infinity,
+              ),
+              child: SectionFolds(shut: _files.shutBelow, child: below),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
 
   Widget _note(String text, {Color? color, double size = 11}) => Padding(
     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
@@ -239,10 +301,14 @@ class _FilesModeState extends State<FilesMode> {
           ? 'Filter files'
           : 'Search in ${_scope ?? _rootName(project)}',
       touch: widget.phone,
-      onChanged: (_) => typed(),
+      onChanged: (_) {
+        _files.openTree();
+        typed();
+      },
       onSubmitted: names
           ? null
           : (_) {
+              _files.openTree();
               unawaited(_files.search());
               _files.focus.requestFocus();
             },
@@ -327,61 +393,72 @@ class _FilesModeState extends State<FilesMode> {
     if (project == null) return const SizedBox.shrink();
     if (widget.phone) return _phoneHead(project);
     final root = _files.root;
-    return Padding(
-      padding: const EdgeInsets.only(left: 6),
-      child: Row(
-        children: [
-          Expanded(
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Builder(
-                builder: (button) => TuiSectionLabel(
-                  _rootName(project),
-                  key: const ValueKey('files-root'),
-                  caps: true,
-                  tooltip: root == null ? null : _files.said(root),
-                  logName: 'Folder menu',
-                  // With no workspace and no folder read there is nothing to
-                  // offer.
-                  onTap: _files.loose && root == null
-                      ? null
-                      : () => unawaited(_folderMenu(button)),
-                ),
+    return Row(
+      children: [
+        Expanded(
+          child: _foldHead(
+            _rootName(project),
+            Builder(
+              builder: (button) => TuiSectionLabel(
+                _rootName(project),
+                key: const ValueKey('files-root'),
+                caps: true,
+                tooltip: root == null ? null : _files.said(root),
+                logName: 'Folder menu',
+                // With no workspace and no folder read there is nothing to
+                // offer.
+                onTap: _files.loose && root == null
+                    ? null
+                    : () => unawaited(_folderMenu(button)),
               ),
             ),
           ),
-          if (_files.reading)
-            const Padding(padding: EdgeInsets.all(5), child: SidebarSpinner()),
-          _tool(
-            Icons.note_add_outlined,
-            'New file',
-            root == null
-                ? null
-                : _inTree(
-                    () =>
-                        unawaited(_files.startNew(FilesEditKind.newFile, root)),
-                  ),
+        ),
+        if (_files.reading)
+          const Padding(padding: EdgeInsets.all(5), child: SidebarSpinner()),
+        _tool(
+          Icons.note_add_outlined,
+          'New file',
+          root == null
+              ? null
+              : _inTree(
+                  () => unawaited(_files.startNew(FilesEditKind.newFile, root)),
+                ),
+        ),
+        _tool(
+          Icons.create_new_folder_outlined,
+          'New folder',
+          root == null
+              ? null
+              : _inTree(
+                  () =>
+                      unawaited(_files.startNew(FilesEditKind.newFolder, root)),
+                ),
+        ),
+        Builder(
+          builder: (button) => _tool(
+            Icons.more_vert,
+            'Tree actions',
+            () => unawaited(_treeMenu(button, project)),
           ),
-          _tool(
-            Icons.create_new_folder_outlined,
-            'New folder',
-            root == null
-                ? null
-                : _inTree(
-                    () => unawaited(
-                      _files.startNew(FilesEditKind.newFolder, root),
-                    ),
-                  ),
-          ),
-          Builder(
-            builder: (button) => _tool(
-              Icons.more_vert,
-              'Tree actions',
-              () => unawaited(_treeMenu(button, project)),
-            ),
-          ),
-        ],
-      ),
+        ),
+      ],
+    );
+  }
+
+  /// The head's row, as the header of any folding section: the arrow that
+  /// folds the tree, then [title].
+  Widget _foldHead(String name, Widget title) {
+    final open = !_files.treeShut;
+    return SidebarRow(
+      // Not the root's name: a row of that name is the tree's or Home's.
+      label: '',
+      title: title,
+      chevron: open ? SidebarChevron.open : SidebarChevron.closed,
+      onChevron: _files.toggleTree,
+      chevronLabel: '${open ? 'Fold' : 'Unfold'} $name',
+      logName: 'Files section',
+      touch: widget.phone,
     );
   }
 
@@ -404,113 +481,119 @@ class _FilesModeState extends State<FilesMode> {
   /// that folder; and ⋮, the tree's actions in a sheet.
   Widget _phoneHead(AgentProject project) {
     final style = _text(12, color: _p.dim);
-    return Padding(
-      padding: const EdgeInsets.only(left: 6),
-      child: Row(
-        children: [
-          if (!_files.loose)
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 180),
-              child: Semantics(
-                container: true,
-                button: true,
-                child: InkWell(
-                  key: const ValueKey('files-picker'),
-                  onTap: () => unawaited(_pickProject()),
-                  child: _touch(
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(
-                          child: Text(
-                            project.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: _text(
-                              13,
-                              color: _p.muted,
-                              weight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                        Icon(
-                          Icons.keyboard_arrow_down,
-                          size: 12,
-                          color: _p.dim,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          if (_files.canGoBack)
-            _iconButton(
-              Icons.chevron_left,
-              'Back to the previous folder',
-              () => unawaited(_goBack()),
-            ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Align(
-              // Alone in the row, the folder is its title.
-              alignment: _files.loose
-                  ? Alignment.centerLeft
-                  : Alignment.centerRight,
-              child: Semantics(
-                container: true,
-                button: true,
-                child: InkWell(
-                  key: const ValueKey('files-path'),
-                  onTap: _files.root == null
-                      ? null
-                      : () => unawaited(_pathMenu()),
-                  child: _touch(
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(
-                          child: LayoutBuilder(
-                            builder: (context, box) => Text(
-                              _fitted(
-                                _files.shownPath(project),
-                                box.maxWidth,
-                                style,
+    return Row(
+      children: [
+        Expanded(
+          child: _foldHead(
+            _rootName(project),
+            Row(
+              children: [
+                if (!_files.loose)
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 180),
+                    child: Semantics(
+                      container: true,
+                      button: true,
+                      child: InkWell(
+                        key: const ValueKey('files-picker'),
+                        onTap: () => unawaited(_pickProject()),
+                        child: _touch(
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  project.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: _text(
+                                    13,
+                                    color: _p.muted,
+                                    weight: FontWeight.w600,
+                                  ),
+                                ),
                               ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: style,
-                            ),
+                              Icon(
+                                Icons.keyboard_arrow_down,
+                                size: 12,
+                                color: _p.dim,
+                              ),
+                            ],
                           ),
                         ),
-                        Icon(
-                          Icons.keyboard_arrow_down,
-                          size: 12,
-                          color: _p.dim,
+                      ),
+                    ),
+                  ),
+                if (_files.canGoBack)
+                  _iconButton(
+                    Icons.chevron_left,
+                    'Back to the previous folder',
+                    () => unawaited(_goBack()),
+                  ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Align(
+                    // Alone in the row, the folder is its title.
+                    alignment: _files.loose
+                        ? Alignment.centerLeft
+                        : Alignment.centerRight,
+                    child: Semantics(
+                      container: true,
+                      button: true,
+                      child: InkWell(
+                        key: const ValueKey('files-path'),
+                        onTap: _files.root == null
+                            ? null
+                            : () => unawaited(_pathMenu()),
+                        child: _touch(
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: LayoutBuilder(
+                                  builder: (context, box) => Text(
+                                    _fitted(
+                                      _files.shownPath(project),
+                                      box.maxWidth,
+                                      style,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: style,
+                                  ),
+                                ),
+                              ),
+                              Icon(
+                                Icons.keyboard_arrow_down,
+                                size: 12,
+                                color: _p.dim,
+                              ),
+                            ],
+                          ),
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
-              ),
+              ],
             ),
           ),
-          if (widget.onPanel case final panel?)
-            _iconButton(Icons.view_sidebar_outlined, 'Open file drawer', panel),
-          if (_files.reading)
-            const Padding(padding: EdgeInsets.all(5), child: SidebarSpinner()),
-          Builder(
-            builder: (button) => _iconButton(
-              Icons.more_vert,
-              'Tree actions',
-              _files.root == null
-                  ? null
-                  : () => unawaited(_treeMenu(button, project)),
-              ink: _p.muted,
-            ),
+        ),
+        if (widget.onPanel case final panel?)
+          _iconButton(Icons.view_sidebar_outlined, 'Open file drawer', panel),
+        if (_files.reading)
+          const Padding(padding: EdgeInsets.all(5), child: SidebarSpinner()),
+        Builder(
+          builder: (button) => _iconButton(
+            Icons.more_vert,
+            'Tree actions',
+            _files.root == null
+                ? null
+                : () => unawaited(_treeMenu(button, project)),
+            ink: _p.muted,
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -625,9 +708,7 @@ class _FilesModeState extends State<FilesMode> {
 
   Future<void> _goBack() => _moved((files) => files.back());
 
-  Future<void> _moved(
-    Future<void> Function(FilesModeController files) move,
-  ) {
+  Future<void> _moved(Future<void> Function(FilesModeController files) move) {
     final files = _files;
     final moving = move(files);
     // The move dropped the results, made against the old folder: the words in
@@ -880,6 +961,8 @@ class _FilesModeState extends State<FilesMode> {
     final root = _files.rootOf(project.id);
     if (root == null) return const [];
     final edit = _files.editing?.project == project.id ? _files.editing : null;
+    // Once for all the folders: there are thousands, and it is one colour.
+    final colour = widget.colourOf?.call(project.id);
     final out = <Widget>[];
     // The depth at which "This folder is empty" would now be untrue.
     int? filled;
@@ -889,7 +972,7 @@ class _FilesModeState extends State<FilesMode> {
       if (edit != null &&
           edit.kind != FilesEditKind.rename &&
           edit.folder == folder) {
-        out.add(_nameField(edit, depth));
+        out.add(_nameField(edit, depth, colour));
       }
       for (final job in _files.jobs) {
         if (job.upload && job.anchor == folder) out.add(_jobRow(job, depth));
@@ -912,14 +995,16 @@ class _FilesModeState extends State<FilesMode> {
       final depth = base + row.depth;
       if (entry == null) {
         if (row.unreadable || depth != filled) {
-          out.add(_row(row, project, depth, filtering: filtering));
+          out.add(
+            _row(row, project, depth, filtering: filtering, colour: colour),
+          );
         }
         continue;
       }
       out.add(
         edit != null && edit.entry?.path == entry.path
-            ? _nameField(edit, depth)
-            : _row(row, project, depth, filtering: filtering),
+            ? _nameField(edit, depth, colour)
+            : _row(row, project, depth, filtering: filtering, colour: colour),
       );
       transfers(entry.path, depth);
       if (entry.isTraversable && (filtering || _files.isExpanded(entry.path))) {
@@ -929,11 +1014,12 @@ class _FilesModeState extends State<FilesMode> {
     return out;
   }
 
-  Widget _nameField(FilesEdit edit, int depth) => FilesNameField(
+  Widget _nameField(FilesEdit edit, int depth, Color? colour) => FilesNameField(
     key: ObjectKey(edit),
     files: _files,
     edit: edit,
     depth: depth,
+    colour: colour,
     onSubmit: () => unawaited(_commit()),
     touch: widget.phone,
   );
@@ -1017,6 +1103,7 @@ class _FilesModeState extends State<FilesMode> {
     AgentProject project,
     int depth, {
     required bool filtering,
+    required Color? colour,
   }) {
     final entry = row.entry;
     if (entry == null) {
@@ -1061,6 +1148,7 @@ class _FilesModeState extends State<FilesMode> {
                 : SidebarChevron.open)
           : SidebarChevron.closed,
       icon: folder ? Icons.folder_outlined : Icons.insert_drive_file_outlined,
+      colour: folder ? colour : null,
       git: git,
       selected: _menuFor != null
           ? entry.path == _menuFor
@@ -1158,6 +1246,7 @@ class _FilesModeState extends State<FilesMode> {
   /// What is made shows in the tree, so a content search gives way to it: the
   /// name field and a transfer's progress are its rows.
   VoidCallback _inTree(VoidCallback make) => () {
+    _files.openTree();
     _files.setMode(FilesSearchMode.name);
     make();
   };

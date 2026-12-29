@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../files/transfers.dart';
+import '../termul/tui_on_colour.dart';
 import '../tui.dart';
 import 'files_controller.dart';
 import 'sidebar_row.dart';
@@ -16,10 +17,14 @@ class FilesNameField extends StatefulWidget {
     required this.depth,
     required this.onSubmit,
     this.touch = false,
+    this.colour,
   });
 
   final FilesModeController files;
   final FilesEdit edit;
+
+  /// The project's colour a folder's icon wears, as picked.
+  final Color? colour;
   final int depth;
   final VoidCallback onSubmit;
 
@@ -53,6 +58,10 @@ class _FilesNameFieldState extends State<FilesNameField> {
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final edit = widget.edit;
+    final colour = widget.colour;
+    final folder =
+        edit.kind == FilesEditKind.newFolder ||
+        (edit.entry?.isTraversable ?? false);
     final style = Theme.of(context).textTheme.bodyMedium!
         .copyWith(fontSize: 13, color: p.text);
     return Padding(
@@ -78,12 +87,18 @@ class _FilesNameFieldState extends State<FilesNameField> {
             child: Row(
               children: [
                 Icon(
-                  edit.kind == FilesEditKind.newFolder ||
-                          (edit.entry?.isTraversable ?? false)
+                  folder
                       ? Icons.folder_outlined
                       : Icons.insert_drive_file_outlined,
                   size: 15,
-                  color: p.accent,
+                  color: switch (colour) {
+                    final picked? when folder => tuiProjectInk(
+                      context,
+                      picked,
+                      on: p.bg,
+                    ),
+                    _ => p.accent,
+                  },
                 ),
                 const SizedBox(width: 7),
                 Expanded(

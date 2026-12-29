@@ -7,11 +7,13 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/agent/agent_background.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
 import 'package:sshbox/src/agent/agent_files.dart' show fileLinkScheme;
 import 'package:sshbox/src/agent/agent_focus.dart';
 import 'package:sshbox/src/agent/agent_layout.dart';
+import 'package:sshbox/src/agent/sub_message.dart';
 import 'package:sshbox/src/agent/agent_workspaces.dart';
 import 'package:sshbox/src/agent/workspace.dart' show AgentTab;
 import 'package:sshbox/src/files/file_browser.dart';
@@ -259,6 +261,11 @@ class _Harness {
 
   /// What `tasktail` prints of a background task.
   String taskOutput = '';
+
+  /// How often a sub-agent's transcript was looked for, and what it is.
+  int subLooks = 0;
+  List<String> subListing = const [];
+  List<String> subLines = const [];
   final recent = <String>[];
   late final AgentWorkspaces ws;
   late final LiveSession session;
@@ -411,6 +418,11 @@ class _Harness {
         sessionId: sid,
         reconnectDelay: const Duration(days: 1),
         taskTail: (session, task) async => taskOutput,
+        subAgents: (_) async {
+          subLooks++;
+          return subListing;
+        },
+        subAgentLines: (_, _) async => subLines,
       ),
     );
   }
@@ -435,6 +447,19 @@ Future<void> _pump(
     ..relay('live');
   await tester.pump(const Duration(milliseconds: 50));
 }
+
+/// The relay's echo of the last message written, as every device hears it.
+Future<Map<String, dynamic>> _echo(WidgetTester tester, _Harness h) async {
+  final line = jsonDecode(
+    h.wire.written.lastWhere((l) => l.contains('"type":"user"')),
+  ) as Map<String, dynamic>;
+  h.wire.ev({'relay': 'user', 'by': 'test', 'message': line});
+  await _frames(tester);
+  return line;
+}
+
+String _contentOf(Map<String, dynamic> line) =>
+    (line['message'] as Map)['content'] as String;
 
 Future<void> _frames(WidgetTester tester, [int n = 4]) async {
   for (var i = 0; i < n; i++) {
@@ -1135,11 +1160,12 @@ void main() {
       expect(find.byType(SubAgentTabView), findsOneWidget);
       expect(status(tester), startsWith('running · 1 tool'));
       // The window's strip holds the tab: the view draws none, no panel and
-      // no close of its own, and there is nothing to type into.
+      // no close of its own, and the only box is the sub-agent's.
       expect(_k('sub-tab-blur/svc-main/a1'), findsNothing);
       expect(_k('sub-close'), findsNothing);
       expect(_k('agent-files-button'), findsNothing);
-      expect(find.byType(TextField), findsNothing);
+      expect(find.byType(TextField), findsOneWidget);
+      expect(_k('sub-composer-note'), findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyX, character: 'x');
       await _frames(tester);
       expect(
@@ -1152,12 +1178,17 @@ void main() {
         isEmpty,
       );
 
-      // A nested one is a tab of its own, with no Stop of its own.
+      // A nested one is a tab of its own, with no Stop and no box of its own.
       await tester.tap(_k('sub-open-a2'));
       await _frames(tester);
       expect(h.tabs.activeAgent!.chain, ['a1', 'a2']);
       expect(h.tabs.agentTabs, hasLength(3));
       expect(_k('sub-tab-stop'), findsNothing);
+      expect(_k('sub-field'), findsNothing);
+      expect(
+        find.textContaining('another sub-agent started it'),
+        findsOneWidget,
+      );
       await tester.tap(_k('sub-crumb-0'));
       await _frames(tester);
       expect(h.tabs.activeAgent, sub);
@@ -1191,6 +1222,535 @@ void main() {
       await _frames(tester);
       expect(h.tabs.activeAgent, h.tabs.agentTabs.first);
       expect(find.byType(SubAgentTabView), findsNothing);
+      await _end(tester);
+    });
+
+    // #1121: words for a sub-agent, passed on by the main agent.
+    String field(WidgetTester tester) => tester
+        .widget<TextField>(
+          find.descendant(
+            of: _k('sub-field'),
+            matching: find.byType(TextField),
+          ),
+        )
+        .controller!
+        .text;
+
+    Future<void> type(WidgetTester tester, String words) async {
+      await tester.enterText(
+        find.descendant(of: _k('sub-field'), matching: find.byType(TextField)),
+        words,
+      );
+      await tester.pump();
+    }
+
+    /// Sends [words], and the relay's echo of them; the line written.
+    Future<Map<String, dynamic>> pass(
+      WidgetTester tester,
+      _Harness h,
+      String words,
+    ) async {
+      await type(tester, words);
+      await tester.tap(_k('sub-send'));
+      await _frames(tester);
+      return _echo(tester, h);
+    }
+
+    testWidgets('words for a sub-agent go through the main agent and show '
+        'once it has them', (tester) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking');
+      await _frames(tester);
+      await openSubTab(tester);
+      expect(find.text('The main agent passes this on.'), findsOneWidget);
+      expect(find.text('Message Explore…'), findsOneWidget);
+
+      const words = 'only the "tests", <b>please</b>';
+      final line = await pass(tester, h, '  $words ');
+      expect(parseSubMessage(_contentOf(line)), (
+        taskId: 't-a1',
+        name: 'Explore',
+        words: words,
+      ));
+      expect(field(tester), isEmpty);
+      expect(find.text(words), findsOneWidget);
+      expect(find.text('Waiting'), findsOneWidget);
+      expect(find.textContaining('jeansh-to-sub-agent'), findsNothing);
+
+      // In the main conversation it is one short row.
+      await tester.tap(_k('sub-crumb-agent'));
+      await _frames(tester);
+      expect(find.text('To Explore: $words'), findsOneWidget);
+      expect(find.textContaining('jeansh-to-sub-agent'), findsNothing);
+
+      h.wire.call('s1', 'SendMessage', {'to': 't-a1', 'message': words});
+      h.wire.ev({'type': 'result', 'subtype': 'success'});
+      await _frames(tester);
+      await openSubTab(tester);
+      expect(find.text('Waiting'), findsOneWidget);
+      expect(find.text('Not passed on'), findsNothing);
+      // Passed on, it stands where it was, above what the sub-agent says next.
+      h.wire.ev({
+        'type': 'assistant',
+        'parent_tool_use_id': 'a1',
+        'message': {
+          'content': [
+            {'type': 'text', 'text': 'Looking at the tests'},
+          ],
+        },
+      });
+      await _frames(tester);
+      double top(String text) => tester
+          .getTopLeft(
+            find.descendant(
+              of: find.byType(SubAgentView),
+              matching: find.textContaining(text),
+            ),
+          )
+          .dy;
+      expect(top(words), lessThan(top('Looking at the tests')));
+
+      h.wire.ev({
+        'type': 'user',
+        'parent_tool_use_id': 'a1',
+        'message': {
+          'content': [
+            {'type': 'text', 'text': words},
+          ],
+        },
+      });
+      await _frames(tester);
+      expect(find.text(words), findsOneWidget);
+      expect(find.text('Waiting'), findsNothing);
+      await _end(tester);
+    });
+
+    testWidgets('a turn that ends without the SendMessage says so, and Try '
+        'again sends it once more', (tester) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking');
+      await _frames(tester);
+      await openSubTab(tester);
+      final line = await pass(tester, h, 'and the docs');
+      // A message to another task is not this one's.
+      h.wire.call('s1', 'SendMessage', {'to': 't-zz', 'message': 'x'});
+      h.wire.say('I will not.');
+      h.wire.ev({'type': 'result', 'subtype': 'success'});
+      await _frames(tester);
+      expect(find.text('Not passed on'), findsOneWidget);
+      expect(find.text('Waiting'), findsNothing);
+
+      await tester.tap(_k('sub-try-again-0'));
+      await _frames(tester);
+      final again = await _echo(tester, h);
+      expect(_contentOf(again), _contentOf(line));
+      expect(find.text('and the docs'), findsOneWidget);
+      expect(find.text('Waiting'), findsOneWidget);
+      expect(find.text('Not passed on'), findsNothing);
+      await _end(tester);
+    });
+
+    testWidgets('while the main agent holds it queued, the line says so', (
+      tester,
+    ) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking');
+      await _frames(tester);
+      await openSubTab(tester);
+      h.wire.ev({'type': 'system', 'subtype': 'init'});
+      await _frames(tester);
+      final line = await pass(tester, h, 'later');
+      h.wire.ev({
+        'type': 'command_lifecycle',
+        'state': 'queued',
+        'command_uuid': line['uuid'],
+      });
+      await _frames(tester);
+      expect(find.text("Waits for the main agent's turn"), findsOneWidget);
+      expect(find.text('The main agent passes this on.'), findsNothing);
+      expect(find.text('Waiting'), findsOneWidget);
+
+      h.wire.ev({
+        'type': 'command_lifecycle',
+        'state': 'started',
+        'command_uuid': line['uuid'],
+      });
+      await _frames(tester);
+      expect(find.text('The main agent passes this on.'), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('an ended sub-agent takes a message and is heard under its '
+        'first call', (tester) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking');
+      await _frames(tester);
+      await openSubTab(tester);
+      h.wire.taskEnded('a1', 'completed');
+      await _frames(tester);
+      expect(status(tester), startsWith('done'));
+
+      await pass(tester, h, 'once more');
+      h.wire.call('s1', 'SendMessage', {'to': 't-a1', 'message': 'once more'});
+      h.wire.ev({
+        'type': 'system',
+        'subtype': 'task_started',
+        'task_id': 't-a1',
+        'tool_use_id': 's1',
+        'task_type': 'local_agent',
+      });
+      h.wire.ev({
+        'type': 'assistant',
+        'parent_tool_use_id': 'a1',
+        'message': {
+          'content': [
+            {'type': 'text', 'text': 'Looked again'},
+          ],
+        },
+      });
+      await _frames(tester);
+      expect(status(tester), startsWith('running'));
+      expect(
+        find.descendant(
+          of: find.byType(SubAgentView),
+          matching: find.textContaining('Looked again'),
+        ),
+        findsOneWidget,
+      );
+      expect(_k('sub-field'), findsOneWidget);
+      h.wire.ev({
+        'type': 'system',
+        'subtype': 'task_notification',
+        'task_id': 't-a1',
+        'tool_use_id': 's1',
+        'status': 'completed',
+        'summary': '',
+      });
+      await _frames(tester);
+      expect(status(tester), startsWith('done'));
+      await _end(tester);
+    });
+
+    testWidgets('no "Not passed on" before the turn that took it up ends', (
+      tester,
+    ) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking');
+      await _frames(tester);
+      await openSubTab(tester);
+
+      // Asleep: the echo, the process starting, and only then its init.
+      await pass(tester, h, 'first');
+      h.wire.ev({'relay': 'started', 'pid': 1});
+      await _frames(tester);
+      expect(find.text('Not passed on'), findsNothing);
+      h.wire.ev({'type': 'system', 'subtype': 'init'});
+
+      // Queued mid-turn: the turn before it ends, then it is taken up.
+      final line = await pass(tester, h, 'second');
+      void lifecycle(String state) => h.wire.ev({
+        'type': 'command_lifecycle',
+        'state': state,
+        'command_uuid': line['uuid'],
+      });
+      lifecycle('queued');
+      h.wire.call('s1', 'SendMessage', {'to': 't-a1', 'message': 'first'});
+      h.wire.ev({'type': 'result', 'subtype': 'success'});
+      lifecycle('started');
+      await _frames(tester);
+      expect(find.text('Not passed on'), findsNothing);
+      h.wire.ev({'type': 'result', 'subtype': 'success'});
+      await _frames(tester);
+      expect(find.text('Not passed on'), findsOneWidget);
+
+      // Tapped twice before it is echoed: one message.
+      final before = h.wire.written.length;
+      await tester.tap(_k('sub-try-again-0'));
+      await tester.tap(_k('sub-try-again-0'), warnIfMissed: false);
+      await tester.pump();
+      await tester.tap(_k('sub-try-again-0'), warnIfMissed: false);
+      await _frames(tester);
+      expect(h.wire.written.length, before + 1);
+      await _end(tester);
+    });
+
+    testWidgets('a reworded message shows as the sub-agent got it, and one an '
+        'old host never shows waits only while the sub-agent runs', (
+      tester,
+    ) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking');
+      await _frames(tester);
+      await openSubTab(tester);
+      await pass(tester, h, 'plz tests');
+      h.wire.call('s1', 'SendMessage', {
+        'to': 't-a1',
+        'message': 'Run the tests.',
+      });
+      await _frames(tester);
+      expect(find.text('Run the tests.'), findsOneWidget);
+      expect(find.text('plz tests'), findsNothing);
+      expect(find.text('Waiting'), findsOneWidget);
+      // However long: it reads at its next tool round.
+      await tester.pump(const Duration(minutes: 10));
+      expect(find.text('Waiting'), findsOneWidget);
+      h.wire.taskEnded('a1', 'completed');
+      await _frames(tester);
+      expect(find.text('Waiting'), findsNothing);
+      expect(find.text('Run the tests.'), findsOneWidget);
+      expect(find.text('Not passed on'), findsNothing);
+      await _end(tester);
+    });
+
+    testWidgets('the transcript is looked at again for each new thing the '
+        'sub-agent does and each new message, and not otherwise', (
+      tester,
+    ) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking');
+      await _frames(tester);
+      await openSubTab(tester);
+      Future<void> later() async {
+        for (var i = 0; i < 4; i++) {
+          await tester.pump(const Duration(minutes: 3));
+          await _frames(tester);
+        }
+      }
+
+      void does(String text) => h.wire.ev({
+        'type': 'assistant',
+        'parent_tool_use_id': 'a1',
+        'message': {
+          'content': [
+            {'type': 'text', 'text': text},
+          ],
+        },
+      });
+      await later();
+      final opened = h.subLooks;
+      does('before anything was said');
+      await later();
+      expect(h.subLooks, opened);
+
+      await pass(tester, h, 'one');
+      h.wire.call('s1', 'SendMessage', {'to': 't-a1', 'message': 'one'});
+      await later();
+      final first = h.subLooks;
+      expect(first, greaterThan(opened));
+      await later();
+      expect(h.subLooks, first);
+      does('still at it');
+      await later();
+      expect(h.subLooks, first + 1);
+      await pass(tester, h, 'two');
+      h.wire.call('s2', 'SendMessage', {'to': 't-a1', 'message': 'two'});
+      await later();
+      expect(h.subLooks, first + 2);
+
+      // A real Claude says what the sub-agent was told only in its transcript:
+      // waiting until it did something and that was read, not until it ends.
+      String line(String type, String text) => jsonEncode({
+        'type': type,
+        'message': {'content': text},
+      });
+      h.subListing = ['agent-t1\t{"toolUseId":"a1"}\t0\t1\t'];
+      h.subLines = [
+        line('user', 'the prompt'),
+        line('assistant', 'before anything was said'),
+        line('user', 'one'),
+        line('assistant', 'still at it'),
+        line('user', 'two'),
+        line('assistant', 'read them'),
+      ];
+      Finder shown(String text) => find.descendant(
+        of: find.byType(SubAgentView),
+        matching: find.text(text),
+      );
+      expect(shown('Waiting'), findsNWidgets(2));
+      does('read them');
+      await tester.pump(const Duration(seconds: 3));
+      await _frames(tester);
+      expect(shown('Waiting'), findsNothing);
+      expect(shown('one'), findsOneWidget);
+      expect(shown('two'), findsOneWidget);
+
+      // At its most entries, what it does next is still seen.
+      for (var i = 0; i <= SubAgentRun.maxEntries; i++) {
+        does('step $i');
+      }
+      await _frames(tester);
+      // What it read long ago is not taken for unread.
+      expect(shown('Waiting'), findsNothing);
+      await pass(tester, h, 'three');
+      h.wire.call('s3', 'SendMessage', {'to': 't-a1', 'message': 'three'});
+      await later();
+      final full = h.subLooks;
+      does('one more');
+      await later();
+      expect(h.subLooks, full + 1);
+      await _end(tester);
+    });
+
+    testWidgets('a wake that failed is proof, a SendMessage that says it did '
+        'not arrive too, and without either nothing is marked', (tester) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking');
+      await _frames(tester);
+      await openSubTab(tester);
+      await pass(tester, h, 'first');
+      expect(find.text('Waiting'), findsOneWidget);
+      // Asleep again with no turn ended: sent, and that is all that is known.
+      h.wire.ev({'relay': 'sleeping'});
+      await _frames(tester);
+      expect(find.text('first'), findsOneWidget);
+      expect(find.text('Waiting'), findsNothing);
+      expect(find.text('Not passed on'), findsNothing);
+      h.wire.ev({'relay': 'wake_failed', 'error': 'no'});
+      await _frames(tester);
+      expect(find.text('Not passed on'), findsOneWidget);
+
+      await pass(tester, h, 'second');
+      h.wire.call('s1', 'SendMessage', {
+        'to': 't-a1',
+        'message': 'second',
+      }, result: '{"success":false,"message":"No agent named t-a1"}');
+      await _frames(tester);
+      expect(find.text('Not passed on'), findsNWidgets(2));
+      await _end(tester);
+    });
+
+    testWidgets('a message the sub-agent was told shows though the main '
+        'conversation loaded does not hold it', (tester) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking');
+      h.wire.ev({
+        'type': 'user',
+        'parent_tool_use_id': 'a1',
+        'message': {'content': 'told long ago'},
+      });
+      await _frames(tester);
+      await openSubTab(tester);
+      expect(find.text('told long ago'), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('a message for a sub-agent names no agent', (tester) async {
+      final h = _Harness();
+      final ws = _ws();
+      (ws['projects'] as List).single['tabs'] = [
+        {'id': 'svc-main', 'name': 'main', 'session': 's1', 'auto_name': true},
+      ];
+      h.host.files['blur'] = ws;
+      await _pumpCard(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking');
+      await _frames(tester);
+      await openSubTab(tester);
+      await pass(tester, h, 'fix the build');
+      await _frames(tester, 12);
+      final chat = tester
+          .widget<SubAgentTabView>(find.byType(SubAgentTabView))
+          .chat;
+      expect(chat.firstSaid, isNull);
+      expect(h.ws.workspaces.single.allTabs.single.name, 'main');
+      await _end(tester);
+    });
+
+    testWidgets('each sub-agent keeps its own draft, and Enter sends it', (
+      tester,
+    ) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking');
+      h.wire.subAgent('a2', 'Plan', 'Planning');
+      await _frames(tester);
+      await openSubTab(tester);
+      final first = h.tabs.activeAgent!;
+      await type(tester, 'one');
+      await tester.tap(_k('sub-crumb-agent'));
+      await _frames(tester);
+      await tester.tap(_k('sub-a2'));
+      await _frames(tester);
+      expect(field(tester), isEmpty);
+      await type(tester, 'two');
+      h.tabs.select(null, agent: first);
+      await _frames(tester);
+      expect(field(tester), 'one');
+
+      await tester.tap(
+        find.descendant(of: _k('sub-field'), matching: find.byType(TextField)),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await _frames(tester);
+      expect(parseSubMessage(_contentOf(await _echo(tester, h))), (
+        taskId: 't-a1',
+        name: 'Explore',
+        words: 'one',
+      ));
+      expect(field(tester), isEmpty);
+      await tester.tap(_k('sub-crumb-agent'));
+      await _frames(tester);
+      await tester.tap(_k('sub-a2'));
+      await _frames(tester);
+      expect(field(tester), 'two');
+      subDrafts.clear();
+      await _end(tester);
+    });
+
+    testWidgets('no box where it takes no messages or is part of a workflow', (
+      tester,
+    ) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking');
+      h.wire.ev({
+        'type': 'system',
+        'subtype': 'task_progress',
+        'task_id': 't-a1',
+        'accepts_messages': false,
+      });
+      await _frames(tester);
+      await openSubTab(tester);
+      expect(_k('sub-field'), findsNothing);
+      expect(find.textContaining('it takes no messages'), findsOneWidget);
+
+      final chat = tester
+          .widget<SubAgentTabView>(find.byType(SubAgentTabView))
+          .chat;
+      h.wire.call('w1', 'Workflow', {'script': 's'}, result: null);
+      h.wire.ev({
+        'type': 'system',
+        'subtype': 'task_started',
+        'task_id': 'flow',
+        'tool_use_id': 'w1',
+        'task_type': 'local_workflow',
+      });
+      h.wire.ev({
+        'type': 'assistant',
+        'parent_tool_use_id': 'w1',
+        'message': {
+          'content': [
+            {'type': 'text', 'text': 'step'},
+          ],
+        },
+      });
+      await _frames(tester);
+      expect(
+        subReadOnlyReason(chat, 'w1', chat.backgroundTasks.last),
+        'it is part of a workflow',
+      );
+      expect(
+        subReadOnlyReason(chat, 'nobody', null),
+        'its task id is not known',
+      );
       await _end(tester);
     });
 
@@ -1806,7 +2366,7 @@ void main() {
 
     testWidgets('Details lists files used, sub-agents, changed files and git '
         'changes; a file opens as the editor’s page, a change as its diff and '
-        'a sub-agent as a screen with no composer', (tester) async {
+        'a sub-agent as a screen with its own box', (tester) async {
       final h = _Harness()
         ..gitRepo(status: '1 .M N... 1 1 1 a b src/a.go')
         ..diffText =
@@ -1851,7 +2411,15 @@ void main() {
       await _frames(tester, 12);
       expect(find.text('main › Explore'), findsOneWidget);
       expect(find.textContaining('Looking around'), findsWidgets);
-      expect(find.byType(TextField).hitTestable(), findsNothing);
+      expect(find.byType(TextField).hitTestable(), findsOneWidget);
+      await tester.enterText(find.byType(TextField).hitTestable(), 'and docs');
+      await tester.tap(_k('sub-send'));
+      await _frames(tester);
+      expect(
+        parseSubMessage(_contentOf(await _echo(tester, h)))?.words,
+        'and docs',
+      );
+      expect(find.text('and docs'), findsOneWidget);
       await tester.tap(find.byTooltip('Back'));
       await _frames(tester, 12);
       await _end(tester);
