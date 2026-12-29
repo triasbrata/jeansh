@@ -26,8 +26,9 @@ class TuiSetupCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: width),
+    return SizedBox(
+      // Narrower where the window is.
+      width: width,
       child: TuiRaised(
         radius: TermulCards.setupRadius,
         child: Padding(
