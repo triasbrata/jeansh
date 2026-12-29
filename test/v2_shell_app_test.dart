@@ -42,6 +42,8 @@ import 'package:sshbox/src/ui/v2/git_body.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/tui.dart';
+import 'package:sshbox/src/ui/v2/agent_tab.dart';
+import 'package:sshbox/src/ui/v2/right_panel.dart';
 import 'package:sshbox/src/ui/v2/files_body.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
 import 'package:sshbox/src/ui/v2/machine_picker.dart';
@@ -2672,9 +2674,19 @@ void main() {
       });
       await _settle(tester);
 
-      await tester.tap(find.byKey(const ValueKey('sub-a1')));
+      // The sub-agents are the right panel's to list (#1094).
+      await tester.tap(_button(RightPanelButton.open));
       await _settle(tester);
-      await tester.tap(find.byKey(const ValueKey('sub-open')));
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(RightPanel.panelKey),
+          matching: find.byWidgetPredicate(
+            (w) => w is TuiButton && w.label == 'Agent',
+          ),
+        ),
+      );
+      await _settle(tester);
+      await tester.tap(find.byKey(const ValueKey('sub-a1')));
       await _settle(tester);
       expect(find.byType(SubAgentTabView), findsOneWidget);
       // Its chip, on the strip beside its agent's.
@@ -2707,8 +2719,8 @@ void main() {
       // host's own file tab, on a connection of the window's.
       await _openRow(tester, 'one');
       expect(_sessions(tester).activeAgent!.isSubAgent, isFalse);
-      // The panel is as it was left, on the sub-agent: back to its list.
-      await tester.tap(find.byKey(const ValueKey('sub-back')));
+      // Back to the agent's own panel, which the right one shut.
+      await tester.tap(find.byKey(const ValueKey('panel-reopen')));
       await _settle(tester);
       await tester.tap(
         find.byKey(const ValueKey('file-row-/home/me/notes.txt')),
@@ -2753,6 +2765,72 @@ void main() {
       expect(_navigator(tester).canPop(), isFalse);
       expect(find.byType(TabStrip), findsOneWidget);
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+  });
+
+  group('the right panel’s Agent tab (#1094)', () {
+    Finder panelTab(String label) => find.descendant(
+      of: find.byKey(RightPanel.panelKey),
+      matching: find.byWidgetPredicate(
+        (w) => w is TuiButton && w.label == label,
+      ),
+    );
+    bool picked(WidgetTester tester, String label) =>
+        tester.widget<TuiButton>(panelTab(label)).selected ?? false;
+    Future<void> tap(WidgetTester tester, Finder finder) async {
+      await tester.tap(finder);
+      await _settle(tester);
+    }
+
+    testWidgets('is there only while an agent’s tab shows: the last of Files '
+        'and Git stands in, and Agent comes back', (tester) async {
+      await _startAgents(tester, as: _AgentFilesShell());
+      await _openRow(tester, 'one');
+      await tap(tester, _button(RightPanelButton.open));
+      await tap(tester, panelTab('Git'));
+      await tap(tester, panelTab('Agent'));
+      expect(picked(tester, 'Agent'), isTrue);
+      expect(find.text('Sub-agents (0)'), findsOneWidget);
+
+      // Hosts: no agent on screen.
+      _sessions(tester).select(null);
+      await _settle(tester);
+      expect(panelTab('Agent'), findsNothing);
+      expect(find.byType(AgentTabBody), findsNothing);
+      expect(picked(tester, 'Git'), isTrue);
+
+      // Back on an agent by the way the sidebar goes.
+      await _onMachine(tester);
+      await _openRow(tester, 'two');
+      expect(picked(tester, 'Agent'), isTrue);
+      expect(find.byType(AgentTabBody), findsOneWidget);
+
+      // Picked away from, it stays away.
+      await tap(tester, panelTab('Files'));
+      _sessions(tester).select(null);
+      await _settle(tester);
+      await _onMachine(tester);
+      await _openRow(tester, 'two');
+      expect(picked(tester, 'Files'), isTrue);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    test(
+      'a picked Agent tab is kept, and so is what stands in for it',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final first = RightPanelController()
+          ..select(RightPanelTab.git)
+          ..select(RightPanelTab.agent);
+        expect(first.tabFor(agent: true), RightPanelTab.agent);
+        expect(first.tabFor(agent: false), RightPanelTab.git);
+        await pumpEventQueue();
+        final next = RightPanelController();
+        await next.load();
+        expect(next.tab, RightPanelTab.agent);
+        expect(next.tabFor(agent: false), RightPanelTab.git);
+        first.dispose();
+        next.dispose();
+      },
+    );
   });
 
   group('the launcher in the main window', () {

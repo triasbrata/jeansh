@@ -43,8 +43,10 @@ import '../tui.dart';
 import '../../windows/windows.dart' show WindowKey;
 import '../title_bar.dart';
 import '../git_diff_page.dart';
+import '../v2/agent_tab.dart';
 import '../v2/menu_sheet.dart';
 import '../v2/phone_tabs.dart';
+import '../v2/shell_scope.dart';
 import 'agent_defaults.dart';
 import 'agent_details.dart';
 import 'agent_composer.dart' show agentColumnWidth;
@@ -117,6 +119,7 @@ class AgentWorkspaceView extends StatefulWidget {
     this.subTabs,
     this.onOpenSubTab,
     this.onOpenFile,
+    this.onOpenDiff,
     this.databases,
     this.onOpenDatabase,
     @visibleForTesting this.workspaces,
@@ -178,6 +181,9 @@ class AgentWorkspaceView extends StatefulWidget {
   final OpenSubTab? onOpenSubTab;
   final void Function(String path, int? line)? onOpenFile;
 
+  /// In the card a diff of the agent's edits is a tab too.
+  final void Function(GitDiff diff)? onOpenDiff;
+
   /// Connects the session again after it dropped, in the connect sheet. Null
   /// where nothing can, which then shows no bar.
   final Future<bool> Function()? onReconnect;
@@ -228,7 +234,8 @@ class AgentWorkspaceView extends StatefulWidget {
 }
 
 class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver
+    implements AgentPaneSource {
   late final AgentWorkspaces _ws =
       widget.workspaces ??
       AgentWorkspaces(
@@ -354,10 +361,88 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// Whether nothing opaque lies over this view.
   bool _visible = true;
 
+  /// The window's Agent tab; null on a phone and in a narrow window, where
+  /// the lists stay here.
+  AgentPanes? _panes;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _visible = TickerMode.valuesOf(context).enabled;
+    final panes = ShellScope.agentPanesOf(context);
+    if (panes != _panes) _panes?.remove(this);
+    _panes = panes;
+    panes?.add(widget.session.host.id, this);
+  }
+
+  @override
+  Listenable get paneChanges => _tick;
+
+  @override
+  AgentPane? agentPane(String wsId, String tabId) {
+    final project = _ws.workspaces
+        .where((w) => w.id == wsId)
+        .firstOrNull
+        ?.projectOfTab(tabId);
+    if (project == null) return null;
+    final key = '$wsId/$tabId';
+    final chat = _chats[key];
+    final agent = _agentName(wsId, tabId);
+    return AgentPane(
+      subAgents: chat == null ? const [] : panelSubAgents(chat),
+      changed: changedFiles(chat?.fileHistory ?? const [], root: project.path),
+      root: project.path,
+      gitFiles: _browser == null
+          ? const []
+          : _gitFor(project).status?.files ?? const [],
+      onOpenSub: (sub) => _openSubTab(wsId, tabId, [sub.id]),
+      onStop: (sub) {
+        if (chat != null) unawaited(_stopSubAgent(chat, agent, sub));
+      },
+      onDiff: (file) => _openEdits(key, agent, project, file.path),
+      onFull: (file) => _openFull(file.path, null),
+      onOpenInGit: widget.onOpenGit == null
+          ? null
+          : (file) => widget.onOpenGit!(wsId, project.id, file),
+    );
+  }
+
+  /// What the agent did to [path], as a diff tab of its own.
+  void _openEdits(String key, String agent, AgentProject project, String path) {
+    final chat = _chats[key];
+    final root = '${project.path}/';
+    final name = path.startsWith(root) ? path.substring(root.length) : path;
+    _openDiffTab(
+      GitDiff(
+        key: 'agent-edits:${widget.session.host.id}/$key:$path',
+        title: path.split('/').last,
+        subtitle: '$name · edited by $agent',
+        // Read again on Reload: the agent may have edited it since.
+        read: () async => editsDiff(
+          name,
+          changedFiles(
+                chat?.fileHistory ?? const [],
+                root: project.path,
+              ).where((c) => c.path == path).firstOrNull?.edits ??
+              const [],
+        ),
+      ),
+    );
+  }
+
+  /// A tab in the card, else a page, as on a phone.
+  void _openDiffTab(GitDiff diff) {
+    if (widget.onOpenDiff case final open?) return open(diff);
+    unawaited(
+      Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (page) => GitDiffPage(
+            diff: diff,
+            onClose: () => unawaited(Navigator.of(page).maybePop()),
+          ),
+        ),
+      ),
+    );
   }
 
   /// The agent whose tab is on show here, for its notification.
@@ -667,6 +752,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       ),
       details: details,
       onOpenDiff: (file) => _openPhoneDiff(git, file),
+      onAgentTab: details ? null : _panes?.show,
       browser: browser,
       root: sel.project.path,
       changed: changedFiles(
@@ -913,6 +999,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     for (final chat in _chats.values) {
       chat.dispose();
     }
+    _panes?.remove(this);
     if (widget.workspaces == null) _ws.dispose();
     super.dispose();
   }
@@ -2793,19 +2880,12 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// A change's diff as the phone's Git mode shows one.
   void _openPhoneDiff(AgentGit? git, GitFile file) {
     if (git == null) return;
-    unawaited(
-      Navigator.of(context).push<void>(
-        MaterialPageRoute(
-          builder: (page) => GitDiffPage(
-            diff: GitDiff(
-              key: 'agent:${git.folder}:${file.path}',
-              title: file.path.split('/').last,
-              subtitle: file.path,
-              read: () => git.diff(file.path),
-            ),
-            onClose: () => unawaited(Navigator.of(page).maybePop()),
-          ),
-        ),
+    _openDiffTab(
+      GitDiff(
+        key: 'agent:${git.folder}:${file.path}',
+        title: file.path.split('/').last,
+        subtitle: file.path,
+        read: () => git.diff(file.path),
       ),
     );
   }

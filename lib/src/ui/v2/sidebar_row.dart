@@ -69,6 +69,7 @@ class SidebarRow extends StatelessWidget {
     this.leading,
     this.iconColor,
     this.detail,
+    this.detailDot,
     this.badge,
     this.mark,
     this.markColor,
@@ -115,6 +116,9 @@ class SidebarRow extends StatelessWidget {
 
   /// Dim monospace text straight after the label, such as `:40`.
   final String? detail;
+
+  /// Where set, [detail] is a state: a few words behind a dot of this colour.
+  final Color? detailDot;
 
   /// A count in a pill after the label.
   final String? badge;
@@ -316,7 +320,19 @@ class SidebarRow extends StatelessWidget {
               Flexible(child: name),
             if (detail != null && !detailYields) ...[
               const SizedBox(width: 6),
-              Text(detail!, style: mono),
+              if (detailDot case final dot?) ...[
+                Icon(Icons.circle, size: 6, color: dot),
+                const SizedBox(width: 4),
+                Text(
+                  detail!,
+                  style: base.copyWith(
+                    fontSize: 11,
+                    color: p.dim,
+                    fontWeight: FontWeight.w400,
+                  ),
+                ),
+              ] else
+                Text(detail!, style: mono),
             ],
             if (badge != null) ...[
               const SizedBox(width: 8),
@@ -467,6 +483,44 @@ class SidebarRow extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// `+12 -3`: the lines a file gained and lost. A null or, unless [zeros], a
+/// zero count is left out.
+class SidebarLines extends StatelessWidget {
+  const SidebarLines(this.added, this.removed, {super.key, this.zeros = false});
+
+  final int? added;
+  final int? removed;
+  final bool zeros;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final style = Theme.of(context).textTheme.bodySmall!
+        .copyWith(fontFamily: TermulFonts.mono, fontSize: 11);
+    final least = zeros ? -1 : 0;
+    final a = (added ?? 0) > least ? '+${added ?? 0}' : null;
+    final r = (removed ?? 0) > least ? '-${removed ?? 0}' : null;
+    return Text.rich(
+      TextSpan(
+        children: [
+          if (a != null)
+            TextSpan(
+              text: a,
+              style: style.copyWith(color: p.green),
+            ),
+          if (a != null && r != null) const TextSpan(text: ' '),
+          if (r != null)
+            TextSpan(
+              text: r,
+              style: style.copyWith(color: p.red),
+            ),
+        ],
+      ),
+      style: style,
     );
   }
 }

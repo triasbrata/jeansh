@@ -469,6 +469,16 @@ func handle(text string, memory []string, askFor func(string, map[string]any) (s
 		tool("Write", map[string]any{"file_path": path, "content": body}, false, "File created")
 		result("wrote " + f[1])
 		return
+	case len(f) >= 2 && f[0] == "READ":
+		path := absIn(f[1])
+		b, err := os.ReadFile(path)
+		if err != nil {
+			tool("Read", map[string]any{"file_path": path}, true, err.Error())
+		} else {
+			tool("Read", map[string]any{"file_path": path}, false, string(b))
+		}
+		result("read " + f[1])
+		return
 	case len(f) >= 4 && f[0] == "EDIT":
 		path := absIn(f[1])
 		b, _ := os.ReadFile(path)
