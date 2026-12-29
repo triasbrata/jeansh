@@ -94,6 +94,7 @@ void main() {
     bool sessionsOnly = false,
     List<LauncherAgent> agents = _agents,
     (String, String)? current,
+    bool openers = false,
     Size size = const Size(1000, 900),
     Future<List<SlashCommand>> Function(String cwd)? loadCommands,
     Future<ProjectFiles> Function(String cwd)? loadFiles,
@@ -118,6 +119,7 @@ void main() {
                 loadSessions: () async => _sessions,
                 defaults: defaults,
                 sessionsOnly: sessionsOnly,
+                openers: openers,
                 machine: 'dev-box',
                 current: current,
                 loadCommands: loadCommands,
@@ -170,17 +172,27 @@ void main() {
   final composer = _key('launcher-send');
 
   group('the launcher', () {
-    testWidgets('an empty box lists the agents and sessions with no new-agent '
-        'row; typing puts New agent first', (tester) async {
+    testWidgets('an empty box starts with New agent, then the agents and '
+        'sessions; typing puts New agent first', (tester) async {
       await open(tester);
-      expect(_key('launcher-new'), findsNothing);
-      expect(find.textContaining('New agent'), findsNothing);
+      expect(
+        find.descendant(
+          of: _key('launcher-row-0'),
+          matching: find.text('New agent'),
+        ),
+        findsOneWidget,
+      );
+      expect(_key('launcher-terminal'), findsNothing);
       expect(find.text('ui work'), findsOneWidget);
       expect(find.text('billing probe'), findsOneWidget);
       await type(tester, 'db');
       expect(find.text('New agent · db'), findsOneWidget);
       expect(find.text('Write prompt'), findsOneWidget);
-      expect(find.text('in dev'), findsOneWidget);
+      // Its project is the row's choice.
+      expect(
+        find.descendant(of: _key('launcher-row-0'), matching: find.text('dev')),
+        findsOneWidget,
+      );
       expect(
         find.descendant(
           of: _key('launcher-row-0'),
@@ -189,6 +201,78 @@ void main() {
         findsOneWidget,
       );
       await searched(tester);
+    });
+
+    Finder inRow(String row, String text) =>
+        find.descendant(of: _key(row), matching: find.text(text));
+
+    testWidgets('it starts with New agent, New terminal and Open database, a '
+        'project on the first two, the terminal\'s always none', (
+      tester,
+    ) async {
+      await open(tester, openers: true);
+      expect(inRow('launcher-row-0', 'New agent'), findsOneWidget);
+      expect(inRow('launcher-row-1', 'New terminal'), findsOneWidget);
+      expect(inRow('launcher-row-2', 'Open database'), findsOneWidget);
+      // The project picked is the agent's to begin with, not the terminal's.
+      expect(inRow('launcher-new', 'dev'), findsOneWidget);
+      expect(inRow('launcher-terminal', 'No project'), findsOneWidget);
+      await tester.tap(_key('launcher-row-1'));
+      await tester.pumpAndSettle();
+      expect((got! as LaunchTerminal).projectId, '');
+    });
+
+    testWidgets('a click or Tab on a row changes its project, and only the '
+        'terminal may have none', (tester) async {
+      await open(tester, openers: true);
+      await tester.tap(_key('launcher-chip-agent-project'));
+      await tester.pumpAndSettle();
+      expect(find.text('No project'), findsOneWidget, reason: 'the chip alone');
+      await tester.tap(find.text('ops').last);
+      await tester.pumpAndSettle();
+      expect(inRow('launcher-new', 'ops'), findsOneWidget);
+
+      // Tab, on the row picked.
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      await key(tester, LogicalKeyboardKey.tab);
+      expect(inRow('launcher-terminal', 'dev'), findsOneWidget);
+      await key(tester, LogicalKeyboardKey.enter);
+      expect((got! as LaunchTerminal).projectId, 'dev');
+    });
+
+    testWidgets('a terminal\'s project is picked from its chip', (
+      tester,
+    ) async {
+      await open(tester, openers: true);
+      await tester.tap(_key('launcher-chip-terminal-project'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ops').last);
+      await tester.pumpAndSettle();
+      expect(closed, isFalse, reason: 'picking opens nothing');
+      expect(inRow('launcher-new', 'dev'), findsOneWidget);
+      await tester.tap(_key('launcher-row-1'));
+      await tester.pumpAndSettle();
+      expect((got! as LaunchTerminal).projectId, 'ops');
+    });
+
+    testWidgets('New agent goes on to its composer with its row\'s project', (
+      tester,
+    ) async {
+      await open(tester, openers: true);
+      await key(tester, LogicalKeyboardKey.tab);
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(composer, findsOneWidget);
+      await type(tester, 'go');
+      await key(tester, LogicalKeyboardKey.enter);
+      expect((got! as LaunchNew).projectId, 'ops');
+    });
+
+    testWidgets('Open database asks for one', (tester) async {
+      await open(tester, openers: true, size: const Size(400, 800));
+      expect(tester.takeException(), isNull, reason: 'a phone\'s rows fit');
+      await tester.tap(_key('launcher-row-2'));
+      await tester.pumpAndSettle();
+      expect(got, isA<LaunchDatabase>());
     });
 
     testWidgets('New agent turns the panel into the composer: the project and '
@@ -357,15 +441,16 @@ void main() {
       expect((got! as LaunchSwitch).tab, 'ops-db');
     });
 
-    testWidgets('the row picked is filled, and to begin with it is not the '
-        'agent on show', (tester) async {
+    testWidgets('the row picked is filled, and to begin with it is New agent', (
+      tester,
+    ) async {
       await open(tester, current: ('w', 'dev-ui'));
       final picked = TermulPalette.paper.selection;
-      expect(fill(tester, 'launcher-row-0'), isNull);
-      expect(fill(tester, 'launcher-row-1'), picked);
-      await key(tester, LogicalKeyboardKey.arrowUp);
       expect(fill(tester, 'launcher-row-0'), picked);
       expect(fill(tester, 'launcher-row-1'), isNull);
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(fill(tester, 'launcher-row-0'), isNull);
+      expect(fill(tester, 'launcher-row-1'), picked);
       await tester.tap(_key('launcher-go'));
       await tester.pumpAndSettle();
       expect((got! as LaunchSwitch).tab, 'dev-ui');
@@ -1021,8 +1106,8 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('with no text Enter goes to an agent not on show, and no '
-        'empty agent is made', (tester) async {
+    testWidgets('with no text Enter is New agent\'s composer, an agent is two '
+        'rows down, and no empty agent is made', (tester) async {
       final h = _Harness();
       await _pump(tester, h);
       final shown = h.ws.selectedTabId;
@@ -1030,7 +1115,13 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await tester.pumpAndSettle();
-      expect(_key('launcher-new'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(_key('launcher-send'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
       expect(_key('launcher-field'), findsNothing);

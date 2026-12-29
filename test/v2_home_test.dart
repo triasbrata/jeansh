@@ -174,6 +174,13 @@ class _Box extends ChangeNotifier {
   bool refuses = false;
   bool noNewTerminal = false;
 
+  /// The tmux sessions moved, and where; every command about a session; and
+  /// what runs in the one asked about.
+  final moves = <String, String>{};
+  final commands = <String>[];
+  bool noMove = false;
+  String busy = '';
+
   /// Set to have a search's commands fail, as a connection gone does.
   bool searchFails = false;
 
@@ -195,8 +202,31 @@ class _Box extends ChangeNotifier {
   }
 
   Future<String> run(String command) async {
-    if (command.contains('list-sessions')) return tmux.join('\n');
+    if (command.contains('list-sessions')) {
+      return [
+        for (final line in tmux)
+          line.replaceFirstMapped(
+            RegExp(r'^\S+'),
+            (m) => '${m[0]}/${moves[m[0]] ?? ''}',
+          ),
+      ].join('\n');
+    }
+    if (command.contains('@jeansh-project')) {
+      if (noMove) return 'no server here';
+      commands.add(command);
+      final m = RegExp(r"sh '([^']+)' '([^']*)'$").firstMatch(command)!;
+      m[2]!.isEmpty ? moves.remove(m[1]) : moves[m[1]!] = m[2]!;
+      return 'ok';
+    }
+    if (command.contains('list-panes')) return busy;
+    if (command.contains('kill-session')) {
+      commands.add(command);
+      final name = RegExp(r"sh '([^']+)'$").firstMatch(command)![1];
+      tmux.removeWhere((line) => line.split(' ').first == name);
+      return 'ok';
+    }
     if (command.contains('new-session')) {
+      commands.add(command);
       if (noNewTerminal) return 'no server here';
       tmux.add(RegExp(r"'(ade_[^']+)'").firstMatch(command)!.group(1)!);
       return 'ok';
@@ -229,6 +259,12 @@ class _Rig {
 
   /// The hosts the Home page asked to open.
   final hostOpens = <String>[];
+
+  /// What New Tab, "New terminal" and a terminal of no project's row asked
+  /// for.
+  final newTabs = <String>[];
+  final newTerminals = <String>[];
+  final sessionOpens = <(String, String)>[];
 
   /// A computer, whose own shell the app can open.
   bool local = false;
@@ -311,6 +347,10 @@ class _Rig {
           onOpenDiff: (_, _) {},
           onOpenAgent: (host, focus) =>
               opened.add((host: host.id, focus: focus)),
+          onNewTab: (host) => newTabs.add(host.id),
+          onNewTerminal: (host) => newTerminals.add(host.id),
+          onOpenSession: (host, session) =>
+              sessionOpens.add((host.id, session)),
           fileActions: actions,
           child: TabsShell(
             controller: tabs,
@@ -427,9 +467,13 @@ Future<void> _fill(
   await _tap(tester, find.bySemanticsLabel(confirm));
 }
 
+final _newTabChevron = find.byWidgetPredicate(
+  (w) => w is SidebarAction && w.logName == 'New tab menu',
+);
+
 /// Picks [item] from New Tab's menu.
 Future<void> _newTab(WidgetTester tester, String item) async {
-  await _tap(tester, _row('New Tab'));
+  await _tap(tester, _newTabChevron);
   await _tap(tester, find.text(item).last);
 }
 
@@ -887,14 +931,19 @@ void main() {
     await _tap(tester, _row('server'));
     expect(rig.opened.last.focus.terminal, 1);
 
+    // The menu's is of no project, which is the app's to make.
     await _newTab(tester, 'New terminal');
+    expect(rig.newTerminals, ['mine']);
+    expect(rig.box.tmux, hasLength(1));
+
+    await _menu(tester, 'api', 'New terminal here');
     expect(rig.box.tmux.last, 'ade_shop_api_2');
     expect(rig.opened.last.focus.terminal, 2);
     expect(_row('Terminal 2'), findsOneWidget);
 
     rig.box.noNewTerminal = true;
     final before = rig.opened.length;
-    await _newTab(tester, 'New terminal');
+    await _menu(tester, 'api', 'New terminal here');
     expect(rig.opened, hasLength(before));
     expect(find.text('no server here'), findsOneWidget);
     await tester.pump(const Duration(seconds: 6));
@@ -1218,7 +1267,144 @@ void main() {
     await _tap(tester, _in('Reconnect'));
     expect(_in('Terminals are in the agent window'), findsOneWidget);
     await _newTab(tester, 'New terminal');
+    expect(rig.newTerminals, ['mine'], reason: 'the app opens a plain shell');
+    await _menu(tester, 'api', 'New terminal here');
     expect(rig.opened.single.focus.terminal, 1);
+    await rig.end(tester);
+  });
+
+  testWidgets('New Tab opens the launcher, and its chevron the menu', (
+    tester,
+  ) async {
+    final rig = await _open(tester, prefs: _cached(), before: _shop);
+    await _tap(tester, _in('Reconnect'));
+    await _tap(tester, _row('New Tab'));
+    expect(rig.newTabs, ['mine']);
+    expect(find.text('Open database'), findsNothing, reason: 'no menu');
+
+    await _tap(tester, _newTabChevron);
+    expect(find.text('Open database'), findsOneWidget);
+    expect(rig.newTabs, hasLength(1));
+    await rig.end(tester);
+  });
+
+  testWidgets('a terminal of no project is listed under none, a project picked '
+      'or not, and a tap opens its session', (tester) async {
+    final rig = await _open(
+      tester,
+      prefs: _cached(),
+      before: (rig) {
+        _shop(rig);
+        rig.box.tmux.add('ade_shop__1 ');
+      },
+    );
+    await _tap(tester, _in('Reconnect'));
+    for (final project in ['api', 'web']) {
+      await _tap(tester, _row(project));
+      expect(_under('Terminal 1', '~'), findsOneWidget, reason: project);
+    }
+    await _tap(tester, _row('All projects'));
+    expect(_under('Terminal 1', 'Terminal'), findsOneWidget);
+
+    await _tap(tester, _row('Terminal 1'));
+    expect(rig.sessionOpens, [('mine', 'ade_shop__1')]);
+    expect(rig.opened, isEmpty, reason: 'no agent window for it');
+    await rig.end(tester);
+  });
+
+  testWidgets(
+    'Move to project lists a terminal elsewhere, and leaves its shell '
+    'running',
+    (tester) async {
+      final rig = await _open(
+        tester,
+        prefs: _cached(),
+        before: (rig) {
+          _shop(rig);
+          rig.box.tmux.addAll(['ade_shop__1 build', 'ade_shop_api_1 server']);
+        },
+      );
+      await _tap(tester, _in('Reconnect'));
+      await _tap(tester, _row('api'));
+
+      await _menu(tester, 'build', 'Move to project');
+      await _tap(tester, find.text('web').last);
+      expect(rig.box.moves, {'ade_shop__1': 'web'});
+      expect(_row('build'), findsNothing, reason: 'api is picked');
+      await _tap(tester, _row('web'));
+      expect(_under('build', '/srv/web'), findsOneWidget);
+      await _tap(tester, _row('build'));
+      expect(rig.opened.last.focus.project, 'web');
+      expect(rig.sessionOpens, isEmpty);
+      // Nothing was made or ended: the session is where it was.
+      expect(rig.box.commands, hasLength(1));
+
+      await _menu(tester, 'build', 'Move to project');
+      await _tap(tester, find.text('No project').last);
+      expect(rig.box.moves, isEmpty);
+      expect(_under('build', '~'), findsOneWidget);
+
+      // One made in a project leaves it the same way.
+      await _tap(tester, _row('api'));
+      await _menu(tester, 'server', 'Move to project');
+      await _tap(tester, find.text('No project').last);
+      expect(rig.box.moves, {'ade_shop_api_1': '_'});
+      await _tap(tester, _row('web'));
+      expect(_under('server', '~'), findsOneWidget);
+      await _tap(tester, _row('server'));
+      expect(rig.sessionOpens, [('mine', 'ade_shop_api_1')]);
+      expect(rig.box.tmux, ['ade_shop__1 build', 'ade_shop_api_1 server']);
+
+      rig.box.noMove = true;
+      await _menu(tester, 'server', 'Move to project');
+      await _tap(tester, find.text('api').last);
+      expect(find.text('The terminal could not be moved.'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+      await rig.end(tester);
+    },
+  );
+
+  testWidgets('Close terminal ends one of no project, asking while something '
+      'runs in it', (tester) async {
+    final rig = await _open(
+      tester,
+      prefs: _cached(),
+      before: (rig) {
+        _shop(rig);
+        rig.box.tmux.addAll([
+          'ade_shop__1 build',
+          'ade_shop__2 logs',
+          'ade_shop_api_1 server',
+        ]);
+      },
+    );
+    await _tap(tester, _in('Reconnect'));
+    await _tap(tester, _row('api'));
+
+    // A project's ends in its window.
+    await tester.tapAt(
+      tester.getCenter(_row('server')),
+      buttons: kSecondaryButton,
+      kind: PointerDeviceKind.mouse,
+    );
+    await _settle(tester);
+    expect(find.text('Move to project'), findsOneWidget);
+    expect(find.text('Close terminal…'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await _settle(tester);
+
+    rig.box.busy = 'vim\n';
+    await _menu(tester, 'build', 'Close terminal…');
+    await _tap(tester, find.text('Keep it'));
+    expect(rig.box.tmux, hasLength(3));
+    await _menu(tester, 'build', 'Close terminal…');
+    await _tap(tester, find.text('Close'));
+    expect(rig.box.tmux, ['ade_shop__2 logs', 'ade_shop_api_1 server']);
+    expect(_row('build'), findsNothing);
+
+    rig.box.busy = 'zsh\n';
+    await _menu(tester, 'logs', 'Close terminal…');
+    expect(rig.box.tmux, ['ade_shop_api_1 server']);
     await rig.end(tester);
   });
 

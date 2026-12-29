@@ -1577,6 +1577,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     String workspace,
     LauncherChoice choice,
   ) async {
+    // Asked from a phone's agent page: what is picked shows under it.
+    await _leaveAgentPage(window);
     if (choice is LaunchDatabase) {
       return _sidebarOf(window).shell.pickDatabase();
     }

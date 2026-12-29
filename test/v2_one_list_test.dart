@@ -131,6 +131,7 @@ class _Rig {
   final controller = V2ShellController();
   final box = _Box();
   final opened = <AgentFocus>[];
+  final newTerminals = <String>[];
   late HomeStore home = HomeStore(connect: box.connect);
 
   Future<LiveSession> shell({String? tmux}) async {
@@ -194,6 +195,7 @@ class _Rig {
           onOpenFile: (_, _, {line, highlight}) {},
           onOpenDiff: (_, _) {},
           onOpenAgent: (_, focus) => opened.add(focus),
+          onNewTerminal: (host) => newTerminals.add(host.id),
           child: TabsShell(
             controller: tabs,
             repository: repository,
@@ -429,8 +431,10 @@ void main() {
     await _tap(tester, _row('All projects'));
     await pick('New agent');
     expect(rig.opened.last.project, 'api', reason: 'the default');
+    final sessions = [...rig.box.tmux];
     await pick('New terminal');
-    expect(rig.box.tmux.last, 'ade_shop_api_2');
+    expect(rig.newTerminals, ['mine']);
+    expect(rig.box.tmux, sessions, reason: 'of no project: the app makes it');
     expect(rig.home.allProjects, isTrue);
 
     await pick('Open database');

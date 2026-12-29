@@ -443,7 +443,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
             'new',
             Icons.add,
             'New agent · ${q.replaceAll(RegExp(r'\s+'), ' ')}',
-            'in ${_projectName()}',
+            '',
             'Write prompt',
             null,
           ),
