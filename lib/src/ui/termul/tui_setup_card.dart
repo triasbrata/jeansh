@@ -31,6 +31,7 @@ class TuiSetupCard extends StatelessWidget {
       width: width,
       child: TuiRaised(
         radius: TermulCards.setupRadius,
+        base: true,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 30, 16, 16),
           child: Column(
@@ -56,7 +57,7 @@ class TuiSetupCard extends StatelessWidget {
                         Text(
                           message,
                           textAlign: TextAlign.center,
-                          style: TermulCards.body(p),
+                          style: TermulCards.body(p).copyWith(color: p.dim),
                         ),
                         const SizedBox(height: 20),
                         ...children,
