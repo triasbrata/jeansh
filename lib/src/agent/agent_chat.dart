@@ -576,17 +576,6 @@ class AgentChat extends ChangeNotifier {
     }
   }
 
-  /// The Agent call of the sub-agent whose events say [parent]: one that was
-  /// started again may speak under the call that did that.
-  String _callOfSub(String parent) {
-    if (_subRuns.containsKey(parent)) return parent;
-    final call = _tools[parent];
-    final task = call?.name == 'SendMessage'
-        ? _bg.byId('${call!.input['to']}')
-        : _bg.byToolUse(parent);
-    return task?.toolUseId ?? parent;
-  }
-
   /// A background task's output as it is written: the last [lines] lines,
   /// then each new one, ending when the task does (the helper asks this
   /// agent's relay). Cancel the subscription to stop reading. Null when the
@@ -2483,7 +2472,7 @@ class AgentChat extends ChangeNotifier {
       if (parent is String &&
           parent.isNotEmpty &&
           (type == 'assistant' || type == 'user')) {
-        _subRun(_callOfSub(parent)).apply(ev);
+        _subRun(parent).apply(ev);
         return;
       }
       if (type == 'system') _bg.apply(ev);

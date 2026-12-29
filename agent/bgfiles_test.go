@@ -208,8 +208,10 @@ func TestSubAgentPrintsOnlyItsOwnConversation(t *testing.T) {
 func TestSubAgentPrintsWhatWasSaidToItWhileItRan(t *testing.T) {
 	r := newRig(t)
 	writeSub(t, r, sBg, "a1", `{"toolUseId":"toolu_A"}`, []string{
-		`{"type":"attachment","isSidechain":true,"attachment":{"type":"queued_command","commandMode":"prompt","prompt":"only the tests","origin":{"kind":"coordinator"}}}`,
+		// As Claude Code 2.1.358 writes it.
+		`{"type":"attachment","isSidechain":true,"attachment":{"type":"queued_command","prompt":"only the tests","origin":{"kind":"coordinator"},"isMeta":true}}`,
 		`{"type":"attachment","isSidechain":true,"attachment":{"type":"queued_command","commandMode":"task-notification","prompt":"a task ended"}}`,
+		`{"type":"attachment","isSidechain":true,"attachment":{"type":"queued_command","prompt":"nobody's"}}`,
 		`{"type":"attachment","isSidechain":true,"attachment":{"type":"file","prompt":"not said"}}`,
 	})
 	out, code := r.run(nil, "subagent", "--session", sBg, "--file", "agent-a1")

@@ -879,6 +879,66 @@ void main() {
       );
     });
 
+    test('a restart as Claude Code 2.1.358 reports it: the SendMessage call '
+        'on the task, the Agent call on its events', () {
+      final tasks = BackgroundTasks()
+        ..apply(_started('ag1', 'toolu_A', 'outer', agent: true))
+        ..apply(_updated('ag1', 'completed'))
+        ..apply(_ended('ag1', 'toolu_A', 'completed'))
+        ..apply(_listed([_agentTask('ag1', 'outer')]))
+        ..apply(_started('ag1', 'toolu_send', 'outer', agent: true));
+      final task = tasks.byId('ag1')!;
+      expect(task.running, isTrue);
+      expect(tasks.byToolUse('toolu_A'), same(task));
+      expect(tasks.byToolUse('toolu_send'), isNull);
+      tasks
+        ..apply(_updated('ag1', 'completed'))
+        ..apply(_ended('ag1', 'toolu_send', 'completed'));
+      expect(task.status, BgStatus.completed);
+      expect(task.toolUseId, 'toolu_A');
+    });
+
+    test('a task the list names again runs with nothing of its last end', () {
+      final tasks = BackgroundTasks()
+        ..apply(_started('ag1', 'toolu_A', 'outer', agent: true))
+        ..apply(_ended('ag1', 'toolu_A', 'completed'))
+        ..apply(_listed([_agentTask('ag1', 'outer')]));
+      expect(tasks.byId('ag1')!.running, isTrue);
+      expect(tasks.byId('ag1')!.duration, isNull);
+    });
+
+    test('what the transcript says it was told, in both of Claude Code\'s '
+        'shapes, without the wrapper', () {
+      final run = SubAgentRun('toolu_A');
+      // Still running: an attachment, which jeansh-agent prints as a line.
+      run.apply({
+        'type': 'user',
+        'message': {'content': 'only the tests'},
+      });
+      // Started again for it.
+      run.apply({
+        'type': 'user',
+        'isMeta': true,
+        'origin': {'kind': 'coordinator'},
+        'message': {
+          'content':
+              'The coordinator sent a message while you were working:\n'
+              'now the docs\nand the changelog\n\n'
+              'Address this before completing your current task.',
+        },
+      });
+      // Anything else of Claude Code's own is not said to it.
+      run.apply({
+        'type': 'user',
+        'isMeta': true,
+        'message': {'content': 'a hook said this'},
+      });
+      expect(
+        [for (final e in run.entries) (e as ChatSaid).text],
+        ['only the tests', 'now the docs\nand the changelog'],
+      );
+    });
+
     test('a sub-agent started again under its first call runs again', () {
       final tasks = BackgroundTasks()
         ..apply(_started('ag1', 'toolu_A', 'outer', agent: true))

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -28,9 +29,11 @@ import (
 //	SUBSUB secs d  like SUB, and the sub-agent starts a sub-agent of its own
 //
 // The app's message for a sub-agent (<jeansh-to-sub-agent …>) is passed on with
-// a SendMessage call to its task. One still running is told and answers
-// "sub echo: …" under its Agent call; one that has ended is started again under
-// the SendMessage call, answers, and ends.
+// a SendMessage call to its task, in the shapes Claude Code 2.1.358 was
+// measured to use. The result is JSON with "success", never is_error. The
+// sub-agent answers "sub echo: …" under its Agent call; what it was told is in
+// its transcript only. One that has ended is started again: task_started and
+// its end carry the SendMessage call, its own events the Agent call still.
 //
 // A shell task also has an output file, where Claude Code keeps it:
 // <CLAUDE_CODE_TMPDIR or /tmp>/claude-<uid>/<project>/<session>/tasks/<id>.output,
@@ -93,41 +96,80 @@ func handleToSub(text string, result func(string)) bool {
 	t := bgSubs[id]
 	running := false
 	for _, x := range bgTasks {
-		running = running || x == t
+		running = running || x.id == id
 	}
 	bgMu.Unlock()
 	send := uniqueID("toolu_send")
-	useCall(send, "SendMessage", map[string]any{"to": id, "message": words}, nil)
+	useCall(send, "SendMessage", map[string]any{"to": id, "message": words, "summary": "Pass the words on",
+		"type": "message", "recipient": id, "recipient_kind": "agent", "content": words}, nil)
 	if t == nil {
-		useResult(send, "No agent named "+id+" is reachable.", nil)
+		sendResult(send, map[string]any{"success": false,
+			"message": "No agent named '" + id + "' is reachable.\nUse ListAgents to see everyone you can message."})
 		result("not passed on")
 		return true
 	}
-	useResult(send, "Message sent.", nil)
-	under := t.tool
+	out := map[string]any{"success": true, "queuedForAgent": true,
+		"message": "Message queued for delivery to " + id + " at its next tool round."}
+	var again *bgTask
 	if !running {
-		under = send
+		out = map[string]any{"success": true, "message": "Resuming agent " + id,
+			"resumedAgentId": id, "revivedAgentId": id}
 		bgMu.Lock()
-		again := &bgTask{id: t.id, runID: t.runID + "-again", tool: send, desc: t.desc,
+		again = &bgTask{id: t.id, runID: t.runID + "-again", tool: send, desc: t.desc,
 			kind: t.kind, subtype: t.subtype, start: time.Now(), stop: make(chan struct{})}
 		bgTasks = append(bgTasks, again)
 		bgChanged()
 		bgMu.Unlock()
 		bgSystem("task_started", map[string]any{"task_id": t.id, "run_id": again.runID, "tool_use_id": send,
-			"description": t.desc, "is_backgrounded": true, "task_type": t.kind, "subagent_type": t.subtype})
-		defer func() {
-			go func() {
-				time.Sleep(time.Second)
-				bgEnd(again, "completed", "sub-agent report: "+words)
-			}()
+			"description": t.desc, "is_backgrounded": true, "task_type": t.kind, "subagent_type": t.subtype,
+			"prompt": words, "accepts_messages": true, "wakes_on_message": true})
+	}
+	sendResult(send, out)
+	subTranscript(t, words, !running)
+	emit(map[string]any{"type": "assistant", "session_id": sid, "parent_tool_use_id": t.tool, "message": map[string]any{
+		"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "sub echo: " + words}}}})
+	result("passed it on")
+	if again != nil {
+		go func() {
+			time.Sleep(time.Second)
+			bgEnd(again, "completed", "sub-agent report: "+words)
 		}()
 	}
-	for _, said := range []struct{ role, text string }{{"user", words}, {"assistant", "sub echo: " + words}} {
-		emit(map[string]any{"type": said.role, "session_id": sid, "parent_tool_use_id": under, "message": map[string]any{
-			"role": said.role, "content": []any{map[string]any{"type": "text", "text": said.text}}}})
-	}
-	result("passed it on")
 	return true
+}
+
+// sendResult answers a SendMessage call as Claude Code does.
+func sendResult(id string, out map[string]any) {
+	b, _ := json.Marshal(out)
+	emit(map[string]any{"type": "user", "session_id": sid, "parent_tool_use_id": nil, "tool_use_result": out,
+		"message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result",
+			"tool_use_id": id, "content": []any{map[string]any{"type": "text", "text": string(b)}}}}}})
+}
+
+// subTranscript writes what the sub-agent t was told beside the session's
+// transcript: an attachment where it was running, a meta line in Claude Code's
+// words where it was started again.
+func subTranscript(t *bgTask, words string, ended bool) {
+	dir := transcriptDir()
+	appendLines(filepath.Join(dir, sid+".jsonl"))
+	base := filepath.Join(dir, sid, "subagents", "agent-"+t.id)
+	said := func(role, text string) map[string]any {
+		return map[string]any{"type": role, "isSidechain": true,
+			"message": map[string]any{"role": role, "content": []any{map[string]any{"type": "text", "text": text}}}}
+	}
+	if _, err := os.Stat(base + ".meta.json"); err != nil {
+		appendLines(base+".meta.json", map[string]any{"agentType": t.subtype, "description": t.desc, "toolUseId": t.tool})
+		appendLines(base+".jsonl", said("user", "do "+t.desc), said("assistant", "inner says hi"))
+	}
+	from := map[string]any{"kind": "coordinator"}
+	told := map[string]any{"type": "attachment", "isSidechain": true, "attachment": map[string]any{
+		"type": "queued_command", "prompt": words, "origin": from, "isMeta": true}}
+	if ended {
+		told = map[string]any{"type": "user", "isSidechain": true, "isMeta": true, "origin": from,
+			"message": map[string]any{"role": "user", "content": "The coordinator sent a message while you were working:\n" +
+				words + "\n\nAddress this before completing your current task."}}
+	}
+	appendLines(base+".jsonl", told, said("assistant", "sub echo: "+words))
 }
 
 func bgList() []any {
@@ -175,6 +217,7 @@ func bgBegin(kind, desc, subtype, tool string) *bgTask {
 	if subtype != "" {
 		started["subagent_type"] = subtype
 		started["spawn_depth"] = 1
+		started["accepts_messages"], started["wakes_on_message"] = true, true
 	}
 	bgSystem("task_started", started)
 	return t

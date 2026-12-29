@@ -286,8 +286,9 @@ func readTailRaw(f *os.File, max int64) ([]byte, error) {
 }
 
 // asSaidTo is [line] of a sub-agent's transcript as its conversation has it. A
-// message that reached it while it ran Claude Code keeps as an attachment; who
-// sent it there is the main agent, so unlike asSaid every origin counts.
+// message that reached it while it ran Claude Code keeps as an attachment, from
+// its "coordinator", the main agent, and marked meta; unlike asSaid that is
+// said to it, so it becomes a plain user line.
 func asSaidTo(line []byte) []byte {
 	if !bytes.Contains(line, []byte(`"queued_command"`)) {
 		return line
@@ -298,11 +299,14 @@ func asSaidTo(line []byte) []byte {
 			Type   string          `json:"type"`
 			Mode   string          `json:"commandMode"`
 			Prompt json.RawMessage `json:"prompt"`
+			Origin struct {
+				Kind string `json:"kind"`
+			} `json:"origin"`
 		} `json:"attachment"`
 	}
 	a := &l.Attachment
 	if json.Unmarshal(line, &l) != nil || l.Type != "attachment" || a.Type != "queued_command" ||
-		a.Mode != "prompt" || len(a.Prompt) == 0 {
+		a.Mode != "prompt" && (a.Mode != "" || a.Origin.Kind != "coordinator") || len(a.Prompt) == 0 {
 		return line
 	}
 	out, err := json.Marshal(map[string]any{"type": "user",

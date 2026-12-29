@@ -1339,8 +1339,8 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('an ended sub-agent takes a message and is heard under the '
-        'call that started it again', (tester) async {
+    testWidgets('an ended sub-agent takes a message and is heard under its '
+        'first call', (tester) async {
       final h = _Harness();
       await _pumpCard(tester, h);
       h.wire.subAgent('a1', 'Explore', 'Looking');
@@ -1361,7 +1361,7 @@ void main() {
       });
       h.wire.ev({
         'type': 'assistant',
-        'parent_tool_use_id': 's1',
+        'parent_tool_use_id': 'a1',
         'message': {
           'content': [
             {'type': 'text', 'text': 'Looked again'},
@@ -1378,6 +1378,16 @@ void main() {
         findsOneWidget,
       );
       expect(_k('sub-field'), findsOneWidget);
+      h.wire.ev({
+        'type': 'system',
+        'subtype': 'task_notification',
+        'task_id': 't-a1',
+        'tool_use_id': 's1',
+        'status': 'completed',
+        'summary': '',
+      });
+      await _frames(tester);
+      expect(status(tester), startsWith('done'));
       await _end(tester);
     });
 

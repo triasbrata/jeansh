@@ -73,10 +73,6 @@ class BackgroundTask {
 
   /// The task of a workflow script, whose agents take none.
   bool workflow = false;
-
-  /// The calls that started it again, as a SendMessage does an ended one;
-  /// [toolUseId] stays the first.
-  final Set<String> resumedBy = {};
   BgStatus status = BgStatus.running;
   DateTime? startedAt;
   DateTime? endedAt;
@@ -206,7 +202,7 @@ class BackgroundTasks {
 
   BackgroundTask? byToolUse(String toolUseId) {
     for (final t in _tasks.values) {
-      if (t.toolUseId == toolUseId || t.resumedBy.contains(toolUseId)) return t;
+      if (t.toolUseId == toolUseId) return t;
     }
     return null;
   }
@@ -286,13 +282,10 @@ class BackgroundTasks {
 
   void _fill(BackgroundTask t, Map<String, dynamic> ev) {
     final tool = _id(ev['tool_use_id']);
-    if (tool != null) {
-      if (t.toolUseId == null) {
-        t.toolUseId = tool;
-      } else if (tool != t.toolUseId && t.isSubAgent) {
-        // Started again: it runs, whatever it had ended as.
-        if (t.resumedBy.add(tool)) t.runAgain();
-      }
+    // A sub-agent started again is reported under the SendMessage call, and
+    // speaks under its Agent call still: the first one stays.
+    if (tool != null && (t.toolUseId == null || !t.isSubAgent)) {
+      t.toolUseId = tool;
     }
     if (ev['accepts_messages'] == false) t.acceptsMessages = false;
     if (ev['task_type'] == 'local_workflow') t.workflow = true;
@@ -316,7 +309,7 @@ class BackgroundTasks {
     if (id == null) return;
     final ended = _tasks[id]?.running == false;
     final t = _task(id, ev, create: true)!;
-    // A sub-agent started again may report under its first Agent call.
+    // A task started again, as a SendMessage does to an ended sub-agent.
     if (ended && t.isSubAgent) t.runAgain();
     _fill(t, ev);
     _name(t, ev);
@@ -405,7 +398,7 @@ class BackgroundTasks {
       final t = _task(id, item, create: true)!;
       _fill(t, item);
       _name(t, item);
-      if (!t.running && t.endedAt == null) t.status = BgStatus.running;
+      if (!t.running && t.endedAt == null) t.runAgain();
     }
     for (final t in _tasks.values) {
       if (t.running && !t.ownedBySubagent && !named.contains(t.taskId)) {
@@ -519,8 +512,11 @@ class SubAgentRun {
       return changed;
     }
     if (ev['type'] == 'user') {
+      // What the main agent sends it Claude Code keeps as a meta line.
+      final origin = ev['origin'];
       var changed =
-          ev['isMeta'] != true &&
+          (ev['isMeta'] != true ||
+              (origin is Map && origin['kind'] == 'coordinator')) &&
           ev['isCompactSummary'] != true &&
           _told(content);
       if (content is! List) return changed;
@@ -549,10 +545,17 @@ class SubAgentRun {
     'Caveat: ',
   ];
 
+  /// How Claude Code words a message that started it again.
+  static final _wrapped = RegExp(
+    r'^The coordinator sent a message while you were working:\n'
+    r'([\s\S]*)\n\n'
+    r'(?:Address this before|After) completing your current task[^\n]*$',
+  );
+
   /// Keeps what it was told after its prompt, as a message passed on to it;
   /// true when there is such a text.
   bool _told(Object? content) {
-    final text = switch (content) {
+    final said = switch (content) {
       String s => s,
       List l => [
         for (final b in l)
@@ -561,6 +564,7 @@ class SubAgentRun {
       ].join('\n'),
       _ => '',
     }.trim();
+    final text = _wrapped.firstMatch(said)?[1] ?? said;
     final prompt = '${call?.input['prompt']}'.trim();
     if (text.isEmpty ||
         text == prompt ||
