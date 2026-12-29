@@ -1,5 +1,7 @@
 import 'package:flutter/widgets.dart';
 
+import '../../models/host_profile.dart';
+import 'home_store.dart';
 import 'sidebar_mode.dart';
 
 /// Tells the tab strip it sits beside the v2 sidebar: the window's buttons
@@ -16,11 +18,33 @@ class ShellScope extends InheritedWidget {
     this.openPalette,
     this.besidePages,
     this.panelButton,
+    this.home,
+    this.onMachine = false,
+    this.openMachine,
     this.sidebarButton,
     this.sidebarHidden = false,
     this.lightsOverStrip = false,
     required super.child,
   });
+
+  /// What the sidebar reads, for the Home page to show the same.
+  final HomeStore? home;
+
+  /// The sidebar is on a machine, not on Home.
+  final bool onMachine;
+
+  /// Takes the sidebar to a machine, as its row there does.
+  final void Function(HostProfile host)? openMachine;
+
+  static void Function(HostProfile host)? openMachineOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ShellScope>()?.openMachine;
+
+  static HomeStore? homeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ShellScope>()?.home;
+
+  static bool onMachineOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ShellScope>()?.onMachine ??
+      false;
 
   /// The pages under the strip with what stands beside them; null where there
   /// is no panel.
@@ -131,6 +155,8 @@ class ShellScope extends InheritedWidget {
   bool updateShouldNotify(ShellScope old) =>
       old.beside != beside ||
       old.headed != headed ||
+      old.home != home ||
+      old.onMachine != onMachine ||
       old.sidebarHidden != sidebarHidden ||
       old.lightsOverStrip != lightsOverStrip;
 }

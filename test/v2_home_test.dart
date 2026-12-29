@@ -13,6 +13,7 @@ import 'package:sshbox/src/agent/agent_focus.dart';
 import 'package:sshbox/src/agent/agent_wake_hooks.dart';
 import 'package:sshbox/src/agent/agent_install.dart';
 import 'package:sshbox/src/agent/workspace.dart';
+import 'package:sshbox/src/app_name.dart';
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/data/secret_store.dart';
@@ -27,9 +28,13 @@ import 'package:sshbox/src/ui/termul/tui_button.dart';
 import 'package:sshbox/src/ui/chat_page.dart' show FolderPicker;
 import 'package:sshbox/src/ui/file_editor_page.dart';
 import 'package:sshbox/src/ui/host_edit_page.dart';
+import 'package:sshbox/src/ui/termul/tui_home.dart';
+import 'package:sshbox/src/ui/termul/tui_on_colour.dart';
+import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/v2/right_panel.dart';
 import 'package:sshbox/src/ui/v2/no_workspace.dart';
+import 'package:sshbox/src/ui/title_bar.dart';
 import 'package:sshbox/src/ui/v2/files_body.dart';
 import 'package:sshbox/src/ui/v2/files_mode.dart';
 import 'package:sshbox/src/ui/v2/home_list.dart';
@@ -221,6 +226,12 @@ class _Rig {
   final connects = <String>[];
   final opened = <({String host, AgentFocus focus})>[];
   final files = <String>[];
+
+  /// The hosts the Home page asked to open.
+  final hostOpens = <String>[];
+
+  /// A computer, whose own shell the app can open.
+  bool local = false;
   bool reachable = true;
   bool tmux = true;
   FileBrowser? browser;
@@ -306,7 +317,8 @@ class _Rig {
             repository: repository,
             secrets: secrets,
             sessions: sessions,
-            onOpenHost: (_) async {},
+            onOpenHost: (id) async => hostOpens.add(id),
+            onOpenLocal: local ? () async {} : null,
           ),
         ),
       ),
@@ -330,6 +342,7 @@ Future<_Rig> _open(
   void Function(_Rig rig)? before,
   bool agent = true,
   bool atHome = false,
+  bool local = false,
 }) async {
   tester.view.physicalSize = const Size(1200, 1100);
   tester.view.devicePixelRatio = 1;
@@ -348,7 +361,7 @@ Future<_Rig> _open(
   for (final host in hosts) {
     if (agent) await agentConsent.record(host.id, '1.2.3');
   }
-  final rig = _Rig();
+  final rig = _Rig()..local = local;
   addTearDown(rig.sessions.closeAll);
   for (final host in hosts) {
     await rig.repository.upsert(host);
@@ -398,7 +411,8 @@ Future<void> _menu(WidgetTester tester, String row, String item) async {
     kind: PointerDeviceKind.mouse,
   );
   await _settle(tester);
-  await _tap(tester, find.text(item));
+  // The menu's own, last in the tree: a card under it may say the same.
+  await _tap(tester, find.text(item).last);
 }
 
 /// Fills the name-and-folder dialog and confirms it.
@@ -580,7 +594,7 @@ void main() {
         kind: PointerDeviceKind.mouse,
       );
       await _settle(tester);
-      await _tap(tester, find.text('Open'));
+      await _tap(tester, find.text('Open').last);
       expect(_at('far box'), findsOneWidget);
       await rig.end(tester);
     });
@@ -2525,6 +2539,197 @@ void main() {
       expect(find.text('no room'), findsOneWidget);
       await tester.pump(const Duration(seconds: 6));
     });
+  });
+
+  // The page beside the sidebar (#1071), which repeats what the sidebar knows.
+  group('the Home page beside the sidebar', () {
+    Finder page(Finder matching) =>
+        find.descendant(of: find.byType(HostsPage), matching: matching);
+    Finder words(String text) => page(find.text(text));
+    Finder empty(String label) => find.descendant(
+      of: find.byType(TuiEmptyCard),
+      matching: find.bySemanticsLabel(label),
+    );
+
+    Future<void> connect(_Rig rig, WidgetTester tester) async {
+      unawaited(
+        rig.home.connectHost(tester.element(find.byType(V2Shell)), mine),
+      );
+      await _settle(tester);
+    }
+
+    testWidgets('a machine with no project has the No projects yet card: '
+        'Terminal opens it, Open folder sets one up', (tester) async {
+      final rig = await _open(tester);
+      expect(words('No projects yet'), findsNothing, reason: 'not asked');
+      await connect(rig, tester);
+
+      expect(words('No projects yet'), findsOneWidget);
+      expect(
+        words('Open a folder on my box. Agents and terminals run inside it.'),
+        findsOneWidget,
+      );
+      expect(page(find.byType(TuiMachineCard)), findsNothing);
+
+      await _tap(tester, empty('Terminal'));
+      expect(rig.hostOpens, ['mine']);
+      await _tap(tester, empty('Open folder'));
+      expect(find.text('Name your workspace'), findsOneWidget);
+      await rig.end(tester);
+    });
+
+    testWidgets(
+      'a workspace with no project: the card\'s Open folder adds one, '
+      'by the keyboard too',
+      (tester) async {
+        final bare = _workspace('shop', projects: const []);
+        final rig = await _open(
+          tester,
+          before: (rig) => rig.box.agent.files['shop'] = bare,
+        );
+        await connect(rig, tester);
+
+        expect(words('No projects yet'), findsOneWidget);
+        await _enterOn(tester, empty('Open folder'));
+        expect(find.byType(TextField), findsWidgets);
+        await rig.end(tester);
+      },
+    );
+
+    testWidgets('a machine with projects shows the cards, and so does Home '
+        'with a bare machine picked', (tester) async {
+      final rig = await _open(tester, prefs: _cached(), before: _shop);
+      expect(words('No projects yet'), findsNothing);
+      expect(page(find.byType(TuiMachineCard)), findsNWidgets(2));
+      await rig.end(tester);
+
+      final bare = await _open(tester);
+      await connect(bare, tester);
+      expect(words('No projects yet'), findsOneWidget);
+      await _tap(tester, find.byTooltip('Go to Home'));
+      expect(words('No projects yet'), findsNothing);
+      expect(page(find.byType(TuiMachineCard)), findsNWidgets(2));
+      await bare.end(tester);
+    });
+
+    testWidgets('a machine\'s card says what its sidebar row says, as it comes '
+        'in', (tester) async {
+      final gate = Completer<void>();
+      final rig = await _open(
+        tester,
+        prefs: _cached(),
+        before: (rig) {
+          _shop(rig);
+          rig.gate = gate;
+        },
+      );
+      await connect(rig, tester);
+      // Still on its way, with the projects an earlier run read.
+      expect(words('Connecting…'), findsOneWidget);
+      expect(words('7 agents · 1 needs you'), findsNothing);
+
+      gate.complete();
+      await _settle(tester);
+      expect(words('7 agents · 1 needs you'), findsOneWidget);
+      expect(words('Connecting…'), findsNothing);
+      await rig.end(tester);
+    });
+
+    testWidgets('with nothing saved, the welcome\'s Open folder sets this '
+        'machine up', (tester) async {
+      final rig = await _open(
+        tester,
+        hosts: const [],
+        atHome: true,
+        local: true,
+        before: (rig) => rig.boxes[localHostId] = _Box(),
+      );
+
+      expect(words('Open a folder'), findsOneWidget);
+      await _tap(tester, empty('Open folder'));
+      await _tap(tester, find.text('Set up'));
+      expect(find.text('Name your workspace'), findsOneWidget);
+      await _setup(tester, 'Shop', '/srv/shop');
+      // Saved now: the cards, and the sidebar on this machine.
+      expect(words('Open a folder'), findsNothing);
+      expect(_at('This machine › Shop'), findsOneWidget);
+      await rig.end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    // The page at the two widths a hidden sidebar leaves it, on a Mac: the
+    // narrow window keeps its buttons over the strip, the wide one has none.
+    // An overflow fails the test by itself.
+    Future<void> fitsHidden(WidgetTester tester, String title) async {
+      for (final size in const [Size(720, 450), Size(1200, 800)]) {
+        tester.view.physicalSize = size;
+        await _settle(tester);
+        expect(find.byType(PlaceField), findsNothing);
+        // The page's own colours: the on-colour set is the sidebar's alone.
+        expect(
+          find.ancestor(
+            of: find.byType(HostsPage),
+            matching: find.byType(TuiOnColour),
+          ),
+          findsNothing,
+        );
+        expect(
+          tester.getTopLeft(_named('Show sidebar')).dx,
+          size.width < 880 ? greaterThanOrEqualTo(78) : lessThan(78),
+        );
+        // Under the strip, so nothing of it is under those buttons.
+        expect(
+          tester.getTopLeft(find.byType(HostsPage)).dy,
+          greaterThanOrEqualTo(40),
+        );
+        final said = tester.getRect(words(title));
+        expect(said.left, greaterThanOrEqualTo(0));
+        expect(said.right, lessThanOrEqualTo(size.width));
+      }
+    }
+
+    void macButtons() {
+      titleBar.value = (inset: 78, height: 28);
+      addTearDown(() => titleBar.value = (inset: 0, height: 0));
+    }
+
+    testWidgets('with the sidebar hidden, the cards fit and clear the Mac\'s '
+        'window buttons', (tester) async {
+      macButtons();
+      final rig = await _open(
+        tester,
+        prefs: {..._cached(), V2Shell.collapsedKey: true},
+        atHome: true,
+        local: true,
+        before: _shop,
+      );
+      await fitsHidden(tester, 'Home');
+      expect(page(find.byType(TuiMachineCard)), findsNWidgets(3));
+      await rig.end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('with the sidebar hidden, the welcome fits and clears the '
+        'Mac\'s window buttons', (tester) async {
+      macButtons();
+      final rig = await _open(
+        tester,
+        hosts: const [],
+        prefs: {V2Shell.collapsedKey: true},
+        atHome: true,
+        local: true,
+      );
+      await fitsHidden(tester, 'Welcome to $appName');
+      await rig.end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('with the sidebar hidden, No projects yet stays, fits and '
+        'clears the Mac\'s window buttons', (tester) async {
+      macButtons();
+      final rig = await _open(tester);
+      await connect(rig, tester);
+      await _tap(tester, _named('Hide sidebar'));
+      await fitsHidden(tester, 'No projects yet');
+      await rig.end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   });
 }
 

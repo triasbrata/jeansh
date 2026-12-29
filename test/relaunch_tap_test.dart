@@ -455,8 +455,13 @@ void main() {
     final box = _Box();
     await _start(tester, over: box);
 
-    await tester.ensureVisible(find.text('Local shell'));
-    await tester.tap(find.text('Local shell'));
+    final card = find.descendant(
+      of: find.byType(HostsPage),
+      matching: find.text('This machine'),
+    );
+    await tester.ensureVisible(card);
+    await tester.pump();
+    await tester.tap(card);
     await _settle(tester);
     await tester.longPress(_onStrip(find.text('Local shell')));
     await tester.pumpAndSettle();

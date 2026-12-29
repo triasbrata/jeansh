@@ -13,7 +13,6 @@ import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/known_hosts_page.dart';
-import 'package:sshbox/src/ui/os_icon.dart';
 import 'package:sshbox/src/ui/tui.dart';
 
 import 'fake_relay.dart';
@@ -146,57 +145,45 @@ void main() {
       expect({
         for (var i = 0; i < 4; i++) tester.getSize(cards.at(i)).height,
       }, hasLength(1));
-      // ...with its badge as far down it: the version under the badge takes
-      // one line, long, short, or blank before the first connect.
-      expect({
-        for (var i = 0; i < 4; i++)
-          tester
-                  .getTopLeft(
-                    find.descendant(
-                      of: cards.at(i),
-                      matching: find.byType(OsBadge),
-                    ),
-                  )
-                  .dy -
-              tester.getTopLeft(cards.at(i)).dy,
-      }, hasLength(1));
-      expect({
-        for (final version in [
-          '22.04.5 LTS',
-          '3.20',
-          '40 (Workstation Edition)',
-        ])
-          tester.getSize(find.text(version)).height,
-      }, hasLength(1));
-
-      // The version is under its badge, centred on it, without the OS's
-      // name: the badge already shows it.
-      // termul's badge draws the version itself, under Ubuntu's mark.
-      final badge = tester.getRect(
-        find.descendant(
-          of: find.widgetWithText(HomeRow, '22.04.5 LTS'),
-          matching: find.text(String.fromCharCode(0xf31b)),
-        ),
-      );
-      final version = tester.getRect(find.text('22.04.5 LTS'));
-      expect(version.top, greaterThanOrEqualTo(badge.bottom));
-      expect(
-        version.center.dx,
-        moreOrLessEquals(badge.center.dx, epsilon: 0.5),
-      );
-      for (final name in ['Ubuntu', 'Alpine', 'Fedora', 'Linux']) {
+      // A wide card says the system before the login, its mark is in the
+      // band, and its Connect or Open is as far down it as the others'. A
+      // phone's line has neither, and no card says the version.
+      if (width >= 600) {
+        expect({
+          for (var i = 0; i < 4; i++)
+            tester
+                    .getTopLeft(
+                      find.descendant(
+                        of: cards.at(i),
+                        matching: find.byKey(const ValueKey('host-connect')),
+                      ),
+                    )
+                    .dy -
+                tester.getTopLeft(cards.at(i)).dy,
+        }, hasLength(1));
+        expect(find.text('Linux · me@10.0.0.1'), findsOneWidget);
+        expect(find.text('me@10.0.0.3'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.widgetWithText(HomeRow, 'Linux · me@10.0.0.1'),
+            matching: find.text(String.fromCharCode(0xf31b)),
+          ),
+          findsOneWidget,
+        );
+      }
+      for (final name in ['Ubuntu', 'Alpine', 'Fedora']) {
         expect(find.textContaining(name), findsNothing);
       }
 
       // The arch is saved, but on no card.
-      for (final arch in ['x86_64', 'aarch64', '·']) {
+      for (final arch in ['x86_64', 'aarch64']) {
         expect(
           find.descendant(of: cards, matching: find.textContaining(arch)),
           findsNothing,
         );
       }
       expect(find.text('2 active sessions'), findsOneWidget);
-      expect(find.text('4 hosts · 1 connected'), findsOneWidget);
+      expect(find.text('4 machines'), findsOneWidget);
       expect(find.text('OS not detected yet'), findsNothing);
       // The user and the OS are on the card once each, not again in an
       // `ssh, me, ubuntu` line.

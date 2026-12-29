@@ -131,7 +131,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       // No databases, so no heading for them.
-      expect(find.text('Databases'), findsNothing);
+      expect(find.text('RECENT DATABASES'), findsNothing);
 
       // The header has a button for each thing to add, and no menu.
       expect(find.bySemanticsLabel('Add'), findsNothing);
@@ -173,9 +173,17 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('Databases'), findsOneWidget);
+      expect(find.text('RECENT DATABASES'), findsOneWidget);
       expect(card, findsOneWidget);
-      expect(find.text('PostgreSQL · ann@localhost:5432/shop'), findsOneWidget);
+      // A phone's card names the login, a wide row how it is reached.
+      expect(
+        find.text(
+          width < 600
+              ? 'PostgreSQL · ann@localhost:5432/shop'
+              : 'PostgreSQL · via db box',
+        ),
+        findsOneWidget,
+      );
       final saved = (await loadDatabases()).single;
       expect(await secrets.read(DbConnection.passwordKey(saved.id)), 's3cret');
 
@@ -223,7 +231,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.bySemanticsLabel('Delete'));
       await tester.pumpAndSettle();
-      expect(find.text('Databases'), findsNothing);
+      expect(find.text('RECENT DATABASES'), findsNothing);
       expect(await loadDatabases(), isEmpty);
       expect(await secrets.read(DbConnection.passwordKey(saved.id)), isNull);
       expect(link(), DbLinkState.off);

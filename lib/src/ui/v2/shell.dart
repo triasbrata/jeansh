@@ -1266,6 +1266,9 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                       showGit: _showGit,
                       showFolder: _showFolder,
                       openPalette: beside ? _palette : null,
+                      home: widget.home,
+                      onMachine: beside && !_atHome,
+                      openMachine: beside ? _openMachine : null,
                       besidePages: beside ? _besidePages : null,
                       panelButton: beside
                           ? RightPanelButton(controller: _right)

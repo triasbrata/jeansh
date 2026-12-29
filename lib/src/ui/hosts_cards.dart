@@ -9,6 +9,7 @@ import '../session/session_manager.dart';
 import '../telemetry/tap_log.dart';
 import 'db_editor_page.dart' show DbBadge;
 import 'os_icon.dart';
+import 'settings_page.dart' show nerdFontFamily;
 import 'right_click.dart';
 import 'tui.dart';
 import 'v2/profile_bar.dart' show ProfileColourLook;
@@ -116,6 +117,10 @@ class HostsLink extends StatelessWidget {
     required this.onTap,
     this.trailing,
     this.logName,
+    this.live = false,
+    this.menu,
+    this.onLongPress,
+    this.onSecondaryTapUp,
   });
 
   final IconData icon;
@@ -126,6 +131,14 @@ class HostsLink extends StatelessWidget {
 
   /// For a title that names a host or a database, which the log never holds.
   final String? logName;
+
+  /// Something of it is running: [trailing] in the green of a session up.
+  final bool live;
+
+  /// Its ⋮, before the chevron, and what else opens it.
+  final Widget? menu;
+  final VoidCallback? onLongPress;
+  final GestureTapUpCallback? onSecondaryTapUp;
 
   @override
   Widget build(BuildContext context) {
@@ -143,6 +156,8 @@ class HostsLink extends StatelessWidget {
         borderRadius: BorderRadius.circular(8),
         child: InkWell(
           onTap: tap,
+          onLongPress: onLongPress,
+          onSecondaryTapUp: onSecondaryTapUp,
           borderRadius: BorderRadius.circular(8),
           child: Padding(
             padding: const EdgeInsets.all(12),
@@ -175,11 +190,12 @@ class HostsLink extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
+                ?menu,
                 if (trailing case final trailing?)
                   Text(
                     trailing,
                     style: theme.textTheme.labelSmall!.copyWith(
-                      color: trailing == 'Connected' ? p.green : p.dim,
+                      color: live || trailing == 'Connected' ? p.green : p.dim,
                     ),
                   )
                 else
@@ -209,11 +225,11 @@ class HostsLink extends StatelessWidget {
 }
 
 /// How a [HomeRow] is drawn.
-enum HomeRowStyle { card, line, shell, database }
+enum HomeRowStyle { card, line, shell, database, open }
 
-/// One thing on the Hosts page that opens: a host as a card in its
-/// environment's colour (a line with a bar of it on a phone), a database as
-/// termul's connection card, or a shell on this machine.
+/// One thing on the Home page that opens: a machine as a card in its
+/// colour (a line with a bar of it on a phone), a database as a short row
+/// (termul's connection card on a phone), or a shell on this machine.
 class HomeRow extends StatelessWidget {
   const HomeRow._({
     required this.style,
@@ -230,6 +246,11 @@ class HomeRow extends StatelessWidget {
     this.spaceColour,
     this.onButton,
     this.onAgentMode,
+    this.statusColor,
+    this.running = false,
+    this.dimmed = false,
+    this.environmentBadge,
+    this.glyph,
   });
 
   /// A saved host.
@@ -249,25 +270,40 @@ class HomeRow extends StatelessWidget {
     VoidCallback? onWake,
     VoidCallback? onOpenTerminal,
     DateTime? lastUsed,
+    (String, Color?)? standing,
   }) {
-    final auth = switch (host.authMethod) {
-      SshAuthMethod.password => 'password',
-      SshAuthMethod.privateKey => 'key',
-      SshAuthMethod.tailscale => 'tailscale',
-    };
+    // What the sidebar knows of the machine goes before what the tabs do.
+    final (status, color) =
+        standing ??
+        switch (activeCount) {
+          0 when lastUsed != null => (
+            'Last used ${sinceLabel(DateTime.now(), lastUsed)}',
+            null,
+          ),
+          0 => ('Not connected', null),
+          1 => (['Connected', if (host.useTmux) 'tmux'].join(' · '), null),
+          _ => ('$activeCount active sessions', null),
+        };
+    final live = activeCount > 0 || color != null;
+    final system = host.os?.family;
     return HomeRow._(
       style: compact ? HomeRowStyle.line : HomeRowStyle.card,
       title: host.displayName,
-      endpoint: host.target,
-      status: switch (activeCount) {
-        0 when lastUsed != null =>
-          'Last used ${sinceLabel(DateTime.now(), lastUsed)}',
-        0 => [auth, if (host.useTmux) 'tmux'].join(' · '),
-        1 => ['Connected', if (host.useTmux) 'tmux'].join(' · '),
-        _ => '$activeCount active sessions',
+      endpoint: compact || system == null
+          ? host.target
+          : '$system · ${host.target}',
+      status: status,
+      statusColor: color,
+      running: standing == null && activeCount > 0,
+      live: live,
+      dimmed: standing == null && activeCount == 0 && lastUsed == null,
+      environmentBadge: switch (host.environment) {
+        HostEnvironment.production => 'PROD',
+        final env? => env.name.toUpperCase(),
+        null => null,
       },
-      live: activeCount > 0,
-      verb: onShow != null ? 'Open' : 'Connect',
+      glyph: osLogo(host.os)?.glyph,
+      verb: onShow != null || color != null ? 'Open' : 'Connect',
       onOpen: onOpen,
       // With agents, the tap is theirs and this button the plain terminal.
       onButton: onShow ?? onOpenTerminal ?? onOpen,
@@ -313,16 +349,23 @@ class HomeRow extends StatelessWidget {
     required VoidCallback onDelete,
     DateTime? lastUsed,
     DateTime? now,
+    bool compact = false,
   }) {
     final safety = db.safety;
     final guarded =
         safety.env != DbEnvironment.none || safety.readOnly || safety.level > 1;
+    final from = db.direct ? 'from $thisMachine' : 'via ${db.hostName(host)}';
     return HomeRow._(
-      style: HomeRowStyle.database,
+      style: compact ? HomeRowStyle.database : HomeRowStyle.open,
       title: db.displayName(host),
-      endpoint: '${db.kind.label} · ${db.summary}',
+      // A database file is on its host; the rest are reached through one.
+      endpoint: compact
+          ? '${db.kind.label} · ${db.summary}'
+          : db.kind == DbKind.sqlite
+          ? '${db.kind.label} · on ${db.hostName(host)}'
+          : '${db.kind.label} · $from',
       status:
-          '${db.direct ? 'from $thisMachine' : 'via ${db.hostName(host)}'}'
+          '$from'
           '${lastUsed == null ? '' : ' · last used ${sinceLabel(now ?? DateTime.now(), lastUsed)}'}',
       verb: 'open',
       onOpen: onOpen,
@@ -344,23 +387,34 @@ class HomeRow extends StatelessWidget {
   factory HomeRow.local({
     required List<LiveSession> sessions,
     required VoidCallback onOpen,
-    String title = 'Local shell',
+    String title = 'This machine',
     String idle = 'A shell on this machine',
     VoidCallback? onResume,
     VoidCallback? onAgent,
-  }) => HomeRow._(
-    style: HomeRowStyle.shell,
-    title: title,
-    endpoint: idle,
-    status: sessions.isEmpty ? '' : '${sessions.length} open',
-    live: sessions.isNotEmpty,
-    verb: 'open',
-    onOpen: onOpen,
-    menu: [
-      if (onAgent != null) ('Agent mode', onAgent),
-      if (onResume != null) ('Resume session…', onResume),
-    ],
-  );
+    bool card = false,
+    (String, Color?)? standing,
+  }) {
+    final open = sessions.isEmpty ? '' : '${sessions.length} open';
+    return HomeRow._(
+      style: card ? HomeRowStyle.card : HomeRowStyle.shell,
+      title: title,
+      endpoint: idle,
+      status: standing?.$1 ?? open,
+      statusColor: standing?.$2,
+      running: standing == null && sessions.isNotEmpty,
+      live: card || sessions.isNotEmpty,
+      verb: card ? 'Open' : 'open',
+      onOpen: onOpen,
+      onButton: onOpen,
+      onAgentMode: onAgent,
+      environment: card ? HostEnvironment.dev : null,
+      environmentBadge: card ? 'LOCAL' : null,
+      menu: [
+        if (onAgent != null) ('Agent mode', onAgent),
+        if (onResume != null) ('Resume session…', onResume),
+      ],
+    );
+  }
 
   final HomeRowStyle style;
   final String title;
@@ -382,6 +436,16 @@ class HomeRow extends StatelessWidget {
 
   /// Something of it is running.
   final bool live;
+
+  /// A machine card's own: the status's ink, its faded band, its badge and
+  /// its mark.
+  final Color? statusColor;
+
+  /// With no [statusColor], the status is in the green of a session up.
+  final bool running;
+  final bool dimmed;
+  final String? environmentBadge;
+  final int? glyph;
   final List<(String, VoidCallback)> menu;
 
   @override
@@ -421,10 +485,11 @@ class HomeRow extends StatelessWidget {
       overflow: TextOverflow.ellipsis,
       style: small.copyWith(color: p.dim),
     );
+    final ink = statusColor ?? (running ? p.green : null);
     final how = Row(
       children: [
-        if (live) ...[
-          Icon(Icons.circle, size: 8, color: p.green),
+        if (ink != null) ...[
+          Icon(Icons.circle, size: 8, color: ink),
           const SizedBox(width: 6),
         ],
         Expanded(
@@ -432,14 +497,86 @@ class HomeRow extends StatelessWidget {
             status,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: small.copyWith(color: live ? p.green : p.dim),
+            style: small.copyWith(color: ink ?? p.dim),
           ),
         ),
       ],
     );
 
     final env = _cardColor(spaceColour, environment, p);
+    // A phone's way to the same menu as the ⋮'s, and a right-click's.
+    final longPress = menu.isEmpty
+        ? null
+        : () {
+            final box = context.findRenderObject() as RenderBox;
+            showActionsAt(
+              context,
+              box.localToGlobal(box.size.center(Offset.zero)),
+              entries(),
+            );
+          };
+    // The ⋮'s menu, which a right-click opens too, at the pointer.
+    final secondary = menu.isEmpty
+        ? null
+        : rightClick((at) => showActionsAt(context, at, entries()));
+
+    if (style == HomeRowStyle.card) {
+      return TuiMachineCard(
+        name: title,
+        detail: endpoint,
+        status: status,
+        statusColor: ink,
+        band: env,
+        dimmed: dimmed,
+        badge: environmentBadge,
+        live: live,
+        glyph: glyph,
+        glyphFont: nerdFontFamily,
+        verb: verb,
+        onVerb: onButton,
+        onAgentMode: onAgentMode,
+        menu: entries(),
+        onTap: onOpen,
+        onLongPress: longPress,
+        onSecondaryTapUp: secondary,
+      );
+    }
+    if (style == HomeRowStyle.open) {
+      final card = connection!;
+      return TuiOpenRow(
+        icon: Icons.storage_outlined,
+        title: title,
+        detail: endpoint,
+        mark: card.envLabel?.toUpperCase(),
+        markColor: card.envColor,
+        note: card.safety,
+        menu: more,
+        onTap: onOpen,
+        onLongPress: longPress,
+        onSecondaryTapUp: secondary,
+      );
+    }
+
+    if (style == HomeRowStyle.shell) {
+      return HostsLink(
+        icon: Icons.terminal,
+        title: title,
+        subtitle: endpoint,
+        trailing: status.isEmpty ? null : status,
+        live: running,
+        // Not its title: a distro's name is the user's.
+        logName: 'row',
+        menu: more,
+        onTap: onOpen,
+        onLongPress: longPress,
+        onSecondaryTapUp: secondary,
+      );
+    }
+
     final Widget body = switch (style) {
+      HomeRowStyle.card ||
+      HomeRowStyle.open ||
+      HomeRowStyle.shell => const SizedBox.shrink(),
       HomeRowStyle.database => Padding(
         padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
         child: Row(
@@ -462,92 +599,6 @@ class HomeRow extends StatelessWidget {
             ?more,
           ],
         ),
-      ),
-      HomeRowStyle.card => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            padding: const EdgeInsets.fromLTRB(14, 12, 8, 8),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [env, Color.lerp(env, p.panel, 0.55)!],
-              ),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                badge!,
-                const Spacer(),
-                if (environment case final environment?)
-                  Container(
-                    margin: const EdgeInsets.only(top: 6),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: p.panel,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      environment.name.toUpperCase(),
-                      style: small.copyWith(
-                        color: p.text,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ?more,
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                name,
-                const SizedBox(height: 2),
-                where,
-                const SizedBox(height: 8),
-                how,
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Semantics(
-                        container: true,
-                        child: TuiButton(
-                          key: const ValueKey('host-connect'),
-                          label: verb,
-                          logName: verb,
-                          centered: true,
-                          onPressed: onButton,
-                        ),
-                      ),
-                    ),
-                    if (onAgentMode != null) ...[
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Semantics(
-                          container: true,
-                          child: TuiButton(
-                            key: const ValueKey('host-agent'),
-                            label: 'Agent mode',
-                            logName: 'Agent mode',
-                            variant: TuiButtonVariant.secondary,
-                            centered: true,
-                            onPressed: onAgentMode,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
       ),
       HomeRowStyle.line => DecoratedBox(
         decoration: BoxDecoration(
@@ -584,22 +635,6 @@ class HomeRow extends StatelessWidget {
           ),
         ),
       ),
-      HomeRowStyle.shell => Padding(
-        padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
-        child: Row(
-          children: [
-            Icon(Icons.terminal, size: 20, color: p.accent),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [name, where, if (status.isNotEmpty) how],
-              ),
-            ),
-            ?more,
-          ],
-        ),
-      ),
     };
 
     final radius = BorderRadius.circular(10);
@@ -607,33 +642,17 @@ class HomeRow extends StatelessWidget {
     // into the grid line's node, a tablet's whole width, and a tap at that
     // node's centre, where Maestro and a screen reader tap, landed beside
     // the card and opened nothing.
-    return Padding(
-      padding: EdgeInsets.only(bottom: style == HomeRowStyle.shell ? 8 : 0),
-      child: Semantics(
-        container: true,
-        child: Material(
-          color: p.surface,
-          borderRadius: radius,
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onOpen,
-            // A phone's way to the same menu as the ⋮'s, and a right-click's.
-            onLongPress: menu.isEmpty
-                ? null
-                : () {
-                    final box = context.findRenderObject() as RenderBox;
-                    showActionsAt(
-                      context,
-                      box.localToGlobal(box.size.center(Offset.zero)),
-                      entries(),
-                    );
-                  },
-            // The ⋮'s menu, which a right-click opens too, at the pointer.
-            onSecondaryTapUp: menu.isEmpty
-                ? null
-                : rightClick((at) => showActionsAt(context, at, entries())),
-            child: body,
-          ),
+    return Semantics(
+      container: true,
+      child: Material(
+        color: p.surface,
+        borderRadius: radius,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onOpen,
+          onLongPress: longPress,
+          onSecondaryTapUp: secondary,
+          child: body,
         ),
       ),
     );

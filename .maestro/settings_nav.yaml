@@ -12,7 +12,7 @@ appId: cloud.brata.terminal
 - launchApp:
     clearState: false
 - extendedWaitUntil:
-    visible: "(?is).*([0-9]+ hosts? · [0-9]+ connected|agents on your servers).*"
+    visible: "(?is).*([0-9]+ machines?|agents on your servers).*"
     timeout: 15000
 
 # 1: the list, and a section from it
@@ -65,7 +65,7 @@ appId: cloud.brata.terminal
 # And from the list it leaves Settings: Home, with its Text size control.
 - back
 - extendedWaitUntil:
-    visible: "(?is).*([0-9]+ hosts? · [0-9]+ connected|agents on your servers).*"
+    visible: "(?is).*([0-9]+ machines?|agents on your servers).*"
     timeout: 10000
 - assertNotVisible: "Search settings"
 
@@ -111,5 +111,5 @@ appId: cloud.brata.terminal
 - back
 - back
 - extendedWaitUntil:
-    visible: "(?is).*([0-9]+ hosts? · [0-9]+ connected|agents on your servers).*"
+    visible: "(?is).*([0-9]+ machines?|agents on your servers).*"
     timeout: 10000

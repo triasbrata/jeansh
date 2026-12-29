@@ -40,6 +40,7 @@ class TuiButton extends StatefulWidget {
     this.prefix,
     this.leading,
     this.logName,
+    this.focusable = false,
     this.centered = false,
     this.icon,
     this.selected,
@@ -54,6 +55,10 @@ class TuiButton extends StatefulWidget {
   /// built from a host, a file or a session passes one, or is logged as a
   /// plain button.
   final String? logName;
+
+  /// Jeansh: reached with Tab and worked with Enter or Space. Off unless a
+  /// screen asks: a button that took focus would take it from a terminal too.
+  final bool focusable;
   final VoidCallback? onPressed;
   final TuiButtonVariant variant;
   final TuiButtonSize size;
@@ -76,6 +81,7 @@ class TuiButton extends StatefulWidget {
 class _TuiButtonState extends State<TuiButton> {
   bool _hover = false;
   bool _pressed = false;
+  bool _focused = false;
 
   @override
   Widget build(BuildContext context) {
@@ -118,7 +124,7 @@ class _TuiButtonState extends State<TuiButton> {
       height: 1.2,
     );
 
-    return Semantics(
+    final button = Semantics(
       container: true,
       button: true,
       enabled: enabled,
@@ -140,7 +146,9 @@ class _TuiButtonState extends State<TuiButton> {
               duration: const Duration(milliseconds: 80),
               decoration: BoxDecoration(
                 color: bg,
-                border: Border.all(color: colors.border),
+                border: Border.all(
+                  color: _focused ? p.text : colors.border,
+                ),
                 borderRadius: TermulButtons.radius,
               ),
               child: widget.icon != null
@@ -192,6 +200,20 @@ class _TuiButtonState extends State<TuiButton> {
           ),
         ),
       ),
+    );
+    if (!widget.focusable) return button;
+    return FocusableActionDetector(
+      enabled: enabled,
+      actions: {
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            onPressed?.call();
+            return null;
+          },
+        ),
+      },
+      onShowFocusHighlight: (focused) => setState(() => _focused = focused),
+      child: button,
     );
   }
 }

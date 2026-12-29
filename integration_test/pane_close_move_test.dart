@@ -232,9 +232,9 @@ Future<void> _launch(WidgetTester tester) async {
 Future<void> _shell(WidgetTester tester, {bool tmux = true}) async {
   await _launch(tester);
   await localTmux.choose(on: tmux);
-  await tester.ensureVisible(_homeCard('Local shell'));
+  await tester.ensureVisible(_homeCard('This machine'));
   await tester.pump();
-  await tester.tap(_homeCard('Local shell'));
+  await tester.tap(_homeCard('This machine'));
   await _until(
     tester,
     () => _terminals().any(
@@ -1000,11 +1000,11 @@ Future<void> _makeMine() async {
 bool _anyTerminalSays(String text) =>
     _terminals().any((t) => _text(t).any((l) => l.contains(text)));
 
-/// A right-click on the Local shell row, and its Resume session… item.
+/// A right-click on This machine's row or card, and its Resume session… item.
 Future<void> _resume(WidgetTester tester) async {
-  await tester.ensureVisible(_homeCard('Local shell'));
+  await tester.ensureVisible(_homeCard('This machine'));
   await tester.pump();
-  await _click(tester, tester.getCenter(_homeCard('Local shell')), button: 3);
+  await _click(tester, tester.getCenter(_homeCard('This machine')), button: 3);
   await _click(tester, await _menuItem(tester, 'Resume session…'));
 }
 
@@ -1105,12 +1105,12 @@ Future<void> _h3(WidgetTester tester) async {
   await _click(tester, tester.getCenter(find.byTooltip('Home').first));
   await _until(
     tester,
-    () => _homeCard('Local shell').evaluate().isNotEmpty,
+    () => _homeCard('This machine').evaluate().isNotEmpty,
     'Home',
   );
-  await tester.ensureVisible(_homeCard('Local shell'));
+  await tester.ensureVisible(_homeCard('This machine'));
   await tester.pump();
-  await _click(tester, tester.getCenter(_homeCard('Local shell')));
+  await _click(tester, tester.getCenter(_homeCard('This machine')));
   await _until(
     tester,
     () => _tabCloses.evaluate().length == 2,

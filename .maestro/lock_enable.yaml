@@ -52,5 +52,5 @@ appId: cloud.brata.terminal
 - extendedWaitUntil:
     visible: "Locked"
     timeout: 20000
-- assertNotVisible: "(?is).*([0-9]+ hosts? · [0-9]+ connected|agents on your servers).*"
+- assertNotVisible: "(?is).*([0-9]+ machines?|agents on your servers).*"
 - takeScreenshot: lock_locked

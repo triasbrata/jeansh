@@ -419,7 +419,11 @@ class TuiMenuButton<T> extends StatelessWidget {
     this.icon = '⋮',
     this.enabled = true,
     this.onPressed,
+    this.ink,
   });
+
+  /// Jeansh: the glyph's colour where it stands on a fill; the text's else.
+  final Color? ink;
 
   /// Jeansh: what a tap does instead of the popup, such as a phone's sheet.
   final VoidCallback? onPressed;
@@ -464,7 +468,7 @@ class TuiMenuButton<T> extends StatelessWidget {
                       fontFamily: TermulFonts.ui,
                       fontSize: 16,
                       height: 1,
-                      color: enabled ? p.text : p.dim,
+                      color: enabled ? ink ?? p.text : p.dim,
                     ),
                   ),
                 ),
