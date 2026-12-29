@@ -191,6 +191,21 @@ void main() {
     expect(host.looked, 0);
   });
 
+  testWidgets('Try again shows a terminal made meanwhile, not a second one', (
+    tester,
+  ) async {
+    final host = _Host()..makes.add(_ending);
+    await _dock(tester, host);
+
+    host.sessions.add('ade_blur_svc_1');
+    await tester.tap(_again);
+    await _frames(tester);
+
+    expect(host.made, 1);
+    expect(find.byType(TerminalView), findsOneWidget);
+    expect(find.text(tmuxStuck), findsNothing);
+  });
+
   testWidgets(
     'a server that was cleared gets its terminal, with nothing said',
     (tester) async {
