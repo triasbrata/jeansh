@@ -9,7 +9,6 @@ import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
-import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tab_groups.dart';
 import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
@@ -189,15 +188,31 @@ void main() {
       expect(moveSlot(slots, 0, 2), ['b', 'c', 'a', 'd']);
     });
 
-    test('the position is saved and read back, Top when nothing is', () async {
-      final setting = TabPositionSetting();
-      await setting.load();
-      expect(setting.value, TabPosition.top);
-      await setting.choose(TabPosition.right);
-      final again = TabPositionSetting();
-      await again.load();
-      expect(again.value, TabPosition.right);
-    });
+    test(
+      'the layout is saved and read back, a saved side as Vertical',
+      () async {
+        for (final (saved, layout) in const [
+          (null, TabLayout.horizontal),
+          ('top', TabLayout.horizontal),
+          ('left', TabLayout.vertical),
+          ('right', TabLayout.vertical),
+          ('vertical', TabLayout.vertical),
+          ('horizontal', TabLayout.horizontal),
+        ]) {
+          SharedPreferences.setMockInitialValues({
+            'sshbox.tabs.position': ?saved,
+          });
+          final setting = TabLayoutSetting();
+          await setting.load();
+          expect(setting.value, layout, reason: '$saved');
+        }
+        final setting = TabLayoutSetting();
+        await setting.choose(TabLayout.vertical);
+        final again = TabLayoutSetting();
+        await again.load();
+        expect(again.value, TabLayout.vertical);
+      },
+    );
 
     test('the order and the side width are saved with the tabs, and come '
         'back', () async {
@@ -461,33 +476,6 @@ void main() {
     });
   });
 
-  testWidgets('Settings offers Top, Left and Right, and saves the pick', (
-    tester,
-  ) async {
-    await tester.binding.setSurfaceSize(const Size(1000, 3000));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    tabPosition.value = TabPosition.top;
-    await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'tabs')));
-    await tester.pumpAndSettle();
-    for (
-      var i = 0;
-      i < 12 && find.bySemanticsLabel('Left').evaluate().isEmpty;
-      i++
-    ) {
-      await tester.drag(find.byType(ListView).first, const Offset(0, -800));
-      await tester.pumpAndSettle();
-    }
-    expect(find.bySemanticsLabel('Left'), findsOneWidget);
-    await tester.tap(find.bySemanticsLabel('Right'));
-    await tester.pump();
-    expect(tabPosition.value, TabPosition.right);
-    await tester.tap(find.bySemanticsLabel('Top').first);
-    await tester.pump();
-    expect(tabPosition.value, TabPosition.top);
-    final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getString('sshbox.tabs.position'), 'top');
-  });
-
   group('the shell', () {
     late SessionManager manager;
 
@@ -495,10 +483,8 @@ void main() {
       manager = SessionManager();
       await _open(manager, 'one');
       await _open(manager, 'two');
-      tabPosition.value = TabPosition.top;
     });
     tearDown(() async {
-      tabPosition.value = TabPosition.top;
       await manager.retire();
     });
 
@@ -518,81 +504,6 @@ void main() {
       );
       await tester.pumpAndSettle();
     }
-
-    testWidgets('Top lays the strip along the top; Left and Right down '
-        'the side, at the saved width', (tester) async {
-      await pumpShell(tester, const Size(1200, 800));
-      var strip = tester.getRect(find.byType(TabStrip));
-      expect(strip.top, 0);
-      expect(strip.width, 1200);
-
-      tabPosition.value = TabPosition.left;
-      await tester.pumpAndSettle();
-      strip = tester.getRect(find.byType(TabStrip));
-      expect(strip.left, 0);
-      expect(strip.width, 200);
-      expect(strip.height, greaterThan(500));
-
-      tabPosition.value = TabPosition.right;
-      await tester.pumpAndSettle();
-      strip = tester.getRect(find.byType(TabStrip));
-      expect(strip.right, 1200);
-      expect(strip.width, 200);
-    });
-
-    testWidgets('a phone-width window keeps the tabs on top whatever is '
-        'chosen', (tester) async {
-      tabPosition.value = TabPosition.left;
-      await pumpShell(tester, const Size(420, 800));
-      final strip = tester.getRect(find.byType(TabStrip));
-      expect(strip.width, 420);
-      expect(strip.height, lessThan(60));
-    });
-
-    testWidgets('a drag on the handle sets the width, kept with the window, '
-        'and keeps to its limits', (tester) async {
-      tabPosition.value = TabPosition.left;
-      await pumpShell(tester, const Size(1200, 800));
-      final handle = find.byKey(const ValueKey('tab-strip-handle'));
-      await tester.drag(handle, const Offset(80, 0));
-      await tester.pumpAndSettle();
-      expect(tester.getRect(find.byType(TabStrip)).width, 280);
-      expect(manager.sideWidth, 280);
-
-      await tester.drag(handle, const Offset(-900, 0));
-      await tester.pumpAndSettle();
-      expect(tester.getRect(find.byType(TabStrip)).width, 56);
-      // Narrow: icons alone.
-      expect(find.text('one'), findsNothing);
-
-      // On the right the same drag, the other way.
-      tabPosition.value = TabPosition.right;
-      manager.setSideWidth(200);
-      await tester.pumpAndSettle();
-      await tester.drag(handle, const Offset(-60, 0));
-      await tester.pumpAndSettle();
-      expect(manager.sideWidth, 260);
-    });
-
-    testWidgets('a real mouse that jumps in one step, or grabs the divider off '
-        'its centre, still sets the width', (tester) async {
-      tabPosition.value = TabPosition.left;
-      await pumpShell(tester, const Size(1200, 800));
-      final handle = tester.getRect(
-        find.byKey(const ValueKey('tab-strip-handle')),
-      );
-      expect(handle.width, greaterThanOrEqualTo(10));
-      // Grabbed at its inner edge, moved once, as xdotool does.
-      final gesture = await tester.startGesture(
-        Offset(handle.left + 1, 300),
-        kind: PointerDeviceKind.mouse,
-      );
-      await gesture.moveTo(Offset(handle.left + 1 + 120, 300));
-      await gesture.up();
-      await tester.pumpAndSettle();
-      expect(tester.getRect(find.byType(TabStrip)).width, 320);
-      expect(manager.sideWidth, 320);
-    });
 
     testWidgets('a press and a small wobble on a tab leaves nothing held: '
         'the next tap selects the tab it lands on', (tester) async {
@@ -640,8 +551,7 @@ void main() {
       }
     });
 
-    testWidgets('dragging a tab in the shell saves the order, and moving the '
-        'strip to a side keeps it', (tester) async {
+    testWidgets('dragging a tab in the shell saves the order', (tester) async {
       await pumpShell(tester, const Size(1200, 800));
       expect(manager.tabOrder, isEmpty);
       await _drag(tester, 'one', 'two', past: 40);
@@ -650,13 +560,6 @@ void main() {
       expect(
         tester.getTopLeft(find.text('two')).dx,
         lessThan(tester.getTopLeft(find.text('one')).dx),
-      );
-
-      tabPosition.value = TabPosition.left;
-      await tester.pumpAndSettle();
-      expect(
-        tester.getTopLeft(find.text('two')).dy,
-        lessThan(tester.getTopLeft(find.text('one')).dy),
       );
     });
   });

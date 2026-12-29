@@ -37,7 +37,7 @@ import 'package:sshbox/src/ui/termul/tui_dialog.dart' show TuiDialog;
 import 'package:sshbox/src/ui/termul/tui_sheet.dart' show TuiSheetOption;
 import 'package:sshbox/src/ui/termul/tui_split.dart' show TuiTabGroupChip;
 import 'package:sshbox/src/ui/termul/tui_toast.dart' show TuiToastCard;
-import 'package:sshbox/src/ui/tab_order.dart' show TabPosition, tabPosition;
+import 'package:sshbox/src/ui/tab_order.dart' show TabLayout, tabLayout;
 import 'package:sshbox/src/ui/text_size.dart' show uiTextSize;
 
 import 'shell_finders.dart';
@@ -2833,15 +2833,15 @@ Future<void> _mvGroup(WidgetTester tester) async {
 // F10 in a terminal.
 
 /// A window's two: B's Maximize, Minimize, restore and Close act on B alone,
-/// with the tabs along the top or, with [side], down the left.
+/// with the tabs along the top or, with [side], in the sidebar.
 Future<void> _wButtons(WidgetTester tester, {required bool side}) async {
   if (side) {
-    await tabPosition.choose(TabPosition.left);
+    await tabLayout.choose(TabLayout.vertical);
     await tester.pump(const Duration(seconds: 1));
   }
   final ids = await _windowsAre(tester, 1);
   await _newWindow(tester, ids[0], 2);
-  _trace('wbuttons: tabs ${tabPosition.value.name}, two windows');
+  _trace('wbuttons: tabs ${tabLayout.value.name}, two windows');
   await _wMinMax(tester);
 }
 
@@ -3112,19 +3112,16 @@ Future<void> _wAlt(WidgetTester tester) async {
   await press('alt+f', 'GOT:F:Alt');
 }
 
-// ---- macOS, tabs on the left (#401 2.2): the red, yellow and green buttons
-// are not covered by the list, and dragging the band above the list moves the
-// window while dragging a tab does not.
+// ---- macOS, tabs in the sidebar (#401 2.2, #1006): the red, yellow and green
+// buttons are not covered by it, and dragging the band beside them moves the
+// window while dragging a tab's row does not.
 
 Future<void> _mButtons(WidgetTester tester) async {
-  await tabPosition.choose(TabPosition.left);
+  await tabLayout.choose(TabLayout.vertical);
   await tester.pump(const Duration(seconds: 1));
   final ids = await _windowsAre(tester, 1);
-  // The side list is for a window without the sidebar, under 720 wide.
-  await _xdo(['windowsize', ids[0], '700', '700']);
-  await tester.pump(const Duration(seconds: 1));
   final a = _views().single;
-  // A shell tab, so the list has something in it to drag.
+  // A shell tab, so the sidebar has a row of one to drag.
   await _click(tester, ids[0], a, await _cardIn(tester, a, 'the card'));
   await _until(tester, () => _mcTabs(a).length == 1, 'a shell tab');
   await tester.pump(const Duration(seconds: 2));
@@ -3137,7 +3134,7 @@ Future<void> _mButtons(WidgetTester tester) async {
   _trace('mbuttons: window $rect, buttons $lights');
   expect(lights.length, 3, reason: 'the three buttons: $lights');
 
-  // Nothing the list draws sits under a button: every text, icon and tooltip
+  // Nothing the window draws sits under a button: every text, icon and tooltip
   // of the window, against each button's rectangle, in the window's points.
   final ratio = 1.0;
   final drawn = <String, Rect>{};
@@ -3168,10 +3165,9 @@ Future<void> _mButtons(WidgetTester tester) async {
     });
   }
   _trace('mbuttons: ${drawn.length} drawn things, covered: $covered');
-  expect(covered, isEmpty, reason: 'the list is under a button: $covered');
+  expect(covered, isEmpty, reason: 'something is under a button: $covered');
 
-  // Dragging the band above the list, to the right of the buttons, moves the
-  // window.
+  // Dragging the band to the right of the buttons moves the window.
   final last = lights.last;
   final bandX = last[0] + last[2] + 14, bandY = last[1] + last[3] / 2;
   await macDrag(bandX, bandY, bandX + 90, bandY + 60);
@@ -3182,7 +3178,7 @@ Future<void> _mButtons(WidgetTester tester) async {
   expect(moved[1] - frame[1], greaterThan(10), reason: 'y: $moved');
   expect(moved[2], frame[2], reason: 'the size changed');
 
-  // A drag that starts on a tab moves no window.
+  // A drag that starts on a tab's row moves no window.
   final chip = await _first(tester, _tabClose, a, 'a tab');
   final box = chip.renderObject! as RenderBox;
   final at = box.localToGlobal(box.size.center(Offset.zero));

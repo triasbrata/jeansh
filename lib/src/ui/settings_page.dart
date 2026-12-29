@@ -47,6 +47,7 @@ import 'settings_index.dart';
 import 'settings_profiles.dart';
 import 'settings_rows.dart';
 import 'dictation_ui.dart';
+import 'termul/tui_layout_card.dart';
 import 'termul/tui_side_list.dart';
 import 'terminal_page.dart' show openUrl;
 import 'update_dialog.dart';
@@ -2976,46 +2977,112 @@ class _LinkModifierTile extends StatelessWidget {
   }
 }
 
-/// Where the tab strip sits: along the top, or down either side.
+/// The two layouts as pictures, a tap on one picking it too.
+class _TabLayouts extends StatelessWidget {
+  const _TabLayouts();
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: tabLayout,
+    builder: (context, layout, _) {
+      Widget card(TabLayout one, String title, String detail) => TuiLayoutCard(
+        title: title,
+        detail: detail,
+        sideList: one == TabLayout.vertical,
+        selected: layout == one,
+        onTap: () => tabLayout.choose(one),
+      );
+      final cards = [
+        card(
+          TabLayout.horizontal,
+          'Horizontal',
+          'Tabs along the top of the card',
+        ),
+        card(
+          TabLayout.vertical,
+          'Vertical',
+          'Tabs listed in the sidebar, no top strip',
+        ),
+      ];
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // The hairline between the control and its two pictures.
+          const TuiDivider(),
+          const SizedBox(height: 14),
+          LayoutBuilder(
+            builder: (context, room) => room.maxWidth < 420
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [cards[0], const SizedBox(height: 10), cards[1]],
+                  )
+                : Row(
+                    children: [
+                      Expanded(child: cards[0]),
+                      const SizedBox(width: 12),
+                      Expanded(child: cards[1]),
+                    ],
+                  ),
+          ),
+          const _Note(
+            'With the sidebar hidden, in a window too narrow for one and on '
+            'a phone, the tabs stay on top, or in the phone’s bar, whichever '
+            'is picked.',
+          ),
+        ],
+      );
+    },
+  );
+}
+
+/// How a window lists its open tabs, and what Duplicate tab does.
 class _TabsSection extends StatelessWidget {
   const _TabsSection();
 
   @override
   Widget build(BuildContext context) {
+    final mac = defaultTargetPlatform == TargetPlatform.macOS;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SettingAnchor(
           id: 'tabs.position',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const _Label('Tab position'),
-              ValueListenableBuilder(
-                valueListenable: tabPosition,
-                builder: (context, position, _) => TuiSelect<TabPosition>(
-                  options: const [
-                    (TabPosition.top, 'Top'),
-                    (TabPosition.left, 'Left'),
-                    (TabPosition.right, 'Right'),
-                  ],
-                  value: position,
-                  onChanged: tabPosition.choose,
-                ),
+          child: ValueListenableBuilder(
+            valueListenable: tabLayout,
+            builder: (context, layout, _) => SettingRow(
+              title: 'Tab layout',
+              subtitle: 'Horizontal or vertical',
+              control: SegmentedChoice<TabLayout>(
+                options: const [
+                  (
+                    value: TabLayout.horizontal,
+                    label: 'Horizontal',
+                    icon: null,
+                    color: null,
+                  ),
+                  (
+                    value: TabLayout.vertical,
+                    label: 'Vertical',
+                    icon: null,
+                    color: null,
+                  ),
+                ],
+                value: layout,
+                onChanged: tabLayout.choose,
               ),
-              const _Note(
-                'With the sidebar showing, in a window 720 wide or more, the '
-                'tabs stay along the top and the sidebar lists the open ones, '
-                'whatever is picked here. In a narrower window, Left and '
-                'Right list the tabs down the side, where a drag on the '
-                'divider sets the width; under 600 wide they stay on top, or '
-                'in a phone’s bar. Drag a tab to put it where you want it. '
-                'An Agent mode window follows it at any width: Left or Right '
-                'puts its agents in the left column under the workspaces.',
-              ),
-            ],
+              below: const _TabLayouts(),
+            ),
           ),
         ),
+        // ⌘B is a desktop's, and so is a pointer at the window's edge.
+        if (isDesktop)
+          SettingRow(
+            title: 'Hide the sidebar',
+            subtitle:
+                'The card fills the window. Move the pointer to the left '
+                'edge to bring it back.',
+            control: TuiBadge(label: mac ? '⌘B' : 'Ctrl+Shift+B'),
+          ),
         SettingAnchor(
           id: 'tabs.duplicate',
           child: Column(

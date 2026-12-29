@@ -21,6 +21,7 @@ import 'followed_shell.dart';
 import 'menu_sheet.dart';
 import 'home_store.dart';
 import 'no_workspace.dart';
+import 'open_tabs.dart';
 import 'phone_tabs.dart' show showTabSheet;
 import 'shell_scope.dart';
 import 'sidebar_row.dart';
@@ -40,15 +41,19 @@ class HomeMode extends StatelessWidget {
     required this.onOpenAgent,
     this.onOpenTerminal,
     this.phone = false,
+    this.listsTabs = false,
     this.databases,
   });
 
   /// On a phone, whose Home lists the Home page and the open tabs too.
   final bool phone;
 
+  /// The sidebar's rows are the window's tabs, the strip showing none.
+  final bool listsTabs;
+
   /// The open databases, under the workspace; null on a phone, which has a
   /// Database screen.
-  final Widget? databases;
+  final Widget Function(BuildContext context, SidebarTabs? open)? databases;
 
   final SessionManager sessions;
   final TabsShellController tabs;
@@ -68,7 +73,8 @@ class HomeMode extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final text = Theme.of(context).textTheme;
-    final all = shellTabs(sessions);
+    final open = listsTabs ? SidebarTabs(sessions, tabs) : null;
+    final all = open?.all ?? shellTabs(sessions);
     final host = noHosts ? null : store.host;
     // The sidebar host's shells are under Terminals, whatever folder each is
     // in; another host's are in the strip, or on a phone under Open tabs.
@@ -84,84 +90,100 @@ class HomeMode extends StatelessWidget {
       for (final tab in all)
         if (tab.listed && !listed.contains(tab.id)) tab,
     ];
+    // Listing the tabs, a shell attached to a session of a project's
+    // Terminals has that row for its own.
+    final inProjects = {
+      if (open != null && store.workspace != null && store.connected)
+        for (final project in store.unfolded)
+          for (final terminal in store.terminalsOf(project)) terminal.session,
+    };
     final rows = [
       for (final (tab, session) in shells)
-        _held(
-          context,
-          tab,
-          _ShellRow(
-            key: ValueKey(tab.id),
-            tab: tab,
-            shell: session,
-            onClose: () => tabs.close(tab.id),
+        if (!inProjects.contains(session.tmuxName))
+          _held(
+            context,
+            tab,
+            _ShellRow(
+              key: ValueKey(tab.id),
+              tab: tab,
+              shell: session,
+              open: open,
+              onClose: () => tabs.close(tab.id),
+            ),
+          ),
+    ];
+    for (final (tab, session) in shells) {
+      if (!inProjects.contains(session.tmuxName)) open?.row(tab.id);
+    }
+    final children = [
+      if (noHosts) ...[
+        const SidebarRow(
+          label: 'No workspace',
+          icon: Icons.layers_outlined,
+          bold: true,
+        ),
+        NoWorkspace(store: store, onAddHost: onAddHost, inList: true),
+      ],
+      if (host != null)
+        HostHeader(
+          store: store,
+          extra: (context) => _hostEntries(context, host),
+        ),
+      if (phone)
+        SidebarRow(
+          label: 'Home',
+          icon: Icons.home_outlined,
+          logName: 'Home',
+          selected: all.every((tab) => !tab.active),
+          onTap: () => sessions.select(null),
+        ),
+      // A host's shells are listed here even with no workspace: a phone's
+      // above the way to make one, the sidebar's under it.
+      if (!phone && host != null)
+        ..._workspace(context, host, rows, shells, open),
+      if (store.workspace == null && rows.isNotEmpty) ...[
+        const SidebarSection('Terminals'),
+        ...rows,
+      ],
+      if (phone && host != null)
+        ..._workspace(context, host, rows, shells, open),
+      ?databases?.call(context, open),
+      if (phone && others.isNotEmpty) ...[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 14, 8, 4),
+          child: Text(
+            'Open tabs',
+            style: text.bodySmall!.copyWith(
+              color: p.muted,
+              fontWeight: FontWeight.w700,
+            ),
           ),
         ),
+        for (final tab in others)
+          _held(
+            context,
+            tab,
+            SidebarRow(
+              key: ValueKey(tab.id),
+              label: tab.label,
+              icon: tab.icon,
+              logName: 'Open tab',
+              selected: tab.active,
+              onTap: tab.select,
+              trailing: SidebarAction(
+                icon: Icons.close,
+                tooltip: 'Close ${tab.label}',
+                logName: 'Close tab',
+                onPressed: () => tabs.close(tab.id),
+              ),
+            ),
+          ),
+      ],
     ];
+    // After the rows, which say what they stand for; above them all.
     return ListView(
       padding: const EdgeInsets.only(top: 8),
-      children: [
-        if (noHosts) ...[
-          const SidebarRow(
-            label: 'No workspace',
-            icon: Icons.layers_outlined,
-            bold: true,
-          ),
-          NoWorkspace(store: store, onAddHost: onAddHost, inList: true),
-        ],
-        if (host != null)
-          HostHeader(
-            store: store,
-            extra: (context) => _hostEntries(context, host),
-          ),
-        if (phone)
-          SidebarRow(
-            label: 'Home',
-            icon: Icons.home_outlined,
-            logName: 'Home',
-            selected: all.every((tab) => !tab.active),
-            onTap: () => sessions.select(null),
-          ),
-        // A host's shells are listed here even with no workspace: a phone's
-        // above the way to make one, the sidebar's under it.
-        if (!phone && host != null) ..._workspace(context, host, rows, shells),
-        if (store.workspace == null && rows.isNotEmpty) ...[
-          const SidebarSection('Terminals'),
-          ...rows,
-        ],
-        if (phone && host != null) ..._workspace(context, host, rows, shells),
-        ?databases,
-        if (phone && others.isNotEmpty) ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 14, 8, 4),
-            child: Text(
-              'Open tabs',
-              style: text.bodySmall!.copyWith(
-                color: p.muted,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-          for (final tab in others)
-            _held(
-              context,
-              tab,
-              SidebarRow(
-                key: ValueKey(tab.id),
-                label: tab.label,
-                icon: tab.icon,
-                logName: 'Open tab',
-                selected: tab.active,
-                onTap: tab.select,
-                trailing: SidebarAction(
-                  icon: Icons.close,
-                  tooltip: 'Close ${tab.label}',
-                  logName: 'Close tab',
-                  onPressed: () => tabs.close(tab.id),
-                ),
-              ),
-            ),
-        ],
-      ],
+      children: [?open?.section(), ...children],
     );
   }
 
@@ -235,6 +257,7 @@ class HomeMode extends StatelessWidget {
     HostProfile host,
     List<Widget> shells,
     List<(ShellTab, LiveSession)> openShells,
+    SidebarTabs? open,
   ) {
     final ws = store.workspace;
     if (ws == null) {
@@ -322,7 +345,7 @@ class HomeMode extends StatelessWidget {
                 ),
             ] else
               for (final tab in project.tabs)
-                _agent(context, host, ws, project, tab),
+                _agent(context, host, ws, project, tab, open),
             SidebarSection(
               'Terminals',
               of: project.name,
@@ -342,7 +365,15 @@ class HomeMode extends StatelessWidget {
                 _Line('No terminals yet', color: p.dim),
             if (!away)
               for (final terminal in store.terminalsOf(project))
-                _terminal(host, ws, project, terminal, shells: openShells),
+                _terminal(
+                  context,
+                  host,
+                  ws,
+                  project,
+                  terminal,
+                  shells: openShells,
+                  list: open,
+                ),
           ],
         ].map(dim).toList(),
       ),
@@ -517,8 +548,19 @@ class HomeMode extends StatelessWidget {
     Workspace ws,
     AgentProject project,
     AgentTab tab,
+    SidebarTabs? list,
   ) {
     final p = TermulThemeData.of(context).palette;
+    final views = [
+      for (final open in sessions.agentTabs)
+        if (open.hostId == host.id &&
+            open.workspaceId == ws.id &&
+            open.agentTabId == tab.id)
+          open,
+    ];
+    // The agent's own tab; a sub-agent's view has no row.
+    final mine = views.where((view) => !view.isSubAgent).firstOrNull;
+    final held = mine == null ? null : list?.row(agentTabId(mine));
     final status = store.statusOf(tab);
     final colour = switch (status) {
       HomeAgentStatus.working || HomeAgentStatus.running => p.green,
@@ -567,8 +609,10 @@ class HomeMode extends StatelessWidget {
           logName: 'Remove agent',
           destructive: true,
         ),
+        if (held != null) ...[const TuiMenuDivider(), ...list!.menu(held)],
       ]),
     );
+    final actions = held == null ? null : list!.actions(held);
     final showing = sessions.activeAgent;
     return GestureDetector(
       onSecondaryTapUp: (d) => menu(d.globalPosition),
@@ -580,12 +624,10 @@ class HomeMode extends StatelessWidget {
             showing?.hostId == host.id &&
             showing?.workspaceId == ws.id &&
             showing?.agentTabId == tab.id,
-        openMark: sessions.agentTabs.any(
-          (open) =>
-              open.hostId == host.id &&
-              open.workspaceId == ws.id &&
-              open.agentTabId == tab.id,
-        ),
+        openMark: list == null && views.isNotEmpty,
+        // A finger cannot point at a row, so its ✕ stays.
+        hoverActions: isDesktop ? actions : null,
+        trailing: isDesktop ? null : actions,
         subtitle: SidebarStatus(status.label, dot: colour),
         logName: 'Agent',
         onTap: open,
@@ -594,26 +636,34 @@ class HomeMode extends StatelessWidget {
   }
 
   /// A project's terminal; open as a tab where a shell of [shells] is
-  /// attached to its tmux session.
+  /// attached to its tmux session, and then, listing the tabs, its row.
   Widget _terminal(
+    BuildContext context,
     HostProfile host,
     Workspace ws,
     AgentProject project,
     TerminalTab terminal, {
     required List<(ShellTab, LiveSession)> shells,
+    required SidebarTabs? list,
   }) {
     final attached = [
       for (final (tab, session) in shells)
         if (session.tmuxName == terminal.session) tab,
     ];
-    return SidebarRow(
+    // A second shell on the one session has no row here: it is under Open.
+    final held = attached.isEmpty ? null : list?.row(attached.first.id);
+    final actions = held == null ? null : list!.actions(held);
+    final row = SidebarRow(
       label: terminal.label,
       icon: Icons.terminal,
       subtitle: SidebarStatus(project.path),
       logName: 'Terminal',
-      openMark: attached.isNotEmpty,
+      openMark: list == null && attached.isNotEmpty,
       selected: attached.any((tab) => tab.active),
+      hoverActions: isDesktop ? actions : null,
+      trailing: isDesktop ? null : actions,
       onTap: () {
+        if (held != null) return held.select();
         store.openProject(project.id);
         onOpenAgent(
           host,
@@ -625,6 +675,7 @@ class HomeMode extends StatelessWidget {
         );
       },
     );
+    return held == null ? row : _held(context, held, row);
   }
 
   Future<void> _newTerminal(
@@ -1158,11 +1209,15 @@ class _ShellRow extends StatefulWidget {
     required this.tab,
     required this.shell,
     required this.onClose,
+    this.open,
   });
 
   final ShellTab tab;
   final LiveSession shell;
   final VoidCallback onClose;
+
+  /// Set where this row is the tab, the strip showing none.
+  final SidebarTabs? open;
 
   @override
   State<_ShellRow> createState() => _ShellRowState();
@@ -1179,15 +1234,17 @@ class _ShellRowState extends State<_ShellRow> {
       icon: tab.icon,
       logName: 'Open tab',
       selected: tab.active,
-      openMark: true,
+      openMark: widget.open == null,
       onTap: tab.select,
       subtitle: _folder == null ? null : SidebarStatus(_folder!),
-      trailing: SidebarAction(
-        icon: Icons.close,
-        tooltip: 'Close ${tab.label}',
-        logName: 'Close tab',
-        onPressed: widget.onClose,
-      ),
+      trailing:
+          widget.open?.actions(tab) ??
+          SidebarAction(
+            icon: Icons.close,
+            tooltip: 'Close ${tab.label}',
+            logName: 'Close tab',
+            onPressed: widget.onClose,
+          ),
     );
     if (!widget.shell.isConnected) return row();
     return ShellFolder(

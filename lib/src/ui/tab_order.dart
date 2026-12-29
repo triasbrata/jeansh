@@ -4,36 +4,39 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../telemetry/app_log.dart';
 import 'tab_groups.dart';
 
-/// Where the tab strip sits: along the top, as it always has, or down the
-/// left or right edge. A phone-width window keeps Top whatever is chosen.
+/// Where a `TabStrip` draws itself. The app keeps it on top; left and right
+/// are the old side columns, which [TabLayout.vertical] replaced.
 enum TabPosition { top, left, right }
 
-/// The app's one choice of [TabPosition], saved for the next start.
-class TabPositionSetting extends ValueNotifier<TabPosition> {
-  TabPositionSetting() : super(TabPosition.top);
+/// How a window lists its open tabs: along the top, or as the sidebar's rows.
+/// With no sidebar showing they are along the top (or in a phone's bar)
+/// whatever is picked.
+enum TabLayout { horizontal, vertical }
 
+/// The app's one choice of [TabLayout], saved for the next start.
+class TabLayoutSetting extends ValueNotifier<TabLayout> {
+  TabLayoutSetting() : super(TabLayout.horizontal);
+
+  /// The key of the old Top, Left and Right choice, which it takes over.
   static const _key = 'sshbox.tabs.position';
-
-  /// Where a window narrower than this keeps the top strip.
-  static const double narrowBelow = 600;
 
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
-    final name = prefs.getString(_key);
-    value =
-        TabPosition.values.where((p) => p.name == name).firstOrNull ??
-        TabPosition.top;
+    value = switch (prefs.getString(_key)) {
+      'vertical' || 'left' || 'right' => TabLayout.vertical,
+      _ => TabLayout.horizontal,
+    };
   }
 
-  Future<void> choose(TabPosition position) async {
-    value = position;
-    appLog.add('setting tab position ${position.name}');
+  Future<void> choose(TabLayout layout) async {
+    value = layout;
+    appLog.add('setting tab layout ${layout.name}');
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_key, position.name);
+    await prefs.setString(_key, layout.name);
   }
 }
 
-final tabPosition = TabPositionSetting();
+final tabLayout = TabLayoutSetting();
 
 /// [ids] (the tabs in their natural order) laid out as [order] — stable keys
 /// of the tabs, as the user last dragged them — says. A tab [order] does not

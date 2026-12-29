@@ -21,6 +21,7 @@ import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/db_browser_page.dart';
 import 'package:sshbox/src/ui/db_tab_pages.dart';
 import 'package:sshbox/src/ui/sql/sql_workspace.dart';
+import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/database_body.dart';
@@ -547,6 +548,38 @@ void main() {
     await _tap(tester, _row('orders'));
     expect(rig.sessions.dbTabs, hasLength(2));
     expect(_sidebarRow(tester, 'orders').selected, isTrue);
+  });
+
+  testWidgets('Vertical: a table\'s and a saved query\'s row hold their tab, '
+      'and Open lists it once the row is gone', (tester) async {
+    tabLayout.value = TabLayout.vertical;
+    addTearDown(() => tabLayout.value = TabLayout.horizontal);
+    final rig = await _open(tester, saved: const [('top', 'select 1')]);
+    await _tap(tester, _row('orders · postgres'));
+    await _tap(tester, _row('orders'));
+    await _tap(tester, _row('top'));
+    expect(rig.sessions.dbTabs, hasLength(2));
+
+    Finder closes(String row) => find.descendant(
+      of: _row(row),
+      matching: find.byWidgetPredicate(
+        (w) => w is SidebarAction && w.icon == Icons.close,
+      ),
+    );
+    expect(closes('orders'), findsOneWidget);
+    expect(closes('top'), findsOneWidget);
+    expect(closes('customers'), findsNothing);
+    expect(find.text('OPEN'), findsNothing, reason: 'each has its row');
+
+    // Folding the connection takes the table's row, and Open has the tab.
+    await _tap(tester, _row('orders · postgres'));
+    expect(find.text('OPEN'), findsOneWidget);
+    await _tap(tester, _row('orders · postgres'));
+    expect(find.text('OPEN'), findsNothing);
+
+    await _tap(tester, closes('orders'));
+    expect(rig.sessions.dbTabs, hasLength(1));
+    expect(closes('orders'), findsNothing);
   });
 
   testWidgets("a lost connection keeps the table's page, with Reconnect", (

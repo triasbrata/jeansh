@@ -68,7 +68,7 @@
   "lib/src/ui/sql/sql_workspace.dart": 18,
   "lib/src/ui/sql/structure_dialogs.dart": 5,
   "lib/src/ui/tab_tag_ui.dart": 1,
-  "lib/src/ui/tabs_shell.dart": 14,
+  "lib/src/ui/tabs_shell.dart": 13,
   "lib/src/ui/terminal_pane_host.dart": 1,
   "lib/src/ui/terminal_schemes.dart": 10,
   "lib/src/ui/title_bar.dart": 1,

@@ -626,7 +626,7 @@ if [ "$target" = pane-phases ]; then
   exit $rc
 fi
 
-# Reordering tabs and the Tab position setting (#392), a process a phase: real
+# Reordering tabs and the Tab layout setting (#392, #1006), a process a phase: real
 # X input from xdotool under a window manager. r2 and s2 are the app started
 # again on the data folder r1 and s1 left; every other phase has a clean one.
 # A phase writes "done" to a file of its own after its checks, read here rather
@@ -639,7 +639,7 @@ if [ "$target" = strip-phases ]; then
   data=$(mktemp -d)
   home=
   set +e
-  for phase in ${E2E_STRIP_PHASES:-r1 r2 s1 s2 s3 g1 g2 g3 g4 n1 n2}; do
+  for phase in ${E2E_STRIP_PHASES:-r1 r2 s1 s2 s3 g1 g2 g3 g4}; do
     echo "experiment: strip phase: $phase"
     case "$phase" in r2 | s2 | g4) ;; *) rm -rf "$home"; home=$(mktemp -d) ;; esac
     rm -f "$data/strip-$phase.result"

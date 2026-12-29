@@ -818,38 +818,6 @@ class _TabsShellState extends State<TabsShell> {
     };
   }
 
-  /// The title bar's band over a list down the side, where the strip would
-  /// have been: the same colour and hairline, and a press on it moves the
-  /// window.
-  Widget _titleBand() {
-    final p = TermulThemeData.of(context).palette;
-    return ValueListenableBuilder(
-      valueListenable: titleBar,
-      builder: (context, measured, _) => Container(
-        height: drawsWindowButtons ? windowButtonsHeight : measured.height,
-        decoration: BoxDecoration(
-          color: p.sidebar,
-          border: Border(bottom: BorderSide(color: p.border)),
-        ),
-        child: const Listener(
-          behavior: HitTestBehavior.opaque,
-          onPointerDown: dragWindow,
-          child: SizedBox.expand(),
-        ),
-      ),
-    );
-  }
-
-  /// [strip] at the side's width, with a handle on its inner edge that
-  /// drags the width, kept with the window's tabs.
-  Widget _sideStrip(Widget strip, TabPosition side, double room) => _SideStrip(
-    width: widget.sessions.sideWidth,
-    // The column gives up width before the page beside it goes under 240.
-    max: math.max(56, math.min(480, room - 240)),
-    right: side == TabPosition.right,
-    onResized: widget.sessions.setSideWidth,
-    child: strip,
-  );
   final Map<String, GlobalKey> _menuKeys = {};
 
   /// [page] with its tab's menu on a desktop right-click: offered to the
@@ -1523,6 +1491,7 @@ class _TabsShellState extends State<TabsShell> {
           if (shownIds.contains(id)) id,
       ],
       side: side,
+      bare: ShellScope.tabsInSidebar(context),
       onReorder: (ids) => widget.sessions.setTabOrder([
         for (final id in ids) keys[id]!,
         // The other profiles' keep the order they had.
@@ -1592,71 +1561,38 @@ class _TabsShellState extends State<TabsShell> {
     final shell = Scaffold(
       body: SafeArea(
         bottom: false,
-        child: ValueListenableBuilder(
-          valueListenable: tabPosition,
-          builder: (context, position, _) => LayoutBuilder(
-            builder: (context, box) {
-              if (_phoneTabs(context)) {
-                final bar = showing >= 0 && (!typing || lost);
-                return Column(
-                  children: [
-                    Expanded(
-                      child: MediaQuery.removePadding(
-                        context: context,
-                        removeBottom: bar,
-                        child: KeyboardUp(up: typing, child: content),
-                      ),
-                    ),
-                    // Kept when hidden: the tab menus the pages open are its,
-                    // and so is Open tabs.
-                    Visibility(
-                      visible: bar,
-                      maintainState: true,
-                      child: strip(null),
-                    ),
-                  ],
-                );
-              }
-              // With the sidebar beside them it owns the list of tabs, and a
-              // side column would be a second one. A phone-width window
-              // keeps the tabs on top too.
-              final side =
-                  position == TabPosition.top ||
-                      ShellScope.besideSidebar(context) ||
-                      MediaQuery.sizeOf(context).width <
-                          TabPositionSetting.narrowBelow
-                  ? null
-                  : position;
-              if (side == null) {
-                return Column(
-                  children: [
-                    strip(null),
-                    Expanded(child: ShellScope.withPanel(context, content)),
-                  ],
-                );
-              }
+        child: LayoutBuilder(
+          builder: (context, _) {
+            if (_phoneTabs(context)) {
+              final bar = showing >= 0 && (!typing || lost);
               return Column(
                 children: [
-                  // The strip's own place in the title bar is gone, so the
-                  // band is drawn here: it moves the window, and leaves
-                  // room for the Mac's buttons at the left and the others'
-                  // at the right.
-                  if (drawsInTitleBar) _titleBand(),
                   Expanded(
-                    child: Row(
-                      children: [
-                        if (side == TabPosition.left)
-                          _sideStrip(strip(side), side, box.maxWidth),
-                        Expanded(child: content),
-                        if (side == TabPosition.right)
-                          _sideStrip(strip(side), side, box.maxWidth),
-                      ],
+                    child: MediaQuery.removePadding(
+                      context: context,
+                      removeBottom: bar,
+                      child: KeyboardUp(up: typing, child: content),
                     ),
+                  ),
+                  // Kept when hidden: the tab menus the pages open are its,
+                  // and so is Open tabs.
+                  Visibility(
+                    visible: bar,
+                    maintainState: true,
+                    child: strip(null),
                   ),
                 ],
               );
-            },
-          ),
+            }
+            return Column(
+              children: [
+                // Bare where the sidebar lists the tabs: it is still what
+                // their menus and panes are drawn from.
+                strip(null),
+                Expanded(child: ShellScope.withPanel(context, content)),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -1674,12 +1610,9 @@ class _TabsShellState extends State<TabsShell> {
 }
 
 /// Whether the tabs are a phone's, a bar under the tab showing: not on a
-/// desktop, nor in a window wide enough that has them down a side, as chosen.
+/// desktop.
 bool _phoneTabs(BuildContext context) =>
-    !isDesktop &&
-    ShellScope.phone(context) &&
-    (tabPosition.value == TabPosition.top ||
-        MediaQuery.sizeOf(context).width < TabPositionSetting.narrowBelow);
+    !isDesktop && ShellScope.phone(context);
 
 /// Marks a tab's machine tag, for tests.
 @visibleForTesting
@@ -1723,6 +1656,7 @@ class TabStrip extends StatefulWidget {
     this.order,
     this.onReorder,
     this.side,
+    this.bare = false,
     this.tagging,
   });
 
@@ -1748,6 +1682,10 @@ class TabStrip extends StatefulWidget {
   /// Null draws the strip along the top; left or right draws it as a list
   /// down that side.
   final TabPosition? side;
+
+  /// No tabs, the sidebar listing them: the top row keeps the buttons at its
+  /// ends and its place on the window.
+  final bool bare;
 
   /// The tab groups, each drawn as one tab holding its tabs' chips. Null
   /// offers no grouping at all.
@@ -1840,6 +1778,12 @@ class TabsShellController {
   List<(String, VoidCallback)> menuOf(String id) =>
       _state?._stripKey.currentState?.menus[id] ?? const [];
 
+  /// Connects the lost tab [id] again, as its chip's Reconnect does.
+  void reconnect(String id) {
+    final tab = _state?._tabs().where((tab) => _idOf(tab) == id).firstOrNull;
+    if (tab != null) unawaited(_state!._reconnectSession(tab.session));
+  }
+
   /// Shows a phone's Open tabs. False where the tabs are a strip, as they
   /// are on a desktop however narrow.
   bool openTabs() => _state?._stripKey.currentState?.openTabs() ?? false;
@@ -1876,6 +1820,9 @@ typedef ShellTab = ({
   /// Whether Open tabs lists it: a sub-agent's tab it does not.
   bool listed,
 
+  /// Its connection is gone and its chip offers Reconnect.
+  bool lost,
+
   /// The host of a file's tab, and the file.
   String? hostId,
   String? path,
@@ -1896,12 +1843,7 @@ List<ShellTab> shellTabs(SessionManager sessions) {
     for (final tab in sessions.agentTabs)
       if (profileStore.shows(tab.host.profileId)) tab,
   ];
-  final keys = uniqueKeys({
-    for (final tab in tabs) _idOf(tab): _TabsShellState._stableKey(tab),
-    for (final tab in databases) _dbIdOf(tab): 'db:${tab.db.id}',
-    for (final tab in agents) _agentIdOf(tab): tab.stableKey,
-    for (final page in sessions.appPages) page.name: page.name,
-  });
+  final keys = _shellKeys(tabs, databases, agents, sessions.appPages);
   final byId = <String, ShellTab>{
     for (final tab in tabs)
       _idOf(tab): (
@@ -1921,6 +1863,7 @@ List<ShellTab> shellTabs(SessionManager sessions) {
         database: false,
         settings: false,
         listed: true,
+        lost: _lost(tab),
         hostId: tab.session.host.id,
         path: tab.kind == TabKind.file ? tab.path : null,
         select: () => sessions.select(
@@ -1940,6 +1883,7 @@ List<ShellTab> shellTabs(SessionManager sessions) {
         database: true,
         settings: false,
         listed: true,
+        lost: false,
         hostId: null,
         path: null,
         select: () => sessions.select(null, db: tab),
@@ -1954,6 +1898,7 @@ List<ShellTab> shellTabs(SessionManager sessions) {
         database: false,
         settings: false,
         listed: !tab.isSubAgent,
+        lost: false,
         hostId: tab.hostId,
         path: null,
         select: () => sessions.select(null, agent: tab),
@@ -1968,6 +1913,7 @@ List<ShellTab> shellTabs(SessionManager sessions) {
         database: false,
         settings: page == AppPage.settings,
         listed: true,
+        lost: false,
         hostId: null,
         path: null,
         select: () => sessions.showPage(page, select: true),
@@ -1982,6 +1928,42 @@ List<ShellTab> shellTabs(SessionManager sessions) {
       byId[id]!,
   ];
 }
+
+Map<String, String> _shellKeys(
+  List<TabRef> tabs,
+  List<DbTab> databases,
+  List<OpenAgentTab> agents,
+  List<AppPage> pages,
+) => uniqueKeys({
+  for (final tab in tabs) _idOf(tab): _TabsShellState._stableKey(tab),
+  for (final tab in databases) _dbIdOf(tab): 'db:${tab.db.id}',
+  for (final tab in agents) _agentIdOf(tab): tab.stableKey,
+  for (final page in pages) page.name: page.name,
+});
+
+/// Puts [moved], tabs as the sidebar lists them, in that order: they trade
+/// the places they had among the rest.
+void reorderShellTabs(SessionManager sessions, List<String> moved) {
+  final keys = _shellKeys(
+    _tabsOf(sessions),
+    sessions.dbTabs,
+    sessions.agentTabs,
+    sessions.appPages,
+  );
+  final next = [...moved];
+  sessions.setTabOrder([
+    for (final id in applyTabOrder(
+      keys.keys.toList(),
+      (id) => keys[id]!,
+      sessions.tabOrder,
+    ))
+      keys[moved.contains(id) ? next.removeAt(0) : id]!,
+  ]);
+}
+
+/// A database's and an agent's tab as [ShellTab.id] names them.
+String dbTabId(DbTab tab) => _dbIdOf(tab);
+String agentTabId(OpenAgentTab tab) => _agentIdOf(tab);
 
 /// Left to right: each session's shell, then what was opened from it.
 List<TabRef> _tabsOf(SessionManager sessions) => [
@@ -3910,44 +3892,48 @@ class _TabStripState extends State<TabStrip> {
                   padding: const EdgeInsets.only(left: 4, right: 2),
                   child: Center(widthFactor: 1, child: button),
                 ),
-              // Pinned: the host list is how a new tab gets opened, so it is never
-              // scrolled away or closed. It drops to its icon while you are on a
-              // session, handing the room back to the tabs that need it.
-              _TabChip(
-                icon: Icons.home_outlined,
-                label: beside || widget.activeIndex == 0 ? 'Home' : null,
-                tooltip: 'Home',
-                selected: widget.activeIndex == 0,
-                onTap: () => widget.onSelect(null),
-              ),
-              Expanded(
-                child: stretched
-                    ? strip.single
-                    // The room the tabs are shown in, so that no chip is
-                    // wider than it: a phone's strip is narrower than a
-                    // selected tab with a long name, whose close button
-                    // would sit past the end, behind +.
-                    : LayoutBuilder(
-                        builder: (context, room) => _StripRoom(
-                          width: room.maxWidth,
-                          child: SingleChildScrollView(
-                            key: _scrollKey,
-                            controller: _scroll,
-                            scrollDirection: Axis.horizontal,
-                            // What the tabs leave empty passes a press on, to
-                            // the title bar behind the strip on a Mac.
-                            hitTestBehavior: HitTestBehavior.translucent,
-                            child: Row(
-                              children: [
-                                ...strip,
-                                if (followsTabs && !beside) addTab,
-                              ],
+              if (widget.bare)
+                const Spacer()
+              else ...[
+                // Pinned: the host list is how a new tab gets opened, so it is never
+                // scrolled away or closed. It drops to its icon while you are on a
+                // session, handing the room back to the tabs that need it.
+                _TabChip(
+                  icon: Icons.home_outlined,
+                  label: beside || widget.activeIndex == 0 ? 'Home' : null,
+                  tooltip: 'Home',
+                  selected: widget.activeIndex == 0,
+                  onTap: () => widget.onSelect(null),
+                ),
+                Expanded(
+                  child: stretched
+                      ? strip.single
+                      // The room the tabs are shown in, so that no chip is
+                      // wider than it: a phone's strip is narrower than a
+                      // selected tab with a long name, whose close button
+                      // would sit past the end, behind +.
+                      : LayoutBuilder(
+                          builder: (context, room) => _StripRoom(
+                            width: room.maxWidth,
+                            child: SingleChildScrollView(
+                              key: _scrollKey,
+                              controller: _scroll,
+                              scrollDirection: Axis.horizontal,
+                              // What the tabs leave empty passes a press on, to
+                              // the title bar behind the strip on a Mac.
+                              hitTestBehavior: HitTestBehavior.translucent,
+                              child: Row(
+                                children: [
+                                  ...strip,
+                                  if (followsTabs && !beside) addTab,
+                                ],
+                              ),
                             ),
                           ),
                         ),
-                      ),
-              ),
-              if (!followsTabs && !beside) addTab,
+                ),
+                if (!followsTabs && !beside) addTab,
+              ],
               if (ShellScope.panelButtonOf(context) case final button?)
                 Padding(
                   padding: const EdgeInsets.only(left: 4, right: 4),
@@ -4758,98 +4744,6 @@ class _BugButtonState extends State<_BugButton> {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-/// A strip down a side of the window, [width] wide, with a handle on its
-/// inner edge: a drag sets the width, down to an icon-wide column and up to
-/// 480, and what it was left at goes to [onResized] when the drag ends.
-class _SideStrip extends StatefulWidget {
-  const _SideStrip({
-    required this.width,
-    required this.max,
-    required this.right,
-    required this.onResized,
-    required this.child,
-  });
-
-  final double width;
-  final double max;
-  final bool right;
-  final ValueChanged<double> onResized;
-  final Widget child;
-
-  @override
-  State<_SideStrip> createState() => _SideStripState();
-}
-
-class _SideStripState extends State<_SideStrip> {
-  double? _dragging;
-  double? _from;
-  double _startWidth = 200;
-
-  void _end() {
-    final w = _dragging;
-    final held = _from != null;
-    _from = null;
-    if (!held) return;
-    setState(() => _dragging = null);
-    // Not moved: a width the window holds down stays as it was set.
-    if (w != null && w != _startWidth) widget.onResized(w);
-  }
-
-  double _clamp(double w) => w.clamp(56.0, widget.max);
-
-  @override
-  Widget build(BuildContext context) {
-    final width = _clamp(_dragging ?? widget.width);
-    // Raw pointer events rather than a drag recogniser: the width follows the
-    // pointer's distance from where it went down, so a mouse that jumps in a
-    // single step (as a driven one does) still moves it, and no slop or
-    // arena decides whether the drag starts. Wider than the hairline it
-    // stands for, so a real cursor finds it.
-    final handle = MouseRegion(
-      cursor: SystemMouseCursors.resizeColumn,
-      child: Listener(
-        key: const ValueKey('tab-strip-handle'),
-        behavior: HitTestBehavior.opaque,
-        onPointerDown: (e) {
-          if (e.kind == PointerDeviceKind.mouse &&
-              e.buttons != kPrimaryMouseButton) {
-            return;
-          }
-          _from = e.position.dx;
-          _startWidth = _clamp(widget.width);
-          setState(() => _dragging = _startWidth);
-        },
-        onPointerMove: (e) {
-          final from = _from;
-          if (from == null) return;
-          final dx = e.position.dx - from;
-          setState(
-            () => _dragging = _clamp(_startWidth + (widget.right ? -dx : dx)),
-          );
-        },
-        onPointerUp: (_) => _end(),
-        onPointerCancel: (_) => _end(),
-        child: const SizedBox(width: 12),
-      ),
-    );
-    return SizedBox(
-      width: width,
-      child: Stack(
-        children: [
-          Positioned.fill(child: widget.child),
-          Positioned(
-            top: 0,
-            bottom: 0,
-            left: widget.right ? 0 : null,
-            right: widget.right ? null : 0,
-            child: handle,
-          ),
-        ],
       ),
     );
   }

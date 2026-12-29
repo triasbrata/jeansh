@@ -24,6 +24,7 @@ class ShellScope extends InheritedWidget {
     this.sidebarButton,
     this.sidebarHidden = false,
     this.lightsOverStrip = false,
+    this.listsTabs = false,
     required super.child,
   });
 
@@ -81,6 +82,14 @@ class ShellScope extends InheritedWidget {
       context
           .dependOnInheritedWidgetOfExactType<ShellScope>()
           ?.lightsOverStrip ??
+      false;
+
+  /// Settings › Tabs is Vertical and the sidebar is showing: it lists the
+  /// tabs, and the strip has none.
+  final bool listsTabs;
+
+  static bool tabsInSidebar(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ShellScope>()?.listsTabs ??
       false;
 
   /// False in a narrow window, which has no sidebar.
@@ -158,7 +167,8 @@ class ShellScope extends InheritedWidget {
       old.home != home ||
       old.onMachine != onMachine ||
       old.sidebarHidden != sidebarHidden ||
-      old.lightsOverStrip != lightsOverStrip;
+      old.lightsOverStrip != lightsOverStrip ||
+      old.listsTabs != listsTabs;
 }
 
 /// Whether a phone's soft keyboard is up, said by what sees the insets before

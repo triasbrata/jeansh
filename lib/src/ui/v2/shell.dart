@@ -20,6 +20,7 @@ import '../../update/updater.dart';
 import '../bug_report.dart';
 import '../host_edit_page.dart';
 import '../right_click.dart';
+import '../tab_order.dart';
 import '../settings_page.dart'
     show SettingsTabHost, openSettings, reduceTransparency, settingsTabHosts;
 import '../tabs_shell.dart';
@@ -340,6 +341,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     super.initState();
     widget.controller?._state = this;
     profileStore.addListener(_loadHosts);
+    tabLayout.addListener(_onLayout);
     widget.sessions.addListener(_follow);
     widget.sessions.askedAgain.addListener(_askedAgain);
     _seen = _activeTab();
@@ -360,6 +362,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
       settingsTabHosts[navigator] = null;
     }
     profileStore.removeListener(_loadHosts);
+    tabLayout.removeListener(_onLayout);
     FocusManager.instance.removeEarlyKeyEventHandler(_onEscape);
     _covered?.removeStatusListener(_onCover);
     if (!_lights) showWindowLights(true, _view);
@@ -372,6 +375,13 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     _right.dispose();
     super.dispose();
   }
+
+  void _onLayout() => setState(() {});
+
+  /// The sidebar's rows are the window's tabs: Vertical, with the sidebar in
+  /// its own place. Hidden, or over the page, the tabs stay on top.
+  bool get _listsTabs =>
+      _beside && !_hidden && tabLayout.value == TabLayout.vertical;
 
   String _activeTab() =>
       shellTabs(widget.sessions).where((tab) => tab.active).firstOrNull?.id ??
@@ -1276,6 +1286,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                       sidebarButton: beside ? Builder(builder: _toggle) : null,
                       sidebarHidden: _hidden,
                       lightsOverStrip: beside && _hidden && !_putAway,
+                      listsTabs: _listsTabs,
                       toModes: _showModes,
                       child: widget.child,
                     ),
@@ -1376,13 +1387,15 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     }
     if (!phone && _atHome) {
       return HomeList(
+        tabs: _listsTabs ? widget.tabs : null,
+        changes: _database.changes,
         store: widget.home,
         sessions: widget.sessions,
         noHosts: _hosts?.isEmpty ?? false,
         onAddHost: _addHost,
         onOpenMachine: _openMachine,
         machineMenu: _machineMenu,
-        databases: _database.homeSection(),
+        databases: _database.homeSection,
       );
     }
     return ListenableBuilder(
@@ -1390,6 +1403,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         widget.sessions,
         profileStore,
         widget.home,
+        if (!phone) _database.changes,
       ]),
       builder: (context, _) => HomeMode(
         sessions: widget.sessions,
@@ -1400,7 +1414,8 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         noHosts: _noHosts(),
         onAddHost: _addHost,
         phone: phone,
-        databases: phone ? null : _database.openSection(),
+        listsTabs: !phone && _listsTabs,
+        databases: phone ? null : _database.openSection,
       ),
     );
   }

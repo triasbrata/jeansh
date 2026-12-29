@@ -8,11 +8,13 @@ import '../../models/host_profile.dart';
 import '../../session/local_transport.dart' show isLocalHostId, wslDistroOf;
 import '../../session/session_manager.dart';
 import '../right_click.dart';
+import '../tabs_shell.dart';
 import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
 import '../termul/tui_menu.dart';
 import 'home_mode.dart';
 import 'home_store.dart';
+import 'open_tabs.dart';
 import 'sidebar_row.dart';
 
 /// The sidebar on Home: the machines, each with how it stands, then the
@@ -27,6 +29,8 @@ class HomeList extends StatelessWidget {
     required this.onOpenMachine,
     required this.machineMenu,
     required this.databases,
+    required this.changes,
+    this.tabs,
   });
 
   final HomeStore store;
@@ -41,31 +45,43 @@ class HomeList extends StatelessWidget {
   final List<TuiMenuEntry<VoidCallback>> Function(HostProfile host) machineMenu;
 
   /// The Databases section, its caption with it.
-  final Widget databases;
+  final Widget Function(BuildContext context, SidebarTabs? open) databases;
+
+  /// What [databases] is built again for.
+  final Listenable changes;
+
+  /// Set where the sidebar lists the window's tabs, the strip showing none.
+  final TabsShellController? tabs;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([store, sessions, profileStore]),
-    builder: (context, _) => ListView(
-      key: const PageStorageKey('home-rows'),
-      padding: const EdgeInsets.only(top: 8),
-      children: [
-        SidebarSection(
-          'Machines',
-          add: noHosts ? null : 'Add host',
-          onAdd: onAddHost,
-        ),
-        for (final host in store.machines) _machine(context, host),
-        if (noHosts)
-          SidebarRow(
-            label: 'Add host',
-            icon: Icons.add,
-            logName: 'Add host',
-            onTap: onAddHost,
+    listenable: Listenable.merge([store, sessions, profileStore, changes]),
+    builder: (context, _) {
+      final open = tabs == null ? null : SidebarTabs(sessions, tabs!);
+      // Before Open, which lists the tabs these rows do not stand for.
+      final databaseRows = databases(context, open);
+      return ListView(
+        key: const PageStorageKey('home-rows'),
+        padding: const EdgeInsets.only(top: 8),
+        children: [
+          ?open?.section(),
+          SidebarSection(
+            'Machines',
+            add: noHosts ? null : 'Add host',
+            onAdd: onAddHost,
           ),
-        databases,
-      ],
-    ),
+          for (final host in store.machines) _machine(context, host),
+          if (noHosts)
+            SidebarRow(
+              label: 'Add host',
+              icon: Icons.add,
+              logName: 'Add host',
+              onTap: onAddHost,
+            ),
+          databaseRows,
+        ],
+      );
+    },
   );
 
   Widget _machine(BuildContext context, HostProfile host) {
