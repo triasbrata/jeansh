@@ -10589,6 +10589,7 @@ touch '${done.path}'
         'the new line in the diff',
         seconds: 60,
       );
+      await adeWait(tester, agentTab('Hello'), 'the agent\'s tab, named');
       await tester.tap(agentTab('Hello'));
       await tester.pump(const Duration(milliseconds: 600));
       // A project whose folder is no repository: no changes to list.

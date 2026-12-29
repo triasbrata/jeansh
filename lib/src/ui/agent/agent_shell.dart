@@ -993,10 +993,12 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     unawaited(agentLayout.load());
     unawaited(_loadRail());
     unawaited(
-      _ws.load().then((_) {
+      _ws.load().then((_) async {
+        // The view may be gone by the time the host answers.
+        if (!mounted) return;
         _focusAsked();
         _openSelected();
-        return _syncIdleDefault();
+        await _syncIdleDefault();
       }),
     );
     _idleSent = agentDefaults.idle.value;
