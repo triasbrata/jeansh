@@ -63,6 +63,17 @@ class LaunchNew extends LauncherChoice {
   final String permission;
 }
 
+/// A terminal in [projectId], '' for one of no project.
+class LaunchTerminal extends LauncherChoice {
+  const LaunchTerminal(this.projectId);
+  final String projectId;
+}
+
+/// "Open database": one of those saved is picked next.
+class LaunchDatabase extends LauncherChoice {
+  const LaunchDatabase();
+}
+
 /// "Import several sessions…": the multi-select import, with the choice of
 /// the workspace they go into.
 class LaunchImportSeveral extends LauncherChoice {
@@ -101,9 +112,10 @@ class LauncherAgent {
   final String status;
 }
 
-/// ⌘T / Ctrl+T and +: a bar in the middle of the window, as a browser's
-/// address bar, to start an agent with a first message or to find one that
-/// exists, an agent of this host or a Claude Code session of this machine.
+/// ⌘T / Ctrl+T, New Tab and +: a bar in the middle of the window, as a
+/// browser's address bar, to start an agent with a first message or to find one
+/// that exists, an agent of this host or a Claude Code session of this machine.
+/// With [openers] it offers a terminal and a database too.
 ///
 /// Picking "New agent", or typing what nothing matches, turns the panel into
 /// the new agent's composer; Escape there goes back to the list.
@@ -121,6 +133,7 @@ Future<LauncherChoice?> showAgentLauncher(
   required Future<List<ImportSession>> Function() loadSessions,
   AgentDefaults? defaults,
   bool sessionsOnly = false,
+  bool openers = false,
   String machine = '',
   (String ws, String tab)? current,
   Future<List<SlashCommand>> Function(String cwd)? loadCommands,
@@ -137,6 +150,7 @@ Future<LauncherChoice?> showAgentLauncher(
     loadSessions: loadSessions,
     defaults: defaults ?? agentDefaults,
     sessionsOnly: sessionsOnly,
+    openers: openers,
     machine: machine,
     current: current,
     loadCommands: loadCommands,
@@ -159,6 +173,7 @@ Future<LauncherChoice?> showHostLauncher(
   required List<AgentProject> projects,
   AgentProject? project,
   bool sessionsOnly = false,
+  bool openers = false,
   String machine = '',
   (String ws, String tab)? current,
 }) async {
@@ -198,6 +213,7 @@ Future<LauncherChoice?> showHostLauncher(
       agents: agents,
       search: search,
       sessionsOnly: sessionsOnly,
+      openers: openers,
       machine: machine,
       current: current,
       loadSessions: () async => [
@@ -240,6 +256,7 @@ class AgentLauncher extends StatefulWidget {
     required this.defaults,
     this.project,
     this.sessionsOnly = false,
+    this.openers = false,
     this.machine = '',
     this.current,
     this.loadCommands,
@@ -257,6 +274,7 @@ class AgentLauncher extends StatefulWidget {
   final Future<List<ImportSession>> Function() loadSessions;
   final AgentDefaults defaults;
   final bool sessionsOnly;
+  final bool openers;
 
   @override
   State<AgentLauncher> createState() => _AgentLauncherState();
@@ -306,6 +324,10 @@ class _AgentLauncherState extends State<AgentLauncher> {
 
   // The overrides for this agent only: null is "what Settings says".
   String? _project;
+
+  /// The new terminal's project: none until the user picks one, whatever the
+  /// sidebar is on.
+  String _terminalProject = '';
   String? _model;
   String? _permission;
 
@@ -386,7 +408,36 @@ class _AgentLauncherState extends State<AgentLauncher> {
     final q = _typed;
     final items = <_Item>[];
     if (!_sessionsOnly) {
-      if (q.isNotEmpty) {
+      if (q.isEmpty) {
+        items.addAll([
+          const _Item(
+            'new',
+            Icons.add,
+            'New agent',
+            '',
+            'Write prompt',
+            null,
+          ),
+          if (widget.openers) ...[
+            _Item(
+              'terminal',
+              Icons.terminal,
+              'New terminal',
+              '',
+              'Open',
+              LaunchTerminal(_terminalProject),
+            ),
+            const _Item(
+              'database',
+              Icons.storage_outlined,
+              'Open database',
+              '',
+              'Pick',
+              LaunchDatabase(),
+            ),
+          ],
+        ]);
+      } else {
         items.add(
           _Item(
             'new',
@@ -463,8 +514,42 @@ class _AgentLauncherState extends State<AgentLauncher> {
     return items;
   }
 
-  String _projectName() =>
-      widget.projects.firstWhere((p) => p.id == _projectId).name;
+  String _projectName([String? id]) =>
+      widget.projects.firstWhere((p) => p.id == (id ?? _projectId)).name;
+
+  /// The projects a row's choice goes through; a terminal may have none.
+  List<(String, String)> _choices({required bool terminal}) => [
+    if (terminal) ('', 'No project'),
+    for (final p in widget.projects) (p.id, p.name),
+  ];
+
+  void _pickProject(String id, {required bool terminal}) {
+    setState(() => terminal ? _terminalProject = id : _project = id);
+    _focus.requestFocus();
+  }
+
+  /// Tab on a row with a project choice: the next one.
+  void _nextProject({required bool terminal}) {
+    final ids = [for (final (id, _) in _choices(terminal: terminal)) id];
+    final at = ids.indexOf(terminal ? _terminalProject : _projectId);
+    _pickProject(ids[(at + 1) % ids.length], terminal: terminal);
+  }
+
+  /// The project choice on the New agent and New terminal rows.
+  Widget? _rowProject(String item) {
+    if (item != 'new' && item != 'terminal') return null;
+    final terminal = item == 'terminal';
+    final id = terminal ? _terminalProject : _projectId;
+    final choices = _choices(terminal: terminal);
+    return _Chip<String>(
+      keyName: terminal ? 'terminal-project' : 'agent-project',
+      icon: Icons.folder_outlined,
+      label: id.isEmpty ? 'No project' : _projectName(id),
+      overridden: terminal ? id.isNotEmpty : _project != null,
+      options: choices.length > 1 ? choices : const [],
+      onPicked: (v) => _pickProject(v, terminal: terminal),
+    );
+  }
 
   /// The row Enter runs: the one moved to, else the first that is not the
   /// agent already on show.
@@ -821,8 +906,13 @@ class _AgentLauncherState extends State<AgentLauncher> {
   Widget _palette(BuildContext context) {
     final items = _items();
     final narrow = MediaQuery.sizeOf(context).width < 600;
+    final picked = items.isEmpty ? null : items[_at(items)].id;
     return CallbackShortcuts(
       bindings: {
+        // Elsewhere Tab moves the focus, as it does.
+        if (picked == 'new' || picked == 'terminal')
+          const SingleActivator(LogicalKeyboardKey.tab): () =>
+              _nextProject(terminal: picked == 'terminal'),
         const SingleActivator(LogicalKeyboardKey.arrowDown): () => _move(1),
         const SingleActivator(LogicalKeyboardKey.arrowUp): () => _move(-1),
         const SingleActivator(LogicalKeyboardKey.enter): () {
@@ -1102,10 +1192,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
     options: widget.projects.length > 1
         ? [for (final p in widget.projects) (p.id, p.name)]
         : const [],
-    onPicked: (v) {
-      setState(() => _project = v);
-      _focus.requestFocus();
-    },
+    onPicked: (v) => _pickProject(v, terminal: false),
   );
 
   Widget _modelChip() {
@@ -1231,6 +1318,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
             item: it,
             onTap: () => _run(i),
             twoLines: MediaQuery.sizeOf(context).width < 600,
+            choice: _rowProject(it.id),
           ),
       ],
     );
@@ -1370,10 +1458,14 @@ class _LauncherRow extends StatelessWidget {
     required this.item,
     required this.onTap,
     this.twoLines = false,
+    this.choice,
   });
   final bool selected;
   final _Item item;
   final VoidCallback onTap;
+
+  /// The row's own choice, at its end instead of the detail.
+  final Widget? choice;
 
   /// A phone: what the row does and where it is go under its title.
   final bool twoLines;
@@ -1397,6 +1489,10 @@ class _LauncherRow extends StatelessWidget {
         fontWeight: bold ? FontWeight.w600 : null,
       ),
     );
+    final said = [
+      item.action,
+      if (item.detail.isNotEmpty) item.detail,
+    ].join(' · ');
     return InkWell(
       key: ValueKey('launcher-${item.id}'),
       onTap: onTap,
@@ -1417,11 +1513,7 @@ class _LauncherRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     line(item.title, bold: true),
-                    line(
-                      '${item.action} · ${item.detail}',
-                      color: p.muted,
-                      size: 11,
-                    ),
+                    line(said, color: p.muted, size: 11),
                   ],
                 ),
               )
@@ -1441,9 +1533,13 @@ class _LauncherRow extends StatelessWidget {
                 flex: 2,
                 child: Align(
                   alignment: Alignment.centerRight,
-                  child: line(item.detail, color: p.muted, size: 11),
+                  child: choice ?? line(item.detail, color: p.muted, size: 11),
                 ),
               ),
+            ],
+            if (twoLines && choice != null) ...[
+              const SizedBox(width: 8),
+              choice!,
             ],
           ],
         ),

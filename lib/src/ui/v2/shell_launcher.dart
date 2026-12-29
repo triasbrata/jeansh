@@ -57,6 +57,7 @@ Future<AgentFocus?> launchFromShell(
     projects: home.projects,
     project:
         home.projects.where((p) => p.id == project).firstOrNull ?? home.project,
+    openers: true,
     machine: host.displayName,
     current: current,
   );
