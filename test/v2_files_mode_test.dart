@@ -11,7 +11,8 @@ import 'package:sshbox/src/files/transfers.dart';
 import 'package:sshbox/src/telemetry/app_log.dart';
 import 'package:sshbox/src/ui/termul/termul_palette.dart';
 import 'package:sshbox/src/ui/termul/termul_theme.dart';
-import 'package:sshbox/src/ui/termul/tui_chrome.dart' show TuiSectionLabel;
+import 'package:sshbox/src/ui/termul/tui_chrome.dart'
+    show TuiDivider, TuiSectionLabel;
 import 'package:sshbox/src/ui/termul/tui_on_colour.dart';
 import 'package:sshbox/src/ui/termul/tui_tooltip.dart' show TuiIconButton;
 import 'package:sshbox/src/ui/settings_page.dart' show showDotfiles;
@@ -2258,8 +2259,14 @@ void main() {
         'at the bottom', (tester) async {
       await pumpUsed(tester);
 
-      expect(top(tester, find.byType(TextField)), lessThan(top(tester, _head())));
-      expect(top(tester, _head()), lessThan(top(tester, _rowNamed('internal'))));
+      expect(
+        top(tester, find.byType(TextField)),
+        lessThan(top(tester, _head())),
+      );
+      expect(
+        top(tester, _head()),
+        lessThan(top(tester, _rowNamed('internal'))),
+      );
       expect(top(tester, _rowNamed('gateway.go')), lessThan(top(tester, used)));
       // The tree takes the room: the section ends the panel.
       expect(
@@ -2307,6 +2314,114 @@ void main() {
       expect(_rowNamed('gateway.go'), findsNothing);
       expect(_rowNamed('used0.go'), findsNothing);
       expectUnderHead(tester);
+    });
+
+    testWidgets('a hairline parts the open tree from the section, and only '
+        'then', (tester) async {
+      final fixture = await pumpUsed(tester, host: full());
+      final line = find.byType(TuiDivider);
+
+      expect(line, findsOneWidget);
+      expect(
+        tester.getRect(line).bottom,
+        lessThan(top(tester, find.byType(AgentUsedSection))),
+      );
+      expect(
+        tester.getRect(find.byType(ListView).first).bottom,
+        lessThan(tester.getRect(line).top),
+      );
+
+      await _tap(tester, fold());
+      expect(line, findsNothing);
+      await _tap(tester, unfold());
+      expect(line, findsOneWidget);
+
+      fixture.below = null;
+      await _show(tester, fixture);
+      expect(line, findsNothing);
+    });
+
+    testWidgets('with the tree folded, the section takes all the height left', (
+      tester,
+    ) async {
+      await pumpUsed(tester, read: 40);
+      await _tap(tester, fold());
+
+      final panel = tester.getRect(find.byType(FilesMode));
+      final section = tester.getRect(find.byType(AgentUsedSection));
+      expectUnderHead(tester);
+      expect(section.bottom, closeTo(panel.bottom, 1));
+      expect(section.height, greaterThan(panel.height * 0.8));
+      expect(tester.takeException(), isNull);
+
+      await _tap(tester, unfold());
+      expect(
+        tester.getSize(find.byType(AgentUsedSection)).height,
+        closeTo(panel.height * 0.4, 1),
+      );
+    });
+
+    testWidgets('a folded tree\'s rows are not built again', (tester) async {
+      var asked = 0;
+      Color? colour(String project) {
+        asked++;
+        return null;
+      }
+
+      final fixture = await pumpUsed(tester);
+      await _show(tester, fixture, colourOf: colour);
+      expect(asked, greaterThan(0));
+      await _tap(tester, fold());
+
+      asked = 0;
+      await _show(tester, fixture, colourOf: colour);
+      expect(asked, 0);
+
+      // What the folded tree was left with is what was last built.
+      await _tap(tester, unfold());
+      expect(asked, greaterThan(0));
+      expect(_rowNamed('gateway.go'), findsOneWidget);
+    });
+
+    testWidgets('a name being typed is as it was after a fold', (tester) async {
+      // A phone's field: a press elsewhere does not cancel it.
+      final fixture = await pumpUsed(tester, phone: true);
+      unawaited(
+        fixture.controller.startNew(FilesEditKind.newFile, _auth, 'svc-auth'),
+      );
+      await _frames(tester);
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(FilesNameField),
+          matching: find.byType(TextField),
+        ),
+        'half.go',
+      );
+      await _frames(tester);
+
+      await _tap(tester, fold());
+      expect(find.byType(FilesNameField), findsNothing);
+      await _tap(tester, unfold());
+
+      expect(find.widgetWithText(FilesNameField, 'half.go'), findsOneWidget);
+    });
+
+    testWidgets('a terminal\'s folder followed while folded is in view when '
+        'the tree opens', (tester) async {
+      final host = _Host();
+      host.browser.dirs[_auth] = [
+        for (var i = 0; i < 60; i++) _dir('$_auth/d${'$i'.padLeft(2, '0')}'),
+      ];
+      host.browser.dirs['$_auth/d50'] = [];
+      final fixture = await pumpUsed(tester, host: host);
+      await _tap(tester, fold());
+
+      unawaited(fixture.controller.follow('$_auth/d50'));
+      await _frames(tester);
+      expect(fixture.controller.treeShut, isTrue);
+      await _tap(tester, unfold());
+
+      expect(_rowNamed('d50').hitTestable(), findsOneWidget);
     });
 
     testWidgets('with sixty files and many used, its header stays in view and '
@@ -2427,7 +2542,10 @@ void main() {
       final fixture = await pumpUsed(tester);
       final files = fixture.controller;
       for (final (name, ask) in [
-        ('reveal', () => files.reveal('$_auth/internal/limiter.go', 'svc-auth')),
+        (
+          'reveal',
+          () => files.reveal('$_auth/internal/limiter.go', 'svc-auth'),
+        ),
         ('show folder', () => files.hangAt('svc-auth', '$_auth/internal')),
         ('search', () async => files.searchContent()),
       ]) {
@@ -2469,7 +2587,9 @@ void main() {
       expect(
         tester
             .getSize(
-              find.ancestor(of: arrow.first, matching: find.byType(InkWell)).first,
+              find
+                  .ancestor(of: arrow.first, matching: find.byType(InkWell))
+                  .first,
             )
             .height,
         SidebarRow.touchHeight,
@@ -2488,12 +2608,15 @@ void main() {
     const pale = Color(0xFFF0FFB0);
     final colours = <String, Color?>{'svc-auth': teal, 'svc-order': pale};
 
-    Color ink(WidgetTester tester, String row, [IconData icon = Icons.folder_outlined]) =>
-        tester
-            .widget<Icon>(
-              find.descendant(of: _rowNamed(row), matching: find.byIcon(icon)),
-            )
-            .color!;
+    Color ink(
+      WidgetTester tester,
+      String row, [
+      IconData icon = Icons.folder_outlined,
+    ]) => tester
+        .widget<Icon>(
+          find.descendant(of: _rowNamed(row), matching: find.byIcon(icon)),
+        )
+        .color!;
 
     TermulPalette palette(WidgetTester tester) =>
         TermulThemeData.of(tester.element(find.byType(FilesMode))).palette;
@@ -2512,11 +2635,8 @@ void main() {
       return host;
     }
 
-    Future<_Fixture> pumpColoured(WidgetTester tester) => _pump(
-      tester,
-      host: nested(),
-      colourOf: (id) => colours[id],
-    );
+    Future<_Fixture> pumpColoured(WidgetTester tester) =>
+        _pump(tester, host: nested(), colourOf: (id) => colours[id]);
 
     testWidgets('at any depth, each project its own, files and marks as they '
         'were', (tester) async {
@@ -2535,6 +2655,37 @@ void main() {
       );
       expect(_row(tester, 'gateway.go').colour, isNull);
       expect(_row(tester, 'limiter.go').git, SidebarGit.modified);
+    });
+
+    testWidgets('it is asked a few times a project a build, however many the '
+        'folders', (tester) async {
+      final names = [for (var i = 0; i < 200; i++) 'd${'$i'.padLeft(3, '0')}'];
+      final host = _Host()
+        ..files = [for (final name in names) '$name/', 'JEND'];
+      host.browser.dirs[_auth] = [
+        for (final name in names) _dir('$_auth/$name'),
+      ];
+      final asked = <String, int>{};
+      Color? colour(String project) {
+        asked[project] = (asked[project] ?? 0) + 1;
+        return teal;
+      }
+
+      final fixture = await _pump(tester, host: host, colourOf: colour);
+      Future<void> built() async {
+        asked.clear();
+        await _show(tester, fixture, colourOf: colour);
+        expect(asked['svc-auth'], greaterThan(0));
+        for (final MapEntry(key: project, value: times) in asked.entries) {
+          expect(times, lessThanOrEqualTo(3), reason: project);
+        }
+      }
+
+      await built();
+      expect(ink(tester, 'd000'), worn(tester, teal));
+      await _type(tester, 'd1');
+      expect(ink(tester, 'd100'), worn(tester, teal));
+      await built();
     });
 
     testWidgets('a colour changed while the tree shows is worn at once', (
@@ -2625,13 +2776,9 @@ void main() {
           );
           await _frames(tester);
           final p = palette(tester);
-          final panel = Theme.of(
-            tester.element(find.byType(FilesMode)),
-          ).scaffoldBackgroundColor;
-          for (final ground in [
-            panel,
-            Color.alphaBlend(p.selection, panel),
-          ]) {
+          final panel = Theme.of(tester.element(find.byType(FilesMode)))
+              .scaffoldBackgroundColor;
+          for (final ground in [panel, Color.alphaBlend(p.selection, panel)]) {
             expect(
               tuiContrast(ink(tester, 'internal'), ground),
               greaterThanOrEqualTo(3),

@@ -108,7 +108,8 @@ class FilesMode extends StatefulWidget {
 
   /// What stands under the tree, such as the files an agent used: at the
   /// bottom, or right under the head while the tree is folded. Its header
-  /// stays in view and it takes at most [_belowShare] of the height.
+  /// stays in view. It takes at most [_belowShare] of the height under an open
+  /// tree, with a hairline between, and all there is left under a folded one.
   final Widget? below;
 
   static const _belowShare = 0.4;
@@ -203,9 +204,16 @@ class _FilesModeState extends State<FilesMode> {
     child: LayoutBuilder(builder: (context, room) => _column(room.maxHeight)),
   );
 
+  /// The tree or the results as last built while open. Folded, this is handed
+  /// back as it is: no row is built, and all the rows held is kept.
+  Widget _shown = const SizedBox.shrink();
+
   Widget _column(double height) {
     // With no project there is no head to open it from.
     final open = !_files.treeShut || _files.project == null;
+    if (open && _files.supported) {
+      _shown = _files.mode == FilesSearchMode.name ? _tree() : _results();
+    }
     // Never less than the section's own header and the gap under it.
     final header =
         (widget.phone ? SidebarRow.touchHeight : SidebarRow.minHeight) + 8;
@@ -226,21 +234,40 @@ class _FilesModeState extends State<FilesMode> {
           // Offstage rather than gone, at no height, so that it opens as it
           // was left.
           Flexible(
-            fit: open ? FlexFit.tight : FlexFit.loose,
-            child: Visibility(
-              visible: open,
-              maintainState: true,
-              child: _files.mode == FilesSearchMode.name ? _tree() : _results(),
+            flex: open ? 1 : 0,
+            fit: FlexFit.tight,
+            child: SizedBox(
+              height: open ? null : 0,
+              child: Visibility(
+                visible: open,
+                maintainState: true,
+                child: _shown,
+              ),
             ),
           ),
         ],
-        if (widget.below case final below?)
-          ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: math.max(height * FilesMode._belowShare, header),
+        if (widget.below case final below?) ...[
+          if (open)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(8, 6, 8, 6),
+              child: TuiDivider(),
+            )
+          else
+            const SizedBox.shrink(),
+          // The same widgets open and folded, so that the section keeps what
+          // it was scrolled to.
+          Flexible(
+            flex: open ? 0 : 1,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: open
+                    ? math.max(height * FilesMode._belowShare, header)
+                    : double.infinity,
+              ),
+              child: SectionFolds(shut: _files.shutBelow, child: below),
             ),
-            child: SectionFolds(shut: _files.shutBelow, child: below),
           ),
+        ],
       ],
     );
   }
@@ -934,6 +961,8 @@ class _FilesModeState extends State<FilesMode> {
     final root = _files.rootOf(project.id);
     if (root == null) return const [];
     final edit = _files.editing?.project == project.id ? _files.editing : null;
+    // Once for all the folders: there are thousands, and it is one colour.
+    final colour = widget.colourOf?.call(project.id);
     final out = <Widget>[];
     // The depth at which "This folder is empty" would now be untrue.
     int? filled;
@@ -943,7 +972,7 @@ class _FilesModeState extends State<FilesMode> {
       if (edit != null &&
           edit.kind != FilesEditKind.rename &&
           edit.folder == folder) {
-        out.add(_nameField(edit, depth));
+        out.add(_nameField(edit, depth, colour));
       }
       for (final job in _files.jobs) {
         if (job.upload && job.anchor == folder) out.add(_jobRow(job, depth));
@@ -966,14 +995,16 @@ class _FilesModeState extends State<FilesMode> {
       final depth = base + row.depth;
       if (entry == null) {
         if (row.unreadable || depth != filled) {
-          out.add(_row(row, project, depth, filtering: filtering));
+          out.add(
+            _row(row, project, depth, filtering: filtering, colour: colour),
+          );
         }
         continue;
       }
       out.add(
         edit != null && edit.entry?.path == entry.path
-            ? _nameField(edit, depth)
-            : _row(row, project, depth, filtering: filtering),
+            ? _nameField(edit, depth, colour)
+            : _row(row, project, depth, filtering: filtering, colour: colour),
       );
       transfers(entry.path, depth);
       if (entry.isTraversable && (filtering || _files.isExpanded(entry.path))) {
@@ -983,12 +1014,12 @@ class _FilesModeState extends State<FilesMode> {
     return out;
   }
 
-  Widget _nameField(FilesEdit edit, int depth) => FilesNameField(
+  Widget _nameField(FilesEdit edit, int depth, Color? colour) => FilesNameField(
     key: ObjectKey(edit),
     files: _files,
     edit: edit,
     depth: depth,
-    colour: widget.colourOf?.call(edit.project),
+    colour: colour,
     onSubmit: () => unawaited(_commit()),
     touch: widget.phone,
   );
@@ -1072,6 +1103,7 @@ class _FilesModeState extends State<FilesMode> {
     AgentProject project,
     int depth, {
     required bool filtering,
+    required Color? colour,
   }) {
     final entry = row.entry;
     if (entry == null) {
@@ -1116,7 +1148,7 @@ class _FilesModeState extends State<FilesMode> {
                 : SidebarChevron.open)
           : SidebarChevron.closed,
       icon: folder ? Icons.folder_outlined : Icons.insert_drive_file_outlined,
-      colour: folder ? widget.colourOf?.call(project.id) : null,
+      colour: folder ? colour : null,
       git: git,
       selected: _menuFor != null
           ? entry.path == _menuFor
