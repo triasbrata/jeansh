@@ -35,6 +35,7 @@ export 'tui_menu.dart';
 export 'tui_pane.dart';
 export 'tui_pending_bar.dart';
 export 'tui_progress.dart';
+export 'tui_scroll_strip.dart';
 export 'tui_search_box.dart';
 export 'tui_select.dart';
 export 'tui_sheet.dart';

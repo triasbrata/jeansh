@@ -111,6 +111,9 @@ class ProcessOutput extends StatefulWidget {
 class _ProcessOutputState extends State<ProcessOutput> {
   Timer? _poll;
   bool _reading = false;
+
+  /// How the last read went: null before the first.
+  bool? _readWell;
   late List<String> _lines = widget.processes.cached(widget.process.id);
 
   @override
@@ -153,7 +156,11 @@ class _ProcessOutputState extends State<ProcessOutput> {
     _reading = true;
     final lines = await widget.processes.read(widget.process);
     _reading = false;
-    if (mounted && lines != null) setState(() => _lines = lines);
+    if (!mounted) return;
+    setState(() {
+      _readWell = lines != null;
+      if (lines != null) _lines = lines;
+    });
   }
 
   @override
@@ -167,7 +174,18 @@ class _ProcessOutputState extends State<ProcessOutput> {
           padding: const EdgeInsets.all(10),
           children: [
             if (_lines.isEmpty)
-              const TuiText('No output yet.', size: 11, tone: TuiTextTone.dim)
+              TuiText(
+                _readWell == null
+                    ? 'Reading its output…'
+                    : _readWell == false
+                    ? 'Its output could not be read.'
+                    : widget.process.running
+                    ? 'Nothing printed yet. Some commands print only when '
+                          'they end.'
+                    : 'It printed nothing.',
+                size: 11,
+                tone: TuiTextTone.dim,
+              )
             else
               Text(
                 _lines.join('\n'),
@@ -178,6 +196,13 @@ class _ProcessOutputState extends State<ProcessOutput> {
                   color: TermulThemeData.of(context).palette.text,
                 ),
               ),
+            const SizedBox(height: 8),
+            TuiText(
+              '\$ ${widget.process.command}',
+              key: const ValueKey('process-command'),
+              size: 11,
+              tone: TuiTextTone.muted,
+            ),
           ],
         ),
       ),
