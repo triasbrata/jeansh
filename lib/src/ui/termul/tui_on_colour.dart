@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import '../tui.dart' show tuiContrasted;
 import 'termul_palette.dart';
 import 'termul_theme.dart';
 import 'tui_look.dart';
@@ -56,6 +57,41 @@ TermulPalette onColourPalette(Color ink) {
     blue: ink,
     cyan: ink,
     magenta: ink,
+  );
+}
+
+/// The fill of a sidebar on [look] that a colour reads worst on: the point of
+/// its gradient, under a grain speck of the ink's, whose picked row is the
+/// lightest under white ink, or the darkest under dark ink.
+Color tuiHardestFill(LookPaint look) {
+  final stops = look.gradient.colors;
+  final white = look.ink == _white;
+  final wash = onColourPalette(look.ink).selection;
+  double row(Color fill) =>
+      Color.alphaBlend(wash, fill).computeLuminance() * (white ? 1 : -1);
+  return [
+    for (final stop in [...stops, ...lookBetween(stops)])
+      Color.lerp(stop, look.ink, look.grain)!,
+  ].reduce((a, b) => row(b) > row(a) ? b : a);
+}
+
+/// [picked] as it is drawn on a sidebar filled with [sidebar], whose words
+/// are [ink]: hue and saturation kept, the lightness moved towards the ink's
+/// just until it reads at 3:1 on the sidebar and on its picked [row]. That is
+/// a look's own wash of the ink unless said: a flat sidebar has its theme's.
+Color tuiReadableShade(
+  Color picked, {
+  required Color sidebar,
+  required Color ink,
+  Color? row,
+}) {
+  final lighten = ink.computeLuminance() > sidebar.computeLuminance();
+  final on = Color.alphaBlend(row ?? onColourPalette(ink).selection, sidebar);
+  return tuiContrasted(
+    tuiContrasted(picked, sidebar, 3, lighten: lighten),
+    on,
+    3,
+    lighten: lighten,
   );
 }
 

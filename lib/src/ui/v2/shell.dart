@@ -300,6 +300,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
             onOpenFile: widget.onOpenFile,
             actions: widget.fileActions,
             panel: () => _panelOf(SidebarMode.files),
+            above: _usedByAgent,
           ),
           SidebarMode.git => GitModeBody(
             store: widget.home,
@@ -309,6 +310,10 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
             onOpenDiff: widget.onOpenDiff,
             onOpenTerminal: widget.onOpenGitTerminal,
             panel: () => _panelOf(SidebarMode.git),
+            editedByAgent: (hostId) => {
+              for (final file in _shownAgent(hostId)?.changed ?? const [])
+                file.path,
+            },
           ),
           SidebarMode.database => DatabaseModeBody(
             store: widget.home,
@@ -353,7 +358,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     _loadHosts();
     _loadCollapsed();
     FocusManager.instance.addEarlyKeyEventHandler(_onEscape);
-    _agents.onShow = () => _right.show(RightPanelTab.agent);
+    _agents.onToggle = _right.toggle;
     unawaited(_right.load());
   }
 
@@ -1441,6 +1446,21 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         databases: _database,
       ),
     );
+  }
+
+  /// The lists of the agent on screen, where its tab is one of [hostId]'s;
+  /// null for a shell tab, and where there is no right panel.
+  AgentPane? _shownAgent(String hostId) {
+    final tab = widget.sessions.activeAgent;
+    if (tab == null || tab.hostId != hostId) return null;
+    return _agents.pane(hostId, tab.workspaceId, tab.agentTabId);
+  }
+
+  /// Above the Files tab's tree, only with something in it.
+  Widget? _usedByAgent(String hostId) {
+    final agent = _shownAgent(hostId);
+    if (agent == null || !agent.used) return null;
+    return AgentUsedSection(pane: agent, shut: _agents.shut, touch: _tablet);
   }
 
   /// The right panel beside the pages: [FilesModeBody] and [GitModeBody], the

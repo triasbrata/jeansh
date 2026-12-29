@@ -86,6 +86,7 @@ class GitMode extends StatefulWidget {
     this.phone = false,
     this.onPanel,
     this.canInit = true,
+    this.edited = const {},
   });
 
   /// One or more. With one there is nothing to fold.
@@ -106,6 +107,9 @@ class GitMode extends StatefulWidget {
 
   /// Whether a folder under no repository is offered one.
   final bool canInit;
+
+  /// The files the agent on screen changed, their rows marked.
+  final Set<String> edited;
 
   /// The key of the diff tab showing, whose row is marked.
   final String? activeKey;
@@ -950,6 +954,7 @@ class _GitModeState extends State<GitMode> {
             ),
       git: said,
       markLabel: change.label,
+      byAgent: git.isOneOf(entry.path, widget.edited),
       selected: widget.activeKey == key,
       logName: 'Git change',
       touch: widget.phone,

@@ -106,7 +106,11 @@ class TuiIconButton extends StatefulWidget {
     this.color,
     this.selected,
     this.mirrored = false,
+    this.framed = false,
   });
+
+  /// Jeansh: washed and outlined at rest, for one that lies over a page.
+  final bool framed;
 
   /// Jeansh: [data] turned left to right, as for a panel on the other side.
   final bool mirrored;
@@ -165,7 +169,12 @@ class _TuiIconButtonState extends State<TuiIconButton> {
             width: side,
             height: side,
             decoration: BoxDecoration(
-              color: on ? p.selection : null,
+              color: on
+                  ? p.selection
+                  : widget.framed
+                  ? p.sidebar
+                  : null,
+              border: widget.framed ? Border.all(color: p.border) : null,
               borderRadius: TermulButtons.radius,
             ),
             child: Center(

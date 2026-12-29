@@ -94,7 +94,7 @@ class AgentTabContext {
     this.onStart,
     this.revealUuid,
     this.onRevealed,
-    this.onPeek,
+    this.onOpenPath,
     this.startError,
     this.onRetry,
     this.onChangeFolder,
@@ -152,7 +152,7 @@ class AgentTabContext {
   final VoidCallback? onRevealed;
 
   /// A file path in the conversation was tapped: peek at it, at its line.
-  final void Function(String path, int? line)? onPeek;
+  final void Function(String path, int? line)? onOpenPath;
 
   /// Why the host would not start this agent, when it would not; the tab then
   /// says so, with a way out, instead of waiting for ever.
@@ -2130,7 +2130,7 @@ class _AgentTabViewState extends State<AgentTabView> {
   void _link(String text, String? href, String title) {
     final file = parseFileLink(href);
     if (file != null) {
-      widget.tabContext.onPeek?.call(file.path, file.line);
+      widget.tabContext.onOpenPath?.call(file.path, file.line);
       return;
     }
     final url = Uri.tryParse(href ?? '');
@@ -2157,9 +2157,9 @@ class _AgentTabViewState extends State<AgentTabView> {
           _focus.requestFocus();
         };
 
-  /// What Claude says, with the file paths in it made links to peek at.
+  /// What Claude says, with the file paths in it made links to open.
   ChatEntry _linked(ChatEntry e) =>
-      e is ChatSaid && !e.mine && widget.tabContext.onPeek != null
+      e is ChatSaid && !e.mine && widget.tabContext.onOpenPath != null
       ? ChatSaid(linkifyPaths(e.text), mine: false)
       : e;
 

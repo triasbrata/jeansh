@@ -6,7 +6,6 @@
   "lib/src/ui/agent/agent_details.dart": 1,
   "lib/src/ui/agent/agent_launcher.dart": 10,
   "lib/src/ui/agent/agent_palette.dart": 1,
-  "lib/src/ui/agent/agent_panel.dart": 9,
   "lib/src/ui/agent/agent_shell.dart": 5,
   "lib/src/ui/agent/agent_tab_view.dart": 9,
   "lib/src/ui/agent/agent_terminal.dart": 6,

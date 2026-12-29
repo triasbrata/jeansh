@@ -2674,6 +2674,10 @@ void main() {
       });
       await _settle(tester);
 
+      // One panel, shut until asked for: an agent opens none (#1102).
+      expect(find.byKey(RightPanel.panelKey), findsNothing);
+      expect(find.byKey(const ValueKey('agent-files-button')), findsNothing);
+      expect(_button(RightPanelButton.open), findsOneWidget);
       // The sub-agents are the right panel's to list (#1094).
       await tester.tap(_button(RightPanelButton.open));
       await _settle(tester);
@@ -2715,18 +2719,24 @@ void main() {
           .menuOf(shellTabs(_sessions(tester)).last.id);
       expect(menu.map((e) => e.$1), isNot(contains('Open in new window')));
 
-      // The agent's row is the agent again, and a file of its panel is the
-      // host's own file tab, on a connection of the window's.
+      // The agent's row is the agent again, and a file it read, above the
+      // right panel's tree, is the host's own file tab, on a connection of the
+      // window's.
       await _openRow(tester, 'one');
       expect(_sessions(tester).activeAgent!.isSubAgent, isFalse);
-      // Back to the agent's own panel, which the right one shut.
-      await tester.tap(find.byKey(const ValueKey('panel-reopen')));
+      final open = _button(RightPanelButton.open);
+      if (open.evaluate().isNotEmpty) await tester.tap(open);
       await _settle(tester);
       await tester.tap(
-        find.byKey(const ValueKey('file-row-/home/me/notes.txt')),
+        find.descendant(
+          of: find.byKey(RightPanel.panelKey),
+          matching: find.byWidgetPredicate(
+            (w) => w is TuiButton && w.label == 'Files',
+          ),
+        ),
       );
-      await tester.pump(const Duration(seconds: 1));
-      await tester.tap(find.bySemanticsLabel('Open full'));
+      await _settle(tester);
+      await tester.tap(find.byKey(const ValueKey('used-/home/me/notes.txt')));
       await _settle(tester);
       expect(_sessions(tester).activeAgent, isNull);
       expect(_sessions(tester).activeKind, TabKind.file);

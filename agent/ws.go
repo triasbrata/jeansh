@@ -124,6 +124,9 @@ type wsProject struct {
 	Name string  `json:"name"`
 	Path string  `json:"path"`
 	Tabs []wsTab `json:"tabs"`
+	// Colour is the app's own record of the project's colour: kept and passed
+	// on, never read here.
+	Colour json.RawMessage `json:"colour,omitempty"`
 }
 
 // wsDoc is schema v2, the only shape ws get / list / put ever return.
@@ -274,6 +277,12 @@ func validateWS(id string, body []byte) (*wsDoc, error) {
 		if !validPath(p.Path) {
 			return nil, fmt.Errorf("project %q: path must be an absolute or ~-relative folder", p.ID)
 		}
+		if string(p.Colour) == "null" {
+			p.Colour = nil
+		}
+		if p.Colour != nil && (p.Colour[0] != '{' || len(p.Colour) > 256) {
+			return nil, fmt.Errorf("project %q: colour must be an object of at most 256 bytes", p.ID)
+		}
 		if p.Tabs == nil {
 			p.Tabs = []wsTab{}
 		}
@@ -331,8 +340,13 @@ func wsPut(id, ifUpdated string, ifSet bool) int {
 	}
 	// The host stamps the time, so a later put always differs from an earlier one.
 	d.Updated = time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z")
+	old, had := storedWS(id)
+	var gone []string
+	if had {
+		keepColours(old, d)
+		gone = removedTabs(old, d)
+	}
 	b, _ := json.Marshal(d)
-	gone := removedTabs(id, d)
 	if err := writeFileAtomic(wsPath(id), append(b, '\n')); err != nil {
 		return fail(1, "ws put: %v", err)
 	}
@@ -344,18 +358,33 @@ func wsPut(id, ifUpdated string, ifSet bool) int {
 	return 0
 }
 
-// removedTabs are the agents the stored workspace has and d no longer does:
-// their database grants go with them. One the file never listed is left alone.
-func removedTabs(id string, d *wsDoc) []string {
+// storedWS is the workspace on disk; false with none, or one unreadable.
+func storedWS(id string) (old wsDoc, ok bool) {
 	cur, err := readFileRetry(wsPath(id))
 	if err != nil {
-		return nil
+		return old, false
 	}
 	b, ok := upgradeStored(cur)
-	var old wsDoc
-	if !ok || json.Unmarshal(b, &old) != nil {
-		return nil
+	return old, ok && json.Unmarshal(b, &old) == nil
+}
+
+// keepColours gives a project of d that came without a colour the stored one:
+// an app from before colours writes none back, and would lose it.
+func keepColours(old wsDoc, d *wsDoc) {
+	stored := map[string]json.RawMessage{}
+	for _, p := range old.Projects {
+		stored[p.ID] = p.Colour
 	}
+	for i := range d.Projects {
+		if p := &d.Projects[i]; p.Colour == nil {
+			p.Colour = stored[p.ID]
+		}
+	}
+}
+
+// removedTabs are the agents the stored workspace has and d no longer does:
+// their database grants go with them. One the file never listed is left alone.
+func removedTabs(old wsDoc, d *wsDoc) []string {
 	kept := map[string]bool{}
 	for _, p := range d.Projects {
 		for _, t := range p.Tabs {
