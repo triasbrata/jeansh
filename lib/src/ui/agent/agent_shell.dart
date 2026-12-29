@@ -1771,6 +1771,12 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         workspaces: () => _ws.workspaces,
         status: (ws, tab) => _word(statusOf(ws, tab)),
         projects: ws.projects,
+        colours: {
+          for (final MapEntry(:key, :value) in projectColours(
+            ws.projects,
+          ).entries)
+            key: value.picked,
+        },
         project: _ws.selectedProject,
         sessionsOnly: sessionsOnly,
         openers: widget.onLaunch != null,

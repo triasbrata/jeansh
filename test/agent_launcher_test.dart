@@ -27,6 +27,7 @@ import 'package:sshbox/src/ui/agent/agent_shell.dart';
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart'
     show agentPickFilesOverride;
 import 'package:sshbox/src/ui/composer_chips.dart' show ContextGauge;
+import 'package:sshbox/src/ui/termul/tui_on_colour.dart';
 import 'package:sshbox/src/ui/tui.dart';
 
 import 'fake_agent_host.dart';
@@ -98,6 +99,7 @@ void main() {
     Size size = const Size(1000, 900),
     Future<List<SlashCommand>> Function(String cwd)? loadCommands,
     Future<ProjectFiles> Function(String cwd)? loadFiles,
+    Map<String, Color> colours = const {},
   }) async {
     tester.view
       ..physicalSize = size
@@ -114,6 +116,7 @@ void main() {
               got = await showAgentLauncher(
                 context,
                 projects: _projects,
+                colours: colours,
                 agents: agents,
                 search: _search(),
                 loadSessions: () async => _sessions,
@@ -187,10 +190,7 @@ void main() {
       expect(find.text('billing probe'), findsOneWidget);
       await type(tester, 'db');
       expect(find.text('New agent · db'), findsOneWidget);
-      expect(
-        find.text('Write the first message, then start'),
-        findsOneWidget,
-      );
+      expect(find.text('Write the first message, then start'), findsOneWidget);
       // Its project is the row's choice.
       expect(
         find.descendant(of: _key('launcher-row-0'), matching: find.text('dev')),
@@ -241,6 +241,33 @@ void main() {
       expect(inRow('launcher-terminal', 'dev'), findsOneWidget);
       await key(tester, LogicalKeyboardKey.enter);
       expect((got! as LaunchTerminal).projectId, 'dev');
+    });
+
+    testWidgets('a project choice shows the folder in the project\'s colour', (
+      tester,
+    ) async {
+      const teal = Color(0xFF3FE6F2);
+      await open(tester, openers: true, colours: {'dev': teal});
+      Icon folder(Finder of) => tester.widget<Icon>(
+        find.descendant(of: of, matching: find.byIcon(Icons.folder_outlined)),
+      );
+      final chip = _key('launcher-chip-agent-project');
+      final at = tester.element(chip);
+      expect(
+        folder(chip).color,
+        tuiProjectInk(at, teal, on: TermulPalette.paper.panel),
+      );
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+      expect(
+        [
+          for (final icon in tester.widgetList<TuiProjectIcon>(
+            find.byType(TuiProjectIcon),
+          ))
+            icon.picked,
+        ],
+        [teal, null],
+      );
     });
 
     testWidgets('a terminal\'s project is picked from its chip', (

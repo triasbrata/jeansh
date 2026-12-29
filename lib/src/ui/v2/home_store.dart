@@ -15,6 +15,7 @@ import '../../agent/workspace.dart';
 import '../../data/secret_store.dart';
 import '../../files/file_browser.dart';
 import '../../models/host_profile.dart';
+import '../../models/project_colour.dart';
 import '../../notifications/agent_notices.dart';
 import '../../session/local_transport.dart' show isLocalHostId, localHostId;
 import '../../session/session_manager.dart';
@@ -695,6 +696,61 @@ class HomeStore extends ChangeNotifier {
       memo.open[place.workspace] = place.project;
     }
     _changed();
+  }
+
+  /// Colours picked that the stored workspace does not hold, by host,
+  /// workspace and project: one a host's agent is too old to keep stays until
+  /// the app closes.
+  final _colours = <String, ProjectColour>{};
+
+  /// The colour of [project] of [ws] on [hostId]; null where there is none.
+  ProjectColour? projectColourOf(String hostId, Workspace ws, String project) =>
+      _colours['$hostId/${ws.id}/$project'] ??
+      projectColours(ws.projects)[project];
+
+  /// The colour of the project at [place] on [hostId], whichever machine is
+  /// picked; null where [place] is of none.
+  Color? colourAt(String hostId, ({String workspace, String project})? place) {
+    final ws = _memos[hostId]?.cache
+        ?.where((w) => w.id == place?.workspace)
+        .firstOrNull;
+    return ws == null
+        ? null
+        : projectColourOf(hostId, ws, place!.project)?.picked;
+  }
+
+  /// Whether [hostId]'s agent was found too old to keep a project's colour.
+  bool coloursLost(String hostId) =>
+      _live[hostId]?.model.cli.coloursRefused ?? false;
+
+  Future<void> _colourWrites = Future.value();
+
+  /// Shows [project] in [colour] at once and writes it, one write at a time,
+  /// the newest colour alone.
+  Future<void> setProjectColour(
+    BuildContext context,
+    String hostId,
+    String ws,
+    String project,
+    ProjectColour colour,
+  ) {
+    final key = '$hostId/$ws/$project';
+    _colours[key] = colour;
+    _tell();
+    return _colourWrites = _colourWrites.then((_) async {
+      final live = _live[hostId];
+      if (live == null || _colours[key] != colour || !context.mounted) return;
+      await _guard(
+        context,
+        live,
+        () => live.model.setProjectColour(ws, project, colour),
+      );
+      // Where the host keeps none, what is shown is all there is of it.
+      if (!live.model.cli.coloursRefused && _colours[key] == colour) {
+        _colours.remove(key);
+      }
+      _tell();
+    });
   }
 
   String? get defaultProject => _memo.prefs.defaultProject[workspace?.id];

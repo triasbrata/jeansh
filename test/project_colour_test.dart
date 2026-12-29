@@ -3,12 +3,16 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
+import 'package:sshbox/src/agent/agent_import.dart';
+import 'package:sshbox/src/agent/agent_workspaces.dart';
 import 'package:sshbox/src/agent/workspace.dart';
 import 'package:sshbox/src/models/profile_look.dart';
 import 'package:sshbox/src/models/project_colour.dart';
 import 'package:sshbox/src/ui/termul/tui_look.dart';
 import 'package:sshbox/src/ui/termul/tui_on_colour.dart';
 import 'package:sshbox/src/ui/tui.dart';
+
+import 'fake_agent_host.dart';
 
 /// Colours a person can pick: round the hue, from grey to full and from black
 /// to white, what new projects are given, and the panel's presets.
@@ -157,6 +161,53 @@ void main() {
       expect(
         newProjectColour([const ProjectColour(0xFF808080)]).argb,
         ProjectColour.given[0],
+      );
+    });
+  });
+
+  group('a project\'s colour', () {
+    const teal = ProjectColour(0xFF3FE6F2);
+    AgentProject project(String id, [ProjectColour? colour]) =>
+        AgentProject(id: id, name: id, path: '/$id', colour: colour);
+
+    test('is the saved one, else the one its place in the list gives', () {
+      List<int> argbs(List<AgentProject> projects) => [
+        for (final c in projectColours(projects).values) c.argb,
+      ];
+      expect(
+        argbs([project('a'), project('b'), project('c')]),
+        ProjectColour.given.take(3),
+      );
+      // Picking one moves no other.
+      expect(argbs([project('a'), project('b', teal), project('c')]), [
+        ProjectColour.given[0],
+        teal.argb,
+        ProjectColour.given[2],
+      ]);
+    });
+
+    test('is one of its own for a project made or imported', () async {
+      final host = FakeAgentHost();
+      final model = AgentWorkspaces(AgentCli(host.run));
+      addTearDown(model.dispose);
+      final made = await model.create(name: 'shop', path: '/srv/api');
+      expect(made!.projects.single.colour, newProjectColour(const []));
+
+      // The first wears what a person picked, the second's place would too.
+      await model.setProjectColour(made.id, 'api', teal);
+      await model.addProject(made.id, name: 'web', path: '/srv/web');
+      final colours = [
+        for (final p in model.workspaces.single.projects) p.colour,
+      ];
+      expect(colours.first, teal);
+      expect(colours.last, newProjectColour([teal]));
+
+      final plan = planImport(model.workspaces.single, const [
+        ImportSession(sessionId: 's1', cwd: '/srv/docs'),
+      ]);
+      expect(
+        plan.draft.projects.last.colour,
+        newProjectColour([colours.first, colours.last]),
       );
     });
   });

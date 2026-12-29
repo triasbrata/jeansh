@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../chat/claude_chat.dart' show ChatProgress;
 import '../right_click.dart';
 import '../tab_tags.dart';
+import '../termul/tui_on_colour.dart';
 import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
 import '../termul/tui_button.dart';
@@ -35,25 +36,38 @@ Widget _dot(TermulPalette p, TabState state) => Container(
 );
 
 /// [tab]'s icon with its state's dot on the corner.
-Widget _tabIcon(TermulPalette p, PhoneTab tab, TabState state, double size) =>
-    SizedBox.square(
-      dimension: size + 6,
-      child: Stack(
-        children: [
-          Center(
-            child:
-                tab.mark ??
-                Icon(
-                  tab.icon,
-                  size: size,
-                  color: tab.connected ? p.accent : p.muted,
-                ),
-          ),
-          if (state != TabState.none)
-            Positioned(top: 0, right: 0, child: _dot(p, state)),
-        ],
-      ),
-    );
+Widget _tabIcon(
+  BuildContext context,
+  PhoneTab tab,
+  TabState state,
+  double size,
+) {
+  final p = TermulThemeData.of(context).palette;
+  final tint = switch (tab.colour) {
+    // The bar's and the list's fill, near enough for both.
+    final picked? => tuiProjectInk(context, picked, on: p.surface),
+    null => tab.connected && !tab.neutral ? p.accent : p.muted,
+  };
+  return SizedBox.square(
+    dimension: size + 6,
+    child: Stack(
+      children: [
+        Center(
+          child: switch (tab.mark) {
+            null => Icon(tab.icon, size: size, color: tint),
+            final mark when tab.colour == null => mark,
+            final mark => IconTheme.merge(
+              data: IconThemeData(color: tint),
+              child: mark,
+            ),
+          },
+        ),
+        if (state != TabState.none)
+          Positioned(top: 0, right: 0, child: _dot(p, state)),
+      ],
+    ),
+  );
+}
 
 /// How many tabs are open, in the bar and in the mode headers: a square, with
 /// a yellow dot when an agent in another tab asks for the user.
@@ -95,6 +109,8 @@ class PhoneTab {
   const PhoneTab({
     required this.icon,
     this.mark,
+    this.colour,
+    this.neutral = false,
     required this.name,
     this.closeLabel,
     required this.about,
@@ -112,6 +128,12 @@ class PhoneTab {
 
   /// Drawn in [icon]'s place: a database's brand mark.
   final Widget? mark;
+
+  /// The project's colour the icon wears, as picked.
+  final Color? colour;
+
+  /// Whether a tab of no project is neutral, whatever its state.
+  final bool neutral;
 
   /// The tab's title, asked again when [changes] says so: a chat takes the
   /// name of the session it watches.
@@ -249,7 +271,7 @@ class _PhoneTabBarState extends State<PhoneTabBar> {
               padding: const EdgeInsets.only(left: 12, right: 4),
               child: Row(
                 children: [
-                  _tabIcon(p, tab, tab.about().$2, 16),
+                  _tabIcon(context, tab, tab.about().$2, 16),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
@@ -481,7 +503,7 @@ class PhoneTabRow extends StatelessWidget {
                             final (line, state) = tab.about();
                             return Row(
                               children: [
-                                _tabIcon(p, tab, state, 18),
+                                _tabIcon(context, tab, state, 18),
                                 const SizedBox(width: 9),
                                 Expanded(
                                   child: Column(

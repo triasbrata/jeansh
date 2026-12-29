@@ -190,6 +190,10 @@ class FilesModeBody extends SidebarModeBody {
   }) => FilesMode(
     key: ObjectKey(files.controller),
     controller: files.controller,
+    colourOf: (id) => switch (store.workspace) {
+      null => null,
+      final ws => store.projectColourOf(host.id, ws, id)?.picked,
+    },
     phone: touch,
     onPanel: touch ? panel?.call() : null,
     activePath: _shownPath(host),

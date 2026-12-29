@@ -23,6 +23,7 @@ import '../composer_chips.dart'
 import '../attach_gate.dart';
 import '../dictation_ui.dart';
 import '../slash_command_menu.dart';
+import '../termul/tui_on_colour.dart';
 import '../toast.dart';
 import '../tui.dart';
 import 'agent_composer.dart';
@@ -127,6 +128,7 @@ class LauncherAgent {
 Future<LauncherChoice?> showAgentLauncher(
   BuildContext context, {
   required List<AgentProject> projects,
+  Map<String, Color> colours = const {},
   AgentProject? project,
   required List<LauncherAgent> agents,
   required AgentSearch search,
@@ -144,6 +146,7 @@ Future<LauncherChoice?> showAgentLauncher(
       .withValues(alpha: 0.25),
   builder: (ctx) => AgentLauncher(
     projects: projects,
+    colours: colours,
     project: project,
     agents: agents,
     search: search,
@@ -171,6 +174,7 @@ Future<LauncherChoice?> showHostLauncher(
   required List<Workspace> Function() workspaces,
   required String Function(String ws, String tab) status,
   required List<AgentProject> projects,
+  Map<String, Color> colours = const {},
   AgentProject? project,
   bool sessionsOnly = false,
   bool openers = false,
@@ -209,6 +213,7 @@ Future<LauncherChoice?> showHostLauncher(
       loadFiles: (cwd) async =>
           ProjectFiles.parse(await run(AgentCommands.files(cwd))),
       projects: projects,
+      colours: colours,
       project: project,
       agents: agents,
       search: search,
@@ -250,6 +255,7 @@ class AgentLauncher extends StatefulWidget {
   const AgentLauncher({
     super.key,
     required this.projects,
+    this.colours = const {},
     required this.agents,
     required this.search,
     required this.loadSessions,
@@ -268,6 +274,9 @@ class AgentLauncher extends StatefulWidget {
   final String machine;
   final (String ws, String tab)? current;
   final List<AgentProject> projects;
+
+  /// The colour of each project's folder icon, by its id.
+  final Map<String, Color> colours;
   final AgentProject? project;
   final List<LauncherAgent> agents;
   final AgentSearch search;
@@ -555,6 +564,8 @@ class _AgentLauncherState extends State<AgentLauncher> {
     return _Chip<String>(
       keyName: terminal ? 'terminal-project' : 'agent-project',
       icon: Icons.folder_outlined,
+      tint: widget.colours[id],
+      leading: (v) => TuiProjectIcon(widget.colours[v]),
       label: id.isEmpty ? 'No project' : _projectName(id),
       framed: picked,
       options: choices.length > 1 ? choices : const [],
@@ -1207,6 +1218,8 @@ class _AgentLauncherState extends State<AgentLauncher> {
   Widget _projectChip() => _Chip<String>(
     keyName: 'project',
     icon: Icons.folder_outlined,
+    tint: widget.colours[_projectId],
+    leading: (v) => TuiProjectIcon(widget.colours[v]),
     label: _projectName(),
     overridden: _project != null,
     options: widget.projects.length > 1
@@ -1366,6 +1379,8 @@ class _Chip<T> extends StatelessWidget {
     required this.keyName,
     required this.label,
     this.icon,
+    this.tint,
+    this.leading,
     this.tip,
     this.overridden = false,
     this.framed = false,
@@ -1376,6 +1391,12 @@ class _Chip<T> extends StatelessWidget {
   final String keyName;
   final String label;
   final IconData? icon;
+
+  /// A project's colour, the icon's in place of the words'.
+  final Color? tint;
+
+  /// The icon before each of [options].
+  final Widget Function(T value)? leading;
   final String? tip;
 
   /// Set for this agent, or on: drawn in the accent.
@@ -1401,7 +1422,14 @@ class _Chip<T> extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (icon != null) ...[
-            Icon(icon, size: 14, color: color),
+            Icon(
+              icon,
+              size: 14,
+              color: switch (tint) {
+                final picked? => tuiProjectInk(context, picked, on: p.panel),
+                null => color,
+              },
+            ),
             const SizedBox(width: 6),
           ],
           Flexible(
@@ -1441,7 +1469,18 @@ class _Chip<T> extends StatelessWidget {
       onSelected: onPicked,
       itemBuilder: (_) => [
         for (final (v, l) in options)
-          PopupMenuItem<T>(value: v, child: Text(l)),
+          PopupMenuItem<T>(
+            value: v,
+            child: leading == null
+                ? Text(l)
+                : Row(
+                    spacing: 8,
+                    children: [
+                      leading!(v),
+                      Flexible(child: Text(l)),
+                    ],
+                  ),
+          ),
       ],
       child: chip,
     );

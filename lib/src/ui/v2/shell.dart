@@ -1262,8 +1262,13 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   Widget _inked() => ListenableBuilder(
     listenable: profileStore.live,
     child: Builder(builder: _sidebar),
-    builder: (context, child) =>
-        TuiOnColour(ink: _paint(context).ink, child: child!),
+    builder: (context, child) {
+      final paint = _paint(context);
+      return TuiOnColour(
+        ink: paint.ink,
+        child: TuiSidebarGround(fill: tuiHardestFill(paint), child: child!),
+      );
+    },
   );
 
   /// The hidden sidebar over the page: a card inside the frame under a

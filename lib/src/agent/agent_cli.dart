@@ -419,6 +419,9 @@ class AgentCli {
     _json(await _run(AgentCommands.wsPref(ws, change, project)))['prefs'],
   );
 
+  /// Whether a write found the host's agent too old to keep project colours.
+  bool coloursRefused = false;
+
   /// Writes [ws]. [ifUpdated] is the `updated` read before ('new' for one
   /// that must not exist yet); a [WorkspaceConflict] says the host's copy has
   /// moved on. Returns the stored copy, with the host's stamp.
@@ -430,10 +433,13 @@ class AgentCli {
     Map<String, dynamic> v;
     try {
       v = await send(stamped);
+      // Taken, colours and all: the agent has been updated since it refused.
+      if (stamped.projects.any((p) => p.colour != null)) coloursRefused = false;
     } on AgentCliException catch (e) {
       // An agent from before project colours refuses a document that holds
       // one: that host keeps the workspace without them.
       if (!e.message.contains('unknown field "colour"')) rethrow;
+      coloursRefused = true;
       v = await send(
         stamped.copyWith(
           projects: [for (final p in stamped.projects) p.withoutColour()],

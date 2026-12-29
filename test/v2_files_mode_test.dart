@@ -212,6 +212,7 @@ Future<_Fixture> _pump(
   bool sh = true,
   String? activePath,
   List<AgentProject> projects = _projects,
+  Color? Function(String project)? colourOf,
 }) async {
   final fake = host ?? _Host();
   final controller = FilesModeController(
@@ -222,7 +223,7 @@ Future<_Fixture> _pump(
   );
   addTearDown(controller.dispose);
   final fixture = _Fixture(fake, controller);
-  await _show(tester, fixture, activePath: activePath);
+  await _show(tester, fixture, activePath: activePath, colourOf: colourOf);
   return fixture;
 }
 
@@ -230,6 +231,7 @@ Future<void> _show(
   WidgetTester tester,
   _Fixture fixture, {
   String? activePath,
+  Color? Function(String project)? colourOf,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -240,6 +242,7 @@ Future<void> _show(
             width: fixture.width,
             child: FilesMode(
               controller: fixture.controller,
+              colourOf: colourOf,
               follow: fixture.follow,
               onSaveRoot: fixture.saveRoot,
               onOpenHtml: fixture.openHtml,
@@ -1241,6 +1244,15 @@ void main() {
       expect(find.text('API'), findsOneWidget);
       expect(_said(tester), '/srv/api');
       expect(find.text('This folder is empty'), findsOneWidget);
+    });
+
+    testWidgets('a project\'s folder wears its colour, the workspace\'s none', (
+      tester,
+    ) async {
+      const teal = Color(0xFF3FE6F2);
+      await _pump(tester, colourOf: (id) => id == 'svc-auth' ? teal : null);
+      expect(_row(tester, 'svc-auth').colour, teal);
+      expect(_row(tester, 'edot').colour, isNull);
     });
 
     testWidgets('a workspace with no project says so', (tester) async {

@@ -72,20 +72,29 @@ class SidebarTabs {
 
   /// A row a tab of [some], dragged to reorder among them, [said] giving a
   /// tab's second line.
-  Widget rows(List<ShellTab> some, {String? Function(ShellTab tab)? said}) =>
-      _OpenTabs(this, some, said);
+  Widget rows(
+    List<ShellTab> some, {
+    String? Function(ShellTab tab)? said,
+    Color? colour,
+  }) => _OpenTabs(this, some, said, colour);
 
   /// The row of a tab nothing else stands for.
-  static Widget tabRow(ShellTab tab, {String? said, Widget? trailing}) =>
-      SidebarRow(
-        label: tab.label,
-        icon: tab.icon,
-        logName: 'Open tab',
-        selected: tab.active,
-        onTap: tab.select,
-        trailing: trailing,
-        subtitle: said == null ? null : SidebarStatus(said),
-      );
+  static Widget tabRow(
+    ShellTab tab, {
+    String? said,
+    Widget? trailing,
+    Color? colour,
+  }) => SidebarRow(
+    label: tab.label,
+    icon: tab.icon,
+    colour: colour,
+    neutral: true,
+    logName: 'Open tab',
+    selected: tab.active,
+    onTap: tab.select,
+    trailing: trailing,
+    subtitle: said == null ? null : SidebarStatus(said),
+  );
 
   /// Open: the tabs with no row of their own; null where every one has one.
   Widget? section() {
@@ -101,11 +110,14 @@ class SidebarTabs {
 
 /// A row a tab, dragged to reorder.
 class _OpenTabs extends StatefulWidget {
-  const _OpenTabs(this.tabs, this.rest, this.said);
+  const _OpenTabs(this.tabs, this.rest, this.said, this.colour);
 
   final SidebarTabs tabs;
   final List<ShellTab> rest;
   final String? Function(ShellTab tab)? said;
+
+  /// The project's colour these rows wear.
+  final Color? colour;
 
   @override
   State<_OpenTabs> createState() => _OpenTabsState();
@@ -126,6 +138,7 @@ class _OpenTabsState extends State<_OpenTabs> {
       tab,
       said: widget.said?.call(tab),
       trailing: widget.tabs.actions(tab),
+      colour: widget.colour,
     );
     final key = ValueKey('open:${tab.id}');
     if (isDesktop) {
@@ -179,6 +192,23 @@ String? projectOfTab(HomeStore store, ShellTab tab) {
   return hostId == null
       ? null
       : store.listedProject(
+          hostId,
+          store.placeOfTab(
+            hostId,
+            agent: tab.agent,
+            folder: tab.folder,
+            tmux: tab.tmux,
+          ),
+        );
+}
+
+/// The colour [tab]'s icon wears: its project's, on whichever machine it is;
+/// null where it is of none.
+Color? colourOfTab(HomeStore store, ShellTab tab) {
+  final hostId = tab.hostId;
+  return hostId == null
+      ? null
+      : store.colourAt(
           hostId,
           store.placeOfTab(
             hostId,

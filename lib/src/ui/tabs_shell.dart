@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, listEquals;
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, listEquals, mapEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -47,7 +48,9 @@ import 'right_click.dart';
 import 'tab_groups.dart';
 import 'tab_order.dart';
 import 'tab_tag_ui.dart';
+import 'termul/tui_on_colour.dart';
 import 'v2/home_store.dart';
+import 'v2/open_tabs.dart' show colourOfTab;
 import 'v2/phone_tabs.dart';
 import 'v2/shell_scope.dart';
 import 'tab_tags.dart';
@@ -272,6 +275,19 @@ class _TabsShellState extends State<TabsShell> {
   /// What the agent tabs' chips were last drawn from.
   List<HomeAgent> _agentsDrawn = const [];
 
+  /// By tab id, the colour of its project, null where it is of none; null as
+  /// a whole with no sidebar to know projects by.
+  Map<String, Color?>? _tabColours() => switch (widget.agents) {
+    null => null,
+    final store => {
+      for (final tab in shellTabs(widget.sessions))
+        tab.id: colourOfTab(store, tab),
+    },
+  };
+
+  /// What the tabs' chips were last coloured by.
+  Map<String, Color?>? _coloursDrawn;
+
   /// The sidebar read a host again: its agents' tabs take their names, and
   /// the strip is drawn again only where what it shows of one changed.
   void _onAgents() {
@@ -283,7 +299,11 @@ class _TabsShellState extends State<TabsShell> {
       }
     }
     final now = widget.sessions.agentTabs.map(_agentOf).toList();
-    if (mounted && !listEquals(now, _agentsDrawn)) setState(() {});
+    if (mounted &&
+        (!listEquals(now, _agentsDrawn) ||
+            !mapEquals(_tabColours(), _coloursDrawn))) {
+      setState(() {});
+    }
   }
 
   /// A remark from a connection, with no page of its own to make it on.
@@ -1440,8 +1460,10 @@ class _TabsShellState extends State<TabsShell> {
         page.name: () => widget.sessions.showPage(page, select: true),
     };
 
+    final colours = _coloursDrawn = _tabColours();
     Widget strip(TabPosition? side) => TabStrip(
       key: _stripKey,
+      colours: colours,
       tabs: shownTabs,
       databases: shownDbs,
       activeIndex: stripIndex,
@@ -1650,6 +1672,7 @@ class TabStrip extends StatefulWidget {
     this.onEditHost,
     this.agents = const [],
     this.agentOn,
+    this.colours,
     this.onSelectAgent,
     this.onCloseAgent,
     this.onReconnectAgent,
@@ -1706,6 +1729,9 @@ class TabStrip extends StatefulWidget {
 
   /// What each one's chip is drawn from; null draws its title alone.
   final HomeAgent Function(OpenAgentTab tab)? agentOn;
+
+  /// By tab id, the colour of its project: see [_TabsShellState._tabColours].
+  final Map<String, Color?>? colours;
   final void Function(OpenAgentTab tab)? onSelectAgent;
   final void Function(OpenAgentTab tab)? onCloseAgent;
 
@@ -2597,6 +2623,8 @@ class _TabStripState extends State<TabStrip> {
     return PhoneTab(
       icon: of.icon,
       mark: of.mark,
+      colour: of.colour,
+      neutral: of.neutral,
       name: () => group.ids.map((id) => phoneTabs[id]!.title).join(' | '),
       about: () => (
         'Split · ${group.ids.length} panes',
@@ -2633,6 +2661,8 @@ class _TabStripState extends State<TabStrip> {
       return PhoneTab(
         icon: tab.icon,
         mark: tab.mark,
+        colour: tab.colour,
+        neutral: tab.neutral,
         name: tab.name,
         closeLabel: tab.closeLabel,
         about: tab.about,
@@ -3483,10 +3513,7 @@ class _TabStripState extends State<TabStrip> {
                               ),
                             ),
                           ),
-                          _NewTabRow(
-                            iconsOnly: icons,
-                            onTap: _plus,
-                          ),
+                          _NewTabRow(iconsOnly: icons, onTap: _plus),
                         ],
                       ),
                     ),
@@ -3678,6 +3705,8 @@ class _TabStripState extends State<TabStrip> {
         key: _keys.putIfAbsent(id, GlobalKey.new),
         split: widget.groups?.of(id) != null,
         icon: _iconOf(tab),
+        colour: widget.colours?[id],
+        neutral: widget.colours != null,
         label: name,
         // A file or a chat says the machine's own name, a shell the list's.
         machine: _unsaid(machines[id], name, [
@@ -3714,6 +3743,8 @@ class _TabStripState extends State<TabStrip> {
       }
       phoneTabs[id] = PhoneTab(
         icon: _iconOf(tab),
+        colour: widget.colours?[id],
+        neutral: widget.colours != null,
         name: () => _phoneName(tab),
         // Says it is Claude's, whatever the session is called.
         closeLabel: tab.kind == TabKind.chat
@@ -3742,7 +3773,9 @@ class _TabStripState extends State<TabStrip> {
         tab.db.safety.env.color,
         'tab-env-${tab.id}',
         // A table or a query says which it is; its environment still shows.
-        tab.view == null
+        // A project's database wears its colour, which a brand mark has none
+        // of.
+        tab.view == null && widget.colours?[id] == null
             ? DbBadge(tab.db.kind, size: _TabChip._iconSize)
             : Icon(_dbIcon(tab), size: _TabChip._iconSize),
       );
@@ -3751,6 +3784,8 @@ class _TabStripState extends State<TabStrip> {
         split: widget.groups?.of(id) != null,
         icon: _dbIcon(tab),
         mark: mark,
+        colour: widget.colours?[id],
+        neutral: widget.colours != null,
         label: tab.dirty ? '$dbName •' : dbName,
         machine: _unsaid(machines[id], dbName, [
           tab.hostName.substring(tab.hostName.lastIndexOf('@') + 1),
@@ -3769,6 +3804,8 @@ class _TabStripState extends State<TabStrip> {
       phoneTabs[id] = PhoneTab(
         icon: _dbIcon(tab),
         mark: mark,
+        colour: widget.colours?[id],
+        neutral: widget.colours != null,
         name: () => tab.dirty ? '$dbName •' : dbName,
         about: () =>
             (tab.hostName.isEmpty ? 'Database' : tab.hostName, TabState.none),
@@ -3801,6 +3838,8 @@ class _TabStripState extends State<TabStrip> {
       chips[id] = _TabChip(
         key: _keys.putIfAbsent(id, GlobalKey.new),
         icon: Icons.auto_awesome,
+        colour: widget.colours?[id],
+        neutral: widget.colours != null,
         agent: true,
         state: lost
             ? 'Disconnected'
@@ -3819,6 +3858,8 @@ class _TabStripState extends State<TabStrip> {
       final said = lost ? 'disconnected' : status?.label.toLowerCase();
       phoneTabs[id] = PhoneTab(
         icon: Icons.auto_awesome,
+        colour: widget.colours?[id],
+        neutral: widget.colours != null,
         name: () => name,
         about: () => (
           said == null ? 'Agent' : 'Agent · $said',
@@ -3852,6 +3893,7 @@ class _TabStripState extends State<TabStrip> {
       Widget chip(bool connected) => _TabChip(
         split: widget.groups?.of(id) != null,
         icon: _pageIcon(page),
+        neutral: widget.colours != null,
         label: name,
         selected: id == active,
         connected: connected,
@@ -3873,6 +3915,7 @@ class _TabStripState extends State<TabStrip> {
           : KeyedSubtree(key: key, child: chip(false));
       phoneTabs[id] = PhoneTab(
         icon: _pageIcon(page),
+        neutral: widget.colours != null,
         name: () => name,
         about: () => ('This device', TabState.none),
         connected: page == AppPage.transfers && transfers.anyRunning,
@@ -4096,6 +4139,8 @@ class _TabChip extends StatelessWidget {
     super.key,
     required this.icon,
     this.mark,
+    this.colour,
+    this.neutral = false,
     required this.label,
     required this.selected,
     required this.onTap,
@@ -4138,6 +4183,12 @@ class _TabChip extends StatelessWidget {
   /// Drawn in [icon]'s place when it isn't null: a database tab's brand mark,
   /// which carries its own colour rather than the chip's.
   final Widget? mark;
+
+  /// The project's colour the icon wears, as picked.
+  final Color? colour;
+
+  /// Whether a tab of no project is neutral, whatever its state.
+  final bool neutral;
   final bool selected;
   final bool connected;
 
@@ -4296,12 +4347,28 @@ class _TabChip extends StatelessWidget {
             ],
           );
 
+    // As it reads on what is behind this chip.
+    final tint = switch (colour) {
+      final picked? => tuiProjectInk(
+        context,
+        picked,
+        on: !selected
+            ? p.sidebar
+            : board
+            ? p.surface
+            : p.panel,
+      ),
+      null when neutral => selected ? p.text : (board ? p.dim : p.muted),
+      null => null,
+    };
     Widget glyph = Icon(
       icon,
       size: iconSize,
-      color: board
-          ? (selected ? p.accent : p.dim)
-          : (connected ? p.accent : foreground),
+      color:
+          tint ??
+          (board
+              ? (selected ? p.accent : p.dim)
+              : (connected ? p.accent : foreground)),
     );
     if (state != null) glyph = Semantics(label: state, child: glyph);
     final radius = board ? BorderRadius.circular(8) : null;
@@ -4347,7 +4414,14 @@ class _TabChip extends StatelessWidget {
                 ? MainAxisAlignment.center
                 : MainAxisAlignment.start,
             children: [
-              mark ?? glyph,
+              switch (mark) {
+                null => glyph,
+                final mark when colour == null => mark,
+                final mark => IconTheme.merge(
+                  data: IconThemeData(color: tint),
+                  child: mark,
+                ),
+              },
               if (title != null) ...[
                 const SizedBox(width: 6),
                 if (expand)

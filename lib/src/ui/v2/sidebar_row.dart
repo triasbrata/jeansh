@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../telemetry/tap_log.dart';
+import '../termul/tui_on_colour.dart';
 import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
 
@@ -68,6 +69,8 @@ class SidebarRow extends StatelessWidget {
     this.icon,
     this.leading,
     this.iconColor,
+    this.colour,
+    this.neutral = false,
     this.detail,
     this.detailDot,
     this.badge,
@@ -115,6 +118,12 @@ class SidebarRow extends StatelessWidget {
 
   /// The icon's colour when it is not the usual one.
   final Color? iconColor;
+
+  /// The project's colour the icon wears, as picked: shown as it reads here.
+  final Color? colour;
+
+  /// A tab's row: of no project its icon is neutral, the accent nowhere on it.
+  final bool neutral;
 
   /// Dim monospace text straight after the label, such as `:40`.
   final String? detail;
@@ -478,10 +487,20 @@ class SidebarRow extends StatelessWidget {
                           size: 15,
                           color:
                               iconColor ??
+                              switch (colour) {
+                                final picked? => tuiProjectInk(context, picked),
+                                null => null,
+                              } ??
                               switch (tree) {
                                 SidebarTree.folder => p.accent,
                                 SidebarTree.file => p.muted,
-                                null => gitInk ?? (selected ? p.accent : p.dim),
+                                null =>
+                                  gitInk ??
+                                      (!selected
+                                          ? p.dim
+                                          : neutral
+                                          ? p.text
+                                          : p.accent),
                               },
                         ),
                       ),

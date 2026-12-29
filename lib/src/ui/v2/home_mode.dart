@@ -18,6 +18,7 @@ import '../termul/tui_button.dart';
 import '../termul/tui_chrome.dart';
 import '../termul/tui_dialog.dart';
 import '../termul/tui_menu.dart';
+import '../termul/tui_on_colour.dart';
 import 'database_body.dart';
 import 'followed_shell.dart';
 import 'menu_sheet.dart';
@@ -25,6 +26,7 @@ import 'home_store.dart';
 import 'no_workspace.dart';
 import 'open_tabs.dart';
 import 'phone_tabs.dart' show showTabSheet;
+import 'project_colour_panel.dart';
 import 'shell_scope.dart';
 import 'sidebar_row.dart';
 
@@ -148,11 +150,15 @@ class HomeMode extends StatelessWidget {
     ];
     // The shells a terminal's row stands for.
     final stood = <String>{};
+    Color? colourFor(String? project) => project == null
+        ? null
+        : store.projectColourOf(host!.id, ws!, project)?.picked;
     List<Widget> databaseRows(String? project, String? named) =>
         databases?.openRows(
           context,
           list,
           touch: phone,
+          colour: colourFor(project),
           where: (db) => projectOfDatabase(store, db) == project,
           of: named == null ? null : (_) => named,
         ) ??
@@ -250,6 +256,7 @@ class HomeMode extends StatelessWidget {
                 shell: session,
                 open: list,
                 said: project == null ? null : said(tab),
+                colour: colourFor(id),
                 onClose: () => tabs.close(tab.id),
               ),
             ),
@@ -268,10 +275,11 @@ class HomeMode extends StatelessWidget {
                 tab,
                 said: said(tab),
                 trailing: list!.actions(tab),
+                colour: colourFor(id),
               ),
             )
         else if (others.isNotEmpty)
-          list!.rows(others, said: said),
+          list!.rows(others, said: said, colour: colourFor(id)),
       ]);
     }
 
@@ -470,7 +478,10 @@ class HomeMode extends StatelessWidget {
               onTap: store.pickAllProjects,
             ),
           for (final project in store.projects)
-            _project(context, host, ws, project, project.id == current),
+            Builder(
+              builder: (row) =>
+                  _project(row, host, ws, project, project.id == current),
+            ),
           if (store.archived.isNotEmpty) _archived(context),
         ].map(dim).toList(),
       ),
@@ -535,6 +546,14 @@ class HomeMode extends StatelessWidget {
           logName: 'Rename project',
         ),
         TuiMenuItem(
+          value: () => unawaited(
+            pickProjectColour(context, store, host.id, ws.id, project),
+          ),
+          label: 'Colour…',
+          leading: const Icon(Icons.palette_outlined, size: 14),
+          logName: 'Project colour',
+        ),
+        TuiMenuItem(
           value: () => unawaited(store.setDefault(context, project.id)),
           label: 'Set as default',
           leading: const Icon(Icons.star_outline, size: 14),
@@ -575,6 +594,7 @@ class HomeMode extends StatelessWidget {
         touch: phone,
         icon: missing ? Icons.warning_amber_outlined : Icons.folder_outlined,
         iconColor: missing ? TermulThemeData.of(context).palette.yellow : null,
+        colour: store.projectColourOf(host.id, ws, project.id)?.picked,
         subtitle: missing
             ? Text(
                 'folder missing: change it from the menu',
@@ -705,6 +725,7 @@ class HomeMode extends StatelessWidget {
       child: SidebarRow(
         label: tab.name,
         icon: Icons.auto_awesome,
+        colour: store.projectColourOf(host.id, ws, project.id)?.picked,
         selected:
             showing?.hostId == host.id &&
             showing?.workspaceId == ws.id &&
@@ -769,6 +790,10 @@ class HomeMode extends StatelessWidget {
       child: SidebarRow(
         label: terminal.label,
         icon: Icons.terminal,
+        colour: project == null
+            ? null
+            : store.projectColourOf(host.id, ws, project.id)?.picked,
+        neutral: true,
         subtitle: SidebarStatus(
           !every
               ? project?.path ?? '~'
@@ -811,11 +836,17 @@ class HomeMode extends StatelessWidget {
     TerminalTab terminal,
     List<ShellTab> attached,
   ) {
+    final ws = store.workspace;
+    final hostId = store.host?.id;
     TuiMenuItem<VoidCallback> to(String id, String label, String logName) =>
         TuiMenuItem(
           value: () => unawaited(store.moveTerminal(context, terminal, id)),
           label: label,
-          leading: const Icon(Icons.folder_outlined, size: 14),
+          leading: TuiProjectIcon(
+            ws == null || hostId == null
+                ? null
+                : store.projectColourOf(hostId, ws, id)?.picked,
+          ),
           checked: id == (project?.id ?? ''),
           logName: logName,
         );
@@ -1437,7 +1468,11 @@ class _ShellRow extends StatefulWidget {
     required this.onClose,
     this.open,
     this.said,
+    this.colour,
   });
+
+  /// The project's colour the icon wears.
+  final Color? colour;
 
   final ShellTab tab;
   final LiveSession shell;
@@ -1462,6 +1497,8 @@ class _ShellRowState extends State<_ShellRow> {
     Widget row() => SidebarRow(
       label: tab.label,
       icon: tab.icon,
+      colour: widget.colour,
+      neutral: true,
       logName: 'Open tab',
       selected: tab.active,
       openMark: widget.open == null,

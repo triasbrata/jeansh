@@ -41,6 +41,7 @@ class FilesMode extends StatefulWidget {
     super.key,
     required this.controller,
     required this.onOpenFile,
+    this.colourOf,
     this.activePath,
     this.onSelectProject,
     this.onSelectAll,
@@ -76,6 +77,9 @@ class FilesMode extends StatefulWidget {
 
   /// Puts a path at a shell's prompt; null leaves Type path out.
   final void Function(String path)? onTypePath;
+
+  /// The colour a project's folder icon wears, by its id.
+  final Color? Function(String project)? colourOf;
 
   /// Shows an HTML file in a web tab; null where there are none.
   final void Function(String path)? onOpenHtml;
@@ -913,6 +917,7 @@ class _FilesModeState extends State<FilesMode> {
       touch: widget.phone,
       label: project.name,
       icon: Icons.folder_outlined,
+      colour: widget.colourOf?.call(project.id),
       depth: depth,
       tree: SidebarTree.folder,
       chevron: chevron,

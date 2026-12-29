@@ -104,16 +104,19 @@ class DatabaseModeBody extends SidebarModeBody {
     SidebarTabs? open, {
     required bool Function(DbConnection db) where,
     String? Function(DbConnection db)? of,
+    Color? colour,
     bool touch = false,
   }) {
     final model = _model
       ..touch = touch
       ..open = open
-      ..of = of;
+      ..of = of
+      ..colour = colour;
     final rows = model.openRows(context, where);
     model
       ..open = null
-      ..of = null;
+      ..of = null
+      ..colour = null;
     return rows;
   }
 
@@ -235,6 +238,9 @@ class _Model extends ChangeNotifier {
 
   /// While a sidebar builds its rows: the project of each, to be named.
   String? Function(DbConnection db)? of;
+
+  /// And the colour of the project they are built for.
+  Color? colour;
 
   void openDatabase(DbConnection db) => _sessions.openDb(
     db,
@@ -494,6 +500,8 @@ class _Model extends ChangeNotifier {
         ? db.database
         : '${db.address}:${db.port}';
     final status = [where, ?state, ?of?.call(db)].join(' · ');
+    // The row is built later, when the sidebar has moved on to the next.
+    final tint = colour;
     return [
       Builder(
         builder: (row) {
@@ -512,6 +520,7 @@ class _Model extends ChangeNotifier {
               chevron: open ? SidebarChevron.open : SidebarChevron.closed,
               chevronAtEnd: true,
               icon: Icons.storage_outlined,
+              colour: tint,
               selected: _menuFor == db.id,
               logName: 'Database connection',
               onTap: () => _tapConnection(context, db),

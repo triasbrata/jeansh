@@ -74,6 +74,9 @@ class FakeAgentHost {
   /// in between.
   void Function()? beforePut;
 
+  /// An agent from before project colours: it refuses a workspace with one.
+  bool oldColours = false;
+
   static String _unquote(String body) => body.replaceAll(r"'\''", "'");
 
   Future<String> run(String command) async {
@@ -91,6 +94,9 @@ class FakeAgentHost {
       final ifUpdated = put.group(3);
       final doc = jsonDecode(_unquote(put.group(1)!)) as Map<String, dynamic>;
       final stored = files[id];
+      if (oldColours && put.group(1)!.contains('"colour"')) {
+        return jsonEncode({'error': 'unknown field "colour"'});
+      }
       if (ifUpdated != null) {
         final ok = ifUpdated == 'new'
             ? stored == null

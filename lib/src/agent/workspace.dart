@@ -160,6 +160,19 @@ class AgentProject {
   }
 }
 
+/// By project id, what each of [projects] is shown in: the colour saved, or,
+/// for one from before colours, the one its place in the list gives it, the
+/// same on every device.
+Map<String, ProjectColour> projectColours(List<AgentProject> projects) {
+  final byPlace = <ProjectColour>[];
+  final shown = <String, ProjectColour>{};
+  for (final p in projects) {
+    byPlace.add(newProjectColour(byPlace));
+    shown[p.id] = p.colour ?? byPlace.last;
+  }
+  return shown;
+}
+
 /// Whether [path] is one a host takes for a folder: absolute, `~`-relative,
 /// or a Windows drive or share path (this machine, or a Windows host).
 bool isHostPath(String path) =>
