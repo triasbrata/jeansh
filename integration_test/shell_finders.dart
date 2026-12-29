@@ -38,7 +38,7 @@ Future<void> passFirstRun(WidgetTester tester) async {
 }
 
 /// The sidebar's gear, or where the sidebar is hidden, as it starts in a
-/// window under 880 dp (a Mac runner's), the strip's button that shows it.
+/// window under 880 dp, the strip's button that shows it.
 Finder get shellControl {
   final gear = find.byTooltip('Settings');
   return gear.evaluate().isNotEmpty ? gear : find.byTooltip('Show sidebar');

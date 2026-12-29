@@ -400,9 +400,16 @@ Future<Element> _cardIn(WidgetTester tester, int view, String what) async {
   return card;
 }
 
-final _tabClose = find.byWidgetPredicate(
-  (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
-);
+bool _isTabClose(Widget w) =>
+    w is Tooltip && (w.message ?? '').startsWith('Close ');
+
+/// The ✕ of each chip in the strip: beside the sidebar a shell has a row there
+/// too, with a ✕ of its own, and would count twice.
+final _tabClose = byWidgetOutsideSidebar(_isTabClose);
+
+/// Every ✕, the sidebar's rows too: what holds the tabs when they are listed
+/// there alone, and what says a closed tab left no row behind.
+final _anyTabClose = find.byWidgetPredicate(_isTabClose);
 
 Finder _button(String label) => find.byWidgetPredicate(
   (w) => w is TuiButton && w.label.toLowerCase() == label.toLowerCase(),
@@ -2017,6 +2024,7 @@ Future<void> _mcChain(WidgetTester tester, String chord) async {
   await _until(tester, () => _mcTabs(a).isEmpty, 'the shell tab to close');
   await tester.pump(const Duration(seconds: 2));
   expect(await _windows(), hasLength(1), reason: '$chord closed the window');
+  expect(_in(_anyTabClose, a), isEmpty, reason: 'a closed tab is still listed');
   expect(_in(find.text('Home'), a), isNotEmpty);
   _trace('mc: $chord closed the shell tab, window kept on Home');
 
@@ -2398,7 +2406,7 @@ Element _mvChip(int view, String name) {
       (Platform.isWindows
               ? _in(
                   find.ancestor(
-                    of: find.byWidgetPredicate(
+                    of: byWidgetOutsideSidebar(
                       (w) =>
                           w is Tooltip &&
                           (w.message ?? '').startsWith('Close ') &&
@@ -2776,6 +2784,11 @@ Future<void> _mvNewWindow(WidgetTester tester) async {
   await _mvFront(ids[1]);
   // The source is on Home with no tab.
   await _mvTabsAre(tester, a, 0, 'A to be left with no tab');
+  expect(
+    _in(_anyTabClose, a),
+    isEmpty,
+    reason: 'A\'s sidebar still lists the moved shell',
+  );
   expect(_in(shellControl, a), isNotEmpty);
   expect(_mvTerm(a), isNull, reason: 'A still draws a terminal');
   await tester.pump(const Duration(seconds: 3));
@@ -3123,7 +3136,7 @@ Future<void> _mButtons(WidgetTester tester) async {
   final a = _views().single;
   // A shell tab, so the sidebar has a row of one to drag.
   await _click(tester, ids[0], a, await _cardIn(tester, a, 'the card'));
-  await _until(tester, () => _mcTabs(a).length == 1, 'a shell tab');
+  await _until(tester, () => _in(_anyTabClose, a).length == 1, 'a shell tab');
   await tester.pump(const Duration(seconds: 2));
   final rect = await _rect(ids[0]);
   final frame = rect.split(' ').map(int.parse).toList();
@@ -3179,7 +3192,7 @@ Future<void> _mButtons(WidgetTester tester) async {
   expect(moved[2], frame[2], reason: 'the size changed');
 
   // A drag that starts on a tab's row moves no window.
-  final chip = await _first(tester, _tabClose, a, 'a tab');
+  final chip = await _first(tester, _anyTabClose, a, 'a tab');
   final box = chip.renderObject! as RenderBox;
   final at = box.localToGlobal(box.size.center(Offset.zero));
   final now = (await _rect(ids[0])).split(' ').map(int.parse).toList();
