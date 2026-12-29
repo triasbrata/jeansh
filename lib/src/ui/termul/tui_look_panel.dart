@@ -364,6 +364,10 @@ class _FieldDotState extends State<_FieldDot> {
     return centre + Offset.fromDirection(from.direction + by, from.distance);
   }
 
+  /// Where a turn [by] would leave the dot: one next to another stays there.
+  Offset _after(double by) =>
+      widget.look.move(widget.index, _turned(by)).dots[widget.index];
+
   @override
   Widget build(BuildContext context) {
     final main = widget.index == 0;
@@ -389,8 +393,8 @@ class _FieldDotState extends State<_FieldDot> {
           slider: true,
           label: '${const ['Main', 'Second', 'Third'][widget.index]} colour',
           value: _say(_at),
-          increasedValue: _say(_turned(_turn)),
-          decreasedValue: _say(_turned(-_turn)),
+          increasedValue: _say(_after(_turn)),
+          decreasedValue: _say(_after(-_turn)),
           onIncrease: () => widget.onChangeEnd(
             widget.look.move(widget.index, _turned(_turn)),
           ),

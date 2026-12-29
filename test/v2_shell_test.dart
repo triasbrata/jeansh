@@ -551,7 +551,10 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await _open(tester, theme: _spaces(brightness));
       for (final colour in ProfileColour.values) {
-        await profileStore.setColour(defaultProfileId, colour);
+        await profileStore.setLook(
+          defaultProfileId,
+          ProfileLook(preset: colour),
+        );
         await _settle(tester);
         final fill = _backdrop(tester).color!;
         final p = _inSidebarColours(tester);

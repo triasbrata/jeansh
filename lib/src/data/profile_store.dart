@@ -123,19 +123,6 @@ class ProfileStore extends ChangeNotifier {
     await _replace(id, (p) => p.copyWith(name: name.trim()));
   }
 
-  /// One dot of [colour], as the profile menu and a new profile pick one:
-  /// the strength and the grain stay.
-  Future<void> setColour(String id, ProfileColour colour) => _replace(
-    id,
-    (p) => p.copyWith(
-      look: ProfileLook(
-        preset: colour,
-        strength: p.look.strength,
-        grain: p.look.grain,
-      ),
-    ),
-  );
-
   /// [save] false while a drag goes on: it shows at once through [live] alone,
   /// and is written when the drag ends.
   Future<void> setLook(String id, ProfileLook look, {bool save = true}) =>

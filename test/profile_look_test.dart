@@ -107,13 +107,6 @@ void main() {
     expect(read.preset, ProfileColour.green);
     expect(read.main, look.main);
     expect((read.strength, read.grain), (.9, 0));
-
-    // A colour from the profile menu is one dot again.
-    await profileStore.setColour(work.id, ProfileColour.pink);
-    final picked = profileStore.active.look;
-    expect(picked.dots, hasLength(1));
-    expect(picked.main, ProfileColour.pink);
-    expect((picked.strength, picked.grain), (.9, 0));
   });
 
   group('the dots', () {
