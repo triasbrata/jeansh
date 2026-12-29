@@ -143,7 +143,7 @@ void main() {
       expect(Color(moved.main.argb), fieldColour(const Offset(.2, .5)));
     });
 
-    test('stay in harmony while the main one moves', () {
+    test('stay in harmony whichever one moves', () {
       final three = look.add().add();
       var moved = three;
       for (final to in const [
@@ -156,10 +156,15 @@ void main() {
         expect(moved.dots.first, to);
         _expectHarmony(moved, three);
       }
-      // The small dots' own move changes it, and that is kept from then on.
-      final apart = three.move(2, const Offset(.5, .8));
-      expect(apart.dots.take(2), three.dots.take(2));
-      _expectHarmony(apart.move(0, const Offset(.6, .25)), apart);
+      // A small one takes the main one and the other with it the same way.
+      for (final index in const [1, 2]) {
+        for (final to in const [Offset(.5, .2), Offset(.3, .7)]) {
+          final turned = three.move(index, to);
+          expect(turned.dots[index], to);
+          _expectHarmony(turned, three);
+          expect(turned.main, isNot(three.main));
+        }
+      }
       // Picking a preset moves the main one the same way.
       final picked = three.pick(ProfileColour.coral);
       expect(picked.main, ProfileColour.coral);

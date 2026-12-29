@@ -116,8 +116,8 @@ Offset fieldDot(Color colour) {
 Offset _at(double angle, double distance) =>
     _centre + Offset.fromDirection(angle, distance);
 
-/// The furthest and nearest a small dot goes from the centre as the main one
-/// moves it: any nearer and its angle from the main one is lost.
+/// The furthest and nearest a dot goes from the centre as another one moves
+/// it: any nearer and its angle from the others is lost.
 const _widest = .5, _narrowest = .05;
 
 @immutable
@@ -172,29 +172,25 @@ class ProfileLook {
     grain: grain ?? this.grain,
   );
 
-  /// Dot [index] put at [to]. The main one takes the others with it, so the
-  /// colours stay in harmony: each keeps its angle from it, and how much
-  /// further out it is.
+  /// Dot [index] put at [to]. Whichever it is, it takes the others with it, so
+  /// the colours stay in harmony: all turn round the field's centre by as much
+  /// as it does, and go as much further out or in.
   ProfileLook move(int index, Offset to) {
     final at = Offset(to.dx.clamp(0.0, 1.0), to.dy.clamp(0.0, 1.0));
     final old = dots;
-    if (index != 0) {
-      return copyWith(
-        dots: [for (var i = 0; i < old.length; i++) i == index ? at : old[i]],
-      );
-    }
-    final from = old.first - _centre;
+    final from = old[index] - _centre;
     final next = at - _centre;
     final turn = next.direction - from.direction;
     final out = next.distance - from.distance;
     return copyWith(
       dots: [
-        at,
-        for (final dot in old.skip(1))
-          _at(
-            (dot - _centre).direction + turn,
-            ((dot - _centre).distance + out).clamp(_narrowest, _widest),
-          ),
+        for (final (i, dot) in old.indexed)
+          i == index
+              ? at
+              : _at(
+                  (dot - _centre).direction + turn,
+                  ((dot - _centre).distance + out).clamp(_narrowest, _widest),
+                ),
       ],
     );
   }
