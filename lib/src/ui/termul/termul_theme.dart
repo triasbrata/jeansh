@@ -163,6 +163,9 @@ abstract final class TermulCards {
   ];
 
   static const dialogRadius = BorderRadius.all(Radius.circular(12));
+
+  /// The first start's card ([TuiSetupCard]).
+  static const setupRadius = BorderRadius.all(Radius.circular(20));
   static const dialogWidth = 440.0;
   static const dialogPadding = EdgeInsets.fromLTRB(24, 22, 24, 24);
   static const dialogInset = EdgeInsets.all(24);
@@ -458,9 +461,17 @@ class TuiRowLight extends StatelessWidget {
 
 /// A raised card: the theme's panel in a hairline, over the design's shadow.
 class TuiRaised extends StatelessWidget {
-  const TuiRaised({super.key, required this.radius, required this.child});
+  const TuiRaised({
+    super.key,
+    required this.radius,
+    this.base = false,
+    required this.child,
+  });
 
   final BorderRadius radius;
+
+  /// In the page's own colour rather than a panel's: the first start's card.
+  final bool base;
   final Widget child;
 
   @override
@@ -472,7 +483,7 @@ class TuiRaised extends StatelessWidget {
         boxShadow: TermulCards.shadow,
       ),
       child: Material(
-        color: p.panel,
+        color: base ? p.bg : p.panel,
         clipBehavior: Clip.antiAlias,
         shape: RoundedRectangleBorder(
           borderRadius: radius,

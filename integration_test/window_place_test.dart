@@ -112,19 +112,13 @@ void main() {
 /// Home, from a cold start; the first run's slides skipped.
 Future<void> _launch(WidgetTester tester) async {
   await app.main();
-  final skip = find.byWidgetPredicate(
-    (w) =>
-        w is Text &&
-        (w.data ?? w.textSpan?.toPlainText())?.toLowerCase() == 'skip',
-  );
   await _until(
     tester,
     () =>
-        skip.evaluate().isNotEmpty ||
-        shellShown,
-    'Home, or the first-run slides',
+        firstRunShown || shellShown,
+    'Home, or the first-run screens',
   );
-  if (skip.evaluate().isNotEmpty) await tester.tap(skip.first);
+  await passFirstRun(tester);
   await tester.pumpAndSettle(const Duration(milliseconds: 100));
 }
 

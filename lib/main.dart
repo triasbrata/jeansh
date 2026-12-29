@@ -10,6 +10,7 @@ import 'src/telemetry/crash_reporting.dart';
 import 'src/telemetry/telemetry.dart';
 import 'src/ui/agent/agent_defaults.dart';
 import 'src/ui/duplicate_tab.dart';
+import 'src/ui/first_run_page.dart';
 import 'src/ui/image_cache_limit.dart';
 import 'src/ui/onboarding_page.dart';
 import 'src/ui/right_click.dart';
@@ -36,8 +37,9 @@ Future<void> startApp({Future<void> Function()? seed}) async {
   registerTermulLicense();
   await seed?.call();
   // First, before anything saves a setting: whether this is a fresh install,
-  // which starts on termul's onboarding.
+  // which starts on termul's onboarding, and then names its profile.
   await onboardingDone.load();
+  await profileNamed.load();
   // Before the first frame, so a shell opens in the chosen font with the
   // chosen keys and the app in its chosen colours, rather than changing a
   // moment later when they arrive.

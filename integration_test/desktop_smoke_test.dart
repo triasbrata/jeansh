@@ -56,6 +56,7 @@ import 'package:sshbox/src/chat/claude_chat.dart'
 import 'package:sshbox/src/data/draft_store.dart' show DraftStore;
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/known_host_store.dart' show KnownHostStore;
+import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/db/ai/db_bridge.dart' show DbOwnGrants;
 import 'package:sshbox/src/db/ai/db_result.dart' show maskedValue;
@@ -102,6 +103,7 @@ import 'package:sshbox/src/update/updater.dart'
 import 'package:sshbox/src/ui/file_download.dart'
     show downloadFile, openDownload;
 import 'package:sshbox/src/ui/file_editor_page.dart' show FileEditorPage;
+import 'package:sshbox/src/ui/first_run_page.dart';
 import 'package:sshbox/src/agent/agent_ensure.dart'
     show ensureAgent, localAgentTrustKey;
 import 'package:sshbox/src/agent/agent_wake_hooks.dart';
@@ -262,16 +264,15 @@ Future<void> _launch(WidgetTester tester) =>
 
 Future<void> _launchTimed(WidgetTester tester) async {
   await app.main();
-  // A fresh install opens on the redesign's first-run slides, which animate,
-  // so nothing settles until they are skipped; main has none and opens on
-  // Home. Waited for rather than settled, for either.
-  final skip = _label('Skip');
+  // A fresh install opens on the first-run slides, which animate, so nothing
+  // settles until they are skipped, and then on the profile card. Waited for
+  // rather than settled, for those or Home.
   await _until(
     tester,
-    () => skip.evaluate().isNotEmpty || shellShown,
-    'Home, or the first-run slides',
+    () => firstRunShown || shellShown,
+    'Home, or the first-run screens',
   );
-  if (skip.evaluate().isNotEmpty) await tester.tap(skip.first);
+  await passFirstRun(tester);
   await tester.pumpAndSettle(_settleStep);
 }
 
@@ -26103,6 +26104,33 @@ sequenceDiagram
     expect(failures, isEmpty, reason: failures.join('; '));
     await _backHome(tester);
     await _closeTabs(tester);
+  });
+
+  // Issue #1076: what a clean profile opens on. Near the end, as it leaves
+  // the preferences in memory for whatever runs after it.
+  _test('a clean profile names itself and picks its colour once, after the '
+      'slides', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await app.main();
+    await _until(tester, () => firstRunShown, 'the first-run slides');
+    expect(find.byType(FirstRunPage), findsNothing);
+    await tester.tap(_label('Skip').first);
+    await _until(
+      tester,
+      () => find.byType(FirstRunPage).evaluate().isNotEmpty,
+      'the profile card',
+    );
+    expect(find.text('Name your profile'), findsOneWidget);
+    expect(shellShown, isFalse);
+    await _shot(tester, 'desktop-first-run');
+
+    await passFirstRun(tester);
+    await _until(tester, () => shellShown, 'Home');
+    expect(find.byType(FirstRunPage), findsNothing);
+    expect(profileStore.active.name, 'Personal');
+    expect(profileStore.active.colour, ProfileColour.cobalt);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getBool(ProfileNamed.key), isTrue);
   });
 
   // Last of the file, and it leaves its second window open: the window cannot

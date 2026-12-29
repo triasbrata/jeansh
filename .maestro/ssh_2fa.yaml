@@ -25,6 +25,10 @@ env:
 - tapOn:
     text: "Skip"
     optional: true
+# Then the profile card, its name and colour filled in already.
+- tapOn:
+    text: "Continue"
+    optional: true
 - extendedWaitUntil:
     visible: "Add host"
     timeout: 15000
