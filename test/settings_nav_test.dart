@@ -42,6 +42,7 @@ const _firstAnchors = {
   'profiles.name',
   'profiles.colour',
   'profiles.terminal_colours',
+  'profiles.setup',
 };
 
 /// Every setting the Theme section marks.

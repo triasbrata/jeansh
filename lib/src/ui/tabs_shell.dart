@@ -3998,12 +3998,7 @@ class _TabStripState extends State<TabStrip> {
       // On a Mac the colour and the hairline are the layer's behind, which
       // hears a press on the strip's empty space: a decoration here would
       // take that press for itself.
-      decoration: drawsInTitleBar
-          ? null
-          : BoxDecoration(
-              color: p.sidebar,
-              border: Border(bottom: BorderSide(color: p.border)),
-            ),
+      decoration: drawsInTitleBar ? null : tuiBarDecoration(p),
       child: LayoutBuilder(
         builder: (context, constraints) {
           // Wide: the button follows the last tab, the way a desktop browser
@@ -4078,10 +4073,7 @@ class _TabStripState extends State<TabStrip> {
       children: [
         Positioned.fill(
           child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: p.sidebar,
-              border: Border(bottom: BorderSide(color: p.border)),
-            ),
+            decoration: tuiBarDecoration(p),
             child: const Listener(
               behavior: HitTestBehavior.opaque,
               onPointerDown: dragWindow,
@@ -4092,6 +4084,65 @@ class _TabStripState extends State<TabStrip> {
       ],
     );
   }
+}
+
+/// The strip beside the sidebar, drawn for a picture of the app: its two
+/// buttons, and between them Home and [tabs].
+class TabStripPicture extends StatelessWidget {
+  const TabStripPicture({
+    super.key,
+    required this.sidebarButton,
+    required this.panelButton,
+    this.tabs,
+  });
+
+  final Widget sidebarButton;
+  final Widget panelButton;
+
+  /// Null where the tabs are the sidebar's alone and the strip is bare.
+  final List<
+    ({IconData icon, String label, Color colour, bool agent, bool selected})
+  >?
+  tabs;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    height: 40,
+    decoration: tuiBarDecoration(TermulThemeData.of(context).palette),
+    child: Row(
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 4, right: 2),
+          child: Center(widthFactor: 1, child: sidebarButton),
+        ),
+        if (tabs case final tabs?) ...[
+          _TabChip(
+            icon: Icons.home_outlined,
+            label: 'Home',
+            tooltip: 'Home',
+            selected: false,
+            onTap: () {},
+          ),
+          for (final tab in tabs)
+            _TabChip(
+              icon: tab.icon,
+              label: tab.label,
+              colour: tab.colour,
+              neutral: true,
+              agent: tab.agent,
+              selected: tab.selected,
+              onTap: () {},
+              onClose: () {},
+            ),
+        ],
+        const Spacer(),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Center(widthFactor: 1, child: panelButton),
+        ),
+      ],
+    ),
+  );
 }
 
 /// How wide the strip's visible room is, for each chip to fit in it.
