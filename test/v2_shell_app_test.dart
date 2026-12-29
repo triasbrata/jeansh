@@ -2481,7 +2481,8 @@ void main() {
       await _settle(tester);
       // This helper does not say whether it is mid-turn, so it is asked.
       expect(find.text('Close one?'), findsOneWidget);
-      await tester.tap(find.bySemanticsLabel('Close').last);
+      // The dialog's own ×, too, is labelled Close.
+      await tester.tap(find.text('Close'));
       await _settle(tester);
 
       expect(
