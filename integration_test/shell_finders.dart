@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/ui/key_bar.dart';
+import 'package:sshbox/src/ui/settings_page.dart' show appTheme;
 import 'package:sshbox/src/ui/setup/setup_intro.dart';
 import 'package:sshbox/src/ui/setup/setup_wizard.dart';
-import 'package:sshbox/src/ui/key_bar.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart' show TabStrip;
 import 'package:sshbox/src/ui/termul/tui_button.dart' show TuiButton;
 import 'package:sshbox/src/ui/termul/tui_input.dart' show TuiInput;
@@ -21,20 +22,30 @@ Finder byWidgetOutsideSidebar(bool Function(Widget widget) test) =>
           e.findAncestorWidgetOfExactType<SidebarRow>() == null,
     );
 
-final _profileCard = find.byType(FirstRunPage);
+/// Whether a fresh install's first screen is up: the setup.
+bool get firstRunShown => find.byType(SetupWizard).evaluate().isNotEmpty;
 
-/// Whether a fresh install's first screen is up: the profile card.
-bool get firstRunShown => _profileCard.evaluate().isNotEmpty;
+/// Ends the setup's intro, where it is showing.
+Future<void> passIntro(WidgetTester tester) async {
+  final intro = find.byType(SetupIntro);
+  if (intro.evaluate().isEmpty) return;
+  await tester.tap(intro);
+  for (var i = 0; i < 5; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
 
-/// Goes on to Home from the profile card, where it is up, by its Continue.
-Future<void> passFirstRun(WidgetTester tester) async {
+/// Goes on to Home from the setup, where it is up, by its Skip setup. [dark]
+/// keeps the appearance the tests were written under, in place of the
+/// system's a new install starts on.
+Future<void> passFirstRun(WidgetTester tester, {bool dark = true}) async {
   if (!firstRunShown) return;
-  await tester.tap(
-    find.descendant(of: _profileCard, matching: find.text('Continue')),
-  );
+  await passIntro(tester);
+  await tester.tap(find.widgetWithText(TuiButton, 'Skip setup'));
   for (var i = 0; i < 10; i++) {
     await tester.pump(const Duration(milliseconds: 100));
   }
+  if (dark) await appTheme.choose(mode: ThemeMode.dark);
 }
 
 /// The sidebar's gear, or where the sidebar is hidden, as it starts in a

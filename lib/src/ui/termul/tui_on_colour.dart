@@ -51,7 +51,7 @@ TermulPalette onColourPalette(Color ink) {
     dim: secondary,
     accent: ink,
     deep: ink,
-    green: white ? const Color(0xFF4FD1A0) : const Color(0xFF0A6B45),
+    green: white ? const Color(0xFF4FD1A0) : const Color(0xFF08613E),
     yellow: white ? const Color(0xFFFFD36B) : const Color(0xFF7A4E00),
     red: white ? const Color(0xFFFFB3C0) : const Color(0xFF9B1031),
     blue: ink,

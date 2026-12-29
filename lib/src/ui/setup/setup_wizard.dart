@@ -9,18 +9,24 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
+import '../../agent/machine_checks.dart';
 import '../../app_name.dart';
 import '../../data/profile_store.dart';
 import '../../platform.dart';
-import '../settings_page.dart' show appTheme, reduceTransparency;
+import '../settings_page.dart' show appTheme, localTmux, reduceTransparency;
 import '../settings_rows.dart' show SegmentedChoice;
 import '../tab_order.dart';
 import '../termul/tui_look.dart';
 import '../termul/tui_on_colour.dart';
 import '../tui.dart';
 import '../v2/profile_bar.dart' show profileNameError;
+import 'machine_checks.dart';
 import 'setup_intro.dart';
 import 'setup_preview.dart';
+
+/// Makes this machine's checks; a test stands in a fake.
+@visibleForTesting
+MachineCheckModel Function({String? tmux}) setupChecks = MachineCheckModel.local;
 
 /// What the app does for a setup opened again from Settings.
 class SetupActions extends InheritedWidget {
@@ -64,7 +70,6 @@ class SetupWizard extends StatefulWidget {
     this.reopened = false,
     required this.onDone,
     this.onCancel,
-    this.machineChecks,
   });
 
   /// Opened from Settings: no intro, today's answers, and Cancel.
@@ -75,9 +80,6 @@ class SetupWizard extends StatefulWidget {
 
   /// Left without a change, when [reopened].
   final VoidCallback? onCancel;
-
-  /// What this machine has, under where the person works.
-  final Widget? machineChecks;
 
   /// The column's width beside the picture, and the window that has room for
   /// both.
@@ -138,8 +140,12 @@ class _SetupWizardState extends State<SetupWizard> {
     (_) => FocusNode(debugLabel: 'Machine'),
   );
 
-  /// Cancel, Back and Skip setup: Enter on one of these is its own.
-  final _aside = List.generate(3, (_) => FocusNode(debugLabel: 'Aside'));
+  /// Cancel, Back, Skip setup and the checks' own controls: the keys on these
+  /// are theirs.
+  final _aside = List.generate(4, (_) => FocusNode(debugLabel: 'Aside'));
+
+  /// This machine's checks, from when where the person works is first shown.
+  MachineCheckModel? _checks;
   double _height = 0;
 
   @override
@@ -161,7 +167,23 @@ class _SetupWizardState extends State<SetupWizard> {
     }
     _scroll.dispose();
     _name.dispose();
+    _dropChecks();
     super.dispose();
+  }
+
+  /// Ends the checks; an install running is left to finish first.
+  void _dropChecks() {
+    final checks = _checks;
+    if (checks == null) return;
+    if (!checks.installing) return checks.dispose();
+    void done() {
+      if (checks.installing) return;
+      checks.removeListener(done);
+      // Not from within its own notification.
+      scheduleMicrotask(checks.dispose);
+    }
+
+    checks.addListener(done);
   }
 
   /// The two answers to where the person works, whether each adds a server.
@@ -192,6 +214,10 @@ class _SetupWizardState extends State<SetupWizard> {
   }
 
   void _go(int step) {
+    if (step == 2 && isDesktop) {
+      final tmux = localTmux.value.path;
+      _checks ??= setupChecks(tmux: tmux.isEmpty ? null : tmux);
+    }
     setState(() => _step = step);
     _root.requestFocus();
     unawaited(
@@ -263,12 +289,12 @@ class _SetupWizardState extends State<SetupWizard> {
       if (event is KeyDownEvent) widget.onCancel?.call();
       return KeyEventResult.handled;
     }
+    if (_aside.any((n) => n.hasFocus)) return KeyEventResult.ignored;
     if (key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.numpadEnter) {
       // An input method's Enter takes its word.
       final composing = _name.value.composing;
-      if (_aside.any((n) => n.hasFocus) ||
-          composing.isValid && !composing.isCollapsed) {
+      if (composing.isValid && !composing.isCollapsed) {
         return KeyEventResult.ignored;
       }
       if (event is KeyDownEvent) _next();
@@ -591,9 +617,13 @@ class _SetupWizardState extends State<SetupWizard> {
 
   List<Widget> _where() => [
     for (final place in _places) ...[_place(place), const SizedBox(height: 8)],
-    if (isDesktop)
-      ?widget.machineChecks
-    else ...[
+    if (isDesktop) ...[
+      // This machine's, so only while it is the one picked.
+      if (_checks case final checks? when !_addServer) ...[
+        const SizedBox(height: 8),
+        _own(3, MachineChecks(model: checks)),
+      ],
+    ] else ...[
       const SizedBox(height: 8),
       const TuiText('Claude Code and tmux', bold: true),
       TuiText(

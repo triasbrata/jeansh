@@ -136,7 +136,10 @@ class SetupPreview extends StatelessWidget {
                             width: 180,
                             child: TuiOnColour(
                               ink: look.ink,
-                              child: Builder(builder: _sidebar),
+                              child: TuiSidebarGround(
+                                fill: tuiHardestFill(look),
+                                child: Builder(builder: _sidebar),
+                              ),
                             ),
                           ),
                           Expanded(

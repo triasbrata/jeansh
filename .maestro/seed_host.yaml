@@ -41,14 +41,14 @@ env:
 - launchApp:
     clearState: true
 
-# A fresh install shows the profile card once before Home, its name and colour
-# filled in already. Waiting for either makes the check below immediate, and
-# with no card the optional tap finds nothing and moves on.
+# A fresh install shows the setup once before Home, after its intro. Waiting
+# for either makes the check below immediate, and with no setup the optional
+# tap finds nothing and moves on.
 - extendedWaitUntil:
-    visible: "(Continue|Add host)"
+    visible: "(Skip setup|Add host)"
     timeout: 15000
 - tapOn:
-    text: "Continue"
+    text: "Skip setup"
     optional: true
 - extendedWaitUntil:
     visible: "Add host"

@@ -8,20 +8,23 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart'
     show AndroidFlutterLocalNotificationsPlugin;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/agent/machine_checks.dart';
 import 'package:sshbox/src/app.dart';
 import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/telemetry/telemetry.dart' show telemetryOn;
 import 'package:sshbox/src/ui/host_edit_page.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/settings_profiles.dart';
+import 'package:sshbox/src/ui/setup/machine_checks.dart';
 import 'package:sshbox/src/ui/setup/profile_named.dart';
 import 'package:sshbox/src/ui/setup/setup_intro.dart';
 import 'package:sshbox/src/ui/setup/setup_preview.dart';
 import 'package:sshbox/src/ui/setup/setup_wizard.dart';
 import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/termul/tui_look.dart';
-import 'package:sshbox/src/ui/toast.dart' show TuiToastCard;
 import 'package:sshbox/src/ui/tui.dart';
+
+import 'support/fake_check_runner.dart';
 
 const _titles = [
   'Make it yours',
@@ -123,9 +126,19 @@ Future<Profile> _saved() async {
 Future<SharedPreferences> get _prefs => SharedPreferences.getInstance();
 
 void main() {
+  // This machine is never really checked: every model is over a fake.
+  final runners = <FakeCheckRunner>[];
+  FakeCheckRunner Function() machine = FakeCheckRunner.new;
+
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     telemetryOn.value = false;
+    runners.clear();
+    machine = FakeCheckRunner.new;
+    setupChecks = ({tmux}) {
+      runners.add(machine());
+      return MachineCheckModel(runner: runners.last);
+    };
   });
 
   tearDown(() {
@@ -134,6 +147,7 @@ void main() {
     profileStore.reset();
     appTheme.value = AppTheme.defaults;
     tabLayout.value = TabLayout.horizontal;
+    setupChecks = MachineCheckModel.local;
   });
 
   final desktop = TargetPlatformVariant.desktop();
@@ -574,6 +588,91 @@ void main() {
     await _end(tester);
   }, variant: desktop);
 
+  testWidgets(
+    'this machine is checked from when where the person works is reached, and '
+    'shown only while it is picked',
+    (tester) async {
+      await _start(tester);
+      await _press(tester, _continue);
+      expect(runners, isEmpty);
+      expect(find.byType(MachineChecks), findsNothing);
+      await _press(tester, _continue);
+      expect(runners, hasLength(1));
+      expect(find.text('Claude Code 2.1.352'), findsOneWidget);
+
+      await _press(tester, find.text('Add a server (SSH)'));
+      expect(find.byType(MachineChecks), findsNothing);
+      await _press(tester, find.byType(TuiOpenRow).hitTestable().first);
+      expect(find.byType(MachineChecks), findsOneWidget);
+
+      // The same checks on the way back, ended with the setup.
+      await _press(tester, _back);
+      await _press(tester, _continue);
+      expect(runners, hasLength(1));
+      expect(runners.single.disposed, isFalse);
+      await _press(tester, _skip);
+      expect(runners.single.disposed, isTrue);
+      await _end(tester);
+    },
+    variant: desktop,
+  );
+
+  testWidgets('Enter on a check\'s button is its own, not Continue', (
+    tester,
+  ) async {
+    machine = () => FakeCheckRunner(auth: FakeCheckRunner.signedOut);
+    await _start(tester);
+    await _press(tester, _continue);
+    await _press(tester, _continue);
+    final copy = find.widgetWithText(TuiButton, 'Sign in');
+    for (var i = 0; i < 40; i++) {
+      final context = FocusManager.instance.primaryFocus?.context;
+      final held = find.byElementPredicate((e) => e == context);
+      if (find.ancestor(of: held, matching: copy).evaluate().isNotEmpty) break;
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await _frames(tester);
+    expect(runners.single.signInRun, isNotNull);
+    expect(_showing(), 2);
+    await _end(tester);
+  }, variant: desktop);
+
+  testWidgets('leaving while Claude Code installs does not end the installer', (
+    tester,
+  ) async {
+    machine = () => FakeCheckRunner(claude: FakeCheckRunner.noClaude);
+    await _start(tester);
+    await _press(tester, _continue);
+    await _press(tester, _continue);
+    final runner = runners.single;
+    await _press(tester, find.widgetWithText(TuiButton, 'Install'));
+    // The question before it, whose button says the same.
+    await _press(tester, find.widgetWithText(TuiButton, 'Install').last);
+    expect(runner.count('install'), 1);
+
+    await _press(tester, _skip);
+    expect(_wizard, findsNothing);
+    expect(runner.disposed, isFalse);
+    expect(runner.cancelled, isNot(contains('install')));
+
+    runner.claude = '2.1.352 (Claude Code)';
+    runner.installer.complete();
+    await _frames(tester);
+    expect(runner.disposed, isTrue);
+    await _end(tester);
+  }, variant: desktop);
+
+  testWidgets('a phone checks no machine', (tester) async {
+    await _start(tester, size: const Size(390, 844));
+    await _press(tester, _continue);
+    await _press(tester, _continue);
+    expect(runners, isEmpty);
+    expect(find.byType(MachineChecks), findsNothing);
+    await _end(tester);
+  });
+
   group('opened again from Settings › Profiles', () {
     Future<void> open(WidgetTester tester) async {
       await tester.tap(find.byTooltip('Settings').first);
@@ -678,6 +777,11 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await profileStore.load();
+    // Each mark there is: found, missing and failed.
+    machine = () => FakeCheckRunner(
+      auth: FakeCheckRunner.signedOut,
+      tmux: 'what is this',
+    );
 
     final looks = [
       for (final colour in ProfileColour.presets) ProfileLook(preset: colour),
@@ -744,6 +848,42 @@ void main() {
 
         // The cards are the page's own, the look not under their words.
         await _press(tester, _continue);
+        await _press(tester, _continue);
+        for (final what in [
+          'Claude Code 2.1.352',
+          'found',
+          'Not signed in to Claude',
+          'Could not check tmux',
+        ]) {
+          final ink = inkOf(
+            find.ancestor(
+              of: find.text(what),
+              matching: find.byType(TuiText),
+            ),
+          );
+          for (final ground in grounds) {
+            reads(what, ink, ground);
+          }
+        }
+        for (final mark in [Icons.check, Icons.remove, Icons.close]) {
+          final ink = tester
+              .widgetList<Icon>(
+                find.descendant(
+                  of: find.byType(MachineChecks),
+                  matching: find.byIcon(mark),
+                ),
+              )
+              .first
+              .color!;
+          for (final ground in grounds) {
+            expect(
+              tuiContrast(ink, ground, over: ground),
+              greaterThanOrEqualTo(3),
+              reason: '$mark, ${mode.name}, look $i',
+            );
+          }
+        }
+        await _press(tester, _back);
         final card = find.byType(TuiOpenRow).first;
         final ground = tester
             .widget<Material>(
@@ -759,7 +899,7 @@ void main() {
       }
     }
     await _end(tester);
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('Android\'s ask to post notifications waits for the setup, and '
       'comes once after it', (tester) async {
