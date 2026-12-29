@@ -8,15 +8,28 @@ import 'agent_cli.dart' show agentQuote;
 
 /// The tmux session of terminal number [n] of a project:
 /// `ade_<workspace>_<project>_<n>`, the same from every device. Ids are
-/// letters, digits and dashes, so the underscore tells the parts apart.
+/// letters, digits and dashes, so the underscore tells the parts apart. A
+/// terminal of no project has [project] empty: `ade_<workspace>__<n>`.
 String agentTerminalSession(String ws, String project, int n) =>
     'ade_${ws}_${project}_$n';
 
 /// One terminal tab of a project, as the host's tmux lists it.
 class TerminalTab {
-  const TerminalTab(this.n, this.session, this.title, {this.shell = ''});
+  const TerminalTab(
+    this.n,
+    this.session,
+    this.title, {
+    this.shell = '',
+    int? number,
+  }) : number = number ?? n;
 
+  /// What tells the tab from the others listed with it: its number, and for
+  /// one moved in from elsewhere, whose number may be taken, a negative one
+  /// made of its session's name.
   final int n;
+
+  /// The number it was made with, which its default name shows.
+  final int number;
   final String session;
 
   /// The name the user gave it; empty for the default.
@@ -28,7 +41,7 @@ class TerminalTab {
 
   static const plain = 'sh';
 
-  String get label => title.isEmpty ? 'Terminal $n' : title;
+  String get label => title.isEmpty ? 'Terminal $number' : title;
 }
 
 /// tmux 3.4 (Ubuntu 24.04's) hands a `$` in an option's value back as `\$` where
@@ -36,39 +49,89 @@ class TerminalTab {
 /// it was typed. ponytail: a title really typed as `\$x` loses its backslash.
 final _escapedDollar = RegExp(r'\\\$(?=[A-Za-z_{])');
 
-/// The terminal tabs of [ws]'s [project] in [out], the answer of
-/// [terminalListCommand]: sessions named `ade_<ws>_<project>_<n>`, by number.
-/// A name is split on its underscores into exactly four parts, so a name that
-/// only looks like one (another project whose id starts with this one's, a
-/// session of the user's own, the `ade-…` names of earlier builds) is not a
-/// tab.
-List<TerminalTab> parseTerminalList(String out, String ws, String project) {
-  final tabs = <TerminalTab>[];
+/// What the session option that moves a terminal holds for "no project": no
+/// id has an underscore.
+const _none = '_';
+
+/// The terminals of [ws] in [out], the answer of [terminalListCommand]:
+/// sessions named `ade_<ws>_<project>_<n>`, each listed under [at], the
+/// project it is named for unless it was moved (see [terminalMoveCommand]),
+/// '' for none. A name is split on its underscores into exactly four parts, so
+/// a name that only looks like one (another project whose id starts with this
+/// one's, a session of the user's own, the `ade-…` names of earlier builds) is
+/// not a terminal.
+Iterable<({String session, int number, bool moved, String at, String title})>
+_terminals(String out, String ws) sync* {
   for (final line in out.split('\n')) {
     final space = line.indexOf(' ');
-    final name = (space < 0 ? line : line.substring(0, space)).trim();
+    final first = (space < 0 ? line : line.substring(0, space)).trim();
+    // `name/option`: a name of ours holds no slash.
+    final slash = first.lastIndexOf('/');
+    final name = slash < 0 ? first : first.substring(0, slash);
+    final option = slash < 0 ? '' : first.substring(slash + 1);
     final parts = name.split('_');
-    if (parts.length != 4 || parts[0] != 'ade') continue;
-    if (parts[1] != ws || parts[2] != project) continue;
+    if (parts.length != 4 || parts[0] != 'ade' || parts[1] != ws) continue;
     final n = int.tryParse(parts[3]);
     if (n == null || n < 1 || '$n' != parts[3]) continue;
+    final at = switch (option) {
+      '' => parts[2],
+      _none => '',
+      _ => option,
+    };
     final title = space < 0
         ? ''
         : line.substring(space + 1).trim().replaceAll(_escapedDollar, r'$');
-    tabs.add(TerminalTab(n, name, title));
+    yield (
+      session: name,
+      number: n,
+      moved: at != parts[2],
+      at: at,
+      title: title,
+    );
   }
-  return tabs..sort((a, b) => a.n.compareTo(b.n));
+}
+
+/// The terminal tabs listed under [ws]'s [project] ('' for those of no
+/// project) in [out], by number.
+List<TerminalTab> parseTerminalList(String out, String ws, String project) => [
+  for (final t in _terminals(out, ws))
+    if (t.at == project)
+      TerminalTab(
+        t.moved ? -(t.session.hashCode & 0x3fffffff) - 1 : t.number,
+        t.session,
+        t.title,
+        number: t.number,
+      ),
+]..sort((a, b) => a.number.compareTo(b.number));
+
+/// The sessions of [ws] listed elsewhere than their names say, and where.
+Map<String, String> movedTerminals(String out, String ws) => {
+  for (final t in _terminals(out, ws))
+    if (t.moved) t.session: t.at,
+};
+
+/// The highest number a session is named with for [project], moved away or
+/// not: a new one takes the next, its name being free.
+int highestTerminalNumber(String out, String ws, String project) {
+  var highest = 0;
+  for (final t in _terminals(out, ws)) {
+    if (t.session.split('_')[2] == project && t.number > highest) {
+      highest = t.number;
+    }
+  }
+  return highest;
 }
 
 String _script(String body, List<String> args) =>
     "sh -c '${TmuxSession.findTmux}$body' sh ${args.map(agentQuote).join(' ')}";
 
-/// What the host runs to print every tmux session, a line each: its name,
-/// a space and the title the user gave it (a tmux user option, so every
-/// device reads the same).
+/// What the host runs to print every tmux session, a line each: its name, a
+/// slash and where it was moved to, a space and the title the user gave it
+/// (both tmux user options, so every device reads the same).
 String terminalListCommand() =>
     "sh -c '${TmuxSession.findTmux}"
-    r'"$t" list-sessions -F "#{session_name} #{@jeansh-title}" 2>/dev/null; '
+    r'"$t" list-sessions -F "#{session_name}/#{@jeansh-project} '
+    r'#{@jeansh-title}" 2>/dev/null; '
     "true'";
 
 /// Makes session [name] in [folder], detached, and says `ok`. What tmux says
@@ -104,6 +167,24 @@ String terminalRenameCommand(String name, String title) => _script(
   r'else "$t" set-option -t "=$n:" @jeansh-title "$2"; fi && echo ok',
   [name, title],
 );
+
+/// Lists session [name] under [project], '' for no project. The session and
+/// what runs in it are not touched.
+String terminalMoveCommand(String name, String project) {
+  final named = name.split('_')[2];
+  return _script(
+    r'if [ -z "$2" ]; then "$t" set-option -u -t "=$1:" @jeansh-project; '
+    r'else "$t" set-option -t "=$1:" @jeansh-project "$2"; fi && echo ok',
+    [
+      name,
+      project == named
+          ? ''
+          : project.isEmpty
+          ? _none
+          : project,
+    ],
+  );
+}
 
 /// The commands running in the panes of session [name], a line each.
 String terminalBusyCommand(String name) => _script(
@@ -175,6 +256,16 @@ class AgentTerminals extends ChangeNotifier {
   /// a look at the host's list says nothing of it.
   String? _notMade;
 
+  /// Told of the workspace's moved terminals at each look: see
+  /// [movedTerminals].
+  void Function(Map<String, String> moved)? onMoved;
+
+  /// The highest number a session of this project's name has.
+  int _highest = 0;
+
+  int get _next =>
+      _tabs.fold(_highest, (n, t) => t.number > n ? t.number : n) + 1;
+
   /// Tabs with no tmux under them, known to this window only.
   final _plain = <TerminalTab>[];
 
@@ -205,6 +296,8 @@ class AgentTerminals extends ChangeNotifier {
       final out = await _run(terminalListCommand());
       if (_disposed) return;
       _tabs = _withPlain(parseTerminalList(out, ws, project));
+      _highest = highestTerminalNumber(out, ws, project);
+      onMoved?.call(movedTerminals(out, ws));
       if (_tabs.isNotEmpty) _notMade = null;
       final failed = _tabs.isEmpty && out.contains('tmux is not installed');
       error = failed ? out.trim().split('\n').first : _notMade;
@@ -223,22 +316,24 @@ class AgentTerminals extends ChangeNotifier {
     for (final t in host)
       if (!_plain.any((p) => p.n == t.n)) t,
     ..._plain,
-  ]..sort((a, b) => a.n.compareTo(b.n));
+  ]..sort((a, b) => a.number.compareTo(b.number));
 
   /// Tab [n], or a new one, as a plain shell: tmux would not give one.
   void openPlain([int? n]) {
-    final number = n ?? (_tabs.isEmpty ? 0 : _tabs.last.n) + 1;
+    final tab = _tabs.where((t) => t.n == n).firstOrNull;
+    final number = tab?.number ?? n ?? _next;
     _plain.add(
       TerminalTab(
-        number,
-        agentTerminalSession(ws, project, number),
+        n ?? number,
+        tab?.session ?? agentTerminalSession(ws, project, number),
         '',
         shell: TerminalTab.plain,
+        number: number,
       ),
     );
     _tabs = _withPlain(_tabs);
     error = _notMade = null;
-    selected = number;
+    selected = n ?? number;
     _tell();
   }
 
@@ -251,7 +346,7 @@ class AgentTerminals extends ChangeNotifier {
   /// Another terminal, numbered after the highest there is, in the folder.
   /// [shell] is the Windows kind, `powershell` or `gitbash`.
   Future<TerminalTab?> add({String shell = 'powershell'}) async {
-    final n = (_tabs.isEmpty ? 0 : _tabs.last.n) + 1;
+    final n = _next;
     if (memory) {
       _tabs = [
         ..._tabs,
@@ -298,6 +393,20 @@ class AgentTerminals extends ChangeNotifier {
     return null;
   }
 
+  /// Lists [tab] under [to] instead, '' for no project, on every device; false
+  /// where the host would not. Nothing in it is touched.
+  Future<bool> move(TerminalTab tab, String to) async {
+    try {
+      final out = await _run(terminalMoveCommand(tab.session, to));
+      if (out.trim().split('\n').last.trim() != 'ok') return false;
+    } catch (_) {
+      return false;
+    }
+    if (selected == tab.n) selected = null;
+    await refresh();
+    return true;
+  }
+
   Future<void> rename(TerminalTab tab, String title) async {
     if (memory || tab.shell.isNotEmpty) {
       final i = _plain.indexWhere((t) => t.n == tab.n);
@@ -307,12 +416,19 @@ class AgentTerminals extends ChangeNotifier {
           tab.session,
           title.trim(),
           shell: tab.shell,
+          number: tab.number,
         );
       }
       _tabs = [
         for (final t in _tabs)
           t.n == tab.n
-              ? TerminalTab(t.n, t.session, title.trim(), shell: t.shell)
+              ? TerminalTab(
+                  t.n,
+                  t.session,
+                  title.trim(),
+                  shell: t.shell,
+                  number: t.number,
+                )
               : t,
       ];
       return _tell();
