@@ -3,6 +3,8 @@
 /// call is told from one that merely failed.
 library;
 
+import 'dart:convert';
+
 /// How long an Allow given to a call lasts.
 enum AllowScope {
   /// This call, this time. Adds no rule.
@@ -227,4 +229,68 @@ String refusedBy(String result) {
   return t.contains('auto mode')
       ? 'Blocked by Auto mode'
       : 'Blocked by a permission rule';
+}
+
+/// What would draw as nothing, or reorder what is around it: controls but tab
+/// and newline, zero-width and direction marks, and the invisible tags.
+final _unseen = RegExp(
+  r'[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160'
+  r'\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u2028-\u202E\u2060-\u206F\u3164'
+  r'\uFE00-\uFE0E\uFEFF\uFFA0\uFFF0-\uFFFB\u{E0000}-\u{E01EF}]',
+  unicode: true,
+);
+
+/// [s] with all of those written out, so what is read is what is there.
+String visibleText(String s) => s.replaceAllMapped(
+  _unseen,
+  (m) => '\\u{${m[0]!.runes.first.toRadixString(16).toUpperCase()}}',
+);
+
+/// [visibleText] on one line.
+String visibleLine(String s) => visibleText(s).replaceAll('\n', ' ⏎ ');
+
+/// What a call of [tool] would do, as its card shows it: [runs] is the command,
+/// the plan or the whole input, never a description in their place; [said] is
+/// the description; [notes] a command's other settings.
+({String runs, String said, String notes, bool unsandboxed}) askedOf(
+  String tool,
+  Map<String, dynamic> input,
+) {
+  String text(Object? v) {
+    if (v is String) return v;
+    try {
+      return const JsonEncoder.withIndent('  ').convert(v);
+    } catch (_) {
+      return '$v';
+    }
+  }
+
+  final rest = {...input};
+  final said = rest['description'] is String
+      ? rest.remove('description') as String
+      : '';
+  final off = rest.remove('dangerouslyDisableSandbox');
+  final head = switch (tool) {
+    'Bash' => 'command',
+    'ExitPlanMode' => 'plan',
+    _ => null,
+  };
+  final main = rest[head] is String ? rest.remove(head) as String : null;
+  final others = [
+    for (final e in rest.entries) '${e.key}: ${text(e.value)}',
+  ].join('\n');
+  // A plan's other keys are read with it; a command's are not part of it.
+  final apart = tool == 'Bash' && main != null;
+  return (
+    runs: visibleText(
+      main == null
+          ? others
+          : apart || others.isEmpty
+          ? main
+          : '$main\n\n$others',
+    ),
+    said: visibleText(said.trim()),
+    notes: apart ? visibleText(others) : '',
+    unsandboxed: off != null && off != false && off != 'false',
+  );
 }

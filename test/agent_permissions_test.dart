@@ -269,7 +269,7 @@ void main() {
       });
       expect(card.state, PermissionState.allowed);
       expect(card.scope, AllowScope.session);
-      expect(card.rules, 'Bash(go test ./...)');
+      expect(card.rules, ['Bash(go test ./...)']);
       chat.dispose();
     });
 

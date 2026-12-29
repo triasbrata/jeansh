@@ -62,7 +62,7 @@ import 'attachment_preview.dart';
 import '../toast.dart';
 import '../tui.dart';
 
-export 'permission_card.dart' show PermissionCard, RefusedRow;
+export 'permission_card.dart' show AskGate, PermissionCard, RefusedRow;
 
 /// The most lines the message box grows to; past it the text scrolls inside.
 const composerMaxLines = 10;
@@ -854,9 +854,6 @@ class _AgentTabViewState extends State<AgentTabView> {
     _pin.dispose();
     HardwareKeyboard.instance.removeHandler(_onStopKey);
     FocusManager.instance.removeEarlyKeyEventHandler(_onAskKey);
-    for (final node in _allowNodes.values) {
-      node.dispose();
-    }
     _chat?.removeListener(_onChat);
     _flashTimer?.cancel();
     _saveTimer?.cancel();
@@ -955,7 +952,7 @@ class _AgentTabViewState extends State<AgentTabView> {
       return false;
     }
     // A card waiting where the keys are: its Esc denies, and the turn goes on.
-    if (_askTarget() != null) return false;
+    if (_askTarget()?.gate.onScreen ?? false) return false;
     final focus = FocusManager.instance.primaryFocus;
     final at = focus?.context;
     if (focus == _focus) {
@@ -984,22 +981,18 @@ class _AgentTabViewState extends State<AgentTabView> {
 
   // --- The keys of a permission card ------------------------------------------
 
-  /// The key being held since it answered a card, and the event that did, so
-  /// one press answers one card, in one of two views side by side.
+  /// The key being held since it answered or pressed a card, and the event
+  /// that did, so one press answers one card, in one of two views side by side.
   static LogicalKeyboardKey? _askHeld;
   static KeyEvent? _askEvent;
 
   /// The cards with "Tell Claude…" open: the person is writing their answer.
   final _telling = <String>{};
 
-  /// Each waiting card's Allow, and the one the focus was put on unasked.
-  final _allowNodes = <String, FocusNode>{};
-  FocusNode? _autoAllow;
+  /// Each card's gate, by its request.
+  final _cards = <String, AskGate>{};
 
-  FocusNode _allowNode(ChatPermissionRequest r) =>
-      _allowNodes.putIfAbsent(r.requestId, FocusNode.new);
-
-  /// This view is on show, in front, and nothing is written in its box.
+  /// This view is in front and nothing is written in its box.
   bool get _askable {
     if (!mounted ||
         !TickerMode.getValuesNotifier(context).value.enabled ||
@@ -1009,7 +1002,8 @@ class _AgentTabViewState extends State<AgentTabView> {
       return false;
     }
     final drawers = Scaffold.maybeOf(context);
-    if (drawers != null && (drawers.isDrawerOpen || drawers.isEndDrawerOpen)) {
+    if (drawers != null &&
+        (drawers.isDrawerOpen || drawers.isEndDrawerOpen)) {
       return false;
     }
     return _composerEmpty && !_dictation.busy;
@@ -1052,113 +1046,117 @@ class _AgentTabViewState extends State<AgentTabView> {
     return selection;
   }
 
-  /// The card Enter and Esc answer now, or null: the one holding the focus,
-  /// else, with the focus on the conversation, the oldest one on screen.
-  ({ChatPermissionRequest request, bool focused})? _askTarget() {
+  ChatPermissionRequest? get _oldestAsk => _chat?.entries
+      .whereType<ChatPermissionRequest>()
+      .where((r) => r.pending)
+      .firstOrNull;
+
+  /// The requests waiting, as [AskGate.asks] compares them.
+  String _asks() => [
+    for (final r in _chat?.entries ?? const [])
+      if (r is ChatPermissionRequest && r.pending) r.requestId,
+  ].join(' ');
+
+  /// The gate whose Allow, or its arrow, has the focus in this view.
+  AskGate? _gateAt(FocusNode? focus) {
+    final at = focus?.context;
+    final gate = at?.findAncestorStateOfType<AskGate>();
+    return gate != null &&
+            gate.allows(focus!) &&
+            at!.findAncestorStateOfType<_AgentTabViewState>() == this
+        ? gate
+        : null;
+  }
+
+  /// The card Enter and Esc answer from where the focus is, or null: the one
+  /// holding it, else, with the focus on the conversation, the oldest one.
+  ({ChatPermissionRequest request, AskGate gate, bool onButton})?
+  _askTarget() {
     if (!_askable) return null;
     final focus = FocusManager.instance.primaryFocus;
     final at = focus?.context;
     final card = at?.findAncestorWidgetOfExactType<PermissionCard>();
+    final ChatPermissionRequest? request;
+    var onButton = false;
     if (card != null) {
       final text = at!.findAncestorWidgetOfExactType<EditableText>();
       if (at.findAncestorStateOfType<_AgentTabViewState>() != this ||
           text?.readOnly == false) {
         return null;
       }
-      // [focused] is a button's focus; on the card's own text it is not.
-      return card.request.pending
-          ? (request: card.request, focused: text == null)
-          : null;
+      request = card.request;
+      onButton = text == null;
+    } else {
+      if (!_pageFocus(focus)) return null;
+      request = _oldestAsk;
+      if (_telling.contains(request?.requestId)) return null;
     }
-    if (!_pageFocus(focus)) return null;
-    final oldest = _oldestAsk;
-    if (_telling.contains(oldest?.requestId)) return null;
-    // Nothing is answered unseen: scrolled away from, it waits.
-    final node = oldest == null ? null : _allowNodes[oldest.requestId];
-    final view = context.findRenderObject();
-    if (node?.context == null || view is! RenderBox) return null;
-    final shown = view.localToGlobal(Offset.zero) & view.size;
-    return shown.overlaps(node!.rect)
-        ? (request: oldest!, focused: false)
+    final gate = _cards[request?.requestId];
+    return request != null && request.pending && (gate?.mounted ?? false)
+        ? (request: request, gate: gate!, onButton: onButton)
         : null;
   }
 
-  ChatPermissionRequest? get _oldestAsk => _chat?.entries
-      .whereType<ChatPermissionRequest>()
-      .where((r) => r.pending)
-      .firstOrNull;
-
-  /// Enter allows and Esc denies the waiting card, heard before the focused
-  /// widget so that a held key presses nothing more.
+  /// Heard before the focused widget, so that no key allows but through here:
+  /// Enter allows and Esc denies the waiting card, and a key that would press
+  /// a focused Allow presses it only when the card's gate is open.
   KeyEventResult _onAskKey(KeyEvent event) {
     final key = event.logicalKey;
-    // Tab moves the focus by hand: Allow is then a button like any other.
-    if (key == LogicalKeyboardKey.tab) _autoAllow = null;
     final enter =
         key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.numpadEnter;
+    // What presses a focused button.
+    final press =
+        enter ||
+        key == LogicalKeyboardKey.space ||
+        key == LogicalKeyboardKey.select ||
+        key == LogicalKeyboardKey.gameButtonA;
     final esc = key == LogicalKeyboardKey.escape;
-    final space = key == LogicalKeyboardKey.space;
-    if (!enter && !esc && !space) return KeyEventResult.ignored;
+    if (!press && !esc || !mounted) return KeyEventResult.ignored;
     if (event is KeyUpEvent) {
       if (_askHeld == key) _askHeld = null;
       return KeyEventResult.ignored;
     }
+    final gate = _gateAt(FocusManager.instance.primaryFocus);
     if (event is KeyRepeatEvent) {
-      // Nor does a key held from before press a card's button.
-      final at = FocusManager.instance.primaryFocus?.context;
-      final onButton =
-          at?.findAncestorWidgetOfExactType<PermissionCard>() != null &&
-          at?.findAncestorWidgetOfExactType<EditableText>() == null;
-      return _askHeld == key || onButton
+      return _askHeld == key || gate != null
           ? KeyEventResult.handled
           : KeyEventResult.ignored;
     }
+    if (identical(event, _askEvent)) return KeyEventResult.ignored;
     final keys = HardwareKeyboard.instance;
-    if (identical(event, _askEvent) ||
+    final modified =
         keys.isShiftPressed ||
         keys.isControlPressed ||
         keys.isMetaPressed ||
-        keys.isAltPressed) {
-      return KeyEventResult.ignored;
+        keys.isAltPressed;
+    if (gate != null && press) {
+      _askHeld = key;
+      _askEvent = event;
+      // The button presses itself, or the key goes nowhere.
+      return !modified && _askable && gate.keyReady()
+          ? KeyEventResult.ignored
+          : KeyEventResult.handled;
     }
-    // Focus the person did not put there takes no typing: a space goes to the
-    // box, as any letter does.
-    final auto = mounted && (_autoAllow?.hasPrimaryFocus ?? false);
-    if (space) {
-      return auto ? KeyEventResult.handled : KeyEventResult.ignored;
-    }
+    if (!enter && !esc || modified) return KeyEventResult.ignored;
     final target = _askTarget();
-    if (target == null) {
-      return auto && enter && !_composerEmpty
-          ? KeyEventResult.handled
-          : KeyEventResult.ignored;
-    }
+    if (target == null) return KeyEventResult.ignored;
+    if (esc && !target.gate.onScreen) return KeyEventResult.ignored;
     _askHeld = key;
     _askEvent = event;
-    // The focused button does its own pressing.
-    if (enter && target.focused) return KeyEventResult.ignored;
-    final chat = _chat!;
-    _answerAsk(
-      target.request,
-      () => esc ? chat.deny(target.request) : chat.allow(target.request),
-    );
+    // A card's Deny and "Tell Claude…" do their own pressing.
+    if (enter && target.onButton) return KeyEventResult.ignored;
+    if (esc) {
+      _answerAsk(target.request, () => _chat!.deny(target.request));
+    } else if (target.gate.keyReady()) {
+      target.gate.allow();
+    }
+    // An Enter that may not allow yet goes nowhere.
     return KeyEventResult.handled;
   }
 
-  /// Puts the focus on the oldest waiting card's Allow, when nothing else has
-  /// it.
-  void _offerAllow(ChatPermissionRequest r) {
-    if (r != _oldestAsk || !_askable) return;
-    if (!_pageFocus(FocusManager.instance.primaryFocus)) return;
-    final node = _allowNodes[r.requestId];
-    if (node?.context == null) return;
-    node!.requestFocus();
-    _autoAllow = node;
-  }
-
-  /// Answers [r]; with the focus on its card, the focus goes on to the next
-  /// one that waits rather than back to where it was before.
+  /// Answers [r]. A focused button of its card goes with it, and the focus
+  /// stays on the conversation rather than going back to where it was before.
   bool _answerAsk(ChatPermissionRequest r, bool Function() answer) {
     final focus = FocusManager.instance.primaryFocus;
     final held =
@@ -1175,9 +1173,6 @@ class _AgentTabViewState extends State<AgentTabView> {
       );
     } else if (held) {
       focus!.unfocus();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_oldestAsk case final next?) _offerAllow(next);
-      });
     }
     return sent;
   }
@@ -2743,8 +2738,8 @@ class _AgentTabViewState extends State<AgentTabView> {
                           request: r,
                           project: t.project.name,
                           rules: chat.rulesForRequest(r),
-                          allowFocus: _allowNode(r),
-                          onShown: () => _offerAllow(r),
+                          asks: _asks,
+                          onGate: (gate) => _cards[r.requestId] = gate,
                           onTelling: (open) => open
                               ? _telling.add(r.requestId)
                               : _telling.remove(r.requestId),
@@ -2800,6 +2795,7 @@ class _AgentTabViewState extends State<AgentTabView> {
                     run: run,
                     project: t.project.name,
                     rules: chat.rulesForRun(run),
+                    asks: _asks,
                     onRetry: (scope) => chat.retryDenied(run, scope),
                   ),
                 ),

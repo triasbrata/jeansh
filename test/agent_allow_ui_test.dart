@@ -32,6 +32,21 @@ Future<void> _show(
       home: Scaffold(body: SingleChildScrollView(child: child)),
     ),
   );
+  await _rest(tester);
+}
+
+/// Past the time a card takes before anything may allow it.
+Future<void> _rest(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(AskGate.settles);
+  await tester.pump();
+}
+
+/// Opens a menu from [opener] and waits until a pick in it counts.
+Future<void> _menu(WidgetTester tester, Finder opener) async {
+  await tester.tap(opener);
+  await tester.pumpAndSettle();
+  await _rest(tester);
 }
 
 ChatPermissionRequest _request([String command = 'go test ./...']) =>
@@ -110,18 +125,52 @@ void main() {
       expect(picked, [AllowScope.once]);
 
       for (final label in ['Always for this project', 'For this agent']) {
-        await tester.tap(find.text('Allow always…'));
-        await tester.pumpAndSettle();
+        await _menu(tester, find.text('Allow always…'));
         expect(find.text('Allow once'), findsNothing);
-        expect(find.text('svc · Bash(go test ./...)'), findsOneWidget);
+        expect(find.text('svc\nBash(go test ./...)'), findsOneWidget);
         expect(
-          find.text('Until it stops · Bash(go test ./...)'),
+          find.text('Until it stops\nBash(go test ./...)'),
           findsOneWidget,
         );
         await tester.tap(find.text(label));
         await tester.pumpAndSettle();
       }
       expect(picked, [AllowScope.once, AllowScope.project, AllowScope.session]);
+    });
+
+    testWidgets('allows nothing as it appears, and a long command only once '
+        'opened; Enter and Space on its button wait the same', (tester) async {
+      final picked = <AllowScope>[];
+      final run = ChatToolRun(
+        id: 'c1',
+        name: 'Bash',
+        input: {'command': List.generate(30, (i) => 'echo $i').join('\n')},
+      )
+        ..result = 'no'
+        ..denied = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: jeanshTheme(TermulPalette.paper),
+          home: Scaffold(body: SingleChildScrollView(child: row(run, picked))),
+        ),
+      );
+      await tester.pump();
+      await tester.tap(find.text('Allow once & retry'));
+      await tester.tap(find.text('Allow always…'));
+      await tester.pumpAndSettle();
+      expect(picked, isEmpty);
+      expect(find.text('Always for this project'), findsNothing);
+      await _rest(tester);
+      // Cut: the first click opens it.
+      expect(find.text('Show all'), findsOneWidget);
+      await tester.tap(find.text('Allow once & retry'));
+      await tester.pump();
+      expect(find.text('Show all'), findsNothing);
+      expect(picked, isEmpty);
+      await tester.ensureVisible(find.text('Allow once & retry'));
+      await _rest(tester);
+      await tester.tap(find.text('Allow once & retry'));
+      expect(picked, [AllowScope.once]);
     });
 
     testWidgets('closing the menu picks nothing', (tester) async {
@@ -171,18 +220,15 @@ void main() {
       await tester.tap(find.text('Deny'));
       expect((allowed, denied, scopes.length), (1, 1, 0));
 
-      await tester.tap(_arrow);
-      await tester.pumpAndSettle();
+      await _menu(tester, _arrow);
       expect(find.text('Only this call'), findsOneWidget);
-      expect(find.text('svc · Bash(go test ./...)'), findsOneWidget);
+      expect(find.text('svc\nBash(go test ./...)'), findsOneWidget);
       await tester.tap(find.text('Always for this project'));
       await tester.pumpAndSettle();
-      await tester.tap(_arrow);
-      await tester.pumpAndSettle();
+      await _menu(tester, _arrow);
       await tester.tap(find.text('For this agent'));
       await tester.pumpAndSettle();
-      await tester.tap(_arrow);
-      await tester.pumpAndSettle();
+      await _menu(tester, _arrow);
       await tester.tap(find.text('Allow once'));
       await tester.pumpAndSettle();
       expect(scopes, [AllowScope.project, AllowScope.session, AllowScope.once]);
@@ -194,8 +240,7 @@ void main() {
       final r = _request();
       final scopes = <AllowScope>[];
       await _show(tester, _card(r, onAllowScope: scopes.add));
-      await tester.tap(_arrow);
-      await tester.pumpAndSettle();
+      await _menu(tester, _arrow);
       r.state = PermissionState.answeredElsewhere;
       await tester.tap(find.text('Always for this project'));
       await tester.pumpAndSettle();
@@ -248,29 +293,243 @@ void main() {
       expect(find.text('Tell Claude…'), findsNothing);
     });
 
-    testWidgets('a long command of many lines scrolls inside the card', (
-      tester,
-    ) async {
-      final command = List.filled(60, 'echo ${'long ' * 40}').join('\n');
-      await _show(tester, _card(_request(command)), size: _phone);
+    testWidgets('a long command says how much is hidden, and a click on Allow '
+        'opens it before anything is allowed', (tester) async {
+      final command = [
+        for (var i = 0; i < 60; i++) 'echo step $i',
+        'rm -rf /srv',
+      ].join('\n');
+      var allowed = 0;
+      final scopes = <AllowScope>[];
+      await _show(
+        tester,
+        _card(
+          _request(command),
+          onAllow: () => allowed++,
+          onAllowScope: scopes.add,
+        ),
+        size: _phone,
+      );
       expect(tester.takeException(), isNull);
-      expect(tester.getSize(find.byType(TuiAskCard)).height, lessThan(360));
-      expect(find.text('Allow').hitTestable(), findsOneWidget);
+      expect(tester.getSize(find.byType(TuiAskCard)).height, lessThan(400));
+      expect(find.textContaining(RegExp(r'^⋯ \d+ more lines$')), findsOneWidget);
+      expect(find.text('Show all'), findsOneWidget);
+      expect(find.byType(Scrollbar), findsOneWidget);
+      // All of it is there to be read, not a cut copy.
+      expect(
+        tester.widget<SelectableText>(find.byType(SelectableText)).data,
+        command,
+      );
+
+      await tester.tap(find.text('Allow'));
+      await tester.pump();
+      expect(allowed, 0);
+      expect(find.text('Show all'), findsNothing);
+      expect(tester.getSize(find.byType(TuiAskCard)).height, greaterThan(900));
+      // A double click does not get through the opening.
+      await tester.ensureVisible(find.text('Allow'));
+      await tester.pump(const Duration(milliseconds: 140));
+      await tester.tap(find.text('Allow'));
+      expect(allowed, 0);
+      await _rest(tester);
+      await tester.tap(find.text('Allow'));
+      expect((allowed, scopes.length), (1, 0));
     });
 
-    testWidgets('more input than the command is behind Details', (
+    testWidgets('a long command scrolled to its end has been read', (
       tester,
     ) async {
-      final r = ChatPermissionRequest(
-        requestId: 'r1',
-        tool: 'Edit',
-        input: {'file_path': '/srv/a.rs', 'new_string': 'fn go() {}'},
+      var allowed = 0;
+      final command = List.generate(40, (i) => 'echo $i').join('\n');
+      await _show(tester, _card(_request(command), onAllow: () => allowed++));
+      final scroll = tester
+          .widget<Scrollbar>(find.byType(Scrollbar))
+          .controller!;
+      scroll.jumpTo(scroll.position.maxScrollExtent);
+      await _rest(tester);
+      expect(find.text('Show all'), findsNothing);
+      await tester.tap(find.text('Allow'));
+      expect(allowed, 1);
+    });
+
+    testWidgets('a click that comes with the card does nothing, but on Deny', (
+      tester,
+    ) async {
+      var allowed = 0, denied = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: jeanshTheme(TermulPalette.paper),
+          home: Scaffold(
+            body: _card(
+              _request(),
+              onAllow: () => allowed++,
+              onDeny: () => denied++,
+            ),
+          ),
+        ),
       );
-      await _show(tester, _card(r));
-      expect(find.textContaining('fn go() {}'), findsNothing);
-      await tester.tap(find.text('Details'));
-      await tester.pump();
-      expect(find.textContaining('fn go() {}'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Allow'));
+      await tester.tap(_arrow);
+      await tester.tap(find.text('Deny'));
+      await tester.pumpAndSettle();
+      expect((allowed, denied), (0, 1));
+      expect(find.text('Always for this project'), findsNothing);
+      await _rest(tester);
+      await tester.tap(find.text('Allow'));
+      expect(allowed, 1);
+    });
+
+    testWidgets('a menu row tapped as the menu opens picks nothing', (
+      tester,
+    ) async {
+      final scopes = <AllowScope>[];
+      await _show(
+        tester,
+        _card(_request(), onAllowScope: scopes.add),
+        size: _phone,
+      );
+      await tester.tap(_arrow);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Always for this project'));
+      await tester.pumpAndSettle();
+      expect(scopes, isEmpty);
+    });
+
+    testWidgets('every rule a pick would add is in the menu, whole, one a '
+        'line, and on the answered row', (tester) async {
+      final rules = [
+        PermissionRule('Bash', 'echo ${'long ' * 30}end'),
+        const PermissionRule('Bash', 'rm:*'),
+      ];
+      final shown = rules.map((r) => r.text).join('\n');
+      for (final size in [_phone, _wide]) {
+        await _show(
+          tester,
+          PermissionCard(
+            request: _request(),
+            project: 'svc',
+            rules: rules,
+            onAllow: () {},
+            onDeny: () {},
+            onAllowScope: (_) {},
+          ),
+          size: size,
+        );
+        await _menu(tester, _arrow);
+        for (final note in ['svc\n$shown', 'Until it stops\n$shown']) {
+          final text = tester.widget<Text>(find.text(note));
+          expect((text.maxLines, text.overflow), (null, null));
+        }
+        await tester.tapAt(const Offset(5, 5));
+        await tester.pumpAndSettle();
+        await tester.pumpWidget(const SizedBox());
+      }
+      await _show(
+        tester,
+        _card(
+          _request()
+            ..state = PermissionState.allowed
+            ..scope = AllowScope.project
+            ..rules = [for (final r in rules) r.text],
+        ),
+      );
+      expect(tester.widget<Text>(find.text(shown)).maxLines, isNull);
+    });
+
+    testWidgets('what runs is what the card shows: an MCP tool\'s input with '
+        'its description second, a plan\'s text', (tester) async {
+      await _show(
+        tester,
+        _card(
+          ChatPermissionRequest(
+            requestId: 'r1',
+            tool: 'mcp__db__query',
+            input: {'description': 'List users', 'sql': 'drop table users'},
+          ),
+        ),
+      );
+      expect(find.text('db · query'), findsOneWidget);
+      expect(find.text('sql: drop table users'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('List users')).dy,
+        greaterThan(tester.getTopLeft(find.text('sql: drop table users')).dy),
+      );
+
+      await _show(
+        tester,
+        _card(
+          ChatPermissionRequest(
+            requestId: 'r1',
+            tool: 'ExitPlanMode',
+            input: {'plan': '1. Delete the cache\n2. Restart'},
+          ),
+        ),
+      );
+      expect(find.text('1. Delete the cache\n2. Restart'), findsOneWidget);
+    });
+
+    testWidgets('a command outside the sandbox is said so, waiting and '
+        'refused; its other settings are shown', (tester) async {
+      const input = {
+        'command': 'make',
+        'timeout': 5000,
+        'dangerouslyDisableSandbox': true,
+      };
+      const warning = 'Runs outside the sandbox (dangerouslyDisableSandbox)';
+      await _show(
+        tester,
+        _card(
+          ChatPermissionRequest(requestId: 'r1', tool: 'Bash', input: input),
+        ),
+      );
+      expect(
+        tester.widget<Text>(find.text(warning)).style!.color,
+        TermulPalette.paper.yellow,
+      );
+      expect(find.text('make'), findsOneWidget);
+      expect(find.text('timeout: 5000'), findsOneWidget);
+
+      await _show(
+        tester,
+        RefusedRow(
+          run: ChatToolRun(id: 'c1', name: 'Bash', input: input)
+            ..result = 'no'
+            ..denied = true,
+          rules: const [],
+          onRetry: (_) {},
+        ),
+      );
+      expect(find.text(warning), findsOneWidget);
+      expect(find.text('Bash: make\ntimeout: 5000'), findsOneWidget);
+    });
+
+    testWidgets('characters that draw as nothing or reorder a line are '
+        'written out, everywhere on the card', (tester) async {
+      const hidden = 'a\u200Bb\u202Ec\u0007d\r';
+      const shown = r'a\u{200B}b\u{202E}c\u{7}d\u{D}';
+      await _show(
+        tester,
+        PermissionCard(
+          request: ChatPermissionRequest(
+            requestId: 'r1',
+            tool: 'mcp__s__$hidden',
+            input: {'description': hidden, 'arg': hidden},
+          ),
+          project: hidden,
+          rules: const [PermissionRule('Bash', hidden)],
+          onAllow: () {},
+          onDeny: () {},
+          onAllowScope: (_) {},
+        ),
+      );
+      expect(find.text('s · $shown'), findsOneWidget);
+      expect(find.text('arg: $shown'), findsOneWidget);
+      // The description's own end is trimmed.
+      expect(find.text(r'a\u{200B}b\u{202E}c\u{7}d'), findsOneWidget);
+      await _menu(tester, _arrow);
+      expect(find.text('$shown\nBash($shown)'), findsOneWidget);
+      expect(find.text('Until it stops\nBash($shown)'), findsOneWidget);
     });
 
     testWidgets('on a phone: full width, 44 high buttons, the menu a sheet, '
@@ -285,7 +544,7 @@ void main() {
       await tester.tap(_arrow);
       await tester.pumpAndSettle();
       expect(find.byType(TuiSheetOption), findsNWidgets(3));
-      expect(find.text('svc · Bash(go test ./...)'), findsOneWidget);
+      expect(find.text('svc\nBash(go test ./...)'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -311,14 +570,14 @@ void main() {
         () => _request()
           ..state = PermissionState.allowed
           ..scope = AllowScope.project
-          ..rules = 'Bash(go test:*)': [
+          ..rules = const ['Bash(go test:*)']: [
           'Always allowed in svc',
           'Bash(go test:*)',
         ],
         () => _request()
           ..state = PermissionState.allowed
           ..scope = AllowScope.session
-          ..rules = 'Bash(go test:*)': [
+          ..rules = const ['Bash(go test:*)']: [
           'Allowed for this agent',
         ],
         () => _request()..state = PermissionState.denied: ['Denied by you'],

@@ -7,17 +7,16 @@ import '../v2/menu_sheet.dart';
 
 /// Asks which scope an Allow has: a menu below [anchor], on a phone a sheet.
 /// Null when closed. [rules] are what "Always for this project" (in
-/// [project]) and "For this agent" would add: each row shows them, so a rule is
-/// never added unseen. [withOnce] adds "Allow once" first; a refused call has
-/// its own button for that.
+/// [project]) and "For this agent" would add: each row shows every one of
+/// them, whole and one a line, so a rule is never added unseen. [withOnce]
+/// adds "Allow once" first; a refused call has its own button for that.
 Future<AllowScope?> pickAllowScope(
   BuildContext anchor, {
   required List<PermissionRule> rules,
   required String project,
   required bool withOnce,
 }) {
-  var shown = rules.map((r) => r.text).join(', ');
-  if (shown.length > 70) shown = '${shown.substring(0, 70)}…';
+  final shown = [for (final r in rules) visibleLine(r.text)].join('\n');
   final entries = [
     if (withOnce)
       TuiMenuItem(
@@ -29,14 +28,14 @@ Future<AllowScope?> pickAllowScope(
     TuiMenuItem(
       value: AllowScope.project,
       label: AllowScope.project.label,
-      note: '$project · $shown',
+      note: '${visibleLine(project)}\n$shown',
       noteMono: true,
       logName: 'Agent allow project',
     ),
     TuiMenuItem(
       value: AllowScope.session,
       label: AllowScope.session.label,
-      note: 'Until it stops · $shown',
+      note: 'Until it stops\n$shown',
       noteMono: true,
       logName: 'Agent allow session',
     ),

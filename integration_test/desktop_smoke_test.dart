@@ -312,6 +312,14 @@ Future<void> _until(
   Duration timeout = const Duration(seconds: 20),
 }) => _timed('until', () => _untilTimed(tester, done, what, timeout: timeout));
 
+/// A permission card or refused row allows nothing until it has been up and
+/// still for a moment, and neither does its menu.
+Future<void> _askSettles(WidgetTester tester) async {
+  for (var i = 0; i < 12; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
 /// Taps [finder] once it is drawn inside the window: the files drawer slides
 /// in from the right, and its rows exist before they are on the screen.
 Future<void> _tapInWindow(
@@ -5942,6 +5950,7 @@ touch '${done.path}'
         2,
         reason: 'one card on each instance',
       );
+      await _askSettles(tester);
       await tester.tap(_label('Allow'));
       await _until(
         tester,
@@ -6047,11 +6056,12 @@ touch '${done.path}'
       expect(await log(), isNot(contains('ran ')), reason: 'nothing ran yet');
       expect(_label('Denied by you'), findsOneWidget);
       expect(_label('Allow once & retry'), findsOneWidget);
+      await _askSettles(tester);
       await tester.tap(_label('Allow always…'));
-      await tester.pump(const Duration(milliseconds: 500));
+      await _askSettles(tester);
       expect(_label('Allow once'), findsNothing);
       expect(_label('Always for this project'), findsOneWidget);
-      expect(_label('Until it stops · Bash($cmd)'), findsOneWidget);
+      expect(_label('Until it stops\nBash($cmd)'), findsOneWidget);
       await tester.tap(_label('For this agent'));
       await _until(
         tester,
@@ -6165,8 +6175,9 @@ touch '${done.path}'
         'the Allow menu on the card',
         timeout: const Duration(seconds: 40),
       );
+      await _askSettles(tester);
       await tester.tap(adeKeyed('allow-menu-'));
-      await tester.pump(const Duration(milliseconds: 500));
+      await _askSettles(tester);
       expect(_label('Allow once'), findsOneWidget);
       expect(_label('For this agent'), findsOneWidget);
       await tester.tap(_label('Always for this project'));

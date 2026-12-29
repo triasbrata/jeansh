@@ -997,7 +997,7 @@ class ChatPermissionRequest extends ChatEntry {
   /// Which scope an Allow from this device was given with, once allowed, and
   /// the rules added for it, as Claude writes them.
   AllowScope scope = AllowScope.once;
-  String rules = '';
+  List<String> rules = const [];
 
   /// The device that answered, when another did.
   String? answeredBy;

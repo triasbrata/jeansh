@@ -405,10 +405,9 @@ class _TuiMenuRow extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(label, style: TermulInputs.row(p, fg)),
+                          // Whole: it says what a pick would allow.
                           Text(
                             note!,
-                            maxLines: 3,
-                            overflow: TextOverflow.ellipsis,
                             style: noteMono
                                 ? TermulInputs.note(p)
                                       .copyWith(fontFamily: TermulFonts.mono)

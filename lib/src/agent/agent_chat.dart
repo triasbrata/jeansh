@@ -1152,7 +1152,7 @@ class AgentChat extends ChangeNotifier {
     if (!sent) return false;
     request.state = PermissionState.allowed;
     request.scope = scope;
-    request.rules = updates == null ? '' : added.map((r) => r.text).join(', ');
+    request.rules = updates == null ? const [] : [for (final r in added) r.text];
     notifyListeners();
     return true;
   }

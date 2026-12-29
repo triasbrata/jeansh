@@ -38,6 +38,7 @@ class TuiSplitButton extends StatefulWidget {
     required this.onPressed,
     required this.onMore,
     this.focusNode,
+    this.moreFocusNode,
     this.moreKey,
     this.logName,
     this.moreLogName,
@@ -51,8 +52,9 @@ class TuiSplitButton extends StatefulWidget {
   final VoidCallback onPressed;
   final void Function(BuildContext anchor) onMore;
 
-  /// The main part's.
+  /// The main part's, and the arrow's.
   final FocusNode? focusNode;
+  final FocusNode? moreFocusNode;
   final Key? moreKey;
 
   /// Fixed words from code, never text from a host.
@@ -69,6 +71,7 @@ class TuiSplitButton extends StatefulWidget {
 class _TuiSplitButtonState extends State<TuiSplitButton> {
   final _hover = <int>{};
   final _ring = <int>{};
+  final _has = <int>{};
 
   @override
   Widget build(BuildContext context) {
@@ -90,12 +93,16 @@ class _TuiSplitButtonState extends State<TuiSplitButton> {
       key: key,
       container: true,
       button: true,
+      focusable: true,
+      focused: _has.contains(i),
       label: label,
       onTap: onTap,
       excludeSemantics: true,
       child: FocusableActionDetector(
         focusNode: focusNode,
         includeFocusSemantics: false,
+        onFocusChange: (on) =>
+            setState(() => on ? _has.add(i) : _has.remove(i)),
         onShowFocusHighlight: (on) =>
             setState(() => on ? _ring.add(i) : _ring.remove(i)),
         actions: {
@@ -168,6 +175,7 @@ class _TuiSplitButtonState extends State<TuiSplitButton> {
             builder: (_) => part(
               1,
               key: widget.moreKey,
+              focusNode: widget.moreFocusNode,
               label: widget.moreLabel,
               padding: 8,
               onTap: () {
@@ -197,10 +205,16 @@ class TuiAskCard extends StatefulWidget {
     required this.command,
     required this.onAllow,
     required this.onDeny,
-    this.details,
+    this.said = '',
+    this.notes = '',
+    this.warning = '',
+    this.open = false,
+    this.onOpen,
+    this.onSeen,
     this.onMore,
     this.moreKey,
     this.allowFocus,
+    this.moreFocus,
     this.tell,
     this.onTell,
     this.onTellToggle,
@@ -208,12 +222,22 @@ class TuiAskCard extends StatefulWidget {
 
   final String tool;
 
-  /// Shown whole, scrolling where it is long.
+  /// What runs, shown whole: see [TuiCommand].
   final String command;
 
-  /// The call's whole input, behind "Details"; null when [command] is all of
-  /// it.
-  final String? details;
+  /// What Claude says it is for, under the command.
+  final String said;
+
+  /// The call's other settings.
+  final String notes;
+
+  /// Said in the warning colour.
+  final String warning;
+
+  /// [command]'s own.
+  final bool open;
+  final VoidCallback? onOpen;
+  final VoidCallback? onSeen;
   final VoidCallback onAllow;
   final VoidCallback onDeny;
 
@@ -221,6 +245,7 @@ class TuiAskCard extends StatefulWidget {
   final void Function(BuildContext anchor)? onMore;
   final Key? moreKey;
   final FocusNode? allowFocus;
+  final FocusNode? moreFocus;
 
   /// What is being written to Claude; null while the field is closed.
   final TextEditingController? tell;
@@ -236,7 +261,6 @@ class TuiAskCard extends StatefulWidget {
 }
 
 class _TuiAskCardState extends State<TuiAskCard> {
-  bool _details = false;
   final _field = FocusNode();
 
   /// The field takes the focus from the button that had it.
@@ -276,6 +300,7 @@ class _TuiAskCardState extends State<TuiAskCard> {
             moreLogName: 'Agent allow menu',
             moreKey: widget.moreKey,
             focusNode: widget.allowFocus,
+            moreFocusNode: widget.moreFocus,
             wide: phone,
             onPressed: widget.onAllow,
             onMore: widget.onMore!,
@@ -315,8 +340,9 @@ class _TuiAskCardState extends State<TuiAskCard> {
                 ExcludeSemantics(
                   child: Text(
                     '>_',
-                    style: _mono(p.yellow)
-                        .copyWith(fontWeight: FontWeight.w700),
+                    style: _mono(
+                      p.yellow,
+                    ).copyWith(fontWeight: FontWeight.w700),
                   ),
                 )
               else
@@ -325,8 +351,10 @@ class _TuiAskCardState extends State<TuiAskCard> {
               Expanded(
                 child: Text(
                   widget.tool,
-                  style: TermulInputs.row(p)
-                      .copyWith(fontSize: 14, fontWeight: TermulButtons.weight),
+                  style: TermulInputs.row(p).copyWith(
+                    fontSize: 14,
+                    fontWeight: TermulButtons.weight,
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
@@ -339,24 +367,40 @@ class _TuiAskCardState extends State<TuiAskCard> {
               ),
             ],
           ),
+          if (widget.warning.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Icon(Icons.warning_amber, size: 16, color: p.yellow),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    widget.warning,
+                    style: TermulInputs.row(
+                      p,
+                      p.yellow,
+                    ).copyWith(fontWeight: TermulButtons.weight),
+                  ),
+                ),
+              ],
+            ),
+          ],
           if (widget.command.isNotEmpty) ...[
             const SizedBox(height: 10),
-            _Scrolled(SelectableText(widget.command, style: _mono(p.text))),
-          ],
-          if (widget.details case final details?) ...[
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: TuiButton(
-                label: _details ? 'Hide details' : 'Details',
-                logName: 'Agent ask details',
-                variant: TuiButtonVariant.ghost,
-                size: TuiButtonSize.small,
-                focusable: true,
-                onPressed: () => setState(() => _details = !_details),
-              ),
+            TuiCommand(
+              text: widget.command,
+              open: widget.open,
+              onOpen: widget.onOpen,
+              onSeen: widget.onSeen,
             ),
-            if (_details)
-              _Scrolled(SelectableText(details, style: _mono(p.muted, 11))),
+          ],
+          if (widget.said.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(widget.said, style: TermulInputs.row(p, p.muted)),
+          ],
+          if (widget.notes.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(widget.notes, style: _mono(p.muted, 11)),
           ],
           const SizedBox(height: 14),
           if (phone) ...[
@@ -406,7 +450,128 @@ class _TuiAskCardState extends State<TuiAskCard> {
   }
 }
 
-/// A long command or input: no taller than a few lines, scrolling past that.
+/// A command or an input, never cut without saying so: past a few lines it
+/// scrolls under a scrollbar, says where it is cut how much is below, and
+/// opens to all of it. [onSeen] is told once the last of it has been in view.
+class TuiCommand extends StatefulWidget {
+  const TuiCommand({
+    super.key,
+    required this.text,
+    this.open = false,
+    this.onOpen,
+    this.onSeen,
+    this.size = 13,
+  });
+
+  final String text;
+  final bool open;
+  final VoidCallback? onOpen;
+  final VoidCallback? onSeen;
+  final double size;
+
+  @override
+  State<TuiCommand> createState() => _TuiCommandState();
+}
+
+class _TuiCommandState extends State<TuiCommand> {
+  final _scroll = ScrollController();
+
+  /// How many lines are below what shows.
+  int _below = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_measure);
+    _measureSoon();
+  }
+
+  @override
+  void didUpdateWidget(TuiCommand old) {
+    super.didUpdateWidget(old);
+    _measureSoon();
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _measureSoon() =>
+      WidgetsBinding.instance.addPostFrameCallback((_) => _measure());
+
+  void _measure() {
+    if (!mounted) return;
+    if (widget.open) return widget.onSeen?.call();
+    if (!_scroll.hasClients || !_scroll.position.hasContentDimensions) return;
+    final left = _scroll.position.extentAfter;
+    final line = MediaQuery.textScalerOf(context).scale(widget.size) * 1.45;
+    final below = left < 1 ? 0 : (left / line).ceil();
+    if (below == 0) widget.onSeen?.call();
+    if (below != _below) setState(() => _below = below);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final text = SelectableText(widget.text, style: _mono(p.text, widget.size));
+    if (widget.open) return text;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxHeight: TermulAsk.maxCommandHeight,
+          ),
+          child: NotificationListener<ScrollMetricsNotification>(
+            onNotification: (_) {
+              _measureSoon();
+              return false;
+            },
+            child: ScrollConfiguration(
+              // One scrollbar, this one, on every platform.
+              behavior: ScrollConfiguration.of(
+                context,
+              ).copyWith(scrollbars: false),
+              child: Scrollbar(
+                controller: _scroll,
+                thumbVisibility: true,
+                child: SingleChildScrollView(
+                  controller: _scroll,
+                  primary: false,
+                  child: text,
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (_below > 0)
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '⋯ $_below more ${_below == 1 ? 'line' : 'lines'}',
+                  style: TermulInputs.note(p),
+                ),
+              ),
+              TuiButton(
+                label: 'Show all',
+                logName: 'Agent ask show all',
+                variant: TuiButtonVariant.ghost,
+                size: TuiButtonSize.small,
+                focusable: true,
+                onPressed: widget.onOpen,
+              ),
+            ],
+          ),
+      ],
+    );
+  }
+}
+
+/// A long reason: no taller than a few lines, scrolling past that.
 class _Scrolled extends StatelessWidget {
   const _Scrolled(this.child);
 
@@ -429,13 +594,16 @@ class TuiAskRow extends StatelessWidget {
     required this.end,
     required this.words,
     this.detail = '',
+    this.whole = false,
   });
 
   final TuiAskEnd end;
   final String words;
 
-  /// The rule or the call, in the code font.
+  /// The rules or the call, in the code font: [whole] shows all of it, else
+  /// one line of it.
   final String detail;
+  final bool whole;
 
   @override
   Widget build(BuildContext context) {
@@ -474,8 +642,8 @@ class TuiAskRow extends StatelessWidget {
             Expanded(
               child: Text(
                 detail,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+                maxLines: whole ? null : 1,
+                overflow: whole ? null : TextOverflow.ellipsis,
                 style: _mono(p.dim, 12),
               ),
             ),
@@ -496,13 +664,26 @@ class TuiDeniedRow extends StatefulWidget {
     this.actions = const [],
     this.whyLabel = 'Details',
     this.reason = '',
+    this.warning = '',
+    this.open = false,
+    this.onOpen,
+    this.onSeen,
   });
 
   final String title;
+
+  /// Shown whole: see [TuiCommand], whose [open], [onOpen] and [onSeen] these
+  /// are.
   final String command;
+  final bool open;
+  final VoidCallback? onOpen;
+  final VoidCallback? onSeen;
   final List<Widget> actions;
   final String whyLabel;
   final String reason;
+
+  /// Said in the warning colour, above the command.
+  final String warning;
 
   @override
   State<TuiDeniedRow> createState() => _TuiDeniedRowState();
@@ -551,13 +732,24 @@ class _TuiDeniedRowState extends State<TuiDeniedRow> {
                   style: TermulInputs.row(p)
                       .copyWith(fontWeight: TermulButtons.weight),
                 ),
-                if (widget.command.isNotEmpty) ...[
+                if (widget.warning.isNotEmpty) ...[
                   const SizedBox(height: 4),
                   Text(
-                    widget.command,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: _mono(p.text, 12),
+                    widget.warning,
+                    style: TermulInputs.row(
+                      p,
+                      p.yellow,
+                    ).copyWith(fontWeight: TermulButtons.weight),
+                  ),
+                ],
+                if (widget.command.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  TuiCommand(
+                    text: widget.command,
+                    size: 12,
+                    open: widget.open,
+                    onOpen: widget.onOpen,
+                    onSeen: widget.onSeen,
                   ),
                 ],
                 if (_why) ...[

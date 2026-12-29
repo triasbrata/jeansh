@@ -101,6 +101,9 @@ class _TuiButtonState extends State<TuiButton> {
   bool _pressed = false;
   bool _focused = false;
 
+  /// Jeansh: the focus itself, ringed or not, for a reader of the screen.
+  bool _has = false;
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
@@ -150,6 +153,8 @@ class _TuiButtonState extends State<TuiButton> {
       button: true,
       enabled: enabled,
       selected: widget.selected,
+      focusable: widget.focusable ? enabled : null,
+      focused: widget.focusable ? _has : null,
       label: widget.label,
       onTap: onPressed,
       excludeSemantics: true,
@@ -239,6 +244,7 @@ class _TuiButtonState extends State<TuiButton> {
           },
         ),
       },
+      onFocusChange: (has) => setState(() => _has = has),
       onShowFocusHighlight: (focused) => setState(() => _focused = focused),
       child: button,
     );
