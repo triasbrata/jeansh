@@ -24,15 +24,7 @@ import 'termul_theme.dart';
 import 'tui_text.dart';
 import '../../telemetry/tap_log.dart';
 
-enum TuiButtonVariant {
-  primary,
-  secondary,
-  ghost,
-  danger,
-  link,
-  soft,
-  profile,
-}
+enum TuiButtonVariant { primary, secondary, ghost, danger, link, soft, profile }
 
 /// The design's sizes for a desktop or a tablet; a phone draws every button
 /// at its own.
@@ -55,7 +47,11 @@ class TuiButton extends StatefulWidget {
     this.icon,
     this.selected,
     this.fill,
+    this.unready = false,
   });
+
+  /// Jeansh: dimmed, and still pressed: what it does is not to be done yet.
+  final bool unready;
 
   /// The profile's colour, for [TuiButtonVariant.profile]; its label is
   /// black or white, whichever reads on it.
@@ -167,14 +163,12 @@ class _TuiButtonState extends State<TuiButton> {
           onTapCancel: enabled ? () => setState(() => _pressed = false) : null,
           onTap: onPressed,
           child: Opacity(
-            opacity: enabled ? 1 : TermulButtons.disabled,
+            opacity: enabled && !widget.unready ? 1 : TermulButtons.disabled,
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 80),
               decoration: BoxDecoration(
                 color: bg,
-                border: Border.all(
-                  color: _focused ? p.text : colors.border,
-                ),
+                border: Border.all(color: _focused ? p.text : colors.border),
                 borderRadius: TermulButtons.radius,
               ),
               child: widget.icon != null
@@ -304,8 +298,10 @@ class TuiKeyHint extends StatelessWidget {
             Expanded(
               child: Text(
                 label,
-                style: TermulInputs.row(p, p.text)
-                    .copyWith(fontWeight: TermulButtons.weight),
+                style: TermulInputs.row(
+                  p,
+                  p.text,
+                ).copyWith(fontWeight: TermulButtons.weight),
               ),
             ),
           ],

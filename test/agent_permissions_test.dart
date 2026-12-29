@@ -219,9 +219,35 @@ void main() {
         isNot(callKey('Bash', {'command': 'ls -a'})),
       );
       expect(
-        callKey('Grep', {'b': 1, 'a': 2, 'description': 'x'}),
+        callKey('Grep', {'b': 1, 'a': 2}),
         callKey('Grep', {'a': 2, 'b': 1}),
       );
+    });
+
+    test('anything else that differs makes it another call', () {
+      for (final (tool, one, other) in [
+        (
+          'Bash',
+          {'command': 'npm i'},
+          {'command': 'npm i', 'dangerouslyDisableSandbox': true},
+        ),
+        (
+          'Write',
+          {'file_path': '/srv/a.sh', 'content': 'echo hi'},
+          {'file_path': '/srv/a.sh', 'content': 'rm -rf /srv'},
+        ),
+        // A description is the call's own where the tool is not a shell.
+        (
+          'mcp__issues__create',
+          {'title': 't', 'description': 'one'},
+          {'title': 't', 'description': 'two'},
+        ),
+        // Nothing runs one value into the next.
+        ('Grep', {'a': '1,b:2'}, {'a': '1', 'b': '2'}),
+        ('Grep', {'a': 1}, {'a': '1'}),
+      ]) {
+        expect(callKey(tool, one), isNot(callKey(tool, other)), reason: tool);
+      }
     });
 
     test('a refusal is told from a tool\'s own error', () {
@@ -415,6 +441,50 @@ void main() {
       chat.dispose();
     });
 
+    test(
+      'saves the rules that were shown, not the ones the retry suggests',
+      () async {
+        final (chat, a, run) = await denied();
+        final shown = [for (final r in chat.rulesForRun(run)) r.toJson()];
+        chat.retryDenied(run, AllowScope.project);
+        a.ev(
+          _ask(
+            'r2',
+            'Bash',
+            _bash,
+            suggestions: [
+              {
+                'type': 'addRules',
+                'behavior': 'allow',
+                'destination': 'localSettings',
+                'rules': [
+                  {'toolName': 'Bash', 'ruleContent': 'go:*'},
+                  {'toolName': 'Bash', 'ruleContent': 'rm:*'},
+                ],
+              },
+            ],
+          ),
+        );
+        await a.flush();
+        final ups = a.answers.last['updatedPermissions'] as List;
+        expect((ups.single as Map)['rules'], shown);
+        chat.dispose();
+      },
+    );
+
+    test('a retry that asks for more than the refused call is asked', () async {
+      final (chat, a, run) = await denied();
+      chat.retryDenied(run, AllowScope.once);
+      a.ev(_ask('r2', 'Bash', {..._bash, 'dangerouslyDisableSandbox': true}));
+      await a.flush();
+      expect(a.answers, hasLength(1));
+      expect(
+        chat.entries.whereType<ChatPermissionRequest>().last.pending,
+        isTrue,
+      );
+      chat.dispose();
+    });
+
     test('another call is never let through by it', () async {
       final (chat, a, run) = await denied();
       chat.retryDenied(run, AllowScope.session);
@@ -429,13 +499,16 @@ void main() {
       chat.dispose();
     });
 
-    test('nothing is sent and nothing waits when there is no live attach', () async {
-      final (chat, a, run) = await denied();
-      a.out.close();
-      await a.flush();
-      await a.flush();
-      expect(chat.retryDenied(run, AllowScope.session), isFalse);
-      chat.dispose();
-    });
+    test(
+      'nothing is sent and nothing waits when there is no live attach',
+      () async {
+        final (chat, a, run) = await denied();
+        a.out.close();
+        await a.flush();
+        await a.flush();
+        expect(chat.retryDenied(run, AllowScope.session), isFalse);
+        chat.dispose();
+      },
+    );
   });
 }

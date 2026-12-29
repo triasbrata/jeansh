@@ -43,7 +43,11 @@ class TuiSplitButton extends StatefulWidget {
     this.logName,
     this.moreLogName,
     this.wide = false,
+    this.unready = false,
   });
+
+  /// Dimmed, and still pressed: what it does is not to be done yet.
+  final bool unready;
 
   final String label;
 
@@ -153,7 +157,7 @@ class _TuiSplitButtonState extends State<TuiSplitButton> {
       ),
     );
 
-    return AnimatedContainer(
+    final button = AnimatedContainer(
       duration: const Duration(milliseconds: 80),
       decoration: BoxDecoration(
         color: _hover.isEmpty ? colors.fill : colors.hover,
@@ -192,6 +196,10 @@ class _TuiSplitButtonState extends State<TuiSplitButton> {
         ],
       ),
     );
+    return Opacity(
+      opacity: widget.unready ? TermulButtons.disabled : 1,
+      child: button,
+    );
   }
 }
 
@@ -218,7 +226,19 @@ class TuiAskCard extends StatefulWidget {
     this.tell,
     this.onTell,
     this.onTellToggle,
+    this.commandKey,
+    this.hint = '⏎ allow · esc deny',
+    this.unready = false,
   });
+
+  /// On the [TuiCommand], for a caller that asks where it is.
+  final Key? commandKey;
+
+  /// What the keys do now, said on a desktop; empty says nothing.
+  final String hint;
+
+  /// Allow reads as not ready.
+  final bool unready;
 
   final String tool;
 
@@ -290,6 +310,7 @@ class _TuiAskCardState extends State<TuiAskCard> {
             logName: 'Agent allow',
             focusable: true,
             focusNode: widget.allowFocus,
+            unready: widget.unready,
             centered: phone,
             onPressed: widget.onAllow,
           )
@@ -302,6 +323,7 @@ class _TuiAskCardState extends State<TuiAskCard> {
             focusNode: widget.allowFocus,
             moreFocusNode: widget.moreFocus,
             wide: phone,
+            unready: widget.unready,
             onPressed: widget.onAllow,
             onMore: widget.onMore!,
           );
@@ -340,9 +362,8 @@ class _TuiAskCardState extends State<TuiAskCard> {
                 ExcludeSemantics(
                   child: Text(
                     '>_',
-                    style: _mono(
-                      p.yellow,
-                    ).copyWith(fontWeight: FontWeight.w700),
+                    style: _mono(p.yellow)
+                        .copyWith(fontWeight: FontWeight.w700),
                   ),
                 )
               else
@@ -351,10 +372,8 @@ class _TuiAskCardState extends State<TuiAskCard> {
               Expanded(
                 child: Text(
                   widget.tool,
-                  style: TermulInputs.row(p).copyWith(
-                    fontSize: 14,
-                    fontWeight: TermulButtons.weight,
-                  ),
+                  style: TermulInputs.row(p)
+                      .copyWith(fontSize: 14, fontWeight: TermulButtons.weight),
                 ),
               ),
               const SizedBox(width: 8),
@@ -388,6 +407,7 @@ class _TuiAskCardState extends State<TuiAskCard> {
           if (widget.command.isNotEmpty) ...[
             const SizedBox(height: 10),
             TuiCommand(
+              key: widget.commandKey,
               text: widget.command,
               open: widget.open,
               onOpen: widget.onOpen,
@@ -424,8 +444,8 @@ class _TuiAskCardState extends State<TuiAskCard> {
               runSpacing: 8,
               children: [
                 Wrap(spacing: 8, runSpacing: 8, children: [allow, deny, ?tell]),
-                if (isDesktop)
-                  Text('⏎ allow · esc deny', style: TermulInputs.note(p)),
+                if (isDesktop && widget.hint.isNotEmpty)
+                  Text(widget.hint, style: TermulInputs.note(p)),
               ],
             ),
           if (widget.tell case final controller?) ...[
@@ -532,9 +552,8 @@ class _TuiCommandState extends State<TuiCommand> {
             },
             child: ScrollConfiguration(
               // One scrollbar, this one, on every platform.
-              behavior: ScrollConfiguration.of(
-                context,
-              ).copyWith(scrollbars: false),
+              behavior: ScrollConfiguration.of(context)
+                  .copyWith(scrollbars: false),
               child: Scrollbar(
                 controller: _scroll,
                 thumbVisibility: true,
@@ -668,7 +687,11 @@ class TuiDeniedRow extends StatefulWidget {
     this.open = false,
     this.onOpen,
     this.onSeen,
+    this.commandKey,
   });
+
+  /// On the [TuiCommand], for a caller that asks where it is.
+  final Key? commandKey;
 
   final String title;
 
@@ -745,6 +768,7 @@ class _TuiDeniedRowState extends State<TuiDeniedRow> {
                 if (widget.command.isNotEmpty) ...[
                   const SizedBox(height: 4),
                   TuiCommand(
+                    key: widget.commandKey,
                     text: widget.command,
                     size: 12,
                     open: widget.open,

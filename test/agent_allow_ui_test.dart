@@ -44,6 +44,8 @@ Future<void> _rest(WidgetTester tester) async {
 
 /// Opens a menu from [opener] and waits until a pick in it counts.
 Future<void> _menu(WidgetTester tester, Finder opener) async {
+  // A menu that just closed lay over the card.
+  await _rest(tester);
   await tester.tap(opener);
   await tester.pumpAndSettle();
   await _rest(tester);
@@ -117,6 +119,30 @@ void main() {
       }
     });
 
+    testWidgets('a click too soon reads as not ready', (tester) async {
+      final picked = <AllowScope>[];
+      await _show(tester, row(_run(denied: true), picked));
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: jeanshTheme(TermulPalette.paper),
+          home: Scaffold(body: row(_run(denied: true), picked)),
+        ),
+      );
+      await tester.pump();
+      List<bool> unready() => [
+        for (final b in tester.widgetList<TuiButton>(find.byType(TuiButton)))
+          if (b.label.startsWith('Allow')) b.unready,
+      ];
+      expect(unready(), [false, false]);
+      await tester.tap(find.text('Allow once & retry'));
+      await tester.pump();
+      expect(unready(), [true, true]);
+      expect(picked, isEmpty);
+      await _rest(tester);
+      expect(unready(), [false, false]);
+    });
+
     testWidgets('allows once and retries, or from now on with the rule it '
         'would add', (tester) async {
       final picked = <AllowScope>[];
@@ -141,13 +167,16 @@ void main() {
     testWidgets('allows nothing as it appears, and a long command only once '
         'opened; Enter and Space on its button wait the same', (tester) async {
       final picked = <AllowScope>[];
-      final run = ChatToolRun(
-        id: 'c1',
-        name: 'Bash',
-        input: {'command': List.generate(30, (i) => 'echo $i').join('\n')},
-      )
-        ..result = 'no'
-        ..denied = true;
+      final run =
+          ChatToolRun(
+              id: 'c1',
+              name: 'Bash',
+              input: {
+                'command': List.generate(30, (i) => 'echo $i').join('\n'),
+              },
+            )
+            ..result = 'no'
+            ..denied = true;
       await tester.pumpWidget(
         MaterialApp(
           theme: jeanshTheme(TermulPalette.paper),
@@ -312,7 +341,10 @@ void main() {
       );
       expect(tester.takeException(), isNull);
       expect(tester.getSize(find.byType(TuiAskCard)).height, lessThan(400));
-      expect(find.textContaining(RegExp(r'^… \d+ more lines$')), findsOneWidget);
+      expect(
+        find.textContaining(RegExp(r'^… \d+ more lines$')),
+        findsOneWidget,
+      );
       expect(find.text('Show all'), findsOneWidget);
       expect(find.byType(Scrollbar), findsOneWidget);
       // All of it is there to be read, not a cut copy.
@@ -321,9 +353,15 @@ void main() {
         command,
       );
 
+      tester.takeAnnouncements();
       await tester.tap(find.text('Allow'));
       await tester.pump();
       expect(allowed, 0);
+      // A screen reader hears why nothing was allowed.
+      expect(
+        tester.takeAnnouncements().single.message,
+        'The whole command is open. Allow again to allow it.',
+      );
       expect(find.text('Show all'), findsNothing);
       expect(tester.getSize(find.byType(TuiAskCard)).height, greaterThan(900));
       // A double click does not get through the opening.

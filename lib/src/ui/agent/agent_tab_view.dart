@@ -62,7 +62,8 @@ import 'attachment_preview.dart';
 import '../toast.dart';
 import '../tui.dart';
 
-export 'permission_card.dart' show AskGate, PermissionCard, RefusedRow;
+export 'permission_card.dart'
+    show AskGate, EnterFor, PermissionCard, RefusedRow;
 
 /// The most lines the message box grows to; past it the text scrolls inside.
 const composerMaxLines = 10;
@@ -1006,8 +1007,7 @@ class _AgentTabViewState extends State<AgentTabView> {
       return false;
     }
     final drawers = Scaffold.maybeOf(context);
-    if (drawers != null &&
-        (drawers.isDrawerOpen || drawers.isEndDrawerOpen)) {
+    if (drawers != null && (drawers.isDrawerOpen || drawers.isEndDrawerOpen)) {
       return false;
     }
     return _composerEmpty && !_dictation.busy;
@@ -1055,11 +1055,34 @@ class _AgentTabViewState extends State<AgentTabView> {
       .where((r) => r.pending)
       .firstOrNull;
 
-  /// The requests waiting, as [AskGate.asks] compares them.
+  /// The requests waiting and whether dictation runs, as [AskGate.asks]
+  /// compares them.
   String _asks() => [
+    if (_dictation.busy) 'dictating',
     for (final r in _chat?.entries ?? const [])
       if (r is ChatPermissionRequest && r.pending) r.requestId,
   ].join(' ');
+
+  /// Whom Enter answers, for the hint of [r]'s card.
+  EnterFor _keysFor(ChatPermissionRequest r) {
+    final focus = FocusManager.instance.primaryFocus;
+    final at = focus?.context;
+    final card = at?.findAncestorWidgetOfExactType<PermissionCard>();
+    if (card != null) {
+      if (card.request != r) return EnterFor.other;
+      final gate = _cards[r.requestId];
+      final field = at!.findAncestorWidgetOfExactType<EditableText>();
+      if (field?.readOnly == false) return EnterFor.button;
+      if (field == null && !(gate?.allows(focus!) ?? false)) {
+        return EnterFor.button;
+      }
+    } else if (!_pageFocus(focus)) {
+      return EnterFor.away;
+    } else if (_oldestAsk != r) {
+      return EnterFor.other;
+    }
+    return _composerEmpty ? EnterFor.here : EnterFor.words;
+  }
 
   /// The gate whose Allow, or its arrow, has the focus in this view.
   AskGate? _gateAt(FocusNode? focus) {
@@ -1074,8 +1097,7 @@ class _AgentTabViewState extends State<AgentTabView> {
 
   /// The card Enter and Esc answer from where the focus is, or null: the one
   /// holding it, else, with the focus on the conversation, the oldest one.
-  ({ChatPermissionRequest request, AskGate gate, bool onButton})?
-  _askTarget() {
+  ({ChatPermissionRequest request, AskGate gate, bool onButton})? _askTarget() {
     if (!_askable) return null;
     final focus = FocusManager.instance.primaryFocus;
     final at = focus?.context;
@@ -2743,6 +2765,7 @@ class _AgentTabViewState extends State<AgentTabView> {
                           project: t.project.name,
                           rules: chat.rulesForRequest(r),
                           asks: _asks,
+                          keys: () => _keysFor(r),
                           onGate: (gate) => _cards[r.requestId] = gate,
                           onTelling: (open) => open
                               ? _telling.add(r.requestId)

@@ -102,41 +102,19 @@ PermissionRule narrowestRule(String tool, Map<String, dynamic> input) {
 String _filePattern(String path) => path.startsWith('/') ? '/$path' : path;
 
 /// What makes two calls "the same call" when an Allow given for one is to
-/// let the next one through: the command, the file or the address, and for
-/// any other tool its whole input but the description Claude writes anew
-/// each time.
-String callKey(String tool, Map<String, dynamic> input) {
-  String? pick(List<String> keys) {
-    for (final k in keys) {
-      final v = input[k];
-      if (v is String && v.isNotEmpty) return v;
-    }
-    return null;
-  }
+/// let the next one through unasked: the tool and its whole input, less the
+/// description Claude writes anew for a command.
+String callKey(String tool, Map<String, dynamic> input) =>
+    '$tool\u0000${jsonEncode(_sorted({for (final e in input.entries)
+      if (tool != 'Bash' || e.key != 'description') e.key: e.value}))}';
 
-  final one = switch (tool) {
-    'Bash' => pick(['command']),
-    'Edit' || 'Write' || 'MultiEdit' || 'Read' => pick(['file_path']),
-    'NotebookEdit' => pick(['notebook_path']),
-    'WebFetch' => pick(['url']),
-    _ => null,
-  };
-  if (one != null) return '$tool\u0000$one';
-  final rest = {
-    for (final k in (input.keys.toList()..sort()))
-      if (k != 'description') k: input[k],
-  };
-  return '$tool\u0000${_canon(rest)}';
-}
-
-String _canon(Object? v) {
-  if (v is Map) {
-    final keys = v.keys.map((k) => '$k').toList()..sort();
-    return '{${keys.map((k) => '$k:${_canon(v[k])}').join(',')}}';
-  }
-  if (v is List) return '[${v.map(_canon).join(',')}]';
-  return '$v';
-}
+Object? _sorted(Object? v) => switch (v) {
+  Map() => {
+    for (final k in v.keys.map((k) => '$k').toList()..sort()) k: _sorted(v[k]),
+  },
+  List() => [for (final x in v) _sorted(x)],
+  _ => v,
+};
 
 /// Claude's own suggestions of allow rules, from a request's
 /// `permission_suggestions`: only `addRules` updates that allow, nothing that
@@ -276,9 +254,8 @@ String visibleLine(String s) => visibleText(s).replaceAll('\n', ' ⏎ ');
     _ => null,
   };
   final main = rest[head] is String ? rest.remove(head) as String : null;
-  final others = [
-    for (final e in rest.entries) '${e.key}: ${text(e.value)}',
-  ].join('\n');
+  final others = [for (final e in rest.entries) '${e.key}: ${text(e.value)}']
+      .join('\n');
   // A plan's other keys are read with it; a command's are not part of it.
   final apart = tool == 'Bash' && main != null;
   return (

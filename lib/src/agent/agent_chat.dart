@@ -1152,7 +1152,9 @@ class AgentChat extends ChangeNotifier {
     if (!sent) return false;
     request.state = PermissionState.allowed;
     request.scope = scope;
-    request.rules = updates == null ? const [] : [for (final r in added) r.text];
+    request.rules = updates == null
+        ? const []
+        : [for (final r in added) r.text];
     notifyListeners();
     return true;
   }
@@ -3019,11 +3021,8 @@ class AgentChat extends ChangeNotifier {
     _grants.removeWhere((_, g) => DateTime.now().difference(g.at) > _grantLife);
     final grant = _grants.remove(callKey(card.tool, card.input));
     if (grant != null) {
-      allow(
-        card,
-        scope: grant.scope,
-        rules: card.suggestions.isEmpty ? grant.rules : null,
-      );
+      // The rules the user was shown, not the ones this request suggests.
+      allow(card, scope: grant.scope, rules: grant.rules);
     }
   }
 
