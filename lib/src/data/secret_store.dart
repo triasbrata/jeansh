@@ -105,6 +105,11 @@ abstract class SecretStore {
   Future<void> purgeHost(String hostId);
 }
 
+/// A store that can say a secret is saved without reading it.
+abstract interface class SecretPresence {
+  Future<bool> has(String key);
+}
+
 /// Backed by Android Keystore and the iOS Keychain.
 ///
 /// On flutter_secure_storage 11 the Android defaults are already
@@ -137,7 +142,7 @@ abstract class SecretStore {
 /// a run. A kept value goes as soon as its item is written or deleted, and a
 /// read that failed, a Deny among them, is never kept. Android and iOS keep
 /// no copy: nothing asks there.
-class KeystoreSecretStore implements SecretStore {
+class KeystoreSecretStore implements SecretStore, SecretPresence {
   /// The store the app uses: one, so that every part of it shares one copy.
   factory KeystoreSecretStore() => _shared;
 
@@ -368,10 +373,24 @@ class KeystoreSecretStore implements SecretStore {
     _kept.remove(key);
     _reading.remove(key);
   }
+
+  /// Asks only whether the item is there, which the macOS keychain answers
+  /// without the access prompt a read can raise.
+  @override
+  Future<bool> has(String key) async {
+    if (_kept.containsKey(key)) return true;
+    try {
+      return await _storage.containsKey(key: key) ||
+          (await _legacy?.containsKey(key: key) ?? false);
+    } catch (_) {
+      // A keychain that will not say counts as holding it.
+      return true;
+    }
+  }
 }
 
 /// Used by tests and previews; never persists anything.
-class InMemorySecretStore implements SecretStore {
+class InMemorySecretStore implements SecretStore, SecretPresence {
   final Map<String, String> _values = {};
 
   @override
@@ -390,4 +409,7 @@ class InMemorySecretStore implements SecretStore {
   Future<void> purgeHost(String hostId) async {
     SecretKeys.allFor(hostId).forEach(_values.remove);
   }
+
+  @override
+  Future<bool> has(String key) async => _values.containsKey(key);
 }

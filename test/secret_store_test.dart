@@ -74,6 +74,25 @@ class _Keychain implements FlutterSecureStorage {
     values.remove(key);
   }
 
+  int asks = 0;
+
+  @override
+  Future<bool> containsKey({
+    required String key,
+    AppleOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    AppleOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    asks++;
+    if (deny) {
+      throw PlatformException(code: 'Unexpected security result code');
+    }
+    return values.containsKey(key);
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -86,6 +105,15 @@ void main() {
   setUp(() {
     keychain = _Keychain()..values[password] = 'hunter2-secret';
     store = KeystoreSecretStore.over(keychain, keepReads: true);
+  });
+
+  test('asking whether a secret is saved reads none', () async {
+    expect(await store.has(password), isTrue);
+    expect(await store.has(SecretKeys.password('other')), isFalse);
+    // A keychain that will not say counts as holding it.
+    keychain.deny = true;
+    expect(await store.has(SecretKeys.password('other')), isTrue);
+    expect(keychain.reads, 0);
   });
 
   test('a reconnect reads nothing from the keychain', () async {

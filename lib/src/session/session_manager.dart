@@ -31,6 +31,7 @@ import '../models/host_profile.dart';
 import '../models/os_info.dart';
 import '../notifications/direct_notify.dart';
 import '../notifications/notify_key.dart';
+import '../sync/moved_gate.dart';
 import '../git/git_diff.dart';
 import '../git/git_repo.dart';
 import 'authorize_key.dart' as authorize;
@@ -843,6 +844,11 @@ class LiveSession extends ChangeNotifier {
         IsolateTransport(onAuthBanner: (_) {});
     TerminalSession? opened;
     try {
+      // Asked before the clock below starts on the connect.
+      await movedGate.checkHost(
+        secrets,
+        draft.copyWith(authMethod: SshAuthMethod.privateKey),
+      );
       opened = await transport
           .connect(
             host: draft.copyWith(authMethod: SshAuthMethod.privateKey),
