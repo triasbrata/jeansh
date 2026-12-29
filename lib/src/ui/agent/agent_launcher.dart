@@ -413,10 +413,39 @@ class _AgentLauncherState extends State<AgentLauncher> {
         .every(hay.contains);
   }
 
+  /// Whether every word of [q] starts a word of [name].
+  bool _names(String q, String name) {
+    final words = name.toLowerCase().split(' ');
+    return q
+        .toLowerCase()
+        .split(RegExp(r'\s+'))
+        .every((typed) => words.any((w) => w.startsWith(typed)));
+  }
+
   List<_Item> _items() {
     final q = _typed;
     final items = <_Item>[];
     if (!_sessionsOnly) {
+      final openers = [
+        if (widget.openers) ...[
+          _Item(
+            'terminal',
+            Icons.terminal,
+            'New terminal',
+            'Enter opens it at once, in ${_terminalFolder()}',
+            'Open',
+            LaunchTerminal(_terminalProject),
+          ),
+          const _Item(
+            'database',
+            Icons.storage_outlined,
+            'Open database',
+            'Saved connections and database files',
+            'Open',
+            LaunchDatabase(),
+          ),
+        ],
+      ];
       if (q.isEmpty) {
         items.addAll([
           const _Item(
@@ -427,26 +456,11 @@ class _AgentLauncherState extends State<AgentLauncher> {
             'Write prompt',
             null,
           ),
-          if (widget.openers) ...[
-            _Item(
-              'terminal',
-              Icons.terminal,
-              'New terminal',
-              'Enter opens it at once, in ${_terminalFolder()}',
-              'Open',
-              LaunchTerminal(_terminalProject),
-            ),
-            const _Item(
-              'database',
-              Icons.storage_outlined,
-              'Open database',
-              'Saved connections and database files',
-              'Open',
-              LaunchDatabase(),
-            ),
-          ],
+          ...openers,
         ]);
       } else {
+        // A row asked for by its name comes before the message it could be.
+        items.addAll(openers.where((item) => _names(q, item.title)));
         items.add(
           _Item(
             'new',

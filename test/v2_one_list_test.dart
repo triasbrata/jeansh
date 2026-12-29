@@ -18,6 +18,7 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/models/project_colour.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/db_editor_page.dart';
 import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/termul/termul_theme.dart';
@@ -29,6 +30,7 @@ import 'package:sshbox/src/ui/tui.dart'
     show TermulPalette, jeanshTheme, tuiContrast;
 import 'package:sshbox/src/ui/v2/home_mode.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
+import 'package:sshbox/src/ui/v2/phone_tabs.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 
@@ -310,12 +312,14 @@ String _tab(_Rig rig, {String? folder, bool settings = false}) =>
 
 void main() {
   testWidgets('one project lists its agents, closed ones too, its terminals, '
-      'databases and tabs, then what is of no project; All projects lists the '
-      'open tabs of each in their order, naming the project', (tester) async {
+      'databases and tabs, then what is of no project; All projects lists '
+      'what each lists, one after another, naming the project', (tester) async {
     final rig = await _open(tester);
     await rig.fill(tester);
-    final file = _tab(rig, folder: '/srv/api/main.go');
-    final hosts = _tab(rig, folder: '/etc/hosts');
+    // A file of the sidebar's machine goes by its name alone.
+    const file = 'main.go';
+    const hosts = 'hosts';
+    expect(_tab(rig, folder: '/srv/api/main.go'), 'my box · main.go');
 
     await _tap(tester, _row('api'));
     var rows = _list(tester);
@@ -345,9 +349,9 @@ void main() {
     await _tap(tester, _row('All projects'));
     expect(rig.home.allProjects, isTrue);
     rows = _list(tester);
-    expect(rows.where((r) => r.startsWith('closed')), isEmpty);
-    expect(rows.take(2).toList(), [
+    expect(rows.take(3).toList(), [
       'backend | Not started · api',
+      'closed | Not started · api',
       'Terminal 1 | Terminal · api',
     ]);
     expect(rows, contains('$file | File · api'));
@@ -363,7 +367,9 @@ void main() {
       rows.indexOf('front | Not started · web'),
       lessThan(rows.indexOf('$hosts | File · outside projects')),
     );
-    expect(tester.widget<SidebarRow>(_row('backend')).openMark, isFalse);
+    // Open is told from closed here too.
+    expect(tester.widget<SidebarRow>(_row('backend')).openMark, isTrue);
+    expect(tester.widget<SidebarRow>(_row('closed')).openMark, isFalse);
     // Every tab has one row, three shells going by the one name.
     final labels = [for (final tab in shellTabs(rig.sessions)) tab.label];
     for (final label in {...labels}) {
@@ -453,6 +459,179 @@ void main() {
     expect(find.text('notes · sqlite'), findsWidgets);
     await _tap(tester, find.text('stats · redis').last);
     expect(rig.sessions.activeDb?.db.id, 'stats');
+    await rig.end(tester);
+  });
+
+  testWidgets('All projects lists the closed agents and terminals of a '
+      'project that is not picked, and each opens at a click', (tester) async {
+    final rig = await _open(tester);
+    await rig.connect(tester);
+    await _tap(tester, _row('api'));
+    expect(_row('front'), findsNothing);
+
+    await _tap(tester, _row('All projects'));
+    expect(_list(tester), [
+      'backend | Not started · api',
+      'closed | Not started · api',
+      'Terminal 1 | Terminal · api',
+      'front | Not started · web',
+      'Terminal 1 | Terminal · web',
+    ]);
+    expect(tester.widget<SidebarRow>(_row('front')).openMark, isFalse);
+
+    await _tap(tester, _row('front'));
+    expect(rig.opened.last.project, 'web');
+    expect(rig.opened.last.tab, 'web-front');
+    await _tap(tester, _row('Terminal 1').last);
+    expect(rig.opened.last.project, 'web');
+    expect(rig.opened.last.terminal, 1);
+    expect(rig.home.allProjects, isTrue);
+    await rig.end(tester);
+  });
+
+  testWidgets('with one project there is no All projects; a kept pick of it '
+      'waits, and counts when a second is there', (tester) async {
+    final rig = await _open(
+      tester,
+      prefs: {
+        HomeStore.key: jsonEncode({
+          'picked': <String, String>{},
+          'hosts': {
+            'mine': {
+              'ws': 'shop',
+              'all': ['shop'],
+            },
+          },
+        }),
+      },
+    );
+    await rig.connect(tester);
+    expect(_row('All projects'), findsOneWidget);
+    BuildContext context() => tester.element(find.byType(V2Shell));
+
+    await rig.home.archive(context(), 'web');
+    await rig.home.archive(context(), 'docs');
+    await _settle(tester);
+    const alone = [
+      'backend | Not started',
+      'closed | Not started',
+      'Terminal 1 | /srv/api',
+    ];
+    expect(_row('All projects'), findsNothing);
+    expect(rig.home.allProjects, isFalse);
+    expect(rig.home.picked?.id, 'api');
+    expect(_list(tester), alone);
+    // Picking the one there is drops nothing.
+    await _tap(tester, _row('api'));
+
+    await rig.end(tester);
+    rig.home = HomeStore(connect: rig.box.connect);
+    await rig.show(tester);
+    await rig.connect(tester);
+    expect(_row('All projects'), findsNothing);
+    expect(_list(tester), alone);
+
+    await rig.home.restore(context(), 'web');
+    await _settle(tester);
+    expect(_row('All projects'), findsOneWidget);
+    expect(rig.home.allProjects, isTrue);
+    expect(_list(tester), contains('front | Not started · web'));
+    await rig.end(tester);
+  });
+
+  testWidgets('a removed project\'s terminals are of no project, one moved to '
+      'a project that is gone too; an archived one\'s are not', (tester) async {
+    final rig = await _open(tester);
+    (rig.box.agent.files['shop']!['projects'] as List).removeWhere(
+      (p) => (p as Map)['id'] == 'web',
+    );
+    rig.box.tmux.addAll(['ade_shop_api_2/gone left', 'ade_shop_docs_1']);
+    await rig.connect(tester);
+    // api alone is left to show.
+    await rig.home.archive(tester.element(find.byType(V2Shell)), 'docs');
+    await _settle(tester);
+    final rows = _list(tester);
+    expect(rows.where((r) => r.endsWith('| ~')), [
+      'Terminal 1 | ~',
+      'left | ~',
+    ], reason: '$rows');
+    await rig.end(tester);
+  });
+
+  testWidgets('a file of another machine keeps that machine\'s name, and a '
+      'tab renamed keeps its name', (tester) async {
+    final rig = await _open(tester);
+    const other = HostProfile(
+      id: 'other',
+      label: 'far box',
+      host: 'far.example',
+      username: 'me',
+    );
+    await rig.repository.upsert(other);
+    await rig.connect(tester);
+    final here = await rig.shell();
+    final there = rig.sessions.open(other, transport: (_, _) => _Shell());
+    await there.connect(secrets: rig.secrets);
+    rig.sessions.openFile(here.id, '/etc/hosts');
+    rig.sessions.openFile(here.id, '/etc/motd');
+    rig.sessions.openFile(there.id, '/etc/fstab');
+    // A tab the user renamed is kept by the shell's session and its path.
+    rig.sessions.setTabTitle('f:${here.tmuxName}:/etc/motd', 'welcome');
+    rig.sessions.select(here.id);
+    await _settle(tester);
+    expect(_row('hosts'), findsOneWidget);
+    expect(_row('far box · fstab'), findsOneWidget);
+    expect(_row('welcome'), findsOneWidget);
+    await rig.end(tester);
+  });
+
+  testWidgets('an open database is one row: its connection\'s stands for its '
+      'tab, and further queries are listed under it', (tester) async {
+    final rig = await _open(tester);
+    await rig.connect(tester);
+    rig.sessions.openDb(_stats, 'stats');
+    await _settle(tester);
+    rig.sessions.showPage(AppPage.settings, select: true);
+    await _settle(tester);
+    Finder rows() => find.descendant(
+      of: _sidebar,
+      matching: find.byWidgetPredicate(
+        (w) => w is SidebarRow && w.label.startsWith('stats'),
+      ),
+    );
+    SidebarRow row() => tester.widget<SidebarRow>(_row('stats · redis'));
+    expect(rows(), findsOneWidget);
+    expect(row().openMark, isTrue);
+    expect(row().selected, isFalse);
+
+    // Its row is its tab: a tap shows it.
+    await _tap(tester, _row('stats · redis'));
+    expect(rig.sessions.activeDb, same(rig.sessions.dbTabs.single));
+    expect(row().selected, isTrue);
+
+    rig.sessions.openDb(_stats, 'Query 2', view: QueryTabView());
+    await _settle(tester);
+    expect(rows(), findsOneWidget);
+    expect(_row('Query 2'), findsOneWidget);
+    expect(
+      tester.getTopLeft(_row('Query 2')).dy,
+      greaterThan(tester.getTopLeft(_row('stats · redis')).dy),
+    );
+    expect(row().selected, isFalse);
+
+    // Closing the row's tab leaves the connection's row, which takes the next.
+    await _tap(
+      tester,
+      find.descendant(
+        of: _row('stats · redis'),
+        matching: find.byWidgetPredicate(
+          (w) => w is SidebarAction && w.icon == Icons.close,
+        ),
+      ),
+    );
+    expect(rig.sessions.dbTabs.single.title, 'Query 2');
+    expect(_row('Query 2'), findsNothing);
+    expect(rows(), findsOneWidget);
     await rig.end(tester);
   });
 
@@ -561,11 +740,7 @@ void main() {
         ('backend', Icons.auto_awesome, given[0]),
         ('front', Icons.auto_awesome, given[1]),
         ('notes · sqlite', Icons.storage_outlined, given[0]),
-        (
-          _tab(rig, folder: '/srv/api/main.go'),
-          Icons.description_outlined,
-          given[0],
-        ),
+        ('main.go', Icons.description_outlined, given[0]),
       ]) {
         final row = _row(label);
         expect(
@@ -591,7 +766,7 @@ void main() {
           find.descendant(of: _row('api'), matching: find.byType(Icon)),
         ),
       ).palette;
-      for (final label in [_tab(rig, folder: '/etc/hosts'), 'stats · redis']) {
+      for (final label in ['hosts', 'stats · redis']) {
         expect(
           tester.widget<SidebarRow>(_row(label)).colour,
           isNull,
@@ -633,10 +808,33 @@ void main() {
       expect(inks(Icons.description_outlined), [on(given[0]), p.muted]);
       // Settings shows, and is picked: neutral, not the accent.
       expect(inks(Icons.settings_outlined), [p.text]);
-      // api's database wears the colour in place of its brand mark.
+      // api's database wears the colour in place of its brand mark, and the
+      // one of no project is neutral, its brand's red not to be read as one.
       expect(
-        IconTheme.of(tester.element(inStrip(Icons.storage))).color,
-        on(given[0]),
+        [
+          for (final icon in inStrip(Icons.storage).evaluate())
+            IconTheme.of(icon).color,
+        ],
+        [on(given[0]), p.muted],
+      );
+      expect(
+        find.descendant(
+          of: find.byType(TabStrip),
+          matching: find.byType(DbBadge),
+        ),
+        findsNothing,
+      );
+      // A phone's strip says the same of the tab showing.
+      tester.view.physicalSize = const Size(400, 900);
+      rig.sessions.select(null, db: rig.sessions.dbTabs.last);
+      await _settle(tester);
+      final shown = find.descendant(
+        of: find.byType(PhoneTabBar),
+        matching: find.byIcon(Icons.storage),
+      );
+      expect(
+        IconTheme.of(tester.element(shown)).color,
+        TermulThemeData.of(tester.element(shown)).palette.muted,
       );
       await rig.end(tester);
     });

@@ -222,7 +222,7 @@ class FilesModeBody extends SidebarModeBody {
       files.controller.selectProject(id);
       store.openProject(id);
     },
-    onSelectAll: store.pickAllProjects,
+    onSelectAll: store.offersAll ? store.pickAllProjects : null,
   );
 
   /// The terminal Files follows: only with no project, and not while the

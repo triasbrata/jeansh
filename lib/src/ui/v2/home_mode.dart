@@ -89,7 +89,9 @@ class HomeMode extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final host = noHosts ? null : store.host;
-    final list = listsTabs || phone ? SidebarTabs(sessions, tabs) : null;
+    final list = listsTabs || phone
+        ? SidebarTabs(sessions, tabs, machine: host?.id)
+        : null;
     final all = list?.all ?? shellTabs(sessions);
     final children = [
       if (noHosts) ...[
@@ -169,24 +171,22 @@ class HomeMode extends StatelessWidget {
         project.id: [
           if (!away) ...[
             for (final tab in project.tabs)
-              if (!every || _views(host!, ws, tab).isNotEmpty)
-                _agent(context, host!, ws!, project, tab, list, every),
-            if (!store.tmux && !every)
+              _agent(context, host!, ws!, project, tab, list, every),
+            // Once, where all of them are listed.
+            if (!store.tmux && project == shown.last)
               _Line('Terminals are in the agent window', color: p.dim),
             for (final terminal in store.terminalsOf(project))
-              if (!every ||
-                  shells.any((s) => s.$2.tmuxName == terminal.session))
-                _terminal(
-                  context,
-                  host!,
-                  ws!,
-                  project,
-                  terminal,
-                  shells: shells,
-                  list: list,
-                  every: every,
-                  stood: stood,
-                ),
+              _terminal(
+                context,
+                host!,
+                ws!,
+                project,
+                terminal,
+                shells: shells,
+                list: list,
+                every: every,
+                stood: stood,
+              ),
           ],
         ],
       null: [
@@ -271,10 +271,10 @@ class HomeMode extends StatelessWidget {
             _held(
               context,
               tab,
-              SidebarTabs.tabRow(
+              list!.tabRow(
                 tab,
                 said: said(tab),
-                trailing: list!.actions(tab),
+                trailing: list.actions(tab),
                 colour: colourFor(id),
               ),
             )
@@ -467,7 +467,7 @@ class HomeMode extends StatelessWidget {
               add: 'New project',
               onAdd: () => unawaited(store.addProject(context)),
             ),
-          if (store.projects.isNotEmpty)
+          if (store.offersAll)
             SidebarRow(
               label: 'All projects',
               icon: Icons.layers_outlined,
@@ -730,8 +730,7 @@ class HomeMode extends StatelessWidget {
             showing?.hostId == host.id &&
             showing?.workspaceId == ws.id &&
             showing?.agentTabId == tab.id,
-        // On All projects every row is open.
-        openMark: !every && views.isNotEmpty,
+        openMark: views.isNotEmpty,
         // A finger cannot point at a row, so its ✕ stays.
         hoverActions: isDesktop ? actions : null,
         trailing: isDesktop ? null : actions,
@@ -803,7 +802,7 @@ class HomeMode extends StatelessWidget {
         ),
         logName: 'Terminal',
         touch: phone,
-        openMark: !every && attached.isNotEmpty,
+        openMark: attached.isNotEmpty,
         selected: attached.any((tab) => tab.active),
         hoverActions: isDesktop ? actions : null,
         trailing: isDesktop ? null : actions,
@@ -866,7 +865,11 @@ class HomeMode extends StatelessWidget {
     final tab = attached.firstOrNull;
     final held = tab == null
         ? const <TuiMenuEntry<VoidCallback>>[]
-        : tabMenuEntries(_tabMenu(context, tab));
+        : tabMenuEntries([
+            // Its own Rename is the session's, which every device reads.
+            for (final entry in _tabMenu(context, tab))
+              if (project != null || entry.$1 != 'Rename tab…') entry,
+          ]);
     // Where to list it goes above the tab's record and its ✕.
     var split = held.indexWhere(
       (e) =>
@@ -879,6 +882,13 @@ class HomeMode extends StatelessWidget {
         context,
         at,
         [
+          if (project == null)
+            _action(
+              'Rename',
+              Icons.edit_outlined,
+              () => unawaited(store.renameTerminal(context, terminal)),
+              logName: 'Rename terminal',
+            ),
           ...held.take(split),
           TuiMenuItem(
             value: projects,

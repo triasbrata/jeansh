@@ -692,7 +692,10 @@ class HomeStore extends ChangeNotifier {
     if (place != null) {
       final memo = _memos[hostId]!;
       memo.workspace = place.workspace;
-      memo.all.remove(place.workspace);
+      final there = memo.cache
+          ?.where((w) => w.id == place.workspace)
+          .firstOrNull;
+      if (_several(memo, there)) memo.all.remove(place.workspace);
       memo.open[place.workspace] = place.project;
     }
     _changed();
@@ -755,9 +758,13 @@ class HomeStore extends ChangeNotifier {
 
   String? get defaultProject => _memo.prefs.defaultProject[workspace?.id];
 
+  /// Whether All projects is there to pick: with two or more not archived.
+  bool get offersAll => _several(_memo, workspace);
+
   /// Whether the sidebar is on All projects, which is Files' and Git's every
-  /// root; else it is on [project] alone.
-  bool get allProjects => _memo.all.contains(workspace?.id);
+  /// root; else it is on [project] alone. A pick of it is kept, and waits,
+  /// while there is one project.
+  bool get allProjects => offersAll && _memo.all.contains(workspace?.id);
 
   /// The project picked; null on All projects.
   AgentProject? get picked => allProjects ? null : project;
@@ -771,6 +778,11 @@ class HomeStore extends ChangeNotifier {
   /// The project something new goes in: the one picked, and on All projects
   /// the default, else the first.
   AgentProject? get project => _projectOf(_memo, workspace);
+
+  static bool _several(_Memo memo, Workspace? ws) {
+    final hidden = memo.prefs.archived[ws?.id] ?? const {};
+    return (ws?.projects.where((p) => !hidden.contains(p.id)).length ?? 0) > 1;
+  }
 
   static AgentProject? _projectOf(_Memo memo, Workspace? ws) {
     final hidden = memo.prefs.archived[ws?.id] ?? const {};
@@ -809,6 +821,14 @@ class HomeStore extends ChangeNotifier {
       final made = AgentTerminals(live.link.run, ws.id, project, folder)
         ..onMoved = ((moved) => live.moved[ws.id] = moved)
         ..addListener(_tell);
+      if (project.isEmpty) {
+        made.known = () => _memos[live.host.id]?.cache
+            ?.where((w) => w.id == ws.id)
+            .firstOrNull
+            ?.projects
+            .map((p) => p.id)
+            .toSet();
+      }
       if (live.link.isConnected()) unawaited(made.refresh());
       return made;
     });
@@ -939,7 +959,8 @@ class HomeStore extends ChangeNotifier {
   void openProject(String id) {
     final ws = workspace?.id;
     if (ws == null) return;
-    _memo.all.remove(ws);
+    // With one project there is no All projects to leave.
+    if (offersAll) _memo.all.remove(ws);
     _memo.open[ws] = id;
     _changed();
   }
@@ -1315,12 +1336,14 @@ class HomeStore extends ChangeNotifier {
       nameRequired: false,
     );
     if (made == null || !context.mounted) return;
+    // All projects picked and waiting for a second one: this is it.
+    final waiting = !offersAll && _memo.all.contains(ws.id);
     final added = await _guard(
       context,
       live,
       () => live.model.addProject(ws.id, name: made.name, path: made.path),
     );
-    if (added != null) openProject(added.id);
+    if (added != null && !waiting) openProject(added.id);
   }
 
   Future<void> renameProject(BuildContext context, AgentProject p) async {
@@ -1375,6 +1398,34 @@ class HomeStore extends ChangeNotifier {
     }
     for (final list in [...live.terminals.values]) {
       await list.refresh();
+    }
+  }
+
+  /// Asks for a name for [terminal], one of no project, and gives it to its
+  /// session, for every device; blank for the default.
+  Future<void> renameTerminal(
+    BuildContext context,
+    TerminalTab terminal,
+  ) async {
+    if (!await ensureConnected(context) || !context.mounted) return;
+    final list = _loose;
+    if (list == null) return;
+    final title = await askText(
+      context,
+      title: 'Rename terminal',
+      label: 'Name (blank: Terminal ${terminal.number})',
+      initial: terminal.title,
+    );
+    if (title == null) return;
+    try {
+      if (await list.rename(terminal, title)) return;
+    } catch (_) {}
+    if (context.mounted) {
+      showToast(
+        context,
+        'The terminal could not be renamed.',
+        type: TuiToastType.warning,
+      );
     }
   }
 

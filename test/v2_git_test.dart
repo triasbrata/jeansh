@@ -2271,6 +2271,33 @@ void main() {
       await _end(tester, rig);
     }, variant: mac);
 
+    testWidgets('Files\' folder menu offers All projects only with two or more '
+        'projects', (tester) async {
+      final rig = await _open(tester, before: three);
+      await _tap(tester, _panelTab('Files'));
+      final head = find.byKey(const ValueKey('files-root'));
+      await _tap(tester, head);
+      // The sidebar's row and the menu's.
+      expect(find.text('All projects'), findsNWidgets(2));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _settle(tester);
+
+      final context = tester.element(find.byType(V2Shell));
+      for (final project in const ['web', 'infra']) {
+        unawaited(rig.home.archive(context, project));
+        await _settle(tester);
+      }
+      await _tap(tester, head);
+      // The menu is open, on the one project left.
+      expect(
+        find.textContaining(RegExp('projects in shop', caseSensitive: false)),
+        findsOneWidget,
+      );
+      expect(find.text('All projects'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _end(tester, rig);
+    }, variant: mac);
+
     testWidgets('each has a section, the one picked open; a folded one says '
         'its branch, what to sync and how much changed, and no count of '
         'nothing', (tester) async {

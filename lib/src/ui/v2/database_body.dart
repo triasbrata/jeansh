@@ -111,12 +111,14 @@ class DatabaseModeBody extends SidebarModeBody {
       ..touch = touch
       ..open = open
       ..of = of
-      ..colour = colour;
+      ..colour = colour
+      ..mark = true;
     final rows = model.openRows(context, where);
     model
       ..open = null
       ..of = null
-      ..colour = null;
+      ..colour = null
+      ..mark = false;
     return rows;
   }
 
@@ -242,6 +244,12 @@ class _Model extends ChangeNotifier {
   /// And the colour of the project they are built for.
   Color? colour;
 
+  /// Whether a row marks that its tab is open.
+  var mark = false;
+
+  /// Whether the saved queries have rows where the connections do.
+  var _savedShown = false;
+
   void openDatabase(DbConnection db) => _sessions.openDb(
     db,
     db.displayName(_hosts.where((h) => h.id == db.hostId).firstOrNull),
@@ -357,12 +365,35 @@ class _Model extends ChangeNotifier {
   }
 
   /// Every connection, then the saved queries.
-  List<Widget> everyRow(BuildContext context) => [
-    ...thisMachineGroup(context),
-    for (final db in shown)
-      if (!db.direct) ...connection(context, db),
-    ...savedQueries(context),
-  ];
+  List<Widget> everyRow(BuildContext context) {
+    _savedShown = true;
+    // Built first: their rows hold their tabs before a connection's row takes
+    // what is left of its own.
+    final saved = savedQueries(context);
+    return [
+      ...thisMachineGroup(context),
+      for (final db in shown)
+        if (!db.direct) ...connection(context, db),
+      ...saved,
+    ];
+  }
+
+  /// The tab [db]'s row stands for: its browser, else the first of its queries
+  /// that no saved query's row stands for.
+  DbTab? _own(DbConnection db) {
+    DbTab? query;
+    for (final tab in _sessions.dbTabs) {
+      if (tab.db.id != db.id) continue;
+      final view = tab.view;
+      if (view == null) return tab;
+      if (query == null &&
+          view is QueryTabView &&
+          !(_savedShown && queries.any((q) => q.$2.id == view.favorite))) {
+        query = tab;
+      }
+    }
+    return query;
+  }
 
   /// Connected, on the way or in trouble, or with a tab of its own.
   List<Widget> openRows(
@@ -376,6 +407,7 @@ class _Model extends ChangeNotifier {
           _sessions.dbTabs.any((tab) => tab.db.id == db.id);
     }
 
+    _savedShown = false;
     return [
       if (databases != null)
         for (final db in shown)
@@ -477,10 +509,30 @@ class _Model extends ChangeNotifier {
     _tell();
   }
 
-  /// A connection's row, what it says of itself, and its tree.
+  /// A connection's row, which stands for its own tab, what it says of itself,
+  /// its further queries and its tree.
   List<Widget> connection(BuildContext context, DbConnection db) {
     final link = _links.of(db.id);
-    final open = _open.contains(db.id) && link.state == DbLinkState.on;
+    final unfolded = _open.contains(db.id) && link.state == DbLinkState.on;
+    final list = open;
+    // With no list of tabs here, the row opens and folds the connection alone.
+    final own = list == null ? null : _own(db);
+    final held = own == null ? null : list?.row(dbTabId(own));
+    final actions = held == null ? null : list!.actions(held);
+    final front = own != null && _sessions.activeDb == own;
+    final marked = mark && held != null;
+    // Built ahead, its tables' rows taking their tabs.
+    final tree = unfolded ? _tree(context, db) : const <Widget>[];
+    // Its further queries, listed under it. A table's tab with no row, its
+    // tree folded, stays with the rest of the tabs.
+    final ids = {
+      for (final tab in _sessions.dbTabs)
+        if (tab.db.id == db.id && tab.view is! TableTabView) dbTabId(tab),
+    };
+    final more = [
+      for (final tab in list?.unclaimed ?? const <ShellTab>[])
+        if (ids.contains(tab.id)) list!.row(tab.id)!,
+    ];
     final host = _hostName(db);
     final signIn = link.signIn;
     final failed = link.state == DbLinkState.failed;
@@ -512,19 +564,32 @@ class _Model extends ChangeNotifier {
             _ => p.dim,
           };
           return _menu(
-            (at) => _connectionMenu(context, db, at),
+            (at) => _connectionMenu(
+              context,
+              db,
+              at,
+              held == null ? const [] : list!.menu(held),
+            ),
             SidebarRow(
               label: _title(db),
               bold: true,
               touch: touch,
-              chevron: open ? SidebarChevron.open : SidebarChevron.closed,
+              chevron: unfolded ? SidebarChevron.open : SidebarChevron.closed,
               chevronAtEnd: true,
+              // With a tab, a tap on the row goes to it and the chevron folds.
+              onChevron: own == null ? null : () => _tapConnection(context, db),
+              chevronLabel: unfolded ? 'Fold' : 'Unfold',
               icon: Icons.storage_outlined,
               colour: tint,
-              selected: _menuFor == db.id,
+              selected: _menuFor == db.id || front,
+              openMark: marked,
               logName: 'Database connection',
-              onTap: () => _tapConnection(context, db),
+              onTap: own == null
+                  ? () => _tapConnection(context, db)
+                  : () => _sessions.select(null, db: own),
               subtitle: _statusLine(row, db, status, failed ? p.red : p.muted),
+              hoverActions: isDesktop ? actions : null,
+              touchActions: isDesktop ? null : actions,
               trailing: link.state == DbLinkState.connecting
                   ? const SidebarSpinner()
                   : Padding(
@@ -576,7 +641,28 @@ class _Model extends ChangeNotifier {
             },
           ),
         ),
-      if (open) ..._tree(context, db),
+      if (more.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(left: SidebarRow.indent),
+          child: isDesktop
+              ? list!.rows(more, colour: tint)
+              // A finger's long press opens the sheet the tables' rows do.
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final tab in more)
+                      _menu(
+                        (at) => _rowMenu(context, tab.id, at, list.menu(tab)),
+                        list!.tabRow(
+                          tab,
+                          trailing: list.actions(tab),
+                          colour: tint,
+                        ),
+                      ),
+                  ],
+                ),
+        ),
+      ...tree,
     ];
   }
 
@@ -1007,6 +1093,7 @@ class _Model extends ChangeNotifier {
     BuildContext context,
     DbConnection db,
     Offset at,
+    List<TuiMenuEntry<VoidCallback>> tabEntries,
   ) {
     final up =
         _links.of(db.id).state == DbLinkState.on ||
@@ -1044,6 +1131,7 @@ class _Model extends ChangeNotifier {
         leading: const Icon(Icons.delete_outline, size: 14),
         logName: 'Remove database',
       ),
+      if (tabEntries.isNotEmpty) ...[const TuiMenuDivider(), ...tabEntries],
     ]);
   }
 

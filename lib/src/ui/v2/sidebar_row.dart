@@ -81,6 +81,7 @@ class SidebarRow extends StatelessWidget {
     this.beforeMark,
     this.hoverActions,
     this.trailing,
+    this.touchActions,
     this.subtitle,
     this.selected = false,
     this.bold = false,
@@ -155,6 +156,10 @@ class SidebarRow extends StatelessWidget {
   /// A tap on it is its own and does not run [onTap]. The caller keeps it
   /// within [minHeight], or the row grows.
   final Widget? trailing;
+
+  /// The controls a finger's row keeps after [trailing], where that says a
+  /// state.
+  final Widget? touchActions;
 
   /// A second line, under the label.
   final Widget? subtitle;
@@ -283,6 +288,44 @@ class SidebarRow extends StatelessWidget {
       ),
     };
 
+    // A chevron with a tap of its own, wherever it stands.
+    final toggle = lead == null || onChevron == null
+        ? lead
+        : Semantics(
+            button: true,
+            label: chevronLabel,
+            child: InkWell(
+              onTap: () {
+                logTap(context, logName, 'chevron');
+                onChevron!();
+              },
+              child: !chevronAtEnd
+                  ? Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        4,
+                        subtitle == null ? 8 : 0,
+                        4,
+                        8,
+                      ),
+                      child: lead,
+                    )
+                  : ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minWidth: touch ? touchHeight : 0,
+                        minHeight: touch ? touchHeight : 0,
+                      ),
+                      child: Center(
+                        widthFactor: 1,
+                        heightFactor: 1,
+                        child: Padding(
+                          padding: const EdgeInsets.all(4),
+                          child: lead,
+                        ),
+                      ),
+                    ),
+            ),
+          );
+
     final name = caps
         ? Text(
             label.toUpperCase(),
@@ -404,7 +447,8 @@ class SidebarRow extends StatelessWidget {
         ),
       ],
       if (trailing != null) ...[const SizedBox(width: 6), trailing!],
-      if (chevronAtEnd && lead != null) ...[const SizedBox(width: 6), lead],
+      ?touchActions,
+      if (chevronAtEnd && toggle != null) ...[const SizedBox(width: 6), toggle],
     ];
 
     final handler = onTap == null
@@ -436,7 +480,7 @@ class SidebarRow extends StatelessWidget {
             child: Padding(
               padding: EdgeInsets.fromLTRB(
                 // A chevron to tap takes the left edge into its own room.
-                (onChevron == null ? 4 : 0) +
+                (onChevron == null || chevronAtEnd ? 4 : 0) +
                     (tree == null ? indent : treeIndent) * depth,
                 subtitle == null ? 0 : 4,
                 8,
@@ -452,25 +496,7 @@ class SidebarRow extends StatelessWidget {
                       : CrossAxisAlignment.start,
                   children: [
                     if (lead != null && onChevron != null && !chevronAtEnd)
-                      Semantics(
-                        button: true,
-                        label: chevronLabel,
-                        child: InkWell(
-                          onTap: () {
-                            logTap(context, logName, 'chevron');
-                            onChevron!();
-                          },
-                          child: Padding(
-                            padding: EdgeInsets.fromLTRB(
-                              4,
-                              subtitle == null ? 8 : 0,
-                              4,
-                              8,
-                            ),
-                            child: lead,
-                          ),
-                        ),
-                      )
+                      toggle!
                     else if (lead != null && !chevronAtEnd) ...[
                       lead,
                       const SizedBox(width: 4),

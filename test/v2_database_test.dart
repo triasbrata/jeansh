@@ -583,6 +583,33 @@ void main() {
     expect(closes('orders'), findsNothing);
   });
 
+  testWidgets('Vertical: a connection\'s row with a query open goes to it, '
+      'and its chevron folds', (tester) async {
+    tabLayout.value = TabLayout.vertical;
+    addTearDown(() => tabLayout.value = TabLayout.horizontal);
+    final rig = await _open(tester);
+    await _tap(tester, _row('orders · postgres'));
+    await _rightClick(tester, _row('orders · postgres'));
+    await _tap(tester, find.text('New query').last);
+    await _tap(tester, _row('orders'));
+    final [query, table] = rig.sessions.dbTabs;
+    expect(rig.sessions.activeDb, same(table));
+    expect(find.text('OPEN'), findsNothing);
+
+    await _tap(tester, _row('orders · postgres'));
+    expect(rig.sessions.activeDb, same(query));
+    expect(_row('customers'), findsOneWidget, reason: 'not folded');
+    Finder chevron(String label) => find.descendant(
+      of: _row('orders · postgres'),
+      matching: find.bySemanticsLabel(label),
+    );
+    await _tap(tester, chevron('Fold'));
+    expect(_row('customers'), findsNothing);
+    await _tap(tester, chevron('Unfold'));
+    expect(_row('customers'), findsOneWidget);
+    expect(rig.sessions.activeDb, same(query));
+  });
+
   testWidgets("a lost connection keeps the table's page, with Reconnect", (
     tester,
   ) async {

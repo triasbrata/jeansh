@@ -32,6 +32,7 @@ import 'package:sshbox/src/ui/termul/tui_home.dart';
 import 'package:sshbox/src/ui/termul/tui_on_colour.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
+import 'package:sshbox/src/ui/toast.dart';
 import 'package:sshbox/src/ui/v2/right_panel.dart';
 import 'package:sshbox/src/ui/v2/no_workspace.dart';
 import 'package:sshbox/src/ui/title_bar.dart';
@@ -177,6 +178,7 @@ class _Box extends ChangeNotifier {
   /// The tmux sessions moved, and where; every command about a session; and
   /// what runs in the one asked about.
   final moves = <String, String>{};
+  final renames = <String, String>{};
   final commands = <String>[];
   bool noMove = false;
   String busy = '';
@@ -210,6 +212,14 @@ class _Box extends ChangeNotifier {
             (m) => '${m[0]}/${moves[m[0]] ?? ''}',
           ),
       ].join('\n');
+    }
+    if (command.contains('set-option') && command.contains('@jeansh-title')) {
+      if (noMove) return 'no server here';
+      final m = RegExp(r"sh '([^']+)' '([^']*)'$").firstMatch(command)!;
+      renames[m[1]!] = m[2]!;
+      final at = tmux.indexWhere((line) => line.split(' ').first == m[1]);
+      tmux[at] = '${m[1]} ${m[2]}'.trim();
+      return 'ok';
     }
     if (command.contains('@jeansh-project')) {
       if (noMove) return 'no server here';
@@ -823,7 +833,7 @@ void main() {
     expect(_at('my box › Shop'), findsOneWidget);
     expect(_in('PROJECTS'), findsOneWidget);
     expect(_row('shop'), findsOneWidget);
-    expect(_row('All projects'), findsOneWidget);
+    expect(_row('All projects'), findsNothing, reason: 'one project');
     expect(_row('New Tab'), findsOneWidget);
     expect(_row('main'), findsNothing);
     await rig.end(tester);
@@ -950,55 +960,53 @@ void main() {
     await rig.end(tester);
   });
 
-  testWidgets(
-    'All projects lists nothing that is not open, and a restart keeps '
-    'it; a project picked then lists its own',
-    (tester) async {
-      final rig = await _open(
-        tester,
-        prefs: _cached(),
-        before: (rig) {
-          final shop = _workspace('shop');
-          (shop['projects'] as List)[1]['tabs'] = [
-            {'id': 'web-lint', 'name': 'lint'},
-          ];
-          rig.box.agent.files['shop'] = shop;
-          _agents(rig.box.agent, 'shop');
-          rig.box.agent.states['shop/web-lint'] = 'running';
-          rig.box.agent.holds['shop/web-lint'] = {'turn': true, 'asking': 1};
-          rig.box.tmux.addAll(['ade_shop_api_1 server', 'ade_shop_web_1 vite']);
-        },
-      );
-      await _tap(tester, _in('Reconnect'));
-      expect(_row('busy'), findsOneWidget);
-      expect(_row('server'), findsOneWidget);
-      expect(_row('lint'), findsNothing);
-      expect(_row('vite'), findsNothing);
+  testWidgets('All projects lists what is not open too, and a restart keeps '
+      'it; a project picked then lists its own', (tester) async {
+    final rig = await _open(
+      tester,
+      prefs: _cached(),
+      before: (rig) {
+        final shop = _workspace('shop');
+        (shop['projects'] as List)[1]['tabs'] = [
+          {'id': 'web-lint', 'name': 'lint'},
+        ];
+        rig.box.agent.files['shop'] = shop;
+        _agents(rig.box.agent, 'shop');
+        rig.box.agent.states['shop/web-lint'] = 'running';
+        rig.box.agent.holds['shop/web-lint'] = {'turn': true, 'asking': 1};
+        rig.box.tmux.addAll(['ade_shop_api_1 server', 'ade_shop_web_1 vite']);
+      },
+    );
+    await _tap(tester, _in('Reconnect'));
+    expect(_row('busy'), findsOneWidget);
+    expect(_row('server'), findsOneWidget);
+    expect(_row('lint'), findsNothing);
+    expect(_row('vite'), findsNothing);
 
-      await _tap(tester, _row('All projects'));
-      expect(_row('busy'), findsNothing);
-      expect(_row('server'), findsNothing);
-      expect((await _kept())['hosts']['mine']['all'], ['shop']);
+    await _tap(tester, _row('All projects'));
+    for (final label in ['busy', 'server', 'lint', 'vite']) {
+      expect(_row(label), findsOneWidget, reason: label);
+    }
+    expect((await _kept())['hosts']['mine']['all'], ['shop']);
 
-      await rig.end(tester);
-      rig.home = rig.newStore();
-      await rig.show(tester);
-      await _tap(tester, _in('Reconnect'));
-      expect(rig.home.allProjects, isTrue);
+    await rig.end(tester);
+    rig.home = rig.newStore();
+    await rig.show(tester);
+    await _tap(tester, _in('Reconnect'));
+    expect(rig.home.allProjects, isTrue);
 
-      await _tap(tester, _row('web'));
-      expect(_under('lint', 'Needs you'), findsOneWidget);
-      expect(_row('vite'), findsOneWidget);
-      expect(_row('busy'), findsNothing);
-      expect(rig.home.project?.id, 'web');
+    await _tap(tester, _row('web'));
+    expect(_under('lint', 'Needs you'), findsOneWidget);
+    expect(_row('vite'), findsOneWidget);
+    expect(_row('busy'), findsNothing);
+    expect(rig.home.project?.id, 'web');
 
-      rig.box.tmux.add('ade_shop_web_2 logs');
-      await rig.home.refresh();
-      await _settle(tester);
-      expect(_row('logs'), findsOneWidget);
-      await rig.end(tester);
-    },
-  );
+    rig.box.tmux.add('ade_shop_web_2 logs');
+    await rig.home.refresh();
+    await _settle(tester);
+    expect(_row('logs'), findsOneWidget);
+    await rig.end(tester);
+  });
 
   testWidgets('New Tab on a phone is a sheet, and starts an agent in the '
       'picked project', (tester) async {
@@ -1309,6 +1317,79 @@ void main() {
     await _tap(tester, _row('Terminal 1'));
     expect(rig.sessionOpens, [('mine', 'ade_shop__1')]);
     expect(rig.opened, isEmpty, reason: 'no agent window for it');
+    await rig.end(tester);
+  });
+
+  testWidgets('a terminal of no project is renamed from its menu, for every '
+      'device', (tester) async {
+    final rig = await _open(
+      tester,
+      prefs: _cached(),
+      before: (rig) {
+        _shop(rig);
+        rig.box.tmux.addAll(['ade_shop__1', 'ade_shop_api_1 server']);
+      },
+    );
+    await _tap(tester, _in('Reconnect'));
+
+    // A project's is renamed in its agent window, as it was.
+    await tester.tapAt(
+      tester.getCenter(_row('server')),
+      buttons: kSecondaryButton,
+      kind: PointerDeviceKind.mouse,
+    );
+    await _settle(tester);
+    expect(find.text('Move to project'), findsOneWidget);
+    expect(find.text('Rename'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await _settle(tester);
+
+    await _menu(tester, 'Terminal 1', 'Rename');
+    expect(find.text('Name (blank: Terminal 1)'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'build');
+    await _tap(tester, find.bySemanticsLabel('Save'));
+    expect(rig.box.renames, {'ade_shop__1': 'build'});
+    expect(_row('build'), findsOneWidget);
+    expect(_row('Terminal 1'), findsNothing);
+
+    rig.box.noMove = true;
+    await _menu(tester, 'build', 'Rename');
+    await tester.enterText(find.byType(TextField), 'other');
+    await _tap(tester, find.bySemanticsLabel('Save'));
+    expect(shownToasts, contains('The terminal could not be renamed.'));
+    expect(_row('build'), findsOneWidget);
+    await rig.end(tester);
+  });
+
+  testWidgets('with All projects picked and one project, a second one added '
+      'keeps the pick', (tester) async {
+    final rig = await _open(
+      tester,
+      prefs: {
+        HomeStore.key: jsonEncode({
+          'picked': <String, String>{},
+          'hosts': {
+            'mine': {
+              'ws': 'shop',
+              'all': ['shop'],
+              'cache': [
+                _workspace('shop', projects: ['api']),
+              ],
+            },
+          },
+        }),
+      },
+      before: (rig) =>
+          rig.box.agent.files['shop'] = _workspace('shop', projects: ['api']),
+    );
+    await _tap(tester, _in('Reconnect'));
+    expect(_row('All projects'), findsNothing);
+    expect(rig.home.allProjects, isFalse);
+
+    await _tap(tester, _named('New project'));
+    await _fill(tester, 'tax', '/srv/tax', 'Add project');
+    expect(rig.home.allProjects, isTrue);
+    expect(_row('All projects'), findsOneWidget);
     await rig.end(tester);
   });
 

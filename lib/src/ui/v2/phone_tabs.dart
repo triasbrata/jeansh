@@ -55,7 +55,7 @@ Widget _tabIcon(
         Center(
           child: switch (tab.mark) {
             null => Icon(tab.icon, size: size, color: tint),
-            final mark when tab.colour == null => mark,
+            final mark when tab.colour == null && !tab.neutral => mark,
             final mark => IconTheme.merge(
               data: IconThemeData(color: tint),
               child: mark,
