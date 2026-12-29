@@ -781,6 +781,13 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     await _terminals.add(shell: shell);
   }
 
+  /// The host's list once more, and a terminal made where it has none: one
+  /// made meanwhile is shown rather than made twice.
+  Future<void> _again() async {
+    await _terminals.refresh();
+    if (mounted && _terminals.tabs.isEmpty) await _add();
+  }
+
   Future<void> _rename(TerminalTab tab) async {
     final title = await askText(
       context,
@@ -882,7 +889,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                     child: _terminals.error != null && _terminals.tabs.isEmpty
                         ? TerminalFailed(
                             _terminals.error!,
-                            onRetry: () => unawaited(_add()),
+                            onRetry: () => unawaited(_again()),
                             onWithoutTmux: _terminals.openPlain,
                           )
                         : shown.isEmpty
