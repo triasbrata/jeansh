@@ -393,6 +393,84 @@ void main() {
     });
   });
 
+  // An only project has no root row, and a tree taller than the panel no
+  // empty space either: its folder's menu has to be in the head.
+  group('a tree taller than the panel', () {
+    _Browser tall() {
+      final browser = _Browser();
+      for (var i = 0; i < 60; i++) {
+        browser.putBinary('$_root/file$i.txt', [1]);
+      }
+      return browser;
+    }
+
+    Future<void> head(WidgetTester tester, String label) async {
+      await _tap(tester, find.byKey(const ValueKey('files-root')));
+      await tester.ensureVisible(find.text(label));
+      await _frames(tester);
+      await _tap(tester, find.text(label));
+    }
+
+    testWidgets('has the project folder\'s actions in the head\'s menu', (
+      tester,
+    ) async {
+      useFakePicker();
+      final dialog = useFakeSaveDialog(null);
+      final browser = tall();
+      final fixture = await _pump(tester, browser: browser);
+
+      await _tap(tester, find.byKey(const ValueKey('files-root')));
+      for (final label in [
+        'Download as zip',
+        'Download folder',
+        'Open in terminal',
+        'Type path in terminal',
+        'Copy path',
+      ]) {
+        expect(find.text(label), findsOneWidget, reason: label);
+      }
+      await tester.tapAt(const Offset(700, 500));
+      await _frames(tester);
+
+      await head(tester, 'Open in terminal');
+      await head(tester, 'Type path in terminal');
+      await head(tester, 'Copy path');
+      expect(fixture.terminals, [_root]);
+      expect(fixture.typed, [_root]);
+      expect(copied, [_root]);
+      await head(tester, 'Download folder');
+      expect(dialog.directoryAsked, 1);
+      await head(tester, 'Download as zip');
+      expect(browser.archived, [_root]);
+      await tester.pump(const Duration(seconds: 6));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('has them in a phone\'s path sheet', (tester) async {
+      useFakePicker();
+      final browser = tall();
+      final fixture = await _pump(
+        tester,
+        browser: browser,
+        phone: const Size(390, 844),
+      );
+      Future<void> pick(String label) async {
+        await _tap(tester, find.byKey(const ValueKey('files-path')));
+        await _tap(tester, find.widgetWithText(TuiSheetOption, label));
+      }
+
+      await pick('Open in terminal');
+      await pick('Type path in terminal');
+      await pick('Copy path');
+      await pick('Download as zip');
+
+      expect(fixture.terminals, [_root]);
+      expect(fixture.typed, [_root]);
+      expect(copied, [_root]);
+      expect(browser.archived, [_root]);
+      await tester.pump(const Duration(seconds: 6));
+    });
+  });
+
   group('naming', () {
     testWidgets('New file makes it in the folder, opened, and opens it', (
       tester,
@@ -822,6 +900,21 @@ void main() {
         tester.getTopLeft(find.byTooltip('Cancel transfer')).dy,
         lessThan(tester.getTopLeft(_rowNamed('dev')).dy),
       );
+      await _tap(tester, find.byTooltip('Cancel transfer'));
+    });
+
+    testWidgets('one asked for from a content search shows its row in the '
+        'tree', (tester) async {
+      useFakePicker();
+      final browser = _Browser()..hold = Completer();
+      final fixture = await _pump(tester, browser: browser);
+      await _tap(tester, find.text('Content'));
+
+      await _tap(tester, find.byKey(const ValueKey('files-root')));
+      await _tap(tester, find.text('Download as zip'));
+
+      expect(fixture.controller.mode, FilesSearchMode.name);
+      expect(find.byTooltip('Cancel transfer'), findsOneWidget);
       await _tap(tester, find.byTooltip('Cancel transfer'));
     });
 

@@ -671,6 +671,9 @@ class _FilesModeState extends State<FilesMode> {
     final save = widget.onSaveRoot;
     final follow = widget.follow;
     final above = RemotePath.crumbs(root).reversed.skip(1).toList();
+    // An only project has no root row, and a tree taller than the panel no
+    // empty space to ask its menu from: what that offers is here too.
+    final only = _many || _files.loose ? null : _files.project;
     return [
       for (final crumb in above)
         TuiMenuItem(
@@ -681,6 +684,10 @@ class _FilesModeState extends State<FilesMode> {
           leading: Icon(Icons.folder_outlined, color: _p.muted),
         ),
       if (above.isNotEmpty) const TuiMenuDivider(),
+      if (only != null) ...[
+        ..._projectActions(only, root),
+        const TuiMenuDivider(),
+      ],
       _item(Icons.search, 'Search file contents…', _files.searchContent),
       if (save != null)
         _item(
@@ -701,6 +708,13 @@ class _FilesModeState extends State<FilesMode> {
           leading: Icon(Icons.terminal, color: _p.muted),
           shortcut: follow.follow ? '✓' : null,
           checked: follow.follow,
+        ),
+      // A root row's tap took a followed shell back to it; with none, this.
+      if (only != null && follow != null && follow.follow)
+        _item(
+          Icons.subdirectory_arrow_right,
+          'Go to this folder in terminal',
+          () => _follow(root),
         ),
     ];
   }
@@ -1014,7 +1028,7 @@ class _FilesModeState extends State<FilesMode> {
     var count = 0;
     var folders = 0;
     var read = false;
-    for (final project in _files.projects) {
+    for (final project in _files.shown) {
       final found = _files.filtered(
         dotfiles: showDotfiles.value,
         id: project.id,
@@ -1195,7 +1209,7 @@ class _FilesModeState extends State<FilesMode> {
   );
 
   /// What is made shows in the tree, so a content search gives way to it: the
-  /// name field and the upload's progress are its rows.
+  /// name field and a transfer's progress are its rows.
   VoidCallback _inTree(VoidCallback make) => () {
     _files.setMode(FilesSearchMode.name);
     make();
@@ -1220,11 +1234,20 @@ class _FilesModeState extends State<FilesMode> {
     await _menu(at, title: project.name, [
       ..._newEntries(root, project.id),
       const TuiMenuDivider(),
-      ..._folderDownloads(root, project.name, project.id),
-      ..._shellEntries(root),
-      _copyPath(root),
+      ..._projectActions(project, root),
     ]);
   }
+
+  /// What a project's menu offers for its folder [root] besides making things
+  /// in it.
+  List<TuiMenuEntry<VoidCallback>> _projectActions(
+    AgentProject project,
+    String root,
+  ) => [
+    ..._folderDownloads(root, project.name, project.id),
+    ..._shellEntries(root),
+    _copyPath(root),
+  ];
 
   /// A deleted file's: its path is all there is left of it.
   Future<void> _goneMenu(RemoteEntry entry, Offset at) =>
@@ -1258,20 +1281,27 @@ class _FilesModeState extends State<FilesMode> {
     String name,
     String project,
   ) {
-    final zip = canArchive(_files.host.browser());
+    final FileBrowser browser;
+    try {
+      browser = _files.host.browser();
+    } on FileBrowserException {
+      // Not connected: nothing to download, and the menu still opens.
+      return const [];
+    }
+    final zip = canArchive(browser);
     if (!zip && !desktopDownloads) return const [];
     return [
       if (zip)
         _item(
           Icons.folder_zip_outlined,
           'Download as zip',
-          () => _download(path, name, project, zip: true),
+          _inTree(() => _download(path, name, project, zip: true)),
         ),
       if (desktopDownloads)
         _item(
           Icons.download_outlined,
           'Download folder',
-          () => _download(path, name, project, zip: false),
+          _inTree(() => _download(path, name, project, zip: false)),
         ),
       const TuiMenuDivider(),
     ];

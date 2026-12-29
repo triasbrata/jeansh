@@ -67,6 +67,9 @@ class _Browser extends FakeFileBrowser {
   /// Folders [list] refuses.
   final refused = <String>{};
 
+  /// Set where the connection is gone and there is no browser to hand out.
+  var away = false;
+
   /// Folders whose listing waits for this.
   final held = <String, Completer<void>>{};
 
@@ -178,7 +181,9 @@ class _Host {
 
   FilesHost asFilesHost({bool sh = true}) => FilesHost(
     name: 'dev-box',
-    browser: () => browser,
+    browser: () => browser.away
+        ? throw const FileBrowserException('Not connected.')
+        : browser,
     run: sh ? run : null,
     isConnected: () => connected,
     reconnect: () async {
@@ -861,6 +866,59 @@ void main() {
       await _frames(tester);
     });
 
+    testWidgets('with one project and Follow ticked, the head\'s menu takes '
+        'the shell back to its folder', (tester) async {
+      final cds = <String>[];
+      final follow = TerminalLink(typePath: (_) {}, changeDirectory: cds.add);
+      addTearDown(follow.dispose);
+      final fixture = await _pump(tester, projects: const [_Projects.one]);
+      fixture.follow = follow;
+      fixture.width = 500;
+      await _show(tester, fixture);
+      const go = 'Go to this folder in terminal';
+
+      // Not ticked, nothing moves a shell.
+      await pathMenu(tester);
+      expect(find.text(go), findsNothing);
+      await _tap(tester, find.text('Follow in terminal'));
+
+      await _tap(tester, _rowNamed('internal'));
+      await pathMenu(tester);
+      await pick(tester, go);
+
+      expect(cds, ['$_auth/internal', _auth]);
+    });
+
+    testWidgets('with several projects their rows do that, not the head\'s '
+        'menu', (tester) async {
+      final follow = TerminalLink(typePath: (_) {}, changeDirectory: (_) {})
+        ..follow = true;
+      addTearDown(follow.dispose);
+      final fixture = await _pump(tester);
+      fixture.follow = follow;
+      fixture.width = 500;
+      await _show(tester, fixture);
+
+      await pathMenu(tester);
+
+      expect(find.text('Follow in terminal'), findsOneWidget);
+      expect(find.text('Go to this folder in terminal'), findsNothing);
+      expect(find.text('Copy path'), findsNothing);
+    });
+
+    testWidgets('with no connection the head\'s menu still opens', (
+      tester,
+    ) async {
+      final fixture = await _pump(tester, projects: const [_Projects.one]);
+      fixture.host.browser.away = true;
+
+      await pathMenu(tester);
+
+      expect(find.text('Copy path'), findsOneWidget);
+      expect(find.text('Download as zip'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('a folder that cannot be read takes no shell with it', (
       tester,
     ) async {
@@ -1453,6 +1511,24 @@ void main() {
 
       expect(_rowNamed('lima.txt'), findsOneWidget);
     });
+  });
+
+  testWidgets('with one project of several on show, the filter lists its own '
+      'matches alone', (tester) async {
+    final host = _Host()..otherFiles[_order] = ['limiter.go', 'JEND'];
+    final fixture = await _pump(tester, host: host);
+    fixture.controller.update(_projects, 'svc-auth', whole: false);
+    // As the palette does, which reads every project's names.
+    await fixture.controller.readNames();
+    await _frames(tester);
+
+    await _type(tester, 'limiter.go');
+
+    expect(_rowNamed('limiter.go'), findsOneWidget);
+    expect(
+      find.text("1 file matches 'limiter.go' in svc-auth"),
+      findsOneWidget,
+    );
   });
 
   group('the content search', () {
