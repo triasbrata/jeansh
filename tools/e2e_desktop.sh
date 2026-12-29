@@ -61,7 +61,8 @@ done
 export JEANSH_E2E_PHASES=$phases
 
 # integration_test/window_place_test.dart, once a phase, each a fresh start
-# of the app on the same data folder: the window is moved, comes back,
+# of the app on the same data folder: on a Mac it first opens with nothing
+# saved (fresh), then the window is moved, comes back,
 # maximized comes back, and a rectangle saved off every screen comes back on
 # the one there is — that last one written here, between runs, where the app
 # keeps it. Nothing of a Jeansh used on this machine is touched: Linux runs in
@@ -87,6 +88,9 @@ window_phases() {
   # E2E_EXTRA_WINDOW_PHASES names it.
   local phases="move restore maximized offscreen ${E2E_EXTRA_WINDOW_PHASES:-}"
   [ "$target" = linux ] && phases="$phases oversize"
+  # fresh (#1091) is the Mac runner's size for a first start; the keys it
+  # reads were cleared above.
+  [ "$target" = macos ] && phases="fresh $phases"
   for phase in $phases; do
     if [ "$phase" = oversize ]; then
       case "$target" in

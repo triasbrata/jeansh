@@ -5,6 +5,8 @@
 // each started by tools/e2e_desktop.sh with --dart-define=JEANSH_E2E_WINDOW,
 // in order, on the same data folder:
 //
+//   fresh      a Mac only, nothing saved: the window opens 1280 by 800, or as
+//              much of it as the screen has, in the middle (#1091)
 //   move       the OS moves and resizes the window; what it then is, is noted
 //   restore    started again, it is there; then it is maximized (full screen
 //              on a Mac, the green button's own)
@@ -21,6 +23,7 @@
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -49,6 +52,18 @@ void main() {
       await _windowUp(tester);
       final screen = await _screen();
       switch (_phase) {
+        case 'fresh':
+          final area = await _visible();
+          final want = Rect.fromCenter(
+            center: area.center,
+            width: math.min(1280, area.width),
+            height: math.min(800, area.height),
+          );
+          expect(
+            await _rect(),
+            rectMoreOrLessEquals(want, epsilon: 1),
+            reason: 'nothing saved, on a screen with $area free',
+          );
         case 'move':
           await _place(_moved);
           await _settle(tester);
@@ -114,8 +129,7 @@ Future<void> _launch(WidgetTester tester) async {
   await app.main();
   await _until(
     tester,
-    () =>
-        firstRunShown || shellShown,
+    () => firstRunShown || shellShown,
     'Home, or the first-run screens',
   );
   await passFirstRun(tester);
@@ -340,6 +354,21 @@ Future<Rect> _screen() async {
       ]),
     );
   }
+  return Rect.fromLTWH(n[0], n[1], n[2], n[3]);
+}
+
+/// What the menu bar and the Dock leave of a Mac's main screen, in the same
+/// units as [_rect].
+Future<Rect> _visible() async {
+  final n = _numbers(
+    await _run('osascript', [
+      '-l', 'JavaScript', '-e', //
+      'ObjC.import("AppKit"); var s = \$.NSScreen.mainScreen; '
+          'var f = s.frame, v = s.visibleFrame; '
+          '[v.origin.x, f.size.height - v.origin.y - v.size.height, '
+          'v.size.width, v.size.height].join(" ")',
+    ]),
+  );
   return Rect.fromLTWH(n[0], n[1], n[2], n[3]);
 }
 

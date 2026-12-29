@@ -152,14 +152,29 @@ class MainFlutterWindow: NSWindow {
 enum WindowPlace {
   private static let name = "Jeansh"
   private static let fullScreen = "JeanshWindowFullScreen"
+  /// The first window's content where no frame is saved: room for the sidebar
+  /// beside the page.
+  private static let firstSize = NSSize(width: 1280, height: 800)
 
   /// Before the window is first shown, so it never jumps.
   static func restore(_ window: NSWindow) {
     // AppKit's own window restoration would put back, after this, the frame
     // it last encoded: one place that says where the window goes, not two.
     window.isRestorable = false
-    window.setFrameUsingName(name)
+    let saved = window.setFrameUsingName(name)
     window.setFrameAutosaveName(name)
+    // Nothing saved, a first start: [firstSize], or as much of it as the
+    // screen has beside the menu bar and the Dock, in the middle (#1091).
+    if !saved, let area = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame {
+      let wanted = window.frameRect(forContentRect: NSRect(origin: .zero, size: firstSize))
+      let width = min(wanted.width, area.width)
+      let height = min(wanted.height, area.height)
+      window.setFrame(
+        NSRect(
+          x: (area.midX - width / 2).rounded(.down),
+          y: (area.midY - height / 2).rounded(.down), width: width, height: height),
+        display: false)
+    }
 
     // The screen its top strip, the part that moves it, is on; when that is
     // on none — a laptop undocked, a screen unplugged — the main one,

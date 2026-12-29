@@ -2915,10 +2915,10 @@ final _onePixelPng = base64.decode(
 );
 
 /// A Mac's window made 870 wide through System Events, as a hand would drag
-/// it, and put back to its own size when the test ends.
-/// Not 880 or more (V2Shell.roomyFrom): there the shell's full sidebar opens
-/// and the page is narrower than it was. Under it the sidebar is hidden.
-Future<void> _macWidenWindow(WidgetTester tester) async {
+/// it, and put back to its own size when the test ends: under 880
+/// (V2Shell.roomyFrom), where the sidebar is hidden and the page has the
+/// window's width.
+Future<void> _macHideSidebarAt870(WidgetTester tester) async {
   Future<String> mac(String command) async {
     final done = await Process.run('osascript', [
       '-e',
@@ -2931,11 +2931,12 @@ Future<void> _macWidenWindow(WidgetTester tester) async {
   final was = (await mac('get size of window 1')).split(RegExp(r',\s*'));
   addTearDown(() => mac('set size of window 1 to {${was[0]}, ${was[1]}}'));
   await mac('set size of window 1 to {870, 760}');
-  await _until(
-    tester,
-    () => tester.view.physicalSize.width / tester.view.devicePixelRatio >= 860,
-    'the window to be 870 dp wide',
-  );
+  // Both sides: the window starts wider than this, on the runner.
+  await _until(tester, () {
+    final width =
+        tester.view.physicalSize.width / tester.view.devicePixelRatio;
+    return width >= 860 && width < 880;
+  }, 'the window to be 870 dp wide');
   await tester.pump(const Duration(milliseconds: 500));
 }
 
@@ -17156,10 +17157,11 @@ touch '${done.path}'
 
       await _launch(tester);
       // The sessions sit in a sidebar, and fold to a rail, from a 760 dp chat
-      // page. A Mac's window opens 800 wide (MainMenu.xib), where the chat has
-      // the drawer only; Linux's Xvfb window is 1280. So the Mac's is widened
-      // for the test, as a person would drag it, and put back after.
-      if (Platform.isMacOS) await _macWidenWindow(tester);
+      // page. A Mac runner's window opens as wide as its 1024 screen, where
+      // the sidebar leaves the chat too narrow for that; Linux's Xvfb window
+      // is 1280. So the Mac's is narrowed for the test until the sidebar goes,
+      // as a person would drag it, and put back after.
+      if (Platform.isMacOS) await _macHideSidebarAt870(tester);
       await _localShell(tester);
       await tapShellAction(tester, 'Chat with Claude');
       await _until(
