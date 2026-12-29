@@ -95,12 +95,29 @@ class DatabaseModeBody extends SidebarModeBody {
   Widget homeSection(BuildContext context, [SidebarTabs? open]) =>
       _section(open, (model) => model.homeRows(context));
 
-  /// A workspace's: the connections that are open, and nothing where none is.
-  Widget openSection(BuildContext context, [SidebarTabs? open]) =>
-      _section(open, (model) => model.openRows(context));
+  /// A workspace's: the connections that are open and [where] takes, [of]
+  /// naming each one's project on its second line. Built at once, not later by
+  /// a builder: the sidebar asks which tabs these rows stand for before it
+  /// lists the others.
+  List<Widget> openRows(
+    BuildContext context,
+    SidebarTabs? open, {
+    required bool Function(DbConnection db) where,
+    String? Function(DbConnection db)? of,
+    bool touch = false,
+  }) {
+    final model = _model
+      ..touch = touch
+      ..open = open
+      ..of = of;
+    final rows = model.openRows(context, where);
+    model
+      ..open = null
+      ..of = null;
+    return rows;
+  }
 
-  /// Built at once, not later by a builder: the sidebar asks which tabs these
-  /// rows stand for before it lists the others.
+  /// Built at once, as [openRows] is.
   Widget _section(SidebarTabs? open, List<Widget> Function(_Model) rows) {
     final model = _model
       ..touch = false
@@ -112,6 +129,28 @@ class DatabaseModeBody extends SidebarModeBody {
     );
     model.open = null;
     return column;
+  }
+
+  /// The saved connections, one to open picked from a menu under [anchor], or
+  /// from a [sheet]; with none saved, the way to add one.
+  Future<void> pickDatabase(BuildContext anchor, {required bool sheet}) async {
+    final model = _model;
+    if (model.databases == null) await model.load();
+    if (!anchor.mounted) return;
+    final all = model.databases == null ? const <DbConnection>[] : model.shown;
+    if (all.isEmpty) return model.add(anchor);
+    final box = anchor.findRenderObject()! as RenderBox;
+    await showModeActions(
+      anchor,
+      box.localToGlobal(Offset(0, box.size.height)),
+      [
+        for (final db in all)
+          menuAction(_Model._title(db), () => model.openDatabase(db)),
+        const TuiMenuDivider(),
+        menuAction('Add connection…', () => unawaited(model.add(anchor))),
+      ],
+      sheet: sheet,
+    );
   }
 
   @override
@@ -193,6 +232,15 @@ class _Model extends ChangeNotifier {
 
   /// While a sidebar listing the window's tabs builds its rows.
   SidebarTabs? open;
+
+  /// While a sidebar builds its rows: the project of each, to be named.
+  String? Function(DbConnection db)? of;
+
+  void openDatabase(DbConnection db) => _sessions.openDb(
+    db,
+    db.displayName(_hosts.where((h) => h.id == db.hostId).firstOrNull),
+    hostName: _hostName(db),
+  );
 
   /// The open tab showing [view] of [db].
   ShellTab? _held(DbConnection db, bool Function(DbTabView? view) shows) {
@@ -311,7 +359,10 @@ class _Model extends ChangeNotifier {
   ];
 
   /// Connected, on the way or in trouble, or with a tab of its own.
-  List<Widget> openRows(BuildContext context) {
+  List<Widget> openRows(
+    BuildContext context,
+    bool Function(DbConnection db) where,
+  ) {
     bool isOpen(DbConnection db) {
       final link = _links.of(db.id);
       return link.state != DbLinkState.off ||
@@ -319,10 +370,10 @@ class _Model extends ChangeNotifier {
           _sessions.dbTabs.any((tab) => tab.db.id == db.id);
     }
 
-    final open = databases == null ? const [] : shown.where(isOpen).toList();
     return [
-      if (open.isNotEmpty) const SidebarSection('Databases', of: 'open'),
-      for (final db in open) ...connection(context, db),
+      if (databases != null)
+        for (final db in shown)
+          if (where(db) && isOpen(db)) ...connection(context, db),
     ];
   }
 
@@ -442,7 +493,7 @@ class _Model extends ChangeNotifier {
         : db.kind == DbKind.sqlite
         ? db.database
         : '${db.address}:${db.port}';
-    final status = [where, ?state].join(' · ');
+    final status = [where, ?state, ?of?.call(db)].join(' · ');
     return [
       Builder(
         builder: (row) {
@@ -459,11 +510,12 @@ class _Model extends ChangeNotifier {
               bold: true,
               touch: touch,
               chevron: open ? SidebarChevron.open : SidebarChevron.closed,
+              chevronAtEnd: true,
               icon: Icons.storage_outlined,
               selected: _menuFor == db.id,
               logName: 'Database connection',
               onTap: () => _tapConnection(context, db),
-              subtitle: _statusLine(row, db, status, failed ? p.red : p.dim),
+              subtitle: _statusLine(row, db, status, failed ? p.red : p.muted),
               trailing: link.state == DbLinkState.connecting
                   ? const SidebarSpinner()
                   : Padding(

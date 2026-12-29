@@ -2,13 +2,15 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../db/db_session.dart';
 import '../../platform.dart';
 import '../../session/session_manager.dart';
 import '../../telemetry/app_log.dart';
 import '../right_click.dart';
 import '../tabs_shell.dart';
 import '../termul/tui_menu.dart';
-import 'home_mode.dart' show SidebarSection;
+import 'home_mode.dart' show SidebarSection, SidebarStatus;
+import 'home_store.dart';
 import 'sidebar_row.dart';
 
 /// The sidebar as a window's list of tabs (Settings › Tabs, Vertical): every
@@ -21,6 +23,12 @@ class SidebarTabs {
   final TabsShellController controller;
   final List<ShellTab> all;
   final _rowed = <String>{};
+
+  /// The tabs no row stands for yet.
+  List<ShellTab> get unclaimed => [
+    for (final tab in all)
+      if (!_rowed.contains(tab.id)) tab,
+  ];
 
   /// The open tab [id], for the row that stands for it; null where no such
   /// tab is open.
@@ -62,22 +70,42 @@ class SidebarTabs {
     ],
   );
 
-  /// The tabs with no row of their own; null where every one has one.
+  /// A row a tab of [some], dragged to reorder among them, [said] giving a
+  /// tab's second line.
+  Widget rows(List<ShellTab> some, {String? Function(ShellTab tab)? said}) =>
+      _OpenTabs(this, some, said);
+
+  /// The row of a tab nothing else stands for.
+  static Widget tabRow(ShellTab tab, {String? said, Widget? trailing}) =>
+      SidebarRow(
+        label: tab.label,
+        icon: tab.icon,
+        logName: 'Open tab',
+        selected: tab.active,
+        onTap: tab.select,
+        trailing: trailing,
+        subtitle: said == null ? null : SidebarStatus(said),
+      );
+
+  /// Open: the tabs with no row of their own; null where every one has one.
   Widget? section() {
-    final rest = [
-      for (final tab in all)
-        if (!_rowed.contains(tab.id)) tab,
-    ];
-    return rest.isEmpty ? null : _OpenTabs(this, rest);
+    final rest = unclaimed;
+    return rest.isEmpty
+        ? null
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [const SidebarSection('Open'), rows(rest)],
+          );
   }
 }
 
-/// Open: a row a tab, dragged to reorder.
+/// A row a tab, dragged to reorder.
 class _OpenTabs extends StatefulWidget {
-  const _OpenTabs(this.tabs, this.rest);
+  const _OpenTabs(this.tabs, this.rest, this.said);
 
   final SidebarTabs tabs;
   final List<ShellTab> rest;
+  final String? Function(ShellTab tab)? said;
 
   @override
   State<_OpenTabs> createState() => _OpenTabsState();
@@ -94,12 +122,9 @@ class _OpenTabsState extends State<_OpenTabs> {
 
   Widget _row(int index) {
     final tab = widget.rest[index];
-    final row = SidebarRow(
-      label: tab.label,
-      icon: tab.icon,
-      logName: 'Open tab',
-      selected: tab.active,
-      onTap: tab.select,
+    final row = SidebarTabs.tabRow(
+      tab,
+      said: widget.said?.call(tab),
       trailing: widget.tabs.actions(tab),
     );
     final key = ValueKey('open:${tab.id}');
@@ -126,29 +151,50 @@ class _OpenTabsState extends State<_OpenTabs> {
   }
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      const SidebarSection('Open'),
-      ReorderableListView.builder(
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        buildDefaultDragHandles: false,
-        itemCount: widget.rest.length,
-        itemBuilder: (context, index) => _row(index),
-        onReorderStart: (index) => _lifted = index,
-        onReorderEnd: (to) {
-          final from = _lifted;
-          if (isDesktop || from == null) return;
-          if (to == from || to == from + 1) _menu(widget.rest[from], _at);
-        },
-        onReorderItem: (from, to) {
-          final ids = [for (final tab in widget.rest) tab.id];
-          ids.insert(to, ids.removeAt(from));
-          appLog.add('action tab reorder');
-          reorderShellTabs(widget.tabs.sessions, ids);
-        },
-      ),
-    ],
+  Widget build(BuildContext context) => ReorderableListView.builder(
+    shrinkWrap: true,
+    padding: EdgeInsets.zero,
+    physics: const NeverScrollableScrollPhysics(),
+    buildDefaultDragHandles: false,
+    itemCount: widget.rest.length,
+    itemBuilder: (context, index) => _row(index),
+    onReorderStart: (index) => _lifted = index,
+    onReorderEnd: (to) {
+      final from = _lifted;
+      if (isDesktop || from == null) return;
+      if (to == from || to == from + 1) _menu(widget.rest[from], _at);
+    },
+    onReorderItem: (from, to) {
+      final ids = [for (final tab in widget.rest) tab.id];
+      ids.insert(to, ids.removeAt(from));
+      appLog.add('action tab reorder');
+      reorderShellTabs(widget.tabs.sessions, ids);
+    },
   );
 }
+
+/// The project of [store]'s workspace that [tab] is of; null where of none.
+String? projectOfTab(HomeStore store, ShellTab tab) {
+  final hostId = tab.hostId;
+  return hostId == null
+      ? null
+      : store.listedProject(
+          hostId,
+          store.placeOfTab(
+            hostId,
+            agent: tab.agent,
+            folder: tab.folder,
+            tmux: tab.tmux,
+          ),
+        );
+}
+
+/// The project of [store]'s workspace that [db] is of: a SQLite file in its
+/// folder. A server's database is of none.
+String? projectOfDatabase(HomeStore store, DbConnection db) =>
+    db.kind != DbKind.sqlite || db.direct
+    ? null
+    : store.listedProject(
+        db.hostId,
+        store.placeOfTab(db.hostId, folder: db.database),
+      );

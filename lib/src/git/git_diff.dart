@@ -13,6 +13,7 @@ class GitDiff {
     required this.subtitle,
     required this.read,
     this.blob,
+    this.folder,
   });
 
   /// Identifies the tab: the repository and what is being diffed. The same
@@ -34,6 +35,9 @@ class GitDiff {
   /// [DiffFile.oldBlob]. Null where there is no repository to ask, and then
   /// a hunk shows only the context git printed.
   final Future<String> Function(String id)? blob;
+
+  /// The file it is of, else its repository's folder; null with no repository.
+  final String? folder;
 }
 
 /// What a line of a hunk is.

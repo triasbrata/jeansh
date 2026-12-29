@@ -1828,6 +1828,15 @@ typedef ShellTab = ({
   String? hostId,
   String? path,
   VoidCallback select,
+
+  /// What the sidebar puts a tab with its project by, and calls it there:
+  /// a word for its kind (none for the app's own pages), the file, folder or
+  /// database file it is about, the tmux session it is or was opened beside,
+  /// and the agent it shows.
+  String? what,
+  String? folder,
+  String? tmux,
+  ({String workspace, String tab})? agent,
 });
 
 /// The tabs of the profile showing, in the strip's order, without Hosts.
@@ -1867,6 +1876,28 @@ List<ShellTab> shellTabs(SessionManager sessions) {
         lost: _lost(tab),
         hostId: tab.session.host.id,
         path: tab.kind == TabKind.file ? tab.path : null,
+        what: switch (tab.kind) {
+          TabKind.terminal => 'Terminal',
+          TabKind.chat => 'Claude',
+          TabKind.git => 'Git',
+          TabKind.diff => 'Diff',
+          TabKind.file => 'File',
+          TabKind.web => 'Web',
+        },
+        folder: switch (tab.kind) {
+          TabKind.file => tab.path,
+          TabKind.diff =>
+            tab.session.diffs
+                .where((diff) => diff.key == tab.path)
+                .firstOrNull
+                ?.folder,
+          TabKind.web => tab.web?.htmlPath,
+          _ => null,
+        },
+        tmux: tab.kind == TabKind.file || tab.kind == TabKind.diff
+            ? null
+            : tab.session.tmuxName,
+        agent: null,
         select: () => sessions.select(
           tab.session.id,
           kind: tab.kind,
@@ -1885,8 +1916,15 @@ List<ShellTab> shellTabs(SessionManager sessions) {
         settings: false,
         listed: true,
         lost: false,
-        hostId: null,
+        hostId: tab.db.direct ? null : tab.db.hostId,
         path: null,
+        what: tab.db.kind.label,
+        // A SQLite database is a file, which may lie in a project.
+        folder: tab.db.kind == DbKind.sqlite && !tab.db.direct
+            ? tab.db.database
+            : null,
+        tmux: null,
+        agent: null,
         select: () => sessions.select(null, db: tab),
       ),
     for (final tab in agents)
@@ -1902,6 +1940,10 @@ List<ShellTab> shellTabs(SessionManager sessions) {
         lost: false,
         hostId: tab.hostId,
         path: null,
+        what: 'Agent',
+        folder: null,
+        tmux: null,
+        agent: (workspace: tab.workspaceId, tab: tab.agentTabId),
         select: () => sessions.select(null, agent: tab),
       ),
     for (final page in sessions.appPages)
@@ -1917,6 +1959,10 @@ List<ShellTab> shellTabs(SessionManager sessions) {
         lost: false,
         hostId: null,
         path: null,
+        what: null,
+        folder: null,
+        tmux: null,
+        agent: null,
         select: () => sessions.showPage(page, select: true),
       ),
   };

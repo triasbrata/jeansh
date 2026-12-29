@@ -530,6 +530,7 @@ class GitModeController extends ChangeNotifier {
     subtitle: 'since it parted from $branch',
     read: () => repo.compare(other.ref),
     blob: repo.blob,
+    folder: repo.root,
   );
 
   GitDiff fileDiff(GitRepo repo, String path, {required bool staged}) =>
@@ -541,6 +542,7 @@ class GitModeController extends ChangeNotifier {
         subtitle: '$path · ${RemotePath.basename(repo.root)}',
         read: () => repo.diff(path, staged: staged),
         blob: repo.blob,
+        folder: '${repo.root}/$path',
       );
 
   /// A commit's diff, headed by what it did: `Fix it · 2 files · +48 −3`.
@@ -567,6 +569,7 @@ class GitModeController extends ChangeNotifier {
       subtitle: '${commit.subject}$size',
       read: () => repo.show(commit.sha),
       blob: repo.blob,
+      folder: repo.root,
     );
   }
 }

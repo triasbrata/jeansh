@@ -205,6 +205,7 @@ class FilesModeBody extends SidebarModeBody {
       files.controller.selectProject(id);
       store.openProject(id);
     },
+    onSelectAll: store.pickAllProjects,
   );
 
   /// The terminal Files follows: only with no project, and not while the
@@ -243,10 +244,12 @@ class FilesModeBody extends SidebarModeBody {
     final projects = store.projects;
     final projectId = store.project?.id ?? '';
     final defaultId = store.defaultProject;
+    final whole = store.allProjects;
     final said = [
       for (final p in projects) '${p.id} ${p.name} ${p.path}',
       projectId,
       defaultId,
+      whole,
     ].join('\n');
     final files = _files.putIfAbsent(
       '${host.id}/${workspace.id}',
@@ -257,6 +260,7 @@ class FilesModeBody extends SidebarModeBody {
           projectId: projectId,
           workspaceName: workspace.name,
           defaultProjectId: defaultId,
+          whole: whole,
         ),
         said,
       ),
@@ -269,6 +273,7 @@ class FilesModeBody extends SidebarModeBody {
       said,
       connected: store.connected,
       defaultProjectId: defaultId,
+      whole: whole,
     );
   }
 
@@ -331,6 +336,7 @@ class FilesModeBody extends SidebarModeBody {
     String said, {
     required bool connected,
     String? defaultProjectId,
+    bool whole = true,
   }) {
     final back = connected && !files.connected;
     final changed = files.said != said;
@@ -346,6 +352,7 @@ class FilesModeBody extends SidebarModeBody {
             projects,
             projectId,
             defaultProjectId: defaultProjectId,
+            whole: whole,
           );
         }
         // What could not be read while away is read now.

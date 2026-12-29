@@ -446,6 +446,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
       }
     });
     if (_beside) _followTab();
+    _followProject();
   }
 
   /// The sidebar is where the tab showing is: its machine, and its workspace
@@ -468,6 +469,23 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
       hostId,
       path == null ? null : widget.home.projectAt(hostId, path)?.workspace,
     );
+  }
+
+  /// The project picked in the sidebar is the one of the tab showing, so that
+  /// the tab has its row; All projects stays.
+  void _followProject() {
+    final tab = shellTabs(widget.sessions)
+        .where((tab) => tab.active)
+        .firstOrNull;
+    final hostId = tab?.hostId;
+    if (tab == null || hostId == null) return;
+    final place = widget.home.placeOfTab(
+      hostId,
+      agent: tab.agent,
+      folder: tab.folder,
+      tmux: tab.tmux,
+    );
+    if (place != null) widget.home.followProject(hostId, place);
   }
 
   void _showModes() => setState(() {
@@ -888,7 +906,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                   ].join(' · '),
                   icon: Icons.auto_awesome,
                   run: () {
-                    home.openProject(p.id);
+                    home.showProject(p.id);
                     widget.onOpenAgent(
                       host!,
                       AgentFocus(workspace: ws.id, project: p.id, tab: t.id),
@@ -1047,7 +1065,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
             : '${file.project.name} · ${file.folder}',
         icon: Icons.insert_drive_file_outlined,
         run: () {
-          widget.home.openProject(file.project.id);
+          widget.home.showProject(file.project.id);
           widget.onOpenFile(host, file.path);
         },
       );
@@ -1408,7 +1426,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         widget.sessions,
         profileStore,
         widget.home,
-        if (!phone) _database.changes,
+        _database.changes,
       ]),
       builder: (context, _) => HomeMode(
         sessions: widget.sessions,
@@ -1420,7 +1438,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         onAddHost: _addHost,
         phone: phone,
         listsTabs: !phone && _listsTabs,
-        databases: phone ? null : _database.openSection,
+        databases: _database,
       ),
     );
   }

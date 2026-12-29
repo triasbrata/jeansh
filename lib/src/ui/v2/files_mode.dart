@@ -43,6 +43,7 @@ class FilesMode extends StatefulWidget {
     required this.onOpenFile,
     this.activePath,
     this.onSelectProject,
+    this.onSelectAll,
     this.onOpenTerminal,
     this.onTypePath,
     this.onOpenHtml,
@@ -66,6 +67,9 @@ class FilesMode extends StatefulWidget {
 
   /// A project picked from the header's menu.
   final void Function(String projectId)? onSelectProject;
+
+  /// All projects picked from the header's menu.
+  final VoidCallback? onSelectAll;
 
   /// Opens a terminal in [folder]; null leaves Open in terminal out.
   final void Function(String folder)? onOpenTerminal;
@@ -154,7 +158,7 @@ class _FilesModeState extends State<FilesMode> {
       );
 
   /// Whether the projects hang under a row of the workspace's own.
-  bool get _many => _files.projects.length > 1;
+  bool get _many => _files.shown.length > 1;
 
   /// What the box, the counts and "No files match" say is searched. Null with
   /// no workspace, where the tree is a terminal's folder.
@@ -626,11 +630,11 @@ class _FilesModeState extends State<FilesMode> {
 
   /// Hangs the selected project's tree from [folder], the shell with it where
   /// it follows. A folder of [project]'s selects that one first: the header's
-  /// path and ‹ are the selected project's.
+  /// path and ‹ are the selected project's. The sidebar stays on All projects,
+  /// the only pick that shows another's.
   Future<void> _setRoot(String folder, [String? project]) {
     if (project != null && project != _files.projectId) {
       _files.selectProject(project);
-      widget.onSelectProject?.call(project);
       return _moved((files) => files.hangAt(project, folder));
     }
     return _moved((files) => files.setRoot(folder));
@@ -697,6 +701,18 @@ class _FilesModeState extends State<FilesMode> {
 
   List<TuiMenuEntry<VoidCallback>> _projectEntries() => [
     TuiMenuHeader('Projects in ${_files.workspaceName}'),
+    if (widget.onSelectAll case final all?)
+      TuiMenuItem(
+        value: all,
+        label: 'All projects',
+        logName: 'All projects',
+        leading: Icon(
+          Icons.layers_outlined,
+          color: _files.whole ? _p.accent : _p.dim,
+        ),
+        shortcut: _files.whole ? '✓' : null,
+        checked: _files.whole,
+      ),
     for (final project in _files.projects)
       TuiMenuItem(
         value: () => _switchProject(project.id),
@@ -706,12 +722,18 @@ class _FilesModeState extends State<FilesMode> {
         logName: 'Project',
         leading: Icon(
           Icons.folder_outlined,
-          color: project.id == _files.project?.id ? _p.accent : _p.dim,
+          color: _picked(project) ? _p.accent : _p.dim,
         ),
-        shortcut: project.id == _files.project?.id ? '✓' : null,
-        checked: project.id == _files.project?.id,
+        shortcut: _picked(project) ? '✓' : null,
+        checked: _picked(project),
       ),
   ];
+
+  /// Whether [project] is the menu's ticked one: alone on show, or with no
+  /// All projects to tick, the selected one.
+  bool _picked(AgentProject project) =>
+      project.id == _files.project?.id &&
+      (!_files.whole || widget.onSelectAll == null);
 
   void _switchProject(String id) {
     if (!mounted) return;
@@ -806,7 +828,7 @@ class _FilesModeState extends State<FilesMode> {
       rows: [
         if (many) _workspaceRow(open: _files.workspaceOpen),
         if (!many || _files.workspaceOpen)
-          for (final project in _files.projects) ..._projectTree(project),
+          for (final project in _files.shown) ..._projectTree(project),
       ],
       rowHeight: widget.phone ? SidebarRow.touchHeight : SidebarRow.treeHeight,
     );
@@ -1463,7 +1485,7 @@ class _FilesModeState extends State<FilesMode> {
           ),
       ]);
     }
-    final projects = _files.projects.length;
+    final projects = _files.shown.length;
     final capNote = _note(
       'Showing first $searchCap results · refine your search',
       color: _p.yellow,

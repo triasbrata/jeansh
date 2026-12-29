@@ -195,7 +195,7 @@ final _rows = find.descendant(
   matching: find.byType(SidebarRow),
 );
 
-/// The sidebar's rows from TERMINALS on, as label and second line.
+/// The sidebar's rows from New Tab on, as label and second line.
 List<String> _listed(WidgetTester tester) {
   final texts = [
     for (final text in tester.widgetList<Text>(
@@ -203,7 +203,7 @@ List<String> _listed(WidgetTester tester) {
     ))
       text.data ?? text.textSpan!.toPlainText(),
   ];
-  final from = texts.indexWhere((t) => t.startsWith('TERMINALS'));
+  final from = texts.indexOf('New Tab');
   return from < 0 ? const [] : texts.sublist(from + 1);
 }
 
@@ -223,18 +223,15 @@ void main() {
   final desk = TargetPlatformVariant.only(TargetPlatform.macOS);
   final phone = TargetPlatformVariant.only(TargetPlatform.android);
 
-  testWidgets('every shell of the host is under Terminals with its folder, one '
-      'outside every project too', (tester) async {
+  testWidgets('every shell of the host is listed with its folder, one outside '
+      'every project too', (tester) async {
     final rig = await _open(tester);
-    final heading = find.text('TERMINALS · svc');
-    expect(heading, findsOneWidget, reason: 'a project is open');
-    expect(find.text('TERMINALS'), findsNothing);
-    // After the project's own line, which says the workspace is not reached.
+    // After the line saying the workspace is not reached.
     expect(_listed(tester).skip(1), ['my box', '~/api/lib', 'my box', '/tmp']);
     await _end(tester, rig);
   }, variant: desk);
 
-  testWidgets('a host with no workspace lists its shells under Terminals', (
+  testWidgets('a host with no workspace lists its shells under New Tab', (
     tester,
   ) async {
     final rig = await _open(
@@ -244,7 +241,6 @@ void main() {
       host: _host.copyWith(username: 'root'),
     );
     // Root's home is not under /home.
-    expect(find.text('TERMINALS'), findsOneWidget);
     expect(_listed(tester).take(2), ['my box', '~/app']);
     await _end(tester, rig);
   }, variant: desk);

@@ -3073,10 +3073,12 @@ void main() {
       expect(row('agent-shop-one'), findsOneWidget);
     }, variant: linux);
 
-    testWidgets("the sidebar's New agent opens it, and Import several closed "
+    testWidgets("the sidebar's New Tab opens it, and Import several closed "
         'leaves no tab behind', (tester) async {
       await _startAgents(tester);
-      await tester.tap(find.byTooltip('New agent'));
+      await tester.tap(find.text('New Tab'));
+      await _settle(tester);
+      await tester.tap(find.text('New agent').last);
       await _settle(tester);
       expect(launcher, findsOneWidget);
       expect(_sessions(tester).agentTabs, isEmpty);

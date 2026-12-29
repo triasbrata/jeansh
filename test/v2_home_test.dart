@@ -427,6 +427,12 @@ Future<void> _fill(
   await _tap(tester, find.bySemanticsLabel(confirm));
 }
 
+/// Picks [item] from New Tab's menu.
+Future<void> _newTab(WidgetTester tester, String item) async {
+  await _tap(tester, _row('New Tab'));
+  await _tap(tester, find.text(item).last);
+}
+
 /// The setup card from its name step: [name], then a folder, then Create.
 Future<void> _setup(WidgetTester tester, String name, String path) async {
   await tester.enterText(find.byType(TextField).first, name);
@@ -773,11 +779,9 @@ void main() {
     expect(_at('my box › Shop'), findsOneWidget);
     expect(_in('PROJECTS'), findsOneWidget);
     expect(_row('shop'), findsOneWidget);
-    expect(_in('AGENTS · shop'), findsOneWidget);
-    expect(_in('No agents yet'), findsOneWidget);
+    expect(_row('All projects'), findsOneWidget);
+    expect(_row('New Tab'), findsOneWidget);
     expect(_row('main'), findsNothing);
-    expect(_in('TERMINALS · shop'), findsOneWidget);
-    expect(_in('No terminals yet'), findsOneWidget);
     await rig.end(tester);
     expect(rig.box.closed, isTrue);
   });
@@ -806,7 +810,7 @@ void main() {
     final rig = await _open(tester, prefs: _cached(), before: _shop);
     expect(_in('my box is disconnected ·'), findsOneWidget);
     expect(_row('api'), findsOneWidget);
-    expect(_in('Not available while my box is disconnected'), findsNWidgets(2));
+    expect(_in('Not available while my box is disconnected'), findsOneWidget);
     // The rows are faded; the sentence saying why is not.
     Finder faded(Finder of) => find.ancestor(
       of: of,
@@ -876,134 +880,87 @@ void main() {
     expect(rig.opened.single.focus.project, 'api');
     expect(rig.opened.single.focus.tab, 'api-busy');
 
-    await _tap(tester, _named('New agent'));
+    await _newTab(tester, 'New agent');
     expect(rig.opened.last.focus.newAgent, isTrue);
 
     expect(_under('server', '/srv/api'), findsOneWidget);
     await _tap(tester, _row('server'));
     expect(rig.opened.last.focus.terminal, 1);
 
-    await _tap(tester, _named('New terminal'));
+    await _newTab(tester, 'New terminal');
     expect(rig.box.tmux.last, 'ade_shop_api_2');
     expect(rig.opened.last.focus.terminal, 2);
     expect(_row('Terminal 2'), findsOneWidget);
 
     rig.box.noNewTerminal = true;
     final before = rig.opened.length;
-    await _tap(tester, _named('New terminal'));
+    await _newTab(tester, 'New terminal');
     expect(rig.opened, hasLength(before));
     expect(find.text('no server here'), findsOneWidget);
     await tester.pump(const Duration(seconds: 6));
     await rig.end(tester);
   });
 
-  testWidgets('two projects unfolded both show their agents, and a restart '
-      'keeps them', (tester) async {
-    final rig = await _open(
-      tester,
-      prefs: _cached(),
-      before: (rig) {
-        final shop = _workspace('shop');
-        (shop['projects'] as List)[1]['tabs'] = [
-          {'id': 'web-lint', 'name': 'lint'},
-        ];
-        rig.box.agent.files['shop'] = shop;
-        _agents(rig.box.agent, 'shop');
-        rig.box.agent.states['shop/web-lint'] = 'running';
-        rig.box.agent.holds['shop/web-lint'] = {'turn': true, 'asking': 1};
-        rig.box.tmux.addAll(['ade_shop_api_1 server', 'ade_shop_web_1 vite']);
-      },
-    );
-    await _tap(tester, _in('Reconnect'));
-    expect(_in('AGENTS · api'), findsOneWidget);
-    expect(_in('AGENTS · web'), findsNothing);
-    expect(_row('lint'), findsNothing);
-
-    // The chevron unfolds a project beside the open one, which stays.
-    await _tap(tester, _named('Unfold web'));
-    expect(_in('AGENTS · api'), findsOneWidget);
-    expect(_in('AGENTS · web'), findsOneWidget);
-    expect(_under('asks', 'Needs you'), findsOneWidget);
-    expect(_under('lint', 'Needs you'), findsOneWidget);
-    expect(_in('TERMINALS · api'), findsOneWidget);
-    expect(_in('TERMINALS · web'), findsOneWidget);
-    expect(_row('server'), findsOneWidget);
-    expect(_row('vite'), findsOneWidget);
-    expect(
-      tester.getTopLeft(_in('AGENTS · api')).dy,
-      lessThan(tester.getTopLeft(_in('AGENTS · web')).dy),
-      reason: 'in the order of the projects',
-    );
-    expect(rig.home.project?.id, 'api', reason: 'the chevron opens nothing');
-
-    rig.box.tmux.add('ade_shop_web_2 logs');
-    await rig.home.refresh();
-    await _settle(tester);
-    expect(_row('logs'), findsOneWidget);
-    expect((await _kept())['hosts']['mine']['unfolded'], {
-      'shop': ['api', 'web'],
-    });
-
-    await rig.end(tester);
-    rig.home = rig.newStore();
-    await rig.show(tester);
-    await _tap(tester, _in('Reconnect'));
-    expect(_row('busy'), findsOneWidget);
-    expect(_row('lint'), findsOneWidget);
-    await rig.end(tester);
-  });
-
   testWidgets(
-    'a project row opens beside the others, its chevron folds it, and '
-    'a tap under a project opens that project',
+    'All projects lists nothing that is not open, and a restart keeps '
+    'it; a project picked then lists its own',
     (tester) async {
-      final rig = await _open(tester, prefs: _cached(), before: _shop);
+      final rig = await _open(
+        tester,
+        prefs: _cached(),
+        before: (rig) {
+          final shop = _workspace('shop');
+          (shop['projects'] as List)[1]['tabs'] = [
+            {'id': 'web-lint', 'name': 'lint'},
+          ];
+          rig.box.agent.files['shop'] = shop;
+          _agents(rig.box.agent, 'shop');
+          rig.box.agent.states['shop/web-lint'] = 'running';
+          rig.box.agent.holds['shop/web-lint'] = {'turn': true, 'asking': 1};
+          rig.box.tmux.addAll(['ade_shop_api_1 server', 'ade_shop_web_1 vite']);
+        },
+      );
       await _tap(tester, _in('Reconnect'));
+      expect(_row('busy'), findsOneWidget);
+      expect(_row('server'), findsOneWidget);
+      expect(_row('lint'), findsNothing);
+      expect(_row('vite'), findsNothing);
+
+      await _tap(tester, _row('All projects'));
+      expect(_row('busy'), findsNothing);
+      expect(_row('server'), findsNothing);
+      expect((await _kept())['hosts']['mine']['all'], ['shop']);
+
+      await rig.end(tester);
+      rig.home = rig.newStore();
+      await rig.show(tester);
+      await _tap(tester, _in('Reconnect'));
+      expect(rig.home.allProjects, isTrue);
 
       await _tap(tester, _row('web'));
+      expect(_under('lint', 'Needs you'), findsOneWidget);
+      expect(_row('vite'), findsOneWidget);
+      expect(_row('busy'), findsNothing);
       expect(rig.home.project?.id, 'web');
-      expect(_in('AGENTS · api'), findsOneWidget);
-      expect(_in('AGENTS · web'), findsOneWidget);
 
-      await _tap(tester, _row('busy'));
-      expect(rig.home.project?.id, 'api');
-
-      // Folding one leaves the other.
-      await _tap(tester, _named('Fold api'));
-      expect(_in('AGENTS · api'), findsNothing);
-      expect(_in('AGENTS · web'), findsOneWidget);
-      await _tap(tester, _named('Fold web'));
-      expect(_in('AGENTS · web'), findsNothing);
-      expect(_in('TERMINALS · web'), findsNothing);
-      expect((await _kept())['hosts']['mine']['unfolded'], {
-        'shop': <String>[],
-      });
-
-      // The row of the open one brings its sections back.
-      await _tap(tester, _row('api'));
-      expect(_in('AGENTS · api'), findsOneWidget);
-      expect(_in('AGENTS · web'), findsNothing);
+      rig.box.tmux.add('ade_shop_web_2 logs');
+      await rig.home.refresh();
+      await _settle(tester);
+      expect(_row('logs'), findsOneWidget);
       await rig.end(tester);
     },
   );
 
-  testWidgets('a project with no agent has a full-width New agent button on a '
-      'phone alone', (tester) async {
+  testWidgets('New Tab on a phone is a sheet, and starts an agent in the '
+      'picked project', (tester) async {
     final rig = await _open(tester, prefs: _cached(), before: _shop);
     await _tap(tester, _in('Reconnect'));
     await _tap(tester, _row('web'));
-    expect(_in('No agents yet'), findsOneWidget);
-    Finder button() =>
-        find.byWidgetPredicate((w) => w is TuiButton && w.label == 'New agent');
-    expect(button(), findsNothing, reason: 'a window has the page for it');
 
     tester.view.physicalSize = const Size(400, 800);
     await _settle(tester);
     await _tap(tester, _named('Home mode'));
-    expect(_in('No agents yet'), findsOneWidget);
-    expect(button(), findsOneWidget);
-    expect(tester.getSize(button()).width, greaterThan(300));
-    await _tap(tester, button());
+    await _newTab(tester, 'New agent');
     expect(rig.opened.last.focus.project, 'web');
     expect(rig.opened.last.focus.newAgent, isTrue);
     await rig.end(tester);
@@ -1015,15 +972,13 @@ void main() {
   ) async {
     final rig = await _open(tester, prefs: _cached(), before: _shop);
     await _tap(tester, _in('Reconnect'));
-    expect(_in('AGENTS · api'), findsOneWidget);
+    expect(_row('busy'), findsOneWidget);
 
     await _tap(tester, _row('web'));
-    expect(_in('AGENTS · web'), findsOneWidget);
-    expect(_in('No agents yet'), findsOneWidget);
-    expect(_row('busy'), findsOneWidget, reason: 'api stays unfolded');
+    expect(_row('busy'), findsNothing, reason: 'web alone');
 
     await _menu(tester, 'api', 'Open');
-    expect(_in('AGENTS · api'), findsOneWidget);
+    expect(_row('busy'), findsOneWidget);
     await _menu(tester, 'web', 'New agent here');
     expect(rig.opened.last.focus.project, 'web');
     expect(rig.opened.last.focus.newAgent, isTrue);
@@ -1065,7 +1020,7 @@ void main() {
     await rig.end(tester);
     final again = await _open(tester, prefs: {HomeStore.key: jsonEncode(kept)});
     expect(_under('Site', 'default'), findsOneWidget);
-    expect(_in('AGENTS · api'), findsOneWidget, reason: 'the one opened last');
+    expect(again.home.picked?.id, 'api', reason: 'the one picked last');
     await again.end(tester);
   });
 
@@ -1100,7 +1055,7 @@ void main() {
     expect(find.text('New project'), findsOneWidget);
     await _fill(tester, 'tax', '/srv/tax', 'Add project');
     expect(_row('tax'), findsOneWidget);
-    expect(_in('AGENTS · tax'), findsOneWidget);
+    expect(rig.home.picked?.name, 'tax');
 
     await _picker(tester);
     await _tap(tester, _inPicker('far box'));
@@ -1262,7 +1217,7 @@ void main() {
     );
     await _tap(tester, _in('Reconnect'));
     expect(_in('Terminals are in the agent window'), findsOneWidget);
-    await _tap(tester, _named('New terminal'));
+    await _newTab(tester, 'New terminal');
     expect(rig.opened.single.focus.terminal, 1);
     await rig.end(tester);
   });
