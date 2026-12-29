@@ -61,6 +61,7 @@ class SidebarRow extends StatelessWidget {
   const SidebarRow({
     super.key,
     required this.label,
+    this.title,
     this.emphasize = const [],
     this.depth = 0,
     this.chevron,
@@ -98,6 +99,11 @@ class SidebarRow extends StatelessWidget {
   });
 
   final String label;
+
+  /// Drawn in the label's place, which is then not said, such as a heading
+  /// that opens a menu of its own. A finger's chevron beside one is as tall as
+  /// the row.
+  final Widget? title;
 
   /// Words, in lower case, to mark wherever the label holds them.
   final List<String> emphasize;
@@ -292,6 +298,8 @@ class SidebarRow extends StatelessWidget {
     final toggle = lead == null || onChevron == null
         ? lead
         : Semantics(
+            // Beside a heading that is a button of its own, so is the arrow.
+            container: title != null,
             button: true,
             label: chevronLabel,
             child: InkWell(
@@ -299,7 +307,21 @@ class SidebarRow extends StatelessWidget {
                 logTap(context, logName, 'chevron');
                 onChevron!();
               },
-              child: !chevronAtEnd
+              child: title != null && touch && !chevronAtEnd
+                  // As tall as a finger's row, and no wider: the heading
+                  // keeps its room.
+                  ? ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: touchHeight),
+                      child: Center(
+                        widthFactor: 1,
+                        heightFactor: 1,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child: lead,
+                        ),
+                      ),
+                    )
+                  : !chevronAtEnd
                   ? Padding(
                       padding: EdgeInsets.fromLTRB(
                         4,
@@ -377,41 +399,43 @@ class SidebarRow extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            if (detailYields)
-              Expanded(child: yielding)
-            else
-              Flexible(child: name),
-            if (detail != null && !detailYields) ...[
-              const SizedBox(width: 6),
-              if (detailDot case final dot?) ...[
-                Icon(Icons.circle, size: 6, color: dot),
-                const SizedBox(width: 4),
-                Text(
-                  detail!,
-                  style: base.copyWith(
-                    fontSize: 11,
-                    color: p.dim,
-                    fontWeight: FontWeight.w400,
+        ?title,
+        if (title == null)
+          Row(
+            children: [
+              if (detailYields)
+                Expanded(child: yielding)
+              else
+                Flexible(child: name),
+              if (detail != null && !detailYields) ...[
+                const SizedBox(width: 6),
+                if (detailDot case final dot?) ...[
+                  Icon(Icons.circle, size: 6, color: dot),
+                  const SizedBox(width: 4),
+                  Text(
+                    detail!,
+                    style: base.copyWith(
+                      fontSize: 11,
+                      color: p.dim,
+                      fontWeight: FontWeight.w400,
+                    ),
                   ),
+                ] else
+                  Text(detail!, style: mono),
+              ],
+              if (badge != null) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7),
+                  decoration: BoxDecoration(
+                    color: p.surface,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(badge!, style: mono.copyWith(fontSize: 10)),
                 ),
-              ] else
-                Text(detail!, style: mono),
+              ],
             ],
-            if (badge != null) ...[
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7),
-                decoration: BoxDecoration(
-                  color: p.surface,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(badge!, style: mono.copyWith(fontSize: 10)),
-              ),
-            ],
-          ],
-        ),
+          ),
         if (subtitle != null) SidebarPicked(picked: selected, child: subtitle!),
       ],
     );

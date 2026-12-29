@@ -7,10 +7,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/agent/workspace.dart';
 import 'package:sshbox/src/files/file_browser.dart';
+import 'package:sshbox/src/files/transfers.dart';
 import 'package:sshbox/src/telemetry/app_log.dart';
 import 'package:sshbox/src/ui/termul/tui_chrome.dart' show TuiSectionLabel;
 import 'package:sshbox/src/ui/termul/tui_tooltip.dart' show TuiIconButton;
 import 'package:sshbox/src/ui/settings_page.dart' show showDotfiles;
+import 'package:sshbox/src/ui/v2/agent_tab.dart';
 import 'package:sshbox/src/ui/v2/files_mode.dart';
 import 'package:sshbox/src/ui/v2/files_rows.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
@@ -207,6 +209,8 @@ class _Fixture {
   void Function(String path)? openHtml;
   var phone = false;
   var width = 236.0;
+  var height = 600.0;
+  Widget? below;
 }
 
 Future<_Fixture> _pump(
@@ -243,8 +247,10 @@ Future<void> _show(
           alignment: Alignment.topLeft,
           child: SizedBox(
             width: fixture.width,
+            height: fixture.height,
             child: FilesMode(
               controller: fixture.controller,
+              below: fixture.below,
               colourOf: colourOf,
               onSaveRoot: fixture.saveRoot,
               onOpenHtml: fixture.openHtml,
@@ -856,6 +862,10 @@ void main() {
       if (context.findAncestorWidgetOfExactType<TuiSectionLabel>() != null) {
         return 'root name';
       }
+      // The arrow that folds the tree has no words of its own.
+      if (context.findAncestorWidgetOfExactType<SidebarRow>() != null) {
+        return 'fold arrow';
+      }
       String? word;
       void visit(Element e) {
         if (e.widget case final Text text) word ??= text.data;
@@ -878,13 +888,14 @@ void main() {
       await _frames(tester);
 
       final reached = <String?>[];
-      for (var i = 0; i < 6; i++) {
+      for (var i = 0; i < 7; i++) {
         await key(tester, LogicalKeyboardKey.tab);
         reached.add(focused());
       }
       expect(reached, [
         'Name',
         'Content',
+        'fold arrow',
         'root name',
         'New file',
         'New folder',
@@ -2171,6 +2182,300 @@ void main() {
       expect(find.text('Copy path'), findsOneWidget);
       expect(find.text('Delete…'), findsNothing);
       expect(fixture.opened, isEmpty);
+    });
+  });
+
+  group('the workspace over what the agent used', () {
+    final used = find.textContaining('Used by this agent (');
+    Finder fold([String name = 'edot']) => find.bySemanticsLabel('Fold $name');
+    Finder unfold([String name = 'edot']) =>
+        find.bySemanticsLabel('Unfold $name');
+
+    AgentPane pane(int read) => AgentPane(
+      subAgents: const [],
+      changed: const [],
+      read: [for (var i = 0; i < read; i++) '$_auth/used$i.go'],
+      root: _auth,
+      onOpenSub: (_) {},
+      onStop: (_) {},
+      onOpenAgent: (_) {},
+      onDiff: (_) {},
+      onOpen: (_) {},
+    );
+
+    Future<_Fixture> pumpUsed(
+      WidgetTester tester, {
+      int read = 1,
+      _Host? host,
+      bool phone = false,
+    }) async {
+      final fake = host ?? _Host();
+      final controller = FilesModeController(
+        host: fake.asFilesHost(),
+        projects: _projects,
+        projectId: 'svc-auth',
+        workspaceName: 'edot',
+      );
+      addTearDown(controller.dispose);
+      final fixture = _Fixture(fake, controller)
+        ..phone = phone
+        ..below = AgentUsedSection(
+          pane: pane(read),
+          shut: <String>{},
+          touch: phone,
+        );
+      await _show(tester, fixture);
+      return fixture;
+    }
+
+    /// Sixty files over the folder's own.
+    _Host full() {
+      final host = _Host();
+      host.browser.dirs[_auth] = [
+        for (var i = 0; i < 60; i++)
+          _file('$_auth/f${'$i'.padLeft(2, '0')}.go'),
+      ];
+      return host;
+    }
+
+    double top(WidgetTester tester, Finder finder) =>
+        tester.getTopLeft(finder).dy;
+
+    /// The used section starts where the head ends, whose tallest are its
+    /// buttons.
+    void expectUnderHead(WidgetTester tester) {
+      expect(
+        top(tester, find.byType(AgentUsedSection)),
+        tester.getBottomLeft(find.byTooltip('Tree actions')).dy,
+      );
+    }
+
+    testWidgets('the search box, the workspace with its tree, then the section '
+        'at the bottom', (tester) async {
+      await pumpUsed(tester);
+
+      expect(top(tester, find.byType(TextField)), lessThan(top(tester, _head())));
+      expect(top(tester, _head()), lessThan(top(tester, _rowNamed('internal'))));
+      expect(top(tester, _rowNamed('gateway.go')), lessThan(top(tester, used)));
+      // The tree takes the room: the section ends the panel.
+      expect(
+        tester.getBottomLeft(find.byType(AgentUsedSection)).dy,
+        closeTo(tester.getBottomLeft(find.byType(FilesMode)).dy, 1),
+      );
+    });
+
+    testWidgets('the arrow folds the tree and the section moves up under the '
+        'head, the name still opening its menu', (tester) async {
+      await pumpUsed(tester);
+
+      await _tap(tester, fold());
+
+      expect(_rowNamed('gateway.go'), findsNothing);
+      expect(_rowNamed('used0.go'), findsOneWidget);
+      expectUnderHead(tester);
+      for (final name in ['New file', 'New folder', 'Tree actions']) {
+        expect(find.byTooltip(name), findsOneWidget);
+      }
+      await _open(tester, _head());
+      expect(find.text('Search file contents…'), findsOneWidget);
+      await tester.tapAt(const Offset(600, 500));
+      await _frames(tester);
+
+      await _tap(tester, unfold());
+      expect(_rowNamed('gateway.go'), findsOneWidget);
+    });
+
+    testWidgets('each folds on its own, and both folded leave two headers', (
+      tester,
+    ) async {
+      await pumpUsed(tester);
+
+      await _tap(tester, used);
+      expect(_rowNamed('used0.go'), findsNothing);
+      expect(_rowNamed('gateway.go'), findsOneWidget);
+      // Still at the bottom.
+      expect(
+        tester.getBottomLeft(find.byType(AgentUsedSection)).dy,
+        closeTo(tester.getBottomLeft(find.byType(FilesMode)).dy, 1),
+      );
+
+      await _tap(tester, fold());
+      expect(_rowNamed('gateway.go'), findsNothing);
+      expect(_rowNamed('used0.go'), findsNothing);
+      expectUnderHead(tester);
+    });
+
+    testWidgets('with sixty files and many used, its header stays in view and '
+        'it takes two fifths at most, scrolling by itself', (tester) async {
+      await pumpUsed(tester, read: 40, host: full());
+
+      final panel = tester.getRect(find.byType(FilesMode));
+      final section = tester.getRect(find.byType(AgentUsedSection));
+      expect(section.bottom, closeTo(panel.bottom, 1));
+      expect(section.height, closeTo(panel.height * 0.4, 1));
+      expect(used.hitTestable(), findsOneWidget);
+      expect(_rowNamed('f59.go'), findsNothing);
+      // The tree is the list that scrolls under it, and it under its header.
+      final at = top(tester, used);
+      final last = _rowNamed('used39.go');
+      await tester.dragUntilVisible(
+        last,
+        find.descendant(
+          of: find.byType(AgentUsedSection),
+          matching: find.byType(SingleChildScrollView),
+        ),
+        const Offset(0, -100),
+      );
+      await _frames(tester);
+      expect(top(tester, used), at);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('what was open, picked, scrolled to and on its way is as it '
+        'was when the tree opens again', (tester) async {
+      final host = full();
+      host.browser.dirs[_auth]!.insert(0, _dir('$_auth/internal'));
+      final fixture = await pumpUsed(tester, host: host);
+      await _tap(tester, _rowNamed('internal'));
+      await _tap(tester, _rowNamed('limiter.go'));
+      final sent = Completer<void>();
+      addTearDown(transfers.clearFinished);
+      final job = FilesJob(upload: true, anchor: _auth, name: 'big.bin');
+      unawaited(
+        transfers.run(
+          name: job.name,
+          host: 'dev-box',
+          direction: TransferDirection.upload,
+          work: (transfer) {
+            fixture.controller.attach(job, transfer);
+            return sent.future;
+          },
+        ),
+      );
+      await _frames(tester);
+      await tester.drag(find.byType(ListView).first, const Offset(0, -200));
+      await _frames(tester);
+      final at = fixture.controller.scroll;
+      expect(at, greaterThan(0));
+      final rowAt = top(tester, _rowNamed('f10.go'));
+
+      await _tap(tester, fold());
+      expect(_rowNamed('f10.go'), findsNothing);
+      await _tap(tester, unfold());
+
+      expect(fixture.controller.scroll, at);
+      expect(top(tester, _rowNamed('f10.go')), rowAt);
+      expect(fixture.controller.isExpanded('$_auth/internal'), isTrue);
+      expect(fixture.controller.selected, '$_auth/internal/limiter.go');
+      expect(fixture.controller.jobs, hasLength(1));
+      sent.complete();
+      await _frames(tester);
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets('a content search keeps its results over a fold', (
+      tester,
+    ) async {
+      final fixture = await pumpUsed(tester);
+      await _search(tester, 'rateLimit');
+      expect(find.textContaining('results'), findsWidgets);
+
+      final asked = fixture.host.commands.length;
+
+      await _tap(tester, fold());
+      expect(find.textContaining('results'), findsNothing);
+      await _tap(tester, unfold());
+      expect(find.textContaining('results'), findsWidgets);
+      // Not searched again.
+      expect(fixture.host.commands.length, asked);
+    });
+
+    testWidgets('typing in the search opens the tree', (tester) async {
+      final fixture = await pumpUsed(tester);
+      await _tap(tester, fold());
+      await _type(tester, 'gate');
+      expect(fixture.controller.treeShut, isFalse);
+      expect(_rowNamed('gateway.go'), findsOneWidget);
+
+      await _tap(tester, fold());
+      await _tap(tester, find.text('Content'));
+      expect(fixture.controller.treeShut, isTrue);
+      await _type(tester, 'rate');
+      expect(fixture.controller.treeShut, isFalse);
+      await tester.pump(FilesModeController.debounce);
+      await _frames(tester);
+    });
+
+    for (final button in ['New file', 'New folder']) {
+      testWidgets('$button opens the tree for its name field', (tester) async {
+        final fixture = await pumpUsed(tester);
+        await _tap(tester, fold());
+
+        await _tap(tester, find.byTooltip(button));
+
+        expect(fixture.controller.treeShut, isFalse);
+        expect(find.byType(FilesNameField), findsOneWidget);
+      });
+    }
+
+    testWidgets('a file revealed, a terminal\'s folder shown or a search asked '
+        'for opens the tree', (tester) async {
+      final fixture = await pumpUsed(tester);
+      final files = fixture.controller;
+      for (final (name, ask) in [
+        ('reveal', () => files.reveal('$_auth/internal/limiter.go', 'svc-auth')),
+        ('show folder', () => files.hangAt('svc-auth', '$_auth/internal')),
+        ('search', () async => files.searchContent()),
+      ]) {
+        files.toggleTree();
+        await _frames(tester);
+        unawaited(ask());
+        await _frames(tester);
+        expect(files.treeShut, isFalse, reason: name);
+      }
+    });
+
+    testWidgets('folds are kept for each workspace', (tester) async {
+      final first = await pumpUsed(tester);
+      await _tap(tester, used);
+      await _tap(tester, fold());
+
+      final second = await pumpUsed(tester);
+      expect(_rowNamed('gateway.go'), findsOneWidget);
+      expect(_rowNamed('used0.go'), findsOneWidget);
+
+      first.below = second.below;
+      await _show(tester, first);
+      expect(_rowNamed('gateway.go'), findsNothing);
+      expect(_rowNamed('used0.go'), findsNothing);
+    });
+
+    testWidgets('a phone has the same order and folds', (tester) async {
+      await pumpUsed(tester, phone: true);
+      final path = find.byKey(const ValueKey('files-path'));
+      expect(top(tester, find.byType(TextField)), lessThan(top(tester, path)));
+      expect(top(tester, path), lessThan(top(tester, _rowNamed('gateway.go'))));
+      expect(top(tester, _rowNamed('gateway.go')), lessThan(top(tester, used)));
+      final arrow = find.descendant(
+        of: find.ancestor(of: path, matching: find.byType(SidebarRow)),
+        matching: find.byIcon(Icons.keyboard_arrow_down),
+      );
+      // The arrow is the first thing in the row, and a finger's height.
+      expect(tester.getRect(arrow.first).left, lessThan(10));
+      expect(
+        tester
+            .getSize(
+              find.ancestor(of: arrow.first, matching: find.byType(InkWell)).first,
+            )
+            .height,
+        SidebarRow.touchHeight,
+      );
+
+      await _tap(tester, fold());
+      expect(_rowNamed('gateway.go'), findsNothing);
+      await _tap(tester, used);
+      expect(_rowNamed('used0.go'), findsNothing);
+      expect(tester.takeException(), isNull);
     });
   });
 
