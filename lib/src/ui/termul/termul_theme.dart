@@ -16,7 +16,7 @@ import 'package:flutter/material.dart';
 
 import '../../platform.dart';
 import '../settings_page.dart' show UiFont, terminalSettings, uiFont;
-import '../tui.dart' show termulPaletteOf;
+import '../tui.dart' show termulPaletteOf, tuiContrast;
 import 'termul_palette.dart';
 import 'tui_on_colour.dart';
 
@@ -127,6 +127,25 @@ abstract final class TermulButtons {
     border: Colors.transparent,
   );
 
+  /// A button in a profile's own [fill]: black or white on it, whichever
+  /// reads better, which is 4.5:1 or more on any colour. Under the pointer the
+  /// fill moves away from the ink, so the label never reads worse.
+  static TermulButtonColors profile(Color fill) {
+    const white = Color(0xFFFFFFFF), black = Color(0xFF000000);
+    final ink = tuiContrast(white, fill) >= tuiContrast(black, fill)
+        ? white
+        : black;
+    final away = ink == white ? black : white;
+    return (
+      fill: fill,
+      hover: Color.lerp(fill, away, .08)!,
+      pressed: Color.lerp(fill, away, .16)!,
+      ink: ink,
+      hoverInk: ink,
+      border: Colors.transparent,
+    );
+  }
+
   /// What an icon alone is washed with under the pointer and held down.
   static Color iconHover(TermulPalette p) =>
       p.text.withValues(alpha: p.isLight ? .05 : .08);
@@ -164,7 +183,7 @@ abstract final class TermulCards {
 
   static const dialogRadius = BorderRadius.all(Radius.circular(12));
 
-  /// The first start's card ([TuiSetupCard]).
+  /// The first start's glass panel ([TuiGlass]).
   static const setupRadius = BorderRadius.all(Radius.circular(20));
   static const dialogWidth = 440.0;
   static const dialogPadding = EdgeInsets.fromLTRB(24, 22, 24, 24);
@@ -486,7 +505,8 @@ class TuiRaised extends StatelessWidget {
 
   final BorderRadius radius;
 
-  /// In the page's own colour rather than a panel's: the first start's card.
+  /// In the page's own colour rather than a panel's: the card in the first
+  /// start's picture of the app.
   final bool base;
   final Widget child;
 

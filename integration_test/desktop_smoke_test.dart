@@ -37,6 +37,7 @@ import 'package:flutter/material.dart'
         ListTile,
         PopupMenuItem,
         TextField,
+        ThemeMode,
         Tooltip;
 import 'package:flutter/rendering.dart'
     show OffsetLayer, RenderParagraph, SemanticsBinding;
@@ -105,7 +106,8 @@ import 'package:sshbox/src/update/updater.dart'
 import 'package:sshbox/src/ui/file_download.dart'
     show downloadFile, openDownload;
 import 'package:sshbox/src/ui/file_editor_page.dart' show FileEditorPage;
-import 'package:sshbox/src/ui/first_run_page.dart';
+import 'package:sshbox/src/ui/setup/profile_named.dart';
+import 'package:sshbox/src/ui/setup/setup_wizard.dart';
 import 'package:sshbox/src/agent/agent_ensure.dart'
     show ensureAgent, localAgentTrustKey;
 import 'package:sshbox/src/agent/agent_wake_hooks.dart';
@@ -147,6 +149,7 @@ import 'package:sshbox/src/ui/settings_page.dart'
         localOpenCommand,
         closeKeepsTmux,
         localTmux,
+        appTheme,
         tmuxSessionLimit,
         maxFontSize,
         terminalFonts,
@@ -26149,18 +26152,20 @@ sequenceDiagram
 
   // Issue #1076: what a clean profile opens on. Near the end, as it leaves
   // the preferences in memory for whatever runs after it.
-  _test('a clean profile opens on the card, and names itself and picks its '
-      'colour once', (tester) async {
+  _test('a clean profile opens on the setup, and Skip setup goes to Home with '
+      'the defaults', (tester) async {
     SharedPreferences.setMockInitialValues({});
     await app.main();
-    await _until(tester, () => firstRunShown, 'the profile card');
-    expect(find.text('Name your profile'), findsOneWidget);
+    await _until(tester, () => firstRunShown, 'the setup');
+    await passIntro(tester);
+    expect(find.text('Make it yours'), findsOneWidget);
     expect(shellShown, isFalse);
     await _shot(tester, 'desktop-first-run');
 
-    await passFirstRun(tester);
+    await passFirstRun(tester, dark: false);
     await _until(tester, () => shellShown, 'Home');
-    expect(find.byType(FirstRunPage), findsNothing);
+    expect(find.byType(SetupWizard), findsNothing);
+    expect(appTheme.value.mode, ThemeMode.system);
     expect(profileStore.active.name, 'Personal');
     expect(profileStore.active.colour, ProfileColour.cobalt);
     final prefs = await SharedPreferences.getInstance();

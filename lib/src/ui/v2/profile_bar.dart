@@ -49,7 +49,16 @@ class ProfileDot extends StatelessWidget {
 
 /// The profiles as dots, and +.
 class ProfileDots extends StatelessWidget {
-  const ProfileDots({super.key, required this.onDelete, this.waiting});
+  const ProfileDots({
+    super.key,
+    required this.onDelete,
+    this.waiting,
+    this.picture,
+  });
+
+  /// The profiles to draw in the store's place: for a picture of the app as
+  /// one not yet saved will have it.
+  final List<Profile>? picture;
 
   /// Whether an agent of a profile waits for the user: its dot says so.
   final bool Function(String id)? waiting;
@@ -65,7 +74,7 @@ class ProfileDots extends StatelessWidget {
       builder: (context, _) => Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          for (final profile in profileStore.profiles)
+          for (final profile in picture ?? profileStore.profiles)
             _Dot(
               profile: profile,
               selected: profile.id == profileStore.activeId,

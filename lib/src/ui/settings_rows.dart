@@ -197,7 +197,11 @@ class SegmentedChoice<T> extends StatelessWidget {
     required this.options,
     required this.value,
     required this.onChanged,
+    this.focusable = false,
   });
+
+  /// Each choice reached with Tab and picked with Space.
+  final bool focusable;
 
   final List<({T value, String label, IconData? icon, Color? color})> options;
   final T value;
@@ -224,6 +228,7 @@ class SegmentedChoice<T> extends StatelessWidget {
               color: o.color ?? p.text,
               selected: o.value == value,
               onTap: () => onChanged(o.value),
+              focusable: focusable,
             ),
         ],
       ),
@@ -231,13 +236,14 @@ class SegmentedChoice<T> extends StatelessWidget {
   }
 }
 
-class _Segment extends StatelessWidget {
+class _Segment extends StatefulWidget {
   const _Segment({
     required this.label,
     required this.icon,
     required this.color,
     required this.selected,
     required this.onTap,
+    required this.focusable,
   });
 
   final String label;
@@ -245,10 +251,38 @@ class _Segment extends StatelessWidget {
   final Color color;
   final bool selected;
   final VoidCallback onTap;
+  final bool focusable;
+
+  @override
+  State<_Segment> createState() => _SegmentState();
+}
+
+class _SegmentState extends State<_Segment> {
+  bool _focused = false;
 
   @override
   Widget build(BuildContext context) {
+    if (!widget.focusable) return _segment(context);
+    return FocusableActionDetector(
+      actions: {
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            widget.onTap();
+            return null;
+          },
+        ),
+      },
+      onShowFocusHighlight: (focused) => setState(() => _focused = focused),
+      child: _segment(context),
+    );
+  }
+
+  Widget _segment(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
+    final label = widget.label;
+    final selected = widget.selected;
+    final color = widget.color;
+    final onTap = widget.onTap;
     return Semantics(
       button: true,
       selected: selected,
@@ -266,11 +300,16 @@ class _Segment extends StatelessWidget {
             decoration: BoxDecoration(
               color: selected ? p.surface : Colors.transparent,
               borderRadius: BorderRadius.circular(6),
+              border: widget.focusable
+                  ? Border.all(
+                      color: _focused ? p.accent : Colors.transparent,
+                    )
+                  : null,
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (icon case final icon?) ...[
+                if (widget.icon case final icon?) ...[
                   Icon(icon, size: 14, color: color),
                   const SizedBox(width: 6),
                 ],
