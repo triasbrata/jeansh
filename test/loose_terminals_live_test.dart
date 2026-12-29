@@ -60,10 +60,10 @@ void main() {
         'stays', () async {
       const name = 'ade_shop__1';
       expect(await sh(terminalCreateCommand(name, dir.path)), 'ok');
-      // Quotes, `;` and a `;` at the end, which tmux's own parser would eat.
+      // Quotes, `;`, and at the end a `;` that tmux's own parser would take.
       for (final (command, file, said) in const [
         (r'''echo "a; b" '$x' > one;''', 'one', 'a; b \$x\n'),
-        (r'''echo two \; > two''', 'two', 'two ;\n'),
+        (r'''echo > two two \;''', 'two', 'two ;\n'),
       ]) {
         expect(await sh(terminalTypeCommand(name, command)), 'ok');
         final out = File('${dir.path}/$file');
