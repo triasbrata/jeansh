@@ -187,7 +187,10 @@ void main() {
       expect(find.text('billing probe'), findsOneWidget);
       await type(tester, 'db');
       expect(find.text('New agent · db'), findsOneWidget);
-      expect(find.text('Write prompt'), findsOneWidget);
+      expect(
+        find.text('Write the first message, then start'),
+        findsOneWidget,
+      );
       // Its project is the row's choice.
       expect(
         find.descendant(of: _key('launcher-row-0'), matching: find.text('dev')),

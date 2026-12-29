@@ -924,7 +924,7 @@ void main() {
     expect(rig.opened.single.focus.project, 'api');
     expect(rig.opened.single.focus.tab, 'api-busy');
 
-    await _newTab(tester, 'New agent');
+    await _newTab(tester, 'Agent');
     expect(rig.opened.last.focus.newAgent, isTrue);
 
     expect(_under('server', '/srv/api'), findsOneWidget);
@@ -932,7 +932,7 @@ void main() {
     expect(rig.opened.last.focus.terminal, 1);
 
     // The menu's is of no project, which is the app's to make.
-    await _newTab(tester, 'New terminal');
+    await _newTab(tester, 'Terminal');
     expect(rig.newTerminals, ['mine']);
     expect(rig.box.tmux, hasLength(1));
 
@@ -1009,7 +1009,7 @@ void main() {
     tester.view.physicalSize = const Size(400, 800);
     await _settle(tester);
     await _tap(tester, _named('Home mode'));
-    await _newTab(tester, 'New agent');
+    await _newTab(tester, 'Agent');
     expect(rig.opened.last.focus.project, 'web');
     expect(rig.opened.last.focus.newAgent, isTrue);
     await rig.end(tester);
@@ -1266,7 +1266,7 @@ void main() {
     );
     await _tap(tester, _in('Reconnect'));
     expect(_in('Terminals are in the agent window'), findsOneWidget);
-    await _newTab(tester, 'New terminal');
+    await _newTab(tester, 'Terminal');
     expect(rig.newTerminals, ['mine'], reason: 'the app opens a plain shell');
     await _menu(tester, 'api', 'New terminal here');
     expect(rig.opened.single.focus.terminal, 1);
@@ -1280,10 +1280,10 @@ void main() {
     await _tap(tester, _in('Reconnect'));
     await _tap(tester, _row('New Tab'));
     expect(rig.newTabs, ['mine']);
-    expect(find.text('Open database'), findsNothing, reason: 'no menu');
+    expect(find.text('Database'), findsNothing, reason: 'no menu');
 
     await _tap(tester, _newTabChevron);
-    expect(find.text('Open database'), findsOneWidget);
+    expect(find.text('Database'), findsOneWidget);
     expect(rig.newTabs, hasLength(1));
     await rig.end(tester);
   });

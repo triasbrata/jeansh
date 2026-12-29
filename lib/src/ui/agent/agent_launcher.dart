@@ -412,9 +412,9 @@ class _AgentLauncherState extends State<AgentLauncher> {
         items.addAll([
           const _Item(
             'new',
-            Icons.add,
+            Icons.auto_awesome_outlined,
             'New agent',
-            '',
+            _newAgentSays,
             'Write prompt',
             null,
           ),
@@ -423,7 +423,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
               'terminal',
               Icons.terminal,
               'New terminal',
-              '',
+              'Enter opens it at once, in ${_terminalFolder()}',
               'Open',
               LaunchTerminal(_terminalProject),
             ),
@@ -431,8 +431,8 @@ class _AgentLauncherState extends State<AgentLauncher> {
               'database',
               Icons.storage_outlined,
               'Open database',
-              '',
-              'Pick',
+              'Saved connections and database files',
+              'Open',
               LaunchDatabase(),
             ),
           ],
@@ -443,7 +443,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
             'new',
             Icons.add,
             'New agent · ${q.replaceAll(RegExp(r'\s+'), ' ')}',
-            '',
+            _newAgentSays,
             'Write prompt',
             null,
           ),
@@ -514,6 +514,16 @@ class _AgentLauncherState extends State<AgentLauncher> {
     return items;
   }
 
+  static const _newAgentSays = 'Write the first message, then start';
+
+  /// Where the new terminal opens: its project's folder, else the home.
+  String _terminalFolder() =>
+      widget.projects
+          .where((p) => p.id == _terminalProject)
+          .firstOrNull
+          ?.path ??
+      '~';
+
   String _projectName([String? id]) =>
       widget.projects.firstWhere((p) => p.id == (id ?? _projectId)).name;
 
@@ -535,8 +545,9 @@ class _AgentLauncherState extends State<AgentLauncher> {
     _pickProject(ids[(at + 1) % ids.length], terminal: terminal);
   }
 
-  /// The project choice on the New agent and New terminal rows.
-  Widget? _rowProject(String item) {
+  /// The project choice on the New agent and New terminal rows, framed on the
+  /// row [picked].
+  Widget? _rowProject(String item, {required bool picked}) {
     if (item != 'new' && item != 'terminal') return null;
     final terminal = item == 'terminal';
     final id = terminal ? _terminalProject : _projectId;
@@ -545,7 +556,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
       keyName: terminal ? 'terminal-project' : 'agent-project',
       icon: Icons.folder_outlined,
       label: id.isEmpty ? 'No project' : _projectName(id),
-      overridden: terminal ? id.isNotEmpty : _project != null,
+      framed: picked,
       options: choices.length > 1 ? choices : const [],
       onPicked: (v) => _pickProject(v, terminal: terminal),
     );
@@ -903,6 +914,8 @@ class _AgentLauncherState extends State<AgentLauncher> {
     );
   }
 
+  static bool _hasChoice(String? item) => item == 'new' || item == 'terminal';
+
   Widget _palette(BuildContext context) {
     final items = _items();
     final narrow = MediaQuery.sizeOf(context).width < 600;
@@ -910,7 +923,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
     return CallbackShortcuts(
       bindings: {
         // Elsewhere Tab moves the focus, as it does.
-        if (picked == 'new' || picked == 'terminal')
+        if (_hasChoice(picked))
           const SingleActivator(LogicalKeyboardKey.tab): () =>
               _nextProject(terminal: picked == 'terminal'),
         const SingleActivator(LogicalKeyboardKey.arrowDown): () => _move(1),
@@ -943,6 +956,9 @@ class _AgentLauncherState extends State<AgentLauncher> {
                 focusedBorder: InputBorder.none,
                 filled: false,
                 isDense: true,
+                suffixText: !narrow && _hasChoice(picked)
+                    ? 'Tab · project'
+                    : null,
                 prefixIcon: Icon(
                   _typed.isEmpty || _sessionsOnly ? Icons.search : Icons.add,
                   size: 20,
@@ -1307,19 +1323,32 @@ class _AgentLauncherState extends State<AgentLauncher> {
       );
     }
     final at = _at(items);
+    // With nothing typed, a heading parts what starts from what is there.
+    final recent = _typed.isNotEmpty || _sessionsOnly
+        ? -1
+        : items.indexWhere((it) => it.id.contains('-'));
     return ListView(
       shrinkWrap: true,
       padding: const EdgeInsets.symmetric(horizontal: 10),
       children: [
-        for (final (i, it) in items.indexed)
+        for (final (i, it) in items.indexed) ...[
+          if (i == recent)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(12, 8, 12, 4),
+              child: TuiText(
+                'Recent agents and sessions',
+                size: 11,
+                tone: TuiTextTone.muted,
+              ),
+            ),
           _LauncherRow(
             key: ValueKey('launcher-row-$i'),
             selected: i == at,
             item: it,
             onTap: () => _run(i),
-            twoLines: MediaQuery.sizeOf(context).width < 600,
-            choice: _rowProject(it.id),
+            choice: _rowProject(it.id, picked: i == at),
           ),
+        ],
       ],
     );
   }
@@ -1335,6 +1364,7 @@ class _Chip<T> extends StatelessWidget {
     this.icon,
     this.tip,
     this.overridden = false,
+    this.framed = false,
     this.options = const [],
     this.onPicked,
     this.onTap,
@@ -1346,6 +1376,9 @@ class _Chip<T> extends StatelessWidget {
 
   /// Set for this agent, or on: drawn in the accent.
   final bool overridden;
+
+  /// The accent round it alone, as on the launcher's picked row.
+  final bool framed;
   final List<(T, String)> options;
   final void Function(T)? onPicked;
   final VoidCallback? onTap;
@@ -1358,7 +1391,7 @@ class _Chip<T> extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: overridden ? p.accent : p.border),
+        border: Border.all(color: overridden || framed ? p.accent : p.border),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -1457,18 +1490,14 @@ class _LauncherRow extends StatelessWidget {
     required this.selected,
     required this.item,
     required this.onTap,
-    this.twoLines = false,
     this.choice,
   });
   final bool selected;
   final _Item item;
   final VoidCallback onTap;
 
-  /// The row's own choice, at its end instead of the detail.
+  /// The row's own choice, at its end instead of what it does.
   final Widget? choice;
-
-  /// A phone: what the row does and where it is go under its title.
-  final bool twoLines;
 
   @override
   Widget build(BuildContext context) {
@@ -1489,10 +1518,6 @@ class _LauncherRow extends StatelessWidget {
         fontWeight: bold ? FontWeight.w600 : null,
       ),
     );
-    final said = [
-      item.action,
-      if (item.detail.isNotEmpty) item.detail,
-    ].join(' · ');
     return InkWell(
       key: ValueKey('launcher-${item.id}'),
       onTap: onTap,
@@ -1507,40 +1532,23 @@ class _LauncherRow extends StatelessWidget {
           children: [
             Icon(item.icon, size: 16, color: selected ? p.accent : p.muted),
             const SizedBox(width: 10),
-            if (twoLines)
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    line(item.title, bold: true),
-                    line(said, color: p.muted, size: 11),
-                  ],
-                ),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  line(item.title, bold: true),
+                  line(item.detail, color: p.muted, size: 11),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            if (choice case final choice?)
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 180),
+                child: choice,
               )
-            else ...[
-              Expanded(
-                flex: 3,
-                child: Row(
-                  children: [
-                    Flexible(flex: 2, child: line(item.title, bold: true)),
-                    line(' — ', color: p.muted),
-                    Flexible(child: line(item.action, color: p.muted)),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                flex: 2,
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: choice ?? line(item.detail, color: p.muted, size: 11),
-                ),
-              ),
-            ],
-            if (twoLines && choice != null) ...[
-              const SizedBox(width: 8),
-              choice!,
-            ],
+            else
+              line(item.action, color: p.muted, size: 11),
           ],
         ),
       ),

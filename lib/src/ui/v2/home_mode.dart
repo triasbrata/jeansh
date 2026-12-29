@@ -341,7 +341,7 @@ class HomeMode extends StatelessWidget {
             );
           }
         },
-        label: 'New agent',
+        label: 'Agent',
         leading: const Icon(Icons.auto_awesome, size: 14),
         shortcut: !isDesktop
             ? null
@@ -350,13 +350,13 @@ class HomeMode extends StatelessWidget {
             : 'Ctrl+T',
         logName: 'New agent',
       ),
-      _action('New terminal', Icons.terminal, () {
+      _action('Terminal', Icons.terminal, () {
         // With no workspace there is the host's plain shell.
         ws == null ? onOpenTerminal?.call(host.id) : onNewTerminal?.call(host);
       }, logName: 'New terminal'),
       if (database != null)
         _action(
-          'Open database',
+          'Database',
           Icons.storage_outlined,
           () => unawaited(database.pickDatabase(row, sheet: phone)),
           logName: 'Open database',
@@ -811,41 +811,49 @@ class HomeMode extends StatelessWidget {
     TerminalTab terminal,
     List<ShellTab> attached,
   ) {
-    void move(String to) =>
-        unawaited(store.moveTerminal(context, terminal, to));
+    TuiMenuItem<VoidCallback> to(String id, String label, String logName) =>
+        TuiMenuItem(
+          value: () => unawaited(store.moveTerminal(context, terminal, id)),
+          label: label,
+          leading: const Icon(Icons.folder_outlined, size: 14),
+          checked: id == (project?.id ?? ''),
+          logName: logName,
+        );
     void projects() => unawaited(
       showModeActions(
         context,
         at,
         [
+          to('', 'No project', 'Move terminal to no project'),
           for (final p in store.projects)
-            TuiMenuItem(
-              value: () => move(p.id),
-              label: p.name,
-              checked: p.id == project?.id,
-              logName: 'Move terminal to project',
-            ),
-          TuiMenuItem(
-            value: () => move(''),
-            label: 'No project',
-            checked: project == null,
-            logName: 'Move terminal to no project',
-          ),
+            to(p.id, p.name, 'Move terminal to project'),
         ],
         sheet: phone,
         title: 'Move to project',
       ),
     );
     final tab = attached.firstOrNull;
+    final held = tab == null
+        ? const <TuiMenuEntry<VoidCallback>>[]
+        : tabMenuEntries(_tabMenu(context, tab));
+    // Where to list it goes above the tab's record and its ✕.
+    var split = held.indexWhere(
+      (e) =>
+          e is TuiMenuItem<VoidCallback> &&
+          (e.label == 'Pane record' || e.label == 'Close tab'),
+    );
+    if (split < 0) split = held.length;
     unawaited(
       showModeActions(
         context,
         at,
         [
-          _action(
-            'Move to project',
-            Icons.drive_file_move_outline,
-            projects,
+          ...held.take(split),
+          TuiMenuItem(
+            value: projects,
+            label: 'Move to project',
+            shortcut: '›',
+            leading: const Icon(Icons.folder_outlined, size: 14),
             logName: 'Move terminal',
           ),
           if (project == null)
@@ -856,10 +864,8 @@ class HomeMode extends StatelessWidget {
               logName: 'Close terminal',
               destructive: true,
             ),
-          if (tab != null) ...[
-            const TuiMenuDivider(),
-            ...tabMenuEntries(_tabMenu(context, tab)),
-          ],
+          if (split < held.length) const TuiMenuDivider(),
+          ...held.skip(split),
         ],
         sheet: phone,
         title: terminal.label,

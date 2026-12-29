@@ -424,20 +424,20 @@ void main() {
       await _tap(tester, find.text(item).last);
     }
 
-    await pick('New agent');
+    await pick('Agent');
     expect(rig.opened.last.project, 'docs');
     expect(rig.opened.last.newAgent, isTrue);
 
     await _tap(tester, _row('All projects'));
-    await pick('New agent');
+    await pick('Agent');
     expect(rig.opened.last.project, 'api', reason: 'the default');
     final sessions = [...rig.box.tmux];
-    await pick('New terminal');
+    await pick('Terminal');
     expect(rig.newTerminals, ['mine']);
     expect(rig.box.tmux, sessions, reason: 'of no project: the app makes it');
     expect(rig.home.allProjects, isTrue);
 
-    await pick('Open database');
+    await pick('Database');
     expect(find.text('notes · sqlite'), findsWidgets);
     await _tap(tester, find.text('stats · redis').last);
     expect(rig.sessions.activeDb?.db.id, 'stats');
