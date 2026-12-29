@@ -11,9 +11,9 @@ import '../termul/tui_side_panel.dart';
 import '../termul/tui_tabs.dart';
 import '../termul/tui_tooltip.dart';
 
-enum RightPanelTab { files, git }
+enum RightPanelTab { files, git, agent }
 
-/// The window's panel of Files and Git: whether it is open, the tab showing
+/// The window's panel of Files, Git and Agent: whether it is open, the tab showing
 /// and its width, all kept between runs.
 ///
 /// Where the card has no room for both, it opens over the card, and only when
@@ -26,6 +26,9 @@ class RightPanelController extends ChangeNotifier {
 
   static const openKey = 'sshbox.v2.panel.open';
   static const tabKey = 'sshbox.v2.panel.tab';
+
+  /// The last of Files and Git picked, for where there is no agent to show.
+  static const lastKey = 'sshbox.v2.panel.last';
   static const widthKey = 'sshbox.v2.panel.width';
 
   static const firstWidth = 336.0;
@@ -48,7 +51,15 @@ class RightPanelController extends ChangeNotifier {
   bool _disposed = false;
 
   RightPanelTab _tab = RightPanelTab.files;
+  RightPanelTab _last = RightPanelTab.files;
+
+  /// The tab picked.
   RightPanelTab get tab => _tab;
+
+  /// The tab to show: Agent is picked and there is no [agent] on screen, so
+  /// the last of Files and Git stands in.
+  RightPanelTab tabFor({required bool agent}) =>
+      _tab == RightPanelTab.agent && !agent ? _last : _tab;
 
   /// The panel stands over the card, not beside it.
   bool get over => _fits == false && _over;
@@ -73,6 +84,8 @@ class RightPanelController extends ChangeNotifier {
     _tab =
         RightPanelTab.values.asNameMap()[prefs.getString(tabKey)] ??
         RightPanelTab.files;
+    final last = RightPanelTab.values.asNameMap()[prefs.getString(lastKey)];
+    _last = _tab == RightPanelTab.agent ? last ?? RightPanelTab.files : _tab;
     _width = math.max(minWidth, prefs.getDouble(widthKey) ?? firstWidth);
     _agentAway();
     notifyListeners();
@@ -99,12 +112,17 @@ class RightPanelController extends ChangeNotifier {
 
   /// Opens the panel on [tab].
   void show(RightPanelTab tab) {
-    _tab = tab;
+    _pick(tab);
     _setOpen(true);
   }
 
-  void select(RightPanelTab tab) {
+  void _pick(RightPanelTab tab) {
     _tab = tab;
+    if (tab != RightPanelTab.agent) _last = tab;
+  }
+
+  void select(RightPanelTab tab) {
+    _pick(tab);
     notifyListeners();
     unawaited(_save());
   }
@@ -140,6 +158,7 @@ class RightPanelController extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(openKey, _docked);
     await prefs.setString(tabKey, _tab.name);
+    await prefs.setString(lastKey, _last.name);
     await prefs.setDouble(widthKey, _width);
   }
 
@@ -209,7 +228,8 @@ class RightPanelFrame extends StatelessWidget {
   );
 }
 
-/// What the panel holds: its tabs, and under them Files and Git. Git is built
+/// What the panel holds: its tabs, and under them Files, Git and, with an agent
+/// on screen, [agent]. Git is built
 /// from the start, to count its changes, and Files from when it first shows,
 /// so that it reads nothing unasked; neither loses its place to the other.
 class RightPanel extends StatefulWidget {
@@ -220,6 +240,7 @@ class RightPanel extends StatefulWidget {
     required this.onTab,
     required this.files,
     required this.git,
+    this.agent,
   });
 
   static const panelKey = ValueKey('right-panel');
@@ -231,6 +252,9 @@ class RightPanel extends StatefulWidget {
   final ValueChanged<RightPanelTab> onTab;
   final Widget files;
   final Widget git;
+
+  /// Null leaves the Agent tab out; [tab] is never Agent then.
+  final Widget? agent;
 
   @override
   State<RightPanel> createState() => _RightPanelState();
@@ -252,6 +276,8 @@ class _RightPanelState extends State<RightPanel> {
             tabs: [
               (label: 'Files', icon: Icons.folder_outlined, count: 0),
               (label: 'Git', icon: Icons.account_tree_outlined, count: changed),
+              if (widget.agent != null)
+                (label: 'Agent', icon: Icons.auto_awesome, count: 0),
             ],
             index: widget.tab.index,
             onChanged: (i) => widget.onTab(RightPanelTab.values[i]),
@@ -264,6 +290,8 @@ class _RightPanelState extends State<RightPanel> {
               if (_filesShown |= widget.tab == RightPanelTab.files)
                 _page(RightPanelTab.files, widget.files),
               _page(RightPanelTab.git, widget.git),
+              if (widget.agent case final agent?)
+                _page(RightPanelTab.agent, agent),
             ],
           ),
         ),

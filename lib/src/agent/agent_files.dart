@@ -31,6 +31,39 @@ int _lines(String s) {
   return s.endsWith('\n') ? n : n + 1;
 }
 
+/// The agent's own [edits] to [path], as `git diff` prints a file's: a hunk an
+/// edit. An edit does not say where in the file it was, so each hunk counts
+/// its lines from where the one before ended.
+String editsDiff(String path, List<FileEdit> edits) {
+  List<String> split(String s) => s.isEmpty
+      ? const []
+      : (s.endsWith('\n') ? s.substring(0, s.length - 1) : s).split('\n');
+  final out = StringBuffer(
+    'diff --git a/$path b/$path\n--- a/$path\n+++ b/$path\n',
+  );
+  var old = 1;
+  var now = 1;
+  for (final (i, e) in edits.indexed) {
+    final before = split(e.before);
+    final after = split(e.after);
+    // An empty side is named for the line before it, as git does.
+    out.writeln(
+      '@@ -${before.isEmpty ? old - 1 : old},${before.length} '
+      '+${after.isEmpty ? now - 1 : now},${after.length} @@ '
+      'Change ${i + 1} of ${edits.length}',
+    );
+    for (final line in before) {
+      out.writeln('-$line');
+    }
+    for (final line in after) {
+      out.writeln('+$line');
+    }
+    old += before.length;
+    now += after.length;
+  }
+  return '$out';
+}
+
 /// A path as the host will read it: kept as it is when absolute or `~`,
 /// otherwise taken from [root], with `.` and `..` folded.
 String resolveAgentPath(String path, String root) {
