@@ -452,12 +452,13 @@ void main() {
     await pump(390, 1);
     // A scaled chip would draw the line lower than its own height.
     final word = find.text(name);
-    expect(
-      tester.getRect(word).height,
-      tester.renderObject<RenderBox>(word).size.height,
-    );
-    expect(tester.getRect(word).height, greaterThanOrEqualTo(12));
-    expect(tester.getRect(word).width, lessThan(390));
+    final box = tester.renderObject<RenderBox>(word);
+    final drawn =
+        box.localToGlobal(box.size.bottomRight(Offset.zero)) -
+        box.localToGlobal(Offset.zero);
+    expect(drawn.dy, moreOrLessEquals(box.size.height, epsilon: .01));
+    expect(drawn.dx, lessThan(390));
+    expect(drawn.dx, greaterThan(40));
     expect(tester.widget<Text>(word).overflow, TextOverflow.ellipsis);
     expect(
       find.byWidgetPredicate(
