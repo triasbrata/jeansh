@@ -19,6 +19,7 @@ import '../../data/secret_store.dart';
 import '../../models/host_profile.dart';
 import '../../models/profile.dart' show defaultProfileId;
 import '../../session/terminal_session.dart';
+import '../../sync/moved_gate.dart';
 import '../../telemetry/app_log.dart';
 import '../db_session.dart';
 import '../wire.dart' show DbException;
@@ -155,7 +156,7 @@ class AdeDatabases extends ChangeNotifier {
   /// [db]'s session, opened once and again after it was edited or lost. What
   /// opening said stays here: it may name an address, and the answer goes to
   /// Anthropic.
-  Future<DbSession> session(DbConnection db) async {
+  Future<DbSession> session(DbConnection db, {bool asked = false}) async {
     final saved = jsonEncode(db.toJson());
     final held = _sessions[db.id];
     if (held != null) {
@@ -170,6 +171,9 @@ class AdeDatabases extends ChangeNotifier {
     }
     final DbSession opened;
     try {
+      // A query of an agent's own is nobody opening the database: it is
+      // refused rather than asked about.
+      await movedGate.checkDatabase(secrets, db, quiet: !asked);
       opened = await dial(db);
     } catch (error) {
       appLog.add('agent database: could not connect (${error.runtimeType})');
@@ -203,7 +207,7 @@ class AdeDatabases extends ChangeNotifier {
     if (unpinned.isNotEmpty) {
       for (final db in unpinned) {
         try {
-          await session(db);
+          await session(db, asked: true);
         } on DbException {
           // Not pinned, then; what was picked beside it still goes.
         }

@@ -157,7 +157,7 @@ Future<void> setUpDatabase(
     // A host never connected to has no key to tell the database by.
     if (ask) {
       try {
-        await databases.session(db);
+        await databases.session(db, asked: true);
       } on DbException catch (e) {
         if (context.mounted) showToast(context, e.message);
       }

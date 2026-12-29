@@ -19,6 +19,7 @@ import '../session/local_transport.dart';
 import '../session/port_forwards.dart';
 import '../session/session_log.dart';
 import '../session/session_manager.dart';
+import '../sync/moved_gate.dart';
 import '../update/updater.dart';
 import 'v2/home_list.dart' show agentStanding;
 import 'v2/home_store.dart';
@@ -274,6 +275,8 @@ class _HostsPageState extends State<HostsPage> {
       ..remove(SecretKeys.openSecret(host.id));
     final to = SecretKeys.allFor(copy.id)
       ..remove(SecretKeys.openSecret(copy.id));
+    // Ahead of the secrets, so none is ever on the copy without the question.
+    await movedGate.copy(host, copy);
     for (var i = 0; i < from.length; i++) {
       await widget.secrets.write(to[i], await widget.secrets.read(from[i]));
     }
