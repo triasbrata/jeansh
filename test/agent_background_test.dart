@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/agent/agent_background.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
+import 'package:sshbox/src/agent/sub_message.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
@@ -789,52 +790,59 @@ void main() {
           for (final e in run.entries)
             e is ChatToolRun ? '${e.name}:${e.result}' : (e as ChatSaid).text,
         ],
-        ['Bash:files', 'Agent:null', 'all done'],
+        // The live one, in none of the file's lines, is kept after them.
+        ['Bash:files', 'Agent:null', 'all done', 'live one'],
       );
       // The nested call it found is a sub-agent under this one.
       expect(chat.subAgentsOf('toolu_A').map((r) => r.toolUseId), ['toolu_N']);
-      // A shorter transcript than what is already on show is left.
+      // What the transcript does not have yet stays after what it has.
       for (var i = 0; i < 5; i++) {
         a.ev(_says('more $i', parent: 'toolu_A'));
       }
       await a.flush();
-      expect(await chat.loadSubAgentHistory('toolu_A'), isFalse);
-      expect(run.entries.length, 8);
+      expect(await chat.loadSubAgentHistory('toolu_A'), isTrue);
+      expect(run.entries.length, 9);
+      expect((run.entries.last as ChatSaid).text, 'more 4');
       // Unknown to the host, or not an id: nothing.
       expect(await chat.loadSubAgentHistory('toolu_zzz'), isFalse);
       expect(await chat.loadSubAgentHistory('a b'), isFalse);
       chat.dispose();
     });
 
-    test('a transcript that has what a sub-agent was told loses none of its '
-        'own for it', () async {
+    test('a transcript behind the live events loses none of them, and puts '
+        'what was said in its place', () async {
       final meta = '{"agentType":"general-purpose","toolUseId":"toolu_A"}';
+      Map<String, dynamic> told(String t) => {
+        'type': 'user',
+        'message': {'content': t},
+      };
+      var file = <String>[];
       final (chat, a, _) = await openWith(
         subs: (_) async => ['agent-a1\t$meta\t0\t9\t2026-12-21T08:42:19Z'],
-        // Behind the live events: three lines, but two of its own.
-        lines: (_, file) async => [
-          jsonEncode(_says('one')),
-          jsonEncode({
-            'type': 'user',
-            'message': {'content': 'only the tests'},
-          }),
-          jsonEncode(_says('two')),
-        ],
+        lines: (_, _) async => file,
       );
       a.ev(_started('ag1', 'toolu_A', 'outer', agent: true));
-      for (final t in ['one', 'two', 'three']) {
-        a.ev(_says(t, parent: 'toolu_A'));
-      }
-      await a.flush();
-      expect(await chat.loadSubAgentHistory('toolu_A'), isTrue);
       List<String> texts() => [
         for (final e in chat.subAgentRun('toolu_A')!.entries)
           (e as ChatSaid).text,
       ];
-      expect(texts(), ['one', 'only the tests', 'two', 'three']);
-      // Read again it is there once.
-      expect(await chat.loadSubAgentHistory('toolu_A'), isFalse);
-      expect(texts(), hasLength(4));
+      // Live holds the end alone, the file the start.
+      for (final t in ['C', 'D']) {
+        a.ev(_says(t, parent: 'toolu_A'));
+      }
+      await a.flush();
+      file = [
+        jsonEncode(told('do it')),
+        jsonEncode(_says('A')),
+        jsonEncode(told('only the tests')),
+        jsonEncode(_says('B')),
+        jsonEncode(_says('C')),
+      ];
+      expect(await chat.loadSubAgentHistory('toolu_A'), isTrue);
+      expect(texts(), ['A', 'only the tests', 'B', 'C', 'D']);
+      // Read again, it is all there once.
+      await chat.loadSubAgentHistory('toolu_A');
+      expect(texts(), ['A', 'only the tests', 'B', 'C', 'D']);
       chat.dispose();
     });
 
@@ -843,7 +851,7 @@ void main() {
       ChatSaid told(String t) => ChatSaid(t, mine: true);
       expect(
         [
-          for (final e in mergeTold(
+          for (final e in mergeSubHistory(
             [own('a'), own('b'), own('c')],
             [
               told('x'),
@@ -857,13 +865,28 @@ void main() {
           ))
             (e as ChatSaid).text,
         ],
-        ['x', 'a', 'y', 'z', 'b', 'c', 'end'],
+        ['x', 'a', 'y', 'z', 'b', 'c', 'gone', 'end'],
       );
+    });
+
+    test('one passed on and read is there once, whatever the line ends, and '
+        'a call that ended stays ended', () {
+      ChatToolRun call({String? result}) =>
+          ChatToolRun(id: 'c', name: 'Bash', input: {})..result = result;
+      final passed = ChatSaid('one\ntwo', mine: true)..unread = true;
+      final merged = mergeSubHistory(
+        [call(), ChatSaid('one\r\ntwo', mine: true)],
+        [call(result: 'ok'), passed],
+      );
+      expect(merged, hasLength(2));
+      expect((merged.first as ChatToolRun).result, 'ok');
+      expect((merged.last as ChatSaid).unread, isFalse);
     });
 
     test('a sub-agent is not told what Claude Code writes by itself', () {
       final run = SubAgentRun('toolu_A');
       for (final text in [
+        'the prompt',
         '<system-reminder>\nx</system-reminder>',
         '[Request interrupted by user]',
         'only the tests',
@@ -910,6 +933,12 @@ void main() {
     test('what the transcript says it was told, in both of Claude Code\'s '
         'shapes, without the wrapper', () {
       final run = SubAgentRun('toolu_A');
+      // With no call known, the first thing said to it is its prompt.
+      run.apply({
+        'type': 'user',
+        'message': {'content': 'the prompt'},
+      });
+      expect(run.entries, isEmpty);
       // Still running: an attachment, which jeansh-agent prints as a line.
       run.apply({
         'type': 'user',
@@ -937,6 +966,130 @@ void main() {
         [for (final e in run.entries) (e as ChatSaid).text],
         ['only the tests', 'now the docs\nand the changelog'],
       );
+    });
+
+    test('the end of an earlier run, read later from the transcript, ends '
+        'nothing that runs now', () async {
+      String notice(String at) => jsonEncode({
+        'type': 'user',
+        'timestamp': at,
+        'message': {
+          'role': 'user',
+          'content':
+              '<task-notification>\n<task-id>ag1</task-id>\n'
+              '<status>completed</status>\n<summary>first</summary>\n'
+              '</task-notification>',
+        },
+      });
+      // The present run started 2026-12-22 and more.
+      final now = {..._agentTask('ag1', 'outer'), 'start_time': 1797900000000};
+      for (final (at, running) in [
+        ('2026-12-21T00:00:00Z', true),
+        ('2027-01-05T00:00:00Z', false),
+      ]) {
+        final attach = _Attach();
+        final chat = AgentChat(
+          open: (_) async => attach.channel,
+          ws: 'w',
+          tab: 't',
+          device: 'd',
+          sessionId: 'sess-1',
+          history: (_) async => [notice(at)],
+        );
+        await chat.connect();
+        attach.relay('attached');
+        attach.relay('background', {
+          'tasks': [now],
+        });
+        attach.relay('gap', {'requested': 1, 'first_seq': 500});
+        attach.relay('live', {'upto': 600});
+        await attach.flush();
+        await attach.flush();
+        expect(chat.backgroundTasks.single.running, running, reason: at);
+        chat.dispose();
+      }
+    });
+
+    test(
+      'a message said mid-turn and never said to wait ends with the turn',
+      () async {
+        final (chat, a, _) = await openWith();
+        a.ev({'type': 'system', 'subtype': 'init'});
+        a.ev({
+          'relay': 'user',
+          'by': 'mac',
+          'message': {
+            'type': 'user',
+            'uuid': 'u1',
+            'message': {'role': 'user', 'content': 'first'},
+          },
+        });
+        a.ev({
+          'relay': 'user',
+          'by': 'mac',
+          'message': {
+            'type': 'user',
+            'uuid': 'u2',
+            'message': {'role': 'user', 'content': 'mid-turn'},
+          },
+        });
+        await a.flush();
+        List<bool> over() => [
+          for (final e in chat.entries.whereType<ChatSaid>())
+            if (e.mine) e.turnOver,
+        ];
+        expect(over(), [false, false]);
+        a.ev({'type': 'result', 'subtype': 'success'});
+        await a.flush();
+        expect(over(), [true, true]);
+        chat.dispose();
+      },
+    );
+
+    test('reopened mid-turn, what was read from the transcript is not proof '
+        'that it was lost', () async {
+      String said(String uuid, String words) => jsonEncode({
+        'type': 'user',
+        'uuid': uuid,
+        'message': {
+          'role': 'user',
+          'content': subMessageText('t1', 'Explore', words),
+        },
+      });
+      final attach = _Attach();
+      final chat = AgentChat(
+        open: (_) async => attach.channel,
+        ws: 'w',
+        tab: 't',
+        device: 'd',
+        sessionId: 'sess-1',
+        history: (_) async => [said('u1', 'long ago'), said('u2', 'just now')],
+      );
+      await chat.connect();
+      attach.relay('attached');
+      attach.relay('gap', {'requested': 1, 'first_seq': 500});
+      attach.relay('live', {'upto': 600});
+      attach.ev({'type': 'system', 'subtype': 'init'});
+      await attach.flush();
+      await attach.flush();
+      expect(chat.working, isTrue);
+      List<(SubRelayState, bool)> now() => [
+        for (final r in subRelays(chat.drawn, taskId: 't1'))
+          (r.state, r.waits(working: chat.working, running: false)),
+      ];
+      // The newest may be what it is on; the older one is only sent.
+      expect(now(), [
+        (SubRelayState.waiting, false),
+        (SubRelayState.waiting, true),
+      ]);
+      // A turn that ends now is proof.
+      attach.ev({'type': 'result', 'subtype': 'success'});
+      await attach.flush();
+      expect(now(), [
+        (SubRelayState.notPassed, false),
+        (SubRelayState.notPassed, false),
+      ]);
+      chat.dispose();
     });
 
     test('a sub-agent started again under its first call runs again', () {

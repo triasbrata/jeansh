@@ -11628,13 +11628,14 @@ touch '${done.path}'
         _textHas('sub echo: only the tests'),
         'the sub-agent’s reply',
       );
-      // Its words once, and neither waiting nor lost.
-      await adeWait(
+      // It waits until the transcript has them; then its words once, neither
+      // waiting nor lost.
+      await _until(
         tester,
-        find.text('only the tests'),
+        () => find.text('Waiting').evaluate().isEmpty,
         'the words as the sub-agent has them',
       );
-      expect(find.text('Waiting'), findsNothing);
+      expect(find.text('only the tests'), findsOneWidget);
       expect(find.text('Not passed on'), findsNothing);
       expect(_textHas('jeansh-to-sub-agent'), findsNothing);
     },

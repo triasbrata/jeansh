@@ -5,8 +5,6 @@
 /// draws it as one short row and never as that text.
 library;
 
-import 'dart:convert';
-
 import '../chat/claude_chat.dart';
 import 'agent_background.dart';
 import 'agent_chat.dart';
@@ -87,19 +85,36 @@ class SubRelay {
   /// What the main agent's SendMessage really said, once it was passed on.
   String? sent;
   SubRelayState state = SubRelayState.waiting;
+
+  /// The agent may be on it now: read from the transcript, only the newest
+  /// message can be.
+  bool current = true;
+
+  /// Whether to say it waits: only while someone is on it, the main agent with
+  /// it or a running sub-agent that has not read it.
+  bool waits({required bool working, required bool running}) => switch (state) {
+    SubRelayState.passed => running,
+    SubRelayState.waiting =>
+      entry.delivery == Delivery.queued || working && current,
+    SubRelayState.notPassed => false,
+  };
 }
 
 /// The messages for the task [taskId] in [entries], oldest first. One is passed
-/// by a SendMessage to the task after it. It is not passed once the turn that
-/// took it up has ended without one ([ChatSaid.turnOver]).
+/// by a SendMessage to the task after it. It is not passed only on proof: a
+/// SendMessage that says so, or a turn known to have ended with none
+/// ([ChatSaid.turnOver]). Without either it waits, or nothing is known.
 List<SubRelay> subRelays(
   Iterable<ChatEntry> entries, {
   required String taskId,
 }) {
   final all = <SubRelay>[];
   final open = <SubRelay>[];
+  final refused = <SubRelay>{};
+  ChatSaid? newest;
   for (final e in entries) {
     if (e is ChatSaid && e.mine) {
+      newest = e;
       final m = parseSubMessage(e.text);
       if (m == null || m.taskId != taskId) continue;
       final relay = SubRelay(e, m.words);
@@ -112,18 +127,22 @@ List<SubRelay> subRelays(
     } else if (e is ChatToolRun &&
         e.name == 'SendMessage' &&
         e.input['to'] == taskId &&
-        !e.failed &&
-        !_undelivered(e.result) &&
         open.isNotEmpty) {
-      // By its words first. A reworded one is the oldest of this turn, or
+      // By its words first. A reworded one is the oldest still tried for, or
       // else the newest.
       final said = '${e.input['message']}';
       final relay =
           open
               .where((r) => normalTold(r.words) == normalTold(said))
               .firstOrNull ??
-          open.where((r) => !r.entry.turnOver).firstOrNull ??
+          open
+              .where((r) => !r.entry.turnOver && !refused.contains(r))
+              .firstOrNull ??
           open.last;
+      if (e.failed || undelivered(e)) {
+        refused.add(relay);
+        continue;
+      }
       relay
         ..state = SubRelayState.passed
         ..sent = said;
@@ -131,27 +150,15 @@ List<SubRelay> subRelays(
     }
   }
   for (final r in open) {
-    if (r.entry.turnOver) r.state = SubRelayState.notPassed;
+    if (r.entry.turnOver || refused.contains(r)) {
+      r.state = SubRelayState.notPassed;
+    }
+  }
+  for (final r in all) {
+    r.current = !r.entry.past || identical(r.entry, newest);
   }
   return all;
 }
-
-/// A SendMessage result that says the message did not arrive.
-bool _undelivered(String? result) {
-  final text = result?.trim() ?? '';
-  if (!text.startsWith('{')) return false;
-  try {
-    final v = jsonDecode(text);
-    return v is Map && v['success'] == false;
-  } on FormatException {
-    return false;
-  }
-}
-
-/// [text] as both sides of a message are compared: line ends and control
-/// characters are not the same on every way it travels.
-String normalTold(String text) =>
-    stripControls(text.replaceAll('\r\n', '\n')).trim();
 
 /// Which of [relays] each of the sub-agent's own [told] messages is: the words
 /// stand on lines of their own in it, whatever Claude Code puts around them.

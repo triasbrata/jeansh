@@ -82,11 +82,13 @@ void main() {
       expect(states([mine('a', delivery: Delivery.failed)]), [lost]);
     });
 
-    test('a result that says it did not arrive is not a pass', () {
+    test('a result that says it did not arrive is proof at once', () {
       const refused = '{"success":false,"message":"No agent named t1"}';
-      expect(states([mine('a'), send('a', result: refused)]), [waiting]);
-      expect(states([mine('a', over: true), send('a', result: refused)]), [
-        lost,
+      expect(states([mine('a'), send('a', result: refused)]), [lost]);
+      expect(states([mine('a'), send('a', failed: true)]), [lost]);
+      // Unless it is passed on after all.
+      expect(states([mine('a'), send('a', result: refused), send('a')]), [
+        passed,
       ]);
       expect(states([mine('a'), send('a', result: '{"success":true}')]), [
         passed,
@@ -99,6 +101,21 @@ void main() {
         waiting,
         waiting,
       ]);
+    });
+
+    test('it says it waits only while someone is on it', () {
+      SubRelay one(SubRelayState state, {Delivery? delivery}) =>
+          SubRelay(ChatSaid('x', mine: true)..delivery = delivery, 'x')
+            ..state = state;
+      bool waits(SubRelay r, {bool working = false, bool running = false}) =>
+          r.waits(working: working, running: running);
+      expect(waits(one(waiting), running: true), isFalse);
+      expect(waits(one(waiting), working: true), isTrue);
+      expect(waits(one(waiting, delivery: Delivery.queued)), isTrue);
+      expect(waits(one(waiting)..current = false, working: true), isFalse);
+      expect(waits(one(passed), working: true), isFalse);
+      expect(waits(one(passed), running: true), isTrue);
+      expect(waits(one(lost), working: true, running: true), isFalse);
     });
 
     test('two at once are each passed by their own words', () {

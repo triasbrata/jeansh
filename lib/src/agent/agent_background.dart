@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../chat/claude_chat.dart';
 
 /// Background work in an Agent mode conversation: shells started with
@@ -100,6 +102,12 @@ class BackgroundTask {
   bool get running => status == BgStatus.running;
   bool get isSubAgent => kind == BgKind.agent;
 
+  /// [at] is when a run of it started: the latest is the present one.
+  void since(DateTime? at) {
+    final was = startedAt;
+    if (at != null && (was == null || at.isAfter(was))) startedAt = at;
+  }
+
   /// It runs again, whatever it had ended as.
   void runAgain() {
     status = BgStatus.running;
@@ -129,32 +137,66 @@ class BackgroundTask {
 String stripControls(String s) =>
     s.replaceAll(RegExp(r'[\x00-\x08\x0b-\x1f\x7f-\x9f]'), '');
 
-/// [base] with what [other] knows the sub-agent was told and it does not, each
-/// after the last of the sub-agent's own entries that came before it in
-/// [other].
-List<ChatEntry> mergeTold(List<ChatEntry> base, List<ChatEntry> other) {
+/// [text] as both sides of a message to a sub-agent are compared: line ends and
+/// control characters are not the same on every way it travels.
+String normalTold(String text) =>
+    stripControls(text.replaceAll('\r\n', '\n')).trim();
+
+/// A SendMessage whose result says the message did not arrive.
+bool undelivered(ChatToolRun run) {
+  final text = (run.rawResult ?? run.result)?.trim() ?? '';
+  if (!text.startsWith('{')) return false;
+  try {
+    final v = jsonDecode(text);
+    return v is Map && v['success'] == false;
+  } on FormatException {
+    return false;
+  }
+}
+
+/// A sub-agent's conversation as its transcript was [read], with what only the
+/// [live] events have: those after the last one both have, and what it was told
+/// that the transcript lacks, each after the last of its own that came before.
+List<ChatEntry> mergeSubHistory(List<ChatEntry> read, List<ChatEntry> live) {
   bool told(ChatEntry e) => e is ChatSaid && e.mine;
   bool same(ChatEntry a, ChatEntry b) => a is ChatToolRun && b is ChatToolRun
       ? a.id == b.id
       : a is ChatSaid && b is ChatSaid && a.mine == b.mine && a.text == b.text;
-  final out = [...base];
+  // A call that ended since the file was written keeps its result.
+  final ended = {
+    for (final e in live.whereType<ChatToolRun>())
+      if (e.done) e.id: e,
+  };
+  final out = [
+    for (final e in read)
+      if (e is ChatToolRun && !e.done) ended[e.id] ?? e else e,
+  ];
+  var last = live.length - 1;
+  while (last >= 0 &&
+      (told(live[last]) || !read.any((r) => same(r, live[last])))) {
+    last--;
+  }
+  out.addAll([
+    for (final e in live.skip(last + 1))
+      if (!told(e)) e,
+  ]);
   final have = [
-    for (final e in base)
-      if (told(e)) (e as ChatSaid).text,
+    for (final e in out)
+      if (told(e)) normalTold((e as ChatSaid).text),
   ];
   ChatEntry? before;
   // Where the last one went, so two after one entry keep their order.
   var from = 0;
-  for (final e in other) {
+  for (final e in live) {
     if (!told(e)) {
       before = e;
       continue;
     }
-    if (have.remove((e as ChatSaid).text)) continue;
-    final last = before;
-    var at = last == null ? 0 : out.indexWhere((b) => same(b, last)) + 1;
+    if (have.remove(normalTold((e as ChatSaid).text))) continue;
+    final after = before;
+    var at = after == null ? 0 : out.indexWhere((o) => same(o, after)) + 1;
     // Its place is not held: at the end.
-    if (last != null && at == 0) at = out.length;
+    if (after != null && at == 0) at = out.length;
     if (at < from) at = from;
     out.insert(at, e);
     from = at + 1;
@@ -297,7 +339,7 @@ class BackgroundTasks {
     if (parent != null) t.parentTaskId = parent;
     if (ev['owned_by_subagent'] == true) t.ownedBySubagent = true;
     if (ev['is_backgrounded'] == false) t.foreground = true;
-    t.startedAt ??= _ms(ev['start_time']);
+    t.since(_ms(ev['start_time']));
   }
 
   static void _name(BackgroundTask t, Map<String, dynamic> ev) {
@@ -314,7 +356,7 @@ class BackgroundTasks {
     _fill(t, ev);
     _name(t, ev);
     final written = ev['written_at'];
-    if (written is String) t.startedAt ??= DateTime.tryParse(written);
+    if (written is String) t.since(DateTime.tryParse(written));
     // A task started again under one id is running again.
     if (!t.running && t.endedAt == null) t.status = BgStatus.running;
   }
@@ -552,6 +594,14 @@ class SubAgentRun {
     r'(?:Address this before|After) completing your current task[^\n]*$',
   );
 
+  bool _prompted = false;
+
+  /// A message the main agent passed to it, at once, where it was passed on.
+  void tell(String words) {
+    entries.add(ChatSaid(stripControls(words), mine: true)..unread = true);
+    _cap();
+  }
+
   /// Keeps what it was told after its prompt, as a message passed on to it;
   /// true when there is such a text.
   bool _told(Object? content) {
@@ -565,20 +615,29 @@ class SubAgentRun {
       _ => '',
     }.trim();
     final text = _wrapped.firstMatch(said)?[1] ?? said;
-    final prompt = '${call?.input['prompt']}'.trim();
-    if (text.isEmpty ||
-        text == prompt ||
-        (entries.isEmpty && prompt.isNotEmpty && text.contains(prompt)) ||
-        _notTold.any(text.startsWith)) {
+    final asked = call?.input['prompt'];
+    final prompt = asked is String ? asked.trim() : '';
+    if (text.isEmpty || _notTold.any(text.startsWith)) return false;
+    // With no call known, the first thing said to it is its prompt all the
+    // same.
+    if (prompt.isEmpty && entries.isEmpty && !_prompted) {
+      _prompted = true;
       return false;
     }
+    if (text == prompt ||
+        (entries.isEmpty && prompt.isNotEmpty && text.contains(prompt))) {
+      return false;
+    }
+    // The one shown where it was passed on gives way to where it was read.
+    final shown = entries.indexWhere(
+      (e) =>
+          e is ChatSaid && e.unread && normalTold(e.text) == normalTold(text),
+    );
+    if (shown >= 0) entries.removeAt(shown);
     entries.add(ChatSaid(stripControls(text), mine: true));
     _cap();
     return true;
   }
-
-  /// How many of [entries] are its own, not what it was told.
-  int get ownCount => entries.where((e) => e is! ChatSaid || !e.mine).length;
 
   void _cap() {
     if (entries.length > maxEntries) {
