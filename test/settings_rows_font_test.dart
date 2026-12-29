@@ -5,6 +5,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/ui/settings_index.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/settings_rows.dart';
 import 'package:sshbox/src/ui/tab_order.dart';
@@ -30,6 +31,8 @@ Finder _text(String text) => find.text(text, findRichText: true);
 
 Finder _in(Type type, String text) =>
     find.descendant(of: find.byType(type), matching: _text(text));
+
+bool _wide(Widget w) => w is SizedBox && w.width == 1000;
 
 /// [home] under the app's theme, rebuilt as the app is when the UI font
 /// changes.
@@ -84,6 +87,73 @@ void main() {
       expect(_families(tester, _in(SelectBox, 'Block')), {family});
     });
   }
+
+  // The test font is as wide as it is tall, so the widths here are exact.
+  testWidgets('a wide control gives way so that the name stays on one line, '
+      'where half the row is still its own', (tester) async {
+    Future<(double, double)> widths(String title) async {
+      await _open(
+        tester,
+        Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 500,
+              child: SettingRow(
+                title: title,
+                controlShare: 0.72,
+                control: const SizedBox(width: 1000, height: 10),
+              ),
+            ),
+          ),
+        ),
+      );
+      return (
+        tester.getSize(_text(title)).height,
+        tester.getSize(find.byWidgetPredicate(_wide)).width,
+      );
+    }
+
+    final (short, beside) = await widths('Ten letter');
+    expect(short, lessThan(30), reason: 'one line');
+    expect(beside, inInclusiveRange(250, 359));
+
+    // No room for it even so: the control keeps its share.
+    final (long, share) = await widths('A name far too long to fit');
+    expect(long, greaterThan(30), reason: 'wraps');
+    expect(share, 360);
+  });
+
+  testWidgets('on a phone the control gives way for the line under the name '
+      'too, on a wide page only for the name', (tester) async {
+    Future<double> width({required bool wide}) async {
+      await _open(
+        tester,
+        Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 524,
+              child: SettingsScope(
+                anchors: SettingsAnchors(),
+                wide: wide,
+                child: const SettingRow(
+                  title: 'Ten letter',
+                  subtitle: 'Eighteen letters!!',
+                  control: SizedBox(width: 1000, height: 10),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      return tester.getSize(find.byWidgetPredicate(_wide)).width;
+    }
+
+    // A phone's row is a card, 12 narrower on each side.
+    expect(await width(wide: false), lessThan(280));
+    expect(tester.getSize(_text('Eighteen letters!!')).height, lessThan(30));
+    // The share, 0.6 of the row.
+    expect(await width(wide: true), closeTo(524 * 0.6, .01));
+  });
 
   testWidgets('a font picker still draws each font\'s name in that font', (
     tester,
