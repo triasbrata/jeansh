@@ -30,7 +30,30 @@ class AgentComposer extends StatelessWidget {
     this.middle,
     required this.end,
     this.boxKey,
-  });
+  }) : strip = true;
+
+  /// Words alone, as for a sub-agent: no place above the box, and nothing in
+  /// it but the [field] and [end].
+  const AgentComposer.text({
+    super.key,
+    required this.field,
+    required this.focus,
+    required this.end,
+  }) : strip = false,
+       folder = '',
+       folderPath = '',
+       machine = '',
+       places = null,
+       ring = null,
+       attachments = const SizedBox.shrink(),
+       lead = const [],
+       mode = null,
+       model = const SizedBox.shrink(),
+       middle = null,
+       boxKey = null;
+
+  /// Whether the folder, machine and ring are above the box.
+  final bool strip;
 
   final String folder;
   final String folderPath;
@@ -79,42 +102,44 @@ class AgentComposer extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          child: Row(
-            children: [
-              // Said, not chosen: no chevron, no frame, nothing to press.
-              Expanded(
-                child:
-                    places ??
-                    Row(
-                      children: [
-                        Flexible(
-                          child: _Place(
-                            key: const ValueKey('composer-folder'),
-                            icon: Icons.folder_outlined,
-                            name: folder,
-                            tip: '$folderPath\n$composerPlaceNote',
+        if (strip) ...[
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Row(
+              children: [
+                // Said, not chosen: no chevron, no frame, nothing to press.
+                Expanded(
+                  child:
+                      places ??
+                      Row(
+                        children: [
+                          Flexible(
+                            child: _Place(
+                              key: const ValueKey('composer-folder'),
+                              icon: Icons.folder_outlined,
+                              name: folder,
+                              tip: '$folderPath\n$composerPlaceNote',
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 16),
-                        Flexible(
-                          child: _Place(
-                            key: const ValueKey('composer-machine'),
-                            icon: Icons.dns_outlined,
-                            name: machine,
-                            tip: composerPlaceNote,
+                          const SizedBox(width: 16),
+                          Flexible(
+                            child: _Place(
+                              key: const ValueKey('composer-machine'),
+                              icon: Icons.dns_outlined,
+                              name: machine,
+                              tip: composerPlaceNote,
+                            ),
                           ),
-                        ),
-                      ],
-                    ),
-              ),
-              const SizedBox(width: gap),
-              ?ring,
-            ],
+                        ],
+                      ),
+                ),
+                const SizedBox(width: gap),
+                ?ring,
+              ],
+            ),
           ),
-        ),
-        const SizedBox(height: 4),
+          const SizedBox(height: 4),
+        ],
         ListenableBuilder(
           key: boxKey,
           listenable: focus,

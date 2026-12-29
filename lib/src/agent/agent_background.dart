@@ -67,6 +67,16 @@ class BackgroundTask {
 
   /// Runs as part of the turn rather than in the background.
   bool foreground = false;
+
+  /// False where Claude said this sub-agent takes no SendMessage.
+  bool acceptsMessages = true;
+
+  /// The task of a workflow script, whose agents take none.
+  bool workflow = false;
+
+  /// The calls that started it again, as a SendMessage does an ended one;
+  /// [toolUseId] stays the first.
+  final Set<String> resumedBy = {};
   BgStatus status = BgStatus.running;
   DateTime? startedAt;
   DateTime? endedAt;
@@ -156,7 +166,7 @@ class BackgroundTasks {
 
   BackgroundTask? byToolUse(String toolUseId) {
     for (final t in _tasks.values) {
-      if (t.toolUseId == toolUseId) return t;
+      if (t.toolUseId == toolUseId || t.resumedBy.contains(toolUseId)) return t;
     }
     return null;
   }
@@ -236,7 +246,21 @@ class BackgroundTasks {
 
   void _fill(BackgroundTask t, Map<String, dynamic> ev) {
     final tool = _id(ev['tool_use_id']);
-    if (tool != null) t.toolUseId = tool;
+    if (tool != null) {
+      if (t.toolUseId == null) {
+        t.toolUseId = tool;
+      } else if (tool != t.toolUseId && t.isSubAgent) {
+        // Started again: it runs, whatever it had ended as.
+        if (t.resumedBy.add(tool)) {
+          t
+            ..status = BgStatus.running
+            ..endedAt = null
+            ..duration = null;
+        }
+      }
+    }
+    if (ev['accepts_messages'] == false) t.acceptsMessages = false;
+    if (ev['task_type'] == 'local_workflow') t.workflow = true;
     final desc = BackgroundTask.text(ev['description'], 300);
     if (desc.isNotEmpty) t.description = desc;
     final sub = BackgroundTask.text(ev['subagent_type'], 60);
@@ -456,8 +480,12 @@ class SubAgentRun {
       _cap();
       return changed;
     }
-    if (ev['type'] == 'user' && content is List) {
-      var changed = false;
+    if (ev['type'] == 'user') {
+      var changed =
+          ev['isMeta'] != true &&
+          ev['isCompactSummary'] != true &&
+          _told(content);
+      if (content is! List) return changed;
       for (final block in content) {
         if (block is! Map<String, dynamic> || block['type'] != 'tool_result') {
           continue;
@@ -472,6 +500,24 @@ class SubAgentRun {
       return changed;
     }
     return false;
+  }
+
+  /// Keeps what it was told after its prompt, as a message passed on to it;
+  /// true when there is such a text.
+  bool _told(Object? content) {
+    final text = switch (content) {
+      String s => s,
+      List l => [
+        for (final b in l)
+          if (b is Map && b['type'] == 'text' && b['text'] is String)
+            b['text'] as String,
+      ].join('\n'),
+      _ => '',
+    }.trim();
+    if (text.isEmpty || text == '${call?.input['prompt']}'.trim()) return false;
+    entries.add(ChatSaid(stripControls(text), mine: true));
+    _cap();
+    return true;
   }
 
   void _cap() {

@@ -285,8 +285,37 @@ func readTailRaw(f *os.File, max int64) ([]byte, error) {
 	return io.ReadAll(f)
 }
 
+// asSaidTo is [line] of a sub-agent's transcript as its conversation has it. A
+// message that reached it while it ran Claude Code keeps as an attachment; who
+// sent it there is the main agent, so unlike asSaid every origin counts.
+func asSaidTo(line []byte) []byte {
+	if !bytes.Contains(line, []byte(`"queued_command"`)) {
+		return line
+	}
+	var l struct {
+		Type       string `json:"type"`
+		Attachment struct {
+			Type   string          `json:"type"`
+			Mode   string          `json:"commandMode"`
+			Prompt json.RawMessage `json:"prompt"`
+		} `json:"attachment"`
+	}
+	a := &l.Attachment
+	if json.Unmarshal(line, &l) != nil || l.Type != "attachment" || a.Type != "queued_command" ||
+		a.Mode != "prompt" || len(a.Prompt) == 0 {
+		return line
+	}
+	out, err := json.Marshal(map[string]any{"type": "user",
+		"message": map[string]any{"role": "user", "content": a.Prompt}})
+	if err != nil {
+		return line
+	}
+	return out
+}
+
 // cmdSubAgent prints the conversation of one sub-agent of a session: the user
-// and assistant lines of agent-<id>.jsonl, the tail of at most --max bytes
+// and assistant lines of agent-<id>.jsonl, what was said to it while it ran
+// among them (asSaidTo), the tail of at most --max bytes
 // (default 2 MiB), a line cut at the start or longer than 512 KiB left out.
 // Every line of it is a sidechain's, which is the point.
 func cmdSubAgent(args []string) int {
@@ -327,6 +356,7 @@ func cmdSubAgent(args []string) int {
 		if len(line) == 0 || len(line) > transcriptMaxLine {
 			continue
 		}
+		line = asSaidTo(line)
 		var h struct {
 			Type string `json:"type"`
 		}

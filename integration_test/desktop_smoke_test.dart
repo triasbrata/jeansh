@@ -11610,6 +11610,41 @@ touch '${done.path}'
     },
   );
 
+  _test(
+    'agent mode: words typed under a sub-agent reach it through the main agent',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await adeSend(tester, 'SUB 600 reviewer');
+      await adeAnswer(tester, 'launched reviewer');
+      await adeAgentTab(tester);
+      await adeWait(tester, inAgentTab('inner says hi'), 'the sub-agent row');
+      await tester.tap(inAgentTab('general-purpose'));
+      final field = find.descendant(
+        of: find.byKey(const ValueKey('sub-field')),
+        matching: find.byType(TextField),
+      );
+      await adeWait(tester, field, 'the box under the sub-agent');
+      await tester.enterText(field, 'only the tests');
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('sub-send')));
+      await adeWait(
+        tester,
+        _textHas('sub echo: only the tests'),
+        'the sub-agent’s reply',
+      );
+      // Its words once, and neither waiting nor lost.
+      await adeWait(
+        tester,
+        find.text('only the tests'),
+        'the words as the sub-agent has them',
+      );
+      expect(find.text('Waiting'), findsNothing);
+      expect(find.text('Not passed on'), findsNothing);
+      expect(_textHas('jeansh-to-sub-agent'), findsNothing);
+    },
+  );
+
   // #938: a selection in a reply, quoted into the box and sent as it stands.
   _test(
     'agent mode: a reply quoted with Quote reaches the agent as > Markdown',

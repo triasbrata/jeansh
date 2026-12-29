@@ -571,6 +571,17 @@ class AgentChat extends ChangeNotifier {
     }
   }
 
+  /// The Agent call of the sub-agent whose events say [parent]: one that was
+  /// started again may speak under the call that did that.
+  String _callOfSub(String parent) {
+    if (_subRuns.containsKey(parent)) return parent;
+    final call = _tools[parent];
+    final task = call?.name == 'SendMessage'
+        ? _bg.byId('${call!.input['to']}')
+        : _bg.byToolUse(parent);
+    return task?.toolUseId ?? parent;
+  }
+
   /// A background task's output as it is written: the last [lines] lines,
   /// then each new one, ending when the task does (the helper asks this
   /// agent's relay). Cancel the subscription to stop reading. Null when the
@@ -643,7 +654,7 @@ class AgentChat extends ChangeNotifier {
       final fresh = SubAgentRun(
         toolUseId,
         onAgentCall: (call) => _registerCall(call, parent: toolUseId),
-      );
+      )..call = _subRuns[toolUseId]?.call;
       for (final line in read) {
         final t = line.trim();
         if (!t.startsWith('{')) continue;
@@ -658,7 +669,23 @@ class AgentChat extends ChangeNotifier {
         }
       }
       final run = _subRun(toolUseId);
-      if (fresh.entries.length < run.entries.length) return false;
+      if (fresh.entries.length < run.entries.length) {
+        // The live conversation is the longer one. What it was told is only
+        // in the transcript, though.
+        final have = [
+          for (final e in run.entries)
+            if (e is ChatSaid && e.mine) e.text,
+        ];
+        var added = false;
+        for (final e in fresh.entries) {
+          if (e is ChatSaid && e.mine && !have.remove(e.text)) {
+            run.entries.add(e);
+            added = true;
+          }
+        }
+        if (added) notifyListeners();
+        return added;
+      }
       run.entries
         ..clear()
         ..addAll(fresh.entries);
@@ -2444,7 +2471,7 @@ class AgentChat extends ChangeNotifier {
       if (parent is String &&
           parent.isNotEmpty &&
           (type == 'assistant' || type == 'user')) {
-        _subRun(parent).apply(ev);
+        _subRun(_callOfSub(parent)).apply(ev);
         return;
       }
       if (type == 'system') _bg.apply(ev);

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +26,11 @@ import (
 //	SUB secs desc  an Agent call that starts a sub-agent, which does a tool
 //	               call of its own and ends after secs seconds
 //	SUBSUB secs d  like SUB, and the sub-agent starts a sub-agent of its own
+//
+// The app's message for a sub-agent (<jeansh-to-sub-agent …>) is passed on with
+// a SendMessage call to its task. One still running is told and answers
+// "sub echo: …" under its Agent call; one that has ended is started again under
+// the SendMessage call, answers, and ends.
 //
 // A shell task also has an output file, where Claude Code keeps it:
 // <CLAUDE_CODE_TMPDIR or /tmp>/claude-<uid>/<project>/<session>/tasks/<id>.output,
@@ -69,7 +75,60 @@ var (
 	bgMu    sync.Mutex
 	bgTasks []*bgTask
 	bgCount int
+	// Every sub-agent started, ended ones too, by task id: SendMessage reaches
+	// those as well.
+	bgSubs = map[string]*bgTask{}
 )
+
+var toSubRe = regexp.MustCompile(`(?s)^<jeansh-to-sub-agent task="([0-9A-Za-z_-]+)" [^\n]*\n[^\n]*\n<words[-0-9]*>\n(.*)\n</words[-0-9]*>\n</jeansh-to-sub-agent>$`)
+
+// handleToSub serves the app's message for a sub-agent; false for any other.
+func handleToSub(text string, result func(string)) bool {
+	m := toSubRe.FindStringSubmatch(text)
+	if m == nil {
+		return false
+	}
+	id, words := m[1], m[2]
+	bgMu.Lock()
+	t := bgSubs[id]
+	running := false
+	for _, x := range bgTasks {
+		running = running || x == t
+	}
+	bgMu.Unlock()
+	send := uniqueID("toolu_send")
+	useCall(send, "SendMessage", map[string]any{"to": id, "message": words}, nil)
+	if t == nil {
+		useResult(send, "No agent named "+id+" is reachable.", nil)
+		result("not passed on")
+		return true
+	}
+	useResult(send, "Message sent.", nil)
+	under := t.tool
+	if !running {
+		under = send
+		bgMu.Lock()
+		again := &bgTask{id: t.id, runID: t.runID + "-again", tool: send, desc: t.desc,
+			kind: t.kind, subtype: t.subtype, start: time.Now(), stop: make(chan struct{})}
+		bgTasks = append(bgTasks, again)
+		bgChanged()
+		bgMu.Unlock()
+		bgSystem("task_started", map[string]any{"task_id": t.id, "run_id": again.runID, "tool_use_id": send,
+			"description": t.desc, "is_backgrounded": true, "task_type": t.kind, "subagent_type": t.subtype})
+		defer func() {
+			go func() {
+				time.Sleep(time.Second)
+				bgEnd(again, "completed", "sub-agent report: "+words)
+			}()
+		}()
+	}
+	for _, said := range []struct{ role, text string }{{"user", words}, {"assistant", "sub echo: " + words}} {
+		emit(map[string]any{"type": said.role, "session_id": sid, "parent_tool_use_id": under, "message": map[string]any{
+			"role": said.role, "content": []any{map[string]any{"type": "text", "text": said.text}}}})
+	}
+	result("passed it on")
+	return true
+}
 
 func bgList() []any {
 	out := []any{}
@@ -106,6 +165,9 @@ func bgBegin(kind, desc, subtype, tool string) *bgTask {
 		bgWrite(t, b, false)
 	}
 	bgTasks = append(bgTasks, t)
+	if kind == "local_agent" {
+		bgSubs[t.id] = t
+	}
 	bgChanged()
 	bgMu.Unlock()
 	started := map[string]any{"task_id": t.id, "run_id": t.runID, "tool_use_id": tool,

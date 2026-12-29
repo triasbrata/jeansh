@@ -205,6 +205,20 @@ func TestSubAgentPrintsOnlyItsOwnConversation(t *testing.T) {
 	}
 }
 
+func TestSubAgentPrintsWhatWasSaidToItWhileItRan(t *testing.T) {
+	r := newRig(t)
+	writeSub(t, r, sBg, "a1", `{"toolUseId":"toolu_A"}`, []string{
+		`{"type":"attachment","isSidechain":true,"attachment":{"type":"queued_command","commandMode":"prompt","prompt":"only the tests","origin":{"kind":"coordinator"}}}`,
+		`{"type":"attachment","isSidechain":true,"attachment":{"type":"queued_command","commandMode":"task-notification","prompt":"a task ended"}}`,
+		`{"type":"attachment","isSidechain":true,"attachment":{"type":"file","prompt":"not said"}}`,
+	})
+	out, code := r.run(nil, "subagent", "--session", sBg, "--file", "agent-a1")
+	want := `{"message":{"content":"only the tests","role":"user"},"type":"user"}`
+	if code != 0 || strings.TrimSpace(out) != want {
+		t.Errorf("subagent: %d %q, want %q", code, out, want)
+	}
+}
+
 func TestSubAgentFilesNeverFollowALink(t *testing.T) {
 	r := newRig(t)
 	dir := writeSub(t, r, sBg, "a1", `{"toolUseId":"toolu_A"}`, []string{`{"type":"user","message":{"content":"ok"}}`})
