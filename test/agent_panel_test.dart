@@ -15,6 +15,7 @@ import 'package:sshbox/src/agent/agent_layout.dart';
 import 'package:sshbox/src/agent/agent_workspaces.dart';
 import 'package:sshbox/src/agent/workspace.dart' show AgentTab;
 import 'package:sshbox/src/files/file_browser.dart';
+import 'package:sshbox/src/git/git_diff.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
@@ -25,8 +26,12 @@ import 'package:sshbox/src/ui/agent_card.dart';
 import 'package:sshbox/src/ui/git_diff_page.dart';
 import 'package:sshbox/src/ui/settings_page.dart' show copyOnSelect;
 import 'package:sshbox/src/ui/tui.dart';
+import 'package:sshbox/src/ui/v2/agent_tab.dart';
+import 'package:sshbox/src/ui/v2/shell_scope.dart';
 
 import 'fake_agent_host.dart';
+
+import 'support/timed_click.dart';
 
 const _host = HostProfile(
   id: 'box',
@@ -282,19 +287,24 @@ class _Harness {
   final focus = ValueNotifier<AgentFocus?>(null);
   final opened = <String>[];
 
+  /// The diffs the view asked the window to open.
+  final diffs = <GitDiff>[];
+
   /// The view as the page behind the window's agent tabs, wired as the app
-  /// wires it.
-  Widget card() => MaterialApp(
+  /// wires it; [around] is what the shell puts about it.
+  Widget card({Widget Function(Widget card)? around}) => MaterialApp(
     theme: jeanshTheme(TermulPalette.paper),
-    home: ListenableBuilder(
-      listenable: tabs,
-      builder: (context, _) => AgentCard(
-        sessions: tabs,
-        host: _host,
-        focus: focus,
-        builder: (context, active, subs, onShow, onRemoved) =>
-            view(subTabs: subs, onShowAgent: onShow, onAgentRemoved: onRemoved),
-      ),
+    home: (around ?? (card) => card)(_card()),
+  );
+
+  Widget _card() => ListenableBuilder(
+    listenable: tabs,
+    builder: (context, _) => AgentCard(
+      sessions: tabs,
+      host: _host,
+      focus: focus,
+      builder: (context, active, subs, onShow, onRemoved) =>
+          view(subTabs: subs, onShowAgent: onShow, onAgentRemoved: onRemoved),
     ),
   );
 
@@ -328,6 +338,7 @@ class _Harness {
               chain: chain,
             ),
       onOpenFile: (path, line) => opened.add('$path:$line'),
+      onOpenDiff: inCard ? diffs.add : null,
       onOpenTerminal: onOpenTerminal,
       onOpenGit: onOpenGit,
       workspaces: ws,
@@ -1152,20 +1163,38 @@ void main() {
       await tester.pumpAndSettle();
       final at = tester.getCenter(_k('file-row-/srv/svc/a.go'));
       final before = h.opened.length;
-      await tester.tapAt(at);
-      await tester.pump(const Duration(milliseconds: 400));
-      await tester.tapAt(at);
+      await clickAt(tester, at, 1000);
+      await tester.pumpAndSettle();
+      await clickAt(tester, at, 1400);
       await tester.pumpAndSettle();
       expect(h.opened, hasLength(before));
       await tester.tap(find.byTooltip('Back to the list'));
       await tester.pumpAndSettle();
-      await tester.pump(const Duration(milliseconds: 400));
-      await tester.tapAt(at);
-      await tester.pump(const Duration(milliseconds: 80));
-      await tester.tapAt(at);
+      await clickAt(tester, at, 5000);
+      await tester.pumpAndSettle();
+      await clickAt(tester, at, 5080);
       await tester.pumpAndSettle();
       expect(h.opened, hasLength(before + 1));
       expect(h.opened.last, '/srv/svc/a.go:null');
+      await _end(tester);
+    });
+
+    // #1088: the peek can take longer than the double-click time to build
+    // while the second press waits. The presses' own times still count.
+    testWidgets('a double-click the app gets to late still opens the tab', (
+      tester,
+    ) async {
+      final h = _Harness();
+      h.files.files['/srv/svc/a.go'] = 'a';
+      await _pump(tester, h);
+      h.wire.call('r1', 'Read', {'file_path': '/srv/svc/a.go'});
+      await _frames(tester);
+      final at = tester.getCenter(_k('file-row-/srv/svc/a.go'));
+      await clickAt(tester, at, 1000);
+      await tester.pump(const Duration(seconds: 2));
+      await clickAt(tester, at, 1060);
+      await tester.pumpAndSettle();
+      expect(h.opened, contains('/srv/svc/a.go:null'));
       await _end(tester);
     });
 
@@ -2208,6 +2237,228 @@ void main() {
       await tester.tap(_k('git-src/a.go'));
       await tester.pumpAndSettle();
       expect(find.text('Open in Git'), findsNothing);
+      await _end(tester);
+    });
+  });
+
+  group('with the right panel’s Agent tab (#1094)', () {
+    late AgentPanes panes;
+    var shown = 0;
+
+    /// The card beside its Agent tab, as the shell has them on a desktop.
+    Future<void> pumpTabbed(WidgetTester tester, _Harness h) async {
+      shown = 0;
+      _size(tester, const Size(1400, 800));
+      panes = AgentPanes()..onShow = () => shown++;
+      addTearDown(panes.dispose);
+      h.openTab();
+      await tester.pumpWidget(
+        h.card(
+          around: (card) => ShellScope(
+            beside: true,
+            agentPanes: panes,
+            child: Row(
+              children: [
+                Expanded(child: card),
+                SizedBox(
+                  width: 300,
+                  child: Material(
+                    child: ListenableBuilder(
+                      listenable: panes,
+                      builder: (context, _) {
+                        final pane = panes.pane(_host.id, 'blur', 'svc-main');
+                        return pane == null
+                            ? const SizedBox()
+                            : AgentTabBody(pane: pane, shut: panes.shut);
+                      },
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      h.wire
+        ..relay('attached')
+        ..relay('live');
+      await _frames(tester);
+    }
+
+    Finder inTab(Finder matching) =>
+        find.descendant(of: _k('agent-tab'), matching: matching);
+    Finder inOld(Finder matching) =>
+        find.descendant(of: _k('agent-panel'), matching: matching);
+
+    testWidgets('lists the sub-agents and the changed files once, each section '
+        'folding, and says when there are none', (tester) async {
+      final h = _Harness()..gitRepo(status: '? src/new.go');
+      await pumpTabbed(tester, h);
+      for (final text in [
+        'Sub-agents (0)',
+        'No sub-agents yet',
+        'Changed files (0)',
+        'No files changed yet',
+      ]) {
+        expect(inTab(find.text(text)), findsOneWidget, reason: text);
+      }
+      // Nothing to list, so the old panel has neither heading.
+      expect(_k('section-file'), findsNothing);
+      expect(_k('section-agents'), findsNothing);
+      expect(find.text('Nothing yet.'), findsNothing);
+      expect(_k('section-git'), findsOneWidget);
+
+      h.wire.call('r1', 'Read', {'file_path': '/srv/svc/a.md'});
+      h.wire.call('w1', 'Write', {
+        'file_path': '/srv/svc/src/new.go',
+        'content': 'a\nb\n',
+      });
+      h.wire.edit('e1', 'b.md', 'x', 'y\nz');
+      h.wire.subAgent('a1', 'Explore', 'Reading the limiter');
+      await _frames(tester);
+
+      expect(inTab(find.text('Sub-agents (1)')), findsOneWidget);
+      expect(inTab(find.text('Changed files (2)')), findsOneWidget);
+      final row = _k('sub-a1');
+      for (final text in ['Explore', 'running', 'Reading the limiter']) {
+        expect(
+          find.descendant(of: row, matching: find.text(text)),
+          findsOneWidget,
+          reason: text,
+        );
+      }
+      final added = _k('changed-/srv/svc/src/new.go');
+      for (final text in ['new.go', 'src', '+2 -0', 'A']) {
+        expect(
+          find.descendant(of: added, matching: find.textContaining(text)),
+          findsWidgets,
+          reason: text,
+        );
+      }
+      expect(
+        find.descendant(
+          of: _k('changed-/srv/svc/b.md'),
+          matching: find.text('M'),
+        ),
+        findsOneWidget,
+      );
+      // The old panel keeps what was only read, and lists the rest no more.
+      expect(_k('file-row-/srv/svc/a.md'), findsOneWidget);
+      expect(_k('file-row-/srv/svc/b.md'), findsNothing);
+      expect(_k('file-row-/srv/svc/src/new.go'), findsNothing);
+      expect(inOld(_k('sub-a1')), findsNothing);
+      expect(_k('section-agents'), findsNothing);
+
+      await tester.tap(inTab(find.text('Sub-agents (1)')));
+      await tester.tap(inTab(find.text('Changed files (2)')));
+      await _frames(tester);
+      expect(_k('sub-a1'), findsNothing);
+      expect(added, findsNothing);
+      expect(inTab(find.text('Sub-agents (1)')), findsOneWidget);
+      expect(panes.shut, {'Sub-agents', 'Changed files'});
+      await tester.tap(inTab(find.text('Sub-agents (1)')));
+      await _frames(tester);
+      expect(_k('sub-a1'), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('a sub-agent opens its tab, and a running one stops once '
+        'asked', (tester) async {
+      final h = _Harness();
+      await pumpTabbed(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking');
+      await _frames(tester);
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(_k('sub-a1')));
+      await _frames(tester);
+      await tester.tap(_k('sub-stop-a1'));
+      await _frames(tester, 8);
+      expect(find.text('Stop the Explore sub-agent?'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Stop').last);
+      await _frames(tester);
+      expect(h.wire.written.join(), contains('"task_id":"t-a1"'));
+      expect(
+        find.descendant(of: _k('sub-a1'), matching: find.text('stopping…')),
+        findsOneWidget,
+      );
+      expect(_k('sub-stop-a1'), findsNothing);
+      // Its own tab, not the stop's.
+      expect(h.tabs.activeAgent?.isSubAgent, isFalse);
+
+      await tester.tap(_k('sub-a1'));
+      await _frames(tester);
+      expect(h.tabs.activeAgent?.chain, ['a1']);
+      expect(find.byType(SubAgentTabView), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('a changed file opens the agent’s own edits as a diff tab, and '
+        'its menu the full file or Git', (tester) async {
+      final asked = <String?>[];
+      final h = _Harness()
+        ..gitRepo(status: '1 .M N... 1 1 1 a b src/a.go')
+        ..onOpenGit = (_, _, file) => asked.add(file);
+      await pumpTabbed(tester, h);
+      h.wire.edit('e1', 'src/a.go', 'x', 'y');
+      await _frames(tester);
+      final row = _k('changed-/srv/svc/src/a.go');
+
+      await tester.tap(row);
+      await _frames(tester);
+      final diff = h.diffs.single;
+      expect(diff.title, 'a.go');
+      expect(diff.subtitle, 'src/a.go · edited by main');
+      // Read again, it holds what was edited since.
+      h.wire.edit('e2', 'src/a.go', '', 'w');
+      await _frames(tester);
+      final file = parseDiff(await diff.read()).files.single;
+      expect(file.path, 'src/a.go');
+      expect(
+        [for (final l in file.hunks.expand((h) => h.lines)) l.text],
+        ['x', 'y', 'w'],
+      );
+
+      for (final (label, check) in [
+        ('Full file', () => expect(h.opened, ['/srv/svc/src/a.go:null'])),
+        ('Open in Git', () => expect(asked, ['src/a.go'])),
+      ]) {
+        await tester.tap(row, buttons: kSecondaryButton);
+        await _frames(tester, 8);
+        await tester.tap(find.text(label));
+        await _frames(tester, 8);
+        check();
+      }
+      await _end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('the rail opens the Agent tab for sub-agents and changes, and '
+        'keeps a way to the sessions', (tester) async {
+      final h = _Harness();
+      await pumpTabbed(tester, h);
+      h.wire
+        ..subAgent('a1', 'Explore', 'Looking')
+        ..ev({
+          'relay': 'peers',
+          'peers': [
+            {'name': 'elsewhere', 'direction': 'out', 'count': 1},
+          ],
+        });
+      await _frames(tester);
+      await tester.tap(_k('panel-minimize'));
+      await _frames(tester);
+      // No file read: no Files icon.
+      expect(_k('rail-file'), findsNothing);
+      await tester.tap(_k('rail-agents'));
+      await _frames(tester);
+      expect(shown, 1);
+      expect(_k('agent-panel-rail'), findsOneWidget);
+      await tester.tap(_k('rail-sessions'));
+      await _frames(tester);
+      expect(_k('peer-elsewhere'), findsOneWidget);
       await _end(tester);
     });
   });

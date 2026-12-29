@@ -33,6 +33,7 @@ import '../termul/tui_tooltip.dart';
 import '../title_bar.dart';
 import '../toast.dart' show ToastLayer;
 import '../update_dialog.dart';
+import 'agent_tab.dart';
 import 'database_body.dart';
 import 'files_body.dart';
 import 'files_controller.dart';
@@ -227,6 +228,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   };
 
   final _right = RightPanelController();
+  final _agents = AgentPanes();
   bool _collapsed = false;
   bool _beside = false;
 
@@ -351,6 +353,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     _loadHosts();
     _loadCollapsed();
     FocusManager.instance.addEarlyKeyEventHandler(_onEscape);
+    _agents.onShow = () => _right.show(RightPanelTab.agent);
     unawaited(_right.load());
   }
 
@@ -373,6 +376,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
       body.dispose();
     }
     _right.dispose();
+    _agents.dispose();
     super.dispose();
   }
 
@@ -1283,6 +1287,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                       panelButton: beside
                           ? RightPanelButton(controller: _right)
                           : null,
+                      agentPanes: beside ? _agents : null,
                       sidebarButton: beside ? Builder(builder: _toggle) : null,
                       sidebarHidden: _hidden,
                       lightsOverStrip: beside && _hidden && !_putAway,
@@ -1425,12 +1430,29 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   Widget _besidePages(Widget pages) => RightPanelFrame(
     controller: _right,
     pages: pages,
-    panel: (context) => RightPanel(
-      tab: _right.tab,
-      changes: (_bodies[SidebarMode.git]! as GitModeBody).changes,
-      onTab: _right.select,
-      files: _bodies[SidebarMode.files]!.build(context),
-      git: _bodies[SidebarMode.git]!.build(context),
+    panel: (context) => ListenableBuilder(
+      listenable: Listenable.merge([widget.sessions, _agents]),
+      builder: (context, _) {
+        final tab = widget.sessions.activeAgent;
+        final agent = tab == null
+            ? null
+            : _agents.pane(tab.hostId, tab.workspaceId, tab.agentTabId);
+        return RightPanel(
+          tab: _right.tabFor(agent: agent != null),
+          changes: (_bodies[SidebarMode.git]! as GitModeBody).changes,
+          onTab: _right.select,
+          files: _bodies[SidebarMode.files]!.build(context),
+          git: _bodies[SidebarMode.git]!.build(context),
+          agent: agent == null
+              ? null
+              : AgentTabBody(
+                  key: ValueKey('${tab!.hostId}/${tab.agentTabId}'),
+                  pane: agent,
+                  shut: _agents.shut,
+                  touch: _tablet,
+                ),
+        );
+      },
     ),
   );
 

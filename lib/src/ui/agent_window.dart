@@ -13,6 +13,7 @@ import '../db/ai/ade_databases.dart';
 import '../db/ai/db_bridge.dart' show dbTapGate;
 import '../db/db_session.dart';
 import '../db/history/query_history.dart';
+import '../git/git_diff.dart';
 import '../models/host_profile.dart';
 import '../session/local_transport.dart' show localHostId;
 import '../session/session_manager.dart';
@@ -61,6 +62,7 @@ class AgentWindowPage extends StatefulWidget {
     this.subTabs,
     this.onOpenSubTab,
     this.onOpenFile,
+    this.onOpenDiff,
     @visibleForTesting this.connect,
     this.ensure,
     @visibleForTesting this.body,
@@ -101,6 +103,7 @@ class AgentWindowPage extends StatefulWidget {
   final AgentSubTabs? subTabs;
   final OpenSubTab? onOpenSubTab;
   final void Function(String path, int? line)? onOpenFile;
+  final void Function(GitDiff diff)? onOpenDiff;
   final AgentConnect? connect;
   final AgentEnsure? ensure;
 
@@ -264,6 +267,7 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
             subTabs: widget.subTabs,
             onOpenSubTab: widget.onOpenSubTab,
             onOpenFile: widget.onOpenFile,
+            onOpenDiff: widget.onOpenDiff,
             onAgentRemoved: widget.onAgentRemoved,
             onReconnect: () => connectInSheet(
               context,

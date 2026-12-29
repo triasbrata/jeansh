@@ -32,6 +32,7 @@ import 'connect_sheet.dart';
 import 'db_browser_page.dart';
 import 'db_editor_page.dart' show DbBadge;
 import 'db_tab_pages.dart';
+import 'double_click.dart';
 import 'file_editor_page.dart';
 import 'git_diff_page.dart';
 import 'git_page.dart';
@@ -2260,7 +2261,6 @@ class _TabStripState extends State<TabStrip> {
       );
     }
     _armTimer?.cancel();
-    _tappedTimer?.cancel();
     _scroll.dispose();
     _openScroll.dispose();
     _barTick.dispose();
@@ -2405,6 +2405,9 @@ class _TabStripState extends State<TabStrip> {
     _pointer = null;
     _pressed = null;
     if (slot == null) return;
+    // A drag is no click: its tap, should one follow, is told nothing.
+    _press = null;
+    _clicked = null;
     final from = _slotList.indexOf(slot);
     setState(() {
       _dragging = null;
@@ -2674,26 +2677,34 @@ class _TabStripState extends State<TabStrip> {
     );
   }
 
-  /// The tab whose chip was tapped a moment ago, so a second tap on it is a
-  /// double-click, which on a desktop asks for Rename tab…. Tracked here and
-  /// not left to a double-tap recogniser, which would hold every single tap
-  /// back to see whether another follows.
-  String? _tappedId;
-  Timer? _tappedTimer;
+  /// The last press on the strip that no chip's tap has answered, and the
+  /// chip last clicked with its press: a second click on it in time is a
+  /// double-click, which on a desktop asks for Rename tab…. Told from the
+  /// presses and not left to a double-tap recogniser, which would hold every
+  /// single tap back to see whether another follows.
+  PointerDownEvent? _press;
+  ({String id, PointerDownEvent press})? _clicked;
+
+  /// A press no chip's tap answered — a ✕, a right-click — was not half of a
+  /// double-click, and ends the one begun.
+  void _stripPress(PointerDownEvent event) {
+    if (_press != null) _clicked = null;
+    _press = event;
+  }
 
   void _tapChip(String id, VoidCallback select, String auto) {
+    final press = _press;
+    final last = _clicked;
+    _press = null;
+    _clicked = null;
     if (!isDesktop || widget.tagging == null) return select();
-    if (_tappedId == id) {
-      _tappedTimer?.cancel();
-      _tappedId = null;
+    if (press != null && last?.id == id && isDoubleClick(last!.press, press)) {
       appLog.add('action tab double click');
       unawaited(_renameTab(id, auto));
       return;
     }
     select();
-    _tappedId = id;
-    _tappedTimer?.cancel();
-    _tappedTimer = Timer(kDoubleTapTimeout, () => _tappedId = null);
+    if (press != null) _clicked = (id: id, press: press);
   }
 
   Future<void> _addToTag(String id) async {
@@ -3510,7 +3521,10 @@ class _TabStripState extends State<TabStrip> {
       host.label.trim().isEmpty ? host.host : host.label.trim();
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      Listener(onPointerDown: _stripPress, child: _strip(context));
+
+  Widget _strip(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final tabs = widget.tabs;
     final databases = widget.databases;

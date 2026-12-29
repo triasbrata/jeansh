@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/data/host_repository.dart';
@@ -22,6 +23,8 @@ import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/termul/tui_menu.dart';
 import 'package:sshbox/src/windows/windows.dart';
 import 'package:xterm2/xterm.dart' show TerminalView;
+
+import 'support/timed_click.dart';
 
 class _NoSecrets implements SecretStore {
   @override
@@ -760,24 +763,29 @@ void main() {
       final b = await tester.runAsync(() => _open(m, 'bb'));
       final log = <String>[];
       await tester.pumpWidget(_Harness(tabs: [_tab(a!), _tab(b!)], log: log));
-      await tester.tap(find.text('aa'));
-      await tester.pumpAndSettle();
+      Offset chip(String name) => tester.getCenter(find.text(name));
+      Future<void> click(String name, int ms) async {
+        await clickAt(tester, chip(name), ms);
+        await tester.pumpAndSettle();
+      }
+
+      await click('aa', 1000);
       expect(find.text('Rename'), findsNothing);
       // Two clicks a long while apart are two single clicks.
-      await tester.tap(find.text('aa'));
-      await tester.pumpAndSettle();
+      await click('aa', 1400);
       expect(find.text('Rename'), findsNothing);
       // Two clicks on different chips are not a double-click.
+      await click('aa', 2000);
+      await click('bb', 2050);
+      expect(find.text('Rename'), findsNothing);
+      // Nor are two that say no time at all.
       await tester.tap(find.text('aa'));
-      await tester.pump(const Duration(milliseconds: 50));
-      await tester.tap(find.text('bb'));
+      await tester.tap(find.text('aa'));
       await tester.pumpAndSettle();
       expect(find.text('Rename'), findsNothing);
 
-      await tester.tap(find.text('aa'));
-      await tester.pump(const Duration(milliseconds: 80));
-      await tester.tap(find.text('aa'));
-      await tester.pumpAndSettle();
+      await click('aa', 3000);
+      await click('aa', 3080);
       expect(find.text('Rename'), findsOneWidget);
       await tester.enterText(find.byType(TextField), 'dbl');
       await tester.tap(find.text('Rename'));
@@ -786,13 +794,77 @@ void main() {
       await tester.runAsync(m.closeAll);
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
+    // #1088: selecting the tab can take longer than the double-click time
+    // while the second press waits. The presses' own times still count.
+    testWidgets('a double-click is heard however long the app took over the '
+        'first click', (tester) async {
+      final m = SessionManager();
+      final a = await tester.runAsync(() => _open(m, 'aa'));
+      await tester.pumpWidget(_Harness(tabs: [_tab(a!)], log: []));
+      final at = tester.getCenter(find.text('aa'));
+      await clickAt(tester, at, 1000);
+      await tester.pump(const Duration(seconds: 2));
+      await clickAt(tester, at, 1060);
+      await tester.pumpAndSettle();
+      expect(find.text('Rename'), findsOneWidget);
+      await tester.runAsync(m.closeAll);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('a ✕, a right-click and a drag are no part of a double-click', (
+      tester,
+    ) async {
+      final m = SessionManager();
+      final a = await tester.runAsync(() => _open(m, 'aa'));
+      final b = await tester.runAsync(() => _open(m, 'bb'));
+      // The ✕ closes nothing here, so the chip stays under the next click.
+      await tester.pumpWidget(_Harness(tabs: [_tab(a!), _tab(b!)], log: []));
+      final at = tester.getCenter(find.text('aa'));
+      Future<void> click(int ms) async {
+        await clickAt(tester, at, ms);
+        await tester.pumpAndSettle();
+      }
+
+      await click(1000);
+      await clickAt(tester, tester.getCenter(find.byTooltip('Close aa')), 1040);
+      await click(1080);
+      expect(find.text('Rename'), findsNothing, reason: 'a ✕ between');
+
+      await click(2000);
+      await tester.tapAt(
+        at,
+        buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await click(2080);
+      expect(
+        find.text('Rename'),
+        findsNothing,
+        reason: 'a right-click between',
+      );
+
+      // A drag short enough to still tap: neither it nor the click after it.
+      await click(3000);
+      final drag = await pressAt(tester, at, 3040);
+      await drag.moveTo(at + const Offset(12, 0));
+      await tester.pump();
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(find.text('Rename'), findsNothing, reason: 'a drag after');
+      await click(3080);
+      expect(find.text('Rename'), findsNothing, reason: 'a drag between');
+      await tester.runAsync(m.closeAll);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
     testWidgets('on a phone a double tap does nothing special', (tester) async {
       final m = SessionManager();
       final a = await tester.runAsync(() => _open(m, 'aa'));
       await tester.pumpWidget(_Harness(tabs: [_tab(a!)], log: []));
-      await tester.tap(find.text('aa'));
-      await tester.pump(const Duration(milliseconds: 80));
-      await tester.tap(find.text('aa'));
+      final at = tester.getCenter(find.text('aa'));
+      await clickAt(tester, at, 1000);
+      await clickAt(tester, at, 1080);
       await tester.pumpAndSettle();
       expect(find.text('Rename'), findsNothing);
       await tester.runAsync(m.closeAll);

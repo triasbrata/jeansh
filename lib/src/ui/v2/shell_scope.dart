@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../../models/host_profile.dart';
+import 'agent_tab.dart' show AgentPanes;
 import 'home_store.dart';
 import 'sidebar_mode.dart';
 
@@ -18,6 +19,7 @@ class ShellScope extends InheritedWidget {
     this.openPalette,
     this.besidePages,
     this.panelButton,
+    this.agentPanes,
     this.home,
     this.onMachine = false,
     this.openMachine,
@@ -63,6 +65,13 @@ class ShellScope extends InheritedWidget {
 
   static Widget? panelButtonOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<ShellScope>()?.panelButton;
+
+  /// Where an agent view says what the right panel's Agent tab shows; null
+  /// where there is no panel.
+  final AgentPanes? agentPanes;
+
+  static AgentPanes? agentPanesOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ShellScope>()?.agentPanes;
 
   /// The button that hides and shows the sidebar, ahead of the strip's tabs;
   /// null where there is none.

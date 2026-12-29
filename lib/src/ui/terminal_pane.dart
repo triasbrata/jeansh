@@ -30,6 +30,7 @@ import '../telemetry/app_log.dart' show appLog;
 import '../telemetry/input_log.dart' show inputLog;
 import '../terminal_prefs.dart';
 import 'ctrl_click.dart';
+import 'double_click.dart';
 import 'key_bar.dart' show SwipeKeyPad;
 import 'settings_page.dart';
 import 'terminal_paste.dart';
@@ -257,7 +258,6 @@ class TerminalPaneViewState extends State<TerminalPaneView>
     FocusManager.instance.removeListener(_onFocusMoved);
     WidgetsBinding.instance.removeObserver(this);
     _turns?.removeListener(_onTurn);
-    _clickTimer?.cancel();
     _focusNode.dispose();
     _scrollController.dispose();
     // Takes the underlines with it.
@@ -492,10 +492,9 @@ class TerminalPaneViewState extends State<TerminalPaneView>
     return Duration(milliseconds: ms > 0 ? ms : 500);
   }
 
-  /// Clicks in a row on one spot, and the timer that ends the run.
+  /// Clicks in a row on one spot, and the last of them.
   int _clicks = 0;
-  Offset _clickAt = Offset.zero;
-  Timer? _clickTimer;
+  PointerDownEvent? _clickDown;
 
   /// The mouse gesture that owns [selection] until its button comes up: the
   /// pointer, where it began, and how it selects.
@@ -522,16 +521,17 @@ class TerminalPaneViewState extends State<TerminalPaneView>
     _endGesture();
     final render = _viewKey.currentState?.renderTerminal;
     if (render == null || _ctrlArmed) return;
-    final near =
-        _clickTimer != null &&
-        (event.position - _clickAt).distance <= kDoubleTapTouchSlop;
-    _clickTimer?.cancel();
-    _clicks = near ? math.min(_clicks + 1, 3) : 1;
-    _clickAt = event.position;
-    _clickTimer = Timer(_doubleClickInterval, () {
-      _clicks = 0;
-      _clickTimer = null;
-    });
+    final last = _clickDown;
+    _clickDown = event;
+    final again =
+        last != null &&
+        isDoubleClick(
+          last,
+          event,
+          within: _doubleClickInterval,
+          slop: kDoubleTapTouchSlop,
+        );
+    _clicks = again ? math.min(_clicks + 1, 3) : 1;
 
     final anchor = render.globalToLocal(event.position);
     final base = selection.selection?.normalized;

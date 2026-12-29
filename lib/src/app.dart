@@ -1467,6 +1467,9 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
         ? null
         : (path, line) =>
               unawaited(_openSidebarFile(from, host, path, line: line)),
+    onOpenDiff: subTabs == null
+        ? null
+        : (diff) => unawaited(_openSidebarDiff(from, host, diff)),
     onClose: onClose,
     phoneBar: phoneBar,
   );
