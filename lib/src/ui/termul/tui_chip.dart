@@ -59,9 +59,9 @@ class TuiChip extends StatefulWidget {
 
   static const _pill = BorderRadius.all(Radius.circular(999));
 
-  /// Room for a cut name alone, and beside what follows it.
+  /// Room for a cut name, and for each thing that follows it.
   static const _least = 72.0;
-  static const _leastWithMore = 160.0;
+  static const _leastMore = 48.0;
 
   @override
   State<TuiChip> createState() => _TuiChipState();
@@ -104,9 +104,9 @@ class _TuiChipState extends State<TuiChip> {
       ),
     );
     final least =
-        (widget.words.length > 1 || widget.trailing.isNotEmpty
-            ? TuiChip._leastWithMore
-            : TuiChip._least) *
+        (TuiChip._least +
+            (widget.words.length > 1 ? TuiChip._leastMore : 0) +
+            (widget.trailing.isNotEmpty ? TuiChip._leastMore : 0)) *
         math.max(1, MediaQuery.textScalerOf(context).scale(12) / 12);
     return Builder(
       builder: (anchor) {

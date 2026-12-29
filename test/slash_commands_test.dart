@@ -288,6 +288,7 @@ void main() {
     Future<TextEditingController> pump(
       WidgetTester tester, {
       AsyncSnapshot<List<SlashCommand>>? commands,
+      bool card = false,
     }) async {
       final controller = TextEditingController();
       addTearDown(controller.dispose);
@@ -298,6 +299,7 @@ void main() {
               alignment: Alignment.bottomCenter,
               child: SlashCommandMenu(
                 controller: controller,
+                card: card,
                 commands:
                     commands ??
                     AsyncSnapshot.withData(ConnectionState.done, all),
@@ -461,32 +463,38 @@ void main() {
       expect(lit(tester), isNot(top));
     });
 
-    testWidgets('up from the first row shows the whole last one, narrow and '
-        'with big text', (tester) async {
-      tester.view
-        ..physicalSize = const Size(400, 500)
-        ..devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      tester.platformDispatcher.textScaleFactorTestValue = 2;
-      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-      await pump(tester);
-      await tester.enterText(find.byType(TextField), '/');
-      await tester.pump();
-      for (final key in [
-        LogicalKeyboardKey.arrowUp,
-        LogicalKeyboardKey.arrowDown,
-        LogicalKeyboardKey.arrowUp,
-      ]) {
-        await tester.sendKeyEvent(key);
-        await tester.pumpAndSettle();
-        final list = tester.getRect(find.byType(ListView));
-        final row = tester.getRect(
-          find.byWidgetPredicate((w) => w is TuiMenuRow && w.lit),
-        );
-        expect(row.top, greaterThanOrEqualTo(list.top - .5), reason: '$key');
-        expect(row.bottom, lessThanOrEqualTo(list.bottom + .5), reason: '$key');
-      }
-    });
+    for (final card in [false, true]) {
+      testWidgets('up from the first row shows the whole last one, narrow and '
+          'with big text${card ? ', on the card' : ''}', (tester) async {
+        tester.view
+          ..physicalSize = const Size(400, 500)
+          ..devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await pump(tester, card: card);
+        await tester.enterText(find.byType(TextField), '/');
+        await tester.pump();
+        for (final key in [
+          LogicalKeyboardKey.arrowUp,
+          LogicalKeyboardKey.arrowDown,
+          LogicalKeyboardKey.arrowUp,
+        ]) {
+          await tester.sendKeyEvent(key);
+          await tester.pumpAndSettle();
+          final list = tester.getRect(find.byType(ListView));
+          final row = tester.getRect(
+            find.byWidgetPredicate((w) => w is TuiMenuRow && w.lit),
+          );
+          expect(row.top, greaterThanOrEqualTo(list.top - .5), reason: '$key');
+          expect(
+            row.bottom,
+            lessThanOrEqualTo(list.bottom + .5),
+            reason: '$key',
+          );
+        }
+      });
+    }
 
     testWidgets('a tap picks', (tester) async {
       final controller = await pump(tester);
