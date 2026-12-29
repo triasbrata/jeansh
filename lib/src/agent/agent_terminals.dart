@@ -462,7 +462,8 @@ class AgentTerminals extends ChangeNotifier {
       ? true
       : terminalIsBusy(await _run(terminalBusyCommand(tab.session)));
 
-  Future<void> close(TerminalTab tab) async {
+  /// False where the host would not, and still lists it.
+  Future<bool> close(TerminalTab tab) async {
     if (memory || tab.shell.isNotEmpty) {
       _plain.removeWhere((t) => t.n == tab.n);
       _tabs = [
@@ -470,11 +471,15 @@ class AgentTerminals extends ChangeNotifier {
           if (t.n != tab.n) t,
       ];
       if (selected == tab.n) selected = _tabs.firstOrNull?.n;
-      return _tell();
+      _tell();
+      return true;
     }
-    await _run(terminalKillCommand(tab.session));
-    if (selected == tab.n) selected = null;
+    final out = await _run(terminalKillCommand(tab.session));
+    final ended = out.trim().split('\n').last.trim() == 'ok';
+    if (ended && selected == tab.n) selected = null;
     await refresh();
+    // One that was gone already is closed too.
+    return ended || !_tabs.any((t) => t.session == tab.session);
   }
 
   @override

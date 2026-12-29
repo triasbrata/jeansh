@@ -19,6 +19,7 @@ import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/models/host_profile.dart';
+import 'package:sshbox/src/platform.dart';
 import 'package:sshbox/src/session/local_transport.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
@@ -35,6 +36,7 @@ import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/toast.dart';
 import 'package:sshbox/src/ui/v2/right_panel.dart';
 import 'package:sshbox/src/ui/v2/no_workspace.dart';
+import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/title_bar.dart';
 import 'package:sshbox/src/ui/v2/files_body.dart';
 import 'package:sshbox/src/ui/v2/files_mode.dart';
@@ -183,6 +185,11 @@ class _Box extends ChangeNotifier {
   bool noMove = false;
   String busy = '';
 
+  /// Set to have the question what runs fail, and a session kept when it is
+  /// ended.
+  bool busyFails = false;
+  bool noKill = false;
+
   /// Set to have a search's commands fail, as a connection gone does.
   bool searchFails = false;
 
@@ -228,9 +235,13 @@ class _Box extends ChangeNotifier {
       m[2]!.isEmpty ? moves.remove(m[1]) : moves[m[1]!] = m[2]!;
       return 'ok';
     }
-    if (command.contains('list-panes')) return busy;
+    if (command.contains('list-panes')) {
+      if (busyFails) throw StateError('gone');
+      return busy;
+    }
     if (command.contains('kill-session')) {
       commands.add(command);
+      if (noKill) return 'no server here';
       final name = RegExp(r"sh '([^']+)'$").firstMatch(command)![1];
       tmux.removeWhere((line) => line.split(' ').first == name);
       return 'ok';
@@ -436,6 +447,30 @@ Finder _named(String label) => find.bySemanticsLabel(label);
 
 Finder _inPanel(Finder matching) =>
     find.descendant(of: find.byKey(RightPanel.panelKey), matching: matching);
+
+const _notClosed = 'The terminal could not be closed.';
+
+/// Taps the ✕ named for [label]; a desktop's row shows it once pointed at.
+Future<void> _x(WidgetTester tester, String label) async {
+  final mouse = isDesktop
+      ? await tester.createGesture(kind: PointerDeviceKind.mouse)
+      : null;
+  if (mouse != null) {
+    await mouse.addPointer(location: Offset.zero);
+    await mouse.moveTo(tester.getCenter(_row(label)));
+    await tester.pump();
+  }
+  // The sidebar's, where the strip's chip may be named the same.
+  await _tap(
+    tester,
+    find.descendant(
+      of: find.byType(HomeMode),
+      matching: find.byTooltip('Close $label'),
+    ),
+  );
+  await mouse?.removePointer();
+  await tester.pump();
+}
 
 /// Opens the right panel, on Files as it starts.
 Future<void> _side(WidgetTester tester) =>
@@ -1462,18 +1497,6 @@ void main() {
     await _tap(tester, _in('Reconnect'));
     await _tap(tester, _row('api'));
 
-    // A project's ends in its window.
-    await tester.tapAt(
-      tester.getCenter(_row('server')),
-      buttons: kSecondaryButton,
-      kind: PointerDeviceKind.mouse,
-    );
-    await _settle(tester);
-    expect(find.text('Move to project'), findsOneWidget);
-    expect(find.text('Close terminal…'), findsNothing);
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await _settle(tester);
-
     rig.box.busy = 'vim\n';
     await _menu(tester, 'build', 'Close terminal…');
     await _tap(tester, find.text('Keep it'));
@@ -1486,6 +1509,185 @@ void main() {
     rig.box.busy = 'zsh\n';
     await _menu(tester, 'logs', 'Close terminal…');
     expect(rig.box.tmux, ['ade_shop_api_1 server']);
+    // A project's too.
+    await _menu(tester, 'server', 'Close terminal…');
+    expect(rig.box.tmux, isEmpty);
+    expect(_row('server'), findsNothing);
+    await rig.end(tester);
+  });
+
+  testWidgets(
+    "a terminal row's ✕ ends it, of a project or of none, asking while "
+    'something runs in it',
+    (tester) async {
+      final rig = await _open(
+        tester,
+        prefs: _cached(),
+        before: (rig) {
+          _shop(rig);
+          rig.box.tmux.addAll(['ade_shop__1 build', 'ade_shop_api_1 server']);
+        },
+      );
+      await _tap(tester, _in('Reconnect'));
+      await _tap(tester, _row('api'));
+
+      for (final (name, session) in [
+        ('server', 'ade_shop_api_1'),
+        ('build', 'ade_shop__1'),
+      ]) {
+        rig.box.busy = 'vim\n';
+        await _x(tester, name);
+        expect(find.text('Close $name?'), findsOneWidget);
+        await _tap(tester, find.text('Keep it'));
+        expect(_row(name), findsOneWidget);
+        expect(rig.box.commands, isNot(contains(contains(session))));
+        await _x(tester, name);
+        await _tap(tester, find.text('Close'));
+        expect(_row(name), findsNothing);
+        expect(rig.box.commands.last, contains('kill-session'));
+        expect(rig.box.commands.last, contains(session));
+      }
+      expect(rig.box.tmux, isEmpty);
+
+      // An idle one goes without a word, of each.
+      rig.box.busy = 'zsh\n';
+      rig.box.tmux.addAll(['ade_shop__2 logs', 'ade_shop_api_2 web-server']);
+      await rig.home.refresh();
+      await _settle(tester);
+      for (final name in ['logs', 'web-server']) {
+        await _x(tester, name);
+        expect(find.text('Close $name?'), findsNothing);
+        expect(_row(name), findsNothing);
+      }
+      expect(rig.box.tmux, isEmpty);
+      expect(shownToasts, isNot(contains(_notClosed)));
+      await rig.end(tester);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.linux,
+    }),
+  );
+
+  for (final layout in TabLayout.values) {
+    testWidgets("a terminal row's ✕ closes its open tabs too, the tabs "
+        '${layout.name}', (tester) async {
+      tabLayout.value = layout;
+      addTearDown(() => tabLayout.value = TabLayout.horizontal);
+      final rig = await _open(
+        tester,
+        prefs: _cached(),
+        before: (rig) {
+          _shop(rig);
+          rig.box.tmux.addAll(['ade_shop__1 build', 'ade_shop_api_1 server']);
+        },
+      );
+      await _tap(tester, _in('Reconnect'));
+      await _tap(tester, _row('api'));
+      final ttys = [_Shell(null), _Shell(null), _Shell(null)];
+      final shells = [
+        for (final (i, name) in [
+          'ade_shop__1',
+          'ade_shop_api_1',
+          'sshbox-1',
+        ].indexed)
+          rig.sessions.create(
+            mine,
+            tmuxName: name,
+            transport: (_, _) => ttys[i],
+          ),
+      ];
+      for (final shell in shells) {
+        rig.sessions.add(shell);
+        await shell.connect(secrets: rig.secrets);
+      }
+      await _settle(tester);
+
+      // A lost tab keeps its Reconnect beside the ✕, where the row is the tab.
+      (ttys.first.status as ValueNotifier<SessionStatus>).value =
+          SessionStatus.failed;
+      await _settle(tester);
+      final again = find.descendant(
+        of: _row('build'),
+        matching: find.byWidgetPredicate(
+          (w) => w is SidebarAction && w.icon == Icons.refresh,
+        ),
+      );
+      expect(
+        again,
+        layout == TabLayout.vertical ? findsOneWidget : findsNothing,
+      );
+      expect(find.byTooltip('Close build'), findsOneWidget);
+
+      rig.box.busy = 'vim\n';
+      await _x(tester, 'server');
+      await _tap(tester, find.text('Keep it'));
+      expect(rig.sessions.sessions, shells);
+      await _x(tester, 'server');
+      await _tap(tester, find.text('Close'));
+      expect(_row('server'), findsNothing);
+      expect(rig.sessions.sessions, [shells[0], shells[2]]);
+
+      rig.box.busy = 'zsh\n';
+      await _x(tester, 'build');
+      expect(_row('build'), findsNothing);
+      expect(rig.sessions.sessions, [shells[2]]);
+      expect(rig.box.tmux, isEmpty);
+
+      // A row that is only a tab closes its tab, and ends nothing.
+      final ended = rig.box.commands.length;
+      await _x(tester, shells[2].host.displayName);
+      expect(rig.sessions.sessions, isEmpty);
+      expect(rig.box.commands, hasLength(ended));
+      await rig.end(tester);
+    });
+  }
+
+  testWidgets('a close that fails is said and leaves the row, and one not '
+      'told what runs asks', (tester) async {
+    final rig = await _open(
+      tester,
+      prefs: _cached(),
+      before: (rig) {
+        _shop(rig);
+        rig.box.tmux.addAll(['ade_shop__1 build', 'ade_shop_api_1 server']);
+      },
+    );
+    await _tap(tester, _in('Reconnect'));
+    await _tap(tester, _row('api'));
+    final shell = rig.sessions.create(
+      mine,
+      tmuxName: 'ade_shop_api_1',
+      transport: (_, _) => _Shell(null),
+    );
+    rig.sessions.add(shell);
+    await _settle(tester);
+
+    rig.box.noKill = true;
+    for (final name in ['build', 'server']) {
+      shownToasts.clear();
+      await _x(tester, name);
+      expect(shownToasts, contains(_notClosed), reason: name);
+      expect(_row(name), findsOneWidget);
+    }
+    expect(rig.sessions.sessions, [shell], reason: 'its tab stays');
+
+    rig.box.noKill = false;
+    rig.box.busyFails = true;
+    await _x(tester, 'server');
+    expect(find.text('Close server?'), findsOneWidget);
+    await _tap(tester, find.text('Keep it'));
+    expect(rig.box.tmux, hasLength(2));
+
+    // One ended elsewhere meanwhile has nothing left to fail.
+    rig.box.busyFails = false;
+    rig.box.noKill = true;
+    rig.box.tmux.remove('ade_shop__1 build');
+    shownToasts.clear();
+    await _x(tester, 'build');
+    expect(shownToasts, isNot(contains(_notClosed)));
+    expect(_row('build'), findsNothing);
+    await tester.pump(const Duration(seconds: 6));
     await rig.end(tester);
   });
 
@@ -2382,7 +2584,6 @@ void main() {
             removed: (host, path) => asked.add('removed ${host.id} $path'),
             renamed: (host, from, to) =>
                 asked.add('renamed ${host.id} $from $to'),
-            follow: (host, folder) => asked.add('follow ${host.id} $folder'),
             saveRoot: (host, root) async => asked.add('root ${host.id} $root'),
           );
         },
@@ -2396,10 +2597,6 @@ void main() {
       mode.onRemoved!('/srv/api/old');
       mode.onRenamed!('/srv/api/a', '/srv/api/b');
       unawaited(mode.onSaveRoot!('/srv/api/sub'));
-      mode.follow!.followTo('/srv/api/never');
-      mode.follow!.follow = true;
-      mode.follow!.followTo('/srv/api/sub');
-      mode.follow!.typePath('/srv/api/c');
       expect(asked, [
         'terminal mine /srv/api',
         'type mine /srv/api/a',
@@ -2407,20 +2604,7 @@ void main() {
         'removed mine /srv/api/old',
         'renamed mine /srv/api/a /srv/api/b',
         'root mine /srv/api/sub',
-        'follow mine /srv/api/sub',
-        'type mine /srv/api/c',
       ]);
-      // Followed with no terminal open there, it says why; with one, not.
-      expect(
-        mode.follow!.missing!(),
-        'No terminal is open on my box. Open one to have it follow.',
-      );
-      final shell = rig.sessions.open(mine, transport: (_, _) => _FileShell());
-      await tester.runAsync(
-        () => shell.connect(secrets: InMemorySecretStore()),
-      );
-      expect(mode.follow!.missing!(), isNull);
-      rig.sessions.close(shell.id);
       await rig.end(tester);
     });
 
@@ -2432,7 +2616,6 @@ void main() {
       expect(mode.onOpenTerminal, isNull);
       expect(mode.onTypePath, isNull);
       expect(mode.onOpenHtml, isNull);
-      expect(mode.follow, isNull);
       expect(mode.onSaveRoot, isNull);
       expect(mode.onRemoved, isNull);
       expect(mode.onRenamed, isNull);

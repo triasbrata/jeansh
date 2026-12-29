@@ -54,8 +54,8 @@ class SidebarTabs {
   }
 
   /// What the strip's chip ends in: ✕, and Reconnect where the connection is
-  /// gone.
-  Widget actions(ShellTab tab) => Row(
+  /// gone. [close] stands in for the ✕ where the row ends more than the tab.
+  Widget actions(ShellTab tab, {Widget? close}) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
       if (tab.lost)
@@ -65,12 +65,13 @@ class SidebarTabs {
           logName: 'Reconnect tab',
           onPressed: () => controller.reconnect(tab.id),
         ),
-      SidebarAction(
-        icon: Icons.close,
-        tooltip: 'Close ${tab.label}',
-        logName: 'Close tab',
-        onPressed: () => controller.close(tab.id),
-      ),
+      close ??
+          SidebarAction(
+            icon: Icons.close,
+            tooltip: 'Close ${tab.label}',
+            logName: 'Close tab',
+            onPressed: () => controller.close(tab.id),
+          ),
     ],
   );
 

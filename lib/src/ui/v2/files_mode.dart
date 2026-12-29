@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
@@ -17,7 +18,6 @@ import '../folder_download.dart' show canArchive;
 import '../right_click.dart';
 import '../settings_page.dart' show showDotfiles;
 import '../termul/components.dart';
-import '../terminal_link.dart';
 import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
 import '../toast.dart';
@@ -30,7 +30,7 @@ import 'sidebar_row.dart';
 export 'files_controller.dart';
 
 /// The sidebar's Files mode: one tree for the workspace on the host, a root
-/// for each project (with one project, that root alone), a filter on the file
+/// for each project (with one project, what it holds), a filter on the file
 /// names and a content search, both through every project.
 ///
 /// It draws no padding of its own at the sides: the sidebar gives its mode
@@ -51,7 +51,6 @@ class FilesMode extends StatefulWidget {
     this.onRemoved,
     this.onRenamed,
     this.onSaveRoot,
-    this.follow,
     this.onRefresh,
     this.phone = false,
     this.onPanel,
@@ -93,10 +92,6 @@ class FilesMode extends StatefulWidget {
 
   /// Writes the tree's folder into the saved host; null leaves Save root out.
   final Future<void> Function(String root)? onSaveRoot;
-
-  /// Follow in terminal: its switch, and where a folder opened here takes the
-  /// shell. Null leaves it out.
-  final TerminalLink? follow;
 
   /// Run with a Refresh: a followed terminal's folder is read again too.
   final VoidCallback? onRefresh;
@@ -161,7 +156,8 @@ class _FilesModeState extends State<FilesMode> {
         fontWeight: weight,
       );
 
-  /// Whether the projects hang under a row of the workspace's own.
+  /// Whether each project has a root row. The header names the workspace over
+  /// them, and one project alone, so neither is said again in the tree.
   bool get _many => _files.shown.length > 1;
 
   /// What the box, the counts and "No files match" say is searched. Null with
@@ -616,24 +612,7 @@ class _FilesModeState extends State<FilesMode> {
 
   // --- the tree's folder ----------------------------------------------
 
-  void _follow(String folder) {
-    final follow = widget.follow;
-    if (follow == null || !follow.follow || _noShell(follow)) return;
-    appLog.add('action files follow');
-    follow.followTo(folder);
-  }
-
-  /// Says there is no shell to move, where there is none: ticked, nothing
-  /// else would tell.
-  bool _noShell(TerminalLink follow) {
-    final why = follow.missing?.call();
-    if (why == null) return false;
-    showToast(context, why, type: TuiToastType.warning);
-    return true;
-  }
-
-  /// Hangs the selected project's tree from [folder], the shell with it where
-  /// it follows. A folder of [project]'s selects that one first: the header's
+  /// Hangs the selected project's tree from [folder]. A folder of [project]'s selects that one first: the header's
   /// path and ‹ are the selected project's. The sidebar stays on All projects,
   /// the only pick that shows another's.
   Future<void> _setRoot(String folder, [String? project]) {
@@ -648,27 +627,23 @@ class _FilesModeState extends State<FilesMode> {
 
   Future<void> _moved(
     Future<void> Function(FilesModeController files) move,
-  ) async {
-    // Taken now: the view may be gone when the host answers.
+  ) {
     final files = _files;
-    final before = files.root;
     final moving = move(files);
     // The move dropped the results, made against the old folder: the words in
     // the box are searched for from the new one.
     if (files.mode == FilesSearchMode.content) unawaited(files.search());
-    await moving;
-    final root = files.root;
-    if (mounted && root != null && root != before && files.failure == null) {
-      _follow(root);
-    }
+    return moving;
   }
 
   /// The folders above the tree's, nearest first, any of which it can hang
   /// from instead, and what else acts on that folder.
   List<TuiMenuEntry<VoidCallback>> _folderEntries(String root) {
     final save = widget.onSaveRoot;
-    final follow = widget.follow;
     final above = RemotePath.crumbs(root).reversed.skip(1).toList();
+    // An only project has no root row, and a tree taller than the panel no
+    // empty space to ask its menu from: what that offers is here too.
+    final only = _many || _files.loose ? null : _files.project;
     return [
       for (final crumb in above)
         TuiMenuItem(
@@ -679,6 +654,10 @@ class _FilesModeState extends State<FilesMode> {
           leading: Icon(Icons.folder_outlined, color: _p.muted),
         ),
       if (above.isNotEmpty) const TuiMenuDivider(),
+      if (only != null) ...[
+        ..._projectActions(only, root),
+        const TuiMenuDivider(),
+      ],
       _item(Icons.search, 'Search file contents…', _files.searchContent),
       if (save != null)
         _item(
@@ -687,18 +666,6 @@ class _FilesModeState extends State<FilesMode> {
           () => unawaited(
             confirmSaveFileRoot(context, _files.host.name, root, save),
           ),
-        ),
-      if (follow != null)
-        TuiMenuItem(
-          value: () {
-            follow.follow = !follow.follow;
-            if (follow.follow) _noShell(follow);
-          },
-          label: 'Follow in terminal',
-          logName: 'Follow in terminal',
-          leading: Icon(Icons.terminal, color: _p.muted),
-          shortcut: follow.follow ? '✓' : null,
-          checked: follow.follow,
         ),
     ];
   }
@@ -824,42 +791,31 @@ class _FilesModeState extends State<FilesMode> {
       'Only hidden files here. Turn on Show hidden files in ⋮.';
 
   Widget _whole() {
-    final many = _many;
     return _TreeList(
       // With no workspace a new folder is a new list, read from its top.
       key: ValueKey(_files.loose ? 'tree-${_files.root}' : 'tree'),
       files: _files,
-      rows: [
-        if (many) _workspaceRow(open: _files.workspaceOpen),
-        if (!many || _files.workspaceOpen)
-          for (final project in _files.shown) ..._projectTree(project),
-      ],
+      rows: [for (final project in _files.shown) ..._projectTree(project)],
       rowHeight: widget.phone ? SidebarRow.touchHeight : SidebarRow.treeHeight,
     );
   }
 
-  /// [project]'s root row, and under it what it holds while it is open. With
-  /// no workspace there is no root row: the header names the folder.
+  /// [project]'s root row, and under it what it holds while it is open; what it
+  /// holds alone where there is no other.
   List<Widget> _projectTree(AgentProject project) {
-    if (_files.loose) return _contents(project, 0);
-    final depth = _many ? 1 : 0;
+    if (!_many) return _contents(project, 0);
     final open = _files.isOpen(project.id);
     return [
       _projectRow(
         project,
-        depth,
         chevron: !open
             ? SidebarChevron.closed
             : _files.isReading(project.id)
             ? SidebarChevron.loading
             : SidebarChevron.open,
-        onTap: () {
-          final root = _files.rootOf(project.id);
-          if (root != null) _follow(root);
-          unawaited(_files.toggleProject(project.id));
-        },
+        onTap: () => unawaited(_files.toggleProject(project.id)),
       ),
-      if (open) ..._contents(project, depth + 1),
+      if (open) ..._contents(project, 1),
     ];
   }
 
@@ -887,26 +843,8 @@ class _FilesModeState extends State<FilesMode> {
     return _treeRows(rows, project, depth, filtering: false);
   }
 
-  Widget _workspaceRow({required bool open, bool filtering = false}) =>
-      GestureDetector(
-        key: const ValueKey('files-workspace'),
-        // Nothing of its own, and not the selected project's menu either.
-        onSecondaryTapUp: (_) {},
-        onLongPressStart: (_) {},
-        child: SidebarRow(
-          touch: widget.phone,
-          label: _files.workspaceName,
-          icon: Icons.folder_outlined,
-          tree: SidebarTree.folder,
-          chevron: open ? SidebarChevron.open : SidebarChevron.closed,
-          logName: 'Workspace folder',
-          onTap: filtering ? null : _files.toggleWorkspace,
-        ),
-      );
-
   Widget _projectRow(
-    AgentProject project,
-    int depth, {
+    AgentProject project, {
     required SidebarChevron chevron,
     VoidCallback? onTap,
   }) => GestureDetector(
@@ -918,7 +856,6 @@ class _FilesModeState extends State<FilesMode> {
       label: project.name,
       icon: Icons.folder_outlined,
       colour: widget.colourOf?.call(project.id),
-      depth: depth,
       tree: SidebarTree.folder,
       chevron: chevron,
       logName: 'Project folder',
@@ -966,8 +903,9 @@ class _FilesModeState extends State<FilesMode> {
       }
     }
 
-    // A project's own folder downloads from its root row, just above.
-    if (base > 0) transfers(root, base - 1);
+    // A project's own folder downloads from its root row, just above, or from
+    // the top of the tree where it has none.
+    transfers(root, math.max(0, base - 1));
     inside(root, base);
     for (final row in rows) {
       final entry = row.entry;
@@ -1037,7 +975,7 @@ class _FilesModeState extends State<FilesMode> {
     var count = 0;
     var folders = 0;
     var read = false;
-    for (final project in _files.projects) {
+    for (final project in _files.shown) {
       final found = _files.filtered(
         dotfiles: showDotfiles.value,
         id: project.id,
@@ -1047,17 +985,9 @@ class _FilesModeState extends State<FilesMode> {
       if (found.rows.isEmpty) continue;
       count += found.count;
       folders += found.folders;
-      final depth = _many ? 1 : 0;
-      if (!_files.loose) {
-        rows.add(_projectRow(project, depth, chevron: SidebarChevron.open));
-      }
+      if (_many) rows.add(_projectRow(project, chevron: SidebarChevron.open));
       rows.addAll(
-        _treeRows(
-          found.rows,
-          project,
-          _files.loose ? 0 : depth + 1,
-          filtering: true,
-        ),
+        _treeRows(found.rows, project, _many ? 1 : 0, filtering: true),
       );
     }
     if (count + folders == 0) {
@@ -1076,7 +1006,6 @@ class _FilesModeState extends State<FilesMode> {
     ].join(' and ');
     final verb = count + folders == 1 ? 'matches' : 'match';
     return _lines([
-      if (_many) _workspaceRow(open: true, filtering: true),
       ...rows,
       if (_files.readingFiles) _busy('Reading file names…'),
       _note("$said $verb '$needle' in $scope"),
@@ -1227,13 +1156,15 @@ class _FilesModeState extends State<FilesMode> {
   );
 
   /// What is made shows in the tree, so a content search gives way to it: the
-  /// name field and the upload's progress are its rows.
+  /// name field and a transfer's progress are its rows.
   VoidCallback _inTree(VoidCallback make) => () {
     _files.setMode(FilesSearchMode.name);
     make();
   };
 
   Future<void> _rootMenu(Offset at) async {
+    // One project has no root row to hold its menu.
+    if (!_many && !_files.loose) return _projectMenu(_files.project!, at);
     final root = _files.root;
     if (root == null) return;
     await _menu(at, title: _files.said(root), [
@@ -1250,11 +1181,20 @@ class _FilesModeState extends State<FilesMode> {
     await _menu(at, title: project.name, [
       ..._newEntries(root, project.id),
       const TuiMenuDivider(),
-      ..._folderDownloads(root, project.name, project.id),
-      ..._shellEntries(root),
-      _copyPath(root),
+      ..._projectActions(project, root),
     ]);
   }
+
+  /// What a project's menu offers for its folder [root] besides making things
+  /// in it.
+  List<TuiMenuEntry<VoidCallback>> _projectActions(
+    AgentProject project,
+    String root,
+  ) => [
+    ..._folderDownloads(root, project.name, project.id),
+    ..._shellEntries(root),
+    _copyPath(root),
+  ];
 
   /// A deleted file's: its path is all there is left of it.
   Future<void> _goneMenu(RemoteEntry entry, Offset at) =>
@@ -1288,20 +1228,27 @@ class _FilesModeState extends State<FilesMode> {
     String name,
     String project,
   ) {
-    final zip = canArchive(_files.host.browser());
+    final FileBrowser browser;
+    try {
+      browser = _files.host.browser();
+    } on FileBrowserException {
+      // Not connected: nothing to download, and the menu still opens.
+      return const [];
+    }
+    final zip = canArchive(browser);
     if (!zip && !desktopDownloads) return const [];
     return [
       if (zip)
         _item(
           Icons.folder_zip_outlined,
           'Download as zip',
-          () => _download(path, name, project, zip: true),
+          _inTree(() => _download(path, name, project, zip: true)),
         ),
       if (desktopDownloads)
         _item(
           Icons.download_outlined,
           'Download folder',
-          () => _download(path, name, project, zip: false),
+          _inTree(() => _download(path, name, project, zip: false)),
         ),
       const TuiMenuDivider(),
     ];
@@ -1419,9 +1366,6 @@ class _FilesModeState extends State<FilesMode> {
   void _openEntry(RemoteEntry entry, AgentProject project) {
     _files.focused = entry.path;
     if (entry.isTraversable) {
-      // Opened or shut, a tapped folder is where the user is looking, so a
-      // shell told to follow goes there too.
-      _follow(entry.path);
       unawaited(_files.toggle(entry.path, project.id));
       return;
     }

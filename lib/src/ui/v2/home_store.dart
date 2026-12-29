@@ -1429,27 +1429,30 @@ class HomeStore extends ChangeNotifier {
     }
   }
 
-  /// Ends [terminal], one of no project, and what runs in it.
-  Future<bool> closeTerminal(TerminalTab terminal) async {
-    final list = _loose;
+  /// Ends [terminal], of the project [of] or of none, and what runs in it;
+  /// false where the host would not.
+  Future<bool> closeTerminal(TerminalTab terminal, [AgentProject? of]) async {
+    final list = _listOf(of);
     if (list == null) return false;
     try {
-      await list.close(terminal);
-      return true;
+      return await list.close(terminal);
     } catch (_) {
       return false;
     }
   }
 
-  /// Whether something runs in [terminal], one of no project; true where the
-  /// host does not say.
-  Future<bool> terminalBusy(TerminalTab terminal) async {
+  /// Whether something runs in [terminal], of the project [of] or of none;
+  /// true where the host does not say.
+  Future<bool> terminalBusy(TerminalTab terminal, [AgentProject? of]) async {
     try {
-      return await _loose?.busy(terminal) ?? false;
+      return await _listOf(of)?.busy(terminal) ?? false;
     } catch (_) {
       return true;
     }
   }
+
+  AgentTerminals? _listOf(AgentProject? p) =>
+      p == null ? _loose : _terminalsFor(p);
 
   Future<TerminalTab?> _newTerminal(
     BuildContext context,

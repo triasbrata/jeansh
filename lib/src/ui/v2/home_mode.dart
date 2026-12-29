@@ -19,6 +19,7 @@ import '../termul/tui_chrome.dart';
 import '../termul/tui_dialog.dart';
 import '../termul/tui_menu.dart';
 import '../termul/tui_on_colour.dart';
+import '../toast.dart';
 import 'database_body.dart';
 import 'followed_shell.dart';
 import 'menu_sheet.dart';
@@ -776,7 +777,16 @@ class HomeMode extends StatelessWidget {
     // A second shell on the one session has no row here: it has its own.
     final held = attached.isEmpty ? null : list?.row(attached.first.id);
     final shown = attached.firstOrNull;
-    final actions = held == null ? null : list!.actions(held);
+    // The ✕ ends the terminal, open as a tab or not: the tab's own would
+    // close the tab alone and leave the row.
+    final close = SidebarAction(
+      icon: Icons.close,
+      tooltip: 'Close ${terminal.label}',
+      logName: 'Close terminal',
+      onPressed: () =>
+          unawaited(_closeTerminal(context, project, terminal, attached)),
+    );
+    final actions = held == null ? close : list!.actions(held, close: close);
     void menu(Offset at) =>
         _terminalMenu(context, at, project, terminal, attached);
     return GestureDetector(
@@ -826,8 +836,8 @@ class HomeMode extends StatelessWidget {
     );
   }
 
-  /// A terminal row's menu: where it is listed, ending one of no project (a
-  /// project's ends in its window), and its open tab's own entries.
+  /// A terminal row's menu: where it is listed, ending it, and its open
+  /// tab's own entries.
   void _terminalMenu(
     BuildContext context,
     Offset at,
@@ -897,14 +907,14 @@ class HomeMode extends StatelessWidget {
             leading: const Icon(Icons.folder_outlined, size: 14),
             logName: 'Move terminal',
           ),
-          if (project == null)
-            _action(
-              'Close terminal…',
-              Icons.delete_outline,
-              () => unawaited(_closeTerminal(context, terminal, attached)),
-              logName: 'Close terminal',
-              destructive: true,
-            ),
+          _action(
+            'Close terminal…',
+            Icons.delete_outline,
+            () =>
+                unawaited(_closeTerminal(context, project, terminal, attached)),
+            logName: 'Close terminal',
+            destructive: true,
+          ),
           if (split < held.length) const TuiMenuDivider(),
           ...held.skip(split),
         ],
@@ -914,13 +924,15 @@ class HomeMode extends StatelessWidget {
     );
   }
 
-  /// Ends a terminal of no project, asking where something runs in it.
+  /// Ends a terminal of [project], or of none, and closes its tabs, asking
+  /// where something runs in it.
   Future<void> _closeTerminal(
     BuildContext context,
+    AgentProject? project,
     TerminalTab terminal,
     List<ShellTab> attached,
   ) async {
-    final busy = await store.terminalBusy(terminal);
+    final busy = await store.terminalBusy(terminal, project);
     if (!context.mounted) return;
     if (busy) {
       final ok = await showTuiConfirmDialog(
@@ -933,7 +945,16 @@ class HomeMode extends StatelessWidget {
       );
       if (!ok) return;
     }
-    if (!await store.closeTerminal(terminal)) return;
+    if (!await store.closeTerminal(terminal, project)) {
+      if (context.mounted) {
+        showToast(
+          context,
+          'The terminal could not be closed.',
+          type: TuiToastType.warning,
+        );
+      }
+      return;
+    }
     for (final session in sessions.sessions.toList()) {
       if (session.tmuxName == terminal.session) {
         await sessions.close(session.id);
