@@ -2146,7 +2146,7 @@ jobs:
         timeout-minutes: 25
         env:
           E2E_STRIP_ONLY: "1"
-          E2E_STRIP_PHASES: "n1 n2"
+          E2E_STRIP_PHASES: "g1 g2 g3 g4"
         run: tools/e2e_desktop.sh linux
 
 
