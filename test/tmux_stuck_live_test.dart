@@ -157,6 +157,8 @@ void main() {
     final pid = await server.start();
     final tab = await server.leftover('sshbox-t1085a');
     final dock = await server.leftover('ade_ws_project_1');
+    // A terminal of no project: no project in its name.
+    final loose = await server.leftover('ade_ws__1');
     if (!await _orphansGoToOne(server, tab)) return;
     await server.stick();
 
@@ -176,6 +178,7 @@ void main() {
     expect(session.tmux, isNotNull);
     expect(await server.alive(tab), isFalse);
     expect(await server.alive(dock), isFalse);
+    expect(await server.alive(loose), isFalse);
     expect(await server.alive(pid), isFalse, reason: 'it ended by itself');
     await session.detach();
   }, skip: _skip);
