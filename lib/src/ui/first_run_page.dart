@@ -1,7 +1,4 @@
 // The first start's one question: what the profile is called, and its colour.
-//
-// It stands on its own, apart from the slides before it: taking those away
-// takes nothing from here.
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -21,8 +18,8 @@ class ProfileNamed extends ValueNotifier<bool> {
   static const key = 'sshbox.profile.named';
 
   /// Before anything else in `main` saves a setting. An install that has saved
-  /// anything of its own under `sshbox.`, a host, a profile or a setting, is
-  /// never asked. The answer is written at once, so a start left before
+  /// anything of its own under `sshbox.`, a host, a profile, a setting or what
+  /// an older build saved at its own first start, is never asked. The answer is written at once, so a start left before
   /// Continue asks again, whatever has been saved since.
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();

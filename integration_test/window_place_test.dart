@@ -109,13 +109,12 @@ void main() {
   );
 }
 
-/// Home, from a cold start; the first run's slides skipped.
+/// Home, from a cold start; past the profile card.
 Future<void> _launch(WidgetTester tester) async {
   await app.main();
   await _until(
     tester,
-    () =>
-        firstRunShown || shellShown,
+    () => firstRunShown || shellShown,
     'Home, or the first-run screens',
   );
   await passFirstRun(tester);

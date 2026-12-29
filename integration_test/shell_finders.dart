@@ -21,38 +21,19 @@ Finder byWidgetOutsideSidebar(bool Function(Widget widget) test) =>
           e.findAncestorWidgetOfExactType<SidebarRow>() == null,
     );
 
-/// The first-run slides' Skip, whatever case it is drawn in.
-final _slidesSkip = find.byWidgetPredicate(
-  (w) =>
-      w is Text &&
-      (w.data ?? w.textSpan?.toPlainText())?.toLowerCase() == 'skip',
-);
-
 final _profileCard = find.byType(FirstRunPage);
 
-/// Whether a fresh install's first screens are up: the slides, or the
-/// profile card after them.
-bool get firstRunShown =>
-    _slidesSkip.evaluate().isNotEmpty || _profileCard.evaluate().isNotEmpty;
+/// Whether a fresh install's first screen is up: the profile card.
+bool get firstRunShown => _profileCard.evaluate().isNotEmpty;
 
-/// Goes on to Home from whatever of the first screens is up: the slides'
-/// Skip, then the card's Continue.
+/// Goes on to Home from the profile card, where it is up, by its Continue.
 Future<void> passFirstRun(WidgetTester tester) async {
-  Future<void> frames() async {
-    for (var i = 0; i < 10; i++) {
-      await tester.pump(const Duration(milliseconds: 100));
-    }
-  }
-
-  if (_slidesSkip.evaluate().isNotEmpty) {
-    await tester.tap(_slidesSkip.first);
-    await frames();
-  }
-  if (_profileCard.evaluate().isNotEmpty) {
-    await tester.tap(
-      find.descendant(of: _profileCard, matching: find.text('Continue')),
-    );
-    await frames();
+  if (!firstRunShown) return;
+  await tester.tap(
+    find.descendant(of: _profileCard, matching: find.text('Continue')),
+  );
+  for (var i = 0; i < 10; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
   }
 }
 

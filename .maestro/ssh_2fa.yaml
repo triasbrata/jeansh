@@ -19,13 +19,10 @@ env:
 - stopApp
 - launchApp:
     clearState: true
+# The profile card first, its name and colour filled in already.
 - extendedWaitUntil:
-    visible: "(Skip|Add host)"
+    visible: "(Continue|Add host)"
     timeout: 15000
-- tapOn:
-    text: "Skip"
-    optional: true
-# Then the profile card, its name and colour filled in already.
 - tapOn:
     text: "Continue"
     optional: true

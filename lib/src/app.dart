@@ -49,7 +49,6 @@ import 'ui/file_editor_page.dart'
     show confirmDiscardFiles, flushDrafts, hasUnsavedEdits, unkeptFiles;
 import 'ui/html_outside.dart';
 import 'ui/markdown_rich_editor.dart' show MarkdownRichEditor;
-import 'ui/onboarding_page.dart';
 import 'ui/pane_ops.dart' show closeChord, cycleWindowsChord, isCycleKey;
 import 'ui/settings_page.dart';
 import 'ui/agent/agent_shell.dart' show agentPhone;
@@ -910,28 +909,27 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   /// anything. A toast rather than a dialog: it is a thing to know, not a
   /// thing to answer.
   ///
-  /// A fresh install opens on the first-run slides and then the profile card,
-  /// and the word waits until both are done rather than covering them.
+  /// A fresh install opens on the profile card, and the word waits until that
+  /// is done rather than covering it.
   Future<void> _countThisInstall() async {
     unawaited(telemetry.pingDaily());
-    if (_firstRun) await _onboarded();
+    if (_firstRun) await _firstRunDone();
     await _sayTelemetryOn();
   }
 
-  /// Whether the slides or the profile card still stand before Home.
-  bool get _firstRun => !onboardingDone.value || !profileNamed.value;
+  /// Whether the profile card still stands before Home.
+  bool get _firstRun => !profileNamed.value;
 
-  /// Completes once the first-run screens are done.
-  Future<void> _onboarded() {
+  /// Completes once the profile card is done.
+  Future<void> _firstRunDone() {
     final done = Completer<void>();
-    final screens = Listenable.merge([onboardingDone, profileNamed]);
     void once() {
       if (_firstRun) return;
-      screens.removeListener(once);
+      profileNamed.removeListener(once);
       done.complete();
     }
 
-    screens.addListener(once);
+    profileNamed.addListener(once);
     return done.future;
   }
 
@@ -1082,10 +1080,10 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     }
   }
 
-  /// A fresh install waits for the first-run screens to be done: starting
-  /// asks Android for leave to post, and its dialog would lie over them.
+  /// A fresh install waits for the profile card to be done: starting asks
+  /// Android for leave to post, and its dialog would lie over it.
   Future<void> _startNotifications() async {
-    if (_firstRun) await _onboarded();
+    if (_firstRun) await _firstRunDone();
     // Local notifications first: FCM only delivers messages, the display and
     // tap routing below it are shared.
     await _notifications.initialize();
@@ -2259,8 +2257,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
                         : Brightness.dark,
                   ),
                   // On a desktop, every page and toast clear of the window's
-                  // buttons; the first-run screens, before the tabs, cover
-                  // them too.
+                  // buttons; the profile card, before the tabs, covers them
+                  // too.
                   child: TitleBarSpace(
                     navigator: window.navigator,
                     covered: () =>
@@ -2281,13 +2279,11 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
               ),
             ),
           ),
-          // termul's onboarding and then the profile card before Home, on a
-          // fresh install alone: see OnboardingDone and ProfileNamed.
+          // The profile card before Home, on a fresh install alone: see
+          // ProfileNamed.
           home: ListenableBuilder(
-            listenable: Listenable.merge([onboardingDone, profileNamed]),
-            builder: (context, _) => !onboardingDone.value
-                ? OnboardingPage(onDone: onboardingDone.complete)
-                : !profileNamed.value
+            listenable: profileNamed,
+            builder: (context, _) => !profileNamed.value
                 ? FirstRunPage(onDone: profileNamed.complete)
                 : _withSidebar(
                     window,

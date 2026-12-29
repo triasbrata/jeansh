@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # JEANSH-8 on Android 11: install the device-split set tools/e2e_sparse_apk.sh
-# made (its base written sparse), cold-launch past the first-run slides, and
+# made (its base written sparse), cold-launch past the profile card, and
 # see whether starting the local notifications kills the app.
 #
 # Every verdict prints ✅ or ❌, and any ❌ fails the step:
@@ -30,11 +30,11 @@ apks=("$splits"/*.apk)
 echo "installing ${#apks[@]} splits: $(basename -a "${apks[@]}" | tr '\n' ' ')"
 adb install-multiple -r -t "${apks[@]}" || { echo "❌ install-multiple failed"; exit 1; }
 
-# Past the first-run slides, which hold the notifications back until they are
-# done (app.dart's _startNotifications): the flag OnboardingDone reads.
+# Past the profile card, which holds the notifications back until it is done
+# (app.dart's _startNotifications): the flag ProfileNamed reads.
 printf '%s\n' \
   "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>" \
-  '<map><boolean name="flutter.sshbox.onboarding.done" value="true" /></map>' |
+  '<map><boolean name="flutter.sshbox.profile.named" value="true" /></map>' |
   adb shell 'cat > /data/local/tmp/e2e-api30-prefs.xml'
 adb shell "run-as $PKG sh -c 'mkdir -p shared_prefs && cp /data/local/tmp/e2e-api30-prefs.xml shared_prefs/FlutterSharedPreferences.xml'"
 adb shell rm -f /data/local/tmp/e2e-api30-prefs.xml

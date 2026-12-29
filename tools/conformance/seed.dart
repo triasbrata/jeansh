@@ -37,8 +37,8 @@ Future<void> seedTestProfile(
     );
   }
   final prefs = await SharedPreferences.getInstance();
-  // No first-run slides, nothing sent, and no shell in this Mac's tmux.
-  await prefs.setBool('sshbox.onboarding.done', true);
+  // No profile card, nothing sent, and no shell in this Mac's tmux.
+  await prefs.setBool('sshbox.profile.named', true);
   await prefs.setBool('sshbox.telemetry.on', false);
   await prefs.setBool('sshbox.telemetry.notice', true);
   await prefs.setBool('sshbox.local.tmux', false);

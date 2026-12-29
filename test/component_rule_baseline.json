@@ -50,7 +50,6 @@
   "lib/src/ui/mongo/mongo_schema_tab.dart": 10,
   "lib/src/ui/mongo/mongo_shell_tabs.dart": 15,
   "lib/src/ui/mongo/mongo_workspace.dart": 18,
-  "lib/src/ui/onboarding_page.dart": 2,
   "lib/src/ui/pane_chrome.dart": 1,
   "lib/src/ui/pane_record_page.dart": 1,
   "lib/src/ui/port_forwarding_page.dart": 2,

@@ -31,7 +31,7 @@ hosts = [{
 print('<?xml version="1.0" encoding="utf-8" standalone="yes" ?>')
 print("<map>")
 print('<string name="flutter.sshbox.hosts.v1">%s</string>' % html.escape(json.dumps(hosts), quote=True))
-print('<boolean name="flutter.sshbox.onboarding.done" value="true" />')
+print('<boolean name="flutter.sshbox.profile.named" value="true" />')
 print('<boolean name="flutter.sshbox.telemetry.notice" value="true" />')
 print('<boolean name="flutter.sshbox.telemetry.on" value="false" />')
 print("</map>")
