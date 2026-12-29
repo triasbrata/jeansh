@@ -2140,7 +2140,7 @@ void main() {
       await _pumpCard(tester, h);
       expectNoWindowParts(tester);
       expect(find.text('VIEW media/tests'), findsOneWidget);
-      expect(find.byKey(const ValueKey('agent-panel')), findsOneWidget);
+      expect(find.byKey(const ValueKey('agent-files-button')), findsOneWidget);
       expect(find.byType(AgentTerminalDock), findsOneWidget);
       await _end(tester);
     });
@@ -2335,21 +2335,14 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('a closed panel comes back from the button on the '
-        'conversation', (tester) async {
-      final reopen = find.byKey(const ValueKey('panel-reopen'));
+    testWidgets('with no right panel beside it, the button to the agent’s '
+        'lists lies on the conversation', (tester) async {
       await _pumpCard(tester, _Harness());
-      expect(reopen, findsNothing);
-      await tester.tap(find.byKey(const ValueKey('panel-close')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('agent-panel')), findsNothing);
-      final corner = tester.getRect(reopen);
-      expect(corner.size, const Size(32, 30));
+      final corner = tester.getRect(
+        find.byKey(const ValueKey('agent-files-button')),
+      );
+      expect(corner.size, const Size(32, 32));
       expect(corner.right, 1280 - 12);
-      await tester.tap(reopen);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('agent-panel')), findsOneWidget);
-      expect(reopen, findsNothing);
       await _end(tester);
     });
 

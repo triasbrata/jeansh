@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../agent/agent_layout.dart';
 import '../../telemetry/tap_log.dart';
 import '../termul/tui_side_panel.dart';
 import '../termul/tui_tabs.dart';
@@ -18,12 +17,8 @@ enum RightPanelTab { files, git, agent }
 ///
 /// Where the card has no room for both, it opens over the card, and only when
 /// asked: one that was docked shuts to its button, and is docked again when
-/// there is room. It and an agent's own panel are never open together.
+/// there is room.
 class RightPanelController extends ChangeNotifier {
-  RightPanelController() {
-    agentLayout.addListener(_agentMoved);
-  }
-
   static const openKey = 'sshbox.v2.panel.open';
   static const tabKey = 'sshbox.v2.panel.tab';
 
@@ -47,7 +42,6 @@ class RightPanelController extends ChangeNotifier {
   bool? _fits;
   double _room = 0;
   double _width = firstWidth;
-  bool _agentWasOpen = _agentOpen;
   bool _disposed = false;
 
   RightPanelTab _tab = RightPanelTab.files;
@@ -71,23 +65,16 @@ class RightPanelController extends ChangeNotifier {
   double get _widest =>
       math.max(minWidth, _room - (_fits == false ? _rim : minPage));
 
-  static bool get _agentOpen =>
-      agentLayout.panel == AgentPanelState.normal ||
-      agentLayout.panel == AgentPanelState.expanded;
-
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
-    final open = prefs.getBool(openKey) ?? false;
-    if (open) await agentLayout.load();
     if (_disposed) return;
-    _docked = open;
+    _docked = prefs.getBool(openKey) ?? false;
     _tab =
         RightPanelTab.values.asNameMap()[prefs.getString(tabKey)] ??
         RightPanelTab.files;
     final last = RightPanelTab.values.asNameMap()[prefs.getString(lastKey)];
     _last = _tab == RightPanelTab.agent ? last ?? RightPanelTab.files : _tab;
     _width = math.max(minWidth, prefs.getDouble(widthKey) ?? firstWidth);
-    _agentAway();
     notifyListeners();
   }
 
@@ -104,7 +91,6 @@ class RightPanelController extends ChangeNotifier {
     }
     _over = false;
     _fits = fits;
-    _agentAway();
     scheduleMicrotask(() {
       if (!_disposed) notifyListeners();
     });
@@ -142,7 +128,6 @@ class RightPanelController extends ChangeNotifier {
     } else {
       _docked = open;
     }
-    _agentAway();
     notifyListeners();
     unawaited(_save());
   }
@@ -162,35 +147,9 @@ class RightPanelController extends ChangeNotifier {
     await prefs.setDouble(widthKey, _width);
   }
 
-  /// Showing, it takes an agent's panel's place. After this frame: the agent
-  /// view listens, and may be building.
-  void _agentAway() {
-    if (!shown) return;
-    scheduleMicrotask(() async {
-      // Read first, or what was kept would undo the shutting.
-      await agentLayout.load();
-      if (!_disposed && shown && _agentOpen) {
-        await agentLayout.setPanel(AgentPanelState.closed);
-      }
-    });
-  }
-
-  /// An agent's panel opened: this one gives its place up, and does not come
-  /// back beside it.
-  void _agentMoved() {
-    final open = _agentOpen;
-    final opened = open && !_agentWasOpen;
-    _agentWasOpen = open;
-    if (!opened || !(_docked || _over)) return;
-    _docked = _over = false;
-    notifyListeners();
-    unawaited(_save());
-  }
-
   @override
   void dispose() {
     _disposed = true;
-    agentLayout.removeListener(_agentMoved);
     super.dispose();
   }
 }

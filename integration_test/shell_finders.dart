@@ -222,6 +222,3 @@ final agentInput = find.descendant(
   of: agentComposer,
   matching: find.byType(EditableText),
 );
-
-/// The agent's File and Git panel.
-final agentPanel = find.byKey(const ValueKey('agent-panel'));

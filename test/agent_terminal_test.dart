@@ -938,8 +938,9 @@ void main() {
     ) async {
       final path = '/srv/${'a-very-long-folder-name/' * 8}svc';
       final h = _Harness(path: path);
-      // No sidebar of its own any more: narrower, so the bar is as tight.
-      await _pump(tester, h, size: const Size(1200, 800));
+      // No sidebar and no panel of its own any more: narrower, so the bar is
+      // as tight.
+      await _pump(tester, h, size: const Size(900, 800));
       for (var i = 0; i < 2; i++) {
         await tester.tap(_k('terminal-add'));
         await _frames(tester, 10);
@@ -960,7 +961,7 @@ void main() {
         lessThan(add.left + 1),
       );
       // With the tabs wanting all of it, some empty part is still there.
-      _size(tester, const Size(1100, 800));
+      _size(tester, const Size(800, 800));
       await _frames(tester);
       final split = tester.getRect(_k('terminal-split-right'));
       await tester.tapAt(split.centerLeft - const Offset(8, 0));

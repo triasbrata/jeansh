@@ -62,9 +62,13 @@ class FilesModeBody extends SidebarModeBody {
     required this.onOpenFile,
     this.actions,
     this.panel,
+    this.above,
   });
 
   static const bodyKey = ValueKey('files-body');
+
+  /// The most room [above] takes from the tree.
+  static const _aboveHeight = 200.0;
 
   final HomeStore store;
   final SessionManager sessions;
@@ -80,6 +84,10 @@ class FilesModeBody extends SidebarModeBody {
   /// Opens the file drawer of the terminal this screen came from; null when
   /// it came from none.
   final VoidCallback? Function()? panel;
+
+  /// What stands above the tree of [hostId], and scrolls by itself where it
+  /// is long.
+  final Widget? Function(String hostId)? above;
 
   /// By `host/workspace`, or `follow/host` with no workspace.
   final Map<String, _Files> _files = {};
@@ -150,6 +158,11 @@ class FilesModeBody extends SidebarModeBody {
             ),
           if (files != null) ...[
             const SizedBox(height: 8),
+            if (above?.call(host!.id) case final over?)
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: _aboveHeight),
+                child: SingleChildScrollView(primary: false, child: over),
+              ),
             Expanded(
               child: shell == null
                   ? _mode(host!, files, touch)
