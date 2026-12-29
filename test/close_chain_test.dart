@@ -21,7 +21,6 @@ import 'package:sshbox/src/ui/db_browser_page.dart' show DbOpener;
 import 'package:sshbox/src/ui/pane_ops.dart';
 import 'package:sshbox/src/ui/settings_page.dart'
     show AskBeforeClosingSetting, SettingsPage, askBeforeClosing;
-import 'package:sshbox/src/ui/tab_order.dart' show TabPosition, tabPosition;
 import 'package:sshbox/src/ui/pane_chrome.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/tui.dart' show TuiSwitch;
@@ -243,22 +242,14 @@ void main() {
     expect(windowCloses, 0);
   }, variant: _linux);
 
-  group('with the tabs in a side list', () {
-    setUp(() => tabPosition.value = TabPosition.left);
-    tearDown(() => tabPosition.value = TabPosition.top);
-
+  group('two shells on one host', () {
     testWidgets('its ✕ asks with the setting on, Keep it keeps, Close closes', (
       tester,
     ) async {
       askBeforeClosing.value = true;
       await pump(tester, shells: 2);
-      // The tabs are one under another: a side list, not the top strip.
       final tooltips = find.byTooltip('Close box');
       expect(tooltips, findsNWidgets(2));
-      expect(
-        tester.getTopLeft(tooltips.first).dx,
-        tester.getTopLeft(tooltips.last).dx,
-      );
       await tester.tap(tooltips.last);
       await tester.pumpAndSettle();
       expect(find.text('Close this tab?'), findsOneWidget);

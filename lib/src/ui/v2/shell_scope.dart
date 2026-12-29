@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../../models/host_profile.dart';
+import 'agent_tab.dart' show AgentPanes;
 import 'home_store.dart';
 import 'sidebar_mode.dart';
 
@@ -18,12 +19,14 @@ class ShellScope extends InheritedWidget {
     this.openPalette,
     this.besidePages,
     this.panelButton,
+    this.agentPanes,
     this.home,
     this.onMachine = false,
     this.openMachine,
     this.sidebarButton,
     this.sidebarHidden = false,
     this.lightsOverStrip = false,
+    this.listsTabs = false,
     required super.child,
   });
 
@@ -63,6 +66,13 @@ class ShellScope extends InheritedWidget {
   static Widget? panelButtonOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<ShellScope>()?.panelButton;
 
+  /// Where an agent view says what the right panel's Agent tab shows; null
+  /// where there is no panel.
+  final AgentPanes? agentPanes;
+
+  static AgentPanes? agentPanesOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ShellScope>()?.agentPanes;
+
   /// The button that hides and shows the sidebar, ahead of the strip's tabs;
   /// null where there is none.
   final Widget? sidebarButton;
@@ -81,6 +91,14 @@ class ShellScope extends InheritedWidget {
       context
           .dependOnInheritedWidgetOfExactType<ShellScope>()
           ?.lightsOverStrip ??
+      false;
+
+  /// Settings › Tabs is Vertical and the sidebar is showing: it lists the
+  /// tabs, and the strip has none.
+  final bool listsTabs;
+
+  static bool tabsInSidebar(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ShellScope>()?.listsTabs ??
       false;
 
   /// False in a narrow window, which has no sidebar.
@@ -158,7 +176,8 @@ class ShellScope extends InheritedWidget {
       old.home != home ||
       old.onMachine != onMachine ||
       old.sidebarHidden != sidebarHidden ||
-      old.lightsOverStrip != lightsOverStrip;
+      old.lightsOverStrip != lightsOverStrip ||
+      old.listsTabs != listsTabs;
 }
 
 /// Whether a phone's soft keyboard is up, said by what sees the insets before

@@ -910,7 +910,7 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     agentLayout.reset();
-    tabPosition.value = TabPosition.top;
+    tabLayout.value = TabLayout.horizontal;
   });
 
   testWidgets('the sheet lists the workspace and its projects with their '
@@ -1168,8 +1168,8 @@ void main() {
 
   testWidgets('a phone has no tabs row whatever the choice: Workspaces is a '
       'sheet', (tester) async {
-    tabPosition.value = TabPosition.left;
-    addTearDown(() => tabPosition.value = TabPosition.top);
+    tabLayout.value = TabLayout.vertical;
+    addTearDown(() => tabLayout.value = TabLayout.horizontal);
     final h = _Harness();
     _size(tester, const Size(400, 800));
     await tester.pumpWidget(h.app());

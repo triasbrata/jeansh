@@ -84,6 +84,7 @@ class AgentRightPanel extends StatefulWidget {
     this.room = double.infinity,
     this.details = false,
     this.onOpenDiff,
+    this.onAgentTab,
   });
 
   final FileBrowser browser;
@@ -146,6 +147,10 @@ class AgentRightPanel extends StatefulWidget {
   final bool details;
   final void Function(GitFile file)? onOpenDiff;
 
+  /// Where set, the sub-agents and the changed files are listed by the right
+  /// panel's Agent tab, which this opens, and not here.
+  final VoidCallback? onAgentTab;
+
   @override
   State<AgentRightPanel> createState() => _AgentRightPanelState();
 }
@@ -180,6 +185,22 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
     _pressed = null;
     _openFile(path);
   }
+
+  /// FILES lists what was read, what was changed being the Agent tab's.
+  List<SessionFile> get _files => widget.onAgentTab == null
+      ? widget.files
+      : [
+          for (final f in widget.files)
+            if (!f.edited) f,
+        ];
+
+  /// A section with nothing left in it goes, heading and count.
+  bool get _showsFiles =>
+      widget.onAgentTab == null ||
+      _files.isNotEmpty ||
+      widget.recent.isNotEmpty;
+
+  bool get _showsAgents => widget.onAgentTab == null || widget.peers.isNotEmpty;
 
   _Peek? get _peek {
     for (final p in _peeks) {
@@ -507,28 +528,35 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
       ),
       child: Column(
         children: [
-          icon(
-            'rail-file',
-            Icons.description_outlined,
-            'Files',
-            widget.files.length,
-            () {
-              unawaited(agentLayout.setFileCollapsed(false));
-              _unfold();
-            },
-          ),
+          if (_showsFiles)
+            icon(
+              'rail-file',
+              Icons.description_outlined,
+              'Files',
+              _files.length,
+              () {
+                unawaited(agentLayout.setFileCollapsed(false));
+                _unfold();
+              },
+            ),
           icon(
             'rail-agents',
             Icons.smart_toy_outlined,
-            'Agents',
+            widget.onAgentTab == null ? 'Agents' : 'Sub-agents and changes',
             widget.subAgents
                 .where((a) => a.state == SubAgentState.running)
                 .length,
-            () {
+            widget.onAgentTab ??
+                () {
+                  unawaited(agentLayout.setAgentsCollapsed(false));
+                  _unfold();
+                },
+          ),
+          if (widget.onAgentTab != null && _showsAgents)
+            icon('rail-sessions', Icons.forum_outlined, 'Sessions', 0, () {
               unawaited(agentLayout.setAgentsCollapsed(false));
               _unfold();
-            },
-          ),
+            }),
           if (git?.isRepo == true)
             icon(
               'rail-git',
@@ -683,16 +711,21 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
   Widget _sections(TermulPalette p) {
     final git = widget.git;
     if (git?.isRepo != true) return _working(p);
+    final folded = [
+      if (_showsFiles) agentLayout.fileCollapsed,
+      if (_showsAgents) agentLayout.agentsCollapsed,
+    ];
+    if (folded.isEmpty) return _gitSection(p, git!);
     return LayoutBuilder(
       builder: (context, box) {
         const head = 32.0;
         const handle = 9.0;
         final h = box.maxHeight;
-        final closed = agentLayout.fileCollapsed && agentLayout.agentsCollapsed;
+        final closed = folded.every((c) => c);
         final gc = agentLayout.gitCollapsed;
         final double topH;
         if (closed) {
-          topH = head * 2;
+          topH = head * folded.length;
         } else if (gc) {
           topH = h - head - handle;
         } else {
@@ -732,20 +765,21 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
   /// pushes the agents out of sight: they take what they need up to half.
   Widget _working(TermulPalette p) => LayoutBuilder(
     builder: (context, box) {
-      final files = agentLayout.fileCollapsed;
+      final files = !_showsFiles || agentLayout.fileCollapsed;
       final agents = agentLayout.agentsCollapsed;
       const head = 32.0;
       final room = math.max(0.0, box.maxHeight - head * 2);
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _sectionHead(
-            p,
-            'FILES',
-            files,
-            (v) => agentLayout.setFileCollapsed(v),
-            key: const ValueKey('section-file'),
-          ),
+          if (_showsFiles)
+            _sectionHead(
+              p,
+              'FILES',
+              files,
+              (v) => agentLayout.setFileCollapsed(v),
+              key: const ValueKey('section-file'),
+            ),
           if (!files)
             Flexible(
               child: ListView(
@@ -755,14 +789,15 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
                 children: _fileRows(p),
               ),
             ),
-          _sectionHead(
-            p,
-            'AGENTS',
-            agents,
-            (v) => agentLayout.setAgentsCollapsed(v),
-            key: const ValueKey('section-agents'),
-          ),
-          if (!agents)
+          if (_showsAgents)
+            _sectionHead(
+              p,
+              'AGENTS',
+              agents,
+              (v) => agentLayout.setAgentsCollapsed(v),
+              key: const ValueKey('section-agents'),
+            ),
+          if (_showsAgents && !agents)
             ConstrainedBox(
               constraints: BoxConstraints(maxHeight: files ? room : room / 2),
               child: ListView(
@@ -778,8 +813,9 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
   );
 
   List<Widget> _fileRows(TermulPalette p) => [
-    if (widget.files.isEmpty) _empty('Nothing yet.'),
-    for (final f in widget.files)
+    if (widget.onAgentTab == null && widget.files.isEmpty)
+      _empty('Nothing yet.'),
+    for (final f in _files)
       _row(
         key: ValueKey('file-row-${f.path}'),
         name: f.name,
@@ -807,9 +843,14 @@ class _AgentRightPanelState extends State<AgentRightPanel> {
   ];
 
   List<Widget> _agentRows(TermulPalette p) => [
-    if (widget.subAgents.isEmpty && widget.peers.isEmpty)
+    if (widget.onAgentTab == null &&
+        widget.subAgents.isEmpty &&
+        widget.peers.isEmpty)
       _empty('Nothing yet.'),
-    for (final a in widget.subAgents)
+    for (final a
+        in widget.onAgentTab == null
+            ? widget.subAgents
+            : const <PanelSubAgent>[])
       _agentRow(
         key: ValueKey('sub-${a.id}'),
         name: a.name,

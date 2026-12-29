@@ -17,6 +17,7 @@ import '../../session/session_manager.dart';
 import '../db_browser_page.dart' show DbOpener;
 import '../db_editor_page.dart';
 import '../db_tab_pages.dart' show connectShared;
+import '../tabs_shell.dart';
 import '../termul/tui_on_colour.dart';
 import '../terminal_page.dart' show openUrl;
 import '../toast.dart';
@@ -25,6 +26,7 @@ import 'home_mode.dart';
 import 'home_store.dart';
 import 'shell_scope.dart';
 import 'sidebar_mode.dart';
+import 'open_tabs.dart';
 import 'sidebar_row.dart';
 
 /// The sidebar's Database mode: the profile's connections, those with no host
@@ -83,23 +85,33 @@ class DatabaseModeBody extends SidebarModeBody {
     );
   }
 
+  /// What the sidebar's sections are built again for.
+  Listenable get changes =>
+      Listenable.merge([_model, sessions, sessions.dbLinks]);
+
   /// Home's Databases in the sidebar: every connection in one list, its tree
-  /// under its row, then the saved queries.
-  Widget homeSection() => _section((context, model) => model.homeRows(context));
+  /// under its row, then the saved queries. With [open], a row of an open tab
+  /// stands for it.
+  Widget homeSection(BuildContext context, [SidebarTabs? open]) =>
+      _section(open, (model) => model.homeRows(context));
 
   /// A workspace's: the connections that are open, and nothing where none is.
-  Widget openSection() => _section((context, model) => model.openRows(context));
+  Widget openSection(BuildContext context, [SidebarTabs? open]) =>
+      _section(open, (model) => model.openRows(context));
 
-  Widget _section(List<Widget> Function(BuildContext, _Model) rows) {
-    final model = _model..touch = false;
-    return ListenableBuilder(
-      listenable: Listenable.merge([model, sessions, sessions.dbLinks]),
-      builder: (context, _) => Column(
-        key: bodyKey,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: rows(context, model),
-      ),
+  /// Built at once, not later by a builder: the sidebar asks which tabs these
+  /// rows stand for before it lists the others.
+  Widget _section(SidebarTabs? open, List<Widget> Function(_Model) rows) {
+    final model = _model
+      ..touch = false
+      ..open = open;
+    final column = Column(
+      key: bodyKey,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: rows(model),
     );
+    model.open = null;
+    return column;
   }
 
   @override
@@ -178,6 +190,17 @@ class _Model extends ChangeNotifier {
 
   /// On a phone, as last built.
   var touch = false;
+
+  /// While a sidebar listing the window's tabs builds its rows.
+  SidebarTabs? open;
+
+  /// The open tab showing [view] of [db].
+  ShellTab? _held(DbConnection db, bool Function(DbTabView? view) shows) {
+    final tab = _sessions.dbTabs
+        .where((tab) => tab.db.id == db.id && shows(tab.view))
+        .firstOrNull;
+    return tab == null ? null : open?.row(dbTabId(tab));
+  }
 
   @override
   void dispose() {
@@ -651,6 +674,9 @@ class _Model extends ChangeNotifier {
     void openTable() =>
         _sessions.openDb(db, table.name, view: view, hostName: _hostName(db));
     final estimate = table.rowEstimate;
+    final list = open;
+    final held = _held(db, (shown) => shown?.key == view.key);
+    final actions = held == null ? null : list!.actions(held);
     return _menu(
       (at) => _rowMenu(context, row, at, [
         TuiMenuItem(
@@ -665,6 +691,7 @@ class _Model extends ChangeNotifier {
           leading: const Icon(Icons.copy_outlined, size: 14),
           logName: 'Copy table name',
         ),
+        if (held != null) ...[const TuiMenuDivider(), ...list!.menu(held)],
       ]),
       SidebarRow(
         label: table.name,
@@ -680,7 +707,10 @@ class _Model extends ChangeNotifier {
             (active != null &&
                 active.db.id == db.id &&
                 active.view?.key == view.key),
-        trailing: estimate == null ? null : _Count(rowCount(estimate)),
+        hoverActions: isDesktop ? actions : null,
+        trailing:
+            (isDesktop ? null : actions) ??
+            (estimate == null ? null : _Count(rowCount(estimate))),
         logName: 'Database table',
         onTap: openTable,
       ),
@@ -760,6 +790,12 @@ class _Model extends ChangeNotifier {
       view: QueryTabView(favorite: query.id),
       hostName: _hostName(db),
     );
+    final list = open;
+    final held = _held(
+      db,
+      (shown) => shown is QueryTabView && shown.favorite == query.id,
+    );
+    final actions = held == null ? null : list!.actions(held);
     return _menu(
       (at) => _rowMenu(context, row, at, [
         TuiMenuItem(
@@ -776,6 +812,7 @@ class _Model extends ChangeNotifier {
           leading: const Icon(Icons.delete_outline, size: 14),
           logName: 'Remove saved query',
         ),
+        if (held != null) ...[const TuiMenuDivider(), ...list!.menu(held)],
       ]),
       SidebarRow(
         label: query.name,
@@ -786,6 +823,8 @@ class _Model extends ChangeNotifier {
             (active?.db.id == db.id &&
                 view is QueryTabView &&
                 view.favorite == query.id),
+        hoverActions: isDesktop ? actions : null,
+        trailing: isDesktop ? null : actions,
         logName: 'Saved query',
         onTap: openQuery,
       ),

@@ -20,6 +20,7 @@ import '../../update/updater.dart';
 import '../bug_report.dart';
 import '../host_edit_page.dart';
 import '../right_click.dart';
+import '../tab_order.dart';
 import '../settings_page.dart'
     show SettingsTabHost, openSettings, reduceTransparency, settingsTabHosts;
 import '../tabs_shell.dart';
@@ -32,6 +33,7 @@ import '../termul/tui_tooltip.dart';
 import '../title_bar.dart';
 import '../toast.dart' show ToastLayer;
 import '../update_dialog.dart';
+import 'agent_tab.dart';
 import 'database_body.dart';
 import 'files_body.dart';
 import 'files_controller.dart';
@@ -226,6 +228,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   };
 
   final _right = RightPanelController();
+  final _agents = AgentPanes();
   bool _collapsed = false;
   bool _beside = false;
 
@@ -340,6 +343,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     super.initState();
     widget.controller?._state = this;
     profileStore.addListener(_loadHosts);
+    tabLayout.addListener(_onLayout);
     widget.sessions.addListener(_follow);
     widget.sessions.askedAgain.addListener(_askedAgain);
     _seen = _activeTab();
@@ -349,6 +353,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     _loadHosts();
     _loadCollapsed();
     FocusManager.instance.addEarlyKeyEventHandler(_onEscape);
+    _agents.onShow = () => _right.show(RightPanelTab.agent);
     unawaited(_right.load());
   }
 
@@ -360,6 +365,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
       settingsTabHosts[navigator] = null;
     }
     profileStore.removeListener(_loadHosts);
+    tabLayout.removeListener(_onLayout);
     FocusManager.instance.removeEarlyKeyEventHandler(_onEscape);
     _covered?.removeStatusListener(_onCover);
     if (!_lights) showWindowLights(true, _view);
@@ -370,8 +376,16 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
       body.dispose();
     }
     _right.dispose();
+    _agents.dispose();
     super.dispose();
   }
+
+  void _onLayout() => setState(() {});
+
+  /// The sidebar's rows are the window's tabs: Vertical, with the sidebar in
+  /// its own place. Hidden, or over the page, the tabs stay on top.
+  bool get _listsTabs =>
+      _beside && !_hidden && tabLayout.value == TabLayout.vertical;
 
   String _activeTab() =>
       shellTabs(widget.sessions).where((tab) => tab.active).firstOrNull?.id ??
@@ -1273,9 +1287,11 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                       panelButton: beside
                           ? RightPanelButton(controller: _right)
                           : null,
+                      agentPanes: beside ? _agents : null,
                       sidebarButton: beside ? Builder(builder: _toggle) : null,
                       sidebarHidden: _hidden,
                       lightsOverStrip: beside && _hidden && !_putAway,
+                      listsTabs: _listsTabs,
                       toModes: _showModes,
                       child: widget.child,
                     ),
@@ -1376,13 +1392,15 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     }
     if (!phone && _atHome) {
       return HomeList(
+        tabs: _listsTabs ? widget.tabs : null,
+        changes: _database.changes,
         store: widget.home,
         sessions: widget.sessions,
         noHosts: _hosts?.isEmpty ?? false,
         onAddHost: _addHost,
         onOpenMachine: _openMachine,
         machineMenu: _machineMenu,
-        databases: _database.homeSection(),
+        databases: _database.homeSection,
       );
     }
     return ListenableBuilder(
@@ -1390,6 +1408,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         widget.sessions,
         profileStore,
         widget.home,
+        if (!phone) _database.changes,
       ]),
       builder: (context, _) => HomeMode(
         sessions: widget.sessions,
@@ -1400,7 +1419,8 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         noHosts: _noHosts(),
         onAddHost: _addHost,
         phone: phone,
-        databases: phone ? null : _database.openSection(),
+        listsTabs: !phone && _listsTabs,
+        databases: phone ? null : _database.openSection,
       ),
     );
   }
@@ -1410,12 +1430,29 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   Widget _besidePages(Widget pages) => RightPanelFrame(
     controller: _right,
     pages: pages,
-    panel: (context) => RightPanel(
-      tab: _right.tab,
-      changes: (_bodies[SidebarMode.git]! as GitModeBody).changes,
-      onTab: _right.select,
-      files: _bodies[SidebarMode.files]!.build(context),
-      git: _bodies[SidebarMode.git]!.build(context),
+    panel: (context) => ListenableBuilder(
+      listenable: Listenable.merge([widget.sessions, _agents]),
+      builder: (context, _) {
+        final tab = widget.sessions.activeAgent;
+        final agent = tab == null
+            ? null
+            : _agents.pane(tab.hostId, tab.workspaceId, tab.agentTabId);
+        return RightPanel(
+          tab: _right.tabFor(agent: agent != null),
+          changes: (_bodies[SidebarMode.git]! as GitModeBody).changes,
+          onTab: _right.select,
+          files: _bodies[SidebarMode.files]!.build(context),
+          git: _bodies[SidebarMode.git]!.build(context),
+          agent: agent == null
+              ? null
+              : AgentTabBody(
+                  key: ValueKey('${tab!.hostId}/${tab.agentTabId}'),
+                  pane: agent,
+                  shut: _agents.shut,
+                  touch: _tablet,
+                ),
+        );
+      },
     ),
   );
 

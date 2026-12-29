@@ -926,7 +926,7 @@ class _GitModeState extends State<GitMode> {
           : Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (counts != null) _Lines(counts),
+                if (counts != null) SidebarLines(counts.added, counts.removed),
                 if (always) action,
               ],
             ),
@@ -1148,40 +1148,6 @@ class _GitModeState extends State<GitMode> {
         final diff = await git.commitDiff(repo, commit);
         if (mounted) widget.onOpenDiff(diff);
       }()),
-    );
-  }
-}
-
-/// `+12 -3`: the lines a file gained and lost.
-class _Lines extends StatelessWidget {
-  const _Lines(this.counts);
-
-  final GitCounts counts;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    final style = Theme.of(context).textTheme.bodySmall!
-        .copyWith(fontFamily: TermulFonts.mono, fontSize: 11);
-    final added = counts.added ?? 0;
-    final removed = counts.removed ?? 0;
-    return Text.rich(
-      TextSpan(
-        children: [
-          if (added > 0)
-            TextSpan(
-              text: '+$added',
-              style: style.copyWith(color: p.green),
-            ),
-          if (added > 0 && removed > 0) const TextSpan(text: ' '),
-          if (removed > 0)
-            TextSpan(
-              text: '-$removed',
-              style: style.copyWith(color: p.red),
-            ),
-        ],
-      ),
-      style: style,
     );
   }
 }

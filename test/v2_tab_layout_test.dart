@@ -1,0 +1,531 @@
+// Settings › Tabs › Tab layout (#1006): Horizontal lists the open tabs along
+// the top, Vertical in the sidebar, and a window with no sidebar showing keeps
+// them on top, or in the phone's bar. Every open tab has one place, counted
+// here by its ✕.
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/data/host_repository.dart';
+import 'package:sshbox/src/data/profile_store.dart';
+import 'package:sshbox/src/data/secret_store.dart';
+import 'package:sshbox/src/db/db_session.dart';
+import 'package:sshbox/src/git/git_diff.dart';
+import 'package:sshbox/src/models/host_profile.dart';
+import 'package:sshbox/src/session/session_manager.dart';
+import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/settings_page.dart';
+import 'package:sshbox/src/ui/tab_order.dart';
+import 'package:sshbox/src/ui/tabs_shell.dart';
+import 'package:sshbox/src/ui/termul/tui_layout_card.dart';
+import 'package:sshbox/src/ui/v2/home_mode.dart';
+import 'package:sshbox/src/ui/v2/home_store.dart';
+import 'package:sshbox/src/ui/v2/shell.dart';
+import 'package:sshbox/src/ui/v2/sidebar_row.dart';
+
+import 'fake_agent_host.dart';
+
+const mine = HostProfile(
+  id: 'mine',
+  label: 'my box',
+  host: '10.0.0.5',
+  username: 'me',
+  agentMode: true,
+);
+
+const other = HostProfile(
+  id: 'other',
+  label: 'far box',
+  host: '10.0.0.9',
+  username: 'me',
+);
+
+/// A shell that is up the moment it is asked for.
+class _Shell implements SessionTransport, TerminalSession {
+  @override
+  final status = ValueNotifier(SessionStatus.connected);
+
+  @override
+  Future<TerminalSession> connect({
+    required HostProfile host,
+    required SecretStore secrets,
+    required int columns,
+    required int rows,
+    bool shell = true,
+    Map<String, String> environment = const {},
+    Future<Map<String, String>> Function(ForwardCapable host)? beforeShell,
+  }) async => this;
+
+  @override
+  Stream<String> get output => const Stream.empty();
+
+  @override
+  Future<void> dispose() async {}
+
+  /// send, resize and failure: nothing to do, nothing to say.
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+/// The sidebar's connection: one workspace, whose project `api` has the agent
+/// `backend` and one terminal of tmux.
+class _Box extends ChangeNotifier {
+  final agent = FakeAgentHost()
+    ..files['shop'] = {
+      'v': 2,
+      'id': 'shop',
+      'name': 'shop',
+      'projects': [
+        {
+          'id': 'api',
+          'name': 'api',
+          'path': '/srv/api',
+          'tabs': [
+            {'id': 'backend', 'name': 'backend'},
+          ],
+        },
+      ],
+      'updated': 'u0',
+      'by': 'x',
+    };
+
+  Future<HomeLink?> connect(BuildContext context, HostProfile host) async =>
+      HomeLink(
+        run: (command) async => command.contains('list-sessions')
+            ? 'ade_shop_api_1'
+            : await agent.run(command),
+        changes: this,
+        isConnected: () => true,
+        close: () {},
+        tmux: true,
+      );
+}
+
+class _Rig {
+  final secrets = InMemorySecretStore();
+  late final repository = HostRepository(secrets);
+  final sessions = SessionManager();
+  final tabs = TabsShellController();
+  final controller = V2ShellController();
+  final box = _Box();
+  late final home = HomeStore(connect: box.connect);
+
+  Future<LiveSession> shell([HostProfile host = mine]) async {
+    final session = sessions.open(host, transport: (_, _) => _Shell());
+    await session.connect(secrets: secrets);
+    return session;
+  }
+
+  /// A tab of each kind the window can have, and the labels they go by.
+  Future<List<String>> everyKind() async {
+    final session = await shell();
+    sessions.openFile(session.id, '/srv/api/main.go');
+    sessions.openDiff(
+      session.id,
+      GitDiff(
+        key: 'd',
+        title: 'limiter.go diff',
+        subtitle: 'api',
+        read: () async => '',
+      ),
+    );
+    sessions.openGit(session.id);
+    sessions.openChat(session.id);
+    sessions.openWeb(session.id, Uri.parse('https://example.test/docs'));
+    sessions.openDb(
+      const DbConnection(
+        id: 'cache',
+        kind: DbKind.redis,
+        hostId: 'mine',
+        port: 6379,
+        name: 'cache',
+      ),
+      'cache',
+    );
+    sessions.showTransfers();
+    sessions.showPage(AppPage.settings, select: true);
+    return [for (final tab in shellTabs(sessions)) tab.label];
+  }
+
+  Future<void> end(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox());
+    home.dispose();
+    await tester.pump(const Duration(seconds: 6));
+  }
+}
+
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 6; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+Future<_Rig> _open(
+  WidgetTester tester, {
+  TabLayout layout = TabLayout.vertical,
+  Size size = const Size(1200, 1000),
+}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  SharedPreferences.setMockInitialValues({
+    'sshbox.telemetry.notice': true,
+    // A tablet, as a test is by default, keeps its sidebar open.
+    V2Shell.dockedKey: true,
+  });
+  profileStore.reset();
+  await profileStore.load();
+  addTearDown(profileStore.reset);
+  tabLayout.value = layout;
+  addTearDown(() => tabLayout.value = TabLayout.horizontal);
+  final rig = _Rig();
+  addTearDown(rig.sessions.closeAll);
+  for (final host in const [mine, other]) {
+    await rig.repository.upsert(host);
+  }
+  await tester.pumpWidget(
+    MaterialApp(
+      home: V2Shell(
+        repository: rig.repository,
+        secrets: rig.secrets,
+        sessions: rig.sessions,
+        tabs: rig.tabs,
+        controller: rig.controller,
+        home: rig.home,
+        onOpenHost: (_) async {},
+        onDeleteProfile: (_) async {},
+        onOpenFile: (_, _, {line, highlight}) {},
+        onOpenDiff: (_, _) {},
+        onOpenAgent: (_, _) {},
+        child: TabsShell(
+          controller: rig.tabs,
+          repository: rig.repository,
+          secrets: rig.secrets,
+          sessions: rig.sessions,
+          onOpenHost: (_) async {},
+          agentCard: (_) => const SizedBox(),
+        ),
+      ),
+    ),
+  );
+  rig.controller.showPlace();
+  await _settle(tester);
+  return rig;
+}
+
+/// The labels of the tabs that have a ✕ under [where]: one a place a tab.
+List<String> _closes(WidgetTester tester, Finder where, List<String> labels) {
+  final found = <String>[];
+  for (final label in labels.toSet()) {
+    final closes = find.descendant(
+      of: where,
+      matching: find.byTooltip('Close $label'),
+    );
+    found.addAll(List.filled(closes.evaluate().length, label));
+  }
+  return found..sort();
+}
+
+Finder get _sidebar => find.byType(HomeMode);
+Finder get _strip => find.byType(TabStrip);
+final _heading = find.text('OPEN');
+
+Finder _row(String label) => find.descendant(
+  of: _sidebar,
+  matching: find.byWidgetPredicate((w) => w is SidebarRow && w.label == label),
+);
+
+Finder _closeIn(String row) => find.descendant(
+  of: _row(row),
+  matching: find.byWidgetPredicate(
+    (w) => w is SidebarAction && w.icon == Icons.close,
+  ),
+);
+
+/// Each of [labels] has its one ✕ in the sidebar, or in the strip.
+void _expectAll(
+  WidgetTester tester,
+  List<String> labels, {
+  required bool inSidebar,
+  String? why,
+}) {
+  final sorted = [...labels]..sort();
+  expect(
+    _closes(tester, find.byType(V2Shell), labels),
+    sorted,
+    reason: 'one place a tab $why',
+  );
+  expect(
+    _closes(tester, inSidebar ? _sidebar : _strip, labels),
+    sorted,
+    reason: 'the place $why',
+  );
+  expect(_heading, inSidebar ? findsOneWidget : findsNothing, reason: why);
+}
+
+void _settingsTab(_Rig rig) =>
+    rig.sessions.showPage(AppPage.settings, select: true);
+
+void main() {
+  testWidgets('Vertical lists every kind of tab in the sidebar and none on '
+      'top; Horizontal the other way', (tester) async {
+    final rig = await _open(tester);
+    final labels = await rig.everyKind();
+    await _settle(tester);
+    expect(labels, hasLength(9), reason: '$labels');
+
+    _expectAll(tester, labels, inSidebar: true, why: 'Vertical');
+    // Above Projects.
+    expect(
+      tester.getTopLeft(_heading).dy,
+      lessThan(tester.getTopLeft(find.text('PROJECTS')).dy),
+    );
+    // The one showing is the row marked, and another is picked by a tap.
+    expect(tester.widget<SidebarRow>(_row('Settings')).selected, isTrue);
+    await tester.tap(_row('Transfers'));
+    await _settle(tester);
+    expect(rig.sessions.transfersActive, isTrue);
+    expect(tester.widget<SidebarRow>(_row('Transfers')).selected, isTrue);
+
+    tabLayout.value = TabLayout.horizontal;
+    await _settle(tester);
+    // The strip scrolls, so its own chips are what it is asked for.
+    expect(_closes(tester, _sidebar, labels), [
+      shellTabs(rig.sessions).first.label,
+    ], reason: 'a shell has its row in either layout');
+    expect(_heading, findsNothing);
+    expect(
+      find.descendant(of: _strip, matching: find.text('Settings')),
+      findsOneWidget,
+    );
+    await rig.end(tester);
+  });
+
+  testWidgets('with the sidebar hidden, narrow or on a phone, a Vertical '
+      'window keeps its tabs on top', (tester) async {
+    final rig = await _open(tester);
+    await rig.shell();
+    _settingsTab(rig);
+    await _settle(tester);
+    const labels = ['my box', 'Settings'];
+    _expectAll(tester, labels, inSidebar: true, why: 'wide');
+
+    // Hidden.
+    rig.controller.toggleSidebar();
+    await _settle(tester);
+    expect(
+      find.descendant(of: _strip, matching: find.byTooltip('Close Settings')),
+      findsOneWidget,
+    );
+    expect(_heading.hitTestable(), findsNothing);
+    rig.controller.toggleSidebar();
+    await _settle(tester);
+    _expectAll(tester, labels, inSidebar: true, why: 'shown again');
+
+    for (final width in const [719.0, 599.0]) {
+      tester.view.physicalSize = Size(width, 900);
+      await _settle(tester);
+      expect(
+        find.descendant(of: _strip, matching: find.byTooltip('Close Settings')),
+        findsOneWidget,
+        reason: '$width',
+      );
+      expect(_heading, findsNothing, reason: '$width');
+    }
+    await rig.end(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a row dragged in Open moves its tab, and the strip keeps the '
+      'order', (tester) async {
+    final rig = await _open(tester);
+    await rig.shell();
+    rig.sessions.showTransfers();
+    _settingsTab(rig);
+    await _settle(tester);
+    List<String> open() => [
+      for (final row in tester.widgetList<SidebarRow>(
+        find.descendant(of: _sidebar, matching: find.byType(SidebarRow)),
+      ))
+        if (row.logName == 'Open tab') row.label,
+    ];
+    // The shell's own row follows, under its host.
+    expect(open(), ['Transfers', 'Settings', 'my box']);
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(_row('Settings')),
+      kind: PointerDeviceKind.mouse,
+    );
+    for (var i = 0; i < 8; i++) {
+      await gesture.moveBy(const Offset(0, -8));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await gesture.up();
+    await _settle(tester);
+    expect(open(), ['Settings', 'Transfers', 'my box']);
+
+    tabLayout.value = TabLayout.horizontal;
+    await _settle(tester);
+    double at(String label) => tester
+        .getTopLeft(find.descendant(of: _strip, matching: find.text(label)))
+        .dx;
+    expect(at('Settings'), lessThan(at('Transfers')));
+    await rig.end(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a right-click on a row opens the strip\'s menu', (tester) async {
+    final rig = await _open(tester);
+    await rig.shell();
+    _settingsTab(rig);
+    await _settle(tester);
+    await tester.tapAt(
+      tester.getCenter(_row('Settings')),
+      buttons: kSecondaryButton,
+      kind: PointerDeviceKind.mouse,
+    );
+    await _settle(tester);
+    final items = rig.tabs.menuOf('settings');
+    expect(items, isNotEmpty);
+    for (final (label, _) in items) {
+      expect(find.text(label), findsOneWidget, reason: label);
+    }
+    await rig.end(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a finger\'s long press on a row opens its menu, and a drag '
+      'after it moves the row', (tester) async {
+    final rig = await _open(tester);
+    await rig.shell();
+    rig.sessions.showTransfers();
+    _settingsTab(rig);
+    await _settle(tester);
+    await tester.longPress(_row('Settings'));
+    await _settle(tester);
+    expect(find.text('Rename tab…'), findsOneWidget);
+    await tester.tapAt(const Offset(900, 600));
+    await _settle(tester);
+    expect(find.text('Rename tab…'), findsNothing);
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(_row('Settings')),
+    );
+    await tester.pump(kLongPressTimeout + const Duration(milliseconds: 100));
+    for (var i = 0; i < 8; i++) {
+      await gesture.moveBy(const Offset(0, -10));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await gesture.up();
+    await _settle(tester);
+    expect(find.text('Rename tab…'), findsNothing);
+    expect(
+      tester.getTopLeft(_row('Settings')).dy,
+      lessThan(tester.getTopLeft(_row('Transfers')).dy),
+    );
+    await rig.end(tester);
+  });
+
+  testWidgets('an agent and a project\'s terminal have their tab on their own '
+      'row, and in Open only while that row is away', (tester) async {
+    final rig = await _open(tester);
+    await rig.home.connectHost(tester.element(find.byType(V2Shell)), mine);
+    await _settle(tester);
+    rig.sessions.openAgent(
+      mine,
+      workspaceId: 'shop',
+      agentTabId: 'backend',
+      title: 'backend',
+    );
+    rig.sessions.openAgent(
+      mine,
+      workspaceId: 'shop',
+      agentTabId: 'backend',
+      title: 'sub task',
+      chain: const ['s1'],
+    );
+    final shell = rig.sessions.create(
+      mine,
+      tmuxName: 'ade_shop_api_1',
+      transport: (_, _) => _Shell(),
+    );
+    rig.sessions.add(shell);
+    await shell.connect(secrets: rig.secrets);
+    await rig.shell(other);
+    await _settle(tester);
+    // The sidebar stays on my box, whose rows these are.
+    await rig.home.connectHost(tester.element(find.byType(V2Shell)), mine);
+    rig.sessions.select(shell.id);
+    await _settle(tester);
+
+    expect(_closeIn('backend'), findsOneWidget);
+    expect(_closeIn('Terminal 1'), findsOneWidget);
+    expect(tester.widget<SidebarRow>(_row('backend')).openMark, isFalse);
+    // The shell has that row alone, and the sub-agent's view and the other
+    // host's terminal have no row but in Open.
+    expect(_row('my box'), findsNothing);
+    expect(_row('sub task'), findsOneWidget);
+    expect(_row('far box'), findsOneWidget);
+    // The one ✕ for the shell is the terminal row's.
+    expect(find.byTooltip('Close my box'), findsOneWidget);
+
+    // Folded away, the project's rows are gone, and their tabs are in Open.
+    await tester.tap(find.bySemanticsLabel('Fold api'));
+    await _settle(tester);
+    expect(_row('Terminal 1'), findsNothing);
+    expect(_closeIn('backend'), findsOneWidget);
+    expect(_closeIn('my box'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Unfold api'));
+    await _settle(tester);
+
+    await tester.tap(_closeIn('backend'));
+    await _settle(tester);
+    expect(rig.sessions.agentTabs.map((t) => t.title), ['sub task']);
+    await rig.end(tester);
+  });
+
+  testWidgets('with Ask before closing on, a row\'s ✕ asks', (tester) async {
+    askBeforeClosing.value = true;
+    addTearDown(() => askBeforeClosing.value = false);
+    final rig = await _open(tester);
+    await rig.shell();
+    await _settle(tester);
+    await tester.tap(_closeIn('my box'));
+    await _settle(tester);
+    expect(find.text('Close this tab?'), findsOneWidget);
+    expect(rig.sessions.sessions, hasLength(1));
+    await rig.end(tester);
+  });
+
+  testWidgets('Settings › Tabs picks the layout by the segments and by the '
+      'cards, and saves it', (tester) async {
+    tester.view.physicalSize = const Size(1000, 1400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    tabLayout.value = TabLayout.horizontal;
+    addTearDown(() => tabLayout.value = TabLayout.horizontal);
+    await tester.pumpWidget(
+      const MaterialApp(home: SettingsPage(initialSection: 'tabs')),
+    );
+    await tester.pumpAndSettle();
+    TuiLayoutCard card(String title) => tester.widget(
+      find.byWidgetPredicate((w) => w is TuiLayoutCard && w.title == title),
+    );
+    expect(find.text('Tab layout'), findsOneWidget);
+    expect(card('Horizontal').selected, isTrue);
+
+    Future<String?> saved() async => (await SharedPreferences.getInstance())
+        .getString('sshbox.tabs.position');
+    // A card.
+    await tester.tap(find.text('Tabs listed in the sidebar, no top strip'));
+    await tester.pumpAndSettle();
+    expect(tabLayout.value, TabLayout.vertical);
+    expect(card('Vertical').selected, isTrue);
+    expect(await saved(), 'vertical');
+    // A segment: the first Horizontal, over the card of the same name.
+    await tester.tap(find.text('Horizontal').first);
+    await tester.pumpAndSettle();
+    expect(tabLayout.value, TabLayout.horizontal);
+    expect(card('Horizontal').selected, isTrue);
+    expect(await saved(), 'horizontal');
+  });
+}

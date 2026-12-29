@@ -1083,7 +1083,7 @@ jobs:
           E2E_PANE_ONLY: "1"
         run: tools/e2e_desktop.sh linux
 
-  # Linux, reordering tabs and the Tab position setting (#392): a job of its
+  # Linux, reordering tabs and the Tab layout setting (#392, #1006): a job of its
   # own beside the smoke shards. Real X input from xdotool under a window
   # manager. Report-only.
   desktop-strip:
@@ -1743,7 +1743,7 @@ jobs:
       - run: brew install tmux
         timeout-minutes: 5
 
-      - name: Tabs on the left, the traffic lights and the band
+      - name: Tabs in the sidebar, the traffic lights and the band
         timeout-minutes: 20
         env:
           E2E_MW_ONLY: "1"
@@ -2146,7 +2146,7 @@ jobs:
         timeout-minutes: 25
         env:
           E2E_STRIP_ONLY: "1"
-          E2E_STRIP_PHASES: "n1 n2"
+          E2E_STRIP_PHASES: "g1 g2 g3 g4"
         run: tools/e2e_desktop.sh linux
 
 
