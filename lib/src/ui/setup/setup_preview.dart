@@ -204,7 +204,7 @@ class _SetupPreviewState extends State<SetupPreview> {
           ),
           Padding(
             padding: const EdgeInsets.all(10),
-            child: TuiSidebarWell(
+            child: TuiSidebarFoot(
               child: Row(
                 children: [
                   spot(Icons.file_download_outlined),

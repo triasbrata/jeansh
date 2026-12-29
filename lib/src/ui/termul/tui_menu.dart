@@ -9,7 +9,6 @@
 // TuiTextMenu: a text field's selection menu drawn with this file's own
 // rows, for a field's contextMenuBuilder.
 // A menu item can carry a leading widget, such as a colour's dot.
-// TuiMenuSwatches: a row of colours, each picked with one tap.
 // The panel, its rows, headers and dividers are drawn as the v2 design's
 // menus (TermulInputs).
 // The row, the caption and the hairline are widgets of their own
@@ -28,7 +27,6 @@ import '../../telemetry/tap_log.dart';
 import 'termul_palette.dart';
 import 'termul_theme.dart';
 import 'tui_badge.dart';
-import 'tui_swatch.dart';
 import 'tui_tooltip.dart';
 
 /// An entry in a [showTuiMenu] panel — action or separator.
@@ -93,21 +91,6 @@ class TuiMenuItem<T> extends TuiMenuEntry<T> {
 
   /// When true, draws a check mark at the right.
   final bool? checked;
-}
-
-/// Jeansh: a row of colours after its label, each picked with one tap.
-class TuiMenuSwatches<T> extends TuiMenuEntry<T> {
-  const TuiMenuSwatches({
-    required this.label,
-    required this.swatches,
-    this.leading,
-    this.logName,
-  });
-
-  final String label;
-  final List<({T value, Color color, String label, bool selected})> swatches;
-  final Widget? leading;
-  final String? logName;
 }
 
 /// Jeansh: a small caption over a group of rows; nothing to pick.
@@ -192,11 +175,7 @@ Future<T?> showTuiMenu<T>(
 
   // Every row keeps the icon's room once one of them has an icon, so their
   // words line up.
-  final icons = entries.any(
-    (e) =>
-        (e is TuiMenuItem<T> && e.leading != null) ||
-        (e is TuiMenuSwatches<T> && e.leading != null),
-  );
+  final icons = entries.any((e) => e is TuiMenuItem<T> && e.leading != null);
   closeOpenMenus();
   final navigator = Navigator.of(context);
   final future = showMenu<T>(
@@ -264,7 +243,6 @@ PopupMenuEntry<T> _toPopupEntry<T>(
       endIndent: 10,
       color: p.border,
     ),
-    TuiMenuSwatches() => _TuiSwatchEntry<T>(entry, opener),
     TuiMenuHeader(:final label, :final caps) => PopupMenuItem<T>(
       enabled: false,
       height: TuiMenuCaption.height,
@@ -310,61 +288,6 @@ PopupMenuEntry<T> _toPopupEntry<T>(
         ),
       ),
   };
-}
-
-/// A [TuiMenuSwatches] as a popup entry. Not a [PopupMenuItem], which would
-/// fold its colours into one control.
-class _TuiSwatchEntry<T> extends PopupMenuEntry<T> {
-  const _TuiSwatchEntry(this.entry, this.opener);
-
-  final TuiMenuSwatches<T> entry;
-  final BuildContext opener;
-
-  @override
-  double get height => 36;
-
-  @override
-  bool represents(T? value) => false;
-
-  @override
-  State<_TuiSwatchEntry<T>> createState() => _TuiSwatchEntryState<T>();
-}
-
-class _TuiSwatchEntryState<T> extends State<_TuiSwatchEntry<T>> {
-  @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    final entry = widget.entry;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-      child: Row(
-        children: [
-          _menuIcon(p, entry.leading),
-          const SizedBox(width: 10),
-          Text(entry.label, style: TermulInputs.row(p)),
-          const SizedBox(width: 16),
-          // Onto a second line when they are more than the menu is wide.
-          Flexible(
-            child: Wrap(
-              children: [
-                for (final swatch in entry.swatches)
-                  TuiSwatch(
-                    color: swatch.color,
-                    label: swatch.label,
-                    selected: swatch.selected,
-                    size: 20,
-                    onTap: () {
-                      logTap(widget.opener, entry.logName, 'menu item');
-                      Navigator.of(context).pop<T>(swatch.value);
-                    },
-                  ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 /// The 16 square before a row's label.
@@ -692,8 +615,7 @@ class TuiMenuRule extends StatelessWidget {
 /// Jeansh: a menu that a card or a sheet of its host's holds, rather than a
 /// popup of [showTuiMenu]'s: the same rows, picked with the pointer, with ↑ ↓
 /// and Enter, or by typing the first letters of a row's words. Esc is the
-/// route's, and so is scrolling a menu taller than its room. A
-/// [TuiMenuSwatches] is not drawn.
+/// route's, and so is scrolling a menu taller than its room.
 class TuiMenuList<T> extends StatefulWidget {
   const TuiMenuList({
     super.key,
@@ -869,7 +791,6 @@ class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
               ),
               TuiMenuDivider() => const TuiMenuRule(),
               TuiMenuItem() => row(entry),
-              TuiMenuSwatches() => const SizedBox.shrink(),
             },
           if (widget.footer case final footer?)
             Padding(
