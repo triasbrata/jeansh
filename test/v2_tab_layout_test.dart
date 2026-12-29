@@ -480,8 +480,9 @@ void main() {
     expect(_row('my box'), findsNothing);
     expect(_row('sub task'), findsOneWidget);
     expect(_row('far box'), findsOneWidget);
-    // The one ✕ for the shell is the terminal row's.
-    expect(find.byTooltip('Close my box'), findsOneWidget);
+    // The one ✕ for the shell is the terminal row's, which ends the terminal.
+    expect(find.byTooltip('Close my box'), findsNothing);
+    expect(find.byTooltip('Close Terminal 1'), findsOneWidget);
 
     await tester.tap(_closeIn('backend'));
     await _settle(tester);
