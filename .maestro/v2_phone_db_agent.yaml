@@ -53,11 +53,10 @@ env:
       visible: "(?s)main\n.*"
     commands:
       - tapOn: "(?s)main\n.*"
-# New Tab starts one. The launcher makes an agent only with a first message,
+# New Tab opens the launcher. It makes an agent only with a first message,
 # here the first query: nothing matches it, so the panel turns into the new
 # agent's composer, which sends it.
 - tapOn: "(?s)New Tab.*"
-- tapOn: "New agent"
 - extendedWaitUntil:
     visible: "(?s)Start a new agent or find a session.*"
     timeout: 30000
