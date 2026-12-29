@@ -3,6 +3,8 @@
 /// `server exited unexpectedly` (#1085).
 library;
 
+import 'dart:io';
+
 import '../telemetry/app_log.dart';
 import 'tmux.dart' show TmuxSession;
 
@@ -19,27 +21,93 @@ const tmuxStuck =
 /// last line where the server no longer turns clients away, else `stuck`.
 ///
 /// A client is ended only where all of this holds, and nothing else is ever
-/// touched: the default socket's server refuses new clients and has no child
-/// process, so no pane; the client is connected to that very server, is this
-/// user's, has process 1 for a parent (the app that started it is gone), and
-/// its command is one of the app's own. The server is left to end by itself.
+/// touched: the default socket's server refuses new clients and has no pane;
+/// the client is connected to that very server, is this user's, has process 1
+/// for a parent (the app that started it is gone), and its command is one of
+/// the app's own. The server is left to end by itself.
+///
+/// A child of the server is a pane, or a job, only while the server holds a
+/// pty: one that is ending has closed them all, and what still runs under it,
+/// an agent's relay that ignores the hang-up, keeps nothing and is never
+/// signalled (#1156).
 ///
 /// Which client is connected to which server is read from `lsof` on a Mac and
-/// `ss` on Linux. Without the tool, or on another system, nothing is ended.
+/// `ss` on Linux, and the server's ptys from `lsof` and `/proc`. Without the
+/// tool, or on another system, nothing is ended.
 final clearStuckTmuxCommand =
     'sh -c ${TmuxSession.quoteArgument('unset TMUX; ${TmuxSession.findTmux}$_look')}';
 
-const _look = r'''
+/// What this machine runs as the app starts, to end the control clients an
+/// earlier run left behind before they can hold a server that is ending
+/// (#1156). A client is ended only where all of what [clearStuckTmuxCommand]
+/// asks of one holds. The server, its sessions and what runs in them stay.
+final endLeftoverTmuxClientsCommand =
+    'sh -c ${TmuxSession.quoteArgument('unset TMUX; $_leftovers')}';
+
+const _look =
+    r'''
 PATH=$PATH:/usr/sbin:/sbin:/usr/bin:/bin
 refused() {
   case $("$t" list-sessions 2>&1) in *"server exited unexpectedly"*) return 0;; esac
   return 1
 }
-stuck() { echo stuck; exit 0; }
+stop() { echo stuck; exit 0; }
 refused || { echo retry; exit 0; }
+''' +
+    _clients +
+    r'''
+# No child at all, or a server holding no pty, so that no child is a pane.
+idle() {
+  ps -A -o ppid= | awk -v p="$server" '$1 == p { n = 1 } END { exit n }'
+}
+# What is listed must hold what every server has, so that a list that could
+# not be read is not taken for one with no pty.
+noPty() {
+  case $(uname) in
+  Darwin) f=$(lsof -nP -a -p "$server" -F n 2>/dev/null); seen=/dev/;;
+  Linux) f=$(ls -l "/proc/$server/fd" 2>/dev/null); seen=socket:;;
+  *) return 1;;
+  esac
+  case $f in *ptmx*) return 1;; *"$seen"*) return 0;; esac
+  return 1
+}
+idle || noPty || stop
+ended=
+for c in $clients; do
+  left "$c" && kill "$c" 2>/dev/null && ended="$ended $c"
+done
+[ -n "$ended" ] || stop
+gone() {
+  i=0
+  while [ $i -lt 20 ]; do refused || return 0; sleep 0.1; i=$((i + 1)); done
+  return 1
+}
+gone || for c in $ended; do left "$c" && kill -9 "$c" 2>/dev/null; done
+gone || stop
+echo retry
+''';
+
+/// Each client it ends is printed, a pid a line.
+const _leftovers =
+    r'''
+PATH=$PATH:/usr/sbin:/sbin:/usr/bin:/bin
+stop() { exit 0; }
+''' +
+    _clients +
+    r'''
+for c in $clients; do
+  left "$c" && kill "$c" 2>/dev/null && echo "$c"
+done
+exit 0
+''';
+
+/// Sets `server`, the default socket's, and `clients`, those connected to it;
+/// `left` says whether one is the app's own and left behind. Calls `stop`
+/// where that cannot be said.
+const _clients = r'''
 u=$(id -u)
 d=${TMUX_TMPDIR:-/tmp}; [ -d "$d" ] || d=/tmp
-s=$(cd -- "$d/tmux-$u" 2>/dev/null && pwd -P) || stuck
+s=$(cd -- "$d/tmux-$u" 2>/dev/null && pwd -P) || stop
 s=$s/default
 # "S pid": holds the socket. "C pid peer": peer is connected to pid.
 links() {
@@ -68,29 +136,36 @@ links() {
 }
 l=$(links)
 server=$(printf "%s\n" "$l" | awk '$1 == "S" { print $2 }' | sort -u)
-case $server in ""|*[!0-9]*) stuck;; esac
-# A child is a pane, or a job: never a server that has one.
-ps -A -o ppid= | awk -v p="$server" '$1 == p { n = 1 } END { exit n }' || stuck
+case $server in ""|*[!0-9]*) stop;; esac
+clients=$(printf "%s\n" "$l" | awk -v p="$server" '$1 == "C" && $2 == p && $3 != p { print $3 }' | sort -u)
 own="^([^ ]*/)?tmux -u -C (set -ga update-environment [ A-Z0-9_]*; )?new-session -A -s (sshbox-[0-9a-z]+|ade_[0-9A-Za-z-]+_[0-9A-Za-z-]*_[0-9]+)( -c .*)?( ; set-option window-size latest)?$"
 left() {
   set -- "$1" $(ps -o uid= -o ppid= -p "$1" 2>/dev/null)
   [ "$2" = "$u" ] && [ "$3" = 1 ] &&
     ps -ww -o args= -p "$1" 2>/dev/null | grep -qE "$own"
 }
-ended=
-for c in $(printf "%s\n" "$l" | awk -v p="$server" '$1 == "C" && $2 == p { print $3 }' | sort -u); do
-  [ "$c" != "$server" ] && left "$c" && kill "$c" 2>/dev/null && ended="$ended $c"
-done
-[ -n "$ended" ] || stuck
-gone() {
-  i=0
-  while [ $i -lt 20 ]; do refused || return 0; sleep 0.1; i=$((i + 1)); done
-  return 1
-}
-gone || for c in $ended; do left "$c" && kill -9 "$c" 2>/dev/null; done
-gone || stuck
-echo retry
 ''';
+
+/// Ends this machine's leftover control clients, as the app starts. A Mac or
+/// Linux only. [environment] stands in for this process's own, for tests.
+Future<void> endLeftoverTmuxClients({Map<String, String>? environment}) async {
+  try {
+    final result = await Process.run(
+      '/bin/sh',
+      ['-c', endLeftoverTmuxClientsCommand],
+      environment: environment,
+      includeParentEnvironment: environment == null,
+    ).timeout(const Duration(seconds: 20));
+    final ended = '${result.stdout}'.trim();
+    if (ended.isNotEmpty) {
+      appLog.add(
+        'tmux: ended ${ended.split('\n').length} clients an earlier run left',
+      );
+    }
+  } catch (_) {
+    // What cannot be looked at is left as it is.
+  }
+}
 
 /// Looks at the host once, through [run], which runs a command there and gives
 /// what it printed. True where one more try is worth it.

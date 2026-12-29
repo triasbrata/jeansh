@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../app_name.dart';
 import '../files/file_browser.dart' show formatBytes;
+import '../session/local_transport.dart' show LocalTransport;
 import 'install.dart';
 
 export 'install.dart' show UpdateException;
@@ -109,7 +110,12 @@ class Updater {
   }) : _fetch = fetch ?? _get,
        install =
            install ?? Install.of(Platform.resolvedExecutable, updatePlatform),
-       _quit = quit ?? (() => exit(0));
+       _quit =
+           quit ??
+           (() {
+             LocalTransport.endControlClients();
+             exit(0);
+           });
 
   final Fetch _fetch;
   final String host;

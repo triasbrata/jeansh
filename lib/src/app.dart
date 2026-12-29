@@ -284,6 +284,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       return AppExitResponse.cancel;
     }
     await flushDrafts();
+    LocalTransport.endControlClients();
     return AppExitResponse.exit;
   }
 
