@@ -215,14 +215,6 @@ class FilesModeController extends ChangeNotifier {
   late final Set<String> _open = {?project?.id};
   bool isOpen(String id) => _open.contains(id);
 
-  /// The workspace's own row, over a tree of several projects.
-  var workspaceOpen = true;
-
-  void toggleWorkspace() {
-    workspaceOpen = !workspaceOpen;
-    _changed();
-  }
-
   /// Opens a project's root, or shuts it.
   Future<void> toggleProject(String id) async {
     if (!_open.remove(id)) _open.add(id);
@@ -374,7 +366,6 @@ class FilesModeController extends ChangeNotifier {
     final top = await folderOf(id);
     if (top == null || !RemotePath.isWithin(path, top)) return;
     _open.add(id);
-    workspaceOpen = true;
     unawaited(open());
     final down = [
       for (
@@ -411,7 +402,6 @@ class FilesModeController extends ChangeNotifier {
       _pick(id);
     } else {
       _open.add(id);
-      workspaceOpen = true;
     }
     if (root != null) return folder == root ? open() : setRoot(folder);
     _moved[id] = folder;
@@ -425,7 +415,6 @@ class FilesModeController extends ChangeNotifier {
     _open
       ..clear()
       ..add(id);
-    workspaceOpen = true;
     nameText.clear();
     selected = focused = null;
     editing = null;
@@ -464,7 +453,6 @@ class FilesModeController extends ChangeNotifier {
   void collapseAll() {
     _expanded.clear();
     _open.removeWhere((id) => id != project?.id);
-    workspaceOpen = true;
     _changed();
   }
 
@@ -711,7 +699,6 @@ class FilesModeController extends ChangeNotifier {
   /// Opens [folder] and the root of project [id] that holds it, so that what
   /// happens there is seen.
   Future<void> _showFolder(String folder, String id) async {
-    workspaceOpen = true;
     if (!isOpen(id)) await toggleProject(id);
     if (folder != rootOf(id) && !_expanded.contains(folder)) {
       await toggle(folder, id);
