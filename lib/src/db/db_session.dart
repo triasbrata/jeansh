@@ -16,6 +16,7 @@ import '../session/isolate_transport.dart';
 import '../session/local_transport.dart' show LocalTransport, localHost;
 import '../session/session_manager.dart' show LiveSession;
 import '../session/terminal_session.dart';
+import '../sync/moved_gate.dart';
 import 'mongo.dart';
 import 'mongo_engine.dart';
 import 'mysql.dart';
@@ -660,6 +661,12 @@ abstract class DbSession {
     SessionTransport? transport,
     bool? readOnly,
   }) async {
+    // Before the machine is connected to or the password read.
+    try {
+      await movedGate.checkDatabase(secrets, db);
+    } on SshSessionException catch (error) {
+      throw DbException(error.message);
+    }
     if (db.direct) {
       return _openDirect(db, secrets: secrets, readOnly: readOnly);
     }

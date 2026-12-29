@@ -937,32 +937,6 @@ void main() {
       await end(tester);
     }, variant: mac);
 
-    testWidgets('Follow moves a shell that is up, and opens none', (
-      tester,
-    ) async {
-      final shell = _Noting();
-      await _start(tester, shell);
-      final actions = window(tester).fileActions!;
-
-      actions.follow(theirs, '/srv/api');
-      await _settle(tester);
-      expect(shell.shells, isEmpty);
-      expect(find.textContaining('not moving'), findsNothing);
-
-      actions.openTerminal(theirs, '/tmp');
-      await _settle(tester);
-      actions.follow(theirs, '/srv/api');
-      await _settle(tester);
-
-      // This stand-in cannot say what its shell runs: it is left where it is,
-      // and that is said.
-      expect(find.textContaining('not moving it'), findsOneWidget);
-      expect(shell.sent, isNot(contains(contains('/srv/api'))));
-      expect(shell.shells, [true]);
-      await tester.pump(const Duration(seconds: 10));
-      await end(tester);
-    }, variant: mac);
-
     testWidgets('Save root writes the saved host, and the sessions on it', (
       tester,
     ) async {

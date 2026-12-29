@@ -35,6 +35,9 @@ import 'session/port_forwards.dart';
 import 'session/session_keepalive.dart';
 import 'session/session_log.dart';
 import 'session/session_manager.dart';
+import 'sync/moved_gate.dart';
+import 'sync/reload_synced.dart';
+import 'sync/settings_sync.dart';
 import 'telemetry/crash_reporting.dart';
 import 'telemetry/telemetry.dart';
 import 'security/app_lock.dart';
@@ -157,6 +160,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   final SecretStore _secrets = KeystoreSecretStore();
   late final NotifyKeys _notifyKeys = NotifyKeys(_secrets);
   late final _resume = ResumeObserver(() {
+    // The window has the focus again: read what other devices wrote.
+    unawaited(settingsSync.syncNow());
     for (final window in _windowSet.windows) {
       window.sessions.resyncTmuxModes();
     }
@@ -388,6 +393,20 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     editSavedHost = _editSavedHost;
     unawaited(_windowSet.start());
     unawaited(_startNotifications());
+    // Asked in the window in front, over whatever began the connect.
+    movedGate.ask = (message) async {
+      final context = _window.navigator.currentContext;
+      if (context == null || !context.mounted) return false;
+      return showTuiConfirmDialog(
+        context,
+        title: 'Changed on another Mac',
+        message: message,
+        confirmLabel: 'Use it',
+      );
+    };
+    settingsSync.onApplied = (keys) =>
+        reloadSynced(keys, hosts: () => _repository.changes.value++);
+    unawaited(settingsSync.start());
     unawaited(_listenForLinks());
     unawaited(_listenForShares());
     unawaited(_checkForUpdate());
@@ -608,8 +627,6 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       openHtml: (host, path) => unawaited(_openSidebarHtml(window, host, path)),
       removed: (host, path) => _sidebarRemoved(window, host, path),
       renamed: (host, from, to) => _sidebarRenamed(window, host, from, to),
-      follow: (host, folder) =>
-          unawaited(_followSidebarFolder(window, host, folder)),
       saveRoot: _saveSidebarRoot,
     ),
     child: tabs,
@@ -2019,22 +2036,6 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     if (session == null) return;
     window.sessions.select(session.id);
     session.sendRaw('${LiveSession.shellQuote(path)} ');
-  }
-
-  /// Files' Follow: that shell goes to [folder] where it is at its prompt, as
-  /// the v1 drawer's did. None is opened for it.
-  Future<void> _followSidebarFolder(
-    AppWindow window,
-    HostProfile host,
-    String folder,
-  ) async {
-    final why = await followedShell(
-      window.sessions,
-      host,
-    )?.changeDirectory(folder);
-    final context = window.navigator.currentContext;
-    if (why == null || context == null || !context.mounted) return;
-    showToast(context, why, type: TuiToastType.warning);
   }
 
   /// Files' Save root: into the saved host, and to every window's sessions on

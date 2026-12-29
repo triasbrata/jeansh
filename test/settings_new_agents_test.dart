@@ -64,15 +64,15 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    // The composer's menu: the models, then the efforts in a row.
+    // The composer's menu: the models, then the efforts.
     await open();
     expect(find.byKey(const ValueKey('choice-sonnet')), findsOneWidget);
-    expect(find.byKey(const ValueKey('effort-row')), findsOneWidget);
+    expect(find.byKey(const ValueKey('effort-default')), findsOneWidget);
     // What it says of a running agent is not said of a default.
     expect(find.textContaining('next message'), findsNothing);
     // Under the box, which is high on the page, and all of it on the screen.
     final box = tester.getRect(find.byType(SelectBox).first);
-    final row = tester.getRect(find.byKey(const ValueKey('effort-row')));
+    final row = tester.getRect(find.byKey(const ValueKey('effort-max')));
     expect(
       tester.getRect(find.byKey(const ValueKey('choice-default'))).top,
       greaterThan(box.bottom),
@@ -81,11 +81,11 @@ void main() {
     // Esc, then a tap outside: closed with nothing changed.
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('effort-row')), findsNothing);
+    expect(find.byKey(const ValueKey('effort-max')), findsNothing);
     await open();
     await tester.tapAt(const Offset(10, 890));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('effort-row')), findsNothing);
+    expect(find.byKey(const ValueKey('effort-max')), findsNothing);
     expect(agentDefaults.effort.value, isNull);
     expect(_box(tester, 'Default model'), 'Default');
 

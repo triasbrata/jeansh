@@ -31,6 +31,7 @@ import '../models/host_profile.dart';
 import '../models/os_info.dart';
 import '../notifications/direct_notify.dart';
 import '../notifications/notify_key.dart';
+import '../sync/moved_gate.dart';
 import '../git/git_diff.dart';
 import '../git/git_repo.dart';
 import 'authorize_key.dart' as authorize;
@@ -843,6 +844,11 @@ class LiveSession extends ChangeNotifier {
         IsolateTransport(onAuthBanner: (_) {});
     TerminalSession? opened;
     try {
+      // Asked before the clock below starts on the connect.
+      await movedGate.checkHost(
+        secrets,
+        draft.copyWith(authMethod: SshAuthMethod.privateKey),
+      );
       opened = await transport
           .connect(
             host: draft.copyWith(authMethod: SshAuthMethod.privateKey),
@@ -1596,8 +1602,7 @@ class LiveSession extends ChangeNotifier {
   /// foreground, that something is the program's input — `cd` sent to Claude
   /// Code is a message to it — so the host is asked first, and anything short
   /// of "the shell is at its prompt" types nothing. A shell already there
-  /// types nothing either: opening a folder and shutting it again is two taps
-  /// on one place.
+  /// types nothing either.
   ///
   /// In a tab set to use tmux, tmux answers for the focused pane, and the
   /// `cd` goes there.

@@ -371,7 +371,11 @@ void main() {
     expect(tester.widget<SidebarRow>(_row('backend')).openMark, isTrue);
     expect(tester.widget<SidebarRow>(_row('closed')).openMark, isFalse);
     // Every tab has one row, three shells going by the one name.
-    final labels = [for (final tab in shellTabs(rig.sessions)) tab.label];
+    // The two shells a terminal's row stands for have its ✕, named for it.
+    final labels = [for (final tab in shellTabs(rig.sessions)) tab.label]
+      ..remove('my box')
+      ..remove('my box')
+      ..addAll(['Terminal 1', 'Terminal 1']);
     for (final label in {...labels}) {
       expect(
         find.descendant(of: _sidebar, matching: find.byTooltip('Close $label')),

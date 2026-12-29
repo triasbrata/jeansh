@@ -11,6 +11,7 @@ import 'package:sshbox/src/models/os_info.dart';
 import 'package:sshbox/src/notifications/notify_key.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/sync/moved_gate.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/known_hosts_page.dart';
 import 'package:sshbox/src/ui/tui.dart';
@@ -530,6 +531,18 @@ void main() {
     for (final key in SecretKeys.allFor('box')) {
       await secrets.write(key, 'secret at $key');
     }
+    // Settings sync moved the original from an older address, not yet allowed.
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      movedKey,
+      jsonEncode({
+        'h:box': {
+          'old': {...placeOfHost(original), 'host': 'was.example'},
+          'new': placeOfHost(original),
+          'name': original.displayName,
+        },
+      }),
+    );
 
     await tester.pumpWidget(
       MaterialApp(
@@ -566,6 +579,12 @@ void main() {
         ..remove('id')
         ..remove('label'),
     );
+    // The copy has the secrets, so it has the same question to answer.
+    final note =
+        (jsonDecode(prefs.getString(movedKey)!) as Map)['h:${copy.id}'] as Map;
+    expect((note['old'] as Map)['host'], 'was.example');
+    expect(note['new'], placeOfHost(copy));
+
     // The password, private key and passphrase are readable under the new id.
     final from = SecretKeys.allFor('box');
     final to = SecretKeys.allFor(copy.id);

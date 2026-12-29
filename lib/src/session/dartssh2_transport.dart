@@ -11,6 +11,7 @@ import '../data/secret_store.dart';
 import '../files/file_browser.dart';
 import '../files/sftp_file_browser.dart';
 import '../models/host_profile.dart';
+import '../sync/moved_gate.dart';
 import 'auth_prompt.dart';
 import 'terminal_session.dart';
 
@@ -90,7 +91,6 @@ class Dartssh2Transport implements SessionTransport {
 
 /// The jump hosts [host] is reached through, from [hosts], the one dialled
 /// directly first. Empty when [host] has none.
-@visibleForTesting
 List<HostProfile> jumpChain(HostProfile host, List<HostProfile> hosts) {
   final chain = <HostProfile>[];
   var hop = host;
@@ -414,6 +414,8 @@ class _Dartssh2Session
           ),
         host,
       ];
+      // Before any saved secret is read, or anything dialled.
+      await askAboutMoves(secrets, chain);
 
       hop = chain.first;
       // No pacing on the socket: this runs on an isolate of its own, where
