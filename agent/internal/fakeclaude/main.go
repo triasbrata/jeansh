@@ -438,7 +438,7 @@ func handle(text string, memory []string, askFor func(string, map[string]any) (s
 		return askFor("Write", map[string]any{"file_path": "x.txt", "content": "hi"})
 	}
 	f := strings.Fields(text)
-	if handleRestore(text, askFor, result) || handleMON(f, result) || handleBG(f, result) || handleCron(f, result) || handleJob(f, result) {
+	if handleToSub(text, result) || handleRestore(text, askFor, result) || handleMON(f, result) || handleBG(f, result) || handleCron(f, result) || handleJob(f, result) {
 		return
 	}
 	switch {
