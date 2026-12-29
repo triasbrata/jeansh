@@ -2933,8 +2933,7 @@ Future<void> _macHideSidebarAt870(WidgetTester tester) async {
   await mac('set size of window 1 to {870, 760}');
   // Both sides: the window starts wider than this, on the runner.
   await _until(tester, () {
-    final width =
-        tester.view.physicalSize.width / tester.view.devicePixelRatio;
+    final width = tester.view.physicalSize.width / tester.view.devicePixelRatio;
     return width >= 860 && width < 880;
   }, 'the window to be 870 dp wide');
   await tester.pump(const Duration(milliseconds: 500));
@@ -5148,18 +5147,11 @@ touch '${done.path}'
     await tester.pump(const Duration(milliseconds: 300));
   }
 
-  /// The sidebar's +: the launcher, [text] typed, "New agent" and then Enter in
-  /// the composer it opens: a new agent with [text] as its first message.
-  /// [project] says whose +, where more than one project is unfolded.
-  Future<void> adeNewAgent(
-    WidgetTester tester, [
-    String text = 'ping',
-    String? project,
-  ]) async {
-    final add = project == null ? sidebarNewAgent : sidebarNewAgentOf(project);
-    await tester.ensureVisible(add);
-    await tester.pump();
-    await tester.tap(add);
+  /// The sidebar's New Tab, New agent: the launcher, [text] typed, "New agent"
+  /// and then Enter in the composer it opens: a new agent of the project picked
+  /// with [text] as its first message.
+  Future<void> adeNewAgent(WidgetTester tester, [String text = 'ping']) async {
+    await sidebarNewAgent(tester);
     await adeWait(
       tester,
       find.byKey(const ValueKey('launcher-field')),
@@ -6947,8 +6939,8 @@ touch '${done.path}'
       // Its folder goes, as a home that is not the one the path was typed for
       // would not have it.
       await adeSh('rm -rf $adeHome/other/beta; mkdir -p $adeHome/other/beta2');
-      // alpha stays unfolded above beta, with a + of its own.
-      await adeNewAgent(tester, 'ping', 'beta');
+      // beta is the project picked, so the new agent is its.
+      await adeNewAgent(tester);
       final card = find.byKey(const ValueKey('start-error'));
       await adeWait(tester, card, 'the start error in the tab');
       expect(find.textContaining('did not start'), findsOneWidget);
@@ -8023,7 +8015,7 @@ touch '${done.path}'
     (tester) async {
       await adeStart(tester);
       // The new agent's chip, for this agent only.
-      await tester.tap(sidebarNewAgent);
+      await sidebarNewAgent(tester);
       await adeWait(
         tester,
         find.byKey(const ValueKey('launcher-field')),
@@ -9369,7 +9361,14 @@ touch '${done.path}'
         "the Local shell's row saying its folder",
       );
       expect(find.text('This machine'), findsWidgets);
-      expect(find.text('TERMINALS'), findsOneWidget);
+      // The shell's row is in the sidebar's list, with no heading over it.
+      expect(
+        find.descendant(
+          of: find.byType(HomeMode),
+          matching: find.text(dir.path),
+        ),
+        findsOneWidget,
+      );
       // The sidebar's: the Home page has its own, out of sight behind the tab.
       for (final words in ['No projects yet', 'Open folder']) {
         expect(
@@ -10377,9 +10376,18 @@ touch '${done.path}'
         find.descendant(of: home, matching: _label('default')),
         findsWidgets,
       );
+      // The new project has no agent: New Tab is there all the same.
       expect(
-        find.descendant(of: home, matching: _label('No agents yet')),
-        findsWidgets,
+        find.descendant(of: home, matching: _label('New Tab')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: home, matching: _label('All projects')),
+        findsOneWidget,
+      );
+      expect(
+        find.byWidgetPredicate((w) => w is SidebarRow && w.logName == 'Agent'),
+        findsNothing,
       );
       expect(await adeSh('ls $adeWsDir'), contains('edot'));
       expect(
@@ -10971,7 +10979,7 @@ touch '${done.path}'
       await adeStart(tester);
       await adeSh('printf x > $adeHome/work/alpha/ade-notes.txt');
       final field = find.byKey(const ValueKey('launcher-field'));
-      await tester.tap(sidebarNewAgent);
+      await sidebarNewAgent(tester);
       await adeWait(tester, field, 'the launcher');
       await tester.enterText(field, 'zz-new');
       await tester.pump(const Duration(milliseconds: 300));

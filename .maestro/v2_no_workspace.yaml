@@ -45,7 +45,7 @@ appId: cloud.brata.terminal
 - assertNotVisible: "No workspace yet"
 - tapOn: "Home mode"
 - extendedWaitUntil:
-    visible: "(?s)New agent.*"
+    visible: "(?s)New Tab.*"
     timeout: 30000
 - assertVisible: "(?s).*default.*"
 - takeScreenshot: v2-no-workspace-made
