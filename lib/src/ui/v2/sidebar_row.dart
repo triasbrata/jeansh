@@ -89,6 +89,7 @@ class SidebarRow extends StatelessWidget {
     this.tree,
     this.git,
     this.openMark = false,
+    this.byAgent = false,
   });
 
   final String label;
@@ -176,6 +177,13 @@ class SidebarRow extends StatelessWidget {
   final bool openMark;
 
   static const openMarkIcon = Icons.tab_outlined;
+
+  /// The agent on screen changed what the row names: a small mark at the
+  /// right edge.
+  final bool byAgent;
+
+  static const byAgentIcon = Icons.auto_awesome;
+  static const byAgentTip = 'Changed by this agent';
 
   static const double minHeight = 30;
   static const double touchHeight = 44;
@@ -360,6 +368,13 @@ class SidebarRow extends StatelessWidget {
           size: 12,
           color: p.dim,
           semanticLabel: 'open in a tab',
+        ),
+      ],
+      if (byAgent) ...[
+        const SizedBox(width: 6),
+        Tooltip(
+          message: byAgentTip,
+          child: Icon(byAgentIcon, size: 12, color: p.accent),
         ),
       ],
       if (letter != null) ...[

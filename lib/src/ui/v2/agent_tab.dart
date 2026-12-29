@@ -1,6 +1,7 @@
-/// The right panel's Agent tab (#1094): the sub-agents of the agent on screen
-/// and the files its conversation changed. The agent views read them already;
-/// this only draws what they hold.
+/// What the right panel says of the agent on screen: the Agent tab's
+/// sub-agents, sessions and changed files (#1094, #1102), and the Files tab's
+/// files it used. A phone's Details lists the same. The agent views read them
+/// already; this only draws what they hold.
 library;
 
 import 'dart:async';
@@ -22,18 +23,29 @@ import 'sidebar_row.dart';
 class AgentPane {
   const AgentPane({
     required this.subAgents,
+    this.peers = const [],
     required this.changed,
+    this.read = const [],
+    this.recent = const [],
     required this.root,
     this.gitFiles = const [],
     required this.onOpenSub,
     required this.onStop,
+    required this.onOpenAgent,
     required this.onDiff,
-    required this.onFull,
+    required this.onOpen,
     this.onOpenInGit,
   });
 
   final List<PanelSubAgent> subAgents;
+
+  /// The sessions the agent talks with.
+  final List<PanelPeer> peers;
   final List<ChangedFile> changed;
+
+  /// The files it read and left as they were, and those opened from it lately.
+  final List<String> read;
+  final List<String> recent;
 
   /// The project's folder, which git names [gitFiles] under.
   final String root;
@@ -42,13 +54,39 @@ class AgentPane {
   final void Function(PanelSubAgent sub) onOpenSub;
   final void Function(PanelSubAgent sub) onStop;
 
+  /// Goes to a session that is one of the sidebar's agents.
+  final void Function(AgentRef agent) onOpenAgent;
+
   /// The agent's own edits to a changed file, as a diff.
   final void Function(ChangedFile file) onDiff;
-  final void Function(ChangedFile file) onFull;
+
+  /// A file in a tab.
+  final void Function(String path) onOpen;
 
   /// Git mode on the file, as git names it; null where there is no sidebar.
   final void Function(String file)? onOpenInGit;
+
+  /// Whether there is anything for [AgentUsedSection] to list.
+  bool get used => read.isNotEmpty || recent.isNotEmpty;
+
+  /// [path] as it reads from the project's folder.
+  String under(String path) {
+    final from = root.endsWith('/') ? root : '$root/';
+    return path.startsWith(from) ? path.substring(from.length) : path;
+  }
 }
+
+/// What git says of an agent's changed file, as a row's letter.
+SidebarGit sidebarGitOf(GitFile file) => file.untracked
+    ? SidebarGit.added
+    : switch (file.mark) {
+        'A' => SidebarGit.added,
+        'D' => SidebarGit.deleted,
+        'R' => SidebarGit.renamed,
+        'C' => SidebarGit.copied,
+        '!' => SidebarGit.conflicted,
+        _ => SidebarGit.modified,
+      };
 
 /// An agent view, as the Agent tab reads it.
 abstract interface class AgentPaneSource {
@@ -66,8 +104,8 @@ class AgentPanes extends ChangeNotifier {
   /// The sections folded shut, kept while the window is.
   final shut = <String>{};
 
-  /// Opens the right panel on the Agent tab.
-  VoidCallback? onShow;
+  /// Shows or shuts the right panel, for the agent view's shortcut.
+  VoidCallback? onToggle;
 
   bool _telling = false;
   bool _disposed = false;
@@ -89,7 +127,7 @@ class AgentPanes extends ChangeNotifier {
   AgentPane? pane(String hostId, String workspaceId, String tabId) =>
       _sources[hostId]?.agentPane(workspaceId, tabId);
 
-  void show() => onShow?.call();
+  void toggle() => onToggle?.call();
 
   /// After what is going on: a view comes and goes while the tree is built.
   void _changed() {
@@ -108,13 +146,119 @@ class AgentPanes extends ChangeNotifier {
   }
 }
 
-/// Sub-agents over Changed files, each folding.
+/// One folding list of the agent's, its count in its heading.
+class _Section extends StatefulWidget {
+  const _Section({
+    required this.name,
+    required this.count,
+    required this.shut,
+    this.empty,
+    required this.rows,
+    required this.touch,
+  });
+
+  final String name;
+  final int count;
+  final Set<String> shut;
+
+  /// What it says with nothing in it.
+  final String? empty;
+  final List<Widget> rows;
+  final bool touch;
+
+  @override
+  State<_Section> createState() => _SectionState();
+}
+
+class _SectionState extends State<_Section> {
+  @override
+  Widget build(BuildContext context) {
+    final name = widget.name;
+    final open = !widget.shut.contains(name);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SidebarRow(
+          label: '$name (${widget.count})',
+          chevron: open ? SidebarChevron.open : SidebarChevron.closed,
+          bold: true,
+          tone: TermulThemeData.of(context).palette.muted,
+          logName: 'Agent tab section',
+          touch: widget.touch,
+          onTap: () => setState(() {
+            if (!widget.shut.remove(name)) widget.shut.add(name);
+          }),
+        ),
+        if (open && widget.count == 0 && widget.empty != null)
+          Padding(
+            padding: const EdgeInsets.all(8),
+            child: TuiText(widget.empty!, size: 12, tone: TuiTextTone.muted),
+          ),
+        if (open) ...widget.rows,
+        const SizedBox(height: 8),
+      ],
+    );
+  }
+}
+
+/// The files the agent read and those opened from it lately, above the Files
+/// tab's tree and at the head of a phone's Details.
+class AgentUsedSection extends StatelessWidget {
+  const AgentUsedSection({
+    super.key,
+    required this.pane,
+    required this.shut,
+    this.touch = false,
+  });
+
+  static const name = 'Used by this agent';
+
+  final AgentPane pane;
+  final Set<String> shut;
+  final bool touch;
+
+  Widget _file(String key, String path) {
+    final under = pane.under(path);
+    final cut = under.lastIndexOf('/');
+    return SidebarRow(
+      key: ValueKey(key),
+      label: under.substring(cut + 1),
+      icon: Icons.insert_drive_file_outlined,
+      detail: cut > 0 ? under.substring(0, cut) : null,
+      detailYields: true,
+      logName: 'Agent used file',
+      touch: touch,
+      onTap: () => pane.onOpen(path),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => _Section(
+    name: name,
+    count: pane.read.length + pane.recent.length,
+    shut: shut,
+    touch: touch,
+    rows: [
+      for (final path in pane.read) _file('used-$path', path),
+      if (pane.recent.isNotEmpty)
+        const Padding(
+          padding: EdgeInsets.fromLTRB(8, 6, 8, 2),
+          child: TuiText('Recently opened', size: 11, tone: TuiTextTone.muted),
+        ),
+      for (final path in pane.recent) _file('recent-$path', path),
+    ],
+  );
+}
+
+/// Sub-agents, the sessions under them, and Changed files, each folding.
 class AgentTabBody extends StatefulWidget {
   const AgentTabBody({
     super.key,
     required this.pane,
     required this.shut,
     this.touch = false,
+    this.embedded = false,
   });
 
   final AgentPane pane;
@@ -122,6 +266,9 @@ class AgentTabBody extends StatefulWidget {
 
   /// Rows for a finger, their stop button always in sight.
   final bool touch;
+
+  /// Part of a list that scrolls by itself, as a phone's Details.
+  final bool embedded;
 
   @override
   State<AgentTabBody> createState() => _AgentTabBodyState();
@@ -133,53 +280,70 @@ class _AgentTabBodyState extends State<AgentTabBody> {
   @override
   Widget build(BuildContext context) {
     final pane = widget.pane;
-    return ListView(
-      key: const ValueKey('agent-tab'),
-      padding: const EdgeInsets.only(top: 8, bottom: 16),
-      children: [
-        ..._section(
-          'Sub-agents',
-          pane.subAgents.length,
-          'No sub-agents yet',
-          () => [for (final sub in pane.subAgents) _sub(sub)],
+    final sections = [
+      _Section(
+        name: 'Sub-agents',
+        count: pane.subAgents.length,
+        shut: widget.shut,
+        empty: 'No sub-agents yet',
+        rows: [for (final sub in pane.subAgents) _sub(sub)],
+        touch: widget.touch,
+      ),
+      if (pane.peers.isNotEmpty)
+        _Section(
+          name: 'Sessions',
+          count: pane.peers.length,
+          shut: widget.shut,
+          rows: [for (final peer in pane.peers) _peer(peer)],
+          touch: widget.touch,
         ),
-        ..._section(
-          'Changed files',
-          pane.changed.length,
-          'No files changed yet',
-          () => [for (final file in pane.changed) _file(file)],
-        ),
-      ],
-    );
+      _Section(
+        name: 'Changed files',
+        count: pane.changed.length,
+        shut: widget.shut,
+        empty: 'No files changed yet',
+        rows: [for (final file in pane.changed) _file(file)],
+        touch: widget.touch,
+      ),
+    ];
+    return widget.embedded
+        ? Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: sections,
+          )
+        : ListView(
+            key: const ValueKey('agent-tab'),
+            padding: const EdgeInsets.only(top: 8, bottom: 16),
+            children: sections,
+          );
   }
 
-  List<Widget> _section(
-    String name,
-    int count,
-    String empty,
-    List<Widget> Function() rows,
-  ) {
-    final open = !widget.shut.contains(name);
-    return [
-      SidebarRow(
-        label: '$name ($count)',
-        chevron: open ? SidebarChevron.open : SidebarChevron.closed,
-        bold: true,
-        tone: _p.muted,
-        logName: 'Agent tab section',
-        touch: widget.touch,
-        onTap: () => setState(() {
-          if (!widget.shut.remove(name)) widget.shut.add(name);
-        }),
-      ),
-      if (open && count == 0)
-        Padding(
-          padding: const EdgeInsets.all(8),
-          child: TuiText(empty, size: 12, tone: TuiTextTone.muted),
-        ),
-      if (open) ...rows(),
-      const SizedBox(height: 8),
-    ];
+  Widget _peer(PanelPeer s) {
+    final agent = s.agent;
+    final line = s.peer.lastPreview;
+    return SidebarRow(
+      key: ValueKey('peer-${s.peer.name}'),
+      label: s.peer.name,
+      icon: Icons.forum_outlined,
+      detail: s.status.isEmpty ? null : s.status,
+      detailDot: s.status.isEmpty ? null : (s.needsYou ? _p.yellow : _p.dim),
+      subtitle: line.isEmpty
+          ? null
+          : TuiText(
+              line,
+              size: 11,
+              tone: TuiTextTone.muted,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+      // Only one of the sidebar's agents can be gone to.
+      mark: agent == null ? null : '↗',
+      markLabel: agent == null ? null : 'opens the agent',
+      logName: 'Agent session',
+      touch: widget.touch,
+      onTap: agent == null ? null : () => widget.pane.onOpenAgent(agent),
+    );
   }
 
   Widget _sub(PanelSubAgent sub) {
@@ -224,33 +388,17 @@ class _AgentTabBodyState extends State<AgentTabBody> {
   }
 
   Widget _file(ChangedFile file) {
-    final root = widget.pane.root.endsWith('/')
-        ? widget.pane.root
-        : '${widget.pane.root}/';
-    final path = file.path.startsWith(root)
-        ? file.path.substring(root.length)
-        : file.path;
+    final path = widget.pane.under(file.path);
     // As git names it, or the new folder it sits in.
     final git = widget.pane.gitFiles
         .where((f) => f.isDir ? path.startsWith(f.path) : f.path == path)
         .firstOrNull;
-    final said = git == null
-        ? SidebarGit.modified
-        : git.untracked
-        ? SidebarGit.added
-        : switch (git.mark) {
-            'A' => SidebarGit.added,
-            'D' => SidebarGit.deleted,
-            'R' => SidebarGit.renamed,
-            'C' => SidebarGit.copied,
-            '!' => SidebarGit.conflicted,
-            _ => SidebarGit.modified,
-          };
+    final said = git == null ? SidebarGit.modified : sidebarGitOf(git);
     final cut = path.lastIndexOf('/');
     void menu(Offset at) => unawaited(
       showModeActions(context, at, [
         TuiMenuItem(
-          value: () => widget.pane.onFull(file),
+          value: () => widget.pane.onOpen(file.path),
           label: 'Full file',
           leading: Icon(Icons.description_outlined, color: _p.dim),
           logName: 'Agent open full',

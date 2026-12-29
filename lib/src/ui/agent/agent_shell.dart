@@ -51,11 +51,11 @@ import 'agent_defaults.dart';
 import 'agent_details.dart';
 import 'agent_composer.dart' show agentColumnWidth;
 import 'agent_dialogs.dart';
+import 'agent_git_changes.dart';
 import '../../agent/agent_import.dart';
 import 'agent_import.dart';
 import 'agent_launcher.dart';
 import 'agent_palette.dart';
-import 'agent_panel.dart';
 import 'process_view.dart';
 import 'schedules_view.dart';
 import 'sub_agent_view.dart';
@@ -309,15 +309,19 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// going back to one finds its tabs as they were.
   final Map<String, ({Workspace ws, AgentProject project})> _docks = {};
 
-  // The files panel and the files opened in full.
+  // What the right panel, a phone's Details and the Files page list of an
+  // agent: its git changes, the files it opened and, with no panel to keep
+  // them, the lists folded shut.
   final Map<String, AgentGit> _gits = {};
   final Map<String, List<String>> _recentFiles = {};
   final Map<String, bool> _wasWorking = {};
-  PeekRequest? _peekRequest;
-  int _peekNonce = 0;
+  final _shut = <String>{};
+
+  /// The paths on their way to a tab: a second tap meanwhile opens no second.
+  final _opening = <String>{};
   final _tick = ValueNotifier<int>(0);
 
-  /// Null where the connection cannot browse files: then there is no panel.
+  /// Null where the connection cannot browse files: then none is listed.
   FileBrowser? get _browser =>
       widget.browser ??
       (widget.session.canBrowseFiles
@@ -326,7 +330,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           ? _windowsFiles ??= windowsLocalBrowser()
           : null);
 
-  /// This Windows machine's own files, for the panel: there is no shell
+  /// This Windows machine's own files: there is no shell
   /// session to browse through, so the disk is read directly.
   FileBrowser? _windowsFiles;
 
@@ -361,8 +365,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// Whether nothing opaque lies over this view.
   bool _visible = true;
 
-  /// The window's Agent tab; null on a phone and in a narrow window, where
-  /// the lists stay here.
+  /// The window's right panel; null on a phone and in a narrow window, which
+  /// have the lists in Details and on the Files page.
   AgentPanes? _panes;
 
   @override
@@ -379,7 +383,12 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   Listenable get paneChanges => _tick;
 
   @override
-  AgentPane? agentPane(String wsId, String tabId) {
+  AgentPane? agentPane(String wsId, String tabId) => _paneOf(wsId, tabId);
+
+  /// The lists of one agent, for the right panel, or for the sheet or page
+  /// [over] the conversation, which closes where what a row opens lies under
+  /// it.
+  AgentPane? _paneOf(String wsId, String tabId, [BuildContext? over]) {
     final project = _ws.workspaces
         .where((w) => w.id == wsId)
         .firstOrNull
@@ -388,22 +397,59 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     final key = '$wsId/$tabId';
     final chat = _chats[key];
     final agent = _agentName(wsId, tabId);
+    final history = chat?.fileHistory ?? const [];
+    final browses = _browser != null;
+    void close() {
+      if (over != null &&
+          over.mounted &&
+          (ModalRoute.of(over)?.isCurrent ?? false)) {
+        Navigator.of(over).pop();
+      }
+    }
+
+    // A tab opens under [over]; a phone's pages open on top of it.
+    void under() {
+      if (_inCard) close();
+    }
+
     return AgentPane(
       subAgents: chat == null ? const [] : panelSubAgents(chat),
-      changed: changedFiles(chat?.fileHistory ?? const [], root: project.path),
+      peers: chat == null ? const [] : _peersOf(chat, (ws: wsId, tab: tabId)),
+      changed: changedFiles(history, root: project.path),
+      read: [
+        if (browses)
+          for (final f in sessionFiles(history, root: project.path))
+            if (!f.edited) f.path,
+      ],
+      recent: browses ? _recentOf(wsId, tabId) : const [],
       root: project.path,
-      gitFiles: _browser == null
-          ? const []
-          : _gitFor(project).status?.files ?? const [],
-      onOpenSub: (sub) => _openSubTab(wsId, tabId, [sub.id]),
+      gitFiles: browses ? _gitFor(project).status?.files ?? const [] : const [],
+      onOpenSub: (sub) {
+        if (!_inCard) {
+          if (chat != null) _openSubScreen(chat, agent, sub.id);
+          return;
+        }
+        close();
+        _openSubTab(wsId, tabId, [sub.id]);
+      },
       onStop: (sub) {
         if (chat != null) unawaited(_stopSubAgent(chat, agent, sub));
       },
-      onDiff: (file) => _openEdits(key, agent, project, file.path),
-      onFull: (file) => _openFull(file.path, null),
+      onOpenAgent: (other) {
+        close();
+        _openAgent(other);
+      },
+      onDiff: (file) {
+        under();
+        _openEdits(key, agent, project, file.path);
+      },
+      onOpen: (path) => unawaited(_openFrom(wsId, tabId, path, before: under)),
       onOpenInGit: widget.onOpenGit == null
           ? null
-          : (file) => widget.onOpenGit!(wsId, project.id, file),
+          : (file) {
+              close();
+              widget.onOpenGit!(wsId, project.id, file);
+            },
     );
   }
 
@@ -460,36 +506,91 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     _recentFiles[key] = const [];
     unawaited(
       AgentRecentFiles(widget.session.host.id, wsId, tabId).load().then((list) {
-        if (mounted) setState(() => _recentFiles[key] = list);
+        if (!mounted) return;
+        setState(() => _recentFiles[key] = list);
+        _tick.value++;
       }),
     );
     return const [];
   }
 
-  void _peeked(String wsId, String tabId, String path) {
+  /// [path] joins the files opened from this agent lately.
+  void _remember(String wsId, String tabId, String path) {
     unawaited(
       AgentRecentFiles(widget.session.host.id, wsId, tabId).touch(path).then((
         list,
       ) {
-        if (mounted) setState(() => _recentFiles['$wsId/$tabId'] = list);
+        if (!mounted) return;
+        setState(() => _recentFiles['$wsId/$tabId'] = list);
+        _tick.value++;
       }),
     );
   }
 
-  /// A path tapped in the conversation, or a file picked in the panel's list
-  /// from the outside: the panel peeks at it.
-  void _peekPath(String path, int? line) {
-    if (_phone(context)) return _openFull(path, line);
-    // A path tapped in the conversation brings a closed panel back.
-    if (agentLayout.panel == AgentPanelState.closed && !_panelFolded) {
-      unawaited(agentLayout.setPanel(AgentPanelState.normal));
-    }
-    setState(() => _peekRequest = PeekRequest(path, line, ++_peekNonce));
-    if (!_wide(context) || _panelFolded) unawaited(_openFilesPage());
+  /// A file this agent named, in a tab at [line]: a path tapped in its
+  /// conversation, or a row of its lists.
+  Future<void> _openFrom(
+    String wsId,
+    String tabId,
+    String path, {
+    int? line,
+    VoidCallback? before,
+  }) async {
+    final project = _ws.workspaces
+        .where((w) => w.id == wsId)
+        .firstOrNull
+        ?.projectOfTab(tabId);
+    if (project == null) return;
+    final opened = await _openChecked(
+      project.path,
+      path,
+      line: line,
+      before: before,
+    );
+    if (opened != null) _remember(wsId, tabId, opened);
   }
 
-  @visibleForTesting
-  void peekForTest(String path, int? line) => _peekPath(path, line);
+  /// Opens [target], absolute or from [folder], once the host says it is a
+  /// file: a missing one or a folder is said, and no empty tab opens. Answers
+  /// with the path opened.
+  Future<String?> _openChecked(
+    String folder,
+    String target, {
+    int? line,
+    // Said of nothing that is not there.
+    bool quiet = false,
+    VoidCallback? before,
+  }) async {
+    final browser = _browser;
+    if (browser == null || !_opening.add(target)) return null;
+    try {
+      var path = resolveAgentPath(target, folder);
+      if (path.startsWith('~')) {
+        path = RemotePath.resolve(path, await browser.resolveHome());
+      }
+      final kind = await browser.stat(path);
+      if (!mounted) return null;
+      switch (kind) {
+        case RemoteEntryKind.file:
+          before?.call();
+          _openFull(path, line);
+          return path;
+        case null:
+          if (!quiet) {
+            showToast(context, 'Not found: $path', type: TuiToastType.error);
+          }
+        default:
+          showToast(context, 'Not a file: $path', type: TuiToastType.error);
+      }
+    } on FileBrowserException catch (error) {
+      if (mounted) {
+        showToast(context, error.message, type: TuiToastType.error);
+      }
+    } finally {
+      _opening.remove(target);
+    }
+    return null;
+  }
 
   /// Whether the view is a tab of a window: everywhere but on a phone, whose
   /// agent screen keeps its pages.
@@ -498,7 +599,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   bool _wide(BuildContext context) =>
       MediaQuery.sizeOf(context).width >= AgentLayoutSetting.narrowBelow;
 
-  /// "Open full": the file in Jeansh's editor, a tab of the window's strip.
+  /// The file in Jeansh's editor, a tab of the window's strip.
   /// On a phone it is the editor's own page.
   void _openFull(String path, int? line) {
     if (widget.onOpenFile case final open? when _inCard) {
@@ -515,44 +616,18 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     );
   }
 
-  /// A path a terminal printed, opened with a Ctrl+tap or its menu: a file
-  /// opens in full, as one picked in the files panel does. A relative path
-  /// starts from the project's folder. Web addresses are the terminal's own.
+  /// A path a terminal printed, opened with a Ctrl+tap or its menu, a relative
+  /// one from the project's folder. Web addresses are the terminal's own.
   Future<void> _openTerminalLink(
     AgentProject project,
     LinkCandidate link, {
     List<String> longer = const [],
-  }) async {
-    final browser = _browser;
-    if (browser == null) return;
-    final target = link.target;
-    try {
-      final path = RemotePath.normalize(
-        target.startsWith('/') || target.startsWith('~')
-            ? RemotePath.resolve(
-                target,
-                target.startsWith('/') ? '/' : await browser.resolveHome(),
-              )
-            : RemotePath.join(project.path, target),
-      );
-      final kind = await browser.stat(path);
-      if (!mounted) return;
-      switch (kind) {
-        case RemoteEntryKind.file:
-          _openFull(path, null);
-        case null:
-          // A bare name only counted if it was there.
-          if (link.kind == LinkKind.name) return;
-          showToast(context, 'Not found: $path', type: TuiToastType.error);
-        default:
-          showToast(context, 'Not a file: $path', type: TuiToastType.error);
-      }
-    } on FileBrowserException catch (error) {
-      if (mounted) {
-        showToast(context, error.message, type: TuiToastType.error);
-      }
-    }
-  }
+  }) => _openChecked(
+    project.path,
+    link.target,
+    // A bare name only counted if it was there.
+    quiet: link.kind == LinkKind.name,
+  );
 
   Widget _editorFor(
     BuildContext context,
@@ -600,8 +675,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     widget.onOpenSubTab?.call(wsId, tabId, const [], _agentName(wsId, tabId));
   }
 
-  /// A sub-agent's tab in the card. No panel stands beside it, so a path in
-  /// it opens as a file tab.
+  /// A sub-agent's tab in the card.
   Widget _cardSubView(OpenAgentTab t) {
     final key = '${t.workspaceId}/${t.agentTabId}';
     final chat = _chats[key];
@@ -622,23 +696,20 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       onStop: (sub) => unawaited(_stopSubAgent(chat, agent, sub)),
       onTapLink: (text, href, title) {
         final file = parseFileLink(href);
-        final project = _ws.workspaces
-            .where((w) => w.id == t.workspaceId)
-            .firstOrNull
-            ?.projectOfTab(t.agentTabId);
-        if (file == null || project == null) {
-          return _subLink(text, href, title);
-        }
-        _openFull(resolveAgentPath(file.path, project.path), file.line);
+        if (file == null) return _subLink(text, href, title);
+        unawaited(
+          _openFrom(t.workspaceId, t.agentTabId, file.path, line: file.line),
+        );
       },
       onOpenSub: (id) => open([...t.chain, id]),
     );
   }
 
-  /// A link in a sub-agent's conversation: a path is peeked, the web opened.
+  /// A link in a conversation: a path opens as a file tab, the web in the
+  /// browser.
   void _subLink(String text, String? href, String title) {
     final file = parseFileLink(href);
-    if (file != null) return _peekPath(file.path, file.line);
+    if (file != null) return _openPicked(file.path, file.line);
     final url = Uri.tryParse(href ?? '');
     if (url != null && url.hasScheme) unawaited(openUrl(context, url));
   }
@@ -653,30 +724,84 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           ?.name ??
       'agent';
 
-  /// The window is too narrow for the File and Git panel beside the
-  /// conversation, so it is its rail and opens as the Files page.
-  bool _panelFolded = false;
+  /// A path in the picked agent's conversation.
+  void _openPicked(String path, int? line) {
+    final ws = _ws.selected;
+    final sel = _ws.selectedTab;
+    if (ws == null || sel == null) return;
+    unawaited(_openFrom(ws.id, sel.tab.id, path, line: line));
+  }
 
-  Future<void> _openFilesPage() => Navigator.of(context).push<void>(
-    MaterialPageRoute(
-      builder: (ctx) => Scaffold(
-        appBar: AppBar(title: const Text('Files')),
-        body: ValueListenableBuilder(
-          valueListenable: _tick,
-          builder: (_, _, _) =>
-              _panel(
-                fullPage: true,
-                onOpenFull: (path, line) {
-                  // The file is a tab under this page.
-                  if (_inCard) Navigator.of(ctx).pop();
-                  _openFull(path, line);
-                },
-              ) ??
-              const SizedBox(),
+  /// The picked agent's lists, on a phone's Details and on the Files page:
+  /// what the right panel has of it in a wide window.
+  Widget _lists(BuildContext over) {
+    final ws = _ws.selected;
+    final sel = _ws.selectedTab;
+    if (ws == null || sel == null || _browser == null) {
+      return const SizedBox.shrink();
+    }
+    final pane = _paneOf(ws.id, sel.tab.id, over);
+    if (pane == null) return const SizedBox.shrink();
+    final git = _gitFor(sel.project);
+    final shut = _panes?.shut ?? _shut;
+    final touch = !isDesktop;
+    void close() {
+      if (over.mounted && (ModalRoute.of(over)?.isCurrent ?? false)) {
+        Navigator.of(over).pop();
+      }
+    }
+
+    return Column(
+      key: ValueKey('agent-lists-${ws.id}/${sel.tab.id}'),
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 8),
+        if (pane.used) AgentUsedSection(pane: pane, shut: shut, touch: touch),
+        AgentTabBody(pane: pane, shut: shut, touch: touch, embedded: true),
+        if (git.isRepo)
+          AgentGitChanges(
+            git: git,
+            root: sel.project.path,
+            changed: pane.changed,
+            shut: shut,
+            touch: touch,
+            onDiff: (file) {
+              if (_inCard) close();
+              _openPhoneDiff(git, file);
+            },
+            onOpen: pane.onOpen,
+            onOpenInGit: widget.onOpenGit == null
+                ? null
+                : () {
+                    close();
+                    widget.onOpenGit!(ws.id, sel.project.id, null);
+                  },
+          ),
+      ],
+    );
+  }
+
+  /// The lists as a page, for a window with no right panel.
+  Future<void> _openFilesPage() {
+    // Read for the first time, git reads itself.
+    if (_gits.containsKey(_ws.selectedTab?.project.path)) _refreshGit();
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (ctx) => Scaffold(
+          appBar: AppBar(title: const Text('Files')),
+          body: ValueListenableBuilder(
+            valueListenable: _tick,
+            builder: (_, _, _) => ListView(
+              key: const ValueKey('agent-files-page'),
+              padding: const EdgeInsets.fromLTRB(4, 0, 4, 16),
+              children: [_lists(ctx)],
+            ),
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 
   /// The sessions [chat] talks with, each with the sidebar's agent it is.
   List<PanelPeer> _peersOf(AgentChat chat, AgentRef own) {
@@ -718,88 +843,6 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     _ws.selectProject(agent.ws, project.id);
     _ws.selectTab(agent.tab);
     _leaveSubTab(agent.ws, agent.tab);
-  }
-
-  /// Puts a closed panel back.
-  void _reopenPanel() {
-    _peekRequest = null;
-    unawaited(agentLayout.setPanel(AgentPanelState.normal));
-  }
-
-  /// The right panel for the picked agent; null with none picked.
-  Widget? _panel({
-    bool fullPage = false,
-    double room = double.infinity,
-    void Function(String path, int? line)? onOpenFull,
-    VoidCallback? closeDetails,
-  }) {
-    final ws = _ws.selected;
-    final sel = _ws.selectedTab;
-    final browser = _browser;
-    if (ws == null || sel == null || browser == null) return null;
-    final key = '${ws.id}/${sel.tab.id}';
-    final details = closeDetails != null;
-    if (!fullPage && !details && agentLayout.panel == AgentPanelState.closed) {
-      return null;
-    }
-    // What takes the user back to the conversation from a page of its own.
-    final leave = fullPage ? () => Navigator.of(context).pop() : closeDetails;
-    final git = _gitFor(sel.project);
-    final chat = _chats[key];
-    return AgentRightPanel(
-      key: ValueKey(
-        'panel-$key${fullPage ? '-page' : ''}${details ? '-details' : ''}',
-      ),
-      details: details,
-      onOpenDiff: (file) => _openPhoneDiff(git, file),
-      onAgentTab: details ? null : _panes?.show,
-      browser: browser,
-      root: sel.project.path,
-      changed: changedFiles(
-        chat?.fileHistory ?? const [],
-        root: sel.project.path,
-      ),
-      files: sessionFiles(
-        chat?.fileHistory ?? const [],
-        root: sel.project.path,
-      ),
-      subAgents: chat == null ? const [] : panelSubAgents(chat),
-      peers: chat == null
-          ? const []
-          : _peersOf(chat, (ws: ws.id, tab: sel.tab.id)),
-      onOpenAgent: (agent) {
-        // From the Files page or Details, back to the conversation first.
-        leave?.call();
-        _openAgent(agent);
-      },
-      onClose: () => _peekRequest = null,
-      chat: chat,
-      onTapLink: _subLink,
-      onOpenSubTab: (chain) {
-        if (details) return _openSubScreen(chat!, sel.tab.name, chain.last);
-        if (fullPage) Navigator.of(context).pop();
-        _openSubTab(ws.id, sel.tab.id, chain);
-      },
-      onStopSub: chat == null
-          ? null
-          : (sub) => unawaited(_stopSubAgent(chat, sel.tab.name, sub)),
-      recent: _recentOf(ws.id, sel.tab.id),
-      git: git,
-      onOpenInGit: widget.onOpenGit == null
-          ? null
-          : (file) {
-              leave?.call();
-              widget.onOpenGit!(ws.id, sel.project.id, file);
-            },
-      // Folded, a tapped path goes to the Files page instead.
-      request: details || (!fullPage && _panelFolded) ? null : _peekRequest,
-      fullPage: fullPage,
-      folded: !fullPage && !details && _panelFolded,
-      onUnfold: () => unawaited(_openFilesPage()),
-      room: room,
-      onOpenFull: onOpenFull ?? _openFull,
-      onPeeked: (path) => _peeked(ws.id, sel.tab.id, path),
-    );
   }
 
   /// The end of a turn: the files may have changed under the git status.
@@ -887,7 +930,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     final panel = key == LogicalKeyboardKey.keyB;
     final terminal = key == LogicalKeyboardKey.keyJ;
     if (!terminal && panel != keys.isShiftPressed) return false;
-    // A sub-agent's tab has neither to show.
+    // A sub-agent's tab has neither.
     if ((panel || terminal) && widget.subTabs?.shown != null) return false;
     if (!mounted || !WindowKey.of(context)) return false;
     if (ModalRoute.of(context)?.isCurrent == false) return false;
@@ -917,18 +960,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       return true;
     }
     if (panel) {
-      // With no room beside the conversation the panel is a page of its own.
-      if (_panelFolded && _ws.selectedTab != null) {
+      // The window's panel; with none, this agent's Files page.
+      if (_panes case final panes?) {
+        panes.toggle();
+      } else if (_browser != null && _ws.selectedTab != null) {
         unawaited(_openFilesPage());
-        return true;
-      }
-      switch (agentLayout.panel) {
-        case AgentPanelState.closed:
-          _reopenPanel();
-        case AgentPanelState.minimized:
-          unawaited(agentLayout.setPanel(AgentPanelState.normal));
-        case AgentPanelState.normal || AgentPanelState.expanded:
-          unawaited(agentLayout.setPanel(AgentPanelState.minimized));
       }
       return true;
     }
@@ -952,10 +988,12 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     unawaited(agentLayout.load());
     unawaited(_loadRail());
     unawaited(
-      _ws.load().then((_) {
+      _ws.load().then((_) async {
+        // The view may be gone by the time the host answers.
+        if (!mounted) return;
         _focusAsked();
         _openSelected();
-        return _syncIdleDefault();
+        await _syncIdleDefault();
       }),
     );
     _idleSent = agentDefaults.idle.value;
@@ -2836,7 +2874,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     void close() => Navigator.of(sheet).pop();
     final schedules = _schedules(ws, sel);
     return AgentDetails(
-      working: _panel(closeDetails: close) ?? const SizedBox.shrink(),
+      working: _lists(sheet),
       processes: _processes(ws, sel),
       schedules: schedules == null
           ? null
@@ -3065,7 +3103,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                     _revealUuid = null;
                   });
                 },
-                onPeek: _peekPath,
+                onOpenPath: _openPicked,
                 files: _browser,
                 run: widget.gitRun ?? LiveAgentRemote(widget.session).exec,
                 startError: _startErrors['${ws.id}/${sel.tab.id}'],
@@ -3087,77 +3125,45 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
               ),
             ),
           );
-    // A window's tab has no header to hold the button that brings a closed
-    // panel back, so it lies on the conversation.
-    final content = _phone(context) ? agentView : _withPanelButton(agentView);
+    // A window's tab has no header to hold a button, so it lies on the
+    // conversation.
+    final content = _phone(context) ? agentView : _withFilesButton(agentView);
     final wide = _wide(context);
     // A project with no agent has its terminals too.
     final docked = sel?.project ?? _ws.selectedProject;
     if (docked != null) {
       _docks['${ws.id}/${docked.id}'] = (ws: ws, project: docked);
     }
-    final conversation = _withTerminal(content, ws, sel, wide);
-    if (!wide) {
-      _panelFolded = false;
-      return conversation;
-    }
-    return LayoutBuilder(
-      builder: (context, box) {
-        final room = box.maxWidth - AgentLayoutSetting.minConversation;
-        _panelFolded = agentLayout.panelWidth > room;
-        final panel = _panel(room: room);
-        return panel == null
-            ? conversation
-            : Row(
-                children: [
-                  Expanded(child: conversation),
-                  panel,
-                ],
-              );
-      },
-    );
+    return _withTerminal(content, ws, sel, wide);
   }
 
-  /// [view] with the closed panel's button in its top corner.
-  Widget _withPanelButton(Widget view) => LayoutBuilder(
-    builder: (context, box) {
-      final p = TermulThemeData.of(context).palette;
-      return Stack(
-        fit: StackFit.expand,
-        children: [
-          view,
-          if (_wide(context) &&
-              agentLayout.panel == AgentPanelState.closed &&
-              _browser != null &&
-              _ws.selectedTab != null)
-            Positioned(
-              // Under the pinned prompt's arrows where the conversation's
-              // column reaches this corner.
-              top: box.maxWidth < agentColumnWidth + 88 ? 34 : 17,
-              right: 12,
-              child: IconButton(
-                key: const ValueKey('panel-reopen'),
-                tooltip: 'Show the panel',
-                iconSize: 16,
-                padding: EdgeInsets.zero,
-                visualDensity: VisualDensity.standard,
-                style: IconButton.styleFrom(
-                  fixedSize: const Size(32, 30),
-                  minimumSize: const Size(32, 30),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  backgroundColor: p.sidebar,
-                  side: BorderSide(color: p.border),
-                  shape: const RoundedRectangleBorder(
-                    borderRadius: BorderRadius.all(Radius.circular(6)),
-                  ),
-                ),
-                icon: const Icon(Icons.view_sidebar_outlined),
-                onPressed: _reopenPanel,
-              ),
+  /// [view] with, where no right panel stands beside it, the button to this
+  /// agent's Files page in its top corner. A window has one button for a
+  /// panel: this one, or the right panel's at the tab strip's end.
+  Widget _withFilesButton(Widget view) => LayoutBuilder(
+    builder: (context, box) => Stack(
+      fit: StackFit.expand,
+      children: [
+        view,
+        if (_panes == null && _browser != null && _ws.selectedTab != null)
+          Positioned(
+            // Under the pinned prompt's arrows where the conversation's
+            // column reaches this corner.
+            top: box.maxWidth < agentColumnWidth + 88 ? 34 : 17,
+            right: 12,
+            child: TuiIconButton(
+              key: const ValueKey('agent-files-button'),
+              icon: '·',
+              data: Icons.view_sidebar_outlined,
+              tooltip: 'Show this agent’s files',
+              framed: true,
+              size: 32,
+              iconSize: 16,
+              onPressed: () => unawaited(_openFilesPage()),
             ),
-        ],
-      );
-    },
+          ),
+      ],
+    ),
   );
 
   /// The agent's view with the project's terminal under it, at the size this

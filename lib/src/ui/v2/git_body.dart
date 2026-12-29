@@ -39,6 +39,7 @@ class GitModeBody extends SidebarModeBody {
     required this.onOpenDiff,
     this.onOpenTerminal,
     this.panel,
+    this.editedByAgent,
   });
 
   static const bodyKey = ValueKey('git-body');
@@ -57,6 +58,9 @@ class GitModeBody extends SidebarModeBody {
   /// Opens the Git panel of the terminal this screen came from; null when it
   /// came from none.
   final VoidCallback? Function()? panel;
+
+  /// The files of [hostId] the agent on screen changed, marked in the list.
+  final Set<String> Function(String hostId)? editedByAgent;
 
   /// The tab the button opened for each project, keyed as [_controllers]: the
   /// only one it types into again.
@@ -257,6 +261,7 @@ class GitModeBody extends SidebarModeBody {
       onOpenDiff: (diff) => onOpenDiff(host, diff),
       onPanel: ShellScope.phone(context) ? panel?.call() : null,
       activeKey: _shownDiff(host),
+      edited: editedByAgent?.call(host.id) ?? const {},
     );
   }
 
@@ -294,6 +299,7 @@ class GitModeBody extends SidebarModeBody {
           onOpenDiff: (diff) => onOpenDiff(host, diff),
           activeKey: _shownDiff(host),
           onPanel: ShellScope.phone(context) ? panel?.call() : null,
+          edited: editedByAgent?.call(host.id) ?? const {},
         ),
       ),
     );
