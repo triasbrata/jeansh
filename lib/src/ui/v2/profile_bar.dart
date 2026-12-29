@@ -1,13 +1,14 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
 import '../../data/profile_store.dart';
 import '../right_click.dart';
+import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
 import '../termul/tui_button.dart';
 import '../termul/tui_dialog.dart';
 import '../termul/tui_field.dart';
 import '../termul/tui_menu.dart';
-import '../termul/tui_on_colour.dart';
 import '../termul/tui_popover.dart';
 import '../termul/tui_swatch.dart';
 import '../termul/tui_tooltip.dart';
@@ -193,49 +194,36 @@ class _Dot extends StatelessWidget {
         onSecondaryTapUp: rightClick(onMenu),
         onLongPressStart: (press) => onMenu(press.globalPosition),
         child: SizedBox(
-          width: 28,
+          // A finger needs more room than a mouse.
+          width: switch (defaultTargetPlatform) {
+            TargetPlatform.android || TargetPlatform.iOS => 28,
+            _ => 12,
+          },
           height: 28,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              Container(
-                width: 18,
-                height: 18,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                    width: 1.5,
-                    // On a look the ring is its ink: the profile's own
-                    // colour can be the ground's.
-                    color: !selected
-                        ? Colors.transparent
-                        : TuiOnColour.maybeOf(context) == null
-                        ? profile.colour.color
-                        : TermulThemeData.of(context).palette.text,
-                  ),
-                ),
-                child: Center(child: ProfileDot(profile.colour)),
+          child: Center(
+            child: Container(
+              key: waiting ? ValueKey('waiting-${profile.id}') : null,
+              width: 6,
+              height: 6,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: _colour(TermulThemeData.of(context).palette),
               ),
-              if (waiting)
-                Positioned(
-                  top: 3,
-                  right: 3,
-                  child: Container(
-                    key: ValueKey('waiting-${profile.id}'),
-                    width: 7,
-                    height: 7,
-                    decoration: BoxDecoration(
-                      color: TermulThemeData.of(context).palette.yellow,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                ),
-            ],
+            ),
           ),
         ),
       ),
     ),
   );
+
+  /// The bar's own ink, full for the profile on show, whose colour the ground
+  /// already is. Another one that waits is lit; in the one on show the waiting
+  /// agent is in the list.
+  Color _colour(TermulPalette p) => selected
+      ? p.text
+      : waiting
+      ? p.yellow
+      : p.text.withValues(alpha: .35);
 }
 
 /// The rename beside the dot: Enter pops the new name, Esc nothing.
