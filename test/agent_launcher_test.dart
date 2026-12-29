@@ -5,6 +5,7 @@ import 'package:sshbox/src/dictation.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -100,6 +101,7 @@ void main() {
     Future<List<SlashCommand>> Function(String cwd)? loadCommands,
     Future<ProjectFiles> Function(String cwd)? loadFiles,
     Map<String, Color> colours = const {},
+    List<AgentProject> projects = _projects,
   }) async {
     tester.view
       ..physicalSize = size
@@ -115,7 +117,7 @@ void main() {
             onPressed: () async {
               got = await showAgentLauncher(
                 context,
-                projects: _projects,
+                projects: projects,
                 colours: colours,
                 agents: agents,
                 search: _search(),
@@ -530,6 +532,40 @@ void main() {
       await key(tester, LogicalKeyboardKey.enter);
       expect((got! as LaunchNew).permission, 'acceptEdits');
     });
+
+    for (final height in [900.0, 600.0]) {
+      testWidgets('the project menu opens where there is room, with the one in '
+          'use in view: $height high', (tester) async {
+        final many = [
+          for (var i = 1; i <= 15; i++)
+            AgentProject(id: 'p$i', name: 'project $i', path: '/srv/p$i'),
+        ];
+        await open(tester, size: Size(1000, height), projects: many);
+        await type(tester, 'x');
+        await searched(tester);
+        await tester.tap(_key('launcher-chip-project'));
+        await tester.pumpAndSettle();
+        final list = find.ancestor(
+          of: find.byType(TuiMenuList<String>),
+          matching: find.byType(SingleChildScrollView),
+        );
+        final chip = tester.getRect(_key('launcher-chip-project'));
+        final room = math.max(chip.top, height - chip.bottom) - 14;
+        // All fifteen, or all the room the bigger side has.
+        final shown = tester.getSize(list.first).height;
+        expect(shown, closeTo(math.min(room, 15 * 32 + 12), 1));
+        expect(shown, greaterThan(250));
+        // The last one picked shows ticked when the menu opens again.
+        await key(tester, LogicalKeyboardKey.end);
+        await key(tester, LogicalKeyboardKey.enter);
+        await tester.tap(_key('launcher-chip-project'));
+        await tester.pumpAndSettle();
+        expect(
+          find.widgetWithText(TuiMenuRow, 'project 15').hitTestable(),
+          findsOneWidget,
+        );
+      });
+    }
 
     testWidgets('a chip\'s menu is picked from by keys, and Esc leaves it as '
         'it was', (tester) async {

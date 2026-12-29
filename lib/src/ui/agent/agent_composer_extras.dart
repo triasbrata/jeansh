@@ -559,6 +559,7 @@ class MentionList extends StatelessWidget {
     required this.matches,
     required this.at,
     required this.onPick,
+    this.onHover,
     this.truncated = false,
     this.loading = false,
     this.failed,
@@ -569,12 +570,16 @@ class MentionList extends StatelessWidget {
   final List<String> matches;
   final int at;
   final ValueChanged<String> onPick;
+
+  /// The pointer moved onto a row, to be [at] now.
+  final ValueChanged<int>? onHover;
   final bool truncated;
   final bool loading;
   final String? failed;
 
   /// A file or folder `@` offers: its name, and the folder it is in beside it.
-  Widget _row(String path, {required bool selected}) {
+  Widget _row(String path, {required int index}) {
+    final selected = index == at;
     final folder = path.endsWith('/');
     final bare = folder ? path.substring(0, path.length - 1) : path;
     final cut = bare.lastIndexOf('/') + 1;
@@ -590,6 +595,7 @@ class MentionList extends StatelessWidget {
       lit: selected,
       cut: true,
       onTap: () => onPick(path),
+      onHover: () => onHover?.call(index),
     );
   }
 
@@ -635,8 +641,7 @@ class MentionList extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           TuiMenuCaption('Files in $project'),
-          for (var i = 0; i < matches.length; i++)
-            _row(matches[i], selected: i == at),
+          for (var i = 0; i < matches.length; i++) _row(matches[i], index: i),
         ],
       );
     }

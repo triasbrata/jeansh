@@ -1,5 +1,7 @@
 // Jeansh's own, in termul's style: termul has no chip that opens a menu.
 
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import 'termul_theme.dart';
@@ -57,6 +59,10 @@ class TuiChip extends StatefulWidget {
 
   static const _pill = BorderRadius.all(Radius.circular(999));
 
+  /// Room for a cut name alone, and beside what follows it.
+  static const _least = 72.0;
+  static const _leastWithMore = 160.0;
+
   @override
   State<TuiChip> createState() => _TuiChipState();
 }
@@ -87,6 +93,9 @@ class _TuiChipState extends State<TuiChip> {
         : null;
     Widget word(String text, Color color) => Text(
       text,
+      maxLines: 1,
+      softWrap: false,
+      overflow: TextOverflow.ellipsis,
       style: TextStyle(
         fontFamily: TermulFonts.ui,
         fontSize: 12,
@@ -94,6 +103,11 @@ class _TuiChipState extends State<TuiChip> {
         color: color,
       ),
     );
+    final least =
+        (widget.words.length > 1 || widget.trailing.isNotEmpty
+            ? TuiChip._leastWithMore
+            : TuiChip._least) *
+        math.max(1, MediaQuery.textScalerOf(context).scale(12) / 12);
     return Builder(
       builder: (anchor) {
         final tap = active ? () => _tap(anchor) : null;
@@ -135,46 +149,60 @@ class _TuiChipState extends State<TuiChip> {
                     ),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
-                      // Scaled down, not cut, where the row is short of room.
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (widget.dot case final dot?) ...[
-                              TuiDot(color: _open ? p.accent : dot),
-                              if (widget.words.isNotEmpty)
-                                const SizedBox(width: 6),
-                            ],
-                            if (widget.icon case final icon?) ...[
-                              Icon(
-                                icon,
-                                size: 14,
-                                color: _open ? p.accent : widget.tint ?? ink,
-                              ),
-                              if (widget.words.isNotEmpty)
-                                const SizedBox(width: 6),
-                            ],
-                            for (final (n, text) in widget.words.indexed) ...[
-                              if (n > 0)
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 3,
+                      // The first word is cut where the row is short of
+                      // room. Only under [_least] is the whole scaled down.
+                      child: LayoutBuilder(
+                        builder: (context, room) => FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: math.max(room.maxWidth, least),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (widget.dot case final dot?) ...[
+                                  TuiDot(color: _open ? p.accent : dot),
+                                  if (widget.words.isNotEmpty)
+                                    const SizedBox(width: 6),
+                                ],
+                                if (widget.icon case final icon?) ...[
+                                  Icon(
+                                    icon,
+                                    size: 14,
+                                    color: _open
+                                        ? p.accent
+                                        : widget.tint ?? ink,
                                   ),
-                                  child: word('·', p.dim),
-                                ),
-                              word(text, n == 0 ? ink : p.muted),
-                            ],
-                            ...widget.trailing,
-                            if (widget.chevron) ...[
-                              const SizedBox(width: 4),
-                              Icon(
-                                _open ? Icons.expand_less : Icons.expand_more,
-                                size: 14,
-                                color: _open ? p.accent : p.dim,
-                              ),
-                            ],
-                          ],
+                                  if (widget.words.isNotEmpty)
+                                    const SizedBox(width: 6),
+                                ],
+                                for (final (n, text) in widget.words.indexed)
+                                  if (n == 0)
+                                    Flexible(child: word(text, ink))
+                                  else ...[
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 3,
+                                      ),
+                                      child: word('·', p.dim),
+                                    ),
+                                    word(text, p.muted),
+                                  ],
+                                ...widget.trailing,
+                                if (widget.chevron) ...[
+                                  const SizedBox(width: 4),
+                                  Icon(
+                                    _open
+                                        ? Icons.expand_less
+                                        : Icons.expand_more,
+                                    size: 14,
+                                    color: _open ? p.accent : p.dim,
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
                         ),
                       ),
                     ),

@@ -2773,6 +2773,9 @@ class _AgentTabViewState extends State<AgentTabView> {
                 matches: _mentionMatches,
                 at: _mentionAt,
                 onPick: _pickMention,
+                onHover: (i) {
+                  if (i != _mentionAt) setState(() => _mentionAt = i);
+                },
                 truncated: _projectFiles?.truncated ?? false,
                 loading: _filesLoading && _projectFiles == null,
                 failed: _projectFiles == null ? _filesError : null,

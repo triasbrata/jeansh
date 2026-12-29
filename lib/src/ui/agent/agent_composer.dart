@@ -129,24 +129,35 @@ class AgentComposer extends StatelessWidget {
                 child: Row(
                   children: [
                     ...lead,
-                    // The mode stays left and the model right, each cut only
-                    // when its own half of what is left is too little.
+                    // The mode stays left and the model right. The mode takes
+                    // what it needs, up to half, and the model the rest.
                     Expanded(
                       child:
                           middle ??
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Flexible(child: mode ?? const SizedBox.shrink()),
-                              // The gap is the model's own: beside a wide
-                              // Send on a small phone there is no room for it.
-                              Flexible(
-                                child: Padding(
-                                  padding: const EdgeInsets.only(left: gap),
-                                  child: model,
+                          LayoutBuilder(
+                            builder: (context, room) => Row(
+                              children: [
+                                ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxWidth: room.maxWidth / 2,
+                                  ),
+                                  child: mode ?? const SizedBox.shrink(),
                                 ),
-                              ),
-                            ],
+                                // The gap is the model's own: beside a wide
+                                // Send on a small phone there is no room for
+                                // it.
+                                Expanded(
+                                  child: Align(
+                                    alignment: Alignment.centerRight,
+                                    heightFactor: 1,
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(left: gap),
+                                      child: model,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                     ),
                     ...end,

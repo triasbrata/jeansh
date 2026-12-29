@@ -798,6 +798,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
       anchor: anchor,
       width: 260,
       fromLeft: true,
+      flip: true,
       entries: [
         // A sheet on a phone is away from the button, so it says what it is.
         if (MediaQuery.sizeOf(context).width < composerSheetBelow)
@@ -1008,6 +1009,9 @@ class _AgentLauncherState extends State<AgentLauncher> {
       matches: _mentionMatches,
       at: _mentionAt,
       onPick: _pickMention,
+      onHover: (i) {
+        if (i != _mentionAt) setState(() => _mentionAt = i);
+      },
       truncated: read?.data?.truncated ?? false,
       loading: read?.connectionState == ConnectionState.waiting,
       failed: read?.hasError ?? false ? '${read!.error}' : null,
@@ -1440,6 +1444,9 @@ class _Chip<T> extends StatelessWidget {
       anchor: anchor,
       width: 240,
       fromLeft: true,
+      // Under the chip where there is more room: the launcher may be at the
+      // top of the window.
+      flip: true,
       entries: [
         for (final (v, l) in options)
           TuiMenuItem<T>(
@@ -1465,7 +1472,8 @@ class _Chip<T> extends StatelessWidget {
       return TuiChip(
         key: ValueKey('launcher-chip-$keyName'),
         label: label,
-        tip: tip ?? '',
+        // The whole name, where the chip cuts it.
+        tip: [label, ?tip].join('\n'),
         dot: dot?.call(p),
         icon: dot == null ? icon : null,
         tint: iconColor,

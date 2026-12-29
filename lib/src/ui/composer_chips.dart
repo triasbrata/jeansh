@@ -564,9 +564,10 @@ class InfoChip extends StatelessWidget {
       return TuiChip(
         tapKey: const ValueKey('model-chip'),
         label: 'Model ${[?model, ?effort].join(', ')}',
+        // The whole name, where the chip cuts it.
         tip: canPick
-            ? i.shownId ?? 'Model'
-            : i.pickHint ?? 'Not attached to the agent.',
+            ? i.shownId ?? model ?? 'Model'
+            : [?model, i.pickHint ?? 'Not attached to the agent.'].join('\n'),
         words: [name, ?effort],
         chevron: canPick,
         onTap: canPick
@@ -655,7 +656,8 @@ class InfoChip extends StatelessWidget {
         !i.contextRecounting &&
         dot == null;
     final tooltip = [
-      ?i.shownId,
+      // The whole name, where the chip cuts it.
+      ?i.shownId ?? model,
       if (i.effort != null) 'effort ${i.effort}',
       if (percent != null) 'context $percent% used',
       if (limit != null) 'limit ${limit.round()}%',

@@ -2,9 +2,11 @@
 // by keys, and its chips the shared chip.
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
+import 'package:sshbox/src/ui/agent/agent_composer.dart';
 import 'package:sshbox/src/ui/composer_chips.dart';
 import 'package:sshbox/src/ui/tui.dart';
 
@@ -89,6 +91,21 @@ List<String> _lit(WidgetTester tester) => [
   for (final row in tester.widgetList<TuiMenuRow>(find.byType(TuiMenuRow)))
     if (row.lit) row.label,
 ];
+
+/// How many rows are washed as the one picked, however they got so.
+int _washes(WidgetTester tester) => find
+    .descendant(
+      of: find.byType(TuiRowLight),
+      matching: find.byWidgetPredicate(
+        (w) =>
+            w is DecoratedBox &&
+            w.decoration is BoxDecoration &&
+            (w.decoration as BoxDecoration).borderRadius ==
+                TermulInputs.rowRadius,
+      ),
+    )
+    .evaluate()
+    .length;
 
 bool _ticked(String key) => find
     .descendant(of: _key(key), matching: find.text('✓'))
@@ -314,4 +331,141 @@ void main() {
       isSemantics(label: 'Mode Plan', isButton: true),
     );
   });
+
+  testWidgets('a pointer at rest leaves the arrows their row: one row is lit, '
+      'and only a moved pointer takes it', (tester) async {
+    await _pump(tester);
+    await _open(tester, 'mode-chip');
+    final at = tester.getCenter(_key('choice-plan'));
+    await _press(tester, LogicalKeyboardKey.escape);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: at);
+    addTearDown(mouse.removePointer);
+    // The menu opens under the pointer, which picks nothing.
+    await _open(tester, 'mode-chip');
+    expect(_lit(tester), isEmpty);
+    expect(_washes(tester), 0);
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expect(_lit(tester), ['Manual']);
+    expect(_washes(tester), 1);
+    await mouse.moveTo(at + const Offset(4, 0));
+    await tester.pumpAndSettle();
+    expect(_lit(tester), ['Plan']);
+    expect(_washes(tester), 1);
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    expect(_lit(tester), ['Auto']);
+    expect(_washes(tester), 1);
+  }, variant: _desktop);
+
+  testWidgets('a row scrolled under a pointer at rest is not picked by Enter', (
+    tester,
+  ) async {
+    await _pump(tester, size: const Size(1000, 360));
+    await _open(tester, 'model-chip');
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(_key('choice-opus')));
+    addTearDown(mouse.removePointer);
+    await tester.pump();
+    await _press(tester, LogicalKeyboardKey.end);
+    expect(_lit(tester), ['Max']);
+    expect(_washes(tester), 1);
+    await _press(tester, LogicalKeyboardKey.arrowUp);
+    await _press(tester, LogicalKeyboardKey.enter);
+    expect(_picks, ['effort xhigh']);
+  }, variant: _desktop);
+
+  testWidgets('a menu that scrolls opens with the one in use in view', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      size: const Size(1000, 360),
+      mode: ChatPermission.bypass,
+    );
+    await _open(tester, 'mode-chip');
+    expect(_key('choice-bypass').hitTestable(), findsOneWidget);
+    expect(tester.getRect(_key('choice-bypass')).bottom, lessThan(360));
+  }, variant: _desktop);
+
+  testWidgets('a screen reader tells the choice in use, checked, from the row '
+      'the keys are on, selected', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await _pump(tester);
+    await _open(tester, 'mode-chip');
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    await _press(tester, LogicalKeyboardKey.arrowDown);
+    SemanticsNode node(String key) => tester.getSemantics(
+      find.descendant(of: _key(key), matching: find.byType(InkWell)),
+    );
+    expect(
+      node('choice-manual'),
+      isSemantics(isChecked: true, isSelected: false),
+    );
+    expect(
+      node('choice-acceptEdits'),
+      isSemantics(isChecked: false, isSelected: true),
+    );
+    semantics.dispose();
+  }, variant: _desktop);
+
+  testWidgets('a long model name keeps its size and is cut with an ellipsis, '
+      'whole in the tooltip', (tester) async {
+    final name = 'm' * 100;
+    Future<void> pump(double width, double scale) async {
+      tester.view
+        ..physicalSize = Size(width, 700)
+        ..devicePixelRatio = 1;
+      final focus = FocusNode();
+      addTearDown(focus.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: jeanshTheme(TermulPalette.paper),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(scale)),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: AgentComposer(
+              focus: focus,
+              folder: 'api',
+              machine: 'box',
+              field: const SizedBox(height: 20),
+              attachments: const SizedBox.shrink(),
+              lead: const [SizedBox(width: 44)],
+              mode: ModeChip(mode: ChatPermission.manual, onPick: (_) {}),
+              model: InfoChip(
+                part: InfoChipPart.model,
+                listenable: ValueNotifier(0),
+                info: () => ComposerInfo(modelName: name, effort: 'high'),
+              ),
+              end: const [SizedBox(width: 48)],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    addTearDown(tester.view.reset);
+    await pump(390, 1);
+    // A scaled chip would draw the line lower than its own height.
+    final word = find.text(name);
+    expect(
+      tester.getRect(word).height,
+      tester.renderObject<RenderBox>(word).size.height,
+    );
+    expect(tester.getRect(word).height, greaterThanOrEqualTo(12));
+    expect(tester.getRect(word).width, lessThan(390));
+    expect(tester.widget<Text>(word).overflow, TextOverflow.ellipsis);
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is TuiTooltip && w.message.startsWith(name),
+      ),
+      findsOneWidget,
+    );
+    // Narrow with big text: nothing overflows.
+    await pump(320, 2);
+    expect(tester.takeException(), isNull);
+  }, variant: _desktop);
 }

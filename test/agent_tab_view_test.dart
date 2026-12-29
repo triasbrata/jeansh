@@ -5153,6 +5153,37 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    testWidgets('a pointer at rest leaves the arrows their file, and a moved '
+        'one takes the highlight', (tester) async {
+      _big(tester);
+      final (chat, _) = await _chat();
+      await tester.pumpWidget(
+        _view(chat, run: (_) async => 'a.dart\nb.dart\nc.dart\n'),
+      );
+      await tester.enterText(find.byType(EditableText), '@');
+      await tester.pump(const Duration(milliseconds: 100));
+      List<String> lit() => [
+        for (final row in tester.widgetList<TuiMenuRow>(
+          find.byType(TuiMenuRow),
+        ))
+          if (row.lit) row.label,
+      ];
+      final at = tester.getCenter(find.byKey(const ValueKey('mention-c.dart')));
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: at);
+      addTearDown(mouse.removePointer);
+      await tester.pump();
+      expect(lit(), ['a.dart']);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(lit(), ['b.dart']);
+      await mouse.moveBy(const Offset(3, 0));
+      await tester.pump();
+      expect(lit(), ['c.dart']);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('a failed listing says so and sends nothing', (tester) async {
       _big(tester);
       final (chat, wire) = await _chat();

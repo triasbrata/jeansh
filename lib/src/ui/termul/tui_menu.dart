@@ -396,6 +396,7 @@ class TuiMenuRow extends StatelessWidget {
     this.cut = false,
     this.touch = false,
     this.onTap,
+    this.onHover,
   });
 
   /// The width the label takes before a [detail].
@@ -422,7 +423,8 @@ class TuiMenuRow extends StatelessWidget {
   final bool danger;
   final bool? checked;
 
-  /// Lit by the keyboard of the list the row is in.
+  /// The row its list is on. A row with an [onTap] lights by this alone: its
+  /// list has one such row, moved by the keys and by [onHover].
   final bool lit;
   final Widget? leading;
 
@@ -438,6 +440,10 @@ class TuiMenuRow extends StatelessWidget {
 
   /// Null where what holds the row takes the tap, as [showTuiMenu] does.
   final VoidCallback? onTap;
+
+  /// The pointer moved over the row. Not called for a row that comes under a
+  /// pointer at rest, as when the list opens or scrolls.
+  final VoidCallback? onHover;
 
   @override
   Widget build(BuildContext context) {
@@ -457,16 +463,19 @@ class TuiMenuRow extends StatelessWidget {
       style: style,
     );
     final name = words(label, TermulInputs.row(p, fg));
+    final keyed = onTap != null;
 
     Widget row = TuiHover(
       builder: (context, hovered) {
         final on =
             enabled &&
             (lit ||
-                hovered ||
-                (Focus.maybeOf(context)?.hasPrimaryFocus ?? false));
+                !keyed &&
+                    (hovered ||
+                        (Focus.maybeOf(context)?.hasPrimaryFocus ?? false)));
         return TuiRowLight(
           selected: lit,
+          hover: !keyed,
           danger: destructive || danger,
           enabled: enabled,
           child: ConstrainedBox(
@@ -582,6 +591,14 @@ class TuiMenuRow extends StatelessWidget {
     if (tooltip case final tip?) {
       row = TuiTooltip(message: tip, excludeFromSemantics: true, child: row);
     }
+    if (onHover case final moved? when enabled) {
+      row = MouseRegion(
+        onHover: (event) {
+          if (event.delta != Offset.zero) moved();
+        },
+        child: row,
+      );
+    }
     if (onTap == null) {
       // A row that is a switch says whether it is on, not only by its glyph.
       return checked == null ? row : Semantics(checked: checked, child: row);
@@ -590,7 +607,9 @@ class TuiMenuRow extends StatelessWidget {
       container: true,
       button: true,
       enabled: enabled,
-      selected: lit || checked == true,
+      // The tick is checked, the highlight selected.
+      selected: lit,
+      checked: ticked ? true : checked,
       label:
           semanticLabel ??
           [label, ?hint, ?detail, ?line, ?tooltip, ?badge].join('. '),
@@ -689,6 +708,23 @@ class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
   var _typed = '';
   Timer? _forget;
   final _rows = <int, GlobalKey>{};
+  final _ticked = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    // The one in use shows, however far down a menu that scrolls it is.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_ticked.currentContext case final row?) {
+        _reveal(row, ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
+      }
+    });
+  }
+
+  static void _reveal(
+    BuildContext row,
+    ScrollPositionAlignmentPolicy alignment,
+  ) => unawaited(Scrollable.ensureVisible(row, alignmentPolicy: alignment));
 
   List<TuiMenuItem<T>> get _items => [
     for (final entry in widget.entries)
@@ -711,9 +747,9 @@ class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final row = _rows[to]?.currentContext;
       if (row == null || !row.mounted) return;
-      Scrollable.ensureVisible(
+      _reveal(
         row,
-        alignmentPolicy: up
+        up
             ? ScrollPositionAlignmentPolicy.keepVisibleAtStart
             : ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
       );
@@ -771,11 +807,14 @@ class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
       (e) => e is TuiMenuItem<T> && e.leading != null,
     );
     var n = -1;
+    final ticked = widget.entries
+        .whereType<TuiMenuItem<T>>()
+        .where((item) => item.checked == true)
+        .firstOrNull;
     Widget row(TuiMenuItem<T> item) {
       final at = item.enabled ? ++n : -2;
-      return MouseRegion(
+      final child = KeyedSubtree(
         key: at < 0 ? null : _rows.putIfAbsent(at, GlobalKey.new),
-        onEnter: at < 0 ? null : (_) => setState(() => _at = at),
         child: TuiMenuRow(
           key: item.key,
           label: item.label,
@@ -792,8 +831,14 @@ class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
           lit: at == _at,
           touch: true,
           onTap: () => _pick(item),
+          onHover: () {
+            if (_at != at) setState(() => _at = at);
+          },
         ),
       );
+      return identical(item, ticked)
+          ? KeyedSubtree(key: _ticked, child: child)
+          : child;
     }
 
     return Focus(

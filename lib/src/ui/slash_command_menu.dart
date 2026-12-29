@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -75,6 +77,11 @@ class _SlashCommandMenuState extends State<SlashCommandMenu> {
   var _at = 0;
   final _list = ScrollController();
 
+  /// The highlighted row, and whether the list has yet to scroll to it: after
+  /// the keys or what is typed moved it, not after the pointer did.
+  final _on = GlobalKey();
+  var _toShow = true;
+
   /// The list is drawn in the overlay, over the conversation and anchored
   /// to the top of what it wraps, so it never adds to the page's height: a
   /// phone with its keyboard up, at a large text size, has no height to
@@ -141,6 +148,7 @@ class _SlashCommandMenuState extends State<SlashCommandMenu> {
       if (query == null) _dismissed = false;
       _query = query;
       _at = 0;
+      _toShow = true;
     });
     if (opens) widget.onOpen?.call();
     _tellOpen();
@@ -195,7 +203,10 @@ class _SlashCommandMenuState extends State<SlashCommandMenu> {
     if (key == LogicalKeyboardKey.arrowDown ||
         key == LogicalKeyboardKey.arrowUp) {
       final step = key == LogicalKeyboardKey.arrowDown ? 1 : -1;
-      setState(() => _at = (_at + step) % matches.length);
+      setState(() {
+        _at = (_at + step) % matches.length;
+        _toShow = true;
+      });
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.enter ||
@@ -338,27 +349,25 @@ class _SlashCommandMenuState extends State<SlashCommandMenu> {
                 : group.label,
           ),
           final TuiMenuRule rule => rule,
-          final SlashCommand command => _row(
-            command,
-            highlighted: identical(command, highlighted),
-            columns: widget.card && width >= _columnsFrom,
+          final SlashCommand command => KeyedSubtree(
+            key: identical(command, highlighted) ? _on : null,
+            child: _row(
+              command,
+              highlighted: identical(command, highlighted),
+              columns: widget.card && width >= _columnsFrom,
+              onHover: () {
+                final to = matches.indexOf(command);
+                if (to != _at) setState(() => _at = to);
+              },
+            ),
           ),
           _ => const SizedBox.shrink(),
         },
       );
-      // About how tall each is, for where the highlighted one lies.
-      _keepInView(rows.indexOf(highlighted), [
-        for (final row in rows)
-          switch (row) {
-            SlashGroup() => TuiMenuCaption.height,
-            SlashCommand(:final description)
-                when !(widget.card && width >= _columnsFrom) &&
-                    description.isNotEmpty =>
-              38.0,
-            SlashCommand() => TermulInputs.rowHeight,
-            _ => 9.0,
-          },
-      ]);
+      if (_toShow) {
+        _toShow = false;
+        _show(rows.indexOf(highlighted), rows.length);
+      }
     }
     // Its height is the overlay's to cap; the list scrolls inside it.
     final media = MediaQuery.of(context);
@@ -451,6 +460,7 @@ class _SlashCommandMenuState extends State<SlashCommandMenu> {
     SlashCommand command, {
     required bool highlighted,
     required bool columns,
+    required VoidCallback onHover,
   }) {
     final about = command.description;
     return TuiMenuRow(
@@ -471,6 +481,7 @@ class _SlashCommandMenuState extends State<SlashCommandMenu> {
       lit: highlighted,
       cut: true,
       onTap: () => _pick(command),
+      onHover: onHover,
     );
   }
 
@@ -480,28 +491,30 @@ class _SlashCommandMenuState extends State<SlashCommandMenu> {
   /// From this width a card's row has room for two columns.
   static const _columnsFrom = 480.0;
 
-  /// Scrolls the list so the highlighted row stays on screen as the arrows
-  /// move it. ponytail: by the row's share of the list's [heights], about
-  /// right at any text size; measure them if a long list drifts.
-  void _keepInView(int row, List<double> heights) {
+  /// Scrolls the list until the highlighted row, [row] of [rows], is whole in
+  /// it. The list builds its rows as they come near, so one further off is
+  /// first gone near to.
+  void _show(int row, int rows, [int tries = 8]) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_list.hasClients || row < 0) return;
-      final position = _list.position;
-      final extent = position.maxScrollExtent + position.viewportDimension;
-      double upTo(int n) => heights.take(n).fold(0, (a, b) => a + b);
-      final top = extent * upTo(row) / upTo(heights.length);
-      final bottom = extent * upTo(row + 1) / upTo(heights.length);
-      if (top < position.pixels) {
-        _list.jumpTo(top);
-      } else if (bottom > position.pixels + position.viewportDimension) {
-        _list.jumpTo(
-          (bottom - position.viewportDimension).clamp(
-            0,
-            position.maxScrollExtent,
-          ),
-        );
+      if (!mounted || !_list.hasClients) return;
+      // The first command, with the heading over it.
+      if (row <= 1) return _list.jumpTo(0);
+      if (_on.currentContext?.findRenderObject() case final at?) {
+        // This list alone: what holds it stays where it is.
+        for (final edge in const [
+          ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+          ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+        ]) {
+          unawaited(_list.position.ensureVisible(at, alignmentPolicy: edge));
+        }
+        return;
       }
+      if (tries == 0) return;
+      final end = _list.position.maxScrollExtent;
+      _list.jumpTo((end * row / (rows - 1)).clamp(0, end));
+      _show(row, rows, tries - 1);
     });
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 }
 
