@@ -113,8 +113,7 @@ class _TerminalPageState extends State<TerminalPage> {
     localMachine: _session.host.id == localHostId,
   );
 
-  /// What the file browser is allowed to do to this shell. Owned here so the
-  /// "follow" switch survives the drawer being torn down and rebuilt.
+  /// What the file browser is allowed to do to this shell.
   late final _terminalLink = TerminalLink(
     typePath: _typePath,
     changeDirectory: _cdTo,
@@ -324,7 +323,6 @@ class _TerminalPageState extends State<TerminalPage> {
       _session.outputTransform = null;
     }
     _panes.dispose();
-    _terminalLink.dispose();
     // Ours to close: the drawer and the editor pane are handed this rather
     // than owning it.
     _browser?.close();
@@ -590,10 +588,6 @@ class _TerminalPageState extends State<TerminalPage> {
 
   /// Sends the shell to a directory through [LiveSession.changeDirectory],
   /// which types nothing unless the shell is at its prompt, and says why.
-  ///
-  /// A toast, which stacks rather than queues: following, every folder
-  /// tapped on the way down to a file can be refused, and as snack bars each
-  /// would wait its turn.
   Future<void> _cdTo(String path) async {
     final why = await _session.changeDirectory(path);
     if (why != null && mounted) {

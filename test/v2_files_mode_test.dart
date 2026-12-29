@@ -11,7 +11,6 @@ import 'package:sshbox/src/telemetry/app_log.dart';
 import 'package:sshbox/src/ui/termul/tui_chrome.dart' show TuiSectionLabel;
 import 'package:sshbox/src/ui/termul/tui_tooltip.dart' show TuiIconButton;
 import 'package:sshbox/src/ui/settings_page.dart' show showDotfiles;
-import 'package:sshbox/src/ui/terminal_link.dart';
 import 'package:sshbox/src/ui/v2/files_mode.dart';
 import 'package:sshbox/src/ui/v2/files_rows.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
@@ -204,7 +203,6 @@ class _Fixture {
   final picked = <String>[];
 
   // What the shell of the app may be asked for; left out until a test sets it.
-  TerminalLink? follow;
   Future<void> Function(String root)? saveRoot;
   void Function(String path)? openHtml;
   var phone = false;
@@ -248,7 +246,6 @@ Future<void> _show(
             child: FilesMode(
               controller: fixture.controller,
               colourOf: colourOf,
-              follow: fixture.follow,
               onSaveRoot: fixture.saveRoot,
               onOpenHtml: fixture.openHtml,
               phone: fixture.phone,
@@ -752,157 +749,13 @@ void main() {
       await tester.pump(const Duration(seconds: 10));
     });
 
-    testWidgets('Follow is off until ticked, then takes the shell to the '
-        'folders opened', (tester) async {
-      final cds = <String>[];
-      final follow = TerminalLink(typePath: (_) {}, changeDirectory: cds.add);
-      addTearDown(follow.dispose);
-      final fixture = await _pump(tester);
-      fixture.follow = follow;
-      fixture.width = 500;
-      await _show(tester, fixture);
-
-      await _tap(tester, _rowNamed('tmp'));
-      expect(cds, isEmpty);
-
-      final tick = find.descendant(
-        of: _menuRow('Follow in terminal'),
-        matching: find.text('✓'),
-      );
-      await pathMenu(tester);
-      expect(tick, findsNothing);
-      await _tap(tester, find.text('Follow in terminal'));
-      expect(follow.follow, isTrue);
-      await pathMenu(tester);
-      expect(tick, findsOneWidget);
-      await tester.tapAt(const Offset(700, 500));
-      await _frames(tester);
-
-      await _tap(tester, _rowNamed('internal'));
-      // A file is nowhere a shell can be.
-      await _tap(tester, _rowNamed('gateway.go'));
-      await menu(tester, _rowNamed('internal'));
-      await pick(tester, 'Set as root');
-      await goBack(tester);
-
-      expect(cds, ['$_auth/internal', '$_auth/internal', _auth]);
-    });
-
-    testWidgets('Follow with no shell to move says so, and moves none', (
-      tester,
-    ) async {
-      final cds = <String>[];
-      String? why = 'No terminal is open.';
-      final follow = TerminalLink(
-        typePath: (_) {},
-        changeDirectory: cds.add,
-        missing: () => why,
-      );
-      addTearDown(follow.dispose);
-      final fixture = await _pump(tester);
-      fixture.follow = follow;
-      fixture.width = 500;
-      await _show(tester, fixture);
-      Future<void> gone() async {
-        await tester.pump(const Duration(seconds: 6));
-        await _frames(tester);
-        expect(find.text('No terminal is open.'), findsNothing);
-      }
-
-      // Ticked, it says at once.
-      await pathMenu(tester);
-      await _tap(tester, find.text('Follow in terminal'));
-      expect(follow.follow, isTrue);
-      expect(find.text('No terminal is open.'), findsOneWidget);
-      await gone();
-
-      await _tap(tester, _rowNamed('internal'));
-      expect(find.text('No terminal is open.'), findsOneWidget);
-      expect(cds, isEmpty);
-      await gone();
-
-      // Unticked, it says nothing.
-      await pathMenu(tester);
-      await _tap(tester, find.text('Follow in terminal'));
-      expect(find.text('No terminal is open.'), findsNothing);
-
-      // With a shell it moves it, and says nothing.
-      why = null;
-      await pathMenu(tester);
-      await _tap(tester, find.text('Follow in terminal'));
-      await _tap(tester, _rowNamed('tmp'));
-      expect(cds, ['$_auth/tmp']);
-      expect(find.text('No terminal is open.'), findsNothing);
-    });
-
-    testWidgets('ticking Follow in terminal with no shell open says so, from '
-        "a phone's sheet", (tester) async {
-      final follow = TerminalLink(
-        typePath: (_) {},
-        changeDirectory: (_) {},
-        missing: () => 'No terminal is open.',
-      );
-      addTearDown(follow.dispose);
-      // A phone's height, for the whole sheet.
-      tester.view.physicalSize = const Size(400, 800);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final fixture = await _pump(tester);
-      fixture
-        ..follow = follow
-        ..phone = true
-        ..width = 400;
-      await _show(tester, fixture);
-
-      await _tap(tester, find.byKey(const ValueKey('files-path')));
-      // The sheet slides up.
-      await tester.pump(const Duration(milliseconds: 400));
-      await _tap(tester, find.text('Follow in terminal'));
-      await tester.pump(const Duration(milliseconds: 400));
-
-      expect(follow.follow, isTrue);
-      expect(find.text('No terminal is open.'), findsOneWidget);
-      await tester.pump(const Duration(seconds: 6));
-      await _frames(tester);
-    });
-
-    testWidgets('with one project and Follow ticked, the head\'s menu takes '
-        'the shell back to its folder', (tester) async {
-      final cds = <String>[];
-      final follow = TerminalLink(typePath: (_) {}, changeDirectory: cds.add);
-      addTearDown(follow.dispose);
-      final fixture = await _pump(tester, projects: const [_Projects.one]);
-      fixture.follow = follow;
-      fixture.width = 500;
-      await _show(tester, fixture);
-      const go = 'Go to this folder in terminal';
-
-      // Not ticked, nothing moves a shell.
-      await pathMenu(tester);
-      expect(find.text(go), findsNothing);
-      await _tap(tester, find.text('Follow in terminal'));
-
-      await _tap(tester, _rowNamed('internal'));
-      await pathMenu(tester);
-      await pick(tester, go);
-
-      expect(cds, ['$_auth/internal', _auth]);
-    });
-
-    testWidgets('with several projects their rows do that, not the head\'s '
-        'menu', (tester) async {
-      final follow = TerminalLink(typePath: (_) {}, changeDirectory: (_) {})
-        ..follow = true;
-      addTearDown(follow.dispose);
-      final fixture = await _pump(tester);
-      fixture.follow = follow;
-      fixture.width = 500;
-      await _show(tester, fixture);
+    testWidgets('with several projects the folder\'s actions stay on their '
+        'rows, not the head\'s menu', (tester) async {
+      await _pump(tester);
 
       await pathMenu(tester);
 
-      expect(find.text('Follow in terminal'), findsOneWidget);
-      expect(find.text('Go to this folder in terminal'), findsNothing);
+      expect(find.text('Search file contents…'), findsOneWidget);
       expect(find.text('Copy path'), findsNothing);
     });
 
@@ -919,23 +772,16 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('a folder that cannot be read takes no shell with it', (
+    testWidgets('a folder that cannot be read says so once set as root', (
       tester,
     ) async {
-      final cds = <String>[];
-      final follow = TerminalLink(typePath: (_) {}, changeDirectory: cds.add)
-        ..follow = true;
-      addTearDown(follow.dispose);
       final fixture = await _pump(tester);
-      fixture.follow = follow;
-      await _show(tester, fixture);
       fixture.host.browser.refused.add('$_auth/internal');
 
       await menu(tester, _rowNamed('internal'));
       await pick(tester, 'Set as root');
 
       expect(find.textContaining('Could not read'), findsOneWidget);
-      expect(cds, isEmpty);
     });
 
     testWidgets('a root set while another is read is read after it', (

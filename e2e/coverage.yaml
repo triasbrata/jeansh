@@ -135,9 +135,8 @@ open-in-terminal-from-the-files-drawer:
   why: "a folder tapped through to the shell"
 
 follow-in-terminal-every-folder-tapped-in-the:
-  guard: e2e-android
-  by: .maestro/file_browser.yaml
-  why: "the cd that follows a tap, and the refusal while a program runs"
+  guard: manual
+  why: "removed on the owner's word (#1132): there is nothing left to guard; the row in CLAUDE.md is history. The refusal while a program runs still holds for Open in terminal"
 
 files-drawer-reopens-at-its-last-scroll-position:
   guard: unit

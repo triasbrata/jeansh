@@ -626,8 +626,6 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       openHtml: (host, path) => unawaited(_openSidebarHtml(window, host, path)),
       removed: (host, path) => _sidebarRemoved(window, host, path),
       renamed: (host, from, to) => _sidebarRenamed(window, host, from, to),
-      follow: (host, folder) =>
-          unawaited(_followSidebarFolder(window, host, folder)),
       saveRoot: _saveSidebarRoot,
     ),
     child: tabs,
@@ -2027,22 +2025,6 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     if (session == null) return;
     window.sessions.select(session.id);
     session.sendRaw('${LiveSession.shellQuote(path)} ');
-  }
-
-  /// Files' Follow: that shell goes to [folder] where it is at its prompt, as
-  /// the v1 drawer's did. None is opened for it.
-  Future<void> _followSidebarFolder(
-    AppWindow window,
-    HostProfile host,
-    String folder,
-  ) async {
-    final why = await followedShell(
-      window.sessions,
-      host,
-    )?.changeDirectory(folder);
-    final context = window.navigator.currentContext;
-    if (why == null || context == null || !context.mounted) return;
-    showToast(context, why, type: TuiToastType.warning);
   }
 
   /// Files' Save root: into the saved host, and to every window's sessions on

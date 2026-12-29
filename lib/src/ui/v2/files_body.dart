@@ -7,7 +7,6 @@ import '../../files/file_browser.dart';
 import '../../models/host_profile.dart';
 import '../../session/local_transport.dart' show isLocalHostId;
 import '../../session/session_manager.dart';
-import '../terminal_link.dart';
 import 'files_mode.dart';
 import 'followed_shell.dart';
 import 'home_mode.dart';
@@ -42,9 +41,6 @@ typedef SidebarFileActions = ({
 
   /// The file or folder is called something else now.
   void Function(HostProfile host, String from, String to) renamed,
-
-  /// Follow in terminal: a shell of the host's goes to the folder.
-  void Function(HostProfile host, String folder) follow,
 
   /// The folder the saved host's file tree opens at from now on.
   Future<void> Function(HostProfile host, String root) saveRoot,
@@ -93,9 +89,6 @@ class FilesModeBody extends SidebarModeBody {
   final Map<String, _Files> _files = {};
 
   late final _shown = ShownHosts(store);
-
-  /// Follow in terminal, by host: off until asked for, as in the v1 drawer.
-  final Map<String, TerminalLink> _follows = {};
 
   /// The last one built in, to connect from.
   BuildContext? _context;
@@ -213,7 +206,6 @@ class FilesModeBody extends SidebarModeBody {
     onRenamed: actions == null
         ? null
         : (from, to) => actions!.renamed(host, from, to),
-    follow: actions == null ? null : _followOf(host),
     // This machine's own shells are saved nowhere.
     onSaveRoot: actions == null || isLocalHostId(host.id)
         ? null
@@ -233,18 +225,6 @@ class FilesModeBody extends SidebarModeBody {
           (!store.known && store.connecting)
       ? null
       : followedShell(sessions, host);
-
-  TerminalLink _followOf(HostProfile host) => _follows.putIfAbsent(
-    host.id,
-    () => TerminalLink(
-      typePath: (path) => actions!.typePath(host, path),
-      changeDirectory: (folder) => actions!.follow(host, folder),
-      missing: () => followedShell(sessions, host) == null
-          ? 'No terminal is open on ${host.displayName}. Open one to have it '
-                'follow.'
-          : null,
-    ),
-  );
 
   /// The file the tab showing holds, where it is one of [host]'s.
   String? _shownPath(HostProfile host) {
@@ -450,9 +430,6 @@ class FilesModeBody extends SidebarModeBody {
 
   @override
   void dispose() {
-    for (final follow in _follows.values) {
-      follow.dispose();
-    }
     for (final files in _files.values) {
       files.gone = true;
       files.controller.dispose();

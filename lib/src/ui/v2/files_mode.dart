@@ -18,7 +18,6 @@ import '../folder_download.dart' show canArchive;
 import '../right_click.dart';
 import '../settings_page.dart' show showDotfiles;
 import '../termul/components.dart';
-import '../terminal_link.dart';
 import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
 import '../toast.dart';
@@ -52,7 +51,6 @@ class FilesMode extends StatefulWidget {
     this.onRemoved,
     this.onRenamed,
     this.onSaveRoot,
-    this.follow,
     this.onRefresh,
     this.phone = false,
     this.onPanel,
@@ -94,10 +92,6 @@ class FilesMode extends StatefulWidget {
 
   /// Writes the tree's folder into the saved host; null leaves Save root out.
   final Future<void> Function(String root)? onSaveRoot;
-
-  /// Follow in terminal: its switch, and where a folder opened here takes the
-  /// shell. Null leaves it out.
-  final TerminalLink? follow;
 
   /// Run with a Refresh: a followed terminal's folder is read again too.
   final VoidCallback? onRefresh;
@@ -618,24 +612,7 @@ class _FilesModeState extends State<FilesMode> {
 
   // --- the tree's folder ----------------------------------------------
 
-  void _follow(String folder) {
-    final follow = widget.follow;
-    if (follow == null || !follow.follow || _noShell(follow)) return;
-    appLog.add('action files follow');
-    follow.followTo(folder);
-  }
-
-  /// Says there is no shell to move, where there is none: ticked, nothing
-  /// else would tell.
-  bool _noShell(TerminalLink follow) {
-    final why = follow.missing?.call();
-    if (why == null) return false;
-    showToast(context, why, type: TuiToastType.warning);
-    return true;
-  }
-
-  /// Hangs the selected project's tree from [folder], the shell with it where
-  /// it follows. A folder of [project]'s selects that one first: the header's
+  /// Hangs the selected project's tree from [folder]. A folder of [project]'s selects that one first: the header's
   /// path and ‹ are the selected project's. The sidebar stays on All projects,
   /// the only pick that shows another's.
   Future<void> _setRoot(String folder, [String? project]) {
@@ -650,26 +627,19 @@ class _FilesModeState extends State<FilesMode> {
 
   Future<void> _moved(
     Future<void> Function(FilesModeController files) move,
-  ) async {
-    // Taken now: the view may be gone when the host answers.
+  ) {
     final files = _files;
-    final before = files.root;
     final moving = move(files);
     // The move dropped the results, made against the old folder: the words in
     // the box are searched for from the new one.
     if (files.mode == FilesSearchMode.content) unawaited(files.search());
-    await moving;
-    final root = files.root;
-    if (mounted && root != null && root != before && files.failure == null) {
-      _follow(root);
-    }
+    return moving;
   }
 
   /// The folders above the tree's, nearest first, any of which it can hang
   /// from instead, and what else acts on that folder.
   List<TuiMenuEntry<VoidCallback>> _folderEntries(String root) {
     final save = widget.onSaveRoot;
-    final follow = widget.follow;
     final above = RemotePath.crumbs(root).reversed.skip(1).toList();
     // An only project has no root row, and a tree taller than the panel no
     // empty space to ask its menu from: what that offers is here too.
@@ -696,25 +666,6 @@ class _FilesModeState extends State<FilesMode> {
           () => unawaited(
             confirmSaveFileRoot(context, _files.host.name, root, save),
           ),
-        ),
-      if (follow != null)
-        TuiMenuItem(
-          value: () {
-            follow.follow = !follow.follow;
-            if (follow.follow) _noShell(follow);
-          },
-          label: 'Follow in terminal',
-          logName: 'Follow in terminal',
-          leading: Icon(Icons.terminal, color: _p.muted),
-          shortcut: follow.follow ? '✓' : null,
-          checked: follow.follow,
-        ),
-      // A root row's tap took a followed shell back to it; with none, this.
-      if (only != null && follow != null && follow.follow)
-        _item(
-          Icons.subdirectory_arrow_right,
-          'Go to this folder in terminal',
-          () => _follow(root),
         ),
     ];
   }
@@ -862,11 +813,7 @@ class _FilesModeState extends State<FilesMode> {
             : _files.isReading(project.id)
             ? SidebarChevron.loading
             : SidebarChevron.open,
-        onTap: () {
-          final root = _files.rootOf(project.id);
-          if (root != null) _follow(root);
-          unawaited(_files.toggleProject(project.id));
-        },
+        onTap: () => unawaited(_files.toggleProject(project.id)),
       ),
       if (open) ..._contents(project, 1),
     ];
@@ -1419,9 +1366,6 @@ class _FilesModeState extends State<FilesMode> {
   void _openEntry(RemoteEntry entry, AgentProject project) {
     _files.focused = entry.path;
     if (entry.isTraversable) {
-      // Opened or shut, a tapped folder is where the user is looking, so a
-      // shell told to follow goes there too.
-      _follow(entry.path);
       unawaited(_files.toggle(entry.path, project.id));
       return;
     }
