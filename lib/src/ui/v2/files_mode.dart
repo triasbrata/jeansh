@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
@@ -30,7 +31,7 @@ import 'sidebar_row.dart';
 export 'files_controller.dart';
 
 /// The sidebar's Files mode: one tree for the workspace on the host, a root
-/// for each project (with one project, that root alone), a filter on the file
+/// for each project (with one project, what it holds), a filter on the file
 /// names and a content search, both through every project.
 ///
 /// It draws no padding of its own at the sides: the sidebar gives its mode
@@ -161,7 +162,8 @@ class _FilesModeState extends State<FilesMode> {
         fontWeight: weight,
       );
 
-  /// Whether the projects hang under a row of the workspace's own.
+  /// Whether each project has a root row. The header names the workspace over
+  /// them, and one project alone, so neither is said again in the tree.
   bool get _many => _files.shown.length > 1;
 
   /// What the box, the counts and "No files match" say is searched. Null with
@@ -824,30 +826,23 @@ class _FilesModeState extends State<FilesMode> {
       'Only hidden files here. Turn on Show hidden files in ⋮.';
 
   Widget _whole() {
-    final many = _many;
     return _TreeList(
       // With no workspace a new folder is a new list, read from its top.
       key: ValueKey(_files.loose ? 'tree-${_files.root}' : 'tree'),
       files: _files,
-      rows: [
-        if (many) _workspaceRow(open: _files.workspaceOpen),
-        if (!many || _files.workspaceOpen)
-          for (final project in _files.shown) ..._projectTree(project),
-      ],
+      rows: [for (final project in _files.shown) ..._projectTree(project)],
       rowHeight: widget.phone ? SidebarRow.touchHeight : SidebarRow.treeHeight,
     );
   }
 
-  /// [project]'s root row, and under it what it holds while it is open. With
-  /// no workspace there is no root row: the header names the folder.
+  /// [project]'s root row, and under it what it holds while it is open; what it
+  /// holds alone where there is no other.
   List<Widget> _projectTree(AgentProject project) {
-    if (_files.loose) return _contents(project, 0);
-    final depth = _many ? 1 : 0;
+    if (!_many) return _contents(project, 0);
     final open = _files.isOpen(project.id);
     return [
       _projectRow(
         project,
-        depth,
         chevron: !open
             ? SidebarChevron.closed
             : _files.isReading(project.id)
@@ -859,7 +854,7 @@ class _FilesModeState extends State<FilesMode> {
           unawaited(_files.toggleProject(project.id));
         },
       ),
-      if (open) ..._contents(project, depth + 1),
+      if (open) ..._contents(project, 1),
     ];
   }
 
@@ -887,26 +882,8 @@ class _FilesModeState extends State<FilesMode> {
     return _treeRows(rows, project, depth, filtering: false);
   }
 
-  Widget _workspaceRow({required bool open, bool filtering = false}) =>
-      GestureDetector(
-        key: const ValueKey('files-workspace'),
-        // Nothing of its own, and not the selected project's menu either.
-        onSecondaryTapUp: (_) {},
-        onLongPressStart: (_) {},
-        child: SidebarRow(
-          touch: widget.phone,
-          label: _files.workspaceName,
-          icon: Icons.folder_outlined,
-          tree: SidebarTree.folder,
-          chevron: open ? SidebarChevron.open : SidebarChevron.closed,
-          logName: 'Workspace folder',
-          onTap: filtering ? null : _files.toggleWorkspace,
-        ),
-      );
-
   Widget _projectRow(
-    AgentProject project,
-    int depth, {
+    AgentProject project, {
     required SidebarChevron chevron,
     VoidCallback? onTap,
   }) => GestureDetector(
@@ -918,7 +895,6 @@ class _FilesModeState extends State<FilesMode> {
       label: project.name,
       icon: Icons.folder_outlined,
       colour: widget.colourOf?.call(project.id),
-      depth: depth,
       tree: SidebarTree.folder,
       chevron: chevron,
       logName: 'Project folder',
@@ -966,8 +942,9 @@ class _FilesModeState extends State<FilesMode> {
       }
     }
 
-    // A project's own folder downloads from its root row, just above.
-    if (base > 0) transfers(root, base - 1);
+    // A project's own folder downloads from its root row, just above, or from
+    // the top of the tree where it has none.
+    transfers(root, math.max(0, base - 1));
     inside(root, base);
     for (final row in rows) {
       final entry = row.entry;
@@ -1047,17 +1024,9 @@ class _FilesModeState extends State<FilesMode> {
       if (found.rows.isEmpty) continue;
       count += found.count;
       folders += found.folders;
-      final depth = _many ? 1 : 0;
-      if (!_files.loose) {
-        rows.add(_projectRow(project, depth, chevron: SidebarChevron.open));
-      }
+      if (_many) rows.add(_projectRow(project, chevron: SidebarChevron.open));
       rows.addAll(
-        _treeRows(
-          found.rows,
-          project,
-          _files.loose ? 0 : depth + 1,
-          filtering: true,
-        ),
+        _treeRows(found.rows, project, _many ? 1 : 0, filtering: true),
       );
     }
     if (count + folders == 0) {
@@ -1076,7 +1045,6 @@ class _FilesModeState extends State<FilesMode> {
     ].join(' and ');
     final verb = count + folders == 1 ? 'matches' : 'match';
     return _lines([
-      if (_many) _workspaceRow(open: true, filtering: true),
       ...rows,
       if (_files.readingFiles) _busy('Reading file names…'),
       _note("$said $verb '$needle' in $scope"),
@@ -1234,6 +1202,8 @@ class _FilesModeState extends State<FilesMode> {
   };
 
   Future<void> _rootMenu(Offset at) async {
+    // One project has no root row to hold its menu.
+    if (!_many && !_files.loose) return _projectMenu(_files.project!, at);
     final root = _files.root;
     if (root == null) return;
     await _menu(at, title: _files.said(root), [

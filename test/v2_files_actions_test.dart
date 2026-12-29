@@ -312,8 +312,10 @@ void main() {
         'New file…',
         'New folder…',
         'Upload here…',
+        'Download as zip',
         'Open in terminal',
         'Type path in terminal',
+        'Copy path',
       ]);
       await _tap(tester, find.text('Open in terminal'));
       expect(fixture.terminals, [_root]);
@@ -405,7 +407,7 @@ void main() {
       expect(fixture.browser.contents['$_root/dev/util.dart'], '');
       expect(_naming, isFalse);
       expect(fixture.opened, ['$_root/dev/util.dart']);
-      expect(_row(tester, 'util.dart').depth, 2);
+      expect(_row(tester, 'util.dart').depth, 1);
     });
 
     testWidgets('something new shows the whole tree again', (tester) async {
@@ -730,12 +732,12 @@ void main() {
 
       await _pick(tester, 'notes.txt', 'Download');
       expect(find.text('Downloading · 47%'), findsOneWidget);
-      expect(find.byType(SidebarRow), findsNWidgets(5));
+      expect(find.byType(SidebarRow), findsNWidgets(4));
 
       await _tap(tester, find.byTooltip('Cancel transfer'));
 
       expect(find.textContaining('Downloading'), findsNothing);
-      expect(find.byType(SidebarRow), findsNWidgets(4));
+      expect(find.byType(SidebarRow), findsNWidgets(3));
       expect(transfers.items.first.state, TransferState.cancelled);
     });
 
@@ -746,7 +748,7 @@ void main() {
       await _pick(tester, 'notes.txt', 'Download');
 
       expect(picker.saved?.name, 'notes.txt');
-      expect(find.byType(SidebarRow), findsNWidgets(4));
+      expect(find.byType(SidebarRow), findsNWidgets(3));
       await tester.pump(const Duration(seconds: 6));
     });
 
@@ -805,13 +807,31 @@ void main() {
       expect(findTuiButton('Retry'), findsOneWidget);
     });
 
+    testWidgets('the only project\'s own folder has its row at the top of the '
+        'tree', (tester) async {
+      useFakePicker();
+      final browser = _Browser()..hold = Completer();
+      await _pump(tester, browser: browser);
+
+      await tester.longPressAt(_emptySpot(tester));
+      await _frames(tester);
+      await _tap(tester, find.text('Download as zip'));
+
+      expect(find.byTooltip('Cancel transfer'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.byTooltip('Cancel transfer')).dy,
+        lessThan(tester.getTopLeft(_rowNamed('dev')).dy),
+      );
+      await _tap(tester, find.byTooltip('Cancel transfer'));
+    });
+
     testWidgets('a save dialog dismissed leaves nothing', (tester) async {
       useFakePicker().save = false;
       await _pump(tester);
 
       await _pick(tester, 'notes.txt', 'Download');
 
-      expect(find.byType(SidebarRow), findsNWidgets(4));
+      expect(find.byType(SidebarRow), findsNWidgets(3));
     });
 
     testWidgets('a zip says it is compressing first', (tester) async {
@@ -863,7 +883,7 @@ void main() {
       await _tap(tester, find.text('Download folder'));
 
       expect(dialog.directoryAsked, 1);
-      expect(find.byType(SidebarRow), findsNWidgets(4));
+      expect(find.byType(SidebarRow), findsNWidgets(3));
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   });
 
@@ -875,7 +895,7 @@ void main() {
 
       await _pick(tester, 'dev', 'Upload here…');
       expect(find.text('Uploading · 0%'), findsOneWidget);
-      expect(_row(tester, 'report.csv').depth, 2);
+      expect(_row(tester, 'report.csv').depth, 1);
 
       browser.hold!.complete();
       await _frames(tester);
@@ -1046,8 +1066,8 @@ void main() {
         'Collapse all',
         'Show hidden files',
       ]);
-      // The project's name heads the sheet, over the line and the root row.
-      expect(find.text('svc-auth'), findsNWidgets(3));
+      // The project's name heads the sheet, over the line.
+      expect(find.text('svc-auth'), findsNWidgets(2));
       await dismiss(tester);
 
       await _tap(tester, _rowNamed('page.html'));

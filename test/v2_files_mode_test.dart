@@ -340,10 +340,10 @@ void main() {
       host.browser.held.remove(_auth)!.complete();
       await _frames(tester);
 
-      // The head names the workspace, over its own row of the tree, and says
-      // the selected project's folder.
+      // The head names the workspace, which no row of the tree says again, and
+      // says the selected project's folder.
       expect(find.text('EDOT'), findsOneWidget);
-      expect(find.text('edot'), findsOneWidget);
+      expect(find.text('edot'), findsNothing);
       expect(_said(tester), '~/edot/svc-auth');
       // The name opens a menu, and its chevron says so.
       expect(
@@ -382,7 +382,7 @@ void main() {
       fixture.host.browser.held.remove('$_auth/internal')!.complete();
       await _frames(tester);
       expect(_row(tester, 'internal').chevron, SidebarChevron.open);
-      expect(_row(tester, 'limiter.go').depth, 3);
+      expect(_row(tester, 'limiter.go').depth, 2);
       expect(_row(tester, 'limiter.go').git, SidebarGit.modified);
 
       await _tap(tester, _rowNamed('tmp'));
@@ -1246,13 +1246,13 @@ void main() {
       expect(find.text('This folder is empty'), findsOneWidget);
     });
 
-    testWidgets('a project\'s folder wears its colour, the workspace\'s none', (
+    testWidgets('a project\'s folder wears its colour, another\'s none', (
       tester,
     ) async {
       const teal = Color(0xFF3FE6F2);
       await _pump(tester, colourOf: (id) => id == 'svc-auth' ? teal : null);
       expect(_row(tester, 'svc-auth').colour, teal);
-      expect(_row(tester, 'edot').colour, isNull);
+      expect(_row(tester, 'svc-order').colour, isNull);
     });
 
     testWidgets('a workspace with no project says so', (tester) async {
@@ -1380,7 +1380,7 @@ void main() {
       await _type(tester, 'LIMIT');
 
       // The folder itself, under the ones leading to it, not its files.
-      expect(_row(tester, 'limits').depth, 3);
+      expect(_row(tester, 'limits').depth, 2);
       expect(_row(tester, 'limits').icon, Icons.folder_outlined);
       expect(_rowNamed('rate.go'), findsNothing);
       expect(find.text("1 folder matches 'LIMIT' in edot"), findsOneWidget);
@@ -2087,48 +2087,53 @@ void main() {
       await _frames(tester);
     }
 
-    testWidgets('the workspace over its projects, the current one open, and a '
-        'shut one asked nothing', (tester) async {
-      final fixture = await _pump(tester, projects: _apart);
-      final host = fixture.host;
+    testWidgets(
+      'the projects with no row of the workspace over them, the current '
+      'one open, and a shut one asked nothing',
+      (tester) async {
+        final fixture = await _pump(tester, projects: _apart);
+        final host = fixture.host;
 
-      expect(depth(tester, 'edot'), 0);
-      expect(depth(tester, 'internal'), 2);
-      for (final project in ['svc-order', 'infra']) {
-        expect(depth(tester, project), 1);
-        expect(_row(tester, project).chevron, SidebarChevron.closed);
-      }
-      expect(find.text('Search in edot'), findsOneWidget);
-      expect(asked(host, _order), isFalse);
-      expect(asked(host, _infra), isFalse);
-      // Nor by Refresh.
-      await _more(tester, 'Refresh');
-      expect(asked(host, _infra), isFalse);
+        expect(_rowNamed('edot'), findsNothing);
+        expect(depth(tester, 'svc-auth'), 0);
+        expect(depth(tester, 'internal'), 1);
+        for (final project in ['svc-order', 'infra']) {
+          expect(depth(tester, project), 0);
+          expect(_row(tester, project).chevron, SidebarChevron.closed);
+        }
+        expect(find.text('Search in edot'), findsOneWidget);
+        expect(asked(host, _order), isFalse);
+        expect(asked(host, _infra), isFalse);
+        // Nor by Refresh.
+        await _more(tester, 'Refresh');
+        expect(asked(host, _infra), isFalse);
 
-      await _tap(tester, _rowNamed('infra'));
+        await _tap(tester, _rowNamed('infra'));
 
-      expect(depth(tester, 'main.tf'), 2);
-      expect(asked(host, _infra), isTrue);
-      expect(asked(host, _order), isFalse);
-      expect(_rowNamed('gateway.go'), findsOneWidget);
+        expect(depth(tester, 'main.tf'), 1);
+        expect(asked(host, _infra), isTrue);
+        expect(asked(host, _order), isFalse);
+        expect(_rowNamed('gateway.go'), findsOneWidget);
 
-      await _tap(tester, _rowNamed('edot'));
-      expect(_rowNamed('svc-auth'), findsNothing);
-      expect(_rowNamed('main.tf'), findsNothing);
-    });
+        await _tap(tester, _rowNamed('infra'));
+        expect(_rowNamed('main.tf'), findsNothing);
+      },
+    );
 
-    testWidgets('one project is the root itself, with no workspace row', (
-      tester,
-    ) async {
+    testWidgets('one project shows what it holds under the head, and its name '
+        'is said once', (tester) async {
       await _pump(tester, projects: const [_Projects.one]);
 
       expect(_rowNamed('edot'), findsNothing);
-      expect(depth(tester, 'svc-auth'), 0);
-      expect(depth(tester, 'internal'), 1);
+      expect(_rowNamed('svc-auth'), findsNothing);
+      expect(find.text('SVC-AUTH'), findsOneWidget);
+      expect(depth(tester, 'internal'), 0);
       expect(find.text('Search in svc-auth'), findsOneWidget);
 
-      await _tap(tester, _rowNamed('svc-auth'));
-      expect(_rowNamed('internal'), findsNothing);
+      await _type(tester, 'lim');
+      expect(_rowNamed('svc-auth'), findsNothing);
+      expect(depth(tester, 'internal'), 0);
+      expect(depth(tester, 'limiter.go'), 1);
     });
 
     testWidgets('a missing folder says so under its own root, and holds up '
@@ -2162,8 +2167,8 @@ void main() {
 
       await _type(tester, 'lim');
 
-      expect(depth(tester, 'svc-auth'), 1);
-      expect(depth(tester, 'infra'), 1);
+      expect(depth(tester, 'svc-auth'), 0);
+      expect(depth(tester, 'infra'), 0);
       expect(_rowNamed('svc-order'), findsNothing);
       expect(
         tester.getTopLeft(_rowNamed('limits.tf')).dy,
@@ -2172,12 +2177,8 @@ void main() {
       expect(find.text("3 files match 'lim' in edot"), findsOneWidget);
     });
 
-    testWidgets('neither the workspace nor a project can be renamed or '
-        'deleted', (tester) async {
+    testWidgets('a project cannot be renamed or deleted', (tester) async {
       await _pump(tester, projects: _apart);
-
-      await menu(tester, _rowNamed('edot'));
-      expect(find.byWidgetPredicate((w) => w is PopupMenuItem), findsNothing);
 
       await menu(tester, _rowNamed('svc-auth'));
       expect(find.text('New file…'), findsOneWidget);
@@ -2209,7 +2210,7 @@ void main() {
       expect(host.browser.contents, isNot(contains('$_auth/vars.tf')));
       // And it is that project's git that is asked again.
       expect(_row(tester, 'vars.tf').git, SidebarGit.added);
-      expect(depth(tester, 'vars.tf'), 2);
+      expect(depth(tester, 'vars.tf'), 1);
       // The selected project is still the selected one.
       expect(fixture.controller.projectId, 'svc-auth');
 
