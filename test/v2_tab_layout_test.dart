@@ -229,7 +229,15 @@ List<String> _closes(WidgetTester tester, Finder where, List<String> labels) {
 
 Finder get _sidebar => find.byType(HomeMode);
 Finder get _strip => find.byType(TabStrip);
-final _heading = find.text('OPEN');
+
+/// The sidebar's rows of the tabs no project's row stands for: Settings is
+/// one wherever the sidebar lists the tabs.
+final _listed = find.descendant(
+  of: find.byType(HomeMode),
+  matching: find.byWidgetPredicate(
+    (w) => w is SidebarRow && w.label == 'Settings',
+  ),
+);
 
 Finder _row(String label) => find.descendant(
   of: _sidebar,
@@ -261,7 +269,11 @@ void _expectAll(
     sorted,
     reason: 'the place $why',
   );
-  expect(_heading, inSidebar ? findsOneWidget : findsNothing, reason: why);
+  expect(
+    find.descendant(of: _sidebar, matching: find.text('OPEN')),
+    findsNothing,
+    reason: 'one list, with no headings $why',
+  );
 }
 
 void _settingsTab(_Rig rig) =>
@@ -276,10 +288,14 @@ void main() {
     expect(labels, hasLength(9), reason: '$labels');
 
     _expectAll(tester, labels, inSidebar: true, why: 'Vertical');
-    // Above Projects.
+    // Under New Tab, which is under the projects.
     expect(
-      tester.getTopLeft(_heading).dy,
-      lessThan(tester.getTopLeft(find.text('PROJECTS')).dy),
+      tester.getTopLeft(find.text('PROJECTS')).dy,
+      lessThan(tester.getTopLeft(_row('New Tab')).dy),
+    );
+    expect(
+      tester.getTopLeft(_row('New Tab')).dy,
+      lessThan(tester.getTopLeft(_listed).dy),
     );
     // The one showing is the row marked, and another is picked by a tap.
     expect(tester.widget<SidebarRow>(_row('Settings')).selected, isTrue);
@@ -294,7 +310,7 @@ void main() {
     expect(_closes(tester, _sidebar, labels), [
       shellTabs(rig.sessions).first.label,
     ], reason: 'a shell has its row in either layout');
-    expect(_heading, findsNothing);
+    expect(_listed, findsNothing);
     expect(
       find.descendant(of: _strip, matching: find.text('Settings')),
       findsOneWidget,
@@ -318,7 +334,7 @@ void main() {
       find.descendant(of: _strip, matching: find.byTooltip('Close Settings')),
       findsOneWidget,
     );
-    expect(_heading.hitTestable(), findsNothing);
+    expect(_listed.hitTestable(), findsNothing);
     rig.controller.toggleSidebar();
     await _settle(tester);
     _expectAll(tester, labels, inSidebar: true, why: 'shown again');
@@ -331,7 +347,7 @@ void main() {
         findsOneWidget,
         reason: '$width',
       );
-      expect(_heading, findsNothing, reason: '$width');
+      expect(_listed, findsNothing, reason: '$width');
     }
     await rig.end(tester);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
@@ -349,8 +365,8 @@ void main() {
       ))
         if (row.logName == 'Open tab') row.label,
     ];
-    // The shell's own row follows, under its host.
-    expect(open(), ['Transfers', 'Settings', 'my box']);
+    // The host's shell comes first, and stays there.
+    expect(open(), ['my box', 'Transfers', 'Settings']);
 
     final gesture = await tester.startGesture(
       tester.getCenter(_row('Settings')),
@@ -362,7 +378,7 @@ void main() {
     }
     await gesture.up();
     await _settle(tester);
-    expect(open(), ['Settings', 'Transfers', 'my box']);
+    expect(open(), ['my box', 'Settings', 'Transfers']);
 
     tabLayout.value = TabLayout.horizontal;
     await _settle(tester);
@@ -425,7 +441,7 @@ void main() {
   });
 
   testWidgets('an agent and a project\'s terminal have their tab on their own '
-      'row, and in Open only while that row is away', (tester) async {
+      'row', (tester) async {
     final rig = await _open(tester);
     await rig.home.connectHost(tester.element(find.byType(V2Shell)), mine);
     await _settle(tester);
@@ -458,23 +474,14 @@ void main() {
 
     expect(_closeIn('backend'), findsOneWidget);
     expect(_closeIn('Terminal 1'), findsOneWidget);
-    expect(tester.widget<SidebarRow>(_row('backend')).openMark, isFalse);
+    expect(tester.widget<SidebarRow>(_row('backend')).openMark, isTrue);
     // The shell has that row alone, and the sub-agent's view and the other
-    // host's terminal have no row but in Open.
+    // host's terminal have one each at the list's end.
     expect(_row('my box'), findsNothing);
     expect(_row('sub task'), findsOneWidget);
     expect(_row('far box'), findsOneWidget);
     // The one ✕ for the shell is the terminal row's.
     expect(find.byTooltip('Close my box'), findsOneWidget);
-
-    // Folded away, the project's rows are gone, and their tabs are in Open.
-    await tester.tap(find.bySemanticsLabel('Fold api'));
-    await _settle(tester);
-    expect(_row('Terminal 1'), findsNothing);
-    expect(_closeIn('backend'), findsOneWidget);
-    expect(_closeIn('my box'), findsOneWidget);
-    await tester.tap(find.bySemanticsLabel('Unfold api'));
-    await _settle(tester);
 
     await tester.tap(_closeIn('backend'));
     await _settle(tester);

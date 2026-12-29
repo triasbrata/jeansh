@@ -228,14 +228,15 @@ class GitModeBody extends SidebarModeBody {
     String picked,
   ) {
     final list = '${host.id}/$workspace';
+    final shown = store.shownProjects;
     _count([
-      for (final project in store.projects)
+      for (final project in shown)
         _controller(host, _key(host, workspace, project.path), project.path),
     ]);
     return GitMode(
       key: ValueKey(list),
       projects: [
-        for (final project in store.projects)
+        for (final project in shown)
           (
             controller: _controller(
               host,

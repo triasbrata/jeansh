@@ -626,6 +626,7 @@ Future<_Rig> _open(
   bool reachable = true,
   HostProfile Function(_Host host)? saved,
   bool machine = false,
+  bool all = false,
 }) async {
   tester.view.physicalSize = const Size(1200, 1100);
   tester.view.devicePixelRatio = 1;
@@ -663,6 +664,11 @@ Future<_Rig> _open(
   }
   await _side(tester, 'Git');
   await _settle(tester);
+  if (all) {
+    // The sidebar's All projects, which is every repository.
+    rig.home.pickAllProjects();
+    await _settle(tester);
+  }
   return rig;
 }
 
@@ -2239,10 +2245,36 @@ void main() {
       });
     }
 
+    testWidgets('one project picked in the sidebar shows its repository and '
+        'its root alone, and All projects every one', (tester) async {
+      final rig = await _open(tester, before: three);
+      Finder sidebar(String label) => find.descendant(
+        of: find.byType(HomeMode),
+        matching: find.byWidgetPredicate(
+          (w) => w is SidebarRow && w.label == label,
+        ),
+      );
+      expect(find.textContaining('Git · backend'), findsOneWidget);
+      expect(find.byType(TuiRepoHeader), findsNothing);
+
+      await _tap(tester, sidebar('web'));
+      expect(find.textContaining('Git · web'), findsOneWidget);
+      await _tap(tester, _panelTab('Files'));
+      expect(_inPanel(_row('mine.txt')), findsOneWidget);
+      expect(_inPanel(_row('infra')), findsNothing);
+
+      await _tap(tester, sidebar('All projects'));
+      expect(_inPanel(_row('backend')), findsOneWidget);
+      expect(_inPanel(_row('infra')), findsOneWidget);
+      await _tap(tester, _panelTab('Git'));
+      expect(find.byType(TuiRepoHeader), findsNWidgets(3));
+      await _end(tester, rig);
+    }, variant: mac);
+
     testWidgets('each has a section, the one picked open; a folded one says '
         'its branch, what to sync and how much changed, and no count of '
         'nothing', (tester) async {
-      final rig = await _open(tester, before: three);
+      final rig = await _open(tester, before: three, all: true);
       Finder name(String text) => _inSection(text, find.text(text));
       expect(find.byType(TuiRepoHeader), findsNWidgets(3));
       // In the workspace's order.
@@ -2292,7 +2324,7 @@ void main() {
     testWidgets('what is folded and unfolded is kept while the mode is away', (
       tester,
     ) async {
-      final rig = await _open(tester, before: three);
+      final rig = await _open(tester, before: three, all: true);
       await _fold(tester, 'backend');
       await _fold(tester, 'web');
       expect(_row('edit mine.txt'), findsNothing);
@@ -2312,7 +2344,7 @@ void main() {
 
     testWidgets('a folded one syncs where it is, and opens when the sync '
         'stops', (tester) async {
-      final rig = await _open(tester, before: three);
+      final rig = await _open(tester, before: three, all: true);
       final button = _inSection('web', find.byType(TuiSyncButton));
 
       await _tap(tester, button);
@@ -2347,6 +2379,7 @@ void main() {
             'web': host.path('web'),
           });
         },
+        all: true,
       );
 
       expect(find.byType(TuiRepoHeader), findsNWidgets(2));
@@ -2379,6 +2412,7 @@ void main() {
             }
           };
         },
+        all: true,
       );
 
       expect(_row('Changes (1)'), findsOneWidget);
@@ -2415,6 +2449,7 @@ void main() {
             }
           };
         },
+        all: true,
       );
 
       expect(rig.host.most, FilesModeController.parallel);
@@ -2432,7 +2467,7 @@ void main() {
     testWidgets('each menu reads and branches its own repository', (
       tester,
     ) async {
-      final rig = await _open(tester, before: three);
+      final rig = await _open(tester, before: three, all: true);
       await _fold(tester, 'web');
       await tester.runAsync(() async => rig.host.write('web/later.txt', 'l\n'));
       expect(_row('later.txt'), findsNothing);
@@ -2464,7 +2499,7 @@ void main() {
     testWidgets('on a phone a header and its buttons take a thumb', (
       tester,
     ) async {
-      final rig = await _open(tester, before: three);
+      final rig = await _open(tester, before: three, all: true);
       await _phone(tester);
       for (final name in ['backend', 'web', 'infra']) {
         expect(
@@ -3326,8 +3361,8 @@ void main() {
       return session;
     }
 
-    testWidgets('is a host of its own with no host saved: its shells under '
-        'TERMINALS, Files and Git on their folder, and nothing connected', (
+    testWidgets('is a host of its own with no host saved: its shells in the '
+        'sidebar, Files and Git on their folder, and nothing connected', (
       tester,
     ) async {
       final rig = await _open(
@@ -3346,7 +3381,7 @@ void main() {
       expect(find.text('This machine'), findsOneWidget);
       // The page's alone, under the shell's tab.
       expect(_button('Add host'), findsNothing);
-      expect(find.text('TERMINALS'), findsOneWidget);
+      expect(closes, findsOneWidget);
       expect(_inHome(rig.host.path('api')), findsOneWidget);
       // The sidebar is on this machine, which has no project yet: the panel
       // follows the shell's folder.
@@ -3366,7 +3401,7 @@ void main() {
       rig.shell.showPlace();
       await _settle(tester);
       await _tap(tester, closes.first);
-      expect(find.text('TERMINALS'), findsNothing);
+      expect(closes, findsNothing);
       await _tap(tester, _panelTab('Files'));
       expect(noWorkspace, findsOneWidget);
       await _end(tester, rig);
@@ -3834,7 +3869,7 @@ void main() {
       await _end(tester, rig);
     }, variant: mac);
 
-    testWidgets('counts every project of the workspace', (tester) async {
+    testWidgets('counts the projects the sidebar shows', (tester) async {
       final rig = await _open(
         tester,
         before: (host) {
@@ -3846,6 +3881,10 @@ void main() {
           host.projects({'api': '~/api', 'web': '~/web'});
         },
       );
+      // api is picked; All projects is web too.
+      expect(badge(tester), '1');
+      rig.home.pickAllProjects();
+      await _settle(tester);
       expect(badge(tester), '3');
       await _end(tester, rig);
     }, variant: mac);

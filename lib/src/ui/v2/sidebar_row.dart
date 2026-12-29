@@ -89,6 +89,7 @@ class SidebarRow extends StatelessWidget {
     this.tree,
     this.git,
     this.openMark = false,
+    this.chevronAtEnd = false,
     this.byAgent = false,
   });
 
@@ -175,6 +176,10 @@ class SidebarRow extends StatelessWidget {
 
   /// What the row names is open as a tab: a small mark at the right edge.
   final bool openMark;
+
+  /// The chevron ends the row, its icon keeping the left edge in line with the
+  /// rows about it.
+  final bool chevronAtEnd;
 
   static const openMarkIcon = Icons.tab_outlined;
 
@@ -355,7 +360,7 @@ class SidebarRow extends StatelessWidget {
             ],
           ],
         ),
-        ?subtitle,
+        if (subtitle != null) SidebarPicked(picked: selected, child: subtitle!),
       ],
     );
 
@@ -390,6 +395,7 @@ class SidebarRow extends StatelessWidget {
         ),
       ],
       if (trailing != null) ...[const SizedBox(width: 6), trailing!],
+      if (chevronAtEnd && lead != null) ...[const SizedBox(width: 6), lead],
     ];
 
     final handler = onTap == null
@@ -436,7 +442,7 @@ class SidebarRow extends StatelessWidget {
                       ? CrossAxisAlignment.center
                       : CrossAxisAlignment.start,
                   children: [
-                    if (lead != null && onChevron != null)
+                    if (lead != null && onChevron != null && !chevronAtEnd)
                       Semantics(
                         button: true,
                         label: chevronLabel,
@@ -456,7 +462,7 @@ class SidebarRow extends StatelessWidget {
                           ),
                         ),
                       )
-                    else if (lead != null) ...[
+                    else if (lead != null && !chevronAtEnd) ...[
                       lead,
                       const SizedBox(width: 4),
                     ],
@@ -500,6 +506,21 @@ class SidebarRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Says to a row's second line whether its row is the one picked, whose wash
+/// leaves a fainter ink hard to read.
+class SidebarPicked extends InheritedWidget {
+  const SidebarPicked({super.key, required this.picked, required super.child});
+
+  final bool picked;
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<SidebarPicked>()?.picked ??
+      false;
+
+  @override
+  bool updateShouldNotify(SidebarPicked old) => old.picked != picked;
 }
 
 /// `+12 -3`: the lines a file gained and lost. A null or, unless [zeros], a

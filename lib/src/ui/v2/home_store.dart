@@ -215,12 +215,11 @@ class _Memo {
 
   String? workspace;
 
-  /// By workspace id.
+  /// By workspace id: the project picked, or opened last under [all].
   final Map<String, String> open = {};
 
-  /// The projects unfolded in the sidebar, by workspace id. A workspace with
-  /// nothing kept has its open project unfolded.
-  final Map<String, Set<String>> unfolded = {};
+  /// The workspaces whose sidebar is on All projects, by id.
+  final Set<String> all = {};
 
   /// The host's defaults and archived projects, as last read.
   WorkspacePrefs prefs = const WorkspacePrefs();
@@ -231,10 +230,7 @@ class _Memo {
   Map<String, dynamic> toJson() => {
     'ws': ?workspace,
     'open': open,
-    if (unfolded.isNotEmpty)
-      'unfolded': {
-        for (final e in unfolded.entries) e.key: [...e.value],
-      },
+    if (all.isNotEmpty) 'all': [...all],
     'prefs': prefs.toJson(),
     if (cache != null) 'cache': [for (final w in cache!) w.toJson()],
   };
@@ -251,10 +247,15 @@ class _Memo {
     }
 
     strings(json['open'], memo.open);
+    if (json['all'] case final List ids) {
+      memo.all.addAll(ids.whereType<String>());
+    }
+    // What was kept before one project or all of them was the pick: several
+    // unfolded at once are All projects now.
     if (json['unfolded'] case final Map unfolded) {
       for (final e in unfolded.entries) {
-        if (e.value case final List ids) {
-          memo.unfolded['${e.key}'] = {...ids.whereType<String>()};
+        if (e.value case final List ids when ids.length > 1) {
+          memo.all.add('${e.key}');
         }
       }
     }
@@ -499,6 +500,24 @@ class HomeStore extends ChangeNotifier {
     return pickHost(context, hostId);
   }
 
+  /// A tab of [place] on [hostId] is showing: where one project is picked
+  /// there, it is that one now, so that the tab has its row.
+  void followProject(
+    String hostId,
+    ({String workspace, String project}) place,
+  ) {
+    final memo = _memos[hostId];
+    final (:workspace, :project) = place;
+    if (memo == null ||
+        memo.all.contains(workspace) ||
+        memo.open[workspace] == project ||
+        (memo.prefs.archived[workspace]?.contains(project) ?? false)) {
+      return;
+    }
+    memo.open[workspace] = project;
+    _changed();
+  }
+
   /// The sidebar is where the tab showing is: on its machine, and on its
   /// workspace where the tab says which. Nothing is connected.
   void follow(String hostId, [String? workspaceId]) {
@@ -622,6 +641,44 @@ class HomeStore extends ChangeNotifier {
     return found;
   }
 
+  /// The workspace and project of [hostId] that a tab is of: an agent's by
+  /// its [agent]; a file, a diff or a database by the [folder] it is about;
+  /// else a project's terminal, and what was opened beside it, by its [tmux]
+  /// session. Null where it is of none.
+  ({String workspace, String project})? placeOfTab(
+    String hostId, {
+    ({String workspace, String tab})? agent,
+    String? folder,
+    String? tmux,
+  }) {
+    if (agent != null) {
+      final ws = _memos[hostId]?.cache
+          ?.where((w) => w.id == agent.workspace)
+          .firstOrNull;
+      final project = ws?.projectOfTab(agent.tab);
+      return project == null ? null : (workspace: ws!.id, project: project.id);
+    }
+    if (folder != null) return projectAt(hostId, folder);
+    final parts = tmux?.split('_') ?? const [];
+    return parts.length == 4 && parts.first == 'ade'
+        ? (workspace: parts[1], project: parts[2])
+        : null;
+  }
+
+  /// The project at [place] where it is one of those listed: on [hostId] the
+  /// sidebar's, in its workspace, and not archived.
+  String? listedProject(
+    String hostId,
+    ({String workspace, String project})? place,
+  ) {
+    if (place == null ||
+        hostId != host?.id ||
+        place.workspace != workspace?.id) {
+      return null;
+    }
+    return projects.any((p) => p.id == place.project) ? place.project : null;
+  }
+
   /// Shows [hostId], on the project at [place], without connecting.
   void showPlace(String hostId, [({String workspace, String project})? place]) {
     _followed = null;
@@ -629,15 +686,29 @@ class HomeStore extends ChangeNotifier {
     if (place != null) {
       final memo = _memos[hostId]!;
       memo.workspace = place.workspace;
-      _open(memo, place.workspace, place.project);
+      memo.all.remove(place.workspace);
+      memo.open[place.workspace] = place.project;
     }
     _changed();
   }
 
   String? get defaultProject => _memo.prefs.defaultProject[workspace?.id];
 
-  /// The project Files and Git are on: the one opened last, else the default,
-  /// else the first.
+  /// Whether the sidebar is on All projects, which is Files' and Git's every
+  /// root; else it is on [project] alone.
+  bool get allProjects => _memo.all.contains(workspace?.id);
+
+  /// The project picked; null on All projects.
+  AgentProject? get picked => allProjects ? null : project;
+
+  /// The projects whose tabs the sidebar lists, and whose roots Files and Git
+  /// show.
+  List<AgentProject> get shownProjects => [
+    if (allProjects) ...projects else ?project,
+  ];
+
+  /// The project something new goes in: the one picked, and on All projects
+  /// the default, else the first.
   AgentProject? get project => _projectOf(_memo, workspace);
 
   static AgentProject? _projectOf(_Memo memo, Workspace? ws) {
@@ -646,26 +717,12 @@ class HomeStore extends ChangeNotifier {
       for (final p in ws?.projects ?? const <AgentProject>[])
         if (!hidden.contains(p.id)) p,
     ];
-    return all.where((p) => p.id == memo.open[ws?.id]).firstOrNull ??
+    final open = memo.all.contains(ws?.id) ? null : memo.open[ws?.id];
+    return all.where((p) => p.id == open).firstOrNull ??
         all
             .where((p) => p.id == memo.prefs.defaultProject[ws?.id])
             .firstOrNull ??
         all.firstOrNull;
-  }
-
-  Set<String> _unfoldedIn(_Memo memo, String ws) =>
-      memo.unfolded[ws] ??
-      {?_projectOf(memo, memo.cache?.where((w) => w.id == ws).firstOrNull)?.id};
-
-  /// The projects showing their agents and terminals, in the order listed.
-  List<AgentProject> get unfolded {
-    final ws = workspace?.id;
-    if (ws == null) return const [];
-    final ids = _unfoldedIn(_memo, ws);
-    return [
-      for (final p in projects)
-        if (ids.contains(p.id)) p,
-    ];
   }
 
   bool get tmux => _here?.link.tmux ?? true;
@@ -806,28 +863,27 @@ class HomeStore extends ChangeNotifier {
     _changed();
   }
 
-  /// Makes [id] the project Files and Git are on, and unfolds it; the others
-  /// stay as they are.
+  /// Picks the project [id]: the sidebar lists it alone, and Files and Git
+  /// are on it.
   void openProject(String id) {
     final ws = workspace?.id;
     if (ws == null) return;
-    _open(_memo, ws, id);
+    _memo.all.remove(ws);
+    _memo.open[ws] = id;
     _changed();
   }
 
-  void toggleUnfolded(String id) {
+  /// Something of the project [id] was opened: it is picked, unless All
+  /// projects is, which lists it already.
+  void showProject(String id) {
+    if (!allProjects) openProject(id);
+  }
+
+  void pickAllProjects() {
     final ws = workspace?.id;
     if (ws == null) return;
-    final ids = {..._unfoldedIn(_memo, ws)};
-    if (!ids.remove(id)) ids.add(id);
-    _memo.unfolded[ws] = ids;
+    _memo.all.add(ws);
     _changed();
-  }
-
-  void _open(_Memo memo, String ws, String id) {
-    // Read before the open one changes, which may be all that is unfolded.
-    memo.unfolded[ws] = {..._unfoldedIn(memo, ws), id};
-    memo.open[ws] = id;
   }
 
   /// For every device: [id] is the project its workspace opens on, and that
@@ -989,7 +1045,7 @@ class HomeStore extends ChangeNotifier {
         if (live.link.isConnected()) await live.model.load();
       }
       if (!_disposed && connected) {
-        for (final p in unfolded) {
+        for (final p in shownProjects) {
           await _terminalsFor(p)?.refresh();
         }
       }
@@ -1015,7 +1071,7 @@ class HomeStore extends ChangeNotifier {
         .firstOrNull
         ?.projectOfTab(tabId);
     if (_disposed || project == null) return;
-    _open(_memos.putIfAbsent(hostId, _Memo.new), workspaceId, project.id);
+    _memos.putIfAbsent(hostId, _Memo.new).open[workspaceId] = project.id;
     _changed();
   }
 
@@ -1215,10 +1271,10 @@ class HomeStore extends ChangeNotifier {
     );
   }
 
-  /// A new terminal on the open project; its number, or null.
-  Future<int?> newTerminal(BuildContext context) async {
+  /// A new terminal on [of], else on [project]; its number, or null.
+  Future<int?> newTerminal(BuildContext context, [AgentProject? of]) async {
     if (!await ensureConnected(context) || !context.mounted) return null;
-    final terminals = _terminalsFor(project);
+    final terminals = _terminalsFor(of ?? project);
     if (terminals == null) return null;
     await terminals.refresh();
     final made = await terminals.add();

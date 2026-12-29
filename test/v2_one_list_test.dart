@@ -1,0 +1,519 @@
+// The sidebar's one list of tabs (#1101): All projects or one project picked,
+// New Tab, and what is of no project at the end.
+
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/agent/agent_focus.dart';
+import 'package:sshbox/src/data/host_repository.dart';
+import 'package:sshbox/src/data/profile_store.dart';
+import 'package:sshbox/src/data/secret_store.dart';
+import 'package:sshbox/src/db/db_session.dart';
+import 'package:sshbox/src/models/host_profile.dart';
+import 'package:sshbox/src/session/session_manager.dart';
+import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/tab_order.dart';
+import 'package:sshbox/src/ui/tabs_shell.dart';
+import 'package:sshbox/src/ui/termul/tui_look.dart';
+import 'package:sshbox/src/ui/tui.dart' show tuiContrast;
+import 'package:sshbox/src/ui/v2/home_mode.dart';
+import 'package:sshbox/src/ui/v2/home_store.dart';
+import 'package:sshbox/src/ui/v2/shell.dart';
+import 'package:sshbox/src/ui/v2/sidebar_row.dart';
+
+import 'fake_agent_host.dart';
+
+const mine = HostProfile(
+  id: 'mine',
+  label: 'my box',
+  host: '10.0.0.5',
+  username: 'me',
+  agentMode: true,
+);
+
+/// A shell that is up the moment it is asked for.
+class _Shell implements SessionTransport, TerminalSession {
+  @override
+  final status = ValueNotifier(SessionStatus.connected);
+
+  @override
+  Future<TerminalSession> connect({
+    required HostProfile host,
+    required SecretStore secrets,
+    required int columns,
+    required int rows,
+    bool shell = true,
+    Map<String, String> environment = const {},
+    Future<Map<String, String>> Function(ForwardCapable host)? beforeShell,
+  }) async => this;
+
+  @override
+  Stream<String> get output => const Stream.empty();
+
+  @override
+  Future<void> dispose() async {}
+
+  /// send, resize and failure: nothing to do, nothing to say.
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+Map<String, dynamic> _project(String id, List<String> agents) => {
+  'id': id,
+  'name': id,
+  'path': '/srv/$id',
+  'tabs': [
+    for (final agent in agents) {'id': '$id-$agent', 'name': agent},
+  ],
+};
+
+/// The sidebar's connection: the workspace `shop` with `api`, `web` and the
+/// empty `docs`, and a tmux terminal for each of the first two.
+class _Box extends ChangeNotifier {
+  final agent = FakeAgentHost()
+    ..files['shop'] = {
+      'v': 2,
+      'id': 'shop',
+      'name': 'shop',
+      'projects': [
+        _project('api', ['backend', 'closed']),
+        _project('web', ['front']),
+        _project('docs', const []),
+      ],
+      'updated': 'u0',
+      'by': 'x',
+    };
+
+  final tmux = ['ade_shop_api_1', 'ade_shop_web_1'];
+
+  Future<HomeLink?> connect(BuildContext context, HostProfile host) async =>
+      HomeLink(
+        run: (command) async {
+          if (command.contains('list-sessions')) return tmux.join('\n');
+          if (command.contains('new-session')) {
+            tmux.add(RegExp(r"'(ade_[^']+)'").firstMatch(command)!.group(1)!);
+            return 'ok';
+          }
+          return agent.run(command);
+        },
+        changes: this,
+        isConnected: () => true,
+        close: () {},
+        tmux: true,
+      );
+}
+
+const _notes = DbConnection(
+  id: 'notes',
+  kind: DbKind.sqlite,
+  hostId: 'mine',
+  port: 0,
+  name: 'notes',
+  database: '/srv/api/notes.sqlite',
+);
+
+const _stats = DbConnection(
+  id: 'stats',
+  kind: DbKind.redis,
+  hostId: 'mine',
+  port: 6379,
+  name: 'stats',
+);
+
+class _Rig {
+  final secrets = InMemorySecretStore();
+  late final repository = HostRepository(secrets);
+  final sessions = SessionManager();
+  final tabs = TabsShellController();
+  final controller = V2ShellController();
+  final box = _Box();
+  final opened = <AgentFocus>[];
+  late HomeStore home = HomeStore(connect: box.connect);
+
+  Future<LiveSession> shell({String? tmux}) async {
+    final session = tmux == null
+        ? sessions.open(mine, transport: (_, _) => _Shell())
+        : sessions.create(mine, tmuxName: tmux, transport: (_, _) => _Shell());
+    if (tmux != null) sessions.add(session);
+    await session.connect(secrets: secrets);
+    return session;
+  }
+
+  /// An agent and a terminal of each of `api` and `web`, a database and a file
+  /// in `api`; and a plain shell, a file, a database and Settings of none.
+  Future<void> fill(WidgetTester tester) async {
+    await connect(tester);
+    sessions.openAgent(
+      mine,
+      workspaceId: 'shop',
+      agentTabId: 'api-backend',
+      title: 'backend',
+    );
+    sessions.openAgent(
+      mine,
+      workspaceId: 'shop',
+      agentTabId: 'web-front',
+      title: 'front',
+    );
+    await shell(tmux: 'ade_shop_api_1');
+    await shell(tmux: 'ade_shop_web_1');
+    final plain = await shell();
+    sessions.openFile(plain.id, '/srv/api/main.go');
+    sessions.openFile(plain.id, '/etc/hosts');
+    for (final db in const [_notes, _stats]) {
+      sessions.openDb(db, db.name);
+    }
+    sessions.showPage(AppPage.settings, select: true);
+    await _settle(tester);
+  }
+
+  Future<void> connect(WidgetTester tester) async {
+    await home.connectHost(tester.element(find.byType(V2Shell)), mine);
+    await _settle(tester);
+  }
+
+  Future<void> show(
+    WidgetTester tester, {
+    Brightness brightness = Brightness.light,
+  }) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(brightness: brightness),
+        home: V2Shell(
+          repository: repository,
+          secrets: secrets,
+          sessions: sessions,
+          tabs: tabs,
+          controller: controller,
+          home: home,
+          onOpenHost: (_) async {},
+          onDeleteProfile: (_) async {},
+          onOpenFile: (_, _, {line, highlight}) {},
+          onOpenDiff: (_, _) {},
+          onOpenAgent: (_, focus) => opened.add(focus),
+          child: TabsShell(
+            controller: tabs,
+            repository: repository,
+            secrets: secrets,
+            sessions: sessions,
+            onOpenHost: (_) async {},
+            agentCard: (_) => const SizedBox(),
+          ),
+        ),
+      ),
+    );
+    controller.showPlace();
+    await _settle(tester);
+  }
+
+  Future<void> end(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox());
+    home.dispose();
+    await tester.pump(const Duration(seconds: 6));
+  }
+}
+
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 6; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+Future<_Rig> _open(
+  WidgetTester tester, {
+  Map<String, Object> prefs = const {},
+  Brightness brightness = Brightness.light,
+  TabLayout layout = TabLayout.vertical,
+}) async {
+  tester.view.physicalSize = const Size(1200, 1600);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  SharedPreferences.setMockInitialValues({
+    'sshbox.telemetry.notice': true,
+    V2Shell.dockedKey: true,
+    ...prefs,
+  });
+  profileStore.reset();
+  await profileStore.load();
+  addTearDown(profileStore.reset);
+  await saveDatabases(const [_notes, _stats]);
+  tabLayout.value = layout;
+  addTearDown(() => tabLayout.value = TabLayout.horizontal);
+  final rig = _Rig();
+  addTearDown(rig.sessions.closeAll);
+  await rig.repository.upsert(mine);
+  await rig.show(tester, brightness: brightness);
+  return rig;
+}
+
+Finder get _sidebar => find.byType(HomeMode);
+
+Finder _row(String label) => find.descendant(
+  of: _sidebar,
+  matching: find.byWidgetPredicate((w) => w is SidebarRow && w.label == label),
+);
+
+Future<void> _tap(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pump();
+  await tester.tap(finder);
+  await _settle(tester);
+}
+
+/// The sidebar's rows under New Tab, each as `label` or `label | second line`,
+/// a database's rows and tree aside its connection row.
+List<String> _list(WidgetTester tester) {
+  final rows = find
+      .descendant(of: _sidebar, matching: find.byType(SidebarRow))
+      .evaluate()
+      .toList();
+  final said = [
+    for (final element in rows)
+      [
+        (element.widget as SidebarRow).label,
+        ...find
+            .descendant(
+              of: find.byElementPredicate((e) => e == element),
+              matching: find.byType(SidebarStatus),
+            )
+            .evaluate()
+            .map((e) => (e.widget as SidebarStatus).text),
+      ].join(' | '),
+  ];
+  return said.sublist(said.indexOf('New Tab') + 1);
+}
+
+/// The labels the tabs go by, by what each is of.
+String _tab(_Rig rig, {String? folder, bool settings = false}) =>
+    shellTabs(rig.sessions)
+        .firstWhere(
+          (t) => settings ? t.settings : t.folder == folder && !t.database,
+        )
+        .label;
+
+void main() {
+  testWidgets('one project lists its agents, closed ones too, its terminals, '
+      'databases and tabs, then what is of no project; All projects lists the '
+      'open tabs of each in their order, naming the project', (tester) async {
+    final rig = await _open(tester);
+    await rig.fill(tester);
+    final file = _tab(rig, folder: '/srv/api/main.go');
+    final hosts = _tab(rig, folder: '/etc/hosts');
+
+    await _tap(tester, _row('api'));
+    var rows = _list(tester);
+    // What is the project's, then what is of none; nothing of web.
+    expect(rows.take(3).toList(), [
+      'backend | Not started',
+      'closed | Not started',
+      'Terminal 1 | /srv/api',
+    ]);
+    expect(rows.indexOf(file), greaterThan(rows.indexOf('notes · sqlite')));
+    for (final label in [file, hosts, 'Settings', 'notes · sqlite']) {
+      expect(
+        rows.where((r) => r == label || r.startsWith('$label | ')),
+        hasLength(1),
+        reason: '$label in $rows',
+      );
+    }
+    for (final label in ['front', 'Terminal 1 | /srv/web']) {
+      expect(rows.where((r) => r.startsWith(label)), isEmpty, reason: label);
+    }
+    expect(rows.indexOf('my box | ~'), greaterThan(rows.indexOf(file)));
+    expect(rows.where((r) => r.contains('· api')), isEmpty, reason: '$rows');
+    // Closed is told from open by the mark.
+    expect(tester.widget<SidebarRow>(_row('backend')).openMark, isTrue);
+    expect(tester.widget<SidebarRow>(_row('closed')).openMark, isFalse);
+
+    await _tap(tester, _row('All projects'));
+    expect(rig.home.allProjects, isTrue);
+    rows = _list(tester);
+    expect(rows.where((r) => r.startsWith('closed')), isEmpty);
+    expect(rows.take(2).toList(), [
+      'backend | Not started · api',
+      'Terminal 1 | Terminal · api',
+    ]);
+    expect(rows, contains('$file | File · api'));
+    expect(rows, contains('front | Not started · web'));
+    expect(rows, contains('$hosts | File · outside projects'));
+    expect(rows.where((r) => r.startsWith('Settings')), ['Settings']);
+    // api's group, then web's, then what is of none.
+    expect(
+      rows.indexOf('$file | File · api'),
+      lessThan(rows.indexOf('front | Not started · web')),
+    );
+    expect(
+      rows.indexOf('front | Not started · web'),
+      lessThan(rows.indexOf('$hosts | File · outside projects')),
+    );
+    expect(tester.widget<SidebarRow>(_row('backend')).openMark, isFalse);
+    // Every tab has one row, three shells going by the one name.
+    final labels = [for (final tab in shellTabs(rig.sessions)) tab.label];
+    for (final label in {...labels}) {
+      expect(
+        find.descendant(of: _sidebar, matching: find.byTooltip('Close $label')),
+        findsNWidgets(labels.where((l) => l == label).length),
+        reason: label,
+      );
+    }
+    await rig.end(tester);
+  });
+
+  testWidgets('Horizontal lists no file or Settings, and no shell twice', (
+    tester,
+  ) async {
+    final rig = await _open(tester, layout: TabLayout.horizontal);
+    await rig.fill(tester);
+    await _tap(tester, _row('api'));
+    final rows = _list(tester);
+    expect(rows.where((r) => r.startsWith('Terminal 1')), hasLength(1));
+    expect(rows.where((r) => r == 'my box | ~'), hasLength(1));
+    expect(rows.where((r) => r.startsWith('Settings')), isEmpty);
+    await rig.end(tester);
+  });
+
+  testWidgets('the pick is kept, and a tab of another project that shows '
+      'moves it there, but not off All projects', (tester) async {
+    final rig = await _open(tester);
+    await rig.fill(tester);
+    await _tap(tester, _row('web'));
+    expect(rig.home.picked?.id, 'web');
+
+    // The api file shows.
+    shellTabs(rig.sessions)
+        .firstWhere((t) => t.folder == '/srv/api/main.go')
+        .select();
+    await _settle(tester);
+    expect(rig.home.picked?.id, 'api');
+
+    await _tap(tester, _row('All projects'));
+    shellTabs(rig.sessions)
+        .firstWhere((t) => t.tmux == 'ade_shop_web_1')
+        .select();
+    await _settle(tester);
+    expect(rig.home.allProjects, isTrue);
+
+    await rig.end(tester);
+    rig.home = HomeStore(connect: rig.box.connect);
+    await rig.show(tester);
+    await rig.connect(tester);
+    expect(rig.home.allProjects, isTrue);
+    await _tap(tester, _row('web'));
+    await rig.end(tester);
+    rig.home = HomeStore(connect: rig.box.connect);
+    await rig.show(tester);
+    await rig.connect(tester);
+    expect(rig.home.picked?.id, 'web');
+    await rig.end(tester);
+  });
+
+  testWidgets('New Tab is there over an empty list, and its menu starts in the '
+      'picked project, on All projects in the default', (tester) async {
+    final rig = await _open(tester);
+    await rig.connect(tester);
+    await _tap(tester, _row('docs'));
+    expect(_list(tester), isEmpty);
+
+    Future<void> pick(String item) async {
+      await _tap(tester, _row('New Tab'));
+      await _tap(tester, find.text(item).last);
+    }
+
+    await pick('New agent');
+    expect(rig.opened.last.project, 'docs');
+    expect(rig.opened.last.newAgent, isTrue);
+
+    await _tap(tester, _row('All projects'));
+    await pick('New agent');
+    expect(rig.opened.last.project, 'api', reason: 'the default');
+    await pick('New terminal');
+    expect(rig.box.tmux.last, 'ade_shop_api_2');
+    expect(rig.home.allProjects, isTrue);
+
+    await pick('Open database');
+    expect(find.text('notes · sqlite'), findsWidgets);
+    await _tap(tester, find.text('stats · redis').last);
+    expect(rig.sessions.activeDb?.db.id, 'stats');
+    await rig.end(tester);
+  });
+
+  for (final (saved, picked) in const [
+    (['api', 'web'], null),
+    (['web'], 'web'),
+  ]) {
+    testWidgets('a kept list of ${saved.length} unfolded projects opens on '
+        '${picked ?? 'All projects'}', (tester) async {
+      final rig = await _open(
+        tester,
+        prefs: {
+          HomeStore.key: jsonEncode({
+            'picked': <String, String>{},
+            'hosts': {
+              'mine': {
+                'ws': 'shop',
+                'open': {'shop': 'web'},
+                'unfolded': {'shop': saved},
+              },
+            },
+          }),
+        },
+      );
+      await rig.connect(tester);
+      expect(rig.home.picked?.id, picked);
+      expect(rig.home.allProjects, picked == null);
+      await rig.end(tester);
+    });
+  }
+
+  for (final (name, brightness, look) in const [
+    ('a dark', Brightness.dark, ProfileLook()),
+    ('a light', Brightness.light, ProfileLook()),
+    (
+      'a strong',
+      Brightness.light,
+      ProfileLook(preset: ProfileColour.teal, strength: 1, grain: 1),
+    ),
+  ]) {
+    testWidgets('the second line reads on $name profile colour, on the picked '
+        'row too', (tester) async {
+      final rig = await _open(tester, brightness: brightness);
+      await profileStore.setLook(profileStore.activeId, look);
+      await rig.fill(tester);
+      await _tap(tester, _row('All projects'));
+      rig.sessions.select(null, agent: rig.sessions.agentTabs.first);
+      await _settle(tester);
+      final paint = lookPaint(profileStore.active.look, brightness);
+      for (final (row, words) in const [
+        ('backend', 'Not started · api'),
+        ('front', 'Not started · web'),
+      ]) {
+        final text = tester.renderObject<RenderParagraph>(
+          find.descendant(of: _row(row), matching: find.text(words)),
+        );
+        final ink = text.text.style!.color!;
+        final wash = tester
+            .widget<Material>(
+              find
+                  .descendant(of: _row(row), matching: find.byType(Material))
+                  .first,
+            )
+            .color!;
+        for (final stop in paint.gradient.colors) {
+          final ground = Color.alphaBlend(
+            wash,
+            Color.lerp(stop, paint.ink, paint.grain)!,
+          );
+          expect(
+            tuiContrast(ink, ground, over: ground),
+            greaterThanOrEqualTo(4.5),
+            reason: '$row on $ground',
+          );
+        }
+      }
+      await rig.end(tester);
+    });
+  }
+}

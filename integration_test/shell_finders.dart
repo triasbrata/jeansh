@@ -7,7 +7,6 @@ import 'package:sshbox/src/ui/tabs_shell.dart' show TabStrip;
 import 'package:sshbox/src/ui/termul/tui_button.dart' show TuiButton;
 import 'package:sshbox/src/ui/termul/tui_input.dart' show TuiInput;
 import 'package:sshbox/src/ui/termul/tui_tabs.dart' show TuiPanelTabs;
-import 'package:sshbox/src/ui/v2/home_mode.dart' show SidebarSection;
 import 'package:sshbox/src/ui/v2/right_panel.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 
@@ -148,7 +147,7 @@ Future<void> pickShellPanelTab(WidgetTester tester, String tab) async {
 
 // ---- an agent in the card (#870) -------------------------------------------
 
-/// The row of the agent [name] in the sidebar's AGENTS list.
+/// The row of the agent [name] in the sidebar.
 Finder sidebarAgent(String name) => find.byWidgetPredicate(
   (w) => w is SidebarRow && w.logName == 'Agent' && w.label == name,
 );
@@ -179,19 +178,24 @@ final sidebarNewProject = find.byWidgetPredicate(
   (w) => w is SidebarAction && w.tooltip == 'New project',
 );
 
-/// The sidebar's "New agent", the + of its AGENTS list.
-final sidebarNewAgent = find.byWidgetPredicate(
-  (w) => w is SidebarAction && w.tooltip == 'New agent',
+/// The sidebar's "+ New Tab" row, under its projects.
+final sidebarNewTab = find.byWidgetPredicate(
+  (w) => w is SidebarRow && w.logName == 'New tab',
 );
 
-/// The "New agent" of the AGENTS list of [project], for where more than one
-/// project is unfolded and each has one.
-Finder sidebarNewAgentOf(String project) => find.descendant(
-  of: find.byWidgetPredicate(
-    (w) => w is SidebarSection && w.title == 'Agents' && w.of == project,
-  ),
-  matching: sidebarNewAgent,
-);
+/// "New agent" from New Tab's menu: an agent of the project picked.
+Future<void> sidebarNewAgent(WidgetTester tester) async {
+  await tester.ensureVisible(sidebarNewTab);
+  await tester.pump();
+  await tester.tap(sidebarNewTab);
+  final item = find.text('New agent').hitTestable();
+  for (var i = 0; i < 100 && item.evaluate().isEmpty; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+  await tester.pump(const Duration(milliseconds: 300));
+  await tester.tap(item.last);
+  await tester.pump(const Duration(milliseconds: 400));
+}
 
 /// Opens the agent [name] from the sidebar, as a tab in the card: its row is
 /// there once the sidebar has read the host again.

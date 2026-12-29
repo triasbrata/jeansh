@@ -24,6 +24,7 @@ import 'package:sshbox/src/ui/sql/sql_workspace.dart';
 import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/tui.dart';
+import 'package:sshbox/src/ui/v2/home_mode.dart';
 import 'package:sshbox/src/ui/v2/database_body.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
 import 'package:sshbox/src/ui/v2/machine_picker.dart';
@@ -1418,17 +1419,20 @@ void main() {
     expect(rig.server.sessions, hasLength(1));
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
-  testWidgets('an open database follows the sidebar to a machine, under '
-      'Databases · open, and back to Home', (tester) async {
+  testWidgets('an open database follows the sidebar to a machine, into its '
+      'list of tabs, and back to Home', (tester) async {
     final rig = await _open(tester);
-    expect(_said('DATABASES · open'), findsNothing);
     await _tap(tester, _row('orders · postgres'));
     await _tap(tester, find.byKey(const ValueKey('machine:mine')));
-    expect(_said('DATABASES · open'), findsOneWidget);
-    expect(_said('DATABASES'), findsNothing);
-    expect(_row('customers'), findsOneWidget);
+    Finder listed(String label) => find.descendant(
+      of: find.byType(HomeMode),
+      matching: find.byWidgetPredicate(
+        (w) => w is SidebarRow && w.label == label,
+      ),
+    );
+    expect(listed('orders · postgres'), findsOneWidget);
+    expect(listed('customers'), findsOneWidget);
     await _tap(tester, find.bySemanticsLabel('Home').first);
-    expect(_said('DATABASES · open'), findsNothing);
     expect(_row('customers'), findsOneWidget);
     expect(rig.server.sessions, hasLength(1));
   });

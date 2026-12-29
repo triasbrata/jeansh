@@ -135,6 +135,7 @@ class FilesModeController extends ChangeNotifier {
     required this.workspaceName,
     this.defaultProjectId,
     this.loose = false,
+    this.whole = true,
   });
 
   /// No workspace: the one project is the folder the tree hangs from, and
@@ -152,7 +153,14 @@ class FilesModeController extends ChangeNotifier {
   /// The project the header's menu calls the default one.
   String? defaultProjectId;
 
+  /// The sidebar is on All projects: every root shows and is searched, else
+  /// the selected project's alone.
+  bool whole;
+
   List<AgentProject> get projects => _projects;
+
+  /// The projects whose roots show.
+  List<AgentProject> get shown => whole ? _projects : [?project];
   String get projectId => _projectId;
 
   /// The selected project: its root is open, and the header and the toolbar
@@ -936,10 +944,11 @@ class FilesModeController extends ChangeNotifier {
 
   /// While a name is typed, the file names of every project's tree.
   Future<void> _readFilterNames() async {
-    for (var i = 0; i < _projects.length; i += parallel) {
+    final projects = shown;
+    for (var i = 0; i < projects.length; i += parallel) {
       if (nameText.text.isEmpty || host.run == null) return;
       await Future.wait([
-        for (final p in _projects.skip(i).take(parallel))
+        for (final p in projects.skip(i).take(parallel))
           _readNamesOf(p, moved: true),
       ]);
     }
@@ -1129,7 +1138,7 @@ class FilesModeController extends ChangeNotifier {
   /// hide another's few.
   List<FilesGroup> get groups {
     final found = [
-      for (final p in _projects)
+      for (final p in shown)
         if (_results[p.id] case final r? when r.total > 0) (project: p, r: r),
     ];
     final share = <String, int>{};
@@ -1228,7 +1237,7 @@ class FilesModeController extends ChangeNotifier {
     selectedHit = null;
     _results.clear();
     _folded.clear();
-    final queue = [..._projects];
+    final queue = [...shown];
     _pending.addAll(queue.map((p) => p.id));
     _changed();
 
@@ -1313,7 +1322,10 @@ class FilesModeController extends ChangeNotifier {
     List<AgentProject> projects,
     String projectId, {
     String? defaultProjectId,
+    bool whole = true,
   }) {
+    final narrowed = this.whole && !whole;
+    this.whole = whole;
     // A project pointed at another folder hangs from it again.
     for (final old in _projects) {
       if (projects.any((p) => p.id == old.id && p.path != old.path)) {
@@ -1326,6 +1338,8 @@ class FilesModeController extends ChangeNotifier {
     }
     _projects = projects;
     this.defaultProjectId = defaultProjectId;
+    // Alone now, its root shows open even if it was shut among the others.
+    if (narrowed) _open.add(projectId);
     _changed();
     selectProject(projectId);
     unawaited(open());
