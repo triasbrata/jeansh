@@ -37,6 +37,7 @@ import 'package:flutter/material.dart'
         ListTile,
         PopupMenuItem,
         TextField,
+        ThemeMode,
         Tooltip;
 import 'package:flutter/rendering.dart'
     show OffsetLayer, RenderParagraph, SemanticsBinding;
@@ -104,7 +105,8 @@ import 'package:sshbox/src/update/updater.dart'
 import 'package:sshbox/src/ui/file_download.dart'
     show downloadFile, openDownload;
 import 'package:sshbox/src/ui/file_editor_page.dart' show FileEditorPage;
-import 'package:sshbox/src/ui/first_run_page.dart';
+import 'package:sshbox/src/ui/setup/profile_named.dart';
+import 'package:sshbox/src/ui/setup/setup_wizard.dart';
 import 'package:sshbox/src/agent/agent_ensure.dart'
     show ensureAgent, localAgentTrustKey;
 import 'package:sshbox/src/agent/agent_wake_hooks.dart';
@@ -146,6 +148,7 @@ import 'package:sshbox/src/ui/settings_page.dart'
         localOpenCommand,
         closeKeepsTmux,
         localTmux,
+        appTheme,
         tmuxSessionLimit,
         maxFontSize,
         terminalFonts,
@@ -8611,12 +8614,12 @@ touch '${done.path}'
   );
 
   // The v2 sidebar's Files mode on the job's host: the tree hung from a
-  // folder and back, that folder saved into the host, a shell that follows the
-  // folders opened, hidden files, and an HTML file opened in a browser tab, which
+  // folder and back, that folder saved into the host, a shell opened in a
+  // folder, hidden files, and an HTML file opened in a browser tab, which
   // on Linux is the machine's browser: the run's own stand-in.
   _test(
-    'agent mode: the sidebar Files re-roots, saves the root, follows, keeps '
-    'Show hidden files and opens an HTML file in the browser',
+    'agent mode: the sidebar Files re-roots, saves the root, opens a shell, '
+    'keeps Show hidden files and opens an HTML file in the browser',
     skip: adeSkip,
     (tester) async {
       final data = Platform.environment['XDG_DATA_HOME']!;
@@ -8752,7 +8755,7 @@ touch '${done.path}'
       await goBack();
       await adeWait(tester, row('page.html'), 'the project folder again');
 
-      // A shell, and Follow: a folder opened takes it there.
+      // A shell opened in a folder.
       // One readlink a process: given them all at once it says nothing on
       // the runner, where some are not the user's to read.
       Future<bool> shellIn(String folder) async => (await adeSh(
@@ -8763,14 +8766,6 @@ touch '${done.path}'
         tester,
         () => shellIn('$adeAlpha/sub'),
         'a shell starting in sub',
-      );
-      await choose(root, 'Follow in terminal', menu: false);
-      await tapRow('sub');
-      await tapRow('deeper');
-      await _until(
-        tester,
-        () => shellIn('$adeAlpha/sub/deeper'),
-        'the shell following into deeper',
       );
 
       // The HTML file: its menu offers the browser, and so does ⋮.
@@ -8828,8 +8823,8 @@ touch '${done.path}'
       await tester.tap(path);
       await adeWait(
         tester,
-        option('Follow in terminal'),
-        'the root sheet, its Follow',
+        option('Search file contents…'),
+        'the root sheet',
       );
       await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(option('Search file contents…'));
@@ -26181,18 +26176,20 @@ sequenceDiagram
 
   // Issue #1076: what a clean profile opens on. Near the end, as it leaves
   // the preferences in memory for whatever runs after it.
-  _test('a clean profile opens on the card, and names itself and picks its '
-      'colour once', (tester) async {
+  _test('a clean profile opens on the setup, and Skip setup goes to Home with '
+      'the defaults', (tester) async {
     SharedPreferences.setMockInitialValues({});
     await app.main();
-    await _until(tester, () => firstRunShown, 'the profile card');
-    expect(find.text('Name your profile'), findsOneWidget);
+    await _until(tester, () => firstRunShown, 'the setup');
+    await passIntro(tester);
+    expect(find.text('Make it yours'), findsOneWidget);
     expect(shellShown, isFalse);
     await _shot(tester, 'desktop-first-run');
 
-    await passFirstRun(tester);
+    await passFirstRun(tester, dark: false);
     await _until(tester, () => shellShown, 'Home');
-    expect(find.byType(FirstRunPage), findsNothing);
+    expect(find.byType(SetupWizard), findsNothing);
+    expect(appTheme.value.mode, ThemeMode.system);
     expect(profileStore.active.name, 'Personal');
     expect(profileStore.active.colour, ProfileColour.cobalt);
     final prefs = await SharedPreferences.getInstance();

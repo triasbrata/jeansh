@@ -484,6 +484,24 @@ void main() {
     expect(find.text('Search file contents…'), findsNothing);
   });
 
+  testWidgets('with no search and no saved host the root\'s menu ends on a '
+      'folder, and at / none opens', (tester) async {
+    await _pumpBrowser(tester, FakeFileBrowser());
+
+    await _openRootMenu(tester);
+    expect(find.text('/home'), findsOneWidget);
+    expect(find.byType(PopupMenuDivider), findsNothing);
+    await tester.tap(find.text('/').last);
+    await tester.pumpAndSettle();
+
+    await _openRootMenu(tester);
+    expect(
+      find.byWidgetPredicate((widget) => widget is PopupMenuItem),
+      findsNothing,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('offers search when the transport can do it', (tester) async {
     // Same page, same fake data, one extra interface implemented — this is the
     // probe that keeps the capability honest rather than decorative.
@@ -608,82 +626,6 @@ void main() {
     // The filter was about the tree it was typed against. Kept, it would
     // hide everything in here and read as an empty folder.
     expect(_row('main.dart'), findsOneWidget);
-  });
-
-  testWidgets('takes the shell along only when told to', (tester) async {
-    final visited = <String>[];
-    final link = TerminalLink(
-      typePath: (_) {},
-      changeDirectory: visited.add,
-    );
-
-    await tester.pumpWidget(MaterialApp(
-      home: FileBrowserPage(
-        browser: FakeFileBrowser(),
-        title: 'box',
-        terminal: link,
-      ),
-    ));
-    await tester.pumpAndSettle();
-
-    await _rowAction(tester, 'dev', 'Set as root');
-    // Off by default: moving the tree must not type into a live shell.
-    expect(visited, isEmpty);
-
-    await _climbTo(tester, '/home/me');
-    link.follow = true;
-    await _rowAction(tester, 'dev', 'Set as root');
-
-    expect(visited, ['/home/me/dev']);
-  });
-
-  testWidgets('following, every folder tapped takes the shell there',
-      (tester) async {
-    final visited = <String>[];
-    final link = TerminalLink(typePath: (_) {}, changeDirectory: visited.add);
-    // Built afresh each time, the way the drawer is on every open.
-    Future<void> openDrawer() async {
-      await tester.pumpWidget(MaterialApp(
-        home: FileBrowserPage(
-          key: UniqueKey(),
-          browser: FakeFileBrowser(),
-          title: 'box',
-          terminal: link,
-          onFileSelected: (_, {line}) {},
-        ),
-      ));
-      await tester.pumpAndSettle();
-    }
-
-    await openDrawer();
-    await tester.tap(_row('dev'));
-    await tester.pumpAndSettle();
-    expect(visited, isEmpty, reason: 'off, a tap only opens the folder');
-    final follows = _logged('action files follow');
-    expect(follows, _logged('action files follow'), reason: 'off, none');
-
-    link.follow = true;
-    await tester.tap(_row('dev'));
-    await tester.pumpAndSettle();
-    expect(visited, ['/home/me/dev'], reason: 'shutting it counts too');
-    expect(_logged('action files follow'), follows + 1);
-
-    // Opened again, it asks again: whether the shell is already there is for
-    // the terminal to find out, not the tree to guess.
-    await tester.tap(_row('dev'));
-    await tester.pumpAndSettle();
-    await tester.tap(_row('main.dart'));
-    await tester.pumpAndSettle();
-    expect(
-      visited,
-      ['/home/me/dev', '/home/me/dev'],
-      reason: 'and a file is no place to cd',
-    );
-
-    // Loading the root again is not the user going there, and following it
-    // would pull the shell back out of dev.
-    await openDrawer();
-    expect(visited, hasLength(2));
   });
 
   testWidgets('opens a folder in the terminal from its menu, then gets out '

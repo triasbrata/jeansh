@@ -1602,8 +1602,7 @@ class LiveSession extends ChangeNotifier {
   /// foreground, that something is the program's input — `cd` sent to Claude
   /// Code is a message to it — so the host is asked first, and anything short
   /// of "the shell is at its prompt" types nothing. A shell already there
-  /// types nothing either: opening a folder and shutting it again is two taps
-  /// on one place.
+  /// types nothing either.
   ///
   /// In a tab set to use tmux, tmux answers for the focused pane, and the
   /// `cd` goes there.

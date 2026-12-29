@@ -265,11 +265,6 @@ class _FileBrowserPageState extends State<FileBrowserPage> {
       });
       widget.onRootChanged?.call(root);
 
-      // Only when the root moved. Opening the drawer or refreshing loads the
-      // same root again without the user going anywhere, and following that
-      // would drag a shell sent to a folder inside it back up to the top.
-      if (previous != null && previous != root) widget.terminal?.followTo(root);
-
       // All at once: over SFTP each is a round trip, and waiting for them one
       // after another is what makes a deep tree slow to come back.
       await Future.wait([
@@ -386,11 +381,6 @@ class _FileBrowserPageState extends State<FileBrowserPage> {
     appLog.add('action files open');
     setState(() => _selected = entry.path);
     if (entry.isTraversable) {
-      // Opened or shut, a tapped folder is where the user is looking, so a
-      // shell told to follow goes there too. A file is not somewhere a shell
-      // can be, and opening one moves nothing.
-      appLog.add('action files follow');
-      widget.terminal?.followTo(entry.path);
       await _toggle(entry);
       return;
     }
@@ -1031,27 +1021,27 @@ class _FileBrowserPageState extends State<FileBrowserPage> {
   /// it, any of which the tree can be hung from instead, and what acts on
   /// the whole tree.
   Future<void> _rootMenu(String root) async {
-    final terminal = widget.terminal;
     final canSearch = widget.browser is FileSearchCapable;
+    final crumbs = RemotePath.crumbs(root).reversed.skip(1);
+    final actions = [
+      if (canSearch)
+        menuAction('Search file contents…', () => unawaited(_openSearch())),
+      if (widget.onSaveRoot != null)
+        menuAction('Save root to host config', _confirmSaveRoot),
+    ];
+    final entries = <TuiMenuEntry<VoidCallback>>[
+      for (final crumb in crumbs)
+        menuAction(crumb.path, () => _setRoot(crumb.path)),
+      if (crumbs.isNotEmpty && actions.isNotEmpty) const TuiMenuDivider(),
+      ...actions,
+    ];
+    // At `/`, over a host that neither searches nor saves, there is nothing.
+    if (entries.isEmpty) return;
     final header = context.findRenderObject()! as RenderBox;
     final action = await showTuiMenu<VoidCallback>(
       context,
       at: header.localToGlobal(const Offset(12, 72)),
-      entries: [
-        for (final crumb in RemotePath.crumbs(root).reversed.skip(1))
-          menuAction(crumb.path, () => _setRoot(crumb.path)),
-        if (root != '/') const TuiMenuDivider(),
-        if (canSearch)
-          menuAction('Search file contents…', () => unawaited(_openSearch())),
-        if (widget.onSaveRoot != null)
-          menuAction('Save root to host config', _confirmSaveRoot),
-        if (terminal != null)
-          menuAction(
-            'Follow in terminal',
-            () => setState(() => terminal.follow = !terminal.follow),
-            checked: terminal.follow,
-          ),
-      ],
+      entries: entries,
     );
     action?.call();
   }

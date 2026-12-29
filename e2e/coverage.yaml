@@ -135,9 +135,8 @@ open-in-terminal-from-the-files-drawer:
   why: "a folder tapped through to the shell"
 
 follow-in-terminal-every-folder-tapped-in-the:
-  guard: e2e-android
-  by: .maestro/file_browser.yaml
-  why: "the cd that follows a tap, and the refusal while a program runs"
+  guard: manual
+  why: "removed on the owner's word (#1132): there is nothing left to guard; the row in CLAUDE.md is history. The refusal while a program runs still holds for Open in terminal"
 
 files-drawer-reopens-at-its-last-scroll-position:
   guard: unit
@@ -918,7 +917,7 @@ a-tap-on-a-host-card-reconnects-the:
 telemetry-that-counts-who-runs-the-app-catches:
   guard: e2e-android
   by: tools/e2e_android.sh, .maestro/bug_button.yaml, test/first_run_test.dart, test/telemetry_test.dart
-  why: "covered on the user's word of 2026-11-27: test/first_run_test.dart :: 'the word about telemetry waits for the card, and lands clear of Home' (notice 'Jeansh reports crashes' appears); test/telemetry_test.dart :: 'the first-run notice is claimed exactly once'. The Settings button on the toast is not c; per docs/uat-sweep-2026-11-27.md"
+  why: "covered on the user's word of 2026-11-27: test/first_run_test.dart :: 'the word about telemetry waits for the setup, and lands clear of Home' (notice 'Jeansh reports crashes' appears); test/telemetry_test.dart :: 'the first-run notice is claimed exactly once'. The Settings button on the toast is not c; per docs/uat-sweep-2026-11-27.md"
 
 a-diff-opens-in-a-file-tab-rather:
   guard: unit

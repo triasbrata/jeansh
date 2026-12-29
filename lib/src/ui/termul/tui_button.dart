@@ -6,14 +6,15 @@
 // Drawn as the v2 design draws it (TermulButtons in termul_theme.dart): a
 // rounded rectangle in one of three sizes, 44 high on a phone, the label as
 // written; primary, secondary (outlined), ghost (bare), danger and link
-// (bare, in the accent) and soft (the accent on its own wash, as a tab that
-// is showing). The label is the button's accessibility text, so a
+// (bare, in the accent), soft (the accent on its own wash, as a tab that
+// is showing) and profile (filled with a profile's colour). The label is the button's accessibility text, so a
 // finder or a screen reader reads the word, and the button is a node of its
 // own, so that word is not run together with the text beside it; a label
 // wider than the room it is given, as at a large UI text size, wraps rather
 // than overflows. A button can carry a widget before its label (leading), for
 // the spinner of one that is running; `centered` puts the label in the middle
-// of a button given a width to fill; `icon` draws a square button with that
+// of a button given a width to fill, as a profile one always does; `icon`
+// draws a square button with that
 // icon, its label still what is read.
 
 import 'package:flutter/material.dart';
@@ -23,7 +24,15 @@ import 'termul_theme.dart';
 import 'tui_text.dart';
 import '../../telemetry/tap_log.dart';
 
-enum TuiButtonVariant { primary, secondary, ghost, danger, link, soft }
+enum TuiButtonVariant {
+  primary,
+  secondary,
+  ghost,
+  danger,
+  link,
+  soft,
+  profile,
+}
 
 /// The design's sizes for a desktop or a tablet; a phone draws every button
 /// at its own.
@@ -44,7 +53,12 @@ class TuiButton extends StatefulWidget {
     this.centered = false,
     this.icon,
     this.selected,
+    this.fill,
   });
+
+  /// The profile's colour, for [TuiButtonVariant.profile]; its label is
+  /// black or white, whichever reads on it.
+  final Color? fill;
 
   /// Said to a screen reader where the button is one of a set, such as a tab.
   final bool? selected;
@@ -101,6 +115,9 @@ class _TuiButtonState extends State<TuiButton> {
       TuiButtonVariant.danger => TermulButtons.danger(p),
       TuiButtonVariant.link => TermulButtons.link(p),
       TuiButtonVariant.soft => TermulButtons.soft(p),
+      TuiButtonVariant.profile => TermulButtons.profile(
+        widget.fill ?? p.accent,
+      ),
     };
     final held = enabled && _pressed;
     final hovered = enabled && _hover;
@@ -165,7 +182,9 @@ class _TuiButtonState extends State<TuiButton> {
                       constraints: BoxConstraints(minHeight: size.height - 2),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
-                        mainAxisAlignment: widget.centered
+                        mainAxisAlignment:
+                            widget.centered ||
+                                widget.variant == TuiButtonVariant.profile
                             ? MainAxisAlignment.center
                             : MainAxisAlignment.start,
                         children: [
@@ -225,7 +244,15 @@ class TuiKeyHint extends StatelessWidget {
     required this.keys,
     required this.label,
     this.icons,
-  });
+  }) : row = false;
+
+  /// A line of a list of shortcuts: the keys in a chip as wide as the others,
+  /// what they do in the text's own size beside it.
+  const TuiKeyHint.row({super.key, required this.keys, required this.label})
+    : icons = null,
+      row = true;
+
+  final bool row;
 
   /// What the keys are called, for a reader of the screen.
   final String keys;
@@ -239,6 +266,38 @@ class TuiKeyHint extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
+    if (row) {
+      return Semantics(
+        container: true,
+        label: '$keys $label',
+        excludeSemantics: true,
+        child: Row(
+          children: [
+            Container(
+              constraints: const BoxConstraints(minWidth: 52),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: p.surface,
+                borderRadius: TermulInputs.rowRadius,
+              ),
+              child: Text(
+                keys,
+                textAlign: TextAlign.center,
+                style: TermulInputs.note(p, p.text),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                label,
+                style: TermulInputs.row(p, p.text)
+                    .copyWith(fontWeight: TermulButtons.weight),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     return Semantics(
       label: '$keys $label',
       child: Row(

@@ -211,6 +211,13 @@ final List<SettingEntry> settingsIndex = [
     ],
   ),
   const SettingEntry(
+    'profiles.setup',
+    'Set up Wren again',
+    'profiles',
+    help: 'the first start\'s questions, with today\'s answers filled in',
+    keywords: ['setup', 'wizard', 'onboarding', 'welcome', 'first run'],
+  ),
+  const SettingEntry(
     'profiles.terminal_colours',
     'Terminal colours',
     'profiles',

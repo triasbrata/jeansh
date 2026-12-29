@@ -9,6 +9,7 @@
 // TuiChatBubble takes a child, as TuiChatAnswer does, so the user's own
 // message can be drawn as Markdown; bubbleTextStyle names its text style.
 // It takes a footer, in place of the delivery note.
+// TuiChatBubble is rounded, as the library's "Chat / User bubble" is.
 
 import 'package:flutter/material.dart';
 
@@ -29,7 +30,7 @@ enum TuiChatSessionKind { pinned, running, finished }
 /// What a session in [TuiChatSessionList] is doing, drawn as its row's mark.
 enum TuiChatSessionStatus { working, waiting, done, stopped }
 
-/// User message bubble — right-aligned, sharp panel.
+/// User message bubble — right-aligned, rounded.
 ///
 /// Delivery notes sit under the bubble until the host clears them.
 class TuiChatBubble extends StatelessWidget {
@@ -42,6 +43,9 @@ class TuiChatBubble extends StatelessWidget {
     this.footer,
     this.selectable = true,
   });
+
+  /// Jeansh: the bubble's corners.
+  static const radius = BorderRadius.all(Radius.circular(16));
 
   /// Jeansh: drawn under the bubble in place of the delivery note.
   final Widget? footer;
@@ -82,10 +86,10 @@ class TuiChatBubble extends StatelessWidget {
     final bodyStyle = bubbleTextStyle(context);
 
     final bubble = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       decoration: BoxDecoration(
         color: failed ? p.deep : p.accent,
-        border: Border.all(color: failed ? p.deep : p.accent),
+        borderRadius: radius,
       ),
       // The theme's highlight is a tint of the accent, which on a bubble of
       // the accent would not show: here it is a tint of the text's own colour.
@@ -327,13 +331,11 @@ class _TuiToolRowState extends State<TuiToolRow> {
                         ),
                       ),
                     ),
-                    Text(
-                      _open ? '▾' : '▸',
-                      style: TextStyle(
-                        fontFamily: TermulFonts.ui,
-                        fontSize: 12,
-                        color: p.dim,
-                      ),
+                    // An icon: not every font has the triangles.
+                    Icon(
+                      _open ? Icons.arrow_drop_down : Icons.arrow_right,
+                      size: 16,
+                      color: p.dim,
                     ),
                   ],
                 ),

@@ -47,7 +47,8 @@ import 'ui/connect_sheet.dart';
 import 'ui/host_actions.dart';
 import 'ui/host_edit_page.dart';
 import 'ui/duplicate_tab.dart';
-import 'ui/first_run_page.dart';
+import 'ui/setup/profile_named.dart';
+import 'ui/setup/setup_wizard.dart';
 import 'ui/file_editor_page.dart'
     show confirmDiscardFiles, flushDrafts, hasUnsavedEdits, unkeptFiles;
 import 'ui/html_outside.dart';
@@ -626,8 +627,6 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       openHtml: (host, path) => unawaited(_openSidebarHtml(window, host, path)),
       removed: (host, path) => _sidebarRemoved(window, host, path),
       renamed: (host, from, to) => _sidebarRenamed(window, host, from, to),
-      follow: (host, folder) =>
-          unawaited(_followSidebarFolder(window, host, folder)),
       saveRoot: _saveSidebarRoot,
     ),
     child: tabs,
@@ -1347,6 +1346,16 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     );
   }
 
+  /// The first start's setup is done: Home, and the host editor where a server
+  /// is to be added.
+  void _setUp(AppWindow window, bool addServer) {
+    unawaited(profileNamed.complete());
+    if (!addServer) return;
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => unawaited(_addHost(window)),
+    );
+  }
+
   /// "Edit host" on a phone's failed connect: [host] as it is saved now, in
   /// its editor, and every open tab of it follows what is saved.
   Future<void> _editSavedHost(BuildContext context, HostProfile host) async {
@@ -2029,22 +2038,6 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     session.sendRaw('${LiveSession.shellQuote(path)} ');
   }
 
-  /// Files' Follow: that shell goes to [folder] where it is at its prompt, as
-  /// the v1 drawer's did. None is opened for it.
-  Future<void> _followSidebarFolder(
-    AppWindow window,
-    HostProfile host,
-    String folder,
-  ) async {
-    final why = await followedShell(
-      window.sessions,
-      host,
-    )?.changeDirectory(folder);
-    final context = window.navigator.currentContext;
-    if (why == null || context == null || !context.mounted) return;
-    showToast(context, why, type: TuiToastType.warning);
-  }
-
   /// Files' Save root: into the saved host, and to every window's sessions on
   /// it, so their next reconnect starts there.
   Future<void> _saveSidebarRoot(HostProfile host, String root) async {
@@ -2343,7 +2336,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
         ThemeData themeOf(Brightness brightness) =>
             jeanshTheme(termulPaletteOf(null, brightness));
 
-        return MaterialApp(
+        final app = MaterialApp(
           title: appName,
           debugShowCheckedModeBanner: false,
           scrollBehavior: const ZoomScrollBehavior(),
@@ -2402,12 +2395,12 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
               ),
             ),
           ),
-          // The profile card before Home, on a fresh install alone: see
+          // The setup before Home, on a fresh install alone: see
           // ProfileNamed.
           home: ListenableBuilder(
             listenable: profileNamed,
             builder: (context, _) => !profileNamed.value
-                ? FirstRunPage(onDone: profileNamed.complete)
+                ? SetupWizard(onDone: (addServer) => _setUp(window, addServer))
                 : _withSidebar(
                     window,
                     TabsShell(
@@ -2505,6 +2498,10 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
                     ),
                   ),
           ),
+        );
+        return SetupActions(
+          addServer: () => unawaited(_addHost(window)),
+          child: app,
         );
       },
     );

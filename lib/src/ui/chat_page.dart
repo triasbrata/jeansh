@@ -3556,13 +3556,11 @@ class _ToolRowState extends State<_ToolRow> {
                                   ),
                                 ),
                         ),
-                        Text(
-                          _open ? '▾' : '▸',
-                          style: TextStyle(
-                            fontFamily: TermulFonts.mono,
-                            fontSize: 12,
-                            color: p.dim,
-                          ),
+                        // An icon: not every font has the triangles.
+                        Icon(
+                          _open ? Icons.arrow_drop_down : Icons.arrow_right,
+                          size: 16,
+                          color: p.dim,
                         ),
                       ],
                     ),

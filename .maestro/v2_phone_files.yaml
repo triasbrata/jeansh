@@ -80,7 +80,6 @@ appId: cloud.brata.terminal
     visible: "(?s)Search file contents….*"
     timeout: 10000
 - assertVisible: "(?s)Save root to host config.*"
-- assertVisible: "(?s)Follow in terminal.*"
 - takeScreenshot: v2-files-path-sheet
 - pressKey: Back
 - extendedWaitUntil:
