@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:sshbox/src/ui/first_run_page.dart';
+import 'package:sshbox/src/ui/setup/setup_intro.dart';
+import 'package:sshbox/src/ui/setup/setup_wizard.dart';
 import 'package:sshbox/src/ui/key_bar.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart' show TabStrip;
 import 'package:sshbox/src/ui/termul/tui_button.dart' show TuiButton;

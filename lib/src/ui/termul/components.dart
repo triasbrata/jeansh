@@ -36,7 +36,6 @@ export 'tui_pending_bar.dart';
 export 'tui_progress.dart';
 export 'tui_search_box.dart';
 export 'tui_select.dart';
-export 'tui_setup_card.dart';
 export 'tui_sheet.dart';
 export 'tui_side_panel.dart';
 export 'tui_sidebar.dart';

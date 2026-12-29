@@ -27,17 +27,20 @@ Widget _iconTile(TermulPalette p, IconData icon, {double size = 48}) =>
     );
 
 /// A page's title over one line about it; [centered] over an empty page.
+/// [detailOpacity] lets the line come in after the title.
 class TuiPageHeading extends StatelessWidget {
   const TuiPageHeading({
     super.key,
     required this.title,
     required this.detail,
     this.centered = false,
+    this.detailOpacity = 1,
   });
 
   final String title;
   final String detail;
   final bool centered;
+  final double detailOpacity;
 
   @override
   Widget build(BuildContext context) {
@@ -62,10 +65,13 @@ class TuiPageHeading extends StatelessWidget {
           ),
         ),
         SizedBox(height: centered ? 10 : 6),
-        Text(
-          detail,
-          textAlign: align,
-          style: theme.textTheme.bodyMedium!.copyWith(color: p.muted),
+        Opacity(
+          opacity: detailOpacity,
+          child: Text(
+            detail,
+            textAlign: align,
+            style: theme.textTheme.bodyMedium!.copyWith(color: p.muted),
+          ),
         ),
       ],
     );
@@ -553,7 +559,19 @@ class TuiOpenRow extends StatefulWidget {
     this.menu,
     this.onLongPress,
     this.onSecondaryTapUp,
+    this.selected,
+    this.focusNode,
+    this.logName,
   });
+
+  /// One choice of a few, and whether it is the one picked: ringed in the
+  /// accent and ticked while it is, a card of its own in the page's colours
+  /// even on a look. Null for a row that opens something.
+  final bool? selected;
+  final FocusNode? focusNode;
+
+  /// The app's own words for it in the log, as [TuiButton.logName].
+  final String? logName;
 
   final IconData icon;
   final String title;
@@ -576,16 +594,34 @@ class _TuiOpenRowState extends State<TuiOpenRow> {
 
   @override
   Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
+    final selected = widget.selected;
+    final p =
+        (selected == null
+                ? TermulThemeData.of(context)
+                : TermulThemeData.page(context))
+            .palette;
     final theme = Theme.of(context);
     final small = theme.textTheme.bodySmall!;
     return Semantics(
       container: true,
+      selected: selected,
+      inMutuallyExclusiveGroup: selected == null ? null : true,
       child: Material(
         color: p.surface,
-        borderRadius: const BorderRadius.all(Radius.circular(8)),
+        shape: RoundedRectangleBorder(
+          borderRadius: const BorderRadius.all(Radius.circular(8)),
+          side: selected == true
+              ? BorderSide(color: p.accent, width: 2)
+              : BorderSide.none,
+        ),
         child: InkWell(
-          onTap: widget.onTap,
+          focusNode: widget.focusNode,
+          onTap: widget.logName == null
+              ? widget.onTap
+              : () {
+                  logTap(context, widget.logName, 'card');
+                  widget.onTap();
+                },
           onLongPress: widget.onLongPress,
           onSecondaryTapUp: widget.onSecondaryTapUp,
           onHover: (hover) => setState(() => _hover = hover),
@@ -646,7 +682,11 @@ class _TuiOpenRowState extends State<TuiOpenRow> {
                     alwaysIncludeSemantics: true,
                     child: menu,
                   ),
-                Icon(Icons.chevron_right, size: 18, color: p.dim),
+                Icon(
+                  selected == true ? Icons.check : Icons.chevron_right,
+                  size: 18,
+                  color: selected == true ? p.accent : p.dim,
+                ),
               ],
             ),
           ),

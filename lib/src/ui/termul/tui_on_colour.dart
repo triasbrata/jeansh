@@ -157,6 +157,22 @@ Color tuiGlass(BuildContext context, double alpha) {
   return (p.isLight ? p.panel : p.surface).withValues(alpha: alpha);
 }
 
+/// A large panel of glass on a look, as the first start's picture stands in.
+class TuiGlass extends StatelessWidget {
+  const TuiGlass({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: tuiGlass(context, .5),
+      borderRadius: TermulCards.setupRadius,
+    ),
+    child: child,
+  );
+}
+
 /// How a colour will stand on the sidebar, under its caption: [child], a row
 /// of the sidebar's, on the look there, or flat where there is none.
 class TuiSidebarPreview extends StatelessWidget {
