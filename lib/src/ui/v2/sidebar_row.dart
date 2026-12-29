@@ -399,43 +399,41 @@ class SidebarRow extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        ?title,
-        if (title == null)
-          Row(
-            children: [
-              if (detailYields)
-                Expanded(child: yielding)
-              else
-                Flexible(child: name),
-              if (detail != null && !detailYields) ...[
-                const SizedBox(width: 6),
-                if (detailDot case final dot?) ...[
-                  Icon(Icons.circle, size: 6, color: dot),
-                  const SizedBox(width: 4),
-                  Text(
-                    detail!,
-                    style: base.copyWith(
-                      fontSize: 11,
-                      color: p.dim,
-                      fontWeight: FontWeight.w400,
-                    ),
+        Row(
+          children: [
+            if (detailYields)
+              Expanded(child: yielding)
+            else
+              Flexible(child: title ?? name),
+            if (detail != null && !detailYields) ...[
+              const SizedBox(width: 6),
+              if (detailDot case final dot?) ...[
+                Icon(Icons.circle, size: 6, color: dot),
+                const SizedBox(width: 4),
+                Text(
+                  detail!,
+                  style: base.copyWith(
+                    fontSize: 11,
+                    color: p.dim,
+                    fontWeight: FontWeight.w400,
                   ),
-                ] else
-                  Text(detail!, style: mono),
-              ],
-              if (badge != null) ...[
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 7),
-                  decoration: BoxDecoration(
-                    color: p.surface,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(badge!, style: mono.copyWith(fontSize: 10)),
                 ),
-              ],
+              ] else
+                Text(detail!, style: mono),
             ],
-          ),
+            if (badge != null) ...[
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7),
+                decoration: BoxDecoration(
+                  color: p.surface,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(badge!, style: mono.copyWith(fontSize: 10)),
+              ),
+            ],
+          ],
+        ),
         if (subtitle != null) SidebarPicked(picked: selected, child: subtitle!),
       ],
     );
