@@ -3332,8 +3332,8 @@ void main() {
       return session;
     }
 
-    testWidgets('is a host of its own with no host saved: its shells under '
-        'TERMINALS, Files and Git on their folder, and nothing connected', (
+    testWidgets('is a host of its own with no host saved: its shells in the '
+        'sidebar, Files and Git on their folder, and nothing connected', (
       tester,
     ) async {
       final rig = await _open(
@@ -3352,7 +3352,7 @@ void main() {
       expect(find.text('This machine'), findsOneWidget);
       // The page's alone, under the shell's tab.
       expect(_button('Add host'), findsNothing);
-      expect(find.text('TERMINALS'), findsOneWidget);
+      expect(closes, findsOneWidget);
       expect(_inHome(rig.host.path('api')), findsOneWidget);
       // The sidebar is on this machine, which has no project yet: the panel
       // follows the shell's folder.
@@ -3372,7 +3372,7 @@ void main() {
       rig.shell.showPlace();
       await _settle(tester);
       await _tap(tester, closes.first);
-      expect(find.text('TERMINALS'), findsNothing);
+      expect(closes, findsNothing);
       await _tap(tester, _panelTab('Files'));
       expect(noWorkspace, findsOneWidget);
       await _end(tester, rig);
@@ -3840,7 +3840,7 @@ void main() {
       await _end(tester, rig);
     }, variant: mac);
 
-    testWidgets('counts every project of the workspace', (tester) async {
+    testWidgets('counts the projects the sidebar shows', (tester) async {
       final rig = await _open(
         tester,
         before: (host) {
@@ -3852,6 +3852,10 @@ void main() {
           host.projects({'api': '~/api', 'web': '~/web'});
         },
       );
+      // api is picked; All projects is web too.
+      expect(badge(tester), '1');
+      rig.home.pickAllProjects();
+      await _settle(tester);
       expect(badge(tester), '3');
       await _end(tester, rig);
     }, variant: mac);
