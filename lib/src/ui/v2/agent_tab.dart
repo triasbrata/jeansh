@@ -322,8 +322,8 @@ class _AgentTabBodyState extends State<AgentTabBody> {
   Widget _peer(PanelPeer s) {
     final agent = s.agent;
     final line = s.peer.lastPreview;
+    // No key by name: two sessions nobody named read the same.
     return SidebarRow(
-      key: ValueKey('peer-${s.peer.name}'),
       label: s.peer.name,
       icon: Icons.forum_outlined,
       detail: s.status.isEmpty ? null : s.status,
