@@ -44,6 +44,7 @@ import 'open_request.dart';
 import 'tailnet_forwarder.dart';
 import 'terminal_session.dart';
 import 'tmux.dart';
+import 'tmux_stuck.dart';
 import '../telemetry/app_log.dart';
 import 'tab_tag.dart';
 
@@ -1379,10 +1380,12 @@ class LiveSession extends ChangeNotifier {
   }
 
   /// Starts this tab's tmux session on the connection [session] holds, and
-  /// says why not when it cannot.
+  /// says why not when it cannot. A server that is ending is looked at, and
+  /// the attach tried once [again] where it was cleared.
   Future<TmuxSession?> _attachTmux(
     TerminalSession session, {
     String? folder,
+    bool again = true,
   }) async {
     appLog.add('tmux: attach session $id${_attachTmuxOnly ? ' existing' : ''}');
     final TmuxSession tmux;
@@ -1421,6 +1424,16 @@ class LiveSession extends ChangeNotifier {
     if (attached) return tmux;
     tmux.dispose();
     _tmuxProblem = tmux.problem ?? 'tmux did not answer.';
+    if (!tmuxServerEnding(_tmuxProblem)) return null;
+    if (again &&
+        session is CommandCapable &&
+        await clearStuckTmux(
+          (command) => (session as CommandCapable).run(command).join('\n'),
+        )) {
+      _tmuxProblem = null;
+      return _attachTmux(session, folder: folder, again: false);
+    }
+    _tmuxProblem = tmuxStuck;
     return null;
   }
 

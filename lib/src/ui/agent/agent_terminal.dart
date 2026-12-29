@@ -17,6 +17,7 @@ import '../../agent/agent_terminals.dart';
 import '../../agent/workspace.dart';
 import '../../session/clipboard_terminal.dart';
 import '../../session/tmux.dart' show TmuxSession;
+import '../../session/tmux_stuck.dart';
 import '../../session/terminal_session.dart'
     show CommandChannel, resizeTerminalChannel;
 import '../../platform.dart';
@@ -87,7 +88,15 @@ class AgentTerminalView extends StatefulWidget {
     this.openPath,
     this.openCommand,
     this.onClose,
+    this.run,
+    this.onWithoutTmux,
   });
+
+  /// Runs a command on the host: how a server that is stuck is looked at.
+  final TerminalRun? run;
+
+  /// Makes this terminal a plain shell; offered where tmux would not serve it.
+  final VoidCallback? onWithoutTmux;
 
   /// Where tmux runs in control mode, as a normal tab's does: Jeansh draws
   /// the session's panes itself, so tmux's own status bar never shows. Null
@@ -128,8 +137,7 @@ class AgentTerminalView extends StatefulWidget {
   final ValueNotifier<AgentTerminalInput?>? typeInto;
   final bool Function(AgentTerminalInput input)? accepts;
 
-  /// On Windows `powershell` or `gitbash`: a shell of its own instead of a
-  /// tmux session.
+  /// A shell of its own instead of a tmux session: see [TerminalTab.shell].
   final String shell;
 
   @override
@@ -284,35 +292,26 @@ class AgentTerminalViewState extends State<AgentTerminalView> {
   }
 
   /// Attaches in control mode, as a tab does, and waits for tmux to say it is
-  /// there; typing waits for that.
+  /// there; typing waits for that. A server that is ending is looked at, and
+  /// the attach tried once more where it was cleared.
   Future<void> _connectControl() async {
     if (_opening || _tmux != null || !mounted) return;
     _opening = true;
     try {
-      final tmux = TmuxSession(
-        name: widget.name,
-        channel: await widget.openCommand!(
-          TmuxSession.agentCommand(widget.name, widget.folder),
-        ),
-        newTerminal: () =>
-            ClipboardTerminal(maxLines: terminalScrollback.value),
-        transform: (data) => _typingFor ? data : _panes.outgoing(data),
-        onChanged: () {
-          if (mounted) setState(() {});
-        },
-        onEnded: () {
-          if (mounted) setState(() => _error = 'The terminal ended.');
-        },
-        record: null,
-      );
-      final attached = await tmux.attached.timeout(
-        const Duration(seconds: 20),
-        onTimeout: () => false,
-      );
-      if (!mounted || !attached) {
-        final problem = tmux.problem ?? 'tmux did not answer.';
-        tmux.dispose();
-        if (mounted) setState(() => _error = problem);
+      var (tmux, problem) = await _attach();
+      final run = widget.run;
+      if (tmux == null && mounted && tmuxServerEnding(problem)) {
+        if (run != null && await clearStuckTmux(run) && mounted) {
+          (tmux, problem) = await _attach();
+        }
+        if (tmux == null && tmuxServerEnding(problem)) problem = tmuxStuck;
+      }
+      if (!mounted) {
+        tmux?.dispose();
+        return;
+      }
+      if (tmux == null) {
+        setState(() => _error = problem);
         return;
       }
       setState(() => _tmux = tmux);
@@ -328,14 +327,60 @@ class AgentTerminalViewState extends State<AgentTerminalView> {
     }
   }
 
+  /// The session, attached, or why it was not.
+  Future<(TmuxSession?, String?)> _attach() async {
+    final tmux = TmuxSession(
+      name: widget.name,
+      channel: await widget.openCommand!(
+        TmuxSession.agentCommand(widget.name, widget.folder),
+      ),
+      newTerminal: () => ClipboardTerminal(maxLines: terminalScrollback.value),
+      transform: (data) => _typingFor ? data : _panes.outgoing(data),
+      onChanged: () {
+        if (mounted) setState(() {});
+      },
+      onEnded: () {
+        if (mounted) setState(() => _error = 'The terminal ended.');
+      },
+      record: null,
+    );
+    final attached = await tmux.attached.timeout(
+      const Duration(seconds: 20),
+      onTimeout: () => false,
+    );
+    if (attached) return (tmux, null);
+    final problem = tmux.problem ?? 'tmux did not answer.';
+    tmux.dispose();
+    return (null, problem);
+  }
+
+  /// Lets go of what failed and opens the terminal afresh.
+  void _retry() {
+    _tmux?.dispose();
+    unawaited(_sub?.cancel());
+    _channel?.close();
+    setState(() {
+      _tmux = null;
+      _sub = null;
+      _channel = null;
+      _terminal = null;
+      _sent = null;
+      _error = null;
+    });
+    // The pty path opens when its new terminal is laid out.
+    if (_control) unawaited(_connectControl());
+  }
+
   Future<void> _connect(int columns, int rows) async {
     if (_opening || _channel != null) return;
     _opening = true;
     try {
       final channel = await widget.open(
-        widget.shell.isEmpty
-            ? terminalAttachCommand(widget.name, widget.folder)
-            : windowsShellCommand(widget.shell, widget.folder),
+        switch (widget.shell) {
+          '' => terminalAttachCommand(widget.name, widget.folder),
+          TerminalTab.plain => terminalPlainCommand(widget.folder),
+          final shell => windowsShellCommand(shell, widget.folder),
+        },
         columns,
         rows,
       );
@@ -389,7 +434,11 @@ class AgentTerminalViewState extends State<AgentTerminalView> {
   @override
   Widget build(BuildContext context) {
     if (_error != null) {
-      return Center(child: TuiText(_error!, tone: TuiTextTone.red));
+      return TerminalFailed(
+        _error!,
+        onRetry: _retry,
+        onWithoutTmux: widget.shell.isEmpty ? widget.onWithoutTmux : null,
+      );
     }
     final terminal = _control ? null : _plainTerminal();
     // The key bar and the magic key stand in for a phone's missing keyboard;
@@ -463,6 +512,57 @@ class AgentTerminalViewState extends State<AgentTerminalView> {
       ],
     );
   }
+}
+
+/// A terminal that is not there: why, and what to do about it.
+class TerminalFailed extends StatelessWidget {
+  const TerminalFailed(
+    this.message, {
+    super.key,
+    required this.onRetry,
+    this.onWithoutTmux,
+  });
+
+  final String message;
+  final VoidCallback onRetry;
+
+  /// Null where there is no tmux to do without.
+  final VoidCallback? onWithoutTmux;
+
+  @override
+  Widget build(BuildContext context) => Center(
+    // A dock dragged low scrolls rather than overflows.
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.all(8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TuiText(message, tone: TuiTextTone.red),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.center,
+            children: [
+              TuiButton(
+                label: 'Try again',
+                variant: TuiButtonVariant.secondary,
+                logName: 'Agent terminal try again',
+                onPressed: onRetry,
+              ),
+              if (onWithoutTmux != null)
+                TuiButton(
+                  label: 'Open without tmux',
+                  variant: TuiButtonVariant.secondary,
+                  logName: 'Agent terminal without tmux',
+                  onPressed: onWithoutTmux,
+                ),
+            ],
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 /// The terminal under the conversation, bound to a PROJECT: every agent of
@@ -753,6 +853,8 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     final over = process != null || schedules;
     // The terminal on show, unless something is shown over it.
     final front = over ? null : current?.n;
+    // A tmux tab and the plain shell put in its place are two views.
+    String viewOf(TerminalTab t) => '${t.session}${t.shell}';
     final shown = [
       for (final t in _terminals.tabs)
         if (_visited.contains(t.n)) t,
@@ -778,11 +880,10 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                   Offstage(
                     offstage: over,
                     child: _terminals.error != null && _terminals.tabs.isEmpty
-                        ? Center(
-                            child: TuiText(
-                              _terminals.error!,
-                              tone: TuiTextTone.red,
-                            ),
+                        ? TerminalFailed(
+                            _terminals.error!,
+                            onRetry: () => unawaited(_add()),
+                            onWithoutTmux: _terminals.openPlain,
                           )
                         : shown.isEmpty
                         ? _emptyDock()
@@ -794,16 +895,20 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                             children: [
                               for (final t in shown)
                                 Offstage(
-                                  key: ValueKey('term-${t.session}'),
+                                  key: ValueKey('term-${viewOf(t)}'),
                                   offstage: t.n != current?.n,
                                   child: ExcludeFocus(
                                     excluding: t.n != front,
                                     child: AgentTerminalView(
                                       key: _views.putIfAbsent(
-                                        t.session,
+                                        viewOf(t),
                                         GlobalKey<AgentTerminalViewState>.new,
                                       ),
                                       onClose: () => unawaited(_close(t)),
+                                      run: widget.run,
+                                      onWithoutTmux: widget.windows
+                                          ? null
+                                          : () => _terminals.openPlain(t.n),
                                       name: t.session,
                                       folder: widget.project.path,
                                       open: widget.open,
@@ -857,6 +962,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
   /// Splits the terminal on show; one folded away opens first.
   void _split({required bool sideBySide}) {
     final current = _terminals.current;
+    // A plain shell has no view under its session's name, so is not split.
     final view = current == null ? null : _views[current.session]?.currentState;
     if (view == null || !view.canSplit) return;
     if (agentLayout.terminal == AgentTerminalSize.folded) {
@@ -974,7 +1080,9 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                   ? null
                   : () => widget.processes!.onStop(process),
             ),
-          if (!over && !widget.windows && _terminals.tabs.isNotEmpty) ...[
+          if (!over &&
+              !widget.windows &&
+              _terminals.current?.shell.isEmpty == true) ...[
             IconButton(
               key: const ValueKey('terminal-split-right'),
               tooltip: 'Split the terminal side by side',
@@ -1055,7 +1163,10 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                       child: ProcessOutcome(process),
                     ),
                   ),
-                if (widget.windows && process == null && !schedules)
+                if ((widget.windows ||
+                        _terminals.current?.shell.isNotEmpty == true) &&
+                    process == null &&
+                    !schedules)
                   ConstrainedBox(
                     key: const ValueKey('terminal-ends-note'),
                     constraints: BoxConstraints(

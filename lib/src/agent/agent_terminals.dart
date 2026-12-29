@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../session/tmux.dart' show TmuxSession;
+import '../session/tmux_stuck.dart';
 import 'agent_cli.dart' show agentQuote;
 
 /// The tmux session of terminal number [n] of a project:
@@ -21,9 +22,11 @@ class TerminalTab {
   /// The name the user gave it; empty for the default.
   final String title;
 
-  /// On Windows, where there is no tmux: `powershell` or `gitbash`. Empty for
-  /// a tmux session.
+  /// On Windows, where there is no tmux: `powershell` or `gitbash`; [plain]
+  /// for a shell opened because tmux would not. Empty for a tmux session.
   final String shell;
+
+  static const plain = 'sh';
 
   String get label => title.isEmpty ? 'Terminal $n' : title;
 }
@@ -87,6 +90,13 @@ String terminalAttachCommand(String name, String folder) => _script(
   r'set-option window-size latest',
   [name, folder],
 );
+
+/// A login shell in [folder] with no tmux, on a pty of its own.
+String terminalPlainCommand(String folder) =>
+    "sh -c '${TmuxSession.folderStep}${TmuxSession.enterFolder}"
+    'export TERM=xterm-256color FORCE_HYPERLINK=1; '
+    r'exec "${SHELL:-/bin/sh}" -l'
+    "' sh '' ${agentQuote(folder)}";
 
 /// Gives session [name] the title [title], or none with an empty one.
 String terminalRenameCommand(String name, String title) => _script(
@@ -161,6 +171,13 @@ class AgentTerminals extends ChangeNotifier {
   bool loaded = false;
   String? error;
 
+  /// Why the last terminal asked for was not made, kept while there is none:
+  /// a look at the host's list says nothing of it.
+  String? _notMade;
+
+  /// Tabs with no tmux under them, known to this window only.
+  final _plain = <TerminalTab>[];
+
   /// The number of the tab in front.
   int? selected;
   bool _disposed = false;
@@ -187,15 +204,41 @@ class AgentTerminals extends ChangeNotifier {
     try {
       final out = await _run(terminalListCommand());
       if (_disposed) return;
-      _tabs = parseTerminalList(out, ws, project);
+      _tabs = _withPlain(parseTerminalList(out, ws, project));
+      if (_tabs.isNotEmpty) _notMade = null;
       final failed = _tabs.isEmpty && out.contains('tmux is not installed');
-      error = failed ? out.trim().split('\n').first : null;
+      error = failed ? out.trim().split('\n').first : _notMade;
     } catch (e) {
       if (_disposed) return;
       error = '$e';
     }
     loaded = true;
     if (current == null) selected = _tabs.firstOrNull?.n;
+    _tell();
+  }
+
+  /// [host]'s tabs and this window's own, by number; its own where both have
+  /// the number.
+  List<TerminalTab> _withPlain(List<TerminalTab> host) => [
+    for (final t in host)
+      if (!_plain.any((p) => p.n == t.n)) t,
+    ..._plain,
+  ]..sort((a, b) => a.n.compareTo(b.n));
+
+  /// Tab [n], or a new one, as a plain shell: tmux would not give one.
+  void openPlain([int? n]) {
+    final number = n ?? (_tabs.isEmpty ? 0 : _tabs.last.n) + 1;
+    _plain.add(
+      TerminalTab(
+        number,
+        agentTerminalSession(ws, project, number),
+        '',
+        shell: TerminalTab.plain,
+      ),
+    );
+    _tabs = _withPlain(_tabs);
+    error = _notMade = null;
+    selected = number;
     _tell();
   }
 
@@ -219,20 +262,29 @@ class AgentTerminals extends ChangeNotifier {
       return current;
     }
     try {
-      final out = await _run(
-        terminalCreateCommand(agentTerminalSession(ws, project, n), folder),
+      final command = terminalCreateCommand(
+        agentTerminalSession(ws, project, n),
+        folder,
       );
       // The last line: tmux's own words may hold "ok" in them.
-      if (out.trim().split('\n').last.trim() != 'ok') {
-        error = out.trim().isEmpty ? 'The host did not make it.' : out.trim();
-        _tell();
-        return null;
+      bool made(String out) => out.trim().split('\n').last.trim() == 'ok';
+      var out = await _run(command);
+      if (!made(out) && tmuxServerEnding(out) && await clearStuckTmux(_run)) {
+        out = await _run(command);
+      }
+      if (!made(out)) {
+        return _failed(
+          tmuxServerEnding(out)
+              ? tmuxStuck
+              : out.trim().isEmpty
+              ? 'The host did not make it.'
+              : out.trim(),
+        );
       }
     } catch (e) {
-      error = '$e';
-      _tell();
-      return null;
+      return _failed('$e');
     }
+    error = _notMade = null;
     selected = n;
     await refresh();
     selected = n;
@@ -240,8 +292,23 @@ class AgentTerminals extends ChangeNotifier {
     return current;
   }
 
+  TerminalTab? _failed(String why) {
+    error = _notMade = why;
+    _tell();
+    return null;
+  }
+
   Future<void> rename(TerminalTab tab, String title) async {
-    if (memory) {
+    if (memory || tab.shell.isNotEmpty) {
+      final i = _plain.indexWhere((t) => t.n == tab.n);
+      if (i >= 0) {
+        _plain[i] = TerminalTab(
+          tab.n,
+          tab.session,
+          title.trim(),
+          shell: tab.shell,
+        );
+      }
       _tabs = [
         for (final t in _tabs)
           t.n == tab.n
@@ -256,12 +323,13 @@ class AgentTerminals extends ChangeNotifier {
 
   /// A tmux session is asked what runs in it; a shell of this window's own is
   /// not, and closing it ends what it runs, so it is taken as busy.
-  Future<bool> busy(TerminalTab tab) async => memory
+  Future<bool> busy(TerminalTab tab) async => memory || tab.shell.isNotEmpty
       ? true
       : terminalIsBusy(await _run(terminalBusyCommand(tab.session)));
 
   Future<void> close(TerminalTab tab) async {
-    if (memory) {
+    if (memory || tab.shell.isNotEmpty) {
+      _plain.removeWhere((t) => t.n == tab.n);
       _tabs = [
         for (final t in _tabs)
           if (t.n != tab.n) t,
