@@ -38,10 +38,17 @@ class TuiMenuItem<T> extends TuiMenuEntry<T> {
     this.checked,
     this.logName,
     this.leading,
+    this.note,
+    this.noteMono = false,
   });
 
   final T value;
   final String label;
+
+  /// Jeansh: a second line under the label, saying what the row does; in the
+  /// code font where [noteMono].
+  final String? note;
+  final bool noteMono;
 
   /// Jeansh: drawn before the label, 16 square, such as an icon.
   final Widget? leading;
@@ -257,6 +264,8 @@ PopupMenuEntry<T> _toPopupEntry<T>(
       :final checked,
       :final logName,
       :final leading,
+      :final note,
+      :final noteMono,
     ) =>
       PopupMenuItem<T>(
         value: value,
@@ -272,6 +281,8 @@ PopupMenuEntry<T> _toPopupEntry<T>(
           checked: checked,
           leading: leading,
           icons: icons,
+          note: note,
+          noteMono: noteMono,
         ),
       ),
   };
@@ -352,9 +363,13 @@ class _TuiMenuRow extends StatelessWidget {
     this.checked,
     this.leading,
     this.icons = false,
+    this.note,
+    this.noteMono = false,
   });
 
   final String label;
+  final String? note;
+  final bool noteMono;
   final String? shortcut;
   final bool enabled;
   final bool destructive;
@@ -382,7 +397,26 @@ class _TuiMenuRow extends StatelessWidget {
           child: Row(
             children: [
               if (icons) ...[_menuIcon(p, leading), const SizedBox(width: 10)],
-              Expanded(child: Text(label, style: TermulInputs.row(p, fg))),
+              Expanded(
+                child: note == null
+                    ? Text(label, style: TermulInputs.row(p, fg))
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(label, style: TermulInputs.row(p, fg)),
+                          Text(
+                            note!,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: noteMono
+                                ? TermulInputs.note(p)
+                                      .copyWith(fontFamily: TermulFonts.mono)
+                                : TermulInputs.note(p),
+                          ),
+                        ],
+                      ),
+              ),
               if (hint != null) ...[
                 const SizedBox(width: 16),
                 Text(hint, style: TermulInputs.note(p)),

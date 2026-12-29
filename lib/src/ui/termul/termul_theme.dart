@@ -346,6 +346,22 @@ abstract final class TermulDiff {
   static final current = Colors.orange.withValues(alpha: .8);
 }
 
+/// The design's asks in a conversation ("Spaces · Components", Permission
+/// card): the card that waits, and the rows it ends as.
+abstract final class TermulAsk {
+  static const radius = BorderRadius.all(Radius.circular(12));
+  static const rowRadius = BorderRadius.all(Radius.circular(10));
+  static const padding = EdgeInsets.fromLTRB(16, 14, 16, 16);
+  static const rowPadding = EdgeInsets.symmetric(horizontal: 12, vertical: 10);
+
+  /// A command or a call's input, before it scrolls.
+  static const maxCommandHeight = 160.0;
+
+  /// The ground of a card that waits: the theme's yellow, faint.
+  static Color waiting(TermulPalette p) =>
+      Color.alphaBlend(p.yellow.withValues(alpha: p.isLight ? .10 : .14), p.bg);
+}
+
 /// An outline with the design's focus ring, 2 wide, 1 clear of it.
 class _RingedBorder extends OutlineInputBorder {
   const _RingedBorder({

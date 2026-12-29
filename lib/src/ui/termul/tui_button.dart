@@ -41,6 +41,7 @@ class TuiButton extends StatefulWidget {
     this.leading,
     this.logName,
     this.focusable = false,
+    this.focusNode,
     this.centered = false,
     this.icon,
     this.selected,
@@ -59,6 +60,9 @@ class TuiButton extends StatefulWidget {
   /// Jeansh: reached with Tab and worked with Enter or Space. Off unless a
   /// screen asks: a button that took focus would take it from a terminal too.
   final bool focusable;
+
+  /// Jeansh: a [focusable] button's node, for a caller that moves to it.
+  final FocusNode? focusNode;
   final VoidCallback? onPressed;
   final TuiButtonVariant variant;
   final TuiButtonSize size;
@@ -204,6 +208,10 @@ class _TuiButtonState extends State<TuiButton> {
     if (!widget.focusable) return button;
     return FocusableActionDetector(
       enabled: enabled,
+      focusNode: widget.focusNode,
+      // No node of its own: an unnamed focusable node around the button is
+      // what a driver or a screen reader would land on instead of it.
+      includeFocusSemantics: false,
       actions: {
         ActivateIntent: CallbackAction<ActivateIntent>(
           onInvoke: (_) {
