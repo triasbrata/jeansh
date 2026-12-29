@@ -35,18 +35,27 @@ Color _shade(ProfileLook look, BuildContext context) => tuiContrasted(
   3,
 );
 
-/// The colour field, the presets, the strength and the grain.
+/// The colour field, the presets, the strength and the grain; without its
+/// [texture], or for [oneColour] alone.
 class TuiLookPanel extends StatelessWidget {
   const TuiLookPanel({
     super.key,
     required this.look,
     required this.onChanged,
     required this.onChangeEnd,
+    this.texture = true,
+    this.oneColour = false,
   });
 
   final ProfileLook look;
   final ValueChanged<ProfileLook> onChanged;
   final ValueChanged<ProfileLook> onChangeEnd;
+
+  /// Whether there is a grain dial.
+  final bool texture;
+
+  /// Only the main dot, and none added or taken away.
+  final bool oneColour;
 
   static const width = 320.0;
 
@@ -70,6 +79,7 @@ class TuiLookPanel extends StatelessWidget {
               look: look,
               onChanged: onChanged,
               onChangeEnd: onChangeEnd,
+              oneColour: oneColour,
             ),
             const SizedBox(height: 16),
             TuiPresetRow(
@@ -88,14 +98,16 @@ class TuiLookPanel extends StatelessWidget {
                     onChangeEnd: (v) => onChangeEnd(look.copyWith(strength: v)),
                   ),
                 ),
-                const SizedBox(width: 12),
-                TuiGrainDial(
-                  semanticLabel: 'Grain',
-                  value: look.grain,
-                  color: shade,
-                  onChanged: (v) => onChanged(look.copyWith(grain: v)),
-                  onChangeEnd: (v) => onChangeEnd(look.copyWith(grain: v)),
-                ),
+                if (texture) ...[
+                  const SizedBox(width: 12),
+                  TuiGrainDial(
+                    semanticLabel: 'Grain',
+                    value: look.grain,
+                    color: shade,
+                    onChanged: (v) => onChanged(look.copyWith(grain: v)),
+                    onChangeEnd: (v) => onChangeEnd(look.copyWith(grain: v)),
+                  ),
+                ],
               ],
             ),
           ],
@@ -191,23 +203,25 @@ class _Held extends StatelessWidget {
 }
 
 /// The colour field: a dot's place is its colour, and − and + take a dot
-/// away or add one.
+/// away or add one. For [oneColour] there is the main dot alone.
 class TuiColourField extends StatelessWidget {
   const TuiColourField({
     super.key,
     required this.look,
     required this.onChanged,
     required this.onChangeEnd,
+    this.oneColour = false,
   });
 
   final ProfileLook look;
   final ValueChanged<ProfileLook> onChanged;
   final ValueChanged<ProfileLook> onChangeEnd;
+  final bool oneColour;
 
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final count = look.dots.length;
+    final count = oneColour ? 1 : look.dots.length;
     final ground = Color.lerp(
       p.isLight ? _white : const Color(0xFF1B1C22),
       Color(look.main.argb),
@@ -236,35 +250,36 @@ class TuiColourField extends StatelessWidget {
                   onChanged: onChanged,
                   onChangeEnd: onChangeEnd,
                 ),
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 8,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    TuiIconButton(
-                      icon: '−',
-                      data: Icons.remove,
-                      tooltip: 'Remove a colour',
-                      size: 32,
-                      onPressed: count > 1
-                          ? () => onChangeEnd(look.remove())
-                          : null,
-                    ),
-                    const SizedBox(width: 8),
-                    TuiIconButton(
-                      icon: '+',
-                      data: Icons.add,
-                      tooltip: 'Add a colour',
-                      size: 32,
-                      onPressed: count < ProfileLook.maxDots
-                          ? () => onChangeEnd(look.add())
-                          : null,
-                    ),
-                  ],
+              if (!oneColour)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 8,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      TuiIconButton(
+                        icon: '−',
+                        data: Icons.remove,
+                        tooltip: 'Remove a colour',
+                        size: 32,
+                        onPressed: count > 1
+                            ? () => onChangeEnd(look.remove())
+                            : null,
+                      ),
+                      const SizedBox(width: 8),
+                      TuiIconButton(
+                        icon: '+',
+                        data: Icons.add,
+                        tooltip: 'Add a colour',
+                        size: 32,
+                        onPressed: count < ProfileLook.maxDots
+                            ? () => onChangeEnd(look.add())
+                            : null,
+                      ),
+                    ],
+                  ),
                 ),
-              ),
             ],
           );
         },

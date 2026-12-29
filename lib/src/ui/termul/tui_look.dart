@@ -61,7 +61,7 @@ LookPaint lookPaint(ProfileLook look, Brightness brightness) {
 
   stops = [for (final stop in stops) readable(stop)];
   // So do two stops with a colour between them that it cannot be read on.
-  while (!_between(stops).every(reads)) {
+  while (!lookBetween(stops).every(reads)) {
     stops = [for (final stop in stops) off(stop)];
   }
 
@@ -77,7 +77,8 @@ LookPaint lookPaint(ProfileLook look, Brightness brightness) {
   );
 }
 
-Iterable<Color> _between(List<Color> stops) sync* {
+/// Points along the gradient between [stops].
+Iterable<Color> lookBetween(List<Color> stops) sync* {
   for (var i = 1; i < stops.length; i++) {
     for (var t = 1; t < 16; t++) {
       yield Color.lerp(stops[i - 1], stops[i], t / 16)!;

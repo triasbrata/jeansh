@@ -424,11 +424,22 @@ class AgentCli {
   /// moved on. Returns the stored copy, with the host's stamp.
   Future<Workspace> put(Workspace ws, {required String ifUpdated}) async {
     final stamped = ws.copyWith(by: device.isEmpty ? ws.by : device);
-    final v = _json(
-      await _run(
-        AgentCommands.wsPut(ws.id, stamped.encode(), ifUpdated: ifUpdated),
-      ),
+    Future<Map<String, dynamic>> send(Workspace w) async => _json(
+      await _run(AgentCommands.wsPut(w.id, w.encode(), ifUpdated: ifUpdated)),
     );
+    Map<String, dynamic> v;
+    try {
+      v = await send(stamped);
+    } on AgentCliException catch (e) {
+      // An agent from before project colours refuses a document that holds
+      // one: that host keeps the workspace without them.
+      if (!e.message.contains('unknown field "colour"')) rethrow;
+      v = await send(
+        stamped.copyWith(
+          projects: [for (final p in stamped.projects) p.withoutColour()],
+        ),
+      );
+    }
     return Workspace.fromJson(v) ??
         (throw const AgentCliException('The host stored something odd.'));
   }
