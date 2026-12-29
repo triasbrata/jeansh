@@ -552,7 +552,7 @@ class _TuiCommandState extends State<TuiCommand> {
             children: [
               Expanded(
                 child: Text(
-                  '⋯ $_below more ${_below == 1 ? 'line' : 'lines'}',
+                  '… $_below more ${_below == 1 ? 'line' : 'lines'}',
                   style: TermulInputs.note(p),
                 ),
               ),

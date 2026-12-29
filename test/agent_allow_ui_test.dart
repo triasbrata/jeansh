@@ -312,7 +312,7 @@ void main() {
       );
       expect(tester.takeException(), isNull);
       expect(tester.getSize(find.byType(TuiAskCard)).height, lessThan(400));
-      expect(find.textContaining(RegExp(r'^⋯ \d+ more lines$')), findsOneWidget);
+      expect(find.textContaining(RegExp(r'^… \d+ more lines$')), findsOneWidget);
       expect(find.text('Show all'), findsOneWidget);
       expect(find.byType(Scrollbar), findsOneWidget);
       // All of it is there to be read, not a cut copy.
