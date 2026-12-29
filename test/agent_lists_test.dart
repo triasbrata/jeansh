@@ -13,6 +13,7 @@ import 'package:sshbox/src/agent/agent_cli.dart';
 import 'package:sshbox/src/agent/agent_files.dart' show fileLinkScheme;
 import 'package:sshbox/src/agent/agent_focus.dart';
 import 'package:sshbox/src/agent/agent_layout.dart';
+import 'package:sshbox/src/agent/message_time.dart';
 import 'package:sshbox/src/agent/sub_message.dart';
 import 'package:sshbox/src/agent/agent_workspaces.dart';
 import 'package:sshbox/src/agent/workspace.dart' show AgentTab;
@@ -22,6 +23,7 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
+import 'package:sshbox/src/ui/agent/peer_view.dart';
 import 'package:sshbox/src/ui/agent/sub_agent_view.dart';
 import 'package:sshbox/src/ui/agent_card.dart';
 import 'package:sshbox/src/ui/git_diff_page.dart';
@@ -683,7 +685,7 @@ void main() {
         for (final title in [
           'Used by this agent (1)',
           'Sub-agents (1)',
-          'Sessions (1)',
+          'Working with (1)',
           'Changed files (1)',
           'Git changes (1)',
         ]) {
@@ -721,8 +723,8 @@ void main() {
       ]) {
         expect(inTab(find.text(text)), findsOneWidget, reason: text);
       }
-      // No sessions, no heading for them.
-      expect(find.textContaining('Sessions ('), findsNothing);
+      // No sessions, no heading for them: nor with a helper that never says.
+      expect(find.textContaining('Working with ('), findsNothing);
 
       h.wire.call('w1', 'Write', {
         'file_path': '/srv/svc/src/new.go',
@@ -780,8 +782,8 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('Sessions stand under the sub-agents, say who needs you, and '
-        'a tap goes to the sidebar agent of that name', (tester) async {
+    testWidgets('Working with stands under the sub-agents, says who needs you, '
+        'and a tap goes to the sidebar agent of that name', (tester) async {
       final h = _Harness();
       final ws = _ws();
       (((ws['projects'] as List).first as Map)['tabs'] as List).add({
@@ -808,17 +810,17 @@ void main() {
         ],
       });
       await _frames(tester);
-      expect(inTab(find.text('Sessions (3)')), findsOneWidget);
+      expect(inTab(find.text('Working with (3)')), findsOneWidget);
       expect(
-        tester.getTopLeft(find.text('Sessions (3)')).dy,
+        tester.getTopLeft(find.text('Working with (3)')).dy,
         greaterThan(tester.getTopLeft(find.text('Sub-agents (0)')).dy),
       );
       expect(
-        tester.getTopLeft(find.text('Sessions (3)')).dy,
+        tester.getTopLeft(find.text('Working with (3)')).dy,
         lessThan(tester.getTopLeft(find.text('Changed files (0)')).dy),
       );
       expect(_in('peer-API', 'needs you'), findsOneWidget);
-      expect(_in('peer-API', 'may I push?'), findsOneWidget);
+      expect(_in('peer-API', 'both · may I push?'), findsOneWidget);
       expect(_in('peer-API', '↗'), findsOneWidget);
       expect(_in('peer-elsewhere', '↗'), findsNothing);
       expect(_in('peer-main', '↗'), findsNothing);
@@ -2300,6 +2302,382 @@ void main() {
       await tester.tap(find.text('Cancel'));
       await _frames(tester);
       expect(h.host.commands.where((c) => c.contains(' stop --ws')), isEmpty);
+      await _end(tester);
+    });
+  });
+
+  group('Working with', () {
+    final now = DateTime(2026, 12, 30, 15, 0);
+    int ms(DateTime t) => t.millisecondsSinceEpoch;
+    setUp(() => messageNow = () => now);
+    tearDown(() => messageNow = DateTime.now);
+
+    Map<String, dynamic> peer(
+      String name,
+      String direction, {
+      DateTime? at,
+      String preview = '',
+      String? uuid,
+    }) => {
+      'name': name,
+      'direction': direction,
+      'count': 1,
+      'last_at': ms(at ?? DateTime(2026, 12, 30, 14, 2)),
+      'last_preview': preview,
+      'uuid': ?uuid,
+    };
+
+    void say(_Harness h, List<Map<String, dynamic>> peers) =>
+        h.wire.ev({'relay': 'peers', 'peers': peers});
+
+    Map<String, dynamic> message(
+      String direction,
+      String text, {
+      String? show,
+      DateTime? at,
+    }) => {
+      'direction': direction,
+      'text': text,
+      'at': ms(at ?? DateTime(2026, 12, 30, 14, 2)),
+      'show': ?show,
+    };
+
+    /// Two sessions, and `reviewer`, which is not an agent of Wren's, with
+    /// what was said to it.
+    Future<_Harness> start(
+      WidgetTester tester, {
+      List<Map<String, dynamic>>? messages,
+    }) async {
+      final h = _Harness();
+      h.host.states['blur/svc-main'] = 'running';
+      h.host.peerMessages!['reviewer'] = {
+        'messages':
+            messages ??
+            [
+              message(
+                'out',
+                'please review',
+                show: 'u-sent',
+                at: DateTime(2026, 12, 29, 9, 15),
+              ),
+              message('in', 'first line\n\nsecond line', show: 'gone'),
+            ],
+        'more': false,
+      };
+      await _pumpCard(tester, h);
+      h.wire.ev({
+        'type': 'assistant',
+        'uuid': 'u-sent',
+        'message': {
+          'content': [
+            {'type': 'text', 'text': 'I asked the reviewer.'},
+          ],
+        },
+      });
+      say(h, [peer('reviewer', 'both', preview: 'ok', uuid: 'u9')]);
+      await _frames(tester);
+      return h;
+    }
+
+    int reads(_Harness h) =>
+        h.host.commands.where((c) => c.contains(' peermessages ')).length;
+
+    Finder inView(Finder matching) =>
+        find.descendant(of: find.byType(PeerView), matching: matching);
+
+    testWidgets('a row says which way messages went and when, marks an ended '
+        'agent, and a long name fits', (tester) async {
+      final h = _Harness();
+      final ws = _ws();
+      (((ws['projects'] as List).first as Map)['tabs'] as List).add({
+        'id': 'svc-old',
+        'name': 'old',
+        'session': 's3',
+      });
+      h.host.files['blur'] = ws;
+      h.host.states['blur/svc-old'] = 'exited';
+      await _pumpCard(tester, h);
+      // As long as a name is kept.
+      final long = 'a-very-long-session-name-${'x' * 70}';
+      say(h, [
+        peer('old', 'in'),
+        peer('yesterday', 'out', at: DateTime(2026, 12, 29, 9, 15)),
+        peer(long, 'both', at: DateTime(2026, 12, 14, 8, 5), preview: 'on it'),
+      ]);
+      await _frames(tester);
+      expect(tester.takeException(), isNull);
+      expect(_in('peer-old', 'ended'), findsOneWidget);
+      expect(_in('peer-old', 'received · 14:02'), findsOneWidget);
+      expect(_in('peer-yesterday', 'sent · Yesterday 09:15'), findsOneWidget);
+      expect(_in('peer-yesterday', 'not in Wren'), findsOneWidget);
+      expect(
+        _in('peer-$long', 'both · Mon, 14 Dec 08:05 · on it'),
+        findsOneWidget,
+      );
+      // As the host orders them, newest first.
+      expect(
+        tester.getTopLeft(_k('peer-old')).dy,
+        lessThan(tester.getTopLeft(_k('peer-yesterday')).dy),
+      );
+
+      await tester.tap(find.text('Working with (3)'));
+      await _frames(tester);
+      expect(_k('peer-old'), findsNothing);
+      expect(h.panes.shut, contains('Working with'));
+      await _end(tester);
+    });
+
+    testWidgets('one of Wren’s opens in another workspace too', (tester) async {
+      final h = _Harness();
+      h.host.files['api'] = {
+        'v': 2,
+        'id': 'api',
+        'name': 'api',
+        'projects': [
+          {
+            'id': 'gw',
+            'name': 'gw',
+            'path': '/srv/gw',
+            'tabs': [
+              {'id': 'gw-main', 'name': 'gateway', 'session': 's9'},
+            ],
+          },
+        ],
+        'updated': 'u0',
+        'by': 'x',
+      };
+      await _pumpCard(tester, h);
+      say(h, [peer('gateway', 'out')]);
+      await _frames(tester);
+      await tester.tap(_k('peer-gateway'));
+      await tester.pumpAndSettle();
+      final state = tester.state(find.byType(AgentWorkspaceView)) as dynamic;
+      expect(state.selectedForTest, 'api/gw-main');
+      expect(find.byType(PeerView), findsNothing);
+      expect(reads(h), 0);
+      await _end(tester);
+    });
+
+    testWidgets('another session opens its messages in the conversation’s '
+        'place, read only then, and Back keeps what was typed and where it '
+        'was scrolled to', (tester) async {
+      final h = await start(tester);
+      for (var i = 0; i < 30; i++) {
+        h.wire.say('line $i');
+      }
+      await _frames(tester, 8);
+      await tester.enterText(
+        find.byType(TextField).hitTestable(),
+        'half typed',
+      );
+      final scroll = tester.state<ScrollableState>(
+        find
+            .descendant(
+              of: _k('conversation'),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      scroll.position.jumpTo(scroll.position.maxScrollExtent / 2);
+      await _frames(tester);
+      final kept = scroll.position.pixels;
+      // Not read with the list.
+      expect(reads(h), 0);
+
+      await tester.tap(_k('peer-reviewer'));
+      await _frames(tester, 8);
+      expect(reads(h), 1);
+      expect(
+        h.host.commands.last,
+        contains(
+          "peermessages --ws 'blur' --tab 'svc-main' --of 'u9' "
+          "--name 'reviewer'",
+        ),
+      );
+      expect(inView(find.text('reviewer')), findsOneWidget);
+      expect(inView(find.text('Not in Wren')), findsOneWidget);
+      // Read only: nothing to write in.
+      expect(find.byType(TextField).hitTestable(), findsNothing);
+      // Oldest first, each whole, with its direction and time.
+      expect(inView(find.text('Sent · Yesterday 09:15')), findsOneWidget);
+      expect(inView(find.text('Received · 14:02')), findsOneWidget);
+      expect(inView(find.textContaining('second line')), findsOneWidget);
+      expect(
+        tester.getTopLeft(_k('peer-message-0')).dy,
+        lessThan(tester.getTopLeft(_k('peer-message-1')).dy),
+      );
+
+      // A key pressed here is not typed into the conversation under it.
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyZ, character: 'z');
+      await tester.tap(_k('peer-back'));
+      await _frames(tester, 8);
+      expect(find.byType(PeerView), findsNothing);
+      expect(
+        tester
+            .widget<TextField>(find.byType(TextField).hitTestable())
+            .controller!
+            .text,
+        'half typed',
+      );
+      expect(scroll.position.pixels, kept);
+      await _end(tester);
+    });
+
+    testWidgets('Esc goes back, and stops no turn on the way', (tester) async {
+      final h = await start(tester);
+      h.wire.ev({'type': 'system', 'subtype': 'init'});
+      await _frames(tester);
+      await tester.tap(_k('peer-reviewer'));
+      await _frames(tester, 8);
+      final written = h.wire.written.length;
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _frames(tester, 8);
+      expect(find.byType(PeerView), findsNothing);
+      expect(h.wire.written.skip(written).join(), isNot(contains('interrupt')));
+      // The next Esc is the conversation's again.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _frames(tester);
+      expect(h.wire.written.skip(written).join(), contains('interrupt'));
+      await _end(tester);
+    });
+
+    testWidgets('opens at the newest, and reads again when the agent says of '
+        'a new message', (tester) async {
+      final h = await start(
+        tester,
+        messages: [for (var i = 0; i < 60; i++) message('in', 'note $i')],
+      );
+      await tester.tap(_k('peer-reviewer'));
+      await _frames(tester, 8);
+      expect(inView(find.textContaining('note 59')), findsOneWidget);
+      expect(inView(find.textContaining('note 0')), findsNothing);
+      await _frames(tester, 20);
+      expect(reads(h), 1);
+
+      h.host.peerMessages!['reviewer'] = {
+        'messages': [message('in', 'fresh word')],
+        'more': true,
+      };
+      say(h, [peer('reviewer', 'in', uuid: 'u10')]);
+      await _frames(tester, 8);
+      expect(reads(h), 2);
+      expect(inView(find.textContaining('fresh word')), findsOneWidget);
+      expect(
+        inView(find.text('Earlier messages are not shown.')),
+        findsOneWidget,
+      );
+      await _end(tester);
+    });
+
+    testWidgets('Show in conversation goes to the message’s place, and says so '
+        'where it has none', (tester) async {
+      final h = await start(tester);
+      await tester.tap(_k('peer-reviewer'));
+      await _frames(tester, 8);
+      await tester.tap(_k('peer-show-1'));
+      await _frames(tester, 8);
+      expect(shownToasts, contains('That message is not in the conversation.'));
+      expect(find.byType(PeerView), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+
+      for (var i = 0; i < 40; i++) {
+        h.wire.say('later $i');
+      }
+      await _frames(tester, 8);
+      await tester.tap(_k('peer-show-0'));
+      await _frames(tester, 30);
+      expect(find.byType(PeerView), findsNothing);
+      expect(
+        find.textContaining('I asked the reviewer.').hitTestable(),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(seconds: 3));
+      await _end(tester);
+    });
+
+    testWidgets('a helper without the command says so, with a way to try '
+        'again', (tester) async {
+      final h = await start(tester);
+      h.host.peerMessages = null;
+      await tester.tap(_k('peer-reviewer'));
+      await _frames(tester, 8);
+      expect(
+        inView(find.textContaining('The helper on the host is older')),
+        findsOneWidget,
+      );
+      h.host.peerMessages = {
+        'reviewer': {
+          'messages': [message('in', 'here now')],
+        },
+      };
+      await tester.tap(_k('peer-retry'));
+      await _frames(tester, 8);
+      expect(inView(find.textContaining('here now')), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('both rows work by keyboard and are buttons to a screen '
+        'reader', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final h = await start(tester);
+      expect(
+        tester.getSemantics(
+          find.descendant(
+            of: _k('peer-reviewer'),
+            matching: find.byType(InkWell),
+          ),
+        ),
+        isSemantics(isButton: true, hasTapAction: true, isFocusable: true),
+      );
+      Focus.of(tester.element(_in('peer-reviewer', 'reviewer'))).requestFocus();
+      await _frames(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await _frames(tester, 8);
+      expect(find.byType(PeerView), findsOneWidget);
+      // The keys went with it: Esc is heard there at once.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _frames(tester, 8);
+      expect(find.byType(PeerView), findsNothing);
+      semantics.dispose();
+      await _end(tester);
+    });
+
+    testWidgets('on a phone it is a screen of its own, and Show in '
+        'conversation closes it and Details', (tester) async {
+      final h = _Harness();
+      h.host.states['blur/svc-main'] = 'running';
+      h.host.peerMessages!['reviewer'] = {
+        'messages': [message('out', 'please review', show: 'u-sent')],
+      };
+      await _pump(tester, h, size: const Size(400, 800));
+      h.wire.ev({
+        'type': 'assistant',
+        'uuid': 'u-sent',
+        'message': {
+          'content': [
+            {'type': 'text', 'text': 'I asked the reviewer.'},
+          ],
+        },
+      });
+      say(h, [peer('reviewer', 'out', uuid: 'u9')]);
+      await _frames(tester);
+      await tester.tap(_k('agent-details-button'));
+      await _frames(tester, 12);
+      await _pick(tester, _k('peer-reviewer'));
+      await _frames(tester, 12);
+      expect(inView(find.textContaining('please review')), findsOneWidget);
+      await tester.tap(_k('peer-back'));
+      await _frames(tester, 12);
+      expect(find.byType(PeerView), findsNothing);
+      expect(_k('agent-details'), findsOneWidget);
+
+      await _pick(tester, _k('peer-reviewer'));
+      await _frames(tester, 12);
+      await tester.tap(_k('peer-show-0'));
+      await _frames(tester, 30);
+      expect(find.byType(PeerView), findsNothing);
+      expect(_k('agent-details'), findsNothing);
+      await tester.pump(const Duration(seconds: 3));
       await _end(tester);
     });
   });

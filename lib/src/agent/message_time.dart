@@ -92,3 +92,12 @@ DateTime? parseStamp(Object? value) =>
 
 /// The clock the conversation reads "now" from; a test sets it.
 DateTime Function() messageNow = DateTime.now;
+
+/// `14:02`, `Yesterday 14:02`, `Mon, 14 Dec 14:02`: a time said once, which
+/// does not age while it stands.
+String shortWhen(DateTime at, DateTime now) {
+  final t = at.toLocal();
+  final clock = '${_two(t.hour)}:${_two(t.minute)}';
+  final day = dayLabel(at, now);
+  return day == 'Today' ? clock : '$day $clock';
+}

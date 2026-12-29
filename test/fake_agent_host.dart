@@ -12,6 +12,11 @@ class FakeAgentHost {
 
   /// What `jobs tail` prints.
   String jobOutput = '';
+
+  /// What `peermessages` answers, by the session's name; a missing one has no
+  /// messages. Null stands for a helper without the command, which prints
+  /// nothing.
+  Map<String, Map<String, dynamic>>? peerMessages = {};
   final Map<String, String> states = {};
   int _stamp = 0;
   int _sessions = 0;
@@ -83,6 +88,15 @@ class FakeAgentHost {
     commands.add(command);
     if (command.contains(' jobs stop ')) return jsonEncode({'stopped': true});
     if (command.contains(' jobs tail ')) return jobOutput;
+    final asked = RegExp(r"peermessages --ws '.*' --name '([^']*)'$")
+        .firstMatch(command);
+    if (asked != null) {
+      final answers = peerMessages;
+      if (answers == null) return '';
+      return jsonEncode(
+        answers[asked.group(1)] ?? {'messages': [], 'more': false},
+      );
+    }
     final put = RegExp(
       r"^printf %s '(.*)' \| \S+ ws put '([^']+)'(?: --if-updated '([^']*)')?$",
       dotAll: true,

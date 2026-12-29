@@ -1,0 +1,285 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../../agent/agent_chat.dart';
+import '../../agent/agent_cli.dart' show AgentCliException;
+import '../../agent/agent_peers.dart';
+import '../../agent/message_time.dart';
+import '../../chat/claude_chat.dart' show ChatSaid;
+import '../chat_page.dart' show drawAgentEntry;
+import '../copy_on_select.dart';
+import '../tui.dart';
+import 'agent_composer.dart' show agentColumnWidth;
+
+/// What an agent and a session that Wren does not run said to each other,
+/// oldest first and shown at the newest, each message whole. Read only: there
+/// is no box to write in. Back, or Esc, goes to the conversation it took the
+/// place of.
+class PeerView extends StatefulWidget {
+  const PeerView({
+    super.key,
+    required this.chat,
+    required this.name,
+    required this.load,
+    required this.onBack,
+    required this.onShow,
+    required this.onTapLink,
+  });
+
+  /// The agent's conversation, whose word of a new message reads them again.
+  final AgentChat chat;
+
+  /// The session's name, as its row has it.
+  final String name;
+
+  /// Reads the messages from the host.
+  final Future<PeerMessages> Function() load;
+  final VoidCallback onBack;
+
+  /// Goes to where the conversation shows the message of a transcript line.
+  final void Function(String uuid) onShow;
+  final void Function(String text, String? href, String title) onTapLink;
+
+  @override
+  State<PeerView> createState() => _PeerViewState();
+}
+
+class _PeerViewState extends State<PeerView> {
+  final _focus = FocusNode(debugLabel: 'session messages', skipTraversal: true);
+  PeerMessages? _messages;
+  String? _error;
+
+  /// The list of sessions there was when the messages were last asked for.
+  List<AgentPeer>? _askedFor;
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.chat.addListener(_changed);
+    unawaited(_load());
+    // Esc is heard here once the conversation under this gave up the keys.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focus.requestFocus();
+    });
+  }
+
+  @override
+  void didUpdateWidget(PeerView old) {
+    super.didUpdateWidget(old);
+    if (old.chat != widget.chat) {
+      old.chat.removeListener(_changed);
+      widget.chat.addListener(_changed);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.chat.removeListener(_changed);
+    _focus.dispose();
+    super.dispose();
+  }
+
+  /// The agent's own events say when there is something new: no timer.
+  void _changed() {
+    if (!identical(widget.chat.peers, _askedFor)) unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    // One read at a time; what came meanwhile is read when it ends.
+    if (_loading) return;
+    _loading = true;
+    final asked = _askedFor = widget.chat.peers;
+    try {
+      final messages = await widget.load();
+      if (!mounted) return;
+      setState(() {
+        _messages = messages;
+        _error = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error =
+            e is AgentCliException && e.code == AgentCliException.helperTooOld
+            ? 'The helper on the host is older, and cannot read these '
+                  'messages.'
+            : 'Not read: $e';
+      });
+    } finally {
+      _loading = false;
+    }
+    if (mounted && !identical(widget.chat.peers, asked)) unawaited(_load());
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.escape) {
+      return KeyEventResult.ignored;
+    }
+    widget.onBack();
+    return KeyEventResult.handled;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return Focus(
+      focusNode: _focus,
+      onKeyEvent: _onKey,
+      child: ColoredBox(
+        color: p.bg,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TuiAppBar(
+              toolbarHeight: 44,
+              automaticallyImplyLeading: false,
+              titleSpacing: 8,
+              leading: TuiButton(
+                key: const ValueKey('peer-back'),
+                label: 'Back',
+                leading: Icon(Icons.arrow_back, size: 14, color: p.muted),
+                variant: TuiButtonVariant.ghost,
+                size: TuiButtonSize.small,
+                focusable: true,
+                logName: 'Agent session back',
+                onPressed: widget.onBack,
+              ),
+              title: Row(
+                children: [
+                  Flexible(
+                    child: Semantics(
+                      header: true,
+                      child: TuiText(
+                        widget.name,
+                        bold: true,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  const TuiBadge(label: 'Not in Wren'),
+                ],
+              ),
+            ),
+            Expanded(
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: agentColumnWidth),
+                  child: _body(),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _body() {
+    final messages = _messages;
+    final error = _error;
+    if (messages == null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: TuiText(error ?? 'Reading…', tone: TuiTextTone.muted),
+            ),
+            if (error != null)
+              TuiButton(
+                key: const ValueKey('peer-retry'),
+                label: 'Try again',
+                variant: TuiButtonVariant.link,
+                focusable: true,
+                logName: 'Agent session read again',
+                onPressed: () => unawaited(_load()),
+              ),
+          ],
+        ),
+      );
+    }
+    final list = messages.list;
+    if (list.isEmpty) {
+      return const Center(
+        child: TuiText('No messages to show.', tone: TuiTextTone.muted),
+      );
+    }
+    // What was read stays on show where reading again failed.
+    final notes = [
+      ?error,
+      if (messages.more) 'Earlier messages are not shown.',
+    ];
+    return CopyOnSelect(
+      child: SelectionArea(
+        // Laid out from the end, so it opens at the newest.
+        child: ListView.builder(
+          key: const ValueKey('peer-messages'),
+          reverse: true,
+          padding: const EdgeInsets.all(12),
+          itemCount: list.length + notes.length,
+          itemBuilder: (context, i) => i < list.length
+              ? _message(list.length - 1 - i, list[list.length - 1 - i])
+              : Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: TuiText(
+                    notes[i - list.length],
+                    size: 11,
+                    tone: TuiTextTone.dim,
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+
+  Widget _message(int index, PeerMessage m) {
+    final at = m.at;
+    final said = [
+      m.incoming ? 'Received' : 'Sent',
+      if (at != null) shortWhen(at, messageNow()),
+    ].join(' · ');
+    return Padding(
+      key: ValueKey('peer-message-$index'),
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            mainAxisAlignment: m.incoming
+                ? MainAxisAlignment.start
+                : MainAxisAlignment.end,
+            children: [
+              Flexible(child: TuiText(said, size: 11, tone: TuiTextTone.muted)),
+              if (m.show case final uuid?) ...[
+                const SizedBox(width: 8),
+                TuiButton(
+                  key: ValueKey('peer-show-$index'),
+                  label: 'Show in conversation',
+                  variant: TuiButtonVariant.link,
+                  size: TuiButtonSize.small,
+                  focusable: true,
+                  logName: 'Agent session show in conversation',
+                  onPressed: () => widget.onShow(uuid),
+                ),
+              ],
+            ],
+          ),
+          // As a sub-agent's view draws them: what was sent in a bubble, what
+          // came back as an answer.
+          drawAgentEntry(
+            ChatSaid(m.text, mine: !m.incoming),
+            onTapLink: widget.onTapLink,
+          ),
+        ],
+      ),
+    );
+  }
+}

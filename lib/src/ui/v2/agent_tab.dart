@@ -11,7 +11,9 @@ import 'package:flutter/material.dart';
 import '../../agent/agent_background.dart' show SubAgentState;
 import '../../agent/agent_files.dart';
 import '../../agent/agent_git.dart';
+import '../../agent/agent_peers.dart';
 import '../../agent/agent_working.dart';
+import '../../agent/message_time.dart';
 import '../right_click.dart';
 import '../termul/components.dart';
 import '../termul/termul_palette.dart';
@@ -32,6 +34,7 @@ class AgentPane {
     required this.onOpenSub,
     required this.onStop,
     required this.onOpenAgent,
+    required this.onOpenPeer,
     required this.onDiff,
     required this.onOpen,
     this.onOpenInGit,
@@ -39,7 +42,7 @@ class AgentPane {
 
   final List<PanelSubAgent> subAgents;
 
-  /// The sessions the agent talks with.
+  /// The sessions the agent talks with, newest first.
   final List<PanelPeer> peers;
   final List<ChangedFile> changed;
 
@@ -56,6 +59,9 @@ class AgentPane {
 
   /// Goes to a session that is one of the sidebar's agents.
   final void Function(AgentRef agent) onOpenAgent;
+
+  /// Shows the messages with a session that is not one of them.
+  final void Function(AgentPeer peer) onOpenPeer;
 
   /// The agent's own edits to a changed file, as a diff.
   final void Function(ChangedFile file) onDiff;
@@ -283,7 +289,7 @@ class AgentUsedSection extends StatelessWidget {
   );
 }
 
-/// Sub-agents, the sessions under them, and Changed files, each folding.
+/// Sub-agents, Working with and Changed files, each folding.
 class AgentTabBody extends StatefulWidget {
   const AgentTabBody({
     super.key,
@@ -324,7 +330,7 @@ class _AgentTabBodyState extends State<AgentTabBody> {
       ),
       if (pane.peers.isNotEmpty)
         _Section(
-          name: 'Sessions',
+          name: 'Working with',
           count: pane.peers.length,
           shut: widget.shut,
           rows: [
@@ -358,28 +364,44 @@ class _AgentTabBodyState extends State<AgentTabBody> {
 
   Widget _peer(PanelPeer s, {required bool keyed}) {
     final agent = s.agent;
-    final line = s.peer.lastPreview;
+    final at = s.peer.lastAt;
+    // Which way, when, and the newest message's start.
+    final line = [
+      switch (s.peer.direction) {
+        PeerDirection.incoming => 'received',
+        PeerDirection.outgoing => 'sent',
+        PeerDirection.both => 'both',
+      },
+      if (at != null) shortWhen(at, messageNow()),
+      if (s.peer.lastPreview.isNotEmpty) s.peer.lastPreview,
+    ].join(' · ');
     return SidebarRow(
       key: keyed ? ValueKey('peer-${s.peer.name}') : null,
       label: s.peer.name,
       icon: Icons.forum_outlined,
-      detail: s.status.isEmpty ? null : s.status,
-      detailDot: s.status.isEmpty ? null : (s.needsYou ? _p.yellow : _p.dim),
-      subtitle: line.isEmpty
+      detail: agent == null ? 'not in Wren' : s.status,
+      detailDot: agent == null
           ? null
-          : TuiText(
-              line,
-              size: 11,
-              tone: TuiTextTone.muted,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-      // Only one of the sidebar's agents can be gone to.
+          : s.needsYou
+          ? _p.yellow
+          : s.status == 'working'
+          ? _p.green
+          : _p.dim,
+      subtitle: TuiText(
+        line,
+        size: 11,
+        tone: TuiTextTone.muted,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      // One of the sidebar's agents is gone to; another's messages are shown.
       mark: agent == null ? null : '↗',
       markLabel: agent == null ? null : 'opens the agent',
       logName: 'Agent session',
       touch: widget.touch,
-      onTap: agent == null ? null : () => widget.pane.onOpenAgent(agent),
+      onTap: () => agent == null
+          ? widget.pane.onOpenPeer(s.peer)
+          : widget.pane.onOpenAgent(agent),
     );
   }
 

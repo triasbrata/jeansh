@@ -57,6 +57,7 @@ import '../../agent/agent_import.dart';
 import 'agent_import.dart';
 import 'agent_launcher.dart';
 import 'agent_palette.dart';
+import 'peer_view.dart';
 import 'process_view.dart';
 import 'schedules_view.dart';
 import 'sub_agent_view.dart';
@@ -307,6 +308,10 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   final Map<String, List<String>> _tails = {};
   String? _revealKey;
   String? _revealUuid;
+
+  /// The session whose messages stand in an agent's conversation's place, by
+  /// `workspace/tab`.
+  final _peerOpen = <String, AgentPeer>{};
   Timer? _poll;
 
   bool _paletteOpen = false;
@@ -444,6 +449,15 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       onOpenAgent: (other) {
         close();
         _openAgent(other);
+      },
+      onOpenPeer: (peer) {
+        if (chat == null) return;
+        if (!_inCard) {
+          _openPeerScreen(chat, wsId, tabId, peer);
+          return;
+        }
+        close();
+        _showPeer(wsId, tabId, peer);
       },
       onDiff: (file) {
         under();
@@ -833,8 +847,128 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     return PanelPeer(
       peer: peer,
       agent: ref,
-      status: asking ? 'needs you' : _word(status),
+      status: asking
+          ? 'needs you'
+          : status == AgentTabStatus.exited
+          ? 'ended'
+          : _word(status),
       needsYou: asking,
+    );
+  }
+
+  Widget _peerView(
+    AgentChat chat,
+    String wsId,
+    String tabId,
+    AgentPeer peer, {
+    required VoidCallback onBack,
+    required void Function(String uuid) onShow,
+  }) => PeerView(
+    key: ValueKey('peer-view-$wsId/$tabId/${peer.uuid}/${peer.name}'),
+    chat: chat,
+    name: peer.name,
+    load: () =>
+        _ws.cli.peerMessages(wsId, tabId, of: peer.uuid ?? '', name: peer.name),
+    onBack: onBack,
+    onShow: onShow,
+    onTapLink: (text, href, title) {
+      final file = parseFileLink(href);
+      if (file == null) return _subLink(text, href, title);
+      unawaited(_openFrom(wsId, tabId, file.path, line: file.line));
+    },
+  );
+
+  /// The messages with [peer] in the place of the agent's conversation, in its
+  /// own tab. The conversation stays as it is under them.
+  void _showPeer(String wsId, String tabId, AgentPeer peer) {
+    _openAgent((ws: wsId, tab: tabId));
+    widget.onOpenSubTab?.call(wsId, tabId, const [], _agentName(wsId, tabId));
+    // A terminal filling the view would hide them.
+    if (agentLayout.terminal == AgentTerminalSize.maximized) {
+      unawaited(agentLayout.setTerminal(AgentTerminalSize.normal));
+    }
+    setState(() => _peerOpen['$wsId/$tabId'] = peer);
+  }
+
+  /// Whether the conversation can go to the line [uuid], reading it if it must.
+  Future<bool> _canShow(AgentChat chat, String uuid) async {
+    final shown = await chat.reveal(uuid);
+    if (!shown && mounted) {
+      showToast(context, 'That message is not in the conversation.');
+    }
+    return shown && mounted;
+  }
+
+  /// The same on a phone, a screen of its own, as a sub-agent's is.
+  void _openPeerScreen(
+    AgentChat chat,
+    String wsId,
+    String tabId,
+    AgentPeer peer,
+  ) => unawaited(
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (screen) => Scaffold(
+          body: SafeArea(
+            top: false,
+            child: _peerView(
+              chat,
+              wsId,
+              tabId,
+              peer,
+              onBack: () => Navigator.of(screen).pop(),
+              onShow: (uuid) async {
+                // Down to the agent's screen, past the Details it came from.
+                final own = ModalRoute.of(context);
+                if (!await _canShow(chat, uuid)) return;
+                if (screen.mounted) {
+                  Navigator.of(screen).popUntil((r) => r == own);
+                }
+                setState(() {
+                  _phoneTerminal = false;
+                  _revealKey = '$wsId/$tabId';
+                  _revealUuid = uuid;
+                });
+              },
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  /// [conversation], or over it the messages with a session, the conversation
+  /// kept with what was typed and where it was scrolled to.
+  Widget _withPeer(String wsId, String tabId, Widget conversation) {
+    final key = '$wsId/$tabId';
+    final peer = _peerOpen[key];
+    final chat = _chats[key];
+    final open = peer != null && chat != null;
+    return IndexedStack(
+      index: open ? 1 : 0,
+      sizing: StackFit.expand,
+      children: [
+        TickerMode(
+          enabled: !open,
+          child: ExcludeFocus(excluding: open, child: conversation),
+        ),
+        if (open)
+          _peerView(
+            chat,
+            wsId,
+            tabId,
+            peer,
+            onBack: () => setState(() => _peerOpen.remove(key)),
+            onShow: (uuid) async {
+              if (!await _canShow(chat, uuid)) return;
+              setState(() {
+                _peerOpen.remove(key);
+                _revealKey = key;
+                _revealUuid = uuid;
+              });
+            },
+          ),
+      ],
     );
   }
 
@@ -2378,6 +2512,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
     setState(() {
       _phoneTerminal = false;
+      _peerOpen.remove('$wsId/$tabId');
       _revealKey = '$wsId/$tabId';
       _revealUuid = uuid;
     });
@@ -2613,6 +2748,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       return;
     }
     final key = '$wsId/$tabId';
+    // What is gone to lies in the conversation.
+    _peerOpen.remove(key);
     _noWake.add(key);
     _revealKey = uuid == null ? null : key;
     _revealUuid = uuid;
@@ -3144,7 +3281,10 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           );
     // A window's tab has no header to hold a button, so it lies on the
     // conversation.
-    final content = _phone(context) ? agentView : _withFilesButton(agentView);
+    final covered = sel == null
+        ? agentView
+        : _withPeer(ws.id, sel.tab.id, agentView);
+    final content = _phone(context) ? covered : _withFilesButton(covered);
     final wide = _wide(context);
     // A project with no agent has its terminals too.
     final docked = sel?.project ?? _ws.selectedProject;
