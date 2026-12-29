@@ -159,7 +159,10 @@ void main() {
     await _press(tester, LogicalKeyboardKey.keyH);
     expect(_lit(tester), ['High']);
     await tester.pump(TuiMenuList.typeAhead);
+    await _press(tester, LogicalKeyboardKey.home);
+    // Two letters in one go are one word: m alone is Medium, ma is Max.
     await _press(tester, LogicalKeyboardKey.keyM);
+    expect(_lit(tester), ['Medium']);
     await _press(tester, LogicalKeyboardKey.keyA);
     expect(_lit(tester), ['Max']);
     await _press(tester, LogicalKeyboardKey.enter);
