@@ -297,6 +297,37 @@ void main() {
       expect((got! as LaunchNew).projectId, 'ops');
     });
 
+    testWidgets('New terminal and Open database are offered for their names, '
+        'above the agent the words would start', (tester) async {
+      await open(tester, openers: true);
+      Finder row(int i, String text) => find.descendant(
+        of: _key('launcher-row-$i'),
+        matching: find.textContaining(text),
+      );
+      for (final (typed, name) in const [
+        ('term', 'New terminal'),
+        ('new ter', 'New terminal'),
+        ('data', 'Open database'),
+        ('DATA', 'Open database'),
+      ]) {
+        await type(tester, typed);
+        expect(row(0, name), findsOneWidget, reason: typed);
+        expect(row(1, 'New agent · $typed'), findsOneWidget, reason: typed);
+      }
+      await type(tester, 'term');
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(got, isA<LaunchTerminal>());
+    });
+
+    for (final typed in const ['erm', 'open a terminal']) {
+      testWidgets('"$typed" asks for no terminal or database', (tester) async {
+        await open(tester, openers: true);
+        await type(tester, typed);
+        expect(find.text('New terminal'), findsNothing);
+        expect(find.text('Open database'), findsNothing);
+      });
+    }
+
     testWidgets('Open database asks for one', (tester) async {
       await open(tester, openers: true, size: const Size(400, 800));
       expect(tester.takeException(), isNull, reason: 'a phone\'s rows fit');

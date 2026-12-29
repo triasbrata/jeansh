@@ -1973,7 +1973,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       title: 'Remove project',
       message: 'Remove ${p.name}?',
       detail:
-          'Its agents are stopped. The folder and its files stay.'
+          'Its agents are stopped. Its terminals stay open, without a '
+          'project. The folder and its files stay.'
           '${_jobsNote(w.id, p.tabs)}',
       confirmLabel: 'Remove',
       cancelLabel: 'Keep it',

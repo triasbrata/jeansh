@@ -92,12 +92,22 @@ _terminals(String out, String ws) sync* {
 }
 
 /// The terminal tabs listed under [ws]'s [project] ('' for those of no
-/// project) in [out], by number.
-List<TerminalTab> parseTerminalList(String out, String ws, String project) => [
+/// project) in [out], by number. With [known], the workspace's projects, those
+/// of no project take in what is listed under one that is gone.
+List<TerminalTab> parseTerminalList(
+  String out,
+  String ws,
+  String project, {
+  Set<String>? known,
+}) => [
   for (final t in _terminals(out, ws))
-    if (t.at == project)
+    if (t.at == project ||
+        (project.isEmpty && known != null && !known.contains(t.at)))
       TerminalTab(
-        t.moved ? -(t.session.hashCode & 0x3fffffff) - 1 : t.number,
+        // One named for another project may have a number taken here.
+        t.session.split('_')[2] == project
+            ? t.number
+            : -(t.session.hashCode & 0x3fffffff) - 1,
         t.session,
         t.title,
         number: t.number,
@@ -260,6 +270,10 @@ class AgentTerminals extends ChangeNotifier {
   /// [movedTerminals].
   void Function(Map<String, String> moved)? onMoved;
 
+  /// The workspace's projects, archived ones too, for the list of no project:
+  /// see [parseTerminalList]. Null while they are not known.
+  Set<String>? Function()? known;
+
   /// The highest number a session of this project's name has.
   int _highest = 0;
 
@@ -295,7 +309,9 @@ class AgentTerminals extends ChangeNotifier {
     try {
       final out = await _run(terminalListCommand());
       if (_disposed) return;
-      _tabs = _withPlain(parseTerminalList(out, ws, project));
+      _tabs = _withPlain(
+        parseTerminalList(out, ws, project, known: known?.call()),
+      );
       _highest = highestTerminalNumber(out, ws, project);
       onMoved?.call(movedTerminals(out, ws));
       if (_tabs.isNotEmpty) _notMade = null;
@@ -407,7 +423,8 @@ class AgentTerminals extends ChangeNotifier {
     return true;
   }
 
-  Future<void> rename(TerminalTab tab, String title) async {
+  /// False where the host would not.
+  Future<bool> rename(TerminalTab tab, String title) async {
     if (memory || tab.shell.isNotEmpty) {
       final i = _plain.indexWhere((t) => t.n == tab.n);
       if (i >= 0) {
@@ -431,10 +448,12 @@ class AgentTerminals extends ChangeNotifier {
                 )
               : t,
       ];
-      return _tell();
+      _tell();
+      return true;
     }
-    await _run(terminalRenameCommand(tab.session, title.trim()));
+    final out = await _run(terminalRenameCommand(tab.session, title.trim()));
     await refresh();
+    return out.trim().split('\n').last.trim() == 'ok';
   }
 
   /// A tmux session is asked what runs in it; a shell of this window's own is

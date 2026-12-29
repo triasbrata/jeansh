@@ -1867,7 +1867,9 @@ typedef ShellTab = ({
   /// What the sidebar puts a tab with its project by, and calls it there:
   /// a word for its kind (none for the app's own pages), the file, folder or
   /// database file it is about, the tmux session it is or was opened beside,
-  /// and the agent it shows.
+  /// and the agent it shows. [file] is a file tab's name without the
+  /// machine's in front, where the user gave it no title.
+  String? file,
   String? what,
   String? folder,
   String? tmux,
@@ -1911,6 +1913,11 @@ List<ShellTab> shellTabs(SessionManager sessions) {
         lost: _lost(tab),
         hostId: tab.session.host.id,
         path: tab.kind == TabKind.file ? tab.path : null,
+        file:
+            tab.kind == TabKind.file &&
+                sessions.tabTitles[_TabsShellState._stableKey(tab)] == null
+            ? RemotePath.basename(tab.path!)
+            : null,
         what: switch (tab.kind) {
           TabKind.terminal => 'Terminal',
           TabKind.chat => 'Claude',
@@ -1953,6 +1960,7 @@ List<ShellTab> shellTabs(SessionManager sessions) {
         lost: false,
         hostId: tab.db.direct ? null : tab.db.hostId,
         path: null,
+        file: null,
         what: tab.db.kind.label,
         // A SQLite database is a file, which may lie in a project.
         folder: tab.db.kind == DbKind.sqlite && !tab.db.direct
@@ -1975,6 +1983,7 @@ List<ShellTab> shellTabs(SessionManager sessions) {
         lost: false,
         hostId: tab.hostId,
         path: null,
+        file: null,
         what: 'Agent',
         folder: null,
         tmux: null,
@@ -1994,6 +2003,7 @@ List<ShellTab> shellTabs(SessionManager sessions) {
         lost: false,
         hostId: null,
         path: null,
+        file: null,
         what: null,
         folder: null,
         tmux: null,
@@ -3773,9 +3783,8 @@ class _TabStripState extends State<TabStrip> {
         tab.db.safety.env.color,
         'tab-env-${tab.id}',
         // A table or a query says which it is; its environment still shows.
-        // A project's database wears its colour, which a brand mark has none
-        // of.
-        tab.view == null && widget.colours?[id] == null
+        // Where tabs wear project colours a brand's would read as one.
+        tab.view == null && widget.colours == null
             ? DbBadge(tab.db.kind, size: _TabChip._iconSize)
             : Icon(_dbIcon(tab), size: _TabChip._iconSize),
       );
@@ -4323,10 +4332,7 @@ class _TabChip extends StatelessWidget {
       softWrap: false,
       style: theme.textTheme.bodySmall!.copyWith(
         color: board ? (selected ? p.text : p.muted) : foreground,
-        fontSize: board ? 13 : null,
-        fontWeight: board
-            ? (selected ? FontWeight.w600 : FontWeight.w500)
-            : (selected ? FontWeight.w500 : FontWeight.w400),
+        fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
       ),
     );
     final title = name == null
@@ -4416,7 +4422,7 @@ class _TabChip extends StatelessWidget {
             children: [
               switch (mark) {
                 null => glyph,
-                final mark when colour == null => mark,
+                final mark when tint == null => mark,
                 final mark => IconTheme.merge(
                   data: IconThemeData(color: tint),
                   child: mark,

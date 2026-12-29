@@ -5446,6 +5446,13 @@ touch '${done.path}'
       await adeFill(tester, 'beta', '$adeHome/other/beta');
       await tester.tap(_label('Add project'));
       await adeWait(tester, sidebarProject('beta'), 'the second project');
+      expect(
+        find.descendant(
+          of: find.byType(HomeMode),
+          matching: _label('All projects'),
+        ),
+        findsOneWidget,
+      );
       await tester.tap(sidebarProject('beta'));
       // In the card the project picked gets its first agent by itself.
       await adeWait(tester, agentTab('Agent 1'), "the second project's agent");
@@ -10426,7 +10433,8 @@ touch '${done.path}'
       );
       expect(
         find.descendant(of: home, matching: _label('All projects')),
-        findsOneWidget,
+        findsNothing,
+        reason: 'one project is all of them',
       );
       expect(
         find.byWidgetPredicate((w) => w is SidebarRow && w.logName == 'Agent'),

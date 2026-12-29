@@ -421,7 +421,10 @@ void main() {
     );
     await asks(
       AgentMenuAction.removeProject,
-      endsWith('its files stay.\n\n3 running jobs will stop.'),
+      allOf(
+        contains('Its terminals stay open, without a project.'),
+        endsWith('its files stay.\n\n3 running jobs will stop.'),
+      ),
     );
     await asks(
       AgentMenuAction.deleteWorkspace,

@@ -17,7 +17,11 @@ import 'sidebar_row.dart';
 /// open tab has one row there. A row that stands for a tab asks [row] for it;
 /// [section] lists the rest, so it is built after the rows.
 class SidebarTabs {
-  SidebarTabs(this.sessions, this.controller) : all = shellTabs(sessions);
+  SidebarTabs(this.sessions, this.controller, {this.machine})
+    : all = shellTabs(sessions);
+
+  /// The host the sidebar is on, whose file rows leave its name out.
+  final String? machine;
 
   final SessionManager sessions;
   final TabsShellController controller;
@@ -79,13 +83,13 @@ class SidebarTabs {
   }) => _OpenTabs(this, some, said, colour);
 
   /// The row of a tab nothing else stands for.
-  static Widget tabRow(
+  Widget tabRow(
     ShellTab tab, {
     String? said,
     Widget? trailing,
     Color? colour,
   }) => SidebarRow(
-    label: tab.label,
+    label: (tab.hostId == machine ? tab.file : null) ?? tab.label,
     icon: tab.icon,
     colour: colour,
     neutral: true,
@@ -134,7 +138,7 @@ class _OpenTabsState extends State<_OpenTabs> {
 
   Widget _row(int index) {
     final tab = widget.rest[index];
-    final row = SidebarTabs.tabRow(
+    final row = widget.tabs.tabRow(
       tab,
       said: widget.said?.call(tab),
       trailing: widget.tabs.actions(tab),

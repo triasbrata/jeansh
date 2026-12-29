@@ -1960,10 +1960,12 @@ void main() {
     // The chip's icon, its name and the rectangle behind it.
     void drawn(String name, {required bool picked}) {
       final text = tester.widget<Text>(inStrip(find.text(name)));
-      expect(text.style!.fontSize, 13);
+      // The strip's one size and weight, an agent's as any other tab's.
+      final theme = Theme.of(tester.element(inStrip(find.text(name))));
+      expect(text.style!.fontSize, theme.textTheme.bodySmall!.fontSize);
       expect(
         text.style!.fontWeight,
-        picked ? FontWeight.w600 : FontWeight.w500,
+        picked ? FontWeight.w500 : FontWeight.w400,
       );
       expect(text.style!.color, picked ? palette.text : palette.muted);
       final icon = tester.widget<Icon>(
