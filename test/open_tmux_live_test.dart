@@ -8,7 +8,7 @@ import 'package:sshbox/src/session/open_command.dart';
 import 'package:sshbox/src/session/open_request.dart';
 import 'package:sshbox/src/session/tmux.dart';
 
-const _path = '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin';
+import 'support/test_tmux.dart';
 
 /// `jeansh <file>` typed in a pane of a real tmux, on a server of the test's
 /// own, reaches the app through control mode as OSC 52 does.
@@ -18,14 +18,7 @@ void main() {
   late Directory dir;
   setUp(() async => dir = await Directory.systemTemp.createTemp('jeansh-tmux'));
   tearDown(() async {
-    if (hasTmux) {
-      await Process.run(
-        'tmux',
-        ['kill-server'],
-        environment: {'PATH': _path, 'TMUX_TMPDIR': dir.path},
-        includeParentEnvironment: false,
-      );
-    }
+    await TestTmux(dir).killServer();
     await Future<void>.delayed(const Duration(milliseconds: 200));
     try {
       dir.deleteSync(recursive: true);
@@ -47,12 +40,7 @@ void main() {
     final process = await Process.start(
       '/bin/sh',
       ['-c', 'exec ${TmuxSession.command('sshbox-jeansh-open')}'],
-      environment: {
-        'HOME': dir.path,
-        'PATH': _path,
-        'SHELL': '/bin/sh',
-        'TMUX_TMPDIR': dir.path,
-      },
+      environment: TestTmux(dir).env,
       includeParentEnvironment: false,
     );
     unawaited(process.stdin.done.catchError((Object _) {}));
@@ -99,19 +87,20 @@ void main() {
       installOpenCommand(bin);
       writeOpenSecret(dir.path, 'the-secret');
       File('${dir.path}/note.md').writeAsStringSync('hi');
-      final env = {
-        'HOME': dir.path,
-        'PATH': _path,
-        'SHELL': '/bin/sh',
-        'TMUX_TMPDIR': dir.path,
-      };
+      final server = TestTmux(dir);
+      final env = server.env;
       // The user's own session, on a server running before Jeansh comes.
-      await Process.run(
-        'tmux',
-        ['new-session', '-d', '-s', 'mine', '-x', '80', '-y', '20', 'sh'],
-        environment: env,
-        includeParentEnvironment: false,
-      );
+      await server.run([
+        'new-session',
+        '-d',
+        '-s',
+        'mine',
+        '-x',
+        '80',
+        '-y',
+        '20',
+        'sh',
+      ]);
       final opened = <String>[];
       final requests = OpenRequests(onOpen: opened.add, secret: 'the-secret');
       final process = await Process.start(
@@ -152,19 +141,9 @@ void main() {
       expect(opened, ['${dir.resolveSymbolicLinksSync()}/note.md']);
 
       // The user's own session never had it.
-      final shown = await Process.run(
-        'tmux',
-        ['show-environment', '-t', 'mine'],
-        environment: env,
-        includeParentEnvironment: false,
-      );
+      final shown = await server.run(['show-environment', '-t', 'mine']);
       expect((shown.stdout as String).contains('the-secret'), isFalse);
-      final global = await Process.run(
-        'tmux',
-        ['show-environment', '-g'],
-        environment: env,
-        includeParentEnvironment: false,
-      );
+      final global = await server.run(['show-environment', '-g']);
       expect((global.stdout as String).contains('the-secret'), isFalse);
     },
     skip: hasTmux ? false : 'tmux is not installed here',

@@ -11,14 +11,11 @@ import 'package:sshbox/src/session/terminal_session.dart' show CommandChannel;
 import 'package:sshbox/src/session/tmux.dart';
 import 'package:sshbox/src/session/clipboard_terminal.dart';
 
+import 'support/test_tmux.dart';
+
 /// Every folder the app starts a tmux shell in, against a real tmux: a `#` in
 /// its name is a `#`, not a format of tmux's (#1046).
 void main() {
-  final real = Process.runSync('sh', [
-    '-c',
-    'command -v tmux',
-  ]).stdout.toString().trim();
-
   const folders = [
     'c#-app',
     '#{pid}',
@@ -30,6 +27,8 @@ void main() {
 
   late Directory dir;
   late Map<String, String> env;
+  late TestTmux server;
+  late String wrapper;
 
   setUp(() {
     // Resolved, as tmux reports a pane's folder: a Mac's temp folder is a link.
@@ -37,19 +36,13 @@ void main() {
       Directory.systemTemp.createTempSync('jf').resolveSymbolicLinksSync(),
     );
     Directory('${dir.path}/home').createSync();
-    // A private server: `-L` and a TMUX_TMPDIR of its own, and never the
-    // parent's environment, whose `$TMUX` would name the runner's server.
-    File('${dir.path}/tmux').writeAsStringSync(
-      "#!/bin/sh\nexec '$real' -f /dev/null -L jeansh-1046 \"\$@\"\n",
+    server = TestTmux(
+      dir,
+      path: '/usr/bin:/bin',
+      env: {'HOME': '${dir.path}/home'},
     );
-    Process.runSync('chmod', ['+x', '${dir.path}/tmux']);
-    env = {
-      'HOME': '${dir.path}/home',
-      'PATH': '${dir.path}:/usr/bin:/bin',
-      'SHELL': '/bin/sh',
-      'SSHBOX_TMUX': '${dir.path}/tmux',
-      'TMUX_TMPDIR': dir.path,
-    };
+    env = server.env;
+    wrapper = env['SSHBOX_TMUX'] ?? '';
   });
 
   Future<String> sh(String command) async {
@@ -64,7 +57,7 @@ void main() {
   }
 
   tearDown(() async {
-    if (real.isNotEmpty) await sh("'${dir.path}/tmux' kill-server");
+    await server.killServer();
     dir.deleteSync(recursive: true);
   });
 
@@ -78,7 +71,7 @@ void main() {
     var found = <String>[];
     for (var i = 0; i < 100; i++) {
       found = (await sh(
-        "'${dir.path}/tmux' -u list-panes -s -t '=$session:' "
+        "'$wrapper' -u list-panes -s -t '=$session:' "
         "-F '#{pane_current_path}'",
       )).split('\n');
       if (found.length == panes && found.every((f) => f == folder)) break;
@@ -123,7 +116,7 @@ void main() {
     return tmux;
   }
 
-  group('against a real tmux', skip: real.isEmpty ? 'no tmux here' : null, () {
+  group('against a real tmux', skip: realTmux == null ? 'no tmux here' : null, () {
     test('an agent terminal is made, and attached to, in its folder', () async {
       for (final (i, name) in folders.indexed) {
         final folder = '${dir.path}/$name';
@@ -160,7 +153,7 @@ void main() {
         // folder can put the new pane there.
         final deeper = '$folder/deeper #{pid}';
         Directory(deeper).createSync();
-        await sh("'${dir.path}/tmux' send-keys -t '=dock$i:' 'cd d*' Enter");
+        await sh("'$wrapper' send-keys -t '=dock$i:' 'cd d*' Enter");
         expect(await paneFolders('dock$i', deeper), [deeper], reason: name);
 
         expect(await tmux.waitForPane(), isTrue, reason: name);

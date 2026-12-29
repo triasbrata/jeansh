@@ -22,6 +22,7 @@ import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:xterm2/xterm.dart';
 
+import 'support/test_tmux.dart';
 import 'tui_finders.dart';
 
 /// The Local shell in tmux: found on this machine the way an SSH host's is,
@@ -530,19 +531,10 @@ void main() {
       'prints, and Detach leaves it running — with a real tmux', () async {
     // A server of the test's own, and a HOME of its own, since the attach
     // prunes pane records under HOME against the panes of the server asked.
-    final env = {
-      'HOME': dir.path,
-      'PATH': '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
-      'SHELL': '/bin/sh',
-      'TMUX_TMPDIR': dir.path,
-    };
-    Future<ProcessResult> tmux(List<String> args) => Process.run(
-      'tmux',
-      args,
-      environment: env,
-      includeParentEnvironment: false,
-    );
-    addTearDown(() => tmux(['kill-server']));
+    final server = TestTmux(dir);
+    final env = server.env;
+    Future<ProcessResult> tmux(List<String> args) => server.run(args);
+    addTearDown(server.killServer);
     final session = LiveSession(
       host: localHost().copyWith(useTmux: true, recordPanes: false),
       transport: (_, _) => LocalTransport(windows: false, environment: env),
@@ -583,12 +575,8 @@ void main() {
 
   test("a tmux tab takes the focused pane's program's name, and the host's "
       'again when it ends — with a real tmux', () async {
-    final env = {
-      'HOME': dir.path,
-      'PATH': '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
-      'SHELL': '/bin/sh',
-      'TMUX_TMPDIR': dir.path,
-    };
+    final server = TestTmux(dir);
+    final env = server.env;
     final session = LiveSession(
       host: localHost().copyWith(useTmux: true, recordPanes: false),
       transport: (_, _) => LocalTransport(windows: false, environment: env),
@@ -597,12 +585,7 @@ void main() {
     await session.connect(secrets: InMemorySecretStore());
     // Its own session alone; the private server leaves with it.
     addTearDown(
-      () => Process.run(
-        'tmux',
-        ['kill-session', '-t', '=${session.tmuxName}'],
-        environment: env,
-        includeParentEnvironment: false,
-      ),
+      () => server.run(['kill-session', '-t', '=${session.tmuxName}']),
     );
 
     Future<void> until(String title) async {
@@ -627,12 +610,8 @@ void main() {
 
   test('a Local shell is a pty and no SSH login: it connects with no socket '
       'at all, so with no sshd running — with a real tmux', () async {
-    final env = {
-      'HOME': dir.path,
-      'PATH': '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
-      'SHELL': '/bin/sh',
-      'TMUX_TMPDIR': dir.path,
-    };
+    final server = TestTmux(dir);
+    final env = server.env;
     // What the Local card connects through, tmux or not.
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
@@ -658,12 +637,7 @@ void main() {
         expect(session.error, isNull);
         expect(session.tmux, isNotNull);
         addTearDown(
-          () => Process.run(
-            'tmux',
-            ['kill-session', '-t', '=${session.tmuxName}'],
-            environment: env,
-            includeParentEnvironment: false,
-          ),
+          () => server.run(['kill-session', '-t', '=${session.tmuxName}']),
         );
       },
       socketConnect: (host, port, {sourceAddress, sourcePort = 0, timeout}) {
