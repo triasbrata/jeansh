@@ -231,7 +231,14 @@ class TerminalPaneViewState extends State<TerminalPaneView>
       _unwatchWheel(oldWidget.terminal);
       _watchWheel(widget.terminal);
     }
-    if (!oldWidget.focused) _followFocus();
+    if (!oldWidget.focused) {
+      // A pane that yields to a field reads what has the focus, which may be
+      // a widget this very build takes away (the row of a terminal closed
+      // from the keyboard): after the frame, then.
+      widget.grabsFocus
+          ? _followFocus()
+          : WidgetsBinding.instance.addPostFrameCallback((_) => _followFocus());
+    }
   }
 
   /// A pane going away mid-drag — its tab closed, its tmux pane gone — still

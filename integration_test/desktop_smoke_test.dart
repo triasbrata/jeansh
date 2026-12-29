@@ -6449,7 +6449,8 @@ touch '${done.path}'
         matches(RegExp(r'^ade_alpha_[a-z0-9-]+_1:', multiLine: true)),
         reason: 'the session is the project\'s first terminal',
       );
-      expect(find.byKey(const ValueKey('terminal-tab-1')), findsOneWidget);
+      // Named at the top right: one terminal alone has no column.
+      expect(find.text('Terminal 1'), findsOneWidget);
       // A second agent of the same project: the same terminal, its content
       // still there, and no second tmux session.
       await adeNewAgent(tester);
@@ -6604,13 +6605,9 @@ touch '${done.path}'
       await tester.tap(_label('Show conversation'));
       await tester.pump(const Duration(milliseconds: 600));
       expect(find.byKey(const ValueKey('conversation-bar')), findsNothing);
-      // A new terminal is a new tab and a second session.
+      // A new terminal is a new row and a second session.
       await tester.tap(find.byKey(const ValueKey('terminal-add')));
-      await adeWait(
-        tester,
-        find.byKey(const ValueKey('terminal-tab-2')),
-        'the second terminal tab',
-      );
+      await adeWait(tester, find.text('Terminal 2'), 'the second terminal');
       for (var i = 0; i < 40; i++) {
         if (await adeSh('$tmux ls | grep -c ^ade_') == '2') break;
         await tester.pump(const Duration(milliseconds: 500));
@@ -8414,7 +8411,7 @@ touch '${done.path}'
   );
 
   _test(
-    'agent mode: a background command is a read-only tab in the dock, with its '
+    'agent mode: a background command is a read-only row in the dock, with its '
     'output, and Stop process stops it',
     skip: adeSkip,
     (tester) async {
@@ -8423,10 +8420,12 @@ touch '${done.path}'
       await adeAnswer(tester, 'started watcher');
       Finder keyed(String start) =>
           find.byWidgetPredicate((w) => '${w.key}'.startsWith("[<'$start"));
-      final tab = keyed('process-tab-');
-      await adeWait(tester, tab, 'the process tab');
+      final kind = find.byKey(const ValueKey('terminal-kind-processes'));
+      await adeWait(tester, kind, 'the Processes tab');
+      // Picks the first that runs.
+      await tester.tap(kind);
+      await tester.pump(const Duration(milliseconds: 500));
       expect(_textHas('Processes of Hello'), findsWidgets);
-      await tester.tap(tab);
       final output = find.byKey(const ValueKey('process-output'));
       Finder said(String words) =>
           find.descendant(of: output, matching: _textHas(words));
@@ -8447,9 +8446,9 @@ touch '${done.path}'
         findsWidgets,
         reason: 'the call says how it ended',
       );
-      await tester.tap(keyed('process-close-'));
+      await tester.tap(find.byKey(const ValueKey('process-close')));
       await tester.pump(const Duration(milliseconds: 500));
-      expect(tab, findsNothing);
+      expect(kind, findsNothing);
       expect(output, findsNothing);
     },
   );
@@ -8462,7 +8461,7 @@ touch '${done.path}'
       await adeStart(tester, prep: adeGitPrep);
       await adeSend(tester, 'CRON watch');
       await adeAnswer(tester, 'scheduled watch');
-      final tab = find.byKey(const ValueKey('schedules-tab'));
+      final tab = find.byKey(const ValueKey('terminal-kind-schedules'));
       await adeWait(tester, tab, 'the Schedules tab');
       await tester.tap(tab);
       final view = find.byKey(const ValueKey('schedules-view'));
@@ -8822,11 +8821,7 @@ touch '${done.path}'
       );
       await tester.pump(const Duration(milliseconds: 600));
       await tester.tap(path);
-      await adeWait(
-        tester,
-        option('Search file contents…'),
-        'the root sheet',
-      );
+      await adeWait(tester, option('Search file contents…'), 'the root sheet');
       await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(option('Search file contents…'));
       await adeWait(
@@ -12243,9 +12238,19 @@ touch '${done.path}'
       await until([1, 1, 1], 'the menu closes a pane');
 
       // The bar: one above the other, then side by side, then the panes' ×.
-      await tester.tap(find.byKey(const ValueKey('terminal-split-down')));
+      // A dock too narrow for the two buttons has them under More.
+      Future<void> split(String key, String row) async {
+        final button = find.byKey(ValueKey(key));
+        if (button.evaluate().isNotEmpty) return tester.tap(button);
+        await tester.tap(find.byKey(const ValueKey('terminal-more')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(row));
+        await tester.pumpAndSettle();
+      }
+
+      await split('terminal-split-down', 'Split one above the other');
       await until([2, 1, 2], 'the bar splits one above the other');
-      await tester.tap(find.byKey(const ValueKey('terminal-split-right')));
+      await split('terminal-split-right', 'Split side by side');
       await until([3, 2, 2], 'the bar splits side by side');
       for (var left = 2; left >= 1; left--) {
         await tester.pump(const Duration(milliseconds: 500));
@@ -13123,8 +13128,8 @@ touch '${done.path}'
     await tester.tap(find.text('New Git Bash terminal'));
     await _until(
       tester,
-      () => find.byKey(const ValueKey('terminal-tab-2')).evaluate().isNotEmpty,
-      'a second terminal tab',
+      () => find.text('Terminal 2').evaluate().isNotEmpty,
+      'a second terminal',
     );
   }
 

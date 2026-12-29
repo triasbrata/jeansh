@@ -95,7 +95,11 @@ class SidebarRow extends StatelessWidget {
     this.openMark = false,
     this.chevronAtEnd = false,
     this.byAgent = false,
+    this.focusNode,
   });
+
+  /// Where a list moves the keyboard from row to row itself.
+  final FocusNode? focusNode;
 
   final String label;
 
@@ -467,6 +471,7 @@ class SidebarRow extends StatelessWidget {
         borderRadius: BorderRadius.circular(6),
         child: InkWell(
           onTap: handler,
+          focusNode: focusNode,
           borderRadius: BorderRadius.circular(6),
           hoverColor: p.selection.withValues(alpha: p.selection.a / 2),
           child: ConstrainedBox(

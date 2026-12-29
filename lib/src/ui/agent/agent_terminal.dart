@@ -3,10 +3,10 @@
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:xterm2/xterm.dart';
 
 import '../../agent/agent_focus.dart';
@@ -31,6 +31,7 @@ import '../right_click.dart' show TabActions, disabledAction;
 import '../tmux_panes.dart' show TmuxPaneLayout;
 import '../text_size.dart' show ContentText;
 import '../tui.dart';
+import '../v2/sidebar_row.dart';
 import 'agent_dialogs.dart';
 import 'process_view.dart';
 import 'schedules_view.dart';
@@ -161,6 +162,9 @@ class AgentTerminalViewState extends State<AgentTerminalView> {
     if (tmux == null || pane == null || tmux.panes.length < 2) return;
     await closeTmuxPane(context, tmux, pane);
   }
+
+  /// Hands the typing to the focused pane.
+  void focus() => _panes.showKeyboard();
 
   /// Whether this terminal has panes to split: tmux's own control mode.
   bool get canSplit => _control;
@@ -566,10 +570,16 @@ class TerminalFailed extends StatelessWidget {
 }
 
 /// The terminal under the conversation, bound to a PROJECT: every agent of
-/// the project shows it, and it keeps its tabs when the agent changes. Its
-/// tabs are tmux sessions `ade-<workspace>-<project>-<n>` read from the host,
+/// the project shows it, and it keeps its terminals when the agent changes.
+/// They are tmux sessions `ade-<workspace>-<project>-<n>` read from the host,
 /// so each device sees the same ones; `+` makes another in the project's
-/// folder, a tab can be renamed or closed (which ends its session).
+/// folder, one can be renamed or closed (which ends its session).
+///
+/// Laid out as an editor's bottom panel: the kinds of thing at the top left
+/// (terminals, the agent's processes, its schedules), the picked kind's items
+/// in a column at the left edge, what can be done with the picked one at the
+/// top right. A dock too narrow for the column has the list under the picked
+/// one's name instead.
 ///
 /// How tall it is — folded to its bar, [AgentTerminalSize.normal] or
 /// maximized — is [agentLayout]'s, and its parent gives it that height.
@@ -596,11 +606,11 @@ class AgentTerminalDock extends StatefulWidget {
     this.schedules,
   });
 
-  /// The selected agent's schedules, when it has any: a tab of their own.
+  /// The selected agent's schedules, when it has any: a kind of their own.
   final DockSchedules? schedules;
 
-  /// The selected agent's processes, when it is one of this project's: read
-  /// only tabs after the terminals.
+  /// The selected agent's processes, when it is one of this project's: a kind
+  /// of their own, read only.
   final DockProcesses? processes;
 
   /// A terminal asked for from outside, by its number.
@@ -652,6 +662,30 @@ class AgentTerminalDock extends StatefulWidget {
   State<AgentTerminalDock> createState() => _AgentTerminalDockState();
 }
 
+/// What the panel shows: one kind at a time, as its tabs pick.
+enum _Kind { terminal, processes, schedules }
+
+/// A terminal or a process as the column and the narrow list show it.
+typedef _Item = ({
+  String id,
+  Key key,
+  String name,
+
+  /// A process's state, in words and as a dot; null for a terminal.
+  String? state,
+  Widget? dot,
+  bool picked,
+  VoidCallback pick,
+
+  /// Its ✕, and what Delete does; null for what cannot be taken away.
+  VoidCallback? remove,
+  Key removeKey,
+  String removeTip,
+
+  /// The terminal itself, for its menu; null for a process.
+  TerminalTab? tab,
+});
+
 class _AgentTerminalDockState extends State<AgentTerminalDock> {
   /// Each terminal's view, to split the one on show from the bar.
   final _views = <String, GlobalKey<AgentTerminalViewState>>{};
@@ -672,45 +706,79 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
   Timer? _poll;
   bool _ensured = false;
 
-  /// The process whose output is on show over the terminals, or
-  /// [_schedulesTab].
+  _Kind _kind = _Kind.terminal;
+
+  /// The process picked last, on show while its kind is.
   String? _proc;
 
-  // No task or job id holds a colon.
-  static const _schedulesTab = ':schedules';
+  /// Whether the mouse is on the processes' column, and which were in it when
+  /// it came.
+  bool _onColumn = false;
+  final _had = <String>{};
 
-  bool get _onSchedules => _proc == _schedulesTab && widget.schedules != null;
-
-  AgentProcess? get _process =>
-      widget.processes?.list.where((p) => p.id == _proc).firstOrNull;
-
-  /// Whether the mouse is on the tabs, which processes had one then, and which
-  /// of them ran.
-  bool _onTabs = false;
-  final _hadTab = <String, bool>{};
-
-  /// What has a tab: whatever runs, failed or was stopped. One that ended well
+  /// What has a row: whatever runs, failed or was stopped. One that ended well
   /// leaves by itself, once it is not the one on show; and not while the mouse
-  /// is on the tabs, which would move under it.
-  List<AgentProcess> get _processTabs => [
+  /// is on the column, which would move under it.
+  List<AgentProcess> get _processRows => [
     for (final p in widget.processes?.list ?? const <AgentProcess>[])
-      if (!p.over || p.id == _proc || (_onTabs && _hadTab.containsKey(p.id))) p,
+      if (!p.over ||
+          (_kind == _Kind.processes && p.id == _proc) ||
+          (_onColumn && _had.contains(p.id)))
+        p,
   ];
 
-  void _overTabs(bool on) => setState(() {
-    _hadTab
-      ..clear()
-      ..addAll({
-        if (on)
-          for (final p in _processTabs) p.id: p.running,
-      });
-    _onTabs = on;
+  void _overColumn(bool on) => setState(() {
+    final rows = [for (final p in _processRows) p.id];
+    _had.clear();
+    if (on) _had.addAll(rows);
+    _onColumn = on;
   });
 
   /// A terminal comes to the front again.
   void _toTerminal() {
-    if (_proc != null && mounted) setState(() => _proc = null);
+    if (_kind != _Kind.terminal && mounted) {
+      setState(() => _kind = _Kind.terminal);
+    }
   }
+
+  /// Picking something is asking to see it.
+  void _unfold() {
+    if (agentLayout.terminal == AgentTerminalSize.folded) {
+      unawaited(agentLayout.setTerminal(AgentTerminalSize.normal));
+    }
+  }
+
+  void _pickKind(_Kind kind) {
+    if (kind == _Kind.processes) {
+      final rows = _processRows;
+      if (!rows.any((p) => p.id == _proc)) {
+        _proc =
+            (rows.where((p) => p.running).firstOrNull ?? rows.firstOrNull)?.id;
+      }
+    }
+    setState(() => _kind = kind);
+    _unfold();
+  }
+
+  void _pickProcess(String id) {
+    setState(() {
+      _proc = id;
+      _kind = _Kind.processes;
+    });
+    _unfold();
+  }
+
+  void _pickTerminal(int n) {
+    _toTerminal();
+    _terminals.select(n);
+    _unfold();
+  }
+
+  /// Each row's place for the keyboard, by its item.
+  final _nodes = <String, FocusNode>{};
+
+  /// The picked row last brought into sight in the column.
+  String? _inSight;
 
   @visibleForTesting
   AgentTerminals testTerminals() => _terminals;
@@ -738,7 +806,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     super.didUpdateWidget(old);
     final asked = widget.focus?.terminal;
     if (!identical(widget.focus, old.focus) && asked != null) {
-      _proc = null;
+      _kind = _Kind.terminal;
       _terminals.selected = asked;
       // One just made elsewhere may not be listed yet.
       unawaited(_terminals.refresh());
@@ -753,6 +821,9 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     agentTerminalInput.removeListener(_typed);
     _terminals.removeListener(_changed);
     _terminals.dispose();
+    for (final node in _nodes.values) {
+      node.dispose();
+    }
     super.dispose();
   }
 
@@ -801,6 +872,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     if (agentLayout.terminal == AgentTerminalSize.folded) {
       await agentLayout.setTerminal(AgentTerminalSize.normal);
     }
+    if (!mounted) return;
     await _terminals.add(shell: shell);
   }
 
@@ -870,17 +942,36 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) => _panel(
+      context,
+      width: box.maxWidth,
+      narrow: box.maxWidth < AgentLayoutSetting.narrowBelow,
+    ),
+  );
+
+  Widget _panel(
+    BuildContext context, {
+    required double width,
+    required bool narrow,
+  }) {
     final p = TermulThemeData.of(context).palette;
     final size = agentLayout.terminal;
     final folded = _folded;
     final current = _terminals.current;
     if (current != null) _visited.add(current.n);
-    final process = _process;
-    final schedules = _onSchedules;
+    // A column that is not there has no mouse on it, and says no leaving.
+    if (narrow || _kind != _Kind.processes) _onColumn = false;
+    final rows = _processRows;
+    final process = _kind == _Kind.processes
+        ? rows.where((p) => p.id == _proc).firstOrNull
+        : null;
     // Gone with its agent, or with its ×: it does not come back by itself.
-    if (process == null && !schedules) _proc = null;
-    final over = process != null || schedules;
+    if ((_kind == _Kind.processes && process == null) ||
+        (_kind == _Kind.schedules && widget.schedules == null)) {
+      _kind = _Kind.terminal;
+    }
+    final over = _kind != _Kind.terminal;
     // The terminal on show, unless something is shown over it.
     final front = over ? null : current?.n;
     // A tmux tab and the plain shell put in its place are two views.
@@ -889,6 +980,19 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
       for (final t in _terminals.tabs)
         if (_visited.contains(t.n)) t,
     ];
+    final items = _items(rows);
+    final picked = items.where((i) => i.picked).firstOrNull;
+    final column =
+        !narrow &&
+        switch (_kind) {
+          // One terminal alone takes the width.
+          _Kind.terminal => _terminals.tabs.length > 1,
+          _Kind.processes => true,
+          _Kind.schedules => false,
+        };
+    final icons =
+        agentLayout.terminalColumn == AgentLayoutSetting.terminalColumnIcons;
+    _reveal(column && !folded ? picked?.id : null);
     return Container(
       key: ValueKey(
         'terminal-dock-${widget.workspace.id}-${widget.project.id}',
@@ -899,87 +1003,121 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
       ),
       child: Column(
         children: [
-          _header(p, size, folded, process, schedules),
+          _header(
+            p,
+            size,
+            folded,
+            process: process,
+            rows: rows,
+            items: items,
+            // Named up here where no row on screen names it.
+            named: narrow || !column || icons || folded ? picked : null,
+            narrow: narrow,
+          ),
           Expanded(
             // Kept while folded: a terminal that was open is still there.
             child: Offstage(
               offstage: folded,
-              child: Stack(
-                fit: StackFit.expand,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Offstage(
-                    offstage: over,
-                    child: _terminals.error != null && _terminals.tabs.isEmpty
-                        ? TerminalFailed(
-                            _terminals.error!,
-                            onRetry: () => unawaited(_again()),
-                            onWithoutTmux: _terminals.openPlain,
-                          )
-                        : shown.isEmpty
-                        ? _emptyDock()
-                        // Not an IndexedStack: it keys its own wrappers by place, so
-                        // a view moving up the list (a lower number visited later, or
-                        // one closed) would be made again and its pty reopened.
-                        : Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              for (final t in shown)
-                                Offstage(
-                                  key: ValueKey('term-${viewOf(t)}'),
-                                  offstage: t.n != current?.n,
-                                  child: ExcludeFocus(
-                                    excluding: t.n != front,
-                                    child: AgentTerminalView(
-                                      key: _views.putIfAbsent(
-                                        viewOf(t),
-                                        GlobalKey<AgentTerminalViewState>.new,
-                                      ),
-                                      onClose: () => unawaited(_close(t)),
-                                      run: widget.run,
-                                      onWithoutTmux: widget.windows
-                                          ? null
-                                          : () => _terminals.openPlain(t.n),
-                                      name: t.session,
-                                      folder: widget.project.path,
-                                      open: widget.open,
-                                      openCommand: widget.openCommand,
-                                      typeInto: t.n == current?.n
-                                          ? agentTerminalInput
-                                          : null,
-                                      accepts: (i) =>
-                                          i.wsId == widget.workspace.id &&
-                                          i.projectId == widget.project.id,
-                                      shell: t.shell,
-                                      shown:
-                                          widget.active &&
-                                          !folded &&
-                                          t.n == front,
-                                      hostId: widget.hostId,
-                                      hostName: widget.hostName,
-                                      upload: widget.upload,
-                                      openWeb: widget.openWeb,
-                                      openPath: widget.openLink == null
-                                          ? null
-                                          : (link, {longer = const []}) =>
-                                                widget.openLink!(
-                                                  widget.project,
-                                                  link,
-                                                  longer: longer,
-                                                ),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                  ),
-                  if (process != null)
-                    ProcessOutput(
-                      key: ValueKey('process-${process.id}'),
-                      process: process,
-                      processes: widget.processes!,
-                      active: widget.active && !folded,
+                  if (column)
+                    TuiSideColumn(
+                      key: const ValueKey('terminal-column'),
+                      width: math.min(agentLayout.terminalColumn, width / 2),
+                      onResize: agentLayout.dragTerminalColumn,
+                      onResizeEnd: () =>
+                          unawaited(agentLayout.saveTerminalColumn()),
+                      child: _column(items, icons),
                     ),
-                  if (schedules) SchedulesView(schedules: widget.schedules!),
+                  Expanded(
+                    key: const ValueKey('terminal-body'),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Offstage(
+                          offstage: over,
+                          child:
+                              _terminals.error != null &&
+                                  _terminals.tabs.isEmpty
+                              ? TerminalFailed(
+                                  _terminals.error!,
+                                  onRetry: () => unawaited(_again()),
+                                  onWithoutTmux: _terminals.openPlain,
+                                )
+                              : shown.isEmpty
+                              ? _emptyDock()
+                              // Not an IndexedStack: it keys its own wrappers by
+                              // place, so a view moving up the list (a lower
+                              // number visited later, or one closed) would be
+                              // made again and its pty reopened.
+                              : Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    for (final t in shown)
+                                      Offstage(
+                                        key: ValueKey('term-${viewOf(t)}'),
+                                        offstage: t.n != current?.n,
+                                        child: ExcludeFocus(
+                                          excluding: t.n != front,
+                                          child: AgentTerminalView(
+                                            key: _views.putIfAbsent(
+                                              viewOf(t),
+                                              GlobalKey<AgentTerminalViewState>
+                                                  .new,
+                                            ),
+                                            onClose: () => unawaited(_close(t)),
+                                            run: widget.run,
+                                            onWithoutTmux: widget.windows
+                                                ? null
+                                                : () =>
+                                                      _terminals.openPlain(t.n),
+                                            name: t.session,
+                                            folder: widget.project.path,
+                                            open: widget.open,
+                                            openCommand: widget.openCommand,
+                                            typeInto: t.n == current?.n
+                                                ? agentTerminalInput
+                                                : null,
+                                            accepts: (i) =>
+                                                i.wsId == widget.workspace.id &&
+                                                i.projectId ==
+                                                    widget.project.id,
+                                            shell: t.shell,
+                                            shown:
+                                                widget.active &&
+                                                !folded &&
+                                                t.n == front,
+                                            hostId: widget.hostId,
+                                            hostName: widget.hostName,
+                                            upload: widget.upload,
+                                            openWeb: widget.openWeb,
+                                            openPath: widget.openLink == null
+                                                ? null
+                                                : (link, {longer = const []}) =>
+                                                      widget.openLink!(
+                                                        widget.project,
+                                                        link,
+                                                        longer: longer,
+                                                      ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                        ),
+                        if (process != null)
+                          ProcessOutput(
+                            key: ValueKey('process-${process.id}'),
+                            process: process,
+                            processes: widget.processes!,
+                            active: widget.active && !folded,
+                          ),
+                        if (_kind == _Kind.schedules)
+                          SchedulesView(schedules: widget.schedules!),
+                      ],
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -989,26 +1127,393 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     );
   }
 
+  /// The picked kind's items: the terminals, or the processes of [rows].
+  List<_Item> _items(List<AgentProcess> rows) => switch (_kind) {
+    _Kind.terminal => [
+      for (final t in _terminals.tabs)
+        (
+          id: 't${t.n}',
+          key: ValueKey('terminal-row-${t.n}'),
+          name: t.label,
+          state: null,
+          dot: null,
+          picked: t.n == _terminals.selected,
+          pick: () => _pickTerminal(t.n),
+          remove: () => unawaited(_close(t)),
+          removeKey: ValueKey('terminal-row-close-${t.n}'),
+          removeTip: 'Close terminal',
+          tab: t,
+        ),
+    ],
+    _Kind.processes => [
+      for (final proc in rows)
+        (
+          id: 'p${proc.id}',
+          key: ValueKey('process-row-${proc.id}'),
+          name: proc.title.replaceAll('\n', ' '),
+          state: proc.status.name,
+          dot: Semantics(
+            label: proc.status.name,
+            child: TuiDot(
+              key: ValueKey('process-dot-${proc.id}'),
+              color: processDot(
+                TermulThemeData.of(context).palette,
+                proc.status,
+              ),
+            ),
+          ),
+          picked: proc.id == _proc,
+          pick: () => _pickProcess(proc.id),
+          remove: proc.running ? null : () => widget.processes!.onDismiss(proc),
+          removeKey: ValueKey('process-close-${proc.id}'),
+          removeTip: 'Close this process',
+          tab: null,
+        ),
+    ],
+    _Kind.schedules => const [],
+  };
+
+  /// Brings the newly picked row [id] into the column's sight.
+  void _reveal(String? id) {
+    if (id == _inSight) return;
+    _inSight = id;
+    if (id == null) return;
+    // After the frame: one just added has no place yet.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _show(id));
+  }
+
+  void _show(String id) {
+    final row = _nodes[id]?.context;
+    if (!mounted || row == null || !row.mounted) return;
+    for (final edge in [
+      ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+      ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+    ]) {
+      unawaited(Scrollable.ensureVisible(row, alignmentPolicy: edge));
+    }
+  }
+
+  Widget _column(List<_Item> items, bool icons) {
+    final processes = _kind == _Kind.processes;
+    final list = SingleChildScrollView(
+      key: const ValueKey('terminal-column-list'),
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (processes && !icons)
+            Padding(
+              key: const ValueKey('processes-of'),
+              padding: const EdgeInsets.fromLTRB(8, 2, 8, 4),
+              child: TuiText(
+                'Processes of ${widget.processes!.agent}',
+                tone: TuiTextTone.muted,
+                size: 11,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          for (final (i, item) in items.indexed) _row(items, i, item, icons),
+        ],
+      ),
+    );
+    if (!processes) return list;
+    return MouseRegion(
+      onEnter: (_) => _overColumn(true),
+      onExit: (_) => _overColumn(false),
+      child: list,
+    );
+  }
+
+  Widget _row(List<_Item> items, int i, _Item item, bool icons) {
+    final node = _nodes.putIfAbsent(item.id, FocusNode.new);
+    final remove = item.remove;
+    Widget row = SidebarRow(
+      key: item.key,
+      focusNode: node,
+      label: icons ? '' : item.name,
+      icon: item.dot == null ? Icons.terminal : null,
+      leading: item.dot,
+      selected: item.picked,
+      logName: item.tab == null ? 'Agent process' : 'Agent terminal',
+      onTap: () {
+        node.requestFocus();
+        item.pick();
+      },
+      hoverActions: icons || remove == null
+          ? null
+          : SidebarAction(
+              key: item.removeKey,
+              icon: Icons.close,
+              tooltip: item.removeTip,
+              logName: 'Agent close row',
+              onPressed: remove,
+            ),
+    );
+    row = _withMenu(item.tab, row);
+    // Outside the menu, so that a long press is the menu's.
+    if (icons || item.dot != null) {
+      row = TuiTooltip(message: item.name, child: row);
+    }
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (_, event) => _rowKey(event, items, i),
+      child: row,
+    );
+  }
+
+  /// A terminal's own menu, on [child]'s right-click or long press.
+  Widget _withMenu(TerminalTab? tab, Widget child) => tab == null
+      ? child
+      : TuiContextMenuRegion<String>(
+          entries: const [
+            TuiMenuItem(value: 'rename', label: 'Rename…'),
+            TuiMenuItem(value: 'close', label: 'Close…', destructive: true),
+          ],
+          onSelected: (v) => v == 'rename' ? _rename(tab) : _close(tab),
+          child: child,
+        );
+
+  /// The column's own keys: the arrows move, Enter picks and hands the typing
+  /// to the terminal, Delete (⌘⌫ on a Mac) is the row's ✕.
+  KeyEventResult _rowKey(KeyEvent event, List<_Item> items, int i) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final step = key == LogicalKeyboardKey.arrowDown
+        ? 1
+        : key == LogicalKeyboardKey.arrowUp
+        ? -1
+        : 0;
+    if (step != 0) {
+      final id = items[(i + step).clamp(0, items.length - 1)].id;
+      _nodes[id]?.requestFocus();
+      _show(id);
+    } else if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      final item = items[i];
+      item.pick();
+      final tab = item.tab;
+      if (tab != null) {
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _views['${tab.session}${tab.shell}']?.currentState?.focus(),
+        );
+      }
+    } else if (key == LogicalKeyboardKey.delete ||
+        (defaultTargetPlatform == TargetPlatform.macOS &&
+            key == LogicalKeyboardKey.backspace &&
+            HardwareKeyboard.instance.isMetaPressed)) {
+      // Held down, it must not go on to the rows after.
+      if (event is KeyDownEvent) items[i].remove?.call();
+    } else {
+      return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
+
+  /// A dock too narrow for the column lists the items under the picked one.
+  Future<void> _list(BuildContext anchor, List<_Item> items) async {
+    final title = _kind == _Kind.processes
+        ? 'Processes of ${widget.processes!.agent}'
+        : 'Terminals';
+    final was = items.where((i) => i.picked).firstOrNull?.id;
+    final id = isDesktop
+        ? await showTuiDropdownMenu<String>(
+            anchor,
+            anchor: anchor,
+            value: was,
+            options: [
+              for (final i in items)
+                TuiDropdownOption(
+                  value: i.id,
+                  label: i.name,
+                  subtitle: i.state,
+                ),
+            ],
+          )
+        : await showTuiChoiceSheet<String>(
+            context,
+            title: title,
+            selected: was,
+            options: [
+              for (final i in items)
+                (value: i.id, label: i.name, meta: i.state),
+            ],
+          );
+    if (!mounted) return;
+    items.where((i) => i.id == id).firstOrNull?.pick();
+  }
+
   /// Splits the terminal on show; one folded away opens first.
   void _split({required bool sideBySide}) {
     final current = _terminals.current;
     // A plain shell has no view under its session's name, so is not split.
     final view = current == null ? null : _views[current.session]?.currentState;
     if (view == null || !view.canSplit) return;
-    if (agentLayout.terminal == AgentTerminalSize.folded) {
-      unawaited(agentLayout.setTerminal(AgentTerminalSize.normal));
-    }
+    _unfold();
     unawaited(view.split(sideBySide: sideBySide));
   }
+
+  /// The kinds that have something, the terminals always.
+  Widget _kinds(List<AgentProcess> rows, {required bool narrow}) {
+    final kinds = [
+      _Kind.terminal,
+      if (rows.isNotEmpty) _Kind.processes,
+      if (widget.schedules != null) _Kind.schedules,
+    ];
+    return TuiScrollStrip(
+      shown: ValueKey('terminal-kind-${_kind.name}'),
+      child: TuiPanelTabs(
+        size: TuiButtonSize.small,
+        compact: true,
+        // Room for the picked one's name beside them.
+        iconsOnly: narrow,
+        keys: [for (final k in kinds) ValueKey('terminal-kind-${k.name}')],
+        tabs: [
+          for (final k in kinds)
+            switch (k) {
+              _Kind.terminal => (
+                label: 'Terminal',
+                icon: Icons.terminal,
+                count: 0,
+              ),
+              _Kind.processes => (
+                label: 'Processes',
+                icon: Icons.play_circle_outline,
+                count: rows.where((p) => p.running).length,
+              ),
+              _Kind.schedules => (
+                label: 'Schedules',
+                icon: Icons.schedule,
+                count: 0,
+              ),
+            },
+        ],
+        index: kinds.indexOf(_kind),
+        onChanged: (i) => _pickKind(kinds[i]),
+      ),
+    );
+  }
+
+  /// The picked one's name, which in a narrow dock opens the list.
+  Widget _name(_Item item, List<_Item> items, bool narrow) {
+    if (narrow) {
+      return _withMenu(
+        item.tab,
+        Builder(
+          builder: (anchor) => TuiButton(
+            key: const ValueKey('terminal-picker'),
+            label: item.name,
+            variant: TuiButtonVariant.ghost,
+            size: TuiButtonSize.small,
+            compact: true,
+            oneLine: true,
+            leading: const Icon(Icons.unfold_more, size: 14),
+            logName: 'Agent terminal list',
+            onPressed: () => unawaited(_list(anchor, items)),
+          ),
+        ),
+      );
+    }
+    // The tooltip outside the menu, so that a long press is the menu's.
+    return TuiTooltip(
+      message: item.name,
+      child: _withMenu(
+        item.tab,
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: TuiText(
+            item.name,
+            key: const ValueKey('terminal-name'),
+            size: 12,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _action(
+    String key,
+    IconData icon,
+    String tooltip,
+    VoidCallback? onPressed, {
+    double iconSize = 16,
+  }) => TuiIconButton(
+    key: ValueKey(key),
+    icon: '',
+    data: icon,
+    tooltip: tooltip,
+    size: 30,
+    iconSize: iconSize,
+    onPressed: onPressed,
+  );
+
+  Widget _addButton(BuildContext context) => Builder(
+    builder: (anchor) => _action(
+      'terminal-add',
+      Icons.add,
+      'New terminal',
+      !widget.windows
+          ? _add
+          : () async {
+              final shell = await showTuiMenu<String>(
+                context,
+                anchor: anchor,
+                entries: const [
+                  TuiMenuItem(
+                    value: 'powershell',
+                    label: 'New PowerShell terminal',
+                  ),
+                  TuiMenuItem(value: 'gitbash', label: 'New Git Bash terminal'),
+                ],
+              );
+              if (shell != null && mounted) await _add(shell);
+            },
+    ),
+  );
+
+  /// What has no button of its own on the picked terminal: its name, and in a
+  /// narrow dock the two splits.
+  Widget _more(TerminalTab tab, {required bool splits}) => Builder(
+    builder: (anchor) =>
+        _action('terminal-more', Icons.more_horiz, 'More', () async {
+          final picked = await showTuiMenu<String>(
+            context,
+            anchor: anchor,
+            entries: [
+              const TuiMenuItem(value: 'rename', label: 'Rename…'),
+              if (splits) ...const [
+                TuiMenuItem(value: 'right', label: 'Split side by side'),
+                TuiMenuItem(value: 'down', label: 'Split one above the other'),
+              ],
+            ],
+          );
+          if (!mounted) return;
+          switch (picked) {
+            case 'rename':
+              await _rename(tab);
+            case 'right':
+              _split(sideBySide: true);
+            case 'down':
+              _split(sideBySide: false);
+          }
+        }),
+  );
 
   Widget _header(
     TermulPalette p,
     AgentTerminalSize size,
-    bool folded,
-    AgentProcess? process,
-    bool schedules,
-  ) {
-    final over = process != null || schedules;
+    bool folded, {
+    required AgentProcess? process,
+    required List<AgentProcess> rows,
+    required List<_Item> items,
+    required _Item? named,
+    required bool narrow,
+  }) {
+    final tab = _kind == _Kind.terminal ? _terminals.current : null;
+    final splits = tab != null && !widget.windows && tab.shell.isEmpty;
     return Container(
       height: 32,
       color: p.sidebar,
@@ -1019,162 +1524,96 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
             onTap: _toggleFold,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Row(
-                children: [
-                  TuiText(folded ? '▸' : '▾', size: 12),
-                  const SizedBox(width: 8),
-                  const TuiText('Terminal', bold: true, size: 12),
-                ],
-              ),
+              child: Center(child: TuiText(folded ? '▸' : '▾', size: 12)),
             ),
           ),
           // All the room between the fold and the buttons, so that they stay
-          // at the right end. The tabs take what they need of it first.
+          // at the right end. The kinds take what they need of it first.
           Expanded(
             child: LayoutBuilder(
               builder: (context, middle) => Row(
                 children: [
                   ConstrainedBox(
                     constraints: BoxConstraints(
-                      maxWidth: math.max(0, middle.maxWidth - _blank),
-                    ),
-                    child: MouseRegion(
-                      onEnter: (_) => _overTabs(true),
-                      onExit: (_) => _overTabs(false),
-                      child: TuiScrollStrip(
-                        shown: ValueKey(
-                          schedules
-                              ? 'schedules-tab'
-                              : process != null
-                              ? 'process-tab-${process.id}'
-                              : 'terminal-tab-${_terminals.selected}',
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            for (final t in _terminals.tabs)
-                              _tab(p, t, over: over),
-                            if (widget.windows)
-                              PopupMenuButton<String>(
-                                key: const ValueKey('terminal-add'),
-                                tooltip: 'New terminal',
-                                iconSize: 16,
-                                icon: const Icon(Icons.add),
-                                onSelected: _add,
-                                itemBuilder: (_) => const [
-                                  PopupMenuItem(
-                                    value: 'powershell',
-                                    child: Text('New PowerShell terminal'),
-                                  ),
-                                  PopupMenuItem(
-                                    value: 'gitbash',
-                                    child: Text('New Git Bash terminal'),
-                                  ),
-                                ],
-                              )
-                            else
-                              IconButton(
-                                key: const ValueKey('terminal-add'),
-                                tooltip: 'New terminal',
-                                visualDensity: VisualDensity.compact,
-                                iconSize: 16,
-                                icon: const Icon(Icons.add),
-                                onPressed: _add,
-                              ),
-                            if (widget.processes case final DockProcesses all
-                                when _processTabs.isNotEmpty) ...[
-                              Container(
-                                key: const ValueKey('processes-of'),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                ),
-                                alignment: Alignment.center,
-                                decoration: BoxDecoration(
-                                  border: Border(
-                                    left: BorderSide(color: p.border),
-                                    right: BorderSide(color: p.border),
-                                  ),
-                                ),
-                                child: TuiText(
-                                  'Processes of ${all.agent}',
-                                  tone: TuiTextTone.muted,
-                                  size: 11,
-                                ),
-                              ),
-                              for (final proc in _processTabs)
-                                _processTab(p, all, proc),
-                            ],
-                            if (widget.schedules != null) _schedulesChip(p),
-                          ],
-                        ),
+                      // In a narrow dock the name keeps some room.
+                      maxWidth: math.max(
+                        0,
+                        middle.maxWidth - (narrow ? 72 : _blank),
                       ),
                     ),
+                    child: _kinds(rows, narrow: narrow),
                   ),
-                  Expanded(child: _headerRest(process, schedules)),
+                  Expanded(
+                    child: _headerRest(
+                      process,
+                      narrow: narrow,
+                      name: named == null ? null : _name(named, items, narrow),
+                    ),
+                  ),
                 ],
               ),
             ),
           ),
-          if (process != null && process.running)
-            TuiButton(
-              key: const ValueKey('process-stop'),
-              label: 'Stop process',
-              variant: TuiButtonVariant.secondary,
-              logName: 'Agent stop process',
-              onPressed: process.stopping
-                  ? null
-                  : () => widget.processes!.onStop(process),
+          _addButton(context),
+          if (splits && !narrow) ...[
+            _action(
+              'terminal-split-right',
+              Icons.vertical_split_outlined,
+              'Split the terminal side by side',
+              () => _split(sideBySide: true),
             ),
-          if (!over &&
-              !widget.windows &&
-              _terminals.current?.shell.isEmpty == true) ...[
-            IconButton(
-              key: const ValueKey('terminal-split-right'),
-              tooltip: 'Split the terminal side by side',
-              visualDensity: VisualDensity.compact,
-              iconSize: 16,
-              icon: const Icon(Icons.vertical_split_outlined),
-              onPressed: () => _split(sideBySide: true),
-            ),
-            IconButton(
-              key: const ValueKey('terminal-split-down'),
-              tooltip: 'Split the terminal one above the other',
-              visualDensity: VisualDensity.compact,
-              iconSize: 16,
-              icon: const Icon(Icons.horizontal_split_outlined),
-              onPressed: () => _split(sideBySide: false),
+            _action(
+              'terminal-split-down',
+              Icons.horizontal_split_outlined,
+              'Split the terminal one above the other',
+              () => _split(sideBySide: false),
             ),
           ],
-          IconButton(
-            key: const ValueKey('terminal-minimize'),
-            tooltip: folded
+          if (tab != null)
+            _action(
+              'terminal-close',
+              Icons.close,
+              'Close terminal',
+              () => unawaited(_close(tab)),
+            ),
+          if (process != null && process.running)
+            _action(
+              'process-stop',
+              Icons.stop,
+              'Stop process',
+              process.stopping ? null : () => widget.processes!.onStop(process),
+            )
+          else if (process != null)
+            _action(
+              'process-close',
+              Icons.close,
+              'Close this process',
+              () => widget.processes!.onDismiss(process),
+            ),
+          if (tab != null) _more(tab, splits: splits && narrow),
+          _action(
+            'terminal-minimize',
+            folded ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
+            folded
                 ? 'Show the terminal ($_jKey)'
                 : 'Hide the terminal ($_jKey)',
-            visualDensity: VisualDensity.compact,
+            _toggleFold,
             iconSize: 18,
-            icon: Icon(
-              folded ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
-            ),
-            onPressed: _toggleFold,
           ),
-          IconButton(
-            key: const ValueKey('terminal-maximize'),
-            tooltip: size == AgentTerminalSize.maximized
+          _action(
+            'terminal-maximize',
+            size == AgentTerminalSize.maximized
+                ? Icons.close_fullscreen
+                : Icons.open_in_full,
+            size == AgentTerminalSize.maximized
                 ? 'Restore the terminal ($_jKey with Shift)'
                 : 'Maximize the terminal ($_jKey with Shift)',
-            visualDensity: VisualDensity.compact,
-            iconSize: 15,
-            icon: Icon(
-              size == AgentTerminalSize.maximized
-                  ? Icons.close_fullscreen
-                  : Icons.open_in_full,
-            ),
-            onPressed: () => agentLayout.setTerminal(
+            () => agentLayout.setTerminal(
               size == AgentTerminalSize.maximized
                   ? AgentTerminalSize.normal
                   : AgentTerminalSize.maximized,
             ),
+            iconSize: 15,
           ),
         ],
       ),
@@ -1186,7 +1625,11 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
 
   /// The bar's empty part, which folds and opens it as a title bar does, with
   /// what is said over its right end.
-  Widget _headerRest(AgentProcess? process, bool schedules) => LayoutBuilder(
+  Widget _headerRest(
+    AgentProcess? process, {
+    required bool narrow,
+    required Widget? name,
+  }) => LayoutBuilder(
     builder: (context, box) => Stack(
       children: [
         Positioned.fill(
@@ -1196,13 +1639,13 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
           ),
         ),
         Padding(
-          padding: const EdgeInsets.only(left: _blank),
+          padding: EdgeInsets.only(left: narrow ? 0 : _blank),
           child: Align(
             alignment: Alignment.centerRight,
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (process != null)
+                if (process != null && !narrow)
                   Flexible(
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -1211,29 +1654,25 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                   ),
                 if ((widget.windows ||
                         _terminals.current?.shell.isNotEmpty == true) &&
-                    process == null &&
-                    !schedules)
-                  ConstrainedBox(
-                    key: const ValueKey('terminal-ends-note'),
-                    constraints: BoxConstraints(
-                      maxWidth: math.min(
-                        200,
-                        math.max(0, box.maxWidth - _blank),
-                      ),
-                    ),
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 8),
-                      child: TuiText(
-                        'These end when this window closes',
-                        tone: TuiTextTone.muted,
-                        size: 11,
-                        overflow: TextOverflow.ellipsis,
+                    _kind == _Kind.terminal)
+                  Flexible(
+                    child: ConstrainedBox(
+                      key: const ValueKey('terminal-ends-note'),
+                      constraints: const BoxConstraints(maxWidth: 200),
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 8),
+                        child: TuiText(
+                          'These end when this window closes',
+                          tone: TuiTextTone.muted,
+                          size: 11,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ),
                   ),
                 // The one that gives way: the folder is cut short first.
-                if (process == null &&
-                    !schedules &&
+                if (_kind == _Kind.terminal &&
+                    !narrow &&
                     MediaQuery.sizeOf(context).width > 700)
                   Flexible(
                     child: ConstrainedBox(
@@ -1250,6 +1689,16 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                       ),
                     ),
                   ),
+                if (name != null)
+                  if (narrow)
+                    Flexible(child: name)
+                  else
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: math.max(0, box.maxWidth - _blank) / 2,
+                      ),
+                      child: name,
+                    ),
               ],
             ),
           ),
@@ -1257,142 +1706,6 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
       ],
     ),
   );
-
-  Widget _schedulesChip(TermulPalette p) {
-    final selected = _onSchedules;
-    return Semantics(
-      button: true,
-      selected: selected,
-      child: InkWell(
-        key: const ValueKey('schedules-tab'),
-        onTap: () {
-          setState(() => _proc = _schedulesTab);
-          if (agentLayout.terminal == AgentTerminalSize.folded) {
-            unawaited(agentLayout.setTerminal(AgentTerminalSize.normal));
-          }
-        },
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: selected ? p.bg : null,
-            border: Border(
-              top: BorderSide(
-                color: selected ? p.green : Colors.transparent,
-                width: 2,
-              ),
-              left: BorderSide(color: p.border),
-              right: BorderSide(color: p.border),
-            ),
-          ),
-          child: const TuiText('Schedules', size: 12),
-        ),
-      ),
-    );
-  }
-
-  Widget _processTab(TermulPalette p, DockProcesses all, AgentProcess proc) {
-    final selected = proc.id == _proc;
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: 'Process ${proc.title}, ${proc.status.name}',
-      child: InkWell(
-        key: ValueKey('process-tab-${proc.id}'),
-        onTap: () {
-          setState(() => _proc = proc.id);
-          if (agentLayout.terminal == AgentTerminalSize.folded) {
-            unawaited(agentLayout.setTerminal(AgentTerminalSize.normal));
-          }
-        },
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: selected ? p.bg : null,
-            border: Border(
-              top: BorderSide(
-                color: selected ? p.green : Colors.transparent,
-                width: 2,
-              ),
-              right: BorderSide(color: p.border),
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                key: ValueKey('process-dot-${proc.id}'),
-                width: 7,
-                height: 7,
-                decoration: BoxDecoration(
-                  color: processDot(p, proc.status),
-                  shape: BoxShape.circle,
-                ),
-              ),
-              const SizedBox(width: 6),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 160),
-                child: TuiText(
-                  proc.title.replaceAll('\n', ' '),
-                  size: 12,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              // Its × would push the tabs after it from under the mouse.
-              if (!proc.running && !(_onTabs && _hadTab[proc.id] == true))
-                IconButton(
-                  key: ValueKey('process-close-${proc.id}'),
-                  tooltip: 'Close this process',
-                  visualDensity: VisualDensity.compact,
-                  iconSize: 13,
-                  icon: const Icon(Icons.close),
-                  onPressed: () => all.onDismiss(proc),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// [over] says a process is shown, so no terminal is the one on show.
-  Widget _tab(TermulPalette p, TerminalTab t, {bool over = false}) {
-    final selected = !over && t.n == _terminals.selected;
-    return TuiContextMenuRegion<String>(
-      entries: const [
-        TuiMenuItem(value: 'rename', label: 'Rename…'),
-        TuiMenuItem(value: 'close', label: 'Close…', destructive: true),
-      ],
-      onSelected: (v) => v == 'rename' ? _rename(t) : _close(t),
-      child: InkWell(
-        key: ValueKey('terminal-tab-${t.n}'),
-        onTap: () {
-          _toTerminal();
-          _terminals.select(t.n);
-          if (agentLayout.terminal == AgentTerminalSize.folded) {
-            unawaited(agentLayout.setTerminal(AgentTerminalSize.normal));
-          }
-        },
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: selected ? p.bg : null,
-            border: Border(
-              top: BorderSide(
-                color: selected ? p.green : Colors.transparent,
-                width: 2,
-              ),
-              right: BorderSide(color: p.border),
-            ),
-          ),
-          child: TuiText(t.label, size: 12),
-        ),
-      ),
-    );
-  }
 }
 
 /// `running · 41s`, counting while it runs.

@@ -536,7 +536,7 @@ void main() {
       expect(agentLayout.terminal, AgentTerminalSize.normal);
       expect(h.ptys.opened, ['ade_blur_svc_2']);
 
-      await _select(tester, 'terminal-tab-1');
+      await _select(tester, 'terminal-row-1');
       expect(h.ptys.opened, ['ade_blur_svc_2', 'ade_blur_svc_1']);
       tmux.sessions['ade_blur_svc_3'] = (title: 'build', running: 'zsh');
       h.focus.value = AgentFocus(
@@ -690,9 +690,9 @@ void main() {
       );
       expect(h.ptys.closed, isNot(contains('ade_blur_svc_2')));
       // Going to it, and back, makes nothing again either.
-      await tester.tap(_k('terminal-tab-1'));
+      await tester.tap(_k('terminal-row-1'));
       await _frames(tester);
-      await tester.tap(_k('terminal-tab-2'));
+      await tester.tap(_k('terminal-row-2'));
       await _frames(tester);
       expect(
         h.ptys.opened.where((n) => n == 'ade_blur_svc_2'),
@@ -727,7 +727,7 @@ void main() {
       expect(find.text('server'), findsOneWidget);
 
       // Closing the idle one asks nothing; the session is killed.
-      await tester.longPress(_k('terminal-tab-2'));
+      await tester.longPress(_k('terminal-row-2'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Close…'));
       await _frames(tester, 10);
@@ -742,7 +742,7 @@ void main() {
       final tmux = _Tmux();
       final h = _Harness(tmux: tmux);
       await _pump(tester, h);
-      await tester.longPress(_k('terminal-tab-1'));
+      await tester.longPress(_k('terminal-name'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Close…'));
       await _frames(tester, 10);
@@ -750,7 +750,7 @@ void main() {
       expect(find.text('…'), findsNothing);
       expect(_k('terminal-empty'), findsOneWidget);
       expect(find.text('No terminal in this project yet.'), findsOneWidget);
-      await tester.tap(find.bySemanticsLabel('New terminal'));
+      await tester.tap(find.widgetWithText(TuiButton, 'New terminal'));
       await _frames(tester, 10);
       expect(_k('terminal-empty'), findsNothing);
       expect(tmux.created, ['ade_blur_svc_1', 'ade_blur_svc_1']);
@@ -765,7 +765,7 @@ void main() {
       final h = _Harness(tmux: tmux);
       await _pump(tester, h);
       tmux.sessions['ade_blur_svc_1'] = (title: '', running: 'vim');
-      await tester.longPress(_k('terminal-tab-1'));
+      await tester.longPress(_k('terminal-name'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Close…'));
       await _frames(tester, 6);
@@ -778,7 +778,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(tmux.killed, isEmpty);
 
-      await tester.longPress(_k('terminal-tab-1'));
+      await tester.longPress(_k('terminal-name'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Close…'));
       await _frames(tester, 6);
@@ -822,7 +822,7 @@ void main() {
     testWidgets('a tab is renamed from its menu', (tester) async {
       final h = _Harness();
       await _pump(tester, h);
-      await tester.longPress(_k('terminal-tab-1'));
+      await tester.longPress(_k('terminal-name'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Rename…'));
       await tester.pumpAndSettle();
@@ -921,12 +921,15 @@ void main() {
             matching: find.text('/srv/svc'),
           ),
         );
-        final split = tester.getRect(_k('terminal-split-right'));
+        final name = tester.getRect(_k('terminal-name'));
+        final add = tester.getRect(_k('terminal-add'));
         expect(
           tester.getRect(_k('terminal-maximize')).right,
           moreOrLessEquals(dock.right, epsilon: 1),
         );
-        expect(folder.right, moreOrLessEquals(split.left, epsilon: 1));
+        // The folder, the one terminal's name in its margins, the buttons.
+        expect(folder.right, moreOrLessEquals(name.left - 8, epsilon: 1));
+        expect(name.right + 8, moreOrLessEquals(add.left, epsilon: 1));
         await tester.tapAt(Offset(folder.left - 8, folder.center.dy));
         await _frames(tester);
         expect(agentLayout.terminal, AgentTerminalSize.folded);
@@ -934,28 +937,26 @@ void main() {
       });
     }
 
-    testWidgets('more tabs than the bar has room for scroll with a wheel, and '
-        'the one picked is in sight', (tester) async {
+    testWidgets('more terminals than the column has room for scroll with a '
+        'wheel, and the one asked for is brought into sight', (tester) async {
       final h = _Harness();
       for (var n = 1; n <= 20; n++) {
         h.tmux.sessions['ade_blur_svc_$n'] = (title: '', running: 'zsh');
       }
       await _pump(tester, h, size: const Size(900, 800));
-      final minimize = tester.getRect(_k('terminal-minimize'));
+      final list = tester.getRect(_k('terminal-column-list'));
       bool inSight(int n) {
-        final tab = tester.getRect(_k('terminal-tab-$n'));
-        return tab.left >= tester.getRect(_k('terminal-fold')).right - 1 &&
-            tab.right <= minimize.left;
+        final row = tester.getRect(_k('terminal-row-$n'));
+        return row.top >= list.top - 1 && row.bottom <= list.bottom + 1;
       }
 
       expect(inSight(20), isFalse);
-      final mouse = TestPointer(1, PointerDeviceKind.mouse)
-        ..hover(tester.getCenter(_k('terminal-tab-1')));
+      final mouse = TestPointer(1, PointerDeviceKind.mouse)..hover(list.center);
       await tester.sendEventToBinding(mouse.scroll(const Offset(0, 5000)));
       await _frames(tester);
       expect(inSight(20), isTrue);
       expect(inSight(1), isFalse);
-      await tester.tap(_k('terminal-tab-20'));
+      await tester.tap(_k('terminal-row-20'));
       await _frames(tester);
       h.focus.value = AgentFocus(
         workspace: 'blur',
@@ -968,13 +969,10 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('a folder too long for the bar is cut short, before a tab is', (
-      tester,
-    ) async {
+    testWidgets('a folder too long for the bar is cut short, not the kinds or '
+        'the buttons', (tester) async {
       final path = '/srv/${'a-very-long-folder-name/' * 8}svc';
       final h = _Harness(path: path);
-      // No sidebar and no panel of its own any more: narrower, so the bar is
-      // as tight.
       await _pump(tester, h, size: const Size(900, 800));
       for (var i = 0; i < 2; i++) {
         await tester.tap(_k('terminal-add'));
@@ -986,20 +984,12 @@ void main() {
           matching: find.text(path),
         ),
       );
+      final kind = tester.getRect(_k('terminal-kind-terminal'));
       final add = tester.getRect(_k('terminal-add'));
-      // Narrower than the 260 it may have, and no tab gave way for it.
-      expect(folder.width, lessThan(260));
-      expect(folder.left, greaterThanOrEqualTo(add.right));
-      expect(add.width, greaterThan(0));
-      expect(
-        tester.getRect(_k('terminal-tab-3')).right,
-        lessThan(add.left + 1),
-      );
-      // With the tabs wanting all of it, some empty part is still there.
-      _size(tester, const Size(800, 800));
-      await _frames(tester);
-      final split = tester.getRect(_k('terminal-split-right'));
-      await tester.tapAt(split.centerLeft - const Offset(8, 0));
+      expect(folder.width, lessThanOrEqualTo(260));
+      expect(folder.left, greaterThanOrEqualTo(kind.right + 32 - 1));
+      expect(folder.right, moreOrLessEquals(add.left, epsilon: 1));
+      await tester.tapAt(Offset(folder.left - 8, folder.center.dy));
       await _frames(tester);
       expect(agentLayout.terminal, AgentTerminalSize.folded);
       expect(tester.takeException(), isNull);
@@ -1031,7 +1021,7 @@ void main() {
     testWidgets('a dock with no terminal in it folds too', (tester) async {
       final h = _Harness();
       await _pump(tester, h);
-      await tester.longPress(_k('terminal-tab-1'));
+      await tester.longPress(_k('terminal-name'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Close…'));
       await _frames(tester, 10);

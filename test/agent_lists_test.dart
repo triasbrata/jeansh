@@ -448,6 +448,18 @@ Future<void> _end(WidgetTester tester) async {
 
 Finder _k(String key) => find.byKey(ValueKey(key));
 
+/// The dock's tab of the processes, and the number on it.
+Finder get _processes => _k('terminal-kind-processes');
+
+/// Picks process [id] in the dock: its kind, then its row.
+Future<void> _process(WidgetTester tester, String id) async {
+  if (_k('process-row-$id').evaluate().isEmpty) {
+    await tester.tap(_processes);
+    await _frames(tester);
+  }
+  await tester.tap(_k('process-row-$id'));
+}
+
 /// The card beside the right panel's lists, its agent attached.
 Future<void> _pumpCard(
   WidgetTester tester,
@@ -1336,7 +1348,7 @@ void main() {
 
     testWidgets('a selection in a process\'s output is copied', (tester) async {
       await show(tester);
-      await tester.tap(_k('process-tab-bg1'));
+      await _process(tester, 'bg1');
       await _frames(tester);
       await drag(tester, _k('process-output'), 'on port');
       expect(copied, ['on port']);
@@ -1349,10 +1361,10 @@ void main() {
       addTearDown(() => copyOnSelect.value = true);
       await show(tester);
       for (final (tab, view, words) in [
-        ('process-tab-bg1', _k('process-output'), 'on port'),
+        ('bg1', _k('process-output'), 'on port'),
         ('sub-a1', find.byType(SubAgentTabView), 'at the tests'),
       ]) {
-        await tester.tap(_k(tab));
+        tab == 'bg1' ? await _process(tester, tab) : await tester.tap(_k(tab));
         await _frames(tester);
         copied.clear();
         await drag(tester, view, words);
@@ -1373,30 +1385,33 @@ void main() {
     String outcome(WidgetTester tester) =>
         tester.widget<TuiText>(_k('process-outcome')).data;
     Color dot(WidgetTester tester, String id) =>
-        (tester.widget<Container>(_k('process-dot-$id')).decoration!
-                as BoxDecoration)
-            .color!;
+        tester.widget<TuiDot>(_k('process-dot-$id')).color;
     Finder inside(String key, String text) =>
         find.descendant(of: _k(key), matching: find.textContaining(text));
 
-    testWidgets('a background command is a read-only tab after the terminals, '
+    testWidgets('a background command is a read-only row under Processes, '
         'and Stop process ends it as stopped by you', (tester) async {
       final h = _Harness()..taskOutput = 'ready on :3000\n';
       await _pump(tester, h);
-      expect(_k('processes-of'), findsNothing);
+      expect(_processes, findsNothing);
       h.wire.background('b1', 'bg1', 'npm run dev');
       // One that the turn waits for is no process.
       h.wire.background('f1', 'fg1', 'sleep 30', waits: true);
       await _frames(tester);
+      // The number still running stands by the kind.
+      expect(
+        tester.widget<TuiCountBadge>(find.byType(TuiCountBadge).last).count,
+        1,
+      );
+      await tester.tap(_processes);
+      await _frames(tester);
       expect(inside('processes-of', 'Processes of main'), findsOneWidget);
-      expect(inside('process-tab-bg1', 'npm run dev'), findsOneWidget);
-      expect(_k('process-tab-fg1'), findsNothing);
+      expect(inside('process-row-bg1', 'npm run dev'), findsOneWidget);
+      expect(_k('process-row-fg1'), findsNothing);
       expect(dot(tester, 'bg1'), TermulPalette.paper.green);
-      expect(_k('process-close-bg1'), findsNothing);
+      expect(_k('process-close'), findsNothing);
       // Nothing ends in the row of a command that still runs.
       expect(_k('outcome-b1'), findsNothing);
-      await tester.tap(_k('process-tab-bg1'));
-      await _frames(tester);
       expect(inside('process-output', 'ready on :3000'), findsOneWidget);
       expect(outcome(tester), startsWith('running'));
       expect(
@@ -1418,15 +1433,16 @@ void main() {
       expect(inside('outcome-b1', 'stopped by you'), findsOneWidget);
       // It keeps its last output, until its ×.
       expect(inside('process-output', 'ready on :3000'), findsOneWidget);
-      await tester.tap(_k('process-close-bg1'));
+      await tester.tap(_k('process-close'));
       await _frames(tester);
-      expect(_k('process-tab-bg1'), findsNothing);
+      expect(_processes, findsNothing);
+      expect(_k('process-row-bg1'), findsNothing);
       expect(_k('process-output'), findsNothing);
       expect(inside('outcome-b1', 'stopped by you'), findsOneWidget);
       await _end(tester);
     });
 
-    testWidgets('a tab is named after what the command is for, and says the '
+    testWidgets('a row is named after what the command is for, and says the '
         'command and that nothing was printed; one that ended well goes once '
         'it is left', (tester) async {
       final h = _Harness();
@@ -1434,46 +1450,47 @@ void main() {
       h.wire.background('b1', 'bg1', 'bash wait.sh 1', said: 'Wait for CI');
       h.wire.background('b2', 'bg2', 'bash wait.sh 2', said: 'Wait for E2E');
       await _frames(tester);
-      expect(inside('process-tab-bg1', 'Wait for CI'), findsOneWidget);
-      expect(inside('process-tab-bg1', 'wait.sh'), findsNothing);
-      await tester.tap(_k('process-tab-bg1'));
+      await _process(tester, 'bg1');
       await _frames(tester);
+      expect(inside('process-row-bg1', 'Wait for CI'), findsOneWidget);
+      expect(inside('process-row-bg1', 'wait.sh'), findsNothing);
       expect(inside('process-output', 'Nothing printed yet.'), findsOneWidget);
       expect(inside('process-output', r'$ bash wait.sh 1'), findsOneWidget);
       h.wire.updated('bg1', 'completed');
       h.wire.updated('bg2', 'completed');
       await _frames(tester);
       // The one on show stays to be read; the other has gone by itself.
-      expect(_k('process-tab-bg2'), findsNothing);
+      expect(_k('process-row-bg2'), findsNothing);
       expect(inside('process-output', 'It printed nothing.'), findsOneWidget);
       await tester.tap(_k('terminal-add'));
       await _frames(tester);
-      expect(_k('process-tab-bg1'), findsNothing);
-      expect(_k('processes-of'), findsNothing);
+      expect(_k('process-row-bg1'), findsNothing);
+      expect(_processes, findsNothing);
       await _end(tester);
     });
 
-    testWidgets('one that ended keeps its tab while the mouse is on the tabs', (
-      tester,
-    ) async {
+    testWidgets('one that ended keeps its row while the mouse is on the '
+        'column', (tester) async {
       final h = _Harness();
       await _pump(tester, h);
       h.wire.background('b1', 'bg1', 'one', said: 'First');
       h.wire.background('b2', 'bg2', 'two', said: 'Second');
       await _frames(tester);
+      await _process(tester, 'bg2');
+      await _frames(tester);
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: Offset.zero);
       addTearDown(mouse.removePointer);
-      await mouse.moveTo(tester.getCenter(_k('process-tab-bg2')));
+      await mouse.moveTo(tester.getCenter(_k('process-row-bg2')));
       await _frames(tester);
-      final at = tester.getRect(_k('process-tab-bg2'));
+      final at = tester.getRect(_k('process-row-bg2'));
       h.wire.updated('bg1', 'completed');
       await _frames(tester);
-      expect(tester.getRect(_k('process-tab-bg2')).left, at.left);
+      expect(tester.getRect(_k('process-row-bg2')), at);
       await mouse.moveTo(Offset.zero);
       await _frames(tester);
-      expect(_k('process-tab-bg1'), findsNothing);
-      expect(_k('process-tab-bg2'), findsOneWidget);
+      expect(_k('process-row-bg1'), findsNothing);
+      expect(_k('process-row-bg2'), findsOneWidget);
       await _end(tester);
     });
 
@@ -1492,9 +1509,11 @@ void main() {
         'summary': 'Background command "d" failed with exit code 3',
       });
       await _frames(tester);
+      await tester.tap(_processes);
+      await _frames(tester);
       expect(dot(tester, 'bg1'), TermulPalette.paper.red);
       expect(inside('outcome-b1', 'exit 3'), findsOneWidget);
-      await tester.tap(_k('process-tab-bg1'));
+      await _process(tester, 'bg1');
       await _frames(tester);
       expect(outcome(tester), startsWith('exit 3'));
       await _end(tester);
@@ -1509,7 +1528,7 @@ void main() {
         {'id': 'j1', 'state': 'running', 'command': './watch.sh'},
       ]);
       await _frames(tester);
-      await tester.tap(_k('process-tab-j1'));
+      await _process(tester, 'j1');
       await _frames(tester);
       expect(inside('process-output', 'tick 2'), findsOneWidget);
       await tester.tap(_k('process-stop'));
@@ -1549,8 +1568,11 @@ void main() {
       ]);
       h.wire.subAgent('a1', 'Explore', 'Looking');
       await _frames(tester);
-      // Two processes and a background sub-agent, which has no tab down here.
-      expect(_k('process-tab-t-a1'), findsNothing);
+      // Two processes and a background sub-agent, which has no row down here.
+      await tester.tap(_processes);
+      await _frames(tester);
+      expect(_k('process-row-bg1'), findsOneWidget);
+      expect(_k('process-row-t-a1'), findsNothing);
       Future<void> ask(String tab, {AgentMenuAction? action}) async {
         h.focus.value = AgentFocus(
           workspace: 'blur',
@@ -1562,9 +1584,12 @@ void main() {
       }
 
       await ask('svc-other');
+      expect(_processes, findsNothing);
       expect(_k('processes-of'), findsNothing);
       await ask('svc-main');
-      expect(_k('process-tab-bg1'), findsOneWidget);
+      await tester.tap(_processes);
+      await _frames(tester);
+      expect(_k('process-row-bg1'), findsOneWidget);
       await ask('svc-main', action: AgentMenuAction.removeAgent);
       expect(
         find.text(
@@ -1602,15 +1627,15 @@ void main() {
       List<Map<String, dynamic>> past = const [],
     ]) => h.wire.ev({'relay': 'schedules', 'jobs': jobs, 'past': past});
 
-    testWidgets('a tab of their own while one is to come, cancelled by asking '
+    testWidgets('a kind of their own while one is to come, cancelled by asking '
         'the agent', (tester) async {
       final h = _Harness();
       h.host.states['blur/svc-main'] = 'running';
       await _pump(tester, h);
-      expect(_k('schedules-tab'), findsNothing);
+      expect(_k('terminal-kind-schedules'), findsNothing);
       schedules(h, [job(const [])]);
       await _frames(tester);
-      await tester.tap(_k('schedules-tab'));
+      await tester.tap(_k('terminal-kind-schedules'));
       await _frames(tester);
       expect(inside('schedule-s1', 'check the deploy'), findsOneWidget);
       expect(
@@ -1623,12 +1648,12 @@ void main() {
       expect(h.wire.written.join(), contains('Delete the schedule s1 '));
       expect(inside('schedule-s1', 'Cancelling…'), findsOneWidget);
       expect(_k('schedule-cancel-s1'), findsNothing);
-      // Gone once Claude says so, and its tab with it.
+      // Gone once Claude says so, and its kind with it.
       schedules(h, const [], [
         {...job(const []), 'state': 'cancelled'},
       ]);
       await _frames(tester);
-      expect(_k('schedules-tab'), findsNothing);
+      expect(_k('terminal-kind-schedules'), findsNothing);
       expect(_k('schedules-view'), findsNothing);
       await _end(tester);
     });
@@ -1652,7 +1677,7 @@ void main() {
       await _frames(tester, 8);
       final old = find.textContaining('deploy is green');
       expect(old, findsNothing, reason: 'the conversation is at its end');
-      await tester.tap(_k('schedules-tab'));
+      await tester.tap(_k('terminal-kind-schedules'));
       await _frames(tester);
       // Newest first.
       expect(inside('schedule-run-0', 'timed out'), findsOneWidget);
