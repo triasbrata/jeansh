@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/ui/slash_command_menu.dart';
+import 'package:sshbox/src/ui/tui.dart';
 
 /// Rows as Claude Code 2.1.286 answered `initialize`, descriptions cut.
 const _rows = [
@@ -286,6 +288,7 @@ void main() {
     Future<TextEditingController> pump(
       WidgetTester tester, {
       AsyncSnapshot<List<SlashCommand>>? commands,
+      bool card = false,
     }) async {
       final controller = TextEditingController();
       addTearDown(controller.dispose);
@@ -296,6 +299,7 @@ void main() {
               alignment: Alignment.bottomCenter,
               child: SlashCommandMenu(
                 controller: controller,
+                card: card,
                 commands:
                     commands ??
                     AsyncSnapshot.withData(ConnectionState.done, all),
@@ -422,6 +426,75 @@ void main() {
       expect(find.text('/compact'), findsOneWidget);
       expect(open.value, isTrue);
     });
+
+    String lit(WidgetTester tester) => tester
+        .widgetList<TuiMenuRow>(find.byType(TuiMenuRow))
+        .singleWhere((row) => row.lit)
+        .label;
+
+    testWidgets('a pointer at rest leaves the arrows their row, also as the '
+        'list scrolls under it', (tester) async {
+      await pump(tester);
+      await tester.enterText(find.byType(TextField), '/');
+      await tester.pump();
+      final first = lit(tester);
+      final rows = find.byType(TuiMenuRow);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: tester.getCenter(rows.at(1)));
+      addTearDown(mouse.removePointer);
+      await tester.pump();
+      expect(lit(tester), first);
+      for (var i = 0; i < 3; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pumpAndSettle();
+      }
+      expect(lit(tester), isNot(first));
+      // A moved pointer takes the highlight, and the arrows go on from there.
+      final second = tester.widget<TuiMenuRow>(rows.at(1)).label;
+      await mouse.moveBy(const Offset(3, 0));
+      await tester.pumpAndSettle();
+      expect(lit(tester), second);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pumpAndSettle();
+      final top = lit(tester);
+      expect(top, isNot(second));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pumpAndSettle();
+      expect(lit(tester), isNot(top));
+    });
+
+    for (final card in [false, true]) {
+      testWidgets('up from the first row shows the whole last one, narrow and '
+          'with big text${card ? ', on the card' : ''}', (tester) async {
+        tester.view
+          ..physicalSize = const Size(400, 500)
+          ..devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await pump(tester, card: card);
+        await tester.enterText(find.byType(TextField), '/');
+        await tester.pump();
+        for (final key in [
+          LogicalKeyboardKey.arrowUp,
+          LogicalKeyboardKey.arrowDown,
+          LogicalKeyboardKey.arrowUp,
+        ]) {
+          await tester.sendKeyEvent(key);
+          await tester.pumpAndSettle();
+          final list = tester.getRect(find.byType(ListView));
+          final row = tester.getRect(
+            find.byWidgetPredicate((w) => w is TuiMenuRow && w.lit),
+          );
+          expect(row.top, greaterThanOrEqualTo(list.top - .5), reason: '$key');
+          expect(
+            row.bottom,
+            lessThanOrEqualTo(list.bottom + .5),
+            reason: '$key',
+          );
+        }
+      });
+    }
 
     testWidgets('a tap picks', (tester) async {
       final controller = await pump(tester);

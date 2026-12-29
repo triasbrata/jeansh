@@ -66,7 +66,7 @@ class AgentDetails extends StatelessWidget {
                       const SizedBox(width: 8),
                       Expanded(
                         child: TuiText(
-                          process.command,
+                          process.title,
                           size: 12,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -196,7 +196,7 @@ class _ProcessScreenState extends State<ProcessScreen> {
         );
       }
       return _ReadOnlyScreen(
-        title: process.command,
+        title: process.title,
         line: ProcessOutcome(process, after: ' · ${all.agent}'),
         body: ProcessOutput(process: process, processes: all, active: true),
         bottom: process.running

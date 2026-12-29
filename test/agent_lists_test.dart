@@ -201,6 +201,7 @@ class _Wire {
     String task,
     String command, {
     bool waits = false,
+    String said = '',
   }) {
     call(id, 'Bash', {
       'command': command,
@@ -212,7 +213,7 @@ class _Wire {
       'task_id': task,
       'tool_use_id': id,
       'task_type': 'local_bash',
-      'description': 'd',
+      'description': said,
       'is_backgrounded': !waits,
     });
   }
@@ -1982,6 +1983,57 @@ void main() {
       expect(_k('process-tab-bg1'), findsNothing);
       expect(_k('process-output'), findsNothing);
       expect(inside('outcome-b1', 'stopped by you'), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('a tab is named after what the command is for, and says the '
+        'command and that nothing was printed; one that ended well goes once '
+        'it is left', (tester) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      h.wire.background('b1', 'bg1', 'bash wait.sh 1', said: 'Wait for CI');
+      h.wire.background('b2', 'bg2', 'bash wait.sh 2', said: 'Wait for E2E');
+      await _frames(tester);
+      expect(inside('process-tab-bg1', 'Wait for CI'), findsOneWidget);
+      expect(inside('process-tab-bg1', 'wait.sh'), findsNothing);
+      await tester.tap(_k('process-tab-bg1'));
+      await _frames(tester);
+      expect(inside('process-output', 'Nothing printed yet.'), findsOneWidget);
+      expect(inside('process-output', r'$ bash wait.sh 1'), findsOneWidget);
+      h.wire.updated('bg1', 'completed');
+      h.wire.updated('bg2', 'completed');
+      await _frames(tester);
+      // The one on show stays to be read; the other has gone by itself.
+      expect(_k('process-tab-bg2'), findsNothing);
+      expect(inside('process-output', 'It printed nothing.'), findsOneWidget);
+      await tester.tap(_k('terminal-add'));
+      await _frames(tester);
+      expect(_k('process-tab-bg1'), findsNothing);
+      expect(_k('processes-of'), findsNothing);
+      await _end(tester);
+    });
+
+    testWidgets('one that ended keeps its tab while the mouse is on the tabs', (
+      tester,
+    ) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      h.wire.background('b1', 'bg1', 'one', said: 'First');
+      h.wire.background('b2', 'bg2', 'two', said: 'Second');
+      await _frames(tester);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      addTearDown(mouse.removePointer);
+      await mouse.moveTo(tester.getCenter(_k('process-tab-bg2')));
+      await _frames(tester);
+      final at = tester.getRect(_k('process-tab-bg2'));
+      h.wire.updated('bg1', 'completed');
+      await _frames(tester);
+      expect(tester.getRect(_k('process-tab-bg2')).left, at.left);
+      await mouse.moveTo(Offset.zero);
+      await _frames(tester);
+      expect(_k('process-tab-bg1'), findsNothing);
+      expect(_k('process-tab-bg2'), findsOneWidget);
       await _end(tester);
     });
 

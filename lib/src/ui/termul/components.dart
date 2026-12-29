@@ -2,7 +2,7 @@
 // lib/components/components.dart. MIT License, Copyright (c) 2026 TUI-Termul: see
 // LICENSE beside this file.
 //
-// As upstream.
+// As upstream, with Jeansh's own tui_chip.dart.
 
 /// Termul TUI component barrel.
 library;
@@ -12,6 +12,7 @@ export 'tui_box.dart';
 export 'tui_brand_badge.dart';
 export 'tui_button.dart';
 export 'tui_chat.dart';
+export 'tui_chip.dart';
 export 'tui_check_row.dart';
 export 'tui_checkbox.dart';
 export 'tui_chrome.dart';
@@ -35,6 +36,7 @@ export 'tui_menu.dart';
 export 'tui_pane.dart';
 export 'tui_pending_bar.dart';
 export 'tui_progress.dart';
+export 'tui_scroll_strip.dart';
 export 'tui_search_box.dart';
 export 'tui_select.dart';
 export 'tui_sheet.dart';
