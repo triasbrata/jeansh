@@ -12,6 +12,7 @@ export 'tui_box.dart';
 export 'tui_brand_badge.dart';
 export 'tui_button.dart';
 export 'tui_chat.dart';
+export 'tui_check_row.dart';
 export 'tui_checkbox.dart';
 export 'tui_chrome.dart';
 export 'tui_code_editor.dart';
