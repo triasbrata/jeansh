@@ -4042,10 +4042,11 @@ class _TabStripState extends State<TabStrip> {
                       : LayoutBuilder(
                           builder: (context, room) => _StripRoom(
                             width: room.maxWidth,
-                            child: SingleChildScrollView(
+                            child: TuiScrollStrip(
                               key: _scrollKey,
                               controller: _scroll,
-                              scrollDirection: Axis.horizontal,
+                              // A mouse drag moves a tab.
+                              mouseDrag: false,
                               // What the tabs leave empty passes a press on, to
                               // the title bar behind the strip on a Mac.
                               hitTestBehavior: HitTestBehavior.translucent,
