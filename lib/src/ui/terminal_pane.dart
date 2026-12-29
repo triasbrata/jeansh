@@ -32,6 +32,7 @@ import '../terminal_prefs.dart';
 import 'ctrl_click.dart';
 import 'double_click.dart';
 import 'key_bar.dart' show SwipeKeyPad;
+import 'own_keys.dart';
 import 'settings_page.dart';
 import 'terminal_paste.dart';
 import 'terminal_text_input.dart';
@@ -1101,7 +1102,8 @@ class TerminalPaneViewState extends State<TerminalPaneView>
     return primary != null &&
         primary.mounted &&
         (primary.widget is EditableText ||
-            primary.findAncestorWidgetOfExactType<EditableText>() != null);
+            primary.findAncestorWidgetOfExactType<EditableText>() != null ||
+            OwnKeys.holds(primary));
   }
 
   void requestKeyboard() => _inputKey.currentState?.requestKeyboard();

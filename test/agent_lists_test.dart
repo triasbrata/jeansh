@@ -473,6 +473,10 @@ Future<void> _end(WidgetTester tester) async {
 
 Finder _k(String key) => find.byKey(ValueKey(key));
 
+/// Whether the header's button takes no press.
+bool _off(WidgetTester tester, String key) =>
+    tester.widget<TuiIconButton>(_k(key)).onPressed == null;
+
 /// The dock's tab of the processes, and the number on it.
 Finder get _processes => _k('terminal-kind-processes');
 
@@ -1969,7 +1973,7 @@ void main() {
       expect(inside('process-row-bg1', 'npm run dev'), findsOneWidget);
       expect(_k('process-row-fg1'), findsNothing);
       expect(dot(tester, 'bg1'), TermulPalette.paper.green);
-      expect(_k('process-close'), findsNothing);
+      expect(_off(tester, 'process-close'), isTrue);
       // Nothing ends in the row of a command that still runs.
       expect(_k('outcome-b1'), findsNothing);
       expect(inside('process-output', 'ready on :3000'), findsOneWidget);
@@ -1988,7 +1992,7 @@ void main() {
       h.wire.updated('bg1', 'killed');
       await _frames(tester);
       expect(outcome(tester), startsWith('stopped by you'));
-      expect(_k('process-stop'), findsNothing);
+      expect(_off(tester, 'process-stop'), isTrue);
       expect(dot(tester, 'bg1'), TermulPalette.paper.muted);
       expect(inside('outcome-b1', 'stopped by you'), findsOneWidget);
       // It keeps its last output, until its ×.

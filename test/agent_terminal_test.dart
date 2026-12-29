@@ -20,6 +20,7 @@ import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
 import 'package:sshbox/src/ui/agent/agent_terminal.dart';
 import 'package:sshbox/src/ui/tui.dart';
+import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 import 'package:xterm2/xterm.dart';
 
 import 'fake_agent_host.dart';
@@ -106,36 +107,38 @@ class _Control {
   _Control(this.layout);
 
   final String layout;
-  final _output = StreamController<Uint8List>();
   final commands = <String>[];
   var _number = 0;
 
-  late final CommandChannel channel = (
-    output: _output.stream,
-    write: (Uint8List data) {
-      for (final command in utf8.decode(data).trim().split('\n')) {
-        commands.add(command);
-        final number = ++_number;
-        final reply = ['%begin 1789000000 $number 1'];
-        if (command.startsWith('display -p "#{window_id}')) {
-          reply.add('@1\t$layout\t%1');
-        }
-        reply.add('%end 1789000000 $number 1');
-        for (final line in reply) {
-          _output.add(Uint8List.fromList(utf8.encode('$line\n')));
-        }
-      }
-    },
-    close: () {},
-  );
+  /// Holds the next attaches until completed.
+  Completer<void>? gate;
 
   Future<CommandChannel> open(String command) async {
+    await gate?.future;
+    final output = StreamController<Uint8List>();
     scheduleMicrotask(
-      () => _output.add(
+      () => output.add(
         Uint8List.fromList(utf8.encode('%session-changed \$1 x\n')),
       ),
     );
-    return channel;
+    return (
+      output: output.stream,
+      write: (Uint8List data) {
+        for (final command in utf8.decode(data).trim().split('\n')) {
+          commands.add(command);
+          final number = ++_number;
+          final reply = ['%begin 1789000000 $number 1'];
+          if (command.startsWith('display -p "#{window_id}')) {
+            reply.add('@1\t$layout\t%1');
+          }
+          reply.add('%end 1789000000 $number 1');
+          for (final line in reply) {
+            output.add(Uint8List.fromList(utf8.encode('$line\n')));
+          }
+        }
+      },
+      close: () {},
+    );
   }
 
   Iterable<String> get splits =>
@@ -197,13 +200,25 @@ class _Files implements FileBrowser {
 
 class _Wire {
   final out = StreamController<Uint8List>();
-  CommandChannel get channel =>
-      (output: out.stream, write: (_) {}, close: () {});
+  final written = <String>[];
+  CommandChannel get channel => (
+    output: out.stream,
+    write: (Uint8List data) => written.add(utf8.decode(data)),
+    close: () {},
+  );
+
+  void say(int seq, Map<String, dynamic> ev) =>
+      out.add(utf8.encode('${jsonEncode({'seq': seq, 'ev': ev})}\n'));
 }
 
 class _Harness {
-  _Harness({_Tmux? tmux, this.files, this.control, String? path})
-    : tmux = tmux ?? _Tmux() {
+  _Harness({
+    _Tmux? tmux,
+    this.files,
+    this.control,
+    String? path,
+    this.composer = false,
+  }) : tmux = tmux ?? _Tmux() {
     host.files['blur'] = _ws();
     if (path != null) {
       ((host.files['blur']!['projects'] as List).first as Map)['path'] = path;
@@ -228,6 +243,11 @@ class _Harness {
   /// Opens a terminal's tmux in control mode instead of a pty, when set.
   final _Control? control;
 
+  /// The agent's tab as the app draws it, composer and all, instead of its
+  /// name, and each agent's relay.
+  final bool composer;
+  final wires = <String, _Wire>{};
+
   Widget app() => MaterialApp(
     theme: jeanshTheme(TermulPalette.paper),
     home: AgentWorkspaceView(
@@ -242,14 +262,16 @@ class _Harness {
       openCommand: control?.open,
       pollEvery: const Duration(days: 1),
       chatFor: (wsId, tab, sid) => AgentChat(
-        open: (_) async => _Wire().channel,
+        open: (_) async => (wires[tab.id] ??= _Wire()).channel,
         ws: wsId,
         tab: tab.id,
         device: 'test',
         sessionId: sid,
         reconnectDelay: const Duration(days: 1),
       ),
-      tabView: (context, t) => Text('VIEW ${t.project.name}/${t.tab.name}'),
+      tabView: composer
+          ? null
+          : (context, t) => Text('VIEW ${t.project.name}/${t.tab.name}'),
       editor: (context, path, line, close) => Text('EDITOR $path'),
       onOpenFile: (path, line) => opened.add(path),
     ),
@@ -853,43 +875,37 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('in a narrow window the minimize button opens the folded dock '
-        'and folds it again', (tester) async {
+    testWidgets('in a narrow window the arrow opens the folded dock and '
+        'folds it again', (tester) async {
       final h = _Harness();
       await _pump(tester, h, size: const Size(400, 800));
       expect(tester.getSize(_k('terminal-dock-blur-svc')).height, 33);
-      await tester.tap(_k('terminal-minimize'));
+      await tester.tap(_k('terminal-fold'));
       await _frames(tester, 10);
       expect(agentLayout.terminal, AgentTerminalSize.normal);
       expect(tester.getSize(_k('terminal-dock-blur-svc')).height, 190);
-      await tester.tap(_k('terminal-minimize'));
+      await tester.tap(_k('terminal-fold'));
       await _frames(tester);
       expect(agentLayout.terminal, AgentTerminalSize.folded);
       await _end(tester);
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
-    testWidgets('a minimize button folds the dock to its bar and opens it '
-        'again, its icon and tooltip following', (tester) async {
+    testWidgets('the arrow alone folds the dock, its glyph and tooltip '
+        'following', (tester) async {
       final h = _Harness();
       await _pump(tester, h);
-      IconData icon() => tester
-          .widget<Icon>(
-            find.descendant(
-              of: _k('terminal-minimize'),
-              matching: find.byType(Icon),
-            ),
-          )
-          .icon!;
-      expect(icon(), Icons.keyboard_arrow_down);
-      await tester.tap(_k('terminal-minimize'));
+      expect(_k('terminal-minimize'), findsNothing);
+      expect(find.byTooltip('Hide the terminal (Ctrl+J)'), findsOneWidget);
+      expect(find.text('▾'), findsOneWidget);
+      await tester.tap(_k('terminal-fold'));
       await _frames(tester);
       expect(agentLayout.terminal, AgentTerminalSize.folded);
       expect(tester.getSize(_k('terminal-dock-blur-svc')).height, 33);
-      expect(icon(), Icons.keyboard_arrow_up);
-      await tester.tap(_k('terminal-minimize'));
+      expect(find.byTooltip('Show the terminal (Ctrl+J)'), findsOneWidget);
+      expect(find.text('▸'), findsOneWidget);
+      await tester.tap(_k('terminal-fold'));
       await _frames(tester);
       expect(agentLayout.terminal, AgentTerminalSize.normal);
-      expect(icon(), Icons.keyboard_arrow_down);
       await _end(tester);
     });
 
@@ -929,7 +945,7 @@ void main() {
         );
         // The folder, the one terminal's name in its margins, the buttons.
         expect(folder.right, moreOrLessEquals(name.left - 8, epsilon: 1));
-        expect(name.right + 8, moreOrLessEquals(add.left, epsilon: 1));
+        expect(name.right + 16, moreOrLessEquals(add.left, epsilon: 1));
         await tester.tapAt(Offset(folder.left - 8, folder.center.dy));
         await _frames(tester);
         expect(agentLayout.terminal, AgentTerminalSize.folded);
@@ -988,7 +1004,7 @@ void main() {
       final add = tester.getRect(_k('terminal-add'));
       expect(folder.width, lessThanOrEqualTo(260));
       expect(folder.left, greaterThanOrEqualTo(kind.right + 32 - 1));
-      expect(folder.right, moreOrLessEquals(add.left, epsilon: 1));
+      expect(folder.right, moreOrLessEquals(add.left - 8, epsilon: 1));
       await tester.tapAt(Offset(folder.left - 8, folder.center.dy));
       await _frames(tester);
       expect(agentLayout.terminal, AgentTerminalSize.folded);
@@ -1026,7 +1042,7 @@ void main() {
       await tester.tap(find.text('Close…'));
       await _frames(tester, 10);
       expect(find.text('No terminal in this project yet.'), findsOneWidget);
-      await tester.tap(_k('terminal-minimize'));
+      await tester.tap(_k('terminal-fold'));
       await _frames(tester);
       expect(agentLayout.terminal, AgentTerminalSize.folded);
       expect(tester.getSize(_k('terminal-dock-blur-svc')).height, 33);
@@ -1136,6 +1152,132 @@ void main() {
       expect(_k('terminal-dock-blur-svc'), findsNothing);
       await _end(tester);
     });
+  });
+
+  group('a row and the agent\'s composer', () {
+    /// An agent in the middle of a turn, three terminals in its project.
+    Future<_Harness> busy(WidgetTester tester, {_Control? control}) async {
+      final h = _Harness(composer: true, control: control);
+      for (var n = 1; n <= 3; n++) {
+        h.tmux.sessions['ade_blur_svc_$n'] = (title: '', running: 'zsh');
+      }
+      await _pump(tester, h);
+      await _show(tester, h, 'svc', 'svc-a');
+      h.wires['svc-a']!
+        ..say(0, {'relay': 'attached', 'protocol': 1})
+        ..say(0, {'relay': 'live', 'upto': 0})
+        ..say(1, {
+          'relay': 'user',
+          'message': {
+            'type': 'user',
+            'message': {'role': 'user', 'content': 'go'},
+          },
+        });
+      await _frames(tester);
+      return h;
+    }
+
+    String draft(WidgetTester tester) =>
+        tester.widget<TextField>(find.byType(TextField)).controller!.text;
+
+    Iterable<String> stops(_Harness h) =>
+        h.wires['svc-a']!.written.where((l) => l.contains('"interrupt"'));
+
+    /// The terminal that has the keyboard, by its session.
+    String? typedInto() => FocusManager.instance.primaryFocus?.context
+        ?.findAncestorWidgetOfExactType<AgentTerminalView>()
+        ?.name;
+
+    Future<void> press(WidgetTester tester) async {
+      for (final key in [
+        LogicalKeyboardKey.keyL,
+        LogicalKeyboardKey.escape,
+        LogicalKeyboardKey.delete,
+      ]) {
+        await tester.sendKeyEvent(key);
+        await _frames(tester);
+      }
+    }
+
+    for (final which in ['picked', 'visited', 'unvisited']) {
+      testWidgets(
+        'a click on the $which terminal\'s row gives it the keyboard at once',
+        (tester) async {
+          final h = await busy(tester);
+          if (which == 'visited') {
+            await _select(tester, 'terminal-row-2');
+            await _select(tester, 'terminal-row-1');
+          }
+          // The user was writing to the agent.
+          await tester.tap(find.byType(TextField));
+          await tester.enterText(find.byType(TextField), 'draft');
+          await _frames(tester);
+          final n = which == 'picked' ? 1 : 2;
+          await _select(tester, 'terminal-row-$n');
+          expect(typedInto(), 'ade_blur_svc_$n');
+          h.ptys.typed.clear();
+          await press(tester);
+          expect(h.ptys.typed, containsAllInOrder(['\x1b', '\x1b[3~']));
+          expect(draft(tester), 'draft');
+          expect(stops(h), isEmpty);
+          expect(h.tmux.killed, isEmpty);
+          await _end(tester);
+        },
+        variant: const TargetPlatformVariant({
+          TargetPlatform.linux,
+          TargetPlatform.android,
+        }),
+      );
+    }
+
+    testWidgets('a row reached by keyboard keeps its keys: the composer takes '
+        'none, and Esc stops no turn', (tester) async {
+      final h = await busy(tester);
+      tester.widget<SidebarRow>(_k('terminal-row-2')).focusNode!.requestFocus();
+      await _frames(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _frames(tester);
+      expect(draft(tester), '');
+      expect(stops(h), isEmpty);
+      await _end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('a terminal still attaching holds the keyboard till its pane '
+        'is there', (tester) async {
+      final control = _Control('b25d,80x24,0,0,1');
+      final h = await busy(tester, control: control);
+      await tester.tap(find.byType(TextField));
+      await tester.enterText(find.byType(TextField), 'draft');
+      await _frames(tester);
+      control.gate = Completer<void>();
+      await _select(tester, 'terminal-row-2');
+      await press(tester);
+      expect(draft(tester), 'draft');
+      expect(stops(h), isEmpty);
+      control.gate!.complete();
+      await _frames(tester, 12);
+      expect(typedInto(), 'ade_blur_svc_2');
+      control.commands.clear();
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await _frames(tester);
+      expect(control.commands, contains(startsWith('send')));
+      await _end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('one attaching takes nothing back from the composer picked '
+        'meanwhile', (tester) async {
+      final control = _Control('b25d,80x24,0,0,1');
+      await busy(tester, control: control);
+      control.gate = Completer<void>();
+      await _select(tester, 'terminal-row-2');
+      await tester.tap(find.byType(TextField));
+      await _frames(tester);
+      control.gate!.complete();
+      await _frames(tester, 12);
+      expect(typedInto(), isNull);
+      await _end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
   });
 }
 

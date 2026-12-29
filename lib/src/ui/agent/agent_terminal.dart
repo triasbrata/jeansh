@@ -22,6 +22,7 @@ import '../../session/terminal_session.dart'
     show CommandChannel, resizeTerminalChannel;
 import '../../platform.dart';
 import '../ctrl_click.dart' show LinkCandidate;
+import '../own_keys.dart';
 import '../../terminal_prefs.dart';
 import '../settings_page.dart' show terminalSettings;
 import '../terminal_page.dart' show openUrl;
@@ -82,6 +83,7 @@ class AgentTerminalView extends StatefulWidget {
     this.accepts,
     this.shell = '',
     this.shown = true,
+    this.takesKeyboard = true,
     this.hostId = 'agent',
     this.hostName = 'the host',
     this.upload,
@@ -111,6 +113,9 @@ class AgentTerminalView extends StatefulWidget {
   /// This terminal is the one on screen: only that one is typed into, and
   /// only that one takes the typing from the window coming back to the front.
   final bool shown;
+
+  /// False where coming on screen must not bring the keyboard with it.
+  final bool takesKeyboard;
 
   /// The host it runs on, for what a program on it asks to do (copy to this
   /// device's clipboard) and for the Transfers tab.
@@ -163,8 +168,20 @@ class AgentTerminalViewState extends State<AgentTerminalView> {
     await closeTmuxPane(context, tmux, pane);
   }
 
-  /// Hands the typing to the focused pane.
-  void focus() => _panes.showKeyboard();
+  /// Hands the typing to the focused pane, as a tap on it does: now, or once
+  /// there is one, holding the keyboard till then so that nothing else reads
+  /// it.
+  void focus() {
+    if (!_typeNow()) _until.requestFocus();
+  }
+
+  bool _typeNow() {
+    final terminal = _control ? _tmux?.focused?.terminal : _terminal;
+    return terminal != null && _panes.typeInto(terminal);
+  }
+
+  /// Holds the keyboard for a pane not there yet.
+  final _until = FocusNode(debugLabel: 'agent terminal', skipTraversal: true);
 
   /// Whether this terminal has panes to split: tmux's own control mode.
   bool get canSplit => _control;
@@ -288,6 +305,7 @@ class AgentTerminalViewState extends State<AgentTerminalView> {
   void dispose() {
     _resizeTimer?.cancel();
     widget.typeInto?.removeListener(_typeWanted);
+    _until.dispose();
     _panes.dispose();
     _tmux?.dispose();
     unawaited(_sub?.cancel());
@@ -448,6 +466,22 @@ class AgentTerminalViewState extends State<AgentTerminalView> {
     // The key bar and the magic key stand in for a phone's missing keyboard;
     // a desktop has a real one.
     final phone = !isDesktop;
+    if (_until.hasPrimaryFocus) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _until.hasPrimaryFocus) _typeNow();
+      });
+    }
+    return Focus(
+      focusNode: _until,
+      child: _body(context, terminal, phone: phone),
+    );
+  }
+
+  Widget _body(
+    BuildContext context,
+    Terminal? terminal, {
+    required bool phone,
+  }) {
     return Column(
       children: [
         Expanded(
@@ -464,7 +498,7 @@ class AgentTerminalViewState extends State<AgentTerminalView> {
                         ? _panes.paneView(
                             terminal,
                             style,
-                            focused: widget.shown,
+                            focused: widget.shown && widget.takesKeyboard,
                             padding: const EdgeInsets.all(6),
                             where: 'agent terminal',
                           )
@@ -479,7 +513,10 @@ class AgentTerminalViewState extends State<AgentTerminalView> {
                             pane: (pane, focused) => _panes.paneView(
                               pane.terminal,
                               style,
-                              focused: focused && widget.shown,
+                              focused:
+                                  focused &&
+                                  widget.shown &&
+                                  widget.takesKeyboard,
                               autoResize: false,
                               where: 'agent terminal pane %${pane.id}',
                               hostSize: () =>
@@ -711,10 +748,16 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
   /// The process picked last, on show while its kind is.
   String? _proc;
 
-  /// Whether the mouse is on the processes' column, and which were in it when
-  /// it came.
-  bool _onColumn = false;
-  final _had = <String>{};
+  /// The column's rows while the mouse is on it, in their order: none of them
+  /// moves from under it, and one gone since keeps its place, greyed.
+  List<_Item>? _held;
+  _Kind? _heldKind;
+
+  /// The terminal came back by itself: it does not bring the keyboard.
+  bool _resting = false;
+
+  /// A terminal is being closed: no second one, and no second question.
+  bool _closing = false;
 
   /// What has a row: whatever runs, failed or was stopped. One that ended well
   /// leaves by itself, once it is not the one on show; and not while the mouse
@@ -723,15 +766,13 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     for (final p in widget.processes?.list ?? const <AgentProcess>[])
       if (!p.over ||
           (_kind == _Kind.processes && p.id == _proc) ||
-          (_onColumn && _had.contains(p.id)))
+          (_held?.any((h) => h.id == 'p${p.id}') ?? false))
         p,
   ];
 
   void _overColumn(bool on) => setState(() {
-    final rows = [for (final p in _processRows) p.id];
-    _had.clear();
-    if (on) _had.addAll(rows);
-    _onColumn = on;
+    _heldKind = _kind;
+    _held = on ? _items(_processRows) : null;
   });
 
   /// A terminal comes to the front again.
@@ -756,7 +797,10 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
             (rows.where((p) => p.running).firstOrNull ?? rows.firstOrNull)?.id;
       }
     }
-    setState(() => _kind = kind);
+    setState(() {
+      _kind = kind;
+      _resting = false;
+    });
     _unfold();
   }
 
@@ -768,11 +812,46 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     _unfold();
   }
 
-  void _pickTerminal(int n) {
+  /// A terminal picked by a click or a tap, from the list or with Enter: on
+  /// show, and typed into at once.
+  void _pickTerminal(TerminalTab tab) {
+    setState(() => _resting = false);
     _toTerminal();
-    _terminals.select(n);
+    _terminals.select(tab.n);
     _unfold();
+    // After the frame: one not seen yet has no view before it.
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _views['${tab.session}${tab.shell}']?.currentState?.focus(),
+    );
   }
+
+  /// The row after [id] in [ids], or before the last; null for the only one.
+  String? _neighbour(String id, List<String> ids) {
+    final i = ids.indexOf(id);
+    if (i < 0 || ids.length < 2) return null;
+    return ids[i + 1 < ids.length ? i + 1 : i - 1];
+  }
+
+  /// Takes an ended process away. The one on show hands over to the next, and
+  /// so does the keyboard on its row.
+  void _dismiss(AgentProcess proc) {
+    final id = 'p${proc.id}';
+    final next = _neighbour(id, [for (final p in _processRows) 'p${p.id}']);
+    final keys = _nodes[id]?.hasFocus ?? false;
+    if (proc.id == _proc) setState(() => _proc = next?.substring(1));
+    widget.processes!.onDismiss(proc);
+    if (keys && next != null) _nodes[next]?.requestFocus();
+  }
+
+  @visibleForTesting
+  Iterable<String> testRowNodes() => _nodes.keys;
+
+  /// Lets go of the nodes whose rows are gone.
+  void _sweep() => _nodes.removeWhere((_, node) {
+    if (node.context?.mounted ?? false) return false;
+    node.dispose();
+    return true;
+  });
 
   /// Each row's place for the keyboard, by its item.
   final _nodes = <String, FocusNode>{};
@@ -807,6 +886,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     final asked = widget.focus?.terminal;
     if (!identical(widget.focus, old.focus) && asked != null) {
       _kind = _Kind.terminal;
+      _resting = false;
       _terminals.selected = asked;
       // One just made elsewhere may not be listed yet.
       unawaited(_terminals.refresh());
@@ -858,8 +938,8 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
   String get _jKey =>
       defaultTargetPlatform == TargetPlatform.macOS ? '⌘J' : 'Ctrl+J';
 
-  /// Folds the dock to its bar, or opens it again: the one thing the arrow,
-  /// the bar's empty part and the minimize button all do.
+  /// Folds the dock to its bar, or opens it again: the one thing the arrow and
+  /// the bar's empty part both do.
   void _toggleFold() => unawaited(
     agentLayout.setTerminal(
       _folded ? AgentTerminalSize.normal : AgentTerminalSize.folded,
@@ -867,6 +947,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
   );
 
   Future<void> _add([String shell = 'powershell']) async {
+    _resting = false;
     _toTerminal();
     // Adding is asking to see it.
     if (agentLayout.terminal == AgentTerminalSize.folded) {
@@ -895,21 +976,41 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
   }
 
   Future<void> _close(TerminalTab tab) async {
-    final busy = await _terminals.busy(tab);
-    if (!mounted) return;
-    if (busy) {
-      final ok = await showTuiConfirmDialog(
-        context,
-        title: 'Close terminal',
-        message: 'Close ${tab.label}?',
-        detail: 'Something is running in it. Closing ends it.',
-        confirmLabel: 'Close',
-        cancelLabel: 'Keep it',
-      );
-      if (!ok || !mounted) return;
+    if (_closing) return;
+    _closing = true;
+    try {
+      final id = 't${tab.n}';
+      final keys = _nodes[id]?.hasFocus ?? false;
+      final busy = await _terminals.busy(tab);
+      if (!mounted) return;
+      if (busy) {
+        final ok = await showTuiConfirmDialog(
+          context,
+          title: 'Close terminal',
+          message: 'Close ${tab.label}?',
+          detail: 'Something is running in it. Closing ends it.',
+          confirmLabel: 'Close',
+          cancelLabel: 'Keep it',
+        );
+        if (!ok || !mounted) return;
+      }
+      _visited.remove(tab.n);
+      // The keyboard on its row goes on to the next one, never into a
+      // terminal, where a second Delete would be typed.
+      if (keys) {
+        final next = _neighbour(id, [
+          for (final t in _terminals.tabs) 't${t.n}',
+        ]);
+        if (next != null && (_terminals.tabs.length > 2 || _held != null)) {
+          _nodes[next]?.requestFocus();
+        } else {
+          _resting = true;
+        }
+      }
+      await _terminals.close(tab);
+    } finally {
+      _closing = false;
     }
-    _visited.remove(tab.n);
-    await _terminals.close(tab);
   }
 
   /// No terminal to show: still reading the host's, or none yet, or the last
@@ -961,7 +1062,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     final current = _terminals.current;
     if (current != null) _visited.add(current.n);
     // A column that is not there has no mouse on it, and says no leaving.
-    if (narrow || _kind != _Kind.processes) _onColumn = false;
+    if (narrow || _kind != _heldKind) _held = null;
     final rows = _processRows;
     final process = _kind == _Kind.processes
         ? rows.where((p) => p.id == _proc).firstOrNull
@@ -969,7 +1070,11 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     // Gone with its agent, or with its ×: it does not come back by itself.
     if ((_kind == _Kind.processes && process == null) ||
         (_kind == _Kind.schedules && widget.schedules == null)) {
+      if (_kind == _Kind.processes && widget.processes != null) {
+        _resting = true;
+      }
       _kind = _Kind.terminal;
+      _held = null;
     }
     final over = _kind != _Kind.terminal;
     // The terminal on show, unless something is shown over it.
@@ -982,17 +1087,40 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     ];
     final items = _items(rows);
     final picked = items.where((i) => i.picked).firstOrNull;
+    final live = {for (final i in items) i.id: i};
+    var listed = items;
+    final held = _held;
+    if (held != null) {
+      final ids = {for (final h in held) h.id};
+      _held = listed = [
+        for (final h in held) live[h.id] ?? h,
+        ...items.where((i) => !ids.contains(i.id)),
+      ];
+    }
     final column =
         !narrow &&
         switch (_kind) {
           // One terminal alone takes the width.
-          _Kind.terminal => _terminals.tabs.length > 1,
+          _Kind.terminal => listed.length > 1,
           _Kind.processes => true,
           _Kind.schedules => false,
         };
     final icons =
         agentLayout.terminalColumn == AgentLayoutSetting.terminalColumnIcons;
     _reveal(column && !folded ? picked?.id : null);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _sweep());
+    // What the bar has no room for stands over the body.
+    final barSays = !narrow && MediaQuery.sizeOf(context).width > 700;
+    final Widget? said = narrow && process != null
+        ? ProcessOutcome(process)
+        : !barSays && _kind == _Kind.terminal && widget.folderMissing
+        ? const TuiText(
+            'folder missing, opened in ~',
+            tone: TuiTextTone.red,
+            size: 11,
+            overflow: TextOverflow.ellipsis,
+          )
+        : null;
     return Container(
       key: ValueKey(
         'terminal-dock-${widget.workspace.id}-${widget.project.id}',
@@ -1028,93 +1156,120 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                       onResize: agentLayout.dragTerminalColumn,
                       onResizeEnd: () =>
                           unawaited(agentLayout.saveTerminalColumn()),
-                      child: _column(items, icons),
+                      child: _column(listed, live.keys.toSet(), icons),
                     ),
                   Expanded(
                     key: const ValueKey('terminal-body'),
-                    child: Stack(
-                      fit: StackFit.expand,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Offstage(
-                          offstage: over,
-                          child:
-                              _terminals.error != null &&
-                                  _terminals.tabs.isEmpty
-                              ? TerminalFailed(
-                                  _terminals.error!,
-                                  onRetry: () => unawaited(_again()),
-                                  onWithoutTmux: _terminals.openPlain,
-                                )
-                              : shown.isEmpty
-                              ? _emptyDock()
-                              // Not an IndexedStack: it keys its own wrappers by
-                              // place, so a view moving up the list (a lower
-                              // number visited later, or one closed) would be
-                              // made again and its pty reopened.
-                              : Stack(
-                                  fit: StackFit.expand,
-                                  children: [
-                                    for (final t in shown)
-                                      Offstage(
-                                        key: ValueKey('term-${viewOf(t)}'),
-                                        offstage: t.n != current?.n,
-                                        child: ExcludeFocus(
-                                          excluding: t.n != front,
-                                          child: AgentTerminalView(
-                                            key: _views.putIfAbsent(
-                                              viewOf(t),
-                                              GlobalKey<AgentTerminalViewState>
-                                                  .new,
-                                            ),
-                                            onClose: () => unawaited(_close(t)),
-                                            run: widget.run,
-                                            onWithoutTmux: widget.windows
-                                                ? null
-                                                : () =>
-                                                      _terminals.openPlain(t.n),
-                                            name: t.session,
-                                            folder: widget.project.path,
-                                            open: widget.open,
-                                            openCommand: widget.openCommand,
-                                            typeInto: t.n == current?.n
-                                                ? agentTerminalInput
-                                                : null,
-                                            accepts: (i) =>
-                                                i.wsId == widget.workspace.id &&
-                                                i.projectId ==
-                                                    widget.project.id,
-                                            shell: t.shell,
-                                            shown:
-                                                widget.active &&
-                                                !folded &&
-                                                t.n == front,
-                                            hostId: widget.hostId,
-                                            hostName: widget.hostName,
-                                            upload: widget.upload,
-                                            openWeb: widget.openWeb,
-                                            openPath: widget.openLink == null
-                                                ? null
-                                                : (link, {longer = const []}) =>
-                                                      widget.openLink!(
-                                                        widget.project,
-                                                        link,
-                                                        longer: longer,
-                                                      ),
-                                          ),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                        ),
-                        if (process != null)
-                          ProcessOutput(
-                            key: ValueKey('process-${process.id}'),
-                            process: process,
-                            processes: widget.processes!,
-                            active: widget.active && !folded,
+                        if (said != null)
+                          Padding(
+                            key: const ValueKey('terminal-said'),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2,
+                            ),
+                            child: said,
                           ),
-                        if (_kind == _Kind.schedules)
-                          SchedulesView(schedules: widget.schedules!),
+                        Expanded(
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              Offstage(
+                                offstage: over,
+                                child:
+                                    _terminals.error != null &&
+                                        _terminals.tabs.isEmpty
+                                    ? TerminalFailed(
+                                        _terminals.error!,
+                                        onRetry: () => unawaited(_again()),
+                                        onWithoutTmux: _terminals.openPlain,
+                                      )
+                                    : shown.isEmpty
+                                    ? _emptyDock()
+                                    // Not an IndexedStack: it keys its own wrappers by
+                                    // place, so a view moving up the list (a lower
+                                    // number visited later, or one closed) would be
+                                    // made again and its pty reopened.
+                                    : Stack(
+                                        fit: StackFit.expand,
+                                        children: [
+                                          for (final t in shown)
+                                            Offstage(
+                                              key: ValueKey(
+                                                'term-${viewOf(t)}',
+                                              ),
+                                              offstage: t.n != current?.n,
+                                              child: ExcludeFocus(
+                                                excluding: t.n != front,
+                                                child: AgentTerminalView(
+                                                  key: _views.putIfAbsent(
+                                                    viewOf(t),
+                                                    GlobalKey<
+                                                          AgentTerminalViewState
+                                                        >
+                                                        .new,
+                                                  ),
+                                                  onClose: () =>
+                                                      unawaited(_close(t)),
+                                                  run: widget.run,
+                                                  onWithoutTmux: widget.windows
+                                                      ? null
+                                                      : () => _terminals
+                                                            .openPlain(t.n),
+                                                  name: t.session,
+                                                  folder: widget.project.path,
+                                                  open: widget.open,
+                                                  openCommand:
+                                                      widget.openCommand,
+                                                  typeInto: t.n == current?.n
+                                                      ? agentTerminalInput
+                                                      : null,
+                                                  accepts: (i) =>
+                                                      i.wsId ==
+                                                          widget.workspace.id &&
+                                                      i.projectId ==
+                                                          widget.project.id,
+                                                  shell: t.shell,
+                                                  shown:
+                                                      widget.active &&
+                                                      !folded &&
+                                                      t.n == front,
+                                                  takesKeyboard: !_resting,
+                                                  hostId: widget.hostId,
+                                                  hostName: widget.hostName,
+                                                  upload: widget.upload,
+                                                  openWeb: widget.openWeb,
+                                                  openPath:
+                                                      widget.openLink == null
+                                                      ? null
+                                                      : (
+                                                          link, {
+                                                          longer = const [],
+                                                        }) => widget.openLink!(
+                                                          widget.project,
+                                                          link,
+                                                          longer: longer,
+                                                        ),
+                                                ),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                              ),
+                              if (process != null)
+                                ProcessOutput(
+                                  key: ValueKey('process-${process.id}'),
+                                  process: process,
+                                  processes: widget.processes!,
+                                  active: widget.active && !folded,
+                                ),
+                              if (_kind == _Kind.schedules)
+                                SchedulesView(schedules: widget.schedules!),
+                            ],
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -1138,7 +1293,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
           state: null,
           dot: null,
           picked: t.n == _terminals.selected,
-          pick: () => _pickTerminal(t.n),
+          pick: () => _pickTerminal(t),
           remove: () => unawaited(_close(t)),
           removeKey: ValueKey('terminal-row-close-${t.n}'),
           removeTip: 'Close terminal',
@@ -1164,7 +1319,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
           ),
           picked: proc.id == _proc,
           pick: () => _pickProcess(proc.id),
-          remove: proc.running ? null : () => widget.processes!.onDismiss(proc),
+          remove: proc.running ? null : () => _dismiss(proc),
           removeKey: ValueKey('process-close-${proc.id}'),
           removeTip: 'Close this process',
           tab: null,
@@ -1193,11 +1348,13 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     }
   }
 
-  Widget _column(List<_Item> items, bool icons) {
+  /// [live] are the items still there; a held one that is not stays, greyed.
+  Widget _column(List<_Item> items, Set<String> live, bool icons) {
     final processes = _kind == _Kind.processes;
     final list = SingleChildScrollView(
       key: const ValueKey('terminal-column-list'),
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      // The column's edge is 5 wide on the right, its line the last of them.
+      padding: const EdgeInsets.fromLTRB(4, 4, 0, 4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -1213,33 +1370,51 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-          for (final (i, item) in items.indexed) _row(items, i, item, icons),
+          for (final (i, item) in items.indexed)
+            _row(items, live, i, item, icons),
         ],
       ),
     );
-    if (!processes) return list;
-    return MouseRegion(
-      onEnter: (_) => _overColumn(true),
-      onExit: (_) => _overColumn(false),
-      child: list,
+    return OwnKeys(
+      child: MouseRegion(
+        onEnter: (_) => _overColumn(true),
+        onExit: (_) => _overColumn(false),
+        child: list,
+      ),
     );
   }
 
-  Widget _row(List<_Item> items, int i, _Item item, bool icons) {
-    final node = _nodes.putIfAbsent(item.id, FocusNode.new);
-    final remove = item.remove;
+  Widget _row(
+    List<_Item> items,
+    Set<String> live,
+    int i,
+    _Item item,
+    bool icons,
+  ) {
+    final gone = !live.contains(item.id);
+    final node = gone ? null : _nodes.putIfAbsent(item.id, FocusNode.new);
+    final remove = gone ? null : item.remove;
+    final dim = TermulThemeData.of(context).palette.dim;
     Widget row = SidebarRow(
-      key: item.key,
+      key: gone ? ValueKey('row-gone-${item.id}') : item.key,
       focusNode: node,
       label: icons ? '' : item.name,
       icon: item.dot == null ? Icons.terminal : null,
+      iconColor: gone ? dim : null,
+      tone: gone ? dim : null,
       leading: item.dot,
-      selected: item.picked,
+      selected: !gone && item.picked,
       logName: item.tab == null ? 'Agent process' : 'Agent terminal',
-      onTap: () {
-        node.requestFocus();
-        item.pick();
-      },
+      // A click is not how a row comes to hold the keyboard: a terminal picked
+      // takes it, and no row keeps it.
+      onTap: gone
+          ? null
+          : () {
+              for (final n in _nodes.values) {
+                if (n.hasFocus) n.unfocus();
+              }
+              item.pick();
+            },
       hoverActions: icons || remove == null
           ? null
           : SidebarAction(
@@ -1250,7 +1425,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
               onPressed: remove,
             ),
     );
-    row = _withMenu(item.tab, row);
+    row = _withMenu(gone ? null : item.tab, row);
     // Outside the menu, so that a long press is the menu's.
     if (icons || item.dot != null) {
       row = TuiTooltip(message: item.name, child: row);
@@ -1258,7 +1433,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     return Focus(
       canRequestFocus: false,
       skipTraversal: true,
-      onKeyEvent: (_, event) => _rowKey(event, items, i),
+      onKeyEvent: (_, event) => _rowKey(event, items, live, i),
       child: row,
     );
   }
@@ -1277,7 +1452,12 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
 
   /// The column's own keys: the arrows move, Enter picks and hands the typing
   /// to the terminal, Delete (⌘⌫ on a Mac) is the row's ✕.
-  KeyEventResult _rowKey(KeyEvent event, List<_Item> items, int i) {
+  KeyEventResult _rowKey(
+    KeyEvent event,
+    List<_Item> items,
+    Set<String> live,
+    int i,
+  ) {
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
     final step = key == LogicalKeyboardKey.arrowDown
@@ -1286,19 +1466,22 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
         ? -1
         : 0;
     if (step != 0) {
-      final id = items[(i + step).clamp(0, items.length - 1)].id;
-      _nodes[id]?.requestFocus();
-      _show(id);
-    } else if (key == LogicalKeyboardKey.enter ||
-        key == LogicalKeyboardKey.numpadEnter) {
-      final item = items[i];
-      item.pick();
-      final tab = item.tab;
-      if (tab != null) {
-        WidgetsBinding.instance.addPostFrameCallback(
-          (_) => _views['${tab.session}${tab.shell}']?.currentState?.focus(),
-        );
+      var j = i + step;
+      while (j >= 0 && j < items.length && !live.contains(items[j].id)) {
+        j += step;
       }
+      if (j >= 0 && j < items.length) {
+        _nodes[items[j].id]?.requestFocus();
+        _show(items[j].id);
+      }
+    } else if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter ||
+        key == LogicalKeyboardKey.space) {
+      // On a ✕ reached with Tab these press it.
+      if (!(_nodes[items[i].id]?.hasPrimaryFocus ?? false)) {
+        return KeyEventResult.ignored;
+      }
+      items[i].pick();
     } else if (key == LogicalKeyboardKey.delete ||
         (defaultTargetPlatform == TargetPlatform.macOS &&
             key == LogicalKeyboardKey.backspace &&
@@ -1340,8 +1523,19 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                 (value: i.id, label: i.name, meta: i.state),
             ],
           );
-    if (!mounted) return;
-    items.where((i) => i.id == id).firstOrNull?.pick();
+    final at = items.indexWhere((i) => i.id == id);
+    if (!mounted || at < 0) return;
+    // One gone while the list was open hands over to the one after it. A
+    // process that ended meanwhile is still there.
+    bool there(_Item item) => item.tab != null
+        ? _terminals.tabs.any((t) => t.n == item.tab!.n)
+        : widget.processes?.list.any((p) => 'p${p.id}' == item.id) ?? false;
+    for (final item in [
+      ...items.skip(at),
+      ...items.take(at).toList().reversed,
+    ]) {
+      if (there(item)) return item.pick();
+    }
   }
 
   /// Splits the terminal on show; one folded away opens first.
@@ -1519,12 +1713,17 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
       color: p.sidebar,
       child: Row(
         children: [
-          InkWell(
-            key: const ValueKey('terminal-fold'),
-            onTap: _toggleFold,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Center(child: TuiText(folded ? '▸' : '▾', size: 12)),
+          TuiTooltip(
+            message: folded
+                ? 'Show the terminal ($_jKey)'
+                : 'Hide the terminal ($_jKey)',
+            child: InkWell(
+              key: const ValueKey('terminal-fold'),
+              onTap: _toggleFold,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Center(child: TuiText(folded ? '▸' : '▾', size: 12)),
+              ),
             ),
           ),
           // All the room between the fold and the buttons, so that they stay
@@ -1576,30 +1775,25 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
               'Close terminal',
               () => unawaited(_close(tab)),
             ),
-          if (process != null && process.running)
+          // Each in its own place: a process that ends under a click on Stop
+          // is not dismissed by it.
+          if (process != null) ...[
             _action(
               'process-stop',
               Icons.stop,
               'Stop process',
-              process.stopping ? null : () => widget.processes!.onStop(process),
-            )
-          else if (process != null)
+              !process.running || process.stopping
+                  ? null
+                  : () => widget.processes!.onStop(process),
+            ),
             _action(
               'process-close',
               Icons.close,
               'Close this process',
-              () => widget.processes!.onDismiss(process),
+              process.running ? null : () => _dismiss(process),
             ),
+          ],
           if (tab != null) _more(tab, splits: splits && narrow),
-          _action(
-            'terminal-minimize',
-            folded ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
-            folded
-                ? 'Show the terminal ($_jKey)'
-                : 'Hide the terminal ($_jKey)',
-            _toggleFold,
-            iconSize: 18,
-          ),
           _action(
             'terminal-maximize',
             size == AgentTerminalSize.maximized
@@ -1639,7 +1833,8 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
           ),
         ),
         Padding(
-          padding: EdgeInsets.only(left: narrow ? 0 : _blank),
+          // Clear of the buttons after it.
+          padding: EdgeInsets.only(left: narrow ? 0 : _blank, right: 8),
           child: Align(
             alignment: Alignment.centerRight,
             child: Row(

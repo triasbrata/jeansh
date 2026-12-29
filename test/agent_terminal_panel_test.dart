@@ -24,6 +24,9 @@ class _Tmux {
   final sessions = <String, ({String title, String running})>{};
   final killed = <String>[];
 
+  /// A host that takes its time over what a close asks, until completed.
+  Completer<void>? slow;
+
   void make(int n, {String title = '', String running = 'zsh'}) =>
       sessions['ade_w_p_$n'] = (title: title, running: running);
 
@@ -47,6 +50,7 @@ class _Tmux {
       return 'ok';
     }
     if (command.contains('list-panes')) {
+      await slow?.future;
       return '${sessions[args[0]]?.running}\n';
     }
     if (command.contains('kill-session')) {
@@ -83,6 +87,10 @@ class _Rig {
   bool schedules = false;
   final stopped = <String>[];
   final dismissed = <String>[];
+  bool folderMissing = false;
+
+  /// What was typed into the ptys.
+  final typed = <String>[];
 
   Future<CommandChannel> open(String command, int cols, int rows) async {
     opened.add(RegExp(r"sh '(ade_[^']+)'").firstMatch(command)!.group(1)!);
@@ -90,7 +98,11 @@ class _Rig {
     if (greeting.isNotEmpty) {
       output.add(Uint8List.fromList(utf8.encode(greeting)));
     }
-    return (output: output.stream, write: (Uint8List _) {}, close: () {});
+    return (
+      output: output.stream,
+      write: (Uint8List data) => typed.add(utf8.decode(data)),
+      close: () {},
+    );
   }
 
   DockProcesses _dock(List<AgentProcess> list) => DockProcesses(
@@ -119,6 +131,7 @@ class _Rig {
           project: _project,
           run: tmux.run,
           open: open,
+          folderMissing: folderMissing,
           pollEvery: const Duration(days: 1),
           processes: _dock(list),
           schedules: schedules
@@ -158,6 +171,16 @@ Future<void> _pump(
 
 Future<void> _tap(WidgetTester tester, String key) async {
   await tester.tap(_k(key));
+  await _frames(tester);
+}
+
+/// Whether the header's button takes no press.
+bool _off(WidgetTester tester, String key) =>
+    tester.widget<TuiIconButton>(_k(key)).onPressed == null;
+
+/// The keyboard on a row, as Tab brings it there.
+Future<void> _keys(WidgetTester tester, String key) async {
+  tester.widget<SidebarRow>(_k(key)).focusNode!.requestFocus();
   await _frames(tester);
 }
 
@@ -313,20 +336,20 @@ void main() {
       await drag(60);
       expect(width(), 240);
       await drag(-200);
-      expect(width(), 40);
+      expect(width(), 44);
       expect(find.text('build'), findsNothing);
       expect(find.byTooltip('build'), findsOneWidget);
       expect(tester.widget<TuiText>(_k('terminal-name')).data, 'Terminal 1');
       await _tap(tester, 'terminal-row-2');
       expect(tester.widget<TuiText>(_k('terminal-name')).data, 'build');
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getDouble('sshbox.agent.terminal.column'), 40);
+      expect(prefs.getDouble('sshbox.agent.terminal.column'), 44);
       agentLayout.reset();
       await agentLayout.load();
-      expect(agentLayout.terminalColumn, 40);
+      expect(agentLayout.terminalColumn, 44);
 
       await drag(100);
-      expect(width(), 140);
+      expect(width(), 144);
       expect(find.text('build'), findsOneWidget);
       await drag(900);
       expect(width(), 320);
@@ -387,7 +410,7 @@ void main() {
         await _frames(tester);
       }
 
-      await _tap(tester, 'terminal-row-1');
+      await _keys(tester, 'terminal-row-1');
       await key(LogicalKeyboardKey.arrowDown);
       expect(_picked(tester, 'terminal-row-1'), isTrue, reason: 'only moved');
       await key(LogicalKeyboardKey.delete);
@@ -399,7 +422,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(rig.tmux.killed, isEmpty);
 
-      await _tap(tester, 'terminal-row-1');
+      await _keys(tester, 'terminal-row-1');
       await key(LogicalKeyboardKey.arrowDown);
       await key(LogicalKeyboardKey.arrowDown);
       await key(LogicalKeyboardKey.arrowDown);
@@ -414,7 +437,7 @@ void main() {
         'ade_w_p_2',
       );
 
-      await _tap(tester, 'terminal-row-3');
+      await _keys(tester, 'terminal-row-3');
       await key(LogicalKeyboardKey.delete);
       await _frames(tester);
       expect(rig.tmux.killed, ['ade_w_p_3']);
@@ -429,11 +452,12 @@ void main() {
         ];
       await _pump(tester, rig);
       await _tap(tester, 'terminal-kind-processes');
-      await _tap(tester, 'process-row-a');
+      await _keys(tester, 'process-row-a');
       await tester.sendKeyEvent(LogicalKeyboardKey.delete);
       await _frames(tester);
       expect(rig.dismissed, isEmpty);
       await _tap(tester, 'process-row-b');
+      await _keys(tester, 'process-row-b');
       await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
       await _frames(tester);
       expect(rig.dismissed, isEmpty, reason: 'a bare ⌫ is for typing');
@@ -459,7 +483,6 @@ void main() {
           'terminal-split-down',
           'terminal-close',
           'terminal-more',
-          'terminal-minimize',
           'terminal-maximize',
         ])
           tester.getCenter(_k(key)).dx,
@@ -494,17 +517,17 @@ void main() {
       expect(_k('terminal-close'), findsNothing);
       expect(_k('terminal-split-right'), findsNothing);
       expect(_k('terminal-more'), findsNothing);
-      expect(_k('process-close'), findsNothing);
+      expect(_off(tester, 'process-close'), isTrue);
       expect(_k('terminal-add'), findsOneWidget);
       await _tap(tester, 'process-stop');
       expect(rig.stopped, ['a']);
 
       await _tap(tester, 'process-row-b');
-      expect(_k('process-stop'), findsNothing);
+      expect(_off(tester, 'process-stop'), isTrue);
       await _tap(tester, 'process-close');
       expect(rig.dismissed, ['b']);
-      // Gone with its ✕: the terminal comes back.
-      expect(_k('terminal-name'), findsOneWidget);
+      // Gone with its ✕: the next one is on show.
+      expect(_picked(tester, 'process-row-a'), isTrue);
     });
   });
 
@@ -550,6 +573,284 @@ void main() {
         expect(_k('terminal-picker'), findsOneWidget);
         expect(_k('process-stop'), findsOneWidget);
         expect(tester.takeException(), isNull);
+      }, variant: TargetPlatformVariant.only(platform));
+    }
+  });
+
+  group('closing and dismissing', () {
+    testWidgets('a second click on a row\'s ✕ takes no neighbour: the rows '
+        'hold still while the mouse is on them', (tester) async {
+      final rig = _Rig()
+        ..tmux.make(1)
+        ..tmux.make(2)
+        ..tmux.make(3);
+      await _pump(tester, rig);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(tester.getCenter(_k('terminal-row-2')));
+      await _frames(tester);
+      final at = tester.getCenter(_k('terminal-row-close-2'));
+      final below = tester.getRect(_k('terminal-row-3'));
+      Future<void> click() async {
+        await mouse.moveTo(at);
+        await mouse.down(at);
+        await mouse.up();
+        await tester.pump(const Duration(milliseconds: 450));
+        await _frames(tester);
+      }
+
+      await click();
+      expect(rig.tmux.killed, ['ade_w_p_2']);
+      await click();
+      expect(rig.tmux.killed, ['ade_w_p_2']);
+      expect(_k('row-gone-t2'), findsOneWidget);
+      expect(_k('terminal-row-close-2'), findsNothing);
+      expect(tester.getRect(_k('terminal-row-3')), below);
+      // The mouse leaves: the place closes up.
+      await mouse.moveTo(const Offset(600, 300));
+      await _frames(tester);
+      expect(_k('row-gone-t2'), findsNothing);
+      await mouse.removePointer();
+    }, variant: _linux);
+
+    testWidgets('down to one terminal the column stays while the mouse is on '
+        'it, and goes when it leaves', (tester) async {
+      final rig = _Rig()
+        ..tmux.make(1)
+        ..tmux.make(2);
+      await _pump(tester, rig);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(tester.getCenter(_k('terminal-row-2')));
+      await _frames(tester);
+      await mouse.down(tester.getCenter(_k('terminal-row-close-2')));
+      await mouse.up();
+      await _frames(tester);
+      expect(_k('terminal-column'), findsOneWidget);
+      expect(_k('row-gone-t2'), findsOneWidget);
+      await mouse.moveTo(const Offset(600, 300));
+      await _frames(tester);
+      expect(_k('terminal-column'), findsNothing);
+      await mouse.removePointer();
+    }, variant: _linux);
+
+    testWidgets('Delete twice on a busy terminal asks once', (tester) async {
+      final rig = _Rig()
+        ..tmux.make(1, running: 'vim')
+        ..tmux.make(2);
+      await _pump(tester, rig);
+      await _keys(tester, 'terminal-row-1');
+      final slow = rig.tmux.slow = Completer<void>();
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      slow.complete();
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Something is running in it. Closing ends it.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.bySemanticsLabel('Keep it'));
+      await tester.pumpAndSettle();
+      expect(rig.tmux.killed, isEmpty);
+    }, variant: _linux);
+
+    testWidgets('Delete goes on row by row, and never into a terminal', (
+      tester,
+    ) async {
+      final rig = _Rig()
+        ..tmux.make(1)
+        ..tmux.make(2)
+        ..tmux.make(3);
+      await _pump(tester, rig);
+      await _keys(tester, 'terminal-row-1');
+      for (var i = 0; i < 3; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+        await _frames(tester);
+      }
+      // The last one left has no row: the keyboard is nowhere, not in it.
+      expect(rig.tmux.killed, ['ade_w_p_1', 'ade_w_p_2']);
+      expect(rig.typed, isEmpty);
+    }, variant: _linux);
+
+    testWidgets('dismissing the picked process goes to the next, and only the '
+        'last brings the terminal back, without the keyboard', (tester) async {
+      final rig = _Rig()
+        ..processes.value = [
+          _process('a', status: BgStatus.failed),
+          _process('b', status: BgStatus.failed),
+          _process('c', status: BgStatus.failed),
+        ];
+      await _pump(tester, rig);
+      await _tap(tester, 'terminal-kind-processes');
+      await _tap(tester, 'process-row-b');
+      await _keys(tester, 'process-row-b');
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await _frames(tester);
+      expect(_picked(tester, 'process-row-c'), isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await _frames(tester);
+      expect(_picked(tester, 'process-row-a'), isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await _frames(tester);
+      expect(rig.dismissed, ['b', 'c', 'a']);
+      expect(_k('terminal-name'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await _frames(tester);
+      expect(rig.typed, isEmpty);
+    }, variant: _linux);
+
+    testWidgets('the ✕ at the top goes to the next process too', (
+      tester,
+    ) async {
+      final rig = _Rig()
+        ..processes.value = [
+          _process('a', status: BgStatus.failed),
+          _process('b', status: BgStatus.failed),
+        ];
+      await _pump(tester, rig);
+      await _tap(tester, 'terminal-kind-processes');
+      await _tap(tester, 'process-close');
+      expect(rig.dismissed, ['a']);
+      expect(_picked(tester, 'process-row-b'), isTrue);
+    }, variant: _linux);
+
+    testWidgets('a process that ends under a click on Stop keeps its output', (
+      tester,
+    ) async {
+      final rig = _Rig()..processes.value = [_process('a')];
+      await _pump(tester, rig);
+      await _tap(tester, 'terminal-kind-processes');
+      final stop = tester.getCenter(_k('process-stop'));
+      rig.processes.value = [_process('a', status: BgStatus.completed)];
+      await _frames(tester);
+      await tester.tapAt(stop);
+      await _frames(tester);
+      expect(rig.dismissed, isEmpty);
+      expect(_k('process-a'), findsOneWidget);
+    }, variant: _linux);
+
+    testWidgets('Enter on a ✕ reached with Tab presses the ✕, not the row', (
+      tester,
+    ) async {
+      final rig = _Rig()
+        ..tmux.make(1)
+        ..tmux.make(2);
+      await _pump(tester, rig);
+      await _keys(tester, 'terminal-row-2');
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await _frames(tester);
+      expect(
+        FocusManager.instance.primaryFocus,
+        isNot(tester.widget<SidebarRow>(_k('terminal-row-2')).focusNode),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await _frames(tester);
+      expect(rig.tmux.killed, ['ade_w_p_2']);
+    }, variant: _linux);
+
+    testWidgets('a process that goes leaves no place behind for the keyboard', (
+      tester,
+    ) async {
+      final rig = _Rig()..processes.value = [_process('a'), _process('b')];
+      await _pump(tester, rig);
+      await _tap(tester, 'terminal-kind-processes');
+      final dock = tester.state(find.byType(AgentTerminalDock)) as dynamic;
+      expect(dock.testRowNodes(), ['pa', 'pb']);
+      rig.processes.value = [_process('a')];
+      await _frames(tester);
+      expect(dock.testRowNodes(), ['pa']);
+    }, variant: _linux);
+  });
+
+  group('the column and the bar', () {
+    testWidgets('the rows stand as far from the column\'s left edge as from '
+        'its right', (tester) async {
+      final rig = _Rig()
+        ..tmux.make(1)
+        ..tmux.make(2);
+      await _pump(tester, rig);
+      final column = tester.getRect(_k('terminal-column'));
+      final row = tester.getRect(_k('terminal-row-1'));
+      final left = row.left - column.left;
+      expect(left, greaterThanOrEqualTo(4));
+      // The edge's own line is the column's last one.
+      expect(column.right - 1 - row.right, moreOrLessEquals(left, epsilon: .5));
+    }, variant: _linux);
+
+    testWidgets('the folder and the state stand apart from +', (tester) async {
+      final rig = _Rig()
+        ..tmux.make(1)
+        ..tmux.make(2)
+        ..processes.value = [_process('a')];
+      await _pump(tester, rig);
+      double gap(Finder words) =>
+          tester.getRect(_k('terminal-add')).left - tester.getRect(words).right;
+      expect(gap(find.text('/srv/svc')), greaterThanOrEqualTo(8));
+      await _tap(tester, 'terminal-kind-processes');
+      expect(gap(_k('process-outcome')), greaterThanOrEqualTo(16));
+    }, variant: _linux);
+
+    testWidgets('a dock too narrow for them says the outcome and the missing '
+        'folder over the body', (tester) async {
+      final rig = _Rig()
+        ..folderMissing = true
+        ..tmux.make(1)
+        ..processes.value = [_process('a', status: BgStatus.failed)];
+      await _pump(tester, rig, size: const Size(390, 500));
+      final said = _k('terminal-said');
+      expect(
+        find.descendant(
+          of: said,
+          matching: find.text('folder missing, opened in ~'),
+        ),
+        findsOneWidget,
+      );
+      await _tap(tester, 'terminal-kind-processes');
+      expect(
+        find.descendant(of: said, matching: _k('process-outcome')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      // A wide one has its bar for both.
+      tester.view.physicalSize = const Size(1000, 500);
+      await _frames(tester);
+      expect(said, findsNothing);
+      expect(_k('process-outcome'), findsOneWidget);
+    }, variant: _linux);
+
+    for (final platform in [TargetPlatform.linux, TargetPlatform.android]) {
+      testWidgets('a terminal picked from the narrow list is typed into', (
+        tester,
+      ) async {
+        final rig = _Rig()
+          ..tmux.make(1)
+          ..tmux.make(2);
+        await _pump(tester, rig, size: const Size(390, 500));
+        await tester.tap(_k('terminal-picker'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Terminal 2'));
+        await tester.pumpAndSettle();
+        expect(
+          FocusManager.instance.primaryFocus!.context!
+              .findAncestorWidgetOfExactType<AgentTerminalView>()
+              ?.name,
+          'ade_w_p_2',
+        );
+      }, variant: TargetPlatformVariant.only(platform));
+
+      testWidgets('a process gone while the narrow list is open gives the one '
+          'after it', (tester) async {
+        final rig = _Rig()
+          ..processes.value = [_process('a'), _process('b'), _process('c')];
+        await _pump(tester, rig, size: const Size(390, 500));
+        await _tap(tester, 'terminal-kind-processes');
+        await tester.tap(_k('terminal-picker'));
+        await tester.pumpAndSettle();
+        rig.processes.value = [_process('a'), _process('c')];
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Process b'));
+        await tester.pumpAndSettle();
+        expect(_k('process-c'), findsOneWidget);
       }, variant: TargetPlatformVariant.only(platform));
     }
   });

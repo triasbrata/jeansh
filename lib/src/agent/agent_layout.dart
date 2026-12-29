@@ -32,7 +32,7 @@ class AgentLayoutSetting extends ChangeNotifier {
 
   /// The column of terminals: icons alone at [terminalColumnIcons], else wide
   /// enough to name them.
-  static const terminalColumnIcons = 40.0;
+  static const terminalColumnIcons = 44.0;
   static const minTerminalColumn = 100.0;
   static const maxTerminalColumn = 320.0;
   static const defaultTerminalColumn = 180.0;
