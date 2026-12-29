@@ -2674,9 +2674,19 @@ void main() {
       });
       await _settle(tester);
 
-      await tester.tap(find.byKey(const ValueKey('sub-a1')));
+      // The sub-agents are the right panel's to list (#1094).
+      await tester.tap(_button(RightPanelButton.open));
       await _settle(tester);
-      await tester.tap(find.byKey(const ValueKey('sub-open')));
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(RightPanel.panelKey),
+          matching: find.byWidgetPredicate(
+            (w) => w is TuiButton && w.label == 'Agent',
+          ),
+        ),
+      );
+      await _settle(tester);
+      await tester.tap(find.byKey(const ValueKey('sub-a1')));
       await _settle(tester);
       expect(find.byType(SubAgentTabView), findsOneWidget);
       // Its chip, on the strip beside its agent's.
@@ -2709,8 +2719,8 @@ void main() {
       // host's own file tab, on a connection of the window's.
       await _openRow(tester, 'one');
       expect(_sessions(tester).activeAgent!.isSubAgent, isFalse);
-      // The panel is as it was left, on the sub-agent: back to its list.
-      await tester.tap(find.byKey(const ValueKey('sub-back')));
+      // Back to the agent's own panel, which the right one shut.
+      await tester.tap(find.byKey(const ValueKey('panel-reopen')));
       await _settle(tester);
       await tester.tap(
         find.byKey(const ValueKey('file-row-/home/me/notes.txt')),

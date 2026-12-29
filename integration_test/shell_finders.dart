@@ -135,6 +135,7 @@ Future<void> openShellPanel(WidgetTester tester, String tab) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(RightPanelController.openKey);
     await prefs.remove(RightPanelController.tabKey);
+    await prefs.remove(RightPanelController.lastKey);
   });
   final show = find.byTooltip(RightPanelButton.open);
   if (show.evaluate().isNotEmpty) {
