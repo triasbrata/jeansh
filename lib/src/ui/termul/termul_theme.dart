@@ -449,8 +449,12 @@ class TuiRowLight extends StatelessWidget {
     this.selected = false,
     this.enabled = true,
     this.danger = false,
+    this.hover = true,
     required this.child,
   });
+
+  /// False in a list the keys drive, which lights its one row: [selected].
+  final bool hover;
 
   final bool selected;
   final bool enabled;
@@ -465,8 +469,9 @@ class TuiRowLight extends StatelessWidget {
         final lit =
             enabled &&
             (selected ||
-                hovered ||
-                (Focus.maybeOf(context)?.hasPrimaryFocus ?? false));
+                hover &&
+                    (hovered ||
+                        (Focus.maybeOf(context)?.hasPrimaryFocus ?? false)));
         return ColoredBox(
           color: p.panel,
           child: Stack(

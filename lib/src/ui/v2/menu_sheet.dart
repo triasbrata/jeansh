@@ -60,11 +60,11 @@ Future<T?> showMenuSheet<T>(
                 :final logName,
                 :final shortcut,
                 :final destructive,
-                :final note,
+                :final line,
               ) =>
                 TuiSheetOption(
                   label: label,
-                  meta: note,
+                  meta: line,
                   leading: leading,
                   selected: checked ?? false,
                   mark: shortcut ?? '✓',

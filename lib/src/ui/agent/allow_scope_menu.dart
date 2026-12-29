@@ -22,21 +22,21 @@ Future<AllowScope?> pickAllowScope(
       TuiMenuItem(
         value: AllowScope.once,
         label: AllowScope.once.label,
-        note: 'Only this call',
+        line: 'Only this call',
         logName: 'Agent allow once',
       ),
     TuiMenuItem(
       value: AllowScope.project,
       label: AllowScope.project.label,
-      note: '${visibleLine(project)}\n$shown',
-      noteMono: true,
+      line: '${visibleLine(project)}\n$shown',
+      lineMono: true,
       logName: 'Agent allow project',
     ),
     TuiMenuItem(
       value: AllowScope.session,
       label: AllowScope.session.label,
-      note: 'Until it stops\n$shown',
-      noteMono: true,
+      line: 'Until it stops\n$shown',
+      lineMono: true,
       logName: 'Agent allow session',
     ),
   ];

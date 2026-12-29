@@ -132,6 +132,7 @@ import 'package:sshbox/src/ui/mermaid_view.dart' show MermaidBlock, MermaidView;
 import 'package:sshbox/src/ui/termul/tui_chat.dart'
     show TuiChatBubble, TuiChatSessionList;
 import 'package:sshbox/src/ui/termul/tui_checkbox.dart' show TuiCheckbox;
+import 'package:sshbox/src/ui/termul/tui_chip.dart' show TuiDot;
 import 'package:sshbox/src/ui/termul/tui_toast.dart' show TuiToastCard;
 import 'package:sshbox/src/ui/termul/tui_code_editor.dart' show TuiFindBar;
 import 'package:sshbox/src/ui/termul/tui_dialog.dart' show TuiDialog;
@@ -17537,11 +17538,7 @@ touch '${done.path}'
         'the limit dot at 90%',
       );
       final p = TermulThemeData.of(tester.element(infoChip)).palette;
-      expect(
-        (tester.widget<Container>(limitDot()).decoration! as BoxDecoration)
-            .color,
-        p.red,
-      );
+      expect(tester.widget<TuiDot>(limitDot()).color, p.red);
       expect(
         find.text('Context 85% full · Compact frees space'),
         findsOneWidget,

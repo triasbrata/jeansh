@@ -2279,6 +2279,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                             Flexible(
                               flex: 2,
                               child: ModeChip(
+                                box: _inputFocus,
                                 mode: chat.permission,
                                 enabled: chat.canPickPermission,
                                 disabledHint: ClaudeChat.permissionReadOnlyHint,
@@ -2289,6 +2290,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                             Flexible(
                               flex: 3,
                               child: InfoChip(
+                                box: _inputFocus,
                                 listenable: Listenable.merge([chat, _listing]),
                                 info: () => ComposerInfo.fromChat(
                                   chat,
@@ -2992,10 +2994,11 @@ class _Earlier extends StatelessWidget {
         child: chat.loadingEarlier
             ? const SizedBox(width: 20, height: 20, child: TuiSpinner())
             : chat.canLoadEarlier
-            ? TextButton.icon(
+            ? TuiButton(
+                label: 'Load earlier turns',
+                logName: 'Load earlier turns',
+                variant: TuiButtonVariant.ghost,
                 onPressed: onLoad,
-                icon: const Icon(Icons.history),
-                label: const Text('Load earlier turns'),
               )
             : Text(
                 'Earlier turns are on the host: a chat reads at most '

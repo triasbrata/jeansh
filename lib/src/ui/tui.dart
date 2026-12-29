@@ -399,15 +399,6 @@ ThemeData jeanshTheme(TermulPalette p) {
       elevation: 0,
       shape: square,
     ),
-    segmentedButtonTheme: SegmentedButtonThemeData(
-      style: SegmentedButton.styleFrom(
-        shape: square,
-        side: BorderSide(color: p.border),
-        selectedBackgroundColor: p.accent,
-        selectedForegroundColor: p.isLight ? p.panel : p.bg,
-        textStyle: label,
-      ),
-    ),
     chipTheme: ChipThemeData(
       shape: edged,
       side: BorderSide(color: p.border),

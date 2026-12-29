@@ -6819,7 +6819,7 @@ void main() {
     /// The row's pick marked with a check, among the list shown.
     Finder marked(String id) => find.descendant(
       of: find.byKey(ValueKey('choice-$id')),
-      matching: find.byIcon(Icons.check),
+      matching: find.text('✓'),
     );
 
     Future<void> closePopup(WidgetTester tester) async {
@@ -9695,8 +9695,7 @@ void main() {
     Color? dot(WidgetTester tester) {
       final dots = find.byKey(const ValueKey('limit-dot'));
       if (dots.evaluate().isEmpty) return null;
-      return (tester.widget<Container>(dots).decoration! as BoxDecoration)
-          .color;
+      return tester.widget<TuiDot>(dots).color;
     }
 
     testWidgets('a limit at 70% shows an amber dot, at 90% a red one, below '
