@@ -71,6 +71,15 @@ typedef HomeConnect = Future<HomeLink?> Function(
   HostProfile host,
 );
 
+/// A tab as the right panel reads it: its host, and what says which project
+/// it is of.
+typedef PanelTab = ({
+  String host,
+  ({String workspace, String tab})? agent,
+  String? folder,
+  String? tmux,
+});
+
 /// [HomeConnect] that shows the install on a card of the app, [ui], in place
 /// of the install dialog and its toast.
 typedef HomeConnectUi = Future<HomeLink?> Function(
@@ -798,6 +807,41 @@ class HomeStore extends ChangeNotifier {
         all.firstOrNull;
   }
 
+  // ---- what the right panel shows ------------------------------------------
+
+  /// What the tab on screen is of, as the right panel's Files and Git follow
+  /// it (#1138): its project is theirs, on All projects too. A pick by hand
+  /// takes it away until another tab is shown. Null on a phone.
+  PanelTab? _onTab;
+
+  void onTab(PanelTab? tab) {
+    if (tab == _onTab) return;
+    _onTab = tab;
+    _tell();
+  }
+
+  String? get _tabProject => switch (_onTab) {
+    null => null,
+    final t => listedProject(
+      t.host,
+      placeOfTab(t.host, agent: t.agent, folder: t.folder, tmux: t.tmux),
+    ),
+  };
+
+  /// The project Files and Git are on: the tab's, else the sidebar's.
+  AgentProject? get panelProject {
+    final tab = _tabProject;
+    return projects.where((p) => p.id == tab).firstOrNull ?? project;
+  }
+
+  /// Whether they show every project, as the sidebar's All projects does.
+  bool get panelAll => _tabProject == null && allProjects;
+
+  /// The projects whose roots they show.
+  List<AgentProject> get panelProjects => [
+    if (panelAll) ...projects else ?panelProject,
+  ];
+
   bool get tmux => _here?.link.tmux ?? true;
 
   /// The terminals of [project]; empty until read.
@@ -950,6 +994,7 @@ class HomeStore extends ChangeNotifier {
   // ---- picking --------------------------------------------------------------
 
   void pickWorkspace(String id) {
+    _onTab = null;
     _memo.workspace = id;
     _changed();
   }
@@ -959,6 +1004,7 @@ class HomeStore extends ChangeNotifier {
   void openProject(String id) {
     final ws = workspace?.id;
     if (ws == null) return;
+    _onTab = null;
     // With one project there is no All projects to leave.
     if (offersAll) _memo.all.remove(ws);
     _memo.open[ws] = id;
@@ -974,6 +1020,7 @@ class HomeStore extends ChangeNotifier {
   void pickAllProjects() {
     final ws = workspace?.id;
     if (ws == null) return;
+    _onTab = null;
     _memo.all.add(ws);
     _changed();
   }

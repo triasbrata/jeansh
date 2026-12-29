@@ -51,6 +51,7 @@ import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 
 import 'fake_agent_host.dart';
 import 'fake_file_browser.dart';
+import 'support/panel_tab.dart';
 
 const mine = HostProfile(
   id: 'mine',
@@ -472,9 +473,12 @@ Future<void> _x(WidgetTester tester, String label) async {
   await tester.pump();
 }
 
-/// Opens the right panel, on Files as it starts.
-Future<void> _side(WidgetTester tester) =>
-    _tap(tester, _named(RightPanelButton.open));
+/// Opens the right panel, on Files as it starts, beside a tab of [mine].
+Future<void> _side(WidgetTester tester, _Rig rig) async {
+  aTabBeside(rig.sessions, mine);
+  await _settle(tester);
+  await _tap(tester, _named(RightPanelButton.open));
+}
 
 Finder _in(String text) =>
     find.descendant(of: find.byType(HomeMode), matching: find.text(text));
@@ -2064,7 +2068,7 @@ void main() {
     testWidgets('a tab followed connects no host never read, until it is '
         'picked', (tester) async {
       final rig = await _open(tester, prefs: _cached(), before: both);
-      await _side(tester);
+      await _side(tester, rig);
       expect(rig.connects, ['mine'], reason: 'read before');
 
       final session = rig.sessions.open(
@@ -2448,13 +2452,13 @@ void main() {
         },
       );
       await _tap(tester, find.text('Open folder'));
-      await _side(tester);
+      await _side(tester, rig);
       return rig;
     }
 
     testWidgets('with no host saved, offers to add one', (tester) async {
       final rig = await _open(tester, hosts: const []);
-      await _side(tester);
+      await _side(tester, rig);
       // The panel's own, not the Hosts page's or the sidebar's beside it.
       final add = _inPanel(
         find.descendant(
@@ -2476,7 +2480,7 @@ void main() {
     ) async {
       final rig = await _open(tester);
       expect(rig.connects, isEmpty);
-      await _side(tester);
+      await _side(tester, rig);
       expect(rig.connects, ['mine']);
       expect(_at('my box'), findsOneWidget);
       expect(_inPanel(find.text('No workspace yet')), findsOneWidget);
@@ -2490,6 +2494,8 @@ void main() {
       (tester) async {
         final gate = Completer<void>();
         final rig = await _open(tester, before: (rig) => rig.gate = gate);
+        aTabBeside(rig.sessions, mine);
+        await _settle(tester);
         await tester.tap(_named(RightPanelButton.open));
         // The frame before the connection is asked for, and the ones after.
         await tester.pump();
@@ -2524,7 +2530,9 @@ void main() {
                 .last,
           )
           .height;
-      Future<void> narrow() async {
+      Future<void> narrow(_Rig rig) async {
+        // Off the tab the panel stood beside: a phone's modes are Home's.
+        rig.sessions.select(null);
         tester.view.physicalSize = const Size(400, 800);
         await _settle(tester);
         // The tabs stay over the mode screen until it is asked for.
@@ -2538,10 +2546,10 @@ void main() {
         // A window of its own for each.
         await tester.pumpWidget(const SizedBox.shrink());
         final rig = await _open(tester, hosts: hosts);
-        await _side(tester);
+        await _side(tester, rig);
         expect(height(button), lessThan(44), reason: button);
 
-        await narrow();
+        await narrow(rig);
 
         expect(height(button), greaterThanOrEqualTo(44), reason: button);
         await rig.end(tester);
@@ -2589,7 +2597,7 @@ void main() {
         },
       );
       await _tap(tester, find.text('Open folder'));
-      await _side(tester);
+      await _side(tester, rig);
       final mode = tester.widget<FilesMode>(find.byType(FilesMode));
       mode.onOpenTerminal!('/srv/api');
       mode.onTypePath!('/srv/api/a');
@@ -2632,6 +2640,8 @@ void main() {
       // Beside the sidebar the field says it, with no row of its own.
       expect(_row('shop · my box'), findsNothing);
 
+      // Off the tab the panel stood beside: a phone's modes are Home's.
+      rig.sessions.select(null);
       tester.view.physicalSize = const Size(400, 800);
       await _settle(tester);
       // The tabs stay over the mode screen until it is asked for.
@@ -2752,7 +2762,7 @@ void main() {
           rig.browser = _Tree();
         },
       );
-      await _side(tester);
+      await _side(tester, rig);
       expect(rig.connects, ['mine']);
       expect(inFiles('main.go'), findsOneWidget);
       await rig.end(tester);
@@ -2769,11 +2779,11 @@ void main() {
           rig.reachable = false;
         },
       );
-      await _side(tester);
+      await _side(tester, rig);
       expect(rig.connects, ['mine']);
       expect(find.textContaining('Could not read'), findsOneWidget);
       await _tap(tester, _named(RightPanelButton.shut));
-      await _side(tester);
+      await _side(tester, rig);
       expect(rig.connects, ['mine']);
       rig.reachable = true;
       await _tap(tester, _named('Retry'));

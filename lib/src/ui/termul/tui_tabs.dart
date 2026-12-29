@@ -10,13 +10,11 @@ import 'package:flutter/material.dart';
 import '../../telemetry/tap_log.dart';
 
 import 'termul_theme.dart';
-import 'tui_badge.dart';
 import 'tui_button.dart';
 import 'tui_text.dart';
 
-/// One of a panel's tabs: its name, the icon it wears while it is showing, and
-/// a count beside it, none shown at nothing.
-typedef TuiPanelTab = ({String label, IconData icon, int count});
+/// One of a panel's tabs: its name and the icon it wears while it is showing.
+typedef TuiPanelTab = ({String label, IconData icon});
 
 /// The tabs at the head of a panel: the one showing is a soft button with its
 /// icon, the others bare.
@@ -51,10 +49,6 @@ class TuiPanelTabs extends StatelessWidget {
                 : null,
             onPressed: () => onChanged(i),
           ),
-          if (tab.count > 0) ...[
-            const SizedBox(width: 6),
-            TuiCountBadge(count: tab.count, pill: true),
-          ],
         ],
       ],
     );

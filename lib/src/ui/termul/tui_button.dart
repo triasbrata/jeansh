@@ -54,7 +54,11 @@ class TuiButton extends StatefulWidget {
     this.icon,
     this.selected,
     this.fill,
+    this.cut = false,
   });
+
+  /// Jeansh: the label on one line, cut short where it has no room.
+  final bool cut;
 
   /// The profile's colour, for [TuiButtonVariant.profile]; its label is
   /// black or white, whichever reads on it.
@@ -206,7 +210,14 @@ class _TuiButtonState extends State<TuiButton> {
                                     const SizedBox(width: TermulButtons.gap),
                                   ],
                                   Flexible(
-                                    child: Text(widget.label, style: style),
+                                    child: Text(
+                                      widget.label,
+                                      style: style,
+                                      maxLines: widget.cut ? 1 : null,
+                                      overflow: widget.cut
+                                          ? TextOverflow.ellipsis
+                                          : null,
+                                    ),
                                   ),
                                 ],
                               ),

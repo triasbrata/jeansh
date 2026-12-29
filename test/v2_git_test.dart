@@ -48,6 +48,7 @@ import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 
 import 'fake_agent_host.dart';
 import 'fake_file_browser.dart';
+import 'support/panel_tab.dart';
 
 const mine = HostProfile(
   id: 'mine',
@@ -518,6 +519,8 @@ bool _enabled(WidgetTester tester, String label) =>
 
 /// The window made a phone's, on its Git mode.
 Future<void> _phone(WidgetTester tester) async {
+  // Off the tab the panel stood beside: a phone's modes are Home's.
+  tester.widget<V2Shell>(find.byType(V2Shell)).sessions.select(null);
   tester.view.physicalSize = const Size(400, 800);
   await _settle(tester);
   await _tap(tester, _named('Git mode'));
@@ -662,8 +665,12 @@ Future<_Rig> _open(
     // The sidebar's button connects and reads the workspace.
     await _tap(tester, find.text('Open folder'));
   }
-  await _side(tester, 'Git');
-  await _settle(tester);
+  if (hosts) {
+    aTabBeside(rig.sessions, mine);
+    await _settle(tester);
+    await _side(tester, 'Git');
+    await _settle(tester);
+  }
   if (all) {
     // The sidebar's All projects, which is every repository.
     rig.home.pickAllProjects();
@@ -870,9 +877,11 @@ void main() {
     await tester.pump();
     expect(_enabled(tester, 'Commit 2 files'), isTrue);
 
-    // Away and back.
+    // Away, where there is no panel (#1138), and back.
     await _tap(tester, _named('Home').first);
-    await _tap(tester, _panelTab('Git'));
+    expect(find.byKey(RightPanel.panelKey), findsNothing);
+    aTabBeside(rig.sessions, mine);
+    await _settle(tester);
     expect(find.text('Add a limiter'), findsOneWidget);
 
     shownToasts.clear();
@@ -1309,10 +1318,14 @@ void main() {
   testWidgets('with no host offers to add one, and with no workspace to make '
       'one, which reads the one the host has', (tester) async {
     var rig = await _open(tester, before: (_) {}, connect: false, hosts: false);
+    // No host, so no tab and no panel (#1138): a phone's Git mode says it.
+    expect(_named(RightPanelButton.open), findsNothing);
+    await _phone(tester);
     expect(_in('No workspace yet'), findsOneWidget);
     await _tap(tester, _named('Add host').last);
     expect(find.byType(HostEditPage), findsOneWidget);
     await _end(tester, rig);
+    tester.view.physicalSize = const Size(1200, 1100);
 
     // The host's own workspace, read when the mode is shown: nothing to ask
     // for.
@@ -3802,15 +3815,11 @@ void main() {
       await _settle(tester);
     }
 
-    String? badge(WidgetTester tester) {
-      final found = find.descendant(
-        of: find.byType(TuiPanelTabs),
-        matching: find.byType(TuiCountBadge),
-      );
-      return found.evaluate().isEmpty
-          ? null
-          : '${tester.widget<TuiCountBadge>(found).count}';
-    }
+    /// The numbers beside the panel's tabs: none (#1142).
+    Finder numbers() => find.descendant(
+      of: find.byType(TuiPanelTabs),
+      matching: find.textContaining(RegExp(r'\d')),
+    );
 
     /// A terminal tab of the host's, showing.
     Future<LiveSession> terminal(WidgetTester tester, _Rig rig) async {
@@ -3869,50 +3878,19 @@ void main() {
       await _end(tester, rig);
     }, variant: mac);
 
-    testWidgets('Git\'s tab counts the files changed, none saying nothing', (
-      tester,
-    ) async {
+    testWidgets('Git\'s tab has no number for the files changed, and its own '
+        'page keeps them', (tester) async {
       final rig = await _open(tester, before: _changes);
-      expect(badge(tester), '2');
-      // Counted while Files shows too.
+      expect(_row('limiter.go'), findsOneWidget);
+      expect(numbers(), findsNothing);
+      expect(
+        tester.widget<TuiPanelTabs>(find.byType(TuiPanelTabs)).tabs.map(
+          (tab) => tab.label,
+        ),
+        ['Files', 'Git'],
+      );
       await _tap(tester, _panelTab('Files'));
-      await tester.runAsync(
-        () async => rig.host.write('api/another.go', 'new\n'),
-      );
-      expect(badge(tester), '2');
-      await _tap(tester, _panelTab('Git'));
-      // Staging reads the status again.
-      await _stage(tester, 'limiter.go');
-      expect(badge(tester), '3');
-      await tester.runAsync(() async {
-        rig.host.git('api', ['add', '--all']);
-        rig.host.git('api', ['commit', '--quiet', '-m', 'all']);
-      });
-      rig.host.drop();
-      await _settle(tester);
-      rig.host.back();
-      await _settle(tester);
-      expect(badge(tester), null);
-      await _end(tester, rig);
-    }, variant: mac);
-
-    testWidgets('counts the projects the sidebar shows', (tester) async {
-      final rig = await _open(
-        tester,
-        before: (host) {
-          host.repository('api');
-          host.repository('web');
-          host.write('api/limiter.go', 'api\n');
-          host.write('web/limiter.go', 'web\n');
-          host.write('web/new.go', 'new\n');
-          host.projects({'api': '~/api', 'web': '~/web'});
-        },
-      );
-      // api is picked; All projects is web too.
-      expect(badge(tester), '1');
-      rig.home.pickAllProjects();
-      await _settle(tester);
-      expect(badge(tester), '3');
+      expect(numbers(), findsNothing);
       await _end(tester, rig);
     }, variant: mac);
 
