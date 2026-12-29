@@ -638,6 +638,21 @@ void main() {
       await rig.end(tester);
     });
 
+    testWidgets('a colour too pale for the sidebar is shown darker and kept as '
+        'picked', (tester) async {
+      const pale = ProjectColour(0xFFF0FFB0);
+      final rig = await _open(tester);
+      final projects = rig.box.agent.files['shop']!['projects'] as List;
+      (projects[0] as Map<String, dynamic>)['colour'] = pale.toJson();
+      await rig.connect(tester);
+      final shown = ink(tester, _row('api'), Icons.folder_outlined)!;
+      final look = lookPaint(profileStore.active.look, Brightness.light);
+      expect(shown, isNot(pale.picked));
+      expect(tuiContrast(shown, tuiHardestFill(look)), greaterThanOrEqualTo(3));
+      expect(tester.widget<SidebarRow>(_row('api')).colour, pale.picked);
+      await rig.end(tester);
+    });
+
     Future<void> openPanel(WidgetTester tester) async {
       await tester.tapAt(
         tester.getCenter(_row('api')),
