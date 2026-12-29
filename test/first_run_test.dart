@@ -61,6 +61,7 @@ Future<void> _start(
   WidgetTester tester, {
   Size size = const Size(1200, 800),
   bool skipIntro = true,
+  bool settle = true,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -75,7 +76,7 @@ Future<void> _start(
   if (skipIntro && find.byType(SetupIntro).evaluate().isNotEmpty) {
     await tester.tap(find.byType(SetupIntro));
   }
-  await _frames(tester);
+  if (settle) await _frames(tester);
 }
 
 /// Takes the app down and lets its toasts and timers end.
@@ -361,8 +362,10 @@ void main() {
     tester.platformDispatcher.accessibilityFeaturesTestValue =
         const FakeAccessibilityFeatures(disableAnimations: true);
     addTearDown(tester.platformDispatcher.clearAllTestValues);
-    await _start(tester, skipIntro: false);
+    await _start(tester, skipIntro: false, settle: false);
+    // Not even for a frame: its own animation would run short here.
     expect(find.byType(SetupIntro), findsNothing);
+    await _frames(tester);
     expect(_showing(), 0);
 
     final before = tester.getTopLeft(find.text(_titles[1])).dy;
