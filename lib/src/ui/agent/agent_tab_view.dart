@@ -3408,6 +3408,25 @@ class _SignInCardState extends State<_SignInCard> {
   }
 }
 
+/// Asks before the official installer runs on [host], naming where it comes
+/// from and showing the command. [where] says where it runs.
+Future<bool> confirmClaudeInstall(
+  BuildContext context, {
+  required String host,
+  required bool windows,
+  String where = 'It runs in the project terminal, where you can watch it.',
+}) {
+  final install = claudeInstallFor(windows: windows);
+  return showTuiConfirmDialog(
+    context,
+    title: 'Install Claude Code',
+    message: 'Run the official installer from ${install.name} on $host? $where',
+    detail: install.command,
+    confirmLabel: 'Install',
+    confirmVariant: TuiButtonVariant.primary,
+  );
+}
+
 /// "Claude Code isn't installed on HOST": the app never brings its own claude.
 /// Install Claude Code asks first, naming the official installer and the host,
 /// then runs that installer in the project's terminal where it can be watched.
@@ -3426,18 +3445,13 @@ class _InstallCard extends StatelessWidget {
   final VoidCallback? onRetry;
 
   Future<void> _install(BuildContext context) async {
-    final install = claudeInstallFor(windows: windows);
-    final ok = await showTuiConfirmDialog(
+    final ok = await confirmClaudeInstall(
       context,
-      title: 'Install Claude Code',
-      message:
-          'Run the official installer from ${install.name} on $host? It runs '
-          'in the project terminal, where you can watch it.',
-      detail: install.command,
-      confirmLabel: 'Install',
-      confirmVariant: TuiButtonVariant.primary,
+      host: host,
+      windows: windows,
     );
-    if (ok && context.mounted) onType?.call('${install.command}\r');
+    final command = claudeInstallFor(windows: windows).command;
+    if (ok && context.mounted) onType?.call('$command\r');
   }
 
   @override
