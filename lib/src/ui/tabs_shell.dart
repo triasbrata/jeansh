@@ -3998,7 +3998,7 @@ class _TabStripState extends State<TabStrip> {
       // On a Mac the colour and the hairline are the layer's behind, which
       // hears a press on the strip's empty space: a decoration here would
       // take that press for itself.
-      decoration: drawsInTitleBar ? null : _barDecoration(p),
+      decoration: drawsInTitleBar ? null : tuiBarDecoration(p),
       child: LayoutBuilder(
         builder: (context, constraints) {
           // Wide: the button follows the last tab, the way a desktop browser
@@ -4073,7 +4073,7 @@ class _TabStripState extends State<TabStrip> {
       children: [
         Positioned.fill(
           child: DecoratedBox(
-            decoration: _barDecoration(p),
+            decoration: tuiBarDecoration(p),
             child: const Listener(
               behavior: HitTestBehavior.opaque,
               onPointerDown: dragWindow,
@@ -4085,12 +4085,6 @@ class _TabStripState extends State<TabStrip> {
     );
   }
 }
-
-/// termul's tab bar: the sidebar's colour, over a hairline.
-BoxDecoration _barDecoration(TermulPalette p) => BoxDecoration(
-  color: p.sidebar,
-  border: Border(bottom: BorderSide(color: p.border)),
-);
 
 /// The strip beside the sidebar, drawn for a picture of the app: its two
 /// buttons, and between them Home and [tabs].
@@ -4114,7 +4108,7 @@ class TabStripPicture extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Container(
     height: 40,
-    decoration: _barDecoration(TermulThemeData.of(context).palette),
+    decoration: tuiBarDecoration(TermulThemeData.of(context).palette),
     child: Row(
       children: [
         Padding(

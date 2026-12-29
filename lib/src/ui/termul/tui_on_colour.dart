@@ -438,3 +438,9 @@ class TuiSidebarWell extends StatelessWidget {
     child: child,
   );
 }
+
+/// The tab strip's bar: the sidebar's colour, over a hairline.
+BoxDecoration tuiBarDecoration(TermulPalette p) => BoxDecoration(
+  color: p.sidebar,
+  border: Border(bottom: BorderSide(color: p.border)),
+);
