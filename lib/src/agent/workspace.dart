@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../models/project_colour.dart';
+
 /// One agent of a workspace: a Claude Code session kept alive on the host by
 /// jeansh-agent, as `ws list` stores it.
 class AgentTab {
@@ -103,6 +105,7 @@ class AgentProject {
     required this.name,
     required this.path,
     this.tabs = const [],
+    this.colour,
   });
 
   final String id;
@@ -110,19 +113,31 @@ class AgentProject {
   final String path;
   final List<AgentTab> tabs;
 
-  AgentProject copyWith({String? name, String? path, List<AgentTab>? tabs}) =>
-      AgentProject(
-        id: id,
-        name: name ?? this.name,
-        path: path ?? this.path,
-        tabs: tabs ?? this.tabs,
-      );
+  /// What the person picked for it, the same on every device; null for none.
+  final ProjectColour? colour;
+
+  AgentProject copyWith({
+    String? name,
+    String? path,
+    List<AgentTab>? tabs,
+    ProjectColour? colour,
+  }) => AgentProject(
+    id: id,
+    name: name ?? this.name,
+    path: path ?? this.path,
+    tabs: tabs ?? this.tabs,
+    colour: colour ?? this.colour,
+  );
+
+  AgentProject withoutColour() =>
+      AgentProject(id: id, name: name, path: path, tabs: tabs);
 
   Map<String, dynamic> toJson() => {
     'id': id,
     'name': name,
     'path': path,
     'tabs': [for (final t in tabs) t.toJson()],
+    'colour': ?colour?.toJson(),
   };
 
   static AgentProject? fromJson(Object? json) {
@@ -140,6 +155,7 @@ class AgentProject {
         if (json['tabs'] case final List tabs)
           for (final t in tabs) ?AgentTab.fromJson(t),
       ],
+      colour: ProjectColour.fromJson(json['colour']),
     );
   }
 }

@@ -1584,3 +1584,55 @@ func TestNotSignedInThenRestartAfterSigningIn(t *testing.T) {
 		t.Errorf("session %v, want %s", res.Ev["session_id"], sid)
 	}
 }
+
+// A project's colour is kept and given back unread, also across a put from an
+// app that knows no colours.
+func TestWorkspaceProjectColour(t *testing.T) {
+	r := newRig(t)
+	const red, blue = `{"argb":4294901760,"strength":0.5}`, `{"argb":4278190335,"strength":1}`
+	coloured := func(id, colour string) string {
+		return strings.Replace(wsProj(id, "/"+id), `"tabs"`, `"colour":`+colour+`,"tabs"`, 1)
+	}
+	colours := func(projects ...string) map[string]string {
+		t.Helper()
+		out, code := r.run([]byte(wsV2JSON("c", projects...)), "ws", "put", "c")
+		if code != 0 {
+			t.Fatalf("put: %d %s", code, out)
+		}
+		got, _ := r.run(nil, "ws", "get", "c")
+		if got != out {
+			t.Errorf("get != put:\n%s\n%s", got, out)
+		}
+		var d wsDoc
+		if err := json.Unmarshal([]byte(got), &d); err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]string{}
+		for _, p := range d.Projects {
+			m[p.ID] = string(p.Colour)
+		}
+		return m
+	}
+	check := func(label string, got map[string]string, a, b string) {
+		t.Helper()
+		if got["a"] != a || got["b"] != b {
+			t.Errorf("%s: %v", label, got)
+		}
+	}
+	check("stored", colours(coloured("a", red), wsProj("b", "/b")), red, "")
+	// an older app writes none back, and a new project gets none
+	check("kept", colours(wsProj("a", "/a"), wsProj("b", "/b")), red, "")
+	check("null is none sent", colours(coloured("a", "null"), wsProj("b", "/b")), red, "")
+	check("replaced", colours(coloured("a", blue), coloured("b", red)), blue, red)
+	if l, _ := r.run(nil, "ws", "list"); !strings.Contains(l, `"colour":`+blue) {
+		t.Errorf("list: %s", l)
+	}
+	for name, bad := range map[string]string{
+		"not an object": `"red"`,
+		"too big":       `{"argb":"` + strings.Repeat("a", 260) + `"}`,
+	} {
+		if out, code := r.run([]byte(wsV2JSON("c", coloured("a", bad))), "ws", "put", "c"); code != 2 {
+			t.Errorf("%s accepted: %d %s", name, code, out)
+		}
+	}
+}

@@ -74,12 +74,17 @@ double tuiContrast(Color a, Color b, {Color? over}) {
 }
 
 /// [color], lightened on a dark [ground] or darkened on a light one, hue and
-/// saturation kept, just until it reads at [ratio] on it.
-Color tuiContrasted(Color color, Color ground, double ratio) {
-  final lighten = ground.computeLuminance() < .5;
+/// saturation kept, just until it reads at [ratio] on it. [lighten] names the
+/// way instead, and then it ends up on that side of [ground] too.
+Color tuiContrasted(Color color, Color ground, double ratio, {bool? lighten}) {
+  final up = lighten ?? ground.computeLuminance() < .5;
+  bool short(Color c) =>
+      tuiContrast(c, ground) < ratio ||
+      lighten != null &&
+          (c.computeLuminance() > ground.computeLuminance()) != lighten;
   var hsl = HSLColor.fromColor(color);
-  while (tuiContrast(hsl.toColor(), ground) < ratio) {
-    final l = hsl.lightness + (lighten ? .01 : -.01);
+  while (short(hsl.toColor())) {
+    final l = hsl.lightness + (up ? .01 : -.01);
     if (l < 0 || l > 1) break;
     hsl = hsl.withLightness(l);
   }

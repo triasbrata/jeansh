@@ -20,6 +20,7 @@ class _Rig {
 Future<_Rig> _open(
   WidgetTester tester, [
   ProfileLook look = const ProfileLook(preset: ProfileColour.cobalt),
+  bool plain = false,
 ]) async {
   final rig = _Rig(look);
   await tester.pumpWidget(
@@ -32,6 +33,8 @@ Future<_Rig> _open(
                 width: TuiLookPanel.width,
                 child: StatefulBuilder(
                   builder: (context, setState) => TuiLookPanel(
+                    texture: !plain,
+                    oneColour: plain,
                     look: rig.look,
                     onChanged: (look) => setState(() {
                       rig.live.add(look);
@@ -322,6 +325,48 @@ void main() {
       tester.semantics.increase(find.semantics.byLabel('Grain'));
       await tester.pump();
       expect(_value(tester, 'Grain'), '15%');
+    });
+  });
+
+  group('for one colour without texture', () {
+    testWidgets('there is one dot, the presets and the strength, and the full '
+        'panel has the rest', (tester) async {
+      final three = const ProfileLook(preset: ProfileColour.cobalt).add().add();
+      await _open(tester, three);
+      expect(find.byType(TuiGrainDial), findsOneWidget);
+      expect(find.byType(TuiIconButton), findsNWidgets(4));
+      expect(_named('Third colour'), findsOneWidget);
+      final full = tester.getSize(find.byType(TuiWaveSlider)).width;
+
+      await tester.pumpWidget(const SizedBox());
+      await _open(tester, three, true);
+      expect(find.byType(TuiGrainDial), findsNothing);
+      expect(_named('Add a colour'), findsNothing);
+      expect(_named('Remove a colour'), findsNothing);
+      expect(_named('Main colour'), findsOneWidget);
+      expect(_named('Second colour'), findsNothing);
+      expect(_named('Third colour'), findsNothing);
+      expect(find.byType(TuiSwatch), findsNWidgets(9));
+      expect(
+        tester.getSize(find.byType(TuiWaveSlider)).width,
+        greaterThan(full),
+      );
+    });
+
+    testWidgets('a preset and the strength are still picked', (tester) async {
+      final rig = await _open(
+        tester,
+        const ProfileLook(preset: ProfileColour.cobalt, grain: 0),
+        true,
+      );
+      await tester.tap(_named('Coral'), kind: PointerDeviceKind.mouse);
+      await tester.pump();
+      final box = tester.getRect(find.byType(TuiWaveSlider));
+      await _click(tester, Offset(box.right - 1, box.center.dy));
+      expect(rig.look.main, ProfileColour.coral);
+      expect(rig.look.strength, 1);
+      expect(rig.look.dots, hasLength(1));
+      expect(rig.look.grain, 0);
     });
   });
 
