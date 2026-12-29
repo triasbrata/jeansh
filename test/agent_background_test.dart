@@ -869,6 +869,104 @@ void main() {
       );
     });
 
+    test('a file cut at the front, or one with a text said twice, loses no '
+        'line', () {
+      ChatSaid own(String t) => ChatSaid(t, mine: false);
+      ChatSaid told(String t) => ChatSaid(t, mine: true);
+      ChatToolRun call(String id) =>
+          ChatToolRun(id: id, name: 'Bash', input: {});
+      List<String> merged(List<ChatEntry> read, List<ChatEntry> live) => [
+        for (final e in mergeSubHistory(read, live))
+          e is ChatSaid ? e.text : (e as ChatToolRun).id,
+      ];
+      // The end of the file alone, as `subagent` prints a long one.
+      expect(
+        merged(
+          [own('D'), own('E')],
+          [for (final t in 'ABCDE'.split('')) own(t)],
+        ),
+        ['A', 'B', 'C', 'D', 'E'],
+      );
+      expect(
+        merged(
+          [told('x'), own('D')],
+          [own('A'), told('x'), own('D'), own('E')],
+        ),
+        ['A', 'x', 'D', 'E'],
+      );
+      const said = 'Checking.';
+      for (final read in [
+        [own(said)],
+        [own('B'), own(said)],
+      ]) {
+        expect(merged(read, [own(said), own('B'), own(said)]), [
+          said,
+          'B',
+          said,
+        ]);
+      }
+      // The file starts at a call whose words were also said before it.
+      expect(
+        merged([call('t1'), own(said)], [own(said), call('t1'), own(said)]),
+        [said, 't1', said],
+      );
+      // What it was told stays after the one of the two it came after.
+      expect(merged([own(said)], [own(said), own('B'), own(said), told('y')]), [
+        said,
+        'B',
+        said,
+        'y',
+      ]);
+    });
+
+    test('a message that crossed the end of a turn is not lost', () async {
+      final (chat, a, _) = await openWith();
+      Map<String, dynamic> life(String state) => {
+        'type': 'command_lifecycle',
+        'command_uuid': 'u2',
+        'state': state,
+      };
+      a.ev({'type': 'system', 'subtype': 'init'});
+      a.ev({
+        'relay': 'user',
+        'by': 'mac',
+        'message': {
+          'type': 'user',
+          'uuid': 'u2',
+          'message': {
+            'role': 'user',
+            'content': subMessageText('t1', 'Explore', 'the docs'),
+          },
+        },
+      });
+      await a.flush();
+      List<SubRelayState> states() => [
+        for (final r in subRelays([
+          ...chat.drawn,
+          ...chat.queued,
+        ], taskId: 't1'))
+          r.state,
+      ];
+      // The turn before ends, then Claude takes it up.
+      a.ev({'type': 'result', 'subtype': 'success'});
+      await a.flush();
+      expect(states(), [SubRelayState.notPassed]);
+      a.ev(life('queued'));
+      await a.flush();
+      expect(chat.queued, hasLength(1));
+      expect(states(), [SubRelayState.waiting]);
+      a.ev(life('started'));
+      a.ev({'type': 'system', 'subtype': 'init'});
+      await a.flush();
+      expect(states(), [SubRelayState.waiting]);
+      // Done with, it is lost after all.
+      a.ev({'type': 'result', 'subtype': 'success'});
+      a.ev(life('completed'));
+      await a.flush();
+      expect(states(), [SubRelayState.notPassed]);
+      chat.dispose();
+    });
+
     test('one passed on and read is there once, whatever the line ends, and '
         'a call that ended stays ended', () {
       ChatToolRun call({String? result}) =>

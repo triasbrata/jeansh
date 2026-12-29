@@ -155,8 +155,9 @@ bool undelivered(ChatToolRun run) {
 }
 
 /// A sub-agent's conversation as its transcript was [read], with what only the
-/// [live] events have: those after the last one both have, and what it was told
-/// that the transcript lacks, each after the last of its own that came before.
+/// [live] events have: the file is cut at the front and may be behind. What it
+/// was told that the transcript lacks goes after the last of its own that came
+/// before.
 List<ChatEntry> mergeSubHistory(List<ChatEntry> read, List<ChatEntry> live) {
   bool told(ChatEntry e) => e is ChatSaid && e.mine;
   bool same(ChatEntry a, ChatEntry b) => a is ChatToolRun && b is ChatToolRun
@@ -167,19 +168,58 @@ List<ChatEntry> mergeSubHistory(List<ChatEntry> read, List<ChatEntry> live) {
     for (final e in live.whereType<ChatToolRun>())
       if (e.done) e.id: e,
   };
-  final out = [
-    for (final e in read)
-      if (e is ChatToolRun && !e.done) ended[e.id] ?? e else e,
-  ];
-  var last = live.length - 1;
-  while (last >= 0 &&
-      (told(live[last]) || !read.any((r) => same(r, live[last])))) {
-    last--;
-  }
-  out.addAll([
-    for (final e in live.skip(last + 1))
+  final own = [
+    for (final e in live)
       if (!told(e)) e,
-  ]);
+  ];
+  // The most both have in the same order, each entry once: a text said twice
+  // is two entries. most[i][j] counts it from read[i] and own[j] on.
+  final most = List.generate(
+    read.length + 1,
+    (_) => List.filled(own.length + 1, 0),
+  );
+  for (var i = read.length - 1; i >= 0; i--) {
+    for (var j = own.length - 1; j >= 0; j--) {
+      most[i][j] = same(read[i], own[j])
+          ? most[i + 1][j + 1] + 1
+          : most[i + 1][j] > most[i][j + 1]
+          ? most[i + 1][j]
+          : most[i][j + 1];
+    }
+  }
+  final pairs = <int, int>{};
+  for (var i = 0, j = 0; i < read.length && j < own.length;) {
+    if (same(read[i], own[j])) {
+      pairs[i++] = j++;
+    } else if (most[i + 1][j] >= most[i][j + 1]) {
+      i++;
+    } else {
+      j++;
+    }
+  }
+  final out = <ChatEntry>[];
+  // The entry of [out] that stands for each of [own].
+  final kept = Map<ChatEntry, ChatEntry>.identity();
+  var next = 0;
+  void ownUpTo(int end) {
+    for (; next < end; next++) {
+      out.add(kept[own[next]] = own[next]);
+    }
+  }
+
+  // What came before the first line the file still has.
+  if (pairs.isNotEmpty) ownUpTo(pairs.values.first);
+  for (var i = 0; i < read.length; i++) {
+    final e = read[i];
+    final j = pairs[i];
+    if (j != null) ownUpTo(j);
+    out.add(e is ChatToolRun && !e.done ? ended[e.id] ?? e : e);
+    if (j != null) {
+      kept[own[j]] = out.last;
+      next = j + 1;
+    }
+  }
+  ownUpTo(own.length);
   final have = [
     for (final e in out)
       if (told(e)) normalTold((e as ChatSaid).text),
@@ -193,10 +233,8 @@ List<ChatEntry> mergeSubHistory(List<ChatEntry> read, List<ChatEntry> live) {
       continue;
     }
     if (have.remove(normalTold((e as ChatSaid).text))) continue;
-    final after = before;
-    var at = after == null ? 0 : out.indexWhere((o) => same(o, after)) + 1;
-    // Its place is not held: at the end.
-    if (after != null && at == 0) at = out.length;
+    final after = before == null ? null : kept[before];
+    var at = after == null ? 0 : out.indexWhere((o) => identical(o, after)) + 1;
     if (at < from) at = from;
     out.insert(at, e);
     from = at + 1;

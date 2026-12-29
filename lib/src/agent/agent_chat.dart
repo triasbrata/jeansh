@@ -734,6 +734,12 @@ class AgentChat extends ChangeNotifier {
   void _lifecycle(Map<String, dynamic> ev) {
     final id = ev['command_uuid'];
     if (id is! String) return;
+    // Claude has it in hand: a turn that ended meanwhile was not its.
+    if (ev['state'] == 'queued' || ev['state'] == 'started') {
+      for (final e in _entries) {
+        if (e is ChatSaid && _uuids[e] == id) e.turnOver = false;
+      }
+    }
     if (ev['state'] == 'queued') {
       if (!_midTurn.contains(id)) return;
       final held = [
@@ -767,10 +773,10 @@ class AgentChat extends ChangeNotifier {
   final Map<ChatEntry, String> _uuids = {};
 
   /// A turn ended: the user's messages it had taken up are done with, one sent
-  /// mid-turn and never said to wait among them (as jeansh-agent has it). One
-  /// that waits is not in [entries].
+  /// mid-turn and never said to wait among them. One that waits is not in
+  /// [entries]. Their ids stay in [_midTurn]: Claude may yet say that one
+  /// waits, having crossed the turn's end.
   void _endTurn() {
-    _midTurn.removeWhere((id) => !_queued.containsKey(id));
     for (final e in _entries) {
       if (e is ChatSaid && e.mine) e.turnOver = true;
     }
