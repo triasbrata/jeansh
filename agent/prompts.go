@@ -90,8 +90,7 @@ func typedPrompt(l *tline) string {
 		}
 	}
 	text, ok := messageText(l)
-	if !ok || strings.HasPrefix(text, "<") || strings.HasPrefix(text, "[Request interrupted") ||
-		strings.HasPrefix(text, restoreMarker+" ") { // the relay's, not typed
+	if !ok || strings.HasPrefix(text, "<") || strings.HasPrefix(text, "[Request interrupted") {
 		return ""
 	}
 	return strings.TrimSpace(text)
