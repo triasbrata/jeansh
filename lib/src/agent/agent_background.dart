@@ -513,10 +513,15 @@ class SubAgentRun {
 
   static const maxEntries = 1000;
 
+  /// How many messages [apply] was given: a view tells from it that the
+  /// sub-agent did something, also once [entries] is at [maxEntries].
+  int heard = 0;
+
   /// Applies one of its events; true when it changed what is on show.
   bool apply(Map<String, dynamic> ev) {
     final message = ev['message'];
     if (message is! Map<String, dynamic>) return false;
+    heard++;
     final content = message['content'];
     if (ev['type'] == 'assistant') {
       if (content is String) {
@@ -639,9 +644,12 @@ class SubAgentRun {
     return true;
   }
 
+  /// The oldest go, but not what it was told: a message no longer here would
+  /// be taken for one it never read.
   void _cap() {
-    if (entries.length > maxEntries) {
-      entries.removeRange(0, entries.length - maxEntries);
+    var over = entries.length - maxEntries;
+    if (over > 0) {
+      entries.removeWhere((e) => !(e is ChatSaid && e.mine) && over-- > 0);
     }
   }
 }

@@ -204,9 +204,8 @@ class _SubAgentViewState extends State<SubAgentView> {
         .where((r) => r.state == SubRelayState.passed && !matched.contains(r))
         .length;
     if (unread + passed == 0) return null;
-    final done = run?.tools.values.where((t) => t.done).length;
     final state = _stateOf(widget.chat, widget.id);
-    return '$unread $passed ${run?.entries.length} $done $state';
+    return '$unread $passed ${run?.heard} $state';
   }
 
   /// Asks the main agent to pass [words] on; false where it could not be sent.

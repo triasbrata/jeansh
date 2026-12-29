@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/agent/agent_background.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
 import 'package:sshbox/src/agent/agent_files.dart' show fileLinkScheme;
@@ -260,8 +261,10 @@ class _Harness {
   /// What `tasktail` prints of a background task.
   String taskOutput = '';
 
-  /// How often a sub-agent's transcript was looked for.
+  /// How often a sub-agent's transcript was looked for, and what it is.
   int subLooks = 0;
+  List<String> subListing = const [];
+  List<String> subLines = const [];
   final recent = <String>[];
   late final AgentWorkspaces ws;
   late final LiveSession session;
@@ -416,9 +419,9 @@ class _Harness {
         taskTail: (session, task) async => taskOutput,
         subAgents: (_) async {
           subLooks++;
-          return const [];
+          return subListing;
         },
-        subAgentLines: (_, _) async => const [],
+        subAgentLines: (_, _) async => subLines,
       ),
     );
   }
@@ -1537,6 +1540,48 @@ void main() {
       h.wire.call('s2', 'SendMessage', {'to': 't-a1', 'message': 'two'});
       await later();
       expect(h.subLooks, first + 2);
+
+      // A real Claude says what the sub-agent was told only in its transcript:
+      // waiting until it did something and that was read, not until it ends.
+      String line(String type, String text) => jsonEncode({
+        'type': type,
+        'message': {'content': text},
+      });
+      h.subListing = ['agent-t1\t{"toolUseId":"a1"}\t0\t1\t'];
+      h.subLines = [
+        line('user', 'the prompt'),
+        line('assistant', 'before anything was said'),
+        line('user', 'one'),
+        line('assistant', 'still at it'),
+        line('user', 'two'),
+        line('assistant', 'read them'),
+      ];
+      Finder shown(String text) => find.descendant(
+        of: find.byType(SubAgentView),
+        matching: find.text(text),
+      );
+      expect(shown('Waiting'), findsNWidgets(2));
+      does('read them');
+      await tester.pump(const Duration(seconds: 3));
+      await _frames(tester);
+      expect(shown('Waiting'), findsNothing);
+      expect(shown('one'), findsOneWidget);
+      expect(shown('two'), findsOneWidget);
+
+      // At its most entries, what it does next is still seen.
+      for (var i = 0; i <= SubAgentRun.maxEntries; i++) {
+        does('step $i');
+      }
+      await _frames(tester);
+      // What it read long ago is not taken for unread.
+      expect(shown('Waiting'), findsNothing);
+      await pass(tester, h, 'three');
+      h.wire.call('s3', 'SendMessage', {'to': 't-a1', 'message': 'three'});
+      await later();
+      final full = h.subLooks;
+      does('one more');
+      await later();
+      expect(h.subLooks, full + 1);
       await _end(tester);
     });
 
