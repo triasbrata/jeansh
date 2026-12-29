@@ -379,12 +379,13 @@ void main() {
   ) async {
     await _pump(
       tester,
-      size: const Size(1000, 360),
+      size: const Size(1000, 240),
       mode: ChatPermission.bypass,
     );
     await _open(tester, 'mode-chip');
+    expect(_key('choice-manual').hitTestable(), findsNothing);
     expect(_key('choice-bypass').hitTestable(), findsOneWidget);
-    expect(tester.getRect(_key('choice-bypass')).bottom, lessThan(360));
+    expect(tester.getRect(_key('choice-bypass')).bottom, lessThan(240));
   }, variant: _desktop);
 
   testWidgets('a screen reader tells the choice in use, checked, from the row '
