@@ -16,6 +16,7 @@ import '../../platform.dart';
 import '../settings_page.dart' show appTheme, localTmux, reduceTransparency;
 import '../settings_rows.dart' show SegmentedChoice;
 import '../tab_order.dart';
+import '../title_bar.dart';
 import '../termul/tui_look.dart';
 import '../termul/tui_on_colour.dart';
 import '../tui.dart';
@@ -26,7 +27,8 @@ import 'setup_preview.dart';
 
 /// Makes this machine's checks; a test stands in a fake.
 @visibleForTesting
-MachineCheckModel Function({String? tmux}) setupChecks = MachineCheckModel.local;
+MachineCheckModel Function({String? tmux}) setupChecks =
+    MachineCheckModel.local;
 
 /// What the app does for a setup opened again from Settings.
 class SetupActions extends InheritedWidget {
@@ -187,7 +189,8 @@ class _SetupWizardState extends State<SetupWizard> {
   }
 
   /// The two answers to where the person works, whether each adds a server.
-  List<bool> get _places => isDesktop ? const [false, true] : const [true, false];
+  List<bool> get _places =>
+      isDesktop ? const [false, true] : const [true, false];
 
   void _focusAfterFrame() => WidgetsBinding.instance.addPostFrameCallback((_) {
     if (mounted && !_intro) _focusStep();
@@ -342,9 +345,9 @@ class _SetupWizardState extends State<SetupWizard> {
                 look: paint,
                 solid: solid,
                 child: SizedBox.expand(
-                  child: SafeArea(
-                    child: _intro && !still
-                        ? TuiOnColour(
+                  child: _intro && !still
+                      ? SafeArea(
+                          child: TuiOnColour(
                             ink: paint.ink,
                             child: SetupIntro(
                               onDone: () {
@@ -352,14 +355,18 @@ class _SetupWizardState extends State<SetupWizard> {
                                 _focusAfterFrame();
                               },
                             ),
-                          )
-                        : Focus(
+                          ),
+                        )
+                      // The top is the page's own: see _page.
+                      : SafeArea(
+                          top: false,
+                          child: Focus(
                             focusNode: _root,
                             autofocus: true,
                             onKeyEvent: _onKey,
                             child: _page(paint, solid),
                           ),
-                  ),
+                        ),
                 ),
               );
             },
@@ -372,11 +379,19 @@ class _SetupWizardState extends State<SetupWizard> {
   Widget _page(LookPaint paint, bool solid) => LayoutBuilder(
     builder: (context, box) {
       final wide = box.maxWidth >= SetupWizard.wide;
+      // A status bar's, or the title bar's on a desktop (see TitleBarSpace).
+      final top = MediaQuery.paddingOf(context).top;
+      // A Mac's window buttons stand over the column alone, so the picture
+      // may run up beside them.
+      final lightsOnly = drawsInTitleBar && !drawsWindowButtons;
       final column = SizedBox(
         width: math.min(SetupWizard.column, box.maxWidth),
-        child: TuiOnColour(
-          ink: paint.ink,
-          child: Builder(builder: (context) => _column(context, wide)),
+        child: Padding(
+          padding: EdgeInsets.only(top: top),
+          child: TuiOnColour(
+            ink: paint.ink,
+            child: Builder(builder: (context) => _column(context, wide)),
+          ),
         ),
       );
       if (!wide) return Center(child: column);
@@ -386,12 +401,18 @@ class _SetupWizardState extends State<SetupWizard> {
           column,
           Expanded(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(0, 12, 12, 12),
+              padding: EdgeInsets.fromLTRB(
+                0,
+                lightsOnly ? 12 : top + 12,
+                12,
+                12,
+              ),
               child: SetupPreview(
                 look: paint,
                 solid: solid,
                 tabs: _tabs,
                 machine: _machine,
+                profile: Profile(id: _id, name: _name.text, look: _look),
               ),
             ),
           ),
@@ -400,14 +421,14 @@ class _SetupWizardState extends State<SetupWizard> {
     },
   );
 
-  Widget _column(BuildContext context, bool wide) => Padding(
-    padding: EdgeInsets.symmetric(horizontal: wide ? 26 : 20),
-    child: Column(
+  Widget _column(BuildContext context, bool wide) {
+    final side = EdgeInsets.symmetric(horizontal: wide ? 26 : 20);
+    return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (widget.reopened)
           Padding(
-            padding: const EdgeInsets.only(top: 8),
+            padding: side.copyWith(top: 8),
             child: Align(
               alignment: Alignment.centerRight,
               child: _own(
@@ -422,11 +443,12 @@ class _SetupWizardState extends State<SetupWizard> {
               ),
             ),
           ),
-        Expanded(child: _questions()),
-        _foot(),
+        // Inside the list, which would cut a field's focus ring at its edge.
+        Expanded(child: _questions(side)),
+        Padding(padding: side, child: _foot()),
       ],
-    ),
-  );
+    );
+  }
 
   Widget _own(int i, Widget child) => Focus(
     focusNode: _aside[i],
@@ -435,7 +457,7 @@ class _SetupWizardState extends State<SetupWizard> {
     child: child,
   );
 
-  Widget _questions() => LayoutBuilder(
+  Widget _questions(EdgeInsets side) => LayoutBuilder(
     builder: (context, box) {
       // A window resized keeps the question showing in view.
       if (_height != box.maxHeight) {
@@ -453,12 +475,10 @@ class _SetupWizardState extends State<SetupWizard> {
           controller: _scroll,
           physics: _WithinQuestion(_bounds),
           // Room under the last for it to reach the top.
-          padding: EdgeInsets.only(top: _top, bottom: box.maxHeight),
+          padding: side.copyWith(top: _top, bottom: box.maxHeight),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (var i = 0; i < _titles.length; i++) _question(i),
-            ],
+            children: [for (var i = 0; i < _titles.length; i++) _question(i)],
           ),
         ),
       );
@@ -542,11 +562,7 @@ class _SetupWizardState extends State<SetupWizard> {
     ],
     const SizedBox(height: 12),
     const TuiText('Appearance', bold: true),
-    TuiText(
-      'System follows $_yours.',
-      tone: TuiTextTone.muted,
-      size: 12,
-    ),
+    TuiText('System follows $_yours.', tone: TuiTextTone.muted, size: 12),
     const SizedBox(height: 8),
     Align(
       alignment: Alignment.centerLeft,

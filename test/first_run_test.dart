@@ -21,8 +21,10 @@ import 'package:sshbox/src/ui/setup/setup_intro.dart';
 import 'package:sshbox/src/ui/setup/setup_preview.dart';
 import 'package:sshbox/src/ui/setup/setup_wizard.dart';
 import 'package:sshbox/src/ui/tab_order.dart';
+import 'package:sshbox/src/ui/title_bar.dart';
 import 'package:sshbox/src/ui/termul/tui_look.dart';
 import 'package:sshbox/src/ui/tui.dart';
+import 'package:sshbox/src/ui/v2/profile_bar.dart';
 
 import 'support/fake_check_runner.dart';
 
@@ -92,7 +94,11 @@ final _skip = find.widgetWithText(TuiButton, 'Skip setup');
 final _cancel = find.widgetWithText(TuiButton, 'Cancel');
 final _back = find.byTooltip('Back');
 final _home = find.text('Welcome to Wren');
-final _field = find.descendant(of: _wizard, matching: find.byType(TextField));
+final _field = find.descendant(
+  // Not the preview's own composer.
+  of: find.byType(TuiField),
+  matching: find.byType(TextField),
+);
 
 /// The question showing: the only one whose heading takes a tap.
 int _showing() {
@@ -125,6 +131,12 @@ Future<Profile> _saved() async {
 }
 
 Future<SharedPreferences> get _prefs => SharedPreferences.getInstance();
+
+final _preview = find.byType(SetupPreview);
+
+/// [finder] within the picture of the app.
+Finder _pictured(Finder finder) =>
+    find.descendant(of: _preview, matching: finder);
 
 void main() {
   // This machine is never really checked: every model is over a fake.
@@ -212,6 +224,98 @@ void main() {
     },
     variant: desktop,
   );
+
+  testWidgets('the picture is the app of today, in the colour picked and with '
+      'the tabs where they will be', (tester) async {
+    await _start(tester);
+    for (final words in ['PROJECTS', 'All projects', 'New Tab', 'api', 'web']) {
+      expect(_pictured(find.text(words)), findsWidgets, reason: words);
+    }
+    expect(_pictured(find.text('MACHINES')), findsNothing);
+    expect(_pictured(find.text('TABS')), findsNothing);
+    // Nothing of it passes for a button of the shell.
+    expect(find.byTooltip('Settings'), findsNothing);
+    // Its sidebar list and, along the top, the strip.
+    expect(_pictured(find.text('Home')), findsOneWidget);
+    expect(_pictured(find.text('Fix the login test')), findsNWidgets(2));
+    expect(_pictured(find.byType(TuiChatBubble)), findsWidgets);
+    expect(_pictured(find.byType(ProfileDots)), findsOneWidget);
+    Profile dot() => tester
+        .widget<ProfileDots>(_pictured(find.byType(ProfileDots)))
+        .picture!
+        .single;
+    await tester.ensureVisible(find.bySemanticsLabel('Azure'));
+    await _frames(tester);
+    await _press(tester, find.bySemanticsLabel('Azure'));
+    expect(dot().colour, ProfileColour.azure);
+    await _press(tester, _continue);
+    await _press(tester, find.text('In the sidebar'));
+    expect(_pictured(find.text('Home')), findsNothing);
+    expect(_pictured(find.text('Fix the login test')), findsOneWidget);
+    await _end(tester);
+  }, variant: desktop);
+
+  testWidgets('the picture takes 82 percent of the panel, centred and in '
+      'proportion, in a wide window and at 900 wide', (tester) async {
+    for (final size in const [Size(1200, 800), Size(900, 700)]) {
+      await _start(tester, size: size);
+      final panel = tester.getRect(_preview);
+      final window = tester.getRect(_pictured(find.byType(FittedBox)).first);
+      expect(window.width / panel.width, closeTo(.82, .001));
+      expect(
+        window.width / window.height,
+        closeTo(SetupPreview.size.aspectRatio, .001),
+      );
+      expect(window.center.dx, closeTo(panel.center.dx, .5));
+      expect(window.center.dy, closeTo(panel.center.dy, .5));
+      await _end(tester);
+    }
+  }, variant: desktop);
+
+  testWidgets('Continue\'s and Open Wren\'s labels stand in the middle, and '
+      'the name\'s focus ring has room beside it', (tester) async {
+    await _start(tester);
+    void centred(Finder button, String label) => expect(
+      tester
+          .getCenter(find.descendant(of: button, matching: find.text(label)))
+          .dx,
+      closeTo(tester.getCenter(button).dx, 1),
+    );
+    centred(_continue, 'Continue');
+    final list = tester.getRect(
+      find.ancestor(of: _field, matching: find.byType(SingleChildScrollView)),
+    );
+    final field = tester.getRect(_field);
+    expect(field.left - list.left, greaterThanOrEqualTo(8));
+    expect(list.right - field.right, greaterThanOrEqualTo(8));
+    for (var i = 0; i < 3; i++) {
+      await _press(tester, _continue);
+    }
+    centred(_open, 'Open Wren');
+    await _end(tester);
+  }, variant: desktop);
+
+  testWidgets('on a Mac the heading and Cancel keep clear of the window\'s '
+      'buttons, and the picture runs up beside them', (tester) async {
+    titleBar.value = (inset: 78, height: 28);
+    addTearDown(() => titleBar.value = (inset: 0, height: 0));
+    await _start(tester);
+    expect(tester.getRect(find.text(_titles[0])).top, greaterThanOrEqualTo(28));
+    expect(tester.getRect(_preview).top, 12);
+    await _through(tester);
+    await _press(tester, find.byTooltip('Settings').first);
+    await _press(tester, find.text('Profiles').last);
+    final again = find.widgetWithText(TuiButton, 'Set up again…');
+    await tester.ensureVisible(again);
+    await _frames(tester);
+    await _press(tester, again);
+    expect(tester.getRect(_cancel).top, greaterThanOrEqualTo(28));
+    expect(
+      tester.getRect(find.text(_titles[0])).top,
+      greaterThanOrEqualTo(tester.getRect(_cancel).bottom),
+    );
+    await _end(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('each answer is saved, and Back keeps them', (tester) async {
     await _start(tester);
@@ -414,7 +518,10 @@ void main() {
     (tester) async {
       await _start(tester);
       final editable = tester.widget<EditableText>(
-        find.descendant(of: _wizard, matching: find.byType(EditableText)),
+        find.descendant(
+          of: find.byType(TuiField),
+          matching: find.byType(EditableText),
+        ),
       );
       expect(editable.focusNode.hasFocus, isTrue);
       expect(

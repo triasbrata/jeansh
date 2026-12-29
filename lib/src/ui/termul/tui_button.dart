@@ -13,7 +13,8 @@
 // wider than the room it is given, as at a large UI text size, wraps rather
 // than overflows. A button can carry a widget before its label (leading), for
 // the spinner of one that is running; `centered` puts the label in the middle
-// of a button given a width to fill; `icon` draws a square button with that
+// of a button given a width to fill, as a profile one always does; `icon`
+// draws a square button with that
 // icon, its label still what is read.
 
 import 'package:flutter/material.dart';
@@ -181,7 +182,9 @@ class _TuiButtonState extends State<TuiButton> {
                       constraints: BoxConstraints(minHeight: size.height - 2),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
-                        mainAxisAlignment: widget.centered
+                        mainAxisAlignment:
+                            widget.centered ||
+                                widget.variant == TuiButtonVariant.profile
                             ? MainAxisAlignment.center
                             : MainAxisAlignment.start,
                         children: [

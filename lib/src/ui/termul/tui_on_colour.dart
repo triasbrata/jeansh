@@ -9,6 +9,7 @@ import '../tui.dart' show tuiContrasted;
 import 'termul_palette.dart';
 import 'termul_theme.dart';
 import 'tui_look.dart';
+import 'tui_tooltip.dart';
 
 const _white = Color(0xFFFFFFFF);
 const _darkInk = Color(0xFF16161D);
@@ -376,4 +377,64 @@ class TuiGrainPainter extends CustomPainter {
   @override
   bool shouldRepaint(TuiGrainPainter old) =>
       old.ink != ink || old.opacity != opacity || old.pixelRatio != pixelRatio;
+}
+
+/// An icon of the sidebar's own, on its wash while [on]: search, the toggle,
+/// updates and the gear.
+class TuiSidebarSpot extends StatelessWidget {
+  const TuiSidebarSpot({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.on = false,
+    this.mirrored = false,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+  final bool on;
+  final bool mirrored;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return Semantics(
+      selected: on,
+      child: Container(
+        decoration: BoxDecoration(
+          color: on ? p.selection : null,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: TuiIconButton(
+          icon: '·',
+          data: icon,
+          mirrored: mirrored,
+          color: on ? p.accent : p.dim,
+          size: 32,
+          tooltip: tooltip,
+          onPressed: onPressed,
+        ),
+      ),
+    );
+  }
+}
+
+/// The well at the sidebar's foot: white on the light glass, whose own colour
+/// the surface is.
+class TuiSidebarWell extends StatelessWidget {
+  const TuiSidebarWell({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+    decoration: BoxDecoration(
+      color: tuiGlass(context, 0.5),
+      borderRadius: BorderRadius.circular(10),
+    ),
+    child: child,
+  );
 }
