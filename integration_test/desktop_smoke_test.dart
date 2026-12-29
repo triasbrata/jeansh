@@ -10529,6 +10529,12 @@ touch '${done.path}'
       await adeAgentTab(tester);
       final row = adeChanged('base.txt');
       await adeWait(tester, row, 'the Agent tab to list base.txt');
+      // The menu has Open in Git once git is read and knows the file.
+      await adeWait(
+        tester,
+        find.descendant(of: row, matching: find.text('M')),
+        'the row’s git letter',
+      );
       await tester.tap(row, buttons: kSecondaryButton);
       await tester.pump(const Duration(milliseconds: 600));
       await tester.tap(_label('Open in Git'));
