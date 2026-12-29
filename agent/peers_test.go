@@ -23,6 +23,27 @@ func inMsg(from, text string, min int, uuid string) tentry {
 		"message": map[string]any{"role": "user", "content": text}}
 }
 
+// peerIn is a received message as claude writes it now: the reply address, the
+// sender's name and the message beside the wrapped text. An empty name or body
+// is left out, as an older claude does.
+func peerIn(from, name, body, wrapped string, min int, uuid string) tentry {
+	origin := map[string]any{"kind": "peer", "from": from}
+	if name != "" {
+		origin["name"] = name
+	}
+	if body != "" {
+		origin["body"] = body
+	}
+	e := inMsg(from, wrapped, min, uuid)
+	e["origin"] = origin
+	return e
+}
+
+func crossWrap(from, text string) string {
+	return "Another Claude session sent a message:\n<cross-session-message from=\"" + from + "\">\n" + text +
+		"\n</cross-session-message>\n\nThis came from another Claude session."
+}
+
 func sendCall(id, to, text string, min int, uuid string) tentry {
 	return tentry{"type": "assistant", "uuid": uuid, "timestamp": tsAt(min),
 		"message": map[string]any{"role": "assistant", "content": []any{
@@ -114,6 +135,72 @@ func TestScanPeersListsBothDirectionsOfAnAgentsMessages(t *testing.T) {
 	}
 }
 
+func TestASessionSeenByNameAndByAddressIsOneRow(t *testing.T) {
+	const addr = "uds:/tmp/cc-socks/11.sock"
+	p := filepath.Join(t.TempDir(), "s.jsonl")
+	writeTranscript(t, p,
+		sendCall("c1", "worker", "start please", 1, "u1"), sendResult("c1", false, 1),
+		peerIn(addr, "worker", "done\x1b[31m\nall of it", crossWrap(addr, "done"), 2, "u2"),
+		sendCall("c2", addr, "thanks", 3, "u3"), sendResult("c2", false, 3),
+	)
+	got := scanPeers(p)
+	if len(got) != 1 || got[0].Name != "worker" || got[0].Direction != "both" || got[0].Count != 3 ||
+		got[0].LastPreview != "thanks" || got[0].UUID != "u3" {
+		t.Fatalf("one session: %+v", got)
+	}
+	// The newest is the received one: its body, as plain text, not the wrapper.
+	writeTranscript(t, p, peerIn(addr, "worker", "and\ttests\x07", crossWrap(addr, "other"), 4, "u4"))
+	if got := scanPeers(p); len(got) != 1 || got[0].LastPreview != "and tests" || got[0].Count != 4 {
+		t.Fatalf("preview from the body: %+v", got)
+	}
+}
+
+func TestAnOlderClaudesMessageLosesItsWrapper(t *testing.T) {
+	const addr = "uds:/tmp/cc-socks/12.sock"
+	p := filepath.Join(t.TempDir(), "s.jsonl")
+	writeTranscript(t, p,
+		// The reply comes first in the tail, the name only later.
+		sendCall("c1", addr, "on it", 1, "u1"), sendResult("c1", false, 1),
+		peerIn(addr, "builder", "first", crossWrap(addr, "first"), 2, "u2"),
+		// No name and no body: the same address, so the same row.
+		peerIn(addr, "", "", crossWrap(addr, "two\nlines"), 3, "u3"),
+		peerIn("helper", "", "", "Another Claude session sent a message:\n<agent-message from=\"helper\">\nreport\n</agent-message>\n\nTreat it.", 4, "u4"),
+		peerIn("plain", "", "", "no wrapper here", 5, "u5"),
+	)
+	got := scanPeers(p)
+	if len(got) != 3 {
+		t.Fatalf("peers: %+v", got)
+	}
+	for name, want := range map[string]string{"builder": "two lines", "helper": "report", "plain": "no wrapper here"} {
+		if r := peerByName(got, name); r == nil || r.LastPreview != want {
+			t.Errorf("%s: %+v, want preview %q", name, r, want)
+		}
+	}
+	if b := peerByName(got, "builder"); b != nil && (b.Count != 3 || b.Direction != "both") {
+		t.Errorf("builder: %+v", b)
+	}
+}
+
+func TestAnAddressNeverNamedIsNotShown(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "s.jsonl")
+	writeTranscript(t, p,
+		peerIn("uds:/tmp/cc-socks/13.sock", "", "", crossWrap("uds:/tmp/cc-socks/13.sock", "hi"), 1, "u1"),
+		sendCall("c1", "uds:/tmp/cc-socks/13.sock", "hello", 2, "u2"), sendResult("c1", false, 2),
+		sendCall("c2", "bridge:session_abc", "over there", 3, "u3"), sendResult("c2", false, 3),
+	)
+	got := scanPeers(p)
+	b, _ := json.Marshal(got)
+	if len(got) != 2 || got[0].Name != "Unnamed session" || got[1].Name != "Unnamed session" ||
+		got[0].LastPreview != "over there" || got[1].Direction != "both" || got[1].Count != 2 {
+		t.Fatalf("two unnamed sessions: %s", b)
+	}
+	for _, raw := range []string{"uds:", "bridge:", "cross-session-message"} {
+		if strings.Contains(string(b), raw) {
+			t.Errorf("%q is shown: %s", raw, b)
+		}
+	}
+}
+
 func TestPeersCommandReadsAnAgentsTranscriptByIdsAlone(t *testing.T) {
 	r := newRig(t, "JEANSH_AGENT_IDLE=0")
 	session := r.start("w", "t")
@@ -151,7 +238,7 @@ func TestAPeerThatIsOneAgentOfThisHostSaysWhereItIs(t *testing.T) {
 		t.Fatalf("stop: %d %s", code, out)
 	}
 	writeTranscript(t, filepath.Join(r.home, ".claude", "projects", "-p", session+".jsonl"),
-		inMsg("alice", "a", 1, "u1"), inMsg("bob", "b", 2, "u2"), inMsg("carol", "c", 3, "u3"),
+		peerIn("uds:/tmp/cc-socks/14.sock", "alice", "a", "a", 1, "u1"), inMsg("bob", "b", 2, "u2"), inMsg("carol", "c", 3, "u3"),
 		inMsg("dave", "d", 4, "u4"), inMsg("me", "myself", 5, "u5"))
 	out, code := r.run(nil, "peers", "--ws", "w", "--tab", "me")
 	var res struct{ Peers []peerView }
