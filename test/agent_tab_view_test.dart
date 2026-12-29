@@ -1156,12 +1156,12 @@ void main() {
     wire.ev(_ask('r1'));
     await tester.pump(const Duration(milliseconds: 50));
     await tester.pump(const Duration(milliseconds: 50));
-    expect(find.text('Permission needed'), findsOneWidget);
+    expect(find.text('Needs you'), findsOneWidget);
     expect(
       find.textContaining('git push origin feature/export'),
       findsOneWidget,
     );
-    // Only Allow and Deny: nothing that grants it for good.
+    // No button that grants it for good without opening the arrow's menu.
     expect(
       find.bySemanticsLabel(RegExp('always', caseSensitive: false)),
       findsNothing,
@@ -1169,7 +1169,7 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Allow'));
     await tester.pump(const Duration(milliseconds: 50));
     expect(wire.written, hasLength(1));
-    expect(find.text('Allowed'), findsOneWidget);
+    expect(find.text('Allowed once'), findsOneWidget);
     expect(find.bySemanticsLabel('Allow'), findsNothing);
     expect(find.bySemanticsLabel('Deny'), findsNothing);
     expect(wire.written, hasLength(1));
@@ -6525,6 +6525,340 @@ void main() {
       expect(find.byType(QuoteBars), findsNothing);
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  group('the keys of a permission card', () {
+    Future<void> frames(WidgetTester tester) async {
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    Future<(AgentChat, _Wire)> open(
+      WidgetTester tester, {
+      List<String> asks = const ['r1'],
+    }) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      for (final id in asks) {
+        wire.ev(_ask(id));
+      }
+      await frames(tester);
+      return (chat, wire);
+    }
+
+    Future<void> close(WidgetTester tester, AgentChat chat) async {
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    }
+
+    Future<void> press(WidgetTester tester, LogicalKeyboardKey key) async {
+      await tester.sendKeyEvent(key);
+      await frames(tester);
+    }
+
+    Map<String, String> answers(_Wire wire) => {
+      for (final l in wire.written)
+        if (l case {
+          'response': {
+            'request_id': final String id,
+            'response': {'behavior': final String behavior},
+          },
+        })
+          id: behavior,
+    };
+
+    PermissionState state(AgentChat chat, String id) => chat.entries
+        .whereType<ChatPermissionRequest>()
+        .firstWhere((r) => r.requestId == id)
+        .state;
+
+    Finder card(String id) => find.byKey(ValueKey('permission-$id'));
+    void focusAllow(WidgetTester tester, String id) => Focus.of(
+      tester.element(
+        find.descendant(of: card(id), matching: find.text('Allow')),
+      ),
+    ).requestFocus();
+
+    final linux = TargetPlatformVariant.only(TargetPlatform.linux);
+
+    testWidgets('with nothing else focused, Allow has the focus and Enter '
+        'allows', (tester) async {
+      final (chat, wire) = await open(tester);
+      final ring = Focus.of(
+        tester.element(
+          find.descendant(of: card('r1'), matching: find.text('Allow')),
+        ),
+      );
+      expect(ring.hasPrimaryFocus, isTrue);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(answers(wire), {'r1': 'allow'});
+      await close(tester, chat);
+    }, variant: linux);
+
+    testWidgets('Esc denies, and does not stop the turn', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      _turn(wire);
+      wire.ev(_ask('r1'));
+      await frames(tester);
+      await press(tester, LogicalKeyboardKey.escape);
+      expect(answers(wire), {'r1': 'deny'});
+      expect(_stops(wire), isEmpty);
+      await close(tester, chat);
+    }, variant: linux);
+
+    testWidgets('never from the message box, empty or not', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      await frames(tester);
+      await tester.tap(find.byType(EditableText));
+      await tester.pump();
+      wire.ev(_ask('r1'));
+      await frames(tester);
+      // The card does not take the focus from the box.
+      expect(
+        tester
+            .widget<EditableText>(find.byType(EditableText).last)
+            .focusNode
+            .hasFocus,
+        isTrue,
+      );
+      await press(tester, LogicalKeyboardKey.enter);
+      await press(tester, LogicalKeyboardKey.numpadEnter);
+      await press(tester, LogicalKeyboardKey.escape);
+      expect(wire.written, isEmpty);
+      expect(state(chat, 'r1'), PermissionState.pending);
+      await close(tester, chat);
+    }, variant: linux);
+
+    testWidgets('never with words in the box, wherever the focus is', (
+      tester,
+    ) async {
+      final (chat, wire) = await open(tester);
+      await tester.enterText(find.byType(TextField), 'wait');
+      FocusManager.instance.primaryFocus!.unfocus();
+      await frames(tester);
+      await press(tester, LogicalKeyboardKey.enter);
+      await press(tester, LogicalKeyboardKey.escape);
+      // Nor with the focus back on the card it was given.
+      focusAllow(tester, 'r1');
+      await frames(tester);
+      await press(tester, LogicalKeyboardKey.escape);
+      expect(answers(wire), isEmpty);
+      await close(tester, chat);
+    }, variant: linux);
+
+    testWidgets('never with a modifier held', (tester) async {
+      final (chat, wire) = await open(tester);
+      FocusManager.instance.primaryFocus!.unfocus();
+      await frames(tester);
+      for (final held in [
+        LogicalKeyboardKey.shiftLeft,
+        LogicalKeyboardKey.controlLeft,
+        LogicalKeyboardKey.altLeft,
+        LogicalKeyboardKey.metaLeft,
+      ]) {
+        await tester.sendKeyDownEvent(held);
+        await press(tester, LogicalKeyboardKey.enter);
+        await press(tester, LogicalKeyboardKey.escape);
+        await tester.sendKeyUpEvent(held);
+      }
+      expect(answers(wire), isEmpty);
+      await close(tester, chat);
+    }, variant: linux);
+
+    testWidgets('never from a hidden tab', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      final view = _view(chat);
+      await tester.pumpWidget(TickerMode(enabled: true, child: view));
+      wire.ev(_ask('r1'));
+      await frames(tester);
+      await tester.pumpWidget(TickerMode(enabled: false, child: view));
+      await frames(tester);
+      FocusManager.instance.primaryFocus!.unfocus();
+      await frames(tester);
+      await press(tester, LogicalKeyboardKey.enter);
+      await press(tester, LogicalKeyboardKey.escape);
+      expect(wire.written, isEmpty);
+      await close(tester, chat);
+    }, variant: linux);
+
+    testWidgets('never under a dialog', (tester) async {
+      final (chat, wire) = await open(tester);
+      unawaited(
+        showDialog<void>(
+          context: tester.element(card('r1')),
+          builder: (_) => const Dialog(child: Text('asks first')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await press(tester, LogicalKeyboardKey.enter);
+      await press(tester, LogicalKeyboardKey.escape);
+      expect(wire.written, isEmpty);
+      await close(tester, chat);
+    }, variant: linux);
+
+    testWidgets('a held key answers one card only', (tester) async {
+      final (chat, wire) = await open(tester, asks: ['r1', 'r2', 'r3']);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
+      await frames(tester);
+      for (var i = 0; i < 3; i++) {
+        await tester.sendKeyRepeatEvent(LogicalKeyboardKey.enter);
+        await frames(tester);
+      }
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.enter);
+      expect(answers(wire), {'r1': 'allow'});
+      // A second press answers the next one.
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(answers(wire), {'r1': 'allow', 'r2': 'allow'});
+      await close(tester, chat);
+    }, variant: linux);
+
+    testWidgets('with two waiting, the focused card is the one answered, by '
+        'its button or its text', (tester) async {
+      final (chat, wire) = await open(tester, asks: ['r1', 'r2', 'r3']);
+      focusAllow(tester, 'r2');
+      await frames(tester);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(answers(wire), {'r2': 'allow'});
+      await tester.tap(
+        find.descendant(of: card('r3'), matching: find.byType(SelectableText)),
+      );
+      await frames(tester);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(answers(wire), {'r2': 'allow', 'r3': 'allow'});
+      await close(tester, chat);
+    }, variant: linux);
+
+    testWidgets('text selected in an answer is the conversation: Enter '
+        'allows', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      wire.ev({
+        'type': 'assistant',
+        'message': {
+          'content': [
+            {'type': 'text', 'text': 'I will push the branch.'},
+          ],
+        },
+      });
+      await frames(tester);
+      await tester.tap(find.byType(EditableText));
+      await tester.pump();
+      wire.ev(_ask('r1'));
+      await frames(tester);
+      final region = tester.state<SelectableRegionState>(
+        find.byType(SelectableRegion).first,
+      );
+      await tester.tap(
+        find.textContaining('I will push'),
+        kind: PointerDeviceKind.mouse,
+      );
+      await frames(tester);
+      expect(
+        FocusManager.instance.primaryFocus!.context!
+            .findAncestorStateOfType<SelectableRegionState>(),
+        region,
+      );
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(answers(wire), {'r1': 'allow'});
+      await close(tester, chat);
+    }, variant: linux);
+
+    testWidgets('a card another device answered takes no key', (tester) async {
+      final (chat, wire) = await open(tester);
+      wire.ev({'relay': 'answered', 'request_id': 'r1', 'by': 'tablet'});
+      await frames(tester);
+      await press(tester, LogicalKeyboardKey.enter);
+      await press(tester, LogicalKeyboardKey.escape);
+      expect(wire.written, isEmpty);
+      expect(find.text('Answered on tablet'), findsOneWidget);
+      await close(tester, chat);
+    }, variant: linux);
+
+    testWidgets('Tell Claude denies with those words; Enter in its field '
+        'allows nothing', (tester) async {
+      final (chat, wire) = await open(tester);
+      await tester.tap(find.text('Tell Claude…'));
+      await frames(tester);
+      final field = find.descendant(
+        of: card('r1'),
+        matching: find.byType(TextField),
+      );
+      expect(
+        tester.widget<TextField>(field).focusNode!.hasPrimaryFocus,
+        isTrue,
+      );
+      await press(tester, LogicalKeyboardKey.enter);
+      // Nor once the focus has left the open field.
+      FocusManager.instance.primaryFocus!.unfocus();
+      await frames(tester);
+      await press(tester, LogicalKeyboardKey.enter);
+      await press(tester, LogicalKeyboardKey.escape);
+      expect(wire.written, isEmpty);
+      await tester.tap(field);
+      await tester.pump();
+      await tester.enterText(field, 'use make push');
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await frames(tester);
+      expect(wire.written, hasLength(1));
+      expect(answers(wire), {'r1': 'deny'});
+      expect(
+        wire.written.single['response']['response']['message'],
+        'The user denied this and says: use make push',
+      );
+      await close(tester, chat);
+    }, variant: linux);
+
+    testWidgets('a refused call shows once, as its row, which can allow it '
+        'after all', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      wire.ev({
+        'type': 'assistant',
+        'message': {
+          'content': [
+            {
+              'type': 'tool_use',
+              'id': 'c-r1',
+              'name': 'Bash',
+              'input': {'command': 'git push origin feature/export'},
+            },
+          ],
+        },
+      });
+      wire.ev(_ask('r1'));
+      await frames(tester);
+      await tester.tap(find.text('Deny'));
+      await frames(tester);
+      // Until the call's own result is in, the card says it.
+      expect(find.text('Denied by you'), findsOneWidget);
+      wire.ev({
+        'type': 'user',
+        'message': {
+          'content': [
+            {
+              'type': 'tool_result',
+              'tool_use_id': 'c-r1',
+              'content': 'The user denied this.',
+              'is_error': true,
+            },
+          ],
+        },
+      });
+      await frames(tester);
+      expect(find.text('Denied by you'), findsOneWidget);
+      expect(find.text('Allow once & retry'), findsOneWidget);
+      expect(find.text('Allow always…'), findsOneWidget);
+      await close(tester, chat);
     });
   });
 }

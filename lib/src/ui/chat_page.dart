@@ -2699,7 +2699,7 @@ Widget _drawEntry(
 /// Chat mode uses: Markdown with tables and code blocks, tool rows with their
 /// input as a tree, notices. [question] and [permission] draw the two entries
 /// that wait for an answer, which only the tab knows how to give. [refused]
-/// gives the control under a tool row whose call was refused, if any.
+/// gives the row that stands for a tool call that was refused, if it has one.
 Widget drawAgentEntry(
   ChatEntry entry, {
   required void Function(String text, String? href, String title) onTapLink,
@@ -2726,10 +2726,9 @@ Widget drawAgentEntry(
     onTapLink: onTapLink,
     onQuote: onQuote,
   ),
-  final ChatToolRun run => _ToolRow(
-    run: run,
-    action: run.denied ? refused?.call(run) : ended?.call(run),
-  ),
+  final ChatToolRun run =>
+    (run.denied ? refused?.call(run) : null) ??
+        _ToolRow(run: run, action: ended?.call(run)),
   final ChatNotice notice => _Notice(notice: notice),
   final ChatRestore r => restore == null ? const SizedBox.shrink() : restore(r),
   final ChatAsked asked => AskedRow(asked: asked),
@@ -3315,8 +3314,7 @@ class _ToolRow extends StatefulWidget {
 
   final ChatToolRun run;
 
-  /// A control under the row, for Agent mode's "Allow and retry" on a call
-  /// that was refused.
+  /// A line under the row, for Agent mode: how a background command ended.
   final Widget? action;
 
   /// The sub-agent this row's call started, once the host has told, and the

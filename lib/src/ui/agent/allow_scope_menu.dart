@@ -1,76 +1,47 @@
 import 'package:flutter/widgets.dart';
 
 import '../../agent/agent_permission_rules.dart';
-import '../termul/tui_button.dart';
+import '../termul/termul_theme.dart';
 import '../termul/tui_menu.dart';
+import '../v2/menu_sheet.dart';
 
-/// Opens the menu of scopes an Allow may have, below [anchor], and says which
-/// the person picked, or null when they closed it. [rules] are what "This
-/// agent" and "Always in this project" would add: shown in the menu, so a rule
-/// is never added unseen. [withOnce] adds "Once" first, for a refused call,
-/// where it is a choice; on a card plain Allow is already once.
+/// Asks which scope an Allow has: a menu below [anchor], on a phone a sheet.
+/// Null when closed. [rules] are what "Always for this project" (in
+/// [project]) and "For this agent" would add: each row shows them, so a rule is
+/// never added unseen. [withOnce] adds "Allow once" first; a refused call has
+/// its own button for that.
 Future<AllowScope?> pickAllowScope(
   BuildContext anchor, {
   required List<PermissionRule> rules,
+  required String project,
   required bool withOnce,
 }) {
   var shown = rules.map((r) => r.text).join(', ');
   if (shown.length > 70) shown = '${shown.substring(0, 70)}…';
-  return showTuiMenu<AllowScope>(
-    anchor,
-    anchor: anchor,
-    entries: [
-      if (withOnce)
-        TuiMenuItem(
-          value: AllowScope.once,
-          label: AllowScope.once.label,
-          logName: 'Agent allow once',
-        ),
-      TuiMenuItem(
-        value: AllowScope.session,
-        label: AllowScope.session.label,
-        logName: 'Agent allow session',
-      ),
-      TuiMenuItem(
-        value: AllowScope.project,
-        label: AllowScope.project.label,
-        logName: 'Agent allow project',
-      ),
-      const TuiMenuDivider(),
+  final entries = [
+    if (withOnce)
       TuiMenuItem(
         value: AllowScope.once,
-        label: 'Adds $shown',
-        enabled: false,
+        label: AllowScope.once.label,
+        note: 'Only this call',
+        logName: 'Agent allow once',
       ),
-    ],
-  );
-}
-
-/// The button on a refused tool row: "Allow and retry", which opens the scopes
-/// and hands back the one picked.
-class AllowRetryButton extends StatelessWidget {
-  const AllowRetryButton({
-    super.key,
-    required this.rules,
-    required this.onPick,
-  });
-
-  final List<PermissionRule> rules;
-  final void Function(AllowScope scope) onPick;
-
-  @override
-  Widget build(BuildContext context) => Builder(
-    builder: (context) => TuiButton(
-      label: 'Allow and retry',
-      logName: 'Agent allow retry',
-      onPressed: () async {
-        final scope = await pickAllowScope(
-          context,
-          rules: rules,
-          withOnce: true,
-        );
-        if (scope != null) onPick(scope);
-      },
+    TuiMenuItem(
+      value: AllowScope.project,
+      label: AllowScope.project.label,
+      note: '$project · $shown',
+      noteMono: true,
+      logName: 'Agent allow project',
     ),
-  );
+    TuiMenuItem(
+      value: AllowScope.session,
+      label: AllowScope.session.label,
+      note: 'Until it stops · $shown',
+      noteMono: true,
+      logName: 'Agent allow session',
+    ),
+  ];
+  return TermulCards.phone(anchor)
+      ? showMenuSheet(anchor, entries)
+      : showTuiMenu<AllowScope>(anchor, anchor: anchor, entries: entries);
 }

@@ -1,4 +1,4 @@
-/// The allow rules behind "Allow and retry" and "Allow always" in Agent mode:
+/// The allow rules behind "Allow once & retry" and "Allow always" in Agent mode:
 /// which scope a rule is added to, which rule a call gets, and how a refused
 /// call is told from one that merely failed.
 library;
@@ -24,9 +24,9 @@ enum AllowScope {
   };
 
   String get label => switch (this) {
-    AllowScope.once => 'Once',
-    AllowScope.session => 'This agent',
-    AllowScope.project => 'Always in this project',
+    AllowScope.once => 'Allow once',
+    AllowScope.session => 'For this agent',
+    AllowScope.project => 'Always for this project',
   };
 }
 
@@ -216,4 +216,15 @@ bool looksDenied(String result) {
           (t.contains('has been denied') ||
               t.contains('was denied') ||
               t.contains('denied by'));
+}
+
+/// The head of a refused call's row, from what Claude was told: who refused.
+String refusedBy(String result) {
+  final t = result.toLowerCase();
+  if (t.contains('the user denied') || t.contains("doesn't want to proceed")) {
+    return 'Denied by you';
+  }
+  return t.contains('auto mode')
+      ? 'Blocked by Auto mode'
+      : 'Blocked by a permission rule';
 }

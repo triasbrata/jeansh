@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:xterm2/xterm.dart' show Terminal;
 
+import '../agent/agent_permission_rules.dart' show AllowScope;
 import '../app_name.dart';
 import '../session/terminal_session.dart';
 import '../session/tmux.dart';
@@ -993,8 +994,10 @@ class ChatPermissionRequest extends ChatEntry {
 
   PermissionState state = PermissionState.pending;
 
-  /// Which scope an Allow from this device was given with, once allowed.
-  String? scopeNote;
+  /// Which scope an Allow from this device was given with, once allowed, and
+  /// the rules added for it, as Claude writes them.
+  AllowScope scope = AllowScope.once;
+  String rules = '';
 
   /// The device that answered, when another did.
   String? answeredBy;

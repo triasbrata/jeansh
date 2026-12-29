@@ -268,7 +268,8 @@ void main() {
         ],
       });
       expect(card.state, PermissionState.allowed);
-      expect(card.scopeNote, 'This agent');
+      expect(card.scope, AllowScope.session);
+      expect(card.rules, 'Bash(go test ./...)');
       chat.dispose();
     });
 
