@@ -77,11 +77,17 @@ class ProfileStore extends ChangeNotifier {
   }
 
   /// Adds a profile and shows it.
-  Future<Profile> create(String name, ProfileColour colour) async {
+  /// [look] in place of [colour] alone, where one was made.
+  Future<Profile> create(
+    String name,
+    ProfileColour colour, {
+    ProfileLook? look,
+  }) async {
     final profile = Profile(
       id: 'p${DateTime.now().microsecondsSinceEpoch}',
       name: name.trim(),
       colour: colour,
+      look: look,
     );
     _profiles = [..._profiles, profile];
     _activeId = profile.id;

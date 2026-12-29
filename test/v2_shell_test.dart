@@ -36,7 +36,6 @@ import 'package:sshbox/src/ui/v2/git_body.dart';
 import 'package:sshbox/src/ui/v2/palette.dart';
 import 'package:sshbox/src/ui/termul/tui_look.dart';
 import 'package:sshbox/src/ui/termul/tui_on_colour.dart';
-import 'package:sshbox/src/ui/termul/tui_swatch.dart';
 import 'package:sshbox/src/ui/terminal_page.dart';
 import 'package:sshbox/src/ui/v2/machine_picker.dart';
 import 'package:sshbox/src/ui/v2/phone_chrome.dart';
@@ -1778,7 +1777,9 @@ void main() {
 
     await tester.enterText(find.byType(TextField), 'Lab');
     await _tap(tester, _named('Pink'));
+    await _tap(tester, _named('Add a colour'));
     await _tap(tester, find.bySemanticsLabel('Create'));
+    expect(profileStore.active.look.dots, hasLength(2));
     expect(profileStore.active.name, 'Lab');
     expect(profileStore.active.colour, ProfileColour.pink);
     expect(find.byType(Dialog), findsNothing);
@@ -1823,28 +1824,19 @@ void main() {
     await enter('Office');
     expect(profileStore.profiles.last.name, 'Office');
 
-    // The colours sit in the menu, the profile's own ringed.
-    await tester.longPress(_named('Profile Office'));
-    await _settle(tester);
-    TuiSwatch swatch(String name) => tester.widget<TuiSwatch>(
-      find.byWidgetPredicate((w) => w is TuiSwatch && w.label == name),
-    );
-    // Its own entry of the menu, holding no one value.
-    expect(
-      find.byWidgetPredicate(
-        (w) =>
-            w is PopupMenuEntry &&
-            w is! PopupMenuItem &&
-            w.height == 36 &&
-            !w.represents(null),
-      ),
-      findsOneWidget,
-    );
-    expect(swatch('Orange').selected, isTrue);
-    expect(swatch('Purple').selected, isFalse);
+    // The panel Settings has, for that profile, and it stays while it is used.
+    await menu('Office', 'Colour…');
+    expect(find.byType(TuiLookPanel), findsOneWidget);
+    final office = profileStore.profiles.last.id;
+    expect(profileStore.activeId, isNot(office));
     await _tap(tester, _named('Purple'));
     expect(profileStore.profiles.last.colour, ProfileColour.purple);
-    expect(find.byType(TuiSwatch), findsNothing);
+    await _tap(tester, _named('Add a colour'));
+    expect(profileStore.profiles.last.look.dots, hasLength(2));
+    expect(profileStore.profiles.first.look.dots, hasLength(1));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await _settle(tester);
+    expect(find.byType(TuiLookPanel), findsNothing);
   });
 
   testWidgets(
