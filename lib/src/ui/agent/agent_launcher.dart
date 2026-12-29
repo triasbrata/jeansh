@@ -23,6 +23,7 @@ import '../composer_chips.dart'
 import '../attach_gate.dart';
 import '../dictation_ui.dart';
 import '../slash_command_menu.dart';
+import '../termul/tui_on_colour.dart';
 import '../toast.dart';
 import '../tui.dart';
 import 'agent_composer.dart';
@@ -63,6 +64,17 @@ class LaunchNew extends LauncherChoice {
   final String permission;
 }
 
+/// A terminal in [projectId], '' for one of no project.
+class LaunchTerminal extends LauncherChoice {
+  const LaunchTerminal(this.projectId);
+  final String projectId;
+}
+
+/// "Open database": one of those saved is picked next.
+class LaunchDatabase extends LauncherChoice {
+  const LaunchDatabase();
+}
+
 /// "Import several sessions…": the multi-select import, with the choice of
 /// the workspace they go into.
 class LaunchImportSeveral extends LauncherChoice {
@@ -101,9 +113,10 @@ class LauncherAgent {
   final String status;
 }
 
-/// ⌘T / Ctrl+T and +: a bar in the middle of the window, as a browser's
-/// address bar, to start an agent with a first message or to find one that
-/// exists, an agent of this host or a Claude Code session of this machine.
+/// ⌘T / Ctrl+T, New Tab and +: a bar in the middle of the window, as a
+/// browser's address bar, to start an agent with a first message or to find one
+/// that exists, an agent of this host or a Claude Code session of this machine.
+/// With [openers] it offers a terminal and a database too.
 ///
 /// Picking "New agent", or typing what nothing matches, turns the panel into
 /// the new agent's composer; Escape there goes back to the list.
@@ -115,12 +128,14 @@ class LauncherAgent {
 Future<LauncherChoice?> showAgentLauncher(
   BuildContext context, {
   required List<AgentProject> projects,
+  Map<String, Color> colours = const {},
   AgentProject? project,
   required List<LauncherAgent> agents,
   required AgentSearch search,
   required Future<List<ImportSession>> Function() loadSessions,
   AgentDefaults? defaults,
   bool sessionsOnly = false,
+  bool openers = false,
   String machine = '',
   (String ws, String tab)? current,
   Future<List<SlashCommand>> Function(String cwd)? loadCommands,
@@ -131,12 +146,14 @@ Future<LauncherChoice?> showAgentLauncher(
       .withValues(alpha: 0.25),
   builder: (ctx) => AgentLauncher(
     projects: projects,
+    colours: colours,
     project: project,
     agents: agents,
     search: search,
     loadSessions: loadSessions,
     defaults: defaults ?? agentDefaults,
     sessionsOnly: sessionsOnly,
+    openers: openers,
     machine: machine,
     current: current,
     loadCommands: loadCommands,
@@ -157,8 +174,10 @@ Future<LauncherChoice?> showHostLauncher(
   required List<Workspace> Function() workspaces,
   required String Function(String ws, String tab) status,
   required List<AgentProject> projects,
+  Map<String, Color> colours = const {},
   AgentProject? project,
   bool sessionsOnly = false,
+  bool openers = false,
   String machine = '',
   (String ws, String tab)? current,
 }) async {
@@ -194,10 +213,12 @@ Future<LauncherChoice?> showHostLauncher(
       loadFiles: (cwd) async =>
           ProjectFiles.parse(await run(AgentCommands.files(cwd))),
       projects: projects,
+      colours: colours,
       project: project,
       agents: agents,
       search: search,
       sessionsOnly: sessionsOnly,
+      openers: openers,
       machine: machine,
       current: current,
       loadSessions: () async => [
@@ -234,12 +255,14 @@ class AgentLauncher extends StatefulWidget {
   const AgentLauncher({
     super.key,
     required this.projects,
+    this.colours = const {},
     required this.agents,
     required this.search,
     required this.loadSessions,
     required this.defaults,
     this.project,
     this.sessionsOnly = false,
+    this.openers = false,
     this.machine = '',
     this.current,
     this.loadCommands,
@@ -251,12 +274,16 @@ class AgentLauncher extends StatefulWidget {
   final String machine;
   final (String ws, String tab)? current;
   final List<AgentProject> projects;
+
+  /// The colour of each project's folder icon, by its id.
+  final Map<String, Color> colours;
   final AgentProject? project;
   final List<LauncherAgent> agents;
   final AgentSearch search;
   final Future<List<ImportSession>> Function() loadSessions;
   final AgentDefaults defaults;
   final bool sessionsOnly;
+  final bool openers;
 
   @override
   State<AgentLauncher> createState() => _AgentLauncherState();
@@ -306,6 +333,10 @@ class _AgentLauncherState extends State<AgentLauncher> {
 
   // The overrides for this agent only: null is "what Settings says".
   String? _project;
+
+  /// The new terminal's project: none until the user picks one, whatever the
+  /// sidebar is on.
+  String _terminalProject = '';
   String? _model;
   String? _permission;
 
@@ -386,13 +417,42 @@ class _AgentLauncherState extends State<AgentLauncher> {
     final q = _typed;
     final items = <_Item>[];
     if (!_sessionsOnly) {
-      if (q.isNotEmpty) {
+      if (q.isEmpty) {
+        items.addAll([
+          const _Item(
+            'new',
+            Icons.auto_awesome_outlined,
+            'New agent',
+            _newAgentSays,
+            'Write prompt',
+            null,
+          ),
+          if (widget.openers) ...[
+            _Item(
+              'terminal',
+              Icons.terminal,
+              'New terminal',
+              'Enter opens it at once, in ${_terminalFolder()}',
+              'Open',
+              LaunchTerminal(_terminalProject),
+            ),
+            const _Item(
+              'database',
+              Icons.storage_outlined,
+              'Open database',
+              'Saved connections and database files',
+              'Open',
+              LaunchDatabase(),
+            ),
+          ],
+        ]);
+      } else {
         items.add(
           _Item(
             'new',
             Icons.add,
             'New agent · ${q.replaceAll(RegExp(r'\s+'), ' ')}',
-            'in ${_projectName()}',
+            _newAgentSays,
             'Write prompt',
             null,
           ),
@@ -463,8 +523,55 @@ class _AgentLauncherState extends State<AgentLauncher> {
     return items;
   }
 
-  String _projectName() =>
-      widget.projects.firstWhere((p) => p.id == _projectId).name;
+  static const _newAgentSays = 'Write the first message, then start';
+
+  /// Where the new terminal opens: its project's folder, else the home.
+  String _terminalFolder() =>
+      widget.projects
+          .where((p) => p.id == _terminalProject)
+          .firstOrNull
+          ?.path ??
+      '~';
+
+  String _projectName([String? id]) =>
+      widget.projects.firstWhere((p) => p.id == (id ?? _projectId)).name;
+
+  /// The projects a row's choice goes through; a terminal may have none.
+  List<(String, String)> _choices({required bool terminal}) => [
+    if (terminal) ('', 'No project'),
+    for (final p in widget.projects) (p.id, p.name),
+  ];
+
+  void _pickProject(String id, {required bool terminal}) {
+    setState(() => terminal ? _terminalProject = id : _project = id);
+    _focus.requestFocus();
+  }
+
+  /// Tab on a row with a project choice: the next one.
+  void _nextProject({required bool terminal}) {
+    final ids = [for (final (id, _) in _choices(terminal: terminal)) id];
+    final at = ids.indexOf(terminal ? _terminalProject : _projectId);
+    _pickProject(ids[(at + 1) % ids.length], terminal: terminal);
+  }
+
+  /// The project choice on the New agent and New terminal rows, framed on the
+  /// row [picked].
+  Widget? _rowProject(String item, {required bool picked}) {
+    if (item != 'new' && item != 'terminal') return null;
+    final terminal = item == 'terminal';
+    final id = terminal ? _terminalProject : _projectId;
+    final choices = _choices(terminal: terminal);
+    return _Chip<String>(
+      keyName: terminal ? 'terminal-project' : 'agent-project',
+      icon: Icons.folder_outlined,
+      tint: widget.colours[id],
+      leading: (v) => TuiProjectIcon(widget.colours[v]),
+      label: id.isEmpty ? 'No project' : _projectName(id),
+      framed: picked,
+      options: choices.length > 1 ? choices : const [],
+      onPicked: (v) => _pickProject(v, terminal: terminal),
+    );
+  }
 
   /// The row Enter runs: the one moved to, else the first that is not the
   /// agent already on show.
@@ -818,11 +925,18 @@ class _AgentLauncherState extends State<AgentLauncher> {
     );
   }
 
+  static bool _hasChoice(String? item) => item == 'new' || item == 'terminal';
+
   Widget _palette(BuildContext context) {
     final items = _items();
     final narrow = MediaQuery.sizeOf(context).width < 600;
+    final picked = items.isEmpty ? null : items[_at(items)].id;
     return CallbackShortcuts(
       bindings: {
+        // Elsewhere Tab moves the focus, as it does.
+        if (_hasChoice(picked))
+          const SingleActivator(LogicalKeyboardKey.tab): () =>
+              _nextProject(terminal: picked == 'terminal'),
         const SingleActivator(LogicalKeyboardKey.arrowDown): () => _move(1),
         const SingleActivator(LogicalKeyboardKey.arrowUp): () => _move(-1),
         const SingleActivator(LogicalKeyboardKey.enter): () {
@@ -853,6 +967,13 @@ class _AgentLauncherState extends State<AgentLauncher> {
                 focusedBorder: InputBorder.none,
                 filled: false,
                 isDense: true,
+                suffix: !narrow && _hasChoice(picked)
+                    ? const TuiText(
+                        'Tab · project',
+                        size: 11,
+                        tone: TuiTextTone.muted,
+                      )
+                    : null,
                 prefixIcon: Icon(
                   _typed.isEmpty || _sessionsOnly ? Icons.search : Icons.add,
                   size: 20,
@@ -1097,15 +1218,14 @@ class _AgentLauncherState extends State<AgentLauncher> {
   Widget _projectChip() => _Chip<String>(
     keyName: 'project',
     icon: Icons.folder_outlined,
+    tint: widget.colours[_projectId],
+    leading: (v) => TuiProjectIcon(widget.colours[v]),
     label: _projectName(),
     overridden: _project != null,
     options: widget.projects.length > 1
         ? [for (final p in widget.projects) (p.id, p.name)]
         : const [],
-    onPicked: (v) {
-      setState(() => _project = v);
-      _focus.requestFocus();
-    },
+    onPicked: (v) => _pickProject(v, terminal: false),
   );
 
   Widget _modelChip() {
@@ -1220,18 +1340,32 @@ class _AgentLauncherState extends State<AgentLauncher> {
       );
     }
     final at = _at(items);
+    // With nothing typed, a heading parts what starts from what is there.
+    final recent = _typed.isNotEmpty || _sessionsOnly
+        ? -1
+        : items.indexWhere((it) => it.id.contains('-'));
     return ListView(
       shrinkWrap: true,
       padding: const EdgeInsets.symmetric(horizontal: 10),
       children: [
-        for (final (i, it) in items.indexed)
+        for (final (i, it) in items.indexed) ...[
+          if (i == recent)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(12, 8, 12, 4),
+              child: TuiText(
+                'Recent agents and sessions',
+                size: 11,
+                tone: TuiTextTone.muted,
+              ),
+            ),
           _LauncherRow(
             key: ValueKey('launcher-row-$i'),
             selected: i == at,
             item: it,
             onTap: () => _run(i),
-            twoLines: MediaQuery.sizeOf(context).width < 600,
+            choice: _rowProject(it.id, picked: i == at),
           ),
+        ],
       ],
     );
   }
@@ -1245,8 +1379,11 @@ class _Chip<T> extends StatelessWidget {
     required this.keyName,
     required this.label,
     this.icon,
+    this.tint,
+    this.leading,
     this.tip,
     this.overridden = false,
+    this.framed = false,
     this.options = const [],
     this.onPicked,
     this.onTap,
@@ -1254,10 +1391,19 @@ class _Chip<T> extends StatelessWidget {
   final String keyName;
   final String label;
   final IconData? icon;
+
+  /// A project's colour, the icon's in place of the words'.
+  final Color? tint;
+
+  /// The icon before each of [options].
+  final Widget Function(T value)? leading;
   final String? tip;
 
   /// Set for this agent, or on: drawn in the accent.
   final bool overridden;
+
+  /// The accent round it alone, as on the launcher's picked row.
+  final bool framed;
   final List<(T, String)> options;
   final void Function(T)? onPicked;
   final VoidCallback? onTap;
@@ -1270,13 +1416,20 @@ class _Chip<T> extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: overridden ? p.accent : p.border),
+        border: Border.all(color: overridden || framed ? p.accent : p.border),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           if (icon != null) ...[
-            Icon(icon, size: 14, color: color),
+            Icon(
+              icon,
+              size: 14,
+              color: switch (tint) {
+                final picked? => tuiProjectInk(context, picked, on: p.panel),
+                null => color,
+              },
+            ),
             const SizedBox(width: 6),
           ],
           Flexible(
@@ -1316,7 +1469,18 @@ class _Chip<T> extends StatelessWidget {
       onSelected: onPicked,
       itemBuilder: (_) => [
         for (final (v, l) in options)
-          PopupMenuItem<T>(value: v, child: Text(l)),
+          PopupMenuItem<T>(
+            value: v,
+            child: leading == null
+                ? Text(l)
+                : Row(
+                    spacing: 8,
+                    children: [
+                      leading!(v),
+                      Flexible(child: Text(l)),
+                    ],
+                  ),
+          ),
       ],
       child: chip,
     );
@@ -1369,14 +1533,14 @@ class _LauncherRow extends StatelessWidget {
     required this.selected,
     required this.item,
     required this.onTap,
-    this.twoLines = false,
+    this.choice,
   });
   final bool selected;
   final _Item item;
   final VoidCallback onTap;
 
-  /// A phone: what the row does and where it is go under its title.
-  final bool twoLines;
+  /// The row's own choice, at its end instead of what it does.
+  final Widget? choice;
 
   @override
   Widget build(BuildContext context) {
@@ -1411,40 +1575,23 @@ class _LauncherRow extends StatelessWidget {
           children: [
             Icon(item.icon, size: 16, color: selected ? p.accent : p.muted),
             const SizedBox(width: 10),
-            if (twoLines)
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    line(item.title, bold: true),
-                    line(
-                      '${item.action} · ${item.detail}',
-                      color: p.muted,
-                      size: 11,
-                    ),
-                  ],
-                ),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  line(item.title, bold: true),
+                  line(item.detail, color: p.muted, size: 11),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            if (choice case final choice?)
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 180),
+                child: choice,
               )
-            else ...[
-              Expanded(
-                flex: 3,
-                child: Row(
-                  children: [
-                    Flexible(flex: 2, child: line(item.title, bold: true)),
-                    line(' — ', color: p.muted),
-                    Flexible(child: line(item.action, color: p.muted)),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                flex: 2,
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: line(item.detail, color: p.muted, size: 11),
-                ),
-              ),
-            ],
+            else
+              line(item.action, color: p.muted, size: 11),
           ],
         ),
       ),

@@ -6647,15 +6647,18 @@ touch '${done.path}'
       }
 
       await launcher();
-      // Nothing typed: Go, and no new-agent row.
+      // Nothing typed: Go, and the rows that start something.
       expect(find.byKey(const ValueKey('launcher-go')), findsOneWidget);
-      expect(
-        find.descendant(
-          of: find.byType(AgentLauncher),
-          matching: find.textContaining('New agent'),
-        ),
-        findsNothing,
-      );
+      for (final row in ['New agent', 'New terminal', 'Open database']) {
+        expect(
+          find.descendant(
+            of: find.byType(AgentLauncher),
+            matching: find.text(row),
+          ),
+          findsOneWidget,
+          reason: row,
+        );
+      }
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump(const Duration(milliseconds: 400));
 

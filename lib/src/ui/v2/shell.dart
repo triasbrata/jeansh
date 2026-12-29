@@ -60,6 +60,9 @@ class V2ShellController {
   /// ⌘O: the machine and workspace picker. False where there is no sidebar.
   bool openPicker() => _state?._pick() ?? false;
 
+  /// The saved databases, one to open picked, as New Tab's menu offers them.
+  void pickDatabase() => _state?._pickDatabase();
+
   /// ⌘⇧F: Files and its search. False where there is no sidebar.
   bool searchFiles() => _state?._searchFiles() ?? false;
 
@@ -115,6 +118,9 @@ class V2Shell extends StatefulWidget {
     required this.onOpenDiff,
     this.onOpenGitTerminal,
     this.onOpenTerminal,
+    this.onNewTab,
+    this.onNewTerminal,
+    this.onOpenSession,
     this.fileActions,
     required this.child,
     this.controller,
@@ -144,6 +150,12 @@ class V2Shell extends StatefulWidget {
 
   /// A plain shell on a host, from Home's menu; null leaves it out.
   final void Function(String hostId)? onOpenTerminal;
+
+  /// New Tab's launcher, a new terminal of no project, and a tab on one that
+  /// is there: see [HomeMode].
+  final void Function(HostProfile host)? onNewTab;
+  final void Function(HostProfile host)? onNewTerminal;
+  final void Function(HostProfile host, String session)? onOpenSession;
 
   /// Opens a file of a host in a tab, from the sidebar's Files mode.
   final OpenSidebarFile onOpenFile;
@@ -854,6 +866,10 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     if (entries.isNotEmpty) unawaited(showActionsAt(context, at, entries));
   }
 
+  void _pickDatabase() => unawaited(
+    _database.pickDatabase(_field.currentContext ?? context, sheet: !_beside),
+  );
+
   bool _palette() {
     // Asked again before it is up, it is still the one palette.
     if (!_paletteOpen) unawaited(_openPalette());
@@ -1246,8 +1262,13 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   Widget _inked() => ListenableBuilder(
     listenable: profileStore.live,
     child: Builder(builder: _sidebar),
-    builder: (context, child) =>
-        TuiOnColour(ink: _paint(context).ink, child: child!),
+    builder: (context, child) {
+      final paint = _paint(context);
+      return TuiOnColour(
+        ink: paint.ink,
+        child: TuiSidebarGround(fill: tuiHardestFill(paint), child: child!),
+      );
+    },
   );
 
   /// The hidden sidebar over the page: a card inside the frame under a
@@ -1439,6 +1460,9 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         store: widget.home,
         onOpenAgent: widget.onOpenAgent,
         onOpenTerminal: widget.onOpenTerminal,
+        onNewTab: widget.onNewTab,
+        onNewTerminal: widget.onNewTerminal,
+        onOpenSession: widget.onOpenSession,
         noHosts: _noHosts(),
         onAddHost: _addHost,
         phone: phone,

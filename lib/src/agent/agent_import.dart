@@ -1,3 +1,4 @@
+import '../models/project_colour.dart';
 import 'workspace.dart';
 
 /// Importing Claude Code sessions into a workspace (issue #538), on top of
@@ -145,6 +146,7 @@ typedef ImportStep = ({ImportSession session, String project, String tab});
         ),
         name: label,
         path: s.cwd,
+        colour: newProjectColour(projectColours(draft.projects).values),
       );
       draft = draft.copyWith(projects: [...draft.projects, project]);
       made++;

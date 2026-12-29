@@ -71,7 +71,7 @@ server=$(printf "%s\n" "$l" | awk '$1 == "S" { print $2 }' | sort -u)
 case $server in ""|*[!0-9]*) stuck;; esac
 # A child is a pane, or a job: never a server that has one.
 ps -A -o ppid= | awk -v p="$server" '$1 == p { n = 1 } END { exit n }' || stuck
-own="^([^ ]*/)?tmux -u -C (set -ga update-environment [ A-Z0-9_]*; )?new-session -A -s (sshbox-[0-9a-z]+|ade_[0-9A-Za-z-]+_[0-9A-Za-z-]+_[0-9]+)( -c .*)?( ; set-option window-size latest)?$"
+own="^([^ ]*/)?tmux -u -C (set -ga update-environment [ A-Z0-9_]*; )?new-session -A -s (sshbox-[0-9a-z]+|ade_[0-9A-Za-z-]+_[0-9A-Za-z-]*_[0-9]+)( -c .*)?( ; set-option window-size latest)?$"
 left() {
   set -- "$1" $(ps -o uid= -o ppid= -p "$1" 2>/dev/null)
   [ "$2" = "$u" ] && [ "$3" = 1 ] &&

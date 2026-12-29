@@ -45,11 +45,15 @@ class TuiLookPanel extends StatelessWidget {
     required this.onChangeEnd,
     this.texture = true,
     this.oneColour = false,
+    this.footer,
   });
 
   final ProfileLook look;
   final ValueChanged<ProfileLook> onChanged;
   final ValueChanged<ProfileLook> onChangeEnd;
+
+  /// Under the controls, inside the panel's frame.
+  final Widget? footer;
 
   /// Whether there is a grain dial.
   final bool texture;
@@ -110,6 +114,7 @@ class TuiLookPanel extends StatelessWidget {
                 ],
               ],
             ),
+            if (footer != null) ...[const SizedBox(height: 16), footer!],
           ],
         ),
       ),

@@ -36,16 +36,18 @@ Future<LiveSession?> openInSheet(
   TransportMaker? transport,
   bool pickTmux = false,
   bool filesOnly = false,
+  String? tmuxName,
 }) async {
   // Resume lists the host's own tmux sessions whatever the host's setting
   // says: its sessions exist either way. The tab gets tmux for itself alone —
   // the saved host is untouched, and a new tab on it is still a plain shell.
-  final forced = pickTmux && !host.useTmux;
+  final forced = (pickTmux || tmuxName != null) && !host.useTmux;
   final session = sessions.create(
     forced ? host.copyWith(useTmux: true) : host,
     transport: transport,
     pickTmux: pickTmux,
     filesOnly: filesOnly,
+    tmuxName: tmuxName,
   )..tmuxForced = forced;
   final kept = await connectInSheet(
     context,

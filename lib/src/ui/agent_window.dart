@@ -18,6 +18,7 @@ import '../models/host_profile.dart';
 import '../session/local_transport.dart' show localHostId;
 import '../session/session_manager.dart';
 import 'agent/ade_db_card.dart' show OpenInDatabase;
+import 'agent/agent_launcher.dart' show LauncherChoice;
 import 'agent/agent_shell.dart';
 import 'v2/phone_tabs.dart';
 import 'connect_sheet.dart';
@@ -52,6 +53,7 @@ class AgentWindowPage extends StatefulWidget {
     required this.onClose,
     this.transport,
     this.onOpenTerminal,
+    this.onLaunch,
     this.onOpenGit,
     this.onOpenDatabase,
     this.phoneBar,
@@ -81,6 +83,9 @@ class AgentWindowPage extends StatefulWidget {
 
   /// Opens a plain terminal on this host, from the window's top bar.
   final VoidCallback? onOpenTerminal;
+
+  /// See [AgentWorkspaceView.onLaunch].
+  final void Function(String workspaceId, LauncherChoice choice)? onLaunch;
 
   /// "Open in Git": Git mode on a project of this host.
   final void Function(String workspaceId, String projectId, String? file)?
@@ -259,6 +264,7 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
             onOpenDatabase: widget.onOpenDatabase,
             onClose: _close,
             onOpenTerminal: widget.onOpenTerminal,
+            onLaunch: widget.onLaunch,
             onOpenGit: widget.onOpenGit,
             phoneBar: widget.phoneBar,
             focus: widget.focus,

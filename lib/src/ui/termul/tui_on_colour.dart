@@ -95,12 +95,120 @@ Color tuiReadableShade(
   );
 }
 
+/// The fill a colour reads worst on of the look [child] stands on, for what
+/// has a colour of its own there. Apart from [TuiOnColour], so that a drag
+/// over the look's colours builds only those again.
+class TuiSidebarGround extends InheritedWidget {
+  const TuiSidebarGround({super.key, required this.fill, required super.child});
+
+  final Color fill;
+
+  static Color? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<TuiSidebarGround>()?.fill;
+
+  @override
+  bool updateShouldNotify(TuiSidebarGround old) => old.fill != fill;
+}
+
+/// [picked], a project's colour, as it reads where [context] stands: on the
+/// sidebar, or on the surface [on] of a menu, a strip or a page.
+Color tuiProjectInk(BuildContext context, Color picked, {Color? on}) {
+  final p = TermulThemeData.of(context).palette;
+  final ground = on == null ? TuiSidebarGround.maybeOf(context) : null;
+  return ground != null
+      // A look's picked row is its own wash of the ink.
+      ? tuiReadableShade(picked, sidebar: ground, ink: p.text)
+      : tuiReadableShade(
+          picked,
+          sidebar: on ?? p.sidebar,
+          ink: p.text,
+          row: p.selection,
+        );
+}
+
+/// A project's icon in its colour [picked], on a menu or another surface that
+/// floats over the page; with none it is left as the icons about it are.
+class TuiProjectIcon extends StatelessWidget {
+  const TuiProjectIcon(this.picked, {super.key, this.size = 14});
+
+  final Color? picked;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Icon(
+    Icons.folder_outlined,
+    size: size,
+    color: switch (picked) {
+      final colour? => tuiProjectInk(
+        context,
+        colour,
+        on: TermulThemeData.of(context).palette.panel,
+      ),
+      null => null,
+    },
+  );
+}
+
 /// The fill of a field or a well on the sidebar: glass on a look, and else the
 /// panel of a light page or the surface of a dark one, at [alpha].
 Color tuiGlass(BuildContext context, double alpha) {
   final p = TermulThemeData.of(context).palette;
   if (TuiOnColour.maybeOf(context) != null) return p.panel;
   return (p.isLight ? p.panel : p.surface).withValues(alpha: alpha);
+}
+
+/// How a colour will stand on the sidebar, under its caption: [child], a row
+/// of the sidebar's, on the look there, or flat where there is none.
+class TuiSidebarPreview extends StatelessWidget {
+  const TuiSidebarPreview({
+    super.key,
+    required this.look,
+    this.solid = false,
+    required this.child,
+  });
+
+  final LookPaint? look;
+  final bool solid;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final look = this.look;
+    var row = child;
+    if (look != null) {
+      row = TuiOnColour(
+        ink: look.ink,
+        child: TuiSidebarGround(fill: tuiHardestFill(look), child: row),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          'PREVIEW IN THE SIDEBAR',
+          style: Theme.of(context).textTheme.bodySmall!.copyWith(
+            color: p.muted,
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 8),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: ColoredBox(
+            color: look == null ? p.sidebar : Colors.transparent,
+            child: TuiLookSurface(
+              look: look,
+              solid: solid,
+              child: Padding(padding: const EdgeInsets.all(6), child: row),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 /// How a look stands over the page: a card at the window's edge, as under a

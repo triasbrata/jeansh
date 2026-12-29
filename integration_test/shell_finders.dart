@@ -183,13 +183,19 @@ final sidebarNewTab = find.byWidgetPredicate(
   (w) => w is SidebarRow && w.logName == 'New tab',
 );
 
-/// "New agent" from New Tab's menu: an agent of the project picked.
+/// "Agent" from the menu of New Tab's chevron: an agent of the project picked.
 Future<void> sidebarNewAgent(WidgetTester tester) async {
   await tester.ensureVisible(sidebarNewTab);
   await tester.pump();
-  await tester.tap(sidebarNewTab);
-  final item = find.text('New agent').hitTestable();
-  for (var i = 0; i < 100 && item.evaluate().isEmpty; i++) {
+  // The menu's own, last in the tree: the right panel has an Agent tab.
+  final item = find.text('Agent').hitTestable();
+  final before = item.evaluate().length;
+  await tester.tap(
+    find.byWidgetPredicate(
+      (w) => w is SidebarAction && w.logName == 'New tab menu',
+    ),
+  );
+  for (var i = 0; i < 100 && item.evaluate().length <= before; i++) {
     await tester.pump(const Duration(milliseconds: 100));
   }
   await tester.pump(const Duration(milliseconds: 300));

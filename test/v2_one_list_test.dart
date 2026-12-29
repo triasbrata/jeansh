@@ -3,8 +3,10 @@
 
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/agent/agent_focus.dart';
@@ -13,12 +15,18 @@ import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/models/host_profile.dart';
+import 'package:sshbox/src/models/project_colour.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
+import 'package:sshbox/src/ui/termul/termul_theme.dart';
 import 'package:sshbox/src/ui/termul/tui_look.dart';
-import 'package:sshbox/src/ui/tui.dart' show tuiContrast;
+import 'package:sshbox/src/ui/termul/tui_look_panel.dart';
+import 'package:sshbox/src/ui/termul/tui_on_colour.dart';
+import 'package:sshbox/src/ui/termul/tui_swatch.dart';
+import 'package:sshbox/src/ui/tui.dart'
+    show TermulPalette, jeanshTheme, tuiContrast;
 import 'package:sshbox/src/ui/v2/home_mode.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
@@ -131,6 +139,7 @@ class _Rig {
   final controller = V2ShellController();
   final box = _Box();
   final opened = <AgentFocus>[];
+  final newTerminals = <String>[];
   late HomeStore home = HomeStore(connect: box.connect);
 
   Future<LiveSession> shell({String? tmux}) async {
@@ -178,6 +187,7 @@ class _Rig {
   Future<void> show(
     WidgetTester tester, {
     Brightness brightness = Brightness.light,
+    bool stripKnows = false,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -194,11 +204,14 @@ class _Rig {
           onOpenFile: (_, _, {line, highlight}) {},
           onOpenDiff: (_, _) {},
           onOpenAgent: (_, focus) => opened.add(focus),
+          onNewTerminal: (host) => newTerminals.add(host.id),
           child: TabsShell(
             controller: tabs,
             repository: repository,
             secrets: secrets,
             sessions: sessions,
+            // What the strip's chips know the projects by.
+            agents: stripKnows ? home : null,
             onOpenHost: (_) async {},
             agentCard: (_) => const SizedBox(),
           ),
@@ -227,6 +240,7 @@ Future<_Rig> _open(
   Map<String, Object> prefs = const {},
   Brightness brightness = Brightness.light,
   TabLayout layout = TabLayout.vertical,
+  bool stripKnows = false,
 }) async {
   tester.view.physicalSize = const Size(1200, 1600);
   tester.view.devicePixelRatio = 1;
@@ -245,7 +259,7 @@ Future<_Rig> _open(
   final rig = _Rig();
   addTearDown(rig.sessions.closeAll);
   await rig.repository.upsert(mine);
-  await rig.show(tester, brightness: brightness);
+  await rig.show(tester, brightness: brightness, stripKnows: stripKnows);
   return rig;
 }
 
@@ -422,18 +436,20 @@ void main() {
       await _tap(tester, find.text(item).last);
     }
 
-    await pick('New agent');
+    await pick('Agent');
     expect(rig.opened.last.project, 'docs');
     expect(rig.opened.last.newAgent, isTrue);
 
     await _tap(tester, _row('All projects'));
-    await pick('New agent');
+    await pick('Agent');
     expect(rig.opened.last.project, 'api', reason: 'the default');
-    await pick('New terminal');
-    expect(rig.box.tmux.last, 'ade_shop_api_2');
+    final sessions = [...rig.box.tmux];
+    await pick('Terminal');
+    expect(rig.newTerminals, ['mine']);
+    expect(rig.box.tmux, sessions, reason: 'of no project: the app makes it');
     expect(rig.home.allProjects, isTrue);
 
-    await pick('Open database');
+    await pick('Database');
     expect(find.text('notes · sqlite'), findsWidgets);
     await _tap(tester, find.text('stats · redis').last);
     expect(rig.sessions.activeDb?.db.id, 'stats');
@@ -516,4 +532,267 @@ void main() {
       await rig.end(tester);
     });
   }
+
+  group('project colours', () {
+    /// api, web and docs were saved with none: each has the one of its place.
+    final given = [for (final c in ProjectColour.given) Color(c)];
+
+    /// The colour of the icon [data] in [row].
+    Color? ink(WidgetTester tester, Finder row, IconData data) => tester
+        .widget<Icon>(find.descendant(of: row, matching: find.byIcon(data)))
+        .color;
+
+    /// [picked] as it reads where [row] stands.
+    Color shade(WidgetTester tester, Finder row, Color picked) => tuiProjectInk(
+      tester.element(
+        find.descendant(of: row, matching: find.byType(Icon)).first,
+      ),
+      picked,
+    );
+
+    testWidgets("a project's folder and its tabs' icons wear its colour, and "
+        'what is of no project is neutral', (tester) async {
+      final rig = await _open(tester);
+      await rig.fill(tester);
+      await _tap(tester, _row('All projects'));
+      for (final (label, icon, colour) in [
+        ('api', Icons.folder_outlined, given[0]),
+        ('web', Icons.folder_outlined, given[1]),
+        ('backend', Icons.auto_awesome, given[0]),
+        ('front', Icons.auto_awesome, given[1]),
+        ('notes · sqlite', Icons.storage_outlined, given[0]),
+        (
+          _tab(rig, folder: '/srv/api/main.go'),
+          Icons.description_outlined,
+          given[0],
+        ),
+      ]) {
+        final row = _row(label);
+        expect(
+          ink(tester, row, icon),
+          shade(tester, row, colour),
+          reason: label,
+        );
+      }
+      // Both terminals are Terminal 1, each of its own project.
+      final terminals = _row('Terminal 1');
+      expect(
+        [
+          for (var i = 0; i < 2; i++)
+            ink(tester, terminals.at(i), Icons.terminal),
+        ],
+        [
+          shade(tester, terminals.first, given[0]),
+          shade(tester, terminals.first, given[1]),
+        ],
+      );
+      final p = TermulThemeData.of(
+        tester.element(
+          find.descendant(of: _row('api'), matching: find.byType(Icon)),
+        ),
+      ).palette;
+      for (final label in [_tab(rig, folder: '/etc/hosts'), 'stats · redis']) {
+        expect(
+          tester.widget<SidebarRow>(_row(label)).colour,
+          isNull,
+          reason: label,
+        );
+      }
+      // Settings shows, and is picked: neutral, not the accent.
+      final settings = tester.widget<SidebarRow>(_row('Settings'));
+      expect(settings.selected, isTrue);
+      expect(ink(tester, _row('Settings'), settings.icon!), p.text);
+      await rig.end(tester);
+    });
+
+    testWidgets("the strip's chips wear them too", (tester) async {
+      final rig = await _open(
+        tester,
+        layout: TabLayout.horizontal,
+        stripKnows: true,
+      );
+      await rig.fill(tester);
+      Finder inStrip(IconData data) => find.descendant(
+        of: find.byType(TabStrip),
+        matching: find.byIcon(data),
+      );
+      List<Color?> inks(IconData data) => [
+        for (final icon in tester.widgetList<Icon>(inStrip(data))) icon.color,
+      ];
+      Color on(Color picked) {
+        final at = tester.element(find.byType(TabStrip));
+        final p = TermulThemeData.of(at).palette;
+        return tuiProjectInk(at, picked, on: p.sidebar);
+      }
+
+      expect(inks(Icons.auto_awesome), [on(given[0]), on(given[1])]);
+      final p = TermulThemeData.of(tester.element(find.byType(TabStrip)))
+          .palette;
+      // api's and web's shells, then the plain one.
+      expect(inks(Icons.terminal), [on(given[0]), on(given[1]), p.muted]);
+      expect(inks(Icons.description_outlined), [on(given[0]), p.muted]);
+      // Settings shows, and is picked: neutral, not the accent.
+      expect(inks(Icons.settings_outlined), [p.text]);
+      // api's database wears the colour in place of its brand mark.
+      expect(
+        IconTheme.of(tester.element(inStrip(Icons.storage))).color,
+        on(given[0]),
+      );
+      await rig.end(tester);
+    });
+
+    testWidgets('a colour too pale for the sidebar is shown darker and kept as '
+        'picked', (tester) async {
+      const pale = ProjectColour(0xFFF0FFB0);
+      final rig = await _open(tester);
+      final projects = rig.box.agent.files['shop']!['projects'] as List;
+      (projects[0] as Map<String, dynamic>)['colour'] = pale.toJson();
+      await rig.connect(tester);
+      final shown = ink(tester, _row('api'), Icons.folder_outlined)!;
+      final look = lookPaint(profileStore.active.look, Brightness.light);
+      expect(shown, isNot(pale.picked));
+      expect(tuiContrast(shown, tuiHardestFill(look)), greaterThanOrEqualTo(3));
+      expect(tester.widget<SidebarRow>(_row('api')).colour, pale.picked);
+      await rig.end(tester);
+    });
+
+    testWidgets('a picked row of no project is neutral on a flat sidebar too', (
+      tester,
+    ) async {
+      // With a look the ink and the accent are one colour, so no rig above
+      // can tell them apart.
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: jeanshTheme(TermulPalette.paper),
+          home: Material(
+            child: SidebarRow(
+              label: 'my box',
+              icon: Icons.terminal,
+              selected: true,
+              neutral: true,
+              onTap: () {},
+            ),
+          ),
+        ),
+      );
+      expect(
+        ink(tester, find.byType(SidebarRow), Icons.terminal),
+        TermulPalette.paper.text,
+      );
+      expect(TermulPalette.paper.text, isNot(TermulPalette.paper.accent));
+    });
+
+    Future<void> openPanel(WidgetTester tester) async {
+      await tester.tapAt(
+        tester.getCenter(_row('api')),
+        buttons: kSecondaryButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await _settle(tester);
+      await _tap(tester, find.text('Colour…'));
+    }
+
+    /// The preset at [at] of the panel's row.
+    Future<Color> pick(WidgetTester tester, int at) async {
+      final swatch = find
+          .descendant(
+            of: find.byType(TuiPresetRow),
+            matching: find.byType(TuiSwatch),
+          )
+          .at(at);
+      final colour = tester.widget<TuiSwatch>(swatch).color;
+      await _tap(tester, swatch);
+      return colour;
+    }
+
+    final preview = find.descendant(
+      of: find.byType(TuiSidebarPreview),
+      matching: find.byIcon(Icons.folder_outlined),
+    );
+    final older = find.textContaining('jeansh-agent on this host is older');
+    Map<String, dynamic> saved(_Rig rig, int project) =>
+        (rig.box.agent.files['shop']!['projects'] as List)[project]
+            as Map<String, dynamic>;
+
+    testWidgets('Colour… is the profile\'s panel with one dot and no grain, '
+        'and what is picked is saved with the project', (tester) async {
+      final rig = await _open(tester);
+      await rig.connect(tester);
+      await openPanel(tester);
+      final panel = tester.widget<TuiLookPanel>(find.byType(TuiLookPanel));
+      expect((panel.texture, panel.oneColour), (false, true));
+      expect(find.byType(TuiGrainDial), findsNothing);
+      expect(find.text('PREVIEW IN THE SIDEBAR'), findsOneWidget);
+
+      final picked = await pick(tester, 3);
+      expect(picked, isNot(given[0]));
+      final folder = _row('api');
+      final shown = ink(tester, folder, Icons.folder_outlined);
+      expect(shown, shade(tester, folder, picked));
+      // As the sidebar will, to the shade.
+      expect(tester.widget<Icon>(preview).color, shown);
+      expect(older, findsNothing);
+      expect(saved(rig, 0)['colour'], {
+        'argb': picked.toARGB32(),
+        'strength': 1.0,
+      });
+      expect(saved(rig, 1), isNot(contains('colour')));
+
+      // Another device reads it from the workspace.
+      await rig.end(tester);
+      rig.home = HomeStore(connect: rig.box.connect);
+      // Nothing kept of what was read: the host's file alone says it.
+      await (await SharedPreferences.getInstance()).remove(HomeStore.key);
+      await rig.show(tester);
+      await rig.connect(tester);
+      expect(tester.widget<SidebarRow>(_row('api')).colour, picked);
+      expect(tester.widget<SidebarRow>(_row('web')).colour, given[1]);
+      await rig.end(tester);
+    });
+
+    testWidgets('a host with an older agent keeps the colour until the app '
+        'closes, and the panel says so', (tester) async {
+      final rig = await _open(tester);
+      rig.box.agent.oldColours = true;
+      await rig.connect(tester);
+      await openPanel(tester);
+      expect(older, findsNothing);
+      final picked = await pick(tester, 3);
+      expect(older, findsOneWidget);
+      expect(saved(rig, 0), isNot(contains('colour')));
+      expect(tester.widget<SidebarRow>(_row('api')).colour, picked);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _settle(tester);
+      expect(find.byType(TuiLookPanel), findsNothing);
+      expect(tester.widget<SidebarRow>(_row('api')).colour, picked);
+      await openPanel(tester);
+      expect(older, findsOneWidget);
+      await rig.end(tester);
+    });
+
+    testWidgets('Move to project shows each folder in its colour, and No '
+        'project neutral', (tester) async {
+      final rig = await _open(tester);
+      rig.box.tmux.add('ade_shop__3');
+      await rig.connect(tester);
+      await tester.tapAt(
+        tester.getCenter(_row('Terminal 3')),
+        buttons: kSecondaryButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await _settle(tester);
+      await _tap(tester, find.text('Move to project'));
+      expect(
+        [
+          for (final icon in tester.widgetList<TuiProjectIcon>(
+            find.byType(TuiProjectIcon),
+          ))
+            icon.picked,
+        ],
+        [null, given[0], given[1], given[2]],
+      );
+      await rig.end(tester);
+    });
+  });
 }

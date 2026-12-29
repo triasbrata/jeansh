@@ -15,6 +15,7 @@ import '../../agent/workspace.dart';
 import '../../data/secret_store.dart';
 import '../../files/file_browser.dart';
 import '../../models/host_profile.dart';
+import '../../models/project_colour.dart';
 import '../../notifications/agent_notices.dart';
 import '../../session/local_transport.dart' show isLocalHostId, localHostId;
 import '../../session/session_manager.dart';
@@ -276,8 +277,12 @@ class _Live {
   final HomeLink link;
   final AgentWorkspaces model;
 
-  /// By `workspace/project`.
+  /// By `workspace/project`, the project empty for those of none.
   final Map<String, AgentTerminals> terminals = {};
+
+  /// By workspace id: its terminals listed elsewhere than their session names
+  /// say, and where (see [movedTerminals]).
+  final moved = <String, Map<String, String>>{};
   late VoidCallback listener;
   bool up = true;
 
@@ -660,9 +665,10 @@ class HomeStore extends ChangeNotifier {
     }
     if (folder != null) return projectAt(hostId, folder);
     final parts = tmux?.split('_') ?? const [];
-    return parts.length == 4 && parts.first == 'ade'
-        ? (workspace: parts[1], project: parts[2])
-        : null;
+    if (parts.length != 4 || parts.first != 'ade') return null;
+    // Where it was moved to, else the project it is named for, if any.
+    final project = _live[hostId]?.moved[parts[1]]?[tmux] ?? parts[2];
+    return project.isEmpty ? null : (workspace: parts[1], project: project);
   }
 
   /// The project at [place] where it is one of those listed: on [hostId] the
@@ -690,6 +696,61 @@ class HomeStore extends ChangeNotifier {
       memo.open[place.workspace] = place.project;
     }
     _changed();
+  }
+
+  /// Colours picked that the stored workspace does not hold, by host,
+  /// workspace and project: one a host's agent is too old to keep stays until
+  /// the app closes.
+  final _colours = <String, ProjectColour>{};
+
+  /// The colour of [project] of [ws] on [hostId]; null where there is none.
+  ProjectColour? projectColourOf(String hostId, Workspace ws, String project) =>
+      _colours['$hostId/${ws.id}/$project'] ??
+      projectColours(ws.projects)[project];
+
+  /// The colour of the project at [place] on [hostId], whichever machine is
+  /// picked; null where [place] is of none.
+  Color? colourAt(String hostId, ({String workspace, String project})? place) {
+    final ws = _memos[hostId]?.cache
+        ?.where((w) => w.id == place?.workspace)
+        .firstOrNull;
+    return ws == null
+        ? null
+        : projectColourOf(hostId, ws, place!.project)?.picked;
+  }
+
+  /// Whether [hostId]'s agent was found too old to keep a project's colour.
+  bool coloursLost(String hostId) =>
+      _live[hostId]?.model.cli.coloursRefused ?? false;
+
+  Future<void> _colourWrites = Future.value();
+
+  /// Shows [project] in [colour] at once and writes it, one write at a time,
+  /// the newest colour alone.
+  Future<void> setProjectColour(
+    BuildContext context,
+    String hostId,
+    String ws,
+    String project,
+    ProjectColour colour,
+  ) {
+    final key = '$hostId/$ws/$project';
+    _colours[key] = colour;
+    _tell();
+    return _colourWrites = _colourWrites.then((_) async {
+      final live = _live[hostId];
+      if (live == null || _colours[key] != colour || !context.mounted) return;
+      await _guard(
+        context,
+        live,
+        () => live.model.setProjectColour(ws, project, colour),
+      );
+      // Where the host keeps none, what is shown is all there is of it.
+      if (!live.model.cli.coloursRefused && _colours[key] == colour) {
+        _colours.remove(key);
+      }
+      _tell();
+    });
   }
 
   String? get defaultProject => _memo.prefs.defaultProject[workspace?.id];
@@ -731,12 +792,22 @@ class HomeStore extends ChangeNotifier {
   List<TerminalTab> terminalsOf(AgentProject project) =>
       _terminalsFor(project)?.tabs ?? const [];
 
-  AgentTerminals? _terminalsFor(AgentProject? p) {
+  /// The terminals of no project; empty until read.
+  List<TerminalTab> get looseTerminals => _loose?.tabs ?? const [];
+
+  AgentTerminals? _terminalsFor(AgentProject? p) =>
+      p == null ? null : _terminalsIn(p.id, p.path);
+
+  /// A workspace has no folder of its own: they open in the host's home.
+  AgentTerminals? get _loose => _terminalsIn('', '~');
+
+  AgentTerminals? _terminalsIn(String project, String folder) {
     final live = _here;
     final ws = workspace;
-    if (live == null || ws == null || p == null || !live.link.tmux) return null;
-    return live.terminals.putIfAbsent('${ws.id}/${p.id}', () {
-      final made = AgentTerminals(live.link.run, ws.id, p.id, p.path)
+    if (live == null || ws == null || !live.link.tmux) return null;
+    return live.terminals.putIfAbsent('${ws.id}/$project', () {
+      final made = AgentTerminals(live.link.run, ws.id, project, folder)
+        ..onMoved = ((moved) => live.moved[ws.id] = moved)
         ..addListener(_tell);
       if (live.link.isConnected()) unawaited(made.refresh());
       return made;
@@ -1045,6 +1116,7 @@ class HomeStore extends ChangeNotifier {
         if (live.link.isConnected()) await live.model.load();
       }
       if (!_disposed && connected) {
+        await _loose?.refresh();
         for (final p in shownProjects) {
           await _terminalsFor(p)?.refresh();
         }
@@ -1272,9 +1344,68 @@ class HomeStore extends ChangeNotifier {
   }
 
   /// A new terminal on [of], else on [project]; its number, or null.
-  Future<int?> newTerminal(BuildContext context, [AgentProject? of]) async {
+  Future<int?> newTerminal(BuildContext context, [AgentProject? of]) async =>
+      (await _newTerminal(context, () => _terminalsFor(of ?? project)))?.n;
+
+  /// A new terminal of no project; null where none was made.
+  Future<TerminalTab?> newLooseTerminal(BuildContext context) =>
+      _newTerminal(context, () => _loose);
+
+  /// Lists [terminal] under the project [to], '' for none, on every device.
+  Future<void> moveTerminal(
+    BuildContext context,
+    TerminalTab terminal,
+    String to,
+  ) async {
+    if (!await ensureConnected(context) || !context.mounted) return;
+    final live = _here;
+    final from = _loose;
+    if (live == null || from == null) return;
+    // The list it goes to is made, so that it shows there at once.
+    _terminalsFor(projects.where((p) => p.id == to).firstOrNull);
+    if (!await from.move(terminal, to)) {
+      if (context.mounted) {
+        showToast(
+          context,
+          'The terminal could not be moved.',
+          type: TuiToastType.warning,
+        );
+      }
+      return;
+    }
+    for (final list in [...live.terminals.values]) {
+      await list.refresh();
+    }
+  }
+
+  /// Ends [terminal], one of no project, and what runs in it.
+  Future<bool> closeTerminal(TerminalTab terminal) async {
+    final list = _loose;
+    if (list == null) return false;
+    try {
+      await list.close(terminal);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Whether something runs in [terminal], one of no project; true where the
+  /// host does not say.
+  Future<bool> terminalBusy(TerminalTab terminal) async {
+    try {
+      return await _loose?.busy(terminal) ?? false;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<TerminalTab?> _newTerminal(
+    BuildContext context,
+    AgentTerminals? Function() list,
+  ) async {
     if (!await ensureConnected(context) || !context.mounted) return null;
-    final terminals = _terminalsFor(of ?? project);
+    final terminals = list();
     if (terminals == null) return null;
     await terminals.refresh();
     final made = await terminals.add();
@@ -1285,7 +1416,7 @@ class HomeStore extends ChangeNotifier {
         type: TuiToastType.warning,
       );
     }
-    return made?.n;
+    return made;
   }
 
   @override

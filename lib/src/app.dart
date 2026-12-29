@@ -51,6 +51,8 @@ import 'ui/html_outside.dart';
 import 'ui/markdown_rich_editor.dart' show MarkdownRichEditor;
 import 'ui/pane_ops.dart' show closeChord, cycleWindowsChord, isCycleKey;
 import 'ui/settings_page.dart';
+import 'ui/agent/agent_launcher.dart'
+    show LaunchDatabase, LaunchTerminal, LauncherChoice;
 import 'ui/agent/agent_shell.dart' show agentPhone;
 import 'ui/agent_card.dart';
 import 'ui/agent_window.dart';
@@ -588,6 +590,10 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     onOpenAgent: (host, focus) => unawaited(_openAgent(window, host, focus)),
     onOpenTerminal: (hostId) =>
         unawaited(openHost(hostId, terminal: true, window: window)),
+    onNewTab: (host) => unawaited(_launchAgent(window, host)),
+    onNewTerminal: (host) => unawaited(_newLooseTerminal(window, host)),
+    onOpenSession: (host, session) =>
+        unawaited(_openLooseTerminal(window, host, session)),
     onOpenFile: (host, path, {line, highlight}) => unawaited(
       _openSidebarFile(window, host, path, line: line, highlight: highlight),
     ),
@@ -1442,6 +1448,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     transport: _agentTransport(host),
     ensure: widget.agentEnsure,
     onOpenTerminal: () => unawaited(_openTerminalOf(from, host)),
+    onLaunch: (workspace, choice) =>
+        unawaited(_launchOther(from, host, workspace, choice)),
     onOpenGit: (workspace, project, file) =>
         unawaited(_openGitOf(from, host, workspace, project, file)),
     onOpenDatabase: (db, statement, {required run}) =>
@@ -1542,7 +1550,91 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     } finally {
       _launching = false;
     }
-    if (picked != null) await _openAgent(window, host, picked);
+    if (picked == null) return;
+    final choice = picked.launch;
+    if (choice is LaunchTerminal || choice is LaunchDatabase) {
+      await _launchOther(window, host, picked.workspace, choice!);
+    } else {
+      await _openAgent(window, host, picked);
+    }
+  }
+
+  /// The strip's +: the launcher on the sidebar's host, where it has one with
+  /// a project to launch in.
+  bool _plus(AppWindow window) {
+    final host = _home.host;
+    if (host == null || _home.workspace == null || _home.projects.isEmpty) {
+      return false;
+    }
+    unawaited(_launchAgent(window, host));
+    return true;
+  }
+
+  /// What the launcher offers besides agents, in [workspace] of [host].
+  Future<void> _launchOther(
+    AppWindow window,
+    HostProfile host,
+    String workspace,
+    LauncherChoice choice,
+  ) async {
+    // Asked from a phone's agent page: what is picked shows under it.
+    await _leaveAgentPage(window);
+    if (choice is LaunchDatabase) {
+      return _sidebarOf(window).shell.pickDatabase();
+    }
+    if (choice is! LaunchTerminal) return;
+    await _home.load();
+    if (_home.host?.id != host.id) _home.reveal(host.id);
+    if (_home.workspace?.id != workspace) _home.pickWorkspace(workspace);
+    final project = _home.projects
+        .where((p) => p.id == choice.projectId)
+        .firstOrNull;
+    if (project == null) return _newLooseTerminal(window, host);
+    _home.showProject(project.id);
+    final context = window.navigator.currentContext;
+    if (context == null || !context.mounted) return;
+    // A Windows host's terminals live in its window: show that.
+    final n = _home.connected && !_home.tmux
+        ? 1
+        : await _home.newTerminal(context, project);
+    if (n == null) return;
+    await _openAgent(
+      window,
+      host,
+      AgentFocus(workspace: workspace, project: project.id, terminal: n),
+    );
+  }
+
+  /// A terminal of no project: a tmux session in the host's home, and a tab
+  /// on it.
+  Future<void> _newLooseTerminal(AppWindow window, HostProfile host) async {
+    final context = window.navigator.currentContext;
+    if (context == null || !context.mounted) return;
+    if (!await _home.ensureConnected(context)) return;
+    // With no tmux there is the host's plain shell.
+    if (!_home.tmux) {
+      await _newTerminal(window, host);
+      return;
+    }
+    if (!context.mounted) return;
+    final terminal = await _home.newLooseTerminal(context);
+    if (terminal != null) {
+      await _openLooseTerminal(window, host, terminal.session);
+    }
+  }
+
+  /// The tab on [host]'s tmux session [name], opened where there is none.
+  Future<void> _openLooseTerminal(
+    AppWindow window,
+    HostProfile host,
+    String name,
+  ) async {
+    final open = window.sessions
+        .sessionsFor(host.id)
+        .where((s) => s.tmuxName == name)
+        .firstOrNull;
+    if (open != null) return window.sessions.select(open.id);
+    await _newTerminal(window, host, tmuxName: name);
   }
 
   /// A host's Agent mode as a whole: its workspace in the sidebar and the
@@ -1840,9 +1932,13 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     return session;
   }
 
-  Future<LiveSession?> _newTerminal(AppWindow window, HostProfile host) async {
+  Future<LiveSession?> _newTerminal(
+    AppWindow window,
+    HostProfile host, {
+    String? tmuxName,
+  }) async {
     if (_localShell(host.id) case final shell?) {
-      return _openLocal(window, shell);
+      return _openLocal(window, shell, tmuxName: tmuxName);
     }
     final context = window.navigator.currentContext;
     if (context == null || !context.mounted) return null;
@@ -1852,6 +1948,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       host,
       secrets: _secrets,
       transport: widget.transport,
+      tmuxName: tmuxName,
     );
   }
 
@@ -2058,11 +2155,18 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   /// and no sign-in to finish, so the tab opens straight away and whatever the
   /// shell has to say about itself it says in the terminal. A tap when one is
   /// already open adds another, as a tap on a host's card does.
-  Future<LiveSession> _openLocal(AppWindow window, LocalShell shell) async {
+  Future<LiveSession> _openLocal(
+    AppWindow window,
+    LocalShell shell, {
+    String? tmuxName,
+  }) async {
+    // A tmux session named is joined whatever the tmux setting says.
+    final forced = tmuxName != null && !shell.host.useTmux;
     final session = window.sessions.create(
-      shell.host,
+      forced ? shell.host.copyWith(useTmux: true) : shell.host,
       transport: shell.transport,
-    );
+      tmuxName: tmuxName,
+    )..tmuxForced = forced;
     window.sessions.add(session);
     await session.connect(secrets: _secrets);
     // tmux asked for and not had, which the page says: see [_localShell].
@@ -2298,6 +2402,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
                           ? (tab) => unawaited(_openAgentInNewWindow(tab))
                           : null,
                       onCloseWindow: () => _windowSet.closeWindow(window),
+                      onPlus: () => _plus(window),
                       groups: window.groups,
                       // Only where the runner can open a second window.
                       onMove: _windowSet.multi

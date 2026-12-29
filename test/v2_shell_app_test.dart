@@ -169,6 +169,29 @@ class _AgentShell extends _Shell implements ChannelCapable {
   }
 }
 
+/// [_AgentShell] whose host has a tmux that keeps what is made in it.
+class _TmuxAgentShell extends _AgentShell {
+  final tmux = <String>[];
+
+  @override
+  Future<CommandChannel> open(String command) async {
+    final String answer;
+    if (command.contains('list-sessions')) {
+      answer = [for (final name in tmux) '$name/ '].join('\n');
+    } else if (command.contains('new-session -d')) {
+      tmux.add(RegExp(r"'(ade_[^']+)'").firstMatch(command)!.group(1)!);
+      answer = 'ok';
+    } else {
+      return super.open(command);
+    }
+    return (
+      output: Stream.value(utf8.encode(answer)),
+      write: (Uint8List _) {},
+      close: () {},
+    );
+  }
+}
+
 /// [_AgentShell] with files to read, so the card has its panel.
 class _AgentFilesShell extends _AgentShell implements FileBrowseCapable {
   final files = FakeFileBrowser();
@@ -3088,8 +3111,6 @@ void main() {
       await _startAgents(tester);
       await tester.tap(find.text('New Tab'));
       await _settle(tester);
-      await tester.tap(find.text('New agent').last);
-      await _settle(tester);
       expect(launcher, findsOneWidget);
       expect(_sessions(tester).agentTabs, isEmpty);
 
@@ -3129,5 +3150,98 @@ void main() {
       final view = tester.state(find.byType(AgentWorkspaceView)) as dynamic;
       expect(view.selectedForTest, 'shop/two');
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+    List<String?> tmuxTabs(WidgetTester tester) => [
+      for (final session in _sessions(tester).sessions) session.tmuxName,
+    ];
+
+    testWidgets('the strip\'s + opens it, and its New terminal makes one of no '
+        'project with a tab of its own', (tester) async {
+      final shell = _TmuxAgentShell();
+      await _startAgents(tester, as: shell);
+      // The strip has its + only in a window with no sidebar beside it.
+      tester.view.physicalSize = const Size(700, 800);
+      await _settle(tester);
+      await tester.tap(
+        find.byWidgetPredicate(
+          (w) => w is TuiTooltip && w.message == 'New tab',
+        ),
+      );
+      await _settle(tester);
+      expect(launcher, findsOneWidget);
+      expect(find.byType(HostsPage), findsOneWidget, reason: 'still under it');
+
+      await tester.tap(row('terminal'));
+      await _settle(tester);
+      expect(launcher, findsNothing);
+      expect(shell.tmux, ['ade_shop__1']);
+      expect(tmuxTabs(tester), ['ade_shop__1']);
+
+      // Its row in the sidebar is that tab's: no second one.
+      tester.view.physicalSize = const Size(1200, 800);
+      await _settle(tester);
+      await tester.tap(
+        find.byWidgetPredicate(
+          (w) => w is SidebarRow && w.logName == 'Terminal',
+        ),
+      );
+      await _settle(tester);
+      expect(tmuxTabs(tester), ['ade_shop__1']);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 6));
+    }, variant: linux);
+
+    testWidgets('with a project picked New terminal still starts at No '
+        'project, and only a choice binds it', (tester) async {
+      final shell = _TmuxAgentShell();
+      await _startAgents(tester, as: shell);
+      tester.widget<V2Shell>(find.byType(V2Shell)).home.showProject('api');
+      await _settle(tester);
+      await _chord(tester, LogicalKeyboardKey.keyT);
+      expect(
+        find.descendant(of: row('terminal'), matching: find.text('No project')),
+        findsOneWidget,
+      );
+      await tester.tap(row('chip-terminal-project'));
+      await _settle(tester);
+      await tester.tap(find.text('api').last);
+      await _settle(tester);
+      await tester.tap(row('terminal'));
+      await _settle(tester);
+
+      expect(shell.tmux, ['ade_shop_api_1']);
+      expect(_view(tester).focus!.value!.project, 'api');
+      expect(_view(tester).focus!.value!.terminal, 1);
+      expect(tmuxTabs(tester), isEmpty, reason: 'the agent window\'s');
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 6));
+    }, variant: linux);
+
+    testWidgets(
+      'an agent card\'s launcher opens a terminal and a database too',
+      (tester) async {
+        final shell = _TmuxAgentShell();
+        await _startAgents(tester, as: shell);
+        await _openRow(tester, 'one');
+        await _chord(tester, LogicalKeyboardKey.keyT);
+        await tester.tap(row('database'));
+        await _settle(tester);
+        // With none saved, the form for one.
+        expect(find.text('Add database'), findsOneWidget);
+        await tester.tap(find.text('Cancel').last);
+        await _settle(tester);
+
+        await _openRow(tester, 'one');
+        await _chord(tester, LogicalKeyboardKey.keyT);
+        await tester.tap(row('terminal'));
+        await _settle(tester);
+        // The card's own dock made the project's.
+        expect(shell.tmux.last, 'ade_shop__1');
+        expect(tmuxTabs(tester), ['ade_shop__1']);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 6));
+      },
+      variant: linux,
+    );
   });
 }

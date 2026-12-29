@@ -55,8 +55,13 @@ Future<AgentFocus?> launchFromShell(
     status: (ws, tab) =>
         home.agentOn(host.id, ws, tab).status?.label.toLowerCase() ?? '',
     projects: home.projects,
+    colours: {
+      for (final p in home.projects)
+        p.id: ?home.projectColourOf(host.id, ws, p.id)?.picked,
+    },
     project:
         home.projects.where((p) => p.id == project).firstOrNull ?? home.project,
+    openers: true,
     machine: host.displayName,
     current: current,
   );

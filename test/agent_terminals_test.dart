@@ -32,6 +32,39 @@ work
       expect(parseTerminalList('', 'blur', 'svc'), isEmpty);
     });
 
+    test('lists a session where it was moved to, else where its name says, '
+        'those of no project apart', () {
+      const out = '''
+ade_blur_svc_1/ 
+ade_blur__1/ build
+ade_blur__2/svc 
+ade_blur_svc_2/_ 
+ade_blur_media_1/svc 
+ade_other__1/ 
+''';
+      List<String> under(String project) => [
+        for (final t in parseTerminalList(out, 'blur', project)) t.session,
+      ];
+      // By number; the order of two of one number is not said.
+      expect(
+        under('svc'),
+        unorderedEquals(['ade_blur_svc_1', 'ade_blur_media_1', 'ade_blur__2']),
+      );
+      expect(under('svc').last, 'ade_blur__2');
+      expect(under(''), ['ade_blur__1', 'ade_blur_svc_2']);
+      expect(under('media'), isEmpty);
+      expect(movedTerminals(out, 'blur'), {
+        'ade_blur__2': 'svc',
+        'ade_blur_svc_2': '',
+        'ade_blur_media_1': 'svc',
+      });
+      // A moved one keeps the number its name has, told apart from the
+      // project's own of that number.
+      final svc = parseTerminalList(out, 'blur', 'svc');
+      expect([for (final t in svc) t.number], [1, 1, 2]);
+      expect({for (final t in svc) t.n}, hasLength(3));
+    });
+
     test('a title tmux 3.4 escaped reads as it was typed', () {
       const out = r'ade_a_b_1 \$HOME \${X} $1 a\b';
       expect(
@@ -180,6 +213,61 @@ work
         expect(left, contains('work'));
         expect(left, contains('ade_blur_media_1'));
         terminals.dispose();
+      },
+      skip: tmux ? false : 'no tmux here',
+    );
+
+    test(
+      'a terminal of no project is listed again after a restart, never among a '
+      "project's, and moving it keeps its shell running",
+      () async {
+        final home = '${dir.path}/home';
+        AgentTerminals of(String project) =>
+            AgentTerminals(run, 'blur', project, '$home/proj');
+        Future<List<String>> listed(AgentTerminals terminals) async {
+          await terminals.refresh();
+          return [for (final t in terminals.tabs) t.session];
+        }
+
+        Future<String> pid(String session) async =>
+            (await run('tmux list-panes -s -t =$session: -F "#{pane_pid}"'))
+                .trim();
+
+        final loose = of('');
+        final svc = of('svc');
+        expect((await loose.add())!.session, 'ade_blur__1');
+        expect((await svc.add())!.session, 'ade_blur_svc_1');
+        final shell = await pid('ade_blur__1');
+        expect(shell, matches(r'^\d+$'));
+
+        // A window started again, or another device, reads the same from tmux.
+        expect(await listed(of('')), ['ade_blur__1']);
+        expect(await listed(of('svc')), ['ade_blur_svc_1']);
+
+        // Into the project: listed there alone, the same shell in it.
+        expect(await loose.move(loose.tabs.single, 'svc'), isTrue);
+        expect(await listed(of('')), isEmpty);
+        expect(await listed(of('svc')), ['ade_blur__1', 'ade_blur_svc_1']);
+        expect(await pid('ade_blur__1'), shell);
+        // Its name's number is still taken.
+        final again = of('');
+        expect(await listed(again), isEmpty);
+        expect((await again.add())!.session, 'ade_blur__2');
+
+        // And out again, from the project's list.
+        final from = of('svc');
+        await from.refresh();
+        expect(await from.move(from.tabs.first, ''), isTrue);
+        expect(await listed(of('')), ['ade_blur__1', 'ade_blur__2']);
+        expect(await listed(of('svc')), ['ade_blur_svc_1']);
+        expect(await pid('ade_blur__1'), shell);
+
+        // A project's own can be moved to none, keeping its name.
+        final own = of('svc');
+        await own.refresh();
+        expect(await own.move(own.tabs.single, ''), isTrue);
+        expect(await listed(of('svc')), isEmpty);
+        expect(await listed(of('')), contains('ade_blur_svc_1'));
       },
       skip: tmux ? false : 'no tmux here',
     );

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../models/project_colour.dart';
 import 'agent_cli.dart';
 import 'agent_import.dart';
 import 'workspace.dart';
@@ -272,7 +273,14 @@ class AgentWorkspaces extends ChangeNotifier {
     final base = Workspace(
       id: id,
       name: name,
-      projects: [AgentProject(id: pid, name: label, path: path)],
+      projects: [
+        AgentProject(
+          id: pid,
+          name: label,
+          path: path,
+          colour: newProjectColour(const []),
+        ),
+      ],
     );
     final first = AgentTab(
       id: newAgentTabId(base, base.projects.first, 'main'),
@@ -339,6 +347,7 @@ class AgentWorkspaces extends ChangeNotifier {
         ),
         name: label,
         path: path,
+        colour: newProjectColour(projectColours(w.projects).values),
       );
       return w.copyWith(projects: [...w.projects, project]);
     });
@@ -346,6 +355,23 @@ class AgentWorkspaces extends ChangeNotifier {
     selectProject(wsId, project.id);
     return project;
   }
+
+  /// The stored workspace, which lacks the colour where the host's agent is
+  /// too old to keep one; null when the write lost a race.
+  Future<Workspace?> setProjectColour(
+    String wsId,
+    String projectId,
+    ProjectColour colour,
+  ) => _mutate(
+    wsId,
+    (w) => w.copyWith(
+      projects: [
+        for (final p in w.projects)
+          p.id == projectId ? p.copyWith(colour: colour) : p,
+      ],
+    ),
+    project: projectId,
+  );
 
   Future<bool> renameProject(
     String wsId,

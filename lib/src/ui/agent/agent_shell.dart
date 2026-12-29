@@ -110,6 +110,7 @@ class AgentWorkspaceView extends StatefulWidget {
     required this.onClose,
     this.onReconnect,
     this.onOpenTerminal,
+    this.onLaunch,
     this.onOpenGit,
     this.phoneBar,
     this.focus,
@@ -148,6 +149,10 @@ class AgentWorkspaceView extends StatefulWidget {
   /// Opens a plain terminal on this host: the top bar's SSH terminal button.
   /// Null shows none.
   final VoidCallback? onOpenTerminal;
+
+  /// The launcher's terminal or database, which are the app's to open; null
+  /// and it offers neither.
+  final void Function(String workspaceId, LauncherChoice choice)? onLaunch;
 
   /// Shows a project of this host in Git mode, with a file's diff if one is
   /// named. Null leaves "Open in Git" out.
@@ -1766,8 +1771,15 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         workspaces: () => _ws.workspaces,
         status: (ws, tab) => _word(statusOf(ws, tab)),
         projects: ws.projects,
+        colours: {
+          for (final MapEntry(:key, :value) in projectColours(
+            ws.projects,
+          ).entries)
+            key: value.picked,
+        },
         project: _ws.selectedProject,
         sessionsOnly: sessionsOnly,
+        openers: widget.onLaunch != null,
         machine: widget.session.host.displayName,
         current: switch (_ws.selectedTabId) {
           final id? => (ws.id, id),
@@ -1800,6 +1812,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         await _importOne(ws, choice.session);
       case LaunchImportSeveral():
         await showImportSessions(context, ws: _ws);
+      case LaunchTerminal():
+      case LaunchDatabase():
+        widget.onLaunch?.call(ws.id, choice);
     }
     return _ws.selectedTabId != before;
   }

@@ -792,7 +792,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     final title = await askText(
       context,
       title: 'Rename terminal',
-      label: 'Name (blank: ${'Terminal ${tab.n}'})',
+      label: 'Name (blank: ${'Terminal ${tab.number}'})',
       initial: tab.title,
     );
     if (title == null || !mounted) return;
