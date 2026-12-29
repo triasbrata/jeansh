@@ -77,11 +77,17 @@ class ProfileStore extends ChangeNotifier {
   }
 
   /// Adds a profile and shows it.
-  Future<Profile> create(String name, ProfileColour colour) async {
+  /// [look] in place of [colour] alone, where one was made.
+  Future<Profile> create(
+    String name,
+    ProfileColour colour, {
+    ProfileLook? look,
+  }) async {
     final profile = Profile(
       id: 'p${DateTime.now().microsecondsSinceEpoch}',
       name: name.trim(),
       colour: colour,
+      look: look,
     );
     _profiles = [..._profiles, profile];
     _activeId = profile.id;
@@ -116,19 +122,6 @@ class ProfileStore extends ChangeNotifier {
     if (name.trim().isEmpty) return;
     await _replace(id, (p) => p.copyWith(name: name.trim()));
   }
-
-  /// One dot of [colour], as the profile menu and a new profile pick one:
-  /// the strength and the grain stay.
-  Future<void> setColour(String id, ProfileColour colour) => _replace(
-    id,
-    (p) => p.copyWith(
-      look: ProfileLook(
-        preset: colour,
-        strength: p.look.strength,
-        grain: p.look.grain,
-      ),
-    ),
-  );
 
   /// [save] false while a drag goes on: it shows at once through [live] alone,
   /// and is written when the drag ends.

@@ -1651,7 +1651,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
           ),
           Padding(
             padding: const EdgeInsets.all(10),
-            child: TuiSidebarWell(
+            child: TuiSidebarFoot(
               child: Row(
                 children: [
                   _updates(context),
