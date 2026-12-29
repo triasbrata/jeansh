@@ -201,13 +201,10 @@ Future<void> _body(WidgetTester tester) async {
       await _until(
         tester,
         () =>
-            find.text('Skip').evaluate().isNotEmpty ||
-            shellShown,
-        'Home, or the first-run slides',
+            firstRunShown || shellShown,
+        'Home, or the first-run screens',
       );
-      if (find.text('Skip').evaluate().isNotEmpty) {
-        await tester.tap(find.text('Skip').first);
-      }
+      await passFirstRun(tester);
       await tester.pumpAndSettle(const Duration(milliseconds: 100));
 
       final card = find.ancestor(

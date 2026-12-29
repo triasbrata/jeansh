@@ -163,6 +163,9 @@ abstract final class TermulCards {
   ];
 
   static const dialogRadius = BorderRadius.all(Radius.circular(12));
+
+  /// The first start's card ([TuiSetupCard]).
+  static const setupRadius = BorderRadius.all(Radius.circular(20));
   static const dialogWidth = 440.0;
   static const dialogPadding = EdgeInsets.fromLTRB(24, 22, 24, 24);
   static const dialogInset = EdgeInsets.all(24);

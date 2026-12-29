@@ -44,6 +44,7 @@ import 'ui/connect_sheet.dart';
 import 'ui/host_actions.dart';
 import 'ui/host_edit_page.dart';
 import 'ui/duplicate_tab.dart';
+import 'ui/first_run_page.dart';
 import 'ui/file_editor_page.dart'
     show confirmDiscardFiles, flushDrafts, hasUnsavedEdits, unkeptFiles;
 import 'ui/html_outside.dart';
@@ -909,24 +910,28 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   /// anything. A toast rather than a dialog: it is a thing to know, not a
   /// thing to answer.
   ///
-  /// A fresh install opens on the first-run slides, and the word waits until
-  /// they are done rather than covering them.
+  /// A fresh install opens on the first-run slides and then the profile card,
+  /// and the word waits until both are done rather than covering them.
   Future<void> _countThisInstall() async {
     unawaited(telemetry.pingDaily());
-    if (!onboardingDone.value) await _onboarded();
+    if (_firstRun) await _onboarded();
     await _sayTelemetryOn();
   }
 
-  /// Completes once the first-run slides are done.
+  /// Whether the slides or the profile card still stand before Home.
+  bool get _firstRun => !onboardingDone.value || !profileNamed.value;
+
+  /// Completes once the first-run screens are done.
   Future<void> _onboarded() {
     final done = Completer<void>();
+    final screens = Listenable.merge([onboardingDone, profileNamed]);
     void once() {
-      if (!onboardingDone.value) return;
-      onboardingDone.removeListener(once);
+      if (_firstRun) return;
+      screens.removeListener(once);
       done.complete();
     }
 
-    onboardingDone.addListener(once);
+    screens.addListener(once);
     return done.future;
   }
 
@@ -1077,10 +1082,10 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     }
   }
 
-  /// A fresh install waits for the first-run slides to be done: starting
+  /// A fresh install waits for the first-run screens to be done: starting
   /// asks Android for leave to post, and its dialog would lie over them.
   Future<void> _startNotifications() async {
-    if (!onboardingDone.value) await _onboarded();
+    if (_firstRun) await _onboarded();
     // Local notifications first: FCM only delivers messages, the display and
     // tap routing below it are shared.
     await _notifications.initialize();
@@ -2251,11 +2256,12 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
                         : Brightness.dark,
                   ),
                   // On a desktop, every page and toast clear of the window's
-                  // buttons; onboarding, before the tabs, covers them too.
+                  // buttons; the first-run screens, before the tabs, cover
+                  // them too.
                   child: TitleBarSpace(
                     navigator: window.navigator,
                     covered: () =>
-                        !onboardingDone.value ||
+                        _firstRun ||
                         (window.navigator.currentState?.canPop() ?? false),
                     // Toasts over every page, taking only the touches that land
                     // on one.
@@ -2272,12 +2278,14 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
               ),
             ),
           ),
-          // termul's onboarding before Home, on a fresh install alone: see
-          // OnboardingDone.
-          home: ValueListenableBuilder(
-            valueListenable: onboardingDone,
-            builder: (context, done, _) => !done
+          // termul's onboarding and then the profile card before Home, on a
+          // fresh install alone: see OnboardingDone and ProfileNamed.
+          home: ListenableBuilder(
+            listenable: Listenable.merge([onboardingDone, profileNamed]),
+            builder: (context, _) => !onboardingDone.value
                 ? OnboardingPage(onDone: onboardingDone.complete)
+                : !profileNamed.value
+                ? FirstRunPage(onDone: profileNamed.complete)
                 : _withSidebar(
                     window,
                     TabsShell(

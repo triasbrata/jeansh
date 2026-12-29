@@ -531,19 +531,13 @@ Future<void> _launch(WidgetTester tester) async {
     _bX = '${min(int.parse(_bX), width - int.parse(_bW))}';
   }
   await app.main();
-  final skip = find.byWidgetPredicate(
-    (w) =>
-        w is Text &&
-        (w.data ?? w.textSpan?.toPlainText())?.toLowerCase() == 'skip',
-  );
   await _until(
     tester,
     () =>
-        skip.evaluate().isNotEmpty ||
-        shellShown,
-    'Home, or the first-run slides',
+        firstRunShown || shellShown,
+    'Home, or the first-run screens',
   );
-  if (skip.evaluate().isNotEmpty) await tester.tap(skip.first);
+  await passFirstRun(tester);
   await tester.pump(const Duration(milliseconds: 500));
   // The first window's view is 0 where the engine has an implicit view, and
   // the first one added on a Mac, whose runner turns the engine's views on.

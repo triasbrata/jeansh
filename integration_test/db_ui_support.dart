@@ -140,13 +140,12 @@ Future<void> dbLaunchWith(
   addTearDown(() => saveDatabases(const []));
 
   await app.main();
-  final skip = dbHas('Skip', exact: true);
   await dbUntil(
     tester,
-    () => dbOn(skip) || shellShown,
-    'Home, or the first-run slides',
+    () => firstRunShown || shellShown,
+    'Home, or the first-run screens',
   );
-  if (dbOn(skip)) await tester.tap(skip.first);
+  await passFirstRun(tester);
   await tester.pumpAndSettle(dbStep);
   if (!openCard) return;
   await dbTap(tester, dbOnHome(dbHas(open)), 'the card $open');

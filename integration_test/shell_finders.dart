@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/ui/first_run_page.dart';
 import 'package:sshbox/src/ui/key_bar.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart' show TabStrip;
 import 'package:sshbox/src/ui/termul/tui_button.dart' show TuiButton;
@@ -19,6 +20,41 @@ Finder byWidgetOutsideSidebar(bool Function(Widget widget) test) =>
           test(e.widget) &&
           e.findAncestorWidgetOfExactType<SidebarRow>() == null,
     );
+
+/// The first-run slides' Skip, whatever case it is drawn in.
+final _slidesSkip = find.byWidgetPredicate(
+  (w) =>
+      w is Text &&
+      (w.data ?? w.textSpan?.toPlainText())?.toLowerCase() == 'skip',
+);
+
+final _profileCard = find.byType(FirstRunPage);
+
+/// Whether a fresh install's first screens are up: the slides, or the
+/// profile card after them.
+bool get firstRunShown =>
+    _slidesSkip.evaluate().isNotEmpty || _profileCard.evaluate().isNotEmpty;
+
+/// Goes on to Home from whatever of the first screens is up: the slides'
+/// Skip, then the card's Continue.
+Future<void> passFirstRun(WidgetTester tester) async {
+  Future<void> frames() async {
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  if (_slidesSkip.evaluate().isNotEmpty) {
+    await tester.tap(_slidesSkip.first);
+    await frames();
+  }
+  if (_profileCard.evaluate().isNotEmpty) {
+    await tester.tap(
+      find.descendant(of: _profileCard, matching: find.text('Continue')),
+    );
+    await frames();
+  }
+}
 
 /// The sidebar's gear, or where the sidebar is hidden, as it starts in a
 /// window under 880 dp (a Mac runner's), the strip's button that shows it.

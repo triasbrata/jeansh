@@ -135,15 +135,13 @@ Finder _homeCard(String title) => find.ancestor(
 
 Future<void> _launch(WidgetTester tester) async {
   await app.main();
-  final skip = _label('Skip');
   await _until(
     tester,
     () =>
-        skip.evaluate().isNotEmpty ||
-        shellShown,
-    'Home, or the first-run slides',
+        firstRunShown || shellShown,
+    'Home, or the first-run screens',
   );
-  if (skip.evaluate().isNotEmpty) await tester.tap(skip.first);
+  await passFirstRun(tester);
   await tester.pumpAndSettle(const Duration(milliseconds: 100));
   await localTmux.choose(on: false);
 }
