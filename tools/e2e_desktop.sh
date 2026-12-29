@@ -372,10 +372,10 @@ mw_phases_macos() {
     echo "experiment: macos phase: $phase"
     case "$phase" in
       restore | mvr) ;;
-      # The first-run slides are done: their Skip is tapped through the test
+      # The profile card is done: its Continue is tapped through the test
       # binding's own first view, which a runner with several views has not.
       *) defaults delete "$domain" >/dev/null 2>&1
-         defaults write "$domain" flutter.sshbox.onboarding.done -bool true
+         defaults write "$domain" flutter.sshbox.profile.named -bool true
          # The close chain's phases that count presses and not questions.
          case "$phase" in
            mc4) defaults write "$domain" flutter.sshbox.close.ask -bool true ;;
@@ -460,7 +460,7 @@ pane_phases_macos() {
     if [ "$phase" != h5 ]; then
       tmux kill-server 2>/dev/null
       defaults delete "$domain" >/dev/null 2>&1
-      defaults write "$domain" flutter.sshbox.onboarding.done -bool true
+      defaults write "$domain" flutter.sshbox.profile.named -bool true
     fi
     rm -f "$data/pane-$phase.result"
     JEANSH_E2E_PANE_DIR="$data" JEANSH_E2E_MW_TOOL="$tool" flutter test \

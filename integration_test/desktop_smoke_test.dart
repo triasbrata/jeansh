@@ -264,13 +264,12 @@ Future<void> _launch(WidgetTester tester) =>
 
 Future<void> _launchTimed(WidgetTester tester) async {
   await app.main();
-  // A fresh install opens on the first-run slides, which animate, so nothing
-  // settles until they are skipped, and then on the profile card. Waited for
-  // rather than settled, for those or Home.
+  // A fresh install opens on the profile card, whose focused field never lets
+  // it settle. Waited for rather than settled, for that or Home.
   await _until(
     tester,
     () => firstRunShown || shellShown,
-    'Home, or the first-run screens',
+    'Home, or the profile card',
   );
   await passFirstRun(tester);
   await tester.pumpAndSettle(_settleStep);
@@ -26108,18 +26107,11 @@ sequenceDiagram
 
   // Issue #1076: what a clean profile opens on. Near the end, as it leaves
   // the preferences in memory for whatever runs after it.
-  _test('a clean profile names itself and picks its colour once, after the '
-      'slides', (tester) async {
+  _test('a clean profile opens on the card, and names itself and picks its '
+      'colour once', (tester) async {
     SharedPreferences.setMockInitialValues({});
     await app.main();
-    await _until(tester, () => firstRunShown, 'the first-run slides');
-    expect(find.byType(FirstRunPage), findsNothing);
-    await tester.tap(_label('Skip').first);
-    await _until(
-      tester,
-      () => find.byType(FirstRunPage).evaluate().isNotEmpty,
-      'the profile card',
-    );
+    await _until(tester, () => firstRunShown, 'the profile card');
     expect(find.text('Name your profile'), findsOneWidget);
     expect(shellShown, isFalse);
     await _shot(tester, 'desktop-first-run');

@@ -1,16 +1,20 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart'
+    show AndroidFlutterLocalNotificationsPlugin;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/app.dart';
 import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/telemetry/telemetry.dart' show telemetryOn;
 import 'package:sshbox/src/ui/first_run_page.dart';
-import 'package:sshbox/src/ui/onboarding_page.dart';
 import 'package:sshbox/src/ui/termul/tui_button.dart';
+import 'package:sshbox/src/ui/toast.dart' show TuiToastCard;
 
 /// Frames enough for a page to come and go. Not pumpAndSettle: a focused
-/// field's cursor and the slides' art never settle.
+/// field's cursor never settles.
 Future<void> _frames(WidgetTester tester) async {
   for (var i = 0; i < 10; i++) {
     await tester.pump(const Duration(milliseconds: 100));
@@ -31,7 +35,6 @@ Future<void> _start(WidgetTester tester) async {
     const EventChannel('com.llfbandit.app_links/events'),
     MockStreamHandler.inline(onListen: (_, _) {}),
   );
-  await onboardingDone.load();
   await profileNamed.load();
   await profileStore.load();
   await tester.pumpWidget(SshboxApp());
@@ -42,11 +45,6 @@ Future<void> _start(WidgetTester tester) async {
 Future<void> _end(WidgetTester tester) async {
   await tester.pumpWidget(const SizedBox());
   await tester.pump(const Duration(seconds: 11));
-}
-
-Future<void> _skipSlides(WidgetTester tester) async {
-  await tester.tap(find.bySemanticsLabel('Skip'));
-  await _frames(tester);
 }
 
 final _card = find.byType(FirstRunPage);
@@ -75,16 +73,13 @@ void main() {
 
   tearDown(() {
     telemetryOn.value = true;
-    onboardingDone.value = true;
     profileNamed.value = true;
     profileStore.reset();
   });
 
-  testWidgets('a fresh install names its profile after the slides, once: '
-      'Continue alone keeps Personal, in cobalt', (tester) async {
+  testWidgets('a fresh install opens on the profile card, once: Continue '
+      'alone keeps Personal, in cobalt', (tester) async {
     await _start(tester);
-    expect(_card, findsNothing);
-    await _skipSlides(tester);
     expect(find.text('Name your profile'), findsOneWidget);
     expect(_nameField(tester).controller!.text, 'Personal');
     expect(_home, findsNothing);
@@ -101,7 +96,6 @@ void main() {
     // The next start.
     await _start(tester);
     expect(_card, findsNothing);
-    expect(find.bySemanticsLabel('Skip'), findsNothing);
     expect(_home, findsOneWidget);
     await _end(tester);
   });
@@ -110,7 +104,6 @@ void main() {
     tester,
   ) async {
     await _start(tester);
-    await _skipSlides(tester);
     await tester.enterText(
       find.descendant(of: _card, matching: find.byType(TextField)),
       '  Work ',
@@ -134,7 +127,6 @@ void main() {
 
   testWidgets('a name left blank stays Personal', (tester) async {
     await _start(tester);
-    await _skipSlides(tester);
     await tester.enterText(
       find.descendant(of: _card, matching: find.byType(TextField)),
       '  ',
@@ -155,7 +147,10 @@ void main() {
       },
     ),
     ('a setting', {'sshbox.terminal.fontSize': 15.0}),
-    ('the slides seen and no more', {'sshbox.onboarding.done': true}),
+    (
+      'only the flag an older build wrote at its first start',
+      {'sshbox.onboarding.done': true},
+    ),
   ]) {
     testWidgets('somebody who has $what saved is never asked', (tester) async {
       SharedPreferences.setMockInitialValues(saved);
@@ -168,35 +163,23 @@ void main() {
     });
   }
 
-  for (final (where, skip) in [
-    ('in the slides', false),
-    ('at the card', true),
-  ]) {
-    testWidgets('a start left $where is asked the next time, whatever was '
-        'saved since', (tester) async {
-      await _start(tester);
-      if (skip) await _skipSlides(tester);
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('sshbox.telemetry.install', 'x');
-      await _end(tester);
-      onboardingDone.value = true;
-      profileNamed.value = true;
+  testWidgets('a start left at the card is asked the next time, whatever was '
+      'saved since', (tester) async {
+    await _start(tester);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('sshbox.telemetry.install', 'x');
+    await _end(tester);
+    profileNamed.value = true;
 
-      await _start(tester);
-      // The slides' own mark is theirs to keep; this is the card's.
-      if (find.bySemanticsLabel('Skip').evaluate().isNotEmpty) {
-        await _skipSlides(tester);
-      }
-      expect(_card, findsOneWidget);
-      await _end(tester);
-    });
-  }
+    await _start(tester);
+    expect(_card, findsOneWidget);
+    await _end(tester);
+  });
 
   testWidgets(
     'the keyboard alone: the name is selected to type over, and Enter goes on',
     (tester) async {
       await _start(tester);
-      await _skipSlides(tester);
       final editable = tester.widget<EditableText>(
         find.descendant(of: _card, matching: find.byType(EditableText)),
       );
@@ -220,7 +203,6 @@ void main() {
     (tester) async {
       final semantics = tester.ensureSemantics();
       await _start(tester);
-      await _skipSlides(tester);
 
       /// What holds the keyboard is inside the widget [finder] finds.
       bool focusIn(Finder finder) {
@@ -261,7 +243,6 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await _start(tester);
-    await _skipSlides(tester);
     expect(tester.takeException(), isNull);
     expect(_nameField(tester).autofocus, isFalse);
     expect(tester.testTextInput.isVisible, isFalse);
@@ -286,16 +267,81 @@ void main() {
     await _end(tester);
   });
 
-  testWidgets('the word about telemetry waits for the card as for the slides', (
-    tester,
-  ) async {
-    telemetryOn.value = true;
-    await _start(tester);
-    await _skipSlides(tester);
-    expect(find.textContaining('Wren reports crashes'), findsNothing);
+  testWidgets('Android\'s ask to post notifications waits for the card, and '
+      'comes once after Continue', (tester) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    // MainActivity answers the notification icon's id, as the app does:
+    // without it the plugin is not started and nothing asks (JEANSH-8).
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('sshbox/share'),
+      (call) async => call.method == 'notificationIcon' ? '2131165312' : null,
+    );
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('com.llfbandit.app_links/messages'),
+      (_) async => null,
+    );
+    messenger.setMockStreamHandler(
+      const EventChannel('com.llfbandit.app_links/events'),
+      MockStreamHandler.inline(onListen: (_, _) {}),
+    );
+    var asked = 0;
+    AndroidFlutterLocalNotificationsPlugin.registerWith();
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('dexterous.com/flutter/local_notifications'),
+      (call) async => switch (call.method) {
+        'requestNotificationsPermission' => (asked++, true).$2,
+        'initialize' => true,
+        _ => null,
+      },
+    );
+    await profileNamed.load();
+    await tester.pumpWidget(SshboxApp());
+    await _frames(tester);
+    expect(_card, findsOneWidget);
+    expect(asked, 0, reason: 'asked over the card');
+
     await tester.tap(_continue);
     await _frames(tester);
-    expect(find.textContaining('Wren reports crashes'), findsOneWidget);
+    expect(asked, 1);
+    await _end(tester);
+  });
+
+  // Last: it loads the app's own font, which stays for whatever runs after.
+  testWidgets('the word about telemetry waits for the card, and lands clear '
+      'of Home', (tester) async {
+    // What is measured below is how tall the words make the notice. The test
+    // font is far wider than the app's, so load the app's own.
+    final inter = FontLoader('Inter');
+    for (final weight in const ['Regular', 'Medium', 'SemiBold', 'Bold']) {
+      final bytes = File('assets/fonts/inter/Inter-$weight.ttf');
+      inter.addFont(
+        Future.value(ByteData.sublistView(bytes.readAsBytesSync())),
+      );
+    }
+    await inter.load();
+    telemetryOn.value = true;
+    await _start(tester);
+    expect(find.textContaining('Wren reports crashes'), findsNothing);
+
+    await tester.tap(_continue);
+    await _frames(tester);
+    final notice = find.textContaining('Wren reports crashes');
+    expect(notice, findsOneWidget);
+    // Low on Home, where it lands: clear of the header, the title and Add.
+    final card = tester.getRect(
+      find.ancestor(of: notice, matching: find.byType(TuiToastCard)),
+    );
+    for (final (what, finder) in [
+      ('the title', _home),
+      ('the words', find.text('Add an SSH host')),
+      ('Add host', find.bySemanticsLabel('Add host')),
+    ]) {
+      expect(
+        card.overlaps(tester.getRect(finder.first)),
+        isFalse,
+        reason: 'the notice lies over $what',
+      );
+    }
     await _end(tester);
   });
 }
