@@ -8,6 +8,7 @@ import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/telemetry/app_log.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/agent/prompt_pin.dart';
 
 /// One attach as the host's jeansh-agent would carry it: lines in, lines out.
 class _Attach {
@@ -353,6 +354,113 @@ void main() {
       contains('Interrupted'),
     );
     chat.dispose();
+  });
+
+  group("jeansh-agent's own messages", () {
+    const lines = [
+      '[jeansh] job a1 finished, exit 0, log /tmp/a1.output',
+      '[jeansh] job a2 finished, exit 3, log /tmp/a2.output$relayNote',
+      '[jeansh] job a3 was stopped by the user, exit 143, log /tmp/a3$relayNote',
+      '[jeansh] job a4 ended without a result, log /tmp/a4.output',
+      '[jeansh] the wakeup you scheduled is due.$relayNote',
+    ];
+    const rows = [
+      'Background command finished',
+      'Background command finished (exit 3)',
+      'Background command stopped (exit 143)',
+      'Background command ended without a result',
+      'Scheduled wakeup',
+    ];
+    const mention = 'why [jeansh] job a1 finished, exit 0, log /x?';
+    Map<String, dynamic> line(String content) => {
+      'type': 'user',
+      'message': {'role': 'user', 'content': content},
+    };
+    Map<String, dynamic> relayed(String content, {String by = 'jeansh'}) => {
+      'by': by,
+      'message': line(content),
+    };
+    List<String> users(AgentChat chat) => [
+      for (final e in chat.entries.whereType<ChatSaid>())
+        if (e.mine) e.text,
+    ];
+    List<String> notices(AgentChat chat) => [
+      for (final n in chat.entries.whereType<ChatNotice>()) n.text,
+    ];
+    void expectNobodys(AgentChat chat) {
+      expect(users(chat), isEmpty);
+      // Nor a title, nor anything ↑ would bring back.
+      expect(chat.firstSaid, isNull);
+      expect(chat.entries.map(promptOf).nonNulls, isEmpty);
+    }
+
+    test('live: joined, one row each, and not what was sent last', () async {
+      final (chat, attach, _) = await _open();
+      attach.logged('user', relayed(lines.join('\n')));
+      // A held wakeup goes with its own prompt: only `by` tells.
+      attach.logged('user', relayed('check the deploy'));
+      await attach.flush();
+      expect(notices(chat), [...rows, 'Scheduled wakeup']);
+      expectNobodys(chat);
+      expect(chat.lastSent, isNull);
+      final details = chat.entries.whereType<ChatNotice>().map((n) => n.details);
+      expect(details.first, '/tmp/a1.output');
+      expect(details.last, 'check the deploy');
+      chat.dispose();
+    });
+
+    test('after a reattach: the log replayed', () async {
+      final (chat, attach, _) = await _open();
+      attach.relay('attached', {'protocol': 1});
+      for (final l in lines) {
+        attach.logged('user', relayed(l));
+      }
+      attach.relay('live', {'upto': lines.length});
+      await attach.flush();
+      expect(notices(chat), rows);
+      expectNobodys(chat);
+      chat.dispose();
+    });
+
+    test('from a transcript, by the shape of the lines alone', () async {
+      final chat = AgentChat(
+        open: (_) => Completer<Never>().future,
+        ws: 'w',
+        tab: 't',
+        device: 'mac',
+        sessionId: 's',
+        history: (_) async => [
+          jsonEncode({...line(lines.join('\n')), 'uuid': 'u1'}),
+          jsonEncode({
+            'type': 'user',
+            'uuid': 'u2',
+            'message': {
+              'role': 'user',
+              'content': [
+                {'type': 'text', 'text': lines.first},
+              ],
+            },
+          }),
+          jsonEncode({...line(mention), 'uuid': 'u3'}),
+          jsonEncode({...line('[jeansh] is this you?'), 'uuid': 'u4'}),
+        ],
+      );
+      expect(await chat.reveal('u1'), isTrue);
+      expect(notices(chat).where(rows.contains), [...rows, rows.first]);
+      expect(users(chat), [mention, '[jeansh] is this you?']);
+      chat.dispose();
+    });
+
+    test('what another device typed stays its message, whatever it reads, '
+        'and a mention is a message', () async {
+      final (chat, attach, _) = await _open();
+      attach.logged('user', relayed(lines.first, by: 'phone'));
+      attach.logged('user', relayed(mention, by: 'mac'));
+      await attach.flush();
+      expect(users(chat), [lines.first, mention]);
+      expect(chat.lastSent, mention);
+      chat.dispose();
+    });
   });
 
   test(

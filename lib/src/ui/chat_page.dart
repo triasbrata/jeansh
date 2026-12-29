@@ -4085,14 +4085,26 @@ class _CompactMarkerState extends State<_CompactMarker> {
 
 /// The run's own asides: it ended, it was refused, the host had nothing to
 /// run. Quieter than anything that was said.
-class _Notice extends StatelessWidget {
+class _Notice extends StatefulWidget {
   const _Notice({required this.notice});
 
   final ChatNotice notice;
 
   @override
+  State<_Notice> createState() => _NoticeState();
+}
+
+class _NoticeState extends State<_Notice> {
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final notice = widget.notice;
+    final details = notice.details;
+    final style = theme.textTheme.bodySmall?.copyWith(
+      color: notice.failed
+          ? theme.colorScheme.error
+          : theme.colorScheme.onSurfaceVariant,
+    );
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
       child: Column(
@@ -4110,17 +4122,20 @@ class _Notice extends StatelessWidget {
               ],
               Flexible(
                 child: SelectableText(
-                  notice.text,
+                  details == null
+                      ? notice.text
+                      : '${notice.text} ${notice.open ? '⌄' : '›'}',
                   textAlign: TextAlign.center,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: notice.failed
-                        ? theme.colorScheme.error
-                        : theme.colorScheme.onSurfaceVariant,
-                  ),
+                  style: style,
+                  onTap: details == null
+                      ? null
+                      : () => setState(() => notice.open = !notice.open),
                 ),
               ),
             ],
           ),
+          if (details != null && notice.open)
+            SelectableText(details, textAlign: TextAlign.center, style: style),
           if (notice.retry != null)
             TuiButton(
               label: 'Retry',

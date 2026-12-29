@@ -1479,7 +1479,8 @@ class AgentChat extends ChangeNotifier {
         _quiet = _tail && _gapped;
       case 'user':
         final sent = ev['message'];
-        _lastSent = _wholeContent(sent);
+        // The relay's own message is not the one a sign-in sends again.
+        if (ev['by'] != 'jeansh') _lastSent = _wholeContent(sent);
         if (_working && sent is Map && sent['uuid'] is String) {
           _midTurn.add(sent['uuid'] as String);
         }
@@ -2797,12 +2798,15 @@ class AgentChat extends ChangeNotifier {
     final message = ev['message'];
     if (message is! Map<String, dynamic>) return;
     final content = message['content'];
+    // Live, the relay says whose a message is; a transcript only by the words.
+    final by = fromRelay ? ev['_by'] : null;
     if (content is String) {
       _notRefused(content);
       if (fromRelay || transcript) {
         if (transcript && _transcriptNotice(content)) return;
         if (transcript && _interruptedLine(content)) return;
         if (_localCommand(content)) return;
+        if (_relaySaid(content, by: by, transcript: transcript)) return;
         if (content.startsWith(restoreAskPrefix)) {
           _entries.add(ChatAsked(content));
         } else if (content.trim().isNotEmpty) {
@@ -2847,6 +2851,11 @@ class AgentChat extends ChangeNotifier {
           if (t is String && transcript && _transcriptNotice(t)) continue;
           if (t is String && transcript && _interruptedLine(t)) continue;
           if (t is String && mine && _localCommand(t)) continue;
+          if (t is String &&
+              mine &&
+              _relaySaid(t, by: by, transcript: transcript)) {
+            continue;
+          }
           if (t is String && mine && t.startsWith(restoreAskPrefix)) {
             _entries.add(ChatAsked(t));
             continue;
@@ -2896,6 +2905,21 @@ class AgentChat extends ChangeNotifier {
     if (mine && pictures.isNotEmpty) {
       _entries.add(ChatSaid('', mine: true, pictures: pictures));
     }
+  }
+
+  /// The rows of a message that is jeansh-agent's own and not the user's:
+  /// true when [text] was one. A message from another device stays theirs,
+  /// whatever it reads.
+  bool _relaySaid(String text, {Object? by, required bool transcript}) {
+    if (!transcript && by != 'jeansh') return false;
+    var rows = relayRows(text);
+    // A wakeup is sent with its own prompt where it has one.
+    if (by == 'jeansh') {
+      rows ??= [ChatNotice('Scheduled wakeup', details: text)];
+    }
+    if (rows == null) return false;
+    _entries.addAll(rows);
+    return true;
   }
 
   static const _interrupted = 'Interrupted';

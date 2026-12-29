@@ -2188,6 +2188,64 @@ void main() {
     expect(chat.entries.whereType<ChatAsked>().single.count, 1);
   });
 
+  test("jeansh-agent's own lines are never the user's: from a transcript, "
+      'typed or queued, in either shape', () async {
+    const told =
+        '[jeansh] job a1 finished, exit 0, log /tmp/a b/a1.output\n'
+        '[jeansh] job a2 finished, exit 3, log /tmp/a2.output$relayNote\n'
+        '[jeansh] job a3 was stopped by the user, exit 143, log /tmp/a3$relayNote\n'
+        '[jeansh] job a4 ended without a result, log /tmp/a4.output';
+    const mention = 'what is [jeansh] job a1 finished, exit 0, log /x about?';
+    final text = [
+      {'type': 'user', 'message': {'role': 'user', 'content': told}},
+      {
+        'type': 'user',
+        'message': {
+          'role': 'user',
+          'content': [
+            {
+              'type': 'text',
+              'text': '[jeansh] the wakeup you scheduled is due.$relayNote',
+            },
+          ],
+        },
+      },
+      {
+        'type': 'attachment',
+        'attachment': {
+          'type': 'queued_command',
+          'prompt': '[jeansh] the wakeup you scheduled is due.',
+        },
+      },
+      {'type': 'user', 'message': {'role': 'user', 'content': mention}},
+    ].map(jsonEncode).join('\n');
+    final host = _hostWithHistory('${utf8.encode(text).length}\n$text\n');
+    final chat = ClaudeChat(open: host.open);
+    addTearDown(chat.dispose);
+
+    await chat.continueFrom(_live);
+
+    expect(
+      [for (final e in chat.entries.whereType<ChatSaid>()) e.text],
+      [mention],
+    );
+    final rows = [
+      for (final n in chat.entries.whereType<ChatNotice>())
+        if (n.text.startsWith('Background') || n.text == 'Scheduled wakeup') n,
+    ];
+    expect(
+      [for (final n in rows) (n.text, n.failed, n.details)],
+      [
+        ('Background command finished', false, '/tmp/a b/a1.output'),
+        ('Background command finished (exit 3)', true, '/tmp/a2.output'),
+        ('Background command stopped (exit 143)', false, '/tmp/a3'),
+        ('Background command ended without a result', false, '/tmp/a4.output'),
+        ('Scheduled wakeup', false, null),
+        ('Scheduled wakeup', false, null),
+      ],
+    );
+  });
+
   test('a long transcript is read from its tail, and says so', () async {
     final text = _transcript(_live.sessionId);
     // Bigger than what is read: the first line of what came is a line cut in

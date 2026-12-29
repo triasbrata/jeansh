@@ -256,9 +256,21 @@ class ChatToolRun extends ChatEntry {
 /// Something the run itself has to say: it started, it ended, it was refused.
 /// Not part of the conversation, so it draws quietly.
 class ChatNotice extends ChatEntry {
-  ChatNotice(this.text, {this.failed = false, this.retry, this.reload = false});
+  ChatNotice(
+    this.text, {
+    this.failed = false,
+    this.retry,
+    this.reload = false,
+    this.details,
+  });
 
   final String text;
+
+  /// More about it, shown once the row is tapped.
+  final String? details;
+
+  /// [details] is on show.
+  bool open = false;
   final bool failed;
 
   /// What a Retry beside the notice does, when it offers one.
@@ -292,6 +304,49 @@ class ChatCompacted extends ChatEntry {
 
 /// How the message jeansh-agent sends Claude after a reload opens.
 const restoreAskPrefix = '[jeansh] Claude Code was restarted';
+
+/// What ends each line jeansh-agent says to Claude about a job or a wakeup, so
+/// that Claude takes none for the user's word (agent/jobs_relay.go). An older
+/// helper, and a transcript it wrote, has the lines without.
+const relayNote =
+    ' (an automatic event from jeansh-agent, not a message or an answer from '
+    'the user)';
+
+final _relayLine = RegExp(
+  r'^\[jeansh\] (?:job [\w-]+ (?:(finished|was stopped by the user), '
+  r'exit (-?\d+)|ended without a result), log (.+?)|'
+  r'(the wakeup you scheduled is due\.))'
+  '(?:${RegExp.escape(relayNote)})?\$',
+);
+
+/// The rows for a message that is nothing but lines of jeansh-agent's own, one
+/// a line: how a background command ended, or a wakeup that came due. Null for
+/// any other message, one that only mentions `[jeansh]` too.
+List<ChatNotice>? relayRows(String text) {
+  final rows = <ChatNotice>[];
+  for (final line in const LineSplitter().convert(text.trim())) {
+    final m = _relayLine.firstMatch(line);
+    if (m == null) return null;
+    if (m[4] != null) {
+      rows.add(ChatNotice('Scheduled wakeup'));
+      continue;
+    }
+    final how = switch (m[1]) {
+      'finished' => 'finished',
+      null => 'ended without a result',
+      _ => 'stopped',
+    };
+    final code = int.tryParse(m[2] ?? '') ?? 0;
+    rows.add(
+      ChatNotice(
+        'Background command $how${code == 0 ? '' : ' (exit $code)'}',
+        failed: how == 'finished' && code != 0,
+        details: m[3],
+      ),
+    );
+  }
+  return rows.isEmpty ? null : rows;
+}
 
 /// One thing a reload stopped: its kind (`monitor`, `shell`, `cron`, `loop`
 /// or `agent`), what it was, and where starting it again stands.
@@ -5502,6 +5557,10 @@ class ClaudeChat extends ChangeNotifier {
         } else {
           _startTurn(event['timestamp']);
         }
+        if (relayRows(text) case final rows?) {
+          _entries.addAll(rows);
+          return;
+        }
         _entries.add(
           text.startsWith('[Request interrupted')
               ? ChatNotice('The user interrupted this turn.')
@@ -5526,7 +5585,7 @@ class ClaudeChat extends ChangeNotifier {
     if (prompt is! String) return;
     final text = prompt.replaceAll(_pasteTag, '').trim();
     if (text.isEmpty || text.startsWith('<')) return;
-    _entries.add(ChatSaid(text, mine: true));
+    _entries.addAll(relayRows(text) ?? [ChatSaid(text, mine: true)]);
   }
 
   /// A compact boundary: its marker, and the context ring told the count it

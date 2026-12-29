@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -256,16 +257,45 @@ func (s *server) jobsSyncLocked() (write []byte) {
 	return write
 }
 
+// relayNote ends every line the relay says to claude as a user message, so
+// that claude takes none for the user's word. A helper older than it sent the
+// lines without; the app reads both (relayRows in claude_chat.dart).
+const relayNote = " (an automatic event from jeansh-agent, not a message or an answer from the user)"
+
+const wakeupDue = "[jeansh] the wakeup you scheduled is due."
+
+// relayLineRe is one such line, in either shape.
+var relayLineRe = regexp.MustCompile(`^(\[jeansh\] job [A-Za-z0-9_-]+ ` +
+	`((finished|was stopped by the user), exit -?\d+|ended without a result), log .+?|` +
+	regexp.QuoteMeta(wakeupDue) + `)(` + regexp.QuoteMeta(relayNote) + `)?$`)
+
+// relaySaid says that the text of a user line is the relay's own, not typed:
+// the ask after a reload, or nothing but job and wakeup lines. A message that
+// only mentions [jeansh] is the user's.
+func relaySaid(text string) bool {
+	if strings.HasPrefix(text, restoreMarker+" Claude Code was restarted") {
+		return true
+	}
+	for _, line := range strings.Split(strings.TrimSpace(text), "\n") {
+		if !relayLineRe.MatchString(strings.TrimRight(line, "\r")) {
+			return false
+		}
+	}
+	return true
+}
+
 // jobNews is what claude is told of an ended job: ids, a number and a path,
 // nothing the command wrote.
 func jobNews(j jobState) string {
+	how := "ended without a result"
 	switch {
 	case j.RC == nil:
-		return fmt.Sprintf("[jeansh] job %s ended without a result, log %s", j.ID, j.Log)
 	case j.StoppedBy == "user":
-		return fmt.Sprintf("[jeansh] job %s was stopped by the user, exit %d, log %s", j.ID, *j.RC, j.Log)
+		how = fmt.Sprintf("was stopped by the user, exit %d", *j.RC)
+	default:
+		how = fmt.Sprintf("finished, exit %d", *j.RC)
 	}
-	return fmt.Sprintf("[jeansh] job %s finished, exit %d, log %s", j.ID, *j.RC, j.Log)
+	return fmt.Sprintf("[jeansh] job %s %s, log %s%s", j.ID, how, j.Log, relayNote)
 }
 
 // removeJob takes a job folder away: its own files, then the folder if that
@@ -399,7 +429,7 @@ func (s *server) wakeupSyncLocked() (write []byte) {
 		text := w.Prompt
 		// A loop's sentinel is for claude's own timer to expand, not a prompt.
 		if text == "" || strings.HasPrefix(text, "<<") {
-			text = "[jeansh] the wakeup you scheduled is due."
+			text = wakeupDue + relayNote
 		}
 		write = s.injectLocked(text)
 	}
