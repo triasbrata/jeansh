@@ -684,6 +684,29 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
   AgentProcess? get _process =>
       widget.processes?.list.where((p) => p.id == _proc).firstOrNull;
 
+  /// Whether the mouse is on the tabs, which processes had one then, and which
+  /// of them ran.
+  bool _onTabs = false;
+  final _hadTab = <String, bool>{};
+
+  /// What has a tab: whatever runs, failed or was stopped. One that ended well
+  /// leaves by itself, once it is not the one on show; and not while the mouse
+  /// is on the tabs, which would move under it.
+  List<AgentProcess> get _processTabs => [
+    for (final p in widget.processes?.list ?? const <AgentProcess>[])
+      if (!p.over || p.id == _proc || (_onTabs && _hadTab.containsKey(p.id))) p,
+  ];
+
+  void _overTabs(bool on) => setState(() {
+    _hadTab
+      ..clear()
+      ..addAll({
+        if (on)
+          for (final p in _processTabs) p.id: p.running,
+      });
+    _onTabs = on;
+  });
+
   /// A terminal comes to the front again.
   void _toTerminal() {
     if (_proc != null && mounted) setState(() => _proc = null);
@@ -1015,61 +1038,77 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                     constraints: BoxConstraints(
                       maxWidth: math.max(0, middle.maxWidth - _blank),
                     ),
-                    child: ListView(
-                      scrollDirection: Axis.horizontal,
-                      shrinkWrap: true,
-                      children: [
-                        for (final t in _terminals.tabs) _tab(p, t, over: over),
-                        if (widget.windows)
-                          PopupMenuButton<String>(
-                            key: const ValueKey('terminal-add'),
-                            tooltip: 'New terminal',
-                            iconSize: 16,
-                            icon: const Icon(Icons.add),
-                            onSelected: _add,
-                            itemBuilder: (_) => const [
-                              PopupMenuItem(
-                                value: 'powershell',
-                                child: Text('New PowerShell terminal'),
+                    child: MouseRegion(
+                      onEnter: (_) => _overTabs(true),
+                      onExit: (_) => _overTabs(false),
+                      child: TuiScrollStrip(
+                        shown: ValueKey(
+                          schedules
+                              ? 'schedules-tab'
+                              : process != null
+                              ? 'process-tab-${process.id}'
+                              : 'terminal-tab-${_terminals.selected}',
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (final t in _terminals.tabs)
+                              _tab(p, t, over: over),
+                            if (widget.windows)
+                              PopupMenuButton<String>(
+                                key: const ValueKey('terminal-add'),
+                                tooltip: 'New terminal',
+                                iconSize: 16,
+                                icon: const Icon(Icons.add),
+                                onSelected: _add,
+                                itemBuilder: (_) => const [
+                                  PopupMenuItem(
+                                    value: 'powershell',
+                                    child: Text('New PowerShell terminal'),
+                                  ),
+                                  PopupMenuItem(
+                                    value: 'gitbash',
+                                    child: Text('New Git Bash terminal'),
+                                  ),
+                                ],
+                              )
+                            else
+                              IconButton(
+                                key: const ValueKey('terminal-add'),
+                                tooltip: 'New terminal',
+                                visualDensity: VisualDensity.compact,
+                                iconSize: 16,
+                                icon: const Icon(Icons.add),
+                                onPressed: _add,
                               ),
-                              PopupMenuItem(
-                                value: 'gitbash',
-                                child: Text('New Git Bash terminal'),
+                            if (widget.processes case final DockProcesses all
+                                when _processTabs.isNotEmpty) ...[
+                              Container(
+                                key: const ValueKey('processes-of'),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  border: Border(
+                                    left: BorderSide(color: p.border),
+                                    right: BorderSide(color: p.border),
+                                  ),
+                                ),
+                                child: TuiText(
+                                  'Processes of ${all.agent}',
+                                  tone: TuiTextTone.muted,
+                                  size: 11,
+                                ),
                               ),
+                              for (final proc in _processTabs)
+                                _processTab(p, all, proc),
                             ],
-                          )
-                        else
-                          IconButton(
-                            key: const ValueKey('terminal-add'),
-                            tooltip: 'New terminal',
-                            visualDensity: VisualDensity.compact,
-                            iconSize: 16,
-                            icon: const Icon(Icons.add),
-                            onPressed: _add,
-                          ),
-                        if (widget.processes case final DockProcesses all
-                            when all.list.isNotEmpty) ...[
-                          Container(
-                            key: const ValueKey('processes-of'),
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              border: Border(
-                                left: BorderSide(color: p.border),
-                                right: BorderSide(color: p.border),
-                              ),
-                            ),
-                            child: TuiText(
-                              'Processes of ${all.agent}',
-                              tone: TuiTextTone.muted,
-                              size: 11,
-                            ),
-                          ),
-                          for (final proc in all.list)
-                            _processTab(p, all, proc),
-                        ],
-                        if (widget.schedules != null) _schedulesChip(p),
-                      ],
+                            if (widget.schedules != null) _schedulesChip(p),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                   Expanded(child: _headerRest(process, schedules)),
@@ -1257,7 +1296,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     return Semantics(
       button: true,
       selected: selected,
-      label: 'Process ${proc.command}, ${proc.status.name}',
+      label: 'Process ${proc.title}, ${proc.status.name}',
       child: InkWell(
         key: ValueKey('process-tab-${proc.id}'),
         onTap: () {
@@ -1295,13 +1334,14 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 160),
                 child: TuiText(
-                  proc.command.replaceAll('\n', ' '),
+                  proc.title.replaceAll('\n', ' '),
                   size: 12,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              if (!proc.running)
+              // Its × would push the tabs after it from under the mouse.
+              if (!proc.running && !(_onTabs && _hadTab[proc.id] == true))
                 IconButton(
                   key: ValueKey('process-close-${proc.id}'),
                   tooltip: 'Close this process',
