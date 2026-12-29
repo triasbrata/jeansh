@@ -297,7 +297,6 @@ class _SetupPreviewState extends State<SetupPreview> {
             machine: widget.machine,
             ring: InfoChip(
               part: InfoChipPart.ring,
-              radius: 8,
               listenable: const AlwaysStoppedAnimation(0),
               info: () => const ComposerInfo(
                 contextTokens: 46000,
@@ -321,14 +320,9 @@ class _SetupPreviewState extends State<SetupPreview> {
               ),
               SizedBox(width: 4),
             ],
-            mode: ModeChip(
-              radius: 8,
-              mode: ChatPermission.acceptEdits,
-              onPick: (_) {},
-            ),
+            mode: ModeChip(mode: ChatPermission.acceptEdits, onPick: (_) {}),
             model: InfoChip(
               part: InfoChipPart.model,
-              radius: 8,
               listenable: const AlwaysStoppedAnimation(0),
               info: () => const ComposerInfo(),
             ),

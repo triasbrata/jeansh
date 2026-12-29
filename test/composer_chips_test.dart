@@ -206,7 +206,7 @@ void main() {
     });
 
     testWidgets("the model chip's menu offers Default and each family, marks "
-        'the one in use, and has the effort in a row', (tester) async {
+        'the one in use, and lists the efforts as rows', (tester) async {
       await tester.pumpWidget(chip(info()));
       await open(tester, 'model-chip');
       for (final line in [
@@ -221,15 +221,18 @@ void main() {
       // The version is known only for the one in use.
       expect(find.text('Opus 5.5'), findsNWidgets(2));
       expect(find.text('Sonnet'), findsOneWidget);
-      final row = tester.widget<SegmentedButton<String>>(
-        find.byKey(const ValueKey('effort-row')),
-      );
-      expect(row.selected, {'high'});
+      TuiMenuRow effort(String id) =>
+          tester.widget(find.byKey(ValueKey('effort-$id')));
+      final ids = ['default', ...ChatEffort.levels];
       expect(
-        [for (final s in row.segments) s.value],
-        ['Default', 'low', 'medium', 'high', 'xhigh', 'max'],
+        [for (final id in ids) effort(id).label],
+        ['Default', 'Low', 'Medium', 'High', 'Xhigh', 'Max'],
       );
-      expect(row.segments[3].tooltip, 'Thinks longer · slower · more tokens');
+      expect(
+        [for (final id in ids) effort(id).checked],
+        [false, false, false, true, false, false],
+      );
+      expect(effort('high').tooltip, 'Thinks longer · slower · more tokens');
       await tester.tap(find.byKey(const ValueKey('effort-low')));
       await tester.pumpAndSettle();
       await open(tester, 'model-chip');
@@ -253,11 +256,11 @@ void main() {
       await open(tester, 'model-chip');
       // The row keeps its name: the version belongs to what it resolved to.
       expect(find.text('Default'), findsOneWidget);
-      expect(find.byKey(const ValueKey('effort-row')), findsNothing);
+      expect(find.byKey(const ValueKey('effort-default')), findsNothing);
       expect(
         find.descendant(
           of: find.byKey(const ValueKey('choice-default')),
-          matching: find.byIcon(Icons.check),
+          matching: find.text('✓'),
         ),
         findsOneWidget,
       );
@@ -361,13 +364,7 @@ void main() {
       tester,
     ) async {
       Color? dot() =>
-          ((tester
-                      .widget<Container>(
-                        find.byKey(const ValueKey('limit-dot')),
-                      )
-                      .decoration!)
-                  as BoxDecoration)
-              .color;
+          tester.widget<TuiDot>(find.byKey(const ValueKey('limit-dot'))).color;
       await tester.pumpWidget(
         chip(
           ComposerInfo(modelName: 'Opus 5.5', limits: [_window('Weekly', 69)]),
@@ -653,7 +650,7 @@ void main() {
         expect(find.text(name), findsOneWidget, reason: name);
       }
       expect(find.text('1M context'), findsOneWidget);
-      expect(find.byIcon(Icons.check), findsOneWidget);
+      expect(find.text('✓'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('choice-haiku')));
       await tester.pumpAndSettle();
       expect(picked, 'haiku');
@@ -686,8 +683,22 @@ void main() {
       for (final level in ChatEffort.levels) {
         expect(find.byKey(ValueKey('choice-$level')), findsOneWidget);
       }
-      expect(find.text('slower · more tokens'), findsNWidgets(2));
-      expect(find.text('slowest · most tokens'), findsOneWidget);
+      // What a level costs is said on hover.
+      expect(
+        [
+          for (final level in ChatEffort.levels)
+            tester
+                .widget<TuiMenuRow>(find.byKey(ValueKey('choice-$level')))
+                .tooltip,
+        ],
+        [
+          'Quick answers',
+          'Default balance',
+          'Thinks longer · slower · more tokens',
+          'Thinks much longer · slower · more tokens',
+          'Deepest thinking · slowest · most tokens',
+        ],
+      );
       await tester.tap(find.byKey(const ValueKey('choice-xhigh')));
       await tester.pumpAndSettle();
       expect(picked, 'xhigh');
@@ -787,7 +798,7 @@ void main() {
               reason: '${row.key} of $part',
             );
           }
-          expect(inRow(pick, find.byIcon(Icons.check)), findsOneWidget);
+          expect(inRow(pick, find.text('✓')), findsOneWidget);
           expect(inRow(pick, find.text('1M context')), badge);
           expect(find.text('1M context'), badge);
           await away(tester);
@@ -813,7 +824,7 @@ void main() {
         await tester.pumpWidget(chip(InfoChipPart.model, info));
         expect(find.text(name), findsOneWidget);
         await tap(tester, 'model-chip');
-        expect(inRow('default', find.byIcon(Icons.check)), findsOneWidget);
+        expect(inRow('default', find.text('✓')), findsOneWidget);
         expect(
           inRow('default', find.text('1M context')),
           reported ? findsOneWidget : findsNothing,
@@ -859,7 +870,9 @@ void main() {
         _app(ModeChip(mode: ChatPermission.acceptEdits, onPick: (_) {})),
       );
       expect(find.text('Accept edits'), findsOneWidget);
-      expect(find.byIcon(Icons.edit_outlined), findsOneWidget);
+      // A spot of colour before the name, no icon.
+      expect(find.byType(TuiDot), findsOneWidget);
+      expect(find.byIcon(Icons.edit_outlined), findsNothing);
       expect(
         tester.widget<TuiTooltip>(find.byType(TuiTooltip)).message,
         'Shift+Tab to change',
@@ -936,7 +949,7 @@ void main() {
         expect(find.byKey(ValueKey('choice-${mode.name}')), findsOneWidget);
       }
       expect(find.text('default'), findsOneWidget);
-      expect(find.byIcon(Icons.check), findsOneWidget);
+      expect(find.text('✓'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('choice-plan')));
       await tester.pumpAndSettle();
       expect(picked, ChatPermission.plan);
