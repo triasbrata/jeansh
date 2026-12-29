@@ -6,7 +6,6 @@ import 'package:sshbox/src/agent/agent_cli.dart';
 import 'package:sshbox/src/agent/workspace.dart';
 import 'package:sshbox/src/models/profile_look.dart';
 import 'package:sshbox/src/models/project_colour.dart';
-import 'package:sshbox/src/ui/termul/termul_palette.dart';
 import 'package:sshbox/src/ui/termul/tui_look.dart';
 import 'package:sshbox/src/ui/termul/tui_on_colour.dart';
 import 'package:sshbox/src/ui/tui.dart';
