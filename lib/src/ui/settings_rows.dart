@@ -4,6 +4,8 @@
 /// list.
 library;
 
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import 'settings_index.dart' show SettingsScope;
@@ -29,8 +31,45 @@ class SettingRow extends StatelessWidget {
   /// Drawn under the name across the whole row: swatches, a list of buttons.
   final Widget? below;
 
-  /// The most of the row [control] may take.
+  /// The most of the row [control] may take; less where that keeps the name
+  /// unwrapped, and on a phone its line too, and [control] still has half the
+  /// row.
   final double controlShare;
+
+  double _mostForControl(
+    BuildContext context,
+    double row, {
+    required bool wide,
+  }) {
+    final most = row * controlShare;
+    double beside(String words, TextStyle style) {
+      final painter = TextPainter(
+        text: TextSpan(
+          text: words,
+          style: DefaultTextStyle.of(context).style.merge(style),
+        ),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout();
+      final room = row - 12 - painter.width.ceilToDouble();
+      painter.dispose();
+      return room;
+    }
+
+    final forName = beside(title, _Name.style(context));
+    // A wide page's lines are long: keeping one whole would wrap the control.
+    final forBoth = switch (subtitle) {
+      final sub? when !wide => math.min(
+        forName,
+        beside(sub, TuiText.styleOf(context, size: 12)),
+      ),
+      _ => forName,
+    };
+    for (final room in [forBoth, forName]) {
+      if (room >= row / 2) return math.min(room, most);
+    }
+    return most;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -62,7 +101,11 @@ class SettingRow extends StatelessWidget {
                 // page.
                 ConstrainedBox(
                   constraints: BoxConstraints(
-                    maxWidth: constraints.maxWidth * controlShare,
+                    maxWidth: _mostForControl(
+                      context,
+                      constraints.maxWidth,
+                      wide: wide,
+                    ),
                   ),
                   child: control,
                 ),
@@ -101,15 +144,14 @@ class _Name extends StatelessWidget {
   final String title;
   final ValueNotifier<String>? query;
 
+  static TextStyle style(BuildContext context) =>
+      TermulInputs.text(TermulThemeData.of(context).palette)
+          .copyWith(fontWeight: FontWeight.w600);
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final style = TextStyle(
-      color: p.text,
-      fontSize: 14,
-      fontWeight: FontWeight.w600,
-      fontFamily: TermulFonts.mono,
-    );
+    final style = _Name.style(context);
     final query = this.query;
     if (query == null) return Text(title, style: style);
     return ValueListenableBuilder<String>(
@@ -234,11 +276,8 @@ class _Segment extends StatelessWidget {
                 ],
                 Text(
                   label,
-                  style: TextStyle(
-                    color: color,
-                    fontSize: 12,
+                  style: TermulInputs.note(p, color).copyWith(
                     fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    fontFamily: TermulFonts.mono,
                   ),
                 ),
               ],
@@ -304,11 +343,10 @@ class SelectBox extends StatelessWidget {
                     value,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: p.text,
-                      fontSize: 12,
-                      fontFamily: family ?? TermulFonts.mono,
-                    ),
+                    style: TermulInputs.note(
+                      p,
+                      p.text,
+                    ).copyWith(fontFamily: family),
                   ),
                 ),
                 const SizedBox(width: 8),

@@ -2,7 +2,8 @@
 // lib/components/tui_text.dart. MIT License, Copyright (c) 2026 TUI-Termul: see
 // LICENSE beside this file.
 //
-// As upstream.
+// Changed for Jeansh:
+// styleOf gives the line's style alone, for a caller that measures it.
 
 import 'package:flutter/material.dart';
 
@@ -40,8 +41,12 @@ class TuiText extends StatelessWidget {
   final int? maxLines;
   final TextOverflow? overflow;
 
-  @override
-  Widget build(BuildContext context) {
+  static TextStyle styleOf(
+    BuildContext context, {
+    TuiTextTone tone = TuiTextTone.normal,
+    double size = 13,
+    bool bold = false,
+  }) {
     final p = TermulThemeData.of(context).palette;
     final color = switch (tone) {
       TuiTextTone.normal => p.text,
@@ -56,18 +61,21 @@ class TuiText extends StatelessWidget {
       TuiTextTone.magenta => p.magenta,
     };
 
-    return Text(
-      data,
-      maxLines: maxLines,
-      overflow: overflow,
-      style: TextStyle(
-        fontFamily: TermulFonts.ui,
-        color: color,
-        fontSize: size,
-        fontWeight: bold ? FontWeight.w500 : FontWeight.w400,
-        height: size <= 10 ? 1.3 : 1.45,
-        letterSpacing: size <= 10 ? -0.3 : 0.2,
-      ),
+    return TextStyle(
+      fontFamily: TermulFonts.ui,
+      color: color,
+      fontSize: size,
+      fontWeight: bold ? FontWeight.w500 : FontWeight.w400,
+      height: size <= 10 ? 1.3 : 1.45,
+      letterSpacing: size <= 10 ? -0.3 : 0.2,
     );
   }
+
+  @override
+  Widget build(BuildContext context) => Text(
+    data,
+    maxLines: maxLines,
+    overflow: overflow,
+    style: styleOf(context, tone: tone, size: size, bold: bold),
+  );
 }
