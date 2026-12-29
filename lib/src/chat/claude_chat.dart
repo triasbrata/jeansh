@@ -7304,6 +7304,9 @@ class ClaudeChat extends ChangeNotifier {
       r' (looked on PATH, in ~/.local/bin, ~/.claude/local and the usual '
       r'package managers)"; exit 1; }; ';
 
+  /// [_findClaude] for the checks of this machine before a first start.
+  static const findClaude = _findClaude;
+
   /// How the host says it has no Claude Code, which the version check passes
   /// on as it is.
   static const _notInstalled = 'Claude Code is not installed on this host';
