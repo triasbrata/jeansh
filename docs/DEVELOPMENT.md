@@ -1117,16 +1117,13 @@ dialog confirming it: unlike everything else in the drawer it outlives the
 session. The saved profile is re-read before writing, so saving a root never
 reverts an edit made to the host since the session opened.
 
-The row menu also sends the shell to a folder with `cd`. **Follow in terminal**
-in the overflow menu does that without being asked: every folder tapped, to
-open it or to shut it, and every new root. Tapping a file only opens it, and
-opening the drawer or refreshing moves nothing. Off by default, because it
-types into a live shell on every tap.
+The row menu also sends the shell to a folder with `cd`, and types a path at
+its prompt. Nothing in the tree moves the shell on its own.
 
-Every `cd`, asked for or followed, first asks the host what the terminal is
+Every `cd` first asks the host what the terminal is
 running, through the `LiveSession.foreground()` a Ctrl+tap uses. Only a shell
 sitting at its prompt gets the `cd` — and not even then when it is already in
-that folder, so opening and shutting one types a single `cd`. With a program
+that folder. With a program
 in the foreground, where a `cd` would land as input to it, nothing is typed
 and an amber toast names it: `claude is running — not moving the shell`. A
 host that cannot say (not Linux, the probe failed) or does not answer within

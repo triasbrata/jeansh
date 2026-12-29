@@ -2584,7 +2584,6 @@ void main() {
             removed: (host, path) => asked.add('removed ${host.id} $path'),
             renamed: (host, from, to) =>
                 asked.add('renamed ${host.id} $from $to'),
-            follow: (host, folder) => asked.add('follow ${host.id} $folder'),
             saveRoot: (host, root) async => asked.add('root ${host.id} $root'),
           );
         },
@@ -2598,10 +2597,6 @@ void main() {
       mode.onRemoved!('/srv/api/old');
       mode.onRenamed!('/srv/api/a', '/srv/api/b');
       unawaited(mode.onSaveRoot!('/srv/api/sub'));
-      mode.follow!.followTo('/srv/api/never');
-      mode.follow!.follow = true;
-      mode.follow!.followTo('/srv/api/sub');
-      mode.follow!.typePath('/srv/api/c');
       expect(asked, [
         'terminal mine /srv/api',
         'type mine /srv/api/a',
@@ -2609,20 +2604,7 @@ void main() {
         'removed mine /srv/api/old',
         'renamed mine /srv/api/a /srv/api/b',
         'root mine /srv/api/sub',
-        'follow mine /srv/api/sub',
-        'type mine /srv/api/c',
       ]);
-      // Followed with no terminal open there, it says why; with one, not.
-      expect(
-        mode.follow!.missing!(),
-        'No terminal is open on my box. Open one to have it follow.',
-      );
-      final shell = rig.sessions.open(mine, transport: (_, _) => _FileShell());
-      await tester.runAsync(
-        () => shell.connect(secrets: InMemorySecretStore()),
-      );
-      expect(mode.follow!.missing!(), isNull);
-      rig.sessions.close(shell.id);
       await rig.end(tester);
     });
 
@@ -2634,7 +2616,6 @@ void main() {
       expect(mode.onOpenTerminal, isNull);
       expect(mode.onTypePath, isNull);
       expect(mode.onOpenHtml, isNull);
-      expect(mode.follow, isNull);
       expect(mode.onSaveRoot, isNull);
       expect(mode.onRemoved, isNull);
       expect(mode.onRenamed, isNull);

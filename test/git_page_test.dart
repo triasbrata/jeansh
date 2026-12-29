@@ -413,8 +413,8 @@ void main() {
     await tester.pump(const Duration(seconds: 6));
   });
 
-  testWidgets('the files drawer, following, types nothing for a folder whose '
-      'name holds a control character', (tester) async {
+  testWidgets('the files drawer\'s Open in terminal types nothing for a folder '
+      'whose name holds a control character', (tester) async {
     final shell = _Shell();
     final session = LiveSession(
       host: const HostProfile(
@@ -430,26 +430,29 @@ void main() {
     final files = FakeFileBrowser();
     await files.makeDirectory(_hostile);
     final refused = <String?>[];
-    // The terminal page's own link, minus its toast: Follow reaches the shell
-    // through the session's changeDirectory and nothing else.
+    // The terminal page's own link, minus its toast: Open in terminal reaches
+    // the shell through the session's changeDirectory and nothing else.
     final link = TerminalLink(
       typePath: (_) {},
       changeDirectory: (path) async =>
           refused.add(await session.changeDirectory(path)),
-    )..follow = true;
+    );
     await tester.pumpWidget(
       MaterialApp(
         home: FileBrowserPage(
           browser: files,
           title: 'box',
           terminal: link,
+          onClose: () {},
           onFileSelected: (_, {line}) {},
         ),
       ),
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('x\u0015touch pwned #'));
+    await tester.longPress(find.text('x\u0015touch pwned #'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open in terminal'));
     await tester.pumpAndSettle();
     expect(refused, [LiveSession.controlRefusal]);
     expect(shell.sent, isEmpty);
@@ -485,7 +488,9 @@ void main() {
     }
 
     // An ordinary folder still goes.
-    await tester.tap(find.text('dev'));
+    await tester.longPress(find.text('dev'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open in terminal'));
     await tester.pumpAndSettle();
     expect(refused.last, isNull);
     expect(shell.sent, ['cd /home/me/dev\n']);
