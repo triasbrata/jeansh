@@ -10,7 +10,7 @@ import 'src/telemetry/crash_reporting.dart';
 import 'src/telemetry/telemetry.dart';
 import 'src/ui/agent/agent_defaults.dart';
 import 'src/ui/duplicate_tab.dart';
-import 'src/ui/first_run_page.dart';
+import 'src/ui/setup/profile_named.dart';
 import 'src/ui/image_cache_limit.dart';
 import 'src/ui/right_click.dart';
 import 'src/ui/settings_index.dart';

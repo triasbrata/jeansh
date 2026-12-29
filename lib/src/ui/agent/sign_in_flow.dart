@@ -45,7 +45,12 @@ class _SignInFlowState extends State<SignInFlow> {
             children: [
               TuiSpinner(size: 12),
               SizedBox(width: 8),
-              TuiText('Starting claude auth login…', tone: TuiTextTone.muted),
+              Flexible(
+                child: TuiText(
+                  'Starting claude auth login…',
+                  tone: TuiTextTone.muted,
+                ),
+              ),
             ],
           )
         else ...[
