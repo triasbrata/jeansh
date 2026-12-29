@@ -58,7 +58,10 @@ void main() {
 
       await profileStore.rename(work.id, '  ');
       await profileStore.rename(work.id, ' Office ');
-      await profileStore.setColour(work.id, ProfileColour.pink);
+      await profileStore.setLook(
+        work.id,
+        const ProfileLook(preset: ProfileColour.pink),
+      );
       expect(told, 3);
 
       await profileStore.load();

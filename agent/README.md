@@ -509,9 +509,14 @@ writes in the agent's folder and an agent started again reads back (its jobs end
 process; the history stays).
 
 **Peers.** Who an agent talks with is read from its session's transcript, where claude keeps
-both directions: a user line with `origin` `{"kind":"peer","from":NAME}` is a message another
-session sent it; an assistant `SendMessage` call whose answer was no error is one it sent
-(a broadcast to `*` is not a session and is left out). `peers --ws W --tab T [--limit N]`
+both directions: a user line with `origin` `{"kind":"peer","from":ADDRESS,"name":NAME,
+"body":TEXT}` is a message another session sent it; an assistant `SendMessage` call whose
+answer was no error is one it sent (a broadcast to `*` is not a session and is left out).
+A session is one row: a received message goes by `name` (by `from` where an older claude
+writes no name) and previews `body` (else its text without claude's wrapper), and a send
+to an address seen with a name in that transcript counts under the name. An address never
+seen with one reads `Unnamed session`, a row each; it is never shown raw.
+`peers --ws W --tab T [--limit N]`
 prints `{"peers":[{name, direction (in|out|both), last_at (unix ms), count (both ways),
 last_preview (200 characters, plain text), uuid (the newest message's transcript line),
 ws, tab}]}` (`ws` and `tab` only where exactly one agent of this host was started under that
