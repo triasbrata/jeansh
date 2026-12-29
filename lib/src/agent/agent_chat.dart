@@ -12,6 +12,7 @@ import '../telemetry/app_log.dart';
 import '../session/terminal_session.dart' show CommandChannel;
 import 'agent_attach.dart';
 import 'agent_background.dart';
+import 'sub_message.dart';
 import 'agent_jobs.dart';
 import 'agent_peers.dart';
 import 'agent_schedules.dart';
@@ -156,7 +157,11 @@ class AgentChat extends ChangeNotifier {
   /// host's index tells it.
   String? get firstSaid => moreBefore
       ? _sessionPrompts.firstOrNull?.text
-      : _entries.whereType<ChatSaid>().where((e) => e.mine).firstOrNull?.text;
+      : _entries
+            .whereType<ChatSaid>()
+            .where((e) => e.mine && parseSubMessage(e.text) == null)
+            .firstOrNull
+            ?.text;
 
   List<String> get pastPrompts {
     if (_sessionPrompts.isEmpty) return _pastPrompts;
@@ -669,29 +674,22 @@ class AgentChat extends ChangeNotifier {
         }
       }
       final run = _subRun(toolUseId);
-      if (fresh.entries.length < run.entries.length) {
-        // The live conversation is the longer one. What it was told is only
-        // in the transcript, though.
-        final have = [
-          for (final e in run.entries)
-            if (e is ChatSaid && e.mine) e.text,
-        ];
-        var added = false;
-        for (final e in fresh.entries) {
-          if (e is ChatSaid && e.mine && !have.remove(e.text)) {
-            run.entries.add(e);
-            added = true;
-          }
-        }
-        if (added) notifyListeners();
-        return added;
-      }
+      // By what the sub-agent itself did: what it was told may be on one side
+      // only.
+      final taken = fresh.ownCount >= run.ownCount;
+      final merged = mergeTold(
+        taken ? fresh.entries : run.entries,
+        taken ? run.entries : fresh.entries,
+      );
+      if (!taken && merged.length == run.entries.length) return false;
       run.entries
         ..clear()
-        ..addAll(fresh.entries);
-      run.tools
-        ..clear()
-        ..addAll(fresh.tools);
+        ..addAll(merged);
+      if (taken) {
+        run.tools
+          ..clear()
+          ..addAll(fresh.tools);
+      }
       notifyListeners();
       return true;
     } catch (_) {
@@ -786,6 +784,17 @@ class AgentChat extends ChangeNotifier {
   /// The transcript uuid of the message an entry was made from, where the
   /// event or line carried one.
   final Map<ChatEntry, String> _uuids = {};
+
+  /// A turn ended: the user's messages it had taken up are done with. One sent
+  /// mid-turn that Claude has not said it read waits for the next, unless the
+  /// process is gone ([all]).
+  void _endTurn({bool all = false}) {
+    for (final e in _entries) {
+      if (e is ChatSaid && e.mine && (all || !_midTurn.contains(_uuids[e]))) {
+        e.turnOver = true;
+      }
+    }
+  }
 
   /// The entry made from the message [uuid], if it is on show.
   /// A name for each entry that stays the same when the conversation is read
@@ -1569,6 +1578,7 @@ class AgentChat extends ChangeNotifier {
         _working = false;
         _stopAsk = null;
       case 'interrupted':
+        _endTurn(all: true);
         _working = false;
         _stopAsk = null;
         _entries.add(ChatNotice(_interrupted));
@@ -1576,6 +1586,7 @@ class AgentChat extends ChangeNotifier {
         _stopAsk = null;
         _entries.add(_relayRow(kind, ev)!);
       case 'interrupt_idle':
+        _endTurn(all: true);
         _working = false;
         _stopAsk = null;
       case 'db_ask':
@@ -1600,6 +1611,7 @@ class AgentChat extends ChangeNotifier {
         _sleep = null;
         _entries.add(_relayRow(kind, ev)!);
       case 'exited':
+        _endTurn(all: true);
         for (final id in _queued.keys.toList()) {
           _release(id, lost: 'The agent stopped before it read this.');
         }
@@ -2636,6 +2648,7 @@ class AgentChat extends ChangeNotifier {
     if (!transcript && eventIsNotLoggedIn(ev)) {
       _notSignedIn = true;
       _working = false;
+      _endTurn(all: true);
       return;
     }
     if (!transcript && _notSignedIn) {
@@ -2660,6 +2673,7 @@ class AgentChat extends ChangeNotifier {
           if (id is String) _note(_bg.byId(id));
         }
       case 'result':
+        _endTurn();
         _working = false;
         _stopAsk = null;
         _entries.addAll(_resultRows(ev));
@@ -2837,7 +2851,7 @@ class AgentChat extends ChangeNotifier {
         if (content.startsWith(restoreAskPrefix)) {
           _entries.add(ChatAsked(content));
         } else if (content.trim().isNotEmpty) {
-          _entries.add(ChatSaid(content, mine: true));
+          _entries.add(ChatSaid(content, mine: true)..turnOver = transcript);
         }
       }
       return;
@@ -2888,7 +2902,10 @@ class AgentChat extends ChangeNotifier {
             continue;
           }
           if (t is String && t.trim().isNotEmpty && mine) {
-            _entries.add(ChatSaid(t, mine: true, pictures: pictures));
+            _entries.add(
+              ChatSaid(t, mine: true, pictures: pictures)
+                ..turnOver = transcript,
+            );
             pictures = const [];
           }
         case 'tool_result':

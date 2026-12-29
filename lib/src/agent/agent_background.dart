@@ -104,6 +104,13 @@ class BackgroundTask {
   bool get running => status == BgStatus.running;
   bool get isSubAgent => kind == BgKind.agent;
 
+  /// It runs again, whatever it had ended as.
+  void runAgain() {
+    status = BgStatus.running;
+    endedAt = null;
+    duration = null;
+  }
+
   /// How long it has run, or ran: Claude's own figure once it ended, else
   /// from its start to [now].
   Duration? elapsed(DateTime now) {
@@ -125,6 +132,39 @@ class BackgroundTask {
 /// screen; tab and newline stay.
 String stripControls(String s) =>
     s.replaceAll(RegExp(r'[\x00-\x08\x0b-\x1f\x7f-\x9f]'), '');
+
+/// [base] with what [other] knows the sub-agent was told and it does not, each
+/// after the last of the sub-agent's own entries that came before it in
+/// [other].
+List<ChatEntry> mergeTold(List<ChatEntry> base, List<ChatEntry> other) {
+  bool told(ChatEntry e) => e is ChatSaid && e.mine;
+  bool same(ChatEntry a, ChatEntry b) => a is ChatToolRun && b is ChatToolRun
+      ? a.id == b.id
+      : a is ChatSaid && b is ChatSaid && a.mine == b.mine && a.text == b.text;
+  final out = [...base];
+  final have = [
+    for (final e in base)
+      if (told(e)) (e as ChatSaid).text,
+  ];
+  ChatEntry? before;
+  // Where the last one went, so two after one entry keep their order.
+  var from = 0;
+  for (final e in other) {
+    if (!told(e)) {
+      before = e;
+      continue;
+    }
+    if (have.remove((e as ChatSaid).text)) continue;
+    final last = before;
+    var at = last == null ? 0 : out.indexWhere((b) => same(b, last)) + 1;
+    // Its place is not held: at the end.
+    if (last != null && at == 0) at = out.length;
+    if (at < from) at = from;
+    out.insert(at, e);
+    from = at + 1;
+  }
+  return out;
+}
 
 /// The text of a tool result's content, which is a string or a list of
 /// blocks, cut at 4000 characters.
@@ -251,12 +291,7 @@ class BackgroundTasks {
         t.toolUseId = tool;
       } else if (tool != t.toolUseId && t.isSubAgent) {
         // Started again: it runs, whatever it had ended as.
-        if (t.resumedBy.add(tool)) {
-          t
-            ..status = BgStatus.running
-            ..endedAt = null
-            ..duration = null;
-        }
+        if (t.resumedBy.add(tool)) t.runAgain();
       }
     }
     if (ev['accepts_messages'] == false) t.acceptsMessages = false;
@@ -279,7 +314,10 @@ class BackgroundTasks {
   void _started(Map<String, dynamic> ev) {
     final id = _id(ev['task_id']);
     if (id == null) return;
+    final ended = _tasks[id]?.running == false;
     final t = _task(id, ev, create: true)!;
+    // A sub-agent started again may report under its first Agent call.
+    if (ended && t.isSubAgent) t.runAgain();
     _fill(t, ev);
     _name(t, ev);
     final written = ev['written_at'];
@@ -502,6 +540,15 @@ class SubAgentRun {
     return false;
   }
 
+  /// What Claude Code puts in a user line by itself.
+  static const _notTold = [
+    '<system-reminder>',
+    '<task-notification>',
+    '<local-command-',
+    '[Request interrupted by user',
+    'Caveat: ',
+  ];
+
   /// Keeps what it was told after its prompt, as a message passed on to it;
   /// true when there is such a text.
   bool _told(Object? content) {
@@ -514,11 +561,20 @@ class SubAgentRun {
       ].join('\n'),
       _ => '',
     }.trim();
-    if (text.isEmpty || text == '${call?.input['prompt']}'.trim()) return false;
+    final prompt = '${call?.input['prompt']}'.trim();
+    if (text.isEmpty ||
+        text == prompt ||
+        (entries.isEmpty && prompt.isNotEmpty && text.contains(prompt)) ||
+        _notTold.any(text.startsWith)) {
+      return false;
+    }
     entries.add(ChatSaid(stripControls(text), mine: true));
     _cap();
     return true;
   }
+
+  /// How many of [entries] are its own, not what it was told.
+  int get ownCount => entries.where((e) => e is! ChatSaid || !e.mine).length;
 
   void _cap() {
     if (entries.length > maxEntries) {

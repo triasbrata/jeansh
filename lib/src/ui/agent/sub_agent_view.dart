@@ -91,10 +91,16 @@ class _SubAgentViewState extends State<SubAgentView> {
   final _focus = FocusNode();
 
   /// Looks for a message passed on in the sub-agent's transcript, less often
-  /// each time: Claude Code does not say when it is read.
+  /// each time: Claude Code does not say when it is read. An older agent on
+  /// the host never shows it, so it gives up after [_maxLooks].
   Timer? _look;
+  int _looks = 0;
   Duration _lookAfter = _firstLook;
   static const _firstLook = Duration(seconds: 2);
+  static const _maxLooks = 5;
+
+  /// The lost messages Try again was tapped on.
+  final _retried = <ChatEntry>{};
 
   @override
   void initState() {
@@ -124,6 +130,7 @@ class _SubAgentViewState extends State<SubAgentView> {
     }
     if (old.chat != widget.chat || old.id != widget.id) {
       _lookAfter = _firstLook;
+      _looks = 0;
       _look?.cancel();
       _look = null;
       _load();
@@ -162,11 +169,7 @@ class _SubAgentViewState extends State<SubAgentView> {
     final chat = widget.chat;
     final taskId = subTaskOf(chat, widget.id)?.taskId;
     if (taskId == null) return const [];
-    return subRelays(
-      [...chat.drawn, ...chat.queued],
-      taskId: taskId,
-      working: chat.working || !chat.caughtUp,
-    );
+    return subRelays([...chat.drawn, ...chat.queued], taskId: taskId);
   }
 
   Map<ChatEntry, SubRelay> _matched(List<SubRelay> relays) => matchTold(
@@ -186,16 +189,21 @@ class _SubAgentViewState extends State<SubAgentView> {
       _look?.cancel();
       _look = null;
       _lookAfter = _firstLook;
+      _looks = 0;
       return;
     }
+    if (_looks >= _maxLooks) return;
     _look ??= Timer(_lookAfter, () async {
       await widget.chat.loadSubAgentHistory(widget.id);
       if (!mounted) return;
       _look = null;
+      _looks++;
       final next = _lookAfter * 2;
       _lookAfter = next > const Duration(seconds: 30)
           ? const Duration(seconds: 30)
           : next;
+      // Redrawn, for the last look ends the waiting.
+      setState(() {});
       _watch();
     });
   }
@@ -215,6 +223,14 @@ class _SubAgentViewState extends State<SubAgentView> {
       );
     }
     return sent;
+  }
+
+  /// Once for a lost message, however often it is tapped before the new one is
+  /// in the conversation.
+  void _tryAgain(SubRelay relay) {
+    if (!_retried.add(relay.entry)) return;
+    if (!_pass(relay.words)) _retried.remove(relay.entry);
+    setState(() {});
   }
 
   void _send() {
@@ -288,13 +304,13 @@ class _SubAgentViewState extends State<SubAgentView> {
     final prompt = run?.call?.input['prompt'];
     final relays = _relays();
     final told = _matched(relays);
-    // A message it was told stands where it read it, as its words alone; what
-    // else was said to it is Claude Code's own.
-    final entries = [
-      for (final e in run?.entries ?? const <ChatEntry>[])
-        if (e is! ChatSaid || !e.mine || told.containsKey(e)) e,
-    ];
+    final entries = run?.entries ?? const <ChatEntry>[];
     final seen = told.values.toSet();
+    // A passed one stops waiting for the transcript once the sub-agent has
+    // ended, or it was looked for often enough: it is then a plain bubble.
+    final gaveUp =
+        _looks >= _maxLooks ||
+        _stateOf(widget.chat, widget.id) != SubAgentState.running;
     final waiting = [
       for (final (i, r) in relays.indexed)
         // One sent again stands for the one that was not passed on.
@@ -341,8 +357,9 @@ class _SubAgentViewState extends State<SubAgentView> {
                       tone: TuiTextTone.dim,
                     ),
                   for (final e in entries) ...[
-                    if (told[e] case final relay?)
-                      bubble(relay.words)
+                    // What it was told: as really sent, where that is known.
+                    if (e is ChatSaid && e.mine)
+                      bubble(told[e]?.sent ?? told[e]?.words ?? e.text)
                     else
                       drawAgentEntry(e, onTapLink: widget.onTapLink),
                     if (e is ChatToolRun && e.isSubAgentCall)
@@ -377,11 +394,15 @@ class _SubAgentViewState extends State<SubAgentView> {
                                     label: 'Try again',
                                     variant: TuiButtonVariant.link,
                                     logName: 'Agent sub-agent try again',
-                                    onPressed: () => _pass(r.words),
+                                    onPressed: _retried.contains(r.entry)
+                                        ? null
+                                        : () => _tryAgain(r),
                                   ),
                                 ],
                               ],
                             )
+                          : r.state == SubRelayState.passed && gaveUp
+                          ? null
                           : TuiText(
                               'Waiting',
                               key: ValueKey('sub-waiting-$i'),

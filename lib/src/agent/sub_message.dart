@@ -5,6 +5,8 @@
 /// draws it as one short row and never as that text.
 library;
 
+import 'dart:convert';
+
 import '../chat/claude_chat.dart';
 import 'agent_background.dart';
 import 'agent_chat.dart';
@@ -81,31 +83,23 @@ class SubRelay {
   SubRelay(this.entry, this.words);
   final ChatSaid entry;
   final String words;
+
+  /// What the main agent's SendMessage really said, once it was passed on.
+  String? sent;
   SubRelayState state = SubRelayState.waiting;
 }
 
 /// The messages for the task [taskId] in [entries], oldest first. One is passed
-/// by a SendMessage to the task after it. It is not passed once the agent has
-/// answered and been written to again without that, or, at the end, when it no
-/// longer works.
+/// by a SendMessage to the task after it. It is not passed once the turn that
+/// took it up has ended without one ([ChatSaid.turnOver]).
 List<SubRelay> subRelays(
   Iterable<ChatEntry> entries, {
   required String taskId,
-  required bool working,
 }) {
   final all = <SubRelay>[];
   final open = <SubRelay>[];
-  var answered = false;
   for (final e in entries) {
     if (e is ChatSaid && e.mine) {
-      // A queued one has not reached the agent, so it ends nothing.
-      if (answered && e.delivery != Delivery.queued) {
-        for (final r in open) {
-          r.state = SubRelayState.notPassed;
-        }
-        open.clear();
-        answered = false;
-      }
       final m = parseSubMessage(e.text);
       if (m == null || m.taskId != taskId) continue;
       final relay = SubRelay(e, m.words);
@@ -115,41 +109,49 @@ List<SubRelay> subRelays(
       } else {
         open.add(relay);
       }
-    } else if (e is ChatSaid) {
-      answered = open.isNotEmpty;
     } else if (e is ChatToolRun &&
         e.name == 'SendMessage' &&
         e.input['to'] == taskId &&
-        !e.failed) {
-      // By its words first, also one taken for lost when another message
-      // came in before the call; else the oldest still open.
-      final said = '${e.input['message']}'.trim();
+        !e.failed &&
+        !_undelivered(e.result) &&
+        open.isNotEmpty) {
+      // By its words first. A reworded one is the oldest of this turn, or
+      // else the newest.
+      final said = '${e.input['message']}';
       final relay =
-          open.where((r) => r.words.trim() == said).firstOrNull ??
-          all
-              .where(
-                (r) =>
-                    r.state == SubRelayState.notPassed &&
-                    r.entry.delivery != Delivery.failed &&
-                    r.words.trim() == said,
-              )
-              .lastOrNull ??
-          open.firstOrNull;
-      if (relay == null) continue;
-      relay.state = SubRelayState.passed;
+          open
+              .where((r) => normalTold(r.words) == normalTold(said))
+              .firstOrNull ??
+          open.where((r) => !r.entry.turnOver).firstOrNull ??
+          open.last;
+      relay
+        ..state = SubRelayState.passed
+        ..sent = said;
       open.remove(relay);
     }
   }
-  if (!working) {
-    for (final r in open) {
-      // A queued one has not had its turn yet.
-      if (r.entry.delivery != Delivery.queued) {
-        r.state = SubRelayState.notPassed;
-      }
-    }
+  for (final r in open) {
+    if (r.entry.turnOver) r.state = SubRelayState.notPassed;
   }
   return all;
 }
+
+/// A SendMessage result that says the message did not arrive.
+bool _undelivered(String? result) {
+  final text = result?.trim() ?? '';
+  if (!text.startsWith('{')) return false;
+  try {
+    final v = jsonDecode(text);
+    return v is Map && v['success'] == false;
+  } on FormatException {
+    return false;
+  }
+}
+
+/// [text] as both sides of a message are compared: line ends and control
+/// characters are not the same on every way it travels.
+String normalTold(String text) =>
+    stripControls(text.replaceAll('\r\n', '\n')).trim();
 
 /// Which of [relays] each of the sub-agent's own [told] messages is: the words
 /// stand on lines of their own in it, whatever Claude Code puts around them.
@@ -163,9 +165,9 @@ Map<ChatEntry, SubRelay> matchTold(
   ];
   final out = <ChatEntry, SubRelay>{};
   for (final t in told) {
-    final lines = '\n${t.text.trim()}\n';
+    final lines = '\n${normalTold(t.text)}\n';
     final hit = left
-        .where((r) => lines.contains('\n${r.words.trim()}\n'))
+        .where((r) => lines.contains('\n${normalTold(r.sent ?? r.words)}\n'))
         .firstOrNull;
     if (hit == null) continue;
     out[t] = hit;

@@ -46,97 +46,101 @@ void main() {
   });
 
   group('how far a message has come', () {
-    ChatSaid mine(String words, {Delivery? delivery}) =>
+    ChatSaid mine(String words, {Delivery? delivery, bool over = false}) =>
         ChatSaid(subMessageText('t1', 'Explore', words), mine: true)
-          ..delivery = delivery;
-    ChatToolRun send(String words, {String to = 't1', bool failed = false}) =>
+          ..delivery = delivery
+          ..turnOver = over;
+    ChatToolRun send(
+      String words, {
+      String to = 't1',
+      bool failed = false,
+      String? result,
+    }) =>
         ChatToolRun(
-          id: words,
-          name: 'SendMessage',
-          input: {'to': to, 'message': words},
-        )..failed = failed;
-    List<SubRelayState> states(
-      List<ChatEntry> entries, {
-      bool working = false,
-    }) => [
-      for (final r in subRelays(entries, taskId: 't1', working: working))
-        r.state,
+            id: words,
+            name: 'SendMessage',
+            input: {'to': to, 'message': words},
+          )
+          ..failed = failed
+          ..result = result;
+    List<SubRelayState> states(List<ChatEntry> entries) => [
+      for (final r in subRelays(entries, taskId: 't1')) r.state,
     ];
+    const waiting = SubRelayState.waiting,
+        passed = SubRelayState.passed,
+        lost = SubRelayState.notPassed;
 
-    test('waits while the agent works, and is passed by its SendMessage', () {
-      expect(states([mine('a')], working: true), [SubRelayState.waiting]);
-      expect(states([mine('a'), send('a')], working: true), [
-        SubRelayState.passed,
-      ]);
+    test('waits until its turn ends, and is passed by the SendMessage', () {
+      expect(states([mine('a')]), [waiting]);
+      expect(states([mine('a'), send('a')]), [passed]);
+      expect(states([mine('a', over: true), send('a')]), [passed]);
     });
 
-    test('is not passed on without one to that task', () {
-      expect(states([mine('a'), send('a', to: 't2')]), [
-        SubRelayState.notPassed,
-      ]);
-      expect(states([mine('a'), send('a', failed: true)]), [
-        SubRelayState.notPassed,
-      ]);
-      expect(states([mine('a', delivery: Delivery.failed)], working: true), [
-        SubRelayState.notPassed,
-      ]);
+    test('is not passed on when its turn ends without one to that task', () {
+      expect(states([mine('a', over: true), send('a', to: 't2')]), [lost]);
+      expect(states([mine('a', over: true), send('a', failed: true)]), [lost]);
+      expect(states([mine('a', delivery: Delivery.failed)]), [lost]);
     });
 
-    test('a queued one waits whether the agent works or not', () {
-      expect(states([mine('a', delivery: Delivery.queued)]), [
-        SubRelayState.waiting,
+    test('a result that says it did not arrive is not a pass', () {
+      const refused = '{"success":false,"message":"No agent named t1"}';
+      expect(states([mine('a'), send('a', result: refused)]), [waiting]);
+      expect(states([mine('a', over: true), send('a', result: refused)]), [
+        lost,
       ]);
+      expect(states([mine('a'), send('a', result: '{"success":true}')]), [
+        passed,
+      ]);
+      expect(states([mine('a'), send('a', result: '{ not json')]), [passed]);
     });
 
-    test('an answer and then another message end the first one', () {
-      final entries = [
-        mine('a'),
-        ChatSaid('No.', mine: false),
-        mine('b'),
-        send('b'),
-      ];
-      expect(states(entries), [SubRelayState.notPassed, SubRelayState.passed]);
-    });
-
-    test('a queued one ends nothing, and a late call still counts', () {
-      final queued = [
-        mine('a'),
-        ChatSaid('On it.', mine: false),
-        mine('b', delivery: Delivery.queued),
-      ];
-      expect(states(queued, working: true), [
-        SubRelayState.waiting,
-        SubRelayState.waiting,
+    test('only the end of a turn decides, not another message in it', () {
+      expect(states([mine('a'), ChatSaid('On it.', mine: false), mine('b')]), [
+        waiting,
+        waiting,
       ]);
-      final late = [
-        mine('a'),
-        ChatSaid('On it.', mine: false),
-        mine('b'),
-        send('a'),
-        send('b'),
-      ];
-      expect(states(late), [SubRelayState.passed, SubRelayState.passed]);
     });
 
     test('two at once are each passed by their own words', () {
-      expect(states([mine('a'), mine('b'), send('b')], working: true), [
-        SubRelayState.waiting,
-        SubRelayState.passed,
+      expect(states([mine('a'), mine('b'), send('b')]), [waiting, passed]);
+      // Reworded, it covers the oldest of this turn.
+      expect(states([mine('a'), mine('b'), send('other')]), [passed, waiting]);
+      // Not one an ended turn already lost.
+      expect(states([mine('a', over: true), mine('b'), send('other')]), [
+        lost,
+        passed,
       ]);
-      // Reworded, it covers the oldest one still open.
-      expect(states([mine('a'), mine('b'), send('other')], working: true), [
-        SubRelayState.passed,
-        SubRelayState.waiting,
-      ]);
+      // Read back, all over: the newest.
+      expect(
+        states([mine('a', over: true), mine('b', over: true), send('other')]),
+        [lost, passed],
+      );
+    });
+
+    test('a reworded one is found by what was really sent', () {
+      final relays = subRelays([
+        mine('plz  run\r\nthe tests\u0007'),
+        send('Run the tests.\r\nNow'),
+      ], taskId: 't1');
+      expect(relays.single.sent, 'Run the tests.\r\nNow');
+      final told = ChatSaid('Run the tests.\nNow', mine: true);
+      expect(matchTold([told], relays), {told: relays.single});
+    });
+
+    test('line ends and control characters do not hide a message', () {
+      final relays = subRelays([mine('one\r\ntwo\u0007')], taskId: 't1');
+      final told = ChatSaid('one\ntwo', mine: true);
+      expect(matchTold([told], relays), {told: relays.single});
     });
 
     test('what the sub-agent was told is matched once, whatever surrounds '
         'it', () {
-      final relays = subRelays(
-        [mine('same'), send('same'), mine('same'), send('same')],
-        taskId: 't1',
-        working: false,
-      );
+      final relays = subRelays([
+        mine('same'),
+        send('same'),
+        mine('same'),
+        send('same'),
+      ], taskId: 't1');
       final told = [
         ChatSaid('A message arrived:\nsame\n\nDecide what to do.', mine: true),
         ChatSaid('same', mine: true),

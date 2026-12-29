@@ -131,6 +131,9 @@ class ChatSaid extends ChatEntry {
   /// entry goes on waiting in the outbox for the same session, and nothing
   /// that happens to this object is a failure of it.
   bool keepInOutbox = false;
+
+  /// Agent mode: the turn that took it up has ended.
+  bool turnOver = false;
 }
 
 /// A tool Claude asked for, and what came back — one entry rather than two,

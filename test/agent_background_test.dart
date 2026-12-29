@@ -805,6 +805,90 @@ void main() {
       expect(await chat.loadSubAgentHistory('a b'), isFalse);
       chat.dispose();
     });
+
+    test('a transcript that has what a sub-agent was told loses none of its '
+        'own for it', () async {
+      final meta = '{"agentType":"general-purpose","toolUseId":"toolu_A"}';
+      final (chat, a, _) = await openWith(
+        subs: (_) async => ['agent-a1\t$meta\t0\t9\t2026-12-21T08:42:19Z'],
+        // Behind the live events: three lines, but two of its own.
+        lines: (_, file) async => [
+          jsonEncode(_says('one')),
+          jsonEncode({
+            'type': 'user',
+            'message': {'content': 'only the tests'},
+          }),
+          jsonEncode(_says('two')),
+        ],
+      );
+      a.ev(_started('ag1', 'toolu_A', 'outer', agent: true));
+      for (final t in ['one', 'two', 'three']) {
+        a.ev(_says(t, parent: 'toolu_A'));
+      }
+      await a.flush();
+      expect(await chat.loadSubAgentHistory('toolu_A'), isTrue);
+      List<String> texts() => [
+        for (final e in chat.subAgentRun('toolu_A')!.entries)
+          (e as ChatSaid).text,
+      ];
+      expect(texts(), ['one', 'only the tests', 'two', 'three']);
+      // Read again it is there once.
+      expect(await chat.loadSubAgentHistory('toolu_A'), isFalse);
+      expect(texts(), hasLength(4));
+      chat.dispose();
+    });
+
+    test('each message it was told goes after what came before it', () {
+      ChatSaid own(String t) => ChatSaid(t, mine: false);
+      ChatSaid told(String t) => ChatSaid(t, mine: true);
+      expect(
+        [
+          for (final e in mergeTold(
+            [own('a'), own('b'), own('c')],
+            [
+              told('x'),
+              own('a'),
+              told('y'),
+              told('z'),
+              own('b'),
+              own('gone'),
+              told('end'),
+            ],
+          ))
+            (e as ChatSaid).text,
+        ],
+        ['x', 'a', 'y', 'z', 'b', 'c', 'end'],
+      );
+    });
+
+    test('a sub-agent is not told what Claude Code writes by itself', () {
+      final run = SubAgentRun('toolu_A');
+      for (final text in [
+        '<system-reminder>\nx</system-reminder>',
+        '[Request interrupted by user]',
+        'only the tests',
+      ]) {
+        run.apply({
+          'type': 'user',
+          'message': {'content': text},
+        });
+      }
+      expect(
+        [for (final e in run.entries) (e as ChatSaid).text],
+        ['only the tests'],
+      );
+    });
+
+    test('a sub-agent started again under its first call runs again', () {
+      final tasks = BackgroundTasks()
+        ..apply(_started('ag1', 'toolu_A', 'outer', agent: true))
+        ..apply(_ended('ag1', 'toolu_A', 'completed'));
+      expect(tasks.byId('ag1')!.running, isFalse);
+      tasks.apply(_started('ag1', 'toolu_A', 'outer', agent: true));
+      expect(tasks.byId('ag1')!.running, isTrue);
+      expect(tasks.byId('ag1')!.endedAt, isNull);
+      expect(tasks.byId('ag1')!.duration, isNull);
+    });
   });
 
   group('task notification text', () {
