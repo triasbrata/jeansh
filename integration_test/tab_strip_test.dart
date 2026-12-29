@@ -593,11 +593,11 @@ Future<void> _resize(WidgetTester tester, int width) async {
     '${(width * ratio).round()}',
     '${(700 * ratio).round()}',
   ]);
-  await _until(
-    tester,
-    () => (_logical(tester).width - width).abs() < 8,
-    'the window to be $width wide',
-  );
+  // Not to the pixel: GTK keeps a margin of its own out of what is asked.
+  await _until(tester, () {
+    final now = _logical(tester).width;
+    return now <= width + 8 && now > width - 100;
+  }, 'the window to be $width wide');
   await tester.pump(const Duration(seconds: 1));
 }
 
