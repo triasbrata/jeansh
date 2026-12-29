@@ -1366,13 +1366,20 @@ class HomeStore extends ChangeNotifier {
     );
   }
 
-  /// A new terminal on [of], else on [project]; its number, or null.
-  Future<int?> newTerminal(BuildContext context, [AgentProject? of]) async =>
-      (await _newTerminal(context, () => _terminalsFor(of ?? project)))?.n;
+  /// A new terminal on [of], else on [project], its shell running [run] where
+  /// one is given; its number, or null.
+  Future<int?> newTerminal(
+    BuildContext context, [
+    AgentProject? of,
+    String run = '',
+  ]) async =>
+      (await _newTerminal(context, () => _terminalsFor(of ?? project), run))?.n;
 
   /// A new terminal of no project; null where none was made.
-  Future<TerminalTab?> newLooseTerminal(BuildContext context) =>
-      _newTerminal(context, () => _loose);
+  Future<TerminalTab?> newLooseTerminal(
+    BuildContext context, {
+    String run = '',
+  }) => _newTerminal(context, () => _loose, run);
 
   /// Lists [terminal] under the project [to], '' for none, on every device.
   Future<void> moveTerminal(
@@ -1457,6 +1464,7 @@ class HomeStore extends ChangeNotifier {
   Future<TerminalTab?> _newTerminal(
     BuildContext context,
     AgentTerminals? Function() list,
+    String run,
   ) async {
     if (!await ensureConnected(context) || !context.mounted) return null;
     final terminals = list();
@@ -1467,6 +1475,16 @@ class HomeStore extends ChangeNotifier {
       showToast(
         context,
         terminals.error ?? 'The terminal could not be made.',
+        type: TuiToastType.warning,
+      );
+    }
+    if (made != null &&
+        run.isNotEmpty &&
+        !await terminals.type(made, run) &&
+        context.mounted) {
+      showToast(
+        context,
+        'The command was not typed into the terminal.',
         type: TuiToastType.warning,
       );
     }

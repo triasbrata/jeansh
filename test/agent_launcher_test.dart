@@ -178,7 +178,9 @@ void main() {
 
   group('the launcher', () {
     testWidgets('an empty box starts with New agent, then the agents and '
-        'sessions; typing puts New agent first', (tester) async {
+        'sessions; typing puts the matches first and New agent last', (
+      tester,
+    ) async {
       await open(tester);
       expect(
         find.descendant(
@@ -195,13 +197,13 @@ void main() {
       expect(find.text('Write the first message, then start'), findsOneWidget);
       // Its project is the row's choice.
       expect(
-        find.descendant(of: _key('launcher-row-0'), matching: find.text('dev')),
+        find.descendant(of: _key('launcher-row-1'), matching: find.text('dev')),
         findsOneWidget,
       );
       expect(
         find.descendant(
           of: _key('launcher-row-0'),
-          matching: find.text('New agent · db'),
+          matching: find.text('db migrate'),
         ),
         findsOneWidget,
       );
@@ -343,6 +345,8 @@ void main() {
         'text, Escape again closes', (tester) async {
       await open(tester);
       await type(tester, 'ui work');
+      // New agent is one up from the match.
+      await key(tester, LogicalKeyboardKey.arrowUp);
       await key(tester, LogicalKeyboardKey.enter);
       expect(composer, findsOneWidget);
       expect(written(tester), 'ui work');
@@ -361,6 +365,7 @@ void main() {
       expect(find.text('New agent · ui work'), findsOneWidget);
       expect(closed, isFalse);
       // Into it again, and back with the header's own button.
+      await key(tester, LogicalKeyboardKey.arrowUp);
       await key(tester, LogicalKeyboardKey.enter);
       await tester.tap(_key('launcher-back'));
       await tester.pumpAndSettle();
@@ -486,14 +491,12 @@ void main() {
         'imports it, and the arrows move the fill', (tester) async {
       await open(tester);
       await type(tester, 'migrate');
-      await key(tester, LogicalKeyboardKey.arrowDown);
       await key(tester, LogicalKeyboardKey.enter);
       final sw = got! as LaunchSwitch;
       expect((sw.ws, sw.tab), ('w', 'ops-db'));
       await searched(tester);
       await open(tester);
       await type(tester, 'billing');
-      await key(tester, LogicalKeyboardKey.arrowDown);
       await key(tester, LogicalKeyboardKey.enter);
       expect((got! as LaunchImport).session.sessionId, startsWith('bbbbbbbb'));
       await searched(tester);
@@ -1258,7 +1261,6 @@ void main() {
       await tester.pumpAndSettle();
       await tester.enterText(_key('launcher-field'), 'old tests');
       await tester.pump();
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
       expect(h.ws.selectedTabId, 'ops-tests');
@@ -1292,7 +1294,6 @@ void main() {
       await tester.pumpAndSettle();
       await tester.enterText(_key('launcher-field'), 'billing');
       await tester.pump();
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
       expect(

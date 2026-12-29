@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 
 import '../../dictation.dart';
@@ -10,9 +12,11 @@ import '../../agent/agent_attach.dart';
 import '../../agent/agent_cli.dart';
 import '../../agent/agent_import.dart';
 import '../../agent/agent_search.dart';
+import '../../agent/command_check.dart';
 import '../../agent/workspace.dart';
 import '../../chat/claude_chat.dart' show ChatModel, ClaudeChat;
 import '../../chat/slash_commands.dart';
+import '../../session/duplicate_command.dart' show hasControl;
 import '../composer_chips.dart'
     show
         composerModes,
@@ -65,10 +69,12 @@ class LaunchNew extends LauncherChoice {
   final String permission;
 }
 
-/// A terminal in [projectId], '' for one of no project.
+/// A terminal in [projectId], '' for one of no project, running [command]
+/// where one was typed.
 class LaunchTerminal extends LauncherChoice {
-  const LaunchTerminal(this.projectId);
+  const LaunchTerminal(this.projectId, {this.command = ''});
   final String projectId;
+  final String command;
 }
 
 /// "Open database": one of those saved is picked next.
@@ -117,10 +123,13 @@ class LauncherAgent {
 /// ⌘T / Ctrl+T, New Tab and +: a bar in the middle of the window, as a
 /// browser's address bar, to start an agent with a first message or to find one
 /// that exists, an agent of this host or a Claude Code session of this machine.
-/// With [openers] it offers a terminal and a database too.
+/// With [openers] it offers a terminal and a database too, and, where
+/// [isCommand] says the first word typed is a command in the terminal's folder,
+/// a terminal that runs what is typed.
 ///
-/// Picking "New agent", or typing what nothing matches, turns the panel into
-/// the new agent's composer; Escape there goes back to the list.
+/// Picking "New agent" (or ⌘Enter, Ctrl+Enter), or typing what nothing
+/// matches, turns the panel into the new agent's composer; Escape there goes
+/// back to the list.
 ///
 /// [machine] names the window's host, [current] the agent on show, which is
 /// not the row picked to begin with. [loadCommands] and [loadFiles] read a
@@ -141,6 +150,7 @@ Future<LauncherChoice?> showAgentLauncher(
   (String ws, String tab)? current,
   Future<List<SlashCommand>> Function(String cwd)? loadCommands,
   Future<ProjectFiles> Function(String cwd)? loadFiles,
+  Future<bool> Function(String word, String folder)? isCommand,
 }) => showDialog<LauncherChoice>(
   context: context,
   barrierColor: TermulThemeData.of(context).palette.text
@@ -159,6 +169,7 @@ Future<LauncherChoice?> showAgentLauncher(
     current: current,
     loadCommands: loadCommands,
     loadFiles: loadFiles,
+    isCommand: isCommand,
   ),
 );
 
@@ -213,6 +224,9 @@ Future<LauncherChoice?> showHostLauncher(
       },
       loadFiles: (cwd) async =>
           ProjectFiles.parse(await run(AgentCommands.files(cwd))),
+      isCommand: (word, folder) async =>
+          CommandCheck.parse(await run(CommandCheck.command(word, folder))) ??
+          (throw const FormatException('The host did not say.')),
       projects: projects,
       colours: colours,
       project: project,
@@ -240,8 +254,9 @@ class _Item {
     this.title,
     this.detail,
     this.action,
-    this.choice,
-  );
+    this.choice, {
+    this.code = false,
+  });
   final String id;
   final IconData icon;
   final String title;
@@ -250,6 +265,9 @@ class _Item {
 
   /// Null: the row that opens the new agent's composer.
   final LauncherChoice? choice;
+
+  /// [detail] is a command: in the terminal's font, and shown whole.
+  final bool code;
 }
 
 class AgentLauncher extends StatefulWidget {
@@ -268,8 +286,10 @@ class AgentLauncher extends StatefulWidget {
     this.current,
     this.loadCommands,
     this.loadFiles,
+    this.isCommand,
   });
 
+  final Future<bool> Function(String word, String folder)? isCommand;
   final Future<List<SlashCommand>> Function(String cwd)? loadCommands;
   final Future<ProjectFiles> Function(String cwd)? loadFiles;
   final String machine;
@@ -303,8 +323,35 @@ class _AgentLauncherState extends State<AgentLauncher> {
     onInserted: () => _onTyped(_text.text),
   );
 
-  /// The row picked with the arrows; null is the one to begin with.
-  int? _index;
+  /// The row picked by hand (the arrows, Tab, its project); null while the
+  /// launcher picks by itself.
+  String? _hand;
+
+  /// The row picked by itself, and the one Enter still runs for [_grace] after
+  /// results moved that pick.
+  String? _auto;
+  String? _held;
+  Timer? _holdTimer;
+  static const _grace = Duration(milliseconds: 500);
+
+  /// The matches of the words typed, in the order they first showed.
+  final _shown = <String>{};
+  String? _shownFor;
+
+  /// What the host said of a first word in a folder, null while asked; and
+  /// those it did not answer, asked again when typed again.
+  final _checks = <(String, String), bool?>{};
+  final _unanswered = <(String, String)>{};
+  Timer? _checkTimer;
+  static const _pause = Duration(milliseconds: 300);
+  static const _answerIn = Duration(seconds: 5);
+
+  /// A screen reader was told that a search is on.
+  bool _heard = false;
+
+  /// Each row's own, to scroll to it.
+  final _rowKeys = <String, GlobalKey>{};
+
   List<ImportSession>? _sessions;
   late bool _sessionsOnly = widget.sessionsOnly;
 
@@ -346,16 +393,15 @@ class _AgentLauncherState extends State<AgentLauncher> {
     super.initState();
     widget.search.addListener(_changed);
     _text.addListener(_onText);
+    _auto = _autoId(_items());
     widget.loadSessions().then(
       (s) {
-        if (!mounted) return;
-        setState(() => _sessions = s);
-        _maybeWrite();
+        _sessions = s;
+        _changed();
       },
       onError: (_) {
-        if (!mounted) return;
-        setState(() => _sessions = const []);
-        _maybeWrite();
+        _sessions = const [];
+        _changed();
       },
     );
   }
@@ -363,6 +409,8 @@ class _AgentLauncherState extends State<AgentLauncher> {
   @override
   void dispose() {
     widget.search.removeListener(_changed);
+    _holdTimer?.cancel();
+    _checkTimer?.cancel();
     _dictation.dispose();
     _text.dispose();
     _focus.dispose();
@@ -370,17 +418,129 @@ class _AgentLauncherState extends State<AgentLauncher> {
     super.dispose();
   }
 
+  /// Results came in: from the search, the sessions or the command check.
   void _changed() {
     if (!mounted) return;
-    setState(() {});
+    setState(_resultsIn);
+    _after();
+  }
+
+  void _after() {
+    _announce();
     _maybeWrite();
+  }
+
+  /// Where results moved the row picked by itself, Enter does for a moment what
+  /// it did: nobody can stop a key already on its way down.
+  void _resultsIn() {
+    final now = _autoId(_items());
+    if (now == _auto) return;
+    if (_hand == null) {
+      _held ??= _auto ?? '';
+      _holdTimer?.cancel();
+      _holdTimer = Timer(_grace, () => _held = null);
+    }
+    _auto = now;
+  }
+
+  /// The pick as it is now is what the user sees: nothing held.
+  void _settle() {
+    _holdTimer?.cancel();
+    _held = null;
+    _auto = _autoId(_items());
+  }
+
+  void _pickByHand(String id) {
+    _holdTimer?.cancel();
+    _held = null;
+    _hand = id;
   }
 
   void _onTyped(String v) {
     if (v.trim() != _backFrom) _backFrom = null;
-    widget.search.query(v);
-    setState(() => _index = null);
-    _maybeWrite();
+    // The same words searched again would empty the list for a moment.
+    if (v.trim() != widget.search.state.query) widget.search.query(v);
+    _wantCheck();
+    setState(() {
+      _hand = null;
+      _settle();
+    });
+    _after();
+  }
+
+  bool get _loading =>
+      _sessions == null || (!_sessionsOnly && widget.search.state.searching);
+
+  /// Tells a screen reader that a search started, and what it found, once each.
+  void _announce() {
+    final on = _typed.isNotEmpty && _loading;
+    if (on == _heard) return;
+    _heard = on;
+    if (_typed.isEmpty) return;
+    final found = _items()
+        .where((i) => i.id.startsWith('agent-') || i.id.startsWith('session-'))
+        .length;
+    unawaited(
+      SemanticsService.sendAnnouncement(
+        View.of(context),
+        on
+            ? 'Searching conversations'
+            : widget.search.state.error != null && !_sessionsOnly
+            ? 'Search failed'
+            : found == 0
+            ? 'Nothing found'
+            : '$found found',
+        Directionality.of(context),
+      ),
+    );
+  }
+
+  /// What a new terminal would run: the words typed, where they are one line.
+  String? get _command {
+    if (!widget.openers || _sessionsOnly || widget.isCommand == null) {
+      return null;
+    }
+    final q = _typed;
+    // Several lines hold a newline, which is a control character.
+    if (hasControl(q) || CommandCheck.firstWord(q).isEmpty) return null;
+    return q;
+  }
+
+  (String, String) get _checkKey =>
+      (CommandCheck.firstWord(_typed), _terminalFolder());
+
+  /// Whether the host has yet to say about what is typed.
+  bool get _checking =>
+      _command != null &&
+      _checks[_checkKey] == null &&
+      !_unanswered.contains(_checkKey);
+
+  /// Asks the host about the first word once the typing pauses.
+  void _wantCheck() {
+    _checkTimer?.cancel();
+    if (_command == null) return;
+    final key = _checkKey;
+    _unanswered.remove(key);
+    if (_checks.containsKey(key)) return;
+    _checkTimer = Timer(_pause, () => unawaited(_check(key)));
+  }
+
+  Future<void> _check((String, String) key) async {
+    _checks[key] = null;
+    bool? said;
+    try {
+      said = await widget.isCommand!(key.$1, key.$2).timeout(_answerIn);
+    } catch (_) {
+      // No answer: no row, and no error.
+    }
+    if (!mounted) return;
+    if (said == null) {
+      _checks.remove(key);
+      _unanswered.add(key);
+    } else {
+      _checks[key] = said;
+    }
+    _changed();
   }
 
   /// Escape ends dictation first; [then] is what it does with none.
@@ -423,9 +583,12 @@ class _AgentLauncherState extends State<AgentLauncher> {
         .every((typed) => words.any((w) => w.startsWith(typed)));
   }
 
+  /// The rows as they show. With words typed: what matches, the terminal that
+  /// would run them, then New agent. With none, New agent and the openers lead.
   List<_Item> _items() {
     final q = _typed;
     final items = <_Item>[];
+    final matches = <_Item>[];
     if (!_sessionsOnly) {
       final openers = [
         if (widget.openers) ...[
@@ -460,23 +623,12 @@ class _AgentLauncherState extends State<AgentLauncher> {
           ...openers,
         ]);
       } else {
-        // A row asked for by its name comes before the message it could be.
-        items.addAll(openers.where((item) => _names(q, item.title)));
-        items.add(
-          _Item(
-            'new',
-            Icons.add,
-            'New agent · ${q.replaceAll(RegExp(r'\s+'), ' ')}',
-            _newAgentSays,
-            'Write prompt',
-            null,
-          ),
-        );
+        matches.addAll(openers.where((item) => _names(q, item.title)));
       }
       final seen = <String>{};
       void agent(LauncherAgent a, [String said = '']) {
         if (!seen.add('${a.ws}/${a.tab}')) return;
-        items.add(
+        matches.add(
           _Item(
             'agent-${a.ws}-${a.tab}',
             Icons.auto_awesome_outlined,
@@ -520,7 +672,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
         ? sessions.take(_sessionsOnly ? 30 : 5)
         : sessions.where((s) => _matches(q, [s.title, s.cwd, s.name]));
     for (final s in pool) {
-      items.add(
+      matches.add(
         _Item(
           'session-${s.sessionId}',
           Icons.history,
@@ -535,7 +687,43 @@ class _AgentLauncherState extends State<AgentLauncher> {
         ),
       );
     }
-    return items;
+    if (q.isEmpty) return items..addAll(matches);
+    final command = _command;
+    return [
+      ..._inOrder(matches),
+      if (command != null && _checks[_checkKey] == true)
+        _Item(
+          'run',
+          Icons.terminal,
+          'Run in a new terminal',
+          command,
+          'Run',
+          LaunchTerminal(_terminalProject, command: command),
+          code: true,
+        ),
+      if (!_sessionsOnly)
+        _Item(
+          'new',
+          Icons.add,
+          'New agent · ${q.replaceAll(RegExp(r'\s+'), ' ')}',
+          _newAgentSays,
+          'Write prompt',
+          null,
+        ),
+    ];
+  }
+
+  /// [matches] in the order they first showed for the words typed: what comes
+  /// later goes below, so that no row moves from under the hand.
+  List<_Item> _inOrder(List<_Item> matches) {
+    final asked = '$_sessionsOnly $_typed';
+    if (asked != _shownFor) {
+      _shownFor = asked;
+      _shown.clear();
+    }
+    _shown.addAll(matches.map((m) => m.id));
+    final byId = {for (final m in matches) m.id: m};
+    return [for (final id in _shown) ?byId[id]];
   }
 
   static const _newAgentSays = 'Write the first message, then start';
@@ -559,6 +747,8 @@ class _AgentLauncherState extends State<AgentLauncher> {
 
   void _pickProject(String id, {required bool terminal}) {
     setState(() => terminal ? _terminalProject = id : _project = id);
+    // A path typed is looked for from the terminal's folder.
+    if (terminal) _wantCheck();
     _focus.requestFocus();
   }
 
@@ -569,15 +759,19 @@ class _AgentLauncherState extends State<AgentLauncher> {
     _pickProject(ids[(at + 1) % ids.length], terminal: terminal);
   }
 
-  /// The project choice on the New agent and New terminal rows, framed on the
-  /// row [picked].
+  /// The project choice on the New agent and terminal rows, framed on the row
+  /// [picked].
   Widget? _rowProject(String item, {required bool picked}) {
-    if (item != 'new' && item != 'terminal') return null;
-    final terminal = item == 'terminal';
+    if (!_hasChoice(item)) return null;
+    final terminal = item != 'new';
     final id = terminal ? _terminalProject : _projectId;
     final choices = _choices(terminal: terminal);
     return _Chip<String>(
-      keyName: terminal ? 'terminal-project' : 'agent-project',
+      keyName: switch (item) {
+        'run' => 'run-project',
+        'terminal' => 'terminal-project',
+        _ => 'agent-project',
+      },
       icon: Icons.folder_outlined,
       tint: widget.colours[id],
       leading: (v) => TuiProjectIcon(widget.colours[v]),
@@ -585,34 +779,88 @@ class _AgentLauncherState extends State<AgentLauncher> {
       label: id.isEmpty ? 'No project' : _projectName(id),
       framed: picked,
       options: choices.length > 1 ? choices : const [],
-      onPicked: (v) => _pickProject(v, terminal: terminal),
+      onPicked: (v) {
+        // On the row already picked, results must not take the pick from it.
+        if (picked) setState(() => _pickByHand(item));
+        _pickProject(v, terminal: terminal);
+      },
     );
   }
 
-  /// The row Enter runs: the one moved to, else the first that is not the
-  /// agent already on show.
-  int _at(List<_Item> items) {
-    if (items.isEmpty) return 0;
-    if (_index case final i?) return i.clamp(0, items.length - 1);
-    if (_typed.isNotEmpty) return 0;
+  /// Under the list, always in view: what the words typed would start.
+  bool _pinned(_Item item) =>
+      _typed.isNotEmpty && (item.id == 'new' || item.id == 'run');
+
+  /// The row picked by itself: the first match, else New agent; with nothing
+  /// typed, the first that is not the agent already on show.
+  String? _autoId(List<_Item> items) {
+    if (items.isEmpty) return null;
+    if (_typed.isNotEmpty) {
+      return (items.where((i) => !_pinned(i)).firstOrNull ??
+              items.where((i) => i.id == 'new').firstOrNull)
+          ?.id;
+    }
     final shown = switch (widget.current) {
       (final ws, final tab) => 'agent-$ws-$tab',
       null => null,
     };
-    final i = items.indexWhere((it) => it.id != shown);
+    return (items.where((i) => i.id != shown).firstOrNull ?? items.first).id;
+  }
+
+  /// The row filled: the one picked by hand while it is there.
+  int _at(List<_Item> items) {
+    var i = items.indexWhere((it) => it.id == _hand);
+    if (i < 0) {
+      final auto = _autoId(items);
+      i = items.indexWhere((it) => it.id == auto);
+    }
     return i < 0 ? 0 : i;
   }
 
   void _move(int by) {
     final items = _items();
     if (items.isEmpty) return;
-    setState(() => _index = (_at(items) + by).clamp(0, items.length - 1));
+    // With words typed the ends meet: New agent is one up from the first.
+    final next = _at(items) + by;
+    final id =
+        items[_typed.isEmpty
+                ? next.clamp(0, items.length - 1)
+                : next % items.length]
+            .id;
+    setState(() => _pickByHand(id));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final row = _rowKeys[id]?.currentContext;
+      if (row == null || !mounted) return;
+      // Each scrolls one way only, and only where the row is out of view.
+      for (final edge in const [
+        ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+        ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+      ]) {
+        Scrollable.ensureVisible(row, alignmentPolicy: edge);
+      }
+    });
   }
 
-  void _run([int? row]) {
+  /// Enter and Go. A moment after results moved the pick, still the row from
+  /// before.
+  void _enter() {
     final items = _items();
     if (items.isEmpty) return;
-    final c = items[row ?? _at(items)].choice;
+    if (_hand == null && _held != null) {
+      final held = items.where((i) => i.id == _held).firstOrNull;
+      if (held != null) _run(held);
+      return;
+    }
+    _run(items[_at(items)]);
+  }
+
+  /// ⌘Enter and Ctrl+Enter: the new agent, whatever row is picked.
+  void _newAgent() {
+    if (!_dictation.busy && !_sessionsOnly) _write();
+  }
+
+  void _run(_Item item) {
+    final c = item.choice;
     if (c == null) return _write();
     Navigator.pop(context, c);
   }
@@ -626,6 +874,8 @@ class _AgentLauncherState extends State<AgentLauncher> {
     if (_sessions == null || s.searching || s.query != q || s.error != null) {
       return;
     }
+    // The host may yet offer a terminal for it.
+    if (_checking) return;
     if (_items().every((i) => i.id == 'new')) _write();
   }
 
@@ -640,10 +890,11 @@ class _AgentLauncherState extends State<AgentLauncher> {
     setState(() {
       _writing = false;
       _backFrom = _typed;
-      _index = null;
+      _hand = null;
       _mention = null;
     });
     widget.search.query(_text.text);
+    setState(_settle);
     _refocus();
   }
 
@@ -934,73 +1185,110 @@ class _AgentLauncherState extends State<AgentLauncher> {
     );
   }
 
-  static bool _hasChoice(String? item) => item == 'new' || item == 'terminal';
+  static bool _hasChoice(String? item) =>
+      item == 'new' || item == 'terminal' || item == 'run';
 
   Widget _palette(BuildContext context) {
     final items = _items();
     final narrow = MediaQuery.sizeOf(context).width < 600;
-    final picked = items.isEmpty ? null : items[_at(items)].id;
+    final at = _at(items);
+    final picked = items.isEmpty ? null : items[at].id;
     return CallbackShortcuts(
       bindings: {
         // Elsewhere Tab moves the focus, as it does.
-        if (_hasChoice(picked))
-          const SingleActivator(LogicalKeyboardKey.tab): () =>
-              _nextProject(terminal: picked == 'terminal'),
+        if (picked != null && _hasChoice(picked))
+          const SingleActivator(LogicalKeyboardKey.tab): () {
+            setState(() => _pickByHand(picked));
+            _nextProject(terminal: picked != 'new');
+          },
         const SingleActivator(LogicalKeyboardKey.arrowDown): () => _move(1),
         const SingleActivator(LogicalKeyboardKey.arrowUp): () => _move(-1),
         const SingleActivator(LogicalKeyboardKey.enter): () {
-          if (!_dictation.busy) _run();
+          if (!_dictation.busy) _enter();
         },
+        const SingleActivator(LogicalKeyboardKey.enter, meta: true): _newAgent,
+        const SingleActivator(LogicalKeyboardKey.enter, control: true):
+            _newAgent,
         const SingleActivator(LogicalKeyboardKey.escape): () =>
             _escape(() => Navigator.pop(context)),
       },
-      child: Column(
-        mainAxisSize: narrow ? MainAxisSize.max : MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 14, 14, 6),
-            child: TextField(
-              key: const ValueKey('launcher-field'),
-              controller: _text,
-              focusNode: _focus,
-              autofocus: true,
-              style: Theme.of(context).textTheme.titleMedium,
-              decoration: InputDecoration(
-                hintText:
-                    _listeningHint ?? 'Start a new agent or find a session…',
-                // The panel is its frame, whatever the theme draws round a
-                // field.
-                border: InputBorder.none,
-                enabledBorder: InputBorder.none,
-                focusedBorder: InputBorder.none,
-                filled: false,
-                isDense: true,
-                suffix: !narrow && _hasChoice(picked)
-                    ? const TuiText(
-                        'Tab · project',
-                        size: 11,
-                        tone: TuiTextTone.muted,
-                      )
-                    : null,
-                prefixIcon: Icon(
-                  _typed.isEmpty || _sessionsOnly ? Icons.search : Icons.add,
-                  size: 20,
+      child: LayoutBuilder(
+        builder: (context, box) {
+          // In a window too short for them, the rows under the list scroll in
+          // it instead.
+          final pin = box.maxHeight >= _pinFrom;
+          return Column(
+            mainAxisSize: narrow ? MainAxisSize.max : MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 14, 14, 6),
+                child: TextField(
+                  key: const ValueKey('launcher-field'),
+                  controller: _text,
+                  focusNode: _focus,
+                  autofocus: true,
+                  // A field of one line joins the lines of a paste into one, which
+                  // a terminal would then run.
+                  minLines: 1,
+                  maxLines: 3,
+                  keyboardType: TextInputType.text,
+                  textInputAction: TextInputAction.done,
+                  style: Theme.of(context).textTheme.titleMedium,
+                  decoration: InputDecoration(
+                    hintText:
+                        _listeningHint ??
+                        'Start a new agent or find a session…',
+                    // The panel is its frame, whatever the theme draws round a
+                    // field.
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    filled: false,
+                    isDense: true,
+                    suffix: !narrow && _hasChoice(picked)
+                        ? const TuiText(
+                            'Tab · project',
+                            size: 11,
+                            tone: TuiTextTone.muted,
+                          )
+                        : null,
+                    prefixIcon: Icon(
+                      _typed.isEmpty || _sessionsOnly
+                          ? Icons.search
+                          : Icons.add,
+                      size: 20,
+                    ),
+                  ),
+                  onChanged: _onTyped,
                 ),
               ),
-              onChanged: _onTyped,
-            ),
-          ),
-          // On a phone the bar stays at the foot, over the keyboard.
-          if (narrow)
-            Expanded(child: _list(context, items))
-          else
-            Flexible(child: _list(context, items)),
-          _bar(context, items),
-        ],
+              // On a phone the bar stays at the foot, over the keyboard.
+              if (narrow)
+                Expanded(child: _list(context, items, at, pin: pin))
+              else
+                Flexible(child: _list(context, items, at, pin: pin)),
+              if (pin && items.any(_pinned))
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 4, 10, 0),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final (i, it) in items.indexed)
+                        if (_pinned(it)) _row(i, it, at),
+                    ],
+                  ),
+                ),
+              _bar(context, items),
+            ],
+          );
+        },
       ),
     );
   }
+
+  /// The least height the panel pins rows in.
+  static const _pinFrom = 360.0;
 
   Widget _mentionList() {
     final read = _files[_cwd];
@@ -1327,10 +1615,14 @@ class _AgentLauncherState extends State<AgentLauncher> {
                     icon: Icons.history,
                     label: 'Sessions',
                     overridden: _sessionsOnly,
-                    onTap: () => setState(() {
-                      _sessionsOnly = !_sessionsOnly;
-                      _index = null;
-                    }),
+                    onTap: () {
+                      setState(() {
+                        _sessionsOnly = !_sessionsOnly;
+                        _hand = null;
+                        _settle();
+                      });
+                      _wantCheck();
+                    },
                   ),
                 ],
               ),
@@ -1342,51 +1634,111 @@ class _AgentLauncherState extends State<AgentLauncher> {
             key: const ValueKey('launcher-go'),
             label: 'Go',
             logName: 'Launcher go',
-            onPressed: items.isEmpty || _dictation.busy ? null : () => _run(),
+            onPressed: items.isEmpty || _dictation.busy ? null : _enter,
           ),
         ],
       ),
     );
   }
 
-  Widget _list(BuildContext context, List<_Item> items) {
-    if (items.isEmpty) {
-      return Padding(
-        padding: const EdgeInsets.all(16),
-        child: TuiText(
-          _sessions == null ? 'Looking for sessions…' : 'No match.',
-          tone: TuiTextTone.muted,
-        ),
-      );
-    }
-    final at = _at(items);
+  Widget _row(int i, _Item item, int at) {
+    final narrow = MediaQuery.sizeOf(context).width < 600;
+    final apple = switch (defaultTargetPlatform) {
+      TargetPlatform.macOS || TargetPlatform.iOS => true,
+      _ => false,
+    };
+    return KeyedSubtree(
+      key: _rowKeys[item.id] ??= GlobalKey(),
+      child: _LauncherRow(
+        key: ValueKey('launcher-row-$i'),
+        selected: i == at,
+        item: item,
+        onTap: () => _run(item),
+        shortcut: item.id != 'new' || _typed.isEmpty || narrow
+            ? null
+            : apple
+            ? '⌘Enter'
+            : 'Ctrl+Enter',
+        choice: _rowProject(item.id, picked: i == at),
+      ),
+    );
+  }
+
+  /// The rows that scroll, then what the search has to say: that it is on, that
+  /// it failed, or that there is nothing.
+  Widget _list(
+    BuildContext context,
+    List<_Item> items,
+    int at, {
+    required bool pin,
+  }) {
+    final error = _sessionsOnly ? null : widget.search.state.error;
+    final said = _loading
+        ? null
+        : error != null && _typed.isNotEmpty
+        ? (error.startsWith('Search') ? error : 'Search failed: $error')
+        : (_typed.isNotEmpty || _sessionsOnly) &&
+              items.every((i) => i.id == 'new')
+        ? 'Nothing found.'
+        : null;
     // With nothing typed, a heading parts what starts from what is there.
     final recent = _typed.isNotEmpty || _sessionsOnly
         ? -1
         : items.indexWhere((it) => it.id.contains('-'));
-    return ListView(
-      shrinkWrap: true,
+    return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: 10),
-      children: [
-        for (final (i, it) in items.indexed) ...[
-          if (i == recent)
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (i, it) in items.indexed)
+            if (!_pinned(it)) ...[
+              if (i == recent)
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(12, 8, 12, 4),
+                  child: TuiText(
+                    'Recent agents and sessions',
+                    size: 11,
+                    tone: TuiTextTone.muted,
+                  ),
+                ),
+              _row(i, it, at),
+            ],
+          if (_loading)
             const Padding(
-              padding: EdgeInsets.fromLTRB(12, 8, 12, 4),
-              child: TuiText(
-                'Recent agents and sessions',
-                size: 11,
-                tone: TuiTextTone.muted,
+              key: ValueKey('launcher-searching'),
+              padding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: Row(
+                children: [
+                  TuiSpinner(size: 12),
+                  SizedBox(width: 12),
+                  Flexible(
+                    child: TuiText(
+                      'Searching conversations…',
+                      size: 12,
+                      tone: TuiTextTone.muted,
+                    ),
+                  ),
+                ],
               ),
             ),
-          _LauncherRow(
-            key: ValueKey('launcher-row-$i'),
-            selected: i == at,
-            item: it,
-            onTap: () => _run(i),
-            choice: _rowProject(it.id, picked: i == at),
-          ),
+          if (said != null)
+            Padding(
+              key: const ValueKey('launcher-said'),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              child: TuiText(
+                said,
+                size: 12,
+                tone: TuiTextTone.muted,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          if (!pin)
+            for (final (i, it) in items.indexed)
+              if (_pinned(it)) _row(i, it, at),
         ],
-      ],
+      ),
     );
   }
 }
@@ -1546,11 +1898,15 @@ class _LauncherRow extends StatelessWidget {
     required this.selected,
     required this.item,
     required this.onTap,
+    this.shortcut,
     this.choice,
   });
   final bool selected;
   final _Item item;
   final VoidCallback onTap;
+
+  /// The key that runs it from any row.
+  final String? shortcut;
 
   /// The row's own choice, at its end instead of what it does.
   final Widget? choice;
@@ -1593,11 +1949,29 @@ class _LauncherRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   line(item.title, bold: true),
-                  line(item.detail, color: p.muted, size: 11),
+                  if (item.code)
+                    // Whole, however long: it scrolls past a few lines.
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 72),
+                      child: SingleChildScrollView(
+                        child: TuiText(
+                          item.detail,
+                          code: true,
+                          size: 12,
+                          tone: TuiTextTone.muted,
+                        ),
+                      ),
+                    )
+                  else
+                    line(item.detail, color: p.muted, size: 11),
                 ],
               ),
             ),
             const SizedBox(width: 10),
+            if (shortcut case final shortcut?) ...[
+              TuiText(shortcut, size: 11, tone: TuiTextTone.muted),
+              const SizedBox(width: 10),
+            ],
             if (choice case final choice?)
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 180),

@@ -1617,14 +1617,16 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     final project = _home.projects
         .where((p) => p.id == choice.projectId)
         .firstOrNull;
-    if (project == null) return _newLooseTerminal(window, host);
+    if (project == null) {
+      return _newLooseTerminal(window, host, run: choice.command);
+    }
     _home.showProject(project.id);
     final context = window.navigator.currentContext;
     if (context == null || !context.mounted) return;
     // A Windows host's terminals live in its window: show that.
     final n = _home.connected && !_home.tmux
         ? 1
-        : await _home.newTerminal(context, project);
+        : await _home.newTerminal(context, project, choice.command);
     if (n == null) return;
     await _openAgent(
       window,
@@ -1634,8 +1636,12 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   }
 
   /// A terminal of no project: a tmux session in the host's home, and a tab
-  /// on it.
-  Future<void> _newLooseTerminal(AppWindow window, HostProfile host) async {
+  /// on it, running [run] where one is given.
+  Future<void> _newLooseTerminal(
+    AppWindow window,
+    HostProfile host, {
+    String run = '',
+  }) async {
     final context = window.navigator.currentContext;
     if (context == null || !context.mounted) return;
     if (!await _home.ensureConnected(context)) return;
@@ -1645,7 +1651,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       return;
     }
     if (!context.mounted) return;
-    final terminal = await _home.newLooseTerminal(context);
+    final terminal = await _home.newLooseTerminal(context, run: run);
     if (terminal != null) {
       await _openLooseTerminal(window, host, terminal.session);
     }

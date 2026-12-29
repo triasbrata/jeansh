@@ -56,6 +56,26 @@ void main() {
         ..sort();
 
   group('against a real tmux', skip: real.isEmpty ? 'no tmux here' : null, () {
+    test('a command typed into a terminal runs as written, and the shell '
+        'stays', () async {
+      const name = 'ade_shop__1';
+      expect(await sh(terminalCreateCommand(name, dir.path)), 'ok');
+      // Quotes, `;` and a `;` at the end, which tmux's own parser would eat.
+      for (final (command, file, said) in const [
+        (r'''echo "a; b" '$x' > one;''', 'one', 'a; b \$x\n'),
+        (r'''echo two \; > two''', 'two', 'two ;\n'),
+      ]) {
+        expect(await sh(terminalTypeCommand(name, command)), 'ok');
+        final out = File('${dir.path}/$file');
+        for (var i = 0; i < 100; i++) {
+          if (out.existsSync() && out.lengthSync() > 0) break;
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+        expect(out.readAsStringSync(), said, reason: command);
+      }
+      expect(await sessions(), [name]);
+    });
+
     test('a removed project\'s terminals are of no project, and can be ended; '
         'an archived one\'s stay its own', () async {
       for (final name in [

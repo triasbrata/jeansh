@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../session/duplicate_command.dart' show hasControl;
 import '../session/tmux.dart' show TmuxSession;
 import '../session/tmux_stuck.dart';
 import 'agent_cli.dart' show agentQuote;
@@ -195,6 +196,16 @@ String terminalMoveCommand(String name, String project) {
     ],
   );
 }
+
+/// Types [command] and Enter into session [name], whose shell runs it and
+/// stays. It goes through a tmux buffer as it is: as an argument of
+/// `send-keys` a trailing `;` would be tmux's own.
+String terminalTypeCommand(String name, String command) => _script(
+  r'printf %s "$2" | "$t" load-buffer -b "jeansh-$1" - && '
+  r'"$t" paste-buffer -d -b "jeansh-$1" -t "=$1:" && '
+  r'"$t" send-keys -t "=$1:" Enter && echo ok',
+  [name, command],
+);
 
 /// The commands running in the panes of session [name], a line each.
 String terminalBusyCommand(String name) => _script(
@@ -401,6 +412,18 @@ class AgentTerminals extends ChangeNotifier {
     selected = n;
     _tell();
     return current;
+  }
+
+  /// Runs [command] in [tab]'s shell, which stays open after it; false where
+  /// it was not typed. Only a tmux session takes it.
+  Future<bool> type(TerminalTab tab, String command) async {
+    if (memory || tab.shell.isNotEmpty || hasControl(command)) return false;
+    try {
+      final out = await _run(terminalTypeCommand(tab.session, command));
+      return out.trim().split('\n').last.trim() == 'ok';
+    } catch (_) {
+      return false;
+    }
   }
 
   TerminalTab? _failed(String why) {
