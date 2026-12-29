@@ -41,10 +41,12 @@ State is under `~/.local/state/jeansh/agents/<ws>/<tab>/` (0700): `sock` (unix,
 0600), `log` and `log.1` (event log), `pid` (`daemon claude`), `meta.json`,
 `lock` (the daemon's flock: held = running), `claude.err`, `agent.err`.
 Workspaces: `~/.local/share/jeansh/workspaces/<id>.json` (0600, dir 0700), written
-atomically (tmp + rename) under a lock. Schema v2: `{v:2,id,name,projects:[{id,name,path,tabs:[{id,name,session,model,permission?}]}],updated,by}`.
+atomically (tmp + rename) under a lock. Schema v2: `{v:2,id,name,projects:[{id,name,path,tabs:[{id,name,session,model,permission?}],colour?}],updated,by}`.
 A project `path` is any absolute or `~`-relative folder (no shared parent needed); project ids
 are `[a-z0-9-]{1,64}` and unique, tab ids are unique across the whole workspace. `auto_name` (optional, true) marks a name the app generated, to be replaced once by a title from the agent's first prompt. `permission` (optional) is one of `default`, `acceptEdits`, `plan`, `auto`, `bypassPermissions`,
-the tab's `--permission-mode`; anything else is refused. Agent state
+the tab's `--permission-mode`; anything else is refused. A project's `colour` (optional) is the app's
+own object, at most 256 bytes, kept and given back unread; a `put` whose project has none keeps the
+stored one, since an app from before colours writes none back. Agent state
 stays at `<ws>/<tab>`. `ws put` accepts v2 and the older v1 (`folder` + `tabs`); `ws get` and
 `ws list` always return v2, turning a v1 file into one project whose id and name come from
 the folder's basename (id lowercased, other characters become `-`, `project` if nothing is
