@@ -693,6 +693,44 @@ class AgentWorkspaces extends ChangeNotifier {
     return true;
   }
 
+  /// Puts [tab], closed a moment ago, back into [projectId] at [at], not
+  /// started. False where the project is gone or its id was taken since.
+  Future<bool> restoreTab(
+    String wsId,
+    String projectId,
+    AgentTab tab,
+    int at,
+  ) async {
+    var back = false;
+    final stored = await _mutate(wsId, (w) {
+      final project = w.project(projectId)!;
+      back = !w.allTabs.any((t) => t.id == tab.id);
+      if (!back) return w;
+      final tabs = [...project.tabs];
+      tabs.insert(at.clamp(0, tabs.length), tab);
+      return w.withProject(project.copyWith(tabs: tabs));
+    }, project: projectId);
+    return stored != null && back;
+  }
+
+  /// Drops [tabId], closed from another view, without writing. Nothing is
+  /// picked in its place, so no other agent is started by it.
+  void forget(String wsId, String tabId) {
+    final ws = _workspaces.where((w) => w.id == wsId).firstOrNull;
+    final project = ws?.projectOfTab(tabId);
+    if (ws == null || project == null) return;
+    final left = ws.withProject(
+      project.copyWith(
+        tabs: [
+          for (final t in project.tabs)
+            if (t.id != tabId) t,
+        ],
+      ),
+    );
+    _workspaces = [for (final w in _workspaces) w.id == wsId ? left : w];
+    _changed();
+  }
+
   /// Makes sure the tab's agent runs: a new one, or the saved session
   /// resumed (a no-op where it already runs), in its project's folder. Saves
   /// the session id the first time. Gives the session id.

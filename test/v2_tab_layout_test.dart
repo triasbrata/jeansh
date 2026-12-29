@@ -474,7 +474,6 @@ void main() {
 
     expect(_closeIn('backend'), findsOneWidget);
     expect(_closeIn('Terminal 1'), findsOneWidget);
-    expect(tester.widget<SidebarRow>(_row('backend')).openMark, isTrue);
     // The shell has that row alone, and the sub-agent's view and the other
     // host's terminal have one each at the list's end.
     expect(_row('my box'), findsNothing);
@@ -484,9 +483,12 @@ void main() {
     expect(find.byTooltip('Close my box'), findsNothing);
     expect(find.byTooltip('Close Terminal 1'), findsOneWidget);
 
+    // The row is the agent: its ✕ closes it, and its sub-agents' views.
     await tester.tap(_closeIn('backend'));
     await _settle(tester);
-    expect(rig.sessions.agentTabs.map((t) => t.title), ['sub task']);
+    expect(rig.sessions.agentTabs, isEmpty);
+    expect(_row('backend'), findsNothing);
+    await tester.pump(const Duration(seconds: 7));
     await rig.end(tester);
   });
 

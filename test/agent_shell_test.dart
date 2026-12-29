@@ -377,7 +377,7 @@ void main() {
     await _end(tester);
   });
 
-  testWidgets('removing an agent, a project or a workspace says how many '
+  testWidgets('removing a project or a workspace says how many '
       'running jobs stop with it', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final h = _Harness();
@@ -402,23 +402,6 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await asks(
-      AgentMenuAction.removeAgent,
-      tab: 'media-ui',
-      equals('Its conversation leaves this list. 1 running job will stop.'),
-      keep: 'Cancel',
-    );
-    await asks(
-      AgentMenuAction.removeAgent,
-      tab: 'media-tests',
-      equals('Its conversation leaves this list. 2 running jobs will stop.'),
-      keep: 'Cancel',
-    );
-    await asks(
-      AgentMenuAction.removeAgent,
-      tab: 'media-old',
-      endsWith('every device.'),
-    );
     await asks(
       AgentMenuAction.removeProject,
       allOf(
@@ -1578,7 +1561,7 @@ void main() {
         'Sleep when idle…',
         'Rename…',
         'Reset to automatic name',
-        'Remove agent…',
+        'Close agent',
       ];
       final tops = [for (final l in labels) tester.getTopLeft(item(l)).dy];
       expect(tops, [...tops]..sort());
@@ -1589,10 +1572,11 @@ void main() {
 
       await tester.tap(more);
       await tester.pumpAndSettle();
-      await tester.tap(item('Remove agent…'));
+      h.host.holds['blur/media-ui'] = {'jobs': 1};
+      await tester.tap(item('Close agent'));
       await tester.pumpAndSettle();
-      expect(find.text('Remove ui?'), findsOneWidget);
-      expect(find.text('Remove'), findsOneWidget);
+      expect(find.text('Close ui?'), findsOneWidget);
+      expect(find.textContaining('has 1 job running.'), findsOneWidget);
       await tester.tap(find.text('Keep it'));
       await tester.pumpAndSettle();
       expect(h.ws.selectedTabId, 'media-ui');
@@ -2033,19 +2017,6 @@ void main() {
       expect(starts(h), isEmpty);
       await _end(tester);
       await tester.pumpAndSettle();
-
-      h = _Harness();
-      done = await ask(
-        tester,
-        h,
-        AgentMenuAction.removeAgent,
-        project: 'media',
-        tab: 'media-tests',
-      );
-      expect(find.text('Remove tests?'), findsOneWidget);
-      await confirm(tester, done, 'Remove');
-      expect(h.host.files['blur']!.toString(), isNot(contains('media-tests')));
-      expect(starts(h), isEmpty);
     });
 
     testWidgets("asked about another workspace's first agent, the window "
@@ -2069,13 +2040,13 @@ void main() {
       final done = await ask(
         tester,
         h,
-        AgentMenuAction.removeAgent,
+        AgentMenuAction.renameAgent,
         workspace: 'zeta',
         project: 'z',
         tab: 'z-one',
       );
       expect(h.ws.selectedId, 'zeta');
-      await confirm(tester, done, 'Keep it');
+      await confirm(tester, done, 'Cancel');
       expect(
         h.host.commands.where((c) => c.contains(' start ')),
         everyElement(isNot(contains('z-one'))),
@@ -2097,13 +2068,13 @@ void main() {
         workspace: 'blur',
         project: 'media',
         tab: 'nobody',
-        action: AgentMenuAction.removeAgent,
+        action: AgentMenuAction.renameAgent,
         done: () => done.add(1),
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('That is gone.'), findsOneWidget);
-      expect(find.textContaining('Remove '), findsNothing);
+      expect(find.textContaining('Rename'), findsNothing);
       expect(done, isEmpty);
       await tester.pumpAndSettle(const Duration(seconds: 10));
       await _end(tester);

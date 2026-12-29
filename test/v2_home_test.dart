@@ -190,6 +190,9 @@ class _Box extends ChangeNotifier {
   bool busyFails = false;
   bool noKill = false;
 
+  /// Set to have the question how the agents stand fail, as a host away does.
+  bool noList = false;
+
   /// Set to have a search's commands fail, as a connection gone does.
   bool searchFails = false;
 
@@ -253,6 +256,9 @@ class _Box extends ChangeNotifier {
       return 'ok';
     }
     if (refuses) return 'nonsense';
+    if (noList && command.endsWith(' list') && !command.endsWith('ws list')) {
+      throw StateError('gone');
+    }
     return agent.run(command);
   }
 
@@ -766,9 +772,7 @@ void main() {
       await rig.end(tester);
     });
 
-    testWidgets('marks what is open as a tab, and the one showing', (
-      tester,
-    ) async {
+    testWidgets('the row of the tab showing is selected', (tester) async {
       final rig = await _open(
         tester,
         prefs: _cached(),
@@ -781,8 +785,6 @@ void main() {
         rig.home.connectHost(tester.element(find.byType(V2Shell)), mine),
       );
       await _settle(tester);
-      expect(_widget(tester, 'busy').openMark, isFalse);
-      expect(_widget(tester, 'Terminal 1').openMark, isFalse);
       // The project picked is the one selected, and says it is the default.
       expect(_widget(tester, 'api').selected, isTrue);
       expect(_widget(tester, 'web').selected, isFalse);
@@ -793,34 +795,11 @@ void main() {
         agentTabId: 'api-$tab',
         title: tab,
       );
-      final busy = open('busy');
+      open('busy');
       open('asks');
       await _settle(tester);
-      expect(_widget(tester, 'busy').openMark, isTrue);
       expect(_widget(tester, 'busy').selected, isFalse);
-      expect(_widget(tester, 'asks').openMark, isTrue);
       expect(_widget(tester, 'asks').selected, isTrue);
-      expect(_widget(tester, 'idle').openMark, isFalse);
-      expect(
-        find.descendant(
-          of: _row('busy'),
-          matching: find.bySemanticsLabel(RegExp('open in a tab')),
-        ),
-        findsOneWidget,
-      );
-      // Centred on the two lines, not on the first.
-      final mark = find.descendant(
-        of: _row('busy'),
-        matching: find.byIcon(Icons.tab_outlined),
-      );
-      expect(
-        tester.getCenter(mark).dy,
-        closeTo(tester.getCenter(_row('busy')).dy, 1),
-      );
-      rig.sessions.closeAgent(busy);
-      await _settle(tester);
-      expect(_widget(tester, 'busy').openMark, isFalse);
-
       // A shell attached to a project's terminal is its tab.
       final shell = rig.sessions.create(
         mine,
@@ -829,9 +808,7 @@ void main() {
       );
       rig.sessions.add(shell);
       await _settle(tester);
-      expect(_widget(tester, 'Terminal 2').openMark, isTrue);
       expect(_widget(tester, 'Terminal 2').selected, isTrue);
-      expect(_widget(tester, 'Terminal 1').openMark, isFalse);
       await rig.end(tester);
     });
   });
@@ -2194,8 +2171,8 @@ void main() {
       await rig.end(tester);
     });
 
-    testWidgets("an agent's menu asks the window to rename, rest, reload and "
-        'remove it; a tap still opens it', (tester) async {
+    testWidgets("an agent's menu asks the window to rename, rest and reload "
+        'it; a tap still opens it', (tester) async {
       final rig = await _open(
         tester,
         prefs: _cached(),
@@ -2209,7 +2186,6 @@ void main() {
         ('Rename…', AgentMenuAction.renameAgent),
         ('Reset to automatic name', AgentMenuAction.resetAgentName),
         ('Sleep when idle…', AgentMenuAction.sleepWhenIdle),
-        ('Remove agent…', AgentMenuAction.removeAgent),
       ]) {
         await _menu(tester, 'busy', item);
         final asked = rig.opened.last.focus;
@@ -2228,6 +2204,270 @@ void main() {
       expect(rig.opened.last.focus.action, isNull);
       await rig.end(tester);
     });
+  });
+
+  group("an agent's ✕ closes the agent", () {
+    /// The ids of the api project's tabs as the host has them.
+    List<String> kept(_Rig rig) => [
+      for (final t
+          in rig.box.agent.files['shop']!['projects'][0]['tabs'] as List)
+        (t as Map)['id'] as String,
+    ];
+    Map<String, dynamic> tabOf(_Rig rig, String id) =>
+        (rig.box.agent.files['shop']!['projects'][0]['tabs'] as List)
+            .cast<Map<String, dynamic>>()
+            .firstWhere((t) => t['id'] == id);
+
+    Future<_Rig> shop(
+      WidgetTester tester, {
+      void Function(_Rig rig)? before,
+    }) async {
+      final rig = await _open(
+        tester,
+        prefs: _cached(),
+        before: (rig) {
+          _shop(rig);
+          before?.call(rig);
+        },
+      );
+      await _tap(tester, _in('Reconnect'));
+      return rig;
+    }
+
+    OpenAgentTab view(_Rig rig, String name) => rig.sessions.openAgent(
+      mine,
+      workspaceId: 'shop',
+      agentTabId: 'api-$name',
+      title: name,
+    );
+
+    testWidgets(
+      'open or not, one with nothing to lose closes at once, and Undo puts it '
+      'back where it was, as it was',
+      (tester) async {
+        final rig = await shop(
+          tester,
+          before: (rig) =>
+              rig.box.agent.files['shop']!['projects'][0]['tabs'][2].addAll({
+                'session': 'sid-1',
+                'model': 'opus',
+                'permission': 'plan',
+              }),
+        );
+        final all = kept(rig);
+        final was = {...tabOf(rig, 'api-idle')};
+        view(rig, 'idle');
+        view(rig, 'busy');
+        await _settle(tester);
+        // Running and idle, asleep, exited and never started.
+        for (final name in ['idle', 'asleep', 'gone', 'new']) {
+          shownToasts.clear();
+          await _x(tester, name);
+          expect(find.text('Close agent'), findsNothing, reason: name);
+          expect(_row(name), findsNothing, reason: name);
+          expect(kept(rig), isNot(contains('api-$name')), reason: name);
+          expect(shownToasts, ['Closed $name'], reason: name);
+          await _tap(tester, find.text('Undo'));
+          expect(kept(rig), all, reason: name);
+          expect(_row(name), findsOneWidget, reason: name);
+          await tester.pump(const Duration(seconds: 7));
+          await _settle(tester);
+        }
+        expect(tabOf(rig, 'api-idle'), was);
+        // Its tab went with it.
+        expect(
+          [for (final t in rig.sessions.agentTabs) t.agentTabId],
+          ['api-busy'],
+        );
+        await rig.end(tester);
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.android,
+        TargetPlatform.linux,
+      }),
+    );
+
+    testWidgets('one that would lose something is asked about first, the '
+        'question saying what', (tester) async {
+      const kept_ = 'Closing stops it. Its conversation is kept.';
+      final rig = await shop(
+        tester,
+        before: (rig) => rig.box.agent.holds.addAll({
+          'shop/api-idle': {'turn': false, 'jobs': 2},
+          'shop/api-asleep': {'turn': false, 'next_run': 9},
+          'shop/api-gone': {'turn': false, 'cron': 1},
+          'shop/api-busy': {'turn': true, 'bg': 1, 'cron': 1},
+        }),
+      );
+      for (final (name, says) in const [
+        (
+          'busy',
+          'It is in the middle of a turn, has 1 job running and has a '
+              'schedule.',
+        ),
+        ('asks', 'It is waiting for your answer.'),
+        ('old', 'It may be in the middle of a turn.'),
+        ('idle', 'It has 2 jobs running.'),
+        ('asleep', 'It has a schedule.'),
+        ('gone', 'It has a schedule.'),
+      ]) {
+        await _x(tester, name);
+        expect(find.text('Close $name?'), findsOneWidget, reason: name);
+        expect(find.text('$says $kept_'), findsOneWidget, reason: name);
+        await _tap(tester, find.text('Keep it'));
+        expect(kept(rig), contains('api-$name'), reason: name);
+        expect(
+          rig.box.agent.commands.where((c) => c.contains(' stop ')),
+          isEmpty,
+        );
+      }
+      shownToasts.clear();
+      await _x(tester, 'busy');
+      await _tap(tester, find.text('Close'));
+      expect(_row('busy'), findsNothing);
+      expect(kept(rig), isNot(contains('api-busy')));
+      expect(
+        rig.box.agent.commands.where((c) => c.contains(' stop ')),
+        hasLength(1),
+      );
+      // Said yes to: no message, and nothing to undo.
+      expect(shownToasts, isEmpty);
+      await rig.end(tester);
+    });
+
+    testWidgets('a host that does not say how it stands: said, and the agent '
+        'stays', (tester) async {
+      final rig = await shop(tester);
+      rig.box.noList = true;
+      shownToasts.clear();
+      await _x(tester, 'idle');
+      expect(shownToasts, [
+        'idle cannot be closed now: the host does not answer.',
+      ]);
+      expect(_row('idle'), findsOneWidget);
+      expect(kept(rig), contains('api-idle'));
+      rig.box.noList = false;
+      await rig.end(tester);
+    });
+
+    testWidgets('of two of one name, the ✕ closes its own row’s', (
+      tester,
+    ) async {
+      final rig = await shop(
+        tester,
+        before: (rig) =>
+            rig.box.agent.files['shop']!['projects'][0]['tabs'][4]['name'] =
+                'idle',
+      );
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(tester.getCenter(_row('idle').last));
+      await tester.pump();
+      await _tap(
+        tester,
+        find.descendant(
+          of: _row('idle').last,
+          matching: find.byTooltip('Close idle'),
+        ),
+      );
+      await mouse.removePointer();
+      expect(kept(rig), contains('api-idle'));
+      expect(kept(rig), isNot(contains('api-asleep')));
+      await tester.pump(const Duration(seconds: 7));
+      await rig.end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('closing the one on show shows the next row', (tester) async {
+      final rig = await shop(tester);
+      view(rig, 'busy');
+      view(rig, 'idle');
+      await _settle(tester);
+      await _x(tester, 'idle');
+      expect(rig.opened.last.focus.tab, 'api-old');
+      expect(
+        [for (final t in rig.sessions.agentTabs) t.agentTabId],
+        ['api-busy'],
+      );
+      // Not on show, nothing moves.
+      rig.opened.clear();
+      await _x(tester, 'asleep');
+      expect(rig.opened, isEmpty);
+      await tester.pump(const Duration(seconds: 7));
+      await rig.end(tester);
+    });
+
+    testWidgets("its menu says Close agent, and its view's Close view", (
+      tester,
+    ) async {
+      // The sidebar lists the tabs, so a row carries its view's menu.
+      tabLayout.value = TabLayout.vertical;
+      addTearDown(() => tabLayout.value = TabLayout.horizontal);
+      final rig = await shop(tester);
+      view(rig, 'busy');
+      view(rig, 'idle');
+      await _settle(tester);
+      await tester.tapAt(
+        tester.getCenter(_row('idle')),
+        buttons: kSecondaryButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await _settle(tester);
+      expect(find.text('Remove agent…'), findsNothing);
+      expect(find.text('Close tab'), findsNothing);
+      expect(
+        tester.getTopLeft(find.text('Close view')).dy,
+        lessThan(tester.getTopLeft(find.text('Close agent')).dy),
+      );
+      await _tap(tester, find.text('Close view'));
+      expect(
+        [for (final t in rig.sessions.agentTabs) t.agentTabId],
+        ['api-busy'],
+      );
+      expect(kept(rig), contains('api-idle'));
+      // None to close where there is no view.
+      await _menu(tester, 'idle', 'Close agent');
+      expect(kept(rig), isNot(contains('api-idle')));
+      await tester.pump(const Duration(seconds: 7));
+      await rig.end(tester);
+    });
+
+    testWidgets("on a phone every agent's row has its ✕", (tester) async {
+      final rig = await shop(tester);
+      tester.view.physicalSize = const Size(400, 800);
+      await _settle(tester);
+      await _tap(tester, _named('Home mode'));
+      for (final name in ['busy', 'asks', 'idle', 'old']) {
+        expect(
+          find.descendant(
+            of: _row(name),
+            matching: find.byTooltip('Close $name'),
+          ),
+          findsOneWidget,
+          reason: name,
+        );
+      }
+      await _x(tester, 'idle');
+      expect(_row('idle'), findsNothing);
+      expect(kept(rig), isNot(contains('api-idle')));
+      await tester.pump(const Duration(seconds: 7));
+      await rig.end(tester);
+    });
+
+    for (final layout in TabLayout.values) {
+      testWidgets("the row's ✕ closes the agent and its view, the tabs "
+          '${layout.name}', (tester) async {
+        tabLayout.value = layout;
+        addTearDown(() => tabLayout.value = TabLayout.horizontal);
+        final rig = await shop(tester);
+        view(rig, 'idle');
+        await _settle(tester);
+        await _x(tester, 'idle');
+        expect(rig.sessions.agentTabs, isEmpty);
+        expect(kept(rig), isNot(contains('api-idle')));
+        await tester.pump(const Duration(seconds: 7));
+        await rig.end(tester);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+    }
   });
 
   group('what the host keeps for every device', () {

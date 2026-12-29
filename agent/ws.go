@@ -353,6 +353,11 @@ func wsPut(id, ifUpdated string, ifSet bool) int {
 	if err := removeDBAgents(id, gone); err != nil {
 		return fail(1, "ws put: %v", err)
 	}
+	if had {
+		if err := noteClosed(old, d); err != nil {
+			return fail(1, "ws put: %v", err)
+		}
+	}
 	os.Stdout.Write(b)
 	fmt.Println()
 	return 0

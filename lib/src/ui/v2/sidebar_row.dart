@@ -92,7 +92,6 @@ class SidebarRow extends StatelessWidget {
     this.touch = false,
     this.tree,
     this.git,
-    this.openMark = false,
     this.chevronAtEnd = false,
     this.byAgent = false,
   });
@@ -188,14 +187,9 @@ class SidebarRow extends StatelessWidget {
   /// Null where git says nothing of the row.
   final SidebarGit? git;
 
-  /// What the row names is open as a tab: a small mark at the right edge.
-  final bool openMark;
-
   /// The chevron ends the row, its icon keeping the left edge in line with the
   /// rows about it.
   final bool chevronAtEnd;
-
-  static const openMarkIcon = Icons.tab_outlined;
 
   /// The agent on screen changed what the row names: a small mark at the
   /// right edge.
@@ -418,15 +412,6 @@ class SidebarRow extends StatelessWidget {
 
     // What ends the row.
     final end = <Widget>[
-      if (openMark) ...[
-        const SizedBox(width: 6),
-        Icon(
-          openMarkIcon,
-          size: 12,
-          color: p.dim,
-          semanticLabel: 'open in a tab',
-        ),
-      ],
       if (byAgent) ...[
         const SizedBox(width: 6),
         Tooltip(
@@ -486,64 +471,56 @@ class SidebarRow extends StatelessWidget {
                 8,
                 subtitle == null ? 0 : 4,
               ),
-              // A row with the open mark has its end centred on its height,
-              // whatever the rest is aligned to.
-              child: _ending(
-                openMark ? end : const [],
-                Row(
-                  crossAxisAlignment: subtitle == null
-                      ? CrossAxisAlignment.center
-                      : CrossAxisAlignment.start,
-                  children: [
-                    if (lead != null && onChevron != null && !chevronAtEnd)
-                      toggle!
-                    else if (lead != null && !chevronAtEnd) ...[
-                      lead,
-                      const SizedBox(width: 4),
-                    ],
-                    if (leading != null) ...[
-                      leading!,
-                      const SizedBox(width: 7),
-                    ],
-                    if (icon != null) ...[
-                      Padding(
-                        padding: EdgeInsets.only(top: subtitle == null ? 0 : 2),
-                        child: Icon(
-                          icon,
-                          size: 15,
-                          color:
-                              iconColor ??
-                              switch (colour) {
-                                final picked? => tuiProjectInk(context, picked),
-                                null => null,
-                              } ??
-                              switch (tree) {
-                                SidebarTree.folder => p.accent,
-                                SidebarTree.file => p.muted,
-                                null =>
-                                  gitInk ??
-                                      (!selected
-                                          ? p.dim
-                                          : neutral
-                                          ? p.text
-                                          : p.accent),
-                              },
-                        ),
-                      ),
-                      const SizedBox(width: 7),
-                    ],
-                    Expanded(child: body),
-                    if (beforeMark != null) ...[
-                      const SizedBox(width: 6),
-                      beforeMark!,
-                    ],
-                    if (active && hoverActions != null) ...[
-                      const SizedBox(width: 6),
-                      hoverActions!,
-                    ],
-                    if (!openMark) ...end,
+              child: Row(
+                crossAxisAlignment: subtitle == null
+                    ? CrossAxisAlignment.center
+                    : CrossAxisAlignment.start,
+                children: [
+                  if (lead != null && onChevron != null && !chevronAtEnd)
+                    toggle!
+                  else if (lead != null && !chevronAtEnd) ...[
+                    lead,
+                    const SizedBox(width: 4),
                   ],
-                ),
+                  if (leading != null) ...[leading!, const SizedBox(width: 7)],
+                  if (icon != null) ...[
+                    Padding(
+                      padding: EdgeInsets.only(top: subtitle == null ? 0 : 2),
+                      child: Icon(
+                        icon,
+                        size: 15,
+                        color:
+                            iconColor ??
+                            switch (colour) {
+                              final picked? => tuiProjectInk(context, picked),
+                              null => null,
+                            } ??
+                            switch (tree) {
+                              SidebarTree.folder => p.accent,
+                              SidebarTree.file => p.muted,
+                              null =>
+                                gitInk ??
+                                    (!selected
+                                        ? p.dim
+                                        : neutral
+                                        ? p.text
+                                        : p.accent),
+                            },
+                      ),
+                    ),
+                    const SizedBox(width: 7),
+                  ],
+                  Expanded(child: body),
+                  if (beforeMark != null) ...[
+                    const SizedBox(width: 6),
+                    beforeMark!,
+                  ],
+                  if (active && hoverActions != null) ...[
+                    const SizedBox(width: 6),
+                    hoverActions!,
+                  ],
+                  ...end,
+                ],
               ),
             ),
           ),
@@ -605,16 +582,6 @@ class SidebarLines extends StatelessWidget {
     );
   }
 }
-
-/// [row] with [end] after it, centred on its height.
-Widget _ending(List<Widget> end, Widget row) => end.isEmpty
-    ? row
-    : Row(
-        children: [
-          Expanded(child: row),
-          ...end,
-        ],
-      );
 
 /// Whether the pointer or the keyboard's focus is on what [builder] draws, or
 /// a screen reader is reading it, which has neither.

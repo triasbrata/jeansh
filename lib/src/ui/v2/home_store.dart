@@ -20,6 +20,7 @@ import '../../notifications/agent_notices.dart';
 import '../../session/local_transport.dart' show isLocalHostId, localHostId;
 import '../../session/session_manager.dart';
 import '../agent/agent_dialogs.dart';
+import '../agent/close_agent.dart' as closing;
 import '../agent/agent_shell.dart' show agentDeviceName;
 import '../chat_page.dart' show FolderPicker;
 import '../connect_sheet.dart';
@@ -1399,6 +1400,22 @@ class HomeStore extends ChangeNotifier {
     for (final list in [...live.terminals.values]) {
       await list.refresh();
     }
+  }
+
+  /// Closes the agent [tab] of the workspace on show, as the agent window
+  /// does; false where it was not closed.
+  Future<bool> closeAgent(BuildContext context, AgentTab tab) async {
+    final live = _here;
+    final ws = workspace?.id;
+    if (live == null || ws == null) return false;
+    return closing.closeAgent(
+      context,
+      live.model,
+      hostId: live.host.id,
+      workspace: ws,
+      tab: tab,
+      undone: () => unawaited(refresh()),
+    );
   }
 
   /// Asks for a name for [terminal], one of no project, and gives it to its
