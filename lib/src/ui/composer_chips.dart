@@ -11,6 +11,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../chat/claude_chat.dart';
+import '../platform.dart';
 import 'tui.dart';
 
 /// Below this width the pickers and the details are bottom sheets.
@@ -196,6 +197,8 @@ Future<T?> showComposerPopup<T>(
   double width = 380,
   // A card over [anchor] on a phone too, not a sheet.
   bool card = false,
+  // A menu's rows ([TuiMenuList]): the design's menu panel, edge to edge.
+  bool menu = false,
   // For a button at the left: the popup's left edge on its own.
   bool fromLeft = false,
   // Under [anchor] where there is more room there than over it, for a button
@@ -208,7 +211,9 @@ Future<T?> showComposerPopup<T>(
       context,
       builder: (ctx) => Flexible(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+          padding: menu
+              ? const EdgeInsets.fromLTRB(0, 4, 0, 12)
+              : const EdgeInsets.fromLTRB(16, 4, 16, 16),
           child: builder(ctx, ([value]) => Navigator.pop(ctx, value)),
         ),
       ),
@@ -219,8 +224,9 @@ Future<T?> showComposerPopup<T>(
   final right = top.dx + box.size.width;
   final foot = top.dy + box.size.height;
   final under = flip && screen.height - foot > top.dy;
-  // A card keeps under the status bar with the keyboard up.
-  final tallest = card
+  // A card keeps under the status bar with the keyboard up, and so does a
+  // menu, which then scrolls in a short window.
+  final tallest = card || menu && !flip
       ? math.max(80.0, top.dy - 6 - MediaQuery.paddingOf(context).top)
       : flip
       ? (under ? screen.height - foot : top.dy) - 14
@@ -252,17 +258,31 @@ Future<T?> showComposerPopup<T>(
             width: w,
             child: ConstrainedBox(
               constraints: BoxConstraints(maxHeight: tallest),
-              child: Material(
-                color: p.panel,
-                shape: RoundedRectangleBorder(
-                  side: BorderSide(color: p.border),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(14),
-                  child: builder(ctx, ([value]) => Navigator.pop(ctx, value)),
-                ),
-              ),
+              child: menu
+                  ? TuiRaised(
+                      radius: TermulInputs.radius,
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: builder(
+                          ctx,
+                          ([value]) => Navigator.pop(ctx, value),
+                        ),
+                      ),
+                    )
+                  : Material(
+                      color: p.panel,
+                      shape: RoundedRectangleBorder(
+                        side: BorderSide(color: p.border),
+                        borderRadius: TermulInputs.rowRadius,
+                      ),
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.all(14),
+                        child: builder(
+                          ctx,
+                          ([value]) => Navigator.pop(ctx, value),
+                        ),
+                      ),
+                    ),
             ),
           ),
         ],
@@ -271,127 +291,30 @@ Future<T?> showComposerPopup<T>(
   );
 }
 
-/// One row of a picker: label, optional badge, a line under it, a check.
-class ComposerChoice<T> {
-  const ComposerChoice({
-    required this.id,
-    required this.value,
-    required this.label,
-    required this.line,
-    this.badge,
-    this.icon,
-    this.danger = false,
-    this.checked = false,
-    this.badgeWarn = false,
-  });
-
-  /// A fixed word for a finder and a log, never the label.
-  final String id;
-  final T value;
-  final String label;
-  final String line;
-  final String? badge;
-  final bool badgeWarn;
-  final IconData? icon;
-  final bool danger;
-  final bool checked;
-}
-
-/// Opens a picker of [choices] over [anchor] and gives back the pick.
-Future<T?> showComposerPicker<T>(
+/// Opens a menu of [entries] over [anchor], or as a sheet on a phone, and
+/// gives back the pick.
+Future<T?> showComposerMenu<T>(
   BuildContext context, {
   required BuildContext anchor,
-  required String title,
-  required List<ComposerChoice<T>> choices,
+  required List<TuiMenuEntry<T>> entries,
   String? footer,
+  double width = 300,
+  bool flip = false,
+  bool fromLeft = false,
 }) => showComposerPopup<T>(
   context,
   anchor: anchor,
-  width: 380,
-  builder: (ctx, close) => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      ..._choiceList(ctx, title, choices, close),
-      if (footer != null)
-        Padding(
-          padding: const EdgeInsets.only(top: 8, left: 10),
-          child: TuiText(footer, size: 11, tone: TuiTextTone.dim),
-        ),
-    ],
-  ),
+  width: width,
+  flip: flip,
+  fromLeft: fromLeft,
+  menu: true,
+  builder: (ctx, close) =>
+      TuiMenuList<T>(entries: entries, footer: footer, onPick: close),
 );
 
-/// A picker's heading and its rows.
-List<Widget> _choiceList<T>(
-  BuildContext context,
-  String title,
-  List<ComposerChoice<T>> choices,
-  void Function(T value) close,
-) {
-  final p = TermulThemeData.of(context).palette;
-  return [
-    Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: TuiText(title.toUpperCase(), size: 10, tone: TuiTextTone.dim),
-    ),
-    for (final c in choices)
-      Semantics(
-        container: true,
-        button: true,
-        selected: c.checked,
-        label: '${c.label}. ${c.line}',
-        excludeSemantics: true,
-        child: InkWell(
-          key: ValueKey('choice-${c.id}'),
-          hoverColor: p.selection,
-          onTap: () => close(c.value),
-          child: Container(
-            color: c.checked ? p.selection : null,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-            child: Row(
-              children: [
-                if (c.icon != null) ...[
-                  Icon(c.icon, size: 16, color: c.danger ? p.red : p.dim),
-                  const SizedBox(width: 10),
-                ],
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Flexible(
-                            child: TuiText(
-                              c.label,
-                              size: 13,
-                              tone: c.danger
-                                  ? TuiTextTone.red
-                                  : TuiTextTone.normal,
-                            ),
-                          ),
-                          if (c.badge != null) ...[
-                            const SizedBox(width: 8),
-                            TuiBadge(label: c.badge!),
-                          ],
-                        ],
-                      ),
-                      TuiText(c.line, size: 11, tone: TuiTextTone.dim),
-                    ],
-                  ),
-                ),
-                if (c.checked) Icon(Icons.check, size: 16, color: p.accent),
-              ],
-            ),
-          ),
-        ),
-      ),
-  ];
-}
-
-/// The model chip's one menu: the models, then the efforts in a row. Gives
-/// back what was picked, `effort` saying which of the two lists it is from, or
-/// null when closed with nothing picked. [efforts] false leaves the row out.
+/// The model chip's one menu: the models, then the efforts. Gives back what
+/// was picked, `effort` saying which of the two lists it is from, or null when
+/// closed with nothing picked. [efforts] false leaves the efforts out.
 Future<(bool effort, String value)?> showModelEffortMenu(
   BuildContext context, {
   required BuildContext anchor,
@@ -399,58 +322,26 @@ Future<(bool effort, String value)?> showModelEffortMenu(
   bool efforts = true,
   String? footer,
   bool flip = false,
-}) => showComposerPopup<(bool effort, String value)>(
+}) => showComposerMenu<(bool effort, String value)>(
   context,
   anchor: anchor,
+  width: 264,
   flip: flip,
-  builder: (ctx, close) => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      ..._choiceList<String>(
-        ctx,
-        'Model',
-        InfoChip._agentModelChoices(info),
-        (alias) => close((false, alias)),
+  footer: footer,
+  entries: [
+    const TuiMenuHeader('Model'),
+    ...InfoChip._agentModels(info, (alias) => (false, alias)),
+    if (efforts) ...[
+      const TuiMenuDivider(),
+      const TuiMenuHeader('Effort'),
+      ...InfoChip._efforts(
+        info,
+        (level) => (true, level),
+        withDefault: true,
+        key: 'effort',
       ),
-      if (efforts) ...[
-        const Padding(
-          padding: EdgeInsets.only(top: 12, bottom: 8),
-          child: TuiText('EFFORT', size: 10, tone: TuiTextTone.dim),
-        ),
-        SegmentedButton<String>(
-          key: const ValueKey('effort-row'),
-          showSelectedIcon: false,
-          expandedInsets: EdgeInsets.zero,
-          style: const ButtonStyle(
-            visualDensity: VisualDensity.compact,
-            padding: WidgetStatePropertyAll(EdgeInsets.zero),
-          ),
-          segments: [
-            for (final c in InfoChip._effortChoices(info, withDefault: true))
-              ButtonSegment(
-                value: c.value,
-                tooltip: [c.line, ?c.badge].join(' · '),
-                label: Text(
-                  c.label,
-                  key: ValueKey('effort-${c.id}'),
-                  maxLines: 1,
-                  softWrap: false,
-                  style: const TextStyle(fontSize: 11),
-                ),
-              ),
-          ],
-          selected: {info.effort ?? ChatEffort.defaultLabel},
-          onSelectionChanged: (levels) => close((true, levels.single)),
-        ),
-      ],
-      if (footer != null)
-        Padding(
-          padding: const EdgeInsets.only(top: 8, left: 10),
-          child: TuiText(footer, size: 11, tone: TuiTextTone.dim),
-        ),
     ],
-  ),
+  ],
 );
 
 /// The icon of a mode.
@@ -499,7 +390,17 @@ Future<bool> confirmBypass(BuildContext context, {required bool restarts}) =>
       confirmLabel: 'Turn on Bypass',
     );
 
-/// The mode chip: icon, short name, a chevron. A click opens the picker.
+/// The spot of colour before a mode's name, from the theme's status colours.
+Color modeColour(TermulPalette p, ChatPermission mode) => switch (mode) {
+  ChatPermission.manual => p.yellow,
+  ChatPermission.acceptEdits => p.accent,
+  ChatPermission.plan => p.blue,
+  ChatPermission.auto => p.green,
+  ChatPermission.bypass => p.red,
+};
+
+/// The mode chip: a spot of colour, short name, a chevron. A click opens the
+/// picker. Where there is no room for the name, the mode's icon alone.
 class ModeChip extends StatelessWidget {
   const ModeChip({
     super.key,
@@ -507,105 +408,80 @@ class ModeChip extends StatelessWidget {
     required this.onPick,
     this.enabled = true,
     this.disabledHint,
-    this.radius = 4,
     this.compact = false,
+    this.box,
   });
 
   /// A narrow column: the icon alone.
   final bool compact;
-  final double radius;
   final ChatPermission mode;
   final ValueChanged<ChatPermission> onPick;
   final bool enabled;
   final String? disabledHint;
 
+  /// The message box, which the keys go back to when the menu closes.
+  final FocusNode? box;
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final danger = mode == ChatPermission.bypass;
-    final color = danger ? p.red : p.text;
     final showLabel =
         !compact &&
         (composerPhoneModeLabel ||
             MediaQuery.sizeOf(context).width >= composerSheetBelow);
-    return Builder(
-      builder: (chipContext) => TuiTooltip(
-        // The name is said here where the chip shows only its icon.
-        message: enabled
-            ? (showLabel
-                  ? 'Shift+Tab to change'
-                  : '${mode.label} · Shift+Tab to change')
-            : (showLabel ? '' : '${mode.label}. ') + (disabledHint ?? ''),
-        excludeFromSemantics: true,
-        child: Semantics(
-          container: true,
-          button: enabled,
-          label: 'Mode ${mode.label}',
-          excludeSemantics: true,
-          child: InkWell(
-            key: const ValueKey('mode-chip'),
-            hoverColor: p.selection,
-            onTap: enabled
-                ? () async {
-                    final picked = await showComposerPicker<ChatPermission>(
-                      context,
-                      anchor: chipContext,
-                      title: 'Mode',
-                      footer: 'Shift+Tab cycles modes · Bypass asks to confirm',
-                      choices: [
-                        for (final m in composerModes)
-                          ComposerChoice(
-                            id: m.name,
-                            value: m,
-                            label: m.label,
-                            line: m.line,
-                            icon: modeIcon(m),
-                            danger: m == ChatPermission.bypass,
-                            checked: m == mode,
-                            badge: m == ChatPermission.manual
-                                ? 'default'
-                                : null,
-                          ),
-                      ],
-                    );
-                    if (picked != null) onPick(picked);
-                  }
-                : null,
-            child: Container(
-              constraints: const BoxConstraints(minHeight: 32),
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              decoration: BoxDecoration(
-                border: Border.all(color: danger ? p.red : p.border),
-                borderRadius: BorderRadius.circular(radius),
-              ),
-              // Scaled down, not cut, where the row is short of room.
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(modeIcon(mode), size: 14, color: color),
-                    if (showLabel) ...[
-                      const SizedBox(width: 6),
-                      TuiText(
-                        mode.label,
-                        size: 12,
-                        tone: danger ? TuiTextTone.red : TuiTextTone.normal,
-                      ),
-                    ],
-                    if (enabled) ...[
-                      const SizedBox(width: 4),
-                      Icon(Icons.expand_more, size: 14, color: p.dim),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
+    return TuiChip(
+      tapKey: const ValueKey('mode-chip'),
+      // The name is said here where the chip shows only its icon.
+      tip: enabled
+          ? (showLabel
+                ? 'Shift+Tab to change'
+                : '${mode.label} · Shift+Tab to change')
+          : (showLabel ? '' : '${mode.label}. ') + (disabledHint ?? ''),
+      label: 'Mode ${mode.label}',
+      dot: showLabel ? modeColour(p, mode) : null,
+      icon: showLabel ? null : modeIcon(mode),
+      words: [if (showLabel) mode.label],
+      ink: danger ? p.red : null,
+      chevron: enabled,
+      onTap: enabled ? (anchor) => _pick(context, anchor) : null,
     );
   }
+
+  Future<void> _pick(BuildContext context, BuildContext anchor) async {
+    final picked = await showComposerMenu<ChatPermission>(
+      context,
+      anchor: anchor,
+      footer: 'Shift+Tab cycles modes · Bypass asks to confirm',
+      entries: [const TuiMenuHeader('Mode'), ...modeEntries(mode, (m) => m)],
+    );
+    _refocus(box);
+    if (picked != null) onPick(picked);
+  }
+}
+
+/// The rows of the modes, [current] ticked.
+List<TuiMenuItem<T>> modeEntries<T>(
+  ChatPermission current,
+  T Function(ChatPermission mode) value,
+) => [
+  for (final m in composerModes)
+    TuiMenuItem(
+      key: ValueKey('choice-${m.name}'),
+      value: value(m),
+      label: m.label,
+      line: m.line,
+      leading: Icon(modeIcon(m)),
+      danger: m == ChatPermission.bypass,
+      checked: m == current,
+      badge: m == ChatPermission.manual ? 'default' : null,
+    ),
+];
+
+/// Gives the keys back to the message [box] after a menu. Not under a finger,
+/// where that would raise the keyboard; a box that had them keeps them there.
+void _refocus(FocusNode? box) {
+  if (isDesktop && box?.context != null) box!.requestFocus();
 }
 
 /// Agent mode's two halves of the info chip: the model chip, which picks the
@@ -623,13 +499,15 @@ class InfoChip extends StatelessWidget {
     this.onCompact,
     this.onOpen,
     this.part,
-    this.radius = 4,
     this.compact = false,
+    this.box,
   });
 
   /// A narrow column: the model's family alone.
   final bool compact;
-  final double radius;
+
+  /// The message box, which the keys go back to when a menu closes.
+  final FocusNode? box;
 
   /// Redraws the chip and the popover it opens as the session reports.
   final Listenable listenable;
@@ -682,89 +560,63 @@ class InfoChip extends StatelessWidget {
       if (i.contextRecounting) 'context compacted, counted at the next reply',
       if (limit != null) 'limit ${limit.round()}%',
     ].join(' · ');
-    Widget button({
-      required Key key,
-      required String label,
-      required String tip,
-      required void Function(BuildContext anchor)? onTap,
-      required List<Widget> children,
-      bool framed = true,
-    }) => Builder(
+    if (part == InfoChipPart.model) {
+      return TuiChip(
+        tapKey: const ValueKey('model-chip'),
+        label: 'Model ${[?model, ?effort].join(', ')}',
+        tip: canPick
+            ? i.shownId ?? 'Model'
+            : i.pickHint ?? 'Not attached to the agent.',
+        words: [name, ?effort],
+        chevron: canPick,
+        onTap: canPick
+            ? (anchor) async {
+                await _pickModelAndEffort(context, anchor);
+                _refocus(box);
+              }
+            : null,
+      );
+    }
+    // The ring sits in the context strip, bare.
+    return Builder(
       builder: (anchor) => TuiTooltip(
-        message: tip,
+        message: _ringTip(i),
         excludeFromSemantics: true,
         child: Semantics(
           container: true,
-          button: onTap != null,
-          label: label,
+          button: true,
+          label:
+              'Session: ${context_.isEmpty ? 'no figures yet' : context_}. '
+              'Details',
           excludeSemantics: true,
           child: InkWell(
-            key: key,
+            key: const ValueKey('info-chip'),
             hoverColor: p.selection,
-            onTap: onTap == null ? null : () => onTap(anchor),
+            borderRadius: TermulButtons.radius,
+            onTap: () => _open(context, anchor),
             child: Container(
               constraints: const BoxConstraints(minHeight: 32, minWidth: 32),
               padding: const EdgeInsets.symmetric(horizontal: 8),
-              decoration: BoxDecoration(
-                border: framed ? Border.all(color: p.border) : null,
-                borderRadius: BorderRadius.circular(radius),
-              ),
               child: FittedBox(
                 fit: BoxFit.scaleDown,
-                child: Row(mainAxisSize: MainAxisSize.min, children: children),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ContextGauge(
+                      fraction: fraction ?? 0,
+                      warn: fraction != null && fraction >= splitWarnFraction,
+                    ),
+                    if (dot != null) ...[
+                      const SizedBox(width: 6),
+                      TuiDot(key: const ValueKey('limit-dot'), color: dot),
+                    ],
+                  ],
+                ),
               ),
             ),
           ),
         ),
       ),
-    );
-    if (part == InfoChipPart.model) {
-      return button(
-        key: const ValueKey('model-chip'),
-        label: 'Model ${[?model, ?effort].join(', ')}',
-        tip: canPick
-            ? i.shownId ?? 'Model'
-            : i.pickHint ?? 'Not attached to the agent.',
-        onTap: canPick
-            ? (anchor) => _pickModelAndEffort(context, anchor)
-            : null,
-        children: [
-          TuiText(name, size: 12),
-          if (effort != null) ...[
-            _sep(p),
-            TuiText(effort, size: 12, tone: TuiTextTone.dim),
-          ],
-          if (canPick) ...[
-            const SizedBox(width: 4),
-            Icon(Icons.expand_more, size: 14, color: p.dim),
-          ],
-        ],
-      );
-    }
-    // The ring sits in the context strip, bare.
-    return button(
-      framed: false,
-      key: const ValueKey('info-chip'),
-      label:
-          'Session: ${context_.isEmpty ? 'no figures yet' : context_}. '
-          'Details',
-      tip: _ringTip(i),
-      onTap: (anchor) => _open(context, anchor),
-      children: [
-        ContextGauge(
-          fraction: fraction ?? 0,
-          warn: fraction != null && fraction >= splitWarnFraction,
-        ),
-        if (dot != null) ...[
-          const SizedBox(width: 6),
-          Container(
-            key: const ValueKey('limit-dot'),
-            width: 7,
-            height: 7,
-            decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
-          ),
-        ],
-      ],
     );
   }
 
@@ -808,79 +660,38 @@ class InfoChip extends StatelessWidget {
       if (percent != null) 'context $percent% used',
       if (limit != null) 'limit ${limit.round()}%',
     ].join(' · ');
-    return Builder(
-      builder: (chipContext) => TuiTooltip(
-        message: tooltip.isEmpty ? 'Session details' : tooltip,
-        excludeFromSemantics: true,
-        child: Semantics(
-          container: true,
-          button: true,
-          label: 'Session: $label. Details',
-          hint: i.pickHint,
-          excludeSemantics: true,
-          child: InkWell(
-            key: const ValueKey('info-chip'),
-            hoverColor: p.selection,
-            onTap: () => _open(context, chipContext),
-            child: Container(
-              constraints: const BoxConstraints(minHeight: 32),
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              decoration: BoxDecoration(
-                border: Border.all(color: p.border),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (empty)
-                      TuiText('Session', size: 12, tone: TuiTextTone.dim),
-                    for (var n = 0; n < parts.length; n++) ...[
-                      if (n > 0) _sep(p),
-                      TuiText(
-                        parts[n],
-                        size: 12,
-                        tone: n == 0 ? TuiTextTone.normal : TuiTextTone.dim,
-                      ),
-                    ],
-                    if (fraction != null || i.contextRecounting) ...[
-                      if (parts.isNotEmpty) _sep(p),
-                      // After a compaction the ring is empty until the next
-                      // reply says what the context holds.
-                      ContextGauge(fraction: fraction ?? 0, warn: warn),
-                      if (percent != null) ...[
-                        const SizedBox(width: 4),
-                        TuiText(
-                          '$percent%',
-                          size: 12,
-                          tone: warn ? TuiTextTone.yellow : TuiTextTone.dim,
-                        ),
-                      ],
-                    ],
-                    if (dot != null) ...[
-                      const SizedBox(width: 6),
-                      Container(
-                        key: const ValueKey('limit-dot'),
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          color: dot,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
+    return TuiChip(
+      tapKey: const ValueKey('info-chip'),
+      tip: tooltip.isEmpty ? 'Session details' : tooltip,
+      label: 'Session: $label. Details',
+      hint: i.pickHint,
+      words: empty ? const ['Session'] : parts,
+      ink: empty ? p.dim : null,
+      trailing: [
+        if (fraction != null || i.contextRecounting) ...[
+          if (parts.isNotEmpty) _sep(),
+          // After a compaction the ring is empty until the next reply says
+          // what the context holds.
+          ContextGauge(fraction: fraction ?? 0, warn: warn),
+          if (percent != null) ...[
+            const SizedBox(width: 4),
+            TuiText(
+              '$percent%',
+              size: 12,
+              tone: warn ? TuiTextTone.yellow : TuiTextTone.dim,
             ),
-          ),
-        ),
-      ),
+          ],
+        ],
+        if (dot != null) ...[
+          const SizedBox(width: 6),
+          TuiDot(key: const ValueKey('limit-dot'), color: dot),
+        ],
+      ],
+      onTap: (anchor) => _open(context, anchor),
     );
   }
 
-  Widget _sep(dynamic p) => const Padding(
+  Widget _sep() => const Padding(
     padding: EdgeInsets.symmetric(horizontal: 3),
     child: TuiText('·', size: 12, tone: TuiTextTone.dim),
   );
@@ -915,6 +726,7 @@ class InfoChip extends StatelessWidget {
       case 'effort':
         await _pickEffort(context, anchor);
     }
+    _refocus(box);
   }
 
   /// The ring's words: how full, how many tokens, and where the rest is.
@@ -934,7 +746,7 @@ class InfoChip extends StatelessWidget {
     ].join('\n');
   }
 
-  /// Agent mode's one menu: the models, then the efforts in a row.
+  /// Agent mode's one menu: the models, then the efforts.
   Future<void> _pickModelAndEffort(
     BuildContext context,
     BuildContext anchor,
@@ -953,7 +765,10 @@ class InfoChip extends StatelessWidget {
   }
 
   /// Agent mode's models, with Default: no model of this app's choosing.
-  static List<ComposerChoice<String>> _agentModelChoices(ComposerInfo i) {
+  static List<TuiMenuItem<T>> _agentModels<T>(
+    ComposerInfo i,
+    T Function(String alias) value,
+  ) {
     const lines = {
       ChatModel.defaultAlias: 'What your account uses',
       'opus': 'Deep work',
@@ -964,22 +779,38 @@ class InfoChip extends StatelessWidget {
     final current = _currentModel(i);
     return [
       for (final m in ChatModel.choices)
-        ComposerChoice(
-          id: m.alias,
-          value: m.alias,
+        _model(
+          i,
+          m.alias,
+          value(m.alias),
           // The version is known only for the model in use.
-          label:
-              m.alias == current &&
+          m.alias == current &&
                   m.alias != ChatModel.defaultAlias &&
                   i.shownName != null
               ? i.shownName!
               : m.label,
-          line: lines[m.alias]!,
-          checked: m.alias == current,
-          badge: m.alias == current && i.millionContext ? '1M context' : null,
+          lines[m.alias]!,
+          current,
         ),
     ];
   }
+
+  static TuiMenuItem<T> _model<T>(
+    ComposerInfo i,
+    String alias,
+    T value,
+    String label,
+    String line,
+    String? current,
+  ) => TuiMenuItem(
+    key: ValueKey('choice-$alias'),
+    value: value,
+    label: label,
+    line: line,
+    leading: const Icon(Icons.auto_awesome),
+    checked: alias == current,
+    badge: alias == current && i.millionContext ? '1M context' : null,
+  );
 
   static String? _currentModel(ComposerInfo i) =>
       ChatModel.known(i.modelAlias) ??
@@ -988,17 +819,7 @@ class InfoChip extends StatelessWidget {
       ChatModel.known(i.modelName?.split(' ').first.toLowerCase());
 
   Future<void> _pickModel(BuildContext context, BuildContext anchor) async {
-    final picked = await showComposerPicker<String>(
-      context,
-      anchor: anchor,
-      title: 'Model',
-      footer: 'Applies to the next message · /model',
-      choices: _modelChoices(info()),
-    );
-    if (picked != null) onPickModel?.call(picked);
-  }
-
-  static List<ComposerChoice<String>> _modelChoices(ComposerInfo i) {
+    final i = info();
     // Where the picker puts the model's version, only the one in use is
     // known; the others show the alias's own name.
     const order = [
@@ -1008,19 +829,26 @@ class InfoChip extends StatelessWidget {
       ('fable', 'Newest family member'),
     ];
     final current = _currentModel(i);
-    return [
-      for (final (alias, line) in order)
-        ComposerChoice(
-          id: alias,
-          value: alias,
-          label: alias == current && i.shownName != null
-              ? i.shownName!
-              : ChatModel.choices.firstWhere((m) => m.alias == alias).label,
-          line: line,
-          checked: alias == current,
-          badge: alias == current && i.millionContext ? '1M context' : null,
-        ),
-    ];
+    final picked = await showComposerMenu<String>(
+      context,
+      anchor: anchor,
+      footer: 'Applies to the next message · /model',
+      entries: [
+        const TuiMenuHeader('Model'),
+        for (final (alias, line) in order)
+          _model(
+            i,
+            alias,
+            alias,
+            alias == current && i.shownName != null
+                ? i.shownName!
+                : ChatModel.choices.firstWhere((m) => m.alias == alias).label,
+            line,
+            current,
+          ),
+      ],
+    );
+    if (picked != null) onPickModel?.call(picked);
   }
 
   static String? _family(String? id) {
@@ -1029,48 +857,66 @@ class InfoChip extends StatelessWidget {
   }
 
   Future<void> _pickEffort(BuildContext context, BuildContext anchor) async {
-    final picked = await showComposerPicker<String>(
+    final picked = await showComposerMenu<String>(
       context,
       anchor: anchor,
-      title: 'Effort',
+      width: 264,
       footer: 'Applies to the next message · /effort',
-      choices: _effortChoices(info(), withDefault: part != null),
+      entries: [
+        const TuiMenuHeader('Effort'),
+        ..._efforts(info(), (level) => level, withDefault: part != null),
+      ],
     );
     if (picked != null) onPickEffort?.call(picked);
   }
 
-  /// [withDefault] is Agent mode's picker: a Default row, which takes a pick
-  /// back, and the levels capitalised.
-  static List<ComposerChoice<String>> _effortChoices(
-    ComposerInfo i, {
+  /// [withDefault] is Agent mode's: a Default row, which takes a pick back,
+  /// and the levels capitalised. What a level costs is said on hover.
+  static List<TuiMenuItem<T>> _efforts<T>(
+    ComposerInfo i,
+    T Function(String level) value, {
     bool withDefault = false,
+    String key = 'choice',
   }) {
     const lines = {
-      'low': ('Quick answers', null),
-      'medium': ('Default balance', null),
-      'high': ('Thinks longer', 'slower · more tokens'),
-      'xhigh': ('Thinks much longer', 'slower · more tokens'),
-      'max': ('Deepest thinking', 'slowest · most tokens'),
+      'low': 'Quick answers',
+      'medium': 'Default balance',
+      'high': 'Thinks longer · slower · more tokens',
+      'xhigh': 'Thinks much longer · slower · more tokens',
+      'max': 'Deepest thinking · slowest · most tokens',
     };
+    TuiMenuItem<T> row(
+      String id,
+      String level,
+      String label,
+      String line,
+      bool checked,
+    ) => TuiMenuItem(
+      key: ValueKey('$key-$id'),
+      value: value(level),
+      label: label,
+      tooltip: line,
+      leading: const Icon(Icons.bolt),
+      checked: checked,
+    );
     return [
       if (withDefault)
-        ComposerChoice(
-          id: 'default',
-          value: ChatEffort.defaultLabel,
-          label: ChatEffort.defaultLabel,
-          line: "The model's own",
-          checked: i.effort == null,
+        row(
+          'default',
+          ChatEffort.defaultLabel,
+          ChatEffort.defaultLabel,
+          "The model's own",
+          i.effort == null,
         ),
       for (final level in ChatEffort.levels)
-        ComposerChoice(
-          id: level,
-          value: level,
-          label: withDefault
+        row(
+          level,
+          level,
+          withDefault
               ? '${level[0].toUpperCase()}${level.substring(1)}'
               : level,
-          line: lines[level]!.$1,
-          badge: lines[level]!.$2,
-          checked: i.effort == level,
+          lines[level]!,
+          i.effort == level,
         ),
     ];
   }

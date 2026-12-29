@@ -2845,7 +2845,7 @@ class _AgentTabViewState extends State<AgentTabView> {
     InfoChip chip(InfoChipPart part, {bool compact = false}) => InfoChip(
       part: part,
       compact: compact,
-      radius: 8,
+      box: _focus,
       listenable: chat,
       onPickModel: (alias) => chat.setModel(alias),
       onPickEffort: (level) {
@@ -2859,7 +2859,7 @@ class _AgentTabViewState extends State<AgentTabView> {
     Widget? modeChip(bool compact) => chat.permission == null
         ? null
         : ModeChip(
-            radius: 8,
+            box: _focus,
             compact: compact,
             mode: chat.permission!,
             enabled: chat.canChange,

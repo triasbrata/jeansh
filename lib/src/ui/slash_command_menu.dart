@@ -276,11 +276,14 @@ class _SlashCommandMenuState extends State<SlashCommandMenu> {
     final p = TermulThemeData.of(context).palette;
     final matches = _matches;
     final snapshot = widget.commands;
-    // Each group's heading before its first command.
+    // Each group's heading before its first command, a hairline between.
     final rows = <Object>[];
     SlashGroup? group;
     for (final command in matches) {
-      if (command.group != group) rows.add(group = command.group);
+      if (command.group != group) {
+        if (group != null) rows.add(const TuiMenuRule());
+        rows.add(group = command.group);
+      }
       rows.add(command);
     }
     final Widget body;
@@ -326,31 +329,36 @@ class _SlashCommandMenuState extends State<SlashCommandMenu> {
         padding: EdgeInsets.zero,
         itemCount: rows.length,
         itemBuilder: (context, index) => switch (rows[index]) {
-          final SlashGroup group => Padding(
-            padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
-            child: widget.card
-                ? TuiText(
-                    [
-                      group == SlashGroup.builtIn ? 'Commands' : group.label,
-                      ?widget.places[group],
-                    ].join(' · '),
-                    tone: TuiTextTone.dim,
-                    size: 11,
-                    bold: true,
-                  )
-                : TuiSectionLabel(group.label, caps: true),
+          final SlashGroup group => TuiMenuCaption(
+            widget.card
+                ? [
+                    group == SlashGroup.builtIn ? 'Commands' : group.label,
+                    ?widget.places[group],
+                  ].join(' · ')
+                : group.label,
           ),
-          final SlashCommand command => _Row(
-            command: command,
+          final TuiMenuRule rule => rule,
+          final SlashCommand command => _row(
+            command,
             highlighted: identical(command, highlighted),
-            card: widget.card,
             columns: widget.card && width >= _columnsFrom,
-            onTap: () => _pick(command),
           ),
           _ => const SizedBox.shrink(),
         },
       );
-      _keepInView(rows.indexOf(highlighted), rows.length);
+      // About how tall each is, for where the highlighted one lies.
+      _keepInView(rows.indexOf(highlighted), [
+        for (final row in rows)
+          switch (row) {
+            SlashGroup() => TuiMenuCaption.height,
+            SlashCommand(:final description)
+                when !(widget.card && width >= _columnsFrom) &&
+                    description.isNotEmpty =>
+              38.0,
+            SlashCommand() => TermulInputs.rowHeight,
+            _ => 9.0,
+          },
+      ]);
     }
     // Its height is the overlay's to cap; the list scrolls inside it.
     final media = MediaQuery.of(context);
@@ -436,6 +444,36 @@ class _SlashCommandMenuState extends State<SlashCommandMenu> {
     );
   }
 
+  /// A command: its name and what it takes, what it does beside them in
+  /// [columns] and under them otherwise. Each line is cut rather than
+  /// wrapped, so the row is as tall however narrow the page.
+  Widget _row(
+    SlashCommand command, {
+    required bool highlighted,
+    required bool columns,
+  }) {
+    final about = command.description;
+    return TuiMenuRow(
+      label: '/${command.name}',
+      hint: command.argumentHint,
+      detail: columns ? about : null,
+      line: columns || about.isEmpty ? null : about,
+      semanticLabel: [
+        '/${command.name}',
+        if (command.argumentHint.isNotEmpty) command.argumentHint,
+        if (about.isNotEmpty) about,
+      ].join('\n'),
+      leading: Icon(
+        slashIcon(command),
+        key: ValueKey('slash-icon-${command.name}'),
+      ),
+      icons: true,
+      lit: highlighted,
+      cut: true,
+      onTap: () => _pick(command),
+    );
+  }
+
   /// From this width the heading has room for its key hints.
   static const _hintsFrom = 600.0;
 
@@ -443,15 +481,16 @@ class _SlashCommandMenuState extends State<SlashCommandMenu> {
   static const _columnsFrom = 480.0;
 
   /// Scrolls the list so the highlighted row stays on screen as the arrows
-  /// move it. ponytail: by the row's share of the list, rows being near one
-  /// height; measure them if a long list drifts.
-  void _keepInView(int row, int rows) {
+  /// move it. ponytail: by the row's share of the list's [heights], about
+  /// right at any text size; measure them if a long list drifts.
+  void _keepInView(int row, List<double> heights) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_list.hasClients || rows == 0) return;
+      if (!_list.hasClients || row < 0) return;
       final position = _list.position;
       final extent = position.maxScrollExtent + position.viewportDimension;
-      final top = extent * row / rows;
-      final bottom = extent * (row + 1) / rows;
+      double upTo(int n) => heights.take(n).fold(0, (a, b) => a + b);
+      final top = extent * upTo(row) / upTo(heights.length);
+      final bottom = extent * upTo(row + 1) / upTo(heights.length);
       if (top < position.pixels) {
         _list.jumpTo(top);
       } else if (bottom > position.pixels + position.viewportDimension) {
@@ -466,109 +505,6 @@ class _SlashCommandMenuState extends State<SlashCommandMenu> {
   }
 }
 
-class _Row extends StatelessWidget {
-  const _Row({
-    required this.command,
-    required this.highlighted,
-    required this.onTap,
-    this.card = false,
-    this.columns = false,
-  });
-
-  final SlashCommand command;
-  final bool highlighted;
-  final VoidCallback onTap;
-  final bool card;
-
-  /// Name and description side by side rather than one over the other.
-  final bool columns;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    return Semantics(
-      button: true,
-      selected: highlighted,
-      label: '/${command.name}',
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: card ? BorderRadius.circular(8) : null,
-        child: Container(
-          // One height for every row, however narrow the page: each line
-          // is cut rather than wrapped, so the row is as tall at any text
-          // size, the content size from Settings among it.
-          decoration: BoxDecoration(
-            color: highlighted ? p.selection : null,
-            borderRadius: card ? BorderRadius.circular(8) : null,
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Icon(
-                slashIcon(command),
-                key: ValueKey('slash-icon-${command.name}'),
-                size: 16,
-                color: card && highlighted ? p.accent : p.dim,
-              ),
-              const SizedBox(width: 10),
-              if (columns) ...[
-                SizedBox(width: 180, child: _name(p)),
-                const SizedBox(width: 8),
-                Expanded(child: _about()),
-              ] else
-                Expanded(child: _text(p)),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _text(TermulPalette p) => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [_name(p), if (command.description.isNotEmpty) _about()],
-  );
-
-  Widget _name(TermulPalette p) => Row(
-    children: [
-      Flexible(
-        flex: 3,
-        child: TuiText(
-          '/${command.name}',
-          tone: card ? TuiTextTone.normal : TuiTextTone.accent,
-          size: 13,
-          bold: true,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-      ),
-      if (command.argumentHint.isNotEmpty) ...[
-        const SizedBox(width: 8),
-        Flexible(
-          flex: 2,
-          child: TuiText(
-            command.argumentHint,
-            tone: TuiTextTone.dim,
-            size: 12,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
-      ],
-    ],
-  );
-
-  Widget _about() => TuiText(
-    command.description,
-    tone: TuiTextTone.muted,
-    size: 12,
-    maxLines: 1,
-    overflow: TextOverflow.ellipsis,
-  );
-}
-
 /// The card a list over composer v2 is drawn in: rounded, its rows, and a
 /// [footer] under them.
 class ListCard extends StatelessWidget {
@@ -579,16 +515,11 @@ class ListCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    return Material(
-      type: MaterialType.transparency,
-      child: Container(
-        padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(
-          color: p.panel,
-          border: Border.all(color: p.border),
-          borderRadius: BorderRadius.circular(12),
-        ),
+    return TuiRaised(
+      radius: TermulInputs.radius,
+      child: Padding(
+        // The rows run to the sides: each insets its own highlight.
+        padding: const EdgeInsets.symmetric(vertical: 6),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -596,7 +527,7 @@ class ListCard extends StatelessWidget {
             Flexible(child: child),
             if (footer != null)
               Padding(
-                padding: const EdgeInsets.fromLTRB(8, 6, 0, 0),
+                padding: const EdgeInsets.fromLTRB(14, 6, 8, 0),
                 child: footer,
               ),
           ],

@@ -531,6 +531,28 @@ void main() {
       expect((got! as LaunchNew).permission, 'acceptEdits');
     });
 
+    testWidgets('a chip\'s menu is picked from by keys, and Esc leaves it as '
+        'it was', (tester) async {
+      await open(tester);
+      await type(tester, 'x');
+      await searched(tester);
+      await tester.tap(_key('launcher-chip-permission'));
+      await tester.pumpAndSettle();
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      await key(tester, LogicalKeyboardKey.escape);
+      expect(find.byType(TuiMenuRow), findsNothing);
+      expect(closed, isFalse, reason: 'Esc closed the menu alone');
+      await tester.tap(_key('launcher-chip-model'));
+      await tester.pumpAndSettle();
+      // Type-ahead, then Enter.
+      await key(tester, LogicalKeyboardKey.keyH);
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(find.byType(TuiMenuRow), findsNothing);
+      await key(tester, LogicalKeyboardKey.enter);
+      final made = got! as LaunchNew;
+      expect((made.model, made.permission), ('haiku', 'default'));
+    });
+
     testWidgets('Escape closes it with nothing chosen', (tester) async {
       await open(tester);
       await key(tester, LogicalKeyboardKey.escape);
@@ -792,8 +814,8 @@ void main() {
       expect(row('code-review'), findsOneWidget);
       expect(row('deploy-notes'), findsOneWidget);
       // Each group says where it is from.
-      expect(find.text('Commands · dev-box'), findsOneWidget);
-      expect(find.text('Skills · dev'), findsOneWidget);
+      expect(find.text('COMMANDS · DEV-BOX'), findsOneWidget);
+      expect(find.text('SKILLS · DEV'), findsOneWidget);
       for (final name in ['clear', 'compact', 'context', 'agents']) {
         expect(row(name), findsNothing, reason: name);
       }

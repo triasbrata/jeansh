@@ -1863,7 +1863,11 @@ void main() {
         expect(find.text('/$name'), findsOneWidget);
         final icon = find.byKey(ValueKey('slash-icon-$name'));
         expect(icon, findsOneWidget, reason: '/$name has an icon');
-        expect(tester.widget<Icon>(icon).size, 16, reason: 'the Mode menu\'s');
+        expect(
+          IconTheme.of(tester.element(icon)).size,
+          16,
+          reason: 'the Mode menu\'s',
+        );
       }
       expect(
         tester
@@ -3174,8 +3178,8 @@ void main() {
         await tester.enterText(find.byType(EditableText), '/');
         await tester.pump(const Duration(milliseconds: 100));
         await tester.pump(const Duration(milliseconds: 100));
-        expect(find.text('Commands'), findsOneWidget);
-        expect(find.text('Skills'), findsOneWidget);
+        expect(find.text('COMMANDS'), findsOneWidget);
+        expect(find.text('SKILLS'), findsOneWidget);
         final card = tester.getRect(find.byType(ListCard));
         final box = tester.getRect(key('composer-box'));
         expect(card.width, box.width);
@@ -3210,7 +3214,7 @@ void main() {
         await tester.enterText(find.byType(EditableText), 'see @');
         await tester.pump(const Duration(milliseconds: 100));
         await tester.pump(const Duration(milliseconds: 100));
-        expect(find.text('Files in svc'), findsOneWidget);
+        expect(find.text('FILES IN SVC'), findsOneWidget);
         // A folder is named as one, with nothing to be in.
         expect(
           find.descendant(of: key('mention-lib/'), matching: find.text('lib/')),
