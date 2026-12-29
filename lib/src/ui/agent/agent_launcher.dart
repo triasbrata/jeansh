@@ -956,8 +956,12 @@ class _AgentLauncherState extends State<AgentLauncher> {
                 focusedBorder: InputBorder.none,
                 filled: false,
                 isDense: true,
-                suffixText: !narrow && _hasChoice(picked)
-                    ? 'Tab · project'
+                suffix: !narrow && _hasChoice(picked)
+                    ? const TuiText(
+                        'Tab · project',
+                        size: 11,
+                        tone: TuiTextTone.muted,
+                      )
                     : null,
                 prefixIcon: Icon(
                   _typed.isEmpty || _sessionsOnly ? Icons.search : Icons.add,
