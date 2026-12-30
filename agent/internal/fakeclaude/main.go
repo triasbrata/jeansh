@@ -28,6 +28,7 @@
 //	              CLAUDE_CODE_SHELL_PREFIX, see jobs_unix.go
 //	CRON name, CRON1 secs name, WAKE secs, CRONDEL id, CRONLIST   scheduled jobs, see cron.go
 //	NEWSID        the next message's init names another session id
+//	HOOKASK       asks a hook_callback, which is not a permission
 //	NOLOGIN       answer as a claude that is not signed in does, unless it was
 //	              signed in when it started ($FAKE_CLAUDE_STATE/signed-in, or a
 //	              token), then with "signed in"
@@ -99,8 +100,10 @@ func emit(v any) {
 }
 
 // bashRules are the commands allowed as claude starts: the exact Bash rules of
-// `--allowedTools` and of the `--settings` file's permissions.allow.
-func bashRules(args []string) map[string]bool {
+// `--allowedTools` and of the `--settings` file's permissions.allow. all is
+// every command: the text `Bash`, or `Bash(*)`, which Claude Code reads as the
+// whole tool (a rule of the process with `*` allows nothing).
+func bashRules(args []string) (rules map[string]bool, all bool) {
 	var given []string
 	for i, a := range args {
 		switch {
@@ -122,14 +125,15 @@ func bashRules(args []string) map[string]bool {
 			given = append(given, f.Permissions.Allow...)
 		}
 	}
-	rules := map[string]bool{}
+	rules = map[string]bool{}
 	plain := strings.NewReplacer(`\(`, "(", `\)`, ")", `\\`, `\`)
 	for _, r := range given {
+		all = all || r == "Bash" || r == "Bash(*)"
 		if c, ok := strings.CutPrefix(r, "Bash("); ok {
 			rules[plain.Replace(strings.TrimSuffix(c, ")"))] = true
 		}
 	}
-	return rules
+	return rules, all
 }
 
 func main() {
@@ -362,7 +366,7 @@ func main() {
 		return id, ch
 	}
 	ups := map[string]any{}
-	rules := bashRules(args)
+	rules, allBash := bashRules(args)
 	deniedOnce := map[string]bool{}
 	logLine := func(l string) {
 		if state == "" {
@@ -389,7 +393,7 @@ func main() {
 			}
 		}
 		rmu.Lock()
-		allowed := rules[cmd]
+		allowed := allBash || rules[cmd]
 		rmu.Unlock()
 		if allowed {
 			ran()
@@ -505,6 +509,13 @@ func main() {
 					text, _ := m.Message.Content.(string)
 					if blocks, isList := m.Message.Content.([]any); isList {
 						text = blocksText(blocks)
+					}
+					if text == "HOOKASK" {
+						// An ask of the host that is no permission's: an
+						// answer to it adds no rule.
+						emit(map[string]any{"type": "control_request", "request_id": uniqueID("hook-"),
+							"request": map[string]any{"subtype": "hook_callback", "callback_id": "h", "input": map[string]any{}}})
+						continue
 					}
 					if text == "NEWSID" {
 						// The conversation goes on under another id, said by

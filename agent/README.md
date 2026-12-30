@@ -208,14 +208,26 @@ characters). A mode change, a folder, a deny or ask rule or another destination 
 `rejected` with the `request_id`, and the ask stays open for another answer.
 
 Claude holds a `session` rule in its process alone, so the relay keeps those an Allow really
-gave it (`rules.json`, for the agent's session) and hands them over at every start: a wake, a
-reload, a new mode, a newer Claude Code, `start --resume`. `stop` forgets them; `stop --reload`
-keeps them; a `rules.json` that cannot be read whole gives none. They go in the
-`permissions.allow` of the agent's own `claude-settings.json` (with the hooks), except a path
-from the project's root (`/src/**`), which only `--allowedTools` reads as the session rule did.
-One of those with a space or a comma after a `)` would be cut apart there, into wider rules: it
-is not handed over, and Claude asks again. Deny rules and the permission mode stand over them
-as before (measured on Claude Code 2.1.358).
+gave it and hands them over at every start: a wake, a reload, a new mode, a newer Claude Code,
+`start --resume`. The rule kept to is: never a wider rule after a wake than the live process
+held. So:
+
+- Kept only from a `success` answer to a `can_use_tool` that Claude takes (`updatedInput` an
+  object, `toolUseID` a text or left out). A `ruleContent` of `null` refuses the whole answer.
+- Never a content of `*`: live it allows nothing, read again from text (`Bash(*)`) it is the
+  whole tool. A tool's name begins with a letter.
+- `rules.json` holds the session and the folder; another of either gives none, and so does a
+  file that cannot be read whole.
+- At most 100 rules and 6 KiB of their text (some go on the command line); past that the newest
+  are not kept, and Claude asks again.
+- `stop` forgets them, before it ends the relay (so a stop cut short does too) and after;
+  `stop --reload` keeps them.
+
+They go in the `permissions.allow` of the agent's own `claude-settings.json` (with the hooks),
+except a path from the project's root (`/src/**`), which only `--allowedTools` reads as the
+session rule did. One of those with a space or a comma after a `)` would be cut apart there,
+into wider rules: it is not handed over, and Claude asks again. Deny rules and the permission
+mode stand over them as before (measured on Claude Code 2.1.358).
 
 Changing Claude live. A device may send these control requests, and only these
 (anything else, or a value that is not plain, gets `rejected`): `set_permission_mode`

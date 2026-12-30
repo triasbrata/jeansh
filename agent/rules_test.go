@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -161,6 +163,15 @@ func TestADamagedRulesFileGivesNoRules(t *testing.T) {
 		"another session": func(s string) string {
 			return strings.Replace(s, `"session":"`, `"session":"x`, 1)
 		},
+		"another folder": func(s string) string {
+			return strings.Replace(s, `"cwd":"`, `"cwd":"x`, 1)
+		},
+		"content of a star": func(s string) string {
+			return strings.Replace(s, `"rules":[`, `"rules":[{"toolName":"Bash","ruleContent":"*"},`, 1)
+		},
+		"a name read as a flag": func(s string) string {
+			return strings.Replace(s, `"rules":[`, `"rules":[{"toolName":"--dangerously-skip-permissions","ruleContent":"/x"},`, 1)
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
@@ -247,5 +258,150 @@ func TestTheRulesReachClaudeAtAWake(t *testing.T) {
 		if !strings.Contains(string(s), want) {
 			t.Errorf("the settings lack %q: %s", want, s)
 		}
+	}
+}
+
+// `Bash(*)` asks in the live claude and is the whole tool when read again from
+// text: it is not kept.
+func TestAContentOfStarAloneIsNotKept(t *testing.T) {
+	r := newRig(t)
+	r.start("w", "t", "--idle", "0")
+	a := r.attach("A")
+	grant(a, "make x", forAgent("*"))
+	r.sleepNow(a)
+	isAsked(t, a, "make anything")
+}
+
+// Claude adds no rule from these answers, or asked for none with them: the
+// relay keeps none either.
+func TestNoRulesFromAnAnswerClaudeDoesNotTake(t *testing.T) {
+	r := newRig(t)
+	r.start("w", "t", "--idle", "0")
+	a := r.attach("A")
+	response := func(m map[string]any) map[string]any { return m["response"].(map[string]any) }
+	given := func(m map[string]any) map[string]any { return response(m)["response"].(map[string]any) }
+	refused := map[string]func(map[string]any){
+		"make error":   func(m map[string]any) { response(m)["subtype"] = "error"; response(m)["error"] = "no" },
+		"make input":   func(m map[string]any) { given(m)["updatedInput"] = "x" },
+		"make noinput": func(m map[string]any) { delete(given(m), "updatedInput") },
+		"make tooluse": func(m map[string]any) { given(m)["toolUseID"] = 5 },
+	}
+	for cmd, bend := range refused {
+		asked := len(a.asks())
+		a.user("RUN " + cmd)
+		waitFor(t, "an ask for "+cmd, 30*time.Second, func() bool { return len(a.asks()) > asked })
+		m := allowWith(a.asks()[asked].Ev["request_id"].(string), forAgent(cmd))
+		bend(m)
+		a.send(m)
+		a.mustWait("answered "+cmd, resultText(cmd))
+	}
+	// A null content refuses the whole answer, and the ask stays open.
+	asked := len(a.asks())
+	a.user("RUN make null")
+	waitFor(t, "an ask", 30*time.Second, func() bool { return len(a.asks()) > asked })
+	rid := a.asks()[asked].Ev["request_id"].(string)
+	a.send(allowWith(rid, []any{map[string]any{"type": "addRules", "behavior": "allow", "destination": "session",
+		"rules": []any{map[string]any{"toolName": "Bash", "ruleContent": nil}}}}))
+	a.mustWait("refused", func(e env) bool {
+		return e.typ() == "relay:rejected" && e.Ev["reason"] == nullContent
+	})
+	a.send(denyMsg(rid))
+	a.mustWait("denied", resultText("denied make null"))
+	// An ask that is no permission's gets no rule from its answer.
+	asked = len(a.asks())
+	a.user("HOOKASK")
+	waitFor(t, "the hook's ask", 30*time.Second, func() bool { return len(a.asks()) > asked })
+	rid = a.asks()[asked].Ev["request_id"].(string)
+	a.send(allowWith(rid, forAgent("make hook")))
+	a.mustWait("answered", answered(rid))
+	waitFor(t, "claude has it", 30*time.Second, func() bool {
+		b, _ := os.ReadFile(filepath.Join(r.state, "responses.log"))
+		return strings.Contains(string(b), rid)
+	})
+	r.sleepNow(a)
+	if b, err := os.ReadFile(r.rulesPath()); err == nil {
+		t.Errorf("rules were kept: %s", b)
+	}
+	isAsked(t, a, "make anything")
+}
+
+// The same words mean another thing in another folder: a project moved there
+// and reloaded starts with no rules, the relay that kept them gone.
+func TestRulesStayInTheFolderTheyWereAllowedIn(t *testing.T) {
+	r := newRig(t)
+	sid := r.start("w", "t")
+	a := r.attach("A")
+	grant(a, "make x", forAgent("make x"))
+	if out, code := r.run(nil, "stop", "--ws", "w", "--tab", "t", "--reload"); code != 0 {
+		t.Fatalf("stop: %s", out)
+	}
+	other := filepath.Join(r.home, "other")
+	if err := os.MkdirAll(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.start("w", "t", "--resume", sid, "--cwd", other)
+	isAsked(t, r.attach("B", "--from", "999999"), "make x")
+}
+
+// A stop that never gets to its end has forgotten the rules already.
+func TestAStopCutShortHasForgottenTheRules(t *testing.T) {
+	r := newRig(t)
+	r.start("w", "t")
+	a := r.attach("A")
+	grant(a, "make x", forAgent("make x"))
+	waitFor(t, "the turn's end", 30*time.Second, func() bool {
+		m := r.meta()
+		return m.Turn != nil && !*m.Turn
+	})
+	p := filepath.Join(r.agentsRoot(), "w", "t", "meta.json")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The cleanup's stop needs it back.
+	defer os.WriteFile(p, b, 0o600)
+	if out, code := r.run(nil, "stop", "--ws", "w", "--tab", "t"); code == 0 {
+		t.Fatalf("the stop was not cut short: %s", out)
+	}
+	if b, err := os.ReadFile(r.rulesPath()); err == nil {
+		t.Errorf("rules were left: %s", b)
+	}
+}
+
+// Many long rules could make a command line claude does not start from: past
+// the bounds the newest are not kept.
+func TestTheKeptRulesAreBounded(t *testing.T) {
+	var many []keptRule
+	for i := range 3 * maxKeptRules {
+		c := fmt.Sprint("make ", i)
+		many = append(many, keptRule{"Bash", &c})
+	}
+	kept := addKept(nil, many)
+	if len(kept) != maxKeptRules || *kept[maxKeptRules-1].RuleContent != fmt.Sprint("make ", maxKeptRules-1) {
+		t.Errorf("%d rules kept", len(kept))
+	}
+
+	r := newRig(t)
+	r.start("w", "t", "--idle", "0")
+	a := r.attach("A")
+	var long []string
+	for i := range 8 {
+		long = append(long, fmt.Sprint(i, strings.Repeat("x", 1500)))
+	}
+	grant(a, "make x", forAgent(long...))
+	var f keptRules
+	waitFor(t, "the rules kept", 30*time.Second, func() bool {
+		b, err := os.ReadFile(r.rulesPath())
+		return err == nil && json.Unmarshal(b, &f) == nil
+	})
+	size := 0
+	for _, k := range f.Rules {
+		size += len(k.String())
+	}
+	if size > maxKeptBytes || len(f.Rules) == 0 || *f.Rules[0].RuleContent != long[0] {
+		t.Errorf("%d rules of %d bytes kept", len(f.Rules), size)
 	}
 }

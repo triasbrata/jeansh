@@ -59,7 +59,7 @@ type server struct {
 	logFirst  uint64 // first seq in log, 0 when empty
 	prevFirst uint64 // first seq in log.1, 0 when none
 	clients   map[*client]struct{}
-	pending   map[string]struct{}
+	pending   map[string]bool // claude's asks not yet answered: true for can_use_tool
 	dbAsks    map[string]bool // database cards mcp-db has up (#548)
 
 	claude string   // path of the claude binary
@@ -270,7 +270,7 @@ func cmdServe(args []string) int {
 		os.Remove(filepath.Join(dir, "ready"))
 	}
 
-	s := &server{dir: dir, clients: map[*client]struct{}{}, pending: map[string]struct{}{},
+	s := &server{dir: dir, clients: map[*client]struct{}{}, pending: map[string]bool{},
 		dbAsks: map[string]bool{},
 		maxLog: defaultLogMax, claude: claude, extra: extra, asOld: os.Getenv(oldRelayEnv) != ""}
 	if v, err := strconv.ParseInt(os.Getenv("JEANSH_AGENT_LOG_MAX"), 10, 64); err == nil && v > 0 {
@@ -570,7 +570,7 @@ func (s *server) startChild(resume bool) error {
 			cargs = append(cargs, "--mcp-config", f, "--allowedTools", "mcp__"+dbServerName)
 		}
 	}
-	cargs = append(cargs, s.settingsArgs(m.SessionID)...)
+	cargs = append(cargs, s.settingsArgs(m.SessionID, m.Cwd)...)
 	cargs = append(cargs, s.extra...)
 
 	var errFrom int64
@@ -608,7 +608,7 @@ func (s *server) startChild(resume bool) error {
 	s.childMu.Unlock()
 
 	s.mu.Lock()
-	s.pending = map[string]struct{}{}
+	s.pending = map[string]bool{}
 	s.reqs = map[string]settingReq{}
 	s.bgRunning, s.bgRaw, s.bgShells = 0, nil, nil
 	s.sched.reset()
@@ -656,7 +656,7 @@ func (s *server) startChild(resume bool) error {
 			}
 		}
 		s.mu.Lock()
-		s.pending = map[string]struct{}{}
+		s.pending = map[string]bool{}
 		s.dropDBAsksLocked()
 		// Its tasks and scheduled jobs go with the process, but the commands
 		// under a supervisor, and the wakeup the relay keeps.
@@ -863,7 +863,7 @@ func (s *server) onClaudeLine(line []byte) {
 		}
 	case "control_request":
 		if p.RequestID != "" {
-			s.pending[p.RequestID] = struct{}{}
+			s.pending[p.RequestID] = p.Request.Subtype == "can_use_tool"
 		}
 	case "control_cancel_request":
 		_, was := s.pending[p.RequestID]
@@ -880,8 +880,8 @@ func (s *server) onClaudeLine(line []byte) {
 	if mismatch {
 		old := s.meta.SessionID
 		s.meta.SessionID = p.SessionID
-		if rules := loadRules(s.dir, old); len(rules) > 0 {
-			saveRules(s.dir, p.SessionID, rules) // the same agent's
+		if rules := loadRules(s.dir, old, s.meta.Cwd); len(rules) > 0 {
+			saveRules(s.dir, p.SessionID, s.meta.Cwd, rules) // the same agent's
 		}
 		writeMeta(s.dir, s.meta)
 		s.emitRelayLocked(map[string]any{"relay": "session_changed", "expected": old, "actual": p.SessionID})
@@ -1486,6 +1486,7 @@ func (s *server) handleInput(c *client, line []byte) {
 			return
 		}
 	}
+	canUse := false // the line answers a can_use_tool
 	switch p.Type {
 	case "control_response":
 		rid, checked, why := checkedAnswer(line)
@@ -1497,7 +1498,8 @@ func (s *server) handleInput(c *client, line []byte) {
 		}
 		line = checked
 		s.mu.Lock()
-		_, ok := s.pending[rid]
+		use, ok := s.pending[rid]
+		canUse = use
 		if ok {
 			delete(s.pending, rid)
 			s.emitRelayLocked(map[string]any{"relay": "answered", "request_id": rid, "by": c.label})
@@ -1537,7 +1539,7 @@ func (s *server) handleInput(c *client, line []byte) {
 	running := s.state == "running"
 	s.mu.Unlock()
 	// An answer's rules are kept only once claude has been given them.
-	if running && s.writeClaude(line) && p.Type == "control_response" {
+	if running && s.writeClaude(line) && canUse {
 		s.keepRules(line)
 	}
 }

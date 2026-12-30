@@ -338,6 +338,10 @@ func cmdStop(args []string) int {
 	if *reload {
 		stopForReload(dir)
 	}
+	if !*reload {
+		// Before the stop too: one cut short must not leave them.
+		os.Remove(filepath.Join(dir, rulesFile))
+	}
 	killed, err := stopDaemon(dir)
 	if err != nil {
 		return fail(1, "stop: %v", err)

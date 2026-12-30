@@ -6,6 +6,10 @@ package main
 // the relay keeps them for the session and hands them over at each start. A
 // stop by the person forgets them.
 //
+// Never a wider rule after a wake than the live process held: they are kept
+// only from an answer claude takes, and only for the folder they were allowed
+// in, where their words mean what they meant.
+//
 // Measured on Claude Code 2.1.358 (#1205): `--settings`' permissions.allow
 // means what the session rule did, deny rules and the permission mode over it
 // as before, except for a path from the project's root (one leading slash),
@@ -14,6 +18,7 @@ package main
 // after a bracket, into wider rules; so it gets those paths only.
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -34,17 +39,28 @@ type keptRule struct {
 
 type keptRules struct {
 	Session string     `json:"session"`
+	Cwd     string     `json:"cwd"`
 	Rules   []keptRule `json:"rules"`
 }
 
-var toolNameRe = regexp.MustCompile(`^[A-Za-z0-9_.:*-]{1,200}$`)
+// The rules kept are bounded: some go on claude's command line, and cmd.exe
+// takes 8191 characters. Past either bound the newest are not kept, and Claude
+// asks for them again.
+const (
+	maxKeptRules = 100
+	maxKeptBytes = 6 << 10 // the rules' texts together
+)
+
+// A letter first: a name that begins with a dash reads as a flag.
+var toolNameRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_.:*-]{0,199}$`)
 
 // sound says the rule's text can mean no more than the rule: no name that
-// reads as a name with a content, and no empty content, which Claude takes as
-// the whole tool.
+// reads as a name with a content, and no content that is empty or `*`, which
+// Claude reads from text as the whole tool (`*` allows nothing as a rule of
+// the process).
 func (r keptRule) sound() bool {
 	return toolNameRe.MatchString(r.ToolName) &&
-		(r.RuleContent == nil || *r.RuleContent != "" && plain(*r.RuleContent, 2000))
+		(r.RuleContent == nil || *r.RuleContent != "" && *r.RuleContent != "*" && plain(*r.RuleContent, 2000))
 }
 
 // String is the rule as Claude writes one: Tool, or Tool(content) with the
@@ -56,43 +72,53 @@ func (r keptRule) String() string {
 	return r.ToolName + "(" + strings.NewReplacer(`\`, `\\`, "(", `\(`, ")", `\)`).Replace(*r.RuleContent) + ")"
 }
 
-// loadRules are the rules kept for session. A file that cannot be read whole
-// gives none.
-func loadRules(dir, session string) []keptRule {
+// loadRules are the rules kept for session in the folder cwd. A file that
+// cannot be read whole gives none.
+func loadRules(dir, session, cwd string) []keptRule {
 	var f keptRules
 	b, err := readFileRetry(filepath.Join(dir, rulesFile))
-	if err != nil || json.Unmarshal(b, &f) != nil || f.Session != session ||
+	if err != nil || json.Unmarshal(b, &f) != nil || f.Session != session || f.Cwd != cwd ||
 		slices.ContainsFunc(f.Rules, func(r keptRule) bool { return !r.sound() }) {
 		return nil
 	}
 	return f.Rules
 }
 
-func saveRules(dir, session string, rules []keptRule) {
-	b, _ := json.Marshal(keptRules{Session: session, Rules: rules})
+func saveRules(dir, session, cwd string, rules []keptRule) {
+	b, _ := json.Marshal(keptRules{Session: session, Cwd: cwd, Rules: rules})
 	if err := writeFileAtomic(filepath.Join(dir, rulesFile), b); err != nil {
 		// The rule holds until claude next starts, and is then asked again.
 		os.Stderr.WriteString("jeansh-agent: cannot keep the allowed rules: " + err.Error() + "\n")
 	}
 }
 
-// sessionRules are what a checked answer gives claude for its process alone.
+// sessionRules are what a checked answer to a can_use_tool gives claude for its
+// process alone: none from one claude refuses whole (an error, an updatedInput
+// that is not an object, a toolUseID that is not a text).
 func sessionRules(line []byte) (out []keptRule) {
 	var a struct {
 		Response struct {
+			Subtype  string `json:"subtype"`
 			Response struct {
-				Behavior string `json:"behavior"`
-				Updates  []struct {
+				Behavior  string          `json:"behavior"`
+				Input     json.RawMessage `json:"updatedInput"`
+				ToolUseID json.RawMessage `json:"toolUseID"`
+				Updates   []struct {
 					Destination string     `json:"destination"`
 					Rules       []keptRule `json:"rules"`
 				} `json:"updatedPermissions"`
 			} `json:"response"`
 		} `json:"response"`
 	}
-	if json.Unmarshal(line, &a) != nil || a.Response.Response.Behavior != "allow" {
+	if json.Unmarshal(line, &a) != nil || a.Response.Subtype != "success" {
 		return nil
 	}
-	for _, u := range a.Response.Response.Updates {
+	given := a.Response.Response
+	if given.Behavior != "allow" || !bytes.HasPrefix(given.Input, []byte("{")) ||
+		given.ToolUseID != nil && !bytes.HasPrefix(given.ToolUseID, []byte(`"`)) {
+		return nil
+	}
+	for _, u := range given.Updates {
 		if u.Destination != "session" {
 			continue // the project's are claude's to save
 		}
@@ -105,6 +131,24 @@ func sessionRules(line []byte) (out []keptRule) {
 	return out
 }
 
+// addKept is rules with those of add it does not hold, as far as the bounds go.
+func addKept(rules, add []keptRule) []keptRule {
+	size := 0
+	for _, r := range rules {
+		size += len(r.String())
+	}
+	for _, r := range add {
+		text := r.String()
+		if len(rules) >= maxKeptRules || size+len(text) > maxKeptBytes ||
+			slices.ContainsFunc(rules, func(have keptRule) bool { return have.String() == text }) {
+			continue
+		}
+		rules = append(rules, r)
+		size += len(text)
+	}
+	return rules
+}
+
 // keepRules adds what an answer gave claude, once it has been written to it.
 func (s *server) keepRules(line []byte) {
 	add := sessionRules(line)
@@ -113,13 +157,8 @@ func (s *server) keepRules(line []byte) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rules := loadRules(s.dir, s.meta.SessionID)
-	for _, r := range add {
-		if !slices.ContainsFunc(rules, func(have keptRule) bool { return have.String() == r.String() }) {
-			rules = append(rules, r)
-		}
-	}
-	saveRules(s.dir, s.meta.SessionID, rules)
+	rules := loadRules(s.dir, s.meta.SessionID, s.meta.Cwd)
+	saveRules(s.dir, s.meta.SessionID, s.meta.Cwd, addKept(rules, add))
 }
 
 // forgetRules is the person's stop: the rules go with the agent.
@@ -166,9 +205,9 @@ func ruleLists(rules []keptRule) (settings, allowed []string) {
 }
 
 // settingsArgs are claude's flags for the settings of an agent: the hooks, and
-// the rules kept for its session.
-func (s *server) settingsArgs(session string) (args []string) {
-	settings, allowed := ruleLists(loadRules(s.dir, session))
+// the rules kept for its session and folder.
+func (s *server) settingsArgs(session, cwd string) (args []string) {
+	settings, allowed := ruleLists(loadRules(s.dir, session, cwd))
 	if len(allowed) > 0 {
 		args = append([]string{"--allowedTools"}, allowed...)
 	}
