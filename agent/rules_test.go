@@ -456,15 +456,21 @@ func TestAStopCutShortHasForgottenTheRules(t *testing.T) {
 		return err == nil && m.Turn != nil && !*m.Turn
 	})
 	p := filepath.Join(r.agentsRoot(), "w", "t", "meta.json")
-	b, err := os.ReadFile(p)
+	b, err := readFileRetry(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(p, []byte("{"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	// A folder in its place: the relay may still write the file, and that would
+	// put a good one back.
+	waitFor(t, "the file out of the way", 30*time.Second, func() bool {
+		os.Remove(p)
+		return os.Mkdir(p, 0o700) == nil
+	})
 	// The cleanup's stop needs it back.
-	defer os.WriteFile(p, b, 0o600)
+	defer func() {
+		os.Remove(p)
+		os.WriteFile(p, b, 0o600)
+	}()
 	if out, code := r.run(nil, "stop", "--ws", "w", "--tab", "t"); code == 0 {
 		t.Fatalf("the stop was not cut short: %s", out)
 	}
