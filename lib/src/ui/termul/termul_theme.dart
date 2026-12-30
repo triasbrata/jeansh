@@ -274,6 +274,11 @@ abstract final class TermulInputs {
   static const height = 36.0;
   static const phoneHeight = 44.0;
 
+  /// The corners of a field and of what stands among fields: [radius], or
+  /// [phoneRadius] on a phone.
+  static BorderRadius fieldRadius(BuildContext context) =>
+      TermulCards.phone(context) ? phoneRadius : radius;
+
   /// What a control that is off is seen through.
   static const disabled = .4;
 

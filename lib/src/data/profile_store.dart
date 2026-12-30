@@ -18,6 +18,10 @@ class ProfileStore extends ChangeNotifier {
 
   List<Profile> _profiles = const [Profile.personal];
   String _activeId = defaultProfileId;
+  bool _saved = false;
+
+  /// Whether profiles are stored: one was named, coloured or added.
+  bool get saved => _saved;
   final _drags = ValueNotifier(0);
 
   /// The store's changes and a look as it is dragged: what draws the look or
@@ -42,6 +46,7 @@ class ProfileStore extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     _profiles = const [Profile.personal];
     _activeId = defaultProfileId;
+    _saved = false;
     try {
       final saved = jsonDecode(
         prefs.getString(storageKey) ?? '{}',
@@ -52,6 +57,7 @@ class ProfileStore extends ChangeNotifier {
       ];
       if (profiles.isNotEmpty) {
         _profiles = profiles;
+        _saved = true;
         _activeId = profiles.any((p) => p.id == saved['active'])
             ? saved['active'] as String
             : profiles.first.id;
@@ -65,6 +71,7 @@ class ProfileStore extends ChangeNotifier {
   }
 
   Future<void> _changed() async {
+    _saved = true;
     notifyListeners();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(
@@ -150,6 +157,7 @@ class ProfileStore extends ChangeNotifier {
   void reset() {
     _profiles = const [Profile.personal];
     _activeId = defaultProfileId;
+    _saved = false;
     notifyListeners();
   }
 }

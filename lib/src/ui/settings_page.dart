@@ -272,11 +272,15 @@ class AppTheme
   static const _modeKey = 'sshbox.theme.mode';
   static const _schemeKey = 'sshbox.theme.scheme';
 
+  /// Whether a mode is stored, rather than the one an install starts with.
+  bool modeSaved = false;
+
   /// Reads the saved choice. No theme saved, or one no longer offered, gives
   /// Jeansh's; the palette an earlier version saved is not read.
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
     final id = prefs.getString(_schemeKey);
+    modeSaved = prefs.getString(_modeKey) != null;
     value = (
       mode:
           ThemeMode.values.asNameMap()[prefs.getString(_modeKey)] ??
@@ -292,6 +296,7 @@ class AppTheme
   Future<void> choose({ThemeMode? mode, TerminalScheme? scheme}) async {
     value = (mode: mode ?? value.mode, scheme: scheme ?? value.scheme);
     appLog.add('setting theme ${value.mode.name} ${value.scheme.id}');
+    modeSaved = true;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_modeKey, value.mode.name);
     await prefs.setString(_schemeKey, value.scheme.id);
