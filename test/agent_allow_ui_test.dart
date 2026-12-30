@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -655,4 +656,178 @@ void main() {
       }
     });
   });
+
+  // Both widgets hand a press to the same gate.
+  for (final (name, label, beside) in const [
+    ('the card', 'Allow', 'Deny'),
+    ('the refused row', 'Allow once & retry', 'Denied by you'),
+  ]) {
+    group('a press on $name', () {
+      final android = TargetPlatformVariant.only(TargetPlatform.android);
+
+      /// [name], as far down a phone's screen as [top] says.
+      Future<(ValueNotifier<double>, List<Object>)> show(
+        WidgetTester tester, {
+        bool rest = true,
+      }) async {
+        tester.view
+          ..physicalSize = _phone
+          ..devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final top = ValueNotifier<double>(44);
+        addTearDown(top.dispose);
+        final allowed = <Object>[];
+        final subject = name == 'the card'
+            ? _card(_request(), onAllow: () => allowed.add(true))
+            : RefusedRow(
+                run: _run(denied: true),
+                rules: const [],
+                onRetry: allowed.add,
+              );
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: jeanshTheme(TermulPalette.paper),
+            home: Scaffold(
+              body: ValueListenableBuilder(
+                valueListenable: top,
+                builder: (_, at, child) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [SizedBox(height: at), child!],
+                ),
+                child: subject,
+              ),
+            ),
+          ),
+        );
+        // No mouse, whatever an earlier test left behind.
+        final mouse = await tester.createGesture(
+          kind: PointerDeviceKind.mouse,
+        );
+        await mouse.addPointer(location: Offset.zero);
+        await mouse.removePointer();
+        if (rest) await _rest(tester);
+        return (top, allowed);
+      }
+
+      /// A frame every 50 ms, so that the gate looks as it does in the app.
+      Future<void> pass(WidgetTester tester, int ms) async {
+        for (var i = 0; i < ms; i += 50) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+      }
+
+      /// Allow comes under a point it was not at, 30 ms ago; that point.
+      Future<Offset> moveUnder(
+        WidgetTester tester,
+        ValueNotifier<double> top,
+      ) async {
+        final was = tester.getCenter(find.text(label));
+        top.value = 0;
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 30));
+        final at = was - const Offset(0, 44);
+        expect(tester.getCenter(find.text(label)), at);
+        return at;
+      }
+
+      testWidgets('that missed starts the wait over', (tester) async {
+        final (top, allowed) = await show(tester);
+        final at = await moveUnder(tester, top);
+        await tester.tapAt(at);
+        await pass(tester, 300);
+        await tester.tapAt(at);
+        await tester.pump();
+        expect(allowed, isEmpty);
+        await pass(tester, 600);
+        await tester.tapAt(at);
+        expect(allowed, hasLength(1));
+      }, variant: android);
+
+      for (final other in [PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
+        testWidgets('that missed stays missed while a ${other.name} presses '
+            'beside it', (tester) async {
+          final (top, allowed) = await show(tester);
+          final at = await moveUnder(tester, top);
+          final finger = await tester.startGesture(at);
+          final second = await tester.createGesture(kind: other);
+          await second.down(tester.getCenter(find.text(beside)));
+          await finger.up();
+          expect(allowed, isEmpty);
+          await second.cancel();
+          if (other == PointerDeviceKind.mouse) await second.removePointer();
+          await tester.pumpWidget(const SizedBox());
+        }, variant: android);
+      }
+
+      testWidgets('that missed and was dragged off is not held against a '
+          'screen reader', (tester) async {
+        final semantics = tester.ensureSemantics();
+        final (top, allowed) = await show(tester);
+        final at = await moveUnder(tester, top);
+        final finger = await tester.startGesture(at);
+        await finger.moveBy(const Offset(0, 300));
+        await finger.up();
+        await pass(tester, 600);
+        tester.semantics.tap(find.semantics.byLabel(label));
+        await tester.pump();
+        expect(allowed, hasLength(1));
+        semantics.dispose();
+      }, variant: android);
+
+      for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
+        for (final held in const [600, 1200]) {
+          testWidgets('held $held ms by ${kind.name} from the moment it '
+              'appears does not allow', (tester) async {
+            final (_, allowed) = await show(tester, rest: false);
+            await tester.pump(const Duration(milliseconds: 16));
+            final press = await tester.startGesture(
+              tester.getCenter(find.text(label)),
+              kind: kind,
+            );
+            await pass(tester, held);
+            await press.up();
+            expect(allowed, isEmpty);
+            await pass(tester, 600);
+            await tester.tap(find.text(label), kind: kind);
+            expect(allowed, hasLength(1));
+            await tester.pumpWidget(const SizedBox());
+          }, variant: android);
+        }
+      }
+
+      for (final kind in [
+        PointerDeviceKind.touch,
+        PointerDeviceKind.stylus,
+        PointerDeviceKind.mouse,
+      ]) {
+        testWidgets('by ${kind.name} on one that has stood still allows at '
+            'once: a tap, a long press, a shaky one and one it moves under', (
+          tester,
+        ) async {
+          final (top, allowed) = await show(tester);
+          Future<void> press(Future<void> Function(TestGesture) held) async {
+            final gesture = await tester.startGesture(
+              tester.getCenter(find.text(label)),
+              kind: kind,
+            );
+            await held(gesture);
+            await gesture.up();
+          }
+
+          await press((_) => tester.pump(const Duration(milliseconds: 20)));
+          expect(allowed, hasLength(1), reason: 'a tap');
+          await press((_) => pass(tester, 1200));
+          expect(allowed, hasLength(2), reason: 'a long press');
+          await press((g) => g.moveBy(const Offset(0, 12)));
+          expect(allowed, hasLength(3), reason: 'a drag of 12 px');
+          await press((_) {
+            top.value = 36;
+            return tester.pump(const Duration(milliseconds: 20));
+          });
+          expect(allowed, hasLength(4), reason: 'it moved under the press');
+          await tester.pumpWidget(const SizedBox());
+        }, variant: android);
+      }
+    });
+  }
 }
