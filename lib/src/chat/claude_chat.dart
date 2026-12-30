@@ -172,6 +172,10 @@ class ChatToolRun extends ChatEntry {
   /// and retry" on such a row.
   bool denied = false;
 
+  /// The folder the call ran in, as far as Agent mode was told; null when it
+  /// was not.
+  String? folder;
+
   /// Whether this call started a sub-agent: Agent, and Task as it was called
   /// before.
   bool get isSubAgentCall => name == 'Agent' || name == 'Task';

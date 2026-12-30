@@ -1,4 +1,4 @@
-/// The allow rules behind "Allow once & retry" and "Allow always" in Agent mode:
+/// The allow rules behind "Allow once" and "Allow always" in Agent mode:
 /// which scope a rule is added to, which rule a call gets, and how a refused
 /// call is told from one that merely failed.
 library;
@@ -57,6 +57,42 @@ class PermissionRule {
   int get hashCode => Object.hash(toolName, content);
 }
 
+/// Whether Auto mode checks a call although [rule] allows it: Claude drops an
+/// allow rule that wide before Auto mode reads it (measured on 2.1.358).
+bool autoModeChecks(PermissionRule rule) {
+  final content = rule.content;
+  switch (rule.toolName) {
+    case 'Agent' || 'Task':
+      return true;
+    case 'Edit' || 'Write':
+      return content?.contains('/.claude/') ?? false;
+    case 'Bash':
+      if (content == null) return true;
+      if (!content.contains('*')) return false;
+      final words = content
+          .substring(0, content.indexOf('*'))
+          .replaceFirst(RegExp(r':$'), '')
+          .trim()
+          .split(RegExp(r'\s+'));
+      if (words.first.isEmpty || words.first == 'sudo') return true;
+      if (words.length == 2 &&
+          words.last == 'run' &&
+          const {'npm', 'bun', 'yarn', 'pnpm'}.contains(words.first)) {
+        return true;
+      }
+      // An interpreter with nothing named to run but its flags.
+      return _runners.contains(words.first) &&
+          words.skip(1).every((w) => w.startsWith('-'));
+  }
+  return false;
+}
+
+const _runners = {
+  'python', 'python3', 'node', 'ruby', 'perl', 'php', 'sh', 'bash', 'zsh', //
+  'deno', 'bun', 'ssh', 'env', 'xargs', 'eval', 'exec', 'npx', 'bunx', 'lua',
+  'tsx', 'osascript', 'nohup', 'time', 'timeout',
+};
+
 String? _str(Map<String, dynamic> input, String key) {
   final v = input[key];
   return v is String && v.trim().isNotEmpty ? v.trim() : null;
@@ -65,41 +101,63 @@ String? _str(Map<String, dynamic> input, String key) {
 bool _plain(String s) => !s.contains(RegExp(r'[\x00-\x1f\x7f]'));
 
 /// The narrowest rule that allows [tool] called with [input]: the exact
-/// command for Bash (its first words, with a prefix match, when it spans
-/// lines), the file for the edit and read tools, the site for WebFetch, and
-/// the tool alone where nothing narrower is known. It is what the person is
-/// shown before it is added, whenever Claude suggested none of its own.
-PermissionRule narrowestRule(String tool, Map<String, dynamic> input) {
+/// command for Bash, the file for the edit and read tools. Null where a rule
+/// would allow more than the call, which is never widened here: a command
+/// that reads as a pattern, spans lines or is too long to name whole, a path
+/// that is not one file, and every other tool, whose rule is the whole tool
+/// or a whole site. It is what the person is shown before it is added,
+/// whenever Claude suggested none of its own.
+PermissionRule? narrowestRule(String tool, Map<String, dynamic> input) {
   switch (tool) {
     case 'Bash':
       final cmd = _str(input, 'command');
-      if (cmd == null) return const PermissionRule('Bash');
-      if (_plain(cmd) && cmd.length <= 300) return PermissionRule('Bash', cmd);
-      final words = cmd
-          .split(RegExp(r'\s+'))
-          .where((w) => w.isNotEmpty && _plain(w) && w.length <= 80)
-          .take(2);
-      if (words.isEmpty) return const PermissionRule('Bash');
-      return PermissionRule('Bash', '${words.join(' ')}:*');
+      if (cmd == null || !_plain(cmd) || cmd.length > 300) return null;
+      // Claude reads a `*` as "anything".
+      return cmd.contains('*') ? null : PermissionRule('Bash', cmd);
     case 'Edit' || 'Write' || 'MultiEdit' || 'NotebookEdit':
-      final path = _str(input, 'file_path') ?? _str(input, 'notebook_path');
-      if (path == null || !_plain(path)) return const PermissionRule('Edit');
-      return PermissionRule('Edit', _filePattern(path));
+      final path = _oneFile(input['file_path'] ?? input['notebook_path']);
+      return path == null ? null : PermissionRule('Edit', path);
     case 'Read':
-      final path = _str(input, 'file_path');
-      if (path == null || !_plain(path)) return const PermissionRule('Read');
-      return PermissionRule('Read', _filePattern(path));
-    case 'WebFetch':
-      final host = Uri.tryParse(_str(input, 'url') ?? '')?.host;
-      if (host == null || host.isEmpty) return const PermissionRule('WebFetch');
-      return PermissionRule('WebFetch', 'domain:$host');
+      final path = _oneFile(input['file_path']);
+      return path == null ? null : PermissionRule('Read', path);
   }
-  return PermissionRule(tool);
+  return null;
 }
 
-/// Claude's file rules read a path starting with one slash as relative to the
-/// project, and with two as from the filesystem's root.
-String _filePattern(String path) => path.startsWith('/') ? '/$path' : path;
+/// [path] as a file rule that names that one file, or null: Claude reads the
+/// rule as a gitignore pattern, so `*`, `?` and `[` match other files, a path
+/// with no folder the same name everywhere, and a folder all that is in it.
+/// One slash at the start means the project's folder to it, two the
+/// filesystem's root.
+String? _oneFile(Object? path) {
+  if (path is! String || !_plain(path) || path != path.trim()) return null;
+  if (path.contains(RegExp(r'[*?\[]')) || path.endsWith('/')) return null;
+  if (RegExp(r'^[A-Za-z]:[\\/]').hasMatch(path)) return path;
+  if (path.contains(r'\')) return null;
+  if (path.startsWith('/')) return '/$path';
+  return path.startsWith('~/') ? path : null;
+}
+
+/// What the menu says of a file's rule, which allows more than the call that
+/// was asked about: the file's later changes, or reads, too. Null unless
+/// [rules] are one rule that names one file.
+String? fileRuleNote(List<PermissionRule> rules) {
+  if (rules.length != 1) return null;
+  final PermissionRule(:toolName, :content) = rules.single;
+  final later = switch (toolName) {
+    'Edit' => 'changes',
+    'Read' => 'reads',
+    _ => null,
+  };
+  if (later == null ||
+      content == null ||
+      content.contains(RegExp(r'[*?\[]')) ||
+      content.endsWith('/') ||
+      !content.startsWith(RegExp(r'/|~/|[A-Za-z]:[\\/]'))) {
+    return null;
+  }
+  return 'Also allows later $later of this file.';
+}
 
 /// What makes two calls "the same call" when an Allow given for one is to
 /// let the next one through unasked: the tool and its whole input, less the
@@ -156,7 +214,7 @@ bool _offered(PermissionRule rule) => rule.content != '*';
 /// there are none; none at all where no rule may be offered.
 List<PermissionRule> rulesOf(
   List<Map<String, dynamic>> suggestions,
-  PermissionRule fallback,
+  PermissionRule? fallback,
 ) {
   final rules = [
     for (final u in suggestions)
@@ -167,7 +225,7 @@ List<PermissionRule> rulesOf(
         ),
   ];
   final offered = rules.where(_offered).toList();
-  return offered.isEmpty ? [fallback].where(_offered).toList() : offered;
+  return offered.isEmpty ? [?fallback].where(_offered).toList() : offered;
 }
 
 /// The `updatedPermissions` that add [rules] as allow rules in [scope], or
@@ -203,12 +261,18 @@ bool looksDenied(String result) {
               t.contains('denied by'));
 }
 
+/// Claude Code's own safety check refused the call, which no allow rule lifts
+/// (seen: the rule added, and the retry refused again).
+bool safetyRefused(String result) =>
+    result.toLowerCase().contains('built-in claude code safety check');
+
 /// The head of a refused call's row, from what Claude was told: who refused.
 String refusedBy(String result) {
   final t = result.toLowerCase();
   if (t.contains('the user denied') || t.contains("doesn't want to proceed")) {
     return 'Denied by you';
   }
+  if (safetyRefused(result)) return 'Blocked by a safety check';
   return t.contains('auto mode')
       ? 'Blocked by Auto mode'
       : 'Blocked by a permission rule';
