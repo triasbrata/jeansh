@@ -122,4 +122,38 @@ void main() {
     final words = tester.widget<Text>(find.text('Upload failed: notes.md'));
     expect(words.style!.color, palette.red);
   });
+
+  testWidgets('the boxed compact row is one height running or done, at large '
+      'text too', (tester) async {
+    Future<double> height(TuiTransferStatus status) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: jeanshTheme(TermulPalette.paper),
+          home: Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: const TextScaler.linear(2)),
+              child: Scaffold(
+                body: Center(
+                  child: TuiTransferRow.compact(
+                    name: 'notes.md',
+                    direction: TuiTransferDirection.upload,
+                    status: status,
+                    progress: .5,
+                    boxed: true,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      return tester.getSize(find.byType(TuiTransferRow)).height;
+    }
+
+    final running = await height(TuiTransferStatus.running);
+    expect(running, greaterThan(44), reason: 'past the least height');
+    expect(await height(TuiTransferStatus.done), running);
+    expect(await height(TuiTransferStatus.failed), running);
+  });
 }
