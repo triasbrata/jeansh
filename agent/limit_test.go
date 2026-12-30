@@ -688,6 +688,8 @@ func TestLimitDropped(t *testing.T) {
 	r := limitRig(t)
 	r.start("w", "t")
 	a := r.attach("A")
+	// A refusal that lands during the attach is told twice.
+	a.mustWait("attached", relayIs("live"))
 	file := filepath.Join(r.agentDir("w", "t"), limitFile)
 	gone := func() {
 		t.Helper()
@@ -781,6 +783,8 @@ func TestLimitSlowWake(t *testing.T) {
 	r := newRig(t, "PATH="+dir+":/usr/bin:/bin")
 	r.start("w", "t")
 	a := r.attach("A")
+	// A refusal that lands during the attach is told twice.
+	a.mustWait("attached", relayIs("live"))
 	asleep := func(n int) {
 		a.user("LIMIT 3600")
 		a.nth(n, "waiting", limitIs("waiting", ""))
