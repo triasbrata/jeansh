@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'src/dictation.dart';
@@ -6,6 +9,7 @@ import 'src/data/profile_store.dart';
 import 'src/security/app_lock.dart';
 import 'src/session/port_forwards.dart';
 import 'src/session/session_log.dart';
+import 'src/session/tmux_stuck.dart';
 import 'src/telemetry/crash_reporting.dart';
 import 'src/telemetry/telemetry.dart';
 import 'src/ui/agent/agent_defaults.dart';

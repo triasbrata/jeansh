@@ -1,12 +1,15 @@
 // A tmux server that cannot end because a control client the app left behind
-// is still connected (#1085), rebuilt with a real tmux on a server of each
-// test's own: TMUX_TMPDIR is a folder of the test, never the default socket.
+// is still connected (#1085, #1156), rebuilt with a real tmux on a server of
+// each test's own: TMUX_TMPDIR is a folder of the test, never the default
+// socket.
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/agent/agent_terminals.dart';
 import 'package:sshbox/src/session/local_transport.dart';
 import 'package:sshbox/src/session/session_manager.dart';
+import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/session/tmux.dart';
 import 'package:sshbox/src/session/tmux_stuck.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 
@@ -67,25 +70,64 @@ class _Server {
     return server;
   }
 
+  /// What stays of an agent's relay: a child of the server that ignores the
+  /// hang-up, and so lives on when its pane has gone.
+  Future<int> relay() async {
+    final made = await tmux([
+      'new-session',
+      '-d',
+      '-s',
+      'jeansh-relay-ws-t${++_relays}',
+      '-P',
+      '-F',
+      '#{pane_pid}',
+      "trap '' HUP; exec sleep 60",
+    ]);
+    expect(made.exitCode, 0, reason: '${made.stderr}');
+    final pid = int.parse('${made.stdout}'.trim());
+    _pids.add(pid);
+    // It ignores the hang-up only once it has said so.
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    return pid;
+  }
+
+  var _relays = 0;
+
+  /// [name] on PATH as a `sh` script that does [body], in front of the real
+  /// one.
+  Future<void> fake(String name, String body) async {
+    final bin = await Directory('${dir.path}/bin').create();
+    File('${bin.path}/$name').writeAsStringSync('#!/bin/sh\n$body\n');
+    await Process.run('chmod', ['+x', '${bin.path}/$name']);
+    if (!env['PATH']!.startsWith('${bin.path}:')) {
+      env['PATH'] = '${bin.path}:${env['PATH']}';
+    }
+  }
+
   /// A control client of [name] whose app has gone: its parent has exited,
   /// its input has ended and nobody reads its output, which the pane has
   /// filled. [held] keeps both open instead, so that it sits there quietly.
+  /// [command] is one of the app's, run as this machine's shell runs it, in
+  /// place of the command line made of [name] and [flags].
   Future<int> leftover(
     String name, {
     String flags = '-u -C',
     bool held = false,
+    String? command,
   }) async {
     final n = ++_clients;
+    final client = command == null
+        ? 'tmux $flags new-session -A -s $name'
+        : r'/bin/sh -c "$2"';
     final script = StringBuffer('cd "\$1" && mkfifo in$n out$n && ');
     if (held) {
       script.write(
         'exec 3<>in$n 4<>out$n && '
-        '{ tmux $flags new-session -A -s $name <&3 >&4 2>/dev/null 3>&- 4>&- & '
-        'echo \$!; }',
+        '{ $client <&3 >&4 2>/dev/null 3>&- 4>&- & echo \$!; }',
       );
     } else {
       script.write(
-        '{ tmux $flags new-session -A -s $name <in$n >out$n 2>/dev/null & '
+        '{ $client <in$n >out$n 2>/dev/null & '
         'echo \$!; exec 3>in$n 4<out$n; sleep 0.5; '
         'echo "send-keys -t $name \'seq 100000\' Enter" >&3; sleep 0.5; }',
       );
@@ -93,7 +135,7 @@ class _Server {
     // Its output goes to a file: a pipe would be held by the client.
     final r = await Process.run(
       'sh',
-      ['-c', 'exec >pid$n; $script', 'sh', dir.path],
+      ['-c', 'exec >pid$n; $script', 'sh', dir.path, ?command],
       environment: env,
       includeParentEnvironment: false,
       workingDirectory: dir.path,
@@ -109,6 +151,17 @@ class _Server {
     final r = await Process.run('ps', ['-o', 'stat=', '-p', '$pid']);
     final stat = '${r.stdout}'.trim();
     return stat.isNotEmpty && !stat.startsWith('Z');
+  }
+
+  /// Waits for each of [pids] to have gone.
+  Future<void> gone(List<int> pids) async {
+    final until = DateTime.now().add(const Duration(seconds: 5));
+    for (final pid in pids) {
+      while (await alive(pid)) {
+        expect(DateTime.now().isBefore(until), isTrue, reason: '$pid lives');
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+    }
   }
 
   Future<int> parent(int pid) async => int.parse(
@@ -151,6 +204,7 @@ void main() {
       'that is ending', () async {
     final server = await _Server.make();
     final pid = await server.start();
+    final relay = await server.relay();
     final tab = await server.leftover('sshbox-t1085a');
     final dock = await server.leftover('ade_ws_project_1');
     // A terminal of no project: no project in its name.
@@ -176,6 +230,7 @@ void main() {
     expect(await server.alive(dock), isFalse);
     expect(await server.alive(loose), isFalse);
     expect(await server.alive(pid), isFalse, reason: 'it ended by itself');
+    expect(await server.alive(relay), isTrue);
     await session.detach();
   }, skip: _skip);
 
@@ -183,6 +238,7 @@ void main() {
       'that is ending', () async {
     final server = await _Server.make();
     await server.start();
+    final relay = await server.relay();
     // As the agent's terminal of an earlier version of the app was started.
     final client = await server.leftover('ade_ws_project_1 -c /tmp');
     if (!await _orphansGoToOne(server, client)) return;
@@ -200,6 +256,7 @@ void main() {
     expect(terminals.error, isNull);
     expect(made?.n, 1);
     expect(await server.alive(client), isFalse);
+    expect(await server.alive(relay), isTrue);
   }, skip: _skip);
 
   /// The dock asks for a terminal, is told the server is stuck, and [client]
@@ -256,20 +313,49 @@ void main() {
     }, skip: _skip);
   }
 
-  test('a server with a pane still running is left alone', () async {
+  // An ending server closes every pty, so what is listed is made to say
+  // otherwise: by `lsof` on a Mac, `ls` of `/proc` on Linux.
+  final listing = Platform.isMacOS
+      ? (tool: 'lsof', real: '/usr/sbin/lsof', asked: '*"-F n"')
+      : (tool: 'ls', real: '/bin/ls', asked: '"-l /proc/"*');
+
+  for (final (what, says) in [
+    ('that still holds a pty', 'echo n/dev/ptmx; echo n/dev/null; exit 0'),
+    ('whose ptys cannot be listed', 'exit 1'),
+  ]) {
+    test('a server $what is left alone', () async {
+      final server = await _Server.make();
+      await server.start();
+      await server.relay();
+      final client = await server.leftover('sshbox-t1156a');
+      if (!await _orphansGoToOne(server, client)) return;
+      await server.stick();
+      // Linux's listing names a pty by the path it leads to.
+      final said = Platform.isMacOS
+          ? says
+          : says.replaceAll('n/dev/', 'l 1 -> /dev/pts/');
+      await server.fake(
+        listing.tool,
+        'case "\$*" in ${listing.asked}) $said;; esac\n'
+        'exec ${listing.real} "\$@"',
+      );
+
+      await leftAlone(server, client);
+    }, skip: _skip);
+  }
+
+  test("another user's client is left alone", () async {
     final server = await _Server.make();
-    // A pane that does not end when its window goes.
-    await server.start(["trap '' HUP TERM; sleep 30"]);
-    final pane = await server.tmux(['display', '-p', '#{pane_pid}']);
-    addTearDown(
-      () => Process.killPid(
-        int.parse('${pane.stdout}'.trim()),
-        ProcessSignal.sigkill,
-      ),
-    );
-    final client = await server.leftover('sshbox-t1085d');
+    await server.start();
+    await server.relay();
+    final client = await server.leftover('sshbox-t1156b');
     if (!await _orphansGoToOne(server, client)) return;
     await server.stick();
+    await server.fake(
+      'ps',
+      'case "\$*" in "-o uid= -o ppid= -p $client") echo "99999 1"; exit 0;; esac\n'
+          'exec /bin/ps "\$@"',
+    );
 
     await leftAlone(server, client);
   }, skip: _skip);
@@ -308,6 +394,7 @@ void main() {
   test('on Linux it is ss that says who is connected', () async {
     final server = await _Server.make();
     final pid = await server.start();
+    final relay = await server.relay();
     final mine = await server.leftover('sshbox-t1085h');
     final theirs = await server.leftover('mine');
     if (!await _orphansGoToOne(server, mine)) return;
@@ -319,8 +406,8 @@ void main() {
     final at = '${server.dir.path}/tmux-$uid/default';
     String held(int process, int fd) =>
         'users:(("tmux: x",pid=$process,fd=$fd))';
-    final bin = await Directory('${server.dir.path}/bin').create();
-    File('${bin.path}/sockets').writeAsStringSync(
+    final sockets = '${server.dir.path}/sockets';
+    File(sockets).writeAsStringSync(
       [
         'u_str LISTEN 0      0      $at 100    * 0    ${held(pid, 6)}',
         'u_str ESTAB  0      0      $at 101    * 201  ${held(pid, 7)}',
@@ -330,18 +417,162 @@ void main() {
         '',
       ].join('\n'),
     );
-    for (final (name, body) in [
-      ('uname', 'echo Linux'),
-      ('ss', 'cat "${bin.path}/sockets"'),
-    ]) {
-      File('${bin.path}/$name').writeAsStringSync('#!/bin/sh\n$body\n');
-      await Process.run('chmod', ['+x', '${bin.path}/$name']);
-    }
-    server.env['PATH'] = '${bin.path}:${server.env['PATH']}';
+    await server.fake('uname', 'echo Linux');
+    await server.fake('ss', 'cat "$sockets"');
+    await server.fake(
+      'ls',
+      'case "\$*" in "-l /proc/"*) echo "l 0 -> /dev/null"; '
+          'echo "l 3 -> socket:[1]"; exit 0;; esac\n'
+          'exec /bin/ls "\$@"',
+    );
 
     // Theirs still holds it, so it stays stuck; ours is ended.
     expect(await clearStuckTmux(server.run), isFalse);
     expect(await server.alive(mine), isFalse);
     expect(await server.alive(theirs), isTrue);
+    expect(await server.alive(relay), isTrue);
   }, skip: _skip);
+
+  test('what an earlier run left is ended as the app starts, and the server '
+      'and its sessions stay', () async {
+    final server = await _Server.make();
+    final pid = await server.start();
+    final tab = await server.leftover('sshbox-t1156c', held: true);
+    final dock = await server.leftover('ade_ws_project_2', held: true);
+    final theirs = await server.leftover('mine', held: true);
+    if (!await _orphansGoToOne(server, tab)) return;
+    final running = await server.client([
+      '-u',
+      '-C',
+      'new-session',
+      '-A',
+      '-s',
+      'sshbox-t1156d',
+    ]);
+    addTearDown(() => running.kill(ProcessSignal.sigkill));
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+
+    await endLeftoverTmuxClients(environment: server.env);
+    await server.gone([tab, dock]);
+
+    expect(await server.alive(theirs), isTrue);
+    expect(await server.alive(running.pid), isTrue);
+    expect(await server.alive(pid), isTrue);
+    for (final name in ['sshbox-t1156c', 'ade_ws_project_2']) {
+      expect((await server.tmux(['has-session', '-t', '=$name'])).exitCode, 0);
+    }
+  }, skip: _skip);
+
+  // On a Mac a server shows the command line of the client that started it,
+  // and its parent is process 1 too.
+  test('the server a leftover client started is not taken for one', () async {
+    final server = await _Server.make();
+    final client = await server.leftover('sshbox-t1156e', held: true);
+    if (!await _orphansGoToOne(server, client)) return;
+    final pid = int.parse(
+      '${(await server.tmux(['display', '-p', '#{pid}'])).stdout}'.trim(),
+    );
+
+    await endLeftoverTmuxClients(environment: server.env);
+    await server.gone([client]);
+
+    expect(await server.alive(pid), isTrue);
+    final has = await server.tmux(['has-session', '-t', '=sshbox-t1156e']);
+    expect(has.exitCode, 0);
+  }, skip: _skip);
+
+  test("the app's own commands are taken for its own, run as this machine "
+      'runs them', () async {
+    final server = await _Server.make();
+    await server.start();
+    final folder = server.dir.path;
+    final clients = [
+      for (final command in [
+        TmuxSession.command('sshbox-t1156f'),
+        TmuxSession.agentCommand('ade_ws_project_3', folder),
+        LiveSession.commandFrom(folder, TmuxSession.command('sshbox-t1156g')),
+      ])
+        await server.leftover('', held: true, command: command),
+    ];
+    if (!await _orphansGoToOne(server, clients.first)) return;
+
+    await endLeftoverTmuxClients(environment: server.env);
+    await server.gone(clients);
+  }, skip: _skip);
+
+  test(
+    "the app's control clients end as it goes, their sessions staying",
+    () async {
+      final server = await _Server.make();
+      await server.start();
+      final folder = server.dir.path;
+      final shell =
+          await LocalTransport(windows: false, environment: server.env).connect(
+            host: localHost(),
+            secrets: InMemorySecretStore(),
+            columns: 80,
+            rows: 24,
+            shell: false,
+          );
+      addTearDown(shell.dispose);
+      final host = shell as ChannelCapable;
+      var told = 0;
+      final channels = [
+        for (final command in [
+          TmuxSession.command('sshbox-t1156h'),
+          TmuxSession.agentCommand('ade_ws_project_4', folder),
+          LiveSession.commandFrom(folder, TmuxSession.command('sshbox-t1156i')),
+        ])
+          (await host.open(command)).output
+              .listen((_) {}, onDone: () => told++),
+      ];
+      // Not a control client: it is not for this to end.
+      final said = StringBuffer();
+      final other = await host.open(r'echo $$; exec sleep 60');
+      other.output.listen((data) => said.write(String.fromCharCodes(data)));
+
+      final until = DateTime.now().add(const Duration(seconds: 10));
+      List<int> clients;
+      while (true) {
+        final listed = await server.tmux([
+          'list-clients',
+          '-F',
+          '#{client_pid}',
+        ]);
+        clients = '${listed.stdout}'
+            .trim()
+            .split('\n')
+            .map(int.tryParse)
+            .nonNulls
+            .toList();
+        if (clients.length == 3 && '$said'.contains('\n')) break;
+        expect(DateTime.now().isBefore(until), isTrue, reason: '$clients');
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      final sleeper = int.parse('$said'.trim());
+      // One has more for it than the app is taking.
+      channels.first.pause();
+      await server.tmux([
+        'send-keys',
+        '-t',
+        'sshbox-t1156h',
+        'seq 100000',
+        'Enter',
+      ]);
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+
+      LocalTransport.endControlClients();
+      await server.gone(clients);
+
+      expect(told, 0, reason: 'a tab told of it saves itself as closed');
+      expect(await server.alive(sleeper), isTrue);
+      for (final name in ['sshbox-t1156h', 'sshbox-t1156i']) {
+        expect(
+          (await server.tmux(['has-session', '-t', '=$name'])).exitCode,
+          0,
+        );
+      }
+    },
+    skip: _skip,
+  );
 }
