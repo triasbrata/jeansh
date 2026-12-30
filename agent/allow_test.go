@@ -5,8 +5,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // pick is a device's "Allow always" on a refused call's row: the rule of each
@@ -146,19 +151,28 @@ func TestAProjectPickIsSavedAtTheMainCheckout(t *testing.T) {
 	tree := filepath.Join(r.home, "tree")
 	git(top, "worktree", "add", "-q", tree)
 	for i, folder := range []string{sub, tree} {
-		if got, want := settingsRoot(folderOf(folder)), folderOf(top); !sameFolder(got, want) {
+		if got, want := rootOf(t, folder), folderOf(top); !sameFolder(got, want) {
 			t.Errorf("%d: settings of %s kept at %s, want %s", i, folder, got, want)
 		}
 	}
 	// A home that is a repository is not every project's root.
 	t.Setenv("HOME", top)
 	t.Setenv("USERPROFILE", top)
-	if got := settingsRoot(folderOf(sub)); got != folderOf(sub) {
+	if got := rootOf(t, sub); got != folderOf(sub) {
 		t.Errorf("a repository at home: kept at %s", got)
 	}
-	if got := settingsRoot(folderOf(r.home)); got != folderOf(r.home) {
+	if got := rootOf(t, r.home); got != folderOf(r.home) {
 		t.Errorf("outside git: kept at %s", got)
 	}
+}
+
+func rootOf(t *testing.T, folder string) string {
+	t.Helper()
+	root, err := settingsRoot(folderOf(folder))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root
 }
 
 // sameFolder allows for git's own spelling of a path, as on Windows.
@@ -179,6 +193,40 @@ func TestPickedRulesAreVetted(t *testing.T) {
 	add := func(dest, behavior string, rules []any) []any {
 		return []any{map[string]any{"type": "addRules", "behavior": behavior,
 			"destination": dest, "rules": rules}}
+	}
+	one := func(tool string, content any) []any {
+		m := map[string]any{"toolName": tool}
+		if content != nil {
+			m["ruleContent"] = content
+		}
+		return []any{m}
+	}
+	os.MkdirAll(filepath.Join(proj, "lib"), 0o755)
+	inProj := "/" + filepath.ToSlash(folderOf(proj))
+	wider := map[string][]any{
+		"a pattern":         one("Bash", "rm -rf build/*"),
+		"a prefix":          one("Bash", "bash -c:*"),
+		"all of Bash":       one("Bash", nil),
+		"a tool alone":      one("WebSearch", nil),
+		"a server's tool":   one("mcp__s__t", nil),
+		"a whole site":      one("WebFetch", "domain:example.com"),
+		"all edits":         one("Edit", nil),
+		"a name anywhere":   one("Edit", "config.json"),
+		"from the project":  one("Edit", "/config.json"),
+		"a path pattern":    one("Read", inProj+"/app/[id].ts"),
+		"a path with a ?":   one("Read", inProj+"/a?.ts"),
+		"a folder by slash": one("Read", inProj+"/gone/"),
+		"a folder":          one("Read", inProj+"/lib"),
+	}
+	for name, rules := range wider {
+		for _, dest := range []string{"session", "localSettings"} {
+			id := name + " for " + dest
+			pickUpdates(a, id, add(dest, "allow", rules))
+			e := a.mustWait("refused "+id, rejectedRequest(id))
+			if why, _ := e.Ev["reason"].(string); !strings.Contains(why, "more than the call") {
+				t.Errorf("%s: %q", id, why)
+			}
+		}
 	}
 	for id, ups := range map[string][]any{
 		"star":  add("localSettings", "allow", rule("*")),
@@ -208,9 +256,12 @@ func TestAProjectPickLeavesWhatItCannotReadAlone(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for i, content := range []string{`{"permissions":`, `[]`, `{"permissions":[]}`, `{"permissions":{"allow":"x"}}`} {
+	for i, content := range []string{`{"permissions":`, `[]`, `{"permissions":[]}`, `{"permissions":{"allow":"x"}}`,
+		`{"env":{}} {"hooks":{}}`, `{"env":{}},`, `{"permissions":{"allow":[]}}}`,
+		`{"permissions":{"deny":["Bash(rm:*)"]},"permissions":{}}`,
+		`{"env":{},"env":{"A":"1"}}`, `{"permissions":{"allow":["Read"],"allow":[]}}`} {
 		os.WriteFile(path, []byte(content), 0o600)
-		id := "bad" + string(rune('0'+i))
+		id := "bad" + strconv.Itoa(i)
 		pick(a, id, "localSettings", "make")
 		a.mustWait("refused "+content, rejectedRequest(id))
 		if b := r.settingsLocal(filepath.Dir(dir)); b != content {
@@ -242,5 +293,278 @@ func TestAnOldRelayDoesNotTakeAPick(t *testing.T) {
 	}
 	if _, err := os.Stat(r.rulesPath()); !os.IsNotExist(err) {
 		t.Error("an old relay kept a rule")
+	}
+}
+
+// kept is the rules_kept that answers the pick id.
+func kept(id string) func(env) bool {
+	return func(e env) bool { return e.Ev["relay"] == "rules_kept" && e.Ev["request_id"] == id }
+}
+
+func TestAKeptRuleIsSaidToEveryDeviceAndGivenToTheRunningClaude(t *testing.T) {
+	r := newRig(t)
+	r.start("w", "t", "--idle", "0")
+	a := r.attach("A")
+	b := r.attach("B")
+	a.user("hello")
+	a.mustWait("answered", resultText("echo: hello"))
+	for i, c := range []struct{ id, destination, cmd string }{
+		{"p1", "localSettings", "make project"}, {"p2", "session", "make agent"}} {
+		pick(a, c.id, c.destination, c.cmd)
+		for _, who := range []*attached{a, b} {
+			e := who.mustWait("kept "+c.id, kept(c.id))
+			rules, _ := e.Ev["rules"].([]any)
+			if e.Ev["by"] != "A" || e.Ev["destination"] != c.destination || e.Ev["live"] != nil ||
+				len(rules) != 1 || rules[0] != "Bash("+c.cmd+")" {
+				t.Errorf("%d: %v", i, e.Ev)
+			}
+		}
+		// Claude reads the project's file by itself, and only in a while.
+		// The relay's own requests to claude, one a line.
+		asked, _ := os.ReadFile(filepath.Join(r.state, "relay.log"))
+		if !slices.ContainsFunc(strings.Split(string(asked), "\n"), func(line string) bool {
+			return strings.Contains(line, "apply_flag_settings") && strings.Contains(line, "Bash("+c.cmd+")")
+		}) {
+			t.Errorf("the running claude was not given %s: %s", c.cmd, asked)
+		}
+	}
+	// Asleep: there is no claude to wait for.
+	r.sleepNow(a)
+	pick(a, "p3", "session", "make later")
+	a.mustWait("kept while asleep", kept("p3"))
+}
+
+func TestARuleTheRunningClaudeDoesNotTakeIsSaid(t *testing.T) {
+	for mode, why := range map[string]string{"norules": "it refused the rule", "dierules": ""} {
+		r := newRig(t, "FAKE_CLAUDE_MODELS="+mode)
+		r.start("w", "t", "--idle", "0")
+		a := r.attach("A")
+		a.user("hello")
+		a.mustWait("answered", resultText("echo: hello"))
+		pick(a, "p1", "session", "make")
+		e := a.mustWait("kept all the same, "+mode, kept("p1"))
+		got, _ := e.Ev["reason"].(string)
+		if got != why || why != "" && e.Ev["live"] != false {
+			t.Errorf("%s: %v", mode, e.Ev)
+		}
+	}
+}
+
+func TestARuleThatCannotBeKeptIsSaid(t *testing.T) {
+	r := newRig(t)
+	sid := r.start("w", "t", "--idle", "0")
+	a := r.attach("A")
+	a.user("hello")
+	a.mustWait("answered", resultText("echo: hello"))
+	refused := func(id, want string) {
+		t.Helper()
+		pick(a, id, "session", "make "+id)
+		e := a.mustWait("refused "+id, rejectedRequest(id))
+		if why, _ := e.Ev["reason"].(string); !strings.Contains(why, want) {
+			t.Errorf("%s: %q", id, why)
+		}
+	}
+	var full []keptRule
+	for i := range maxKeptRules {
+		c := "c" + strconv.Itoa(i)
+		full = append(full, keptRule{"Bash", &c})
+	}
+	folder := folderOf(filepath.Join(r.home, "proj"))
+	if err := saveRules(r.agentDir("w", "t"), sid, folder, full); err != nil {
+		t.Fatal(err)
+	}
+	refused("full", "as many rules as it can")
+	os.Remove(r.rulesPath())
+	// A folder where the file goes: it cannot be written.
+	if err := os.MkdirAll(filepath.Join(r.rulesPath(), "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	refused("unwritten", "could not be written")
+}
+
+func TestAProjectPickKeepsTheFilesMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no modes here")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".claude", "settings.local.json")
+	c := "make"
+	rules := []keptRule{{"Bash", &c}}
+	mode := func() os.FileMode {
+		st, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Mode().Perm()
+	}
+	if created, err := addProjectRules(dir, rules); err != nil || !created || mode() != 0o600 {
+		t.Fatalf("a new file: created %v, %v, mode %o", created, err, mode())
+	}
+	os.Chmod(path, 0o640)
+	d := "make two"
+	if created, err := addProjectRules(dir, []keptRule{{"Bash", &d}}); err != nil || created || mode() != 0o640 {
+		t.Errorf("created %v, %v, mode %o", created, err, mode())
+	}
+}
+
+func TestAProjectPickDoesNotFollowALinkedFolder(t *testing.T) {
+	dir, users := t.TempDir(), t.TempDir()
+	if err := os.Symlink(users, filepath.Join(dir, ".claude")); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	c := "make"
+	if _, err := addProjectRules(dir, []keptRule{{"Bash", &c}}); err != errSettingsLink {
+		t.Errorf("got %v", err)
+	}
+	if left, _ := os.ReadDir(users); len(left) != 0 {
+		t.Errorf("written through the link: %v", left)
+	}
+}
+
+func TestAWriteMadeMeanwhileIsKept(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".claude", "settings.local.json")
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	// What a level that is not changed holds stays as written.
+	os.WriteFile(path, []byte(`{"hooks":{"a":1,"a":2},"permissions":{}}`), 0o600)
+	wrote := false
+	beforeReplace = func() {
+		if !wrote {
+			wrote = true
+			os.WriteFile(path, []byte(`{"hooks":{"a":1,"a":2},"permissions":{"allow":["Bash(claude's own)"]}}`), 0o600)
+		}
+	}
+	t.Cleanup(func() { beforeReplace = func() {} })
+	c := "make"
+	if _, err := addProjectRules(dir, []keptRule{{"Bash", &c}}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(path)
+	for _, want := range []string{"claude's own", "Bash(make)", `"a": 1`, `"a": 2`} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("%s was lost: %s", want, b)
+		}
+	}
+	if left, _ := os.ReadDir(filepath.Dir(path)); len(left) != 1 {
+		t.Errorf("left behind: %v", left)
+	}
+}
+
+func TestTwoAgentsOfAProjectKeepEachOthersRules(t *testing.T) {
+	r := newRig(t)
+	r.start("w", "t", "--idle", "0")
+	r.start("w", "u", "--idle", "0")
+	a := r.attach("A")
+	b := r.attachArgs([]string{"attach", "--ws", "w", "--tab", "u", "--label", "B"})
+	var want []string
+	for i := range 30 {
+		var wg sync.WaitGroup
+		for who, dev := range map[string]*attached{"a": a, "b": b} {
+			cmd := who + strconv.Itoa(i)
+			want = append(want, "Bash("+cmd+")")
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				pick(dev, cmd, "localSettings", cmd)
+			}()
+		}
+		wg.Wait()
+		a.mustWait("kept a", kept("a"+strconv.Itoa(i)))
+		b.mustWait("kept b", kept("b"+strconv.Itoa(i)))
+	}
+	var f struct{ Permissions struct{ Allow []string } }
+	json.Unmarshal([]byte(r.settingsLocal(filepath.Join(r.home, "proj"))), &f)
+	for _, w := range want {
+		if !slices.Contains(f.Permissions.Allow, w) {
+			t.Errorf("lost %s", w)
+		}
+	}
+}
+
+func TestANewSettingsFileIsKeptOutOfGit(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	for name, named := range map[string]string{"by default": "", "core.excludesfile": "my ignore", "ignored already": ""} {
+		t.Run(name, func(t *testing.T) {
+			// The rig's own git config and nothing of this machine's.
+			r := newRig(t, "GIT_CONFIG_NOSYSTEM=1")
+			proj := filepath.Join(r.home, "proj")
+			os.MkdirAll(proj, 0o755)
+			git := func(args ...string) string {
+				c := exec.Command("git", args...)
+				c.Dir = proj
+				c.Env = append(os.Environ(), append(r.env, "XDG_CONFIG_HOME=")...)
+				out, err := c.CombinedOutput()
+				if err != nil {
+					t.Fatalf("git %v: %s", args, out)
+				}
+				return string(out)
+			}
+			git("init", "-q")
+			ignore := filepath.Join(r.home, ".config", "git", "ignore")
+			if named != "" {
+				ignore = filepath.Join(r.home, named)
+				git("config", "core.excludesfile", ignore)
+				os.WriteFile(ignore, []byte("*.tmp"), 0o644) // no newline at its end
+			}
+			if name == "ignored already" {
+				os.WriteFile(filepath.Join(proj, ".gitignore"), []byte(".claude/\n"), 0o644)
+			}
+			r.start("w", "t", "--idle", "0")
+			a := r.attach("A")
+			pick(a, "p1", "localSettings", "make")
+			a.mustWait("kept", kept("p1"))
+			b, _ := os.ReadFile(ignore)
+			want := "**/.claude/settings.local.json\n"
+			switch {
+			case name == "ignored already":
+				want = ""
+			case named != "":
+				want = "*.tmp\n" + want
+			}
+			if string(b) != want {
+				t.Errorf("%s holds %q, want %q", ignore, b, want)
+			}
+			if s := git("status", "--porcelain", "-uall"); strings.Contains(s, "settings.local.json") {
+				t.Errorf("git shows it: %s", s)
+			}
+			if _, err := os.Stat(filepath.Join(proj, ".gitignore")); name != "ignored already" && err == nil {
+				t.Error("a .gitignore was made")
+			}
+		})
+	}
+}
+
+func TestASlowGitHoldsNobodyElseUp(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a shell stands in for git")
+	}
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("no git")
+	}
+	slow := t.TempDir()
+	os.WriteFile(filepath.Join(slow, "git"), []byte("#!/bin/sh\ncase \"$*\" in *git-common-dir*) sleep 40;; esac\nexec "+real+" \"$@\"\n"), 0o755)
+	r := newRig(t, "PATH="+slow+":"+fakeDir+":/usr/bin:/bin")
+	r.start("w", "t", "--idle", "0")
+	a := r.attach("A")
+	b := r.attach("B")
+	a.user("hello")
+	b.mustWait("answered", resultText("echo: hello"))
+	at := time.Now()
+	pick(a, "p1", "localSettings", "make")
+	time.Sleep(500 * time.Millisecond) // git is being asked
+	b.user("still here")
+	b.mustWait("another device's message", resultText("echo: still here"))
+	if took := time.Since(at); took > 4*time.Second {
+		t.Errorf("the other device waited %v", took)
+	}
+	e := a.mustWait("given up", rejectedRequest("p1"))
+	if why, _ := e.Ev["reason"].(string); !strings.Contains(why, "did not answer in time") {
+		t.Errorf("reason %q", why)
+	}
+	if took := time.Since(at); took > 15*time.Second {
+		t.Errorf("git was waited for %v", took)
 	}
 }

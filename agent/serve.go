@@ -141,6 +141,8 @@ type server struct {
 	info      claudeInfo
 	asks      int
 	readBacks map[string]string
+	// Picked rules this claude was given, waiting for its answer (allow.go).
+	ruleAsks map[string]ruleAsk
 	// Kept picks this claude was asked for (picks.go): by request id, the value
 	// last sent of each, and the read-back that is to find Ultracode in effect.
 	picks     map[string]pickAsk
@@ -694,6 +696,10 @@ func (s *server) startChild(resume bool) error {
 		}
 		s.mu.Lock()
 		s.pending = map[string]bool{}
+		// Their rules are saved: the next claude takes them.
+		for id := range s.ruleAsks {
+			s.ruleAnsweredLocked(id, "")
+		}
 		s.dropDBAsksLocked()
 		// Its tasks and scheduled jobs go with the process, but the commands
 		// under a supervisor, and the wakeup the relay keeps.
@@ -806,6 +812,12 @@ func (s *server) onClaudeLine(line []byte) {
 			s.mu.Lock()
 			if strings.HasPrefix(id, relayAskPrefix+"pick-") {
 				read = s.pickAnsweredLocked(id, p.Response.Subtype, p.Response.Error)
+			} else if strings.HasPrefix(id, relayAskPrefix+"rules-") {
+				why := ""
+				if p.Response.Subtype != "success" {
+					why = "it refused the rule"
+				}
+				s.ruleAnsweredLocked(id, why)
 			} else {
 				s.relayAnswerLocked(id, p.Response.Response)
 			}

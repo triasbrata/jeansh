@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 
-import '../../agent/agent_chat.dart' show Retried;
+import '../../agent/agent_chat.dart' show Retried, RuleSave;
 import '../../agent/agent_permission_rules.dart';
 import '../../chat/claude_chat.dart';
 import '../../windows/windows.dart';
@@ -785,8 +785,16 @@ class _RefusedRowState extends State<RefusedRow> with AskGate<RefusedRow> {
   }
 
   static String _answer(Retried r, String project, bool checked) {
-    if (r.unsaved.isNotEmpty) {
-      return 'Allowed, trying again. The rule was not saved: ${r.unsaved}';
+    if (r.rule == RuleSave.saving) return 'Saving the rule…';
+    if (!r.told) {
+      return 'The rule is saved. The agent was not told to try again.';
+    }
+    if (r.rule == RuleSave.unsaved) {
+      return 'Allowed, trying again. The rule was not saved: ${r.why}';
+    }
+    if (r.rule == RuleSave.notLive) {
+      return 'Allowed, trying again. The rule is saved, but the running '
+          'Claude did not take it: it holds from its next start.';
     }
     if (r.scope != AllowScope.once && checked) {
       return 'Allowed, trying again. Auto mode still checks this kind of '
@@ -823,6 +831,10 @@ class _RefusedRowState extends State<RefusedRow> with AskGate<RefusedRow> {
     // Nothing to press: an Allow does not lift Claude Code's own check.
     final safety = safetyRefused(run.rawResult ?? run.result ?? '');
     final offer = retried == null && !safety;
+    // A saved rule whose words never arrived.
+    final untold =
+        retried != null && !retried.told && retried.rule != RuleSave.saving;
+    final once = run.name == 'Bash' ? 'This command' : 'This call';
     if (widget.allowedLater) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
@@ -845,7 +857,10 @@ class _RefusedRowState extends State<RefusedRow> with AskGate<RefusedRow> {
           ].join('\n'),
           note: retried == null ? told : '',
           answer: retried == null
-              ? ''
+              ? (offer && widget.rules.isEmpty
+                    ? '$once cannot be allowed for good: a rule would allow '
+                          'more than it.'
+                    : '')
               : _answer(
                   retried,
                   widget.project,
@@ -858,6 +873,17 @@ class _RefusedRowState extends State<RefusedRow> with AskGate<RefusedRow> {
           onSeen: () => seen = true,
           onRead: () => read = true,
           actions: [
+            if (untold)
+              TuiButton(
+                label: 'Tell the agent',
+                unready: early,
+                logName: 'Agent allow retry',
+                variant: TuiButtonVariant.secondary,
+                size: TuiButtonSize.small,
+                focusable: true,
+                focusNode: allowFocus,
+                onPressed: allow,
+              ),
             if (offer)
               TuiButton(
                 label: 'Allow once',

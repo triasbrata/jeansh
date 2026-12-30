@@ -329,6 +329,15 @@ func main() {
 				ultracode = v && !is("old")
 			}
 			if perms, has := c.Request.Settings["permissions"].(map[string]any); has {
+				// A claude that does not take rules this way.
+				if is("dierules") {
+					os.Exit(1)
+				}
+				if is("norules") {
+					emit(map[string]any{"type": "control_response", "response": map[string]any{
+						"subtype": "error", "request_id": c.RequestID, "error": "permissions cannot be set"}})
+					return
+				}
 				list, _ := perms["allow"].([]any)
 				fmu.Lock()
 				flagRules = map[string]bool{}

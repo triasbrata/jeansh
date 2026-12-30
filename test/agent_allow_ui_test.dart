@@ -2,7 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sshbox/src/agent/agent_chat.dart' show Retried;
+import 'package:sshbox/src/agent/agent_chat.dart' show Retried, RuleSave;
 import 'package:sshbox/src/agent/agent_permission_rules.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/ui/agent/permission_card.dart';
@@ -287,7 +287,12 @@ void main() {
                 rules: const [narrow],
                 auto: true,
                 retried: retried,
-                onRetry: (s) => setState(() => retried = Retried(s)),
+                onRetry: (s) => setState(
+                  () => retried = Retried(
+                    s,
+                    rule: s == AllowScope.once ? RuleSave.none : RuleSave.kept,
+                  ),
+                ),
               ),
             ),
             size: size,
@@ -367,13 +372,78 @@ void main() {
         RefusedRow(
           run: refused(),
           rules: const [narrow],
-          retried: Retried(AllowScope.project)..unsaved = 'it is a link',
+          retried: Retried(AllowScope.project, rule: RuleSave.unsaved)
+            ..why = 'it is a link',
           onRetry: (_) {},
         ),
       );
       expect(
         find.text(
           'Allowed, trying again. The rule was not saved: it is a link',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Always allowed'), findsNothing);
+    });
+
+    for (final (screen, size) in const [('phone', _phone), ('wide', _wide)]) {
+      testWidgets('$screen: a saved rule the agent was not told of has a button '
+          'that tells it', (tester) async {
+        final picked = <AllowScope>[];
+        await _show(
+          tester,
+          RefusedRow(
+            run: refused(),
+            rules: const [narrow],
+            retried: Retried(
+              AllowScope.project,
+              rule: RuleSave.kept,
+              told: false,
+            ),
+            onRetry: picked.add,
+          ),
+          size: size,
+        );
+        expect(
+          find.text(
+            'The rule is saved. The agent was not told to try again.',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Allow once'), findsNothing);
+        await tester.tap(find.text('Tell the agent'));
+        await tester.pump();
+        expect(picked, [AllowScope.once]);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('while the rule is saved the row says so, and a rule the '
+        'running Claude did not take is not said to hold', (tester) async {
+      Future<void> row(RuleSave rule, {bool told = true}) => _show(
+        tester,
+        RefusedRow(
+          run: refused(),
+          project: 'svc',
+          rules: const [narrow],
+          retried: Retried(AllowScope.project, rule: rule, told: told),
+          onRetry: (_) {},
+        ),
+      );
+      await row(RuleSave.saving, told: false);
+      expect(find.text('Saving the rule…'), findsOneWidget);
+      for (final label in const [
+        'Allow once',
+        'Allow always…',
+        'Tell the agent',
+      ]) {
+        expect(find.text(label), findsNothing);
+      }
+      await row(RuleSave.notLive);
+      expect(
+        find.text(
+          'Allowed, trying again. The rule is saved, but the running Claude '
+          'did not take it: it holds from its next start.',
         ),
         findsOneWidget,
       );
@@ -565,6 +635,13 @@ void main() {
       );
       expect(find.text('Allow once'), findsOneWidget);
       expect(find.text('Allow always…'), findsNothing);
+      expect(
+        find.text(
+          'This command cannot be allowed for good: a rule would allow more '
+          'than it.',
+        ),
+        findsOneWidget,
+      );
     });
 
     testWidgets('a long command says how much is hidden, and a click on Allow '

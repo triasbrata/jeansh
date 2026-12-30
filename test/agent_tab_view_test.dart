@@ -8755,7 +8755,7 @@ void main() {
       await rest(tester);
       await tester.tap(find.text('For this agent'));
       await rest(tester);
-      final save = wire.written[wire.written.length - 2];
+      final save = wire.written.last;
       expect(save['type'], 'control_request');
       expect(save['request'], {
         'subtype': 'jeansh_allow_rules',
@@ -8770,8 +8770,11 @@ void main() {
           },
         ],
       });
-      expect('${wire.written.last}', contains('please retry it'));
-      expect(find.text('Allowed for this agent, trying again'), findsOneWidget);
+      expect(find.text('Saving the rule…'), findsOneWidget);
+      expect(
+        wire.written.where((l) => '$l'.contains('please retry it')),
+        isEmpty,
+      );
 
       // A jeansh-agent from before this.
       wire.ev({
@@ -8788,6 +8791,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('not forwarded'), findsNothing);
+      expect('${wire.written.last}', contains('please retry it'));
 
       // Another command, and the same one refused again, change nothing.
       ran(wire, 'c2', 'git status');
@@ -8823,26 +8827,69 @@ void main() {
       await close(tester, chat);
     }, variant: linux);
 
-    testWidgets('in Auto mode a wide rule is not promised as always, and '
-        'Allow once saves none (#1259)', (tester) async {
+    testWidgets('a kept rule asks for the retry and is a line of the chat; '
+        'one Auto mode drops is not promised as always (#1259)', (tester) async {
       _big(tester);
       final (chat, wire) = await _chat();
       await tester.pumpWidget(_view(chat));
       wire.ev({'relay': 'settings_changed', 'permission_mode': 'auto'});
       const auto = 'Permission denied by the auto mode classifier.';
-      ran(wire, 'c1', 'python3 -c\nprint(1)', refused: auto);
+      wire.ev({
+        'type': 'assistant',
+        'message': {
+          'content': [
+            {
+              'type': 'tool_use',
+              'id': 'c1',
+              'name': 'Write',
+              'input': {'file_path': '/p/.claude/settings.json'},
+            },
+          ],
+        },
+      });
+      wire.ev({
+        'type': 'user',
+        'message': {
+          'content': [
+            {
+              'type': 'tool_result',
+              'tool_use_id': 'c1',
+              'content': auto,
+              'is_error': true,
+            },
+          ],
+        },
+      });
       await rest(tester);
       await tester.tap(find.text('Allow always…'));
       await rest(tester);
       await tester.tap(find.text('Always for this project'));
       await rest(tester);
+      wire.ev({
+        'relay': 'rules_kept',
+        'request_id': wire.written.last['request_id'],
+        'destination': 'localSettings',
+        'project': 'svc',
+        'rules': ['Edit(//p/.claude/settings.json)'],
+      });
+      await rest(tester);
+      expect('${wire.written.last}', contains('please retry it'));
       expect(
         find.textContaining('Auto mode still checks this kind of call'),
         findsOneWidget,
       );
+      expect(
+        find.textContaining(
+          'Always allowed in svc: Edit(//p/.claude/settings.json)',
+        ),
+        findsOneWidget,
+      );
 
-      ran(wire, 'c2', 'ls', refused: auto);
+      // A command of two lines has no rule: once, and why.
+      ran(wire, 'c2', 'python3 -c\nprint(1)', refused: auto);
       await rest(tester);
+      expect(find.textContaining('cannot be allowed for good'), findsOneWidget);
+      expect(find.text('Allow always…'), findsNothing);
       final before = wire.written.length;
       await tester.tap(find.text('Allow once'));
       await rest(tester);

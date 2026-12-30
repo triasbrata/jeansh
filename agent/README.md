@@ -297,15 +297,24 @@ refused like any other during a turn.
 
 Rules picked for a refused call. A device may send `{"type":"control_request","request_id":R,
 "request":{"subtype":"jeansh_allow_rules","updatedPermissions":[…]}}`, shaped and vetted as an
-Allow's `updatedPermissions`; Claude never sees this request, and a rule that would mean more
-read back from a file (a content of `*`) refuses the whole line. It adds the rules at the pick,
-since Auto mode may never ask again. `session` ones are kept as above. `localSettings` ones
-are written into the project's `.claude/settings.local.json`, where Claude keeps it: the main
-git checkout's root (not when that is the home folder), else the agent's folder; the rest of
-the file is kept, and a file that is not JSON, or a link, is left alone. A running Claude is
-also given them with `apply_flag_settings` (`permissions.allow`), so they hold at once; a
-sleeping one gets them as it starts. Refused with `rejected` and the reason; a relay from
-before this rejects it as a request it does not forward (measured on Claude Code 2.1.358).
+Allow's `updatedPermissions`; Claude never sees this request. Stricter than an Allow, it takes
+only a rule for one command (`Bash`, no `*`) or one file (`Edit` or `Read` with a whole path, no
+`*`, `?` or `[`, not a folder): a tool alone or a pattern refuses the whole line. It adds the rules
+at the pick, since Auto mode may never ask again. `session` ones are kept as above.
+`localSettings` ones are written into the project's `.claude/settings.local.json`, where Claude
+keeps it: the main git checkout's root (not when that is the home folder), else the agent's
+folder. Relays write it one at a time and read it again just before replacing it, so what else
+wrote meanwhile is kept; a file that is not one JSON object with each key once, or a link, is
+left alone. A file the relay creates in a git repository is named in the person's global ignore
+file, as Claude Code does; git is given 5 s. A running Claude is also given the rules with
+`apply_flag_settings` (`permissions.allow`), so they hold at once; a sleeping one gets them as
+it starts.
+
+The answer: `rules_kept` `{"request_id":R,"by":label,"destination":"session"|"localSettings",
+"project":folder,"rules":[texts]}` to every device, logged, once the rule is saved and the running
+Claude has taken it (or there is none); with `"live":false` and a `reason` when the running
+Claude did not take it. A rule that was not saved is `rejected` with the reason, to the sender
+alone; so is the request by a relay from before this (measured on Claude Code 2.1.358).
 
 A model, effort or Ultracode picked while the agent sleeps, or wakes and has not been handed
 a queued message, is kept: the relay stores it in meta, logs `settings_changed` and a

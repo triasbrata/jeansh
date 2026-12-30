@@ -94,14 +94,27 @@ typedef AgentSubAgentLines = Future<List<String>> Function(
   String file,
 );
 
+/// What became of the rule picked for a refused call: none with "Allow once",
+/// then as jeansh-agent says it. [notLive] is saved and not taken by the
+/// running Claude.
+enum RuleSave { none, saving, kept, notLive, unsaved }
+
 /// What was allowed for a refused call, as its row says it.
 class Retried {
-  Retried(this.scope);
+  Retried(this.scope, {this.rule = RuleSave.none, this.told = true});
 
   final AllowScope scope;
+  RuleSave rule;
 
-  /// Why the rule picked with it was not saved, empty when it was.
-  String unsaved = '';
+  /// The message that asks the agent to try again is on its way, or there.
+  bool told;
+
+  /// Why the rule was not saved.
+  String why = '';
+
+  /// The request that saves the rule, and whether jeansh-agent has none.
+  String? ask;
+  bool tooOld = false;
 }
 
 /// A retry that was asked for: the refused call's id, the [callKey] of what
@@ -1287,8 +1300,15 @@ class AgentChat extends ChangeNotifier {
   /// The refused calls a retry was asked for, by the call's id.
   final _retried = <String, Retried>{};
 
-  /// The rules asked to be saved, the call's id by the request's.
-  final _ruleAsks = <String, String>{};
+  /// The rules asked to be saved, the call by the request's id.
+  final _ruleAsks = <String, ChatToolRun>{};
+
+  /// The retry messages that never reached Claude, by uuid.
+  final _lost = <String>{};
+
+  /// Where Claude's shell is, as its init said; changed, and not known by
+  /// name, once a command moved it.
+  String? _folder;
 
   /// The retries that may yet come to nothing, by the uuid of the message
   /// that asks.
@@ -1302,11 +1322,19 @@ class AgentChat extends ChangeNotifier {
     _retries.removeWhere((uuid, retry) {
       if (!lost(uuid, retry)) return false;
       gone.add(retry);
+      _lost.add(uuid);
       return true;
     });
     if (gone.isEmpty) return;
     for (final retry in gone) {
-      _retried.remove(retry.call);
+      // A saved rule stays, and the row says the agent was not told.
+      final r = _retried[retry.call];
+      if (r != null &&
+          (r.rule == RuleSave.kept || r.rule == RuleSave.notLive)) {
+        r.told = false;
+      } else {
+        _retried.remove(retry.call);
+      }
       if (!_retries.values.any((r) => r.key == retry.key)) {
         _grants.remove(retry.key);
       }
@@ -1315,12 +1343,32 @@ class AgentChat extends ChangeNotifier {
   }
 
   /// [run] was asked to be retried: a second ask would send the message twice.
-  bool retried(ChatToolRun run) => _retried.containsKey(run.id);
+  bool retried(ChatToolRun run) => retryOf(run) != null;
 
-  Retried? retryOf(ChatToolRun run) => _retried[run.id];
+  Retried? retryOf(ChatToolRun run) => _retried[run.id] ?? _saidOf(run);
 
-  /// The same call, the same tool and input, went through further down: its
-  /// refusal is over.
+  /// The retry of [run] that is in the conversation: asked on another device,
+  /// or before the app started again.
+  Retried? _saidOf(ChatToolRun run) {
+    final at = run.denied ? _entries.indexOf(run) : -1;
+    if (at < 0) return null;
+    final what = _shown(run);
+    for (final e in _entries.skip(at + 1).followedBy(queued)) {
+      if (e is! ChatSaid || !e.mine) continue;
+      if (e.delivery == Delivery.failed || _lost.contains(_uuids[e])) continue;
+      for (final scope in AllowScope.values) {
+        if (e.text != retryMessage(what, scope)) continue;
+        return Retried(
+          scope,
+          rule: scope == AllowScope.once ? RuleSave.none : RuleSave.kept,
+        );
+      }
+    }
+    return null;
+  }
+
+  /// The same call, the same tool and input in the same folder, went through
+  /// further down: its refusal is over.
   bool allowedLater(ChatToolRun run) {
     final at = _entries.indexOf(run);
     if (at < 0) return false;
@@ -1331,6 +1379,7 @@ class AgentChat extends ChangeNotifier {
           (e) =>
               e is ChatToolRun &&
               e.name == run.name &&
+              e.folder == run.folder &&
               e.done &&
               !e.failed &&
               !e.skipped &&
@@ -1339,55 +1388,68 @@ class AgentChat extends ChangeNotifier {
         );
   }
 
-  /// The card that asked for [run]'s call in this tab, whose suggestions
-  /// Claude made, if it still is in memory.
-  ChatPermissionRequest? _cardOf(ChatToolRun run) {
-    for (final p in _permissions.values) {
-      if (p.toolUseId == run.id) return p;
-    }
-    return null;
-  }
-
-  /// The rules "For this agent" and "Always for this project" would add for a
-  /// refused call, shown before they are. None where a rule would not help.
+  /// The rule "For this agent" and "Always for this project" would add for a
+  /// refused call, shown before it is. Never more than the call itself, so
+  /// none of Claude's suggestions, and none where no rule names just that or
+  /// one would not help.
   List<PermissionRule> rulesForRun(ChatToolRun run) =>
       safetyRefused(run.rawResult ?? run.result ?? '')
       ? const []
-      : rulesOf(
-          _cardOf(run)?.suggestions ?? const [],
-          narrowestRule(run.name, run.input),
-        );
+      : [?narrowestRule(run.name, run.input)];
 
   /// Allow after all: tells the agent the user now allows [run]'s call and
-  /// to try it again. The rule of [scope] is saved first, since Claude may
-  /// never ask again; if it does, the request is answered with Allow and the
-  /// rule. False when the call was not refused or there is no live attach.
+  /// to try it again. With a rule of [scope] the rule is saved first, and the
+  /// agent told once jeansh-agent says what became of it. False when the call
+  /// was not refused or there is no live attach.
   bool retryDenied(ChatToolRun run, AllowScope scope) {
     if (!run.denied) return false;
-    // Nothing more to send, and nothing for the row to say.
-    if (retried(run)) return true;
+    final had = retryOf(run);
+    if (had != null) {
+      // Its words never arrived: sent again, the rule being saved already.
+      return had.told || had.rule == RuleSave.saving || _tell(run, had);
+    }
+    final updates = updatesFor(rulesForRun(run), scope);
+    if (updates == null) return _tell(run, Retried(AllowScope.once));
+    final ask = 'jeansh-$device-allow-${++_changeCount}';
+    if (!_write({
+      'type': 'control_request',
+      'request_id': ask,
+      'request': {
+        'subtype': 'jeansh_allow_rules',
+        'updatedPermissions': updates,
+      },
+    })) {
+      return false;
+    }
+    _retried[run.id] = Retried(scope, rule: RuleSave.saving, told: false)
+      ..ask = ask;
+    _ruleAsks[ask] = run;
+    notifyListeners();
+    return true;
+  }
+
+  /// Sends the message that asks for [run] to be tried again, and lets the
+  /// request it may bring through. It says no more than was saved.
+  bool _tell(ChatToolRun run, Retried r) {
     final key = callKey(run.name, run.input);
     final before = _grants[key];
-    _grants[key] = _Grant(scope, DateTime.now(), rulesForRun(run));
-    final what = _shown(run);
+    // Should Claude ask again, it may add the rule itself: not one the host
+    // refused for what it is.
+    final refused = r.rule == RuleSave.unsaved && !r.tooOld;
+    _grants[key] = _Grant(
+      refused ? AllowScope.once : r.scope,
+      DateTime.now(),
+      rulesForRun(run),
+    );
     final uuid = _newUuid();
-    final updates = updatesFor(rulesForRun(run), scope);
-    String? save;
-    if (updates != null) {
-      save = 'jeansh-$device-allow-${++_changeCount}';
-      _write({
-        'type': 'control_request',
-        'request_id': save,
-        'request': {
-          'subtype': 'jeansh_allow_rules',
-          'updatedPermissions': updates,
-        },
-      });
-    }
+    final said = r.rule == RuleSave.kept ? r.scope : AllowScope.once;
     if (!_write({
       'type': 'user',
       'uuid': uuid,
-      'message': {'role': 'user', 'content': retryMessage(what, scope)},
+      'message': {
+        'role': 'user',
+        'content': retryMessage(_shown(run), said),
+      },
     })) {
       if (before == null) {
         _grants.remove(key);
@@ -1396,11 +1458,43 @@ class AgentChat extends ChangeNotifier {
       }
       return false;
     }
-    _retried[run.id] = Retried(scope);
-    if (save != null) _ruleAsks[save] = run.id;
+    r.told = true;
+    _retried[run.id] = r;
     _retries[uuid] = _Retry(run.id, key);
     notifyListeners();
-    appLog.add('agent chat $tab: allow and retry, ${scope.name}');
+    appLog.add('agent chat $tab: allow and retry, ${r.scope.name}');
+    return true;
+  }
+
+  /// jeansh-agent saved the rule of a pick: this device's own is then told to
+  /// the agent. One read in a replay is not, the person saying when.
+  void _ruleKept(Map<String, dynamic> ev) {
+    final ask = ev['request_id'];
+    final run = _ruleAsks.remove(ask);
+    if (run == null) return;
+    final r = _retried[run.id] ??= Retried(
+      ev['destination'] == 'session' ? AllowScope.session : AllowScope.project,
+      told: false,
+    )..ask = ask as String;
+    if (r.ask != ask) return;
+    r.rule = ev['live'] == false ? RuleSave.notLive : RuleSave.kept;
+    if (!_replaying) _tell(run, r);
+  }
+
+  /// jeansh-agent saved nothing: the agent is told to try once, and the row
+  /// why. False when [ev] refuses something else.
+  bool _ruleRefused(Map<String, dynamic> ev) {
+    final ask = ev['request_id'];
+    final run = _ruleAsks.remove(ask);
+    if (run == null) return false;
+    final r = _retried[run.id];
+    if (r == null || r.ask != ask) return true;
+    final why = '${ev['reason'] ?? 'refused'}';
+    r.rule = RuleSave.unsaved;
+    r.tooOld = why.contains('not forwarded');
+    r.why = r.tooOld ? "this host's jeansh-agent is too old" : why;
+    // Nothing saved and nothing sent: the buttons come back.
+    if (_replaying || !_tell(run, r)) _retried.remove(run.id);
     return true;
   }
 
@@ -1567,6 +1661,8 @@ class AgentChat extends ChangeNotifier {
             _relay('db_ask', ev);
           } else if (relay == 'restore') {
             _restore(ev, past: true);
+          } else if (relay == 'rules_kept') {
+            _relay('rules_kept', ev);
           } else if (relay is String) {
             if (_relayRow(relay, ev) case final note?) _entries.add(note);
             exit = relay == 'exited';
@@ -1632,6 +1728,18 @@ class AgentChat extends ChangeNotifier {
         );
       case 'exited':
         return ChatNotice(_exitedText(ev), failed: ev['code'] != 0);
+      case 'rules_kept':
+        final rules = ev['rules'];
+        if (rules is! List || rules.isEmpty) return null;
+        final where = ev['destination'] == 'session'
+            ? 'Allowed for this agent'
+            : 'Always allowed in ${BackgroundTask.text(ev['project'], 60)}';
+        final what = [for (final r in rules) visibleLine('$r')].join(', ');
+        final later = ev['live'] == false
+            ? '. The running Claude did not take it; it holds from its next '
+                  'start.'
+            : '';
+        return ChatNotice('$where: $what$later');
       case 'restart_deferred':
         return ChatNotice(
           'The restart to ${_modeWord(ev['permission_mode'])} '
@@ -1694,6 +1802,8 @@ class AgentChat extends ChangeNotifier {
         // The whole log was read and a retry is not in it: it was lost on the
         // way there.
         if (!_tail) _freeRetries((_, retry) => !retry.relayed);
+        // A pick the log says nothing of never reached jeansh-agent.
+        _retried.removeWhere((_, r) => r.rule == RuleSave.saving);
         if (_gapped) _gapLive();
         // A tail alone is not shown: it comes with what was before it.
         _quiet = _tail && _gapped;
@@ -1822,15 +1932,8 @@ class AgentChat extends ChangeNotifier {
         _exits.add(exit);
         if (ev['reason'] == 'running_in_background') _bgRefused = true;
       case 'rejected':
-        final call = _ruleAsks.remove(ev['request_id']);
-        if (call != null) {
-          // Said on the call's own row.
-          final why = '${ev['reason'] ?? 'refused'}';
-          _retried[call]?.unsaved = why.contains('not forwarded')
-              ? "this host's jeansh-agent is too old"
-              : why;
-          break;
-        }
+        // Said on the call's own row.
+        if (_ruleRefused(ev)) break;
         // Only a relay from before Stop refuses one this way.
         if (_stopAsk != null && ev['request_id'] == _stopAsk) {
           _stopAsk = null;
@@ -1889,6 +1992,9 @@ class AgentChat extends ChangeNotifier {
         _entries.add(note);
       case 'restore':
         _restore(ev);
+      case 'rules_kept':
+        if (_relayRow(kind, ev) case final note?) _entries.add(note);
+        _ruleKept(ev);
     }
   }
 
@@ -2780,6 +2886,8 @@ class AgentChat extends ChangeNotifier {
   void _stats(Map<String, dynamic> ev) {
     switch (ev['type']) {
       case 'system' when ev['subtype'] == 'init' || ev['subtype'] == 'status':
+        final cwd = ev['cwd'];
+        if (cwd is String && cwd.isNotEmpty) _folder = cwd;
         final model = ev['model'];
         if (model is String && model.isNotEmpty) _modelId = model;
         _permission =
@@ -2911,7 +3019,7 @@ class AgentChat extends ChangeNotifier {
       case 'command_lifecycle':
         _lifecycle(ev);
       case 'assistant':
-        _assistant(ev);
+        _assistant(ev, transcript: transcript);
       case 'user':
         _user(ev, fromRelay: fromRelay, transcript: transcript);
       case 'system':
@@ -2939,7 +3047,17 @@ class AgentChat extends ChangeNotifier {
     }
   }
 
-  void _assistant(Map<String, dynamic> ev) {
+  /// A shell command that may have moved Claude's shell, or a tool that moves
+  /// the session.
+  static final _moves = RegExp(r'(^|[;&|(\n{]\s*)(cd|pushd|popd)(\s|$|;)');
+
+  static bool _movesFolder(ChatToolRun run) => switch (run.name) {
+    'Bash' => _moves.hasMatch('${run.input['command'] ?? ''}'),
+    'EnterWorktree' || 'ExitWorktree' => true,
+    _ => false,
+  };
+
+  void _assistant(Map<String, dynamic> ev, {required bool transcript}) {
     final message = ev['message'];
     if (message is! Map<String, dynamic>) return;
     final content = message['content'];
@@ -2978,7 +3096,10 @@ class AgentChat extends ChangeNotifier {
           // A page reaching back over what is loaded says the call again: the
           // one on show keeps its place and takes the result.
           if (_onto && _tools.containsKey(id)) continue;
-          final run = ChatToolRun(id: id, name: name, input: input);
+          final run = ChatToolRun(id: id, name: name, input: input)
+            ..folder = ev['cwd'] is String
+                ? ev['cwd'] as String
+                : (transcript ? null : _folder);
           _tools[id] = run;
           _entries.add(run);
           if (run.isSubAgentCall) _registerCall(run);
@@ -3201,6 +3322,11 @@ class AgentChat extends ChangeNotifier {
               _justRefused.add(run);
             }
             if (first && !transcript) _toldSubAgent(run);
+            // The next init says where the shell is now; until then a call
+            // is not taken for one made where it was.
+            if (first && !transcript && !run.failed && _movesFolder(run)) {
+              _folder = '${_folder ?? ''}>${run.id}';
+            }
           }
           final ask = _asks[id];
           if (ask != null && ask.answers == null && !ask.declined) {

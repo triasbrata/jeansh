@@ -13,24 +13,86 @@ package main
 //     unless that root is the home folder.
 //   - In Auto mode a narrow allow rule skips the check; Claude drops wide ones
 //     (the app says so on the row).
+//   - As Claude Code itself creates that file in a git repository, it adds
+//     `**/.claude/settings.local.json` to the person's global ignore file
+//     (core.excludesfile, else git/ignore in the config folder) unless git
+//     ignores it already. No file of the project is edited.
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 // allowRulesSubtype is jeansh's own control request: claude never sees it.
 const allowRulesSubtype = "jeansh_allow_rules"
 
+// ruleAsk is a pick whose rules are saved and given to the running claude,
+// whose answer is waited for.
+type ruleAsk struct {
+	rid, by, destination, project string
+	rules                         []string
+}
+
+var drivePath = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
+
+// exact says the rule allows no more than one command, or one file: all a
+// refused call's row may save (#1259), whatever a device sends. Never a tool
+// alone, never a pattern.
+func (r keptRule) exact() bool {
+	if !r.sound() || r.RuleContent == nil {
+		return false
+	}
+	c := *r.RuleContent
+	if c != strings.TrimSpace(c) || c == "" {
+		return false
+	}
+	switch r.ToolName {
+	case "Bash":
+		return !strings.Contains(c, "*")
+	case "Edit", "Read":
+		// Claude reads these as gitignore patterns.
+		if strings.ContainsAny(c, "*?[") || strings.HasSuffix(c, "/") {
+			return false
+		}
+		file := ""
+		switch {
+		case drivePath.MatchString(c):
+			file = c
+		case strings.Contains(c, `\`):
+			return false
+		case strings.HasPrefix(c, "//"):
+			file = c[1:]
+		case strings.HasPrefix(c, "~/"):
+			file = expandHome(c)
+		default:
+			// Without a folder it would name that file in every folder.
+			return false
+		}
+		// A folder's rule is everything in it.
+		st, err := os.Stat(file)
+		return err != nil || !st.IsDir()
+	}
+	return false
+}
+
 // allowRules takes the rules a device picked: `session` ones are kept for the
 // agent, `localSettings` ones written to the project's settings, and both are
 // handed to a running claude. raw is shaped as an Allow's updatedPermissions.
+// What was kept is said to every device (rules_kept), a rule that was not to
+// the one that asked (rejected).
 func (s *server) allowRules(c *client, rid string, raw json.RawMessage) {
 	reject := func(why string) {
 		s.sendTo(c, map[string]any{"relay": "rejected", "request_id": rid, "reason": why})
@@ -50,9 +112,8 @@ func (s *server) allowRules(c *client, rid string, raw json.RawMessage) {
 	}
 	var session, project []keptRule
 	for _, u := range ups {
-		// Read back from a file, a `*` alone would be the whole tool.
-		if slices.ContainsFunc(u.Rules, func(r keptRule) bool { return !r.sound() }) {
-			reject("this rule would allow more than it says")
+		if slices.ContainsFunc(u.Rules, func(r keptRule) bool { return !r.exact() }) {
+			reject("this rule would allow more than the call")
 			return
 		}
 		if u.Destination == "session" {
@@ -72,42 +133,122 @@ func (s *server) allowRules(c *client, rid string, raw json.RawMessage) {
 	if folder == "" {
 		folder = folderOf(s.meta.Cwd)
 	}
+	s.mu.Unlock()
 	if folder == "" {
-		s.mu.Unlock()
 		reject("the agent's folder cannot be read")
 		return
 	}
+	ask := ruleAsk{rid: rid, by: c.label, destination: "session", project: filepath.Base(folder)}
+	for _, r := range slices.Concat(session, project) {
+		ask.rules = append(ask.rules, r.String())
+	}
+	// Outside s.mu: git may be slow, and another relay may be writing.
 	if len(project) > 0 {
-		if err := addProjectRules(settingsRoot(folder), project); err != nil {
-			s.mu.Unlock()
-			reject("the rule was not saved for the project: " + err.Error())
+		root, err := settingsRoot(folder)
+		if err == nil {
+			err = saveProjectRules(root, project)
+		}
+		if err != nil {
+			reject(err.Error())
 			return
 		}
+		ask.destination, ask.project = "localSettings", filepath.Base(root)
 	}
+
+	s.mu.Lock()
 	kept := loadRules(s.dir, s.meta.SessionID, folder)
 	if len(session) > 0 {
 		kept = addKept(kept, session)
-		saveRules(s.dir, s.meta.SessionID, folder, kept)
+		why := ""
+		if slices.ContainsFunc(session, func(r keptRule) bool { return !holds(kept, r) }) {
+			why = "this agent keeps as many rules as it can"
+		} else if err := saveRules(s.dir, s.meta.SessionID, folder, kept); err != nil {
+			why = "the agent's rules could not be written: " + err.Error()
+		}
+		if why != "" {
+			s.mu.Unlock()
+			reject(why)
+			return
+		}
 	}
-	var line []byte
 	// A claude asleep or gone takes them as it starts.
-	if s.childAlive && !s.asOld {
-		allow, _ := ruleLists(addKept(kept, project))
-		_, line = s.askLineLocked("rules", map[string]any{"subtype": "apply_flag_settings",
-			"settings": map[string]any{"permissions": map[string]any{"allow": allow}}})
+	if !s.childAlive || s.asOld {
+		s.sayKeptLocked(ask, "")
+		s.mu.Unlock()
+		return
 	}
+	allow, _ := ruleLists(slices.Concat(kept, project))
+	id, line := s.askLineLocked("rules", map[string]any{"subtype": "apply_flag_settings",
+		"settings": map[string]any{"permissions": map[string]any{"allow": allow}}})
+	if s.ruleAsks == nil {
+		s.ruleAsks = map[string]ruleAsk{}
+	}
+	s.ruleAsks[id] = ask
 	s.mu.Unlock()
-	if line != nil {
-		s.writeClaude(line)
+	if !s.writeClaude(line) {
+		s.mu.Lock()
+		s.ruleAnsweredLocked(id, "") // gone: the next one takes it
+		s.mu.Unlock()
+		return
 	}
 }
 
+// ruleAnsweredLocked says what became of the pick asked about as id: why is
+// empty when the running claude took it, or there is none to take it.
+func (s *server) ruleAnsweredLocked(id, why string) {
+	ask, ok := s.ruleAsks[id]
+	if !ok {
+		return
+	}
+	delete(s.ruleAsks, id)
+	s.sayKeptLocked(ask, why)
+}
+
+// sayKeptLocked tells every device of a rule that is saved. why is why the
+// running claude does not have it, when it does not.
+func (s *server) sayKeptLocked(ask ruleAsk, why string) {
+	ev := map[string]any{"relay": "rules_kept", "request_id": ask.rid, "by": ask.by,
+		"destination": ask.destination, "project": ask.project, "rules": ask.rules}
+	if why != "" {
+		ev["live"], ev["reason"] = false, why
+	}
+	s.emitRelayLocked(ev)
+}
+
+func holds(rules []keptRule, r keptRule) bool {
+	return slices.ContainsFunc(rules, func(have keptRule) bool { return have.String() == r.String() })
+}
+
+// gitWait bounds a git asked about a project's folder.
+const gitWait = 5 * time.Second
+
+var errGitSlow = errors.New("git did not answer in time")
+
+// timedGit is runGit ended after gitWait.
+func timedGit(dir string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), gitWait)
+	defer cancel()
+	cmd := gitCommandContext(ctx, dir, args...)
+	cmd.WaitDelay = time.Second // a child of git's may keep the pipe open
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	err := cmd.Run()
+	if ctx.Err() != nil {
+		return nil, errGitSlow
+	}
+	return out.Bytes(), err
+}
+
 // settingsRoot is where Claude keeps a project's local settings, for an agent
-// in folder.
-func settingsRoot(folder string) string {
-	out, err := runGit(folder, "rev-parse", "--git-common-dir")
+// in folder. An error when git does not say in time: a guess could write where
+// Claude does not look.
+func settingsRoot(folder string) (string, error) {
+	out, err := timedGit(folder, "rev-parse", "--git-common-dir")
+	if errors.Is(err, errGitSlow) {
+		return "", err
+	}
 	if err != nil {
-		return folder
+		return folder, nil
 	}
 	common := filepath.FromSlash(strings.TrimSpace(string(out)))
 	if !filepath.IsAbs(common) {
@@ -116,82 +257,218 @@ func settingsRoot(folder string) string {
 	root := filepath.Dir(common)
 	if filepath.Base(common) != ".git" {
 		// A submodule or a bare repository's worktree: its own top folder.
-		top, err := runGit(folder, "rev-parse", "--show-toplevel")
+		top, err := timedGit(folder, "rev-parse", "--show-toplevel")
+		if errors.Is(err, errGitSlow) {
+			return "", err
+		}
 		if err != nil {
-			return folder
+			return folder, nil
 		}
 		root = filepath.FromSlash(strings.TrimSpace(string(top)))
 	}
 	home, err := os.UserHomeDir()
 	if err != nil || root == folderOf(home) {
-		return folder
+		return folder, nil
 	}
-	return root
+	return root, nil
 }
+
+const localSettings = ".claude/settings.local.json"
 
 var errSettingsLink = errors.New("its settings are behind a link")
 
-// addProjectRules adds rules to root's .claude/settings.local.json, everything
-// else in it kept. A file it cannot read whole is left alone, and so is a
-// link, which could lead to the person's own settings for every project.
-func addProjectRules(root string, rules []keptRule) error {
-	dir := filepath.Join(root, ".claude")
-	path := filepath.Join(dir, "settings.local.json")
-	for _, p := range []string{dir, path} {
-		if st, err := os.Lstat(p); err == nil && st.Mode()&fs.ModeSymlink != 0 {
-			return errSettingsLink
-		}
-	}
-	all := map[string]any{}
-	mode := fs.FileMode(0o600)
-	b, err := readFileRetry(path)
-	switch {
-	case err == nil:
-		d := json.NewDecoder(bytes.NewReader(b))
-		d.UseNumber()
-		if len(bytes.TrimSpace(b)) > 0 && (d.Decode(&all) != nil || all == nil) {
-			return errors.New("its settings file is not JSON")
-		}
-		if st, err := os.Stat(path); err == nil {
-			mode = st.Mode().Perm()
-		}
-	case !os.IsNotExist(err):
+// saveProjectRules adds rules to root's local settings, one relay at a time:
+// two agents of a project are two processes. A file it creates is kept out of
+// git as Claude Code keeps it.
+func saveProjectRules(root string, rules []keptRule) error {
+	locks := filepath.Join(stateRoot(), "locks")
+	if err := os.MkdirAll(locks, 0o700); err != nil {
 		return err
 	}
-	perms, ok := all["permissions"].(map[string]any)
-	if !ok {
-		if all["permissions"] != nil {
-			return errors.New("its permissions are not an object")
-		}
-		perms = map[string]any{}
+	sum := sha256.Sum256([]byte(root))
+	lock, _, err := lockFile(filepath.Join(locks, fmt.Sprintf("settings-%x", sum[:16])), false)
+	if err != nil {
+		return err
 	}
-	allow, ok := perms["allow"].([]any)
-	if !ok && perms["allow"] != nil {
-		return errors.New("its allow list is not a list")
+	defer lock.Close()
+	created, err := addProjectRules(root, rules)
+	if err == nil && created {
+		keepOutOfGit(root)
+	}
+	return err
+}
+
+// beforeReplace is a test's hand: something else writing the settings.
+var beforeReplace = func() {}
+
+// addProjectRules adds rules to root's .claude/settings.local.json, everything
+// else in it kept, and says whether it made the file. A file it cannot keep
+// whole is left alone, and so is a link, which could lead to the person's own
+// settings for every project. A change made meanwhile, as by Claude itself, is
+// read and kept too.
+func addProjectRules(root string, rules []keptRule) (created bool, err error) {
+	dir := filepath.Join(root, ".claude")
+	path := filepath.Join(root, filepath.FromSlash(localSettings))
+	for range 10 {
+		if st, err := os.Lstat(dir); err == nil && !st.IsDir() {
+			return false, errSettingsLink
+		}
+		mode := fs.FileMode(0o600)
+		st, serr := os.Lstat(path)
+		if serr == nil {
+			if !st.Mode().IsRegular() {
+				return false, errSettingsLink
+			}
+			mode = st.Mode().Perm()
+		}
+		had, err := readFileRetry(path)
+		if err != nil && !os.IsNotExist(err) {
+			return false, err
+		}
+		existed := err == nil
+		out, err := withRules(had, rules)
+		if err != nil || out == nil {
+			return false, err
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return false, err
+		}
+		tmp := fmt.Sprintf("%s.tmp-%d-%x", path, os.Getpid(), time.Now().UnixNano())
+		if err := writeFileAtomic(tmp, out); err != nil {
+			return false, err
+		}
+		if err := os.Chmod(tmp, mode); err != nil {
+			os.Remove(tmp)
+			return false, err
+		}
+		beforeReplace()
+		now, err := readFileRetry(path)
+		if (err == nil) != existed || !bytes.Equal(now, had) {
+			os.Remove(tmp)
+			continue
+		}
+		if err := replaceFile(tmp, path); err != nil {
+			os.Remove(tmp)
+			return false, err
+		}
+		return !existed, nil
+	}
+	return false, errors.New("its settings file keeps changing")
+}
+
+// strictObject is b as one JSON object and nothing after it, each key once:
+// what a rewrite keeps whole.
+func strictObject(b []byte) (map[string]json.RawMessage, error) {
+	bad := errors.New("its settings file is not one JSON object")
+	d := json.NewDecoder(bytes.NewReader(b))
+	if t, err := d.Token(); err != nil || t != json.Delim('{') {
+		return nil, bad
+	}
+	out := map[string]json.RawMessage{}
+	for d.More() {
+		t, err := d.Token()
+		key, is := t.(string)
+		var v json.RawMessage
+		if err != nil || !is || d.Decode(&v) != nil {
+			return nil, bad
+		}
+		if _, twice := out[key]; twice {
+			return nil, fmt.Errorf("its settings file names %q twice", key)
+		}
+		out[key] = v
+	}
+	if t, err := d.Token(); err != nil || t != json.Delim('}') {
+		return nil, bad
+	}
+	if _, err := d.Token(); err != io.EOF {
+		return nil, bad
+	}
+	return out, nil
+}
+
+// withRules is the settings file had with rules added to its allow list, or
+// nil when it holds them all.
+func withRules(had []byte, rules []keptRule) ([]byte, error) {
+	all, perms := map[string]json.RawMessage{}, map[string]json.RawMessage{}
+	var err error
+	if len(bytes.TrimSpace(had)) > 0 {
+		if all, err = strictObject(had); err != nil {
+			return nil, err
+		}
+	}
+	if p, has := all["permissions"]; has && string(p) != "null" {
+		if perms, err = strictObject(p); err != nil {
+			return nil, fmt.Errorf("in its permissions, %w", err)
+		}
+	}
+	var allow []json.RawMessage
+	if a, has := perms["allow"]; has && json.Unmarshal(a, &allow) != nil {
+		return nil, errors.New("its allow list is not a list")
 	}
 	added := false
 	for _, r := range rules {
-		if text := r.String(); !slices.Contains(allow, any(text)) {
-			allow, added = append(allow, text), true
+		text := r.String()
+		if slices.ContainsFunc(allow, func(v json.RawMessage) bool {
+			var s string
+			return json.Unmarshal(v, &s) == nil && s == text
+		}) {
+			continue
 		}
+		allow, added = append(allow, json.RawMessage(marshalPlain(text))), true
 	}
 	if !added {
-		return nil
+		return nil, nil
 	}
-	perms["allow"] = allow
-	all["permissions"] = perms
+	perms["allow"] = json.RawMessage(marshalPlain(allow))
+	all["permissions"] = json.RawMessage(marshalPlain(perms))
 	var out bytes.Buffer
 	e := json.NewEncoder(&out)
 	e.SetEscapeHTML(false)
 	e.SetIndent("", "  ")
 	if err := e.Encode(all); err != nil {
-		return err
+		return nil, err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
+	return out.Bytes(), nil
+}
+
+// keepOutOfGit does what Claude Code 2.1.358 does as it creates the file: in a
+// repository that does not ignore it yet, it is named in the person's global
+// ignore file. Nothing of the project is edited, and a failure changes nothing
+// of the rule.
+func keepOutOfGit(root string) {
+	// Exit 1 alone: a repository, and the file not ignored.
+	_, err := timedGit(root, "check-ignore", "-q", localSettings)
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		return
 	}
-	if err := writeFileAtomic(path, out.Bytes()); err != nil {
-		return err
+	out, _ := timedGit(root, "config", "--path", "--get", "core.excludesfile")
+	file := filepath.FromSlash(strings.TrimRight(string(out), "\r\n"))
+	switch {
+	case file == "":
+		config := os.Getenv("XDG_CONFIG_HOME")
+		if config == "" {
+			config = filepath.Join(home(), ".config")
+		}
+		file = filepath.Join(config, "git", "ignore")
+	case !filepath.IsAbs(file):
+		file = filepath.Join(root, file)
 	}
-	return os.Chmod(path, mode)
+	had, err := os.ReadFile(file)
+	if err != nil && !os.IsNotExist(err) {
+		return
+	}
+	line := "**/" + localSettings + "\n"
+	if len(had) > 0 && had[len(had)-1] != '\n' {
+		line = "\n" + line
+	}
+	if os.MkdirAll(filepath.Dir(file), 0o755) != nil {
+		return
+	}
+	f, err := os.OpenFile(file, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	f.WriteString(line)
 }
