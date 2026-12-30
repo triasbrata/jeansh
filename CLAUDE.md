@@ -106,7 +106,8 @@ execute di device ini di blokir semua"): the repository is public, so an issue i
 
 ## agent/ (jeansh-agent, Go)
 
-`agent/` is a separate Go module (stdlib only, Go 1.24), not part of the Flutter
+`agent/` is a separate Go module (Go 1.26, no CGo, the standard library but for
+the search index's `modernc.org/sqlite`), not part of the Flutter
 app: `jeansh-agent`, a small static program the app will upload to a host and
 drive over SSH exec channels (issue #479). It keeps Claude Code agents alive on
 the host, lets several devices attach, and stores workspaces; `agent/README.md`

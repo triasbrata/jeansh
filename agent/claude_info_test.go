@@ -340,7 +340,7 @@ func TestClaudesModelListIsCappedAndPlain(t *testing.T) {
 func quiet(t *testing.T) *server {
 	t.Helper()
 	s := &server{dir: t.TempDir(), meta: &meta{}, clients: map[*client]struct{}{},
-		pending: map[string]struct{}{}, readBacks: map[string]string{}, maxLog: defaultLogMax}
+		pending: map[string]bool{}, readBacks: map[string]string{}, maxLog: defaultLogMax}
 	if err := s.openLog(); err != nil {
 		t.Fatal(err)
 	}

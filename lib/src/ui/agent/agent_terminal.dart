@@ -1553,7 +1553,8 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     Widget row = SidebarRow(
       key: gone ? ValueKey('row-gone-${item.id}') : item.key,
       focusNode: node,
-      label: icons ? '' : item.name,
+      label: item.name,
+      iconOnly: icons,
       icon: item.dot == null ? Icons.terminal : null,
       iconColor: gone ? dim : null,
       tone: gone ? dim : null,
@@ -1585,7 +1586,14 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     row = _withMenu(gone ? null : item.tab, row);
     // Outside the menu, so that a long press is the menu's.
     if (icons || item.dot != null) {
-      row = TuiTooltip(message: item.name, child: row);
+      row = TuiTooltip(
+        message: item.name,
+        // Icons alone: beside, clear of the rows below, and the row says the
+        // name itself.
+        beside: icons,
+        excludeFromSemantics: icons,
+        child: row,
+      );
     }
     return Focus(
       canRequestFocus: false,
@@ -1737,16 +1745,19 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                 label: 'Terminal',
                 icon: Icons.terminal,
                 count: 0,
+                counted: 'open',
               ),
               _Kind.processes => (
                 label: 'Processes',
                 icon: Icons.play_circle_outline,
                 count: rows.where((p) => p.running).length,
+                counted: 'running',
               ),
               _Kind.schedules => (
                 label: 'Schedules',
                 icon: Icons.schedule,
                 count: 0,
+                counted: 'scheduled',
               ),
             },
         ],

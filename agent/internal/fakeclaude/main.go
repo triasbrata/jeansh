@@ -16,7 +16,8 @@
 //	REFUSE f      a Write tool call for f that was refused: nothing is written
 //	SAY text      answer with text as it is
 //	RUN cmd       a Bash call for cmd: runs at once when an allow rule for
-//	              exactly Bash(cmd) was added (by an Allow's updatedPermissions),
+//	              exactly Bash(cmd) was added (by an Allow's updatedPermissions,
+//	              for this process alone) or given at the start (bashRules),
 //	              else asks can_use_tool with permission_suggestions, and a
 //	              deny comes back as a failed result. A command listed in
 //	              $FAKE_CLAUDE_DENY_ONCE (comma separated) is first refused by a
@@ -26,6 +27,8 @@
 //	JOB ms name [code], FG ms name [code]   a Bash call run for real under
 //	              CLAUDE_CODE_SHELL_PREFIX, see jobs_unix.go
 //	CRON name, CRON1 secs name, WAKE secs, CRONDEL id, CRONLIST   scheduled jobs, see cron.go
+//	NEWSID        the next message's init names another session id
+//	HOOKASK       asks a hook_callback, which is not a permission
 //	NOLOGIN       answer as a claude that is not signed in does, unless it was
 //	              signed in when it started ($FAKE_CLAUDE_STATE/signed-in, or a
 //	              token), then with "signed in"
@@ -94,6 +97,43 @@ func emit(v any) {
 	outMu.Lock()
 	os.Stdout.Write(append(b, '\n'))
 	outMu.Unlock()
+}
+
+// bashRules are the commands allowed as claude starts: the exact Bash rules of
+// `--allowedTools` and of the `--settings` file's permissions.allow. all is
+// every command: the text `Bash`, or `Bash(*)`, which Claude Code reads as the
+// whole tool (a rule of the process with `*` allows nothing).
+func bashRules(args []string) (rules map[string]bool, all bool) {
+	var given []string
+	for i, a := range args {
+		switch {
+		case a == "--allowedTools":
+			for _, v := range args[i+1:] {
+				if strings.HasPrefix(v, "--") {
+					break
+				}
+				given = append(given, v)
+			}
+		case a == "--settings" && i+1 < len(args):
+			var f struct {
+				Permissions struct {
+					Allow []string `json:"allow"`
+				} `json:"permissions"`
+			}
+			b, _ := os.ReadFile(args[i+1])
+			json.Unmarshal(b, &f)
+			given = append(given, f.Permissions.Allow...)
+		}
+	}
+	rules = map[string]bool{}
+	plain := strings.NewReplacer(`\(`, "(", `\)`, ")", `\\`, `\`)
+	for _, r := range given {
+		all = all || r == "Bash" || r == "Bash(*)"
+		if c, ok := strings.CutPrefix(r, "Bash("); ok {
+			rules[plain.Replace(strings.TrimSuffix(c, ")"))] = true
+		}
+	}
+	return rules, all
 }
 
 func main() {
@@ -326,7 +366,7 @@ func main() {
 		return id, ch
 	}
 	ups := map[string]any{}
-	rules := map[string]bool{}
+	rules, allBash := bashRules(args)
 	deniedOnce := map[string]bool{}
 	logLine := func(l string) {
 		if state == "" {
@@ -353,7 +393,7 @@ func main() {
 			}
 		}
 		rmu.Lock()
-		allowed := rules[cmd]
+		allowed := allBash || rules[cmd]
 		rmu.Unlock()
 		if allowed {
 			ran()
@@ -469,6 +509,21 @@ func main() {
 					text, _ := m.Message.Content.(string)
 					if blocks, isList := m.Message.Content.([]any); isList {
 						text = blocksText(blocks)
+					}
+					if text == "HOOKASK" {
+						// An ask of the host that is no permission's: an
+						// answer to it adds no rule.
+						emit(map[string]any{"type": "control_request", "request_id": uniqueID("hook-"),
+							"request": map[string]any{"subtype": "hook_callback", "callback_id": "h", "input": map[string]any{}}})
+						result("asked the hook")
+						continue
+					}
+					if text == "NEWSID" {
+						// The conversation goes on under another id, said by
+						// the next message's init.
+						initSID, started = "c1ea5000-0000-4000-8000-"+sid[24:], false
+						result("new id next")
+						continue
 					}
 					if !started {
 						started = true

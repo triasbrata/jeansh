@@ -12,8 +12,9 @@ import (
 )
 
 const (
-	notOneLine = "input must be one JSON object per line"
-	spelledTwo = "an answer must spell each of its keys once, as written"
+	notOneLine  = "input must be one JSON object per line"
+	spelledTwo  = "an answer must spell each of its keys once, as written"
+	nullContent = "a rule's ruleContent is a text or is left out"
 )
 
 // protocolObject reads raw as an object in which every key that names one of
@@ -90,8 +91,14 @@ func checkedPermissions(raw json.RawMessage) (json.RawMessage, string) {
 			var rules []json.RawMessage
 			if json.Unmarshal(o["rules"], &rules) == nil {
 				for _, r := range rules {
-					if _, why := protocolObject(r, "toolName", "ruleContent"); why == spelledTwo {
+					o, why := protocolObject(r, "toolName", "ruleContent")
+					if why == spelledTwo {
 						return nil, why
+					}
+					// Claude refuses the whole answer for it, and reading it
+					// as no content would make it the whole tool.
+					if string(o["ruleContent"]) == "null" {
+						return nil, nullContent
 					}
 				}
 			}

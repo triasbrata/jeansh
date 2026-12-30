@@ -4889,6 +4889,7 @@ class _RailButton extends StatelessWidget {
     return TuiTooltip(
       message: label,
       excludeFromSemantics: true,
+      beside: true,
       child: Semantics(
         container: true,
         button: true,

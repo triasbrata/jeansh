@@ -7,6 +7,7 @@ import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
+import 'package:sshbox/src/ui/termul/tui_tooltip.dart';
 
 class _NoSecrets implements SecretStore {
   @override
@@ -160,6 +161,13 @@ void main() {
       expect(find.text('New tab'), findsNothing);
       expect(find.byTooltip('New tab'), findsOneWidget);
       expect(find.byIcon(Icons.add), findsOneWidget);
+      // A column of icons: its tooltips open beside it, not over the next one.
+      expect(
+        tester.widgetList<TuiTooltip>(find.byType(TuiTooltip)),
+        everyElement(
+          isA<TuiTooltip>().having((t) => t.beside, 'beside', isTrue),
+        ),
+      );
       await tester.runAsync(m.closeAll);
     });
 

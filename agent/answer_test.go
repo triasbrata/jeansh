@@ -81,6 +81,7 @@ func TestASecondSpellingOfAnAnswersKeyIsRefused(t *testing.T) {
 		"an update's long s":       answerWith(`{"updatedPermissions":[{"type":"addRules","behavior":"allow","destination":"userSettings","deſtination":"session","rules":[{"toolName":"Bash"}]}]}`),
 		"a rule's ToolName":        answerWith(`{"updatedPermissions":[{"type":"addRules","behavior":"allow","destination":"session","rules":[{"toolName":"Bash","ToolName":"Read"}]}]}`),
 		"a rule's RuleContent":     answerWith(`{"updatedPermissions":[{"type":"addRules","behavior":"allow","destination":"session","rules":[{"toolName":"Bash","RuleContent":"ls"}]}]}`),
+		"a rule's content null":    answerWith(`{"updatedPermissions":[{"type":"addRules","behavior":"allow","destination":"session","rules":[{"toolName":"Bash","ruleContent":null}]}]}`),
 		"a mode and nothing else":  answerWith(`{"updatedPermissions":[` + mode + `]}`),
 		"response.response a word": answerWith(`"allow"`),
 		"request_id a number":      `{"type":"control_response","response":{"request_id":1}}`,

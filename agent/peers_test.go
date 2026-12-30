@@ -360,7 +360,7 @@ func TestPeerMessagesAreOneSessionsWholeOldestFirst(t *testing.T) {
 		got[i].At = 0
 	}
 	if more || !slices.Equal(got, want) {
-		t.Fatalf("messages (more %v): %+q", more, got)
+		t.Fatalf("messages (more %v): %#v", more, got)
 	}
 	// The one that arrived mid-turn counts in the list too.
 	if w := peerByName(scanPeers(p), "worker"); w == nil || w.Count != 3 || w.UUID != "in2" || w.LastPreview != "mid turn" {
@@ -369,12 +369,12 @@ func TestPeerMessagesAreOneSessionsWholeOldestFirst(t *testing.T) {
 	// Found by the line alone, or by the name where the line is not there.
 	for _, a := range [][2]string{{"out1", ""}, {"gone", "Worker"}, {"", "worker"}} {
 		if got, _ := readPeerMessages(p, a[0], a[1]); len(got) != 3 {
-			t.Errorf("of %q name %q: %+q", a[0], a[1], got)
+			t.Errorf("of %q name %q: %#v", a[0], a[1], got)
 		}
 	}
 	for _, a := range [][2]string{{"gone", "nobody"}, {"", peersUnnamed}} {
 		if got, _ := readPeerMessages(p, a[0], a[1]); len(got) != 0 {
-			t.Errorf("of %q name %q: %+q", a[0], a[1], got)
+			t.Errorf("of %q name %q: %#v", a[0], a[1], got)
 		}
 	}
 }

@@ -4557,7 +4557,7 @@ class _TabChip extends StatelessWidget {
     final tip = tooltip ?? (icons ? label : null);
     final tipped = tip == null
         ? pressable
-        : TuiTooltip(message: tip, child: pressable);
+        : TuiTooltip(message: tip, beside: icons, child: pressable);
     return SizedBox(
       height: vertical ? 36 : _height,
       // An icon alone is a square, as + beside it is.
@@ -4730,7 +4730,7 @@ class _TagChip extends StatelessWidget {
       child: SizedBox(
         height: vertical ? 32 : _TabChip._height - 12,
         child: icons
-            ? TuiTooltip(message: tag.name, child: pressable)
+            ? TuiTooltip(message: tag.name, beside: true, child: pressable)
             : pressable,
       ),
     );
@@ -4799,6 +4799,7 @@ class _NewTabRow extends StatelessWidget {
     final p = TermulThemeData.of(context).palette;
     return TuiTooltip(
       message: 'New tab',
+      beside: iconsOnly,
       child: Semantics(
         container: true,
         button: true,

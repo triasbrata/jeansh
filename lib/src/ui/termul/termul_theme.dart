@@ -213,6 +213,11 @@ abstract final class TermulCards {
   static const phoneToastInset = 16.0;
 
   static const tooltipWait = Duration(milliseconds: 500);
+
+  /// A tooltip at its child's side: how wide before it wraps, and how far off
+  /// besides the card's own margin.
+  static const tooltipSideWidth = 320.0;
+  static const tooltipSideGap = 4.0;
   static const tooltipPadding = EdgeInsets.symmetric(
     horizontal: 10,
     vertical: 6,
