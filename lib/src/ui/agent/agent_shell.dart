@@ -2070,6 +2070,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         project: _ws.selectedProject,
         sessionsOnly: sessionsOnly,
         openers: widget.onLaunch != null,
+        files: () => _browser,
         machine: widget.session.host.displayName,
         host: widget.session.host.id,
         current: switch (_ws.selectedTabId) {
