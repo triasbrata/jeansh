@@ -631,7 +631,7 @@ func queryIndex(byPath map[string][]searchTab, words []string, query string, col
 		if err := rows.Scan(&row, &id, &s.off, &s.n); err != nil {
 			return nil, nil, err
 		}
-		if row>>idSeqBits != minute {
+		if row>>idSeqBits != minute && len(rest) == 0 {
 			if give(); col.added > col.limit {
 				break
 			}
@@ -647,7 +647,6 @@ func queryIndex(byPath map[string][]searchTab, words []string, query string, col
 		}
 		look(path, []span{s}, one)
 	}
-	give()
 	jobs := make(chan string)
 	var wg sync.WaitGroup
 	for range min(runtime.NumCPU(), 8) {
@@ -665,5 +664,8 @@ func queryIndex(byPath map[string][]searchTab, words []string, query string, col
 	}
 	close(jobs)
 	wg.Wait()
+	// Last: what was read newest first and not given yet stands after its
+	// file's rest of the same time.
+	give()
 	return from, listed, rows.Err()
 }
