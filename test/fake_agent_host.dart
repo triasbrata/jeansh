@@ -65,6 +65,9 @@ class FakeAgentHost {
   /// The next start fails with this message.
   String? failNextStart;
 
+  /// Every start fails with this message while it is set.
+  String? failStarts;
+
   /// Whether the wake hooks are in the host's settings.json, as `hook status`
   /// says; null for a jeansh-agent that has no hooks (an unknown command).
   bool? hooksInstalled;
@@ -239,6 +242,7 @@ class FakeAgentHost {
     ).firstMatch(command);
     if (start != null) {
       final key = '${start.group(1)}/${start.group(2)}';
+      if (failStarts case final why?) return jsonEncode({'error': why});
       if (failNextStart != null) {
         final why = failNextStart!;
         failNextStart = null;

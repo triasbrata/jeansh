@@ -1005,10 +1005,10 @@ void main() {
       expect(_k('sub-a3'), findsOneWidget);
       expect(find.textContaining('SubagentHandback'), findsNothing);
 
-      // The same name in the view's header and its tab.
+      // The same name in the view's header; the tab keeps its agent's.
       await tester.tap(_k('sub-a1'));
       await _frames(tester);
-      expect(h.tabs.activeAgent!.title, 'Review PR 1172');
+      expect(h.tabs.activeAgent!.title, 'main');
       expect(_in('sub-crumbs', 'Review PR 1172'), findsOneWidget);
       await _end(tester);
     });
@@ -1168,8 +1168,8 @@ void main() {
       expect(status().data, endsWith('API Error: overloaded'));
       expect(status().tone, TuiTextTone.red);
 
-      // Closed, and found again under its Agent row.
-      h.tabs.closeAgent(sub);
+      // Left by the way back, and found again under its Agent row.
+      await tester.tap(_k('sub-crumb-agent'));
       await _frames(tester, 8);
       expect(find.byType(SubAgentTabView), findsNothing);
       await tester.tap(_k('sub-card-a1'));
@@ -1230,8 +1230,8 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('a sub-agent opens its tab, and a running one stops once '
-        'asked', (tester) async {
+    testWidgets('a sub-agent opens in its agent’s tab, and a running one '
+        'stops once asked', (tester) async {
       final h = _Harness();
       await _pumpCard(tester, h);
       h.wire.subAgent('a1', 'Explore', 'Looking');
@@ -1249,7 +1249,7 @@ void main() {
       );
       expect(_k('sub-stop-a1'), findsNothing);
       // Its own tab, not the stop's.
-      expect(h.tabs.activeAgent?.isSubAgent, isFalse);
+      expect(h.tabs.activeAgent?.showsSubAgent, isFalse);
 
       await tester.tap(_k('sub-a1'));
       await _frames(tester);
@@ -1514,7 +1514,8 @@ void main() {
     String status(WidgetTester tester) =>
         tester.widget<TuiText>(_k('sub-status')).data;
 
-    testWidgets('Open as tab adds a sub-agent tab to the card', (tester) async {
+    testWidgets('a sub-agent is shown in its agent’s tab, a nested one in its '
+        'place', (tester) async {
       final h = _Harness();
       await _pumpCard(tester, h);
       h.wire.subAgent('a1', 'Explore', 'Looking');
@@ -1533,13 +1534,14 @@ void main() {
         },
       });
       await _frames(tester);
+      final tab = h.tabs.activeAgent!;
       await openSubTab(tester);
 
-      final sub = h.tabs.agentTabs.last;
-      expect(h.tabs.agentTabs, hasLength(2));
-      expect(h.tabs.activeAgent, sub);
-      expect(sub.title, 'Explore');
-      expect(sub.chain, ['a1']);
+      // No tab of its own: the agent's, under the agent's name.
+      expect(h.tabs.agentTabs, [tab]);
+      expect(h.tabs.activeAgent, tab);
+      expect(tab.title, 'main');
+      expect(tab.chain, ['a1']);
       expect(find.byType(SubAgentTabView), findsOneWidget);
       expect(status(tester), startsWith('running · 1 tool'));
       // The window's strip holds the tab: the view draws none, no panel and
@@ -1561,11 +1563,11 @@ void main() {
         isEmpty,
       );
 
-      // A nested one is a tab of its own, with no Stop and no box of its own.
+      // A nested one takes its place, with no Stop and no box of its own.
       await tester.tap(_k('sub-open-a2'));
       await _frames(tester);
       expect(h.tabs.activeAgent!.chain, ['a1', 'a2']);
-      expect(h.tabs.agentTabs, hasLength(3));
+      expect(h.tabs.agentTabs, [tab]);
       expect(_k('sub-tab-stop'), findsNothing);
       expect(_k('sub-field'), findsNothing);
       expect(
@@ -1574,8 +1576,8 @@ void main() {
       );
       await tester.tap(_k('sub-crumb-0'));
       await _frames(tester);
-      expect(h.tabs.activeAgent, sub);
-      expect(h.tabs.agentTabs, hasLength(3));
+      expect(tab.chain, ['a1']);
+      expect(h.tabs.agentTabs, [tab]);
 
       // Stop asks first; the tab says how it ended and stays readable.
       await tester.tap(_k('sub-tab-stop'));
@@ -1591,20 +1593,13 @@ void main() {
       expect(status(tester), startsWith('stopped'));
       expect(find.textContaining('Looking'), findsWidgets);
 
-      // The agent's crumb shows its own tab, and the sub-agent's stays.
+      // The way back shows the agent's conversation in the same tab.
       await tester.tap(_k('sub-crumb-agent'));
       await _frames(tester);
-      expect(h.tabs.activeAgent, h.tabs.agentTabs.first);
-      expect(h.tabs.agentTabs, contains(sub));
+      expect(h.tabs.activeAgent, tab);
+      expect(tab.showsSubAgent, isFalse);
       expect(find.byType(SubAgentTabView), findsNothing);
-      // Picked again, and closed: back to the agent.
-      h.tabs.select(null, agent: sub);
-      await _frames(tester);
-      expect(find.byType(SubAgentTabView), findsOneWidget);
-      h.tabs.closeAgent(sub);
-      await _frames(tester);
-      expect(h.tabs.activeAgent, h.tabs.agentTabs.first);
-      expect(find.byType(SubAgentTabView), findsNothing);
+      expect(find.byType(SubAgentTabView, skipOffstage: false), findsNothing);
       await _end(tester);
     });
 
@@ -1638,6 +1633,36 @@ void main() {
       await _frames(tester);
       return _echo(tester, h);
     }
+
+    testWidgets('five sub-agents opened are one tab, the last replacing the '
+        'one before, and what was typed stays', (tester) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      for (var i = 1; i <= 5; i++) {
+        h.wire.subAgent('a$i', 'Explore', 'Looking $i');
+      }
+      await _frames(tester);
+      final tab = h.tabs.activeAgent!;
+      await openSubTab(tester);
+      await type(tester, 'not sent');
+      for (var i = 2; i <= 5; i++) {
+        await tester.ensureVisible(_k('sub-a$i'));
+        await tester.tap(_k('sub-a$i'));
+        await _frames(tester);
+        expect(h.tabs.agentTabs, [tab]);
+        expect(tab.chain, ['a$i']);
+        expect(
+          find.byType(SubAgentTabView, skipOffstage: false),
+          findsOneWidget,
+        );
+      }
+      await tester.ensureVisible(_k('sub-a1'));
+      await tester.tap(_k('sub-a1'));
+      await _frames(tester);
+      expect(field(tester), 'not sent');
+      subDrafts.clear();
+      await _end(tester);
+    });
 
     testWidgets('words for a sub-agent go through the main agent and show '
         'once it has them', (tester) async {
@@ -1859,6 +1884,18 @@ void main() {
       await tester.tap(_k('sub-try-again-0'), warnIfMissed: false);
       await _frames(tester);
       expect(h.wire.written.length, before + 1);
+      // Nor by the view left and opened again.
+      await tester.tap(_k('sub-crumb-agent'));
+      await _frames(tester);
+      h.tabs.openAgent(
+        _host,
+        workspaceId: 'blur',
+        agentTabId: 'svc-main',
+        title: 'main',
+        chain: ['a1'],
+      );
+      await _frames(tester);
+      expect(tester.widget<TuiButton>(_k('sub-try-again-0')).onPressed, isNull);
       await _end(tester);
     });
 
@@ -2056,7 +2093,6 @@ void main() {
       h.wire.subAgent('a2', 'Plan', 'Planning');
       await _frames(tester);
       await openSubTab(tester);
-      final first = h.tabs.activeAgent!;
       await type(tester, 'one');
       await tester.tap(_k('sub-crumb-agent'));
       await _frames(tester);
@@ -2064,7 +2100,7 @@ void main() {
       await _frames(tester);
       expect(field(tester), isEmpty);
       await type(tester, 'two');
-      h.tabs.select(null, agent: first);
+      await tester.tap(_k('sub-a1'));
       await _frames(tester);
       expect(field(tester), 'one');
 
@@ -2154,43 +2190,99 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets("closing the agent's tab keeps the sub-agent tab", (
-      tester,
-    ) async {
+    testWidgets('a sub-agent opened again is where it was left, and one left '
+        'at its end follows it', (tester) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking');
+      void say(int from, int to) {
+        for (var i = from; i < to; i++) {
+          h.wire.ev({
+            'type': 'assistant',
+            'parent_tool_use_id': 'a1',
+            'message': {
+              'content': [
+                {'type': 'text', 'text': 'step $i'},
+              ],
+            },
+          });
+        }
+      }
+
+      say(0, 60);
+      await _frames(tester);
+      await openSubTab(tester);
+      ScrollPosition at() => tester
+          .state<ScrollableState>(
+            find
+                .descendant(
+                  of: _k('sub-view'),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          )
+          .position;
+      Future<void> again() async {
+        await openSubTab(tester);
+        await _frames(tester, 8);
+      }
+
+      Future<void> back() async {
+        await tester.tap(_k('sub-crumb-agent'));
+        await _frames(tester);
+        expect(_k('sub-view'), findsNothing);
+      }
+
+      expect(at().maxScrollExtent, greaterThan(800));
+      at().jumpTo(400);
+      await _frames(tester);
+      await back();
+      await again();
+      expect(at().pixels, 400);
+      // More said since: what is read stays put.
+      say(60, 62);
+      await _frames(tester);
+      expect(at().pixels, 400);
+
+      at().jumpTo(at().maxScrollExtent);
+      await _frames(tester);
+      at().jumpTo(at().maxScrollExtent);
+      await _frames(tester);
+      await back();
+      say(62, 80);
+      await _frames(tester);
+      await again();
+      expect(at().pixels, at().maxScrollExtent);
+      // The panel's row says the same line.
+      expect(
+        find.descendant(
+          of: find.byType(SubAgentView),
+          matching: find.text('step 79'),
+        ),
+        findsOneWidget,
+      );
+      subPlaces.clear();
+      await _end(tester);
+    });
+
+    testWidgets("closing the agent's tab closes its sub-agent's view, and "
+        'stops nothing', (tester) async {
       final h = _Harness();
       await _pumpCard(tester, h);
       h.wire.subAgent('a1', 'Explore', 'Looking');
       await _frames(tester);
       await openSubTab(tester);
-      final view = tester.state(find.byType(AgentWorkspaceView));
 
-      h.tabs.closeAgent(h.tabs.agentTabs.first);
+      h.tabs.closeAgent(h.tabs.activeAgent!);
       await _frames(tester);
-      expect(h.tabs.agentTabs.single.isSubAgent, isTrue);
-      expect(tester.state(find.byType(AgentWorkspaceView)), same(view));
-      // It still follows.
-      h.wire.ev({
-        'type': 'assistant',
-        'parent_tool_use_id': 'a1',
-        'message': {
-          'content': [
-            {'type': 'text', 'text': 'Found it'},
-          ],
-        },
-      });
-      await _frames(tester);
-      expect(find.textContaining('Found it'), findsWidgets);
-      h.wire.taskEnded('a1', 'completed');
-      await _frames(tester);
-      expect(status(tester), startsWith('done'));
-      // Nothing was asked of the host: no stop.
+      expect(h.tabs.agentTabs, isEmpty);
+      expect(find.byType(SubAgentTabView, skipOffstage: false), findsNothing);
       expect(h.wire.written.where((w) => w.contains('stop_task')), isEmpty);
 
-      // Its agent's crumb opens the agent's tab again.
-      await tester.tap(_k('sub-crumb-agent'));
+      // Opened again, the agent shows its conversation.
+      h.openTab();
       await _frames(tester);
-      expect(h.tabs.agentTabs, hasLength(2));
-      expect(h.tabs.activeAgent!.isSubAgent, isFalse);
+      expect(h.tabs.activeAgent!.showsSubAgent, isFalse);
       expect(find.byType(SubAgentTabView), findsNothing);
       await _end(tester);
     });
@@ -3129,7 +3221,7 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('one opened while a sub-agent’s tab shows stays open', (
+    testWidgets('one opened while a sub-agent shows stays open', (
       tester,
     ) async {
       final h = await start(tester);
@@ -3141,6 +3233,24 @@ void main() {
       await tester.tap(_k('peer-reviewer'));
       await _frames(tester, 8);
       expect(find.byType(PeerView), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('a sub-agent opened over one takes its place, and the way back '
+        'leads to the conversation', (tester) async {
+      final h = await start(tester);
+      h.wire.subAgent('a1', 'Explore', 'Looking', asked: 'Look');
+      await _frames(tester);
+      await tester.tap(_k('peer-reviewer'));
+      await _frames(tester, 8);
+      expect(find.byType(PeerView), findsOneWidget);
+      await tester.tap(_k('sub-a1'));
+      await _frames(tester, 8);
+      expect(find.byType(SubAgentTabView), findsOneWidget);
+      await tester.tap(_k('sub-crumb-agent'));
+      await _frames(tester, 8);
+      expect(find.byType(SubAgentTabView), findsNothing);
+      expect(find.byType(PeerView), findsNothing);
       await _end(tester);
     });
 

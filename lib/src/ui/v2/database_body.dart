@@ -251,11 +251,15 @@ class _Model extends ChangeNotifier {
     hostName: _hostName(db),
   );
 
-  /// The open tab showing [view] of [db].
+  /// The tab open on [view] of [db], whether or not the sidebar lists tabs.
+  DbTab? _tabOn(DbConnection db, bool Function(DbTabView? view) shows) =>
+      _sessions.dbTabs
+          .where((tab) => tab.db.id == db.id && shows(tab.view))
+          .firstOrNull;
+
+  /// The open tab showing [view] of [db], where the sidebar lists it.
   ShellTab? _held(DbConnection db, bool Function(DbTabView? view) shows) {
-    final tab = _sessions.dbTabs
-        .where((tab) => tab.db.id == db.id && shows(tab.view))
-        .firstOrNull;
+    final tab = _tabOn(db, shows);
     return tab == null ? null : open?.row(dbTabId(tab));
   }
 
@@ -817,14 +821,17 @@ class _Model extends ChangeNotifier {
     final list = open;
     final held = _held(db, (shown) => shown?.key == view.key);
     final actions = held == null ? null : list!.actions(held);
+    final opened = _tabOn(db, (shown) => shown?.key == view.key) != null;
     return _menu(
       (at) => _rowMenu(context, row, at, [
-        TuiMenuItem(
-          value: openTable,
-          label: 'Open',
-          leading: const Icon(Icons.table_chart_outlined, size: 14),
-          logName: 'Open table',
-        ),
+        // A tab open on it is there to be picked, not opened.
+        if (!opened)
+          TuiMenuItem(
+            value: openTable,
+            label: 'Open',
+            leading: const Icon(Icons.table_chart_outlined, size: 14),
+            logName: 'Open table',
+          ),
         TuiMenuItem(
           value: () => unawaited(_copy(context, table.name)),
           label: 'Copy name',
@@ -931,20 +938,22 @@ class _Model extends ChangeNotifier {
       hostName: _hostName(db),
     );
     final list = open;
-    final held = _held(
-      db,
-      (shown) => shown is QueryTabView && shown.favorite == query.id,
-    );
+    bool mine(DbTabView? shown) =>
+        shown is QueryTabView && shown.favorite == query.id;
+    final held = _held(db, mine);
     final actions = held == null ? null : list!.actions(held);
+    final opened = _tabOn(db, mine) != null;
     return _menu(
       (at) => _rowMenu(context, row, at, [
-        TuiMenuItem(
-          value: openQuery,
-          label: 'Open',
-          leading: const Icon(Icons.star_outline, size: 14),
-          logName: 'Open saved query',
-        ),
-        const TuiMenuDivider(),
+        if (!opened) ...[
+          TuiMenuItem(
+            value: openQuery,
+            label: 'Open',
+            leading: const Icon(Icons.star_outline, size: 14),
+            logName: 'Open saved query',
+          ),
+          const TuiMenuDivider(),
+        ],
         TuiMenuItem(
           value: () => unawaited(_forget(context, db, query)),
           label: 'Remove…',
@@ -1092,12 +1101,14 @@ class _Model extends ChangeNotifier {
         _links.of(db.id).state == DbLinkState.on ||
         _links.of(db.id).state == DbLinkState.connecting;
     return _rowMenu(context, db.id, at, title: _title(db), [
-      TuiMenuItem(
-        value: () => db.kind.isSql ? _query(db) : _browseAll(db),
-        label: db.kind.isSql ? 'New query' : 'Open',
-        leading: const Icon(Icons.add, size: 14),
-        logName: 'New query',
-      ),
+      // A new query is always to be had; the browser only where it has no tab.
+      if (db.kind.isSql || _tabOn(db, (view) => view == null) == null)
+        TuiMenuItem(
+          value: () => db.kind.isSql ? _query(db) : _browseAll(db),
+          label: db.kind.isSql ? 'New query' : 'Open',
+          leading: const Icon(Icons.add, size: 14),
+          logName: 'New query',
+        ),
       TuiMenuItem(
         value: up
             ? () => _links.disconnect(db.id)
