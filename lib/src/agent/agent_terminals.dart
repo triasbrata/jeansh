@@ -198,13 +198,57 @@ String terminalMoveCommand(String name, String project) {
 }
 
 /// Types [command] and Enter into session [name], whose shell runs it and
-/// stays. It goes through a tmux buffer as it is: as an argument of
-/// `send-keys` a trailing `;` would be tmux's own.
-String terminalTypeCommand(String name, String command) => _script(
-  r'printf %s "$2" | "$t" load-buffer -b "jeansh-$1" - && '
-  r'"$t" paste-buffer -d -b "jeansh-$1" -t "=$1:" && '
-  r'"$t" send-keys -t "=$1:" Enter && echo ok',
-  [name, command],
+/// stays, once that shell waits at its prompt: before, a start file may read
+/// the first key, and the tty drops what is past a line's limit. Says `ok`, or
+/// `busy` where no prompt came in [within]. It goes through a tmux buffer as it
+/// is: as an argument of `send-keys` a trailing `;` would be tmux's own.
+///
+/// At a prompt: a shell is in front, and its line editor has the tty (no echo,
+/// ^V off; a `read` of one key leaves ^V on, but fish's own `read`, which the
+/// tty does not tell from its prompt). A shell with no line editor
+/// (dash) keeps the tty as it was, so there a prompt on the line must do, for a
+/// command a line of the tty can hold. Seen twice in a row.
+String terminalTypeCommand(
+  String name,
+  String command, {
+  Duration within = const Duration(seconds: 15),
+}) => _script(
+  r'n=$1; max=1000; [ "$(uname -s)" = Linux ] && max=4000; '
+  r'len=$(($(printf %s "$2" | wc -c))); '
+  r'ask() { "$t" display-message -p -t "=$n:" "$1" 2>/dev/null; }; '
+  r'ready() { '
+  r'c=$(ask "#{pane_current_command}"); c=${c#-}; '
+  r'd=$("$t" show-options -gv default-shell 2>/dev/null); '
+  r'case $c in zsh|bash|fish|sh|dash|ash|ksh|mksh|tcsh|csh|"${d##*/}") ;; '
+  r'*) return 1 ;; esac; '
+  r's=" $(stty -a <"$(ask "#{pane_tty}")" 2>/dev/null | tr "\t\n;" "   ") "; '
+  r'case $s in '
+  r'*" -icanon "*) '
+  r'case $s in *" -echo "*) ;; *) return 1 ;; esac; '
+  r'case $s in *"lnext = <undef>"*) return 0 ;; esac; '
+  // fish leaves ^V on and turns the tty's extensions off.
+  r'case $c$s in fish*" -iexten "*) return 0 ;; esac; '
+  // busybox ash, nu and the like take ^C themselves instead. Not asked of
+  // zsh or bash, under which a full-screen program of a start file may show.
+  r'case $c in zsh|bash|fish) return 1 ;; esac; '
+  r'case $s in *" -isig "*) return 0 ;; esac ;; '
+  r'*" icanon "*) '
+  r'case $c in sh|dash|ash|ksh) '
+  r'[ "$(ask "#{cursor_x}")" -gt 0 ] && [ $len -le $max ] && return 0 ;; '
+  r'esac ;; '
+  r'esac; return 1; }; '
+  r'end=$(($(date +%s) + $3)); seen=0; '
+  r'while :; do '
+  r'"$t" has-session -t "=$n" 2>/dev/null || exit; '
+  r'if ready; then seen=$((seen + 1)); else seen=0; fi; '
+  r'[ $seen -ge 2 ] && break; '
+  r'[ $(date +%s) -ge $end ] && { echo busy; exit; }; '
+  r'sleep 0.2 2>/dev/null || sleep 1; '
+  r'done; '
+  r'printf %s "$2" | "$t" load-buffer -b "jeansh-$n" - && '
+  r'"$t" paste-buffer -d -b "jeansh-$n" -t "=$n:" && '
+  r'"$t" send-keys -t "=$n:" Enter && echo ok',
+  [name, command, '${within.inSeconds}'],
 );
 
 /// The commands running in the panes of session [name], a line each.

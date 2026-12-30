@@ -194,7 +194,14 @@ class AgentSearch extends ChangeNotifier {
                 }
                 if (v is Map && v['error'] is String) {
                   _timer?.cancel();
-                  _set(AgentSearchState(query: q, error: v['error'] as String));
+                  // What was found stays, as after a timeout.
+                  _set(
+                    AgentSearchState(
+                      query: q,
+                      hits: List.of(hits),
+                      error: v['error'] as String,
+                    ),
+                  );
                   return;
                 }
                 final hit = AgentHit.fromJson(v);

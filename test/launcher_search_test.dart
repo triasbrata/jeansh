@@ -167,7 +167,7 @@ void main() {
   }
 
   /// The search has started and the command check has been answered.
-  Future<void> paused(WidgetTester tester) => frame(tester, 400);
+  Future<void> paused(WidgetTester tester) => frame(tester, 700);
 
   Future<void> done(WidgetTester tester) async {
     host.say({'done': true});
@@ -482,12 +482,12 @@ void main() {
       await tester.tap(_key('launcher-chip-run-project'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('ops').last);
-      await frame(tester, 400);
+      await frame(tester, 700);
       expect(asked, [('./go.sh', '~'), ('./go.sh', '/srv/ops')]);
       expect(picked(tester), 'new', reason: 'choosing picks no row');
       await key(tester, LogicalKeyboardKey.arrowUp);
       await key(tester, LogicalKeyboardKey.tab);
-      await frame(tester, 400);
+      await frame(tester, 700);
       await key(tester, LogicalKeyboardKey.enter);
       expect((got! as LaunchTerminal).projectId, '');
     });
@@ -664,5 +664,282 @@ void main() {
         expect(written(tester), 'ui work');
       }, variant: TargetPlatformVariant.only(platform));
     }
+  });
+
+  group('a hand-picked terminal row', () {
+    /// Picked with the arrows: it is one up from New agent.
+    Future<void> pickRun(WidgetTester tester) async {
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      if (picked(tester) != 'run') {
+        await key(tester, LogicalKeyboardKey.arrowUp);
+      }
+      expect(picked(tester), 'run');
+    }
+
+    testWidgets('keeps the pick when its project changes: Enter runs the '
+        'command there, with one match above it', (tester) async {
+      await open(
+        tester,
+        agents: const [
+          LauncherAgent(ws: 'w', tab: 'l', name: 'ls dev notes', where: 'Dev'),
+        ],
+      );
+      await type(tester, 'ls dev');
+      await paused(tester);
+      await done(tester);
+      await pickRun(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      final made = got! as LaunchTerminal;
+      expect((made.command, made.projectId), ('ls dev', 'dev'));
+      expect(asked, hasLength(1), reason: 'a name needs no folder');
+    });
+
+    testWidgets('with no match, Tab twice goes through the terminal\'s '
+        'projects, not New agent\'s', (tester) async {
+      await open(tester);
+      await type(tester, 'ls xyz');
+      await paused(tester);
+      await done(tester);
+      await pickRun(tester);
+      await key(tester, LogicalKeyboardKey.tab);
+      await key(tester, LogicalKeyboardKey.tab);
+      await key(tester, LogicalKeyboardKey.enter);
+      final made = got! as LaunchTerminal;
+      expect((made.command, made.projectId), ('ls xyz', 'ops'));
+    });
+
+    testWidgets('of a path, stays while the new folder is asked about', (
+      tester,
+    ) async {
+      final there = Completer<bool>();
+      await open(
+        tester,
+        isCommand: (word, folder) async =>
+            folder == '~' ? true : await there.future,
+      );
+      await type(tester, './go.sh');
+      await paused(tester);
+      await done(tester);
+      await pickRun(tester);
+      await key(tester, LogicalKeyboardKey.tab);
+      await frame(tester, 700);
+      expect(picked(tester), 'run');
+      await key(tester, LogicalKeyboardKey.enter);
+      expect((got! as LaunchTerminal).projectId, 'dev');
+      there.complete(true);
+    });
+
+    testWidgets('that goes takes Enter with it for half a second', (
+      tester,
+    ) async {
+      await open(
+        tester,
+        agents: const [
+          LauncherAgent(ws: 'w', tab: 'g', name: 'run ./go.sh', where: 'Dev'),
+        ],
+        isCommand: (word, folder) async => folder == '~',
+      );
+      await type(tester, './go.sh');
+      await paused(tester);
+      await done(tester);
+      await pickRun(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await frame(tester, 700);
+      expect(_run, findsNothing, reason: 'no such file in dev');
+      expect(picked(tester), 'agent-w-g');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await frame(tester);
+      expect(got, isNull);
+      expect(_composer, findsNothing);
+      await frame(tester, 600);
+      await key(tester, LogicalKeyboardKey.enter);
+      expect((got! as LaunchSwitch).tab, 'g');
+    });
+
+    testWidgets('and a hit picked by hand stays when the search then fails', (
+      tester,
+    ) async {
+      await open(tester);
+      await type(tester, 'parser');
+      await paused(tester);
+      host.hit('a');
+      host.hit('b');
+      await frame(tester);
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(picked(tester), 'agent-w-b');
+      host.say({'error': 'index broke'});
+      await frame(tester, 20);
+      expect(find.text('Search failed: index broke'), findsOneWidget);
+      expect(picked(tester), 'agent-w-b');
+      await key(tester, LogicalKeyboardKey.enter);
+      expect((got! as LaunchSwitch).tab, 'b');
+    });
+  });
+
+  group('Enter that is not meant for the list', () {
+    for (final (name, modifier) in [
+      ('Enter', null),
+      ('⌘Enter', LogicalKeyboardKey.metaLeft),
+      ('Ctrl+Enter', LogicalKeyboardKey.controlLeft),
+    ]) {
+      testWidgets('$name ending an IME composition runs nothing', (
+        tester,
+      ) async {
+        await open(tester);
+        await type(tester, 'ui');
+        await paused(tester);
+        await done(tester);
+        tester.testTextInput.updateEditingValue(
+          const TextEditingValue(
+            text: 'ui',
+            selection: TextSelection.collapsed(offset: 2),
+            composing: TextRange(start: 0, end: 2),
+          ),
+        );
+        await frame(tester);
+        if (modifier != null) await tester.sendKeyDownEvent(modifier);
+        final taken = await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        if (modifier != null) await tester.sendKeyUpEvent(modifier);
+        await frame(tester);
+        expect(taken, isFalse, reason: 'left to the input method');
+        expect(got, isNull);
+        expect(_composer, findsNothing);
+      });
+    }
+
+    for (final (name, modifier) in [
+      ('Enter', null),
+      ('⌘Enter', LogicalKeyboardKey.metaLeft),
+      ('Ctrl+Enter', LogicalKeyboardKey.controlLeft),
+    ]) {
+      testWidgets('$name right after the composer opened by itself sends '
+          'nothing', (tester) async {
+        await open(tester);
+        await type(tester, 'qqq');
+        await paused(tester);
+        host.say({'done': true});
+        await frame(tester, 20);
+        expect(_composer, findsOneWidget);
+        Future<void> press() async {
+          if (modifier != null) await tester.sendKeyDownEvent(modifier);
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          if (modifier != null) await tester.sendKeyUpEvent(modifier);
+        }
+
+        await press();
+        await frame(tester);
+        expect(got, isNull);
+        await frame(tester, 600);
+        expect(written(tester), 'qqq', reason: 'no new line either');
+        await press();
+        await tester.pumpAndSettle();
+        expect((got! as LaunchNew).text, 'qqq');
+      });
+    }
+
+    testWidgets('nor does the keyboard\'s own Send key, which stays up', (
+      tester,
+    ) async {
+      await open(tester);
+      await type(tester, 'qqq');
+      await paused(tester);
+      host.say({'done': true});
+      await frame(tester, 20);
+      // The field is tapped: an on-screen keyboard is up.
+      await tester.showKeyboard(find.byType(EditableText));
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await frame(tester);
+      expect(got, isNull);
+      expect(tester.testTextInput.hasAnyClients, isTrue);
+      await frame(tester, 600);
+      await tester.testTextInput.receiveAction(TextInputAction.send);
+      await tester.pumpAndSettle();
+      expect((got! as LaunchNew).text, 'qqq');
+    });
+  });
+
+  group('asking the host', () {
+    testWidgets('typing a word a key at a time asks once', (tester) async {
+      await open(tester);
+      for (var i = 1; i <= 'kubernetes'.length; i++) {
+        await type(tester, 'kubernetes'.substring(0, i));
+        await tester.pump(const Duration(milliseconds: 350));
+      }
+      await paused(tester);
+      expect(asked, [('kubernetes', '~')]);
+    });
+
+    testWidgets('one question at a time, the next when it is answered', (
+      tester,
+    ) async {
+      final first = Completer<bool>();
+      final said = <String>[];
+      await open(
+        tester,
+        isCommand: (word, _) {
+          said.add(word);
+          return word == 'aaa' ? first.future : Future.value(true);
+        },
+      );
+      await type(tester, 'aaa');
+      await paused(tester);
+      await type(tester, 'ls');
+      await paused(tester);
+      expect(said, ['aaa']);
+      first.complete(false);
+      await frame(tester);
+      expect(said, ['aaa', 'ls']);
+      expect(_run, findsOneWidget);
+    });
+
+    testWidgets('a word that got no answer is not asked again', (tester) async {
+      final said = <String>[];
+      await open(
+        tester,
+        isCommand: (word, _) {
+          said.add(word);
+          return Future<bool>.error('gone');
+        },
+      );
+      await type(tester, 'ls');
+      await paused(tester);
+      await type(tester, 'pwd');
+      await paused(tester);
+      await type(tester, 'ls -l');
+      await paused(tester);
+      expect(said, ['ls', 'pwd']);
+    });
+
+    testWidgets('a first word changed in the composer is asked about after '
+        'Esc', (tester) async {
+      await open(tester);
+      await type(tester, 'qqq');
+      await held(
+        tester,
+        LogicalKeyboardKey.controlLeft,
+        LogicalKeyboardKey.enter,
+      );
+      await tester.enterText(_key('launcher-field'), 'htop -d 1');
+      await key(tester, LogicalKeyboardKey.escape);
+      await paused(tester);
+      expect(asked.map((a) => a.$1), contains('htop'));
+      expect(_run, findsOneWidget);
+    });
+  });
+
+  testWidgets('a session list that failed says so, and no composer opens', (
+    tester,
+  ) async {
+    await open(tester, sessions: () async => throw StateError('no'));
+    expect(find.text('Sessions could not be listed.'), findsOneWidget);
+    await type(tester, 'qqq');
+    await paused(tester);
+    await done(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('Sessions could not be listed.'), findsOneWidget);
+    expect(find.text('Nothing found.'), findsNothing);
+    expect(_composer, findsNothing);
   });
 }

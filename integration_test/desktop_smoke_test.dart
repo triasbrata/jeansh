@@ -5200,7 +5200,8 @@ touch '${done.path}'
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     }
     await adeWait(tester, send, 'the new agent\'s composer');
-    await tester.pump(const Duration(milliseconds: 300));
+    // Past the half second in which one that opened by itself takes no Enter.
+    await tester.pump(const Duration(milliseconds: 600));
   }
 
   /// The sidebar's New Tab, New agent: the launcher, [text] typed, "New agent"

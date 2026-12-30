@@ -338,13 +338,25 @@ class _AgentLauncherState extends State<AgentLauncher> {
   final _shown = <String>{};
   String? _shownFor;
 
-  /// What the host said of a first word in a folder, null while asked; and
-  /// those it did not answer, asked again when typed again.
+  /// What the host said of a first word, null while asked; and those it did
+  /// not answer, not asked again. See [_checkKey].
   final _checks = <(String, String), bool?>{};
   final _unanswered = <(String, String)>{};
   Timer? _checkTimer;
-  static const _pause = Duration(milliseconds: 300);
+  bool _asking = false;
+  static const _pause = Duration(milliseconds: 600);
   static const _answerIn = Duration(seconds: 5);
+
+  /// The first word the terminal row stays for while the host is asked again,
+  /// from another folder.
+  String? _runWas;
+
+  /// The composer just opened by itself: an Enter meant for the list is not
+  /// to send.
+  Timer? _opened;
+
+  /// The host's sessions could not be listed.
+  bool _noSessions = false;
 
   /// A screen reader was told that a search is on.
   bool _heard = false;
@@ -401,6 +413,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
       },
       onError: (_) {
         _sessions = const [];
+        _noSessions = true;
         _changed();
       },
     );
@@ -411,6 +424,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
     widget.search.removeListener(_changed);
     _holdTimer?.cancel();
     _checkTimer?.cancel();
+    _opened?.cancel();
     _dictation.dispose();
     _text.dispose();
     _focus.dispose();
@@ -431,16 +445,25 @@ class _AgentLauncherState extends State<AgentLauncher> {
   }
 
   /// Where results moved the row picked by itself, Enter does for a moment what
-  /// it did: nobody can stop a key already on its way down.
+  /// it did: nobody can stop a key already on its way down. Where they took the
+  /// row picked by hand, it does nothing for that moment.
   void _resultsIn() {
-    final now = _autoId(_items());
-    if (now == _auto) return;
-    if (_hand == null) {
-      _held ??= _auto ?? '';
-      _holdTimer?.cancel();
-      _holdTimer = Timer(_grace, () => _held = null);
+    final items = _items();
+    final now = _autoId(items);
+    if (_hand != null && items.every((i) => i.id != _hand)) {
+      _hand = null;
+      _hold('');
+    } else if (_hand == null && now != _auto) {
+      _hold(_held ?? _auto ?? '');
     }
     _auto = now;
+  }
+
+  /// Enter runs the row [id], '' for none, for [_grace].
+  void _hold(String id) {
+    _held = id;
+    _holdTimer?.cancel();
+    _holdTimer = Timer(_grace, () => _held = null);
   }
 
   /// The pick as it is now is what the user sees: nothing held.
@@ -506,8 +529,11 @@ class _AgentLauncherState extends State<AgentLauncher> {
     return q;
   }
 
-  (String, String) get _checkKey =>
-      (CommandCheck.firstWord(_typed), _terminalFolder());
+  /// A name is the same command in every folder; a path is not.
+  (String, String) get _checkKey {
+    final word = CommandCheck.firstWord(_typed);
+    return (word, word.contains('/') ? _terminalFolder() : '');
+  }
 
   /// Whether the host has yet to say about what is typed.
   bool get _checking =>
@@ -515,24 +541,42 @@ class _AgentLauncherState extends State<AgentLauncher> {
       _checks[_checkKey] == null &&
       !_unanswered.contains(_checkKey);
 
+  /// Whether the terminal row shows: the host said yes, or did of this word
+  /// and is being asked again.
+  bool get _runs {
+    if (_command == null) return false;
+    final key = _checkKey;
+    return _checks[key] ?? (_runWas == key.$1 && !_unanswered.contains(key));
+  }
+
   /// Asks the host about the first word once the typing pauses.
   void _wantCheck() {
     _checkTimer?.cancel();
     if (_command == null) return;
+    _checkTimer = Timer(_pause, _askHost);
+  }
+
+  /// Asks about what is typed now, each question once and one at a time: the
+  /// host starts a shell for each.
+  void _askHost() {
+    if (_asking || !mounted || _command == null) return;
     final key = _checkKey;
-    _unanswered.remove(key);
-    if (_checks.containsKey(key)) return;
-    _checkTimer = Timer(_pause, () => unawaited(_check(key)));
+    if (_checks.containsKey(key) || _unanswered.contains(key)) return;
+    unawaited(_check(key));
   }
 
   Future<void> _check((String, String) key) async {
+    _asking = true;
     _checks[key] = null;
     bool? said;
     try {
-      said = await widget.isCommand!(key.$1, key.$2).timeout(_answerIn);
+      said = await widget.isCommand!(key.$1, _terminalFolder()).timeout(
+        _answerIn,
+      );
     } catch (_) {
       // No answer: no row, and no error.
     }
+    _asking = false;
     if (!mounted) return;
     if (said == null) {
       _checks.remove(key);
@@ -541,6 +585,8 @@ class _AgentLauncherState extends State<AgentLauncher> {
       _checks[key] = said;
     }
     _changed();
+    // What was typed while it was asked, where its pause is over too.
+    if (!(_checkTimer?.isActive ?? false)) _askHost();
   }
 
   /// Escape ends dictation first; [then] is what it does with none.
@@ -691,7 +737,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
     final command = _command;
     return [
       ..._inOrder(matches),
-      if (command != null && _checks[_checkKey] == true)
+      if (command != null && _runs)
         _Item(
           'run',
           Icons.terminal,
@@ -746,7 +792,15 @@ class _AgentLauncherState extends State<AgentLauncher> {
   ];
 
   void _pickProject(String id, {required bool terminal}) {
-    setState(() => terminal ? _terminalProject = id : _project = id);
+    setState(() {
+      if (!terminal) {
+        _project = id;
+        return;
+      }
+      _runWas = _runs ? _checkKey.$1 : null;
+      _terminalProject = id;
+      _resultsIn();
+    });
     // A path typed is looked for from the terminal's folder.
     if (terminal) _wantCheck();
     _focus.requestFocus();
@@ -874,9 +928,14 @@ class _AgentLauncherState extends State<AgentLauncher> {
     if (_sessions == null || s.searching || s.query != q || s.error != null) {
       return;
     }
+    // Nor where the sessions are unknown: one of them may be what is meant.
+    if (_noSessions) return;
     // The host may yet offer a terminal for it.
     if (_checking) return;
-    if (_items().every((i) => i.id == 'new')) _write();
+    if (_items().any((i) => i.id != 'new')) return;
+    _write();
+    _opened?.cancel();
+    _opened = Timer(_grace, () {});
   }
 
   void _write() {
@@ -887,6 +946,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
 
   void _back() {
     _gate.cancel();
+    _opened?.cancel();
     setState(() {
       _writing = false;
       _backFrom = _typed;
@@ -894,6 +954,8 @@ class _AgentLauncherState extends State<AgentLauncher> {
       _mention = null;
     });
     widget.search.query(_text.text);
+    // The first word may have changed in the composer.
+    _wantCheck();
     setState(_settle);
     _refocus();
   }
@@ -906,6 +968,12 @@ class _AgentLauncherState extends State<AgentLauncher> {
       _focus.requestFocus();
       _text.selection = TextSelection.collapsed(offset: _text.text.length);
     });
+  }
+
+  /// A word is being composed (an IME): Enter finishes it, and is not ours.
+  bool get _composing {
+    final composing = _text.value.composing;
+    return composing.isValid && !composing.isCollapsed;
   }
 
   /// A bare `/` is a command not yet chosen, not a message.
@@ -1203,12 +1271,11 @@ class _AgentLauncherState extends State<AgentLauncher> {
           },
         const SingleActivator(LogicalKeyboardKey.arrowDown): () => _move(1),
         const SingleActivator(LogicalKeyboardKey.arrowUp): () => _move(-1),
-        const SingleActivator(LogicalKeyboardKey.enter): () {
+        _Finished(() => _composing): () {
           if (!_dictation.busy) _enter();
         },
-        const SingleActivator(LogicalKeyboardKey.enter, meta: true): _newAgent,
-        const SingleActivator(LogicalKeyboardKey.enter, control: true):
-            _newAgent,
+        _Finished(() => _composing, meta: true): _newAgent,
+        _Finished(() => _composing, control: true): _newAgent,
         const SingleActivator(LogicalKeyboardKey.escape): () =>
             _escape(() => Navigator.pop(context)),
       },
@@ -1430,7 +1497,11 @@ class _AgentLauncherState extends State<AgentLauncher> {
                               textInputAction: narrow
                                   ? TextInputAction.newline
                                   : TextInputAction.send,
-                              onSubmitted: (_) => _send(),
+                              // Focused again within the call, the field
+                              // keeps the on-screen keyboard it was to close.
+                              onSubmitted: (_) => _opened?.isActive ?? false
+                                  ? _focus.requestFocus()
+                                  : _send(),
                             ),
                           ),
                           lead: [
@@ -1497,11 +1568,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
             key != LogicalKeyboardKey.numpadEnter)) {
       return KeyEventResult.ignored;
     }
-    // A word being composed (an IME) is finished by Enter, not sent.
-    final composing = _text.value.composing;
-    if (composing.isValid && !composing.isCollapsed) {
-      return KeyEventResult.ignored;
-    }
+    if (_composing) return KeyEventResult.ignored;
     if (HardwareKeyboard.instance.isShiftPressed) {
       final at = _text.selection.isValid
           ? _text.selection
@@ -1510,7 +1577,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
         text: _text.text.replaceRange(at.start, at.end, '\n'),
         selection: TextSelection.collapsed(offset: at.start + 1),
       );
-    } else if (event is KeyDownEvent) {
+    } else if (event is KeyDownEvent && !(_opened?.isActive ?? false)) {
       _send();
     }
     return KeyEventResult.handled;
@@ -1672,11 +1739,18 @@ class _AgentLauncherState extends State<AgentLauncher> {
     int at, {
     required bool pin,
   }) {
-    final error = _sessionsOnly ? null : widget.search.state.error;
+    final error = _sessionsOnly || _typed.isEmpty
+        ? null
+        : widget.search.state.error;
+    final failed = [
+      if (error != null)
+        error.startsWith('Search') ? error : 'Search failed: $error',
+      if (_noSessions) 'Sessions could not be listed.',
+    ];
     final said = _loading
         ? null
-        : error != null && _typed.isNotEmpty
-        ? (error.startsWith('Search') ? error : 'Search failed: $error')
+        : failed.isNotEmpty
+        ? failed.join('\n')
         : (_typed.isNotEmpty || _sessionsOnly) &&
               items.every((i) => i.id == 'new')
         ? 'Nothing found.'
@@ -1741,6 +1815,19 @@ class _AgentLauncherState extends State<AgentLauncher> {
       ),
     );
   }
+}
+
+/// Enter, left to the input method while [composing] says a word is being
+/// composed.
+class _Finished extends SingleActivator {
+  const _Finished(this.composing, {super.meta, super.control})
+    : super(LogicalKeyboardKey.enter);
+
+  final bool Function() composing;
+
+  @override
+  bool accepts(KeyEvent event, HardwareKeyboard state) =>
+      super.accepts(event, state) && !composing();
 }
 
 /// A chip of the palette: a choice with [options], a button with [onTap], or

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../agent/agent_cli.dart';
@@ -1477,24 +1478,48 @@ class HomeStore extends ChangeNotifier {
     await terminals.refresh();
     final made = await terminals.add();
     if (made == null && context.mounted) {
-      showToast(
-        context,
-        terminals.error ?? 'The terminal could not be made.',
-        type: TuiToastType.warning,
-      );
+      final why = terminals.error ?? 'The terminal could not be made.';
+      if (run.isEmpty) {
+        showToast(context, why, type: TuiToastType.warning);
+      } else {
+        _notRun(context, why, run);
+      }
     }
-    if (made != null &&
-        run.isNotEmpty &&
-        !await terminals.type(made, run) &&
-        context.mounted) {
-      showToast(
-        context,
-        'The command was not typed into the terminal.',
-        type: TuiToastType.warning,
-      );
+    // Not waited for: the terminal shows meanwhile, where a start file may be
+    // asking something.
+    if (made != null && run.isNotEmpty && context.mounted) {
+      unawaited(_typeInto(context, terminals, made, run));
     }
     return made;
   }
+
+  Future<void> _typeInto(
+    BuildContext context,
+    AgentTerminals terminals,
+    TerminalTab tab,
+    String run,
+  ) async {
+    if (await terminals.type(tab, run) || !context.mounted) return;
+    _notRun(
+      context,
+      'The command was not typed: the terminal\'s shell did not reach its '
+      'prompt.',
+      run,
+    );
+  }
+
+  /// Says why [command] was not run, long enough to take it from there.
+  void _notRun(BuildContext context, String why, String command) => showToast(
+    context,
+    why,
+    type: TuiToastType.warning,
+    duration: const Duration(seconds: 30),
+    action: (
+      label: 'Copy command',
+      onPressed: () =>
+          unawaited(Clipboard.setData(ClipboardData(text: command))),
+    ),
+  );
 
   @override
   void dispose() {

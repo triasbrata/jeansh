@@ -176,11 +176,19 @@ class _TmuxAgentShell extends _AgentShell {
   /// What was typed into a session, one command each.
   final typed = <String>[];
 
+  /// The shell never reaches its prompt.
+  bool busy = false;
+
+  /// tmux makes no session.
+  bool full = false;
+
   @override
   Future<CommandChannel> open(String command) async {
     final String answer;
     if (command.contains('list-sessions')) {
       answer = [for (final name in tmux) '$name/ '].join('\n');
+    } else if (command.contains('new-session -d') && full) {
+      answer = 'no space left';
     } else if (command.contains('new-session -d')) {
       tmux.add(RegExp(r"'(ade_[^']+)'").firstMatch(command)!.group(1)!);
       answer = 'ok';
@@ -188,7 +196,7 @@ class _TmuxAgentShell extends _AgentShell {
       answer = 'jeansh-command:yes\njeansh-command:done';
     } else if (command.contains('load-buffer')) {
       typed.add(command.substring(command.indexOf("' sh ") + 5));
-      answer = 'ok';
+      answer = busy ? 'busy' : 'ok';
     } else {
       return super.open(command);
     }
@@ -3213,7 +3221,7 @@ void main() {
           'htop -d 5',
         );
         await _settle(tester);
-        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump(const Duration(milliseconds: 700));
         await _settle(tester);
         if (project != null) {
           await tester.tap(row('chip-run-project'));
@@ -3226,9 +3234,59 @@ void main() {
 
         expect(launcher, findsNothing);
         expect(shell.tmux, [session]);
-        expect(shell.typed, ["'$session' 'htop -d 5'"]);
+        expect(shell.typed, ["'$session' 'htop -d 5' '15'"]);
         await tester.pumpWidget(const SizedBox());
         await tester.pump(const Duration(seconds: 6));
+      }, variant: linux);
+    }
+
+    for (final (name, said, busy, full) in const [
+      (
+        'a shell that never reaches its prompt',
+        'did not reach its prompt',
+        true,
+        false,
+      ),
+      ('a terminal that cannot be made', 'no space left', false, true),
+    ]) {
+      testWidgets('$name keeps the command to copy', (tester) async {
+        final shell = _TmuxAgentShell()
+          ..busy = busy
+          ..full = full;
+        final copied = <String>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          (call) async {
+            if (call.method == 'Clipboard.setData') {
+              copied.add((call.arguments as Map)['text'] as String);
+            }
+            return null;
+          },
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            SystemChannels.platform,
+            null,
+          ),
+        );
+        await _startAgents(tester, as: shell);
+        await _chord(tester, LogicalKeyboardKey.keyT);
+        await tester.enterText(
+          find.byKey(const ValueKey('launcher-field')),
+          'htop -d 5',
+        );
+        await _settle(tester);
+        await tester.pump(const Duration(milliseconds: 700));
+        await _settle(tester);
+        await tester.tap(row('run'));
+        await _settle(tester);
+
+        expect(find.textContaining(said), findsOneWidget);
+        await tester.tap(find.text('Copy command'));
+        await _settle(tester);
+        expect(copied, ['htop -d 5']);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 31));
       }, variant: linux);
     }
 

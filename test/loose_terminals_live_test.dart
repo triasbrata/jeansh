@@ -76,6 +76,58 @@ void main() {
       expect(await sessions(), [name]);
     });
 
+    Future<void> written(String file) async {
+      final out = File('${dir.path}/$file');
+      for (var i = 0; i < 100; i++) {
+        if (out.existsSync() && out.lengthSync() > 0) return;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    }
+
+    test('a command longer than a line of the tty is typed once a slow start '
+        'file is over', () async {
+      File('${dir.path}/.profile').writeAsStringSync('sleep 2\n');
+      expect(await sh(terminalCreateCommand('ade_shop__1', dir.path)), 'ok');
+      // Past macOS's 1024, under what a shell with no line editor takes.
+      final word = 'a' * (Platform.isMacOS ? 1500 : 3000);
+      expect(
+        await sh(terminalTypeCommand('ade_shop__1', 'echo $word > long')),
+        'ok',
+      );
+      await written('long');
+      expect(File('${dir.path}/long').readAsStringSync(), '$word\n');
+    });
+
+    test('a start file that reads a key is not given one, and the command is '
+        'typed once it has its own', () async {
+      env['SHELL'] = '/bin/bash';
+      File('${dir.path}/.bash_profile').writeAsStringSync(
+        'read -s -n 1 -p "press a key " k; printf %s "\$k" > key\n',
+      );
+      expect(await sh(terminalCreateCommand('ade_shop__1', dir.path)), 'ok');
+      const command = 'echo ran > ran';
+      expect(
+        await sh(
+          terminalTypeCommand(
+            'ade_shop__1',
+            command,
+            within: const Duration(seconds: 2),
+          ),
+        ),
+        'busy',
+      );
+      expect(File('${dir.path}/key').existsSync(), isFalse);
+
+      // Answered by hand while it waits.
+      final typed = sh(terminalTypeCommand('ade_shop__1', command));
+      await Future<void>.delayed(const Duration(seconds: 1));
+      await sh("'${dir.path}/tmux' send-keys -t =ade_shop__1: y");
+      expect(await typed, 'ok');
+      await written('ran');
+      expect(File('${dir.path}/ran').readAsStringSync(), 'ran\n');
+      expect(File('${dir.path}/key').readAsStringSync(), 'y');
+    });
+
     test('a removed project\'s terminals are of no project, and can be ended; '
         'an archived one\'s stay its own', () async {
       for (final name in [
