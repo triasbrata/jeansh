@@ -180,14 +180,18 @@ func TestADamagedRulesFileGivesNoRules(t *testing.T) {
 	}
 }
 
-// Claude may answer under another session id than it was given: the rules are
-// still the agent's.
+// The conversation may go on under another session id than the rules were
+// allowed in: they are still the agent's.
 func TestRulesFollowTheAgentsSession(t *testing.T) {
-	r := newRig(t, "FAKE_CLAUDE_INIT_SID=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
+	r := newRig(t)
 	r.start("w", "t", "--idle", "0")
 	a := r.attach("A")
 	grant(a, "make x", forAgent("make x"))
+	a.user("NEWSID")
+	a.mustWait("the new id coming", resultText("new id next"))
+	a.user("hi")
 	a.mustWait("session changed", relayIs("session_changed"))
+	a.mustWait("answer", resultText("echo: hi"))
 	r.sleepNow(a)
 	r.runsUnasked(a, "make x")
 }

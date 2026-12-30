@@ -27,6 +27,7 @@
 //	JOB ms name [code], FG ms name [code]   a Bash call run for real under
 //	              CLAUDE_CODE_SHELL_PREFIX, see jobs_unix.go
 //	CRON name, CRON1 secs name, WAKE secs, CRONDEL id, CRONLIST   scheduled jobs, see cron.go
+//	NEWSID        the next message's init names another session id
 //	NOLOGIN       answer as a claude that is not signed in does, unless it was
 //	              signed in when it started ($FAKE_CLAUDE_STATE/signed-in, or a
 //	              token), then with "signed in"
@@ -497,6 +498,13 @@ func main() {
 					text, _ := m.Message.Content.(string)
 					if blocks, isList := m.Message.Content.([]any); isList {
 						text = blocksText(blocks)
+					}
+					if text == "NEWSID" {
+						// The conversation goes on under another id, said by
+						// the next message's init.
+						initSID, started = "c1ea5000-0000-4000-8000-"+sid[24:], false
+						result("new id next")
+						continue
 					}
 					if !started {
 						started = true
