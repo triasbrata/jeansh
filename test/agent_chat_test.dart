@@ -1441,6 +1441,79 @@ void main() {
         'The Ultracode setting was not changed: not now',
       );
     });
+
+    test('a pick after an Ultracode ask is not its failure', () async {
+      final (chat, a, _) = await _open();
+      addTearDown(chat.dispose);
+      a.logged('claude_applied', applied());
+      await a.flush();
+      for (final pick in [
+        () => chat.setEffort('low'),
+        () => chat.setModel('haiku'),
+      ]) {
+        expect(chat.setUltracode(true), isTrue);
+        final ask = a.written.last['request_id'] as String;
+        expect(pick(), isTrue);
+        // Read back with the pick already applied.
+        a.logged('claude_applied', applied(requestId: ask));
+        await a.flush();
+        expect(notices(chat), isEmpty);
+      }
+      // The same, picked on another device.
+      for (final theirs in [
+        {'effort': 'low'},
+        {'model': 'haiku'},
+      ]) {
+        expect(chat.setUltracode(true), isTrue);
+        final ask = a.written.last['request_id'] as String;
+        a.logged('settings_changed', theirs);
+        a.logged('claude_applied', applied(requestId: ask));
+        await a.flush();
+        expect(notices(chat), isEmpty);
+      }
+    });
+
+    test('reading the whole log again forgets what was said', () async {
+      final attaches = <_Attach>[];
+      final chat = AgentChat(
+        open: (_) async {
+          attaches.add(_Attach());
+          return attaches.last.channel;
+        },
+        ws: 'blur',
+        tab: 'svc-main',
+        device: 'mac',
+        reconnectDelay: const Duration(milliseconds: 10),
+      );
+      addTearDown(chat.dispose);
+      await chat.connect();
+      var a = attaches.single;
+      a.relay('attached', {'protocol': 1});
+      a.relay('live', {'upto': 0});
+      a.logged('claude_models', {
+        'models': [
+          {'value': 'haiku', 'effortLevels': <String>[]},
+        ],
+      });
+      a.logged('claude_applied', applied(ultracode: true));
+      await a.flush();
+      expect(chat.setUltracode(false), isTrue);
+      final ask = a.written.single['request_id'] as String;
+      expect(chat.catalog.reported, isTrue);
+
+      chat.showAll();
+      await a.flush();
+      expect(chat.catalog, same(ModelCatalog.fallback));
+      expect(chat.ultracode, isNull);
+      expect(chat.recommendedEffort, isNull);
+      // The replay's read-back of the old ask says nothing again.
+      a = attaches.last;
+      a.relay('attached', {'protocol': 1});
+      a.relay('live', {'upto': 0});
+      a.logged('claude_applied', applied(ultracode: true, requestId: ask));
+      await a.flush();
+      expect(notices(chat), isEmpty);
+    });
   });
 }
 

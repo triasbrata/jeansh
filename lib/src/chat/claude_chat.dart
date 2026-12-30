@@ -1475,6 +1475,7 @@ class ClaudeChat extends ChangeNotifier {
       // unwritten pick must not be what the next start passes.
       final id = 'sshbox-model-${++_modelRequests}';
       _modelAsks[id] = known;
+      _newChange(id);
       final sent = _write({
         'type': 'control_request',
         'request_id': id,
@@ -1562,6 +1563,7 @@ class ClaudeChat extends ChangeNotifier {
       // Taken only once the CLI accepts it, as a model pick is.
       final id = 'sshbox-effort-${++_effortRequests}';
       _effortAsks[id] = known;
+      _newChange(id);
       final sent = _write({
         'type': 'control_request',
         'request_id': id,
@@ -1582,6 +1584,8 @@ class ClaudeChat extends ChangeNotifier {
       }
     } else {
       _effort = known;
+      // Another level turns Ultracode off: the next start is not given it.
+      _ultracodeWanted = false;
     }
     notifyListeners();
   }
@@ -1617,6 +1621,15 @@ class ClaudeChat extends ChangeNotifier {
 
   /// What a change asked for, checked against the next read of what applies.
   bool? _ultracodeCheck;
+
+  /// The last change of model, effort or Ultracode written: an earlier one's
+  /// answer says nothing about what is applied after this one.
+  String? _lastChange;
+
+  void _newChange(String id) {
+    _lastChange = id;
+    _ultracodeCheck = null;
+  }
   final _ultracodeAsks = <String, bool>{};
   int _ultracodeRequests = 0;
 
@@ -1624,6 +1637,7 @@ class ClaudeChat extends ChangeNotifier {
     if (ultracode == null || !canPickModel || modelStarting) return;
     final id = 'sshbox-ultra-${++_ultracodeRequests}';
     _ultracodeAsks[id] = on;
+    _newChange(id);
     if (!_write(_ultracodeRequest(id, on))) {
       _ultracodeAsks.remove(id);
       _say(
@@ -1939,6 +1953,7 @@ class ClaudeChat extends ChangeNotifier {
   /// What a Claude just started is asked, before anything else is written to
   /// it: its models, Ultracode again where it was on, and what it applies.
   void _askAtStart() {
+    _lineBroken = false;
     _initAsk = 'sshbox-init-${++_initRequests}';
     _write({
       'type': 'control_request',
@@ -3847,7 +3862,11 @@ class ClaudeChat extends ChangeNotifier {
     );
     final commands = SlashCommand.parse(output);
     if (commands != null) return commands;
-    final said = output.trim();
+    final said = const LineSplitter()
+        .convert(output)
+        .where((line) => !line.contains(RegExp('control_(?:response|request)')))
+        .join('\n')
+        .trim();
     throw SshSessionException(
       said.isEmpty ? 'The host listed no slash commands.' : said,
     );
@@ -5925,14 +5944,55 @@ class ClaudeChat extends ChangeNotifier {
     );
   }
 
+  /// The process's last event line was not whole: what follows may be the
+  /// rest of it.
+  bool _lineBroken = false;
+
+  static Map<String, dynamic>? _eventIn(String text) {
+    if (!text.startsWith('{')) return null;
+    try {
+      final event = jsonDecode(text);
+      return event is Map<String, dynamic> ? event : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// A line, not one whole event, that holds a piece of one. A control answer
+  /// names the account and holds the host's settings, so such a line is never
+  /// shown, logged or reported.
+  static bool _isPiece(String text) {
+    if (_controlWords.hasMatch(text) || text.startsWith('{"')) return true;
+    final at = text.indexOf('{"type":');
+    return at >= 0 && _eventIn(text.substring(at)) == null;
+  }
+
+  static final _controlWords = RegExp('"control_(?:response|request)"');
+
   /// One event, or one line the host wrote that is not an event at all —
   /// `claude: not found`, or whatever a profile printed. Those show as they
   /// came rather than being dropped, because they are usually the reason
-  /// nothing else is happening.
+  /// nothing else is happening — but for what may hold a piece of the control
+  /// protocol.
   void _onLine(String line) {
     final text = line.trim();
     if (text.isEmpty) return;
-    if (!text.startsWith('{')) {
+    var event = _eventIn(text);
+    if (event == null) {
+      // A shell start file, or stderr, printed without a newline in front of
+      // a control line: the line is read, the text before it dropped.
+      final at = text.indexOf('{"type":"control_');
+      if (at > 0) event = _eventIn(text.substring(at));
+    }
+    if (event == null) {
+      if (_isPiece(text)) {
+        _lineBroken = true;
+        return;
+      }
+      // The rest of a broken line holds what JSON is made of.
+      if (text.startsWith('{') || _lineBroken && text.contains(_jsonMarks)) {
+        return;
+      }
       // `--resume` of a session still running, refused in the CLI's words:
       // "That session is running in the background (7204e8df). …". When the
       // process ends, that session is looked up and watched instead.
@@ -5941,13 +6001,7 @@ class ClaudeChat extends ChangeNotifier {
       _say(ChatNotice(text, failed: true));
       return;
     }
-    final Object? event;
-    try {
-      event = jsonDecode(text);
-    } catch (_) {
-      return;
-    }
-    if (event is! Map<String, dynamic>) return;
+    _lineBroken = false;
     switch (event['type']) {
       case 'system' when event['subtype'] == 'init':
         _sessionId = event['session_id'] as String?;
@@ -6051,7 +6105,7 @@ class ClaudeChat extends ChangeNotifier {
           final on = _ultracodeAsks.remove(response['request_id'])!;
           if (response['subtype'] == 'success') {
             // Success says nothing about whether it is in effect.
-            _ultracodeCheck = on;
+            if (response['request_id'] == _lastChange) _ultracodeCheck = on;
             _askSettings(changed: true);
           } else {
             _say(
@@ -6068,7 +6122,9 @@ class ClaudeChat extends ChangeNotifier {
           final level = _effortAsks.remove(response['request_id']);
           if (response['subtype'] == 'success') {
             _effort = level;
-            // Another level can turn Ultracode off.
+            // Another level turns Ultracode off; the read says where it is
+            // still wanted.
+            _ultracodeWanted = false;
             _askSettings(changed: true);
           } else {
             _say(
@@ -7017,6 +7073,8 @@ class ClaudeChat extends ChangeNotifier {
         '--permission-prompt-tool stdio$again$picked 2>&1';
     return 'sh -c ${_shellQuote(script)}';
   }
+
+  static final _jsonMarks = RegExp(r'["{}]');
 
   static final _uuid = RegExp(
     r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',

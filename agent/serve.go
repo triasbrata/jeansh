@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -137,6 +138,9 @@ type server struct {
 	info      claudeInfo
 	asks      int
 	readBacks map[string]string
+	// Claude's last line was not whole: what follows may be the rest of it.
+	// Only the goroutine that reads claude touches it.
+	lineBroken bool
 }
 
 type pendingRestart struct{ perm, by string }
@@ -704,6 +708,7 @@ func (s *server) startChild(resume bool) error {
 // line, and tracks init and control requests on the way.
 func (s *server) pump(r io.Reader) {
 	br := bufio.NewReaderSize(r, 1<<20)
+	s.lineBroken = false // nothing of this Claude's has been read
 	for {
 		line, err := br.ReadBytes('\n')
 		line = bytes.TrimRight(line, "\r\n")
@@ -738,8 +743,19 @@ type evProbe struct {
 func (s *server) onClaudeLine(line []byte) {
 	var p evProbe
 	if !json.Valid(line) || json.Unmarshal(line, &p) != nil {
-		// Half an answer (claude killed as it wrote) could name the account.
-		if bytes.Contains(line, []byte(`"control_response"`)) || bytes.Contains(line, []byte(relayAskPrefix)) {
+		// What a wrapper around claude printed without a newline is in front
+		// of a control line: the line is read, the text before it dropped.
+		if at := bytes.Index(line, []byte(`{"type":"control_`)); at > 0 && json.Valid(line[at:]) {
+			s.onClaudeLine(line[at:])
+			return
+		}
+		// A piece of a line, as half an answer from a claude killed while
+		// writing it, could name the account.
+		if controlPiece(line) {
+			s.lineBroken = true
+			return
+		}
+		if s.lineBroken && bytes.ContainsAny(line, `"{}`) {
 			return
 		}
 		cut := line
@@ -749,6 +765,7 @@ func (s *server) onClaudeLine(line []byte) {
 		s.emitRelay(map[string]any{"relay": "raw", "line": string(cut)})
 		return
 	}
+	s.lineBroken = false
 	if p.Type == "control_response" {
 		if id := p.Response.RequestID; strings.HasPrefix(id, relayAskPrefix) {
 			s.mu.Lock()
@@ -825,6 +842,9 @@ func (s *server) onClaudeLine(line []byte) {
 				case "effort":
 					s.meta.Effort = req.value
 					ev["effort"] = req.value
+					// Another level turns Ultracode off: a wake or a restart
+					// before the read-back must not turn it on again.
+					s.meta.Ultracode = false
 				case "ultracode":
 					s.meta.Ultracode = req.value == "true"
 					ev["ultracode"] = s.meta.Ultracode
@@ -1446,12 +1466,6 @@ func (s *server) handleInput(c *client, line []byte) {
 			SendNow     bool   `json:"send_now"`
 			MessageUUID string `json:"message_uuid"`
 		} `json:"request"`
-		Response struct {
-			RequestID string `json:"request_id"`
-			Response  struct {
-				UpdatedPermissions json.RawMessage `json:"updatedPermissions"`
-			} `json:"response"`
-		} `json:"response"`
 	}
 	var top map[string]json.RawMessage
 	if json.Unmarshal(line, &p) != nil || json.Unmarshal(line, &top) != nil {
@@ -1468,13 +1482,14 @@ func (s *server) handleInput(c *client, line []byte) {
 	}
 	switch p.Type {
 	case "control_response":
-		rid := p.Response.RequestID
-		if why := checkUpdatedPermissions(p.Response.Response.UpdatedPermissions); why != "" {
+		rid, checked, why := checkedAnswer(line)
+		if why != "" {
 			// Refused before the ask is looked up, so it stays open for a
 			// proper answer from this or another device.
 			s.sendTo(c, map[string]any{"relay": "rejected", "request_id": rid, "reason": why})
 			return
 		}
+		line = checked
 		s.mu.Lock()
 		_, ok := s.pending[rid]
 		if ok {
@@ -2099,7 +2114,8 @@ func withoutImageData(line []byte) ([]byte, bool) {
 }
 
 // stderrSince reads what claude wrote to its stderr file since [from], its last
-// 600 bytes, trimmed.
+// 600 bytes, trimmed. A line of the control protocol, as a debug log writes,
+// is left out: it can name the account.
 func stderrSince(path string, from int64) string {
 	f, err := os.Open(path)
 	if err != nil {
@@ -2110,13 +2126,20 @@ func stderrSince(path string, from int64) string {
 	if err != nil || st.Size() <= from {
 		return ""
 	}
-	start := from
-	if st.Size()-start > 600 {
-		start = st.Size() - 600
-	}
+	// Far more than is kept, so a line is judged whole, not by its end.
+	start := max(from, st.Size()-stderrScanSize)
 	b := make([]byte, st.Size()-start)
 	n, _ := f.ReadAt(b, start)
-	return strings.TrimSpace(string(b[:n]))
+	lines := strings.Split(string(b[:n]), "\n")
+	if start > from {
+		lines = lines[1:] // the end of a line, whatever it was
+	}
+	lines = slices.DeleteFunc(lines, func(l string) bool { return controlWords.MatchString(l) })
+	out := strings.Join(lines, "\n")
+	if len(out) > 600 {
+		out = out[len(out)-600:]
+	}
+	return strings.TrimSpace(out)
 }
 
 // reasonBackground: claude refusing to resume a session that still runs as a

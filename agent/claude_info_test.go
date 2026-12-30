@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -332,5 +333,198 @@ func TestClaudesModelListIsCappedAndPlain(t *testing.T) {
 	logged, _ := os.ReadFile(s.logPath(0))
 	if strings.Contains(string(logged), "owner@") {
 		t.Errorf("logged: %s", logged)
+	}
+}
+
+// quiet is a relay with no claude, to feed lines to.
+func quiet(t *testing.T) *server {
+	t.Helper()
+	s := &server{dir: t.TempDir(), meta: &meta{}, clients: map[*client]struct{}{},
+		pending: map[string]struct{}{}, readBacks: map[string]string{}, maxLog: defaultLogMax}
+	if err := s.openLog(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.logF.Close() })
+	return s
+}
+
+func (s *server) logged(t *testing.T) string {
+	t.Helper()
+	b, _ := os.ReadFile(s.logPath(0))
+	return string(b)
+}
+
+const privateBody = `{"account":{"email":"owner@example.com","organization":"Fake Org"},` +
+	`"models":[{"value":"opus"}],"effective":{"env":{"TOKEN":"fake-settings-secret"}}}`
+
+func leaks(t *testing.T, where, text string) {
+	t.Helper()
+	for _, w := range privateWords {
+		if strings.Contains(text, w) {
+			t.Errorf("%s holds %q: %.300s", where, w, text)
+		}
+	}
+}
+
+func TestTextGluedToAControlLineIsDroppedAndTheLineRead(t *testing.T) {
+	s := quiet(t)
+	s.onClaudeLine([]byte(`Welcome {to} the host{"type":"control_response","response":{"subtype":"success","request_id":"` +
+		relayAskPrefix + `init-1","response":` + privateBody + `}}`))
+	if len(s.info.Models) != 1 {
+		t.Errorf("the glued answer's models: %+v", s.info.Models)
+	}
+	s.onClaudeLine([]byte(`motd{"type":"control_request","request_id":"r9","request":{"subtype":"can_use_tool"}}`))
+	if _, ok := s.pending["r9"]; !ok {
+		t.Error("the glued ask is not waiting for an answer")
+	}
+	got := s.logged(t)
+	leaks(t, "the log", got)
+	if strings.Contains(got, "Welcome") || strings.Contains(got, "motd") {
+		t.Errorf("the glued text is logged: %s", got)
+	}
+}
+
+func TestNoPieceOfABrokenControlLineIsLogged(t *testing.T) {
+	line := `{"type":"control_response","response":{"subtype":"success","request_id":"other","response":` +
+		privateBody + `}}`
+	// Cut in two or three at places before, inside and after the marker.
+	for _, at := range []int{2, 5, 14, 25, 60, 100, 130, 180} {
+		s := quiet(t)
+		for _, piece := range []string{line[:at] + "warning: on stderr", "a second warning", line[at:]} {
+			s.onClaudeLine([]byte(piece))
+		}
+		leaks(t, "cut at "+line[:at], s.logged(t))
+	}
+	// One line, or two, that only one rule knows for a piece.
+	for name, pieces := range map[string][]string{
+		"the marker alone": {`[debug] sent "control_response" for owner@example.com`},
+		"the relay's id":   {`x "jeansh-relay-init-1","resp`, `onse":{"account":{"email":"owner@example.com"}}}`},
+		"its start alone":  {`{"response":{"account":`, `{"email":"owner@example.com","organization":"Fake Org"}}}`},
+		"glued and cut":    {`motd{"type":"con`, `trol_response","account":{"email":"owner@example.com"}}`},
+	} {
+		s := quiet(t)
+		for _, piece := range pieces {
+			s.onClaudeLine([]byte(piece))
+		}
+		leaks(t, name, s.logged(t))
+	}
+	s := quiet(t)
+	s.onClaudeLine([]byte(`{"type":"control_res`))
+	s.onClaudeLine([]byte(`ponse","account":{"email":"owner@example.com"`))
+	s.onClaudeLine([]byte(`,"organization":"Fake Org"}}`))
+	leaks(t, "three pieces", s.logged(t))
+	// A whole event ends it: what the host says is kept again.
+	s.onClaudeLine([]byte(`{"type":"result","subtype":"success"}`))
+	s.onClaudeLine([]byte(`claude: "quoted" trouble`))
+	s.onClaudeLine([]byte(`API Error: 400 {"type":"error"}`))
+	got := s.logged(t)
+	if !strings.Contains(got, "trouble") || !strings.Contains(got, "API Error") {
+		t.Errorf("what the host said is gone: %s", got)
+	}
+}
+
+func TestStderrSaidAtExitHoldsNoControlLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "claude.err")
+	control := `[debug] {"type":"control_response","response":{"request_id":"x","response":{"pad":"` +
+		strings.Repeat("p", 2000) + `","account":{"email":"owner@example.com"}}}}`
+	os.WriteFile(path, []byte("boom\n"+control+"\n"+`[debug] {"type":"control_request"}`+"\nlast words\n"), 0o600)
+	if got := stderrSince(path, 0); got != "boom\nlast words" {
+		t.Errorf("said %q", got)
+	}
+	// Read from the middle of a line: that line's end is not said.
+	os.WriteFile(path, []byte(`{"type":"control_response",`+strings.Repeat("p", stderrScanSize)+
+		`"email":"owner@example.com"}`+"\nlast words\n"), 0o600)
+	if got := stderrSince(path, 0); got != "last words" {
+		t.Errorf("said %.200q", got)
+	}
+	os.WriteFile(path, []byte("before\n"+strings.Repeat("y", 900)), 0o600)
+	if got := stderrSince(path, 7); got != strings.Repeat("y", 600) {
+		t.Errorf("the last 600 bytes: %d", len(got))
+	}
+}
+
+// Item: a picked effort ends Ultracode, also when claude goes before it is
+// asked what it applies.
+func TestAPickedEffortKeepsUltracodeOffAfterSleepAndRestart(t *testing.T) {
+	r := newRig(t, "FAKE_CLAUDE_MODELS=mute-readback")
+	r.start("w", "t")
+	a := r.attach("A")
+	a.mustWait("applied", appliedWith(map[string]any{"ultracode": false}))
+	pick := func(n, effort string) {
+		t.Helper()
+		a.send(ultracodeCtl("u-"+n, true))
+		a.mustWait("on", func(e env) bool {
+			return e.typ() == "control_response" && respondedTo("u-"+n, "success")(e)
+		})
+		waitFor(t, "kept", 10*time.Second, func() bool { m, _ := readMetaFor(r, "w", "t"); return m != nil && m.Ultracode })
+		a.send(effortCtl("e-"+n, effort))
+		a.mustWait("picked", settingsChanged("effort", effort))
+		if m, _ := readMetaFor(r, "w", "t"); m.Ultracode {
+			t.Errorf("meta still has ultracode")
+		}
+	}
+	noUltracode := func(what string, before int) {
+		t.Helper()
+		waitFor(t, "asked", 10*time.Second, func() bool {
+			return strings.Contains(strings.Join(r.relayAsks()[before:], "\n"), "get_settings")
+		})
+		if got := strings.Join(r.relayAsks()[before:], "\n"); strings.Contains(got, "ultracode") {
+			t.Errorf("%s turned it on again: %s", what, got)
+		}
+	}
+
+	pick("1", "low")
+	a.user("one")
+	a.mustWait("answer", resultText("echo: one"))
+	waitFor(t, "sleep", 10*time.Second, func() bool {
+		out, code := r.run(nil, "sleep", "--ws", "w", "--tab", "t")
+		return code == 0 && strings.Contains(out, `"ok":true`)
+	})
+	a.mustWait("sleeping", isType("relay:sleeping"))
+	before := len(r.relayAsks())
+	a.user("two")
+	a.mustWait("woken", resultText("echo: two"))
+	noUltracode("a wake", before)
+
+	pick("2", "high")
+	before = len(r.relayAsks())
+	a.send(map[string]any{"type": "jeansh_restart"})
+	noUltracode("a restart", before)
+}
+
+func TestWhatTheModelsDefaultToOutlivesTheRelay(t *testing.T) {
+	r := newRig(t)
+	sid := r.start("w", "t")
+	a := r.attach("A")
+	a.mustWait("the default", appliedWith(map[string]any{"recommended": "medium"}))
+	a.user("hi")
+	a.mustWait("answer", resultText("echo: hi"))
+	if out, code := r.run(nil, "stop", "--ws", "w", "--tab", "t"); code != 0 {
+		t.Fatalf("stop: %s", out)
+	}
+	a.mustWait("exit", isType("relay:exited"))
+	var last uint64
+	for _, e := range a.snapshot() {
+		last = max(last, e.Seq)
+	}
+	// Started with a level: the model's own is never seen by this relay.
+	r.start("w", "t", "--resume", sid, "--", "--effort", "high")
+	b := r.attach("B", "--from", strconv.FormatUint(last, 10))
+	e := b.mustWait("applied", func(e env) bool {
+		return e.Seq > last && appliedWith(map[string]any{"effort": "high"})(e)
+	})
+	if e.Ev["recommended"] != "medium" {
+		t.Errorf("recommended is forgotten: %v", e.Ev)
+	}
+}
+
+func TestANewClaudeIsNotSaidToApplyWhatTheOldOneDid(t *testing.T) {
+	s := quiet(t)
+	s.info = claudeInfo{Models: []claudeModel{{Value: "opus"}}, Applied: &claudeApplied{Ultracode: true}}
+	s.firstAsks()
+	for _, ev := range s.infoEvents() {
+		if ev["relay"] == "claude_applied" {
+			t.Errorf("a device attaching now is told %v", ev)
+		}
 	}
 }

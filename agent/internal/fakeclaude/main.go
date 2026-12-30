@@ -47,7 +47,9 @@
 // which must never leave the relay. $FAKE_CLAUDE_MODELS, comma separated:
 // "old" (no model list and no ultracode, as an older Claude Code), "no-ultracode"
 // (asked for and not available), "ultracode-off" (accepted, not in effect),
-// "older-model" (a sixth row) and "no-effort" (haiku takes none).
+// "older-model" (a sixth row), "no-effort" (haiku takes none) and
+// "mute-readback" (only the first get_settings is answered, as from a claude
+// that is gone before the next one).
 //
 // With FAKE_CLAUDE_REGISTRY (a folder standing for ~/.claude/sessions) and
 // FAKE_CLAUDE_SOCKS (a folder for sockets) set, it registers itself as Claude
@@ -184,6 +186,7 @@ func main() {
 		return strings.Contains(","+os.Getenv("FAKE_CLAUDE_MODELS")+",", ","+f+",")
 	}
 	var cmu sync.Mutex
+	reads := 0
 	control := func(line []byte) {
 		var c struct {
 			RequestID string `json:"request_id"`
@@ -285,6 +288,10 @@ func main() {
 			}
 			ok(answer)
 		case "get_settings":
+			reads++
+			if is("mute-readback") && reads > 1 {
+				return
+			}
 			now := map[string]any{"model": applied, "effort": effort}
 			if is("no-effort") && strings.Contains(applied, "haiku") {
 				now["effort"] = nil

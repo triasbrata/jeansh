@@ -1105,6 +1105,8 @@ class AgentChat extends ChangeNotifier {
   bool setModel(String alias) {
     final known = ChatModel.sendable(alias);
     if (known == null) return false;
+    // What an Ultracode ask reads back is no longer only its own doing.
+    _ultracodeAsk = null;
     return _change('model', {'subtype': 'set_model', 'model': known});
   }
 
@@ -1112,6 +1114,8 @@ class AgentChat extends ChangeNotifier {
   bool setEffort(String level) {
     final known = ChatEffort.known(level);
     if (known == null && level != ChatEffort.defaultLabel) return false;
+    // Another level turns Ultracode off: not a failure of an ask for it.
+    _ultracodeAsk = null;
     return _change('effort', {
       'subtype': 'apply_flag_settings',
       'settings': {'effortLevel': known},
@@ -1683,6 +1687,8 @@ class AgentChat extends ChangeNotifier {
         final level = ev['effort'];
         // Empty: the pick was taken back.
         if (level is String) _effort = level.isEmpty ? null : level;
+        // Another device's pick, said before this Ultracode ask is read back.
+        if (model is String || level is String) _ultracodeAsk = null;
       case 'claude_models':
         final found = ModelCatalog.parse(ev['models']);
         if (found != null) {

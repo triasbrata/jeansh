@@ -6,8 +6,10 @@ package main
 // and hold the host's whole settings, so they are never logged or sent on.
 
 import (
+	"bytes"
 	"encoding/json"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,6 +22,8 @@ const (
 	// after its relay was started again.
 	infoFile  = "claude_info.json"
 	maxModels = 32
+	// How much of claude.err is read for the lines its exit is said with.
+	stderrScanSize = 1 << 20
 )
 
 var allEfforts = []string{"low", "medium", "high", "xhigh", "max"}
@@ -218,6 +222,18 @@ func plainName(v string) string {
 		r = r[:64]
 	}
 	return string(r)
+}
+
+// controlWords marks a line of the control protocol.
+var controlWords = regexp.MustCompile(`"control_(response|request)"`)
+
+// controlPiece says that a line, not one whole event, holds a piece of one.
+func controlPiece(line []byte) bool {
+	if controlWords.Match(line) || bytes.Contains(line, []byte(relayAskPrefix)) || bytes.HasPrefix(line, []byte(`{"`)) {
+		return true
+	}
+	at := bytes.Index(line, []byte(`{"type":`))
+	return at >= 0 && !json.Valid(line[at:])
 }
 
 // privateAnswer says that a control response carries what must stay on this

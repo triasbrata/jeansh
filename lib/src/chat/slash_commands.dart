@@ -197,9 +197,11 @@ class SlashCommand {
     };
     List<Object?>? rows;
     for (final line in const LineSplitter().convert(listing)) {
-      if (!line.startsWith('{') || !line.contains('control_response')) continue;
+      // A shell start file that printed without a newline is in front of it.
+      final at = line.startsWith('{') ? 0 : line.indexOf('{"type":"control_');
+      if (at < 0 || !line.contains('control_response')) continue;
       try {
-        final event = jsonDecode(line);
+        final event = jsonDecode(line.substring(at));
         final commands = event['response']?['response']?['commands'];
         if (commands is List) rows = commands;
       } catch (_) {
