@@ -13,7 +13,7 @@ import (
 func allowWith(rid string, ups any) map[string]any {
 	return map[string]any{"type": "control_response", "response": map[string]any{
 		"subtype": "success", "request_id": rid, "response": map[string]any{
-			"behavior": "allow", "updatedPermissions": ups}}}
+			"behavior": "allow", "updatedInput": map[string]any{}, "updatedPermissions": ups}}}
 }
 
 func addRule(dest, cmd string) map[string]any {

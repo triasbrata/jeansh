@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -59,7 +60,7 @@ type server struct {
 	logFirst  uint64 // first seq in log, 0 when empty
 	prevFirst uint64 // first seq in log.1, 0 when none
 	clients   map[*client]struct{}
-	pending   map[string]struct{}
+	pending   map[string]bool // claude's asks not yet answered: true for can_use_tool
 	dbAsks    map[string]bool // database cards mcp-db has up (#548)
 
 	claude string   // path of the claude binary
@@ -107,6 +108,8 @@ type server struct {
 	// is taken by starting it again, after that its turn has begun.
 	childPerm string
 	handed    bool
+	// The folderOf that claude, taken as it started (rules.go).
+	folder string
 	// The version of the claude last started for this agent, so a newer one is
 	// said once (noteStarted); and the idle clock kept over a restart that
 	// takes a newer one up (claude_reload.go).
@@ -270,7 +273,7 @@ func cmdServe(args []string) int {
 		os.Remove(filepath.Join(dir, "ready"))
 	}
 
-	s := &server{dir: dir, clients: map[*client]struct{}{}, pending: map[string]struct{}{},
+	s := &server{dir: dir, clients: map[*client]struct{}{}, pending: map[string]bool{},
 		dbAsks: map[string]bool{},
 		maxLog: defaultLogMax, claude: claude, extra: extra, asOld: os.Getenv(oldRelayEnv) != ""}
 	if v, err := strconv.ParseInt(os.Getenv("JEANSH_AGENT_LOG_MAX"), 10, 64); err == nil && v > 0 {
@@ -540,6 +543,8 @@ func (s *server) startChild(resume bool) error {
 	s.mu.Lock()
 	perm := m.PermMode
 	s.childPerm = perm
+	folder := folderOf(m.Cwd)
+	s.folder = folder
 	// Read before the start: a sign-in that lands while claude comes up is not
 	// taken as read by it.
 	s.childSignIn = signInStamp()
@@ -570,10 +575,7 @@ func (s *server) startChild(resume bool) error {
 			cargs = append(cargs, "--mcp-config", f, "--allowedTools", "mcp__"+dbServerName)
 		}
 	}
-	// The hooks that wake a sleeping agent for another session's message.
-	if f, err := agentHooksFile(); err == nil && !hasFlag(s.extra, "--settings") {
-		cargs = append(cargs, "--settings", f)
-	}
+	cargs = append(cargs, s.settingsArgs(m.SessionID, folder)...)
 	cargs = append(cargs, s.extra...)
 
 	var errFrom int64
@@ -582,6 +584,12 @@ func (s *server) startChild(resume bool) error {
 	}
 	cmd := exec.Command(s.claude, cargs...)
 	cmd.Dir = m.Cwd
+	// Into the folder the rules were compared with, whatever a link says by
+	// now. Not on Windows, where a folder keeps the spelling it was given and
+	// claude files a session by it.
+	if folder != "" && runtime.GOOS != "windows" {
+		cmd.Dir = folder
+	}
 	// A long-lived sign-in the person saved for this host (claude setup-token):
 	// read afresh at each start, so a retry after saving picks it up.
 	cmd.Env = s.jobsEnv(append(childEnv(), claudeEnv()...))
@@ -611,7 +619,7 @@ func (s *server) startChild(resume bool) error {
 	s.childMu.Unlock()
 
 	s.mu.Lock()
-	s.pending = map[string]struct{}{}
+	s.pending = map[string]bool{}
 	s.reqs = map[string]settingReq{}
 	s.bgRunning, s.bgRaw, s.bgShells = 0, nil, nil
 	s.sched.reset()
@@ -659,7 +667,7 @@ func (s *server) startChild(resume bool) error {
 			}
 		}
 		s.mu.Lock()
-		s.pending = map[string]struct{}{}
+		s.pending = map[string]bool{}
 		s.dropDBAsksLocked()
 		// Its tasks and scheduled jobs go with the process, but the commands
 		// under a supervisor, and the wakeup the relay keeps.
@@ -866,7 +874,7 @@ func (s *server) onClaudeLine(line []byte) {
 		}
 	case "control_request":
 		if p.RequestID != "" {
-			s.pending[p.RequestID] = struct{}{}
+			s.pending[p.RequestID] = p.Request.Subtype == "can_use_tool"
 		}
 	case "control_cancel_request":
 		_, was := s.pending[p.RequestID]
@@ -883,6 +891,9 @@ func (s *server) onClaudeLine(line []byte) {
 	if mismatch {
 		old := s.meta.SessionID
 		s.meta.SessionID = p.SessionID
+		if rules := loadRules(s.dir, old, s.folder); len(rules) > 0 {
+			saveRules(s.dir, p.SessionID, s.folder, rules) // the same agent's
+		}
 		writeMeta(s.dir, s.meta)
 		s.emitRelayLocked(map[string]any{"relay": "session_changed", "expected": old, "actual": p.SessionID})
 	}
@@ -1486,6 +1497,7 @@ func (s *server) handleInput(c *client, line []byte) {
 			return
 		}
 	}
+	canUse := false // the line answers a can_use_tool
 	switch p.Type {
 	case "control_response":
 		rid, checked, why := checkedAnswer(line)
@@ -1497,7 +1509,8 @@ func (s *server) handleInput(c *client, line []byte) {
 		}
 		line = checked
 		s.mu.Lock()
-		_, ok := s.pending[rid]
+		use, ok := s.pending[rid]
+		canUse = use
 		if ok {
 			delete(s.pending, rid)
 			s.emitRelayLocked(map[string]any{"relay": "answered", "request_id": rid, "by": c.label})
@@ -1536,8 +1549,9 @@ func (s *server) handleInput(c *client, line []byte) {
 	s.mu.Lock()
 	running := s.state == "running"
 	s.mu.Unlock()
-	if running {
-		s.writeClaude(line)
+	// An answer's rules are kept only once claude has been given them.
+	if running && s.writeClaude(line) && canUse {
+		s.keepRules(line)
 	}
 }
 
@@ -1564,17 +1578,6 @@ func checkUpdatedPermissions(raw json.RawMessage) string {
 	if json.Unmarshal(raw, &ups) != nil || len(ups) == 0 || len(ups) > 8 {
 		return only
 	}
-	plain := func(v string, max int) bool {
-		if len(v) > max {
-			return false
-		}
-		for _, r := range v {
-			if r < 0x20 || r == 0x7f {
-				return false
-			}
-		}
-		return true
-	}
 	for _, u := range ups {
 		if u.Type != "addRules" || u.Behavior != "allow" ||
 			(u.Destination != "session" && u.Destination != "localSettings") ||
@@ -1589,6 +1592,19 @@ func checkUpdatedPermissions(raw json.RawMessage) string {
 		}
 	}
 	return ""
+}
+
+// plain is a short text with no control character.
+func plain(v string, max int) bool {
+	if len(v) > max {
+		return false
+	}
+	for _, r := range v {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 // settingInput forwards the control requests a device may send: change the
@@ -2061,15 +2077,17 @@ func (s *server) wake() {
 	}
 }
 
-func (s *server) writeClaude(line []byte) {
+// writeClaude says whether claude's stdin took the line.
+func (s *server) writeClaude(line []byte) bool {
 	s.stdinMu.Lock()
 	defer s.stdinMu.Unlock()
 	if s.stdinClosed {
-		return
+		return false
 	}
 	buf := make([]byte, 0, len(line)+1)
 	buf = append(append(buf, line...), '\n')
-	s.stdin.Write(buf)
+	_, err := s.stdin.Write(buf)
+	return err == nil
 }
 
 func (s *server) closeStdin() {

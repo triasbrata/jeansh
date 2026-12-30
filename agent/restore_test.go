@@ -171,7 +171,7 @@ func TestAMessageGoesBeforeTheRestore(t *testing.T) {
 // can start and end between two, and the count would go on over it.
 func TestAMessageStopsTheCountAtOnce(t *testing.T) {
 	s := &server{dir: t.TempDir(), state: "waking", maxLog: defaultLogMax,
-		clients: map[*client]struct{}{}, pending: map[string]struct{}{}}
+		clients: map[*client]struct{}{}, pending: map[string]bool{}}
 	if err := s.openLog(); err != nil {
 		t.Fatal(err)
 	}

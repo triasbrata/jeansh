@@ -39,7 +39,8 @@ Ids (`ws`, `tab`, workspace id) match `[a-z0-9-]{1,64}`.
 
 State is under `~/.local/state/jeansh/agents/<ws>/<tab>/` (0700): `sock` (unix,
 0600), `log` and `log.1` (event log), `pid` (`daemon claude`), `meta.json`,
-`lock` (the daemon's flock: held = running), `claude.err`, `agent.err`.
+`lock` (the daemon's flock: held = running), `claude.err`, `agent.err`, and once something
+was allowed for the agent `rules.json` and `claude-settings.json` (both 0600).
 Workspaces: `~/.local/share/jeansh/workspaces/<id>.json` (0600, dir 0700), written
 atomically (tmp + rename) under a lock. Schema v2: `{v:2,id,name,projects:[{id,name,path,tabs:[{id,name,session,model,permission?}],colour?}],updated,by}`.
 A project `path` is any absolute or `~`-relative folder (no shared parent needed); project ids
@@ -205,6 +206,33 @@ when every update is `{"type":"addRules","behavior":"allow","destination":"sessi
 "rules":[{"toolName":…,"ruleContent":…}]}` (at most 8 updates and 8 rules each, no control
 characters). A mode change, a folder, a deny or ask rule or another destination gets
 `rejected` with the `request_id`, and the ask stays open for another answer.
+
+Claude holds a `session` rule in its process alone, so the relay keeps those an Allow really
+gave it and hands them over at every start: a wake, a reload, a new mode, a newer Claude Code,
+`start --resume`. The rule kept to is: never a wider rule after a wake than the live process
+held. So:
+
+- Kept only from a `success` answer to a `can_use_tool` that Claude takes (`updatedInput` an
+  object, `toolUseID` a text or left out). A `ruleContent` of `null` refuses the whole answer.
+- Never a content of `*`: live it allows nothing, read again from text (`Bash(*)`) it is the
+  whole tool. A tool's name begins with a letter.
+- `rules.json` holds the session and the folder Claude ran in; another of either gives none,
+  and so does a file that cannot be read whole.
+- The folder is taken as Claude starts, links followed (not as the answer arrives, when a link
+  may have moved under it), so a project reached through a link that was pointed elsewhere
+  starts with no rules. A folder that cannot be followed gives none and keeps none. That is
+  every folder reached through a Windows junction, which Go does not follow. Not seen: a
+  drive letter (`subst`, a mapped share) or a mount that now holds something else.
+- At most 100 rules and 6 KiB of their text (some go on the command line), for what is kept
+  and for what is read; past that the newest are not kept, and Claude asks again.
+- `stop` forgets them, `claude-settings.json` too, before it ends the relay (so a stop cut
+  short does too) and after; `stop --reload` keeps them.
+
+They go in the `permissions.allow` of the agent's own `claude-settings.json` (with the hooks),
+except a path from the project's root (`/src/**`), which only `--allowedTools` reads as the
+session rule did. One of those with a space or a comma after a `)` would be cut apart there,
+into wider rules: it is not handed over, and Claude asks again. Deny rules and the permission
+mode stand over them as before (measured on Claude Code 2.1.358).
 
 Changing Claude live. A device may send these control requests, and only these
 (anything else, or a value that is not plain, gets `rejected`): `set_permission_mode`

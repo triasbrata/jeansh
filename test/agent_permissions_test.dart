@@ -27,6 +27,7 @@ class _Attach {
   int _seq = 0;
   void ev(Map<String, dynamic> ev) =>
       out.add(utf8.encode('${jsonEncode({'seq': ++_seq, 'ev': ev})}\n'));
+
   /// A relay event the log numbers.
   void logged(String kind, [Map<String, dynamic> more = const {}]) =>
       ev({'relay': kind, ...more});
@@ -173,6 +174,31 @@ void main() {
       );
       expect(narrowestRule('WebSearch', {'query': 'x'}).text, 'WebSearch');
       expect(narrowestRule('mcp__s__t', {'a': 1}).text, 'mcp__s__t');
+    });
+
+    test('a content of * alone is never offered: read again from text it is '
+        'the whole tool', () {
+      final star = narrowestRule('Bash', {'command': ' * '});
+      expect(rulesOf(const [], star), isEmpty);
+      expect(
+        rulesOf(const [], narrowestRule('Edit', {'file_path': '*'})),
+        isEmpty,
+      );
+      // A suggestion of one is passed over, the others stay.
+      final suggested = allowSuggestions([
+        {
+          'type': 'addRules',
+          'behavior': 'allow',
+          'rules': [
+            {'toolName': 'WebFetch', 'ruleContent': '*'},
+            {'toolName': 'Bash', 'ruleContent': 'go vet'},
+          ],
+        },
+      ]);
+      expect(rulesOf(suggested, star), [
+        const PermissionRule('Bash', 'go vet'),
+      ]);
+      expect(updatesFor(const [], AllowScope.session), isNull);
     });
 
     test('only Claude\'s allow rules are taken from its suggestions: no mode, '

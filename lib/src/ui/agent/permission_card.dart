@@ -525,7 +525,8 @@ class PermissionCard extends StatefulWidget {
   final VoidCallback onAllow;
   final VoidCallback onDeny;
 
-  /// Allow with a scope beyond this call. Null leaves Allow without its arrow.
+  /// Allow with a scope beyond this call. Null, or no [rules], leaves Allow
+  /// without its arrow.
   final void Function(AllowScope scope)? onAllowScope;
 
   /// Deny with the person's words as the reason; false when it was not sent,
@@ -664,7 +665,7 @@ class _PermissionCardState extends State<PermissionCard>
           allowFocus: allowFocus,
           moreFocus: moreFocus,
           moreKey: ValueKey('allow-menu-${r.requestId}'),
-          onMore: widget.onAllowScope == null
+          onMore: widget.onAllowScope == null || widget.rules.isEmpty
               ? null
               : (anchor) => allowing(() => unawaited(_more(anchor))),
           tell: _tell,
@@ -793,22 +794,23 @@ class _RefusedRowState extends State<RefusedRow> with AskGate<RefusedRow> {
               focusNode: allowFocus,
               onPressed: widget.retried ? null : allow,
             ),
-            Builder(
-              builder: (anchor) => TuiButton(
-                label: 'Allow always…',
-                logName: 'Agent allow always',
-                unready: early,
-                variant: TermulCards.phone(anchor)
-                    ? TuiButtonVariant.link
-                    : TuiButtonVariant.ghost,
-                size: TuiButtonSize.small,
-                focusable: true,
-                focusNode: moreFocus,
-                onPressed: widget.retried
-                    ? null
-                    : () => allowing(() => unawaited(_always(anchor))),
+            if (widget.rules.isNotEmpty)
+              Builder(
+                builder: (anchor) => TuiButton(
+                  label: 'Allow always…',
+                  logName: 'Agent allow always',
+                  unready: early,
+                  variant: TermulCards.phone(anchor)
+                      ? TuiButtonVariant.link
+                      : TuiButtonVariant.ghost,
+                  size: TuiButtonSize.small,
+                  focusable: true,
+                  focusNode: moreFocus,
+                  onPressed: widget.retried
+                      ? null
+                      : () => allowing(() => unawaited(_always(anchor))),
+                ),
               ),
-            ),
           ],
         ),
       ),
