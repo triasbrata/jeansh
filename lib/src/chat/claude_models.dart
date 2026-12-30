@@ -105,6 +105,8 @@ class ModelCatalog {
     final wanted = valueOrId == ChatModel.defaultAlias
         ? defaultValue
         : valueOrId;
+    // No default known: not the first row with no resolved model either.
+    if (wanted == null) return null;
     for (final m in models) {
       if (m.value == wanted) return m;
     }

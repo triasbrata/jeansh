@@ -1501,7 +1501,7 @@ void main() {
         expect(chat.decline(ask), isFalse);
         ask.requestId = null;
         for (final fake in fakes) {
-          expect(fake.written, isEmpty);
+          expect(fake.sent, isEmpty);
         }
         expect(ask.answers, isNull);
         expect(ask.declined, isFalse);
@@ -1515,7 +1515,7 @@ void main() {
         final invented = ChatAsk.parse(callId, input)!..requestId = 'r-made-up';
         expect(chat.answer(invented, answers), isFalse);
         expect(chat.decline(invented), isFalse);
-        expect(fakes.single.written, isEmpty);
+        expect(fakes.single.sent, isEmpty);
       });
 
       test('a ⋮ mode change and the restart it makes', () async {
@@ -1570,7 +1570,7 @@ void main() {
         expectNothingReaches(chat, fakes, ask);
 
         await chat.send('are you there?');
-        expect(fakes.single.written, isEmpty);
+        expect(fakes.single.sent, isEmpty);
         final notice = chat.entries.whereType<ChatNotice>().last;
         expect(notice.failed, isTrue);
         expect(notice.text, contains('Not sent: Claude is not running'));
@@ -1584,7 +1584,7 @@ void main() {
         expect(chat.decline(ask), isFalse);
         ask.requestId = 'r1';
         expect(chat.answer(ask, answers), isFalse);
-        expect(fakes.single.written, isEmpty);
+        expect(fakes.single.sent, isEmpty);
         expect(chat.unsendable, 'This chat is closed.');
       });
 
@@ -1600,7 +1600,7 @@ void main() {
         expect(chat.ready, isFalse);
         expect(chat.unsendable, isNotNull);
         await chat.send('hello');
-        expect(fakes.single.written, isEmpty);
+        expect(fakes.single.sent, isEmpty);
         expect(chat.entries.whereType<ChatNotice>().last.text,
             contains('Not sent'));
         expectNothingReaches(chat, fakes, ask);

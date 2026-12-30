@@ -71,13 +71,15 @@ void main() {
       _row('fable[1m]', 'claude-fable-5-2[1m]', 'Fable'),
       _row('custom[1m]', 'my-gateway', 'Mine, 1M'),
     ])!;
+    // `claude-opus-5-6[1m]` has no twin of the same id, so it stays itself,
+    // first.
     expect(catalog.models.map((m) => m.name), [
+      'Opus 5.6 · 1M',
       'Opus 5.6',
       'Opus 5.6 · 1M',
       'Fable 5.2 · 1M',
       'Mine, 1M',
     ]);
-    // `claude-opus-5-6[1m]` has no twin of the same id, so it stays itself.
     expect(catalog.defaultValue, 'default');
     final same = ModelCatalog.parse([
       _row('default', 'claude-opus-5-6', 'Default (recommended)'),

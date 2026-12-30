@@ -240,6 +240,10 @@ class _Shell
   final commands = <String>[];
   final written = <String>[];
 
+  /// What the chat asks a process of its own about itself, its models and
+  /// what it applies: not among [written], being no message of the user's.
+  final asked = <String>[];
+
   /// A channel of its own per command, as the host gives one: the chat opens
   /// a second when it picks a session up, and the first one's is over.
   final _channels = <StreamController<Uint8List>>[];
@@ -446,7 +450,13 @@ class _Shell
     _channels.add(output);
     return (
       output: output.stream,
-      write: (Uint8List data) => written.add(utf8.decode(data)),
+      write: (Uint8List data) {
+        final line = utf8.decode(data);
+        final ask =
+            line.contains('"sshbox-init-') ||
+            line.contains('"sshbox-settings-');
+        (ask ? asked : written).add(line);
+      },
       close: output.close,
     );
   }
@@ -9783,14 +9793,15 @@ void main() {
       init(shell);
       await tester.pump();
       // Asked as the process started, and answered with what applies.
-      final ask = lastRequest(shell);
+      final ask = (jsonDecode(shell.asked.last.trim()) as Map)
+          .cast<String, Object?>();
       expect(find.text('med'), findsNothing);
       await tester.tap(find.byKey(const ValueKey('info-chip')));
       await tester.pump();
       await _frames(tester);
       expect((ask['request'] as Map)['subtype'], 'get_settings');
       expect(
-        shell.written.where((l) => l.contains('get_settings')),
+        shell.asked.where((l) => l.contains('get_settings')),
         hasLength(1),
       );
       shell.event({
