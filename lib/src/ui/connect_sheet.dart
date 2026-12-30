@@ -102,19 +102,14 @@ Future<T?> _present<T>(
       builder: (_) => Flexible(child: child),
     );
   }
-  final p = TermulThemeData.of(context).palette;
   return showDialog<T>(
     context: context,
     barrierDismissible: dismissible,
-    barrierColor: p.text.withValues(alpha: 0.35),
-    builder: (_) => Dialog(
-      backgroundColor: p.panel,
-      shape: const RoundedRectangleBorder(),
-      insetPadding: const EdgeInsets.all(24),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 480),
-        child: Padding(padding: const EdgeInsets.only(top: 12), child: child),
-      ),
+    builder: (_) => TuiDialogFrame(
+      maxWidth: 480,
+      // The question and the steps pad themselves, as in the sheet.
+      padding: const EdgeInsets.only(top: 12),
+      child: child,
     ),
   );
 }
@@ -214,13 +209,11 @@ Future<bool> confirmHostKey(BuildContext context, HostKeyCheck check) async {
   final trusted = await _present<bool>(
     context,
     Builder(
-      builder: (context) => SingleChildScrollView(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-          child: _HostKeyPrompt(
-            check: check,
-            onAnswer: (trusted) => Navigator.of(context).pop(trusted),
-          ),
+      builder: (context) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+        child: _HostKeyPrompt(
+          check: check,
+          onAnswer: (trusted) => Navigator.of(context).pop(trusted),
         ),
       ),
     ),
@@ -284,8 +277,7 @@ class _AuthPromptFormState extends State<AuthPromptForm> {
     super.dispose();
   }
 
-  void _submit() =>
-      widget.onAnswer([for (final c in _controllers) c.text]);
+  void _submit() => widget.onAnswer([for (final c in _controllers) c.text]);
 
   @override
   Widget build(BuildContext context) {
@@ -296,7 +288,10 @@ class _AuthPromptFormState extends State<AuthPromptForm> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (request.name.trim().isNotEmpty)
-          Text(request.name.trim(), style: Theme.of(context).textTheme.titleMedium),
+          Text(
+            request.name.trim(),
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
         if (request.instruction.trim().isNotEmpty) ...[
           const SizedBox(height: 8),
           Text(request.instruction.trim()),
@@ -311,8 +306,9 @@ class _AuthPromptFormState extends State<AuthPromptForm> {
             autocorrect: false,
             enableSuggestions: false,
             enableIMEPersonalizedLearning: false,
-            textInputAction:
-                i == last ? TextInputAction.done : TextInputAction.next,
+            textInputAction: i == last
+                ? TextInputAction.done
+                : TextInputAction.next,
             onSubmitted: i == last ? (_) => _submit() : null,
           ),
         ],
@@ -649,108 +645,116 @@ class _ConnectSheetState extends State<_ConnectSheet> {
 
     // The question is the whole of what shows: it has a title of its own.
     if (check != null) {
-      return SingleChildScrollView(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-          child: _HostKeyPrompt(check: check, onAnswer: _rule, added: added),
-        ),
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+        child: _HostKeyPrompt(check: check, onAnswer: _rule, added: added),
       );
     }
 
-    return SingleChildScrollView(
-      child: TuiSheet(
-        title: added && error != null ? "Couldn't connect" : 'Connect',
-        message: host.displayName,
-        detail: isLocalHostId(host.id)
-            ? localShellDetail(host)
-            : '${host.username}@${host.host}:${host.port}',
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (found != null) ...[
-              TmuxSessionList(
-                sessions: found,
-                taken: widget.taken,
-                onPick: _choose,
-                onEnd: _end,
-              ),
-              Align(
-                alignment: Alignment.centerRight,
-                child: TuiButton(
-                  label: 'Cancel',
-                  logName: 'Cancel',
-                  variant: TuiButtonVariant.secondary,
-                  onPressed: () => Navigator.of(context).pop(false),
-                ),
-              ),
-            ] else if (_waking)
-              Padding(
-                key: const ValueKey('waking'),
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const TuiSheetLoading(),
-                    const SizedBox(height: 12),
-                    Text(
-                      'Waking ${host.displayName}…'
-                      '${_wakeAttempt > 1 ? ' (try $_wakeAttempt)' : ''}',
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 12),
-                    TuiButton(
-                      label: 'Cancel',
-                      logName: 'Cancel wake',
-                      variant: TuiButtonVariant.secondary,
-                      onPressed: () {
-                        _wakeCancelled = true;
-                        setState(() => _waking = false);
+    return TuiSheet(
+      flexibleChild: true,
+      title: added && error != null ? "Couldn't connect" : 'Connect',
+      message: host.displayName,
+      detail: isLocalHostId(host.id)
+          ? localShellDetail(host)
+          : '${host.username}@${host.host}:${host.port}',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Flexible(
+            child: TuiDialogScroll(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (found != null)
+                    TmuxSessionList(
+                      sessions: found,
+                      taken: widget.taken,
+                      onPick: _choose,
+                      onEnd: _end,
+                    )
+                  else if (_waking)
+                    Padding(
+                      key: const ValueKey('waking'),
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const TuiSheetLoading(),
+                          const SizedBox(height: 12),
+                          Text(
+                            'Waking ${host.displayName}…'
+                            '${_wakeAttempt > 1 ? ' (try $_wakeAttempt)' : ''}',
+                            textAlign: TextAlign.center,
+                          ),
+                          const SizedBox(height: 12),
+                          TuiButton(
+                            label: 'Cancel',
+                            logName: 'Cancel wake',
+                            variant: TuiButtonVariant.secondary,
+                            onPressed: () {
+                              _wakeCancelled = true;
+                              setState(() => _waking = false);
+                            },
+                          ),
+                        ],
+                      ),
+                    )
+                  else if (error != null)
+                    ConnectionError(
+                      message: error,
+                      onWake: host.canWake && _onLan && isWakeableFailure(error)
+                          ? () => unawaited(_wakeAndRetry())
+                          : null,
+                      // A tab brought back after its tmux session went: trying again
+                      // finds the same, so it offers a new one.
+                      retryLabel: _session.tmuxGone
+                          ? 'Start a new session'
+                          : _session.tmuxNone
+                          ? 'New session'
+                          : null,
+                      onRetry: () {
+                        if (_session.tmuxGone || _session.tmuxNone) {
+                          _session.startNewTmux();
+                        }
+                        unawaited(_connect());
                       },
-                    ),
-                  ],
-                ),
-              )
-            else if (error != null)
-              ConnectionError(
-                message: error,
-                onWake: host.canWake && _onLan && isWakeableFailure(error)
-                    ? () => unawaited(_wakeAndRetry())
-                    : null,
-                // A tab brought back after its tmux session went: trying again
-                // finds the same, so it offers a new one.
-                retryLabel: _session.tmuxGone
-                    ? 'Start a new session'
-                    : _session.tmuxNone
-                    ? 'New session'
-                    : null,
-                onRetry: () {
-                  if (_session.tmuxGone || _session.tmuxNone) {
-                    _session.startNewTmux();
-                  }
-                  unawaited(_connect());
-                },
-                onClose: () => Navigator.of(context).pop(false),
-                closeLabel: added && !_kept ? 'Cancel' : null,
-                onEdit: added
-                    ? () => Navigator.of(context).pop(NewHostEnd.edit)
-                    : null,
-                onSave: added && !_kept
-                    ? () => Navigator.of(context).pop(NewHostEnd.save)
-                    : null,
-                note: added && !_kept ? _discards : null,
-              )
-            else if (url != null)
-              // Closed with a yes: the connect carries on, and the link opens
-              // beside the session's tab — see [connectInSheet].
-              AuthCheckPrompt(
-                url: url,
-                onOpen: () => Navigator.of(context).pop(true),
-              )
-            else
-              const TuiSheetLoading(),
-          ],
-        ),
+                      onClose: () => Navigator.of(context).pop(false),
+                      closeLabel: added && !_kept ? 'Cancel' : null,
+                      onEdit: added
+                          ? () => Navigator.of(context).pop(NewHostEnd.edit)
+                          : null,
+                      onSave: added && !_kept
+                          ? () => Navigator.of(context).pop(NewHostEnd.save)
+                          : null,
+                      note: added && !_kept ? _discards : null,
+                    )
+                  else if (url != null)
+                    // Closed with a yes: the connect carries on, and the link opens
+                    // beside the session's tab — see [connectInSheet].
+                    AuthCheckPrompt(
+                      url: url,
+                      onOpen: () => Navigator.of(context).pop(true),
+                    )
+                  else
+                    const TuiSheetLoading(),
+                ],
+              ),
+            ),
+          ),
+          if (found != null)
+            Align(
+              alignment: Alignment.centerRight,
+              child: TuiButton(
+                label: 'Cancel',
+                logName: 'Cancel',
+                variant: TuiButtonVariant.secondary,
+                onPressed: () => Navigator.of(context).pop(false),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -961,45 +965,57 @@ class _HostKeyPrompt extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 12),
-        Text(
-          pinned != null
-              ? 'Something at $where is answering for ${host.displayName} '
-                    'with a key that is not the one pinned for that address. '
-                    'The server may have been rebuilt — or something may be '
-                    'intercepting the connection.'
-              : narrow
-              ? "The authenticity of $at can't be established. Check that "
-                    "this matches the server's fingerprint."
-              : 'First connection to ${host.displayName} '
-                    '${alternative ? 'at $at' : '($where)'}. Check the '
-                    'fingerprint before you trust it.',
-        ),
-        if (other != null) ...[
-          const SizedBox(height: 12),
-          Text(
-            'The other address of ${host.displayName}, ${other.address}, is '
-            'pinned to a different key. Two addresses of one machine show '
-            'the same key, so this is either a different machine or '
-            'something sitting on $where.',
-            style: TextStyle(color: error),
+        Flexible(
+          child: TuiDialogScroll(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const SizedBox(height: 12),
+                Text(
+                  pinned != null
+                      ? 'Something at $where is answering for ${host.displayName} '
+                            'with a key that is not the one pinned for that address. '
+                            'The server may have been rebuilt — or something may be '
+                            'intercepting the connection.'
+                      : narrow
+                      ? "The authenticity of $at can't be established. Check that "
+                            "this matches the server's fingerprint."
+                      : 'First connection to ${host.displayName} '
+                            '${alternative ? 'at $at' : '($where)'}. Check the '
+                            'fingerprint before you trust it.',
+                ),
+                if (other != null) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    'The other address of ${host.displayName}, ${other.address}, is '
+                    'pinned to a different key. Two addresses of one machine show '
+                    'the same key, so this is either a different machine or '
+                    'something sitting on $where.',
+                    style: theme.textTheme.bodyMedium!.copyWith(color: error),
+                  ),
+                  const SizedBox(height: 8),
+                  boxed('Pinned for ${other.address}', other.fingerprint),
+                ],
+                if (pinned != null) ...[
+                  const SizedBox(height: 12),
+                  boxed('Pinned', pinned),
+                ],
+                const SizedBox(height: 12),
+                boxed(
+                  pinned == null
+                      ? '${_kind(check.keyType)}key fingerprint'
+                      : 'Now',
+                  check.fingerprint,
+                ),
+                if (added && !narrow) ...[
+                  const SizedBox(height: 12),
+                  Text(_discards, style: muted),
+                ],
+              ],
+            ),
           ),
-          const SizedBox(height: 8),
-          boxed('Pinned for ${other.address}', other.fingerprint),
-        ],
-        if (pinned != null) ...[
-          const SizedBox(height: 12),
-          boxed('Pinned', pinned),
-        ],
-        const SizedBox(height: 12),
-        boxed(
-          pinned == null ? '${_kind(check.keyType)}key fingerprint' : 'Now',
-          check.fingerprint,
         ),
-        if (added && !narrow) ...[
-          const SizedBox(height: 12),
-          Text(_discards, style: muted),
-        ],
         const SizedBox(height: 16),
         if (narrow) ...[
           trust,
@@ -1136,13 +1152,12 @@ class TmuxSessionList extends StatelessWidget {
         ),
       ),
     );
-    Widget row(TmuxSessionInfo session) =>
-        _TmuxRow(
-          session,
-          taken: taken.contains(session.name),
-          onPick: onPick,
-          onEnd: onEnd,
-        );
+    Widget row(TmuxSessionInfo session) => _TmuxRow(
+      session,
+      taken: taken.contains(session.name),
+      onPick: onPick,
+      onEnd: onEnd,
+    );
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -8681,6 +8681,9 @@ touch '${done.path}'
       // Back on the agent in a wide window, the right panel lists it.
       tester.view.physicalSize = const Size(1400, 900);
       await tester.pump(const Duration(milliseconds: 600));
+      // Its tab reads "Agent 1" until the sidebar next reads the host, up to
+      // 5 s after the first message named the agent.
+      await adeWait(tester, agentTab('Hello'), 'the agent\'s tab, named');
       await tester.tap(agentTab('Hello'));
       await openShellPanel(tester, 'Files');
       await adeWait(
@@ -11006,11 +11009,15 @@ touch '${done.path}'
       await tester.tap(find.byKey(const ValueKey('launcher-attach')));
       await adeWait(
         tester,
-        find.byKey(const ValueKey('attach-photo')),
+        find.byKey(const ValueKey('attach-file')),
         'the + menu',
       );
-      await tester.tap(find.byKey(const ValueKey('attach-photo')));
-      await adeWait(tester, find.text('ade-shot.png'), 'the photo card');
+      await tester.tap(find.byKey(const ValueKey('attach-file')));
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('attach-image1')),
+        'the photo card',
+      );
       await tester.tap(find.byKey(const ValueKey('launcher-attach')));
       await adeWait(
         tester,
@@ -11028,7 +11035,7 @@ touch '${done.path}'
             )
             .controller
             .text,
-        '@ade-notes.txt ',
+        '[image1] @ade-notes.txt ',
       );
       await tester.tap(send);
       await adeAnswer(tester, '[image image/png ${_onePixelPng.length} bytes]');

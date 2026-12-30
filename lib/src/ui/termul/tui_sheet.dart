@@ -108,6 +108,7 @@ class TuiSheet extends StatelessWidget {
     this.actions = const [],
     this.padding = TermulCards.sheetPadding,
     this.child,
+    this.flexibleChild = false,
   });
 
   final String title;
@@ -116,6 +117,10 @@ class TuiSheet extends StatelessWidget {
   final List<Widget> actions;
   final EdgeInsets padding;
   final Widget? child;
+
+  /// Jeansh: [child] takes the height that is left, for one that scrolls under
+  /// a title that stays.
+  final bool flexibleChild;
 
   @override
   Widget build(BuildContext context) {
@@ -140,7 +145,10 @@ class TuiSheet extends StatelessWidget {
             const SizedBox(height: TermulCards.titleGap),
             Text(detail!, style: body),
           ],
-          if (child != null) ...[const SizedBox(height: 16), child!],
+          if (child != null) ...[
+            const SizedBox(height: 16),
+            flexibleChild ? Flexible(child: child!) : child!,
+          ],
           if (actions.isNotEmpty) ...[
             const SizedBox(height: TermulCards.sheetActionsGap),
             // At the right, the rest under the first where a phone has no

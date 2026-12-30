@@ -402,8 +402,6 @@ class _AgentTabViewState extends State<AgentTabView>
   String? _filesError;
   MentionQuery? _mention;
   int _mentionAt = 0;
-  int _minBuilt = 1 << 30;
-  int _maxBuilt = -1;
 
   /// The entries the list was last built with.
   List<ChatEntry> _shown = const [];
@@ -497,13 +495,12 @@ class _AgentTabViewState extends State<AgentTabView>
   void _fillHole(ChatHole hole) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final chat = _chat;
-      final box = _boxes[hole];
+      final box = _placed(hole);
       final top = _listTop();
       if (!mounted ||
           chat == null ||
           _restoring ||
           box == null ||
-          !box.attached ||
           top == null) {
         return;
       }
@@ -701,11 +698,9 @@ class _AgentTabViewState extends State<AgentTabView>
     final top = _listTop();
     if (top == null) return;
     ({ChatEntry entry, double top})? best;
-    for (final e in _boxes.entries) {
-      final box = e.value;
-      if (!box.attached || !box.hasSize) continue;
-      final y = box.localToGlobal(Offset.zero).dy - top;
-      if (y + box.size.height <= 0) continue;
+    for (final row in _rows(top)) {
+      final y = row.y;
+      if (y + row.height <= 0) continue;
       // The first message that starts on show; one that began above the top
       // is not what is being read, and its own top does not move when its
       // bottom does. Only when none starts on show (a message as tall as the
@@ -717,29 +712,39 @@ class _AgentTabViewState extends State<AgentTabView>
           : starts
           ? (!bestStarts || y < best.top)
           : (!bestStarts && y > best.top);
-      if (better) best = (entry: e.key, top: y);
+      if (better) best = (entry: row.entry, top: y);
     }
     _anchor = best;
   }
 
   // --- The pinned prompt ---------------------------------------------------
 
+  /// The box of [entry]'s row where the list holds it now. Null for one not
+  /// built, and for one kept alive off the list: it is still attached and sized,
+  /// but its place reads as not a number.
+  RenderBox? _placed(ChatEntry entry) {
+    final box = _boxes[entry];
+    if (box == null || !box.attached || !box.hasSize) return null;
+    RenderObject? r = box;
+    while (r != null && r.parentData is! SliverMultiBoxAdaptorParentData) {
+      r = r.parent;
+    }
+    final data = r?.parentData;
+    return data is SliverMultiBoxAdaptorParentData && data.keptAlive
+        ? null
+        : box;
+  }
+
   /// The rows built and on the list now, each with how far below [top] it
-  /// starts. A row kept alive off the list has no place to tell of.
+  /// starts.
   Iterable<({ChatEntry entry, double y, double height})> _rows(
     double top,
   ) sync* {
-    for (final e in _boxes.entries) {
-      final box = e.value;
-      if (!box.attached || !box.hasSize) continue;
-      RenderObject? r = box;
-      while (r != null && r.parentData is! SliverMultiBoxAdaptorParentData) {
-        r = r.parent;
-      }
-      final data = r?.parentData;
-      if (data is SliverMultiBoxAdaptorParentData && data.keptAlive) continue;
+    for (final entry in _boxes.keys) {
+      final box = _placed(entry);
+      if (box == null) continue;
       yield (
-        entry: e.key,
+        entry: entry,
         y: box.localToGlobal(Offset.zero).dy - top,
         height: box.size.height,
       );
@@ -827,7 +832,7 @@ class _AgentTabViewState extends State<AgentTabView>
       0,
       0,
       walk: ++_walk,
-      done: (top) => _jump = (entry: prompt, top: top),
+      done: (reached, top) => _jump = (entry: reached, top: top),
     );
   }
 
@@ -934,14 +939,40 @@ class _AgentTabViewState extends State<AgentTabView>
       : p.minScrollExtent +
             (p.maxScrollExtent - p.minScrollExtent) * at / (count - 1);
 
+  /// Steps a walk may take: far more than any conversation needs, so that a
+  /// list that never settles does not walk for ever.
+  static const _walkLimit = 600;
+
+  /// Moves the list towards the row [at] of [_shown], which it does not hold.
+  /// The first step jumps to where the row should be, the next ones go on by
+  /// most of a view, the way it is from the rows on the list: a row kept alive
+  /// off it says nothing of where the list is. False at an end of the list,
+  /// where there is nowhere left to go.
+  bool _stepToward(int at, {required bool guess}) {
+    final p = _scroll.position;
+    final on = {
+      for (final e in _boxes.keys)
+        if (_placed(e) != null) e,
+    };
+    final first = _shown.indexWhere(on.contains);
+    final to =
+        (guess || first < 0
+                ? _guess(p, at, _shown.length)
+                : p.pixels + p.viewportDimension * (at < first ? -0.8 : 0.8))
+            .clamp(p.minScrollExtent, p.maxScrollExtent);
+    if (!guess && (to - p.pixels).abs() < 0.5) return false;
+    p.jumpTo(to);
+    return true;
+  }
+
   /// Brings [entry] on screen: a list built as it is scrolled does not know
-  /// where a row is, so it jumps to where the row should be and walks the way
-  /// it was missed until the row is built, then scrolls it into view.
+  /// where a row is, so it walks there until the row is on it, then scrolls it
+  /// into view.
   void _seek(ChatEntry entry, int tries) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients || _target != entry) return;
       final ctx = _targetKey.currentContext;
-      if (ctx != null) {
+      if (ctx != null && _placed(entry) != null) {
         unawaited(
           Scrollable.ensureVisible(
             ctx,
@@ -956,21 +987,10 @@ class _AgentTabViewState extends State<AgentTabView>
         });
         return;
       }
-      if (tries > 60) return;
-      final entries = _shown;
-      final at = entries.indexOf(entry);
-      final p = _scroll.position;
-      double to;
-      if (tries == 0 || _maxBuilt < 0) {
-        to = _guess(p, at, entries.length);
-      } else if (at < _minBuilt) {
-        to = p.pixels - p.viewportDimension * 0.8;
-      } else {
-        to = p.pixels + p.viewportDimension * 0.8;
-      }
-      _minBuilt = 1 << 30;
-      _maxBuilt = -1;
-      _scroll.jumpTo(to.clamp(p.minScrollExtent, p.maxScrollExtent));
+      if (tries > _walkLimit) return;
+      final at = _shown.indexOf(entry);
+      // Not drawn yet: waited for.
+      if (at >= 0 && !_stepToward(at, guess: tries == 0)) return;
       setState(() {});
       _seek(entry, tries + 1);
     });
@@ -1627,15 +1647,18 @@ class _AgentTabViewState extends State<AgentTabView>
   /// Walks the list to [entry] as [_seek] does, then puts it [offset] below
   /// the top of the view. The [tries] of the walk and the [moves] that settle
   /// it there are counted apart: a long walk, in a short and narrow view, is
-  /// no reason to stop one move short of the place.
+  /// no reason to stop one move short of the place. Where the conversation was
+  /// read again on the way, the same message (by [id]) is walked to.
   void _restoreTo(
     ChatEntry entry,
     double offset,
     int tries, {
     required int walk,
+    String? id,
     int moves = 0,
-    void Function(double top)? done,
+    void Function(ChatEntry reached, double top)? done,
   }) {
+    final name = id ?? _chat?.idOf(entry);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       // A newer walk has taken over.
       if (walk != _walk) return;
@@ -1643,10 +1666,16 @@ class _AgentTabViewState extends State<AgentTabView>
         _restoring = false;
         return;
       }
+      var target = entry;
+      var at = _shown.indexOf(target);
+      if (at < 0 && name != null) {
+        target = _chat?.entryOfId(name) ?? entry;
+        at = _shown.indexOf(target);
+      }
       final p = _scroll.position;
-      final box = _boxes[entry];
+      final box = _placed(target);
       final top = _listTop();
-      if (box != null && box.attached && box.hasSize && top != null) {
+      if (box != null && top != null) {
         final y = box.localToGlobal(Offset.zero).dy - top;
         final to = (p.pixels + y - offset).clamp(
           p.minScrollExtent,
@@ -1658,45 +1687,34 @@ class _AgentTabViewState extends State<AgentTabView>
             (to - p.pixels).abs() < 0.5 ||
             moves > 12) {
           _restoring = false;
-          done?.call(y);
+          done?.call(target, y);
           _onScroll();
           return;
         }
         p.jumpTo(to);
         _restoreTo(
-          entry,
+          target,
           offset,
           tries,
           walk: walk,
+          id: name,
           moves: moves + 1,
           done: done,
         );
         return;
       }
-      if (tries > 60) {
+      if (at < 0 || tries > _walkLimit || !_stepToward(at, guess: tries == 0)) {
         _restoring = false;
         return;
       }
-      final entries = _shown;
-      final at = entries.indexOf(entry);
-      double to;
-      if (tries == 0 || _maxBuilt < 0) {
-        to = _guess(p, at, entries.length);
-      } else if (at < _minBuilt) {
-        to = p.pixels - p.viewportDimension * 0.8;
-      } else {
-        to = p.pixels + p.viewportDimension * 0.8;
-      }
-      _minBuilt = 1 << 30;
-      _maxBuilt = -1;
-      p.jumpTo(to.clamp(p.minScrollExtent, p.maxScrollExtent));
-      // Rebuilt, so that which rows are built is known again.
+      // A frame is asked for: a guess that lands where the list is draws none.
       setState(() {});
       _restoreTo(
-        entry,
+        target,
         offset,
         tries + 1,
         walk: walk,
+        id: name,
         moves: moves,
         done: done,
       );
@@ -2493,8 +2511,6 @@ class _AgentTabViewState extends State<AgentTabView>
         chat.hold == null &&
         !((chat.notSignedIn && !t.signInRetrying) || _loginCard);
     Widget row(BuildContext context, int i) {
-      if (i < _minBuilt) _minBuilt = i;
-      if (i > _maxBuilt) _maxBuilt = i;
       if (entries[i] case final ChatHole hole) _fillHole(hole);
       return _ItemProbe(
         key: ObjectKey(entries[i]),

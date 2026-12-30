@@ -28,6 +28,7 @@ import 'package:url_launcher_platform_interface/url_launcher_platform_interface.
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
 import 'fake_web_view.dart';
+import 'support/dialog_frame.dart';
 import 'tui_finders.dart';
 
 class _NoSecrets implements SecretStore {
@@ -1018,6 +1019,71 @@ void main() {
     expect(manager.sessions, isEmpty);
     expect(find.byType(TerminalPage), findsNothing);
   });
+
+  // #1161: the connect dialogs are the shared card on the theme's scrim.
+  for (final MapEntry(key: theme, value: palette) in dialogPalettes.entries) {
+    Future<BuildContext> wide(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1200, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(theme: jeanshTheme(palette), home: const Scaffold()),
+      );
+      return tester.element(find.byType(Scaffold));
+    }
+
+    testWidgets('the trust question, $theme: the card on the scrim; its title '
+        'and buttons stay in a short window', (tester) async {
+      final asked = confirmHostKey(await wide(tester), (
+        host: _box,
+        address: '10.0.2.2',
+        fingerprint: _key,
+        keyType: 'ssh-ed25519',
+        pinned: 'SHA256:pinned',
+        otherAddress: (address: '10.0.2.3', fingerprint: 'SHA256:other'),
+      ));
+      await tester.pumpAndSettle();
+      expectDialogCard(tester, palette);
+
+      tester.view.physicalSize = const Size(1200, 360);
+      await tester.pumpAndSettle();
+      await expectBodyScrolls(tester, [
+        find.text('Host key of 10.0.2.2 changed'),
+        find.bySemanticsLabel('Cancel'),
+        find.bySemanticsLabel('Replace key'),
+      ]);
+      await tester.tap(find.bySemanticsLabel('Cancel'));
+      await tester.pumpAndSettle();
+      expect(await asked, isFalse);
+    });
+
+    testWidgets('the connecting step, $theme: the card on the scrim; its title '
+        'and Cancel stay over a long list of sessions', (tester) async {
+      final host = _TmuxHost([
+        for (var i = 0; i < 12; i++) '0 1 1789000000 1789000100 sshbox-$i',
+      ]);
+      final opening = openInSheet(
+        await wide(tester),
+        manager,
+        _box.copyWith(useTmux: true),
+        secrets: _NoSecrets(),
+        transport: (_, _) => host,
+        pickTmux: true,
+      );
+      await tester.pumpAndSettle();
+      expectDialogCard(tester, palette);
+
+      tester.view.physicalSize = const Size(1200, 420);
+      await tester.pumpAndSettle();
+      await expectBodyScrolls(tester, [
+        find.text('Connect'),
+        find.bySemanticsLabel('Cancel'),
+      ]);
+      await tester.tap(find.bySemanticsLabel('Cancel'));
+      await tester.pumpAndSettle();
+      expect(await opening, isNull);
+    });
+  }
 
   testWidgets("a port forward's key is asked about in a sheet of its own, "
       'and closing it is a no', (tester) async {
