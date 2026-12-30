@@ -34,6 +34,8 @@ import 'package:sshbox/src/ui/v2/phone_tabs.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 
+import 'support/pointer.dart';
+
 import 'fake_agent_host.dart';
 
 const mine = HostProfile(
@@ -313,6 +315,15 @@ String _tab(_Rig rig, {String? folder, bool settings = false}) =>
         )
         .label;
 
+/// The sidebar's rows that close a tab.
+Finder get _tabRows => find.descendant(
+  of: _sidebar,
+  matching: find.byWidgetPredicate((w) => w is SidebarRow && w.close != null),
+);
+
+Finder get _crosses =>
+    find.descendant(of: _sidebar, matching: find.byIcon(Icons.close));
+
 void main() {
   testWidgets('one project lists its agents, closed ones too, its terminals, '
       'databases and tabs, then what is of no project; All projects lists '
@@ -380,6 +391,43 @@ void main() {
         reason: label,
       );
     }
+    await rig.end(tester);
+  });
+
+  testWidgets('every kind of tab row shows its ✕ only when pointed at', (
+    tester,
+  ) async {
+    final rig = await _open(tester);
+    await rig.fill(tester);
+    await _tap(tester, _row('All projects'));
+    await tester.pump(const Duration(seconds: 7));
+    expect(_tabRows.evaluate(), isNotEmpty);
+    expect(_crosses, findsNothing, reason: 'at rest');
+
+    final mouse = await mouseAt(tester, const Offset(900, 1500));
+    for (var i = 0; i < _tabRows.evaluate().length; i++) {
+      final row = _tabRows.at(i);
+      await tester.ensureVisible(row);
+      await tester.pump();
+      await mouse.moveTo(tester.getCenter(row));
+      await _settle(tester);
+      expect(
+        find.descendant(of: row, matching: find.byIcon(Icons.close)),
+        findsOneWidget,
+        reason: 'row $i',
+      );
+      expect(_crosses, findsOneWidget, reason: 'row $i alone');
+    }
+    await rig.end(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('on a phone every tab row keeps its ✕ in sight', (tester) async {
+    final rig = await _open(tester);
+    await rig.fill(tester);
+    await _tap(tester, _row('All projects'));
+    final rows = _tabRows.evaluate().length;
+    expect(rows, greaterThan(7));
+    expect(_crosses, findsNWidgets(rows));
     await rig.end(tester);
   });
 

@@ -3479,8 +3479,9 @@ void main() {
     final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
     final noWorkspace = _inPanel(find.text('No workspace yet'));
 
+    // The rows with a ✕, which a desktop's shows only once pointed at.
     final closes = find.byWidgetPredicate(
-      (w) => w is SidebarAction && w.tooltip.startsWith('Close '),
+      (w) => w is SidebarRow && w.close != null,
     );
 
     // Its folder is asked of the stand-in shell, not of this computer's kernel.
