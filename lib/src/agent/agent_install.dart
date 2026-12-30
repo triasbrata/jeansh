@@ -760,7 +760,7 @@ class AgentInstaller {
       '''
 d="\$HOME/.local/share/jeansh"
 rm -f "\$d/jeansh-agent" "\$d"/jeansh-agent.*
-rm -rf "\$HOME/.local/state/jeansh/agents"
+rm -rf "\$HOME/.local/state/jeansh/agents" "\$HOME/.local/state/jeansh/search"
 ${workspaces ? 'rm -rf "\$d/workspaces"' : ''}
 rmdir "\$d" 2>/dev/null
 echo removed

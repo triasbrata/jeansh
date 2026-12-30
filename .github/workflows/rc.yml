@@ -108,8 +108,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.24'
-          cache-dependency-path: agent/go.mod
+          go-version: '1.26'
+          cache-dependency-path: agent/go.sum
       - name: Build jeansh-agent
         env:
           JEANSH_AGENT_VERSION: ${{ needs.version.outputs.name }}
@@ -125,6 +125,8 @@ jobs:
           (cd dist/agent && sha256sum -- jeansh-agent-* > jeansh-agent.SHA256SUMS)
           [ "$(wc -l < dist/agent/jeansh-agent.SHA256SUMS)" -eq 6 ] ||
             { echo "::error::expected six jeansh-agent binaries"; exit 1; }
+          # The licences of what the helper is built with go beside it.
+          cp agent/THIRD_PARTY_NOTICES.md dist/agent/
       - uses: actions/upload-artifact@v4
         with:
           name: jeansh-agent
