@@ -11006,11 +11006,15 @@ touch '${done.path}'
       await tester.tap(find.byKey(const ValueKey('launcher-attach')));
       await adeWait(
         tester,
-        find.byKey(const ValueKey('attach-photo')),
+        find.byKey(const ValueKey('attach-file')),
         'the + menu',
       );
-      await tester.tap(find.byKey(const ValueKey('attach-photo')));
-      await adeWait(tester, find.text('ade-shot.png'), 'the photo card');
+      await tester.tap(find.byKey(const ValueKey('attach-file')));
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('attach-image1')),
+        'the photo card',
+      );
       await tester.tap(find.byKey(const ValueKey('launcher-attach')));
       await adeWait(
         tester,
@@ -11028,7 +11032,7 @@ touch '${done.path}'
             )
             .controller
             .text,
-        '@ade-notes.txt ',
+        '[image1] @ade-notes.txt ',
       );
       await tester.tap(send);
       await adeAnswer(tester, '[image image/png ${_onePixelPng.length} bytes]');
