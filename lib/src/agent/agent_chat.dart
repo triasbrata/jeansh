@@ -833,9 +833,15 @@ class AgentChat extends ChangeNotifier {
   /// number of the event that made it and its place among that event's.
   final Map<ChatEntry, String> _ids = {};
 
+  /// Which of its message's entries one is, for all but the first: several
+  /// text blocks of one message carry one uuid.
+  final Map<ChatEntry, int> _blocks = {};
+
   String? idOf(ChatEntry e) {
     final u = _uuids[e];
-    return u != null ? 'u:$u' : _ids[e];
+    if (u == null) return _ids[e];
+    final n = _blocks[e];
+    return n == null ? 'u:$u' : 'u:$u#$n';
   }
 
   ChatEntry? entryOfId(String id) {
@@ -1992,8 +1998,8 @@ class AgentChat extends ChangeNotifier {
 
   /// Whether there are older messages to read, and whether they are being.
   bool get moreBefore => _paged && _firstAt > 0;
-  bool get loadingOlder => _loadingOlder;
-  bool _loadingOlder = false;
+  bool get loadingOlder => _olderRead != null;
+  Future<bool>? _olderRead;
   DateTime? _olderFailed;
 
   /// How many of the messages said came from older pages: not news.
@@ -2185,25 +2191,35 @@ class AgentChat extends ChangeNotifier {
     return true;
   }
 
-  /// Reads the page of messages before the oldest loaded.
-  Future<void> loadOlder() async {
+  /// Reads the page of messages before the oldest loaded; one already being
+  /// read is waited for. False where it could not be read, or the chat is
+  /// gone. After a failure it is not tried again at once, unless the reader
+  /// [asked].
+  Future<bool> loadOlder({bool asked = false}) {
+    if (_disposed) return Future.value(false);
+    if (_olderRead case final reading?) return reading;
     final read = pages;
     final sid = sessionId;
     final failed = _olderFailed;
-    if (read == null ||
-        sid == null ||
-        !moreBefore ||
-        _loadingOlder ||
-        // Not at once again after one that failed.
-        (failed != null &&
-            DateTime.now().difference(failed) < reconnectDelay)) {
-      return;
+    if (read == null || sid == null || !moreBefore) return Future.value(true);
+    if (!asked &&
+        failed != null &&
+        DateTime.now().difference(failed) < reconnectDelay) {
+      return Future.value(false);
     }
-    _loadingOlder = true;
+    final reading = _olderRead = _readOlder(read, sid).whenComplete(() {
+      _olderRead = null;
+      if (!_disposed) notifyListeners();
+    });
     notifyListeners();
+    return reading;
+  }
+
+  Future<bool> _readOlder(AgentHistoryPages read, String sid) async {
     try {
       final page = await read.before(sid, _firstId);
-      if (_disposed || _renumbered(page)) return;
+      if (_disposed) return false;
+      if (_renumbered(page)) return true;
       final lines = page.lines.take(math.max(0, _firstAt - page.at)).toList();
       _entries.insertAll(0, _pageEntries(lines));
       _indexRuns();
@@ -2212,12 +2228,11 @@ class AgentChat extends ChangeNotifier {
       if (lines.isNotEmpty) _firstId = _lineUuid(lines.first);
       _placeRows();
       _olderFailed = null;
+      return true;
     } catch (e) {
       _olderFailed = DateTime.now();
       appLog.add('agent chat $tab: older turns not read (${e.runtimeType})');
-    } finally {
-      _loadingOlder = false;
-      if (!_disposed) notifyListeners();
+      return false;
     }
   }
 
@@ -2358,6 +2373,7 @@ class AgentChat extends ChangeNotifier {
     _askHints.clear();
     _uuids.clear();
     _ids.clear();
+    _blocks.clear();
     _queued.clear();
     _midTurn.clear();
     _exits.clear();
@@ -2684,9 +2700,14 @@ class AgentChat extends ChangeNotifier {
     final before = _entries.length;
     _dispatch(ev, fromRelay: fromRelay, transcript: transcript);
     if (uuid is String && uuid.isNotEmpty) {
+      var n = 0;
       for (var i = before; i < _entries.length; i++) {
+        final e = _entries[i];
         // An entry taken up from the queue keeps its own message's.
-        _uuids.putIfAbsent(_entries[i], () => uuid);
+        if (_uuids.containsKey(e)) continue;
+        _uuids[e] = uuid;
+        if (n > 0) _blocks[e] = n;
+        n++;
       }
     }
   }

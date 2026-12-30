@@ -391,8 +391,10 @@ class _AgentTabViewState extends State<AgentTabView>
   })?
   _saved;
   Timer? _saveTimer;
+
+  /// The search match being walked to; null once it is reached, or once the
+  /// reader took the view elsewhere.
   ChatEntry? _target;
-  final _targetKey = GlobalKey();
   ChatEntry? _flash;
   Timer? _flashTimer;
 
@@ -415,6 +417,12 @@ class _AgentTabViewState extends State<AgentTabView>
 
   /// Which walk of the list to a message is the current one.
   int _walk = 0;
+
+  /// ↑ is reading older pages for the prompt before. [_lookBacks] counts the
+  /// times the view was taken: what waited on a read since then, ↑'s or a
+  /// search match's, lets go.
+  final _lookingBack = ValueNotifier(false);
+  int _lookBacks = 0;
 
   AgentChat? get _chat => widget.tabContext.chat;
 
@@ -785,6 +793,7 @@ class _AgentTabViewState extends State<AgentTabView>
       first: at,
       firstTop: firstTop,
       jumped: _jump?.entry,
+      more: _chat?.moreBefore ?? false,
     );
   }
 
@@ -817,14 +826,17 @@ class _AgentTabViewState extends State<AgentTabView>
       if (_pinned) _baseSaid = _saidCount();
       _pinned = false;
     });
+    _letGo();
     _anchor = null;
     _jump = (entry: prompt, top: null);
     // So that ↑ pressed again on the way goes on from here.
+    final previous = around(-1);
     _pin.value = (
       shown: true,
       pinned: null,
-      previous: around(-1),
+      previous: previous,
       next: around(1),
+      earlier: previous == null && (_chat?.moreBefore ?? false) ? prompt : null,
     );
     _restoring = true;
     _restoreTo(
@@ -834,6 +846,51 @@ class _AgentTabViewState extends State<AgentTabView>
       walk: ++_walk,
       done: (reached, top) => _jump = (entry: reached, top: top),
     );
+  }
+
+  /// The reader took the view in hand, or sent it elsewhere: the walk to a
+  /// search match, the reading of its page and ↑'s of older ones let go of it.
+  void _letGo() {
+    _target = null;
+    _lookBacks++;
+    _lookingBack.value = false;
+  }
+
+  /// ↑ where the prompt before [from] is in a page not read yet: the pages are
+  /// read until it is there, and the view goes to it.
+  Future<void> _lookBack(ChatEntry from) async {
+    final chat = _chat;
+    if (chat == null || _lookingBack.value) return;
+    final mine = ++_lookBacks;
+    _lookingBack.value = true;
+    ChatEntry? found;
+    while (found == null) {
+      final entries = chat.drawn;
+      // Gone, with a conversation read anew: there is nothing to go from.
+      final at = entries.indexOf(from);
+      for (var k = at - 1; k >= 0 && found == null; k--) {
+        if (promptOf(entries[k]) != null) found = entries[k];
+      }
+      if (found != null || at < 0 || !chat.moreBefore) break;
+      final read = await chat.loadOlder(asked: true);
+      if (!mounted || mine != _lookBacks) return;
+      if (!read) {
+        showToast(
+          context,
+          'Earlier messages were not read. Try ↑ again.',
+          type: TuiToastType.warning,
+          duration: const Duration(seconds: 5),
+        );
+        break;
+      }
+    }
+    if (found != null) {
+      // What was just read is in the list after the next frame.
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted || mine != _lookBacks) return;
+    }
+    _lookingBack.value = false;
+    if (found != null) _jumpToPrompt(found);
   }
 
   /// ⌥↑ and ⌥↓ (Alt elsewhere): the prompt before, and after.
@@ -852,10 +909,13 @@ class _AgentTabViewState extends State<AgentTabView>
       return KeyEventResult.ignored;
     }
     final state = _pin.value;
-    final to = key == LogicalKeyboardKey.arrowUp
-        ? state?.previous
-        : state?.next;
-    if (to != null) _jumpToPrompt(to);
+    final up = key == LogicalKeyboardKey.arrowUp;
+    final to = up ? state?.previous : state?.next;
+    if (to != null) {
+      _jumpToPrompt(to);
+    } else if (up && state?.earlier != null) {
+      unawaited(_lookBack(state!.earlier!));
+    }
     return KeyEventResult.handled;
   }
 
@@ -892,6 +952,10 @@ class _AgentTabViewState extends State<AgentTabView>
       _count = 0;
       _jump = null;
       _pin.value = null;
+      _letGo();
+      // A match still being read was the old conversation's: this one is
+      // followed at its end.
+      if (_revealing != null) _pinned = true;
     }
     if (old.tabContext.revealUuid != widget.tabContext.revealUuid ||
         old.tabContext.chat != widget.tabContext.chat) {
@@ -909,7 +973,9 @@ class _AgentTabViewState extends State<AgentTabView>
     if (uuid == null || chat == null || _revealing == uuid) return;
     _revealing = uuid;
     // Going to a message, not to the end: nothing brings the view down.
+    _letGo();
     _pinned = false;
+    final mine = _lookBacks;
     unawaited(() async {
       // This runs from a build: everything below waits for it to end.
       await null;
@@ -919,7 +985,11 @@ class _AgentTabViewState extends State<AgentTabView>
       final found = entry != null || await chat.reveal(uuid);
       if (!mounted) return;
       entry ??= chat.entryOfUuid(uuid);
-      if (found && entry != null) {
+      if (mine != _lookBacks) {
+        // Taken while the page was read: where the view is now says whether
+        // new output is followed.
+        _onScroll();
+      } else if (found && entry != null) {
         final at = entry;
         setState(() {
           _pinned = false;
@@ -971,14 +1041,22 @@ class _AgentTabViewState extends State<AgentTabView>
   void _seek(ChatEntry entry, int tries) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients || _target != entry) return;
-      final ctx = _targetKey.currentContext;
-      if (ctx != null && _placed(entry) != null) {
+      final box = _placed(entry);
+      if (box != null) {
         unawaited(
-          Scrollable.ensureVisible(
-            ctx,
-            alignment: 0.15,
-            duration: const Duration(milliseconds: 150),
-          ),
+          _scroll.position
+              .ensureVisible(
+                box,
+                alignment: 0.15,
+                duration: const Duration(milliseconds: 150),
+              )
+              .whenComplete(() {
+                // There: from here the place is the reader's own again. A
+                // match at the end took no scroll to say it is followed.
+                if (!mounted || _target != entry) return;
+                setState(() => _target = null);
+                _onScroll();
+              }),
         );
         setState(() => _flash = entry);
         _flashTimer?.cancel();
@@ -987,10 +1065,13 @@ class _AgentTabViewState extends State<AgentTabView>
         });
         return;
       }
-      if (tries > _walkLimit) return;
       final at = _shown.indexOf(entry);
       // Not drawn yet: waited for.
-      if (at >= 0 && !_stepToward(at, guess: tries == 0)) return;
+      if (tries > _walkLimit ||
+          at >= 0 && !_stepToward(at, guess: tries == 0)) {
+        _target = null;
+        return;
+      }
       setState(() {});
       _seek(entry, tries + 1);
     });
@@ -1002,6 +1083,7 @@ class _AgentTabViewState extends State<AgentTabView>
     HardwareKeyboard.instance.removeHandler(_onTypeKey);
     HardwareKeyboard.instance.removeHandler(_onJumpKey);
     _pin.dispose();
+    _lookingBack.dispose();
     HardwareKeyboard.instance.removeHandler(_onStopKey);
     FocusManager.instance.removeEarlyKeyEventHandler(_onAskKey);
     FocusManager.instance.removeEarlyKeyEventHandler(_onPageKey);
@@ -1323,6 +1405,7 @@ class _AgentTabViewState extends State<AgentTabView>
       return KeyEventResult.ignored;
     }
     _pageEvent = event;
+    _letGo();
     final p = _scroll.position;
     final page = p.viewportDimension * (down ? .8 : -.8);
     p.jumpTo((p.pixels + page).clamp(p.minScrollExtent, p.maxScrollExtent));
@@ -1629,10 +1712,11 @@ class _AgentTabViewState extends State<AgentTabView>
       return;
     }
     unawaited(() async {
-      final uuid = id!.substring(2);
+      // `u:<uuid>`, with `#n` for a message's later blocks.
+      final uuid = id!.substring(2).split('#').first;
       await chat.reveal(uuid);
       if (!mounted || walk != _walk) return;
-      final found = chat.entryOfUuid(uuid);
+      final found = chat.entryOfId(id) ?? chat.entryOfUuid(uuid);
       if (found == null) {
         _restoring = false;
         setState(() => _pinned = true);
@@ -2199,6 +2283,7 @@ class _AgentTabViewState extends State<AgentTabView>
       _forgetHistory();
       if (draft != null) _put(draft, atEnd: true);
       // What was just sent is seen, wherever the reader was.
+      _letGo();
       _pinned = true;
       _stickNext = true;
       _unseen = 0;
@@ -2504,8 +2589,11 @@ class _AgentTabViewState extends State<AgentTabView>
         entry: entries[i],
         boxes: _boxes,
         child: Container(
-          key: identical(entries[i], _target) ? _targetKey : null,
-          color: identical(entries[i], _flash) ? p.selection : null,
+          // Always a colour: one that came and went would make the row anew,
+          // and what was opened in it would close under the walk to it.
+          color: identical(entries[i], _flash)
+              ? p.selection
+              : Colors.transparent,
           padding: const EdgeInsets.only(bottom: 10),
           child: _timed(
             entries[i],
@@ -2616,7 +2704,13 @@ class _AgentTabViewState extends State<AgentTabView>
           child: Stack(
             children: [
               Listener(
-                onPointerDown: (e) => _held = e.kind == PointerDeviceKind.mouse,
+                // A press, a wheel or a trackpad: the view is the reader's.
+                onPointerDown: (e) {
+                  _letGo();
+                  _held = e.kind == PointerDeviceKind.mouse;
+                },
+                onPointerSignal: (_) => _letGo(),
+                onPointerPanZoomStart: (_) => _letGo(),
                 onPointerUp: (_) => _release(),
                 onPointerCancel: (_) => _release(),
                 child: CopyOnSelect(
@@ -2737,9 +2831,11 @@ class _AgentTabViewState extends State<AgentTabView>
                 child: _column(
                   PromptPinBar(
                     pin: _pin,
+                    loading: _lookingBack,
                     scroll: _scroll,
                     push: _pinPush,
                     onJump: _jumpToPrompt,
+                    onEarlier: (from) => unawaited(_lookBack(from)),
                     touch:
                         MediaQuery.sizeOf(context).width < composerSheetBelow,
                   ),
@@ -2754,6 +2850,7 @@ class _AgentTabViewState extends State<AgentTabView>
                     child: _NewMessagesPill(
                       unseen: _unseen,
                       onTap: () {
+                        _letGo();
                         setState(() {
                           _pinned = true;
                           _unseen = 0;

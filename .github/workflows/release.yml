@@ -6,8 +6,8 @@
 # tool/release.sh --publish --track internal, which releases on Play's internal
 # testing track, not closed testing, until further notice (by hand it is a
 # --dry-run unless told otherwise). Desktop goes to R2: `desktop`
-# builds Linux, Windows and macOS and keeps them in a private bucket, and
-# nowhere else. `feed` then publishes latest.json, the metadata a desktop
+# builds what DESKTOP_TARGETS below names and keeps it in a private bucket,
+# and nowhere else. `feed` then publishes latest.json, the metadata a desktop
 # build reads to find its update, on the tag's GitHub release — the one thing
 # this repository publishes, and it carries no build. Then `notes` has the
 # release notes written, in English and Indonesian, for
@@ -41,6 +41,14 @@ permissions:
 
 concurrency: release
 
+env:
+  # The desktop platforms a release makes new builds for, of linux, windows
+  # and macos: the one switch. Wren 2.0 ships on macOS first. The others get
+  # no build, their 1.x builds stay in R2, and `feed` moves them from
+  # latest.json's `platforms` to its `older`, so a 1.x copy there is offered
+  # nothing. Name one here and the next release builds it and puts it back.
+  DESKTOP_TARGETS: macos
+
 jobs:
   version:
     runs-on: namespace-profile-jeansh
@@ -48,6 +56,7 @@ jobs:
       name: ${{ steps.v.outputs.name }}
       build: ${{ steps.v.outputs.build }}
       label: ${{ steps.v.outputs.name }}+${{ steps.v.outputs.build }}
+      targets: ${{ steps.v.outputs.targets }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -74,6 +83,8 @@ jobs:
           [ -n "$build" ] || { echo "::error::no build number for ${TAG:-main}"; exit 1; }
           echo "$name, build $build"
           { echo "name=$name"; echo "build=$build"; } >> "$GITHUB_OUTPUT"
+          # DESKTOP_TARGETS as a list, for `desktop` to build one job each.
+          echo "targets=$(jq -cn '$ARGS.positional' --args $DESKTOP_TARGETS)" >> "$GITHUB_OUTPUT"
 
   android:
     needs: version
@@ -177,15 +188,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # 22.04, not latest: a build links the runner's glibc, and one
-          # built on 24.04 needs 2.38 and will not start on Ubuntu 22.04 or
-          # Debian 12. tools/check_glibc.sh holds it there.
-          - { target: linux, os: ubuntu-22.04 }
-          - { target: windows, os: windows-latest }
-          - { target: macos, os: macos-latest }
+        target: ${{ fromJSON(needs.version.outputs.targets) }}
     name: desktop (${{ matrix.target }})
-    runs-on: ${{ matrix.os }}
+    # Linux on 22.04, not latest: a build links the runner's glibc, and one
+    # built on 24.04 needs 2.38 and will not start on Ubuntu 22.04 or Debian
+    # 12. tools/check_glibc.sh holds it there.
+    runs-on: ${{ matrix.target == 'linux' && 'ubuntu-22.04' || format('{0}-latest', matrix.target) }}
     timeout-minutes: 60
     environment: release
     defaults:
@@ -271,7 +279,8 @@ jobs:
       # Into a private bucket, and nowhere else: no Actions artifact, no GitHub
       # release, and nothing in this public log names the bucket or an object.
       # Only the latest build is kept: desktop/<target>/ is synced with
-      # --delete, so the release before's files go as this one's arrive. So
+      # --delete, so the release before's files go as this one's arrive; a
+      # target not built keeps its own. So
       # only a tag's real release lands there; a dry run or main as it stands
       # builds, and keeps nothing.
       - name: Keep the build in R2
@@ -298,7 +307,14 @@ jobs:
   # and never the host itself — so the release carries nothing to download and
   # says nothing about where the builds are served from. The sizes and hashes
   # are read back out of R2, so they describe the objects that are really
-  # there rather than what this run happened to build. A build's own host is
+  # there rather than what this run happened to build.
+  #
+  # A copy reads one version for every platform, so a platform left out of
+  # DESKTOP_TARGETS cannot stay in `platforms` at its old one: it would be
+  # offered this release's number with the old file, again after every
+  # update. Its entry moves to `older` instead, with the version it has, for
+  # the website's links; a copy ignores that, finds no build for itself and
+  # says nothing at start. A build's own host is
   # decided when it is built, never by whoever writes this feed; see
   # lib/src/update/updater.dart, which refuses a path that could leave it.
   feed:
@@ -313,6 +329,7 @@ jobs:
     steps:
       - name: Write latest.json from what is in R2
         env:
+          GH_TOKEN: ${{ github.token }}
           NAME: ${{ needs.version.outputs.name }}
           BUILD: ${{ needs.version.outputs.build }}
           LABEL: ${{ needs.version.outputs.label }}
@@ -328,8 +345,12 @@ jobs:
             [ -n "$(printenv "$secret")" ] || { echo "::error::The secret behind $secret is not set"; exit 1; }
           done
           r2() { aws --endpoint-url "$R2_ENDPOINT" "$@"; }
+          size_of() {
+            r2 s3api head-object --bucket "$R2_BUCKET" --key "$1" \
+              --query ContentLength --output text
+          }
           : > "$RUNNER_TEMP/parts.json"
-          for target in linux windows macos; do
+          for target in $DESKTOP_TARGETS; do
             case $target in
               linux)   match='-linux-.*\.tar\.gz$' ;;
               windows) match='-windows-.*\.zip$' ;;
@@ -342,7 +363,7 @@ jobs:
             # its name, and Git Bash's does that by default, so Windows'
             # SHA256SUMS reads "<hash> *<name>" where the others read
             # "<hash>  <name>". Both are the format; the * is not the name.
-            sed -i 's/^\([0-9a-fA-F]\{64\}\) \*/\1  /' "$RUNNER_TEMP/sums"
+            sed -i.orig 's/^\([0-9a-fA-F]\{64\}\) \*/\1  /' "$RUNNER_TEMP/sums"
             # -- : every pattern starts with a dash, which grep would read as
             # options of its own.
             name=$(awk '{ print $2 }' "$RUNNER_TEMP/sums" | grep -E -- "$match" | head -n 1)
@@ -358,16 +379,42 @@ jobs:
             # Names only, which latest.json publishes anyway: never the bucket.
             echo "$target: $name"
             sha=$(awk -v n="$name" '$2 == n { print $1 }' "$RUNNER_TEMP/sums")
-            size=$(r2 s3api head-object --bucket "$R2_BUCKET" \
-              --key "desktop/$target/$name" --query ContentLength --output text) ||
+            size=$(size_of "desktop/$target/$name") ||
               { echo "::error::SHA256SUMS names $name for $target, and R2 has no such object"; exit 1; }
             jq -n --arg t "$target" --arg p "desktop/$target/$name" \
                   --arg s "$sha" --argjson z "$size" \
               '{($t): {path: $p, size: $z, sha256: $s}}' >> "$RUNNER_TEMP/parts.json"
           done
+          # The platforms with no new build, as the feed of the latest release
+          # (the one the apps read) offers them: its `older`, or for a feed
+          # from before the platforms parted, the whole of it.
+          kept=
+          for target in linux windows macos; do
+            case " $DESKTOP_TARGETS " in *" $target "*) ;; *) kept="$kept $target" ;; esac
+          done
+          older="$RUNNER_TEMP/older.json"
+          echo '{}' > "$older"
+          if [ -n "$kept" ]; then
+            gh release download --repo "$GITHUB_REPOSITORY" --pattern latest.json \
+              --dir "$RUNNER_TEMP/before" ||
+              { echo "::error::could not read the latest release's latest.json"; exit 1; }
+            jq --arg kept "$kept" '(.older // .) as $o | ($kept | split(" ")) as $k |
+              {older: {version: $o.version, build: $o.build,
+                platforms: ($o.platforms | with_entries(select(.key | IN($k[]))))}}' \
+              "$RUNNER_TEMP/before/latest.json" > "$older"
+            for target in $kept; do
+              path=$(jq -r --arg t "$target" '.older.platforms[$t].path // empty' "$older")
+              [ -n "$path" ] ||
+                { echo "::error::the latest release's feed has no $target build to keep"; exit 1; }
+              size=$(jq -r --arg t "$target" '.older.platforms[$t].size' "$older")
+              [ "$(size_of "$path")" = "$size" ] ||
+                { echo "::error::the $target build the feed keeps, $path, is not in R2"; exit 1; }
+              echo "$target: kept at $(jq -r .older.version "$older")"
+            done
+          fi
           jq -n --arg v "$NAME" --argjson b "$BUILD" \
-            --slurpfile parts "$RUNNER_TEMP/parts.json" \
-            '{version: $v, build: $b, platforms: ($parts | add)}' \
+            --slurpfile parts "$RUNNER_TEMP/parts.json" --slurpfile older "$older" \
+            '{version: $v, build: $b, platforms: ($parts | add)} + $older[0]' \
             > "$RUNNER_TEMP/latest.json"
           cat "$RUNNER_TEMP/latest.json"
 
@@ -381,8 +428,9 @@ jobs:
           TAG: ${{ inputs.tag }}
           NAME: ${{ needs.version.outputs.name }}
         run: |
+          # Created with its feed, so the latest release is never without one.
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "Wren $NAME" \
+            gh release create "$TAG" "$RUNNER_TEMP/latest.json" --repo "$GITHUB_REPOSITORY" --title "Wren $NAME" \
               --notes "Wren $NAME. The builds are served from Wren's own host; this release carries only latest.json, which the app reads to find them." \
               --latest
           gh release upload "$TAG" "$RUNNER_TEMP/latest.json" --repo "$GITHUB_REPOSITORY" --clobber
