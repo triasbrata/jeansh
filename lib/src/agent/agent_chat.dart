@@ -2192,9 +2192,11 @@ class AgentChat extends ChangeNotifier {
   }
 
   /// Reads the page of messages before the oldest loaded; one already being
-  /// read is waited for. False where it could not be read. After a failure it
-  /// is not tried again at once, unless the reader [asked].
+  /// read is waited for. False where it could not be read, or the chat is
+  /// gone. After a failure it is not tried again at once, unless the reader
+  /// [asked].
   Future<bool> loadOlder({bool asked = false}) {
+    if (_disposed) return Future.value(false);
     if (_olderRead case final reading?) return reading;
     final read = pages;
     final sid = sessionId;
@@ -2216,7 +2218,8 @@ class AgentChat extends ChangeNotifier {
   Future<bool> _readOlder(AgentHistoryPages read, String sid) async {
     try {
       final page = await read.before(sid, _firstId);
-      if (_disposed || _renumbered(page)) return true;
+      if (_disposed) return false;
+      if (_renumbered(page)) return true;
       final lines = page.lines.take(math.max(0, _firstAt - page.at)).toList();
       _entries.insertAll(0, _pageEntries(lines));
       _indexRuns();

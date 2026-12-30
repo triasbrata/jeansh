@@ -418,8 +418,9 @@ class _AgentTabViewState extends State<AgentTabView>
   /// Which walk of the list to a message is the current one.
   int _walk = 0;
 
-  /// ↑ is reading older pages for the prompt before; [_lookBacks] names which
-  /// of those is still wanted.
+  /// ↑ is reading older pages for the prompt before. [_lookBacks] counts the
+  /// times the view was taken: what waited on a read since then, ↑'s or a
+  /// search match's, lets go.
   final _lookingBack = ValueNotifier(false);
   int _lookBacks = 0;
 
@@ -848,7 +849,7 @@ class _AgentTabViewState extends State<AgentTabView>
   }
 
   /// The reader took the view in hand, or sent it elsewhere: the walk to a
-  /// search match and ↑'s reading of older pages let go of it.
+  /// search match, the reading of its page and ↑'s of older ones let go of it.
   void _letGo() {
     _target = null;
     _lookBacks++;
@@ -952,6 +953,9 @@ class _AgentTabViewState extends State<AgentTabView>
       _jump = null;
       _pin.value = null;
       _letGo();
+      // A match still being read was the old conversation's: this one is
+      // followed at its end.
+      if (_revealing != null) _pinned = true;
     }
     if (old.tabContext.revealUuid != widget.tabContext.revealUuid ||
         old.tabContext.chat != widget.tabContext.chat) {
@@ -971,6 +975,7 @@ class _AgentTabViewState extends State<AgentTabView>
     // Going to a message, not to the end: nothing brings the view down.
     _letGo();
     _pinned = false;
+    final mine = _lookBacks;
     unawaited(() async {
       // This runs from a build: everything below waits for it to end.
       await null;
@@ -980,7 +985,11 @@ class _AgentTabViewState extends State<AgentTabView>
       final found = entry != null || await chat.reveal(uuid);
       if (!mounted) return;
       entry ??= chat.entryOfUuid(uuid);
-      if (found && entry != null) {
+      if (mine != _lookBacks) {
+        // Taken while the page was read: where the view is now says whether
+        // new output is followed.
+        _onScroll();
+      } else if (found && entry != null) {
         final at = entry;
         setState(() {
           _pinned = false;

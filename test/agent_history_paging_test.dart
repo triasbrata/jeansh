@@ -277,6 +277,18 @@ void main() {
       chat.dispose();
     });
 
+    test('a chat gone while a page is read says it was not', () async {
+      final (chat, _, index) = await opened(120);
+      index.hold = Completer<void>();
+      final reading = chat.loadOlder();
+      chat.dispose();
+      index.hold!.complete();
+      expect(await reading, isFalse);
+      // Nor is a gone chat asked to read.
+      expect(await chat.loadOlder(asked: true), isFalse);
+      expect(index.asked, ['open', 'before u70']);
+    });
+
     test('opens with the last page and pages back to its start', () async {
       final (chat, _, index) = await opened(120);
       index.typed = const [(uuid: 'x', text: 'typed long ago')];
@@ -1011,6 +1023,128 @@ void main() {
       expect(index.asked, ['open', 'before u250']);
       expect(list(tester).pixels, closeTo(at, 1));
       await end(tester, chat);
+    });
+
+    /// At the end of 500 messages, a search match whose page is still being
+    /// read.
+    Future<(AgentChat, _Wire, _Index)> looking(WidgetTester tester) async {
+      big(tester);
+      final (chat, wire, index) = await _open(500);
+      await tester.pumpWidget(view(chat));
+      wire.tail(500);
+      await frames(tester, 20);
+      index.hold = Completer<void>();
+      await tester.pumpWidget(view(chat, reveal: 'u100'));
+      await frames(tester);
+      expect(index.asked, ['open', 'jump u100']);
+      return (chat, wire, index);
+    }
+
+    /// The match's page comes.
+    Future<void> arrive(WidgetTester tester, _Index index) async {
+      index.hold!.complete();
+      index.hold = null;
+      await frames(tester, 60);
+    }
+
+    double fromEnd(WidgetTester tester) =>
+        list(tester).maxScrollExtent - list(tester).pixels;
+
+    Future<void> more(WidgetTester tester, _Wire wire) async {
+      for (var i = 500; i < 520; i++) {
+        wire.send(jsonDecode(_line(i)) as Map<String, dynamic>);
+      }
+      await frames(tester);
+    }
+
+    final takes = <String, Future<void> Function(WidgetTester)>{
+      'drags': (tester) =>
+          tester.drag(find.byType(AnchoredScrollView), const Offset(0, 100)),
+      'presses Page Up': (tester) =>
+          tester.sendKeyEvent(LogicalKeyboardKey.pageUp),
+    };
+    for (final MapEntry(key: how, value: take) in takes.entries) {
+      testWidgets('a reader who $how while a search match\'s page is read is not '
+          'taken to it', (tester) async {
+        final (chat, _, index) = await looking(tester);
+        final before = list(tester).pixels;
+        await take(tester);
+        await frames(tester, 10);
+        final at = list(tester).pixels;
+        expect(at, lessThan(before - 50));
+        await arrive(tester, index);
+        expect(list(tester).pixels, closeTo(at, 1));
+        expect(msg(100), findsNothing);
+        await end(tester, chat);
+      });
+    }
+
+    final sends = <String, Future<void> Function(WidgetTester)>{
+      'sends a message': (tester) async {
+        await tester.enterText(find.byType(TextField), 'go on');
+        await tester.pump();
+        await tester.tap(find.bySemanticsLabel('Send'));
+      },
+      'taps Jump to latest': (tester) =>
+          tester.tap(find.byKey(const ValueKey('jump-latest'))),
+    };
+    for (final MapEntry(key: how, value: take) in sends.entries) {
+      testWidgets('a reader who $how while a search match\'s page is read stays '
+          'at the end', (tester) async {
+        final (chat, wire, index) = await looking(tester);
+        await take(tester);
+        await frames(tester, 10);
+        await arrive(tester, index);
+        expect(msg(100), findsNothing);
+        await more(tester, wire);
+        expect(msg(519).hitTestable(), findsOneWidget);
+        expect(fromEnd(tester), lessThan(1));
+        await end(tester, chat);
+      });
+    }
+
+    testWidgets('a press that moves nothing while a search match\'s page is read '
+        'leaves the end followed', (tester) async {
+      final (chat, wire, index) = await looking(tester);
+      await tester.tapAt(tester.getCenter(find.byType(AnchoredScrollView)));
+      await frames(tester);
+      await arrive(tester, index);
+      expect(msg(100), findsNothing);
+      await more(tester, wire);
+      expect(msg(519).hitTestable(), findsOneWidget);
+      await end(tester, chat);
+    });
+
+    testWidgets('a chat replaced while a search match\'s page is read opens at '
+        'its end', (tester) async {
+      final (chat, _, index) = await looking(tester);
+      final (other, wire, _) = await _open(200);
+      // The shell still asks for the match as it hands the view the new chat.
+      await tester.pumpWidget(view(other, reveal: 'u100'));
+      await frames(tester);
+      wire.tail(200);
+      await frames(tester, 20);
+      await arrive(tester, index);
+      expect(msg(199).hitTestable(), findsOneWidget);
+      expect(fromEnd(tester), lessThan(1));
+      chat.dispose();
+      await end(tester, other);
+    });
+
+    testWidgets('a chat gone while ↑ reads is not asked for more', (
+      tester,
+    ) async {
+      final (chat, _, index) = await asked(tester);
+      index.hold = Completer<void>();
+      await tester.tap(arrow('Previous prompt'));
+      await frames(tester);
+      chat.dispose();
+      index.hold!.complete();
+      index.hold = null;
+      await frames(tester, 10);
+      expect(index.asked, ['open', 'before u250']);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 6));
     });
 
     testWidgets('a place kept on the second block of a message in an older '
