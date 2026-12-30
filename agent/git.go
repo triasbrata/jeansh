@@ -15,10 +15,19 @@ import (
 
 const maxGitDiff = 400000
 
-// runGit runs git in dir with the config that keeps names as they are.
-func runGit(dir string, args ...string) ([]byte, error) {
-	cmd := exec.Command("git", append([]string{"-c", "core.quotePath=false"}, args...)...)
+// gitCommand is git as this program runs it for itself, in dir: names kept as
+// they are, and core.fsmonitor off so that reading a working tree never starts
+// a `git fsmonitor--daemon`, which outlives its caller (#1178).
+func gitCommand(dir string, args ...string) *exec.Cmd {
+	cmd := exec.Command("git", append([]string{"-c", "core.quotePath=false",
+		"-c", "core.fsmonitor=false"}, args...)...)
 	cmd.Dir = dir
+	return cmd
+}
+
+// runGit runs gitCommand and returns what it printed.
+func runGit(dir string, args ...string) ([]byte, error) {
+	cmd := gitCommand(dir, args...)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	err := cmd.Run()
@@ -99,10 +108,9 @@ func cmdGitDiff(args []string) int {
 	if !ok {
 		return 1
 	}
-	cmd := exec.Command("git", "-c", "core.quotePath=false", "diff", "--no-color",
+	cmd := gitCommand(dir, "diff", "--no-color",
 		"--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/",
 		"HEAD", "--", *file)
-	cmd.Dir = dir
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	cmd.Run()

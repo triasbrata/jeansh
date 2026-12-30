@@ -7,6 +7,7 @@
 library;
 
 import '../agent/agent_git.dart';
+import '../git/git_repo.dart' show ownGit;
 import 'file_browser.dart';
 import 'grep_fallback.dart';
 import 'sftp_file_browser.dart' show SftpFileBrowser;
@@ -168,7 +169,7 @@ List<String>? parseProjectFiles(List<String> lines) {
 String projectStatusCommand(String folder) => _sh(
   r'cd -- "$1" 2>/dev/null || exit 0; '
   // Relative to the folder whatever the host's git config says.
-  r'git -c core.quotePath=false -c status.relativePaths=true status '
+  '$ownGit -c core.quotePath=false -c status.relativePaths=true status '
   r'--porcelain=v2 -uall -- . 2>/dev/null | head -n 5000',
   [folder],
 );

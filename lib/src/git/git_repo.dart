@@ -9,6 +9,13 @@ import '../telemetry/app_log.dart';
 /// at a time, as `CommandCapable.run` does.
 typedef GitRunner = Stream<String> Function(String command);
 
+/// git as Wren runs it for itself, on any host: `core.fsmonitor` off for the
+/// one command, so that reading a working tree never starts a
+/// `git fsmonitor--daemon`. That daemon outlives its caller and stays in the
+/// app's coalition on a Mac, which keeps a closed Wren in the Dock (#1178). The
+/// host's own config is not touched, and what the user types is not either.
+const ownGit = 'git -c core.fsmonitor=false';
+
 /// What git said when it would not do what was asked. Carries git's own words
 /// rather than a message of ours: "nothing to commit, working tree clean" and
 /// "Your branch is behind" are what the user needs to read.
@@ -137,7 +144,7 @@ class GitRepo {
     Duration? idle,
   }) async {
     final command =
-        '${remote ? _remoteEnv : ''}git --no-pager -C ${_quote(root)} '
+        '${remote ? _remoteEnv : ''}$ownGit --no-pager -C ${_quote(root)} '
         '${arguments.map(_quote).join(' ')} 2>&1; '
         'printf "\\n$_status%s\\n" "\$?"';
     var said = run(command);
@@ -707,7 +714,8 @@ class GitRepo {
     };
     final command =
         'cd ${_quote(root)} && for f in ${marks.keys.join(' ')}; do '
-        r'test -e "$(git rev-parse --git-path "$f")" && printf "%s\n" "$f"; '
+        'test -e "\$($ownGit rev-parse --git-path "\$f")" '
+        r'&& printf "%s\n" "$f"; '
         'done; true';
     final found = await run(command).toList();
     for (final line in found) {
@@ -851,12 +859,12 @@ class GitRepos extends ChangeNotifier {
     // inside double quotes, which the shell never looks into.
     final command =
         'printf "top %s\\n" "\$(cd $quoted 2>/dev/null && '
-        'git rev-parse --show-toplevel 2>/dev/null)"; '
-        '{ cd $quoted && git rev-parse --show-toplevel; '
+        '$ownGit rev-parse --show-toplevel 2>/dev/null)"; '
+        '{ cd $quoted && $ownGit rev-parse --show-toplevel; '
         'find $quoted -mindepth 2 -maxdepth 3 -name .git -prune '
         r'-exec dirname {} \; ; } 2>/dev/null | '
         r'while IFS= read -r root; do printf "%s\n" "$root"; '
-        r'git -C "$root" worktree list --porcelain </dev/null 2>/dev/null; '
+        '$ownGit -C "\$root" worktree list --porcelain </dev/null 2>/dev/null; '
         'done';
 
     // Each root, and the main checkout it is a worktree of, if it is one.
