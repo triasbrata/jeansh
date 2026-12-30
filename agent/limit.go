@@ -33,8 +33,8 @@ const (
 	limitDue = "[jeansh] the usage limit has reset. Go on where you stopped."
 	// limitTries is how often in a row it goes on with no turn finished.
 	limitTries = 3
-	// limitFar: a reset further off than this is not gone on with unasked,
-	// nor is one that was due longer ago than this when a relay takes it up.
+	// limitFar: a reset further off than this, or longer past than this, is
+	// not gone on with unasked.
 	limitFar = 24 * time.Hour
 	// limitAway between two looks is more than a tick: the machine slept.
 	limitAway = 10 * time.Second
@@ -262,9 +262,9 @@ func (s *server) dropLimitLocked(why string) {
 	s.limitSyncedLocked(why)
 }
 
-// loadLimit takes up what an earlier relay kept of this session. One that is
-// long overdue waits for the user; one overdue by less goes on after a new
-// random part, so that a user who started the agent to type can be first.
+// loadLimit takes up what an earlier relay kept of this session. An overdue one
+// goes on after a new random part, so that a user who started the agent to type
+// can be first (a day old, the tick holds it).
 func (s *server) loadLimit() {
 	var l heldLimit
 	b, err := readFileRetry(filepath.Join(s.dir, limitFile))
@@ -278,13 +278,14 @@ func (s *server) loadLimit() {
 	s.limit, s.limitSaved = l, string(b)
 	now := s.timeNow().UnixMilli()
 	s.limitLooked = now
-	switch late := now - l.Due; {
-	case !l.Waiting || l.Due == 0 || late < 0:
-	case late > limitFar.Milliseconds():
-		s.limit.Passed = true
-	default:
+	if l.Waiting && l.Due > 0 && l.Due <= now {
 		s.limit.Due = now + limitDelay().Milliseconds()
 	}
+}
+
+// limitStaleLocked: the reset is a day old by the wall clock.
+func (s *server) limitStaleLocked() bool {
+	return s.limit.Reset > 0 && s.timeNow().UnixMilli()-s.limit.Reset > limitFar.Milliseconds()
 }
 
 // limitTickLocked goes on when it is time. It returns what is to be written.
@@ -302,7 +303,9 @@ func (s *server) limitTickLocked() (write []byte) {
 		l.Due = now + limitDelay().Milliseconds()
 	}
 	due := l.Due > 0 && now >= l.Due
-	if due && s.limitOffLocked() {
+	// A day after the reset nothing goes unasked, whether a new relay found it
+	// on disk or this one slept past it.
+	if !l.ByHand && s.limitStaleLocked() || due && s.limitOffLocked() {
 		l.Passed = true
 	}
 	// Never into a turn that runs or past a question nobody has answered.
@@ -369,6 +372,10 @@ func (s *server) limitInput(c *client, action string) {
 		}
 		if s.limit.Waiting {
 			s.limit.Far, s.limit.Passed, s.limit.Asked = false, false, true
+			// Asked for a day after the reset: it goes, as with "now".
+			if s.limitStaleLocked() && s.limitStateLocked() == "waiting" {
+				s.limit.ByHand = true
+			}
 		}
 	case "now":
 		if !s.limit.Waiting || !s.limitFreeLocked() {

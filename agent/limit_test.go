@@ -435,10 +435,10 @@ func TestLimitLoadedLate(t *testing.T) {
 		after.dir, after.now = c.dir, c.now.Add(time.Hour+late)
 		after.loadLimit()
 		if late > limitFar {
-			after.is("passed")
 			if after.tick(0) || after.tick(time.Minute) {
 				t.Error("a day old, and sent unasked")
 			}
+			after.is("passed")
 			after.limitInput(nil, "on")
 			if !after.tick(0) {
 				t.Error("asked for, and not gone on")
@@ -484,6 +484,29 @@ func TestLimitAfterASleep(t *testing.T) {
 	}
 	if sent != 1 {
 		t.Errorf("sent %d times", sent)
+	}
+}
+
+// The relay lived through a sleep of days: as a day-old one read from disk, it
+// waits for the user, also when "continue when it resets" was said before.
+func TestLimitSleptForDays(t *testing.T) {
+	for _, asked := range []bool{false, true} {
+		c := newLimitClock(t)
+		if asked {
+			c.refuse(25 * time.Hour)
+			c.limitInput(nil, "on")
+		} else {
+			c.refuse(time.Hour)
+		}
+		c.tick(0)
+		if c.tick(4*24*time.Hour) || c.tick(2*time.Minute) {
+			t.Errorf("asked %v: sent days late, unasked", asked)
+		}
+		c.is("passed")
+		c.limitInput(nil, "on")
+		if !c.tick(time.Second) {
+			t.Errorf("asked %v: asked for again, and not gone on", asked)
+		}
 	}
 }
 

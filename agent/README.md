@@ -520,8 +520,9 @@ for the user; after three tries in a row with no finished turn it stops.
 A message that gets an answer, a Stop, and `stop` (closing the agent) drop it. So do, while
 the line is due or claude is waking for it, a Stop (also one pressed just before the refusal
 arrived) and the user's own message, which goes in its place. A machine that slept past the
-reset, and a relay that takes up an overdue `limit.json`, wait a new random part first; one
-overdue by more than 24 hours when it is taken up waits for the user.
+reset, and a relay that takes up an overdue `limit.json`, wait a new random part first. More
+than 24 hours after the reset nothing goes unasked, whether the relay was started again or
+the machine slept that long.
 
 To turn it off: `jeansh-agent limit --default off` for the host, or for one agent the input
 line below. In `~/.config/jeansh/agent.json` the key is `continue_after_limit`: no file, no
@@ -536,7 +537,7 @@ is a file that cannot be read or parsed.
   `reset` unix ms) while it will go on by itself (`at` can move, and lies in the past while
   claude wakes); `{"relay":"limit","state":"held",
   "why":"off"|"passed"|"far"|"no_reset"|"tries","reset":…}` while it will not (`passed`: it
-  reset while off, or was due over 24 hours before this relay took it up); and
+  reset while off, or over 24 hours ago); and
   `{"relay":"limit","state":"none","why":"continued"|"answered"|"stopped"|"session"}` when
   nothing is cut off any more (`answered`: also the user's own message getting there first).
   Logged on change, and a banner on attach.
