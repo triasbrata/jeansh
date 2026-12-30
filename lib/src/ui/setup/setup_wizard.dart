@@ -171,7 +171,7 @@ class _SetupWizardState extends State<SetupWizard> {
   }
 
   /// What the import brought becomes the answers, so finishing keeps it.
-  Future<void> _import() async {
+  Future<void> _import(BuildContext context) async {
     String showing() => jsonEncode(profileStore.active.toJson());
     final before = showing();
     final keys = await showJeanshImport(context);
@@ -564,12 +564,15 @@ class _SetupWizardState extends State<SetupWizard> {
     if (_jeansh) ...[
       _own(
         4,
-        TuiOpenRow(
-          icon: Icons.file_download_outlined,
-          title: 'Import from Jeansh',
-          detail: 'It is on this Mac: bring its machines and settings',
-          logName: 'Setup import',
-          onTap: _import,
+        // Its own context, so the dialogs take the colours picked here.
+        Builder(
+          builder: (context) => TuiOpenRow(
+            icon: Icons.file_download_outlined,
+            title: 'Import from Jeansh',
+            detail: 'Bring its machines and settings',
+            logName: 'Setup import',
+            onTap: () => _import(context),
+          ),
         ),
       ),
       const SizedBox(height: 16),

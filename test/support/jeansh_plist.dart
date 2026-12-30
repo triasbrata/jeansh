@@ -10,7 +10,8 @@ import 'package:sshbox/src/sync/sync_local.dart';
 
 /// [values] as the XML `defaults export` prints.
 String plistXml(Map<String, Object> values) {
-  String text(Object v) => const HtmlEscape(HtmlEscapeMode.element).convert('$v');
+  String text(Object v) =>
+      const HtmlEscape(HtmlEscapeMode.element).convert('$v');
   String value(Object v) => switch (v) {
     final bool b => b ? '<true/>' : '<false/>',
     final int i => '<integer>$i</integer>',
@@ -51,20 +52,26 @@ Map<String, Object?> machine(
   ).toJson(),
 };
 
-Map<String, Object?> database(String id, String hostId, {String kind = 'postgres'}) =>
-    {
-      'id': id,
-      'kind': kind,
-      'hostId': hostId,
-      'name': id,
-      'address': 'localhost',
-      'port': 5432,
-      'user': 'app',
-      'database': 'shop',
-    };
+Map<String, Object?> database(
+  String id,
+  String hostId, {
+  String kind = 'postgres',
+}) => {
+  'id': id,
+  'kind': kind,
+  'hostId': hostId,
+  'name': id,
+  'address': 'localhost',
+  'port': 5432,
+  'user': 'app',
+  'database': 'shop',
+};
 
-Map<String, Object?> profile(String id, String name, [String colour = 'rose']) =>
-    {'id': id, 'name': name, 'colour': colour};
+Map<String, Object?> profile(
+  String id,
+  String name, [
+  String colour = 'rose',
+]) => {'id': id, 'name': name, 'colour': colour};
 
 /// Every kind: two profiles, three machines (one behind a jump host), two
 /// databases, a saved query for each, appearance and shortcuts.

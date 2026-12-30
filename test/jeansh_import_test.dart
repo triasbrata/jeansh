@@ -23,8 +23,7 @@ Future<ImportResult> _import(
   MemoryPrefs here, {
   Map<String, Object>? from,
   Set<ImportKind> picked = _all,
-}) async =>
-    importJeansh(await _read(from ?? jeanshValues()), picked, here);
+}) async => importJeansh(await _read(from ?? jeanshValues()), picked, here);
 
 List<dynamic> _profileList(MemoryPrefs prefs) =>
     (jsonDecode(prefs.values[_profiles] as String) as Map)['profiles'] as List;
@@ -135,19 +134,22 @@ void main() {
     expect(result.added[ImportKind.profiles], 2);
   });
 
-  test('a database brings its machine, the jump host and the profile', () async {
-    final here = MemoryPrefs();
+  test(
+    'a database brings its machine, the jump host and the profile',
+    () async {
+      final here = MemoryPrefs();
 
-    final result = await _import(here, picked: {ImportKind.databases});
+      final result = await _import(here, picked: {ImportKind.databases});
 
-    expect(here.ids(_hosts), ['gate', 'inner', 'plain']);
-    expect(_profileList(here).map((p) => p['id']), ['personal', 'p1']);
-    expect(_profileList(here).first['name'], 'Personal');
-    expect(result.brought[ImportKind.machines], 3);
-    expect(result.brought[ImportKind.profiles], 1);
-    expect(here.values.containsKey('sshbox.theme.mode'), isFalse);
-    expect(here.values.containsKey('sshbox.db.favorites'), isFalse);
-  });
+      expect(here.ids(_hosts), ['gate', 'inner', 'plain']);
+      expect(_profileList(here).map((p) => p['id']), ['personal', 'p1']);
+      expect(_profileList(here).first['name'], 'Personal');
+      expect(result.brought[ImportKind.machines], 3);
+      expect(result.brought[ImportKind.profiles], 1);
+      expect(here.values.containsKey('sshbox.theme.mode'), isFalse);
+      expect(here.values.containsKey('sshbox.db.favorites'), isFalse);
+    },
+  );
 
   test('a saved query brings its database and machine', () async {
     final here = MemoryPrefs();
@@ -268,7 +270,8 @@ void main() {
 
     await _import(here);
 
-    final note = (jsonDecode(here.values[movedKey] as String) as Map)['h:plain'];
+    final note =
+        (jsonDecode(here.values[movedKey] as String) as Map)['h:plain'];
     expect((note['new'] as Map)['host'], 'box.example');
   });
 
@@ -327,21 +330,17 @@ void main() {
       expect(await JeanshSettings.onThisMac(), isNull);
     });
 
-    test(
-      'a binary plist is read through plutil',
-      () async {
-        addTearDown(() => jeanshSource = const JeanshSource());
-        jeanshSource = const MacJeanshSource();
-        final path = file(plistBytes(jeanshValues()));
-        Process.runSync('/usr/bin/plutil', ['-convert', 'binary1', path]);
-        expect(File(path).readAsBytesSync().take(6), utf8.encode('bplist'));
+    test('a binary plist is read through plutil', () async {
+      addTearDown(() => jeanshSource = const JeanshSource());
+      jeanshSource = const MacJeanshSource();
+      final path = file(plistBytes(jeanshValues()));
+      Process.runSync('/usr/bin/plutil', ['-convert', 'binary1', path]);
+      expect(File(path).readAsBytesSync().take(6), utf8.encode('bplist'));
 
-        final from = await JeanshSettings.fromFile(path);
+      final from = await JeanshSettings.fromFile(path);
 
-        expect(from.count(ImportKind.machines), 3);
-        expect(from.count(ImportKind.queries), 2);
-      },
-      skip: Platform.isMacOS ? false : 'plutil is a Mac\'s',
-    );
+      expect(from.count(ImportKind.machines), 3);
+      expect(from.count(ImportKind.queries), 2);
+    }, skip: Platform.isMacOS ? false : 'plutil is a Mac\'s');
   });
 }

@@ -3,7 +3,6 @@
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -76,19 +75,23 @@ Future<SharedPreferences> _settings(
 );
 
 void main() {
-  testWidgets('a Mac has the Settings row, Linux has not', (tester) async {
-    await _settings(tester);
+  testWidgets(
+    'a Mac has the Settings row, Linux has not',
+    (tester) async {
+      await _settings(tester);
 
-    expect(
-      _row,
-      defaultTargetPlatform == TargetPlatform.macOS
-          ? findsOneWidget
-          : findsNothing,
-    );
-  }, variant: const TargetPlatformVariant({
-    TargetPlatform.macOS,
-    TargetPlatform.linux,
-  }));
+      expect(
+        _row,
+        defaultTargetPlatform == TargetPlatform.macOS
+            ? findsOneWidget
+            : findsNothing,
+      );
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+    }),
+  );
 
   testWidgets('this Mac is offered only where Jeansh is there', (tester) async {
     await _settings(tester);
@@ -109,12 +112,15 @@ void main() {
     expect(find.text('Machines · 3'), findsOneWidget);
     expect(find.text('Databases · 2'), findsOneWidget);
     expect(find.text('Favorite queries · 2'), findsOneWidget);
-    expect(find.text('Appearance · 3 · replaces the ones here'), findsOneWidget);
+    expect(
+      find.text('Appearance · 3 · replaces the ones here'),
+      findsOneWidget,
+    );
     expect(find.text('Shortcuts · 2 · replaces the ones here'), findsOneWidget);
     expect(
-      tester.widgetList<TuiCheckbox>(find.byType(TuiCheckbox)).map(
-        (box) => box.value,
-      ),
+      tester
+          .widgetList<TuiCheckbox>(find.byType(TuiCheckbox))
+          .map((box) => box.value),
       everyElement(isTrue),
     );
     await _press(tester, find.text('Appearance · 3 · replaces the ones here'));
@@ -139,11 +145,12 @@ void main() {
     expect(profileStore.profiles.map((p) => p.name), ['Mine', 'Work']);
   }, variant: _mac);
 
-  testWidgets('a file that is not one is refused in a sentence', (tester) async {
+  testWidgets('a file that is not one is refused in a sentence', (
+    tester,
+  ) async {
     final temp = Directory.systemTemp.createTempSync('jeansh');
     addTearDown(() => temp.deleteSync(recursive: true));
-    final file = File('${temp.path}/x.plist')
-      ..writeAsStringSync('not a plist');
+    final file = File('${temp.path}/x.plist')..writeAsStringSync('not a plist');
     final prefs = await _settings(tester, path: file.path);
     await _press(tester, _row);
     await _press(tester, _aFile);
