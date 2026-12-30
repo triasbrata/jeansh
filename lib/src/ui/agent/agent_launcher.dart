@@ -1,7 +1,5 @@
 import 'dart:async';
-import 'dart:io';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderEditable;
@@ -16,9 +14,10 @@ import '../../agent/agent_search.dart';
 import '../../agent/command_check.dart';
 import '../../agent/workspace.dart';
 import '../../chat/claude_chat.dart' show ClaudeChat;
-import '../../chat/claude_models.dart'
-    show hostModelCatalog, lastModelCatalog;
+import '../../chat/claude_models.dart' show hostModelCatalog, lastModelCatalog;
 import '../../chat/slash_commands.dart';
+import '../../files/file_browser.dart';
+import '../../files/transfers.dart';
 import '../../session/duplicate_command.dart' show hasControl;
 import '../composer_chips.dart'
     show
@@ -29,18 +28,18 @@ import '../composer_chips.dart'
         modeColour,
         modeIcon,
         showComposerMenu;
-import '../attach_gate.dart';
 import '../dictation_ui.dart';
 import '../model_menu.dart';
 import '../slash_command_menu.dart';
+import '../terminal_paste.dart' show clipboardImage;
 import '../termul/tui_on_colour.dart';
 import '../toast.dart';
 import '../tui.dart';
 import 'agent_composer.dart';
 import 'agent_composer_extras.dart';
 import 'agent_defaults.dart';
-import 'attachment_preview.dart';
 import 'agent_tab_view.dart' show agentPickOverride;
+import 'message_attach.dart';
 
 /// Commands that act on a session, which a new agent does not have yet.
 const _needsSession = {
@@ -143,7 +142,8 @@ class LauncherAgent {
 /// [machine] names the window's host, [current] the agent on show, which is
 /// not the row picked to begin with. [loadCommands] and [loadFiles] read a
 /// folder's slash commands and files on the host, for `/` and `@` in the new
-/// agent's box; null, and the box has neither.
+/// agent's box; null, and the box has neither. [files] is where a file
+/// attached to the first message goes up to, and [run] runs a command there.
 Future<LauncherChoice?> showAgentLauncher(
   BuildContext context, {
   required List<AgentProject> projects,
@@ -161,6 +161,10 @@ Future<LauncherChoice?> showAgentLauncher(
   Future<List<SlashCommand>> Function(String cwd)? loadCommands,
   Future<ProjectFiles> Function(String cwd)? loadFiles,
   Future<bool> Function(String word, String folder)? isCommand,
+  FileBrowser? files,
+  Future<String> Function(String command)? run,
+  @visibleForTesting
+  Future<({String path, String name})?> Function()? clipboardPicture,
 }) => showDialog<LauncherChoice>(
   context: context,
   barrierColor: TermulThemeData.of(context).palette.text
@@ -181,6 +185,9 @@ Future<LauncherChoice?> showAgentLauncher(
     loadCommands: loadCommands,
     loadFiles: loadFiles,
     isCommand: isCommand,
+    files: files,
+    run: run,
+    clipboardPicture: clipboardPicture,
   ),
 );
 
@@ -204,6 +211,7 @@ Future<LauncherChoice?> showHostLauncher(
   String machine = '',
   String host = '',
   (String ws, String tab)? current,
+  FileBrowser? files,
 }) async {
   final used = [for (final r in await recent.load()) '${r.ws}/${r.tab}'];
   int rank(LauncherAgent a) {
@@ -249,6 +257,8 @@ Future<LauncherChoice?> showHostLauncher(
       machine: machine,
       host: host,
       current: current,
+      files: files,
+      run: run,
       loadSessions: () async => [
         for (final g in await cli.importList())
           for (final s in g.sessions)
@@ -301,8 +311,16 @@ class AgentLauncher extends StatefulWidget {
     this.loadCommands,
     this.loadFiles,
     this.isCommand,
+    this.files,
+    this.run,
+    this.clipboardPicture,
   });
 
+  final FileBrowser? files;
+  final Future<String> Function(String command)? run;
+
+  /// Where a paste looks for a picture; the system's clipboard where null.
+  final Future<({String path, String name})?> Function()? clipboardPicture;
   final Future<bool> Function(String word, String folder)? isCommand;
   final Future<List<SlashCommand>> Function(String cwd)? loadCommands;
   final Future<ProjectFiles> Function(String cwd)? loadFiles;
@@ -327,7 +345,8 @@ class AgentLauncher extends StatefulWidget {
   State<AgentLauncher> createState() => _AgentLauncherState();
 }
 
-class _AgentLauncherState extends State<AgentLauncher> {
+class _AgentLauncherState extends State<AgentLauncher>
+    with MessageAttach<AgentLauncher> {
   final _text = TextEditingController();
 
   /// A node for each field: one shared by both kept the focus across the swap,
@@ -400,14 +419,8 @@ class _AgentLauncherState extends State<AgentLauncher> {
   /// not open the composer again until it changes.
   String? _backFrom;
 
-  /// The pictures of the first message, and a tick for their list.
-  final _images = <ComposerAttachment>[];
-  final _attachTick = ValueNotifier(0);
-
-  /// The pictures a send waits for.
-  late final _gate = AttachGate(() {
-    if (mounted) setState(() {});
-  });
+  /// Something is attached: what is written is a message, not a search.
+  bool _carried = false;
 
   /// Each folder's commands and files, once asked for.
   final _commands = <String, AsyncSnapshot<List<SlashCommand>>>{};
@@ -426,6 +439,47 @@ class _AgentLauncherState extends State<AgentLauncher> {
   String? _model;
   ({String? level})? _effort;
   String? _permission;
+
+  @override
+  TextEditingController get attachText => _text;
+  @override
+  FileBrowser? get attachFiles => widget.files;
+  @override
+  Future<String> Function(String command)? get attachRun => widget.run;
+  @override
+  String get attachHost => widget.machine;
+  @override
+  String get attachProject => _chosen.path;
+  @override
+  String? get attachBlocked => widget.projects.isEmpty
+      ? 'Nothing can be attached: there is no project to put it in.'
+      : _sessionsOnly
+      ? 'A session takes no attachments. Turn off Sessions to start an agent.'
+      : null;
+  @override
+  Future<List<({String path, String name})>> Function()? get attachPicker =>
+      agentPickOverride;
+  @override
+  Future<({String path, String name})?> Function() get attachClipboard =>
+      widget.clipboardPicture ?? clipboardImage;
+
+  /// The first attachment takes the words on to the composer; without the
+  /// last one they are a search again.
+  @override
+  void attachmentsChanged({bool added = false}) {
+    final had = _carried;
+    _carried = attached.isNotEmpty;
+    if (_writing) return;
+    if (added) return _write(keepCaret: true);
+    if (!had || _carried) return;
+    _backFrom = _typed;
+    widget.search.query(_text.text);
+    _wantCheck();
+    setState(() {
+      _hand = null;
+      _settle();
+    });
+  }
 
   @override
   void initState() {
@@ -448,6 +502,13 @@ class _AgentLauncherState extends State<AgentLauncher> {
 
   @override
   void dispose() {
+    // What still goes up goes with the panel. Not now: the window's transfer
+    // bar listens, and the tree is locked.
+    final going = [
+      for (final a in attached)
+        if (a.uploading) ?a.transfer,
+    ];
+    scheduleMicrotask(() => going.forEach(transfers.cancel));
     widget.search.removeListener(_changed);
     _holdTimer?.cancel();
     _checkTimer?.cancel();
@@ -456,7 +517,6 @@ class _AgentLauncherState extends State<AgentLauncher> {
     _text.dispose();
     _listFocus.dispose();
     _writeFocus.dispose();
-    _attachTick.dispose();
     super.dispose();
   }
 
@@ -510,7 +570,9 @@ class _AgentLauncherState extends State<AgentLauncher> {
   void _onTyped(String v) {
     if (v.trim() != _backFrom) _backFrom = null;
     // The same words searched again would empty the list for a moment.
-    if (v.trim() != widget.search.state.query) widget.search.query(v);
+    if (!_carried && v.trim() != widget.search.state.query) {
+      widget.search.query(v);
+    }
     _wantCheck();
     setState(() {
       _hand = null;
@@ -520,10 +582,12 @@ class _AgentLauncherState extends State<AgentLauncher> {
   }
 
   bool get _loading =>
-      _sessions == null || (!_sessionsOnly && widget.search.state.searching);
+      !_carried &&
+      (_sessions == null || (!_sessionsOnly && widget.search.state.searching));
 
   /// Tells a screen reader that a search started, and what it found, once each.
   void _announce() {
+    if (_carried) return;
     final on = _typed.isNotEmpty && _loading;
     if (on == _heard) return;
     _heard = on;
@@ -548,7 +612,10 @@ class _AgentLauncherState extends State<AgentLauncher> {
 
   /// What a new terminal would run: the words typed, where they are one line.
   String? get _command {
-    if (!widget.openers || _sessionsOnly || widget.isCommand == null) {
+    if (_carried ||
+        !widget.openers ||
+        _sessionsOnly ||
+        widget.isCommand == null) {
       return null;
     }
     final q = _typed;
@@ -668,6 +735,8 @@ class _AgentLauncherState extends State<AgentLauncher> {
     final q = _typed;
     final items = <_Item>[];
     final matches = <_Item>[];
+    // With something attached no other row can be run, and lose it.
+    if (_carried) return [_newFrom(q)];
     if (!_sessionsOnly) {
       final openers = [
         if (widget.openers) ...[
@@ -780,17 +849,21 @@ class _AgentLauncherState extends State<AgentLauncher> {
           LaunchTerminal(_terminalProject, command: command),
           code: true,
         ),
-      if (!_sessionsOnly)
-        _Item(
-          'new',
-          Icons.add,
-          'New agent · ${q.replaceAll(RegExp(r'\s+'), ' ')}',
-          _newAgentSays,
-          'Write prompt',
-          null,
-        ),
+      if (!_sessionsOnly) _newFrom(q),
     ];
   }
+
+  /// The New agent row, naming what is written.
+  _Item _newFrom(String q) => _Item(
+    'new',
+    Icons.add,
+    q.isEmpty
+        ? 'New agent'
+        : 'New agent · ${q.replaceAll(RegExp(r'\s+'), ' ')}',
+    _newAgentSays,
+    'Write prompt',
+    null,
+  );
 
   /// [matches] in the order they first showed for the words typed: what comes
   /// later goes below, so that no row moves from under the hand.
@@ -825,6 +898,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
   ];
 
   void _pickProject(String id, {required bool terminal}) {
+    final moved = !terminal && id != _projectId;
     setState(() {
       if (!terminal) {
         _project = id;
@@ -836,6 +910,8 @@ class _AgentLauncherState extends State<AgentLauncher> {
     });
     // A path typed is looked for from the terminal's folder.
     if (terminal) _wantCheck();
+    // What went up into the other project's folder goes up into this one's.
+    if (moved) reattachFiles();
     _focus.requestFocus();
   }
 
@@ -1017,7 +1093,24 @@ class _AgentLauncherState extends State<AgentLauncher> {
   void _run(_Item item) {
     final c = item.choice;
     if (c == null) return _write();
+    // Something is on its way in: no other row is to be run over it.
+    if (attachGate.busy) return;
     Navigator.pop(context, c);
+  }
+
+  /// Escape on the list, or a tap outside it: closes, but asks before what is
+  /// attached is dropped with it.
+  Future<void> _leave() async {
+    if (attached.isEmpty) return Navigator.pop(context);
+    final drop = await showTuiConfirmDialog(
+      context,
+      title: 'Drop the attachments?',
+      message:
+          'Closing this drops what is attached to the new agent’s message.',
+      confirmLabel: 'Drop',
+      cancelDefault: true,
+    );
+    if (drop && mounted) Navigator.pop(context);
   }
 
   /// Nothing to switch to or import for what is written, and the search has
@@ -1025,7 +1118,9 @@ class _AgentLauncherState extends State<AgentLauncher> {
   void _maybeWrite() {
     final q = _typed;
     final s = widget.search.state;
-    if (_writing || _sessionsOnly || q.isEmpty || q == _backFrom) return;
+    if (_writing || _sessionsOnly || _carried || q.isEmpty || q == _backFrom) {
+      return;
+    }
     if (_sessions == null || s.searching || s.query != q || s.error != null) {
       return;
     }
@@ -1039,14 +1134,14 @@ class _AgentLauncherState extends State<AgentLauncher> {
     _opened = Timer(_grace, () {});
   }
 
-  void _write() {
+  void _write({bool keepCaret = false}) {
     setState(() => _writing = true);
     _onText();
-    _refocus();
+    _refocus(keepCaret: keepCaret);
   }
 
   void _back() {
-    _gate.cancel();
+    attachGate.cancel();
     _opened?.cancel();
     setState(() {
       _writing = false;
@@ -1054,7 +1149,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
       _hand = null;
       _mention = null;
     });
-    widget.search.query(_text.text);
+    if (!_carried) widget.search.query(_text.text);
     // The first word may have changed in the composer.
     _wantCheck();
     setState(_settle);
@@ -1062,12 +1157,19 @@ class _AgentLauncherState extends State<AgentLauncher> {
   }
 
   /// The list's field and the composer's are two: the one on show takes the
-  /// focus once it is there, the caret after what is written.
-  void _refocus() {
+  /// focus once it is there, the caret after what is written, or where it was
+  /// with [keepCaret].
+  void _refocus({bool keepCaret = false}) {
+    // Counted from the end, which what is put in at the caret leaves as it is.
+    final after = keepCaret && _text.selection.isValid
+        ? _text.text.length - _text.selection.extentOffset
+        : 0;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _focus.requestFocus();
-      _text.selection = TextSelection.collapsed(offset: _text.text.length);
+      _text.selection = TextSelection.collapsed(
+        offset: (_text.text.length - after).clamp(0, _text.text.length),
+      );
     });
   }
 
@@ -1079,25 +1181,32 @@ class _AgentLauncherState extends State<AgentLauncher> {
 
   /// A bare `/` is a command not yet chosen, not a message.
   bool get _sendable =>
-      _images.isNotEmpty || _gate.busy || (_typed.isNotEmpty && _typed != '/');
+      attached.isNotEmpty ||
+      attachGate.busy ||
+      (_typed.isNotEmpty && _typed != '/');
 
   void _send() {
     if (_dictation.busy) return;
-    // A picture still being read goes in this message too.
-    if (_gate.busy) {
+    // What is still being read or uploaded goes in this message too.
+    if (attachGate.busy) {
       unawaited(
-        _gate.sendAfter(() {
+        attachGate.sendAfter(() {
           if (mounted) _send();
         }),
       );
       return;
     }
-    if (_images.any((a) => a.error != null)) {
-      return _refuse('Not sent: remove the attachment that failed first.');
+    if (attached.any((a) => a.error != null)) {
+      return refuseAttach('Not sent: remove the attachment that failed first.');
     }
     if (!_sendable) return;
+    // In the order of their tokens in the text, which is how they are named.
+    final images = [
+      for (final a in [...attached]..sort((x, y) => x.number - y.number))
+        ?a.image,
+    ];
     final command = SlashCommand.named(_typed);
-    if (_images.isEmpty &&
+    if (images.isEmpty &&
         command != null &&
         SlashCommand.opensDialog(command)) {
       showToast(
@@ -1119,7 +1228,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
           _modelAlias,
           _effortLevel,
         ),
-        images: [for (final a in _images) a.image!],
+        images: images,
       ),
     );
   }
@@ -1175,9 +1284,11 @@ class _AgentLauncherState extends State<AgentLauncher> {
     ]);
   }
 
-  /// Follows the `@` being typed in the composer.
+  /// Follows the `@` being typed in the composer, and what is attached by
+  /// its name in the words.
   void _onText() {
     _down = 0;
+    syncAttachTokens();
     if (!_writing || widget.loadFiles == null) return;
     final sel = _text.selection;
     final at = sel.isValid && sel.isCollapsed
@@ -1230,10 +1341,10 @@ class _AgentLauncherState extends State<AgentLauncher> {
         if (MediaQuery.sizeOf(context).width < composerSheetBelow)
           const TuiMenuHeader('Add to message', caps: false),
         const TuiMenuItem(
-          key: ValueKey('attach-photo'),
-          value: 'photo',
-          label: 'Photo…',
-          leading: Icon(Icons.image_outlined),
+          key: ValueKey('attach-file'),
+          value: 'file',
+          label: 'Photo or file…',
+          leading: Icon(Icons.attach_file),
         ),
         if (widget.loadFiles != null)
           const TuiMenuItem(
@@ -1245,82 +1356,12 @@ class _AgentLauncherState extends State<AgentLauncher> {
       ],
     );
     if (!mounted) return;
-    if (picked == 'photo') await _pickImages();
+    if (picked == 'file') {
+      await pickAttachments();
+      if (mounted) _refocus(keepCaret: true);
+    }
     if (picked == 'mention') _startMention();
   }
-
-  Future<void> _pickImages() async {
-    final custom = agentPickOverride;
-    final picked = custom != null
-        ? await custom()
-        : [
-            for (final f in await FilePicker.pickFiles(type: FileType.image))
-              if (f.path case final path?) (path: path, name: f.name),
-          ];
-    // Held once picked: a picker that never answers must not hold Send.
-    await _gate.hold(() async {
-      for (final file in picked) {
-        try {
-          final bytes = await File(file.path).readAsBytes();
-          final image = await prepareImage(bytes, file.name);
-          if (!mounted) return;
-          setState(() => _images.add(ComposerAttachment.picture(image)));
-          _attachTick.value++;
-        } on AttachException catch (error) {
-          _refuse(error.message, name: file.name);
-        } on FileSystemException catch (error) {
-          _refuse(
-            '${file.name} could not be read: ${error.message}',
-            name: file.name,
-          );
-        }
-      }
-    });
-    _refocus();
-  }
-
-  /// Says why; under a waiting send [name] stays as a chip saying so, and
-  /// the send does not go.
-  void _refuse(String why, {String name = 'Attachment'}) {
-    if (!mounted) return;
-    if (_gate.fail()) {
-      var label = name;
-      for (var i = 2; _images.any((a) => a.name == label); i++) {
-        label = '$name ($i)';
-      }
-      setState(() => _images.add(ComposerAttachment.failed(label, why)));
-      _attachTick.value++;
-    }
-    showToast(context, why, type: TuiToastType.warning);
-  }
-
-  List<AttachItem> _imageItems() => [
-    for (final a in _images)
-      AttachItem(
-        name: a.name,
-        subtitle: a.error ?? humanSize(a.size),
-        failed: a.error != null,
-        thumb: a.image?.bytes,
-        onOpen: () {
-          // One that failed has nothing to show.
-          if (a.error != null) return;
-          unawaited(
-            showAttachmentPreview(
-              context,
-              AttachmentSource(
-                name: a.name,
-                size: a.size,
-                imageBytes: a.image?.bytes,
-              ),
-            ),
-          );
-        },
-        onRemove: () {
-          setState(() => _images.remove(a));
-          _attachTick.value++;
-        },
-      ),
-  ];
 
   @override
   Widget build(BuildContext context) {
@@ -1332,12 +1373,15 @@ class _AgentLauncherState extends State<AgentLauncher> {
           _writing ? _composer(context, narrow) : _palette(context),
     );
     // Back, and a tap outside, leave the composer before they close the panel.
-    final guarded = PopScope(
-      canPop: !_writing,
-      onPopInvokedWithResult: (popped, _) {
-        if (!popped) _back();
-      },
-      child: body,
+    final guarded = attachDropTarget(
+      PopScope(
+        canPop: !_writing && attached.isEmpty,
+        onPopInvokedWithResult: (popped, _) {
+          if (popped) return;
+          _writing ? _back() : unawaited(_leave());
+        },
+        child: body,
+      ),
     );
     if (narrow) {
       return Dialog.fullscreen(
@@ -1388,7 +1432,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
         _Finished(() => _composing, meta: true): _newAgent,
         _Finished(() => _composing, control: true): _newAgent,
         const SingleActivator(LogicalKeyboardKey.escape): () =>
-            _escape(() => Navigator.pop(context)),
+            _escape(() => unawaited(_leave())),
       },
       child: LayoutBuilder(
         builder: (context, box) {
@@ -1396,9 +1440,12 @@ class _AgentLauncherState extends State<AgentLauncher> {
           // pinned ones; in a window too short even so, those scroll in it.
           final scale = MediaQuery.textScalerOf(context);
           final line = scale.scale(TermulInputs.text(p).fontSize!) * 1.3;
-          final rows = 2 + items.where(_pinned).length;
+          final rows = _carried ? 1 : 2 + items.where(_pinned).length;
           final spare =
-              box.maxHeight - _besides - rows * scale.scale(_rowHeight);
+              box.maxHeight -
+              _besides -
+              (_carried ? _stripHeight : 0) -
+              rows * scale.scale(_rowHeight);
           final pin = spare >= line;
           // Never one line: a field of one line joins the lines of a paste into
           // one, which a terminal would then run.
@@ -1413,26 +1460,28 @@ class _AgentLauncherState extends State<AgentLauncher> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Expanded(
-                      child: TuiInput(
-                        key: const ValueKey('launcher-field'),
-                        framed: false,
-                        prompt: '',
-                        hint:
-                            _listeningHint ??
-                            'Start a new agent or find a session…',
-                        leading: Icon(
-                          _typed.isEmpty || _sessionsOnly
-                              ? Icons.search
-                              : Icons.add,
-                          size: 20,
+                      child: attachPaste(
+                        TuiInput(
+                          key: const ValueKey('launcher-field'),
+                          framed: false,
+                          prompt: '',
+                          hint:
+                              _listeningHint ??
+                              'Start a new agent or find a session…',
+                          leading: Icon(
+                            (_typed.isEmpty && !_carried) || _sessionsOnly
+                                ? Icons.search
+                                : Icons.add,
+                            size: 20,
+                          ),
+                          controller: _text,
+                          focusNode: _focus,
+                          autofocus: true,
+                          maxLines: lines,
+                          keyboardType: TextInputType.text,
+                          textInputAction: TextInputAction.done,
+                          onChanged: _onTyped,
                         ),
-                        controller: _text,
-                        focusNode: _focus,
-                        autofocus: true,
-                        maxLines: lines,
-                        keyboardType: TextInputType.text,
-                        textInputAction: TextInputAction.done,
-                        onChanged: _onTyped,
                       ),
                     ),
                     // Its own place, kept while the row picked has no choice:
@@ -1455,6 +1504,13 @@ class _AgentLauncherState extends State<AgentLauncher> {
                   ],
                 ),
               ),
+              if (_carried)
+                AttachStrip(
+                  items: attachItems,
+                  changes: attachTick,
+                  tiles: true,
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                ),
               // On a phone the bar stays at the foot, over the keyboard.
               if (narrow)
                 Expanded(child: _list(context, items, at, pin: pin))
@@ -1486,6 +1542,9 @@ class _AgentLauncherState extends State<AgentLauncher> {
   /// the box's padding and the bar.
   static const _rowHeight = 56.0;
   static const _besides = 80.0;
+
+  /// The tiles of what is attached, under the box.
+  static const _stripHeight = 88.0;
 
   Widget _mentionList() {
     final read = _files[_cwd];
@@ -1603,8 +1662,8 @@ class _AgentLauncherState extends State<AgentLauncher> {
                             ],
                           ),
                           attachments: AttachStrip(
-                            items: _imageItems,
-                            changes: _attachTick,
+                            items: attachItems,
+                            changes: attachTick,
                             tiles: true,
                             padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
                           ),
@@ -1613,25 +1672,28 @@ class _AgentLauncherState extends State<AgentLauncher> {
                             canRequestFocus: false,
                             skipTraversal: true,
                             onKeyEvent: _onMentionKey,
-                            child: TuiInput(
-                              key: const ValueKey('launcher-field'),
-                              framed: false,
-                              prompt: '',
-                              hint: _listeningHint ?? 'Message the new agent…',
-                              controller: _text,
-                              focusNode: _focus,
-                              autofocus: true,
-                              minLines: 2,
-                              maxLines: 8,
-                              // A phone's Return is a new line.
-                              textInputAction: narrow
-                                  ? TextInputAction.newline
-                                  : TextInputAction.send,
-                              // Focused again within the call, the field
-                              // keeps the on-screen keyboard it was to close.
-                              onSubmitted: (_) => _opened?.isActive ?? false
-                                  ? _focus.requestFocus()
-                                  : _send(),
+                            child: attachPaste(
+                              TuiInput(
+                                key: const ValueKey('launcher-field'),
+                                framed: false,
+                                prompt: '',
+                                hint:
+                                    _listeningHint ?? 'Message the new agent…',
+                                controller: _text,
+                                focusNode: _focus,
+                                autofocus: true,
+                                minLines: 2,
+                                maxLines: 8,
+                                // A phone's Return is a new line.
+                                textInputAction: narrow
+                                    ? TextInputAction.newline
+                                    : TextInputAction.send,
+                                // Focused again within the call, the field
+                                // keeps the on-screen keyboard it was to close.
+                                onSubmitted: (_) => _opened?.isActive ?? false
+                                    ? _focus.requestFocus()
+                                    : _send(),
+                              ),
                             ),
                           ),
                           lead: [
@@ -1661,10 +1723,14 @@ class _AgentLauncherState extends State<AgentLauncher> {
                               builder: (context, _) => TuiButton(
                                 key: const ValueKey('launcher-send'),
                                 // While it waits it says so in words.
-                                label: _gate.waiting ? 'Attaching…' : 'Send',
+                                label: attachGate.waiting
+                                    ? 'Attaching…'
+                                    : 'Send',
                                 logName: 'Launcher send',
-                                icon: _gate.waiting ? null : Icons.arrow_upward,
-                                leading: _gate.waiting
+                                icon: attachGate.waiting
+                                    ? null
+                                    : Icons.arrow_upward,
+                                leading: attachGate.waiting
                                     ? const TuiSpinner(size: 10)
                                     : null,
                                 variant: _sendable && !_dictation.busy
@@ -1835,21 +1901,22 @@ class _AgentLauncherState extends State<AgentLauncher> {
                       onTap: () =>
                           Navigator.pop(context, const LaunchImportSeveral()),
                     ),
-                  _Chip<String>(
-                    keyName: 'sessions',
-                    key: const ValueKey('launcher-filter-sessions'),
-                    icon: Icons.history,
-                    label: 'Sessions',
-                    overridden: _sessionsOnly,
-                    onTap: () {
-                      setState(() {
-                        _sessionsOnly = !_sessionsOnly;
-                        _hand = null;
-                        _settle();
-                      });
-                      _wantCheck();
-                    },
-                  ),
+                  if (!_carried)
+                    _Chip<String>(
+                      keyName: 'sessions',
+                      key: const ValueKey('launcher-filter-sessions'),
+                      icon: Icons.history,
+                      label: 'Sessions',
+                      overridden: _sessionsOnly,
+                      onTap: () {
+                        setState(() {
+                          _sessionsOnly = !_sessionsOnly;
+                          _hand = null;
+                          _settle();
+                        });
+                        _wantCheck();
+                      },
+                    ),
                 ],
               ),
             ),
@@ -1899,7 +1966,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
     int at, {
     required bool pin,
   }) {
-    final error = _sessionsOnly || _typed.isEmpty
+    final error = _sessionsOnly || _carried || _typed.isEmpty
         ? null
         : widget.search.state.error;
     final failed = [
@@ -1907,7 +1974,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
         error.startsWith('Search') ? error : 'Search failed: $error',
       if (_noSessions) 'Sessions could not be listed.',
     ];
-    final said = _loading
+    final said = _loading || _carried
         ? null
         : failed.isNotEmpty
         ? failed.join('\n')
