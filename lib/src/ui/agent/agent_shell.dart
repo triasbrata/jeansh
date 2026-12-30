@@ -690,7 +690,16 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     );
     if (!yes || !mounted) return;
     if (!chat.stopBackground(sub.taskId!)) {
-      showToast(context, 'Not stopped: no link to the agent just now.');
+      // It may have ended while the question was open.
+      final runs = chat.backgroundTasks.any(
+        (t) => t.taskId == sub.taskId && t.running,
+      );
+      showToast(
+        context,
+        runs
+            ? 'Not stopped: no link to the agent just now.'
+            : 'Not stopped: it has ended already.',
+      );
     }
   }
 
@@ -829,12 +838,15 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     );
   }
 
+  /// The sidebar's agents, by name.
+  List<({AgentRef ref, String name})> _namedAgents() => [
+    for (final w in _ws.workspaces)
+      for (final t in w.allTabs) (ref: (ws: w.id, tab: t.id), name: t.name),
+  ];
+
   /// The sessions [chat] talks with, each with the sidebar's agent it is.
   List<PanelPeer> _peersOf(AgentChat chat, AgentRef own) {
-    final agents = [
-      for (final w in _ws.workspaces)
-        for (final t in w.allTabs) (ref: (ws: w.id, tab: t.id), name: t.name),
-    ];
+    final agents = _namedAgents();
     return [for (final peer in chat.peers) _peerRow(peer, agents, own)];
   }
 
@@ -844,7 +856,10 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     AgentRef own,
   ) {
     final ref = agentOfPeer(peer, agents, own: own);
-    if (ref == null) return PanelPeer(peer: peer);
+    if (ref == null) {
+      final outside = agentsNamed(peer.name, agents, own: own).isEmpty;
+      return PanelPeer(peer: peer, outside: outside);
+    }
     final status = statusOf(ref.ws, ref.tab);
     final asking =
         (status == AgentTabStatus.running ||
@@ -868,6 +883,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     String tabId,
     AgentPeer peer, {
     required VoidCallback onBack,
+    VoidCallback? onAgent,
     required void Function(String uuid) onShow,
   }) => PeerView(
     key: ValueKey('peer-view-$wsId/$tabId/${peer.uuid}/${peer.name}'),
@@ -876,6 +892,12 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     load: () =>
         _ws.cli.peerMessages(wsId, tabId, of: peer.uuid ?? '', name: peer.name),
     onBack: onBack,
+    onAgent: onAgent ?? onBack,
+    outside: agentsNamed(
+      peer.name,
+      _namedAgents(),
+      own: (ws: wsId, tab: tabId),
+    ).isEmpty,
     onShow: onShow,
     onTapLink: (text, href, title) {
       final file = parseFileLink(href);
@@ -923,6 +945,12 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
               tabId,
               peer,
               onBack: () => Navigator.of(screen).pop(),
+              // Down to the agent's screen, past the Details it came from.
+              onAgent: () {
+                final own = ModalRoute.of(context);
+                Navigator.of(screen).popUntil((r) => r == own);
+                setState(() => _phoneTerminal = false);
+              },
               onShow: (uuid) async {
                 // Down to the agent's screen, past the Details it came from.
                 final own = ModalRoute.of(context);
@@ -985,6 +1013,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         .where((p) => p.tabs.any((t) => t.id == agent.tab))
         .firstOrNull;
     if (project == null) return;
+    // Its conversation, with what waits for an answer in it.
+    _peerOpen.remove('${agent.ws}/${agent.tab}');
     _setOpen(agent.ws, true);
     _ws.selectProject(agent.ws, project.id);
     _ws.selectTab(agent.tab);
@@ -1219,6 +1249,13 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     final asked = widget.focus?.value;
     if (asked == null || identical(asked, _focused) || !_ws.loaded) return;
     _focused = asked;
+    // Picked again, an agent shows its conversation. Before any wait: a
+    // session opened right after its agent is picked stays.
+    if (asked.action == null) {
+      if (asked.tab case final tab?) {
+        _peerOpen.remove('${asked.workspace}/$tab');
+      }
+    }
     bool known() {
       final w = _ws.workspaces
           .where((w) => w.id == asked.workspace)
@@ -1317,7 +1354,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     _openSelected();
     // A project picked over a sub-agent's tab shows its agent.
     if (tab == null && _ws.selectedTab != null) {
-      _leaveSubTab(asked.workspace, _ws.selectedTab!.tab.id);
+      final shown = _ws.selectedTab!.tab.id;
+      setState(() => _peerOpen.remove('${asked.workspace}/$shown'));
+      _leaveSubTab(asked.workspace, shown);
     }
     if (card &&
         project != null &&

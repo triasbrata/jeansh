@@ -24,6 +24,8 @@ class PeerView extends StatefulWidget {
     required this.name,
     required this.load,
     required this.onBack,
+    required this.onAgent,
+    required this.outside,
     required this.onShow,
     required this.onTapLink,
   });
@@ -37,6 +39,12 @@ class PeerView extends StatefulWidget {
   /// Reads the messages from the host.
   final Future<PeerMessages> Function() load;
   final VoidCallback onBack;
+
+  /// Goes to the agent's conversation, where it waits for an answer.
+  final VoidCallback onAgent;
+
+  /// Whether the session is known not to be one of Wren's.
+  final bool outside;
 
   /// Goes to where the conversation shows the message of a transcript line.
   final void Function(String uuid) onShow;
@@ -55,6 +63,9 @@ class _PeerViewState extends State<PeerView> {
   List<AgentPeer>? _askedFor;
   bool _loading = false;
 
+  /// Whether the agent waits for an answer, which this view hides.
+  late bool _waits = widget.chat.waitsForAnswer;
+
   @override
   void initState() {
     super.initState();
@@ -72,6 +83,7 @@ class _PeerViewState extends State<PeerView> {
     if (old.chat != widget.chat) {
       old.chat.removeListener(_changed);
       widget.chat.addListener(_changed);
+      _waits = widget.chat.waitsForAnswer;
     }
   }
 
@@ -84,6 +96,8 @@ class _PeerViewState extends State<PeerView> {
 
   /// The agent's own events say when there is something new: no timer.
   void _changed() {
+    final waits = widget.chat.waitsForAnswer;
+    if (waits != _waits) setState(() => _waits = waits);
     if (!identical(widget.chat.peers, _askedFor)) unawaited(_load());
   }
 
@@ -161,11 +175,46 @@ class _PeerViewState extends State<PeerView> {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  const TuiBadge(label: 'Not in Wren'),
+                  if (widget.outside) ...[
+                    const SizedBox(width: 8),
+                    const TuiBadge(label: 'Not in Wren'),
+                  ],
                 ],
               ),
             ),
+            if (_waits)
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 4,
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Flexible(
+                      child: Semantics(
+                        liveRegion: true,
+                        child: const TuiText(
+                          'The agent needs you',
+                          key: ValueKey('peer-needs-you'),
+                          size: 12,
+                          tone: TuiTextTone.yellow,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    TuiButton(
+                      key: const ValueKey('peer-to-agent'),
+                      label: 'Back to the agent',
+                      variant: TuiButtonVariant.link,
+                      size: TuiButtonSize.small,
+                      focusable: true,
+                      logName: 'Agent session needs you',
+                      onPressed: widget.onAgent,
+                    ),
+                  ],
+                ),
+              ),
             Expanded(
               child: Align(
                 alignment: Alignment.topCenter,

@@ -41,7 +41,7 @@ import '../composer_chips.dart';
 import '../dictation_ui.dart';
 import '../markdown_input.dart';
 import '../own_keys.dart';
-import '../chat_page.dart' show drawAgentEntry;
+import '../chat_page.dart' show drawAgentEntry, markdownLimit;
 import '../../db/ai/ade_databases.dart';
 import 'ade_db_card.dart';
 import '../copy_on_select.dart';
@@ -55,7 +55,7 @@ import 'agent_composer_extras.dart';
 import 'quote_reply.dart';
 import 'agent_dialogs.dart' show confirmStop;
 import 'prompt_pin.dart';
-import 'sub_agent_view.dart' show shortSpan;
+import 'sub_agent_view.dart' show hasSubAgent, shortSpan;
 import 'permission_card.dart';
 import 'restore_card.dart';
 import 'sign_in_flow.dart';
@@ -2393,7 +2393,11 @@ class _AgentTabViewState extends State<AgentTabView> {
       e is! ChatSaid || e.mine || !isDesktop || !_composerShown
       ? null
       : (selected, near) {
-          final quoted = quoteOf(e.text, selected, near: near);
+          // A longer one is drawn as written, and reading it as Markdown to
+          // find the words could freeze the app.
+          final quoted = e.text.length > markdownLimit
+              ? null
+              : quoteOf(e.text, selected, near: near);
           final text = withQuote(
             _text.text,
             quoteLines(quoted ?? selected.trim()),
@@ -2407,7 +2411,11 @@ class _AgentTabViewState extends State<AgentTabView> {
 
   /// What Claude says, with the file paths in it made links to open.
   ChatEntry _linked(ChatEntry e) =>
-      e is ChatSaid && !e.mine && widget.tabContext.onOpenPath != null
+      e is ChatSaid &&
+          !e.mine &&
+          // A longer one is plain text, where a link would read as its source.
+          e.text.length <= markdownLimit &&
+          widget.tabContext.onOpenPath != null
       ? ChatSaid(linkifyPaths(e.text), mine: false)
       : e;
 
@@ -3066,11 +3074,7 @@ class _AgentTabViewState extends State<AgentTabView> {
   /// Under an Agent row, the way into its sub-agent.
   Widget? _subOpener(AgentChat chat, ChatToolRun run) {
     final open = widget.tabContext.onOpenSub;
-    if (open == null ||
-        !run.isSubAgentCall ||
-        chat.subAgentRun(run.id) == null) {
-      return null;
-    }
+    if (open == null || !hasSubAgent(chat, run)) return null;
     return TuiButton(
       key: ValueKey('sub-card-${run.id}'),
       label: 'Open sub-agent',

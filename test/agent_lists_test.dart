@@ -25,6 +25,7 @@ import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/agent_details.dart';
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
 import 'package:sshbox/src/ui/agent/peer_view.dart';
+import 'package:sshbox/src/ui/agent/permission_card.dart';
 import 'package:sshbox/src/ui/agent/sub_agent_view.dart';
 import 'package:sshbox/src/ui/agent_card.dart';
 import 'package:sshbox/src/ui/git_diff_page.dart';
@@ -633,6 +634,24 @@ void main() {
   });
 
   group('paths in the conversation', () {
+    testWidgets('a very long answer is plain text, its paths as written', (
+      tester,
+    ) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      h.wire.say('See src/auth.go:42 now.\n${'more words here. ' * 1500}');
+      await _frames(tester);
+      expect(
+        find.textContaining('See src/auth.go:42 now.', skipOffstage: false),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining(fileLinkScheme, skipOffstage: false),
+        findsNothing,
+      );
+      await _end(tester);
+    });
+
     testWidgets('a path with a line is a link that opens a file tab at that '
         'line; text in code is not', (tester) async {
       final h = _Harness();
@@ -973,6 +992,133 @@ void main() {
       await _frames(tester);
       expect(h.tabs.activeAgent!.title, 'Review PR 1172');
       expect(_in('sub-crumbs', 'Review PR 1172'), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('a row keeps the keyboard, and a press held on ✕, when another '
+        'row comes or goes', (tester) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking', asked: 'First');
+      await _frames(tester);
+      Focus.of(tester.element(_in('sub-a1', 'First'))).requestFocus();
+      await _frames(tester);
+      // The latest started stands on top: the row moves down.
+      h.wire.subAgent('a2', 'Plan', 'Planning', asked: 'Second');
+      await _frames(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await _frames(tester, 8);
+      expect(h.tabs.activeAgent!.chain, ['a1']);
+      h.tabs.closeAgent(h.tabs.activeAgent!);
+      await _frames(tester, 8);
+
+      final press = await tester.startGesture(
+        tester.getCenter(_k('sub-stop-a1')),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      h.wire.taskEnded('a2', 'completed');
+      await _frames(tester);
+      // The row moved up from under the finger: it is still the one pressed.
+      await press.up();
+      await _frames(tester, 8);
+      expect(find.text('Stop the First sub-agent?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await _frames(tester, 8);
+      await _end(tester);
+    });
+
+    testWidgets('one that ended while the question was open is said to have '
+        'ended already', (tester) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking', asked: 'Review');
+      await _frames(tester);
+      await tester.tap(_k('sub-stop-a1'));
+      await _frames(tester, 8);
+      h.wire.taskEnded('a1', 'completed');
+      await _frames(tester);
+      await tester.tap(find.bySemanticsLabel('Stop').last);
+      await _frames(tester, 8);
+      expect(find.text('Not stopped: it has ended already.'), findsOneWidget);
+      expect(h.wire.written.where((l) => l.contains('stop_task')), isEmpty);
+      await tester.pump(const Duration(seconds: 8));
+      await _end(tester);
+    });
+
+    testWidgets('a call that is no Agent call opens the sub-agent its task '
+        'names, ended or nested', (tester) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      void task(String id, String call) => h.wire.ev({
+        'type': 'system',
+        'subtype': 'task_started',
+        'task_id': 't-$call',
+        'tool_use_id': id,
+        'task_type': 'local_agent',
+        'description': 'Fork $call',
+      });
+      h.wire.call('s1', 'Skill', {'skill': 'review'}, result: null);
+      task('s1', 's1');
+      h.wire.ev({
+        'type': 'assistant',
+        'parent_tool_use_id': 's1',
+        'message': {
+          'content': [
+            {
+              'type': 'tool_use',
+              'id': 'n1',
+              'name': 'Skill',
+              'input': {'skill': 'deeper'},
+            },
+          ],
+        },
+      });
+      task('n1', 'n1');
+      h.wire.taskEnded('n1', 'completed');
+      h.wire.taskEnded('s1', 'completed');
+      await _frames(tester);
+      expect(_k('sub-s1'), findsNothing);
+      await tester.tap(_k('sub-card-s1'));
+      await _frames(tester, 8);
+      expect(h.tabs.activeAgent!.chain, ['s1']);
+      await tester.tap(_k('sub-open-n1'));
+      await _frames(tester, 8);
+      expect(h.tabs.activeAgent!.chain, ['s1', 'n1']);
+      await _end(tester);
+    });
+
+    testWidgets('an MCP tool reads "Using <server>", and a long name squeezes '
+        'the type out', (tester) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      final long = 'Review every open pull request and ${'more ' * 20}';
+      h.wire.subAgent('a1', 'general-purpose', 'x', asked: long);
+      h.wire.ev({
+        'type': 'assistant',
+        'parent_tool_use_id': 'a1',
+        'message': {
+          'content': [
+            {
+              'type': 'tool_use',
+              'id': 'm1',
+              'name': 'mcp__github__list_prs',
+              'input': <String, dynamic>{},
+            },
+          ],
+        },
+      });
+      await _frames(tester);
+      expect(tester.takeException(), isNull);
+      expect(_in('sub-a1', 'Using github'), findsOneWidget);
+      expect(find.textContaining('list_prs'), findsNothing);
+      final name = _in('sub-a1', long.trim());
+      expect(name, findsOneWidget);
+      // The name has the row; the type has none of it.
+      expect(tester.getSize(_in('sub-a1', 'general-purpose')).width, 0);
+      expect(
+        tester.getRect(name).right,
+        lessThanOrEqualTo(tester.getRect(_k('sub-stop-a1')).left),
+      );
       await _end(tester);
     });
 
@@ -2881,6 +3027,142 @@ void main() {
       await _frames(tester, 8);
       expect(find.byType(PeerView), findsNothing);
       semantics.dispose();
+      await _end(tester);
+    });
+
+    Map<String, dynamic> permission() => {
+      'type': 'control_request',
+      'request_id': 'r1',
+      'request': {
+        'subtype': 'can_use_tool',
+        'tool_name': 'Bash',
+        'input': {'command': 'git push'},
+        'tool_use_id': 'c-r1',
+      },
+    };
+
+    testWidgets('a card that waits is said over a session’s messages, which '
+        'stay until its button or the agent picked again', (tester) async {
+      final h = await start(tester);
+      // A question only read back, which nobody asks this device, is none.
+      h.wire.call('q1', 'AskUserQuestion', {
+        'questions': [
+          {
+            'question': 'Which?',
+            'header': 'Which',
+            'options': [
+              {'label': 'A', 'description': 'a'},
+              {'label': 'B', 'description': 'b'},
+            ],
+          },
+        ],
+      }, result: null);
+      Future<void> open() async {
+        await tester.tap(_k('peer-reviewer'));
+        await _frames(tester, 8);
+        expect(find.byType(PeerView), findsOneWidget);
+      }
+
+      await open();
+      expect(_k('peer-needs-you'), findsNothing);
+      h.wire.ev(permission());
+      await _frames(tester);
+      expect(_k('peer-needs-you'), findsOneWidget);
+      // What is being read stays.
+      expect(inView(find.textContaining('second line')), findsOneWidget);
+      await tester.tap(_k('peer-to-agent'));
+      await _frames(tester, 8);
+      expect(find.byType(PeerView), findsNothing);
+      expect(find.byType(PermissionCard), findsOneWidget);
+
+      // Each way of picking the agent again shows the card.
+      for (final pick in <void Function()>[
+        () => h.focus.value = AgentFocus(workspace: 'blur', tab: 'svc-main'),
+        () => h.focus.value = AgentFocus(workspace: 'blur', project: 'svc'),
+        () => h.panes.pane(_host.id, 'blur', 'svc-main')!.onOpenAgent((
+          ws: 'blur',
+          tab: 'svc-main',
+        )),
+      ]) {
+        await open();
+        expect(_k('peer-needs-you'), findsOneWidget);
+        pick();
+        await _frames(tester, 8);
+        expect(find.byType(PeerView), findsNothing);
+        expect(find.byType(PermissionCard), findsOneWidget);
+      }
+
+      await open();
+      h.wire.ev({'relay': 'answered', 'request_id': 'r1', 'by': 'phone'});
+      await _frames(tester);
+      expect(_k('peer-needs-you'), findsNothing);
+      // A database's question waits too.
+      h.wire.ev({'relay': 'db_ask', 'request_id': 'db-1'});
+      await _frames(tester);
+      expect(_k('peer-needs-you'), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('one opened while a sub-agent’s tab shows stays open', (
+      tester,
+    ) async {
+      final h = await start(tester);
+      h.wire.subAgent('a1', 'Explore', 'Looking', asked: 'Look');
+      await _frames(tester);
+      await tester.tap(_k('sub-a1'));
+      await _frames(tester, 8);
+      expect(find.byType(SubAgentTabView), findsOneWidget);
+      await tester.tap(_k('peer-reviewer'));
+      await _frames(tester, 8);
+      expect(find.byType(PeerView), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('a name two agents share is not said to be outside Wren, and '
+        'opens its messages', (tester) async {
+      final h = _Harness();
+      final ws = _ws();
+      (((ws['projects'] as List).first as Map)['tabs'] as List)
+        ..add({'id': 'svc-t1', 'name': 'twin', 'session': 's3'})
+        ..add({'id': 'svc-t2', 'name': 'Twin', 'session': 's4'});
+      h.host.files['blur'] = ws;
+      h.host.peerMessages!['twin'] = {
+        'messages': [message('in', 'hello from a twin')],
+      };
+      await _pumpCard(tester, h);
+      say(h, [peer('twin', 'in'), peer('stranger', 'in')]);
+      await _frames(tester);
+      expect(_in('peer-stranger', 'not in Wren'), findsOneWidget);
+      expect(_in('peer-twin', 'not in Wren'), findsNothing);
+      expect(_in('peer-twin', '↗'), findsNothing);
+      await tester.tap(_k('peer-twin'));
+      await _frames(tester, 8);
+      expect(inView(find.textContaining('hello from a twin')), findsOneWidget);
+      expect(inView(find.text('Not in Wren')), findsNothing);
+      await _end(tester);
+    });
+
+    testWidgets('on a phone, a card that waits sends back to the agent, past '
+        'Details', (tester) async {
+      final h = _Harness();
+      h.host.states['blur/svc-main'] = 'running';
+      h.host.peerMessages!['reviewer'] = {
+        'messages': [message('out', 'please review')],
+      };
+      await _pump(tester, h, size: const Size(400, 800));
+      say(h, [peer('reviewer', 'out')]);
+      await _frames(tester);
+      await tester.tap(_k('agent-details-button'));
+      await _frames(tester, 12);
+      await _pick(tester, _k('peer-reviewer'));
+      await _frames(tester, 12);
+      h.wire.ev(permission());
+      await _frames(tester);
+      await tester.tap(_k('peer-to-agent'));
+      await _frames(tester, 30);
+      expect(find.byType(PeerView), findsNothing);
+      expect(_k('agent-details'), findsNothing);
+      expect(find.byType(PermissionCard), findsOneWidget);
       await _end(tester);
     });
 

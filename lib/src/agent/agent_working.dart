@@ -195,9 +195,14 @@ class PanelPeer {
     this.agent,
     this.status = '',
     this.needsYou = false,
+    this.outside = false,
   });
 
   final AgentPeer peer;
+
+  /// Known not to be one of the sidebar's: no agent has its name. Where two
+  /// share it, [agent] is null and this false.
+  final bool outside;
 
   /// Null for a session the sidebar does not list.
   final AgentRef? agent;
@@ -217,10 +222,20 @@ AgentRef? agentOfPeer(
       return a.ref;
     }
   }
-  final name = peer.name.toLowerCase();
-  final named = [
-    for (final a in agents)
-      if (a.ref != own && a.name.toLowerCase() == name) a.ref,
-  ];
+  final named = agentsNamed(peer.name, agents, own: own);
   return named.length == 1 ? named.single : null;
+}
+
+/// The agents of [agents] called [name], without [own]. With several, which
+/// one a session of that name is, if any, is not known.
+List<AgentRef> agentsNamed(
+  String name,
+  List<({AgentRef ref, String name})> agents, {
+  required AgentRef own,
+}) {
+  final lower = name.toLowerCase();
+  return [
+    for (final a in agents)
+      if (a.ref != own && a.name.toLowerCase() == lower) a.ref,
+  ];
 }

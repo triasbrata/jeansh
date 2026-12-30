@@ -31,6 +31,12 @@ BackgroundTask? subTaskOf(AgentChat chat, String id) {
   return null;
 }
 
+/// Whether [run] has a sub-agent to go into: an Agent call that says so, or
+/// any call a sub-agent's task names.
+bool hasSubAgent(AgentChat chat, ChatToolRun run) =>
+    run.isSubAgentCall && chat.subAgentRun(run.id) != null ||
+    chat.backgroundTasks.any((t) => t.isSubAgent && t.toolUseId == run.id);
+
 /// The name of the sub-agent [id]: what it was asked to do, else its type.
 String subNameOf(AgentChat chat, String id) =>
     subAgentName(chat.subAgentRun(id), subTaskOf(chat, id));
@@ -376,7 +382,8 @@ class _SubAgentViewState extends State<SubAgentView> {
                       )
                     else
                       drawAgentEntry(e, onTapLink: widget.onTapLink),
-                    if (e is ChatToolRun && e.isSubAgentCall)
+                    if (e is ChatToolRun &&
+                        (e.isSubAgentCall || hasSubAgent(widget.chat, e)))
                       Align(
                         alignment: Alignment.centerLeft,
                         child: TuiButton(

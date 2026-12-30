@@ -378,7 +378,12 @@ class _AgentTabBodyState extends State<AgentTabBody> {
       key: keyed ? ValueKey('peer-${s.peer.name}') : null,
       label: s.peer.name,
       icon: Icons.forum_outlined,
-      detail: agent == null ? 'not in Wren' : s.status,
+      // Nothing is said where two agents share the name.
+      detail: agent != null
+          ? s.status
+          : s.outside
+          ? 'not in Wren'
+          : null,
       detailDot: agent == null
           ? null
           : s.needsYou
@@ -425,10 +430,12 @@ class _AgentTabBodyState extends State<AgentTabBody> {
       ], sheet: false),
     );
     return GestureDetector(
+      // The outer widget: a row keeps the keyboard and a held press when
+      // another comes or goes.
+      key: ValueKey('sub-${sub.id}'),
       onSecondaryTapUp: rightClick(menu),
       onLongPressStart: (details) => menu(details.globalPosition),
       child: SidebarRow(
-        key: ValueKey('sub-${sub.id}'),
         label: sub.name,
         icon: Icons.auto_awesome,
         bold: true,
