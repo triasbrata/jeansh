@@ -13,6 +13,7 @@ import '../../telemetry/app_log.dart';
 import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
 import '../termul/tui_button.dart';
+import '../termul/tui_dialog.dart';
 import '../termul/tui_field.dart';
 import '../termul/tui_progress.dart';
 import '../termul/tui_sheet.dart';
@@ -77,18 +78,7 @@ Future<void> showWorkspaceSetup(
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) {
-        final p = TermulThemeData.of(ctx).palette;
-        return Dialog(
-          backgroundColor: p.panel,
-          shape: const RoundedRectangleBorder(),
-          insetPadding: const EdgeInsets.all(24),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 520),
-            child: card(ctx),
-          ),
-        );
-      },
+      builder: (ctx) => TuiDialogFrame(maxWidth: 520, child: card(ctx)),
     );
   }
 }
@@ -391,12 +381,10 @@ class _SetupCardState extends State<SetupCard> implements AgentInstallUi {
     };
     final stepper = _stepper(p, text);
     final card = Padding(
-      padding: EdgeInsets.fromLTRB(
-        widget.sheet ? 16 : 24,
-        widget.sheet ? 8 : 22,
-        widget.sheet ? 16 : 24,
-        widget.sheet ? 16 : 20,
-      ),
+      // A dialog's card pads it; a sheet's does not.
+      padding: widget.sheet
+          ? const EdgeInsets.fromLTRB(16, 8, 16, 16)
+          : EdgeInsets.zero,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -416,7 +404,7 @@ class _SetupCardState extends State<SetupCard> implements AgentInstallUi {
           if (widget.sheet)
             body
           else
-            Flexible(child: SingleChildScrollView(child: body)),
+            Flexible(child: TuiDialogScroll(child: body)),
           const SizedBox(height: 16),
           _buttons(actions),
         ],

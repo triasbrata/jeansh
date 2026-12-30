@@ -185,6 +185,17 @@ String uploadFileName(String name) {
   return safe.isEmpty || safe == '.' || safe == '..' ? 'upload' : safe;
 }
 
+int _lastStamp = 0;
+
+/// What goes before an uploaded file's name, so that two of one name never
+/// meet on the host: the time of [now], moved on where the last one was given
+/// the same or a later one.
+String uploadStamp([DateTime? now]) {
+  final at = (now ?? DateTime.now()).millisecondsSinceEpoch;
+  _lastStamp = at > _lastStamp ? at : _lastStamp + 1;
+  return _lastStamp.toRadixString(36);
+}
+
 /// A size as people read it: `830 B`, `1.4 MB`.
 String humanSize(int bytes) {
   if (bytes < 1024) return '$bytes B';

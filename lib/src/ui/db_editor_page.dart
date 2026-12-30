@@ -806,106 +806,98 @@ class _DbEditorState extends State<_DbEditor> {
       ),
       children: [for (final kind in DbKind.values) _engine(kind, p.accent)],
     );
-    return Dialog(
-      backgroundColor: p.panel,
-      shape: const RoundedRectangleBorder(),
-      insetPadding: const EdgeInsets.all(24),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 760),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Form(
-            key: _form,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+    return TuiDialogFrame(
+      maxWidth: 760,
+      child: Form(
+        key: _form,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Semantics(
-                            header: true,
-                            child: Text(
-                              editing ? 'Edit database' : 'Add database',
-                              style: text.titleMedium!.copyWith(
-                                fontWeight: FontWeight.w700,
-                                color: p.text,
-                              ),
-                            ),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Semantics(
+                        header: true,
+                        child: Text(
+                          editing ? 'Edit database' : 'Add database',
+                          style: text.titleMedium!.copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: p.text,
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            _about,
-                            style: text.bodySmall!.copyWith(color: p.muted),
-                          ),
-                        ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 12),
-                    TuiButton(
-                      label: 'Import URI',
-                      logName: 'Import URI',
-                      variant: TuiButtonVariant.secondary,
-                      onPressed: _importUri,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Flexible(
-                  child: SingleChildScrollView(
-                    child: LayoutBuilder(
-                      builder: (context, box) {
-                        final left = Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            engines(),
-                            const SizedBox(height: 16),
-                            ..._fields(context),
-                          ],
-                        );
-                        final right = _safetyPart(context);
-                        // Too narrow for two columns, the safety part follows.
-                        if (box.maxWidth < 620) {
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [left, const SizedBox(height: 20), right],
-                          );
-                        }
-                        return Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            // The board's widths: 412 and 268.
-                            Expanded(flex: 103, child: left),
-                            const SizedBox(width: 32),
-                            Expanded(flex: 67, child: right),
-                          ],
-                        );
-                      },
-                    ),
+                      const SizedBox(height: 4),
+                      Text(
+                        _about,
+                        style: text.bodySmall!.copyWith(color: p.muted),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    if (editing) _deleteButton(),
-                    const Spacer(),
-                    TuiButton(
-                      label: 'Cancel',
-                      logName: 'Cancel',
-                      variant: TuiButtonVariant.secondary,
-                      onPressed: () => Navigator.of(context).pop(),
-                    ),
-                    const SizedBox(width: 8),
-                    TuiButton(label: 'Save', logName: 'Save', onPressed: _save),
-                  ],
+                const SizedBox(width: 12),
+                TuiButton(
+                  label: 'Import URI',
+                  logName: 'Import URI',
+                  variant: TuiButtonVariant.secondary,
+                  onPressed: _importUri,
                 ),
               ],
             ),
-          ),
+            const SizedBox(height: 16),
+            Flexible(
+              child: TuiDialogScroll(
+                child: LayoutBuilder(
+                  builder: (context, box) {
+                    final left = Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        engines(),
+                        const SizedBox(height: 16),
+                        ..._fields(context),
+                      ],
+                    );
+                    final right = _safetyPart(context);
+                    // Too narrow for two columns, the safety part follows.
+                    if (box.maxWidth < 620) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [left, const SizedBox(height: 20), right],
+                      );
+                    }
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // The board's widths: 412 and 268.
+                        Expanded(flex: 103, child: left),
+                        const SizedBox(width: 32),
+                        Expanded(flex: 67, child: right),
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                if (editing) _deleteButton(),
+                const Spacer(),
+                TuiButton(
+                  label: 'Cancel',
+                  logName: 'Cancel',
+                  variant: TuiButtonVariant.secondary,
+                  onPressed: () => Navigator.of(context).pop(),
+                ),
+                const SizedBox(width: 8),
+                TuiButton(label: 'Save', logName: 'Save', onPressed: _save),
+              ],
+            ),
+          ],
         ),
       ),
     );

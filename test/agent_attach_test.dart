@@ -127,6 +127,16 @@ void main() {
     expect(humanSize(3 * 1024 * 1024), '3.0 MB');
   });
 
+  test('two uploads at one moment are named apart', () {
+    final now = DateTime(2030);
+    final first = uploadStamp(now);
+    final second = uploadStamp(now);
+    final earlier = uploadStamp(now.subtract(const Duration(seconds: 1)));
+    expect({first, second, earlier}, hasLength(3));
+    expect(first, now.millisecondsSinceEpoch.toRadixString(36));
+    expect(first, matches(r'^[0-9a-z]+$'));
+  });
+
   group('@ in the text', () {
     test('it opens at an @ that starts the text or follows a space', () {
       expect(mentionAt('@ma', 3)?.query, 'ma');
