@@ -447,6 +447,55 @@ class _TuiHoverState extends State<TuiHover> {
   );
 }
 
+/// The rule of a list with one picked row: a pointer that moves over a row
+/// picks it, as the keys do. A row that comes under a pointer at rest, as the
+/// list opens, scrolls or fills, is not a move.
+class TuiPointerPick extends StatelessWidget {
+  const TuiPointerPick({super.key, required this.onPoint, required this.child});
+
+  /// Null for a row that cannot be picked.
+  final VoidCallback? onPoint;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+    onHover: onPoint == null
+        ? null
+        : (event) {
+            if (event.delta != Offset.zero) onPoint!();
+          },
+    child: child,
+  );
+}
+
+/// A row of such a list that is tapped. It has no wash of its own under the
+/// pointer: [child] fills the picked row, the only one lit.
+class TuiPickRow extends StatelessWidget {
+  const TuiPickRow({
+    super.key,
+    required this.onPoint,
+    required this.onTap,
+    this.borderRadius,
+    required this.child,
+  });
+
+  final VoidCallback onPoint;
+  final VoidCallback onTap;
+  final BorderRadius? borderRadius;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => TuiPointerPick(
+    onPoint: onPoint,
+    child: InkWell(
+      onTap: onTap,
+      borderRadius: borderRadius,
+      hoverColor: Colors.transparent,
+      child: child,
+    ),
+  );
+}
+
 /// The ground of a row in a menu or a dropdown's list, lit inset from the
 /// list's edges while the row is under the pointer, holds the keyboard or is
 /// [selected]. It paints over the whole row, so the full-width wash of the

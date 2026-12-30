@@ -14,6 +14,8 @@ import 'package:sshbox/src/ui/agent/agent_launcher.dart';
 import 'package:sshbox/src/ui/toast.dart';
 import 'package:sshbox/src/ui/tui.dart';
 
+import 'support/pointer.dart';
+
 const _projects = [
   AgentProject(id: 'dev', name: 'dev', path: '/srv/dev'),
   AgentProject(id: 'ops', name: 'ops', path: '/srv/ops'),
@@ -195,7 +197,7 @@ void main() {
   );
   Finder rowsFinder() => find.byWidgetPredicate(
     (w) =>
-        w is InkWell &&
+        w is TuiPickRow &&
         w.key is ValueKey<String> &&
         row.hasMatch((w.key! as ValueKey<String>).value),
   );
@@ -281,6 +283,22 @@ void main() {
         'session-aaaaaaaa',
         'new',
       ]);
+    });
+
+    testWidgets('the row the pointer picked stays picked when results come', (
+      tester,
+    ) async {
+      await open(tester);
+      await type(tester, 'parser');
+      expect(picked(tester), 'new');
+      final mouse = await mouseAt(tester, Offset.zero);
+      await mouse.moveTo(tester.getCenter(_key('launcher-new')));
+      await frame(tester);
+      await paused(tester);
+      host.hit('a');
+      await done(tester);
+      expect(rows(tester), ['agent-w-a', 'new']);
+      expect(picked(tester), 'new');
     });
 
     testWidgets('a row picked by hand stays picked and where it is when '

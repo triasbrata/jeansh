@@ -54,6 +54,7 @@ import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 import 'fake_agent_host.dart';
 import 'fake_file_browser.dart';
 import 'support/panel_tab.dart';
+import 'support/pointer.dart';
 
 const mine = HostProfile(
   id: 'mine',
@@ -2027,6 +2028,92 @@ void main() {
       await key(tester, LogicalKeyboardKey.arrowDown);
       await enter(tester);
       expect(_at('dev-box › edot-mobile'), findsOneWidget);
+      await rig.end(tester);
+    });
+
+    /// Which of [labels]' rows are filled.
+    List<String> filled(WidgetTester tester, List<String> labels) => [
+      for (final label in labels)
+        if (tester.widget<SidebarRow>(line(label)).selected) label,
+    ];
+
+    testWidgets('the pointer picks the one lit row: Enter opens it and the '
+        'arrows go on from it', (tester) async {
+      final rig = await _open(
+        tester,
+        hosts: [
+          mine,
+          other.copyWith(label: 'dev-box'),
+        ],
+        prefs: read(),
+        before: both,
+      );
+      await _picker(tester);
+      final selection = TermulThemeData.of(
+        tester.element(line('shop')),
+      ).palette.selection;
+      final washed = selection.withValues(alpha: selection.a / 2);
+      int washes(String label) => fills(
+        tester,
+        find
+            .descendant(of: line(label), matching: find.byType(ConstrainedBox))
+            .first,
+        washed,
+      );
+      final first = 'dev-box › edot';
+      final second = 'dev-box › edot-mobile';
+      // At rest where a row comes under it: nothing moves, nothing washes.
+      await tester.enterText(
+        find.descendant(
+          of: find.byKey(machinePickerKey),
+          matching: find.byType(TextField),
+        ),
+        'edo',
+      );
+      await _settle(tester);
+      final at = tester.getCenter(line(second));
+      await key(tester, LogicalKeyboardKey.escape);
+      final mouse = await mouseAt(tester, at);
+      await _picker(tester);
+      await tester.enterText(
+        find.descendant(
+          of: find.byKey(machinePickerKey),
+          matching: find.byType(TextField),
+        ),
+        'edo',
+      );
+      await _settle(tester);
+      expect(filled(tester, [first, second]), [first]);
+      expect(washes(second), 0);
+
+      await mouse.moveTo(at + const Offset(8, 0));
+      await _settle(tester);
+      expect(filled(tester, [first, second]), [second]);
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(filled(tester, [first, second]), [first]);
+      // The pointer is still over the second: no wash of its own.
+      expect(washes(second), 0);
+      await mouse.moveTo(at);
+      await _settle(tester);
+      await enter(tester);
+      expect(_at('dev-box › edot-mobile'), findsOneWidget);
+      await rig.end(tester);
+    });
+
+    testWidgets('the pointer picks New workspace too', (tester) async {
+      final rig = await _open(tester, prefs: read(), before: both);
+      await _picker(tester);
+      expect(filled(tester, ['shop', 'New workspace on my box']), ['shop']);
+      final mouse = await mouseAt(tester, const Offset(1100, 1000));
+      await mouse.moveTo(tester.getCenter(line('New workspace on my box')));
+      await _settle(tester);
+      expect(filled(tester, ['shop', 'New workspace on my box']), [
+        'New workspace on my box',
+      ]);
+      await enter(tester);
+      expect(find.byKey(machinePickerKey), findsNothing);
+      // The setup card for a workspace.
+      expect(find.text('Continue'), findsOneWidget);
       await rig.end(tester);
     });
 

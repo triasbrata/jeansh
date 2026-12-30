@@ -387,6 +387,17 @@ class _PickerState extends State<_Picker> {
     _row = _current(host.id);
   });
 
+  /// The pointer moved over the row [at] of the workspaces: the keys go on
+  /// from it, and Enter opens it.
+  void _point(int at) {
+    if (_right && !_byKeys && _row == at) return;
+    setState(() {
+      _byKeys = false;
+      _right = true;
+      _row = at;
+    });
+  }
+
   void _close(VoidCallback run) => Navigator.of(context).pop(run);
 
   void _enter() {
@@ -604,7 +615,6 @@ class _PickerState extends State<_Picker> {
     required String menuLabel,
     required String menuLog,
     required Widget Function(Widget? more) row,
-    VoidCallback? onHover,
   }) {
     final shown = menu.isNotEmpty && (_over == id || (_byKeys && selected));
     final more = shown
@@ -630,8 +640,6 @@ class _PickerState extends State<_Picker> {
       onExit: (_) => setState(() {
         if (_over == id) _over = null;
       }),
-      // A move of the pointer, not a list drawn under one at rest.
-      onHover: onHover == null ? null : (_) => onHover(),
       child: Padding(
         padding: const EdgeInsets.only(bottom: 4),
         child: row(more),
@@ -657,15 +665,15 @@ class _PickerState extends State<_Picker> {
       menu: widget.machineMenu(host),
       menuLabel: 'Actions for ${host.displayName}',
       menuLog: 'Machine actions',
-      onHover: () {
-        if (!selected || _right) _preview(host);
-      },
       row: (more) => Opacity(
         opacity: offline ? 0.55 : 1,
         child: SidebarRow(
           label: host.displayName,
           bold: true,
           selected: selected,
+          onPoint: () {
+            if (!selected || _right) _preview(host);
+          },
           logName: 'Picker machine',
           onTap: () => _preview(host),
           leading: Icon(Icons.circle, size: 7, color: up ? p.green : p.dim),
@@ -713,6 +721,7 @@ class _PickerState extends State<_Picker> {
         label: 'New workspace on ${machine.displayName}',
         icon: Icons.add,
         selected: at == shown.rows.length,
+        onPoint: () => _point(shown.rows.length),
         logName: 'Picker new workspace',
         onTap: () => _close(widget.onNewWorkspace(machine)),
       ),
@@ -744,6 +753,7 @@ class _PickerState extends State<_Picker> {
         icon: Icons.layers_outlined,
         bold: true,
         selected: selected,
+        onPoint: () => _point(at),
         logName: 'Picker workspace',
         onTap: () => _close(widget.onPick(host, workspace)),
         trailing: Row(

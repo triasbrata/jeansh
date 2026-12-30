@@ -56,6 +56,7 @@ import 'package:sshbox/src/ui/agent/db_result_cards.dart'
     show DbAskCard, DbResultPanel;
 
 import 'fake_drop.dart';
+import 'support/pointer.dart';
 
 const _host = HostProfile(
   id: 'box',
@@ -4789,6 +4790,53 @@ void main() {
       expect(find.text('ATTACHMENTS'), findsNothing);
       expect(find.byKey(const ValueKey('attach-more')), findsNothing);
       expect(find.byKey(const ValueKey('attach-f3.txt')), findsOneWidget);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('in the list the pointer marks the row Enter opens', (
+      tester,
+    ) async {
+      _big(tester);
+      final (chat, _) = await _chat();
+      await attach(tester, chat, await texts(tester, 5));
+      await tester.tap(find.byKey(const ValueKey('attach-more')));
+      await tester.pump(const Duration(milliseconds: 300));
+      final row = find.byKey(const ValueKey('attach-row-f5.txt'));
+      bool marked(String name) =>
+          tester
+              .widget<Container>(
+                find
+                    .descendant(
+                      of: find.byKey(ValueKey('attach-row-$name')),
+                      matching: find.byType(Container),
+                    )
+                    .first,
+              )
+              .color !=
+          null;
+      final mouse = await mouseAt(tester, Offset.zero);
+      await mouse.moveTo(tester.getCenter(row));
+      await tester.pump();
+      expect(marked('f4.txt'), isFalse);
+      expect(marked('f5.txt'), isTrue);
+      expect(
+        tester
+            .widget<InkWell>(
+              find.descendant(of: row, matching: find.byType(InkWell)).first,
+            )
+            .hoverColor,
+        Colors.transparent,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await realIo(tester);
+      expect(find.byKey(const ValueKey('file-preview')), findsOneWidget);
+      expect(
+        find.textContaining('line one of 5', findRichText: true),
+        findsOneWidget,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump(const Duration(milliseconds: 300));
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
     });

@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -35,6 +36,7 @@ import 'package:sshbox/src/ui/tui.dart';
 
 import 'fake_agent_host.dart';
 import 'fake_file_picker.dart';
+import 'support/pointer.dart';
 
 const _projects = [
   AgentProject(id: 'dev', name: 'dev', path: '/srv/dev'),
@@ -789,6 +791,114 @@ void main() {
       await tester.pumpAndSettle();
       expect(composer, findsNothing);
       await searched(tester);
+    });
+  });
+
+  group('the pointer', () {
+    final wash = TermulPalette.paper.selection;
+
+    /// The rows filled, by their place.
+    List<int> filled(WidgetTester tester) => [
+      for (var i = 0; _key('launcher-row-$i').evaluate().isNotEmpty; i++)
+        if (fill(tester, 'launcher-row-$i') != null) i,
+    ];
+
+    Offset middle(WidgetTester tester, String row) =>
+        tester.getCenter(_key(row));
+
+    testWidgets('over a row picks it: it alone is lit, Enter runs it and '
+        'arrow down goes on from it', (tester) async {
+      await open(tester, openers: true);
+      expect(filled(tester), [0]);
+      final mouse = await mouseAt(tester, Offset.zero);
+      await mouse.moveTo(middle(tester, 'launcher-row-1'));
+      await tester.pumpAndSettle();
+      expect(filled(tester), [1]);
+      expect(fills(tester, _key('launcher-go'), wash), 1);
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(filled(tester), [2]);
+      expect(fills(tester, _key('launcher-go'), wash), 1);
+      await mouse.moveTo(middle(tester, 'launcher-row-1') + const Offset(8, 0));
+      await tester.pumpAndSettle();
+      expect(filled(tester), [1]);
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(got, isA<LaunchTerminal>());
+    });
+
+    testWidgets('over a row picks it for Go too', (tester) async {
+      await open(tester, openers: true);
+      final mouse = await mouseAt(tester, Offset.zero);
+      await mouse.moveTo(middle(tester, 'launcher-row-2'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('launcher-go'));
+      await tester.pumpAndSettle();
+      expect(got, isA<LaunchDatabase>());
+    });
+
+    testWidgets('at rest, a list that opens or scrolls under it moves nothing '
+        'and lights no second row', (tester) async {
+      const short = Size(1000, 420);
+      await open(tester, openers: true, size: short);
+      final at = middle(tester, 'launcher-row-2');
+      await key(tester, LogicalKeyboardKey.escape);
+      final mouse = await mouseAt(tester, at);
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(filled(tester), [0]);
+      expect(fills(tester, _key('launcher-go'), wash), 1);
+      // The wheel, then the keys, bring other rows under it.
+      final top = middle(tester, 'launcher-row-0').dy;
+      await tester.sendEventToBinding(
+        PointerScrollEvent(position: at, scrollDelta: const Offset(0, 120)),
+      );
+      await tester.pumpAndSettle();
+      expect(middle(tester, 'launcher-row-0').dy, lessThan(top));
+      expect(filled(tester), [0]);
+      for (var i = 1; i <= 6; i++) {
+        await key(tester, LogicalKeyboardKey.arrowDown);
+        expect(filled(tester), [i]);
+        expect(fills(tester, _key('launcher-go'), wash), 1);
+      }
+      // A move is what picks.
+      await mouse.moveTo(at + const Offset(8, 0));
+      await tester.pumpAndSettle();
+      expect(filled(tester), isNot([6]));
+      expect(filled(tester), hasLength(1));
+    });
+
+    testWidgets('over the project of a row picks the row, which stays picked '
+        'while the menu is open', (tester) async {
+      await open(tester, openers: true);
+      final mouse = await mouseAt(tester, Offset.zero);
+      final chip = _key('launcher-chip-terminal-project');
+      await mouse.moveTo(tester.getCenter(chip));
+      await tester.pumpAndSettle();
+      expect(filled(tester), [1]);
+      final other = middle(tester, 'launcher-row-0') - const Offset(300, 0);
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+      expect(find.text('ops'), findsOneWidget);
+      await mouse.moveTo(other);
+      await tester.pumpAndSettle();
+      expect(filled(tester), [1]);
+    });
+
+    testWidgets('over a text of several lines, arrow up goes on from the row '
+        'pointed at', (tester) async {
+      await open(tester);
+      await type(tester, 'db\ndb');
+      await searched(tester);
+      // No match holds both lines' words apart: the rows are the two that do
+      // and New agent.
+      final rows = filled(tester);
+      expect(rows, hasLength(1));
+      final mouse = await mouseAt(tester, Offset.zero);
+      await mouse.moveTo(middle(tester, 'launcher-new'));
+      await tester.pumpAndSettle();
+      final last = filled(tester).single;
+      expect(last, greaterThan(rows.single));
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(filled(tester).single, last - 1);
     });
   });
 
