@@ -421,20 +421,15 @@ class TuiSidebarSpot extends StatelessWidget {
   }
 }
 
-/// The well at the sidebar's foot: white on the light glass, whose own colour
-/// the surface is.
-class TuiSidebarWell extends StatelessWidget {
-  const TuiSidebarWell({super.key, required this.child});
+/// The row at the sidebar's foot, on the sidebar itself: no box of its own.
+class TuiSidebarFoot extends StatelessWidget {
+  const TuiSidebarFoot({super.key, required this.child});
 
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => Container(
+  Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-    decoration: BoxDecoration(
-      color: tuiGlass(context, 0.5),
-      borderRadius: BorderRadius.circular(10),
-    ),
     child: child,
   );
 }
