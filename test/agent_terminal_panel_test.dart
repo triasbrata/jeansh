@@ -82,11 +82,13 @@ AgentProcess _process(
   String id, {
   String? said,
   BgStatus status = BgStatus.running,
+  bool stopping = false,
 }) => AgentProcess(
   id: id,
   command: 'run $id',
   said: said ?? 'Process $id',
   status: status,
+  stopping: stopping,
 );
 
 class _Rig {
@@ -318,7 +320,7 @@ void main() {
       await _pump(tester, rig);
       await _tap(tester, 'terminal-kind-processes');
       expect(_k('terminal-column'), findsOneWidget);
-      expect(find.byTooltip('${long}0'), findsOneWidget);
+      expect(find.byTooltip('${long}0, Running'), findsOneWidget);
       expect(tester.getSize(_k('process-row-p0')).width, lessThan(180));
       expect(
         tester.getRect(_k('process-row-p19')).top,
@@ -529,31 +531,181 @@ void main() {
       expect(rig.tmux.killed, ['ade_w_p_1']);
     }, variant: _linux);
 
-    testWidgets('a running process has Stop, an ended one a ✕, neither a '
-        'terminal\'s', (tester) async {
+    const buttons = [
+      'terminal-add',
+      'terminal-split-right',
+      'terminal-split-down',
+      'terminal-close',
+      'terminal-more',
+      'process-stop',
+      'process-close',
+      'terminal-maximize',
+    ];
+    List<String> shown() => [
+      for (final key in buttons)
+        if (_k(key).evaluate().isNotEmpty) key,
+    ];
+
+    testWidgets('follow the picked tab: none that cannot act, and maximise '
+        'keeps its place', (tester) async {
       final rig = _Rig()
+        ..schedules = true
         ..processes.value = [
           _process('a'),
           _process('b', status: BgStatus.failed),
         ];
       await _pump(tester, rig);
+      final maximize = tester.getCenter(_k('terminal-maximize'));
       await _tap(tester, 'terminal-kind-processes');
       expect(_picked(tester, 'process-row-a'), isTrue);
-      expect(_k('terminal-close'), findsNothing);
-      expect(_k('terminal-split-right'), findsNothing);
-      expect(_k('terminal-more'), findsNothing);
-      expect(_off(tester, 'process-close'), isTrue);
-      expect(_k('terminal-add'), findsOneWidget);
+      expect(shown(), ['process-stop', 'terminal-maximize']);
+      expect(tester.getCenter(_k('terminal-maximize')), maximize);
       await _tap(tester, 'process-stop');
       expect(rig.stopped, ['a']);
 
       await _tap(tester, 'process-row-b');
-      expect(_off(tester, 'process-stop'), isTrue);
+      expect(shown(), ['process-close', 'terminal-maximize']);
+      expect(tester.getCenter(_k('terminal-maximize')), maximize);
       await _tap(tester, 'process-close');
       expect(rig.dismissed, ['b']);
       // Gone with its ✕: the next one is on show.
       expect(_picked(tester, 'process-row-a'), isTrue);
-    });
+
+      await _tap(tester, 'terminal-kind-schedules');
+      expect(shown(), ['terminal-maximize']);
+      expect(tester.getCenter(_k('terminal-maximize')), maximize);
+
+      // A new terminal is the Terminal tab, then +.
+      await _tap(tester, 'terminal-kind-terminal');
+      expect(shown(), contains('terminal-add'));
+    }, variant: _linux);
+
+    testWidgets('a stop under way stays, not to be pressed again', (
+      tester,
+    ) async {
+      final rig = _Rig()..processes.value = [_process('a', stopping: true)];
+      await _pump(tester, rig);
+      await _tap(tester, 'terminal-kind-processes');
+      expect(shown(), ['process-stop', 'terminal-maximize']);
+      expect(_off(tester, 'process-stop'), isTrue);
+      expect(find.byTooltip('Stopping…'), findsOneWidget);
+    }, variant: _linux);
+
+    testWidgets('a process that ends between the press and the release on '
+        'Stop is not closed', (tester) async {
+      final rig = _Rig()..processes.value = [_process('a')];
+      await _pump(tester, rig);
+      await _tap(tester, 'terminal-kind-processes');
+      final press = await tester.startGesture(
+        tester.getCenter(_k('process-stop')),
+        kind: PointerDeviceKind.mouse,
+      );
+      await _frames(tester);
+      rig.processes.value = [_process('a', status: BgStatus.completed)];
+      await _frames(tester);
+      await press.up();
+      await _frames(tester);
+      expect(rig.dismissed, isEmpty);
+      expect(rig.stopped, isEmpty);
+      expect(_k('process-a'), findsOneWidget);
+    }, variant: _linux);
+  });
+
+  group('the mark of a process', () {
+    const states = {
+      BgStatus.running: 'Running',
+      BgStatus.completed: 'Done',
+      BgStatus.failed: 'Failed',
+      BgStatus.stopped: 'Stopped',
+      BgStatus.ended: 'Ended',
+    };
+
+    for (final MapEntry(key: status, value: word) in states.entries) {
+      testWidgets('for $status is a bolt, its state said in words', (
+        tester,
+      ) async {
+        final semantics = tester.ensureSemantics();
+        final rig = _Rig()..processes.value = [_process('a'), _process('z')];
+        await _pump(tester, rig);
+        await _tap(tester, 'terminal-kind-processes');
+        // It ends while on show: one that ended well stays until left.
+        rig.processes.value = [_process('a', status: status), _process('z')];
+        await _frames(tester);
+        Finder inMark(Type type) => find.descendant(
+          of: _k('process-mark-a'),
+          matching: find.byType(type),
+        );
+        final bolt = tester.widget<TuiBolt>(inMark(TuiBolt));
+        expect(bolt.color, processDot(TermulPalette.paper, status));
+        expect(bolt.size, 15);
+        // Filled while it runs, drawn in outline once ended: not colour alone.
+        if (status == BgStatus.running) {
+          expect(tester.widget<Icon>(inMark(Icon)).icon, Icons.bolt);
+        } else {
+          expect(inMark(Icon), findsNothing);
+          final glyph = tester.widget<RichText>(inMark(RichText)).text;
+          expect(glyph.style!.foreground!.style, PaintingStyle.stroke);
+        }
+        expect(
+          tester.getSemantics(
+            find.descendant(
+              of: _k('process-row-a'),
+              matching: find.byType(InkWell),
+            ),
+          ),
+          isSemantics(label: '$word\nProcess a'),
+        );
+        expect(
+          find.byWidgetPredicate(
+            (w) => w is Tooltip && w.message == 'Process a, $word',
+          ),
+          findsOneWidget,
+        );
+        semantics.dispose();
+      }, variant: _linux);
+    }
+
+    testWidgets('is on the Processes tab too', (tester) async {
+      final rig = _Rig()..processes.value = [_process('a')];
+      await _pump(tester, rig);
+      expect(
+        find.descendant(
+          of: _k('terminal-kind-processes'),
+          matching: find.byType(Icon),
+        ),
+        findsNothing,
+        reason: 'only the picked tab wears its icon',
+      );
+      await _tap(tester, 'terminal-kind-processes');
+      expect(
+        find.descendant(
+          of: _k('terminal-kind-processes'),
+          matching: find.byIcon(Icons.bolt),
+        ),
+        findsOneWidget,
+      );
+    }, variant: _linux);
+  });
+
+  group('the output of a process', () {
+    testWidgets('that is short starts at the top, in a normal panel and a '
+        'maximised one', (tester) async {
+      final rig = _Rig()..processes.value = [_process('a')];
+      await _pump(tester, rig);
+      await _tap(tester, 'terminal-kind-processes');
+      void atTop() {
+        final view = tester.getRect(_k('process-output'));
+        final command = tester.getRect(_k('process-command'));
+        final output = tester.getRect(find.text('output of a'));
+        expect(command.top - view.top, 10);
+        expect(output.top - command.bottom, 8);
+      }
+
+      atTop();
+      await _tap(tester, 'terminal-maximize');
+      await _frames(tester);
+      atTop();
+    }, variant: _linux);
   });
 
   group('a column of icons', () {
@@ -567,8 +719,8 @@ void main() {
       await _frames(tester);
     }
 
-    /// The icon, or a process's dot, in the middle of its row, and the row in
-    /// the middle of the column.
+    /// The icon, a process's bolt too, in the middle of its row, and the row
+    /// in the middle of the column.
     void centred(WidgetTester tester, String key, Type mark) {
       final row = tester.getRect(_k(key));
       final icon = tester.getRect(
@@ -601,12 +753,12 @@ void main() {
       );
 
       await _tap(tester, 'terminal-kind-processes');
-      centred(tester, 'process-row-a', TuiDot);
-      centred(tester, 'process-row-b', TuiDot);
+      centred(tester, 'process-row-a', TuiBolt);
+      centred(tester, 'process-row-b', TuiBolt);
       expect(
         tester.getSemantics(_k('process-row-b')),
-        // Its dot's state is read after the name.
-        isSemantics(label: 'Process b\nrunning', isSelected: false),
+        // Its mark's state is read after the name.
+        isSemantics(label: 'Process b\nRunning', isSelected: false),
       );
       semantics.dispose();
     });
@@ -615,7 +767,10 @@ void main() {
       ('terminal', {'terminal-row-1': 'Terminal 1', 'terminal-row-2': 'build'}),
       (
         'processes',
-        {'process-row-a': 'Process a', 'process-row-b': 'Process b'},
+        {
+          'process-row-a': 'Process a, Running',
+          'process-row-b': 'Process b, Running',
+        },
       ),
     ]) {
       testWidgets('the tooltip of a row of $kind opens beside the column, one '
@@ -1220,17 +1375,25 @@ void main() {
       expect(column.right - 1 - row.right, moreOrLessEquals(left, epsilon: .5));
     }, variant: _linux);
 
-    testWidgets('the folder and the state stand apart from +', (tester) async {
+    testWidgets('the folder and the state stand apart from the buttons', (
+      tester,
+    ) async {
       final rig = _Rig()
         ..tmux.make(1)
         ..tmux.make(2)
         ..processes.value = [_process('a')];
       await _pump(tester, rig);
-      double gap(Finder words) =>
-          tester.getRect(_k('terminal-add')).left - tester.getRect(words).right;
-      expect(gap(find.text('/srv/svc')), greaterThanOrEqualTo(8));
+      double gap(Finder words, String button) =>
+          tester.getRect(_k(button)).left - tester.getRect(words).right;
+      expect(
+        gap(find.text('/srv/svc'), 'terminal-add'),
+        greaterThanOrEqualTo(8),
+      );
       await _tap(tester, 'terminal-kind-processes');
-      expect(gap(_k('process-outcome')), greaterThanOrEqualTo(16));
+      expect(
+        gap(_k('process-outcome'), 'process-stop'),
+        greaterThanOrEqualTo(16),
+      );
     }, variant: _linux);
 
     testWidgets('a dock too narrow for them says the outcome and the missing '
