@@ -14,6 +14,9 @@
 // The row, the caption and the hairline are widgets of their own
 // (TuiMenuRow, TuiMenuCaption, TuiMenuRule), and TuiMenuList is a menu of
 // them that a card or a sheet of its host's holds.
+// A menu can hold a submenu (TuiMenuSubmenu), a row with a switch
+// (TuiMenuSwitch) and a paragraph (TuiMenuText); a row can be picked by a
+// digit, and its badge can have a tone and an icon.
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -27,6 +30,8 @@ import '../../telemetry/tap_log.dart';
 import 'termul_palette.dart';
 import 'termul_theme.dart';
 import 'tui_badge.dart';
+import 'tui_switch.dart';
+import 'tui_text.dart';
 import 'tui_tooltip.dart';
 
 /// An entry in a [showTuiMenu] panel — action or separator.
@@ -50,6 +55,9 @@ class TuiMenuItem<T> extends TuiMenuEntry<T> {
     this.line,
     this.lineMono = false,
     this.badge,
+    this.badgeTone = TuiTextTone.muted,
+    this.badgeIcon,
+    this.digit,
     this.tooltip,
   });
 
@@ -68,6 +76,12 @@ class TuiMenuItem<T> extends TuiMenuEntry<T> {
 
   /// Jeansh: a word in a box after the label.
   final String? badge;
+  final TuiTextTone badgeTone;
+  final IconData? badgeIcon;
+
+  /// Jeansh: the key, 0 to 9, that picks this row while its menu is open, shown
+  /// at the right where the row has no tick.
+  final int? digit;
 
   /// Jeansh: said on hover, and to a screen reader, of a row with no [line].
   final String? tooltip;
@@ -102,6 +116,69 @@ class TuiMenuHeader<T> extends TuiMenuEntry<T> {
   /// Drawn in small capitals. False for words whose case says something, such
   /// as a path, which then wraps rather than being cut.
   final bool caps;
+}
+
+/// Jeansh: a paragraph in a menu; nothing to pick.
+class TuiMenuText<T> extends TuiMenuEntry<T> {
+  const TuiMenuText(this.text);
+
+  final String text;
+}
+
+/// Jeansh: a row with a switch and a line under its words. A tap flips it and
+/// the menu stays open: [on] is what the menu's host says, not the tap. A host
+/// whose [on] changes holds the menu in a [TuiMenuList] it rebuilds: the
+/// entries of a [showTuiMenu] popup do not change while it is open.
+class TuiMenuSwitch<T> extends TuiMenuEntry<T> {
+  const TuiMenuSwitch({
+    required this.label,
+    required this.on,
+    required this.onChanged,
+    this.line,
+    this.enabled = true,
+    this.logName,
+    this.key,
+  });
+
+  final String label;
+  final String? line;
+  final bool on;
+  final ValueChanged<bool> onChanged;
+  final bool enabled;
+  final String? logName;
+  final Key? key;
+}
+
+/// Jeansh: a row that opens a second menu of the same kind beside this one, on
+/// the side with room, or in its place where neither side has any, such as a
+/// phone's sheet. It opens on a click, after the pointer has rested on it, and
+/// by → or Enter; ← and Esc go back.
+class TuiMenuSubmenu<T> extends TuiMenuEntry<T> {
+  const TuiMenuSubmenu({
+    required this.label,
+    required this.entries,
+    this.value,
+    this.line,
+    this.enabled = true,
+    this.width = TermulInputs.menuWidth,
+    this.logName,
+    this.key,
+  });
+
+  final String label;
+
+  /// What is in use, at the right.
+  final String? value;
+
+  /// A second line, such as why the row is off.
+  final String? line;
+  final List<TuiMenuEntry<T>> entries;
+  final bool enabled;
+
+  /// How wide the second menu is, at the text size of 100%.
+  final double width;
+  final String? logName;
+  final Key? key;
 }
 
 /// Hairline divider between groups.
@@ -191,9 +268,14 @@ Future<T?> showTuiMenu<T>(
     ),
     menuPadding: const EdgeInsets.symmetric(vertical: 6),
     constraints: BoxConstraints(minWidth: minWidth, maxWidth: maxWidth),
-    items: [
-      for (final entry in entries) _toPopupEntry(entry, p, context, icons),
-    ],
+    // A submenu and a switch live in a list of the menu's own, which the
+    // popup holds as its one entry.
+    items: entries.any((e) => e is TuiMenuSubmenu<T> || e is TuiMenuSwitch<T>)
+        ? [_ListEntry<T>(entries)]
+        : [
+            for (final entry in entries)
+              _toPopupEntry(entry, p, context, icons),
+          ],
   );
   // showMenu pushes its route at once, so it is the top one now; popUntil
   // stops on the first route it is given and pops nothing.
@@ -230,6 +312,31 @@ class _RaisedBorder extends RoundedRectangleBorder {
   }
 }
 
+/// A whole [TuiMenuList] as the one entry of a popup.
+class _ListEntry<T> extends PopupMenuEntry<T> {
+  const _ListEntry(this.entries);
+
+  final List<TuiMenuEntry<T>> entries;
+
+  /// Only where the popup is first placed from.
+  @override
+  double get height => entries.length * TermulInputs.rowHeight;
+
+  @override
+  bool represents(T? value) => false;
+
+  @override
+  State<_ListEntry<T>> createState() => _ListEntryState<T>();
+}
+
+class _ListEntryState<T> extends State<_ListEntry<T>> {
+  @override
+  Widget build(BuildContext context) => TuiMenuList<T>(
+    entries: widget.entries,
+    onPick: (value) => Navigator.pop<T>(context, value),
+  );
+}
+
 PopupMenuEntry<T> _toPopupEntry<T>(
   TuiMenuEntry<T> entry,
   TermulPalette p,
@@ -243,6 +350,13 @@ PopupMenuEntry<T> _toPopupEntry<T>(
       endIndent: 10,
       color: p.border,
     ),
+    TuiMenuText(:final text) => PopupMenuItem<T>(
+      enabled: false,
+      height: 0,
+      padding: EdgeInsets.zero,
+      child: TuiMenuParagraph(text),
+    ),
+    TuiMenuSubmenu() || TuiMenuSwitch() => throw StateError('in a _ListEntry'),
     TuiMenuHeader(:final label, :final caps) => PopupMenuItem<T>(
       enabled: false,
       height: TuiMenuCaption.height,
@@ -263,6 +377,9 @@ PopupMenuEntry<T> _toPopupEntry<T>(
       :final line,
       :final lineMono,
       :final badge,
+      :final badgeTone,
+      :final badgeIcon,
+      :final digit,
       :final tooltip,
     ) =>
       PopupMenuItem<T>(
@@ -277,6 +394,9 @@ PopupMenuEntry<T> _toPopupEntry<T>(
           line: line,
           lineMono: lineMono,
           badge: badge,
+          badgeTone: badgeTone,
+          badgeIcon: badgeIcon,
+          digit: digit,
           tooltip: tooltip,
           shortcut: shortcut,
           enabled: enabled,
@@ -313,6 +433,11 @@ class TuiMenuRow extends StatelessWidget {
     this.line,
     this.lineMono = false,
     this.badge,
+    this.badgeTone = TuiTextTone.muted,
+    this.badgeIcon,
+    this.digit,
+    this.value,
+    this.submenu = false,
     this.shortcut,
     this.tooltip,
     this.semanticLabel,
@@ -346,6 +471,15 @@ class TuiMenuRow extends StatelessWidget {
   /// [line] in the code font.
   final bool lineMono;
   final String? badge;
+  final TuiTextTone badgeTone;
+  final IconData? badgeIcon;
+  final int? digit;
+
+  /// Dim at the right, such as what a submenu has in use.
+  final String? value;
+
+  /// The row opens a submenu: a › at its end.
+  final bool submenu;
   final String? shortcut;
   final String? tooltip;
 
@@ -388,7 +522,10 @@ class TuiMenuRow extends StatelessWidget {
         : p.text;
     // Some callers say ✓ as a shortcut, for a phone's sheet: one mark here.
     final ticked = checked == true || shortcut == '✓';
-    final keys = shortcut == '✓' ? null : shortcut;
+    // The tick stands where the digit would.
+    final keys = shortcut == '✓'
+        ? null
+        : shortcut ?? (ticked || digit == null ? null : '$digit');
     Text words(String text, TextStyle style) => Text(
       text,
       maxLines: cut ? 1 : null,
@@ -473,6 +610,27 @@ class TuiMenuRow extends StatelessWidget {
                               ],
                             ),
                           )
+                        // A warning, a badge with a tone or an icon, drops under
+                        // the words where both do not fit; a plain one keeps its
+                        // place and the words wrap beside it.
+                        else if (badge case final badge?
+                            when badgeIcon != null ||
+                                badgeTone != TuiTextTone.muted)
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 2,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              name,
+                              if (hint case final hint? when hint.isNotEmpty)
+                                words(hint, TermulInputs.note(p)),
+                              TuiBadge(
+                                label: badge,
+                                tone: badgeTone,
+                                icon: badgeIcon,
+                              ),
+                            ],
+                          )
                         else
                           Row(
                             children: [
@@ -484,9 +642,9 @@ class TuiMenuRow extends StatelessWidget {
                                   child: words(hint, TermulInputs.note(p)),
                                 ),
                               ],
-                              if (badge != null) ...[
+                              if (badge case final badge?) ...[
                                 const SizedBox(width: 8),
-                                TuiBadge(label: badge!),
+                                TuiBadge(label: badge),
                               ],
                             ],
                           ),
@@ -501,6 +659,10 @@ class TuiMenuRow extends StatelessWidget {
                       ],
                     ),
                   ),
+                  if (value case final value?) ...[
+                    const SizedBox(width: 16),
+                    Text(value, style: TermulInputs.note(p)),
+                  ],
                   if (keys != null) ...[
                     const SizedBox(width: 16),
                     Text(keys, style: TermulInputs.note(p)),
@@ -516,6 +678,10 @@ class TuiMenuRow extends StatelessWidget {
                         height: 1,
                       ),
                     ),
+                  ],
+                  if (submenu) ...[
+                    const SizedBox(width: 6),
+                    Icon(Icons.chevron_right, size: 16, color: p.muted),
                   ],
                 ],
               ),
@@ -548,7 +714,7 @@ class TuiMenuRow extends StatelessWidget {
       checked: ticked ? true : checked,
       label:
           semanticLabel ??
-          [label, ?hint, ?detail, ?line, ?tooltip, ?badge].join('. '),
+          [label, ?hint, ?detail, ?line, ?tooltip, ?badge, ?value].join('. '),
       onTap: enabled ? onTap : null,
       excludeSemantics: true,
       // The focus stays where it is: the list's, or the field's over it.
@@ -612,16 +778,138 @@ class TuiMenuRule extends StatelessWidget {
   );
 }
 
+/// Jeansh: a paragraph of a menu.
+class TuiMenuParagraph extends StatelessWidget {
+  const TuiMenuParagraph(this.text, {super.key});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      child: Text(text, style: TermulInputs.note(p, p.muted)),
+    );
+  }
+}
+
+/// Jeansh: one [TuiMenuSwitch], drawn.
+class _SwitchRow extends StatelessWidget {
+  const _SwitchRow({
+    super.key,
+    required this.label,
+    required this.line,
+    required this.on,
+    required this.enabled,
+    required this.lit,
+    required this.onTap,
+  });
+
+  final String label;
+  final String? line;
+  final bool on;
+  final bool enabled;
+  final bool lit;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return Semantics(
+      container: true,
+      toggled: on,
+      enabled: enabled,
+      selected: lit,
+      label: [label, ?line].join('. '),
+      onTap: enabled ? onTap : null,
+      excludeSemantics: true,
+      child: InkWell(
+        canRequestFocus: false,
+        onTap: enabled ? onTap : null,
+        child: TuiRowLight(
+          selected: lit,
+          hover: false,
+          enabled: enabled,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(label, style: TermulInputs.row(p)),
+                      if (line case final line?)
+                        Text(line, style: TermulInputs.note(p)),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                // The row takes the tap; the switch is its picture.
+                IgnorePointer(
+                  child: ExcludeFocus(
+                    child: TuiSwitch(value: on, onChanged: (_) {}),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Jeansh: puts a submenu at [x] with its top at [top], moved up as far as it
+/// takes to stay on the screen.
+class _Beside extends SingleChildLayoutDelegate {
+  const _Beside(this.x, this.top, this.width, this.insets);
+
+  final double x;
+  final double top;
+  final double width;
+  final EdgeInsets insets;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      BoxConstraints(
+        minWidth: width,
+        maxWidth: width,
+        maxHeight: math.max(0, constraints.maxHeight - insets.vertical - 16),
+      );
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) => Offset(
+    x,
+    math.max(
+      insets.top + 8,
+      math.min(top, size.height - insets.bottom - 8 - childSize.height),
+    ),
+  );
+
+  @override
+  bool shouldRelayout(_Beside old) =>
+      x != old.x ||
+      top != old.top ||
+      width != old.width ||
+      insets != old.insets;
+}
+
 /// Jeansh: a menu that a card or a sheet of its host's holds, rather than a
 /// popup of [showTuiMenu]'s: the same rows, picked with the pointer, with ↑ ↓
-/// and Enter, or by typing the first letters of a row's words. Esc is the
-/// route's, and so is scrolling a menu taller than its room.
+/// and Enter, by a row's digit, or by typing the first letters of its words.
+/// A [TuiMenuSubmenu] opens a list of the same kind beside this one, or in its
+/// place where there is no room. Esc is the route's, but for a submenu's, and
+/// so is scrolling a menu taller than its room.
 class TuiMenuList<T> extends StatefulWidget {
   const TuiMenuList({
     super.key,
     required this.entries,
     required this.onPick,
     this.footer,
+    this.onBack,
+    this.title,
   });
 
   final List<TuiMenuEntry<T>> entries;
@@ -630,18 +918,56 @@ class TuiMenuList<T> extends StatefulWidget {
   /// A dim note under the rows.
   final String? footer;
 
+  /// Set for a submenu's list: what ← and Esc do.
+  final VoidCallback? onBack;
+
+  /// Set for a submenu that took its menu's place: the words of the row back.
+  final String? title;
+
   /// How long typed letters are one word.
   static const typeAhead = Duration(seconds: 1);
+
+  /// How long the pointer rests on a submenu's row before it opens.
+  static const hoverWait = Duration(milliseconds: 150);
+
+  /// How long a pointer on its way to an open submenu may stop over another
+  /// row before that row takes over.
+  static const aimWait = Duration(milliseconds: 300);
 
   @override
   State<TuiMenuList<T>> createState() => _TuiMenuListState<T>();
 }
 
 class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
-  /// The row the keyboard is on, -1 before it is used.
+  /// The row the keyboard or the pointer is on, among [_items]; -1 before
+  /// either is used.
   var _at = -1;
   var _typed = '';
   Timer? _forget;
+
+  /// Where in the entries the open submenu is.
+  int? _open;
+
+  /// The open submenu took this list's place.
+  var _paged = false;
+
+  /// Where the open submenu goes, when it is beside this list.
+  var _x = 0.0;
+  var _top = 0.0;
+  var _width = 0.0;
+  var _right = true;
+
+  Timer? _rest;
+  Timer? _aim;
+  int? _resting;
+  Offset? _pointer;
+
+  final _portal = OverlayPortalController();
+  final _focus = FocusNode(debugLabel: 'menu');
+
+  /// New for each submenu opened, which starts clean.
+  var _child = GlobalKey();
+  final _panel = GlobalKey();
   final _rows = <int, GlobalKey>{};
   final _ticked = GlobalKey();
 
@@ -661,14 +987,56 @@ class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
     ScrollPositionAlignmentPolicy alignment,
   ) => unawaited(Scrollable.ensureVisible(row, alignmentPolicy: alignment));
 
-  List<TuiMenuItem<T>> get _items => [
+  /// The rows the keys go through.
+  List<TuiMenuEntry<T>> get _items => [
     for (final entry in widget.entries)
-      if (entry is TuiMenuItem<T> && entry.enabled) entry,
+      if (switch (entry) {
+        TuiMenuItem(:final enabled) => enabled,
+        TuiMenuSwitch(:final enabled) => enabled,
+        TuiMenuSubmenu(:final enabled) => enabled,
+        _ => false,
+      })
+        entry,
   ];
+
+  /// The open submenu; null once its row is gone or off.
+  TuiMenuSubmenu<T>? get _sub {
+    final at = _open;
+    if (at == null || at >= widget.entries.length) return null;
+    final entry = widget.entries[at];
+    return entry is TuiMenuSubmenu<T> && entry.enabled ? entry : null;
+  }
+
+  @override
+  void didUpdateWidget(TuiMenuList<T> old) {
+    super.didUpdateWidget(old);
+    final at = _open;
+    if (at == null) return;
+    // The entries may have moved, such as more rows above: the open submenu
+    // is the one with the same words.
+    final was = at < old.entries.length ? old.entries[at] : null;
+    final now = was is TuiMenuSubmenu<T>
+        ? widget.entries.indexWhere(
+            (e) => e is TuiMenuSubmenu<T> && e.label == was.label,
+          )
+        : at;
+    if (now >= 0) _open = now;
+    if (now >= 0 && _sub != null) return;
+    _open = null;
+    _paged = false;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (_portal.isShowing) _portal.hide();
+      _focus.requestFocus();
+    });
+  }
 
   @override
   void dispose() {
     _forget?.cancel();
+    _rest?.cancel();
+    _aim?.cancel();
+    _focus.dispose();
     super.dispose();
   }
 
@@ -677,10 +1045,182 @@ class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
     widget.onPick(item.value);
   }
 
-  void _go(int to, {bool up = false}) {
-    setState(() => _at = to);
+  void _activate(TuiMenuEntry<T> entry) {
+    switch (entry) {
+      case TuiMenuItem<T>():
+        _pick(entry);
+      case TuiMenuSwitch<T>():
+        logTap(context, entry.logName, 'switch');
+        entry.onChanged(!entry.on);
+      case TuiMenuSubmenu<T>():
+        _enter(entry);
+      case _:
+    }
+  }
+
+  // ---- the submenu ----------------------------------------------------------
+
+  void _show(int index) {
+    _rest?.cancel();
+    _resting = null;
+    // The entries may have changed while the pointer rested.
+    if (!mounted || _open == index || index >= widget.entries.length) return;
+    final sub = widget.entries[index];
+    if (sub is! TuiMenuSubmenu<T> || !sub.enabled) return;
+    logTap(context, sub.logName, 'menu item');
+    final overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final list = context.findRenderObject()! as RenderBox;
+    final row = _rows[index]!.currentContext!.findRenderObject()! as RenderBox;
+    final at = list.localToGlobal(Offset.zero, ancestor: overlay) & list.size;
+    // Wider with the words, as far as the screen goes.
+    final width = math.min(
+      sub.width *
+          math.max(1.0, MediaQuery.textScalerOf(context).scale(13) / 13),
+      overlay.size.width - 16,
+    );
+    final right = at.right + width <= overlay.size.width - 8;
+    final left = at.left - width >= 8;
+    setState(() {
+      _child = GlobalKey();
+      _open = index;
+      _paged = !right && !left;
+      _right = right;
+      _x = right ? at.right : at.left - width;
+      // Its first row level with the row that opened it.
+      _top = row.localToGlobal(Offset.zero, ancestor: overlay).dy - 6;
+      _width = width;
+    });
+    _paged ? _portal.hide() : _portal.show();
+    if (_paged) {
+      _afterFrame((child) {
+        child._focus.requestFocus();
+        // A page scrolled down to this row shows the new one from its top.
+        _reveal(
+          child.context,
+          ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+        );
+      });
+    }
+  }
+
+  void _afterFrame(void Function(_TuiMenuListState<T> child) then) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final row = _rows[to]?.currentContext;
+      final child = _child.currentState;
+      if (mounted && child is _TuiMenuListState<T>) then(child);
+    });
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  /// Opens [sub] and puts the keys in it, on the row in use.
+  void _enter(TuiMenuSubmenu<T> sub) {
+    _show(widget.entries.indexOf(sub));
+    _afterFrame((child) => child._arrive());
+  }
+
+  void _arrive() {
+    _focus.requestFocus();
+    final items = _items;
+    final ticked = items.indexWhere(
+      (e) => e is TuiMenuItem<T> && e.checked == true,
+    );
+    if (items.isNotEmpty) _go(math.max(0, ticked));
+  }
+
+  void _close() {
+    _rest?.cancel();
+    _aim?.cancel();
+    _resting = null;
+    final at = _open;
+    if (at == null) return;
+    if (_portal.isShowing) _portal.hide();
+    if (_paged) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final row = _rows[at]?.currentContext;
+        if (row != null && row.mounted) {
+          _reveal(row, ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
+        }
+      });
+    }
+    setState(() {
+      _open = null;
+      _paged = false;
+    });
+    _focus.requestFocus();
+  }
+
+  // ---- the pointer ----------------------------------------------------------
+
+  void _hover(int index, PointerHoverEvent event) {
+    // A row that came under a pointer at rest is not a move.
+    if (event.delta == Offset.zero) return;
+    final from = _pointer;
+    _pointer = event.position;
+    if (_sub != null && _open != index && from != null && _aiming(from)) {
+      _aim?.cancel();
+      _aim = Timer(TuiMenuList.aimWait, () => _settle(index));
+      return;
+    }
+    _settle(index);
+  }
+
+  /// Whether the pointer, last at [from], is on its way to the submenu: inside
+  /// the triangle from there to the submenu's near corners.
+  bool _aiming(Offset from) {
+    final box = _panel.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null) return false;
+    final panel = box.localToGlobal(Offset.zero) & box.size;
+    final x = _right ? panel.left : panel.right;
+    return (Path()..addPolygon([
+          from,
+          Offset(x, panel.top - 8),
+          Offset(x, panel.bottom + 8),
+        ], true))
+        .contains(_pointer!);
+  }
+
+  void _settle(int index) {
+    _aim?.cancel();
+    if (!mounted || index >= widget.entries.length) return;
+    final entry = widget.entries[index];
+    final at = _items.indexOf(entry);
+    if (at >= 0 && !_focus.hasPrimaryFocus) _focus.requestFocus();
+    if (at >= 0 && _at != at) setState(() => _at = at);
+    if (entry is TuiMenuSubmenu<T> && entry.enabled) {
+      if (_open != index && _resting != index) {
+        _rest?.cancel();
+        _resting = index;
+        _rest = Timer(TuiMenuList.hoverWait, () => _show(index));
+      }
+    } else {
+      _rest?.cancel();
+      _resting = null;
+      if (_open != null) _close();
+    }
+  }
+
+  /// The pointer got to the submenu: what it crossed on the way is forgotten.
+  void _arrived() {
+    _rest?.cancel();
+    _aim?.cancel();
+    _resting = null;
+    final sub = _sub;
+    final at = sub == null ? -1 : _items.indexOf(sub);
+    if (at >= 0 && _at != at) setState(() => _at = at);
+  }
+
+  // ---- the keys -------------------------------------------------------------
+
+  void _go(int to, {bool up = false}) {
+    final items = _items;
+    setState(() => _at = to);
+    // The keys moved on: a resting pointer opens nothing behind them.
+    _rest?.cancel();
+    _resting = null;
+    if (_open != null && items[to] != _sub) _close();
+    final index = widget.entries.indexOf(items[to]);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final row = _rows[index]?.currentContext;
       if (row == null || !row.mounted) return;
       _reveal(
         row,
@@ -692,15 +1232,34 @@ class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
-    final items = _items;
-    if (event is KeyUpEvent || items.isEmpty) return KeyEventResult.ignored;
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
     final keys = HardwareKeyboard.instance;
     if (keys.isControlPressed || keys.isMetaPressed || keys.isAltPressed) {
       return KeyEventResult.ignored;
     }
     final key = event.logicalKey;
+    // A submenu keeps every key it has a use for from the menu that holds it.
+    final child = widget.onBack != null;
+    final none = child ? KeyEventResult.handled : KeyEventResult.ignored;
+    if (key == LogicalKeyboardKey.escape ||
+        key == LogicalKeyboardKey.arrowLeft) {
+      if (_sub != null) {
+        _close();
+      } else if (child) {
+        widget.onBack!();
+      } else {
+        return KeyEventResult.ignored;
+      }
+      return KeyEventResult.handled;
+    }
+    final items = _items;
+    if (items.isEmpty) return none;
     final n = items.length;
-    if (key == LogicalKeyboardKey.arrowDown) {
+    final on = _at >= 0 && _at < n ? items[_at] : null;
+    if (key == LogicalKeyboardKey.arrowRight) {
+      if (on is! TuiMenuSubmenu<T>) return none;
+      _enter(on);
+    } else if (key == LogicalKeyboardKey.arrowDown) {
       _go((_at + 1) % n);
     } else if (key == LogicalKeyboardKey.arrowUp) {
       _go(_at <= 0 ? n - 1 : _at - 1, up: true);
@@ -711,18 +1270,34 @@ class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
     } else if (key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.numpadEnter ||
         key == LogicalKeyboardKey.space && _typed.isEmpty) {
-      if (_at >= 0 && _at < n) _pick(items[_at]);
+      if (on != null) _activate(on);
     } else {
       final ch = event.character;
-      if (ch == null || ch.isEmpty || ch.codeUnitAt(0) < 0x20) {
-        return KeyEventResult.ignored;
+      if (ch == null || ch.isEmpty || ch.codeUnitAt(0) < 0x20) return none;
+      final digit = int.tryParse(ch);
+      final picked = digit == null
+          ? null
+          : items
+                .whereType<TuiMenuItem<T>>()
+                .where((item) => item.digit == digit)
+                .firstOrNull;
+      if (picked != null) {
+        if (event is KeyDownEvent) _pick(picked);
+      } else {
+        _type(ch.toLowerCase(), items);
       }
-      _type(ch.toLowerCase(), items);
     }
     return KeyEventResult.handled;
   }
 
-  void _type(String ch, List<TuiMenuItem<T>> items) {
+  static String _words(TuiMenuEntry<Object?> entry) => switch (entry) {
+    TuiMenuItem(:final label) => label,
+    TuiMenuSwitch(:final label) => label,
+    TuiMenuSubmenu(:final label) => label,
+    _ => '',
+  };
+
+  void _type(String ch, List<TuiMenuEntry<T>> items) {
     _forget?.cancel();
     _forget = Timer(TuiMenuList.typeAhead, () => _typed = '');
     _typed += ch;
@@ -732,77 +1307,178 @@ class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
     final from = round ? _at + 1 : (_at < 0 ? 0 : _at);
     for (var i = 0; i < items.length; i++) {
       final at = (from + i) % items.length;
-      if (items[at].label.toLowerCase().startsWith(word)) return _go(at);
+      if (_words(items[at]).toLowerCase().startsWith(word)) return _go(at);
     }
+  }
+
+  // ---- drawing --------------------------------------------------------------
+
+  Widget _list(TuiMenuSubmenu<T> sub, {String? title}) => TuiMenuList<T>(
+    key: _child,
+    entries: sub.entries,
+    onPick: widget.onPick,
+    onBack: _close,
+    title: title,
+  );
+
+  Widget _beside(BuildContext context) {
+    final sub = _sub;
+    if (sub == null || _paged) return const SizedBox.shrink();
+    final media = MediaQuery.of(context);
+    return CustomSingleChildLayout(
+      delegate: _Beside(
+        _x,
+        _top,
+        _width,
+        EdgeInsets.only(
+          top: media.padding.top,
+          bottom: math.max(media.padding.bottom, media.viewInsets.bottom),
+        ),
+      ),
+      child: MouseRegion(
+        onEnter: (_) => _arrived(),
+        child: TuiRaised(
+          key: _panel,
+          radius: TermulInputs.radius,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: _list(sub),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final sub = _sub;
+    return Focus(
+      focusNode: _focus,
+      autofocus: widget.onBack == null,
+      onKeyEvent: _onKey,
+      child: OverlayPortal(
+        controller: _portal,
+        overlayChildBuilder: _beside,
+        // The phone's back goes back a page, not out of the menu.
+        child: PopScope(
+          canPop: !(_paged && sub != null),
+          onPopInvokedWithResult: (popped, _) {
+            if (!popped && _paged) _close();
+          },
+          child: _paged && sub != null
+              ? _list(sub, title: sub.label)
+              : _column(context),
+        ),
+      ),
+    );
+  }
+
+  Widget _column(BuildContext context) {
     final icons = widget.entries.any(
       (e) => e is TuiMenuItem<T> && e.leading != null,
     );
-    var n = -1;
+    final items = _items;
     final ticked = widget.entries
         .whereType<TuiMenuItem<T>>()
         .where((item) => item.checked == true)
         .firstOrNull;
-    Widget row(TuiMenuItem<T> item) {
-      final at = item.enabled ? ++n : -2;
-      final child = KeyedSubtree(
-        key: at < 0 ? null : _rows.putIfAbsent(at, GlobalKey.new),
-        child: TuiMenuRow(
-          key: item.key,
-          label: item.label,
-          line: item.line,
-          badge: item.badge,
-          tooltip: item.tooltip,
-          shortcut: item.shortcut,
-          enabled: item.enabled,
-          destructive: item.destructive,
-          danger: item.danger,
-          checked: item.checked,
-          leading: item.leading,
-          icons: icons,
-          lit: at == _at,
-          touch: true,
-          onTap: () => _pick(item),
-          onHover: () {
-            if (_at != at) setState(() => _at = at);
+    Widget row(int index, TuiMenuEntry<T> entry) {
+      final at = items.indexOf(entry);
+      final lit = at >= 0 && (at == _at || _open == index);
+      final child = MouseRegion(
+        onHover: (event) => _hover(index, event),
+        child: KeyedSubtree(
+          key: _rows.putIfAbsent(index, GlobalKey.new),
+          child: switch (entry) {
+            TuiMenuItem<T>() => TuiMenuRow(
+              key: entry.key,
+              label: entry.label,
+              line: entry.line,
+              badge: entry.badge,
+              badgeTone: entry.badgeTone,
+              badgeIcon: entry.badgeIcon,
+              digit: entry.digit,
+              tooltip: entry.tooltip,
+              shortcut: entry.shortcut,
+              enabled: entry.enabled,
+              destructive: entry.destructive,
+              danger: entry.danger,
+              checked: entry.checked,
+              leading: entry.leading,
+              icons: icons,
+              lit: lit,
+              touch: true,
+              onTap: () => _pick(entry),
+            ),
+            TuiMenuSubmenu<T>() => TuiMenuRow(
+              key: entry.key,
+              label: entry.label,
+              line: entry.line,
+              value: entry.value,
+              submenu: true,
+              enabled: entry.enabled,
+              icons: icons,
+              lit: lit,
+              touch: true,
+              onTap: () {
+                _show(index);
+                _afterFrame((child) => child._focus.requestFocus());
+              },
+            ),
+            TuiMenuSwitch<T>() => _SwitchRow(
+              key: entry.key,
+              label: entry.label,
+              line: entry.line,
+              on: entry.on,
+              enabled: entry.enabled,
+              lit: lit,
+              onTap: () => _activate(entry),
+            ),
+            _ => const SizedBox.shrink(),
           },
         ),
       );
-      return identical(item, ticked)
+      return identical(entry, ticked)
           ? KeyedSubtree(key: _ticked, child: child)
           : child;
     }
 
-    return Focus(
-      autofocus: true,
-      onKeyEvent: _onKey,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (final entry in widget.entries)
-            switch (entry) {
-              TuiMenuHeader(:final label, :final caps) => TuiMenuCaption(
-                label,
-                caps: caps,
-              ),
-              TuiMenuDivider() => const TuiMenuRule(),
-              TuiMenuItem() => row(entry),
-            },
-          if (widget.footer case final footer?)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 6, 14, 4),
-              child: Text(
-                footer,
-                style: TermulInputs.note(TermulThemeData.of(context).palette)
-                    .copyWith(fontSize: 11),
-              ),
-            ),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (widget.title case final title?) ...[
+          TuiMenuRow(
+            key: const ValueKey('menu-back'),
+            label: title,
+            semanticLabel: 'Back from $title',
+            leading: const Icon(Icons.chevron_left),
+            icons: true,
+            touch: true,
+            onTap: widget.onBack,
+          ),
+          const TuiMenuRule(),
         ],
-      ),
+        for (final (index, entry) in widget.entries.indexed)
+          switch (entry) {
+            TuiMenuHeader(:final label, :final caps) => TuiMenuCaption(
+              label,
+              caps: caps,
+            ),
+            TuiMenuDivider() => const TuiMenuRule(),
+            TuiMenuText(:final text) => TuiMenuParagraph(text),
+            _ => row(index, entry),
+          },
+        if (widget.footer case final footer?)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 4),
+            child: Text(
+              footer,
+              style: TermulInputs.note(TermulThemeData.of(context).palette)
+                  .copyWith(fontSize: 11),
+            ),
+          ),
+      ],
     );
   }
 }
