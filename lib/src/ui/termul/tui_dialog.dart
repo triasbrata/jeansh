@@ -8,7 +8,8 @@
 // the message and detail scroll rather than overflow a short window, as a
 // large UI text size makes them.
 // Drawn as the v2 design draws it (TermulCards): a rounded raised card, the
-// title as written, the buttons at the right.
+// title as written, the buttons at the right. TuiDialogFrame is that card for a
+// dialog with a layout of its own, TuiDialogScroll a body too tall for it.
 
 import 'package:flutter/material.dart';
 
@@ -101,79 +102,181 @@ class TuiDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final body = TermulCards.body(p);
-    return Dialog(
-      // The card draws its own fill, corner and shadow.
-      backgroundColor: Colors.transparent,
-      elevation: 0,
-      shape: const RoundedRectangleBorder(),
-      insetPadding: TermulCards.dialogInset,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: maxWidth),
-        child: TuiRaised(
-          radius: TermulCards.dialogRadius,
-          child: Padding(
-            padding: TermulCards.dialogPadding,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Semantics(
-                  container: true,
-                  header: true,
-                  label: title,
-                  excludeSemantics: true,
-                  child: Text(title, style: TermulCards.title(p)),
+    return TuiDialogFrame(
+      maxWidth: maxWidth,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            container: true,
+            header: true,
+            label: title,
+            excludeSemantics: true,
+            child: Text(title, style: TermulCards.title(p)),
+          ),
+          // Scrolling, so a large text size on a short window gives
+          // way rather than overflowing the dialog.
+          if (message != null || detail != null)
+            Flexible(
+              child: TuiDialogScroll(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (message != null) ...[
+                      const SizedBox(height: TermulCards.titleGap),
+                      Text(message!, style: body),
+                    ],
+                    if (detail != null) ...[
+                      const SizedBox(height: TermulCards.titleGap),
+                      Text(detail!, style: body),
+                    ],
+                  ],
                 ),
-                // Scrolling, so a large text size on a short window gives
-                // way rather than overflowing the dialog.
-                if (message != null || detail != null)
-                  Flexible(
-                    child: SingleChildScrollView(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (message != null) ...[
-                            const SizedBox(height: TermulCards.titleGap),
-                            Text(message!, style: body),
-                          ],
-                          if (detail != null) ...[
-                            const SizedBox(height: TermulCards.titleGap),
-                            Text(detail!, style: body),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-                // Flexible, so a child taller than a short window — the font
-                // list's 420 — gives way rather than overflowing the dialog.
-                if (child != null) ...[
-                  const SizedBox(height: 12),
-                  Flexible(child: child!),
-                ],
-                if (actions.isNotEmpty) ...[
-                  const SizedBox(height: TermulCards.actionsGap),
-                  // All at the right while they fit; past that, the first on
-                  // a line and the rest under it.
+              ),
+            ),
+          // Flexible, so a child taller than a short window — the font
+          // list's 420 — gives way rather than overflowing the dialog.
+          if (child != null) ...[
+            const SizedBox(height: 12),
+            Flexible(child: child!),
+          ],
+          if (actions.isNotEmpty) ...[
+            const SizedBox(height: TermulCards.actionsGap),
+            // All at the right while they fit; past that, the first on
+            // a line and the rest under it.
+            OverflowBar(
+              alignment: MainAxisAlignment.end,
+              spacing: TermulCards.buttonGap,
+              overflowSpacing: 8,
+              overflowAlignment: OverflowBarAlignment.end,
+              children: [
+                actions.first,
+                if (actions.length > 1)
                   OverflowBar(
-                    alignment: MainAxisAlignment.end,
                     spacing: TermulCards.buttonGap,
                     overflowSpacing: 8,
                     overflowAlignment: OverflowBarAlignment.end,
-                    children: [
-                      actions.first,
-                      if (actions.length > 1)
-                        OverflowBar(
-                          spacing: TermulCards.buttonGap,
-                          overflowSpacing: 8,
-                          overflowAlignment: OverflowBarAlignment.end,
-                          children: [...actions.skip(1)],
-                        ),
-                    ],
+                    children: [...actions.skip(1)],
                   ),
-                ],
               ],
             ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Jeansh: the card every dialog is drawn in, the design's corner, border,
+/// shadow and padding, for a dialog that lays out a body of its own. What dims
+/// the page behind it is [TermulCards.scrim], which the theme gives every
+/// `showDialog`: a caller passes no barrier colour.
+class TuiDialogFrame extends StatelessWidget {
+  const TuiDialogFrame({
+    super.key,
+    this.maxWidth = TermulCards.dialogWidth,
+    this.maxHeight = double.infinity,
+    this.padding = TermulCards.dialogPadding,
+    this.insetPadding = TermulCards.dialogInset,
+    required this.child,
+  });
+
+  final double maxWidth;
+  final double maxHeight;
+
+  /// Inside the card's edge; zero for a body that pads itself.
+  final EdgeInsets padding;
+
+  /// Between the card and the window's edge.
+  final EdgeInsets insetPadding;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Dialog(
+    // The card draws its own fill, corner and shadow.
+    backgroundColor: Colors.transparent,
+    elevation: 0,
+    shape: const RoundedRectangleBorder(),
+    insetPadding: insetPadding,
+    child: ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: maxWidth, maxHeight: maxHeight),
+      child: TuiRaised(
+        radius: TermulCards.dialogRadius,
+        child: Padding(padding: padding, child: child),
+      ),
+    ),
+  );
+}
+
+/// Jeansh: a dialog's body, which scrolls when it does not fit, between a title
+/// and buttons that stay. An edge with more beyond it fades into the card, so a
+/// line there does not read as cut in half.
+class TuiDialogScroll extends StatefulWidget {
+  const TuiDialogScroll({super.key, this.padding, required this.child});
+
+  final EdgeInsets? padding;
+  final Widget child;
+
+  /// How far in from an edge the fade reaches.
+  static const fade = 24.0;
+
+  @override
+  State<TuiDialogScroll> createState() => _TuiDialogScrollState();
+}
+
+class _TuiDialogScrollState extends State<TuiDialogScroll> {
+  bool _above = false;
+  bool _below = false;
+
+  bool _read(ScrollMetrics metrics, int depth) {
+    // A list or a field inside scrolls on its own.
+    if (depth != 0) return false;
+    final above = metrics.extentBefore > .5;
+    final below = metrics.extentAfter > .5;
+    if (above != _above || below != _below) {
+      setState(() {
+        _above = above;
+        _below = below;
+      });
+    }
+    return false;
+  }
+
+  Widget _edge(Color card, {required bool top}) => Positioned(
+    key: ValueKey(top ? 'dialog-more-above' : 'dialog-more-below'),
+    left: 0,
+    right: 0,
+    top: top ? 0 : null,
+    bottom: top ? null : 0,
+    height: TuiDialogScroll.fade,
+    child: IgnorePointer(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: top ? Alignment.topCenter : Alignment.bottomCenter,
+            end: top ? Alignment.bottomCenter : Alignment.topCenter,
+            colors: [card, card.withValues(alpha: 0)],
           ),
+        ),
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final card = TermulThemeData.of(context).palette.panel;
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: (n) => _read(n.metrics, n.depth),
+      child: NotificationListener<ScrollUpdateNotification>(
+        onNotification: (n) => _read(n.metrics, n.depth),
+        child: Stack(
+          fit: StackFit.passthrough,
+          children: [
+            SingleChildScrollView(padding: widget.padding, child: widget.child),
+            if (_above) _edge(card, top: true),
+            if (_below) _edge(card, top: false),
+          ],
         ),
       ),
     );

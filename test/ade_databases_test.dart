@@ -26,6 +26,9 @@ import 'package:sshbox/src/ui/agent/db_access_cards.dart';
 import 'package:sshbox/src/ui/agent/db_result_cards.dart';
 import 'package:sshbox/src/ui/agent/permission_card.dart' show AskGate;
 import 'package:sshbox/src/ui/toast.dart' show shownToasts;
+import 'package:sshbox/src/ui/tui.dart' show jeanshTheme;
+
+import 'support/dialog_frame.dart';
 
 const _box = HostProfile(
   id: 'mine',
@@ -870,6 +873,41 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 8));
   });
+
+  // #1161: the dialog is the shared card on the theme's scrim.
+  for (final MapEntry(key: theme, value: palette) in dialogPalettes.entries) {
+    testWidgets('database access, $theme: the card on the scrim; its title '
+        'stays over a long list in a short window', (tester) async {
+      tester.view.physicalSize = const Size(1200, 360);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final rig = _Rig();
+      await rig.save([_db('orders')]);
+      await rig.hub.start();
+      rig.grantsSay = jsonEncode({
+        'path': 'p',
+        'workspace': [],
+        'agents': {
+          for (var i = 0; i < 8; i++)
+            't$i': [DbGrant.of(_db('db$i'), fp: 'a$i', name: 'db$i').toJson()],
+        },
+      });
+      await tester.pumpWidget(
+        MaterialApp(theme: jeanshTheme(palette), home: const Scaffold()),
+      );
+      unawaited(
+        showDbAccess(
+          tester.element(find.byType(Scaffold)),
+          rig.hub,
+          const Workspace(id: 'w', name: 'edot', projects: []),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expectDialogCard(tester, palette);
+      await expectBodyScrolls(tester, [find.text('Database access · edot')]);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 
   testWidgets('database access: the workspace\'s list is read from the host, '
       'allowed and revoked there and on this device', (tester) async {

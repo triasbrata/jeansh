@@ -38,8 +38,6 @@ Future<KeyGeneratorResult?> showKeyGenerator(
 }) => showDialog<KeyGeneratorResult>(
   context: context,
   barrierDismissible: false,
-  barrierColor: TermulThemeData.of(context).palette.text
-      .withValues(alpha: 0.35),
   builder: (_) => _KeyGeneratorDialog(comment: comment),
 );
 
@@ -130,7 +128,7 @@ class _KeyGeneratorDialogState extends State<_KeyGeneratorDialog> {
           onPressed: _working ? null : _make,
         ),
       ],
-      child: SingleChildScrollView(
+      child: TuiDialogScroll(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -199,8 +197,6 @@ Future<String?> showKeyHostPicker(
   List<KeyHostChoice> choices,
 ) => showDialog<String>(
   context: context,
-  barrierColor: TermulThemeData.of(context).palette.text
-      .withValues(alpha: 0.35),
   builder: (ctx) => TuiDialog(
     title: 'Use the key of another host',
     maxWidth: 420,
@@ -212,7 +208,7 @@ Future<String?> showKeyHostPicker(
         onPressed: () => Navigator.of(ctx).pop(),
       ),
     ],
-    child: SingleChildScrollView(
+    child: TuiDialogScroll(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,

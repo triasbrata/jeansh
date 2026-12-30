@@ -2790,151 +2790,159 @@ class _CustomKeyDialogState extends State<_CustomKeyDialog> {
         _super && !(_mac && macTextEditing.containsKey(keyComboName(_shown)));
 
     final p = TermulThemeData.of(context).palette;
-    return Dialog(
+    // Between the title and the buttons: what picks the combination, the
+    // keyboard, and the label.
+    final picks = <Widget>[
+      Center(
+        child: TuiSelect<bool>(
+          options: const [(false, 'PC'), (true, 'macOS')],
+          value: _mac,
+          onChanged: (mac) {
+            _change(() => _mac = mac);
+            keyBarSettings.chooseLayout(mac: _mac);
+          },
+        ),
+      ),
+      const SizedBox(height: 12),
+      // The combination as it is built, in sight while the keys
+      // below scroll.
+      Text(
+        blank
+            ? 'Pick a key, with ${names.take(3).join(', ')} or '
+                  '${names.last} if you like'
+            : keyComboText(_shown),
+        textAlign: TextAlign.center,
+        style: blank
+            ? theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              )
+            : theme.textTheme.titleLarge?.copyWith(
+                fontFamily: TermulFonts.mono,
+              ),
+      ),
+      const SizedBox(height: 8),
+      Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 8,
+        children: [
+          modifier(0, _ctrl, (held) => _ctrl = held),
+          modifier(1, _alt, (held) => _alt = held),
+          modifier(2, _shift, (held) => _shift = held),
+          modifier(3, _super, (held) => _super = held),
+        ],
+      ),
+      if (extended)
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Text(
+            'Only apps that read extended keys act on '
+            '${_mac ? '⌘' : 'Super'}: tmux with extended-keys on, '
+            'neovim, and apps that speak the kitty keyboard protocol.',
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      const SizedBox(height: 8),
+    ];
+    final keys = Column(
+      children: [
+        for (final row in keyComboRows)
+          SizedBox(
+            height: 44,
+            child: Row(
+              children: [
+                for (final key in row)
+                  Expanded(
+                    child: KeyButton(
+                      // With Shift held, what Shift types.
+                      label: keyCapOf(key, shift: _shift, mac: _mac),
+                      active: key == _key,
+                      minWidth: 0,
+                      onTap: () => _change(() => _key = key),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
+    final labelled = <Widget>[
+      const SizedBox(height: 12),
+      TuiField(
+        label: 'Label',
+        controller: _label,
+        inputFormatters: [LengthLimitingTextInputFormatter(customKeyLabelMax)],
+        helper: 'What the key shows',
+      ),
+    ];
+    return TuiDialogFrame(
+      maxWidth: 560,
       // Close to the edges on a phone, where a keyboard needs the width; a
       // card of its own on a tablet.
       insetPadding: const EdgeInsets.all(16),
-      backgroundColor: p.panel,
-      shape: const RoundedRectangleBorder(),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // termul's dialog head: a label in capitals, then the question.
-              Semantics(
-                header: true,
-                child: Text(
-                  isNew ? 'New custom key' : 'Change custom key',
-                  style: theme.textTheme.headlineMedium!.copyWith(
-                    color: p.text,
-                    fontSize: 22,
-                  ),
+      padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
+      child: LayoutBuilder(
+        builder: (context, box) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // termul's dialog head: a label in capitals, then the question.
+            Semantics(
+              header: true,
+              child: Text(
+                isNew ? 'New custom key' : 'Change custom key',
+                style: theme.textTheme.headlineMedium!.copyWith(
+                  color: p.text,
+                  fontSize: 22,
                 ),
               ),
-              const SizedBox(height: 12),
-              Center(
-                child: TuiSelect<bool>(
-                  options: const [(false, 'PC'), (true, 'macOS')],
-                  value: _mac,
-                  onChanged: (mac) {
-                    _change(() => _mac = mac);
-                    keyBarSettings.chooseLayout(mac: _mac);
-                  },
-                ),
-              ),
-              const SizedBox(height: 12),
-              // The combination as it is built, in sight while the keys
-              // below scroll.
-              Text(
-                blank
-                    ? 'Pick a key, with ${names.take(3).join(', ')} or '
-                          '${names.last} if you like'
-                    : keyComboText(_shown),
-                textAlign: TextAlign.center,
-                style: blank
-                    ? theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      )
-                    : theme.textTheme.titleLarge?.copyWith(
-                        fontFamily: TermulFonts.mono,
-                      ),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                alignment: WrapAlignment.center,
-                spacing: 8,
-                children: [
-                  modifier(0, _ctrl, (held) => _ctrl = held),
-                  modifier(1, _alt, (held) => _alt = held),
-                  modifier(2, _shift, (held) => _shift = held),
-                  modifier(3, _super, (held) => _super = held),
-                ],
-              ),
-              if (extended)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    'Only apps that read extended keys act on '
-                    '${_mac ? '⌘' : 'Super'}: tmux with extended-keys on, '
-                    'neovim, and apps that speak the kitty keyboard protocol.',
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              const SizedBox(height: 8),
+            ),
+            const SizedBox(height: 12),
+            // The combination stays in sight while the keys scroll, unless
+            // the window is too short to hold them apart.
+            if (box.maxHeight < 520)
               Flexible(
-                child: SingleChildScrollView(
+                child: TuiDialogScroll(
                   child: Column(
-                    children: [
-                      for (final row in keyComboRows)
-                        SizedBox(
-                          height: 44,
-                          child: Row(
-                            children: [
-                              for (final key in row)
-                                Expanded(
-                                  child: KeyButton(
-                                    // With Shift held, what Shift types.
-                                    label: keyCapOf(
-                                      key,
-                                      shift: _shift,
-                                      mac: _mac,
-                                    ),
-                                    active: key == _key,
-                                    minWidth: 0,
-                                    onTap: () => _change(() => _key = key),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                    ],
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [...picks, keys, ...labelled],
                   ),
                 ),
-              ),
-              const SizedBox(height: 12),
-              TuiField(
-                label: 'Label',
-                controller: _label,
-                inputFormatters: [
-                  LengthLimitingTextInputFormatter(customKeyLabelMax),
-                ],
-                helper: 'What the key shows',
-              ),
-              const SizedBox(height: 16),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Row(
-                  children: [
-                    TuiButton(
-                      label: 'Clear',
-                      logName: 'Clear',
-                      variant: TuiButtonVariant.secondary,
-                      onPressed: _clear,
-                    ),
-                    const Spacer(),
-                    TuiButton(
-                      label: 'Cancel',
-                      logName: 'Cancel',
-                      variant: TuiButtonVariant.secondary,
-                      onPressed: () => Navigator.of(context).pop(),
-                    ),
-                    const SizedBox(width: 8),
-                    TuiButton(
-                      label: isNew ? 'Add' : 'Save',
-                      onPressed: _key == null ? null : _save,
-                    ),
-                  ],
-                ),
-              ),
+              )
+            else ...[
+              ...picks,
+              Flexible(child: TuiDialogScroll(child: keys)),
+              ...labelled,
             ],
-          ),
+            const SizedBox(height: 16),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  TuiButton(
+                    label: 'Clear',
+                    logName: 'Clear',
+                    variant: TuiButtonVariant.secondary,
+                    onPressed: _clear,
+                  ),
+                  const Spacer(),
+                  TuiButton(
+                    label: 'Cancel',
+                    logName: 'Cancel',
+                    variant: TuiButtonVariant.secondary,
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                  const SizedBox(width: 8),
+                  TuiButton(
+                    label: isNew ? 'Add' : 'Save',
+                    onPressed: _key == null ? null : _save,
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );

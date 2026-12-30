@@ -8,12 +8,15 @@ import 'package:sshbox/src/agent/agent_install.dart';
 import 'package:sshbox/src/agent/agent_wake_hooks.dart';
 import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/models/host_profile.dart';
+import 'package:sshbox/src/ui/termul/termul_palette.dart';
 import 'package:sshbox/src/ui/termul/tui_button.dart';
 import 'package:sshbox/src/ui/termul/tui_field.dart';
 import 'package:sshbox/src/ui/toast.dart';
+import 'package:sshbox/src/ui/tui.dart' show jeanshTheme;
 import 'package:sshbox/src/ui/v2/home_store.dart';
 
 import 'fake_agent_host.dart';
+import 'support/dialog_frame.dart';
 
 /// S13: the card that sets a host up for Agent mode and makes its first
 /// workspace and project, with its install scripted from the card's side.
@@ -183,6 +186,7 @@ Future<_Rig> _open(
   bool onlyIfNone = false,
   Map<String, String> records = const {},
   void Function(_Rig rig)? before,
+  TermulPalette? theme,
 }) async {
   tester.view.physicalSize = wide
       ? const Size(1200, 1000)
@@ -202,6 +206,7 @@ Future<_Rig> _open(
   late BuildContext context;
   await tester.pumpWidget(
     MaterialApp(
+      theme: theme == null ? null : jeanshTheme(theme),
       home: Scaffold(
         body: Builder(
           builder: (c) {
@@ -250,6 +255,23 @@ void main() {
     expect(rig.uiConnects, isEmpty);
     expect(rig.agents['box']!.files, isEmpty);
   });
+
+  // #1161: the setup is the shared card on the theme's scrim.
+  for (final MapEntry(key: theme, value: palette) in dialogPalettes.entries) {
+    _test('the setup card, $theme: the card on the scrim; its title and '
+        'buttons stay in a short window', (tester) async {
+      await _open(tester, theme: palette);
+      expectDialogCard(tester, palette);
+      await _tap(tester, _button('Set up'));
+      tester.view.physicalSize = const Size(1200, 360);
+      await _settle(tester);
+      await expectBodyScrolls(tester, [
+        _text('Install jeansh-agent on dev-box?'),
+        find.bySemanticsLabel('Install'),
+        find.bySemanticsLabel('Cancel'),
+      ]);
+    });
+  }
 
   _test('the other machines are chips, and one with the agent says so', (
     tester,
