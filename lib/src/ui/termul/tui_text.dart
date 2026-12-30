@@ -5,9 +5,11 @@
 // Changed for Jeansh:
 // styleOf gives the line's style alone, for a caller that measures it.
 // [TuiText.code] draws in the terminal's font whatever the app's own is.
+// [TuiTerminalText] draws what a program printed.
 
 import 'package:flutter/material.dart';
 
+import '../settings_page.dart' show terminalSettings;
 import 'termul_theme.dart';
 
 enum TuiTextTone {
@@ -83,5 +85,25 @@ class TuiText extends StatelessWidget {
     maxLines: maxLines,
     overflow: overflow,
     style: styleOf(context, tone: tone, size: size, bold: bold, code: code),
+  );
+}
+
+/// What a program printed: the terminal's font, with the glyphs it falls back
+/// to, at the font's own line height.
+class TuiTerminalText extends StatelessWidget {
+  const TuiTerminalText(this.data, {super.key, this.size = 12});
+
+  final String data;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    data,
+    style: TextStyle(
+      fontFamily: terminalSettings.value.fontFamily,
+      fontFamilyFallback: terminalSettings.value.fontFamilyFallback,
+      fontSize: size,
+      color: TermulThemeData.of(context).palette.text,
+    ),
   );
 }

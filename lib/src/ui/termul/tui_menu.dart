@@ -24,6 +24,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../../telemetry/tap_log.dart';
@@ -106,6 +107,29 @@ class TuiMenuItem<T> extends TuiMenuEntry<T> {
 
   /// When true, draws a check mark at the right.
   final bool? checked;
+
+  /// Jeansh: this row for a list that holds its rows ([TuiMenuList.hold]):
+  /// with the [digit] of its place, and off once [gone] from the entries.
+  TuiMenuItem<T> _held({required int? digit, bool gone = false}) =>
+      TuiMenuItem<T>(
+        value: value,
+        label: label,
+        shortcut: shortcut,
+        enabled: enabled && !gone,
+        destructive: destructive,
+        danger: danger,
+        checked: gone ? false : checked,
+        logName: logName,
+        leading: leading,
+        key: key,
+        line: line,
+        lineMono: lineMono,
+        badge: badge,
+        badgeTone: badgeTone,
+        badgeIcon: badgeIcon,
+        digit: gone ? null : digit,
+        tooltip: tooltip,
+      );
 }
 
 /// Jeansh: a small caption over a group of rows; nothing to pick.
@@ -456,7 +480,8 @@ class TuiMenuRow extends StatelessWidget {
     this.touch = false,
     this.onTap,
     this.onHover,
-  });
+    this.height,
+  }) : assert(detail == null || value == null);
 
   /// The width the label takes before a [detail].
   static const labelWidth = 220.0;
@@ -516,6 +541,53 @@ class TuiMenuRow extends StatelessWidget {
   /// pointer at rest, as when the list opens or scrolls.
   final VoidCallback? onHover;
 
+  /// Set for a row held to the height it had: words that now need more room,
+  /// such as a new second line, are drawn a little smaller in it, then cut.
+  final double? height;
+
+  /// [words] as they are, or in a row held to a [height] as [_HeldWords].
+  Widget _kept(BuildContext context, TextStyle style, Widget words) {
+    if (height == null) return words;
+    final p = TermulThemeData.of(context).palette;
+    Text one(InlineSpan span, TextStyle style, [TextAlign? align]) => Text.rich(
+      span,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      textAlign: align,
+      style: style,
+    );
+    final rest = [
+      if (hint case final hint? when hint.isNotEmpty) TextSpan(text: hint),
+      if (line case final line?) TextSpan(text: line),
+      if (badge case final badge?)
+        TextSpan(
+          text: badge,
+          style: TextStyle(
+            color: TuiText.styleOf(context, tone: badgeTone).color,
+          ),
+        ),
+      if (value case final value?) TextSpan(text: value),
+    ];
+    return _HeldWords(
+      whole: words,
+      label: one(TextSpan(text: label), style),
+      rest: rest.isEmpty
+          ? null
+          : one(
+              TextSpan(
+                children: [
+                  for (final (i, span) in rest.indexed) ...[
+                    if (i > 0) const TextSpan(text: ' '),
+                    span,
+                  ],
+                ],
+              ),
+              TermulInputs.note(p),
+              value == null ? null : TextAlign.end,
+            ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
@@ -538,6 +610,82 @@ class TuiMenuRow extends StatelessWidget {
     );
     final name = words(label, TermulInputs.row(p, fg));
     final keyed = onTap != null;
+    // A badge drops under the words where both do not fit.
+    final Widget first = switch (badge) {
+      final badge? => Wrap(
+        spacing: 8,
+        runSpacing: 2,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          name,
+          if (hint case final hint? when hint.isNotEmpty)
+            words(hint, TermulInputs.note(p)),
+          TuiBadge(label: badge, tone: badgeTone, icon: badgeIcon),
+        ],
+      ),
+      null => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(child: name),
+          if (hint case final hint? when hint.isNotEmpty) ...[
+            const SizedBox(width: 6),
+            Flexible(child: words(hint, TermulInputs.note(p))),
+          ],
+        ],
+      ),
+    };
+    final Widget column = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (detail case final detail?)
+          // Only rows outside [showTuiMenu] have a detail: a
+          // popup menu cannot measure a LayoutBuilder.
+          LayoutBuilder(
+            builder: (context, room) => Row(
+              children: [
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: math.min(labelWidth, room.maxWidth * .6),
+                  ),
+                  child: name,
+                ),
+                if (hint case final hint? when hint.isNotEmpty) ...[
+                  const SizedBox(width: 6),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: room.maxWidth * .2),
+                    child: words(hint, TermulInputs.note(p)),
+                  ),
+                ],
+                const SizedBox(width: 10),
+                Expanded(child: words(detail, TermulInputs.row(p, p.muted))),
+              ],
+            ),
+          )
+        // A value drops under them too, rather than squeezing them.
+        else if (value case final value?)
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 16,
+              runSpacing: 2,
+              children: [first, words(value, TermulInputs.note(p))],
+            ),
+          )
+        else
+          first,
+        if (line case final line?)
+          words(
+            line,
+            TermulInputs.note(p).copyWith(
+              fontSize: 11,
+              fontFamily: lineMono ? TermulFonts.mono : null,
+            ),
+          ),
+      ],
+    );
 
     Widget row = TuiHover(
       builder: (context, hovered) {
@@ -553,13 +701,18 @@ class TuiMenuRow extends StatelessWidget {
           danger: destructive || danger,
           enabled: enabled,
           child: ConstrainedBox(
-            constraints: BoxConstraints(
-              minHeight: touch && TermulCards.phone(context)
-                  ? TermulInputs.phoneHeight
-                  : TermulInputs.rowHeight,
-            ),
+            constraints: height != null
+                ? BoxConstraints.tightFor(height: height)
+                : BoxConstraints(
+                    minHeight: touch && TermulCards.phone(context)
+                        ? TermulInputs.phoneHeight
+                        : TermulInputs.rowHeight,
+                  ),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+              padding: EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: height == null ? 4 : 0,
+              ),
               child: Row(
                 children: [
                   if (icons) ...[
@@ -575,98 +728,8 @@ class TuiMenuRow extends StatelessWidget {
                     const SizedBox(width: 10),
                   ],
                   Expanded(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (detail case final detail?)
-                          // Only rows outside [showTuiMenu] have a detail: a
-                          // popup menu cannot measure a LayoutBuilder.
-                          LayoutBuilder(
-                            builder: (context, room) => Row(
-                              children: [
-                                ConstrainedBox(
-                                  constraints: BoxConstraints(
-                                    maxWidth: math.min(
-                                      labelWidth,
-                                      room.maxWidth * .6,
-                                    ),
-                                  ),
-                                  child: name,
-                                ),
-                                if (hint case final hint?
-                                    when hint.isNotEmpty) ...[
-                                  const SizedBox(width: 6),
-                                  ConstrainedBox(
-                                    constraints: BoxConstraints(
-                                      maxWidth: room.maxWidth * .2,
-                                    ),
-                                    child: words(hint, TermulInputs.note(p)),
-                                  ),
-                                ],
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: words(
-                                    detail,
-                                    TermulInputs.row(p, p.muted),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          )
-                        // A warning, a badge with a tone or an icon, drops under
-                        // the words where both do not fit; a plain one keeps its
-                        // place and the words wrap beside it.
-                        else if (badge case final badge?
-                            when badgeIcon != null ||
-                                badgeTone != TuiTextTone.muted)
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 2,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              name,
-                              if (hint case final hint? when hint.isNotEmpty)
-                                words(hint, TermulInputs.note(p)),
-                              TuiBadge(
-                                label: badge,
-                                tone: badgeTone,
-                                icon: badgeIcon,
-                              ),
-                            ],
-                          )
-                        else
-                          Row(
-                            children: [
-                              Flexible(child: name),
-                              if (hint case final hint?
-                                  when hint.isNotEmpty) ...[
-                                const SizedBox(width: 6),
-                                Flexible(
-                                  child: words(hint, TermulInputs.note(p)),
-                                ),
-                              ],
-                              if (badge case final badge?) ...[
-                                const SizedBox(width: 8),
-                                TuiBadge(label: badge),
-                              ],
-                            ],
-                          ),
-                        if (line case final line?)
-                          words(
-                            line,
-                            TermulInputs.note(p).copyWith(
-                              fontSize: 11,
-                              fontFamily: lineMono ? TermulFonts.mono : null,
-                            ),
-                          ),
-                      ],
-                    ),
+                    child: _kept(context, TermulInputs.row(p, fg), column),
                   ),
-                  if (value case final value?) ...[
-                    const SizedBox(width: 16),
-                    Text(value, style: TermulInputs.note(p)),
-                  ],
                   if (keys != null) ...[
                     const SizedBox(width: 16),
                     Text(keys, style: TermulInputs.note(p)),
@@ -698,12 +761,7 @@ class TuiMenuRow extends StatelessWidget {
       row = TuiTooltip(message: tip, excludeFromSemantics: true, child: row);
     }
     if (onHover case final moved? when enabled) {
-      row = MouseRegion(
-        onHover: (event) {
-          if (event.delta != Offset.zero) moved();
-        },
-        child: row,
-      );
+      row = TuiPointerPick(onPoint: moved, child: row);
     }
     if (onTap == null) {
       // A row that is a switch says whether it is on, not only by its glyph.
@@ -729,6 +787,127 @@ class TuiMenuRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The words of a row held to its height: [whole] as it is, or drawn smaller,
+/// down to 0.8 of its size. Past that the [label] with the [rest] beside it on
+/// one line, the rest cut first.
+class _HeldWords extends MultiChildRenderObjectWidget {
+  _HeldWords({
+    required Widget whole,
+    required Widget label,
+    required Widget? rest,
+  }) : super(children: [whole, label, ?rest]);
+
+  @override
+  MultiChildRenderObjectElement createElement() => _HeldWordsElement(this);
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderHeldWords();
+}
+
+class _HeldWordsElement extends MultiChildRenderObjectElement {
+  _HeldWordsElement(super.widget);
+
+  /// A finder sees the words drawn, not the ones kept for the other case.
+  @override
+  void debugVisitOnstageChildren(ElementVisitor visitor) {
+    final cut = (renderObject as _RenderHeldWords).cut;
+    for (final (i, child) in children.indexed) {
+      if ((i > 0) == cut) visitor(child);
+    }
+  }
+}
+
+class _HeldData extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderHeldWords extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _HeldData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _HeldData> {
+  static const _smallest = .8;
+  static const _gap = 8.0;
+
+  /// The label's line is drawn, not [_HeldWords.whole].
+  var cut = false;
+  var _scale = 1.0;
+
+  List<RenderBox> get _drawn {
+    final all = getChildrenAsList();
+    return cut ? all.sublist(1) : [all.first];
+  }
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _HeldData) child.parentData = _HeldData();
+  }
+
+  @override
+  void performLayout() {
+    final [whole, label, ...rest] = getChildrenAsList();
+    final Size(:width, :height) = constraints.biggest;
+    var need = whole.getDryLayout(BoxConstraints.tightFor(width: width)).height;
+    cut = need * _smallest > height;
+    if (cut) {
+      need = [label, ...rest]
+          .map<double>(
+            (c) => c.getDryLayout(BoxConstraints(maxWidth: width)).height,
+          )
+          .reduce(math.max);
+    }
+    _scale = need > height ? height / need : 1;
+    // Laid out wider by what it is then drawn smaller, so what is at the right
+    // stays there.
+    final inner = width / _scale;
+    whole.layout(BoxConstraints.tightFor(width: inner), parentUsesSize: true);
+    label.layout(BoxConstraints(maxWidth: inner), parentUsesSize: true);
+    for (final r in rest) {
+      r.layout(
+        BoxConstraints.tightFor(
+          width: math.max(0, inner - label.size.width - _gap),
+        ),
+        parentUsesSize: true,
+      );
+    }
+    final tall = _drawn.map((c) => c.size.height).reduce(math.max);
+    for (final child in getChildrenAsList()) {
+      (child.parentData! as _HeldData).offset = Offset(
+        child == whole || child == label ? 0 : label.size.width + _gap,
+        (tall - child.size.height) / 2,
+      );
+    }
+    size = constraints.constrain(Size(width, tall * _scale));
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    layer = context.pushTransform(
+      needsCompositing,
+      offset,
+      Matrix4.diagonal3Values(_scale, _scale, 1),
+      (context, offset) {
+        for (final child in _drawn) {
+          context.paintChild(
+            child,
+            offset + (child.parentData! as _HeldData).offset,
+          );
+        }
+      },
+      oldLayer: layer as TransformLayer?,
+    );
+  }
+
+  @override
+  void applyPaintTransform(RenderBox child, Matrix4 transform) {
+    final at = (child.parentData! as _HeldData).offset;
+    transform
+      ..multiply(Matrix4.diagonal3Values(_scale, _scale, 1))
+      ..multiply(Matrix4.translationValues(at.dx, at.dy, 0));
+  }
+
+  @override
+  void visitChildrenForSemantics(RenderObjectVisitor visitor) =>
+      _drawn.forEach(visitor);
 }
 
 /// Jeansh: the small caption over a group of rows.
@@ -923,10 +1102,18 @@ class TuiMenuList<T> extends StatefulWidget {
     this.footer,
     this.onBack,
     this.title,
+    this.hold = false,
   });
 
   final List<TuiMenuEntry<T>> entries;
   final ValueChanged<T> onPick;
+
+  /// For a menu whose [entries] change while it is open: no row moves from
+  /// under the pointer or away from its digit. Each row stays where it was
+  /// when the list opened and as tall as it was, drawn as the newest entries
+  /// have it; one no longer among them stays, off; one new to them waits for
+  /// the next opening. A submenu holds its rows from its own opening.
+  final bool hold;
 
   /// A dim note under the rows.
   final String? footer;
@@ -952,6 +1139,19 @@ class TuiMenuList<T> extends StatefulWidget {
 }
 
 class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
+  /// The rows drawn: the widget's, or with [TuiMenuList.hold] those the list
+  /// opened with, as they are now.
+  late var _entries = widget.entries;
+
+  /// The size of the screen the open submenu was placed on, and the text size.
+  Size? _screen;
+  TextScaler? _text;
+
+  /// With [TuiMenuList.hold]: each row's height as first drawn, by its place,
+  /// and the digits the list opened with.
+  final _heights = <int, double>{};
+  late final Map<Object, int?> _digits;
+
   /// The row the keyboard or the pointer is on, among [_items]; -1 before
   /// either is used.
   var _at = -1;
@@ -987,6 +1187,11 @@ class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
   @override
   void initState() {
     super.initState();
+    _digits = {
+      for (final entry in widget.entries)
+        if (entry is TuiMenuItem<T>) _id(entry): entry.digit,
+    };
+    _measure();
     // The one in use shows, however far down a menu that scrolls it is.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_ticked.currentContext case final row?) {
@@ -995,14 +1200,86 @@ class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
     });
   }
 
+  /// Once drawn, holds each row to the height it has.
+  void _measure() {
+    if (!widget.hold) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      setState(() {
+        for (final MapEntry(:key, :value) in _rows.entries) {
+          final box = value.currentContext?.findRenderObject();
+          if (box is RenderBox && box.hasSize) {
+            _heights.putIfAbsent(key, () => box.size.height);
+          }
+        }
+      });
+    });
+  }
+
   static void _reveal(
     BuildContext row,
     ScrollPositionAlignmentPolicy alignment,
   ) => unawaited(Scrollable.ensureVisible(row, alignmentPolicy: alignment));
 
+  /// What a row is, across changes of the entries.
+  static Object _id<T>(TuiMenuEntry<T> entry) => switch (entry) {
+    TuiMenuItem(:final key, :final value) => key ?? ('item', value),
+    TuiMenuSubmenu(:final key, :final label) => key ?? ('submenu', label),
+    TuiMenuSwitch(:final key, :final label) => key ?? ('switch', label),
+    TuiMenuHeader(:final label) => ('header', label),
+    TuiMenuText(:final text) => ('text', text),
+    TuiMenuDivider() => 'divider',
+  };
+
+  /// [before]'s rows in their places, each as [now] has it, with the digit it
+  /// opened with in [digits].
+  static List<TuiMenuEntry<T>> _held<T>(
+    List<TuiMenuEntry<T>> before,
+    List<TuiMenuEntry<T>> now,
+    Map<Object, int?> digits,
+  ) {
+    final next = {for (final entry in now) _id(entry): entry};
+    TuiMenuEntry<T> one(TuiMenuEntry<T> was) {
+      final entry = next[_id(was)];
+      return switch (was) {
+        TuiMenuItem<T>() =>
+          entry is TuiMenuItem<T>
+              ? entry._held(digit: digits[_id(was)])
+              : was._held(digit: null, gone: true),
+        TuiMenuSubmenu<T>(:final key, :final label, :final entries)
+            when entry == null =>
+          TuiMenuSubmenu<T>(
+            key: key,
+            label: label,
+            entries: entries,
+            enabled: false,
+          ),
+        TuiMenuSwitch<T>(
+          :final key,
+          :final label,
+          :final line,
+          :final on,
+          :final onChanged,
+        )
+            when entry == null =>
+          TuiMenuSwitch<T>(
+            key: key,
+            label: label,
+            line: line,
+            on: on,
+            onChanged: onChanged,
+            enabled: false,
+          ),
+        _ => entry ?? was,
+      };
+    }
+
+    return [for (final was in before) one(was)];
+  }
+
   /// The rows the keys go through.
   List<TuiMenuEntry<T>> get _items => [
-    for (final entry in widget.entries)
+    for (final entry in _entries)
       if (switch (entry) {
         TuiMenuItem(:final enabled) => enabled,
         TuiMenuSwitch(:final enabled) => enabled,
@@ -1015,26 +1292,31 @@ class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
   /// The open submenu; null once its row is gone or off.
   TuiMenuSubmenu<T>? get _sub {
     final at = _open;
-    if (at == null || at >= widget.entries.length) return null;
-    final entry = widget.entries[at];
+    if (at == null || at >= _entries.length) return null;
+    final entry = _entries[at];
     return entry is TuiMenuSubmenu<T> && entry.enabled ? entry : null;
   }
 
   @override
   void didUpdateWidget(TuiMenuList<T> old) {
     super.didUpdateWidget(old);
+    final before = _entries;
+    final items = _items;
+    final lit = _at >= 0 && _at < items.length ? _id(items[_at]) : null;
+    _entries = widget.hold
+        ? _held(before, widget.entries, _digits)
+        : widget.entries;
+    // The lit row stays its entry's, wherever that went; none once it is gone.
+    if (lit != null) _at = _items.indexWhere((e) => _id(e) == lit);
     final at = _open;
     if (at == null) return;
-    // The entries may have moved, such as more rows above: the open submenu
-    // is the one with the same words.
-    final was = at < old.entries.length ? old.entries[at] : null;
-    final now = was is TuiMenuSubmenu<T>
-        ? widget.entries.indexWhere(
-            (e) => e is TuiMenuSubmenu<T> && e.label == was.label,
-          )
-        : at;
+    // The entries may have moved, such as more rows above.
+    final now = at < before.length
+        ? _entries.indexWhere((e) => _id(e) == _id(before[at]))
+        : -1;
     if (now >= 0) _open = now;
     if (now >= 0 && _sub != null) return;
+    if (_paged) _measure();
     _open = null;
     _paged = false;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1042,6 +1324,25 @@ class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
       if (_portal.isShowing) _portal.hide();
       _focus.requestFocus();
     });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final screen = MediaQuery.sizeOf(context);
+    final text = MediaQuery.textScalerOf(context);
+    final resized = _screen != null && screen != _screen;
+    if (resized && _open != null && !_paged) {
+      // Once the menu has moved with the window.
+      WidgetsBinding.instance.addPostFrameCallback((_) => _placeAgain());
+    }
+    // Words wrap anew in another window or text size: held heights start over.
+    if (resized || _text != null && text != _text) {
+      _heights.clear();
+      _measure();
+    }
+    _screen = screen;
+    _text = text;
   }
 
   @override
@@ -1077,32 +1378,19 @@ class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
     _rest?.cancel();
     _resting = null;
     // The entries may have changed while the pointer rested.
-    if (!mounted || _open == index || index >= widget.entries.length) return;
-    final sub = widget.entries[index];
+    if (!mounted || _open == index || index >= _entries.length) return;
+    final sub = _entries[index];
     if (sub is! TuiMenuSubmenu<T> || !sub.enabled) return;
     logTap(context, sub.logName, 'menu item');
-    final overlay =
-        Overlay.of(context).context.findRenderObject()! as RenderBox;
-    final list = context.findRenderObject()! as RenderBox;
-    final row = _rows[index]!.currentContext!.findRenderObject()! as RenderBox;
-    final at = list.localToGlobal(Offset.zero, ancestor: overlay) & list.size;
-    // Wider with the words, as far as the screen goes.
-    final width = math.min(
-      sub.width *
-          math.max(1.0, MediaQuery.textScalerOf(context).scale(13) / 13),
-      overlay.size.width - 16,
-    );
-    final right = at.right + width <= overlay.size.width - 8;
-    final left = at.left - width >= 8;
+    final place = _place(index, sub);
     setState(() {
       _child = GlobalKey();
       _open = index;
-      _paged = !right && !left;
-      _right = right;
-      _x = right ? at.right : at.left - width;
-      // Its first row level with the row that opened it.
-      _top = row.localToGlobal(Offset.zero, ancestor: overlay).dy - 6;
-      _width = width;
+      _paged = !place.right && !place.left;
+      _right = place.right;
+      _x = place.x;
+      _top = place.top;
+      _width = place.width;
     });
     _paged ? _portal.hide() : _portal.show();
     if (_paged) {
@@ -1117,6 +1405,50 @@ class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
     }
   }
 
+  /// Where [sub], opened from the row at [index], goes, and on which sides it
+  /// has room.
+  ({bool right, bool left, double x, double top, double width}) _place(
+    int index,
+    TuiMenuSubmenu<T> sub,
+  ) {
+    final overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final list = context.findRenderObject()! as RenderBox;
+    final row = _rows[index]!.currentContext!.findRenderObject()! as RenderBox;
+    final at = list.localToGlobal(Offset.zero, ancestor: overlay) & list.size;
+    // Wider with the words, as far as the screen goes.
+    final width = math.min(
+      sub.width *
+          math.max(1.0, MediaQuery.textScalerOf(context).scale(13) / 13),
+      overlay.size.width - 16,
+    );
+    final right = at.right + width <= overlay.size.width - 8;
+    return (
+      right: right,
+      left: at.left - width >= 8,
+      x: right ? at.right : at.left - width,
+      // Its first row level with the row that opened it.
+      top: row.localToGlobal(Offset.zero, ancestor: overlay).dy - 6,
+      width: width,
+    );
+  }
+
+  /// The window changed size under an open submenu: beside the menu where it
+  /// is now, or closed where there is no room for it any more.
+  void _placeAgain() {
+    final at = _open;
+    final sub = _sub;
+    if (!mounted || at == null || sub == null || _paged) return;
+    final place = _place(at, sub);
+    if (!place.right && !place.left) return _close();
+    setState(() {
+      _right = place.right;
+      _x = place.x;
+      _top = place.top;
+      _width = place.width;
+    });
+  }
+
   void _afterFrame(void Function(_TuiMenuListState<T> child) then) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final child = _child.currentState;
@@ -1127,7 +1459,7 @@ class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
 
   /// Opens [sub] and puts the keys in it, on the row in use.
   void _enter(TuiMenuSubmenu<T> sub) {
-    _show(widget.entries.indexOf(sub));
+    _show(_entries.indexOf(sub));
     _afterFrame((child) => child._arrive());
   }
 
@@ -1148,6 +1480,8 @@ class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
     if (at == null) return;
     if (_portal.isShowing) _portal.hide();
     if (_paged) {
+      // A window resized on the page left these rows unmeasured.
+      _measure();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         final row = _rows[at]?.currentContext;
         if (row != null && row.mounted) {
@@ -1194,8 +1528,8 @@ class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
 
   void _settle(int index) {
     _aim?.cancel();
-    if (!mounted || index >= widget.entries.length) return;
-    final entry = widget.entries[index];
+    if (!mounted || index >= _entries.length) return;
+    final entry = _entries[index];
     final at = _items.indexOf(entry);
     if (at >= 0 && !_focus.hasPrimaryFocus) _focus.requestFocus();
     if (at >= 0 && _at != at) setState(() => _at = at);
@@ -1231,7 +1565,7 @@ class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
     _rest?.cancel();
     _resting = null;
     if (_open != null && items[to] != _sub) _close();
-    final index = widget.entries.indexOf(items[to]);
+    final index = _entries.indexOf(items[to]);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final row = _rows[index]?.currentContext;
       if (row == null || !row.mounted) return;
@@ -1332,6 +1666,7 @@ class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
     onPick: widget.onPick,
     onBack: _close,
     title: title,
+    hold: widget.hold,
   );
 
   Widget _beside(BuildContext context) {
@@ -1387,11 +1722,9 @@ class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
   }
 
   Widget _column(BuildContext context) {
-    final icons = widget.entries.any(
-      (e) => e is TuiMenuItem<T> && e.leading != null,
-    );
+    final icons = _entries.any((e) => e is TuiMenuItem<T> && e.leading != null);
     final items = _items;
-    final ticked = widget.entries
+    final ticked = _entries
         .whereType<TuiMenuItem<T>>()
         .where((item) => item.checked == true)
         .firstOrNull;
@@ -1421,6 +1754,7 @@ class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
               icons: icons,
               lit: lit,
               touch: true,
+              height: _heights[index],
               onTap: () => _pick(entry),
             ),
             TuiMenuSubmenu<T>() => TuiMenuRow(
@@ -1433,6 +1767,7 @@ class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
               icons: icons,
               lit: lit,
               touch: true,
+              height: _heights[index],
               onTap: () {
                 _show(index);
                 _afterFrame((child) => child._focus.requestFocus());
@@ -1472,7 +1807,7 @@ class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
           ),
           const TuiMenuRule(),
         ],
-        for (final (index, entry) in widget.entries.indexed)
+        for (final (index, entry) in _entries.indexed)
           switch (entry) {
             TuiMenuHeader(:final label, :final caps) => TuiMenuCaption(
               label,

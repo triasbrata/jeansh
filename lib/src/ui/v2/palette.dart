@@ -264,6 +264,9 @@ class _PaletteState extends State<_Palette> {
       emphasize: words,
       icon: entry.icon,
       selected: on,
+      onPoint: () {
+        if (!on) setState(() => _at = i);
+      },
       logName: 'Palette entry',
       onTap: () => _go(entry),
       trailing: entry.detail.isEmpty

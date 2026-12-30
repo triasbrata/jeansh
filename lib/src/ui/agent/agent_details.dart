@@ -30,7 +30,6 @@ class AgentDetails extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
     final running = processes?.list ?? const <AgentProcess>[];
     final planned = schedules;
     Widget title(String text) => Padding(
@@ -55,14 +54,7 @@ class AgentDetails extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
                   child: Row(
                     children: [
-                      Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: processDot(p, process.status),
-                        ),
-                      ),
+                      ProcessMark(process.status),
                       const SizedBox(width: 8),
                       Expanded(
                         child: TuiText(

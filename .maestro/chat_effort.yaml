@@ -47,8 +47,9 @@ env:
     timeout: 60000
 - takeScreenshot: chat-effort-default
 
-# Positive: another new chat, on high. The details' Effort row offers the
-# five, and the runner finds --effort high in the second `claude --bg`.
+# Positive: another new chat, on high. The details' Effort row opens the model
+# menu, whose Effort row opens the five as a page of the sheet, and the runner
+# finds --effort high in the second `claude --bg`.
 - tapOn: "Chat settings"
 - tapOn: "New chat"
 - extendedWaitUntil:
@@ -57,7 +58,11 @@ env:
 - tapOn: "(?s)Session:.*Details.*"
 - tapOn: "Effort.*"
 - extendedWaitUntil:
-    visible: "xhigh.*"
+    visible: "Effort.*"
+    timeout: 5000
+- tapOn: "Effort.*"
+- extendedWaitUntil:
+    visible: "Extra.*"
     timeout: 5000
 - assertVisible: "low.*"
 - assertVisible: "medium.*"
@@ -77,6 +82,10 @@ env:
 # Chat's own Claude: low is sent as apply_flag_settings, and the chip reads it
 # once the stand-in has answered with success.
 - tapOn: "(?s)Session:.*Details.*"
+- tapOn: "Effort.*"
+- extendedWaitUntil:
+    visible: "Effort.*"
+    timeout: 5000
 - tapOn: "Effort.*"
 - extendedWaitUntil:
     visible: "low.*"
@@ -103,6 +112,10 @@ env:
 - tapOn: "(?s)Session:.*Details.*"
 - extendedWaitUntil:
     visible: "(?s).*Typed as /effort into the session.*"
+    timeout: 5000
+- tapOn: "Effort.*"
+- extendedWaitUntil:
+    visible: "Effort.*"
     timeout: 5000
 - tapOn: "Effort.*"
 - extendedWaitUntil:
@@ -143,7 +156,7 @@ env:
 - extendedWaitUntil:
     visible: "(?s).*Read-only from here: change its effort in its own terminal with /effort.*"
     timeout: 5000
-- assertNotVisible: "xhigh.*"
+- assertNotVisible: "Extra.*"
 - assertNotVisible: "medium.*"
 - assertNotVisible: "Session: .*max.*"
 - takeScreenshot: chat-effort-read-only

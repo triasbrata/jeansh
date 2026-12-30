@@ -369,6 +369,49 @@ void main() {
     expect(find.text('Opus 4.8'), findsNothing);
   }, variant: _desktop);
 
+  testWidgets('the window resized with a submenu open places it again, or '
+      'closes it where there is no room', (tester) async {
+    await _open(tester, at: Alignment.bottomLeft);
+    await tester.tap(_key('menu-effort'));
+    await tester.pumpAndSettle();
+    void beside() {
+      final row = tester.getRect(_key('menu-effort'));
+      final low = tester.getRect(_key('effort-low'));
+      expect(low.left, moreOrLessEquals(row.right, epsilon: 2));
+      expect(tester.getRect(_key('ultracode')).bottom, lessThan(row.bottom + 200));
+    }
+
+    beside();
+    tester.view.physicalSize = const Size(900, 560);
+    await tester.pumpAndSettle();
+    expect(_effortOpen, isTrue);
+    beside();
+    expect(tester.getRect(_key('ultracode')).bottom, lessThanOrEqualTo(560));
+    // The menu stays in the window, and no side of it has room for the
+    // submenu now.
+    tester.view.physicalSize = const Size(500, 560);
+    await tester.pumpAndSettle();
+    expect(_effortOpen, isFalse);
+    expect(tester.getRect(_key('menu-effort')).left, greaterThanOrEqualTo(0));
+  }, variant: _desktop);
+
+  testWidgets('a badge has round ends', (tester) async {
+    await _open(tester);
+    await tester.tap(_key('menu-effort'));
+    await tester.pumpAndSettle();
+    final badges = find.byType(TuiBadge);
+    expect(badges, findsNWidgets(3));
+    for (var i = 0; i < 3; i++) {
+      final box = tester.widget<Container>(
+        find.descendant(of: badges.at(i), matching: find.byType(Container)),
+      );
+      expect(
+        (box.decoration! as BoxDecoration).borderRadius,
+        TermulInputs.badgeRadius,
+      );
+    }
+  }, variant: _desktop);
+
   testWidgets('a row that is off says why and opens nothing', (tester) async {
     await _open(tester, effort: false, more: false);
     expect(find.text('Haiku 5.5 takes no effort level'), findsOneWidget);

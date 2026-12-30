@@ -3313,13 +3313,28 @@ class _AgentTabViewState extends State<AgentTabView> {
     final t = widget.tabContext;
     final phone = MediaQuery.sizeOf(context).width < composerSheetBelow;
     ComposerInfo info() {
-      final id = chat.modelId ?? t.tab.model;
+      final reported = chat.modelId;
+      final launched = t.tab.model;
+      // What the agent was launched on is its pick until Claude says it runs
+      // another: nothing else names a launch's window.
+      final pick =
+          chat.modelAlias ??
+          (launched != null &&
+                  (reported == null ||
+                      ComposerInfo.runs(chat.catalog, launched, reported))
+              ? launched
+              : null);
+      final id = reported ?? launched;
       return ComposerInfo(
         modelId: id,
         modelName:
             ChatModel.shortName(id) ?? ChatModel.shortName(chat.modelAlias),
-        modelAlias: chat.modelAlias,
+        modelAlias: pick,
         effort: chat.effort,
+        catalog: chat.catalog,
+        recommendedEffort: chat.recommendedEffort,
+        appliedEffort: chat.appliedEffort,
+        ultracode: chat.ultracode,
         contextTokens: chat.context?.recounting ?? false
             ? null
             : chat.context?.tokens,
@@ -3340,9 +3355,8 @@ class _AgentTabViewState extends State<AgentTabView> {
       box: _focus,
       listenable: chat,
       onPickModel: (alias) => chat.setModel(alias),
-      onPickEffort: (level) {
-        if (level != null) chat.setEffort(level);
-      },
+      onPickEffort: (level) => chat.setEffort(level ?? ChatEffort.defaultLabel),
+      onUltracode: chat.setUltracode,
       onCompact: () => chat.send('/compact'),
       info: info,
     );

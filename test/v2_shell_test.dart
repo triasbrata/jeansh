@@ -49,6 +49,7 @@ import 'package:sshbox/src/update/updater.dart';
 
 import 'fake_agent_host.dart';
 import 'support/panel_tab.dart';
+import 'support/pointer.dart';
 
 const work = 'work';
 
@@ -1521,6 +1522,43 @@ void main() {
     expect(rig.controller.openPalette(), isTrue);
     await _settle(tester);
     expect(find.byKey(paletteKey), findsOneWidget);
+  });
+
+  testWidgets('the pointer picks the palette\'s one lit line, and the '
+      'arrows go on from it', (tester) async {
+    final rig = await _open(tester);
+    await rig.palette(tester);
+    await tester.enterText(find.byType(TextField), 'o');
+    await _settle(tester);
+    final lines = find.descendant(
+      of: find.byKey(paletteKey),
+      matching: find.byType(SidebarRow),
+    );
+    List<int> lit() => [
+      for (var i = 0; i < lines.evaluate().length; i++)
+        if (tester.widget<SidebarRow>(lines.at(i)).selected) i,
+    ];
+    final selection = TermulThemeData.of(tester.element(lines.first))
+        .palette
+        .selection;
+    final washed = selection.withValues(alpha: selection.a / 2);
+    int washes(int i) => fills(
+      tester,
+      find
+          .descendant(of: lines.at(i), matching: find.byType(ConstrainedBox))
+          .first,
+      washed,
+    );
+    expect(lit(), [0]);
+    final mouse = await mouseAt(tester, Offset.zero);
+    await mouse.moveTo(tester.getCenter(lines.at(1)));
+    await _settle(tester);
+    expect(lit(), [1]);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await _settle(tester);
+    expect(lit(), [2]);
+    // The pointer is still over the second line: no wash of its own.
+    expect(washes(1), 0);
   });
 
   testWidgets('the arrows keep the picked line in sight', (tester) async {

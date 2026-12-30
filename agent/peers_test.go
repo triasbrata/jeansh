@@ -58,6 +58,15 @@ func sendResult(id string, isErr bool, min int) tentry {
 			map[string]any{"type": "tool_result", "tool_use_id": id, "content": "ok", "is_error": isErr}}}}
 }
 
+// unsent is the answer of a send that reached nobody, as Claude Code writes it:
+// success false, and no is_error.
+func unsent(id string, min int) tentry {
+	e := sendResult(id, false, min)
+	delete(e["message"].(map[string]any)["content"].([]any)[0].(map[string]any), "is_error")
+	e["toolUseResult"] = map[string]any{"success": false, "message": "No agent is reachable."}
+	return e
+}
+
 func writeTranscript(t *testing.T, path string, lines ...tentry) {
 	t.Helper()
 	os.MkdirAll(filepath.Dir(path), 0o700)
@@ -153,6 +162,26 @@ func TestASessionSeenByNameAndByAddressIsOneRow(t *testing.T) {
 	writeTranscript(t, p, peerIn(addr, "worker", "and\ttests\x07", crossWrap(addr, "other"), 4, "u4"))
 	if got := scanPeers(p); len(got) != 1 || got[0].LastPreview != "and tests" || got[0].Count != 4 {
 		t.Fatalf("preview from the body: %+v", got)
+	}
+}
+
+func TestASendThatFailedDoesNotCount(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "s.jsonl")
+	flagged := unsent("c4", 4)
+	flagged["message"].(map[string]any)["content"].([]any)[0].(map[string]any)["is_error"] = true
+	writeTranscript(t, p,
+		sendCall("c1", "nobody", "lost", 1, "u1"), unsent("c1", 1),
+		sendCall("c2", "worker", "arrived", 2, "u2"), sendResult("c2", false, 2),
+		sendCall("c3", "worker", "lost too", 3, "u3"), unsent("c3", 3),
+		sendCall("c4", "ghost", "lost and flagged", 4, "u4"), flagged,
+	)
+	got := scanPeers(p)
+	if len(got) != 1 || got[0].Name != "worker" || got[0].Count != 1 ||
+		got[0].LastPreview != "arrived" || got[0].UUID != "u2" {
+		t.Errorf("only the good send counts: %+v", got)
+	}
+	if with, _ := readPeerMessages(p, "", "worker"); len(with) != 1 || with[0].Text != "arrived" {
+		t.Errorf("its messages: %#v", with)
 	}
 }
 

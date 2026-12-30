@@ -720,9 +720,9 @@ typedef _Item = ({
   Key key,
   String name,
 
-  /// A process's state, in words and as a dot; null for a terminal.
+  /// A process's state, in words and as a mark; null for a terminal.
   String? state,
-  Widget? dot,
+  ProcessMark? mark,
   bool picked,
   VoidCallback pick,
 
@@ -1430,7 +1430,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
           key: ValueKey('terminal-row-${t.n}'),
           name: t.label,
           state: null,
-          dot: null,
+          mark: null,
           picked: t.n == _terminals.selected,
           pick: () => _pickTerminal(t),
           remove: () => unawaited(_close(t)),
@@ -1446,15 +1446,9 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
           key: ValueKey('process-row-${proc.id}'),
           name: proc.title.replaceAll('\n', ' '),
           state: proc.status.name,
-          dot: Semantics(
-            label: proc.status.name,
-            child: TuiDot(
-              key: ValueKey('process-dot-${proc.id}'),
-              color: processDot(
-                TermulThemeData.of(context).palette,
-                proc.status,
-              ),
-            ),
+          mark: ProcessMark(
+            proc.status,
+            key: ValueKey('process-mark-${proc.id}'),
           ),
           picked: proc.id == _proc,
           pick: () => _pickProcess(proc.id),
@@ -1555,10 +1549,10 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
       focusNode: node,
       label: item.name,
       iconOnly: icons,
-      icon: item.dot == null ? Icons.terminal : null,
+      icon: item.mark == null ? Icons.terminal : null,
       iconColor: gone ? dim : null,
       tone: gone ? dim : null,
-      leading: item.dot,
+      leading: item.mark,
       selected: !gone && item.picked,
       logName: item.tab == null ? 'Agent process' : 'Agent terminal',
       // A click is not how a row comes to hold the keyboard: a terminal picked
@@ -1585,13 +1579,17 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     );
     row = _withMenu(gone ? null : item.tab, row);
     // Outside the menu, so that a long press is the menu's.
-    if (icons || item.dot != null) {
+    if (icons || item.mark != null) {
       row = TuiTooltip(
-        message: item.name,
-        // Icons alone: beside, clear of the rows below, and the row says the
-        // name itself.
+        // A process's state too, so it is not said by colour alone.
+        message: switch (item.mark) {
+          null => item.name,
+          final mark => '${item.name}, ${processState(mark.status)}',
+        },
+        // Icons alone: beside, clear of the rows below. The row and its mark
+        // say this themselves.
         beside: icons,
-        excludeFromSemantics: icons,
+        excludeFromSemantics: true,
         child: row,
       );
     }
@@ -1749,7 +1747,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
               ),
               _Kind.processes => (
                 label: 'Processes',
-                icon: Icons.play_circle_outline,
+                icon: Icons.bolt,
                 count: rows.where((p) => p.running).length,
                 counted: 'running',
               ),
@@ -1935,7 +1933,8 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
               ),
             ),
           ),
-          _addButton(context),
+          // Only the Terminal tab has something to add to.
+          if (_kind == _Kind.terminal) _addButton(context),
           if (splits && !narrow) ...[
             _action(
               'terminal-split-right',
@@ -1957,22 +1956,33 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
               'Close terminal',
               () => _closeShown(tab),
             ),
-          // Each in its own place: a process that ends under a click on Stop
-          // is not dismissed by it.
+          // Only the one that can act is there, and each has a place of its
+          // own: a process that ends under a click on Stop is not dismissed by
+          // it.
           if (process != null) ...[
-            _action(
-              'process-stop',
-              Icons.stop,
-              'Stop process',
-              !process.running || process.stopping
+            SizedBox(
+              width: 30,
+              child: process.running
                   ? null
-                  : () => widget.processes!.onStop(process),
+                  : _action(
+                      'process-close',
+                      Icons.close,
+                      'Close this process',
+                      () => _dismiss(process),
+                    ),
             ),
-            _action(
-              'process-close',
-              Icons.close,
-              'Close this process',
-              process.running ? null : () => _dismiss(process),
+            SizedBox(
+              width: 30,
+              child: !process.running
+                  ? null
+                  : _action(
+                      'process-stop',
+                      Icons.stop,
+                      process.stopping ? 'Stopping…' : 'Stop process',
+                      process.stopping
+                          ? null
+                          : () => widget.processes!.onStop(process),
+                    ),
             ),
           ],
           if (tab != null) _more(tab, splits: splits && narrow),

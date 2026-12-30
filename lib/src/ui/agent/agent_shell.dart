@@ -15,6 +15,7 @@ import '../../agent/agent_chat.dart';
 import '../../agent/agent_processes.dart';
 import '../../agent/agent_schedules.dart' show ScheduleRun;
 import '../../chat/claude_chat.dart' show ChatSaid;
+import '../../chat/claude_models.dart' show hostModelCatalog;
 import '../../agent/agent_cli.dart';
 import '../../db/ai/ade_databases.dart';
 import 'ade_db_access.dart';
@@ -44,6 +45,7 @@ import '../tui.dart';
 import '../../windows/windows.dart' show WindowKey;
 import '../title_bar.dart';
 import '../git_diff_page.dart';
+import '../model_menu.dart' show startEffort;
 import '../v2/agent_tab.dart';
 import '../v2/menu_sheet.dart';
 import '../v2/phone_tabs.dart';
@@ -1491,7 +1493,16 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       ),
     );
     _makingFirst.remove(key);
-    if (tab is AgentTab) _giveDefaultEffort('$wsId/${tab.id}');
+    if (tab is AgentTab) {
+      _giveEffort(
+        '$wsId/${tab.id}',
+        startEffort(
+          hostModelCatalog(widget.session.host.id),
+          agentDefaults.value.model,
+          agentDefaults.effort.value,
+        ),
+      );
+    }
   }
 
   /// What a menu of the sidebar asked: what the same entry of the rail or the
@@ -1657,6 +1668,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             tab: tabId,
             device: agentDeviceName(),
             sessionId: session,
+            hostKey: widget.session.host.id,
             history: _ws.cli.transcript,
             pages: _ws.cli.pages,
             prompts: _ws.cli.prompts,
@@ -1728,6 +1740,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       tab: tabId,
       device: agentDeviceName(),
       sessionId: hold.session,
+      hostKey: widget.session.host.id,
       history: _ws.cli.transcript,
       prompts: _ws.cli.prompts,
       pictures: _ws.cli.picture,
@@ -2058,6 +2071,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         sessionsOnly: sessionsOnly,
         openers: widget.onLaunch != null,
         machine: widget.session.host.displayName,
+        host: widget.session.host.id,
         current: switch (_ws.selectedTabId) {
           final id? => (ws.id, id),
           null => null,
@@ -2122,15 +2136,15 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     if (made.text.isNotEmpty || made.images.isNotEmpty) {
       _firstMessages[key] = (made.text, made.images);
     }
-    _giveDefaultEffort(key);
+    _giveEffort(key, made.effort);
   }
 
-  /// Settings' default effort for an agent just made. jeansh-agent's start
-  /// takes none, so it is set on the running agent, ahead of its first
-  /// message; the host keeps it with that agent from then on.
-  void _giveDefaultEffort(String key) {
+  /// The effort of an agent just made. jeansh-agent's start takes none, so it
+  /// is set on the running agent, ahead of its first message; the host keeps
+  /// it with that agent from then on.
+  void _giveEffort(String key, String? effort) {
     if (!mounted) return;
-    if (agentDefaults.effort.value case final level?) {
+    if (effort case final level?) {
       _firstEfforts[key] = level;
     }
     _sendFirst(key);

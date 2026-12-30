@@ -286,6 +286,9 @@ abstract final class TermulInputs {
   static const rowRadius = BorderRadius.all(Radius.circular(6));
   static const menuWidth = 240.0;
 
+  /// A badge's corners: round ends, whatever its height.
+  static const badgeRadius = BorderRadius.all(Radius.circular(999));
+
   /// A row of a menu or of a dropdown's list.
   static TextStyle row(TermulPalette p, [Color? color]) =>
       _words(13, color ?? p.text, weight: FontWeight.w500);
@@ -441,6 +444,55 @@ class _TuiHoverState extends State<TuiHover> {
     onEnter: (_) => setState(() => _hovered = true),
     onExit: (_) => setState(() => _hovered = false),
     child: widget.builder(context, _hovered),
+  );
+}
+
+/// The rule of a list with one picked row: a pointer that moves over a row
+/// picks it, as the keys do. A row that comes under a pointer at rest, as the
+/// list opens, scrolls or fills, is not a move.
+class TuiPointerPick extends StatelessWidget {
+  const TuiPointerPick({super.key, required this.onPoint, required this.child});
+
+  /// Null for a row that cannot be picked.
+  final VoidCallback? onPoint;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+    onHover: onPoint == null
+        ? null
+        : (event) {
+            if (event.delta != Offset.zero) onPoint!();
+          },
+    child: child,
+  );
+}
+
+/// A row of such a list that is tapped. It has no wash of its own under the
+/// pointer: [child] fills the picked row, the only one lit.
+class TuiPickRow extends StatelessWidget {
+  const TuiPickRow({
+    super.key,
+    required this.onPoint,
+    required this.onTap,
+    this.borderRadius,
+    required this.child,
+  });
+
+  final VoidCallback onPoint;
+  final VoidCallback onTap;
+  final BorderRadius? borderRadius;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => TuiPointerPick(
+    onPoint: onPoint,
+    child: InkWell(
+      onTap: onTap,
+      borderRadius: borderRadius,
+      hoverColor: Colors.transparent,
+      child: child,
+    ),
   );
 }
 

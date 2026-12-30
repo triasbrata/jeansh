@@ -10,6 +10,8 @@ import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/agent_palette.dart';
 import 'package:sshbox/src/ui/tui.dart';
 
+import 'support/pointer.dart';
+
 /// A fake `jeansh-agent search`: one run per command, lines pushed by hand.
 class _Run {
   _Run(this.command);
@@ -243,6 +245,44 @@ void main() {
       expect(find.textContaining('BLUR › svc-auth › one'), findsOneWidget);
       expect(find.textContaining('5 min ago'), findsNWidgets(2));
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(choice.value, (ws: 'blur', tab: 'two', uuid: 'u-two'));
+      search.dispose();
+    });
+
+    testWidgets('the pointer picks the one lit row: Enter chooses it', (
+      tester,
+    ) async {
+      final (search, host, choice) = await open(tester);
+      await tester.enterText(
+        find.byKey(const ValueKey('palette-field')),
+        'exp',
+      );
+      await _debounce(tester);
+      host.runs.single
+        ..hit('blur', 'one', 'export one')
+        ..hit('blur', 'two', 'export two')
+        ..done();
+      await tester.pump(const Duration(milliseconds: 20));
+      final row = find.byKey(const ValueKey('palette-row-1'));
+      Color? fill(String key) => tester
+          .widget<Container>(
+            find.descendant(
+              of: find.byKey(ValueKey(key)),
+              matching: find.byType(Container),
+            ),
+          )
+          .color;
+      final mouse = await mouseAt(tester, Offset.zero);
+      await mouse.moveTo(tester.getCenter(row));
+      await tester.pump();
+      expect(fill('palette-row-0'), isNull);
+      expect(fill('palette-row-1'), isNotNull);
+      final washing = tester.widget<InkWell>(
+        find.descendant(of: row, matching: find.byType(InkWell)),
+      );
+      expect(washing.hoverColor, Colors.transparent);
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
       expect(choice.value, (ws: 'blur', tab: 'two', uuid: 'u-two'));

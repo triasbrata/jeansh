@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -18,6 +19,8 @@ import 'package:sshbox/src/agent/agent_import.dart';
 import 'package:sshbox/src/agent/agent_search.dart';
 import 'package:sshbox/src/agent/agent_workspaces.dart';
 import 'package:sshbox/src/agent/workspace.dart';
+import 'package:sshbox/src/chat/claude_chat.dart' show ChatEffort;
+import 'package:sshbox/src/chat/claude_models.dart';
 import 'package:sshbox/src/chat/slash_commands.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
@@ -33,6 +36,7 @@ import 'package:sshbox/src/ui/tui.dart';
 
 import 'fake_agent_host.dart';
 import 'fake_file_picker.dart';
+import 'support/pointer.dart';
 
 const _projects = [
   AgentProject(id: 'dev', name: 'dev', path: '/srv/dev'),
@@ -84,6 +88,7 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     defaults = AgentDefaults();
+    forgetModelCatalogs();
   });
 
   /// What the panel returned, once it has closed.
@@ -102,6 +107,7 @@ void main() {
     Future<ProjectFiles> Function(String cwd)? loadFiles,
     Map<String, Color> colours = const {},
     List<AgentProject> projects = _projects,
+    String host = '',
   }) async {
     tester.view
       ..physicalSize = size
@@ -126,6 +132,7 @@ void main() {
                 sessionsOnly: sessionsOnly,
                 openers: openers,
                 machine: 'dev-box',
+                host: host,
                 current: current,
                 loadCommands: loadCommands,
                 loadFiles: loadFiles,
@@ -429,6 +436,118 @@ void main() {
       await searched(tester);
     });
 
+    testWidgets("the model chip opens the message box's menu: a level "
+        "picked there is this agent's, and Default takes Settings' back", (
+      tester,
+    ) async {
+      await defaults.setEffort('high');
+      Future<void> menu() async {
+        await tester.tap(_key('launcher-chip-model'));
+        await tester.pumpAndSettle();
+        await tester.tap(_key('menu-effort'));
+        await tester.pumpAndSettle();
+      }
+
+      Future<LaunchNew> started(String? level) async {
+        await open(tester);
+        await type(tester, 'x');
+        await searched(tester);
+        expect(find.text('Default model · High'), findsOneWidget);
+        if (level != null) {
+          await menu();
+          await tester.tap(_key('effort-$level'));
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(composer);
+        await tester.pumpAndSettle();
+        return got! as LaunchNew;
+      }
+
+      expect((await started(null)).effort, 'high');
+      expect((await started('max')).effort, 'max');
+      expect((await started('default')).effort, isNull);
+      expect(defaults.effort.value, 'high');
+    });
+
+    testWidgets("the model chip offers its own host's models, names the "
+        "account's default, and gives no effort to a model without one", (
+      tester,
+    ) async {
+      reportModelCatalog(
+        ModelCatalog.parse([
+          {
+            'value': 'default',
+            'resolvedModel': 'claude-opus-5-6',
+            'effortLevels': ChatEffort.levels,
+          },
+          {
+            'value': 'opus',
+            'resolvedModel': 'claude-opus-5-6',
+            'effortLevels': ChatEffort.levels,
+          },
+          {
+            'value': 'haiku',
+            'resolvedModel': 'claude-haiku-5-5',
+            'effortLevels': <String>[],
+          },
+        ])!,
+        host: 'a',
+      );
+      await defaults.setEffort('high');
+      Future<void> pick(String host, String key) async {
+        await open(tester, host: host);
+        await type(tester, 'x');
+        await searched(tester);
+        await tester.tap(_key('launcher-chip-model'));
+        await tester.pumpAndSettle();
+        await tester.tap(_key(key));
+        await tester.pumpAndSettle();
+      }
+
+      Future<LaunchNew> start() async {
+        await tester.tap(composer);
+        await tester.pumpAndSettle();
+        return got! as LaunchNew;
+      }
+
+      await pick('a', 'choice-opus');
+      expect(find.text('Opus 5.6 model · High'), findsOneWidget);
+      expect(find.textContaining('Default model'), findsNothing);
+      var made = await start();
+      expect((made.model, made.effort), ('default', 'high'));
+
+      await pick('a', 'choice-haiku');
+      expect(find.text('Haiku 5.5 model'), findsOneWidget);
+      made = await start();
+      expect((made.model, made.effort), ('haiku', null));
+
+      // Another host has said nothing: the built-in table, not host a's list.
+      await pick('b', 'choice-haiku');
+      expect(find.text('Haiku model · High'), findsOneWidget);
+      expect((await start()).effort, 'high');
+    });
+
+    testWidgets("the model chip follows its host's list as it arrives", (
+      tester,
+    ) async {
+      await open(tester, host: 'late');
+      await type(tester, 'x');
+      await searched(tester);
+      expect(find.text('Default model'), findsOneWidget);
+      reportModelCatalog(
+        ModelCatalog.parse([
+          {
+            'value': 'default',
+            'resolvedModel': 'claude-opus-5-6',
+            'effortLevels': ChatEffort.levels,
+          },
+        ])!,
+        host: 'late',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Opus 5.6 model'), findsOneWidget);
+    });
+
     testWidgets('the composer starts from what Settings says, and what is '
         'picked there goes with this agent only', (tester) async {
       await defaults.setModel('sonnet');
@@ -675,6 +794,114 @@ void main() {
     });
   });
 
+  group('the pointer', () {
+    final wash = TermulPalette.paper.selection;
+
+    /// The rows filled, by their place.
+    List<int> filled(WidgetTester tester) => [
+      for (var i = 0; _key('launcher-row-$i').evaluate().isNotEmpty; i++)
+        if (fill(tester, 'launcher-row-$i') != null) i,
+    ];
+
+    Offset middle(WidgetTester tester, String row) =>
+        tester.getCenter(_key(row));
+
+    testWidgets('over a row picks it: it alone is lit, Enter runs it and '
+        'arrow down goes on from it', (tester) async {
+      await open(tester, openers: true);
+      expect(filled(tester), [0]);
+      final mouse = await mouseAt(tester, Offset.zero);
+      await mouse.moveTo(middle(tester, 'launcher-row-1'));
+      await tester.pumpAndSettle();
+      expect(filled(tester), [1]);
+      expect(fills(tester, _key('launcher-go'), wash), 1);
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(filled(tester), [2]);
+      expect(fills(tester, _key('launcher-go'), wash), 1);
+      await mouse.moveTo(middle(tester, 'launcher-row-1') + const Offset(8, 0));
+      await tester.pumpAndSettle();
+      expect(filled(tester), [1]);
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(got, isA<LaunchTerminal>());
+    });
+
+    testWidgets('over a row picks it for Go too', (tester) async {
+      await open(tester, openers: true);
+      final mouse = await mouseAt(tester, Offset.zero);
+      await mouse.moveTo(middle(tester, 'launcher-row-2'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('launcher-go'));
+      await tester.pumpAndSettle();
+      expect(got, isA<LaunchDatabase>());
+    });
+
+    testWidgets('at rest, a list that opens or scrolls under it moves nothing '
+        'and lights no second row', (tester) async {
+      const short = Size(1000, 420);
+      await open(tester, openers: true, size: short);
+      final at = middle(tester, 'launcher-row-2');
+      await key(tester, LogicalKeyboardKey.escape);
+      final mouse = await mouseAt(tester, at);
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(filled(tester), [0]);
+      expect(fills(tester, _key('launcher-go'), wash), 1);
+      // The wheel, then the keys, bring other rows under it.
+      final top = middle(tester, 'launcher-row-0').dy;
+      await tester.sendEventToBinding(
+        PointerScrollEvent(position: at, scrollDelta: const Offset(0, 120)),
+      );
+      await tester.pumpAndSettle();
+      expect(middle(tester, 'launcher-row-0').dy, lessThan(top));
+      expect(filled(tester), [0]);
+      for (var i = 1; i <= 6; i++) {
+        await key(tester, LogicalKeyboardKey.arrowDown);
+        expect(filled(tester), [i]);
+        expect(fills(tester, _key('launcher-go'), wash), 1);
+      }
+      // A move is what picks.
+      await mouse.moveTo(at + const Offset(8, 0));
+      await tester.pumpAndSettle();
+      expect(filled(tester), isNot([6]));
+      expect(filled(tester), hasLength(1));
+    });
+
+    testWidgets('over the project of a row picks the row, which stays picked '
+        'while the menu is open', (tester) async {
+      await open(tester, openers: true);
+      final mouse = await mouseAt(tester, Offset.zero);
+      final chip = _key('launcher-chip-terminal-project');
+      await mouse.moveTo(tester.getCenter(chip));
+      await tester.pumpAndSettle();
+      expect(filled(tester), [1]);
+      final other = middle(tester, 'launcher-row-0') - const Offset(300, 0);
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+      expect(find.text('ops'), findsOneWidget);
+      await mouse.moveTo(other);
+      await tester.pumpAndSettle();
+      expect(filled(tester), [1]);
+    });
+
+    testWidgets('over a text of several lines, arrow up goes on from the row '
+        'pointed at', (tester) async {
+      await open(tester);
+      await type(tester, 'db\ndb');
+      await searched(tester);
+      // No match holds both lines' words apart: the rows are the two that do
+      // and New agent.
+      final rows = filled(tester);
+      expect(rows, hasLength(1));
+      final mouse = await mouseAt(tester, Offset.zero);
+      await mouse.moveTo(middle(tester, 'launcher-new'));
+      await tester.pumpAndSettle();
+      final last = filled(tester).single;
+      expect(last, greaterThan(rows.single));
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(filled(tester).single, last - 1);
+    });
+  });
+
   group("the list's box", () {
     final field = find.byType(EditableText);
     double tall(WidgetTester tester) => tester.getSize(field).height;
@@ -850,7 +1077,7 @@ void main() {
         await back.load();
         expect(back.value, (model: 'haiku', permission: 'acceptEdits'));
         SharedPreferences.setMockInitialValues({
-          'sshbox.agent.defaultModel': 'gpt-9',
+          'sshbox.agent.defaultModel': 'gpt 9; rm',
           'sshbox.agent.defaultPermission': 'yolo',
         });
         final odd = AgentDefaults();
@@ -858,6 +1085,11 @@ void main() {
         expect(odd.value, (model: 'default', permission: 'default'));
         await odd.setModel('not a model');
         expect(odd.value.model, 'default');
+        // A name from Claude's own list is kept.
+        await odd.setModel('sonnet[1m]');
+        final listed = AgentDefaults();
+        await listed.load();
+        expect(listed.value.model, 'sonnet[1m]');
       },
     );
   });

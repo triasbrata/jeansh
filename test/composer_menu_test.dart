@@ -115,29 +115,20 @@ bool _ticked(String key) => find
 final _desktop = TargetPlatformVariant.only(TargetPlatform.macOS);
 
 void main() {
-  testWidgets('the model menu is rows under MODEL and EFFORT with a hairline '
-      'between, the ones in use ticked', (tester) async {
+  testWidgets('the model menu is a row a model, a hairline, then Effort, '
+      'the ones in use ticked', (tester) async {
     await _pump(tester);
     await _open(tester, 'model-chip');
-    expect(find.text('MODEL'), findsOneWidget);
-    expect(find.text('EFFORT'), findsOneWidget);
+    expect(find.byType(TuiMenuCaption), findsNothing);
     expect(find.byType(TuiMenuRule), findsOneWidget);
     expect(_ticked('choice-opus'), isTrue);
     expect(_ticked('choice-sonnet'), isFalse);
+    await _open(tester, 'menu-effort');
     expect(_ticked('effort-high'), isTrue);
     for (final id in ['default', ...ChatEffort.levels]) {
       expect(_key('effort-$id'), findsOneWidget, reason: id);
       expect(tester.getSize(_key('effort-$id')).height, TermulInputs.rowHeight);
     }
-    // What a level costs, on hover.
-    expect(
-      find.byWidgetPredicate(
-        (w) =>
-            w is TuiTooltip &&
-            w.message == 'Thinks longer · slower · more tokens',
-      ),
-      findsOneWidget,
-    );
   }, variant: _desktop);
 
   testWidgets('the arrows and Enter pick, wrapping at the ends, and Esc picks '
@@ -170,18 +161,20 @@ void main() {
     await _press(tester, LogicalKeyboardKey.keyS);
     expect(_lit(tester), ['Sonnet']);
     await tester.pump(TuiMenuList.typeAhead);
-    // Haiku under MODEL, then High under EFFORT.
     await _press(tester, LogicalKeyboardKey.keyH);
     expect(_lit(tester), ['Haiku']);
-    await _press(tester, LogicalKeyboardKey.keyH);
-    expect(_lit(tester), ['High']);
     await tester.pump(TuiMenuList.typeAhead);
-    await _press(tester, LogicalKeyboardKey.home);
+    // Into Effort, on the level in use; the letters go on inside it.
+    await _press(tester, LogicalKeyboardKey.keyE);
+    expect(_lit(tester), ['Effort']);
+    await _press(tester, LogicalKeyboardKey.enter);
+    expect(_lit(tester), ['Effort', 'High']);
     // Two letters in one go are one word: m alone is Medium, ma is Max.
+    await _press(tester, LogicalKeyboardKey.home);
     await _press(tester, LogicalKeyboardKey.keyM);
-    expect(_lit(tester), ['Medium']);
+    expect(_lit(tester), ['Effort', 'Medium']);
     await _press(tester, LogicalKeyboardKey.keyA);
-    expect(_lit(tester), ['Max']);
+    expect(_lit(tester), ['Effort', 'Max']);
     await _press(tester, LogicalKeyboardKey.enter);
     expect(_picks, ['effort max']);
   }, variant: _desktop);
@@ -194,7 +187,7 @@ void main() {
     expect(tester.getRect(scroll).top, greaterThanOrEqualTo(0));
     await _press(tester, LogicalKeyboardKey.end);
     final view = tester.getRect(scroll);
-    final last = tester.getRect(_key('effort-max'));
+    final last = tester.getRect(_key('menu-effort'));
     expect(last.top, greaterThanOrEqualTo(view.top));
     expect(last.bottom, lessThanOrEqualTo(view.bottom));
     await _press(tester, LogicalKeyboardKey.home);
@@ -231,6 +224,8 @@ void main() {
         await tester.tap(_key('choice-auto'));
         await tester.pumpAndSettle();
         await _open(tester, 'model-chip');
+        await tester.ensureVisible(_key('menu-effort'));
+        await _open(tester, 'menu-effort');
         await tester.ensureVisible(_key('effort-low'));
         await tester.tap(_key('effort-low'));
         await tester.pumpAndSettle();
@@ -360,18 +355,18 @@ void main() {
   testWidgets('a row scrolled under a pointer at rest is not picked by Enter', (
     tester,
   ) async {
-    await _pump(tester, size: const Size(1000, 360));
+    await _pump(tester, size: const Size(1000, 230));
     await _open(tester, 'model-chip');
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: tester.getCenter(_key('choice-opus')));
     addTearDown(mouse.removePointer);
     await tester.pump();
     await _press(tester, LogicalKeyboardKey.end);
-    expect(_lit(tester), ['Max']);
+    expect(_lit(tester), ['Effort']);
     expect(_washes(tester), 1);
     await _press(tester, LogicalKeyboardKey.arrowUp);
     await _press(tester, LogicalKeyboardKey.enter);
-    expect(_picks, ['effort xhigh']);
+    expect(_picks, ['model haiku']);
   }, variant: _desktop);
 
   testWidgets('a menu that scrolls opens with the one in use in view', (

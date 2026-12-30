@@ -49,8 +49,9 @@ class AgentDefaults extends ValueNotifier<({String model, String permission})> {
   static String _idle(String? v) =>
       idleChoices.any((c) => c.value == v) ? v! : idleFallback;
 
+  /// Any model of Claude's own list, so long as it may reach a command line.
   static String _model(String? v) =>
-      ChatModel.known(v) ?? ChatModel.defaultAlias;
+      ChatModel.sendable(v) ?? ChatModel.defaultAlias;
 
   static String _permission(String? v) =>
       composerModes.any((m) => m.flag == v) ? v! : 'default';
