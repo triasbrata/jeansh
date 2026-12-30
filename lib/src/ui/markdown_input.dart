@@ -110,8 +110,17 @@ class MarkdownEditingController extends TextEditingController {
 
   _Move? _move;
 
-  /// The x that ↑ ↓ set out from, kept while nothing else moves the caret.
+  /// The x that ↑ ↓ set out from, and where the last of them put the caret,
+  /// both kept while nothing else moves it.
   double? _goal;
+
+  /// With its affinity: at a wrap one offset ends a row and starts the next,
+  /// and a selection does not say which its moving end stands on.
+  TextPosition? _reached;
+
+  /// How many of [MdLive]'s hidden ranges [_unseen] has looked at.
+  @visibleForTesting
+  int rangesLooked = 0;
 
   void hold() {
     if (!hidesMarkers || plain) return;
@@ -227,91 +236,132 @@ class MarkdownEditingController extends TextEditingController {
     }
   }
 
-  /// ↑ or ↓ in [field], with ⇧ where not [collapse]. The line gone to shows
-  /// its markers once the caret is on it, which moves its words; so it is
-  /// measured as it will be drawn, at the x the caret set out from, and not as
-  /// it is drawn now. False leaves the key to the field.
+  /// ↑ or ↓ in [field], with ⇧ where not [collapse]; with [page], as many
+  /// rows as the field is high. A line shows its markers once the caret is on
+  /// it, which moves its words; so it is measured as it will be drawn, at the
+  /// x the caret set out from, and not as it is drawn now. False leaves the
+  /// key to the field, whose own move is right where no line changes.
   bool moveVertically(
     EditableTextState field, {
     required bool forward,
     required bool collapse,
+    bool page = false,
   }) {
     final selection = value.selection;
     if (!hidesMarkers ||
         plain ||
-        text.isEmpty ||
         text.length > plainPast ||
         !selection.isValid) {
       return false;
     }
+    final markers = <_Marker>[];
+    final runs = markdownRuns(text, this, markers: markers);
+    if (markers.isEmpty) return false;
+
     final box = field.renderEditable;
     // As RenderEditable lays it out: the caret and a pixel off the width.
     final width = math.max(0.0, box.size.width - box.cursorWidth - 1);
-    TextPainter laidOut(TextSelection at) => TextPainter(
-      text: TextSpan(
-        style: box.text?.style,
-        children: _drawn(
-          markdownRuns(text, this),
-          _linesOn(value.copyWith(selection: at)),
-          null,
+    // One line, its markers shown, as it is once the selection reaches it. A
+    // line wraps the same alone as among the others, where its line break
+    // comes with it: a caret after a space that ends it stands elsewhere
+    // without one. The rows are the line's, the one the break opens left out.
+    (int, int, TextPainter, List<LineMetrics>) lineOf(int offset) {
+      final (from, until) = _linesOn(
+        value.copyWith(selection: TextSelection.collapsed(offset: offset)),
+      )!;
+      final end = math.min(until + 1, text.length);
+      final painter = TextPainter(
+        text: TextSpan(
+          style: box.text?.style,
+          children: [
+            for (final (start, stop, style) in runs)
+              if (start < end && stop > from)
+                TextSpan(
+                  text: text.substring(
+                    math.max(start, from),
+                    math.min(stop, end),
+                  ),
+                  style: style,
+                ),
+            // An empty last line is a row too.
+            if (from == end) const TextSpan(text: ' '),
+          ],
         ),
-      ),
-      textAlign: box.textAlign,
-      textDirection: box.textDirection,
-      textScaler: box.textScaler,
-      strutStyle: box.strutStyle,
-      locale: box.locale,
-      textHeightBehavior: box.textHeightBehavior,
-      textWidthBasis: box.textWidthBasis,
-    )..layout(minWidth: width, maxWidth: width);
-    int rowOf(TextPainter painter, List<LineMetrics> rows, TextPosition at) {
-      final y = painter.getOffsetForCaret(at, Rect.zero).dy;
-      final row = rows.indexWhere((row) => row.baseline > y);
-      return row < 0 ? rows.length - 1 : row;
+        textAlign: box.textAlign,
+        textDirection: box.textDirection,
+        textScaler: box.textScaler,
+        strutStyle: box.strutStyle,
+        locale: box.locale,
+        textHeightBehavior: box.textHeightBehavior,
+        textWidthBasis: box.textWidthBasis,
+      )..layout(minWidth: width, maxWidth: width);
+      final rows = painter.computeLineMetrics();
+      if (end > until) rows.removeLast();
+      return (from, until, painter, rows);
     }
 
-    (int, int) lineOf(int offset) => _linesOn(
-      value.copyWith(selection: TextSelection.collapsed(offset: offset)),
-    )!;
-    TextSelection to(TextPosition position) => collapse
-        ? TextSelection.fromPosition(position)
-        : selection.extendTo(position);
+    final goal = _goal;
+    final at = goal != null && _reached?.offset == selection.extentOffset
+        ? _reached!
+        : selection.extent;
+    var (from, until, painter, rows) = lineOf(at.offset);
+    final caret = painter.getOffsetForCaret(
+      TextPosition(offset: at.offset - from, affinity: at.affinity),
+      Rect.zero,
+    );
+    final x = goal ?? caret.dx;
+    var row = rows.indexWhere((row) => row.baseline > caret.dy);
+    if (row < 0) row = rows.length - 1;
 
-    // Makes `markdownRuns`'s markers the ones [_unseen] goes by.
-    _markersIn(text);
-    final now = laidOut(selection);
-    final rows = now.computeLineMetrics();
-    final x = _goal ?? now.getOffsetForCaret(selection.extent, Rect.zero).dx;
-    final (start, end) = lineOf(selection.extentOffset);
-    final row = rowOf(now, rows, selection.extent) + (forward ? 1 : -1);
+    final far = page ? box.size.height : 0.0;
+    var gone = 0.0;
+    var moved = false;
+    do {
+      var next = row + (forward ? 1 : -1);
+      if (next >= 0 && next < rows.length) {
+        gone += (rows[next].baseline - rows[row].baseline).abs();
+      } else {
+        if (forward ? until == text.length : from == 0) break;
+        final left = forward
+            ? rows.last.baseline + rows.last.descent - rows[row].baseline
+            : rows[row].baseline;
+        painter.dispose();
+        (from, until, painter, rows) = lineOf(forward ? until + 1 : from - 1);
+        next = forward ? 0 : rows.length - 1;
+        gone +=
+            left +
+            (forward
+                ? rows[next].baseline
+                : rows.last.baseline + rows.last.descent - rows[next].baseline);
+      }
+      row = next;
+      moved = true;
+    } while (gone < far);
+
     final TextPosition position;
-    if (row >= rowOf(now, rows, TextPosition(offset: start)) &&
-        row <= rowOf(now, rows, TextPosition(offset: end))) {
-      position = now.getPositionForOffset(Offset(x, rows[row].baseline));
-    } else if (forward ? end == text.length : start == 0) {
-      position = TextPosition(offset: forward ? text.length : 0);
-    } else {
-      final next = forward ? end + 1 : start - 1;
-      final (from, until) = lineOf(next);
-      final after = laidOut(to(TextPosition(offset: next)));
-      final there = after.computeLineMetrics();
-      final into = rowOf(
-        after,
-        there,
-        TextPosition(offset: forward ? from : until),
+    if (moved) {
+      final found = painter.getPositionForOffset(Offset(x, rows[row].baseline));
+      position = TextPosition(
+        offset: from + math.min(found.offset, until - from),
+        affinity: found.affinity,
       );
-      position = after.getPositionForOffset(Offset(x, there[into].baseline));
-      after.dispose();
+    } else {
+      position = TextPosition(offset: forward ? text.length : 0);
     }
-    now.dispose();
+    painter.dispose();
     _moving(
       _Move.upDown,
       () => field.userUpdateTextEditingValue(
-        value.copyWith(selection: to(position)),
+        value.copyWith(
+          selection: collapse
+              ? TextSelection.fromPosition(position)
+              : selection.extendTo(position),
+        ),
         SelectionChangedCause.keyboard,
       ),
     );
     _goal = x;
+    _reached = position;
     // The field scrolled to it as the text was drawn before the move.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (field.mounted) field.bringIntoView(value.selection.extent);
@@ -366,8 +416,10 @@ class MarkdownEditingController extends TextEditingController {
       }
       while (passed < hides.length && base + hides[passed].end <= start) {
         passed++;
+        rangesLooked++;
       }
       for (var i = passed; i < hides.length; i++) {
+        rangesLooked++;
         final a = math.max(start, base + hides[i].start);
         if (a >= end) break;
         final b = math.min(end, base + hides[i].end);
@@ -769,6 +821,7 @@ class _QuoteBarsState extends State<QuoteBars> {
 
   late final _keys = <Type, Action<Intent>>{
     ExtendSelectionVerticallyToAdjacentLineIntent: _UpDown(this),
+    ExtendSelectionVerticallyToAdjacentPageIntent: _UpDown(this),
     ExtendSelectionToDocumentBoundaryIntent: _ToEnds(this),
   };
 
@@ -853,7 +906,7 @@ class _QuoteBarsState extends State<QuoteBars> {
   }
 }
 
-/// ↑ ↓ and ⇧↑ ⇧↓ where lines hide their markers.
+/// ↑ ↓ and Page Up Page Down, ⇧ with them, where lines hide their markers.
 ///
 /// Of the field's own action's type, which [callingAction] is read as.
 class _UpDown extends ContextAction<DirectionalCaretMovementIntent> {
@@ -874,6 +927,7 @@ class _UpDown extends ContextAction<DirectionalCaretMovementIntent> {
           field,
           forward: intent.forward,
           collapse: intent.collapseSelection,
+          page: intent is ExtendSelectionVerticallyToAdjacentPageIntent,
         )) {
       callingAction?.invoke(intent);
     }

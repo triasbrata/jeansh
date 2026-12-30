@@ -2,8 +2,7 @@
 /// alone, the typed text and every offset in it unchanged.
 library;
 
-import 'dart:math' as math;
-
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -541,6 +540,127 @@ void main() {
     expect(top(c.selection.baseOffset), moreOrLessEquals(last));
   }, variant: _mac);
 
+  /// Where the moving end of the selection is after each of [keys], typed
+  /// into [typed] from [caret] in a box [width] wide: `u` `d` are ↑ ↓, `p`
+  /// `n` Page Up and Page Down, each in capitals with ⇧, and `e` is ⌘→, the
+  /// end of the caret's row.
+  Future<List<int>> walk(
+    WidgetTester tester,
+    String typed,
+    String keys, {
+    required bool hides,
+    int caret = 0,
+    double width = 300,
+    int? maxLines,
+  }) async {
+    await tester.pumpWidget(const SizedBox());
+    final c = await _pump(
+      tester,
+      typed,
+      caret: caret,
+      controller: _controller(hides: hides),
+      width: width,
+      maxLines: maxLines,
+    );
+    final seen = <int>[];
+    for (final key in keys.split('')) {
+      final shift = key != key.toLowerCase();
+      if (shift) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await _key(tester, switch (key.toLowerCase()) {
+        'u' => LogicalKeyboardKey.arrowUp,
+        'd' => LogicalKeyboardKey.arrowDown,
+        'p' => LogicalKeyboardKey.pageUp,
+        'n' => LogicalKeyboardKey.pageDown,
+        _ => LogicalKeyboardKey.arrowRight,
+      }, meta: key == 'e');
+      if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      seen.add(c.selection.extentOffset);
+    }
+    return seen;
+  }
+
+  const para =
+      'one two three four five six seven eight nine ten eleven twelve '
+      'thirteen fourteen fifteen sixteen seventeen eighteen';
+
+  testWidgets('↑ ↓ and ⇧↑ ⇧↓ go row by row through lines that wrap, as in a '
+      'field that hides nothing', (tester) async {
+    // The `**b**` is a marker to hide, without which the field's own move is
+    // left in charge.
+    const plain = '$para\n**b**';
+    const quote = '> $para\nend';
+    const quotes = '> $para\n> $para\nend';
+    for (final (typed, caret, keys) in [
+      (para, 0, 'DDDDDD'),
+      (plain, 0, 'DDDDDD'),
+      (plain, 0, 'DDDUUU'),
+      (plain, 0, 'DDddduu'),
+      (plain, para.length, 'UUUUUU'),
+      (plain, 30, 'eDDDDD'),
+      (plain, 60, 'eUUUUU'),
+      (plain, 30, 'edddd'),
+      (plain, 100, 'euuuu'),
+      (quote, 0, 'DDDDDD'),
+      (quote, 0, 'DDDUUU'),
+      (quote, 0, 'DDddd'),
+      (quote, 30, 'eDDDDD'),
+      (quote, 80, 'eUUUUU'),
+      (quotes, 0, 'DDDDDDDDDDDDUUUUUUUUUUUU'),
+      // A space that ends a line, and a quote with no words yet.
+      ('abcdefgh\nab \n**c**', 12, 'uudd'),
+      ('**abcdefgh** ij\n> \nx', 18, 'uDDUU'),
+      // Empty lines are rows too.
+      ('ab\n\n**c**\nab\n', 1, 'dddduuuu'),
+      ('ab\n\n**c**\nab\n', 1, 'DDDDUUUU'),
+    ]) {
+      expect(
+        await walk(tester, typed, keys, caret: caret, hides: true),
+        await walk(tester, typed, keys, caret: caret, hides: false),
+        reason: '$keys from $caret of "$typed"',
+      );
+    }
+    // And they do get somewhere.
+    final down = await walk(tester, plain, 'DDDDD', hides: true);
+    expect(down.toSet(), hasLength(5));
+  }, variant: _mac);
+
+  testWidgets(
+    'Page Up and Page Down keep the column over lines that hide markers',
+    (tester) async {
+      // A row each but for `para`, and the same markers at the same place.
+      final typed = [
+        for (var i = 10; i < 40; i++) '> **$i** quote line',
+        para,
+        for (var i = 40; i < 46; i++) '> **$i** quote line',
+      ].join('\n');
+      int column(int at) => at - typed.lastIndexOf('\n', at - 1) - 1;
+      // With ⇧, the one way a Mac moves the caret by a page.
+      final keys = defaultTargetPlatform == TargetPlatform.macOS
+          ? 'NNNNNNPPPPPP'
+          : 'nnnnnnppppppNNPP';
+      final seen = await walk(
+        tester,
+        typed,
+        keys,
+        caret: 12,
+        maxLines: 8,
+        hides: true,
+      );
+      for (final at in seen) {
+        final line = typed.substring(typed.lastIndexOf('\n', at - 1) + 1);
+        if (line.startsWith('>')) expect(column(at), 12, reason: '$seen');
+      }
+      // A page at a time, and back to where it set out from.
+      final row = '> **10** quote line\n'.length;
+      expect(seen.first - 12, inInclusiveRange(7 * row, 9 * row));
+      expect(seen.last, 12);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+    }),
+  );
+
   testWidgets('a click beside a hidden marker or a link puts the caret at the '
       'marker\'s nearer end, never inside it or the address', (tester) async {
     const typed =
@@ -765,33 +885,19 @@ void main() {
     // A timer left running fails the test as it ends.
   });
 
-  test('a long message dense with markers is not much slower to draw for '
-      'hiding them', () {
-    final line = '${'**a** _b_ ' * 100}\n';
-    final typed = line * 20;
-    int drawn(bool hides) {
-      final c = _controller(hides: hides);
-      final watch = Stopwatch();
-      var best = 1 << 62;
-      for (var i = 0; i < 12; i++) {
-        final text = '$typed${'q' * i}';
-        c.value = TextEditingValue(
-          text: text,
-          selection: TextSelection.collapsed(offset: text.length),
-        );
-        watch
-          ..reset()
-          ..start();
-        c.buildTextSpan(context: _Context(), withComposing: false);
-        watch.stop();
-        best = math.min(best, watch.elapsedMicroseconds);
-      }
-      return best;
-    }
-
-    final plain = drawn(false);
-    final hiding = drawn(true);
-    expect(hiding, lessThan(plain * 4), reason: '$plain µs with none hidden');
+  test('a long message dense with markers looks at each hidden range about '
+      'once to be drawn', () {
+    final typed = '${'**a** _b_ ' * 100}\n' * 20;
+    final c = _controller();
+    c.value = TextEditingValue(
+      text: typed,
+      selection: TextSelection.collapsed(offset: typed.length),
+    );
+    c.buildTextSpan(context: _Context(), withComposing: false);
+    // Each `**a** _b_ ` has four markers and four ranges to hide.
+    const markers = 20 * 100 * 4;
+    const ranges = 20 * 100 * 4;
+    expect(c.rangesLooked, inInclusiveRange(ranges, 2 * (markers + ranges)));
   });
 }
 
