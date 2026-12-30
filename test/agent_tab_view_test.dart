@@ -50,6 +50,7 @@ import 'package:sshbox/src/session/terminal_session.dart' show CommandChannel;
 import 'package:sshbox/src/ui/slash_command_menu.dart' show slashIcon;
 import 'package:sshbox/src/ui/chat_ask_card.dart' show ChatAskCard;
 import 'package:sshbox/src/ui/termul/tui_covered.dart';
+import 'package:sshbox/src/ui/text_size.dart' show UiTextSize;
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/title_bar.dart';
 import 'package:sshbox/src/db/ai/ade_databases.dart';
@@ -610,7 +611,7 @@ void main() {
       });
       tearDown(() => messageNow = DateTime.now);
 
-      /// The slide is over and the one that left is gone.
+      /// The swap is over and the one that left is gone.
       Future<void> slid(WidgetTester tester) async {
         await _settle(tester);
         await _settle(tester);
@@ -676,22 +677,61 @@ void main() {
         await _close(tester, chat);
       });
 
-      testWidgets('the one slides up out of the way of the other', (
-        tester,
-      ) async {
+      testWidgets('stays one whole line while the one takes the place of the '
+          'other, at any width and the largest text size', (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = UiTextSize.max;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
         final (chat, wire) = await _working(tester);
-        wire.ev(says('m1', 0, 20));
-        await _settle(tester);
-        now = now.add(const Duration(seconds: 3));
-        await tester.pump(const Duration(seconds: 1));
-        await tester.pump(const Duration(milliseconds: 100));
-        final time = tester.getTopLeft(find.text('0s'));
-        final tokens = tester.getTopLeft(find.textContaining('↑'));
-        expect(tokens.dy, greaterThan(time.dy));
+        wire.ev(says('m1', 147000, 134));
+        await slid(tester);
+        final line = find.byType(AgentWorkingLine);
+        final words = find.descendant(
+          of: line,
+          matching: find.byWidgetPredicate(
+            (w) => w is Text && w.key != const ValueKey('working-glyph'),
+          ),
+        );
+        for (final width in [600.0, 900.0, 1200.0]) {
+          await tester.pumpWidget(_view(chat, width: width));
+          await slid(tester);
+          now = now.add(workingSlot);
+          await tester.pump(const Duration(seconds: 1));
+          var most = 0;
+          for (var frame = 0; frame < 15; frame++) {
+            await tester.pump(const Duration(milliseconds: 30));
+            final row = tester.getRect(line);
+            final there = words.evaluate().toList();
+            most = math.max(most, there.length);
+            var seen = 0;
+            for (final element in there) {
+              final one = find.byElementPredicate((e) => e == element);
+              final opacity = tester
+                  .widgetList<FadeTransition>(
+                    find.ancestor(
+                      of: one,
+                      matching: find.byType(FadeTransition),
+                    ),
+                  )
+                  .fold(1.0, (value, fade) => value * fade.opacity.value);
+              if (opacity == 0) continue;
+              seen++;
+              final rect = tester.getRect(one);
+              expect(rect.top, greaterThanOrEqualTo(row.top), reason: '$width');
+              expect(
+                rect.bottom,
+                lessThanOrEqualTo(row.bottom),
+                reason: '$width',
+              );
+            }
+            expect(seen, lessThanOrEqualTo(1), reason: '$width, $frame');
+          }
+          // The swap was watched, not only its ends.
+          expect(most, 2, reason: '$width');
+        }
         await _close(tester, chat);
       });
 
-      testWidgets('with animations off the glyph is still and nothing slides', (
+      testWidgets('with animations off the glyph is still and nothing fades', (
         tester,
       ) async {
         tester.platformDispatcher.accessibilityFeaturesTestValue =
@@ -8969,7 +9009,9 @@ void main() {
     }, variant: linux);
 
     testWidgets('a kept rule asks for the retry and is a line of the chat; '
-        'one Auto mode drops is not promised as always (#1259)', (tester) async {
+        'one Auto mode drops is not promised as always (#1259)', (
+      tester,
+    ) async {
       _big(tester);
       final (chat, wire) = await _chat();
       await tester.pumpWidget(_view(chat));
