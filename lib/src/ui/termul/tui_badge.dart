@@ -2,7 +2,7 @@
 // lib/components/tui_badge.dart. MIT License, Copyright (c) 2026 TUI-Termul: see
 // LICENSE beside this file.
 //
-// As upstream.
+// Changed for Jeansh: a TuiBadge can have an icon before its word.
 
 import 'package:flutter/material.dart';
 
@@ -62,10 +62,14 @@ class TuiBadge extends StatelessWidget {
     super.key,
     required this.label,
     this.tone = TuiTextTone.muted,
+    this.icon,
   });
 
   final String label;
   final TuiTextTone tone;
+
+  /// Jeansh: before the word, in its colour.
+  final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
@@ -78,7 +82,21 @@ class TuiBadge extends StatelessWidget {
           color: p.surface,
           border: Border.all(color: p.border),
         ),
-        child: TuiText(label, tone: tone, size: 10, bold: true),
+        child: switch (icon) {
+          null => TuiText(label, tone: tone, size: 10, bold: true),
+          final icon => Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                icon,
+                size: 11,
+                color: TuiText.styleOf(context, tone: tone).color,
+              ),
+              const SizedBox(width: 4),
+              Flexible(child: TuiText(label, tone: tone, size: 10, bold: true)),
+            ],
+          ),
+        },
       ),
     );
   }
