@@ -538,7 +538,7 @@ process; the history stays).
 **Peers.** Who an agent talks with is read from its session's transcript, where claude keeps
 both directions: a user line with `origin` `{"kind":"peer","from":ADDRESS,"name":NAME,
 "body":TEXT}` is a message another session sent it; an assistant `SendMessage` call whose
-answer was no error is one it sent (a broadcast to `*` is not a session and is left out).
+answer was no error and did not say `success: false` (with or without `is_error`) is one it sent (a broadcast to `*` is not a session and is left out).
 A session is one row: a received message goes by `name` (by `from` where an older claude
 writes no name) and previews `body` (else its text without claude's wrapper), and a send
 to an address seen with a name in that transcript counts under the name. An address never

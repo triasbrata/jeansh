@@ -20,7 +20,8 @@ import (
 //	     another Claude session sent to this one, with its `name` and `body`
 //	     where claude writes them
 //	out  an assistant tool_use of SendMessage whose `to` names a session, whose
-//	     answer was not an error: a message this one sent
+//	     answer was not an error and did not say `success: false`: a message this
+//	     one sent
 //
 // `from` is what a reply is addressed to (a socket address for a session of the
 // same machine), so a send to it belongs to the name it was seen with here.
@@ -320,12 +321,15 @@ func (s *peerScan) line(l []byte) {
 			}
 			if m, ok := s.calls[bl.ToolUseID]; ok {
 				delete(s.calls, bl.ToolUseID)
+				// A send that reached nobody says success: false, with no
+				// is_error.
 				var said struct {
-					MsgID string `json:"msg_id"`
+					MsgID   string `json:"msg_id"`
+					Success *bool  `json:"success"`
 				}
 				json.Unmarshal(ev.ToolUseResult, &said)
 				m.id = said.MsgID
-				if !bl.IsError {
+				if !bl.IsError && (said.Success == nil || *said.Success) {
 					s.msgs = append(s.msgs, &m)
 				}
 			}
