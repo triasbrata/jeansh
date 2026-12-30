@@ -36,6 +36,7 @@ class SettingsSection {
 
 bool _always() => true;
 bool _desktop() => isDesktop;
+bool _mac() => defaultTargetPlatform == TargetPlatform.macOS;
 bool _notWindows() =>
     isDesktop && defaultTargetPlatform != TargetPlatform.windows;
 bool _twoLinkKeys() => switch (defaultTargetPlatform) {
@@ -216,6 +217,14 @@ final List<SettingEntry> settingsIndex = [
     'profiles',
     help: 'the first start\'s questions, with today\'s answers filled in',
     keywords: ['setup', 'wizard', 'onboarding', 'welcome', 'first run'],
+  ),
+  SettingEntry(
+    'profiles.import',
+    'Import from Jeansh',
+    'profiles',
+    help: 'its profiles, machines, databases and settings, added to these',
+    keywords: ['migrate', 'plist', 'transfer', 'move', 'machines', 'hosts'],
+    available: _mac,
   ),
   const SettingEntry(
     'profiles.terminal_colours',

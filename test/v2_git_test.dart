@@ -3485,8 +3485,9 @@ void main() {
     final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
     final noWorkspace = _inPanel(find.text('No workspace yet'));
 
+    // The rows with a ✕, which a desktop's shows only once pointed at.
     final closes = find.byWidgetPredicate(
-      (w) => w is SidebarAction && w.tooltip.startsWith('Close '),
+      (w) => w is SidebarRow && w.close != null,
     );
 
     // Its folder is asked of the stand-in shell, not of this computer's kernel.
@@ -3549,7 +3550,16 @@ void main() {
       // Closed from its row, there is nothing left to follow.
       rig.shell.showPlace();
       await _settle(tester);
-      await _tap(tester, closes.first);
+      // Pointed at, the row shows its ✕.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(tester.getCenter(closes.first));
+      await _settle(tester);
+      await tester.tap(
+        find.descendant(of: closes.first, matching: find.byIcon(Icons.close)),
+      );
+      await mouse.removePointer();
+      await _settle(tester);
       expect(closes, findsNothing);
       // The last tab gone, the panel goes with it (#1138).
       expect(find.byKey(RightPanel.panelKey), findsNothing);

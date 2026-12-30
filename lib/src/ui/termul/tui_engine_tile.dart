@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import 'termul_theme.dart';
 
 /// An engine's brand [mark] over its name and what it connects through,
-/// in a bordered card; the border takes the accent when [selected].
+/// in a bordered card with a field's corners; the border takes the accent when [selected].
 class TuiEngineTile extends StatelessWidget {
   const TuiEngineTile({
     super.key,
@@ -47,6 +47,7 @@ class TuiEngineTile extends StatelessWidget {
               : const EdgeInsets.all(12),
           decoration: BoxDecoration(
             color: p.panel,
+            borderRadius: TermulInputs.fieldRadius(context),
             border: Border.all(
               color: selected ? selectedColor ?? p.green : p.border,
             ),

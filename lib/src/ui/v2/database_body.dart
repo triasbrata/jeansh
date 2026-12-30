@@ -19,6 +19,7 @@ import '../db_editor_page.dart';
 import '../db_tab_pages.dart' show connectShared;
 import '../tabs_shell.dart';
 import '../termul/tui_on_colour.dart';
+import '../termul/tui_row_close.dart';
 import '../terminal_page.dart' show openUrl;
 import '../toast.dart';
 import '../tui.dart';
@@ -517,7 +518,7 @@ class _Model extends ChangeNotifier {
     // With no list of tabs here, the row opens and folds the connection alone.
     final own = list == null ? null : _own(db);
     final held = own == null ? null : list?.row(dbTabId(own));
-    final actions = held == null ? null : list!.actions(held);
+    final close = held == null ? null : list!.close(held);
     final front = own != null && _sessions.activeDb == own;
     // Built ahead, its tables' rows taking their tabs.
     final tree = unfolded ? _tree(context, db) : const <Widget>[];
@@ -585,8 +586,7 @@ class _Model extends ChangeNotifier {
                   ? () => _tapConnection(context, db)
                   : () => _sessions.select(null, db: own),
               subtitle: _statusLine(row, db, status, failed ? p.red : p.muted),
-              hoverActions: isDesktop ? actions : null,
-              touchActions: isDesktop ? null : actions,
+              close: close,
               trailing: link.state == DbLinkState.connecting
                   ? const SidebarSpinner()
                   : Padding(
@@ -650,11 +650,7 @@ class _Model extends ChangeNotifier {
                     for (final tab in more)
                       _menu(
                         (at) => _rowMenu(context, tab.id, at, list.menu(tab)),
-                        list!.tabRow(
-                          tab,
-                          trailing: list.actions(tab),
-                          colour: tint,
-                        ),
+                        list!.tabRow(tab, colour: tint),
                       ),
                   ],
                 ),
@@ -820,7 +816,7 @@ class _Model extends ChangeNotifier {
     final estimate = table.rowEstimate;
     final list = open;
     final held = _held(db, (shown) => shown?.key == view.key);
-    final actions = held == null ? null : list!.actions(held);
+    final close = held == null ? null : list!.close(held);
     final opened = _tabOn(db, (shown) => shown?.key == view.key) != null;
     return _menu(
       (at) => _rowMenu(context, row, at, [
@@ -854,10 +850,11 @@ class _Model extends ChangeNotifier {
             (active != null &&
                 active.db.id == db.id &&
                 active.view?.key == view.key),
-        hoverActions: isDesktop ? actions : null,
-        trailing:
-            (isDesktop ? null : actions) ??
-            (estimate == null ? null : _Count(rowCount(estimate))),
+        close: close,
+        // A finger's ✕ takes the count's place.
+        trailing: estimate == null || (!isDesktop && close != null)
+            ? null
+            : _Count(rowCount(estimate)),
         logName: 'Database table',
         onTap: openTable,
       ),
@@ -941,7 +938,7 @@ class _Model extends ChangeNotifier {
     bool mine(DbTabView? shown) =>
         shown is QueryTabView && shown.favorite == query.id;
     final held = _held(db, mine);
-    final actions = held == null ? null : list!.actions(held);
+    final close = held == null ? null : list!.close(held);
     final opened = _tabOn(db, mine) != null;
     return _menu(
       (at) => _rowMenu(context, row, at, [
@@ -972,8 +969,7 @@ class _Model extends ChangeNotifier {
             (active?.db.id == db.id &&
                 view is QueryTabView &&
                 view.favorite == query.id),
-        hoverActions: isDesktop ? actions : null,
-        trailing: isDesktop ? null : actions,
+        close: close,
         logName: 'Saved query',
         onTap: openQuery,
       ),
@@ -1076,18 +1072,24 @@ class _Model extends ChangeNotifier {
       if (db.safety.readOnly) const TextSpan(text: ' · read-only'),
     ];
     if (marks.isEmpty) {
-      return Text(
-        status,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: style,
+      return Builder(
+        builder: (context) => Text(
+          status,
+          maxLines: 1,
+          softWrap: false,
+          overflow: TuiFadeOut.overflowOf(context),
+          style: style,
+        ),
       );
     }
-    return Text.rich(
-      TextSpan(text: status, children: marks),
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: style,
+    return Builder(
+      builder: (context) => Text.rich(
+        TextSpan(text: status, children: marks),
+        maxLines: 1,
+        softWrap: false,
+        overflow: TuiFadeOut.overflowOf(context),
+        style: style,
+      ),
     );
   }
 

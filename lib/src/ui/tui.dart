@@ -12,11 +12,13 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../platform.dart';
 import 'terminal_schemes.dart';
 import 'termul/termul_palette.dart';
 import 'termul/termul_theme.dart';
 import 'termul/tui_dropdown.dart';
 import 'termul/tui_menu.dart';
+import 'termul/tui_on_colour.dart';
 import 'termul/tui_text.dart';
 import 'termul/tui_tooltip.dart';
 
@@ -288,13 +290,26 @@ ColorScheme termulColorScheme(TermulPalette p) {
 }
 
 /// The app's theme: termul's own ([TermulTheme.of]), with Material's
-/// widgets that termul has no component for yet drawn flat, square and in
-/// its colours.
+/// widgets that termul has no component for yet drawn flat, in its colours
+/// and with the design's corners.
 ThemeData jeanshTheme(TermulPalette p) {
   final base = TermulTheme.of(p);
   final text = base.textTheme;
-  const square = RoundedRectangleBorder();
-  final edged = RoundedRectangleBorder(side: BorderSide(color: p.border));
+  final hair = BorderSide(color: p.border);
+  // The design's corners ("Spaces · Components"): a button's, a row's or a
+  // menu's, and a card's or a dialog's.
+  const button = RoundedRectangleBorder(borderRadius: TermulButtons.radius);
+  const row = RoundedRectangleBorder(borderRadius: TermulInputs.radius);
+  final card = RoundedRectangleBorder(
+    borderRadius: TermulCards.dialogRadius,
+    side: hair,
+  );
+  // An icon alone lights up as one square, the same whatever the button's
+  // density, padding or constraints; a phone's finger keeps the tap target
+  // round it.
+  final icon = Size.square(
+    isDesktop ? TermulButtons.square : TermulButtons.phoneSquare,
+  );
   OutlineInputBorder hairline([Color? color]) => OutlineInputBorder(
     borderRadius: TermulInputs.radius,
     borderSide: BorderSide(color: color ?? p.border),
@@ -325,7 +340,7 @@ ThemeData jeanshTheme(TermulPalette p) {
       color: p.panel,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
-      shape: edged,
+      shape: card,
     ),
     // TODO(termul): dialogs termul has no TuiDialog shape for yet keep
     // Material's, in TuiDialog's colours.
@@ -333,7 +348,9 @@ ThemeData jeanshTheme(TermulPalette p) {
       backgroundColor: p.panel,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
-      shape: square,
+      shape: const RoundedRectangleBorder(
+        borderRadius: TermulCards.dialogRadius,
+      ),
       titleTextStyle: text.labelSmall!.copyWith(
         color: p.accent,
         letterSpacing: 0.4,
@@ -350,7 +367,10 @@ ThemeData jeanshTheme(TermulPalette p) {
       elevation: 0,
       modalElevation: 0,
       modalBarrierColor: TermulCards.scrim(p),
-      shape: Border(top: BorderSide(color: p.border)),
+      shape: RoundedRectangleBorder(
+        borderRadius: TermulCards.sheetRadius,
+        side: hair,
+      ),
       dragHandleColor: p.dim,
       dragHandleSize: const Size(28, 3),
     ),
@@ -358,8 +378,14 @@ ThemeData jeanshTheme(TermulPalette p) {
       backgroundColor: p.sidebar,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
-      shape: square,
-      endShape: Border(left: BorderSide(color: p.border)),
+      // Rounded on the side that lies over the page.
+      shape: RoundedRectangleBorder(borderRadius: TuiFloat.drawer.radius),
+      endShape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.horizontal(
+          left: TuiFloat.drawer.radius.topRight,
+        ),
+        side: hair,
+      ),
     ),
     // termul's menu look, for any Material popup left.
     popupMenuTheme: tuiPopupMenuTheme(p),
@@ -367,45 +393,56 @@ ThemeData jeanshTheme(TermulPalette p) {
       style: MenuStyle(
         backgroundColor: WidgetStatePropertyAll(p.panel),
         surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
-        shape: WidgetStatePropertyAll(edged),
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(borderRadius: TermulInputs.radius, side: hair),
+        ),
       ),
     ),
     // termul's own tooltip, for every Tooltip Material draws too.
     tooltipTheme: tuiTooltipTheme(p),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        shape: square,
+        shape: button,
         padding: buttonPadding,
         textStyle: label,
       ),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
-        shape: square,
+        shape: button,
         padding: buttonPadding,
         textStyle: label,
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        shape: square,
-        side: BorderSide(color: p.border),
+        shape: button,
+        side: hair,
         padding: buttonPadding,
         textStyle: label,
       ),
     ),
     iconButtonTheme: IconButtonThemeData(
-      style: IconButton.styleFrom(shape: square, foregroundColor: p.accent),
+      style: IconButton.styleFrom(
+        shape: button,
+        foregroundColor: p.accent,
+        fixedSize: icon,
+        minimumSize: icon,
+        padding: EdgeInsets.zero,
+      ),
     ),
     floatingActionButtonTheme: FloatingActionButtonThemeData(
       backgroundColor: p.accent,
       foregroundColor: p.isLight ? p.panel : p.bg,
       elevation: 0,
-      shape: square,
+      shape: button,
     ),
     chipTheme: ChipThemeData(
-      shape: edged,
-      side: BorderSide(color: p.border),
+      shape: RoundedRectangleBorder(
+        borderRadius: TermulInputs.badgeRadius,
+        side: hair,
+      ),
+      side: hair,
       backgroundColor: p.surface,
       selectedColor: Color.alphaBlend(p.selection, p.panel),
       labelStyle: text.bodySmall,
@@ -427,7 +464,7 @@ ThemeData jeanshTheme(TermulPalette p) {
       errorStyle: text.bodySmall!.copyWith(color: p.deep),
     ),
     listTileTheme: ListTileThemeData(
-      shape: square,
+      shape: row,
       selectedColor: p.accent,
       selectedTileColor: p.selection,
       iconColor: p.accent,
@@ -435,11 +472,13 @@ ThemeData jeanshTheme(TermulPalette p) {
       subtitleTextStyle: text.bodySmall!.copyWith(color: p.muted),
     ),
     expansionTileTheme: const ExpansionTileThemeData(
-      shape: square,
-      collapsedShape: square,
+      shape: row,
+      collapsedShape: row,
     ),
     checkboxTheme: CheckboxThemeData(
-      shape: square,
+      shape: const RoundedRectangleBorder(
+        borderRadius: TermulInputs.checkRadius,
+      ),
       side: BorderSide(color: p.dim, width: 1.5),
     ),
     dividerTheme: DividerThemeData(color: p.border, thickness: 1, space: 1),
