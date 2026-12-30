@@ -67,6 +67,16 @@ Map<String, Object?> database(
   'database': 'shop',
 };
 
+/// A SQLite database that is a file on the Mac Jeansh is on, no machine
+/// between.
+Map<String, Object?> localFile(String id) => {
+  ...database(id, '', kind: 'sqlite'),
+  'address': '',
+  'port': 0,
+  'user': '',
+  'database': '/Users/sam/$id.db',
+};
+
 Map<String, Object?> profile(
   String id,
   String name, [

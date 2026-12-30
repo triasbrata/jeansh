@@ -145,6 +145,32 @@ void main() {
     expect(profileStore.profiles.map((p) => p.name), ['Mine', 'Work']);
   }, variant: _mac);
 
+  testWidgets('a file says which databases stay on the other Mac', (
+    tester,
+  ) async {
+    final temp = Directory.systemTemp.createTempSync('jeansh');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final file = File('${temp.path}/x.plist')
+      ..writeAsBytesSync(
+        plistBytes({
+          ...jeanshValues(),
+          'flutter.sshbox.databases.v1': jsonEncode([localFile('notes')]),
+        }),
+      );
+    await _settings(tester, path: file.path);
+    await _press(tester, _row);
+    await _press(tester, _aFile);
+    await _press(tester, _import);
+
+    expect(
+      find.textContaining(
+        '1 database is a file on the other Mac, so it stays there.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('left out'), findsOneWidget);
+  }, variant: _mac);
+
   testWidgets('a file that is not one is refused in a sentence', (
     tester,
   ) async {

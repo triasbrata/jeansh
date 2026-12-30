@@ -8,6 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/sync/jeansh_import.dart';
 import 'package:sshbox/src/sync/moved_gate.dart' show movedKey, placeOfHost;
+import 'package:sshbox/src/sync/sync_keys.dart';
+import 'package:sshbox/src/sync/sync_local.dart' show readLocal;
 
 import 'support/jeansh_plist.dart';
 
@@ -273,6 +275,80 @@ void main() {
     final note =
         (jsonDecode(here.values[movedKey] as String) as Map)['h:plain'];
     expect((note['new'] as Map)['host'], 'box.example');
+  });
+
+  group('a database that is a file', () {
+    Map<String, Object> values() => {
+      'flutter.$_hosts': jsonEncode([machine('box')]),
+      'flutter.$_databases': jsonEncode([
+        localFile('notes'),
+        {...localFile('bad'), 'name': 'two\nlines'},
+        {...database('remote', 'box', kind: 'sqlite'), 'database': '/srv/a.db'},
+      ]),
+    };
+
+    Future<JeanshSettings> thisMac() async {
+      addTearDown(() => jeanshSource = const JeanshSource());
+      jeanshSource = FakeJeansh(bytes: plistBytes(values()));
+      return (await JeanshSettings.onThisMac())!;
+    }
+
+    test('on this Mac comes over, checked like any other', () async {
+      final from = await thisMac();
+      final here = MemoryPrefs();
+
+      final result = await importJeansh(from, _all, here);
+
+      expect(here.ids(_databases), ['notes', 'remote']);
+      expect(here.values[_databases], contains('/Users/sam/notes.db'));
+      expect((result.filesElsewhere, result.leftOut), (0, 1));
+      expect(result.askDatabases, 0);
+
+      final again = await importJeansh(from, _all, here);
+      expect(again.added[ImportKind.databases], 0);
+      expect(again.keys, isEmpty);
+    });
+
+    test('from a file stays on the other Mac', () async {
+      final from = await JeanshSettings.fromFile(file(plistBytes(values())));
+      final here = MemoryPrefs();
+
+      final result = await importJeansh(from, _all, here);
+
+      expect(here.ids(_databases), ['remote']);
+      expect((result.filesElsewhere, result.leftOut), (1, 1));
+      final without = await importJeansh(from, {
+        ImportKind.machines,
+      }, MemoryPrefs());
+      expect(without.filesElsewhere, 0);
+    });
+
+    test('and nothing else in the file is refused saying so', () async {
+      final path = file(
+        plistBytes({
+          'flutter.$_databases': jsonEncode([localFile('notes')]),
+        }),
+      );
+
+      await expectLater(
+        JeanshSettings.fromFile(path),
+        throwsA(
+          isA<JeanshRefusal>().having(
+            (r) => r.message,
+            'message',
+            contains('files on the other Mac'),
+          ),
+        ),
+      );
+    });
+
+    test('is never synced', () {
+      final here = MemoryPrefs({
+        _databases: jsonEncode([localFile('notes')]),
+      });
+
+      expect(readLocal(SyncKind.databases, here), {'c:notes': null});
+    });
   });
 
   test('a broken, huge or wrong file is refused whole', () async {

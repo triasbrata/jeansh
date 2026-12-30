@@ -12,6 +12,7 @@ import 'package:file_picker/file_picker.dart' show FilePicker, FileType;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:xml/xml.dart';
 
+import '../db/db_session.dart' show DbKind;
 import '../models/host_profile.dart';
 import '../models/profile.dart';
 import 'moved_gate.dart' show noteMoves, placesIn;
@@ -147,16 +148,24 @@ class _Values implements SyncPrefs {
 /// What a Jeansh plist holds that can come over: for each kind, item id to
 /// checked fields, and how many items failed the check.
 class JeanshSettings {
-  JeanshSettings._(this.items, this.invalid);
+  JeanshSettings._(this.items, this.invalid, this.filesElsewhere);
 
   final Map<ImportKind, Map<String, SyncValues>> items;
   final Map<ImportKind, int> invalid;
+
+  /// Databases in a file that are files on the Mac it came from: they stay
+  /// there. None from Jeansh on this Mac, where their paths hold.
+  final int filesElsewhere;
 
   int count(ImportKind kind) => items[kind]!.length;
 
   bool get isEmpty => items.values.every((m) => m.isEmpty);
 
-  static Future<JeanshSettings> fromBytes(Uint8List bytes) async {
+  /// [thisMac] for Jeansh's own domain, rather than a file from anywhere.
+  static Future<JeanshSettings> fromBytes(
+    Uint8List bytes, {
+    bool thisMac = false,
+  }) async {
     if (bytes.length > jeanshFileLimit) throw _tooLarge;
     var xml = bytes;
     if (latin1.decode(bytes.take(6).toList()) == 'bplist') {
@@ -177,12 +186,14 @@ class JeanshSettings {
       for (final kind in ImportKind.values) kind: <String, SyncValues>{},
     };
     final invalid = {for (final kind in ImportKind.values) kind: 0};
+    var filesElsewhere = 0;
     try {
       final source = _Values(values);
       for (final kind in SyncKind.values) {
         for (final MapEntry(key: id, value: fields) in readLocal(
           kind,
           source,
+          localFiles: true,
         ).entries) {
           // The order of profiles is this Mac's to keep, and a profile
           // nobody changed is not one to bring.
@@ -192,6 +203,13 @@ class JeanshSettings {
             continue;
           }
           final of = _kindOf(kind, id);
+          if (!thisMac &&
+              of == ImportKind.databases &&
+              fields?['kind'] == DbKind.sqlite.name &&
+              fields?['hostId'] == '') {
+            filesElsewhere++;
+            continue;
+          }
           fields == null
               ? invalid[of] = invalid[of]! + 1
               : items[of]![id] = fields;
@@ -200,8 +218,13 @@ class JeanshSettings {
     } catch (_) {
       throw _damaged;
     }
-    final settings = JeanshSettings._(items, invalid);
+    final settings = JeanshSettings._(items, invalid, filesElsewhere);
     if (settings.isEmpty) {
+      if (filesElsewhere > 0) {
+        throw const JeanshRefusal(
+          'Its databases are files on the other Mac, so they stay there.',
+        );
+      }
       throw const JeanshRefusal('Nothing in that file can be imported.');
     }
     return settings;
@@ -224,7 +247,7 @@ class JeanshSettings {
   static Future<JeanshSettings?> onThisMac() async {
     try {
       final bytes = await jeanshSource.domain();
-      return bytes == null ? null : await fromBytes(bytes);
+      return bytes == null ? null : await fromBytes(bytes, thisMac: true);
     } on JeanshRefusal {
       return null;
     }
@@ -291,6 +314,9 @@ class ImportResult {
   /// Items that failed the check, or need one that is nowhere.
   var leftOut = 0;
 
+  /// [JeanshSettings.filesElsewhere], unless databases were turned off.
+  var filesElsewhere = 0;
+
   /// What needs its password or key entered again.
   var askMachines = 0;
   var askDatabases = 0;
@@ -325,6 +351,10 @@ Future<ImportResult> importJeansh(
       mine != null && untouched(SyncKind.profiles, defaultProfileId, mine);
 
   final result = ImportResult._();
+  if (picked.contains(ImportKind.databases) ||
+      from.count(ImportKind.databases) == 0) {
+    result.filesElsewhere = from.filesElsewhere;
+  }
   final add = {
     for (final kind in ImportKind.values) kind: <String, SyncValues>{},
   };
@@ -445,7 +475,7 @@ Future<ImportResult> importJeansh(
       .where((m) => m['authMethod'] != SshAuthMethod.tailscale.name)
       .length;
   result.askDatabases = add[ImportKind.databases]!.values
-      .where((db) => db['kind'] != 'sqlite')
+      .where((db) => db['kind'] != DbKind.sqlite.name)
       .length;
   return result;
 }

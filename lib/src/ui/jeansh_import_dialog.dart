@@ -201,6 +201,11 @@ String jeanshSummary(ImportResult result) {
     if (result.leftOut > 0)
       '${_count(result.leftOut, 'item')} left out: not valid here, or in need '
           'of one that is missing.',
+    if (result.filesElsewhere == 1)
+      '1 database is a file on the other Mac, so it stays there.',
+    if (result.filesElsewhere > 1)
+      '${result.filesElsewhere} databases are files on the other Mac, so they '
+          'stay there.',
     if (ask.isNotEmpty)
       'No passwords or keys come over. Enter them again for $ask: edit each '
           'before you connect.',

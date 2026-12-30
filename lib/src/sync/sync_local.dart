@@ -329,7 +329,14 @@ final Map<String, _Check> _settings = {
 
 /// The fields of the item [id] of [kind] that are acceptable, from [raw], or
 /// null when the item is not: the one gate for what is sent and what arrives.
-SyncValues? checkItem(SyncKind kind, String id, SyncValues raw) {
+/// [localFiles] is for what stays on this Mac, Import from Jeansh: sync never
+/// sets it.
+SyncValues? checkItem(
+  SyncKind kind,
+  String id,
+  SyncValues raw, {
+  bool localFiles = false,
+}) {
   switch (kind) {
     case SyncKind.machines:
       return _isId(id)
@@ -357,7 +364,9 @@ SyncValues? checkItem(SyncKind kind, String id, SyncValues raw) {
           'address',
           'port',
         ]);
-        return db == null || _localFile(db['kind'], db['hostId']) ? null : db;
+        return db == null || !localFiles && _localFile(db['kind'], db['hostId'])
+            ? null
+            : db;
       }
       final parts = _queryId(id);
       if (parts == null) return null;
@@ -420,16 +429,20 @@ bool untouched(SyncKind kind, String id, SyncValues values) =>
     id == defaultProfileId &&
     canonical(values) == canonical(_profileFields(Profile.personal));
 
-/// What [kind] holds here, item id to fields. A null is an item that is here
-/// and is not synced: it is neither sent, nor taken as deleted, nor written
-/// over. Throws when a stored list cannot be read, so that an unreadable one
-/// is never taken for an emptied one.
-Map<String, SyncValues?> readLocal(SyncKind kind, SyncPrefs prefs) {
+/// What [kind] holds here, item id to fields, checked as [checkItem] does. A
+/// null is an item that is here and is not synced: it is neither sent, nor
+/// taken as deleted, nor written over. Throws when a stored list cannot be
+/// read, so that an unreadable one is never taken for an emptied one.
+Map<String, SyncValues?> readLocal(
+  SyncKind kind,
+  SyncPrefs prefs, {
+  bool localFiles = false,
+}) {
   final out = <String, SyncValues?>{};
   // One field that would be refused holds the whole item back: sending the
   // rest would have the older value written over it here.
   void add(String id, SyncValues fields) {
-    final checked = checkItem(kind, id, fields);
+    final checked = checkItem(kind, id, fields, localFiles: localFiles);
     out[id] = checked?.length == fields.length ? checked : null;
   }
 
