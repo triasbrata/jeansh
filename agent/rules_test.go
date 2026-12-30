@@ -350,8 +350,8 @@ func TestAStopCutShortHasForgottenTheRules(t *testing.T) {
 	a := r.attach("A")
 	grant(a, "make x", forAgent("make x"))
 	waitFor(t, "the turn's end", 30*time.Second, func() bool {
-		m := r.meta()
-		return m.Turn != nil && !*m.Turn
+		m, err := readMetaFor(r, "w", "t")
+		return err == nil && m.Turn != nil && !*m.Turn
 	})
 	p := filepath.Join(r.agentsRoot(), "w", "t", "meta.json")
 	b, err := os.ReadFile(p)
