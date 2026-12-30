@@ -213,7 +213,7 @@ mw_phases() {
   local runner_log
   data=$(mktemp -d)
   note="$data/jeansh-e2e-mw-last.txt"
-  for phase in ${E2E_MW_PHASES:-t1 t2 t3 t4 save restore churn buttons drop last}; do
+  for phase in ${E2E_MW_PHASES:-t1 t2 t3 t4 save restore buttons churn drop last}; do
     echo "experiment: ${JEANSH_WIN_EXPERIMENT:-control} phase: $phase"
     # A drag between windows is run with no window manager, as the smoke
     # tests' file drops are: under openbox the same drag reached no window.
@@ -255,9 +255,12 @@ mw_phases() {
     elif [ "$phase" = churn ]; then
       # The app's stderr is in flutter test's output, kept to be read for a
       # crash line. A repeated churn phase (E2E_MW_PHASES="churn churn …")
-      # starts from an empty trace, so each run counts its own rounds.
+      # starts from an empty trace, so each run counts its own rounds. A data
+      # folder of its own: it starts from one window, and the phases before it
+      # leave two saved.
       rm -f "$data/jeansh-e2e-mw-trace.txt"
-      JEANSH_E2E_MW_DIR=$data XDG_DATA_HOME=$data timeout 400 flutter test \
+      home=$(mktemp -d)
+      JEANSH_E2E_MW_DIR=$data XDG_DATA_HOME=$home timeout 400 flutter test \
         integration_test/multi_window_phases_test.dart -d linux \
         --dart-define=JEANSH_E2E_MWINDOW=$phase 2>&1 | tee "$data/churn.log" || true
       rounds=$(grep -c 'churn round' "$data/jeansh-e2e-mw-trace.txt" 2>/dev/null)
@@ -269,7 +272,7 @@ mw_phases() {
       else
         echo "❌ multi-window: $rounds of 10 A+B+C rounds, $crashes crash lines"
         echo "trace: $(cat "$data/jeansh-e2e-mw-trace.txt" 2>/dev/null | tr '\n' ' ' | tail -c 6000)"
-        app_end "$data/cloud.brata.terminal/runner.log"
+        app_end "$home/cloud.brata.terminal/runner.log"
         rc=1
       fi
     else
