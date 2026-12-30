@@ -232,6 +232,11 @@ abstract final class TermulCards {
       ? p.text.withValues(alpha: .4)
       : Colors.black.withValues(alpha: .64);
 
+  /// Under a card that leaves the page behind it to be read.
+  static Color lightScrim(TermulPalette p) => p.isLight
+      ? p.text.withValues(alpha: .12)
+      : Colors.black.withValues(alpha: .32);
+
   static TextStyle title(TermulPalette p) => TextStyle(
     fontFamily: TermulFonts.ui,
     fontSize: 17,
@@ -285,6 +290,9 @@ abstract final class TermulInputs {
   static const rowInset = 4.0;
   static const rowRadius = BorderRadius.all(Radius.circular(6));
   static const menuWidth = 240.0;
+
+  /// A checkbox's corners.
+  static const checkRadius = BorderRadius.all(Radius.circular(4));
 
   /// A badge's corners: round ends, whatever its height.
   static const badgeRadius = BorderRadius.all(Radius.circular(999));

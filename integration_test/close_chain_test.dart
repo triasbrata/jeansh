@@ -28,7 +28,6 @@ import 'package:sshbox/src/ui/settings_page.dart'
 import 'package:sshbox/src/ui/tab_order.dart' show TabLayout, tabLayout;
 import 'package:sshbox/src/ui/termul/tui_sheet.dart' show TuiSheetOption;
 import 'package:sshbox/src/ui/termul/tui_switch.dart' show TuiSwitch;
-import 'package:sshbox/src/ui/v2/sidebar_row.dart' show SidebarRow;
 import 'package:xterm2/xterm.dart';
 
 import 'shell_finders.dart';
@@ -116,8 +115,7 @@ Future<void> _launch(WidgetTester tester) async {
   await app.main();
   await _until(
     tester,
-    () =>
-        firstRunShown || shellShown,
+    () => firstRunShown || shellShown,
     'Home, or the first-run screens',
   );
   await passFirstRun(tester);
@@ -160,14 +158,6 @@ Finder get _firstClose => byWidgetOutsideSidebar(
       (w.message ?? '').startsWith('Close ') &&
       !(w.message ?? '').toLowerCase().contains('pane'),
 ).first;
-
-/// The sidebar rows' ✕s, one a tab listed there.
-Finder get _sidebarCloses => find.descendant(
-  of: find.byType(SidebarRow),
-  matching: find.byWidgetPredicate(
-    (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
-  ),
-);
 
 /// The Hosts page is showing. Not "a Settings button is on screen": v2's
 /// sidebar has one on every page. The page of a tab shown instead is offstage
@@ -411,24 +401,24 @@ Future<void> _k3(WidgetTester tester) async {
   await tester.pump(const Duration(seconds: 1));
   await askBeforeClosing.choose(true);
   expect(_closes(), isEmpty, reason: 'a tab is still on top');
-  await _until(tester, () => _sidebarCloses.evaluate().length == 2, 'two rows');
+  await _until(tester, () => sidebarTabRows.evaluate().length == 2, 'two rows');
   _trace('k3: Vertical, the ✕s are in the sidebar');
 
-  await tester.tap(_sidebarCloses.first);
+  await tapRowClose(tester, sidebarTabRows.first);
   await _until(tester, () => _asking, 'the row ✕ to ask');
   await tester.tap(_label('Keep it'));
   await tester.pump(const Duration(milliseconds: 700));
   expect(
-    _sidebarCloses.evaluate(),
+    sidebarTabRows.evaluate(),
     hasLength(2),
     reason: 'Keep it closed the tab',
   );
-  await tester.tap(_sidebarCloses.first);
+  await tapRowClose(tester, sidebarTabRows.first);
   await _until(tester, () => _asking, 'the row ✕ to ask again');
   await tester.tap(_label('Close tab').last);
   await _until(
     tester,
-    () => _sidebarCloses.evaluate().length == 1,
+    () => sidebarTabRows.evaluate().length == 1,
     'Close to close the tab',
   );
   _trace('k3: the row ✕ asked, Keep it kept, Close closed');
@@ -439,7 +429,7 @@ Future<void> _k3(WidgetTester tester) async {
   await tester.tap(_label('Close tab').last);
   await _until(
     tester,
-    () => _sidebarCloses.evaluate().isEmpty,
+    () => sidebarTabRows.evaluate().isEmpty,
     'the chord to close the tab',
   );
   await _until(tester, () => _onHome, 'Home');
