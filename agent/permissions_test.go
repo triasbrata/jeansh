@@ -173,3 +173,39 @@ func TestCheckUpdatedPermissionsAbsent(t *testing.T) {
 		t.Errorf("a good update refused: %s", why)
 	}
 }
+
+// A wake starts claude anew, and a device keeps the asks it has seen: an id
+// used again is taken for the one already shown, so its card never comes and
+// the retry of a refused call hangs (#1199). Claude Code gives every ask a
+// UUID, also after a resume (measured on 2.1.358), and the stand-in must not
+// count from 1 again.
+func TestAnAskAfterAWakeHasAnIDOfItsOwn(t *testing.T) {
+	r := newRig(t)
+	r.start("w", "t", "--idle", "0")
+	a := r.attach("A")
+	a.user("RUN make x")
+	first := a.mustWait("ask", isAsk).Ev["request_id"].(string)
+	a.send(denyMsg(first))
+	a.mustWait("denied", resultText("denied make x"))
+	if out, code := r.run(nil, "sleep", "--ws", "w", "--tab", "t"); code != 0 {
+		t.Fatalf("sleep: %d %s", code, out)
+	}
+	a.mustWait("sleeping", relayIs("sleeping"))
+	a.user("The user now allows `Bash(make x)` once — please retry it.")
+	var asks []env
+	waitFor(t, "the retry's ask", 30*time.Second, func() bool {
+		asks = nil
+		for _, e := range a.snapshot() {
+			if isAsk(e) {
+				asks = append(asks, e)
+			}
+		}
+		return len(asks) == 2
+	})
+	second := asks[1].Ev["request_id"].(string)
+	if second == first {
+		t.Fatalf("the ask after the wake is %q again", second)
+	}
+	a.send(allowMsg(second))
+	a.mustWait("ran", resultText("ran make x"))
+}
