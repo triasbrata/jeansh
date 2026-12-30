@@ -150,11 +150,15 @@ of about 4 MB of transcript, reading only what is new; it stops while the disk h
 less than 1 GB left. No search and no relay waits for it: what the index does not
 have yet, a search reads from the transcripts, so the answer is the same without
 one. A transcript cut, replaced or deleted leaves the index at the next run, its
-words cleared from the files (the index is written anew with `secure_delete`, and
-deleted whole if the disk has no room for that). An entry is dropped only when its
-transcript is gone, or every workspace file was read and none names it; one under
-another `CLAUDE_CONFIG_DIR` stays. An index that is damaged or of another version
-is deleted and made again.
+words cleared from the files (the index is written anew with `secure_delete`, which
+asks for as much free disk as the index takes beside that 1 GB; with less, it is
+deleted whole). A clean-up that was stopped stays marked, and the next search
+starts it again. An entry is dropped only when its transcript is gone, or every
+workspace file was read and none names it; one under another `CLAUDE_CONFIG_DIR`
+stays. An index that is damaged or of another version is deleted and made again;
+one that cannot be deleted then (Windows, while a search reads it) goes at a later
+run. With `--ws`, transcripts of up to 64 MB in all are read and not asked of the
+index, which holds every workspace.
 
 On made-up transcripts (2,000 conversations, 2 GB, Apple M1 under load): reading
 them takes 0.5 to 11 s a query; the index answers in 0.1 to 0.4 s, `a/b`

@@ -27,7 +27,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"modernc.org/sqlite"
@@ -37,9 +36,10 @@ const (
 	indexVersion = 1
 	indexBatch   = 4 << 20 // bytes of transcript a commit covers, about
 	indexPause   = 20 * time.Millisecond
-	indexMinFree = 1 << 30 // nothing more is written with less disk left
-	humpMaxRunes = 64      // a longer "word" is a blob, its parts not kept
-	newestMax    = 1024    // candidates read one at a time, newest first
+	indexMinFree = 1 << 30  // nothing more is written with less disk left
+	directMax    = 64 << 20 // a workspace's transcripts up to this are read, not asked of the index
+	humpMaxRunes = 64       // a longer "word" is a blob, its parts not kept
+	newestMax    = 1024     // candidates read one at a time, newest first
 )
 
 const indexSchema = `
@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS msgs(id INTEGER PRIMARY KEY, file INTEGER NOT NULL,
 CREATE INDEX IF NOT EXISTS msgs_file ON msgs(file);
 CREATE TABLE IF NOT EXISTS purge(x);
 CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(body, humps, content='',
-  contentless_delete=1, tokenize="unicode61 remove_diacritics 2");
+  contentless_delete=1, tokenize="unicode61 remove_diacritics 2 categories 'L* M* N* Co'");
 `
 
 // candidates are the messages that may match, newest first: in the order of
@@ -102,10 +102,23 @@ func lockIndex() (*os.File, bool) {
 	return f, ok && err == nil
 }
 
-func removeIndex() {
-	for _, end := range []string{"-wal", "-shm", ""} {
-		os.Remove(searchPath() + end)
+// Variables for tests.
+var (
+	removeFile = os.Remove
+	freeSpace  = freeBytes
+)
+
+// removeIndex removes the index, false when it cannot: Windows does not delete
+// a file a search has open. The database goes first, so that one that stays
+// stays whole.
+func removeIndex() bool {
+	if err := removeFile(searchPath()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false
 	}
+	for _, end := range []string{"-wal", "-shm"} {
+		removeFile(searchPath() + end) // without the database they are nothing
+	}
+	return true
 }
 
 // indexedFile is how far into a transcript the index has read.
@@ -149,15 +162,27 @@ func cmdIndex([]string) int {
 	}
 	defer lock.Close()
 	lowPriority()
-	err := syncIndex()
-	if damaged(err) {
-		removeIndex()
-		err = syncIndex()
-	}
-	if err != nil && !errors.Is(err, errNoRoom) {
+	if err := refreshIndex(); err != nil {
 		return fail(1, "index: %v", err)
 	}
 	return 0
+}
+
+// refreshIndex is syncIndex, with an index that is damaged, or has words that
+// cannot be cleared, made again. One that cannot be removed now, and one on a
+// nearly full disk, is left as it is for the next run.
+func refreshIndex() error {
+	err := syncIndex()
+	if damaged(err) {
+		if !removeIndex() {
+			return nil
+		}
+		err = syncIndex()
+	}
+	if errors.Is(err, errNoRoom) {
+		return nil
+	}
+	return err
 }
 
 // forgotten says that an indexed transcript is to leave the index: it is gone,
@@ -179,14 +204,14 @@ func sessionsOf(tabs []searchTab) map[string]bool {
 	return named
 }
 
-// haveRoom says that the disk has room to write the index.
-func haveRoom() bool {
+// haveRoom says that the disk has room to write more bytes of the index.
+func haveRoom(more uint64) bool {
 	min := uint64(indexMinFree)
 	if v, err := strconv.ParseUint(os.Getenv("JEANSH_AGENT_INDEX_MIN_FREE"), 10, 64); err == nil {
 		min = v // for tests
 	}
-	free, ok := freeBytes(searchDir())
-	return ok && free >= min
+	free, ok := freeSpace(searchDir())
+	return ok && free >= min && free-min >= more
 }
 
 // purge leaves no byte of what was dropped. A delete only marks the words, so
@@ -197,7 +222,12 @@ func purge(db *sql.DB) error {
 	if err := db.QueryRow(`SELECT count(*) FROM purge`).Scan(&n); err != nil || n == 0 {
 		return err
 	}
-	if !haveRoom() {
+	// Written anew, the index takes about as much disk again, in the WAL.
+	var size uint64
+	if st, err := os.Stat(searchPath()); err == nil {
+		size = uint64(st.Size())
+	}
+	if !haveRoom(size) {
 		return errNoPurge
 	}
 	if _, err := db.Exec(`INSERT INTO words(words) VALUES('optimize')`); err != nil {
@@ -311,7 +341,7 @@ func indexTranscript(db *sql.DB, path string, have indexedFile, known bool) erro
 	have.dev, have.ino = fileID(st)
 	br := bufio.NewReaderSize(f, 1<<20)
 	for more := true; more; {
-		if !haveRoom() {
+		if !haveRoom(0) {
 			return errNoRoom
 		}
 		if more, err = indexStep(db, f, br, path, &have); err != nil {
@@ -390,7 +420,7 @@ func newID(tx *sql.Tx, timestamp string) (id int64, err error) {
 		}
 		return last + 1, err
 	}
-	if at, err := time.Parse(time.RFC3339Nano, timestamp); err == nil && at.Unix() > 0 {
+	if at := when(timestamp); !at.IsZero() {
 		first := min(at.Unix()/60, 1<<40) << idSeqBits
 		if id, err = after(first, first+1<<idSeqBits); err != nil || id < first+1<<idSeqBits {
 			return id, err
@@ -399,18 +429,24 @@ func newID(tx *sql.Tx, timestamp string) (id int64, err error) {
 	return after(-1<<50, 0)
 }
 
-// spaced is rs as the index is to split it: each character of a script written
-// without spaces a word of its own.
+// spaced is rs as the index is to split it: the characters of its words as a
+// search compares them, everything else a space, so that SQLite, whose Unicode
+// is older, takes no newer emoji or symbol for a letter and splits no word. Each
+// character of a script written without spaces is a word of its own.
 func spaced(rs []rune) string {
 	var b strings.Builder
 	for _, r := range rs {
-		if solo(r) {
+		switch {
+		case accentMark(r): // findWord passes over it
+		case !wordRune(r):
 			b.WriteByte(' ')
-			b.WriteRune(r)
+		case solo(r):
 			b.WriteByte(' ')
-			continue
+			b.WriteRune(foldRune(r))
+			b.WriteByte(' ')
+		default:
+			b.WriteRune(foldRune(r))
 		}
-		b.WriteRune(r)
 	}
 	return b.String()
 }
@@ -431,7 +467,7 @@ func humps(rs []rune) string {
 		for j := i + 1; end-i <= humpMaxRunes && j < end; j++ {
 			if wordStart(rs, j) {
 				b.WriteByte(' ')
-				b.WriteString(string(rs[j:end]))
+				b.WriteString(spaced(rs[j:end]))
 			}
 		}
 		i = end
@@ -458,35 +494,9 @@ func startIndexer() {
 
 // ---- reading -----------------------------------------------------------------
 
-// queryParts are the words the index holds of one word of a query. One with no
-// letter or digit (a lone mark) is none to the index.
-func queryParts(w string) []string {
-	var out []string
-	var b strings.Builder
-	token := false
-	end := func() {
-		if token {
-			out = append(out, b.String())
-		}
-		b.Reset()
-		token = false
-	}
-	for _, r := range w {
-		if !runRune(r) {
-			end()
-			if !solo(r) || !wordRune(r) {
-				continue
-			}
-		}
-		b.WriteRune(r)
-		token = token || unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.Is(unicode.Co, r)
-		if solo(r) {
-			end()
-		}
-	}
-	end()
-	return out
-}
+// queryParts are the words the index holds of one word of a query, split as
+// the indexed text is. One with no letter or digit (a lone mark) is none.
+func queryParts(w string) []string { return strings.Fields(spaced([]rune(w))) }
 
 // indexQuery asks the index for every message that may hold words. A word of
 // several parts is one phrase, its last part alone a beginning, so that "a/b"
@@ -515,17 +525,28 @@ func indexQuery(words []string) string {
 	return strings.Join(terms, " AND ")
 }
 
-// searchIndex adds the hits the index has for the transcripts of byPath to col
-// and says how far into each it answered for (the rest is to be read), and
-// every transcript the index lists. Nil, and nothing added, when the index is
-// of no use.
-func searchIndex(byPath map[string][]searchTab, words []string, col *collector) (map[string]int64, []string) {
+// indexAnswer is what the index said to a search, all of it empty when the
+// index is of no use.
+type indexAnswer struct {
+	covered map[string]int64 // how far into each transcript searched it has read
+	listed  []string         // every transcript it lists
+	dirty   bool             // words of what is gone are still to be cleared
+}
+
+// searchIndex adds the hits the index has for the transcripts of byPath to col:
+// they answer for each as far as covered says, and the rest is to be read.
+// With direct the index is not asked for hits, all being to be read: it holds
+// every workspace, and walking its candidates for a small one costs more.
+func searchIndex(byPath map[string][]searchTab, words []string, col *collector, direct bool) indexAnswer {
 	query := indexQuery(words)
 	if _, err := os.Stat(searchPath()); query == "" || err != nil {
-		return nil, nil
+		return indexAnswer{}
+	}
+	if direct {
+		query = ""
 	}
 	found := &collector{limit: col.limit}
-	from, listed, err := queryIndex(byPath, words, query, found)
+	answer, err := queryIndex(byPath, words, query, found)
 	if err != nil {
 		if damaged(err) {
 			if lock, ok := lockIndex(); ok { // never under the writer
@@ -533,14 +554,14 @@ func searchIndex(byPath map[string][]searchTab, words []string, col *collector) 
 				lock.Close()
 			}
 		}
-		return nil, nil
+		return indexAnswer{}
 	}
 	hits, truncated := found.result()
 	for _, h := range hits {
 		col.add(h)
 	}
 	col.truncated = col.truncated || truncated
-	return from, listed
+	return answer
 }
 
 // span is a candidate's line in its transcript.
@@ -549,45 +570,53 @@ type span struct {
 	n   int
 }
 
-func queryIndex(byPath map[string][]searchTab, words []string, query string, col *collector) (map[string]int64, []string, error) {
+// queryIndex asks the index what query matches, "" for no hits.
+func queryIndex(byPath map[string][]searchTab, words []string, query string, col *collector) (indexAnswer, error) {
+	var none indexAnswer
 	db, err := openSearchDB("")
 	if err != nil {
-		return nil, nil, err
+		return none, err
 	}
 	defer db.Close()
 	tx, err := db.Begin() // one view of what is covered and what matches
 	if err != nil {
-		return nil, nil, err
+		return none, err
 	}
 	defer tx.Rollback()
 	var version int
 	if err := tx.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version == 0 {
-		return nil, nil, err // 0: being made
+		return none, err // 0: being made
 	}
 	if version != indexVersion {
-		return nil, nil, errOtherVersion
+		return none, errOtherVersion
 	}
 	files, err := indexedFiles(tx)
 	if err != nil {
-		return nil, nil, err
+		return none, err
 	}
-	from, names := map[string]int64{}, map[int64]string{}
-	var listed []string
+	answer := indexAnswer{covered: map[string]int64{}}
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM purge)`).Scan(&answer.dirty); err != nil {
+		return none, err
+	}
+	names := map[int64]string{}
 	for path, file := range files {
-		listed = append(listed, path)
+		answer.listed = append(answer.listed, path)
 		if byPath[path] == nil {
 			continue
 		}
 		if f, err := os.Open(path); err == nil {
 			if st, err := f.Stat(); err == nil && file.covers(f, st) {
-				from[path], names[file.id] = file.covered, path
+				answer.covered[path], names[file.id] = file.covered, path
 			}
 			f.Close()
 		}
 	}
+	if query == "" {
+		return answer, nil
+	}
 	rows, err := tx.Query(candidates, query)
 	if err != nil {
-		return nil, nil, err
+		return none, err
 	}
 	defer rows.Close()
 	// A candidate costs a read of its line and, if the line has the letters, a
@@ -629,7 +658,7 @@ func queryIndex(byPath map[string][]searchTab, words []string, query string, col
 		var row, id int64
 		var s span
 		if err := rows.Scan(&row, &id, &s.off, &s.n); err != nil {
-			return nil, nil, err
+			return none, err
 		}
 		if row>>idSeqBits != minute && len(rest) == 0 {
 			if give(); col.added > col.limit {
@@ -667,5 +696,5 @@ func queryIndex(byPath map[string][]searchTab, words []string, query string, col
 	// Last: what was read newest first and not given yet stands after its
 	// file's rest of the same time.
 	give()
-	return from, listed, rows.Err()
+	return answer, rows.Err()
 }

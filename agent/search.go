@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 	"unicode/utf16"
 )
@@ -39,20 +40,21 @@ type searchTab struct {
 }
 
 type searchHit struct {
-	Ws          string   `json:"ws"`
-	WsName      string   `json:"ws_name"`
-	Project     string   `json:"project"`
-	ProjectName string   `json:"project_name"`
-	Tab         string   `json:"tab"`
-	TabName     string   `json:"tab_name"`
-	Session     string   `json:"session"`
-	Model       string   `json:"model"`
-	Path        string   `json:"path"`
-	UUID        string   `json:"uuid"`
-	Role        string   `json:"role"`
-	Time        string   `json:"time"`
-	Snippet     string   `json:"snippet"`
-	Match       [][2]int `json:"match"`
+	Ws          string    `json:"ws"`
+	WsName      string    `json:"ws_name"`
+	Project     string    `json:"project"`
+	ProjectName string    `json:"project_name"`
+	Tab         string    `json:"tab"`
+	TabName     string    `json:"tab_name"`
+	Session     string    `json:"session"`
+	Model       string    `json:"model"`
+	Path        string    `json:"path"`
+	UUID        string    `json:"uuid"`
+	Role        string    `json:"role"`
+	Time        string    `json:"time"`
+	Snippet     string    `json:"snippet"`
+	Match       [][2]int  `json:"match"`
+	at          time.Time // Time as it is ordered
 }
 
 // cmdSearch: search [--ws W] [--limit N] [--] <query>. Prints one JSON line per
@@ -88,18 +90,23 @@ func cmdSearch(args []string) int {
 		}
 	}
 	byPath := transcripts(tabs)
-	from, listed := searchIndex(byPath, words, col)
+	direct := *wsFilter != "" && sizeOf(byPath) <= directMax
+	index := searchIndex(byPath, words, col, direct)
+	from := index.covered // where to read each transcript from
+	if direct {
+		from = nil
+	}
 	var indexed int
-	// The index is behind when it lists what is to leave it, judged by every
-	// workspace and not the one searched.
-	behind := false
-	if len(listed) > 0 {
+	// The index is behind when it has words still to be cleared, or lists what
+	// is to leave it, judged by every workspace and not the one searched.
+	behind := index.dirty
+	if len(index.listed) > 0 {
 		every := tabs
 		if *wsFilter != "" {
 			every, allRead = searchTabs("")
 		}
 		named := sessionsOf(every)
-		behind = slices.ContainsFunc(listed, func(p string) bool {
+		behind = behind || slices.ContainsFunc(index.listed, func(p string) bool {
 			return byPath[p] == nil && forgotten(p, named, allRead)
 		})
 	}
@@ -130,7 +137,7 @@ func cmdSearch(args []string) int {
 				answered += len(ts)
 				continue
 			}
-			behind = behind || from[p] < st.Size()
+			behind = behind || index.covered[p] < st.Size()
 		}
 		jobs <- p
 	}
@@ -150,6 +157,16 @@ func cmdSearch(args []string) int {
 		startIndexer() // for the next search; this one has read what it missed
 	}
 	return 0
+}
+
+// sizeOf is the bytes of the transcripts of byPath.
+func sizeOf(byPath map[string][]searchTab) (n int64) {
+	for p := range byPath {
+		if st, err := os.Stat(p); err == nil {
+			n += st.Size()
+		}
+	}
+	return n
 }
 
 // searchTabs lists every tab with a session in the workspace files, and says
@@ -532,7 +549,7 @@ func makePrefilter(words []string) func([]byte) bool {
 	return func(line []byte) bool {
 		// The first bytes of an accented letter or an accent: "cafe" is in
 		// "Café" without being in its bytes.
-		for _, c := range []byte{0xc3, 0xc4, 0xc5, 0xcc} {
+		for _, c := range []byte{0xc3, 0xc4, 0xc5, 0xcc, 0xcd} {
 			if bytes.IndexByte(line, c) >= 0 {
 				return true
 			}
@@ -674,6 +691,15 @@ func searchLine(line []byte, t searchTab, words []string, col *collector) {
 	col.add(h)
 }
 
+// when is a message's time as the hits are ordered and the index's ids made:
+// zero, older than every other, when it cannot be read or is from before 1970.
+func when(timestamp string) time.Time {
+	if at, err := time.Parse(time.RFC3339Nano, timestamp); err == nil && at.Unix() > 0 {
+		return at
+	}
+	return time.Time{}
+}
+
 // collector keeps the newest hits, up to the limit, and knows if it dropped any.
 type collector struct {
 	mu        sync.Mutex
@@ -686,6 +712,7 @@ type collector struct {
 func (c *collector) add(h searchHit) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	h.at = when(h.Time)
 	c.hits = append(c.hits, h)
 	c.added++
 	if len(c.hits) >= 4*c.limit+16 {
@@ -694,7 +721,7 @@ func (c *collector) add(h searchHit) {
 }
 
 func (c *collector) trimLocked() {
-	sort.SliceStable(c.hits, func(i, j int) bool { return c.hits[i].Time > c.hits[j].Time })
+	sort.SliceStable(c.hits, func(i, j int) bool { return c.hits[i].at.After(c.hits[j].at) })
 	if len(c.hits) > c.limit {
 		c.hits = c.hits[:c.limit]
 		c.truncated = true

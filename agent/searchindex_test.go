@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"database/sql"
+	"errors"
 	"fmt"
+	"io"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -55,6 +57,11 @@ func TestSearchWordBeginnings(t *testing.T) {
 		tl("user", "zh", at(6), "修复搜索索引bug在这里", ""),
 		tl("user", "ja", at(7), "検索が遅い。コーヒーを飲む", ""),
 		tl("user", "th", at(8), "หน้าต่างค้นหา ไม่ทำงาน", ""),
+		// Symbols and capitals newer than SQLite's Unicode, and a rare accent.
+		tl("user", "new", at(9), "🤖invent0 and 10🤖left0, 🟢ready", ""),
+		tl("user", "caps", at(10), "ᲐᲑᲒ and getᎠᎡ of it, o\u0350dd", ""),
+		// A vowel that was a mark and is a letter now, and a mark newer still.
+		tl("user", "marks", at(11), "ᦂ ᦰ then ກ\u0ebaຂ", ""),
 	)
 	cases := map[string][]string{
 		"pane":              {"camel", "code"}, // a part of camelCase and of a path
@@ -87,6 +94,14 @@ func TestSearchWordBeginnings(t *testing.T) {
 		"ー":                            {"ja"},
 		"ค้นหา":                        {"th"},
 		"ทำงาน":                        {"th"},
+		"invent0":                      {"new"},
+		"left0":                        {"new"},
+		"ready":                        {"new"},
+		"აბგ":                          {"caps"}, // the small letters of ᲐᲑᲒ
+		"ꭰꭱ":                           {"caps"},
+		"odd":                          {"caps"},
+		"ᦰ":                            {"marks"},
+		"ກ\u0ebaຂ":                     {"marks"},
 		"resume apart":                 {"nfd"},
 		"résumé":                       {"nfd"},
 		"...":                          nil, // nothing the index keeps: read
@@ -179,7 +194,7 @@ func TestIndexSteps(t *testing.T) {
 	say := func(uuid, words string) string { return tl("user", uuid, at, words, "") }
 	r.transcript("-srv-billing", sidA, say("one", "alpha words"), say("two", "beta words"))
 	r.index()
-	const ids = `SELECT m.id || ' at ' || m.off FROM msgs m JOIN files f ON f.id = m.file WHERE f.path LIKE '%1111%' ORDER BY m.off`
+	const ids = `SELECT m.id || ' at ' || m.off FROM msgs m JOIN files f ON f.id = m.file WHERE f.path LIKE '%` + sidA + `%' ORDER BY m.off`
 	before := r.rows(ids)
 
 	// Grown: the new part is read from the file until the index has it.
@@ -220,7 +235,7 @@ func TestIndexSteps(t *testing.T) {
 	}
 	os.Remove(p)
 	r.index()
-	if got := r.rows(`SELECT path FROM files WHERE path LIKE '%1111%'`); got != nil {
+	if got := r.rows(`SELECT path FROM files WHERE path LIKE '%` + sidA + `%'`); got != nil {
 		t.Errorf("deleted, still listed: %v", got)
 	}
 	if got := r.rows(`SELECT count(*) FROM words WHERE words MATCH 'delta'`); got[0] != "0" {
@@ -302,7 +317,7 @@ func TestIndexAtOnce(t *testing.T) {
 	}
 	wg.Wait()
 	r.index()
-	if got := r.rows(`SELECT count(*) || ' ' || count(DISTINCT file || ':' || off) FROM msgs WHERE file IN (SELECT id FROM files WHERE path LIKE '%1111%')`); got[0] != "801 801" {
+	if got := r.rows(`SELECT count(*) || ' ' || count(DISTINCT file || ':' || off) FROM msgs WHERE file IN (SELECT id FROM files WHERE path LIKE '%` + sidA + `%')`); got[0] != "801 801" {
 		t.Errorf("rows: %v", got)
 	}
 }
@@ -359,7 +374,7 @@ func TestSearchIndexAgreesOnRandomText(t *testing.T) {
 	r := searchRig(t)
 	rnd := rand.New(rand.NewSource(1149))
 	al := []string{"a", "b", "A", "B", "View", "1", "2", "_", ".", " ", " ", " ", "-", "/", ":", "(", "é", "\u0301", "ç", "Z", "ñ",
-		"ı", "Σ", "ß", "修", "复", "々", "の", "ア", "ー", "ｱ", "ﾞ", "ก", "ิ", "้", "า", "เ", "ລ", "ក", "မ", "한", "글", "ह", "ि", "😀", "->"}
+		"ı", "Σ", "ß", "🤖", "🟢", "₿", "⏺", "ᲐᲑ", "აბ", "Ꭰ", "ꭰ", "\u0350", "ᦰ", "\u0eba", "修", "复", "々", "の", "ア", "ー", "ｱ", "ﾞ", "ก", "ิ", "้", "า", "เ", "ລ", "ក", "မ", "한", "글", "ह", "ि", "😀", "->"}
 	piece := func(n int) string {
 		var b strings.Builder
 		for range n {
@@ -582,10 +597,174 @@ func TestIndexDeletedLeavesNoBytes(t *testing.T) {
 		var n int
 		db.QueryRow(`SELECT count(*) FROM files`).Scan(&n)
 		r.index()
-		if w, p := count(); w != 0 || p != 0 {
+		// With no room the index is removed, which Windows refuses while it is
+		// open: it then goes at the next run.
+		stays := !room && runtime.GOOS == "windows"
+		if w, p := count(); !stays && (w != 0 || p != 0) {
 			t.Errorf("room %v: %d words and %d paths of the deleted conversation are left", room, w, p)
 		}
 		db.Close()
+		r.index()
+		if w, p := count(); w != 0 || p != 0 {
+			t.Errorf("room %v, run again: %d words and %d paths are left", room, w, p)
+		}
+	}
+}
+
+// here points this process, not a child, at the rig's folders, and puts the
+// variables a test changes back.
+func (r *rig) here() {
+	r.t.Setenv("HOME", r.home)
+	r.t.Setenv("USERPROFILE", r.home)
+	r.t.Setenv("LOCALAPPDATA", filepath.Join(r.home, "AppData", "Local"))
+	r.t.Setenv("CLAUDE_CONFIG_DIR", "")
+	r.t.Cleanup(func() { removeFile, freeSpace = os.Remove, freeBytes })
+}
+
+func inUse(string) error { return errors.New("in use") }
+
+// An index that cannot be removed, as one a search has open on Windows, is left
+// as it is: the run ends well, and the next one does it.
+func TestIndexThatCannotBeRemoved(t *testing.T) {
+	r, count := secretIndexed(t)
+	os.Remove(filepath.Join(r.home, ".claude", "projects", "-srv-billing", sidA+".jsonl"))
+	r.here()
+	t.Setenv("JEANSH_AGENT_INDEX_MIN_FREE", "18000000000000000000")
+	removeFile = inUse
+	if err := refreshIndex(); err != nil {
+		t.Errorf("no room, in use: %v", err)
+	}
+	if got := r.rows(`SELECT count(*) FROM purge`); got[0] == "0" {
+		t.Error("no longer marked")
+	}
+	removeFile = os.Remove
+	if err := refreshIndex(); err != nil {
+		t.Errorf("no room, free again: %v", err)
+	}
+	if w, p := count(); w != 0 || p != 0 {
+		t.Errorf("%d words and %d paths are left", w, p)
+	}
+
+	// A damaged one.
+	nonsense := []byte("nonsense, not SQLite at all")
+	for _, end := range []string{"-wal", "-shm"} {
+		os.Remove(r.indexPath() + end)
+	}
+	os.WriteFile(r.indexPath(), nonsense, 0o600)
+	removeFile = inUse
+	if err := refreshIndex(); err != nil {
+		t.Errorf("damaged, in use: %v", err)
+	}
+	if got, _ := os.ReadFile(r.indexPath()); !bytes.Equal(got, nonsense) {
+		t.Errorf("damaged, in use: %d bytes now", len(got))
+	}
+}
+
+// The clean-up writes the index anew, and asks for that much room beside the
+// disk that is always to stay free.
+func TestIndexCleanUpNeedsRoomForTheIndex(t *testing.T) {
+	r, count := secretIndexed(t)
+	os.Remove(filepath.Join(r.home, ".claude", "projects", "-srv-billing", sidA+".jsonl"))
+	r.here()
+	st, err := os.Stat(r.indexPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := uint64(st.Size())
+	free := func(n uint64) { freeSpace = func(string) (uint64, bool) { return n, true } }
+	removeFile = inUse // so that what purge gave up on is still there to see
+	free(indexMinFree + size/2)
+	if err := refreshIndex(); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.rows(`SELECT count(*) FROM purge`); got[0] == "0" {
+		t.Error("written anew with room for half of it")
+	}
+	free(indexMinFree + 4*size)
+	if err := refreshIndex(); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.rows(`SELECT count(*) FROM purge`); got[0] != "0" {
+		t.Error("still marked with room enough")
+	}
+	if w, p := count(); w != 0 || p != 0 {
+		t.Errorf("%d words and %d paths are left", w, p)
+	}
+}
+
+// A clean-up that was stopped, as by a kill, leaves its mark: a search that
+// sees it starts the indexer, though no transcript has changed.
+func TestSearchFinishesAStoppedCleanUp(t *testing.T) {
+	for _, args := range [][]string{{"invoice"}, {"--ws", "legacy", "invoice"}} {
+		r := searchRig(t)
+		r.index()
+		r.rows(`INSERT INTO purge VALUES(1)`)
+		r.env = append(r.env, "JEANSH_AGENT_INDEXER=on")
+		r.search(args...)
+		for end := time.Now().Add(20 * time.Second); r.rows(`SELECT count(*) FROM purge`)[0] != "0"; time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%v: still marked", args)
+			}
+		}
+	}
+}
+
+// A small workspace is read, not asked of the index, which holds every
+// workspace; a big one and all of them together are asked.
+func TestSearchSmallWorkspaceIsReadDirectly(t *testing.T) {
+	r := searchRig(t)
+	f, err := os.OpenFile(filepath.Join(r.home, ".claude", "projects", "-srv-billing", sidA+".jsonl"), os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Seek(directMax, io.SeekEnd) // a hole: alpha's conversation is a big one
+	f.WriteString("\n")
+	f.Close()
+	wss := []string{"legacy", "alpha"}
+	read := map[string][]sHit{}
+	for _, ws := range wss {
+		read[ws], _ = r.search("--ws", ws, "invoice")
+	}
+	r.index()
+	for _, ws := range wss {
+		hits, done := r.search("--ws", ws, "invoice")
+		if direct := ws == "legacy"; (done.Indexed == 0) != direct {
+			t.Errorf("%s: %+v", ws, done)
+		}
+		if len(hits) == 0 || !reflect.DeepEqual(hits, read[ws]) {
+			t.Errorf("%s: %+v, before %+v", ws, hits, read[ws])
+		}
+	}
+	if _, done := r.search("invoice"); done.Indexed == 0 {
+		t.Errorf("all workspaces: %+v", done)
+	}
+}
+
+// Times that are written with an offset, or cannot be read, are ordered alike
+// with the index and without it.
+func TestSearchOrderOfOddTimes(t *testing.T) {
+	r := searchRig(t)
+	var lines []string
+	for _, m := range [][2]string{{"ten", "2026-12-07T10:00:00.000Z"}, {"half past ten", "2026-12-07T17:30:00+07:00"},
+		{"eleven", "2026-12-07T11:00:00Z"}, {"garbage", "garbage"}, {"none", ""}, {"before 1970", "1960-01-01T00:00:00Z"}} {
+		lines = append(lines, tl("user", m[0], m[1], "word", ""))
+	}
+	r.transcript("-srv-billing", sidA, lines...)
+	want := []string{"eleven", "half past ten", "ten", "garbage", "none", "before 1970"}
+	for _, indexed := range []bool{false, true} {
+		if indexed {
+			r.index()
+		}
+		for _, limit := range []int{2, 50} {
+			hits, done := r.search("--limit", fmt.Sprint(limit), "word")
+			var got []string
+			for _, h := range hits {
+				got = append(got, h.UUID)
+			}
+			if n := min(limit, len(want)); !slices.Equal(got, want[:n]) || (done.Indexed > 0) != indexed {
+				t.Errorf("indexed %v, limit %d: %v, want %v (%+v)", indexed, limit, got, want[:n], done)
+			}
+		}
 	}
 }
 
@@ -598,7 +777,7 @@ func TestSearchNoticesADeletedTranscript(t *testing.T) {
 		os.Remove(filepath.Join(r.home, ".claude", "projects", "-srv-billing", sidA+".jsonl"))
 		r.env = append(r.env, "JEANSH_AGENT_INDEXER=on")
 		r.search(args...)
-		listed := func() []string { return r.rows(`SELECT path FROM files WHERE path LIKE '%1111%'`) }
+		listed := func() []string { return r.rows(`SELECT path FROM files WHERE path LIKE '%` + sidA + `%'`) }
 		for end := time.Now().Add(20 * time.Second); listed() != nil; time.Sleep(50 * time.Millisecond) {
 			if time.Now().After(end) {
 				t.Fatalf("%v: still listed: %v", args, listed())
