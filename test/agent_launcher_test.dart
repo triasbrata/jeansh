@@ -525,6 +525,27 @@ void main() {
       expect((await start()).effort, 'high');
     });
 
+    testWidgets("the model chip follows its host's list as it arrives", (
+      tester,
+    ) async {
+      await open(tester, host: 'late');
+      await type(tester, 'x');
+      await searched(tester);
+      expect(find.text('Default model'), findsOneWidget);
+      reportModelCatalog(
+        ModelCatalog.parse([
+          {
+            'value': 'default',
+            'resolvedModel': 'claude-opus-5-6',
+            'effortLevels': ChatEffort.levels,
+          },
+        ])!,
+        host: 'late',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Opus 5.6 model'), findsOneWidget);
+    });
+
     testWidgets('the composer starts from what Settings says, and what is '
         'picked there goes with this agent only', (tester) async {
       await defaults.setModel('sonnet');

@@ -4,8 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sshbox/src/chat/claude_chat.dart'
-    show ChatEffort, ChatModel;
+import 'package:sshbox/src/chat/claude_chat.dart' show ChatEffort, ChatModel;
 import 'package:sshbox/src/chat/claude_models.dart';
 import 'package:sshbox/src/ui/composer_chips.dart';
 import 'package:sshbox/src/ui/model_menu.dart';
@@ -74,6 +73,7 @@ final _picks = <ModelPick>[];
 final _asked = <bool>[];
 
 late ValueNotifier<ComposerInfo> _said;
+late ValueNotifier<double> _textSize;
 
 Future<void> _open(
   WidgetTester tester,
@@ -85,6 +85,7 @@ Future<void> _open(
   _picks.clear();
   _asked.clear();
   _said = ValueNotifier(info);
+  _textSize = ValueNotifier(scale);
   tester.view
     ..physicalSize = size
     ..devicePixelRatio = 1;
@@ -92,10 +93,13 @@ Future<void> _open(
   await tester.pumpWidget(
     MaterialApp(
       theme: jeanshTheme(TermulPalette.paper),
-      builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context)
-            .copyWith(textScaler: TextScaler.linear(scale)),
-        child: child!,
+      builder: (context, child) => ValueListenableBuilder(
+        valueListenable: _textSize,
+        builder: (context, scale, _) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(scale)),
+          child: child!,
+        ),
       ),
       home: Scaffold(
         body: Align(
@@ -136,6 +140,18 @@ List<String> _models(WidgetTester tester) => [
         when value.startsWith('choice-'))
       value.substring('choice-'.length),
 ];
+
+/// The keys of the model rows ticked.
+List<String> _ticked(WidgetTester tester) => [
+  for (final m in _models(tester))
+    if (_menuRow(tester, 'choice-$m').checked == true) m,
+];
+
+/// Where every row on show is, and how tall.
+Map<Key?, Rect> _rows(WidgetTester tester) => {
+  for (final row in find.byType(TuiMenuRow).evaluate())
+    row.widget.key: tester.getRect(find.byWidget(row.widget)),
+};
 
 Future<void> _tap(WidgetTester tester, String key) async {
   await tester.ensureVisible(_key(key));
@@ -547,9 +563,7 @@ void main() {
       allOf(contains('high'), isNot(contains('max'))),
     );
     expect(
-      await words(
-        _info(alias: 'haiku', effort: 'max', applied: 'high'),
-      ),
+      await words(_info(alias: 'haiku', effort: 'max', applied: 'high')),
       allOf(isNot(contains('high')), isNot(contains('max'))),
     );
     // No pick: what Claude applies.
@@ -707,5 +721,204 @@ void main() {
     expect(after('claude-opus-4-8').shownId, isNull);
     // A date and a window are not another model.
     expect(after('claude-opus-5-6-20261001[1m]').shownId, isNotNull);
+  });
+
+  testWidgets('no row of an open menu moves or changes height, at text size 1 '
+      'and 2: a badge that comes with the list, a line the Effort row gains', (
+    tester,
+  ) async {
+    final older = _info(catalog: ModelCatalog.fallback, recommended: null);
+    for (final scale in [1.0, 2.0]) {
+      await tester.pumpWidget(const SizedBox());
+      await _open(tester, older, scale: scale);
+      final opened = _rows(tester);
+      final aim = tester.getCenter(_key('choice-opus'));
+      for (final next in [
+        _info(),
+        // Picked on another device: the Effort row says why it is off.
+        _info(alias: 'haiku'),
+      ]) {
+        _said.value = next;
+        await tester.pumpAndSettle();
+        expect(_rows(tester), opened, reason: 'text size $scale');
+        expect(tester.takeException(), isNull);
+      }
+      // The new line is whole, in the row it has.
+      final line = find.text('Haiku 5.5 takes no effort setting');
+      final row = tester.getRect(_key('menu-effort'));
+      expect(tester.getRect(line).top, greaterThanOrEqualTo(row.top));
+      expect(tester.getRect(line).bottom, lessThanOrEqualTo(row.bottom));
+      await tester.tapAt(aim);
+      await tester.pumpAndSettle();
+      expect(_picks, [(effort: false, value: 'default')]);
+    }
+  });
+
+  testWidgets('another text size while the menu is open gives the rows the '
+      'height they need at it', (tester) async {
+    await _open(tester, _info(), scale: 2);
+    final large = _rows(tester);
+    await tester.tapAt(const Offset(2, 2));
+    await tester.pumpAndSettle();
+    await _open(tester, _info());
+    _textSize.value = 2;
+    await tester.pumpAndSettle();
+    expect(_rows(tester), large);
+  });
+
+  testWidgets('the model in use keeps its row and its tick while a list '
+      'arrives: an older Opus on the built-in table', (tester) async {
+    ComposerInfo running(ModelCatalog catalog) => _info(
+      catalog: catalog,
+      id: 'claude-opus-4-8',
+      name: 'Opus 4.8',
+      recommended: null,
+    );
+    // Listed under More models, not listed at all, and as measured with the
+    // default on a 1M window.
+    for (final catalog in [_listed, _four]) {
+      await _open(tester, running(ModelCatalog.fallback));
+      final aim = tester.getCenter(_key('choice-opus'));
+      expect(_ticked(tester), ['opus']);
+      _said.value = running(catalog);
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(_key('choice-opus')), aim);
+      final row = _menuRow(tester, 'choice-opus');
+      expect((row.label, row.enabled), ('Opus 4.8', true));
+      expect(_ticked(tester), ['opus']);
+      await tester.tapAt(aim);
+      await tester.pumpAndSettle();
+      expect(_picks, [(effort: false, value: 'claude-opus-4-8')]);
+    }
+    // A pick made elsewhere after that moves the tick to its own row.
+    await _open(tester, running(ModelCatalog.fallback));
+    _said.value = running(_listed);
+    await tester.pumpAndSettle();
+    _said.value = _info(alias: 'sonnet');
+    await tester.pumpAndSettle();
+    expect(_ticked(tester), ['sonnet']);
+  });
+
+  testWidgets('the Default ticked while nothing is known gives its tick to the '
+      'default the list names, its row where that model has none', (
+    tester,
+  ) async {
+    final wide = ModelCatalog.parse([
+      _row('default', 'claude-opus-5-6[1m]'),
+      _row('opus[1m]', 'claude-opus-5-6[1m]'),
+      _row('sonnet', 'claude-sonnet-5-6'),
+    ])!;
+    await _open(
+      tester,
+      _info(catalog: ModelCatalog.fallback, recommended: null),
+    );
+    expect(_ticked(tester), ['default']);
+    _said.value = _info(catalog: wide);
+    await tester.pumpAndSettle();
+    expect(_ticked(tester), ['default']);
+    final row = _menuRow(tester, 'choice-default');
+    expect((row.label, row.enabled), ('Opus 5.6 · 1M', true));
+    await _tap(tester, 'choice-default');
+    expect(_picks, [(effort: false, value: 'default')]);
+  });
+
+  testWidgets('a running model the list does not have has a row of its own, '
+      'ticked; an id with its window ticks that window', (tester) async {
+    await _open(tester, _info(id: 'claude-opus-4-7', name: 'Opus 4.7'));
+    expect(_ticked(tester), ['claude-opus-4-7']);
+    expect(_menuRow(tester, 'choice-claude-opus-4-7').label, 'Opus 4.7');
+    await tester.tapAt(const Offset(2, 2));
+    await tester.pumpAndSettle();
+
+    await _open(tester, _info(id: 'claude-opus-5-6[1m]'));
+    expect(_menuRow(tester, 'menu-more-models').value, 'Opus 5.6 · 1M');
+    expect(_ticked(tester), isEmpty);
+    await _tap(tester, 'menu-more-models');
+    expect(_ticked(tester), ['opus[1m]']);
+  });
+
+  testWidgets('a row that goes and comes back has its digit again', (
+    tester,
+  ) async {
+    await _open(tester, _info(catalog: _four));
+    final noFable = ModelCatalog.parse([
+      _row('default', 'claude-opus-5-6'),
+      _row('opus', 'claude-opus-5-6'),
+      _row('sonnet', 'claude-sonnet-5-6'),
+      _row('haiku', 'claude-haiku-5-5'),
+    ])!;
+    _said.value = _info(catalog: noFable);
+    await tester.pumpAndSettle();
+    expect(_menuRow(tester, 'choice-fable').digit, isNull);
+    _said.value = _info(catalog: _four);
+    await tester.pumpAndSettle();
+    expect(_menuRow(tester, 'choice-fable').digit, 2);
+    await _press(tester, LogicalKeyboardKey.digit2);
+    expect(_picks, [(effort: false, value: 'fable')]);
+  });
+
+  testWidgets('a window made much shorter keeps the menu inside it', (
+    tester,
+  ) async {
+    await _open(tester, _info());
+    tester.view.physicalSize = const Size(1000, 200);
+    await tester.pumpAndSettle();
+    final panel = tester.getRect(
+      find.ancestor(
+        of: find.byType(TuiMenuList<ModelPick>),
+        matching: find.byType(TuiRaised),
+      ),
+    );
+    expect(panel.top, greaterThanOrEqualTo(0));
+    expect(panel.bottom, lessThanOrEqualTo(200));
+    await tester.ensureVisible(_key('choice-opus'));
+    await _tap(tester, 'choice-opus');
+    expect(_picks, [(effort: false, value: 'default')]);
+  });
+
+  testWidgets('the chip names the model as soon as a name is known, with no '
+      'pick too', (tester) async {
+    Future<List<String?>> words(ComposerInfo info) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: jeanshTheme(TermulPalette.paper),
+          home: Scaffold(
+            body: InfoChip(
+              part: InfoChipPart.model,
+              listenable: ValueNotifier(0),
+              info: () => info,
+            ),
+          ),
+        ),
+      );
+      return tester
+          .widgetList<Text>(
+            find.descendant(
+              of: find.byType(InfoChip),
+              matching: find.byType(Text),
+            ),
+          )
+          .map((t) => t.data)
+          .toList();
+    }
+
+    expect(await words(_info()), contains('Opus 5.6'));
+    expect(await words(_info(alias: 'sonnet')), contains('Sonnet 5.6'));
+    expect(
+      await words(_info(alias: 'sonnet', id: 'sonnet')),
+      contains('Sonnet 5.6'),
+    );
+    // Chat mode after Default is picked: the alias's label is no model's name.
+    expect(await words(_info(name: 'Default')), contains('Opus 5.6'));
+    expect(
+      await words(_info(alias: 'default', id: 'default')),
+      contains('Opus 5.6'),
+    );
+    // An id of a shape with no short name is said whole.
+    expect(await words(_info(id: 'my-model')), contains('my-model'));
+    expect(
+      await words(_info(catalog: ModelCatalog.fallback)),
+      contains('Default'),
+    );
   });
 }
