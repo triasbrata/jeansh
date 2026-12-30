@@ -211,7 +211,7 @@ void main() {
       for (final content in ['//a/b.txt', '~/b.txt', '/src/b.txt', r'C:\b.txt']) {
         expect(
           fileRuleNote([PermissionRule('Edit', content)]),
-          'This also allows later changes of that one file.',
+          'Also allows later changes of this file.',
           reason: content,
         );
       }

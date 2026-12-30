@@ -156,7 +156,7 @@ String? fileRuleNote(List<PermissionRule> rules) {
       !content.startsWith(RegExp(r'/|~/|[A-Za-z]:[\\/]'))) {
     return null;
   }
-  return 'This also allows later $later of that one file.';
+  return 'Also allows later $later of this file.';
 }
 
 /// What makes two calls "the same call" when an Allow given for one is to

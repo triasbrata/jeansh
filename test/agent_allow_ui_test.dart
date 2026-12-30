@@ -902,12 +902,12 @@ void main() {
           (
             'Edit',
             {'file_path': '/p/a.dart'},
-            'This also allows later changes of that one file.',
+            'Also allows later changes of this file.',
           ),
           (
             'Read',
             {'file_path': '/p/a.dart'},
-            'This also allows later reads of that one file.',
+            'Also allows later reads of this file.',
           ),
           ('Bash', {'command': 'go test ./...'}, null),
         ]) {
@@ -924,7 +924,7 @@ void main() {
             size: size,
           );
           await _menu(tester, find.text('Allow always…'));
-          final said = find.textContaining('also allows later');
+          final said = find.textContaining('Also allows later');
           if (note == null) {
             expect(said, findsNothing);
           } else {
