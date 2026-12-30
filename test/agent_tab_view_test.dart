@@ -1622,6 +1622,16 @@ void main() {
     expect(onChip('Haiku'), findsNothing);
     expect((await ticked()).single, startsWith('Opus'));
     expect(find.text('high'), findsOneWidget);
+
+    // A later start (a wake, a reload, a stop) keeps a pick: launched on
+    // opus, the chip and the tick go on saying what was picked.
+    wire.relay('settings_changed', {'model': 'haiku'});
+    wire.relay('started', {'pid': 3});
+    wire.relay('claude_applied', {'effort': 'high'});
+    await settle();
+    expect(onChip('Haiku'), findsOneWidget);
+    expect((await ticked()).single, 'Haiku');
+    expect(find.text('high'), findsOneWidget);
     chat.dispose();
     await tester.pumpWidget(const SizedBox());
   });

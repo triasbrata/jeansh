@@ -334,6 +334,33 @@ func TestAnOlderRelayRefusesAPickWhileAsleep(t *testing.T) {
 	}
 }
 
+// A newer helper takes over a sleeping agent: what was picked for it is still
+// given to claude at the wake.
+func TestAPickWhileAsleepStandsOverAReload(t *testing.T) {
+	r := versionRig(t, "1.0.0")
+	r.start("w", "t")
+	a := r.attach("A")
+	a.mustWait("live", isType("relay:live"))
+	r.turnThenSleep(a, "hello")
+	a.send(modelCtl("p-1", "haiku"))
+	a.send(effortCtl("p-2", "high"))
+	a.mustWait("effort", settingsChanged("effort", "high"))
+	r.install("2.0.0")
+	waitFor(t, "the newer helper", 15*time.Second, func() bool { return r.meta().HelperVersion == "2.0.0" })
+
+	b := r.attach("B")
+	b.mustWait("live", isType("relay:live"))
+	b.user("again")
+	b.mustWait("the answer", resultText("echo: again"))
+	waitFor(t, "the picks taken", 10*time.Second, func() bool {
+		m := r.meta()
+		return m.Model == "haiku" && m.Effort == "high" && len(m.PickedFrom) == 0
+	})
+	if r.relayAsked(`"set_model"`, `"haiku"`) != 1 {
+		t.Errorf("asked %v", r.relayAsks())
+	}
+}
+
 // The last model and effort picked are what the next start uses: the app passes
 // the model the agent was launched on every time.
 func TestPicksStandAfterAStopAndAStart(t *testing.T) {
