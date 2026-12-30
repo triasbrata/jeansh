@@ -79,6 +79,7 @@ import 'package:sshbox/src/ui/v2/home_mode.dart' show HomeMode;
 import 'package:sshbox/src/ui/v2/home_store.dart' show HomeStore;
 import 'package:sshbox/src/ui/v2/machine_picker.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
+import 'package:sshbox/src/ui/termul/tui_ask.dart' show TuiAskCard;
 import 'package:sshbox/src/ui/termul/tui_sheet.dart' show TuiSheetOption;
 import 'package:sshbox/src/ui/web_page.dart' show WebPage;
 import 'package:sshbox/src/session/local_process.dart' show macCoalitions;
@@ -175,6 +176,7 @@ import 'shard_plan.dart';
 import 'shell_finders.dart';
 
 import '../test/fake_dictation.dart';
+import '../test/support/test_tmux.dart';
 
 /// Where [_shot] writes, from `--dart-define=JEANSH_SHOTS=folder`; empty, as
 /// on CI, writes nothing.
@@ -311,6 +313,14 @@ Future<void> _until(
   String what, {
   Duration timeout = const Duration(seconds: 20),
 }) => _timed('until', () => _untilTimed(tester, done, what, timeout: timeout));
+
+/// A permission card or refused row allows nothing until it has been up and
+/// still for a moment, and neither does its menu.
+Future<void> _askSettles(WidgetTester tester) async {
+  for (var i = 0; i < 12; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
 
 /// Taps [finder] once it is drawn inside the window: the files drawer slides
 /// in from the right, and its rows exist before they are on the screen.
@@ -2739,21 +2749,21 @@ Future<void> _expectLines(
 /// failed before closing its tab left one, which the next tmux test, that
 /// begins by expecting none, then failed on.
 Future<void> _killSshboxTmux() async {
-  final listed = await Process.run('tmux', [
+  final listed = await runTmux([
     'list-sessions',
     '-F',
     '#{session_name}',
   ]);
   for (final name in '${listed.stdout}'.split('\n')) {
     if (name.startsWith('sshbox-')) {
-      await Process.run('tmux', ['kill-session', '-t', name]);
+      await runTmux(['kill-session', '-t', name]);
     }
   }
 }
 
 /// Every session on this run's private tmux server, by name (#447).
 Future<List<String>> _tmuxNames() async {
-  final listed = await Process.run('tmux', [
+  final listed = await runTmux([
     'list-sessions',
     '-F',
     '#{session_name}',
@@ -2783,7 +2793,8 @@ Future<void> _tmuxMake(List<String> names) async {
           'sh',
           name,
         ],
-        environment: {'TERM': 'xterm-256color'},
+        environment: {...runTmuxEnv, 'TERM': 'xterm-256color'},
+        includeParentEnvironment: false,
         workingDirectory: logs.path,
       );
       if (made.exitCode != 0) {
@@ -2810,7 +2821,7 @@ Future<void> _tmuxMake(List<String> names) async {
 
 /// This run's tmux server gone, with whatever a test left on it.
 Future<void> _tmuxEnd() async {
-  await Process.run('tmux', ['kill-server']);
+  await endRunTmux();
   await Future<void>.delayed(const Duration(seconds: 1));
 }
 
@@ -2840,7 +2851,7 @@ Future<bool> _toastSeen(
 /// What the one pane of this run's private tmux server is running in the
 /// foreground, as tmux names it: `bash`, `cat`.
 Future<String> _paneCommand() async {
-  final listed = await Process.run('tmux', [
+  final listed = await runTmux([
     'list-panes',
     '-a',
     '-F',
@@ -2882,7 +2893,7 @@ Future<({File got, File stop})> _paneRecorder(
 /// tab reconnected: a new terminal drawn from tmux's capture, which holds
 /// text and no modes. Returns that terminal's view, focused.
 Future<TerminalView> _reattach(WidgetTester tester, TerminalView before) async {
-  final clients = await Process.run('tmux', [
+  final clients = await runTmux([
     'list-clients',
     '-F',
     '#{client_pid}',
@@ -4839,13 +4850,19 @@ touch '${done.path}'
     // go while one of them is still leaving can stay behind refusing every
     // client ("server exited unexpectedly"): so wait for it to be gone, and
     // end what is left of it, before the next test makes its own.
+    // The host here is the job's own sshd, and its tmux server is the
+    // runner's: ended on CI alone, never where the server is someone's.
+    final endHost = !onCI
+        ? ''
+        : 'env -u TMUX -u TMUX_TMPDIR tmux kill-server 2>/dev/null; '
+              'for i in 1 2 3 4 5 6 7 8; do '
+              'env -u TMUX_TMPDIR tmux ls >/dev/null 2>&1 || break; '
+              'sleep 0.25; done; '
+              'pkill -x tmux 2>/dev/null; sleep 0.3; '
+              'rm -f /tmp/tmux-\$(id -u)/default; '
+              'pkill -x jeansh-agent 2>/dev/null; pkill -x claude 2>/dev/null; ';
     await adeSh(
-      'env -u TMUX_TMPDIR tmux kill-server 2>/dev/null; '
-      'for i in 1 2 3 4 5 6 7 8; do '
-      'env -u TMUX_TMPDIR tmux ls >/dev/null 2>&1 || break; sleep 0.25; done; '
-      'pkill -x tmux 2>/dev/null; sleep 0.3; '
-      'rm -f /tmp/tmux-\$(id -u)/default; '
-      'pkill -x jeansh-agent 2>/dev/null; pkill -x claude 2>/dev/null; '
+      '$endHost'
       'rm -rf $adeHome/.local/share/jeansh $adeHome/.local/state/jeansh '
       '$adeHome/.claude/projects $adeState $adeHome/work $adeHome/other; '
       'mkdir -p $adeState $adeHome/work/alpha $adeHome/other/beta; true',
@@ -5885,7 +5902,7 @@ touch '${done.path}'
         'the permission card',
         timeout: const Duration(seconds: 40),
       );
-      expect(adeStatus('Permission needed'), findsWidgets);
+      expect(find.byType(TuiAskCard), findsWidgets);
       // The second instance: its own connection, on top of the first.
       final shell = tester.widget<TabsShell>(
         find.byType(TabsShell, skipOffstage: false),
@@ -5945,6 +5962,7 @@ touch '${done.path}'
         2,
         reason: 'one card on each instance',
       );
+      await _askSettles(tester);
       await tester.tap(_label('Allow'));
       await _until(
         tester,
@@ -5954,7 +5972,7 @@ touch '${done.path}'
             .isNotEmpty,
         'the first instance to close its card with "Answered on"',
       );
-      expect(adeStatus('Allowed'), findsWidgets);
+      expect(adeStatus('Allowed once'), findsWidgets);
       expect(
         await adeSh('grep -c . $adeState/responses.log'),
         '1',
@@ -6020,12 +6038,12 @@ touch '${done.path}'
     },
   );
 
-  // ---- #562: Allow and retry, and Allow always ------------------------------
+  // ---- #562: allow and retry, and allow always ------------------------------
   // The fake claude's `RUN cmd` asks can_use_tool for Bash with suggestions,
   // runs cmd on an Allow, and once an allow rule for exactly Bash(cmd) was
   // added by an answer's updatedPermissions, runs it without asking.
   _test(
-    'agent mode: a denied call is allowed again with Allow and retry (This '
+    'agent mode: a denied call is allowed after all from its row (For this '
     'agent), the call runs, and the same call is not asked about again',
     skip: adeSkip,
     (tester) async {
@@ -6043,17 +6061,20 @@ touch '${done.path}'
       await tester.tap(_label('Deny'));
       await _until(
         tester,
-        () => _label('Allow and retry').evaluate().isNotEmpty,
-        'Allow and retry on the denied row',
+        () => _label('Allow always…').evaluate().isNotEmpty,
+        'the denied row with its buttons',
         timeout: const Duration(seconds: 40),
       );
       expect(await log(), isNot(contains('ran ')), reason: 'nothing ran yet');
-      await tester.tap(_label('Allow and retry'));
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(_label('Once'), findsOneWidget);
-      expect(_label('Always in this project'), findsOneWidget);
-      expect(_label('Adds Bash($cmd)'), findsOneWidget);
-      await tester.tap(_label('This agent'));
+      expect(_label('Denied by you'), findsOneWidget);
+      expect(_label('Allow once & retry'), findsOneWidget);
+      await _askSettles(tester);
+      await tester.tap(_label('Allow always…'));
+      await _askSettles(tester);
+      expect(_label('Allow once'), findsNothing);
+      expect(_label('Always for this project'), findsOneWidget);
+      expect(_label('Until it stops\nBash($cmd)'), findsOneWidget);
+      await tester.tap(_label('For this agent'));
       await _until(
         tester,
         () async => (await log()).contains('ran $cmd'),
@@ -6068,7 +6089,7 @@ touch '${done.path}'
       );
       await _until(
         tester,
-        () => _textHas('Allowed · This agent').evaluate().isNotEmpty,
+        () => _label('Allowed for this agent').evaluate().isNotEmpty,
         'the retry card, allowed for this agent',
       );
       // The same call again: the rule lets it through, with no card.
@@ -6079,7 +6100,7 @@ touch '${done.path}'
         'the second call to run',
         timeout: const Duration(seconds: 40),
       );
-      expect(adeStatus('Permission needed'), findsNothing);
+      expect(find.byType(TuiAskCard), findsNothing);
       expect(
         await adeSh('grep -c . $adeState/responses.log'),
         '2',
@@ -6166,11 +6187,12 @@ touch '${done.path}'
         'the Allow menu on the card',
         timeout: const Duration(seconds: 40),
       );
+      await _askSettles(tester);
       await tester.tap(adeKeyed('allow-menu-'));
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(_label('This agent'), findsOneWidget);
-      expect(_label('Once'), findsNothing);
-      await tester.tap(_label('Always in this project'));
+      await _askSettles(tester);
+      expect(_label('Allow once'), findsOneWidget);
+      expect(_label('For this agent'), findsOneWidget);
+      await tester.tap(_label('Always for this project'));
       await _until(
         tester,
         () async =>
@@ -6186,7 +6208,7 @@ touch '${done.path}'
         'the second call to run',
         timeout: const Duration(seconds: 40),
       );
-      expect(adeStatus('Permission needed'), findsNothing);
+      expect(find.byType(TuiAskCard), findsNothing);
       expect(await adeSh('grep -c . $adeState/responses.log'), '1');
     },
   );
@@ -6452,7 +6474,8 @@ touch '${done.path}'
         matches(RegExp(r'^ade_alpha_[a-z0-9-]+_1:', multiLine: true)),
         reason: 'the session is the project\'s first terminal',
       );
-      expect(find.byKey(const ValueKey('terminal-tab-1')), findsOneWidget);
+      // Named at the top right: one terminal alone has no column.
+      expect(find.text('Terminal 1'), findsOneWidget);
       // A second agent of the same project: the same terminal, its content
       // still there, and no second tmux session.
       await adeNewAgent(tester);
@@ -6607,13 +6630,9 @@ touch '${done.path}'
       await tester.tap(_label('Show conversation'));
       await tester.pump(const Duration(milliseconds: 600));
       expect(find.byKey(const ValueKey('conversation-bar')), findsNothing);
-      // A new terminal is a new tab and a second session.
+      // A new terminal is a new row and a second session.
       await tester.tap(find.byKey(const ValueKey('terminal-add')));
-      await adeWait(
-        tester,
-        find.byKey(const ValueKey('terminal-tab-2')),
-        'the second terminal tab',
-      );
+      await adeWait(tester, find.text('Terminal 2'), 'the second terminal');
       for (var i = 0; i < 40; i++) {
         if (await adeSh('$tmux ls | grep -c ^ade_') == '2') break;
         await tester.pump(const Duration(milliseconds: 500));
@@ -8417,7 +8436,7 @@ touch '${done.path}'
   );
 
   _test(
-    'agent mode: a background command is a read-only tab in the dock, with its '
+    'agent mode: a background command is a read-only row in the dock, with its '
     'output, and Stop process stops it',
     skip: adeSkip,
     (tester) async {
@@ -8426,10 +8445,12 @@ touch '${done.path}'
       await adeAnswer(tester, 'started watcher');
       Finder keyed(String start) =>
           find.byWidgetPredicate((w) => '${w.key}'.startsWith("[<'$start"));
-      final tab = keyed('process-tab-');
-      await adeWait(tester, tab, 'the process tab');
+      final kind = find.byKey(const ValueKey('terminal-kind-processes'));
+      await adeWait(tester, kind, 'the Processes tab');
+      // Picks the first that runs.
+      await tester.tap(kind);
+      await tester.pump(const Duration(milliseconds: 500));
       expect(_textHas('Processes of Hello'), findsWidgets);
-      await tester.tap(tab);
       final output = find.byKey(const ValueKey('process-output'));
       Finder said(String words) =>
           find.descendant(of: output, matching: _textHas(words));
@@ -8450,9 +8471,9 @@ touch '${done.path}'
         findsWidgets,
         reason: 'the call says how it ended',
       );
-      await tester.tap(keyed('process-close-'));
+      await tester.tap(find.byKey(const ValueKey('process-close')));
       await tester.pump(const Duration(milliseconds: 500));
-      expect(tab, findsNothing);
+      expect(kind, findsNothing);
       expect(output, findsNothing);
     },
   );
@@ -8465,7 +8486,7 @@ touch '${done.path}'
       await adeStart(tester, prep: adeGitPrep);
       await adeSend(tester, 'CRON watch');
       await adeAnswer(tester, 'scheduled watch');
-      final tab = find.byKey(const ValueKey('schedules-tab'));
+      final tab = find.byKey(const ValueKey('terminal-kind-schedules'));
       await adeWait(tester, tab, 'the Schedules tab');
       await tester.tap(tab);
       final view = find.byKey(const ValueKey('schedules-view'));
@@ -8825,11 +8846,7 @@ touch '${done.path}'
       );
       await tester.pump(const Duration(milliseconds: 600));
       await tester.tap(path);
-      await adeWait(
-        tester,
-        option('Search file contents…'),
-        'the root sheet',
-      );
+      await adeWait(tester, option('Search file contents…'), 'the root sheet');
       await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(option('Search file contents…'));
       await adeWait(
@@ -12282,9 +12299,19 @@ touch '${done.path}'
       await until([1, 1, 1], 'the menu closes a pane');
 
       // The bar: one above the other, then side by side, then the panes' ×.
-      await tester.tap(find.byKey(const ValueKey('terminal-split-down')));
+      // A dock too narrow for the two buttons has them under More.
+      Future<void> split(String key, String row) async {
+        final button = find.byKey(ValueKey(key));
+        if (button.evaluate().isNotEmpty) return tester.tap(button);
+        await tester.tap(find.byKey(const ValueKey('terminal-more')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(row));
+        await tester.pumpAndSettle();
+      }
+
+      await split('terminal-split-down', 'Split one above the other');
       await until([2, 1, 2], 'the bar splits one above the other');
-      await tester.tap(find.byKey(const ValueKey('terminal-split-right')));
+      await split('terminal-split-right', 'Split side by side');
       await until([3, 2, 2], 'the bar splits side by side');
       for (var left = 2; left >= 1; left--) {
         await tester.pump(const Duration(milliseconds: 500));
@@ -12607,7 +12634,7 @@ touch '${done.path}'
         // Selectable, so find.text; the note follows the result that ends the
         // turn.
         await adeWait(tester, find.text('Interrupted'), 'the note');
-        expect(_label('Allow and retry'), findsNothing);
+        expect(_label('Allow once & retry'), findsNothing);
       }
 
       // The button.
@@ -13162,8 +13189,8 @@ touch '${done.path}'
     await tester.tap(find.text('New Git Bash terminal'));
     await _until(
       tester,
-      () => find.byKey(const ValueKey('terminal-tab-2')).evaluate().isNotEmpty,
-      'a second terminal tab',
+      () => find.text('Terminal 2').evaluate().isNotEmpty,
+      'a second terminal',
     );
   }
 
@@ -13522,6 +13549,7 @@ touch '${done.path}'
   /// The throwaway user's tmux server gone, so a test sees only its own
   /// session.
   Future<void> splitClean() async {
+    if (!onCI) return;
     final user = Platform.environment['SSH_USER']!;
     await Process.run('sudo', [
       '-n',
@@ -16780,7 +16808,7 @@ touch '${done.path}'
           .widget<TerminalPage>(find.byType(TerminalPage))
           .session;
       Future<String> pane() async =>
-          '${(await Process.run('tmux', ['capture-pane', '-p', '-J', '-S', '-100'])).stdout}';
+          '${(await runTmux(['capture-pane', '-p', '-J', '-S', '-100'])).stdout}';
 
       // At a shell.
       await _until(tester, () async {
@@ -18095,7 +18123,7 @@ touch '${done.path}'
         : null,
     (tester) async {
       Future<List<String>> sessions() async {
-        final listed = await Process.run('tmux', [
+        final listed = await runTmux([
           'list-sessions',
           '-F',
           '#{session_name}',
@@ -18128,7 +18156,7 @@ touch '${done.path}'
       );
       await _pick(tester, 'Split right');
       await _until(tester, () async {
-        final listed = await Process.run('tmux', [
+        final listed = await runTmux([
           'list-panes',
           '-a',
           '-F',
@@ -18145,7 +18173,7 @@ touch '${done.path}'
       // #111: a mouse drags the border between them, and tmux itself, not
       // only the page, gives the left pane the room.
       Future<List<int>> widths() async {
-        final listed = await Process.run('tmux', [
+        final listed = await runTmux([
           'list-panes',
           '-a',
           '-F',
@@ -18329,7 +18357,7 @@ touch '${done.path}'
       }
 
       Future<String> folderOf(String session) async {
-        final shown = await Process.run('tmux', [
+        final shown = await runTmux([
           'display',
           '-p',
           '-t',
@@ -18363,10 +18391,10 @@ touch '${done.path}'
 
       // This run's own server and clients, by pid, while the app is up.
       final server =
-          '${(await Process.run('tmux', ['display', '-p', '#{pid}'])).stdout}'
+          '${(await runTmux(['display', '-p', '#{pid}'])).stdout}'
               .trim();
       final clients =
-          '${(await Process.run('tmux', ['list-clients', '-F', '#{client_pid}'])).stdout}'
+          '${(await runTmux(['list-clients', '-F', '#{client_pid}'])).stdout}'
               .trim()
               .split('\n');
       expect(clients, hasLength(2), reason: 'a client for each tab');
@@ -22092,7 +22120,7 @@ touch '${done.path}'
 
         // The tab's tmux client dies, as a dropped connection takes it; the
         // session and its program stay. The tab goes to Reconnect.
-        final clients = await Process.run('tmux', [
+        final clients = await runTmux([
           'list-clients',
           '-F',
           '#{client_pid}',
@@ -23088,14 +23116,14 @@ touch '${done.path}'
       expect(agents.existsSync(), isFalse, reason: '${agents.path} is there');
       final hadConfig = config.existsSync();
       addTearDown(() {
-        final shown = Process.runSync('tmux', [
+        final shown = runTmuxSync([
           'capture-pane',
           '-p',
           '-t',
           'e2e-pane',
         ]);
         debugPrint('Pane: ${shown.stdout}${shown.stderr}');
-        Process.runSync('tmux', ['kill-session', '-t', 'e2e-pane']);
+        runTmuxSync(['kill-session', '-t', 'e2e-pane']);
         if (claude.existsSync()) claude.deleteSync();
         if (agents.existsSync()) agents.deleteSync();
         if (!hadConfig && config.existsSync()) {
@@ -23130,14 +23158,12 @@ touch '${done.path}'
           })}\n',
         );
       agents.writeAsStringSync('[]');
-      final pane = await Process.run(
-        'tmux',
-        [
+      final pane = await runTmux([
           'new-session', '-d', '-s', 'e2e-pane', '-x', '120', '-y', '30', //
           '-c', home,
           'env PYTHONIOENCODING=utf-8 python3 ${script.path} $sid',
         ],
-        environment: const {'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8'},
+        env: const {'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8'},
       );
       expect(pane.exitCode, 0, reason: 'tmux: ${pane.stderr}');
       // The stand-in's own pid, as `claude agents` gives Claude's.
@@ -23584,14 +23610,14 @@ touch '${done.path}'
       final hadConfig = config.existsSync();
       addTearDown(() {
         // What the session saw, for a run that went red.
-        final shown = Process.runSync('tmux', [
+        final shown = runTmuxSync([
           'capture-pane',
           '-p',
           '-t',
           'e2e-live',
         ]);
         debugPrint('Pane: ${shown.stdout}${shown.stderr}');
-        final env = Process.runSync('tmux', ['show-environment', '-g']);
+        final env = runTmuxSync(['show-environment', '-g']);
         debugPrint(
           'tmux env: ${'${env.stdout}'.split('\n').where((l) => l.startsWith('HOME') || l.startsWith('CLAUDE') || l.startsWith('LANG')).join(' ')}',
         );
@@ -23608,7 +23634,7 @@ touch '${done.path}'
         if (agents.existsSync()) {
           debugPrint('Listing: ${agents.readAsStringSync()}');
         }
-        Process.runSync('tmux', ['kill-session', '-t', 'e2e-live']);
+        runTmuxSync(['kill-session', '-t', 'e2e-live']);
         if (claude.existsSync()) claude.deleteSync();
         if (agents.existsSync()) agents.deleteSync();
         if (!hadConfig && config.existsSync()) {
@@ -23644,15 +23670,15 @@ touch '${done.path}'
       );
       agents.writeAsStringSync('[]');
       const utf8Env = {'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8'};
-      final pane = await Process.run('tmux', [
+      final pane = await runTmux([
         'new-session', '-d', '-s', 'e2e-live', '-x', '120', '-y', '30', //
         '-c', home,
         'env PYTHONIOENCODING=utf-8 python3 ${script.path} $sid',
-      ], environment: utf8Env);
+      ], env: utf8Env);
       expect(pane.exitCode, 0, reason: 'tmux: ${pane.stderr}');
       await Future<void>.delayed(const Duration(seconds: 1));
       final pid = int.parse(
-        '${(await Process.run('tmux', ['list-panes', '-t', 'e2e-live', '-F', '#{pane_pid}'])).stdout}'
+        '${(await runTmux(['list-panes', '-t', 'e2e-live', '-F', '#{pane_pid}'])).stdout}'
             .trim(),
       );
       // Listed as the CLI lists an interactive session: its pid, idle.

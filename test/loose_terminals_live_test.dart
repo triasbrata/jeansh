@@ -6,32 +6,21 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/agent/agent_terminals.dart';
 
+import 'support/test_tmux.dart';
+
 /// The terminals of no project against a real tmux (#1110): those of a project
 /// that is gone are among them, and one is renamed for every device.
 void main() {
-  final real = Process.runSync('sh', [
-    '-c',
-    'command -v tmux',
-  ]).stdout.toString().trim();
-
   late Directory dir;
   late Map<String, String> env;
+  late TestTmux server;
+  late String wrapper;
 
   setUp(() {
     dir = Directory.systemTemp.createTempSync('jl');
-    // A private server: `-L` and a TMUX_TMPDIR of its own, and never the
-    // parent's environment, whose `$TMUX` would name the runner's server.
-    File('${dir.path}/tmux').writeAsStringSync(
-      "#!/bin/sh\nexec '$real' -f /dev/null -L jeansh-1110 \"\$@\"\n",
-    );
-    Process.runSync('chmod', ['+x', '${dir.path}/tmux']);
-    env = {
-      'HOME': dir.path,
-      'PATH': '${dir.path}:/usr/bin:/bin',
-      'SHELL': '/bin/sh',
-      'SSHBOX_TMUX': '${dir.path}/tmux',
-      'TMUX_TMPDIR': dir.path,
-    };
+    server = TestTmux(dir, path: '/usr/bin:/bin');
+    env = server.env;
+    wrapper = env['SSHBOX_TMUX'] ?? '';
   });
 
   Future<String> sh(String command) async {
@@ -46,16 +35,15 @@ void main() {
   }
 
   tearDown(() async {
-    if (real.isNotEmpty) await sh("'${dir.path}/tmux' kill-server");
+    await server.killServer();
     dir.deleteSync(recursive: true);
   });
 
   Future<List<String>> sessions() async =>
-      (await sh("'${dir.path}/tmux' list-sessions -F '#{session_name}'"))
-          .split('\n')
+      (await sh("'$wrapper' list-sessions -F '#{session_name}'")).split('\n')
         ..sort();
 
-  group('against a real tmux', skip: real.isEmpty ? 'no tmux here' : null, () {
+  group('against a real tmux', skip: realTmux == null ? 'no tmux here' : null, () {
     test('a command typed into a terminal runs as written, and the shell '
         'stays', () async {
       const name = 'ade_shop__1';
@@ -121,7 +109,7 @@ void main() {
       // Answered by hand while it waits.
       final typed = sh(terminalTypeCommand('ade_shop__1', command));
       await Future<void>.delayed(const Duration(seconds: 1));
-      await sh("'${dir.path}/tmux' send-keys -t =ade_shop__1: y");
+      await sh("'$wrapper' send-keys -t =ade_shop__1: y");
       expect(await typed, 'ok');
       await written('ran');
       expect(File('${dir.path}/ran').readAsStringSync(), 'ran\n');

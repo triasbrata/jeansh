@@ -1,5 +1,6 @@
 // Added for Jeansh: not part of termul.
 
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -173,4 +174,76 @@ class _TuiSidePanelFrameState extends State<TuiSidePanelFrame> {
       ),
     ),
   );
+}
+
+/// A column at the left of a panel, [width] wide with the line at its right
+/// edge, which drags.
+class TuiSideColumn extends StatefulWidget {
+  const TuiSideColumn({
+    super.key,
+    required this.child,
+    required this.width,
+    required this.onResize,
+    required this.onResizeEnd,
+  });
+
+  final Widget child;
+  final double width;
+
+  /// The width the edge has been dragged to, before any limit of the owner's.
+  final ValueChanged<double> onResize;
+  final VoidCallback onResizeEnd;
+
+  static const gripKey = ValueKey('side-column-grip');
+
+  @override
+  State<TuiSideColumn> createState() => _TuiSideColumnState();
+}
+
+class _TuiSideColumnState extends State<TuiSideColumn> {
+  /// Where a drag of the edge began, and how wide the column was then: so a
+  /// width the owner holds still is left once the pointer is far enough.
+  (double, double) _drag = (0, 0);
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return SizedBox(
+      width: widget.width,
+      child: ColoredBox(
+        color: p.sidebar,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(child: widget.child),
+            MouseRegion(
+              cursor: SystemMouseCursors.resizeColumn,
+              child: GestureDetector(
+                key: TuiSideColumn.gripKey,
+                behavior: HitTestBehavior.opaque,
+                dragStartBehavior: DragStartBehavior.down,
+                onHorizontalDragStart: (d) =>
+                    _drag = (d.globalPosition.dx, widget.width),
+                onHorizontalDragUpdate: (d) =>
+                    widget.onResize(_drag.$2 + d.globalPosition.dx - _drag.$1),
+                onHorizontalDragEnd: (_) => widget.onResizeEnd(),
+                onHorizontalDragCancel: widget.onResizeEnd,
+                child: SizedBox(
+                  width: 5,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: SizedBox(
+                      width: 1,
+                      height: double.infinity,
+                      child: ColoredBox(color: p.border),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

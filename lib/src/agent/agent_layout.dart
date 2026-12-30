@@ -28,11 +28,22 @@ class AgentLayoutSetting extends ChangeNotifier {
   static const _termHeightKey = 'sshbox.agent.terminal.height';
   static const minTerminalHeight = 100.0;
   static const maxTerminalHeight = 600.0;
+  static const _termColumnKey = 'sshbox.agent.terminal.column';
+
+  /// The column of terminals: icons alone at [terminalColumnIcons], else wide
+  /// enough to name them.
+  static const terminalColumnIcons = 44.0;
+  static const minTerminalColumn = 100.0;
+  static const maxTerminalColumn = 320.0;
+  static const defaultTerminalColumn = 180.0;
 
   AgentTerminalSize _terminal = AgentTerminalSize.normal;
   AgentTerminalSize get terminal => _terminal;
   double _terminalHeight = 190;
   double get terminalHeight => _terminalHeight;
+
+  double _terminalColumn = defaultTerminalColumn;
+  double get terminalColumn => _terminalColumn;
 
   /// Whether the user has picked a size: until then a phone has it folded.
   bool _terminalChosen = false;
@@ -53,6 +64,19 @@ class AgentLayoutSetting extends ChangeNotifier {
   Future<void> saveTerminalHeight() =>
       _put((p) => p.setDouble(_termHeightKey, _terminalHeight));
 
+  /// Narrower than [minTerminalColumn] there is no room for names: icons.
+  static double _column(double w) => w < minTerminalColumn
+      ? terminalColumnIcons
+      : w.clamp(minTerminalColumn, maxTerminalColumn);
+
+  void dragTerminalColumn(double w) {
+    _terminalColumn = _column(w);
+    notifyListeners();
+  }
+
+  Future<void> saveTerminalColumn() =>
+      _put((p) => p.setDouble(_termColumnKey, _terminalColumn));
+
   bool _loaded = false;
 
   Future<void> load() async {
@@ -69,6 +93,9 @@ class AgentLayoutSetting extends ChangeNotifier {
         minTerminalHeight,
         maxTerminalHeight,
       );
+      _terminalColumn = _column(
+        prefs.getDouble(_termColumnKey) ?? defaultTerminalColumn,
+      );
       notifyListeners();
     } catch (_) {
       // Defaults stand.
@@ -79,6 +106,7 @@ class AgentLayoutSetting extends ChangeNotifier {
   void reset() {
     _terminal = AgentTerminalSize.normal;
     _terminalHeight = 190;
+    _terminalColumn = defaultTerminalColumn;
     _terminalChosen = false;
     _loaded = false;
   }

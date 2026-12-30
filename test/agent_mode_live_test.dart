@@ -17,6 +17,8 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/isolate_transport.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 
+import 'support/test_tmux.dart';
+
 /// Agent mode against the REAL jeansh-agent (built from agent/) with its fake
 /// claude, over a private sshd and the app's real transport: two clients, as
 /// two devices. Skipped where there is no sshd, ssh-keygen or go.
@@ -56,6 +58,7 @@ void main() {
   late int port;
   late String userKey;
   late String home;
+  late TestTmux tmux;
   final sessions = <LiveSession>[];
 
   setUp(() async {
@@ -65,6 +68,7 @@ void main() {
     Directory('$home/.local/share/jeansh').createSync(recursive: true);
     Directory('${dir.path}/state').createSync();
     Directory('${dir.path}/sock').createSync();
+    tmux = TestTmux(Directory('${dir.path}/sock'), env: {'HOME': home});
     Directory('${dir.path}/fakebin').createSync();
     File('${tools.path}/jeansh-agent')
         .copySync('$home/.local/share/jeansh/jeansh-agent');
@@ -96,11 +100,14 @@ void main() {
     Process.runSync('chmod', ['600', '${dir.path}/authorized_keys']);
     File('${dir.path}/wrap.sh').writeAsStringSync('''#!/bin/sh
 export HOME="$home"
-export PATH="${dir.path}/fakebin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH="${tmux.env['PATH']}:/usr/sbin:/sbin"
+export PATH="${dir.path}/fakebin:\$PATH"
+export SSHBOX_TMUX="${tmux.env['SSHBOX_TMUX'] ?? ''}"
 export FAKE_CLAUDE_STATE="${dir.path}/state"
 export JEANSH_AGENT_IDLE=3s
 export FAKE_CLAUDE_ARGS="${dir.path}/state/args"
-export TMUX_TMPDIR="${dir.path}/sock"
+export TMUX_TMPDIR="${tmux.folder}"
+unset TMUX TMUX_PANE
 cd "\$HOME"
 if [ -n "\$SSH_ORIGINAL_COMMAND" ]; then exec sh -c "\$SSH_ORIGINAL_COMMAND"; fi
 exec sh
@@ -171,14 +178,7 @@ Subsystem sftp ${_sftpServer()}
     }
     await untilGone(const Duration(seconds: 5));
     // The tmux server this test's terminals made, on its own socket.
-    Process.runSync(
-      'tmux',
-      ['kill-server'],
-      environment: {
-        'TMUX_TMPDIR': '${dir.path}/sock',
-        'PATH': Platform.environment['PATH']!,
-      },
-    );
+    await tmux.killServer();
     server.kill();
     await server.exitCode;
     // Whatever was still being written when the folder was listed: tried
@@ -604,7 +604,7 @@ Subsystem sftp ${_sftpServer()}
       await ta.refresh();
       expect(ta.tabs.map((t) => t.n), [1]);
     },
-    skip: skip == false && _which('tmux') == null ? 'no tmux here' : skip,
+    skip: skip == false && realTmux == null ? 'no tmux here' : skip,
     timeout: const Timeout(Duration(seconds: 90)),
   );
 

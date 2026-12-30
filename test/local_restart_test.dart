@@ -17,6 +17,8 @@ import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/toast.dart';
 
+import 'support/test_tmux.dart';
+
 /// A tab of this machine brought back after its tmux session has gone starts a
 /// new one by itself (#1043); any other tab asks, and says so once.
 
@@ -223,7 +225,7 @@ void main() {
     expect(machine.opened, hasLength(1));
     expect(
       machine.opened.single,
-      startsWith("cd -- '/work/api' 2>/dev/null; sh -c '"),
+      startsWith("cd -- '/work/api' 2>/dev/null; exec sh -c '"),
     );
     expect(machine.opened.single, endsWith("sh 'sshbox-abc'"));
     expect(machine.opened.single, contains('new-session -A'));
@@ -327,20 +329,14 @@ void main() {
       test('a new session starts $what, and its folder is saved', () async {
         final temp = await Directory.systemTemp.createTemp('wren');
         final dir = Directory(temp.resolveSymbolicLinksSync());
-        final env = {
-          'HOME': dir.path,
-          'PATH': '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
-          'SHELL': '/bin/sh',
-          'TMUX_TMPDIR': dir.path,
-        };
-        Future<String> tmux(List<String> args) async =>
-            '${(await Process.run('tmux', args, environment: env, includeParentEnvironment: false)).stdout}'
-                .trim();
+        final server = TestTmux(dir);
+        final env = server.env;
+        Future<String> tmux(List<String> args) async => server.out(args);
         final every = LiveSession.folderEvery;
         LiveSession.folderEvery = const Duration(milliseconds: 100);
         addTearDown(() async {
           LiveSession.folderEvery = every;
-          await tmux(['kill-server']);
+          await server.killServer();
           await dir.delete(recursive: true);
         });
         final folder = '${dir.path}/$name';
