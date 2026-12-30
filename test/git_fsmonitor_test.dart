@@ -161,6 +161,8 @@ void main() {
     )!;
     expect(probe.files.map((f) => f.path), ['tracked.txt']);
     await run(gitDiffCommand(repo, 'tracked.txt')).drain<void>();
+    // A diff of the file only touched: the one git would refresh the index for.
+    expect(await run(gitDiffCommand(repo, 'other.txt')).toList(), isEmpty);
     await run(gitListCommand(repo, '.')).drain<void>();
     expect(parseProjectStatus(await run(projectStatusCommand(repo)).toList()), {
       'tracked.txt': 'M',
