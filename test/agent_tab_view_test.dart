@@ -30,6 +30,7 @@ import 'package:sshbox/src/agent/message_time.dart';
 import 'package:sshbox/src/agent/workspace.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/files/file_browser.dart';
+import 'package:sshbox/src/files/transfers.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
@@ -4723,6 +4724,175 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    // #1131: what goes up from the box is a transfer like any other.
+    testWidgets('a file on its way up shows its percent and a bar on its '
+        'tile, and is a transfer', (tester) async {
+      _big(tester);
+      addTearDown(transfers.clearFinished);
+      final browser = _Browser()..holdUpload = Completer<void>();
+      final (chat, _) = await _chat();
+      await attach(tester, chat, await texts(tester, 1), browser: browser);
+      final tile = find.byKey(const ValueKey('attach-f1.txt'));
+      Finder onTile(Finder matching) =>
+          find.descendant(of: tile, matching: matching);
+      expect(transfers.items.first.name, 'f1.txt');
+      expect(transfers.items.first.direction, TransferDirection.upload);
+      expect(transfers.items.first.state, TransferState.running);
+      double? value() => tester
+          .widget<TuiProgressBar>(onTile(find.byType(TuiProgressBar)))
+          .value;
+      // The size not known yet: a bar with no percent.
+      expect(onTile(find.textContaining('%')), findsNothing);
+      expect(value(), isNull);
+      await realIo(tester);
+      browser.progress!(1, 2);
+      await tester.pump();
+      expect(onTile(find.text('50%')), findsOneWidget);
+      expect(value(), .5);
+      expect(onTile(find.textContaining('uploading')), findsNothing);
+      browser.holdUpload!.complete();
+      await realIo(tester);
+      expect(transfers.items.first.state, TransferState.done);
+      expect(onTile(find.byType(TuiProgressBar)), findsNothing);
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+        contains('@.jeansh/uploads/'),
+      );
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('the ✕ of a file on its way up cancels the upload, and a '
+        'send that waited for it does not go', (tester) async {
+      _big(tester);
+      addTearDown(transfers.clearFinished);
+      final browser = _Browser()..holdUpload = Completer<void>();
+      final (chat, wire) = await _chat();
+      await attach(tester, chat, await texts(tester, 1), browser: browser);
+      await tester.enterText(find.byType(EditableText), 'read it');
+      final before = wire.written.length;
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      await tester.tap(find.byTooltip('Cancel upload of f1.txt'));
+      await realIo(tester);
+      expect(browser.cancelled, 1);
+      expect(browser.uploaded, isEmpty);
+      expect(transfers.items.first.state, TransferState.cancelled);
+      expect(find.byKey(const ValueKey('attach-f1.txt')), findsNothing);
+      expect(wire.written, hasLength(before));
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+        'read it',
+      );
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a message sent after the ✕, while the upload is still '
+        'stopping, goes', (tester) async {
+      _big(tester);
+      addTearDown(transfers.clearFinished);
+      final browser = _Browser()
+        ..holdUpload = Completer<void>()
+        ..holdStop = Completer<void>();
+      final (chat, wire) = await _chat();
+      await attach(tester, chat, await texts(tester, 1), browser: browser);
+      await tester.tap(find.byTooltip('Cancel upload of f1.txt'));
+      await tester.pump();
+      await tester.enterText(find.byType(EditableText), 'read it');
+      final before = wire.written.length;
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(wire.written, hasLength(before), reason: 'it waits for the stop');
+      browser.holdStop!.complete();
+      await realIo(tester);
+      expect(wire.written.length, greaterThan(before));
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+        isEmpty,
+      );
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('cancelled from the bar or the Transfers page, a send that '
+        'waited for it says it did not go', (tester) async {
+      _big(tester);
+      addTearDown(transfers.clearFinished);
+      final browser = _Browser()..holdUpload = Completer<void>();
+      final (chat, wire) = await _chat();
+      await attach(tester, chat, await texts(tester, 1), browser: browser);
+      await tester.enterText(find.byType(EditableText), 'read it');
+      final before = wire.written.length;
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      transfers.cancel(transfers.items.first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        find.text('Not sent: the upload of f1.txt was cancelled.'),
+        findsOneWidget,
+      );
+      expect(wire.written, hasLength(before));
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+        'read it',
+      );
+      await tester.pump(const Duration(seconds: 6));
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('cancelled from elsewhere, the chip goes with it', (
+      tester,
+    ) async {
+      _big(tester);
+      addTearDown(transfers.clearFinished);
+      final browser = _Browser()..holdUpload = Completer<void>();
+      final (chat, _) = await _chat();
+      await attach(tester, chat, await texts(tester, 1), browser: browser);
+      transfers.cancel(transfers.items.first);
+      await realIo(tester);
+      expect(find.byKey(const ValueKey('attach-f1.txt')), findsNothing);
+      expect(browser.uploaded, isEmpty);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a file that did not go up stays on its tile with Try again', (
+      tester,
+    ) async {
+      _big(tester);
+      addTearDown(transfers.clearFinished);
+      final browser = _Browser()..failWith = 'no room';
+      final (chat, wire) = await _chat();
+      await attach(tester, chat, await texts(tester, 1), browser: browser);
+      final tile = find.byKey(const ValueKey('attach-f1.txt'));
+      expect(tile, findsOneWidget);
+      expect(
+        find.descendant(of: tile, matching: find.text('no room')),
+        findsOneWidget,
+      );
+      expect(transfers.items.first.state, TransferState.failed);
+      await tester.enterText(find.byType(EditableText), 'read it');
+      final before = wire.written.length;
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(seconds: 6));
+      expect(wire.written, hasLength(before));
+
+      browser.failWith = null;
+      await tester.tap(find.text('Try again'));
+      await realIo(tester);
+      expect(browser.uploaded, hasLength(1));
+      expect(find.text('Try again'), findsNothing);
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+        startsWith('read it @.jeansh/uploads/'),
+      );
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('on a phone the rest is a bottom sheet', (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(420, 900);
@@ -5553,7 +5723,7 @@ void main() {
       );
       await tester.tap(find.byKey(const ValueKey('attach-button')));
       await realIo(tester);
-      await tester.tap(find.byTooltip('Remove notes.txt'));
+      await tester.tap(find.byTooltip('Cancel upload of notes.txt'));
       browser.holdUpload!.complete();
       await realIo(tester);
       expect(box(tester).controller.text, isEmpty);
@@ -5667,7 +5837,9 @@ void main() {
         find.textContaining('x.txt was not uploaded: Permission denied'),
         findsOneWidget,
       );
-      expect(find.byKey(const ValueKey('attach-x.txt')), findsNothing);
+      // It stays where it was, to be tried again (#1131).
+      expect(find.byKey(const ValueKey('attach-x.txt')), findsOneWidget);
+      expect(find.text('Try again'), findsOneWidget);
       await tester.pump(const Duration(seconds: 6));
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
@@ -7246,6 +7418,7 @@ void main() {
         FocusManager.instance.primaryFocus!.unfocus();
         await frames(tester);
         const unread = 'Read to the end to allow with ⏎ · esc deny';
+        const skipped = 'Read skipped lines to allow ⏎ · esc deny';
         expect(find.text(unread), findsOneWidget);
         expect(find.text('⏎ allow · esc deny'), findsNothing);
         await tester.tap(find.text('Show all'));
@@ -7267,7 +7440,8 @@ void main() {
         await rest(tester);
         FocusManager.instance.primaryFocus!.unfocus();
         await frames(tester);
-        expect(find.text(unread), findsOneWidget);
+        expect(find.text(unread), findsNothing);
+        expect(find.text(skipped), findsOneWidget);
         expect(find.text('⏎ allow · esc deny'), findsNothing);
         await press(tester, LogicalKeyboardKey.enter);
         expect(wire.written, isEmpty);
@@ -7326,8 +7500,9 @@ void main() {
       await rest(tester);
       await press(tester, LogicalKeyboardKey.enter);
       expect(wire.written, isEmpty);
+      // It was at the end: what is missing is what the jump went past.
       expect(
-        find.text('Read to the end to allow with ⏎ · esc deny'),
+        find.text('Read skipped lines to allow ⏎ · esc deny'),
         findsOneWidget,
       );
       for (var at = 0.0; at < inner.position.maxScrollExtent; at += 100) {
@@ -7537,6 +7712,236 @@ void main() {
       await close(tester, chat);
     }, variant: android);
 
+    testWidgets('a mouse used earlier does not take the finger\'s protection '
+        'off: rows push the other card under the tap', (tester) async {
+      final (chat, wire) = await twoOnAPhone(
+        tester,
+        first: 'ls',
+        second: 'rm -rf /srv',
+      );
+      // A trackpad was used, and its pointer rests out of the way.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(1, 1));
+      final aim = tester.getCenter(allow('r1'));
+      for (var i = 0; i < 4; i++) {
+        wire.ev({
+          'type': 'assistant',
+          'message': {
+            'content': [
+              {
+                'type': 'tool_use',
+                'id': 'read-$i',
+                'name': 'Read',
+                'input': {'file_path': '/srv/svc/file_$i.dart'},
+              },
+            ],
+          },
+        });
+        for (var f = 0; f < 4; f++) {
+          await tester.pump(const Duration(milliseconds: 15));
+        }
+      }
+      expect(
+        tester.getRect(allow('r2')).contains(aim),
+        isTrue,
+        reason: 'the other card is under the finger',
+      );
+      await tester.tapAt(aim);
+      await frames(tester);
+      expect(wire.written, isEmpty);
+      await rest(tester);
+      await tester.tapAt(aim);
+      await frames(tester);
+      expect(answers(wire), {'r2': 'allow'});
+      await mouse.removePointer();
+      await close(tester, chat);
+    }, variant: android);
+
+    for (final shift in const [36.0, 40.0, 44.0, 46.0]) {
+      for (final resting in const [false, true]) {
+        testWidgets('"Tell Claude…" that a shift of $shift px turns into Allow '
+            'under the finger allows nothing'
+            '${resting ? ', with a mouse left on the screen' : ''}', (
+          tester,
+        ) async {
+          tester.view
+            ..devicePixelRatio = 1
+            ..physicalSize = const Size(390, 844)
+            ..viewInsets = FakeViewPadding(bottom: shift);
+          addTearDown(tester.view.reset);
+          final (chat, wire) = await _chat();
+          await tester.pumpWidget(_view(chat));
+          for (var i = 0; i < 40; i++) {
+            say(wire, 'line number $i');
+          }
+          wire.ev(running('r1', 'rm -rf /srv'));
+          await rest(tester);
+          final mouse = await tester.createGesture(
+            kind: PointerDeviceKind.mouse,
+          );
+          await mouse.addPointer(location: const Offset(1, 1));
+          if (!resting) await mouse.removePointer();
+          final tell = tester.getRect(
+            find.descendant(
+              of: card('r1'),
+              matching: find.text('Tell Claude…'),
+            ),
+          );
+          // On the words of "Tell Claude…", above where Allow ends in x.
+          final aim = Offset(
+            math.min(tell.center.dx, tester.getRect(allow('r1')).right - 1),
+            tell.center.dy,
+          );
+          final button = find.ancestor(
+            of: allow('r1'),
+            matching: find.byType(TuiSplitButton),
+          );
+          // The strip over the keyboard closes: all of it moves down.
+          tester.view.viewInsets = FakeViewPadding.zero;
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 30));
+          expect(
+            tester.getRect(button).contains(aim),
+            isTrue,
+            reason: 'Allow is under the finger',
+          );
+          await tester.tapAt(aim);
+          await frames(tester);
+          expect(wire.written, isEmpty);
+          // Seen where it is now, it is the person's to allow.
+          await rest(tester);
+          await tester.tapAt(aim);
+          await frames(tester);
+          expect(answers(wire), {'r1': 'allow'});
+          if (resting) await mouse.removePointer();
+          await close(tester, chat);
+        }, variant: android);
+      }
+    }
+
+    testWidgets('a command too tall to fit is read to its end with Page Down, '
+        'with no mouse, and then allowed', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      for (var i = 0; i < 20; i++) {
+        say(wire, 'line number $i');
+      }
+      wire.ev(running('r1', steps(99)));
+      await rest(tester);
+      final showAll = find.text('Show all');
+      for (var i = 0; i < 40; i++) {
+        if (Focus.of(tester.element(showAll)).hasPrimaryFocus) break;
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+      }
+      await press(tester, LogicalKeyboardKey.enter);
+      await rest(tester);
+      expect(showAll, findsNothing);
+      final list = conversation(tester);
+      final start = list.pixels;
+      await press(tester, LogicalKeyboardKey.pageDown);
+      expect(list.pixels, greaterThan(start));
+      await press(tester, LogicalKeyboardKey.pageUp);
+      expect(list.pixels, closeTo(start, 1));
+      for (var i = 0; i < 20 && list.pixels < list.maxScrollExtent; i++) {
+        await press(tester, LogicalKeyboardKey.pageDown);
+      }
+      expect(list.pixels, closeTo(list.maxScrollExtent, 1));
+      await rest(tester);
+      await tabTo(tester, 'r1');
+      await rest(tester);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(answers(wire), {'r1': 'allow'});
+      await close(tester, chat);
+    }, variant: linux);
+
+    testWidgets('a refused call asked to be retried is asked once, however '
+        'often its button is pressed', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      wire.ev({
+        'type': 'assistant',
+        'message': {
+          'content': [
+            {
+              'type': 'tool_use',
+              'id': 'c-r1',
+              'name': 'Bash',
+              'input': {'command': 'git push origin feature/export'},
+            },
+          ],
+        },
+      });
+      wire.ev({
+        'type': 'user',
+        'message': {
+          'content': [
+            {
+              'type': 'tool_result',
+              'tool_use_id': 'c-r1',
+              'content': 'The user denied this.',
+              'is_error': true,
+            },
+          ],
+        },
+      });
+      await rest(tester);
+      final once = find.text('Allow once & retry');
+      // Twice in one frame, then on the row as it then is.
+      await tester.tap(once);
+      await tester.tap(once);
+      await rest(tester);
+      await tester.tap(once);
+      await tester.tap(find.text('Allow always…'), warnIfMissed: false);
+      await rest(tester);
+      expect(find.text('Always for this project'), findsNothing);
+      expect(
+        wire.written.where((l) => '$l'.contains('please retry it')),
+        hasLength(1),
+      );
+      await close(tester, chat);
+    }, variant: linux);
+
+    for (final width in const [600.0, 700.0]) {
+      testWidgets('the hint for skipped lines does not grow a card $width '
+          'wide', (tester) async {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = Size(width, 900);
+        addTearDown(tester.view.reset);
+        final (chat, wire) = await _chat();
+        await tester.pumpWidget(_view(chat));
+        wire.ev(running('r1', steps(99)));
+        await rest(tester);
+        // The hint's place under or beside the buttons, by Allow's.
+        (double, double) place(String hint) {
+          final at = tester.getRect(find.text(hint));
+          return (at.top - tester.getTopLeft(allow('r1')).dy, at.height);
+        }
+
+        final unread = place('Read to the end to allow with ⏎ · esc deny');
+        final list = conversation(tester);
+        list.jumpTo(list.minScrollExtent);
+        await rest(tester);
+        list.jumpTo(list.maxScrollExtent);
+        await rest(tester);
+        final inner = tester
+            .state<ScrollableState>(
+              find.descendant(
+                of: find.byType(TuiCommand),
+                matching: find.byType(Scrollable),
+              ).first,
+            )
+            .position;
+        inner.jumpTo(inner.maxScrollExtent);
+        await rest(tester);
+        expect(place('Read skipped lines to allow ⏎ · esc deny'), unread);
+        await close(tester, chat);
+      }, variant: linux);
+    }
+
     testWidgets('a held key answers one card only', (tester) async {
       final (chat, wire) = await open(tester, asks: ['r1', 'r2', 'r3']);
       await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
@@ -7717,6 +8122,14 @@ class _Browser implements FileBrowser {
   /// While set, an upload waits for it.
   Completer<void>? holdUpload;
 
+  /// While set, a cancelled upload is not done stopping until it completes.
+  Completer<void>? holdStop;
+
+  /// Where the held upload says how far along it is, and how many were
+  /// cancelled under it.
+  void Function(int sent, int total)? progress;
+  int cancelled = 0;
+
   @override
   Future<void> makeDirectory(String path) async => made.add(path);
 
@@ -7738,7 +8151,15 @@ class _Browser implements FileBrowser {
     void Function(int sent, int total)? onProgress,
     Future<void>? cancel,
   }) async {
-    await holdUpload?.future;
+    progress = onProgress;
+    if (holdUpload case final held?) {
+      await Future.any([held.future, ?cancel]);
+      if (!held.isCompleted) {
+        cancelled++;
+        await holdStop?.future;
+        throw FileBrowserException.cancelled;
+      }
+    }
     if (failWith != null) throw FileBrowserException(failWith!);
     uploaded.add((localPath, path));
   }

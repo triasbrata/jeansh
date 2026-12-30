@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -12,6 +13,7 @@ import '../../data/profile_store.dart';
 import '../../data/secret_store.dart';
 import '../../db/db_session.dart';
 import '../../files/file_browser.dart' show RemotePath;
+import '../../files/transfers.dart';
 import '../../models/host_profile.dart';
 import '../../platform.dart';
 import '../../session/session_manager.dart';
@@ -47,6 +49,7 @@ import 'profile_bar.dart';
 import 'right_panel.dart';
 import 'shell_scope.dart';
 import 'sidebar_mode.dart';
+import 'transfer_dock.dart';
 import 'update_popover.dart';
 
 /// What the app's keys ask of a window's sidebar.
@@ -280,6 +283,21 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   /// The sidebar's field, which the picker opens under.
   final _field = GlobalKey();
 
+  /// What the transfer bar says, wherever the window has it.
+  late final _transfers = TransferNews(
+    transfers,
+    announce: (words) {
+      if (!mounted) return;
+      unawaited(
+        SemanticsService.sendAnnouncement(
+          View.of(context),
+          words,
+          Directionality.of(context),
+        ),
+      );
+    },
+  );
+
   /// On a phone, the tabs cover the mode screen. They do from the start: the
   /// first thing there is to do is to pick a host.
   bool _tabsShown = true;
@@ -371,6 +389,21 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     FocusManager.instance.addEarlyKeyEventHandler(_onEscape);
     _agents.onToggle = _right.toggle;
     unawaited(_right.load());
+    // Listening from the start, for an end nothing on screen showed.
+    _transfers;
+  }
+
+  /// The transfer bar was pressed: the Transfers page, what failed now seen.
+  void _openTransfers() {
+    _transfers.dismiss();
+    // Already the tab showing, nothing turns that would uncover it from
+    // under a phone's mode screen.
+    final there = widget.sessions.transfersActive;
+    widget.sessions.showTransfers(select: true);
+    setState(() {
+      _over = false;
+      if (there) _uncover();
+    });
   }
 
   @override
@@ -388,6 +421,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     widget.sessions.removeListener(_follow);
     widget.sessions.askedAgain.removeListener(_askedAgain);
     widget.repository.changes.removeListener(_loadHosts);
+    _transfers.dispose();
     for (final body in _bodies.values) {
       body.dispose();
     }
@@ -1296,6 +1330,9 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     // and the mode bar are Hosts' and the modes'.
     final chrome = phone && (!shown || _activeTab().isEmpty);
     final bar = chrome && keyboard == 0;
+    // With no sidebar to stand at the foot of, the transfer bar is at the
+    // page's, over the phone's mode bar. A soft keyboard would cover it.
+    final docked = (phone || _hidden) && keyboard == 0;
     return Column(
       children: [
         if (chrome) _titled(_header(context)) else const SizedBox.shrink(),
@@ -1313,10 +1350,10 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                 maintainState: true,
                 child: ExcludeFocus(
                   excluding: !shown,
-                  child: MediaQuery.removePadding(
-                    context: context,
+                  child: _clearOfTransfers(
                     removeTop: chrome,
                     removeBottom: bar,
+                    docked: docked,
                     child: ShellScope(
                       beside: beside,
                       headed: chrome,
@@ -1344,10 +1381,10 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
               if (!shown)
                 ColoredBox(
                   color: TermulThemeData.of(context).palette.sidebar,
-                  child: MediaQuery.removePadding(
-                    context: context,
+                  child: _clearOfTransfers(
                     removeTop: true,
                     removeBottom: bar,
+                    docked: docked,
                     child: Padding(
                       padding: EdgeInsets.fromLTRB(10, 0, 10, keyboard),
                       child: ShellScope(
@@ -1362,12 +1399,63 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
             ],
           ),
         ),
+        if (docked)
+          // Under the floating sidebar, which has a bar of its own: the room
+          // is kept, so the page does not jump.
+          Visibility(
+            visible: !_over,
+            maintainSize: true,
+            maintainAnimation: true,
+            maintainState: true,
+            child: _dock(bottom: !bar, sidebar: false),
+          )
+        else
+          const SizedBox.shrink(),
         if (bar)
           // Over Hosts none of the four is the screen.
           PhoneModeBar(mode: shown ? null : _mode, onMode: _show)
         else
           const SizedBox.shrink(),
       ],
+    );
+  }
+
+  /// [child] without the bottom inset where the mode bar, or the transfer bar
+  /// under it, has it. Built again only as the transfer bar comes and goes.
+  Widget _clearOfTransfers({
+    required bool removeTop,
+    required bool removeBottom,
+    required bool docked,
+    required Widget child,
+  }) => ValueListenableBuilder(
+    valueListenable: _transfers.shown,
+    child: child,
+    builder: (context, shown, child) => MediaQuery.removePadding(
+      context: context,
+      removeTop: removeTop,
+      removeBottom: removeBottom || (docked && shown),
+      child: child!,
+    ),
+  );
+
+  /// The transfer bar on the page's own colour. [bottom] keeps it clear of a
+  /// phone's gesture bar where nothing is under it.
+  Widget _dock({required bool bottom, required bool sidebar}) {
+    final bar = TransferDockBar(
+      news: _transfers,
+      onOpen: _openTransfers,
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+    );
+    if (sidebar) return bar;
+    return ValueListenableBuilder(
+      valueListenable: _transfers.shown,
+      child: bar,
+      builder: (context, shown, bar) => shown
+          ? ColoredBox(
+              color: TermulThemeData.of(context).palette.bg,
+              child: SafeArea(top: false, bottom: bottom, child: bar!),
+            )
+          : const SizedBox.shrink(),
     );
   }
 
@@ -1649,6 +1737,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
               child: body,
             ),
           ),
+          _dock(bottom: false, sidebar: true),
           Padding(
             padding: const EdgeInsets.all(10),
             child: TuiSidebarFoot(
