@@ -89,7 +89,7 @@ Future<void> startApp({Future<void> Function()? seed}) async {
   // (#1156). Not waited for: a server is slow to list only where one is stuck.
   if (defaultTargetPlatform == TargetPlatform.macOS ||
       defaultTargetPlatform == TargetPlatform.linux) {
-    unawaited(endLeftoverTmuxClients());
+    unawaited(endLeftoverTmuxClients(tmux: localTmux.value.path));
   }
   // Whether the runner can open more than one window decides what the app is
   // the root of: one view, which `runApp` gives it, or one a window, which

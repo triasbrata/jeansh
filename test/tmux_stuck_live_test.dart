@@ -2,9 +2,16 @@
 // is still connected (#1085, #1156), rebuilt with a real tmux on a server of
 // each test's own: TMUX_TMPDIR is a folder of the test, never the default
 // socket.
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/main.dart' as app;
 import 'package:sshbox/src/agent/agent_terminals.dart';
 import 'package:sshbox/src/session/local_transport.dart';
 import 'package:sshbox/src/session/session_manager.dart';
@@ -12,6 +19,8 @@ import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/session/tmux.dart';
 import 'package:sshbox/src/session/tmux_stuck.dart';
 import 'package:sshbox/src/data/secret_store.dart';
+import 'package:sshbox/src/update/install.dart';
+import 'package:sshbox/src/update/updater.dart';
 
 import 'support/test_tmux.dart';
 
@@ -191,6 +200,21 @@ class _Server {
   }
 }
 
+/// A copy whose update is taken as unpacked and on its way in.
+class _Unpacked extends Install {
+  _Unpacked(Directory root) : super('linux', root);
+
+  @override
+  Future<Directory> stage(File archive) async => root;
+
+  @override
+  Future<void> handOff(
+    Directory staged, {
+    int? processId,
+    Duration wait = Duration.zero,
+  }) async {}
+}
+
 /// True where a process whose parent has gone is given to process 1, which is
 /// what the look asks for. A test runner can stand in its place on Linux.
 Future<bool> _orphansGoToOne(_Server server, int pid) async {
@@ -297,15 +321,25 @@ void main() {
     await leftAlone(server, client.pid);
   }, skip: _skip);
 
-  for (final (what, name, flags) in [
-    ('a session of the user\'s own', 'mine', '-u -C'),
-    ('a name that only starts like the app\'s', 'sshbox-my-work', '-u -C'),
-    ('a command the app does not write', 'sshbox-t1085c', '-C'),
+  for (final (what, name, flags, command) in [
+    ('a session of the user\'s own', 'mine', '-u -C', null),
+    ('a name that only starts like the app\'s', 'sshbox-my-work', '-u -C', null),
+    ('a command the app does not write', 'sshbox-t1085c', '-C', null),
+    (
+      'an attach the app does not write',
+      'first',
+      '-u -C',
+      'exec tmux -u -C attach-session -t first',
+    ),
   ]) {
     test('a client with $what is left alone', () async {
       final server = await _Server.make();
       await server.start();
-      final client = await server.leftover(name, flags: flags);
+      final client = await server.leftover(
+        name,
+        flags: flags,
+        command: command,
+      );
       if (!await _orphansGoToOne(server, client)) return;
       await server.stick();
 
@@ -505,19 +539,230 @@ void main() {
     final server = await _Server.make();
     await server.start();
     final folder = server.dir.path;
+    // What the Attach picker joins: one of the app's, and one of the user's.
+    for (final name in ['sshbox-t1156k', 'my work']) {
+      await server.tmux(['new-session', '-d', '-s', name]);
+    }
     final clients = [
       for (final command in [
         TmuxSession.command('sshbox-t1156f'),
         TmuxSession.agentCommand('ade_ws_project_3', folder),
         LiveSession.commandFrom(folder, TmuxSession.command('sshbox-t1156g')),
+        TmuxSession.attachExisting('sshbox-t1156k'),
+        TmuxSession.attachExisting('my work'),
       ])
-        await server.leftover('', held: true, command: command),
+        await server.leftover(
+          '',
+          held: true,
+          command: LocalTransport.asRun(command),
+        ),
     ];
     if (!await _orphansGoToOne(server, clients.first)) return;
 
     await endLeftoverTmuxClients(environment: server.env);
     await server.gone(clients);
   }, skip: _skip);
+
+  // What is set once the client is there, so that it is all that holds its
+  // session: ending it would end what runs in it.
+  for (final (what, set, unread) in [
+    ('that ends a session nobody has', ['-g', 'destroy-unattached'], null),
+    (
+      'whose session ends when nobody has it',
+      ['-t', 'sshbox-t1156m', 'destroy-unattached'],
+      null,
+    ),
+    ('that ends when nobody is on it', ['-s', 'exit-unattached'], null),
+    ('whose options cannot be read', null, 'show-options'),
+    ('whose sessions cannot be listed', null, 'list-sessions'),
+  ]) {
+    test('the app ends no client at its start on a server $what', () async {
+      final server = await _Server.make();
+      final pid = await server.start();
+      final client = await server.leftover('sshbox-t1156m', held: true);
+      if (!await _orphansGoToOne(server, client)) return;
+      if (set != null) {
+        final made = await server.tmux(['set', ...set, 'on']);
+        expect(made.exitCode, 0, reason: '${made.stderr}');
+      } else {
+        await server.fake(
+          'tmux',
+          'case "\$*" in *$unread*) exit 1;; esac\nexec $realTmux "\$@"',
+        );
+      }
+
+      await endLeftoverTmuxClients(environment: server.env);
+      // Long enough for a signal to have ended it.
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+
+      expect(await server.alive(client), isTrue);
+      expect(await server.alive(pid), isTrue);
+    }, skip: _skip);
+  }
+
+  testWidgets('the app ends what an earlier run left as it starts', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      final server = await _Server.make();
+      await server.start();
+      final client = await server.leftover('sshbox-t1156n', held: true);
+      if (!await _orphansGoToOne(server, client)) return;
+      SharedPreferences.setMockInitialValues({});
+      // The plugins the app's first screen asks, which a test has none of.
+      for (final name in [
+        'com.llfbandit.app_links/messages',
+        'com.llfbandit.app_links/events',
+      ]) {
+        final channel = MethodChannel(name);
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          (_) async => null,
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            channel,
+            null,
+          ),
+        );
+      }
+      testTmuxEnvironment = server.env;
+      addTearDown(() => testTmuxEnvironment = null);
+      debugDefaultTargetPlatformOverride = Platform.isMacOS
+          ? TargetPlatform.macOS
+          : TargetPlatform.linux;
+      // The app takes this to keep its log.
+      final print = debugPrint;
+      try {
+        await app.startApp();
+        await server.gone([client]);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+        debugPrint = print;
+      }
+    });
+    await tester.pumpWidget(const SizedBox());
+  }, skip: _skip != null);
+
+  test('a test that names no server gets none looked at', () async {
+    var ran = 0;
+    Future<ProcessResult> run(String command) async {
+      ran++;
+      return ProcessResult(0, 0, '', '');
+    }
+
+    expect(await endLeftoverTmuxClients(run: run), isFalse);
+    expect(ran, 0);
+    expect(await endLeftoverTmuxClients(environment: {}, run: run), isTrue);
+    expect(ran, 1);
+  });
+
+  /// A shell of this machine's to open channels on, in a folder of its own.
+  Future<(String, ChannelCapable)> machine() async {
+    final dir = await Directory.systemTemp.createTemp('ends');
+    addTearDown(() => dir.delete(recursive: true));
+    final shell =
+        await LocalTransport(
+          windows: false,
+          environment: {'PATH': testPath, 'HOME': dir.path},
+        ).connect(
+          host: localHost(),
+          secrets: InMemorySecretStore(),
+          columns: 80,
+          rows: 24,
+          shell: false,
+        );
+    addTearDown(shell.dispose);
+    return (dir.path, shell as ChannelCapable);
+  }
+
+  /// A command taken for a control client, which does [script] as `sh` does.
+  /// No tmux: it says when it started, in `pid`, and is ended with the test.
+  Future<CommandChannel> standIn(
+    String dir,
+    ChannelCapable host,
+    String script,
+  ) async {
+    addTearDown(() {
+      final pid = File('$dir/pid');
+      if (pid.existsSync()) {
+        Process.killPid(
+          int.parse(pid.readAsStringSync()),
+          ProcessSignal.sigkill,
+        );
+      }
+    });
+    final command =
+        't=/bin/sh; exec "\$t" -u -C -c \'echo \$\$ >$dir/pid; $script\'';
+    expect(TmuxSession.isControlClient(command), isTrue);
+    return host.open(command);
+  }
+
+  Future<void> until(bool Function() done, String what) async {
+    final end = DateTime.now().add(const Duration(seconds: 5));
+    while (!done()) {
+      expect(DateTime.now().isBefore(end), isTrue, reason: what);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+  }
+
+  test('a control client with more to say than was taken still ends as the '
+      'app goes', () async {
+    final (dir, host) = await machine();
+    // It ignores the signal, and ends only once all it says has been read.
+    final channel = await standIn(
+      dir,
+      host,
+      'trap "" TERM; head -c 8000000 /dev/zero; : >$dir/said',
+    );
+    final taking = channel.output.listen(null)..pause();
+    addTearDown(taking.cancel);
+    await until(() => File('$dir/pid').existsSync(), 'it started');
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    expect(File('$dir/said').existsSync(), isFalse);
+
+    LocalTransport.endControlClients();
+
+    await until(() => File('$dir/said').existsSync(), 'it was not read');
+  }, skip: Platform.isWindows);
+
+  test('restarting into an update ends the control clients', () async {
+    final (dir, host) = await machine();
+    var gone = false;
+    final channel = await standIn(dir, host, 'exec sleep 60');
+    // Its end is not told to the channel's owner, so the process is asked.
+    channel.output.listen((_) {});
+    await until(() => File('$dir/pid').existsSync(), 'it started');
+    final pid = int.parse(File('$dir/pid').readAsStringSync());
+    final archive = File('$dir/build.tar.gz')..writeAsStringSync('build');
+    final codes = <int>[];
+    final updater = Updater(
+      host: 'https://builds.example.test',
+      version: '1.0.0+1',
+      install: _Unpacked(Directory(dir)),
+      end: codes.add,
+    );
+
+    await updater.restartInto(
+      Update(
+        version: '1.0.1',
+        build: 2,
+        path: 'desktop/linux/build.tar.gz',
+        size: 5,
+        sha256: sha256.convert(utf8.encode('build')).toString(),
+      ),
+      archive,
+    );
+
+    expect(codes, [0]);
+    final end = DateTime.now().add(const Duration(seconds: 5));
+    while (!gone) {
+      final ps = await Process.run('ps', ['-o', 'stat=', '-p', '$pid']);
+      final stat = '${ps.stdout}'.trim();
+      gone = stat.isEmpty || stat.startsWith('Z');
+      expect(DateTime.now().isBefore(end), isTrue, reason: '$pid lives');
+    }
+  }, skip: Platform.isWindows);
 
   test(
     "the app's control clients end as it goes, their sessions staying",
@@ -567,6 +812,11 @@ void main() {
         if (clients.length == 3 && '$said'.contains('\n')) break;
         expect(DateTime.now().isBefore(until), isTrue, reason: '$clients');
         await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      // No shell stays in front: it is the client that is signalled, and that
+      // is left to process 1 where this app goes without a word.
+      for (final client in clients) {
+        expect(await server.parent(client), pid);
       }
       final sleeper = int.parse('$said'.trim());
       // One has more for it than the app is taking.

@@ -646,6 +646,16 @@ class LocalTransport implements SessionTransport {
     _controlClients.clear();
   }
 
+  /// [command] as [open] hands it to this machine's `sh`. A control client's
+  /// is `exec`ed: a `sh` that stays in front of one, as Linux's `dash` does
+  /// for any command, takes the signal meant for the client, and is its
+  /// parent once the app has gone, so that nothing ends it (#1156).
+  @visibleForTesting
+  static String asRun(String command) =>
+      TmuxSession.isControlClient(command) && command.startsWith('sh -c ')
+      ? 'exec $command'
+      : command;
+
   /// What starts the tmux server before a command that would fork one inside
   /// the app: a Mac only.
   @visibleForTesting
@@ -1225,7 +1235,7 @@ class _LocalSession
     if (_disposed) {
       throw const SshSessionException('This shell has ended.');
     }
-    final process = await _process(command);
+    final process = await _process(LocalTransport.asRun(command));
     // Disposed while it started: nothing would end it.
     if (_disposed) {
       process.kill();

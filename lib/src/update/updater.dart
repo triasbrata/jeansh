@@ -107,6 +107,7 @@ class Updater {
     this.downloads,
     Install? install,
     void Function()? quit,
+    @visibleForTesting void Function(int code)? end,
   }) : _fetch = fetch ?? _get,
        install =
            install ?? Install.of(Platform.resolvedExecutable, updatePlatform),
@@ -114,7 +115,7 @@ class Updater {
            quit ??
            (() {
              LocalTransport.endControlClients();
-             exit(0);
+             (end ?? exit)(0);
            });
 
   final Fetch _fetch;
