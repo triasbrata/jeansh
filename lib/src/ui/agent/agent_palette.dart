@@ -112,6 +112,8 @@ class _AgentPaletteState extends State<AgentPalette> {
 
   /// The hits in the order listed.
   List<AgentHit> get _hits {
+    // The error is all that shows: nothing unseen for Enter to open.
+    if (widget.search.state.error != null) return const [];
     final hits = widget.search.state.hits;
     if (widget.first == null) return hits;
     return [...hits.where(_isFirst), ...hits.where((h) => !_isFirst(h))];

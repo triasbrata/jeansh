@@ -4,6 +4,7 @@
 //
 // Changed for Jeansh:
 // styleOf gives the line's style alone, for a caller that measures it.
+// [TuiText.code] draws in the terminal's font whatever the app's own is.
 
 import 'package:flutter/material.dart';
 
@@ -30,6 +31,7 @@ class TuiText extends StatelessWidget {
     this.tone = TuiTextTone.normal,
     this.size = 13,
     this.bold = false,
+    this.code = false,
     this.maxLines,
     this.overflow,
   });
@@ -38,6 +40,9 @@ class TuiText extends StatelessWidget {
   final TuiTextTone tone;
   final double size;
   final bool bold;
+
+  /// A command, a path: the terminal's font, with no tracking.
+  final bool code;
   final int? maxLines;
   final TextOverflow? overflow;
 
@@ -46,6 +51,7 @@ class TuiText extends StatelessWidget {
     TuiTextTone tone = TuiTextTone.normal,
     double size = 13,
     bool bold = false,
+    bool code = false,
   }) {
     final p = TermulThemeData.of(context).palette;
     final color = switch (tone) {
@@ -62,12 +68,12 @@ class TuiText extends StatelessWidget {
     };
 
     return TextStyle(
-      fontFamily: TermulFonts.ui,
+      fontFamily: code ? TermulFonts.mono : TermulFonts.ui,
       color: color,
       fontSize: size,
       fontWeight: bold ? FontWeight.w500 : FontWeight.w400,
       height: size <= 10 ? 1.3 : 1.45,
-      letterSpacing: size <= 10 ? -0.3 : 0.2,
+      letterSpacing: code ? 0 : (size <= 10 ? -0.3 : 0.2),
     );
   }
 
@@ -76,6 +82,6 @@ class TuiText extends StatelessWidget {
     data,
     maxLines: maxLines,
     overflow: overflow,
-    style: styleOf(context, tone: tone, size: size, bold: bold),
+    style: styleOf(context, tone: tone, size: size, bold: bold, code: code),
   );
 }
