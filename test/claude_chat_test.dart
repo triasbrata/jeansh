@@ -933,13 +933,15 @@ void main() {
           commands.add(command);
           final of = command.contains(other.sessionId) ? other : _live;
           if (holds(command)) await release.future;
+          // Before the follow: the other host scripts test files with -f too.
+          if (command.contains('list-panes')) {
+            return _says('sshbox:no terminal\n');
+          }
+          if (command.contains('ls "\$dir"')) return _says('');
           if (command.contains(' -f ')) {
             final tail = _FakeClaude();
             tails.add((session: of.sessionId, claude: tail));
             return tail.channel;
-          }
-          if (command.contains('list-panes')) {
-            return _says('sshbox:no terminal\n');
           }
           if (command.contains('agents --json')) return _says('[]');
           if (command.contains('stream-json')) return _FakeClaude().channel;
