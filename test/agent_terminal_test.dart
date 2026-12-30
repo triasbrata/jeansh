@@ -1134,6 +1134,31 @@ void main() {
       await _end(tester);
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+    for (final by in ['the name\'s list', 'the + button']) {
+      testWidgets('a folded narrow dock opens for a terminal asked for with '
+          '$by', (tester) async {
+        final h = _Harness()
+          ..tmux.sessions['ade_blur_svc_1'] = (title: '', running: 'zsh')
+          ..tmux.sessions['ade_blur_svc_2'] = (title: '', running: 'zsh');
+        await _pump(tester, h, size: const Size(400, 800));
+        expect(tester.getSize(_k('terminal-dock-blur-svc')).height, 33);
+        if (by == 'the + button') {
+          await tester.tap(_k('terminal-add'));
+        } else {
+          await tester.tap(_k('terminal-picker'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Terminal 2').last);
+        }
+        await tester.pumpAndSettle();
+        await _frames(tester, 10);
+        expect(
+          tester.getSize(_k('terminal-dock-blur-svc')).height,
+          greaterThan(33),
+        );
+        await _end(tester);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+    }
+
     testWidgets('a phone has no dock until Project terminal asks for it', (
       tester,
     ) async {
@@ -1228,6 +1253,48 @@ void main() {
           TargetPlatform.android,
         }),
       );
+    }
+
+    for (final used in [true, false]) {
+      for (final how in ['click', 'drag']) {
+        testWidgets('one Delete too many is typed nowhere'
+            '${used ? ', the terminal used before' : ', the composer'}, and a '
+            '$how in the terminal left gives it the typing', (tester) async {
+          final h = await busy(tester);
+          await _select(tester, 'terminal-row-3');
+          await tester.enterText(find.byType(TextField), 'draft');
+          if (used) await _select(tester, 'terminal-row-3');
+          tester
+              .widget<SidebarRow>(_k('terminal-row-1'))
+              .focusNode!
+              .requestFocus();
+          await _frames(tester);
+          for (var i = 0; i < 2; i++) {
+            await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+            await _frames(tester, 10);
+          }
+          h.ptys.typed.clear();
+          await press(tester);
+          expect(h.tmux.killed, ['ade_blur_svc_1', 'ade_blur_svc_2']);
+          expect(h.ptys.typed, isEmpty);
+          expect(draft(tester), 'draft');
+          expect(stops(h), isEmpty);
+
+          final mouse = await tester.startGesture(
+            tester.getTopLeft(_k('terminal-body')) + const Offset(60, 40),
+            kind: PointerDeviceKind.mouse,
+          );
+          if (how == 'drag') await mouse.moveBy(const Offset(80, 0));
+          await mouse.up();
+          await tester.pump(const Duration(milliseconds: 600));
+          await _frames(tester);
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
+          await _frames(tester);
+          expect(h.ptys.typed, ['l']);
+          expect(draft(tester), 'draft');
+          await _end(tester);
+        }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+      }
     }
 
     testWidgets('a row reached by keyboard keeps its keys: the composer takes '

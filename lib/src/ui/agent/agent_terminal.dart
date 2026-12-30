@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/gestures.dart' show kPrecisePointerPanSlop;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:xterm2/xterm.dart';
@@ -753,11 +754,32 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
   List<_Item>? _held;
   _Kind? _heldKind;
 
+  /// The mouse is on the column, whether or not it has rows to hold yet, and
+  /// where it was last heard.
+  bool _onColumn = false;
+  Offset? _pointerAt;
+
+  /// Where the mouse was when the column became another kind's under it: a ✕
+  /// there takes no press until the mouse has moved.
+  Offset? _stillAt;
+
   /// The terminal came back by itself: it does not bring the keyboard.
   bool _resting = false;
 
-  /// A terminal is being closed: no second one, and no second question.
-  bool _closing = false;
+  /// The terminals being closed, by number: no second close and no second
+  /// question for one, and a host that hangs over it holds up no other.
+  final _closing = <int>{};
+
+  /// Runs after a press of the header's ✕, which by the next press names
+  /// another terminal.
+  Timer? _headerClosed;
+
+  /// Where the keyboard goes when its row is gone and no row is left: nothing
+  /// that types, and no composer reads it there.
+  final _rest = FocusNode(debugLabel: 'agent dock rest', skipTraversal: true);
+
+  /// The column's ids as last built, to know which row is next to one gone.
+  List<String> _order = const [];
 
   /// What has a row: whatever runs, failed or was stopped. One that ended well
   /// leaves by itself, once it is not the one on show; and not while the mouse
@@ -784,7 +806,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
 
   /// Picking something is asking to see it.
   void _unfold() {
-    if (agentLayout.terminal == AgentTerminalSize.folded) {
+    if (_folded) {
       unawaited(agentLayout.setTerminal(AgentTerminalSize.normal));
     }
   }
@@ -832,15 +854,38 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     return ids[i + 1 < ids.length ? i + 1 : i - 1];
   }
 
-  /// Takes an ended process away. The one on show hands over to the next, and
-  /// so does the keyboard on its row.
+  /// Takes an ended process away. The one on show hands over to the next.
   void _dismiss(AgentProcess proc) {
-    final id = 'p${proc.id}';
-    final next = _neighbour(id, [for (final p in _processRows) 'p${p.id}']);
-    final keys = _nodes[id]?.hasFocus ?? false;
+    final next = _neighbour('p${proc.id}', [
+      for (final p in _processRows) 'p${p.id}',
+    ]);
     if (proc.id == _proc) setState(() => _proc = next?.substring(1));
     widget.processes!.onDismiss(proc);
-    if (keys && next != null) _nodes[next]?.requestFocus();
+  }
+
+  /// A row that holds the keyboard is about to go: closed, dismissed, ended
+  /// on another device, or gone with the column. Left alone, Flutter gives the
+  /// keyboard to whatever had it before, a terminal or the composer, so it is
+  /// given to the next of the [rows] there will be, or to nothing that types.
+  void _handOn(Set<String> rows) {
+    final lost = _nodes.entries
+        .where((e) => e.value.hasFocus && !rows.contains(e.key))
+        .firstOrNull
+        ?.key;
+    if (lost == null) return;
+    // No terminal takes it either.
+    _resting = true;
+    final at = _order.indexOf(lost);
+    final next = at < 0
+        ? null
+        : [
+            ..._order.skip(at + 1),
+            ..._order.take(at).toList().reversed,
+          ].where(rows.contains).firstOrNull;
+    // After the frame, which has taken the row away.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) (_nodes[next] ?? _rest).requestFocus();
+    });
   }
 
   @visibleForTesting
@@ -904,6 +949,8 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     for (final node in _nodes.values) {
       node.dispose();
     }
+    _rest.dispose();
+    _headerClosed?.cancel();
     super.dispose();
   }
 
@@ -950,7 +997,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     _resting = false;
     _toTerminal();
     // Adding is asking to see it.
-    if (agentLayout.terminal == AgentTerminalSize.folded) {
+    if (_folded) {
       await agentLayout.setTerminal(AgentTerminalSize.normal);
     }
     if (!mounted) return;
@@ -976,11 +1023,8 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
   }
 
   Future<void> _close(TerminalTab tab) async {
-    if (_closing) return;
-    _closing = true;
+    if (!_closing.add(tab.n)) return;
     try {
-      final id = 't${tab.n}';
-      final keys = _nodes[id]?.hasFocus ?? false;
       final busy = await _terminals.busy(tab);
       if (!mounted) return;
       if (busy) {
@@ -995,22 +1039,18 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
         if (!ok || !mounted) return;
       }
       _visited.remove(tab.n);
-      // The keyboard on its row goes on to the next one, never into a
-      // terminal, where a second Delete would be typed.
-      if (keys) {
-        final next = _neighbour(id, [
-          for (final t in _terminals.tabs) 't${t.n}',
-        ]);
-        if (next != null && (_terminals.tabs.length > 2 || _held != null)) {
-          _nodes[next]?.requestFocus();
-        } else {
-          _resting = true;
-        }
-      }
       await _terminals.close(tab);
     } finally {
-      _closing = false;
+      _closing.remove(tab.n);
     }
+  }
+
+  /// The header's ✕. Pressed again at once, it would end the terminal that
+  /// has just taken the closed one's place.
+  void _closeShown(TerminalTab tab) {
+    if (_headerClosed?.isActive ?? false) return;
+    _headerClosed = Timer(const Duration(milliseconds: 500), () {});
+    unawaited(_close(tab));
   }
 
   /// No terminal to show: still reading the host's, or none yet, or the last
@@ -1061,8 +1101,6 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     final folded = _folded;
     final current = _terminals.current;
     if (current != null) _visited.add(current.n);
-    // A column that is not there has no mouse on it, and says no leaving.
-    if (narrow || _kind != _heldKind) _held = null;
     final rows = _processRows;
     final process = _kind == _Kind.processes
         ? rows.where((p) => p.id == _proc).firstOrNull
@@ -1074,7 +1112,12 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
         _resting = true;
       }
       _kind = _Kind.terminal;
+    }
+    // Rows held for one kind are not another's. Where it changed under the
+    // mouse, the new kind's hold still at once and its ✕ waits for a move.
+    if (_kind != _heldKind) {
       _held = null;
+      if (_onColumn) _stillAt = _pointerAt;
     }
     final over = _kind != _Kind.terminal;
     // The terminal on show, unless something is shown over it.
@@ -1089,6 +1132,10 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     final picked = items.where((i) => i.picked).firstOrNull;
     final live = {for (final i in items) i.id: i};
     var listed = items;
+    if (_onColumn && _held == null) {
+      _held = items;
+      _heldKind = _kind;
+    }
     final held = _held;
     if (held != null) {
       final ids = {for (final h in held) h.id};
@@ -1107,6 +1154,18 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
         };
     final icons =
         agentLayout.terminalColumn == AgentLayoutSetting.terminalColumnIcons;
+    // A column that is not there has no mouse on it, and says no leaving.
+    if (!column) {
+      _onColumn = false;
+      _held = null;
+      _stillAt = null;
+    }
+    _handOn({
+      if (column)
+        for (final i in listed)
+          if (live.containsKey(i.id)) i.id,
+    });
+    _order = [for (final i in listed) i.id];
     _reveal(column && !folded ? picked?.id : null);
     WidgetsBinding.instance.addPostFrameCallback((_) => _sweep());
     // What the bar has no room for stands over the body.
@@ -1131,6 +1190,13 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
       ),
       child: Column(
         children: [
+          OwnKeys(
+            child: Focus(
+              focusNode: _rest,
+              skipTraversal: true,
+              child: const SizedBox.shrink(),
+            ),
+          ),
           _header(
             p,
             size,
@@ -1203,55 +1269,70 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                                               offstage: t.n != current?.n,
                                               child: ExcludeFocus(
                                                 excluding: t.n != front,
-                                                child: AgentTerminalView(
-                                                  key: _views.putIfAbsent(
-                                                    viewOf(t),
-                                                    GlobalKey<
-                                                          AgentTerminalViewState
-                                                        >
-                                                        .new,
+                                                // A press is a choice: the
+                                                // typing is this one's.
+                                                child: Listener(
+                                                  onPointerDown: (_) {
+                                                    if (_resting) {
+                                                      setState(
+                                                        () => _resting = false,
+                                                      );
+                                                    }
+                                                  },
+                                                  child: AgentTerminalView(
+                                                    key: _views.putIfAbsent(
+                                                      viewOf(t),
+                                                      GlobalKey<
+                                                            AgentTerminalViewState
+                                                          >
+                                                          .new,
+                                                    ),
+                                                    onClose: () =>
+                                                        unawaited(_close(t)),
+                                                    run: widget.run,
+                                                    onWithoutTmux:
+                                                        widget.windows
+                                                        ? null
+                                                        : () => _terminals
+                                                              .openPlain(t.n),
+                                                    name: t.session,
+                                                    folder: widget.project.path,
+                                                    open: widget.open,
+                                                    openCommand:
+                                                        widget.openCommand,
+                                                    typeInto: t.n == current?.n
+                                                        ? agentTerminalInput
+                                                        : null,
+                                                    accepts: (i) =>
+                                                        i.wsId ==
+                                                            widget
+                                                                .workspace
+                                                                .id &&
+                                                        i.projectId ==
+                                                            widget.project.id,
+                                                    shell: t.shell,
+                                                    shown:
+                                                        widget.active &&
+                                                        !folded &&
+                                                        t.n == front,
+                                                    takesKeyboard: !_resting,
+                                                    hostId: widget.hostId,
+                                                    hostName: widget.hostName,
+                                                    upload: widget.upload,
+                                                    openWeb: widget.openWeb,
+                                                    openPath:
+                                                        widget.openLink == null
+                                                        ? null
+                                                        : (
+                                                            link, {
+                                                            longer = const [],
+                                                          }) =>
+                                                              widget.openLink!(
+                                                                widget.project,
+                                                                link,
+                                                                longer: longer,
+                                                              ),
                                                   ),
-                                                  onClose: () =>
-                                                      unawaited(_close(t)),
-                                                  run: widget.run,
-                                                  onWithoutTmux: widget.windows
-                                                      ? null
-                                                      : () => _terminals
-                                                            .openPlain(t.n),
-                                                  name: t.session,
-                                                  folder: widget.project.path,
-                                                  open: widget.open,
-                                                  openCommand:
-                                                      widget.openCommand,
-                                                  typeInto: t.n == current?.n
-                                                      ? agentTerminalInput
-                                                      : null,
-                                                  accepts: (i) =>
-                                                      i.wsId ==
-                                                          widget.workspace.id &&
-                                                      i.projectId ==
-                                                          widget.project.id,
-                                                  shell: t.shell,
-                                                  shown:
-                                                      widget.active &&
-                                                      !folded &&
-                                                      t.n == front,
-                                                  takesKeyboard: !_resting,
-                                                  hostId: widget.hostId,
-                                                  hostName: widget.hostName,
-                                                  upload: widget.upload,
-                                                  openWeb: widget.openWeb,
-                                                  openPath:
-                                                      widget.openLink == null
-                                                      ? null
-                                                      : (
-                                                          link, {
-                                                          longer = const [],
-                                                        }) => widget.openLink!(
-                                                          widget.project,
-                                                          link,
-                                                          longer: longer,
-                                                        ),
                                                 ),
                                               ),
                                             ),
@@ -1377,8 +1458,24 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     );
     return OwnKeys(
       child: MouseRegion(
-        onEnter: (_) => _overColumn(true),
-        onExit: (_) => _overColumn(false),
+        onEnter: (e) {
+          _onColumn = true;
+          _pointerAt = e.position;
+          _overColumn(true);
+        },
+        onHover: (e) {
+          _pointerAt = e.position;
+          final still = _stillAt;
+          if (still != null &&
+              (e.position - still).distance > kPrecisePointerPanSlop) {
+            _stillAt = null;
+          }
+        },
+        onExit: (_) {
+          _onColumn = false;
+          _stillAt = null;
+          _overColumn(false);
+        },
         child: list,
       ),
     );
@@ -1422,7 +1519,9 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
               icon: Icons.close,
               tooltip: item.removeTip,
               logName: 'Agent close row',
-              onPressed: remove,
+              onPressed: () {
+                if (_stillAt == null) remove();
+              },
             ),
     );
     row = _withMenu(gone ? null : item.tab, row);
@@ -1773,7 +1872,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
               'terminal-close',
               Icons.close,
               'Close terminal',
-              () => unawaited(_close(tab)),
+              () => _closeShown(tab),
             ),
           // Each in its own place: a process that ends under a click on Stop
           // is not dismissed by it.

@@ -443,8 +443,9 @@ class TerminalPaneViewState extends State<TerminalPaneView>
 
   void _mouseDown(PointerDownEvent event) {
     // A press is a choice: the typing is this terminal's, even from a box
-    // that had it. A pane that grabs focus has it from its own rescue.
-    if (!widget.grabsFocus && !_focusNode.hasFocus && widget.focused) {
+    // that had it, and even where it did not bring the keyboard by itself. A
+    // pane that grabs focus has it from its own rescue.
+    if (!widget.grabsFocus && !_focusNode.hasFocus) {
       _focusNode.requestFocus();
       _focusNode.consumeKeyboardToken();
       FocusManager.instance.applyFocusChangesIfNeeded();

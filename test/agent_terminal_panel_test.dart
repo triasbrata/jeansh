@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/agent/agent_background.dart';
 import 'package:sshbox/src/agent/agent_layout.dart';
 import 'package:sshbox/src/agent/agent_processes.dart';
+import 'package:sshbox/src/agent/agent_terminals.dart';
 import 'package:sshbox/src/agent/workspace.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/agent_terminal.dart';
@@ -578,6 +579,145 @@ void main() {
   });
 
   group('closing and dismissing', () {
+    /// Two clicks where the mouse is, 400 ms apart.
+    Future<void> twice(
+      WidgetTester tester,
+      TestGesture mouse,
+      Offset at,
+    ) async {
+      for (var i = 0; i < 2; i++) {
+        await mouse.moveTo(at);
+        await mouse.down(at);
+        await mouse.up();
+        await _frames(tester, 8);
+      }
+    }
+
+    testWidgets('a second click where the last process\'s ✕ was ends no '
+        'terminal', (tester) async {
+      final rig = _Rig()
+        ..processes.value = [_process('a', status: BgStatus.failed)]
+        ..tmux.make(1)
+        ..tmux.make(2);
+      await _pump(tester, rig);
+      await _tap(tester, 'terminal-kind-processes');
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(tester.getCenter(_k('process-row-a')));
+      await _frames(tester);
+      await twice(tester, mouse, tester.getCenter(_k('process-close-a')));
+      expect(rig.dismissed, ['a']);
+      expect(rig.tmux.killed, isEmpty);
+      await mouse.removePointer();
+    }, variant: _linux);
+
+    testWidgets('a process gone by itself under the mouse leaves terminal rows '
+        'that hold still, their ✕ deaf until the mouse moves', (tester) async {
+      final rig = _Rig()
+        ..processes.value = [_process('a')]
+        ..tmux.make(1)
+        ..tmux.make(2)
+        ..tmux.make(3);
+      await _pump(tester, rig);
+      await _tap(tester, 'terminal-kind-processes');
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      // Where the second terminal's ✕ will be.
+      await _tap(tester, 'terminal-kind-terminal');
+      final row = tester.getRect(_k('terminal-row-2'));
+      await mouse.moveTo(row.center);
+      await _frames(tester);
+      final at = tester.getCenter(_k('terminal-row-close-2'));
+      await mouse.moveTo(const Offset(600, 300));
+      await _tap(tester, 'terminal-kind-processes');
+      await mouse.moveTo(at);
+      await _frames(tester);
+      rig.processes.value = const [];
+      await _frames(tester);
+      await mouse.down(at);
+      await mouse.up();
+      await _frames(tester);
+      expect(rig.tmux.killed, isEmpty);
+      // Moved, the ✕ is the user's again, and the rows stay put after it.
+      await mouse.moveTo(tester.getCenter(_k('terminal-row-1')));
+      await _frames(tester);
+      await twice(tester, mouse, at);
+      expect(rig.tmux.killed, ['ade_w_p_2']);
+      expect(_k('row-gone-t2'), findsOneWidget);
+      await mouse.removePointer();
+    }, variant: _linux);
+
+    testWidgets('the header\'s ✕ clicked twice closes one terminal', (
+      tester,
+    ) async {
+      final rig = _Rig()
+        ..tmux.make(1)
+        ..tmux.make(2)
+        ..tmux.make(3);
+      await _pump(tester, rig);
+      final at = tester.getCenter(_k('terminal-close'));
+      await tester.tapAt(at);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tapAt(at);
+      await _frames(tester);
+      expect(rig.tmux.killed, ['ade_w_p_1']);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tapAt(at);
+      await _frames(tester);
+      expect(rig.tmux.killed, ['ade_w_p_1', 'ade_w_p_2']);
+    }, variant: _linux);
+
+    testWidgets('a close the host hangs over holds up no other row, and is '
+        'not asked twice', (tester) async {
+      final rig = _Rig()
+        ..tmux.make(1)
+        ..tmux.make(2)
+        ..tmux.make(3);
+      await _pump(tester, rig);
+      final slow = rig.tmux.slow = Completer<void>();
+      await _keys(tester, 'terminal-row-1');
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      // The same row again: nothing more.
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      rig.tmux.slow = null;
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await _frames(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await _frames(tester);
+      expect(rig.tmux.killed, ['ade_w_p_2']);
+      slow.complete();
+      await _frames(tester, 10);
+      expect(rig.tmux.killed, ['ade_w_p_2', 'ade_w_p_1']);
+    }, variant: _linux);
+
+    testWidgets('a row ended on another device hands its keyboard to the '
+        'next', (tester) async {
+      final rig = _Rig()
+        ..tmux.make(1)
+        ..tmux.make(2)
+        ..tmux.make(3);
+      await _pump(tester, rig);
+      await tester.tapAt(
+        tester.getCenter(_k('terminal-body')),
+        kind: PointerDeviceKind.mouse,
+      );
+      await _keys(tester, 'terminal-row-2');
+      rig.tmux.sessions.remove('ade_w_p_2');
+      final dynamic dock = tester.state(find.byType(AgentTerminalDock));
+      await (dock.testTerminals() as AgentTerminals).refresh();
+      await _frames(tester);
+      expect(
+        tester
+            .widget<SidebarRow>(_k('terminal-row-3'))
+            .focusNode!
+            .hasPrimaryFocus,
+        isTrue,
+      );
+      rig.typed.clear();
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
+      expect(rig.typed, isEmpty);
+    }, variant: _linux);
+
     testWidgets('a second click on a row\'s ✕ takes no neighbour: the rows '
         'hold still while the mouse is on them', (tester) async {
       final rig = _Rig()
