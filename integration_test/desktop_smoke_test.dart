@@ -8689,6 +8689,9 @@ touch '${done.path}'
             'touch $adeAlpha/.hidden-e2e',
       );
       await adeRestart(tester);
+      // The panel stands beside a tab alone (#1138): the agent's, after each
+      // start.
+      await adeTapCard(tester, adeLabel);
 
       final body = find.byKey(const ValueKey('files-body'));
       Finder inBody(Finder f) => find.descendant(of: body, matching: f);
@@ -8828,6 +8831,7 @@ touch '${done.path}'
 
       // The choice is kept when the app is started again.
       await adeRestart(tester);
+      await adeTapCard(tester, adeLabel);
       await open();
       await adeWait(tester, row('.hidden-e2e'), 'the hidden files still shown');
 
@@ -8835,7 +8839,12 @@ touch '${done.path}'
       // the path for its root, each a sheet.
       tester.view.physicalSize = const Size(420, 900);
       await tester.pump(const Duration(milliseconds: 600));
-      await tester.tap(find.bySemanticsLabel('Files mode'));
+      // Made narrow it keeps the tab on screen, the agent's: Home has the bar
+      // of modes.
+      final mode = find.bySemanticsLabel('Files mode');
+      await tester.tap(find.byTooltip('Home'));
+      await adeWait(tester, mode, "a phone's bar");
+      await tester.tap(mode);
       final more = find.byTooltip('Tree actions');
       await adeWait(tester, more, 'the phone Files');
       expect(find.byTooltip('Collapse all'), findsNothing);
@@ -8884,6 +8893,8 @@ touch '${done.path}'
             'echo x > $adeAlpha/sub/inner.txt',
       );
       await adeRestart(tester);
+      // The panel stands beside a tab alone (#1138): the agent's.
+      await adeTapCard(tester, adeLabel);
 
       final files = find.byKey(const ValueKey('files-body'));
       final git = find.byKey(const ValueKey('git-body'));
@@ -8980,7 +8991,7 @@ touch '${done.path}'
   // button makes the first one on the host.
   _test(
     'agent mode: the sidebar says a host has no workspace and makes one, in a '
-    'wide window and a narrow one',
+    'narrow window',
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
@@ -9005,60 +9016,40 @@ touch '${done.path}'
       final detail = inBody(find.text('Create a workspace on $adeLabel.'));
       final create = inBody(_label('Create a workspace'));
 
-      // The mode does not connect by itself where it knows of no workspace:
-      // the button does, and asks for one. Asked once, and cancelled.
-      var asked = false;
-      var shown = false;
-      await openShellPanel(tester, 'Files');
+      // The tabs were closed, and with none a wide window has no right panel
+      // (#1138): a host with no workspace is said in the narrow window.
+      expect(find.byTooltip(RightPanelButton.open), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('machine:$adeHostId')));
+      await tester.pump(const Duration(milliseconds: 600));
+      tester.view.physicalSize = const Size(420, 900);
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(find.bySemanticsLabel('Files mode'));
       await _until(
         tester,
         () async {
-          await pickShellPanelTab(tester, 'Files');
           final trust = _label('Trust & connect').hitTestable();
           if (trust.evaluate().isNotEmpty) {
             await tester.tap(trust.first);
             return false;
           }
-          // The setup card: the host has the agent, so it asks for the name.
-          if (find.text('Name your workspace').evaluate().isNotEmpty) {
-            shown = true;
-            await tester.tap(
-              find.descendant(
-                of: find.byType(Dialog),
-                matching: _label('Cancel'),
-              ),
-            );
+          // Asked for the name unasked: put away, to be asked for below.
+          final cancel = find.descendant(
+            of: find.byType(Dialog),
+            matching: _label('Cancel'),
+          );
+          if (find.text('Name your workspace').evaluate().isNotEmpty &&
+              cancel.evaluate().isNotEmpty) {
+            await tester.tap(cancel.first);
             await tester.pump(const Duration(milliseconds: 600));
             return false;
           }
-          if (!asked && create.hitTestable().evaluate().isNotEmpty) {
-            asked = true;
-            await tester.tap(create.first);
-            return false;
-          }
-          return shown && title.evaluate().isNotEmpty;
+          return title.evaluate().isNotEmpty;
         },
-        'the panel\'s Files saying the host has no workspace',
+        'the phone Files saying the host has no workspace',
         timeout: const Duration(seconds: 70),
       );
       await tester.pump(const Duration(milliseconds: 600));
-      // On the machine, the field names the host, with no workspace.
-      await tester.tap(find.byKey(const ValueKey('machine:$adeHostId')));
-      await tester.pump(const Duration(milliseconds: 600));
-      expect(_place(adeLabel, null), findsOneWidget);
       expect(detail, findsOneWidget);
-      final panel = find.byKey(RightPanel.panelKey);
-      expect(find.descendant(of: panel, matching: title), findsOneWidget);
-      expect(
-        tester.getTopLeft(title).dx - tester.getTopLeft(panel).dx,
-        lessThan(40),
-        reason: 'a wide window says it at the right panel\'s left',
-      );
-
-      tester.view.physicalSize = const Size(420, 900);
-      await tester.pump(const Duration(milliseconds: 600));
-      await tester.tap(find.bySemanticsLabel('Files mode'));
-      await adeWait(tester, title, 'the phone Files');
       await tester.pump(const Duration(milliseconds: 600));
       expect(header('No workspace'), findsOneWidget);
       expect(header('No workspace · $adeLabel'), findsNothing);
@@ -9846,8 +9837,8 @@ touch '${done.path}'
 
   // The v2 sidebar's Git mode on a project of the job's host: the branch
   // switch asks first and refuses in the repository's words, and a change
-  // opens its diff split on a wide page. The app is started again to be at
-  // Hosts, with its sidebar not yet connected.
+  // opens its diff split on a wide page. The app is started again, so that
+  // the sidebar reads the repository as it was left.
   _test(
     'agent mode: the sidebar Git switches branch after a question, refuses '
     'with changes, and a change opens its diff split',
@@ -9874,6 +9865,8 @@ touch '${done.path}'
         "cd $adeAlpha && printf 'one\\nafter-e2e\\nthree\\n' > base.txt",
       );
       await adeRestart(tester);
+      // The panel stands beside a tab alone (#1138): the agent's.
+      await adeTapCard(tester, adeLabel);
 
       final body = find.byKey(const ValueKey('git-body'));
       Finder inBody(Finder f) => find.descendant(of: body, matching: f);
@@ -9882,8 +9875,7 @@ touch '${done.path}'
         tester,
         () async {
           await pickShellPanelTab(tester, 'Git');
-          // The mode connects the sidebar by itself, which is not up after a
-          // start: a host key to trust the first time, and never the empty
+          // A host key to trust the first time, and never the empty
           // state that offers to create a workspace the host has.
           if (_label('Trust & connect').evaluate().isNotEmpty) {
             tester.tap(_label('Trust & connect'));
