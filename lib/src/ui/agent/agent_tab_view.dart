@@ -27,6 +27,7 @@ import '../../files/file_browser.dart';
 import '../../platform.dart';
 import '../../session/session_manager.dart';
 import '../../windows/windows.dart' show WindowKey;
+import '../termul/tui_covered.dart';
 import 'agent_terminal.dart' show AgentTerminalView;
 import 'agent_working_line.dart';
 import '../../session/terminal_session.dart' show CommandChannel;
@@ -925,6 +926,7 @@ class _AgentTabViewState extends State<AgentTabView>
     if (!mounted ||
         !WindowKey.of(context) ||
         ModalRoute.of(context)?.isCurrent == false ||
+        TuiCovered.of(context) ||
         !TickerMode.getValuesNotifier(context).value.enabled) {
       return false;
     }
@@ -1128,7 +1130,9 @@ class _AgentTabViewState extends State<AgentTabView>
     if (keys.isControlPressed || keys.isMetaPressed || keys.isAltPressed) {
       return false;
     }
-    if (!WindowKey.of(context) || ModalRoute.of(context)?.isCurrent == false) {
+    if (!WindowKey.of(context) ||
+        TuiCovered.of(context) ||
+        ModalRoute.of(context)?.isCurrent == false) {
       return false;
     }
     final focus = FocusManager.instance.primaryFocus;
@@ -1185,6 +1189,7 @@ class _AgentTabViewState extends State<AgentTabView>
       return false;
     }
     if (!Visibility.of(context) ||
+        TuiCovered.of(context) ||
         !WindowKey.of(context) ||
         ModalRoute.of(context)?.isCurrent == false) {
       return false;
@@ -1236,6 +1241,7 @@ class _AgentTabViewState extends State<AgentTabView>
     if (!mounted ||
         !TickerMode.getValuesNotifier(context).value.enabled ||
         !Visibility.of(context) ||
+        TuiCovered.of(context) ||
         !WindowKey.of(context) ||
         ModalRoute.of(context)?.isCurrent == false) {
       return false;
@@ -1389,6 +1395,7 @@ class _AgentTabViewState extends State<AgentTabView>
         !_scroll.hasClients ||
         !TickerMode.getValuesNotifier(context).value.enabled ||
         !Visibility.of(context) ||
+        TuiCovered.of(context) ||
         !WindowKey.of(context) ||
         ModalRoute.of(context)?.isCurrent == false) {
       return KeyEventResult.ignored;
@@ -3048,8 +3055,11 @@ class _AgentTabViewState extends State<AgentTabView>
             onPressed: () => unawaited(_historyList()),
             icon: const Icon(Icons.history),
           );
-    // Out of sight, as under another tab: listening ends, the words kept.
-    if (_dictation.busy && !Visibility.of(context)) {
+    // Out of sight, as under another tab or a panel laid over it: listening
+    // ends, the words kept. Asked for on every build, as dictating starts
+    // without one and the covering must still bring one.
+    final covered = TuiCovered.of(context);
+    if (_dictation.busy && (covered || !Visibility.of(context))) {
       WidgetsBinding.instance.addPostFrameCallback(
         (_) => unawaited(_dictation.finish()),
       );

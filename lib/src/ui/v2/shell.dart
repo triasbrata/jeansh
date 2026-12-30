@@ -883,10 +883,12 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   }
 
   bool _searchFiles() {
-    if (_beside && !_showPanel(RightPanelTab.files)) return true;
-    if (!_beside) _show(SidebarMode.files);
+    // The panel, beside the pages or as the page over them.
+    final panel = _beside || _right.paged;
+    if (panel && !_showPanel(RightPanelTab.files)) return true;
+    if (!panel) _show(SidebarMode.files);
     final files = _bodies[SidebarMode.files]!;
-    if (_beside) {
+    if (panel) {
       // Its box can take the keys once the panel shows it.
       WidgetsBinding.instance
         ..addPostFrameCallback((_) {
@@ -1527,6 +1529,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                       onMachine: beside && !_atHome,
                       openMachine: beside ? _openMachine : null,
                       besidePages: beside ? _besidePages : null,
+                      rightPanel: _right,
                       panelButton: beside || isDesktop
                           ? RightPanelButton(controller: _right)
                           : null,
@@ -1778,8 +1781,20 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
           onResizeEnd: () {},
           panel: narrow && _right.shown
               ? ListenableBuilder(
-                  listenable: widget.sessions,
+                  listenable: Listenable.merge([widget.sessions, _agents]),
                   builder: (context, _) => RightPanelPage(
+                    needsYou: switch (widget.sessions.activeAgent) {
+                      final tab? =>
+                        _agents
+                                .pane(
+                                  tab.hostId,
+                                  tab.workspaceId,
+                                  tab.agentTabId,
+                                )
+                                ?.needsYou ??
+                            false,
+                      null => false,
+                    },
                     title:
                         shellTabs(widget.sessions)
                             .where((tab) => tab.active)

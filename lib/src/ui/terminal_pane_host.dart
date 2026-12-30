@@ -22,6 +22,7 @@ import 'right_click.dart';
 import 'settings_page.dart';
 import 'terminal_pane.dart';
 import 'terminal_paste.dart';
+import 'termul/tui_covered.dart';
 import 'toast.dart';
 import 'tui.dart';
 import 'v2/shell_scope.dart';
@@ -515,6 +516,7 @@ class TerminalPaneController {
     final enable =
         enabled &&
         Visibility.of(context) &&
+        !TuiCovered.of(context) &&
         (ModalRoute.of(context)?.isCurrent ?? true);
     final theme = Theme.of(context);
     return DropTarget(

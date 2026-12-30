@@ -16,6 +16,7 @@ import '../platform.dart';
 import 'terminal_schemes.dart';
 import 'termul/termul_palette.dart';
 import 'termul/termul_theme.dart';
+import 'termul/tui_chip.dart';
 import 'termul/tui_dropdown.dart';
 import 'termul/tui_menu.dart';
 import 'termul/tui_on_colour.dart';
@@ -510,6 +511,7 @@ class TermulTextAction extends StatelessWidget {
     required this.text,
     required this.onTap,
     this.color,
+    this.mark,
   });
 
   /// The page's own back, as termul's pages have it.
@@ -527,6 +529,9 @@ class TermulTextAction extends StatelessWidget {
   /// The accent when left out.
   final Color? color;
 
+  /// A state's dot after the words, which [label] then names.
+  final Color? mark;
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
@@ -543,12 +548,19 @@ class TermulTextAction extends StatelessWidget {
           behavior: HitTestBehavior.opaque,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Text(
-              text,
-              style: Theme.of(context).textTheme.labelSmall!.copyWith(
-                color: onTap == null ? p.dim : color ?? p.accent,
-                letterSpacing: 0.4,
-              ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 4,
+              children: [
+                Text(
+                  text,
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(
+                    color: onTap == null ? p.dim : color ?? p.accent,
+                    letterSpacing: 0.4,
+                  ),
+                ),
+                if (mark case final mark?) TuiDot(color: mark),
+              ],
             ),
           ),
         ),

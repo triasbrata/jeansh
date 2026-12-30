@@ -431,6 +431,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
 
     return AgentPane(
+      needsYou: (chat?.waitsForAnswer ?? false) || _asking(wsId, tabId),
       subAgents: chat == null ? const [] : panelSubAgents(chat),
       peers: chat == null ? const [] : _peersOf(chat, (ws: wsId, tab: tabId)),
       changed: changedFiles(history, root: project.path),
@@ -477,8 +478,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       onOpenInGit: widget.onOpenGit == null
           ? null
           : (file) {
-              // A page shows its own Git tab for it.
-              if (!(_panes?.paged ?? false)) close();
+              close();
               widget.onOpenGit!(wsId, project.id, file);
             },
     );

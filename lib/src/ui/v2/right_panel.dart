@@ -10,7 +10,7 @@ import '../termul/tui_side_panel.dart';
 import '../termul/tui_tabs.dart';
 import '../termul/tui_tooltip.dart';
 import '../title_bar.dart';
-import '../tui.dart' show TermulTextAction, TuiAppBar;
+import '../tui.dart' show TermulTextAction, TermulThemeData, TuiAppBar;
 
 enum RightPanelTab { files, git, agent }
 
@@ -129,6 +129,9 @@ class RightPanelController extends ChangeNotifier {
   /// The panel is showing as a page of its own.
   bool get paged => _page && shown;
 
+  /// Over the card or the window: in front of the tab, so it goes first.
+  bool get covering => over || paged;
+
   double get width => _width.clamp(minWidth, _widest);
 
   double get _widest =>
@@ -198,7 +201,13 @@ class RightPanelController extends ChangeNotifier {
   void dismissOver() {
     // Also one the tab just shown has no panel for, or it would be back with
     // the next tab that has.
-    if (_page ? _pageOpen : _fits == false && _over) _setOpen(false);
+    if (_page) {
+      // A panel the narrow window hides was over the tab that is left.
+      _over = false;
+      if (_pageOpen) _setOpen(false);
+    } else if (_fits == false && _over) {
+      _setOpen(false);
+    }
   }
 
   void _setOpen(bool open) {
@@ -277,6 +286,7 @@ class RightPanelPage extends StatelessWidget {
     required this.title,
     required this.onBack,
     required this.panel,
+    this.needsYou = false,
   });
 
   static const pageKey = ValueKey('right-panel-page');
@@ -284,6 +294,10 @@ class RightPanelPage extends StatelessWidget {
   final String title;
   final VoidCallback onBack;
   final Widget panel;
+
+  /// The agent under the page waits for an answer: the way back is marked as
+  /// the sidebar marks it.
+  final bool needsYou;
 
   @override
   Widget build(BuildContext context) => Stack(
@@ -294,7 +308,12 @@ class RightPanelPage extends StatelessWidget {
         children: [
           TuiAppBar(
             title: Text(title),
-            leading: TermulTextAction(label: 'Back', text: '←', onTap: onBack),
+            leading: TermulTextAction(
+              label: needsYou ? 'Back, needs you' : 'Back',
+              text: '←',
+              mark: needsYou ? TermulThemeData.of(context).palette.yellow : null,
+              onTap: onBack,
+            ),
           ),
           Expanded(child: SafeArea(top: false, child: panel)),
         ],

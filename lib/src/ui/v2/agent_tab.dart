@@ -38,7 +38,11 @@ class AgentPane {
     required this.onDiff,
     required this.onOpen,
     this.onOpenInGit,
+    this.needsYou = false,
   });
+
+  /// The agent waits for an answer.
+  final bool needsYou;
 
   final List<PanelSubAgent> subAgents;
 

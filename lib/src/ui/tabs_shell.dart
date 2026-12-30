@@ -1048,6 +1048,12 @@ class _TabsShellState extends State<TabsShell> {
       await Navigator.of(context).maybePop();
       return;
     }
+    // So is the right panel over the card, or its page.
+    if (ShellScope.rightPanelOf(context) case final panel?
+        when panel.covering) {
+      panel.close();
+      return;
+    }
     if (_closing) return;
     _closing = true;
     try {
@@ -3118,9 +3124,12 @@ class _TabStripState extends State<TabStrip> {
           ? KeyEventResult.handled
           : KeyEventResult.ignored;
     }
-    // A narrow window's mode screen is over the tabs: no pane under it is
-    // moved unseen, and the chord goes on to what is on screen.
-    if (!Visibility.of(context)) return KeyEventResult.ignored;
+    // A narrow window's mode screen is over the tabs, or the right panel: no
+    // pane under it is moved unseen, and the chord goes on to what is on screen.
+    if (!Visibility.of(context) ||
+        (ShellScope.rightPanelOf(context)?.covering ?? false)) {
+      return KeyEventResult.ignored;
+    }
     final keys = HardwareKeyboard.instance;
     final direction = paneChord(
       event.logicalKey,

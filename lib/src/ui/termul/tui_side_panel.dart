@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'termul_theme.dart';
+import 'tui_covered.dart';
 
 /// [child] with a panel at its right edge: beside it, or [over] it with the
 /// rest dimmed, where a click outside or Esc asks for it to be dismissed.
@@ -129,11 +130,14 @@ class _TuiSidePanelFrameState extends State<TuiSidePanelFrame> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(
-              child: TickerMode(
-                enabled: !full,
-                child: ExcludeSemantics(
-                  excluding: full,
-                  child: ExcludeFocus(excluding: over, child: widget.child),
+              child: TuiCovered(
+                covered: over || TuiCovered.of(context),
+                child: TickerMode(
+                  enabled: !full,
+                  child: ExcludeSemantics(
+                    excluding: full,
+                    child: ExcludeFocus(excluding: over, child: widget.child),
+                  ),
                 ),
               ),
             ),
