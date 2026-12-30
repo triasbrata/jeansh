@@ -233,6 +233,11 @@ void main() {
     expect(last.top - first.top, moreOrLessEquals(line, epsilon: 1));
   });
 
+  testWidgets('a quoted heading hides its # as well as its >', (tester) async {
+    await _pump(tester, '> ## Second\nanswer');
+    expect(_seen(tester), 'Second\nanswer');
+  });
+
   testWidgets('lines keep their height when their markers hide', (
     tester,
   ) async {

@@ -721,6 +721,12 @@ void _line(
     base = c.quoteInk == null
         ? TextStyle(color: c.dim, fontStyle: FontStyle.italic)
         : TextStyle(color: c.quoteInk);
+    // A quoted heading's `#`s are a marker too.
+    if (_heading.matchAsPrefix(line.substring(from)) case final h?) {
+      mark(at + from, at + from + h.end, marker, opens: true);
+      from += h.end;
+      base = base.copyWith(fontWeight: FontWeight.bold);
+    }
   } else if (_bullet.firstMatch(line) case final m?) {
     final indent = m[1]!.length;
     add(at, at + indent, null);
