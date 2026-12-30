@@ -1707,7 +1707,7 @@ class _AgentTabViewState extends State<AgentTabView>
         _restoring = false;
         return;
       }
-      // Rebuilt, so that a gap passed on the way is read once the walk ends.
+      // A frame is asked for: a guess that lands where the list is draws none.
       setState(() {});
       _restoreTo(
         target,
