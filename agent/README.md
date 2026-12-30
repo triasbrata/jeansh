@@ -1,6 +1,7 @@
 # jeansh-agent
 
-A small static Go program (stdlib only) that the app uploads to a host
+A small static Go program (no CGo; its one large dependency is the search index's SQLite, licences in
+`THIRD_PARTY_NOTICES.md`) that the app uploads to a host
 (`~/.local/share/jeansh/jeansh-agent`) and drives over SSH exec channels. It keeps
 each agent's `claude -p --input-format stream-json --output-format stream-json
 --verbose --permission-prompt-tool stdio` process alive independent of the app,
@@ -39,7 +40,8 @@ Ids (`ws`, `tab`, workspace id) match `[a-z0-9-]{1,64}`.
 
 State is under `~/.local/state/jeansh/agents/<ws>/<tab>/` (0700): `sock` (unix,
 0600), `log` and `log.1` (event log), `pid` (`daemon claude`), `meta.json`,
-`lock` (the daemon's flock: held = running), `claude.err`, `agent.err`.
+`lock` (the daemon's flock: held = running), `claude.err`, `agent.err`, and once something
+was allowed for the agent `rules.json` and `claude-settings.json` (both 0600).
 Workspaces: `~/.local/share/jeansh/workspaces/<id>.json` (0600, dir 0700), written
 atomically (tmp + rename) under a lock. Schema v2: `{v:2,id,name,projects:[{id,name,path,tabs:[{id,name,session,model,permission?}],colour?}],updated,by}`.
 A project `path` is any absolute or `~`-relative folder (no shared parent needed); project ids
@@ -102,7 +104,8 @@ card may wait for the user; `mcp-db` sends progress meanwhile.
 `search [--ws W] [--limit N=50] [--] QUERY...` searches the conversations of every
 tab that has a `session` in the workspace files on this host (any schema, sleeping
 and stopped agents included). Output is JSON lines, newest first, then a last line
-`{"done":true,"scanned":N,"truncated":bool}` (`scanned` = transcripts read;
+`{"done":true,"scanned":N,"indexed":N,"truncated":bool}` (`scanned` = transcripts
+searched; `indexed` = those the index answered for, wholly or in part;
 `truncated` = more hits existed than `--limit`).
 
 Hit: `{ws, ws_name, project, project_name, tab, tab_name, session, model, path,
@@ -113,21 +116,56 @@ the first word, whitespace collapsed; `match` is `[[start,end],...]` (end exclus
 for every query word inside the snippet, in UTF-16 code units, which is what Dart
 strings index by.
 
-Rules: case-insensitive, every word must occur in the same message. Only what was
-said counts: a user's own text and an assistant's `text` blocks. Tool calls and results,
-thinking, meta lines, sub-agent (sidechain) lines, compact summaries and injected
-`<command-...>` / `<system-reminder>` text are skipped. A `meta` hit means every
-word occurs in the workspace, project or agent name, the model or the folder; its
-snippet is `workspace › project › agent`. A tab whose transcript is missing is
-skipped (it still gets its `meta` hit). Transcripts are found in
-`${CLAUDE_CONFIG_DIR:-~/.claude}/projects/<folder encoded>/<session>.jsonl`, else by
-session id in any project folder; they are only ever read.
+Rules: every word of the query must occur in the same message, each at the
+**beginning** of a word, in any order, without regard to case or Latin accents
+("cafe" finds `Café`). The later parts of a camelCase name, a snake_case name and a
+path count as beginnings ("pane" finds `TerminalPaneView` and `terminal_pane.dart`);
+the middle of a word does not ("ane" finds neither). Scripts written without
+spaces (Chinese, Japanese, Thai, Lao, Khmer, Burmese) are found from any
+character. A word that begins with no
+letter or digit (`/srv`, `->`) is found anywhere. Only what was said counts: a
+user's own text and an assistant's `text` blocks. Tool calls and results, thinking,
+meta lines, sub-agent (sidechain) lines, compact summaries, and what Claude Code or
+the app wrote as a user's or an assistant's text (tags such as
+`<task-notification>`, another session's message, a failed request) are skipped. A
+`meta` hit means every word begins something in the workspace, project or agent
+name, the model or the folder; its snippet is `workspace › project › agent`. A tab
+whose transcript is missing is skipped (it still gets its `meta` hit). Transcripts
+are found in `${CLAUDE_CONFIG_DIR:-~/.claude}/projects/<folder encoded>/<session>.jsonl`,
+else by session id in any project folder; they are only ever read.
 
-Speed: files are streamed, lines that cannot hold the longest ASCII word are skipped
-before JSON decoding, and files are read in parallel. On a 200 MB transcript
-(warm cache, 8 cores) a rare word takes about 35 ms and a phrase that matches a large
-share of all messages about 1.1 s. `JEANSH_AGENT_BENCH=<MB> go test -run TestSearchBenchmark -v`
-measures it.
+### The search index
+
+`~/.local/state/jeansh/search/words.db` (0600 in a 0700 folder, on this host only,
+never synced or logged; "Remove from server" deletes it) is an SQLite FTS5 index
+(`modernc.org/sqlite`, no CGo) that keeps no text of its own, only words and where
+each message is in its transcript. A message's id begins with its time, so a
+common word is read newest first and only as far as the hits shown; a word of
+several parts (`a/b`, `1.2.3`) is asked as one phrase. When 1,024 candidates have
+not given the hits, the rest are read file by file, in order, so a query whose
+words are everywhere and yet match nothing (`the/the`) costs a few seconds at
+most, not one jump between files for each. It is made by `_index`, a process of its own
+that a search starts when it finds the index behind, and that a relay starts at the
+end of a turn once the index exists. One runs at a time, at low priority, in steps
+of about 4 MB of transcript, reading only what is new; it stops while the disk has
+less than 1 GB left. No search and no relay waits for it: what the index does not
+have yet, a search reads from the transcripts, so the answer is the same without
+one. A transcript cut, replaced or deleted leaves the index at the next run, its
+words cleared from the files (the index is written anew with `secure_delete`, which
+asks for as much free disk as the index takes beside that 1 GB; with less, it is
+deleted whole). A clean-up that was stopped stays marked, and the next search
+starts it again. An entry is dropped only when its transcript is gone, or every
+workspace file was read and none names it; one under another `CLAUDE_CONFIG_DIR`
+stays. An index that is damaged or of another version is deleted and made again;
+one that cannot be deleted then (Windows, while a search reads it) goes at a later
+run. With `--ws`, transcripts of up to 64 MB in all are read and not asked of the
+index, which holds every workspace.
+
+On made-up transcripts (2,000 conversations, 2 GB, Apple M1 under load): reading
+them takes 0.5 to 11 s a query; the index answers in 0.1 to 0.4 s, `a/b`
+included, takes 6 to 8% of that data's size (15% of data that is mostly talk) and
+2 to 3 minutes to make.
+`JEANSH_AGENT_BENCH=<MB> go test -run TestSearchBenchmark -v` measures a search.
 
 ## History index
 
@@ -205,6 +243,33 @@ when every update is `{"type":"addRules","behavior":"allow","destination":"sessi
 "rules":[{"toolName":…,"ruleContent":…}]}` (at most 8 updates and 8 rules each, no control
 characters). A mode change, a folder, a deny or ask rule or another destination gets
 `rejected` with the `request_id`, and the ask stays open for another answer.
+
+Claude holds a `session` rule in its process alone, so the relay keeps those an Allow really
+gave it and hands them over at every start: a wake, a reload, a new mode, a newer Claude Code,
+`start --resume`. The rule kept to is: never a wider rule after a wake than the live process
+held. So:
+
+- Kept only from a `success` answer to a `can_use_tool` that Claude takes (`updatedInput` an
+  object, `toolUseID` a text or left out). A `ruleContent` of `null` refuses the whole answer.
+- Never a content of `*`: live it allows nothing, read again from text (`Bash(*)`) it is the
+  whole tool. A tool's name begins with a letter.
+- `rules.json` holds the session and the folder Claude ran in; another of either gives none,
+  and so does a file that cannot be read whole.
+- The folder is taken as Claude starts, links followed (not as the answer arrives, when a link
+  may have moved under it), so a project reached through a link that was pointed elsewhere
+  starts with no rules. A folder that cannot be followed gives none and keeps none. That is
+  every folder reached through a Windows junction, which Go does not follow. Not seen: a
+  drive letter (`subst`, a mapped share) or a mount that now holds something else.
+- At most 100 rules and 6 KiB of their text (some go on the command line), for what is kept
+  and for what is read; past that the newest are not kept, and Claude asks again.
+- `stop` forgets them, `claude-settings.json` too, before it ends the relay (so a stop cut
+  short does too) and after; `stop --reload` keeps them.
+
+They go in the `permissions.allow` of the agent's own `claude-settings.json` (with the hooks),
+except a path from the project's root (`/src/**`), which only `--allowedTools` reads as the
+session rule did. One of those with a space or a comma after a `)` would be cut apart there,
+into wider rules: it is not handed over, and Claude asks again. Deny rules and the permission
+mode stand over them as before (measured on Claude Code 2.1.358).
 
 Changing Claude live. A device may send these control requests, and only these
 (anything else, or a value that is not plain, gets `rejected`): `set_permission_mode`

@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -53,6 +54,21 @@ func tryLock(f *os.File, nonblock bool) (ok bool, err error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// lowPriority puts the work of the calling goroutine behind everybody else's.
+func lowPriority() {
+	runtime.LockOSThread() // Linux keeps a niceness for each thread
+	syscall.Setpriority(syscall.PRIO_PROCESS, 0, 19)
+}
+
+// freeBytes is the disk space this user has left where dir is.
+func freeBytes(dir string) (uint64, bool) {
+	var s syscall.Statfs_t
+	if syscall.Statfs(dir, &s) != nil {
+		return 0, false
+	}
+	return uint64(s.Bavail) * uint64(s.Bsize), true
 }
 
 // isExec: a regular file somebody may run.

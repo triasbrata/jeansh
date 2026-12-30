@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"time"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 // The Windows half of proc_unix.go. Sockets are AF_UNIX (Windows 10 1803 and
@@ -42,6 +44,21 @@ func daemonAttrs() []*syscall.SysProcAttr {
 		{CreationFlags: base | breakaway, HideWindow: true},
 		{CreationFlags: base, HideWindow: true},
 	}
+}
+
+// lowPriority puts this process behind everybody else's, its disk use too.
+func lowPriority() {
+	windows.SetPriorityClass(windows.CurrentProcess(), windows.PROCESS_MODE_BACKGROUND_BEGIN)
+}
+
+// freeBytes is the disk space this user has left where dir is.
+func freeBytes(dir string) (uint64, bool) {
+	p, err := windows.UTF16PtrFromString(dir)
+	var free uint64
+	if err != nil || windows.GetDiskFreeSpaceEx(p, &free, nil, nil) != nil {
+		return 0, false
+	}
+	return free, true
 }
 
 // killGroup ends claude's process tree. There is no TERM on Windows: claude

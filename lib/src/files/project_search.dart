@@ -10,6 +10,7 @@ import '../agent/agent_git.dart';
 import '../git/git_repo.dart' show ownGit;
 import 'file_browser.dart';
 import 'grep_fallback.dart';
+import 'home_walk.dart';
 import 'sftp_file_browser.dart' show SftpFileBrowser;
 
 /// The most search results listed at once, across every project.
@@ -68,23 +69,30 @@ String projectSearchCommand(
   ].join(' ');
   final rg =
       'rg --no-config -F -i -n -H --no-heading --color never --hidden '
-      '--no-ignore --no-messages $globs -e "\$2"';
-  final grep = 'grep -rniIF $excludes -e "\$2"';
+      '--no-ignore --no-messages $globs -e "\$Q"';
+  final grep = 'grep -rniIF $excludes -e "\$Q"';
   return _sh(
     '$_path$_cd$grepProbe'
+    'Q=\$2; export Q; '
     'if command -v rg >/dev/null 2>&1 && can $rg; then by=rg; '
     'elif can $grep; then by=grep; '
-    'elif can grep -niIF -e "\$2" && $findProbe; then by=find; '
+    'elif can grep -niIF -e "\$Q" && $findProbe; then by=find; '
     'else exit 2; fi; '
-    'Q=\$2; export Q; '
+    // Out of what a walk from the home may not enter: ripgrep by globs,
+    // and otherwise `find`, which grep's own walk cannot.
+    'if [ \$by = rg ]; then ${homePrune('.', rg: true)}'
+    // Globs rg would not take are not "nothing matches".
+    '[ -z "\$away" ] || can $rg "\$@" || exit 2; '
+    'else ${homePrune('.')}'
+    'if [ -n "\$away" ]; then '
+    'can grep -niIF -e "\$Q" && $findProbe || exit 2; by=find; fi; fi; '
     // fd 3 is that stdin: a background job's own fd 0 is /dev/null.
     'exec 3<&0; { case \$by in '
-    'rg) $rg . 2>/dev/null & ;; '
+    'rg) $rg "\$@" . 2>/dev/null & ;; '
     'grep) $grep . 2>/dev/null & ;; '
-    '*) ${findGrep('.', '-niIF', projectSkip)} 2>/dev/null & ;; '
+    '*) ${findGrep('.', '-niIF', projectSkip, prune: true)} 2>/dev/null & ;; '
     'esac; '
-    r's=$!; ( cat <&3; kill $s ) >/dev/null 2>&1 & w=$!; '
-    r'wait $s; e=$?; kill $w 2>/dev/null; '
+    '${endWith()}'
     // 126 and up: not runnable, not found or killed. 2 is also one file
     // nobody may read, so it is no sign of a failed search.
     '[ \$e -lt 126 ] || echo $_failed; } '
@@ -144,9 +152,10 @@ String projectFilesCommand(String folder) {
   final prune = projectSkip.map((name) => '-name $name').join(' -o ');
   return _sh(
     '$_cd'
-    'find . \\( $prune \\) -prune -type d -print -o -type d -print '
+    '${homePrune('.')}'
+    'find . \\( $prune -o "\$@" \\) -prune -type d -print -o -type d -print '
     '2>/dev/null | sed "s,\$,/," | head -n $fileListCap; '
-    'find . \\( $prune \\) -prune -o \\( -type f -o -type l \\) -print '
+    'find . \\( $prune -o "\$@" \\) -prune -o \\( -type f -o -type l \\) -print '
     '2>/dev/null | head -n $fileListCap; echo $_end',
     [folder],
   );

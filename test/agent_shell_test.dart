@@ -640,6 +640,45 @@ void main() {
       await _end(tester);
     });
 
+    testWidgets('the restart after Not logged in is a reload, so what was '
+        'allowed for the agent stays', (tester) async {
+      final h = _Harness();
+      final relay = <StreamController<Uint8List>>[];
+      h.open = (command) async {
+        relay.add(StreamController<Uint8List>());
+        return (output: relay.last.stream, write: (_) {}, close: () {});
+      };
+      h.host.states['blur/media-tests'] = 'running';
+      await _pumpPhone(tester, h);
+      final before = h.host.commands.length;
+      relay.last.add(
+        utf8.encode(
+          '${jsonEncode({
+            'seq': 1,
+            'ev': {
+              'type': 'result',
+              'subtype': 'success',
+              'is_error': true,
+              'result': 'Not logged in · Please run /login',
+            },
+          })}\n${jsonEncode({
+            'seq': 0,
+            'ev': {'relay': 'live', 'upto': 1},
+          })}\n',
+        ),
+      );
+      await tester.pumpAndSettle();
+      final after = h.host.commands.skip(before);
+      expect(after.where((c) => c.contains(' stop --ws')), [
+        endsWith("--tab 'media-tests' --reload"),
+      ]);
+      expect(
+        after.where((c) => c.contains(' start --ws')),
+        contains(contains("--via 'tmux'")),
+      );
+      await _end(tester);
+    });
+
     testWidgets('a time kept for an old helper says it takes effect after a '
         'reload, and Later stops nothing', (tester) async {
       final h = _Harness();
