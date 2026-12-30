@@ -1928,6 +1928,41 @@ void main() {
       await _end(tester);
     });
 
+    testWidgets('a file dropped on New Tab goes up over the host\'s files and '
+        'is named in the first message', (tester) async {
+      final dir = Directory.systemTemp.createTempSync('launcher');
+      addTearDown(() {
+        dir.deleteSync(recursive: true);
+        transfers.clearFinished();
+      });
+      final notes = File('${dir.path}/notes.txt')..writeAsStringSync('x');
+      final uploads = _Uploads();
+      final h = _Harness()..browser = uploads;
+      await _pump(tester, h);
+      await _newAgent(tester);
+      await tester.pumpAndSettle();
+      await tester.runAsync(
+        () => dropOnTerminal(tester, [notes.path], on: _key('launcher-field')),
+      );
+      for (var i = 0; i < 15; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await tester.pumpAndSettle();
+      await tester.tap(_key('launcher-send'));
+      await tester.pumpAndSettle();
+      h.attach.banner('attached');
+      h.attach.banner('live');
+      await tester.pump(const Duration(milliseconds: 50));
+      final (from, to, _) = uploads.sent.single;
+      expect(from, notes.path);
+      expect(to, startsWith('/srv/dev/.jeansh/uploads/'));
+      expect(h.writes.single, contains('@.jeansh/uploads/'));
+      await _end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
     testWidgets('a new agent is started with the first message, sent once its '
         'chat is live', (tester) async {
       final h = _Harness();
@@ -2145,9 +2180,13 @@ class _Harness {
     );
   }
 
+  /// The host's files; none, unless a test gives them.
+  FileBrowser? browser;
+
   Widget app() => MaterialApp(
     theme: jeanshTheme(TermulPalette.paper),
     home: AgentWorkspaceView(
+      browser: browser,
       session: session,
       onClose: () {},
       workspaces: ws,
