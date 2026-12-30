@@ -6046,7 +6046,7 @@ touch '${done.path}'
   // ---- #562: allow and retry, and allow always ------------------------------
   // The fake claude's `RUN cmd` asks can_use_tool for Bash with suggestions,
   // runs cmd on an Allow, and once an allow rule for exactly Bash(cmd) was
-  // added by an answer's updatedPermissions, runs it without asking.
+  // added (#1259: at the pick, by the relay), runs it without asking.
   _test(
     'agent mode: a denied call is allowed after all from its row (For this '
     'agent), the call runs, and the same call is not asked about again',
@@ -6072,7 +6072,7 @@ touch '${done.path}'
       );
       expect(await log(), isNot(contains('ran ')), reason: 'nothing ran yet');
       expect(_label('Denied by you'), findsOneWidget);
-      expect(_label('Allow once & retry'), findsOneWidget);
+      expect(_label('Allow once'), findsOneWidget);
       // Retried only once the agent sleeps, as a person who took a while: the
       // ask then comes from a claude started again, and must still show (#1199).
       await adeWait(
@@ -6083,7 +6083,8 @@ touch '${done.path}'
       await _askSettles(tester);
       await tester.tap(_label('Allow always…'));
       await _askSettles(tester);
-      expect(_label('Allow once'), findsNothing);
+      // The row's button alone: the menu does not offer it again.
+      expect(_label('Allow once'), findsOneWidget);
       expect(_label('Always for this project'), findsOneWidget);
       expect(_label('Until it stops\nBash($cmd)'), findsOneWidget);
       await tester.tap(_label('For this agent'));
@@ -6093,11 +6094,14 @@ touch '${done.path}'
         'the retried call to run',
         timeout: const Duration(seconds: 40),
       );
+      // The call went through: the refusal is over, and nothing was asked
+      // (#1259).
       await _until(
         tester,
-        () => _label('Allowed for this agent').evaluate().isNotEmpty,
-        'the retry card, allowed for this agent',
+        () => _label('Blocked, then allowed').evaluate().isNotEmpty,
+        'the refused row to read as over',
       );
+      expect(_label('Allow always…'), findsNothing);
       // The same call again, once the agent has slept again: the claude
       // started for it is given the rule, and no card comes (#1205).
       await _until(
@@ -6118,16 +6122,10 @@ touch '${done.path}'
         timeout: const Duration(seconds: 40),
       );
       expect(find.byType(TuiAskCard), findsNothing);
-      expect(await log(), contains('session Bash($cmd)'));
-      expect(
-        await adeSh('grep -c updatedPermissions $adeState/responses.log'),
-        '1',
-        reason: 'the rule rode on the retry answer, not on the deny',
-      );
       expect(
         await adeSh('grep -c . $adeState/responses.log'),
-        '2',
-        reason: 'one deny and one allow reached claude, none for the second',
+        '1',
+        reason: 'the deny alone: the rule was there before either call',
       );
     },
   );
@@ -12701,7 +12699,7 @@ touch '${done.path}'
         // Selectable, so find.text; the note follows the result that ends the
         // turn.
         await adeWait(tester, find.text('Interrupted'), 'the note');
-        expect(_label('Allow once & retry'), findsNothing);
+        expect(_label('Allow once'), findsNothing);
       }
 
       // The button.

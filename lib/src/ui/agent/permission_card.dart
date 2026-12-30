@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 
+import '../../agent/agent_chat.dart' show Retried, RuleSave;
 import '../../agent/agent_permission_rules.dart';
 import '../../chat/claude_chat.dart';
 import '../../windows/windows.dart';
@@ -13,6 +14,9 @@ import '../tui.dart';
 import 'allow_scope_menu.dart';
 
 const _unsandboxed = 'Runs outside the sandbox (dangerouslyDisableSandbox)';
+const _safety =
+    'Claude Code\'s own safety check refused this, which allowing does not '
+    'change: the agent can send it again in a simpler form.';
 
 /// Whom Enter answers, for a card's hint: see [TuiAskCard.hint].
 enum EnterFor {
@@ -86,6 +90,11 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
 
   /// A click came too soon: the buttons read as not ready.
   bool early = false;
+
+  /// What the last click that did not allow has to say, for a card to show.
+  /// A click too soon says nothing here: its buttons dim, and words would move
+  /// them from under the pointer.
+  String told = '';
 
   /// Whom Enter answers, whether this card is read enough for it, whether it
   /// would answer now (false during the wait or with something over it, null
@@ -336,7 +345,8 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
   }
 
   static Rect? _rect(BuildContext? of) {
-    final box = of?.findRenderObject();
+    // A node keeps its context when its button has left the card.
+    final box = of != null && of.mounted ? of.findRenderObject() : null;
     if (box is! RenderBox || !box.attached || !box.hasSize) return null;
     return box.localToGlobal(Offset.zero) & box.size;
   }
@@ -431,9 +441,15 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
     if (!settled()) return _tooSoon();
     if (!seen) {
       _say('The whole command is open. Allow again to allow it.');
+      _tellCard('Read the whole call, then press again.');
       return openUp();
     }
+    _tellCard('');
     go();
+  }
+
+  void _tellCard(String words) {
+    if (mounted && words != told) setState(() => told = words);
   }
 
   void _say(String words) => unawaited(
@@ -717,7 +733,9 @@ class RefusedRow extends StatefulWidget {
     required this.run,
     required this.rules,
     required this.onRetry,
-    this.retried = false,
+    this.retried,
+    this.allowedLater = false,
+    this.auto = false,
     this.project = 'this project',
     this.asks,
     this.onOpening,
@@ -725,11 +743,19 @@ class RefusedRow extends StatefulWidget {
 
   final ChatToolRun run;
   final List<PermissionRule> rules;
-  final void Function(AllowScope scope) onRetry;
+
+  /// Has the call tried again. False when nothing could be sent.
+  final dynamic Function(AllowScope scope) onRetry;
   final String project;
 
   /// The retry has been asked for: the row does not ask twice.
-  final bool retried;
+  final Retried? retried;
+
+  /// The same call went through later: there is nothing left to allow.
+  final bool allowedLater;
+
+  /// The agent is in Auto mode.
+  final bool auto;
 
   /// See [AskGate.asks].
   final String Function()? asks;
@@ -749,7 +775,38 @@ class _RefusedRowState extends State<RefusedRow> with AskGate<RefusedRow> {
   VoidCallback? get opening => widget.onOpening;
 
   @override
-  void allow() => allowing(() => widget.onRetry(AllowScope.once));
+  void allow() => allowing(() => _retry(AllowScope.once));
+
+  void _retry(AllowScope scope) {
+    // Sent even from a row the list has let go of while its menu was open.
+    if (widget.onRetry(scope) == false) {
+      _tellCard('Not sent: the agent is not connected. Press again.');
+    }
+  }
+
+  static String _answer(Retried r, String project, bool checked) {
+    if (r.rule == RuleSave.saving) return 'Saving the rule…';
+    if (!r.told) {
+      return 'The rule is saved. The agent was not told to try again.';
+    }
+    if (r.rule == RuleSave.unsaved) {
+      return 'Allowed, trying again. The rule was not saved: ${r.why}';
+    }
+    if (r.rule == RuleSave.notLive) {
+      return 'Allowed, trying again. The rule is saved, but the running '
+          'Claude did not take it: it holds from its next start.';
+    }
+    if (r.scope != AllowScope.once && checked) {
+      return 'Allowed, trying again. Auto mode still checks this kind of '
+          'call and may block it again.';
+    }
+    final how = switch (r.scope) {
+      AllowScope.once => 'Allowed once',
+      AllowScope.session => 'Allowed for this agent',
+      AllowScope.project => 'Always allowed in $project',
+    };
+    return '$how, trying again';
+  }
 
   Future<void> _always(BuildContext anchor) async {
     final scope = await picked(
@@ -760,7 +817,7 @@ class _RefusedRowState extends State<RefusedRow> with AskGate<RefusedRow> {
         withOnce: false,
       ),
     );
-    if (scope != null && mounted) widget.onRetry(scope);
+    if (scope != null) _retry(scope);
   }
 
   @override
@@ -770,13 +827,45 @@ class _RefusedRowState extends State<RefusedRow> with AskGate<RefusedRow> {
     final asked = askedOf(run.name, run.input);
     final tool = visibleLine(run.title);
     final all = [asked.runs, asked.notes].where((s) => s.isNotEmpty).join('\n');
+    final retried = widget.retried;
+    // Nothing to press: an Allow does not lift Claude Code's own check.
+    final safety = safetyRefused(run.rawResult ?? run.result ?? '');
+    final offer = retried == null && !safety;
+    // A saved rule whose words never arrived.
+    final untold =
+        retried != null && !retried.told && retried.rule != RuleSave.saving;
+    final once = run.name == 'Bash' ? 'This command' : 'This call';
+    if (widget.allowedLater) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: TuiAskRow(
+          end: TuiAskEnd.allowed,
+          words: 'Blocked, then allowed',
+          detail: all.isEmpty ? tool : '$tool: $all',
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: aimed(
         TuiDeniedRow(
           title: title,
           command: all.isEmpty ? tool : '$tool: $all',
-          warning: asked.unsandboxed ? _unsandboxed : '',
+          warning: [
+            if (asked.unsandboxed) _unsandboxed,
+            if (safety) _safety,
+          ].join('\n'),
+          note: retried == null ? told : '',
+          answer: retried == null
+              ? (offer && widget.rules.isEmpty
+                    ? '$once cannot be allowed for good: a rule would allow '
+                          'more than it.'
+                    : '')
+              : _answer(
+                  retried,
+                  widget.project,
+                  widget.auto && widget.rules.any(autoModeChecks),
+                ),
           reason: visibleText(run.result ?? ''),
           whyLabel: title == 'Denied by you' ? 'Details' : 'Why?',
           open: open,
@@ -784,17 +873,29 @@ class _RefusedRowState extends State<RefusedRow> with AskGate<RefusedRow> {
           onSeen: () => seen = true,
           onRead: () => read = true,
           actions: [
-            TuiButton(
-              label: 'Allow once & retry',
-              unready: early,
-              logName: 'Agent allow retry',
-              variant: TuiButtonVariant.secondary,
-              size: TuiButtonSize.small,
-              focusable: true,
-              focusNode: allowFocus,
-              onPressed: widget.retried ? null : allow,
-            ),
-            if (widget.rules.isNotEmpty)
+            if (untold)
+              TuiButton(
+                label: 'Tell the agent',
+                unready: early,
+                logName: 'Agent allow retry',
+                variant: TuiButtonVariant.secondary,
+                size: TuiButtonSize.small,
+                focusable: true,
+                focusNode: allowFocus,
+                onPressed: allow,
+              ),
+            if (offer)
+              TuiButton(
+                label: 'Allow once',
+                unready: early,
+                logName: 'Agent allow retry',
+                variant: TuiButtonVariant.secondary,
+                size: TuiButtonSize.small,
+                focusable: true,
+                focusNode: allowFocus,
+                onPressed: allow,
+              ),
+            if (offer && widget.rules.isNotEmpty)
               Builder(
                 builder: (anchor) => TuiButton(
                   label: 'Allow always…',
@@ -806,9 +907,7 @@ class _RefusedRowState extends State<RefusedRow> with AskGate<RefusedRow> {
                   size: TuiButtonSize.small,
                   focusable: true,
                   focusNode: moreFocus,
-                  onPressed: widget.retried
-                      ? null
-                      : () => allowing(() => unawaited(_always(anchor))),
+                  onPressed: () => allowing(() => unawaited(_always(anchor))),
                 ),
               ),
           ],

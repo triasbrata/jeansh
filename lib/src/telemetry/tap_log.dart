@@ -16,6 +16,8 @@ void logTap(BuildContext context, String? name, String kind) {
 /// The part of the app the control sits in, by the page above it.
 String tapWhere(BuildContext context) {
   var where = 'app';
+  // A menu outlives a row the list has let go of while it was open.
+  if (!context.mounted) return where;
   context.visitAncestorElements((e) {
     final found = switch (e.widget.runtimeType.toString()) {
       'TerminalPage' => 'terminal',

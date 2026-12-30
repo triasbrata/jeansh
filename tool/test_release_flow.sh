@@ -10,7 +10,8 @@
 #     stand-in for R2 and for tool/release_notes.py, so nothing leaves this
 #     machine;
 #   - release.yml's feed: latest.json from R2 as the builds leave it, Windows'
-#     binary-mode SHA256SUMS included;
+#     binary-mode SHA256SUMS included, and with DESKTOP_TARGETS as it is, 2.0
+#     on macOS only: the others kept under `older` as the last feed had them;
 #   - tag.yml's issue for a failed candidate, and promote closing it, against
 #     a stand-in for gh;
 #   - rc.yml, the 2.0 candidate's: the version off the branch, a tag already
@@ -37,6 +38,12 @@ notes = step('release.yml', 'notes', lambda s: 'release notes' in s.get('name', 
 open(os.path.join(work, 'notes.sh'), 'w').write(notes['run'])
 feed = step('release.yml', 'feed', lambda s: 'latest.json' in s.get('name', ''))
 open(os.path.join(work, 'feed.sh'), 'w').write(feed['run'])
+release = yaml.safe_load(open(os.path.join(flows, 'release.yml')))
+open(os.path.join(work, 'targets'), 'w').write(release['env']['DESKTOP_TARGETS'])
+open(os.path.join(work, 'matrix'), 'w').write(
+    str(release['jobs']['desktop']['strategy']['matrix']))
+version = step('release.yml', 'version', lambda s: s.get('id') == 'v')
+open(os.path.join(work, 'release_version.sh'), 'w').write(version['run'])
 issue = step('tag.yml', 'issue', lambda s: 'run' in s)
 open(os.path.join(work, 'issue.sh'), 'w').write(issue['run'])
 close = step('tag.yml', 'promote', lambda s: 'issue' in s.get('name', ''))
@@ -342,34 +349,49 @@ cat > "$work/feedbin/aws" <<'SH'
 #!/bin/bash
 args=("$@")
 case " $* " in
-  *" s3 cp "*) src=${args[-2]}; cp "$FIXTURES/${src#*/desktop/}" "${args[-1]}" ;;
+  *" s3 cp "*) src=${args[${#args[@]}-2]}; cp "$FIXTURES/${src#*/desktop/}" "${args[${#args[@]}-1]}" ;;
   *" head-object "*)
     for i in "${!args[@]}"; do [ "${args[$i]}" = --key ] && key=${args[$((i+1))]}; done
     [ -f "$FIXTURES/${key#desktop/}" ] || { echo 'An error occurred (404) when calling the HeadObject operation: Not Found' >&2; exit 254; }
-    stat -c %s "$FIXTURES/${key#desktop/}" ;;
+    echo $(($(wc -c < "$FIXTURES/${key#desktop/}"))) ;;
   *) echo "stub aws: unexpected $*" >&2; exit 1 ;;
 esac
 SH
 chmod +x "$work/feedbin/aws"
+# The latest release's latest.json, $BEFORE: the one gh call the step makes.
+cat > "$work/feedbin/gh" <<'SH'
+#!/bin/bash
+[ "$1 $2 $3 $5 $6" = "release download --repo --pattern latest.json" ] ||
+  { echo "stub gh: unexpected $*" >&2; exit 1; }
+[ -f "${BEFORE:-}" ] || { echo 'release not found' >&2; exit 1; }
+while [ "$1" != --dir ]; do shift; done
+mkdir -p "$2" && cp "$BEFORE" "$2/latest.json"
+SH
+chmod +x "$work/feedbin/gh"
 
 # One release in R2 as the release builds leave it: Linux and macOS write
 # SHA256SUMS in text mode, and Windows' Git Bash in binary mode, "<hash> *<name>".
-builds() {
-  export FIXTURES=$work/r2
-  rm -rf "$FIXTURES"; mkdir -p "$FIXTURES"/{linux,windows,macos}
-  printf 'linux'   > "$FIXTURES/linux/Jeansh-$1-linux-x64.tar.gz"
-  printf 'windows!' > "$FIXTURES/windows/Jeansh-$1-windows-x64.zip"
-  printf 'mac zip'  > "$FIXTURES/macos/Jeansh-$1-macos.zip"
-  printf 'mac dmg!!' > "$FIXTURES/macos/Jeansh-$1-macos.dmg"
-  (cd "$FIXTURES/linux"   && sha256sum --text   -- * > SHA256SUMS)
-  (cd "$FIXTURES/windows" && sha256sum --binary -- * > SHA256SUMS)
-  (cd "$FIXTURES/macos"   && sha256sum --text   -- * > SHA256SUMS)
+# put <target> <label> is one target's build, replacing what it had.
+export FIXTURES=$work/r2
+put() {
+  local d=$FIXTURES/$1 mode=--text
+  rm -rf "$d"; mkdir -p "$d"
+  case $1 in
+    linux)   printf 'linux' > "$d/Jeansh-$2-linux-x64.tar.gz" ;;
+    windows) printf 'windows!' > "$d/Jeansh-$2-windows-x64.zip"; mode=--binary ;;
+    macos)   printf 'mac zip' > "$d/Jeansh-$2-macos.zip"
+             printf 'mac dmg!!' > "$d/Jeansh-$2-macos.dmg" ;;
+  esac
+  (cd "$d" && sha256sum $mode -- * > SHA256SUMS)
 }
+builds() { put linux "$1"; put windows "$1"; put macos "$1"; }
 
-# feed <label> -> runs the step for that release; $feed_out is latest.json
+# feed <label> [targets, all three if none] -> runs the step for that release,
+# the latest release's feed being $BEFORE; $feed_out is latest.json
 feed() {
   export RUNNER_TEMP=$work/feedrun; rm -rf "$RUNNER_TEMP"; mkdir -p "$RUNNER_TEMP"
   feed_log=$(PATH=$work/feedbin:$PATH NAME=${1%+*} BUILD=${1#*+} LABEL=$1 \
+    DESKTOP_TARGETS=${2:-linux windows macos} GH_TOKEN=x GITHUB_REPOSITORY=o/r \
     AWS_ACCESS_KEY_ID=x AWS_SECRET_ACCESS_KEY=x R2_ENDPOINT=x R2_BUCKET=b \
     $step_shell "$work/feed.sh" 2>&1); feed_code=$?
   feed_out=$(cat "$RUNNER_TEMP/latest.json" 2>/dev/null)
@@ -380,12 +402,12 @@ feed 1.0.73+77
 want() { # want <target> <file>
   local f=$FIXTURES/$1/$2
   jq -e --arg t "$1" --arg p "desktop/$1/$2" --arg s "$(sha256sum < "$f" | cut -c1-64)" \
-    --argjson z "$(stat -c %s "$f")" \
+    --argjson z "$(($(wc -c < "$f")))" \
     '.platforms[$t] == {path: $p, size: $z, sha256: $s}' <<< "$feed_out" > /dev/null
 }
 if [ $feed_code -eq 0 ] && want linux Jeansh-1.0.73+77-linux-x64.tar.gz &&
    want windows Jeansh-1.0.73+77-windows-x64.zip && want macos Jeansh-1.0.73+77-macos.zip &&
-   jq -e '.version == "1.0.73" and .build == 77' <<< "$feed_out" > /dev/null; then
+   jq -e '.version == "1.0.73" and .build == 77 and (has("older") | not)' <<< "$feed_out" > /dev/null; then
   pass "the feed reads every build, Windows' binary-mode SHA256SUMS too"
 else
   fail "the feed reads every build, Windows' binary-mode SHA256SUMS too" "exit $feed_code: $(tail -n 2 <<< "$feed_log") $feed_out"
@@ -407,6 +429,67 @@ if [ $feed_code -ne 0 ] && grep -q "names Jeansh-1.0.73+77-windows-x64.zip for w
 else
   fail "a build SHA256SUMS names but R2 does not hold is named in the error" "exit $feed_code: $(tail -n 1 <<< "$feed_log")"
 fi
+
+## release.yml's DESKTOP_TARGETS ############################################
+
+# The switch as it is: Wren 2.0 is built for macOS only. Turning a platform on
+# changes this line with it.
+mkdir -p "$work/v" && echo 'version: 2.0.0+200' > "$work/v/pubspec.yaml"
+: > "$work/out"
+log=$(cd "$work/v" && DESKTOP_TARGETS=$(cat "$work/targets") TAG= \
+  GITHUB_OUTPUT=$work/out $step_shell "$work/release_version.sh" 2>&1)
+if grep -qx 'targets=\["macos"\]' "$work/out" &&
+   grep -qF "{'target': '\${{ fromJSON(needs.version.outputs.targets) }}'}" "$work/matrix"; then
+  pass "a release builds macOS only, one desktop job for each of DESKTOP_TARGETS"
+else
+  fail "a release builds macOS only, one desktop job for each of DESKTOP_TARGETS" \
+    "$(cat "$work/out") $(cat "$work/matrix") $log"
+fi
+
+# A dry run of 2.0's feed, after a 1.x release of all three. The file it must
+# write is the one test/update_mac_only_feed_test.dart hands the updater.
+fixture=$root/test/fixtures/update/latest_mac_only.json
+feed_is() { # feed_is <what> <jq filter that must hold of $feed_out>
+  if [ $feed_code -eq 0 ] && jq -e --slurpfile f "$fixture" --slurpfile b "$work/1x.json" \
+       "$2" <<< "$feed_out" > /dev/null; then pass "$1"
+  else fail "$1" "exit $feed_code: $(tail -n 2 <<< "$feed_log") $feed_out"; fi
+}
+feed_fails() { # feed_fails <what> <what the log says>
+  if [ $feed_code -ne 0 ] && grep -q "$2" <<< "$feed_log"; then pass "$1"
+  else fail "$1" "exit $feed_code: $(tail -n 2 <<< "$feed_log") $feed_out"; fi
+}
+builds 1.0.178+182
+feed 1.0.178+182
+echo "$feed_out" > "$work/1x.json"
+put macos 2.0.0+200
+
+BEFORE=$work/1x.json feed 2.0.0+200 macos
+echo "$feed_out" > "$work/2.json"
+feed_is "2.0's feed offers macOS only, and keeps the 1.x builds under older" '. == $f[0]'
+BEFORE=$work/2.json feed 2.0.0+200 macos
+feed_is "released again, the feed is the same" '. == $f[0]'
+
+put windows 2.0.0+200
+BEFORE=$work/2.json feed 2.0.0+200 'macos windows'
+echo "$feed_out" > "$work/2w.json"
+feed_is "a platform turned on is back under platforms, the other stays under older" \
+  '(.platforms | keys) == ["macos", "windows"] and (.platforms.windows.path | contains("2.0.0+200")) and
+   .older == ($f[0].older | del(.platforms.windows))'
+BEFORE=$work/2w.json feed 2.0.0+200 macos
+feed_fails "a platform turned off again is refused rather than kept at another's version" \
+  "no windows build to keep"
+
+put linux 2.0.0+200
+BEFORE=$work/2.json feed 2.0.0+200 'linux windows macos'
+feed_is "with every platform on, the feed is as it was: no older" \
+  '(.platforms | keys) == ["linux", "macos", "windows"] and (has("older") | not)'
+
+builds 1.0.178+182; put macos 2.0.0+200
+BEFORE= feed 2.0.0+200 macos
+feed_fails "no feed to keep the others from stops the release" "could not read the latest release's latest.json"
+rm "$FIXTURES/linux/Jeansh-1.0.178+182-linux-x64.tar.gz"
+BEFORE=$work/1x.json feed 2.0.0+200 macos
+feed_fails "a kept build that is gone from R2 stops the release" "linux build the feed keeps.*is not in R2"
 
 ## tag.yml's issue, and promote closing it ##################################
 

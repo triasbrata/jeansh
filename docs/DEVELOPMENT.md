@@ -1389,19 +1389,20 @@ The repository is public, so GitHub Actions costs nothing.
   - `android` runs `tool/release.sh --publish`, which releases on Closed
     testing. Mobile goes straight to its store, and nowhere else. Run by
     hand it is a `--dry-run` unless its box is unticked.
-  - `desktop` builds Linux (`tools/build_desktop.sh`), Windows (the same
-    zip, built on Windows itself) and macOS (`tools/build_apple.sh`, signed
-    ad-hoc), and keeps each in the private R2 bucket `jeansh-builds`, under
-    `desktop/<linux|windows|macos>/` with its `SHA256SUMS`. Only the latest
-    build is kept: each release replaces the one before, whose files are
-    deleted. A dry run, or a run for `main` as it stands, builds but keeps
+  - `desktop` builds the platforms that `DESKTOP_TARGETS`, at the top of
+    `release.yml`, names, of Linux (`tools/build_desktop.sh`), Windows (the
+    same zip, built on Windows itself) and macOS (`tools/build_apple.sh`,
+    signed ad-hoc), and keeps each in the private R2 bucket `jeansh-builds`,
+    under `desktop/<linux|windows|macos>/` with its `SHA256SUMS`. Only the
+    latest build is kept: each release replaces the one before, whose files
+    are deleted, while a platform it does not build keeps its own. A dry run, or a run for `main` as it stands, builds but keeps
     nothing, so it never replaces a real release. Nothing else keeps a
     build: no Actions artifact, no build on a GitHub release, and the public
     run log names neither the bucket nor an object. Each build has the host
     it will look for its own updates on baked in, from the repository
     variable `JEANSH_UPDATE_HOST`; unset leaves the updater off.
   - `feed` writes `latest.json` and puts it on the tag's GitHub release, the
-    one thing this repository publishes. It reads the three builds back out
+    one thing this repository publishes. It reads the builds back out
     of R2, so the names, sizes and SHA-256s it gives are the objects that are
     really there, and it stops rather than publish a feed whose files are not
     this release's. The feed carries a path under each build's own baked-in
@@ -1409,6 +1410,19 @@ The repository is public, so GitHub Actions costs nothing.
     no binary on the release and it does not say where the builds are served
     from. See *Updating a desktop build* below, and
     `lib/src/update/updater.dart`.
+  - **Wren 2.0 is macOS only for now** (`DESKTOP_TARGETS: macos`). A copy
+    reads one version for every platform, so `feed` puts only the platforms
+    built under `platforms`, and moves the others to `older`, a `version`,
+    `build` and `platforms` of their own, copied from the latest release's
+    `latest.json` and checked against R2. A 1.x copy on Windows or Linux
+    ignores `older`: it is offered nothing, says nothing at start, and a
+    check by hand answers that the release has no build for it. One older
+    than the last 1.x is no longer offered that last 1.x by itself; it is on
+    the website, which reads `older` for its Windows and Linux links. Naming
+    a platform in `DESKTOP_TARGETS` puts it back under `platforms` with the
+    next release. `tool/test_release_flow.sh` runs `feed` this way against
+    stand-ins, and `test/update_mac_only_feed_test.dart` hands the updater
+    the file it writes.
   - `notes`, once both and `feed` succeed, hands the pull requests merged
     into the app since the last release that has notes, with their
     descriptions, to a model through OpenRouter (`tool/release_notes.py`,
@@ -1482,8 +1496,9 @@ The feed and the download are deliberately apart:
 
 - **The feed** is `latest.json`, an asset of the newest GitHub release, read
   from `https://github.com/triasbrata/sshbox/releases/latest/download/latest.json`.
-  It is metadata only — a version, a build number, and for each of linux,
-  windows and macos a path, a size and a SHA-256.
+  It is metadata only — a version, a build number, and for each platform that
+  release built a path, a size and a SHA-256. The platforms it did not build
+  are under `older` (see `feed` above), which the app does not read.
 - **The download** is the path from the feed, under the host baked into the
   build at compile time. So the feed never decides which host a build
   downloads from, and a path that could leave that host (an absolute URL, a
