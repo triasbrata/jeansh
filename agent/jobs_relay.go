@@ -359,7 +359,7 @@ func (s *server) owesLocked() bool {
 			return true
 		}
 	}
-	return s.held != nil || s.limitStateLocked() == "waiting"
+	return s.held != nil || s.limitOwedLocked()
 }
 
 // injectLocked gives claude a message of the relay's own, as a device's is

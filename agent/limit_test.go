@@ -260,10 +260,17 @@ func TestLimitHostSetting(t *testing.T) {
 	}
 	c.refuse(time.Hour)
 	c.is("off")
+	// It stays to see the reset go by, so that the switch cannot start it late.
+	if !c.owesLocked() {
+		t.Error("a sleeping relay would go before the reset")
+	}
 	if c.tick(2 * time.Hour) {
 		t.Error("gone on while off")
 	}
 	// The reset went by while it was off: turning the host on starts nothing.
+	if c.owesLocked() {
+		t.Error("still held after the reset")
+	}
 	cmdLimit([]string{"--default", "on"})
 	c.is("passed")
 	if c.tick(time.Hour) {
@@ -280,6 +287,22 @@ func TestLimitHostSetting(t *testing.T) {
 	c.is("waiting")
 	if c.meta.LimitContinue != "on" {
 		t.Errorf("own %q", c.meta.LimitContinue)
+	}
+}
+
+// A short random wait after the reset: agents of one host do not start together.
+func TestLimitDelayIsRandom(t *testing.T) {
+	t.Setenv("JEANSH_AGENT_LIMIT_DELAY", "")
+	seen := map[time.Duration]bool{}
+	for range 100 {
+		d := limitDelay()
+		if d < 5*time.Second || d >= time.Minute {
+			t.Fatalf("delay %v", d)
+		}
+		seen[d] = true
+	}
+	if len(seen) < 2 {
+		t.Error("always the same")
 	}
 }
 

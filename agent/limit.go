@@ -180,6 +180,13 @@ func (s *server) limitStateLocked() string {
 	return "waiting"
 }
 
+// limitOwedLocked keeps a sleeping relay: it will go on, or it was turned off
+// and the reset it must see go by (passed) has not come.
+func (s *server) limitOwedLocked() bool {
+	return s.limitStateLocked() == "waiting" ||
+		s.limit.Waiting && !s.limit.Passed && s.limit.Due > s.timeNow().UnixMilli()
+}
+
 // limitEventLocked is the state as the devices are told it.
 func (s *server) limitEventLocked(why string) map[string]any {
 	ev := map[string]any{"relay": "limit", "state": "none"}
