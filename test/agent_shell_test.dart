@@ -28,13 +28,15 @@ import 'package:sshbox/src/ui/agent/agent_dialogs.dart';
 import 'package:sshbox/src/ui/agent/agent_launcher.dart' show LaunchNew;
 import 'package:sshbox/src/ui/agent/agent_palette.dart';
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
-import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalDock;
+import 'package:sshbox/src/ui/agent/agent_terminal.dart'
+    show AgentTerminalDock, AgentTerminalView;
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart'
     show AgentTabContext, AgentTabView;
 import 'package:sshbox/src/ui/agent/close_agent.dart';
 import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/phone_tabs.dart';
+import 'package:xterm2/xterm.dart' show TerminalView;
 
 import 'fake_agent_host.dart';
 import 'fake_file_browser.dart';
@@ -1293,10 +1295,10 @@ void main() {
     await _end(tester);
   });
 
-  group('Ctrl+P', () {
+  group('Ctrl+K', () {
     Future<void> palette(WidgetTester tester) async {
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await tester.pumpAndSettle();
     }
@@ -1476,12 +1478,53 @@ void main() {
       await _end(tester);
     });
 
+    testWidgets('Ctrl+P is the app\'s picker, not this view\'s', (
+      tester,
+    ) async {
+      final h = _Harness();
+      await _pump(tester, h);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('palette-field')), findsNothing);
+      await _end(tester);
+    });
+
+    testWidgets(
+      'is left to a focused terminal on Linux, as a shell\'s own key',
+      (tester) async {
+        final typed = <String>[];
+        final output = StreamController<Uint8List>();
+        addTearDown(output.close);
+        final h = _Harness()
+          ..view = (context, t) => AgentTerminalView(
+            name: 'ade_blur_media_1',
+            folder: '/srv/media',
+            open: (command, cols, rows) async => (
+              output: output.stream,
+              write: (Uint8List data) => typed.add(utf8.decode(data)),
+              close: () {},
+            ),
+          );
+        await _pumpCard(tester, h);
+        await tester.tap(find.byType(TerminalView));
+        await tester.pumpAndSettle();
+        typed.clear();
+        await palette(tester);
+        expect(find.byKey(const ValueKey('palette-field')), findsNothing);
+        expect(typed, ['\x0b']);
+        await _end(tester);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.linux),
+    );
+
     testWidgets('Shift or Alt with it is not the chord', (tester) async {
       final h = _Harness();
       await _pump(tester, h);
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
       await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await tester.pumpAndSettle();
@@ -2484,7 +2527,7 @@ void main() {
     ) async {
       Future<void> search() async {
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-        await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
         await tester.pumpAndSettle();
       }

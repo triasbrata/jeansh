@@ -366,11 +366,36 @@ func TestNewerVersion(t *testing.T) {
 	}{
 		{"1.0.165", "1.0.9", true}, {"1.1.0", "1.0.200", true}, {"1.0.165", "1.0.165", false},
 		{"1.0.9", "1.0.165", false}, {"1.0.165", "dev", false}, {"dev", "1.0.165", false}, {"", "1.0.1", false},
+		{"2.0.0-rc.1", "1.0.178", true}, {"1.0.178", "2.0.0-rc.1", false},
+		{"2.0.0-rc.2", "2.0.0-rc.1", true}, {"2.0.0-rc.10", "2.0.0-rc.2", true}, {"2.0.0-rc.2", "2.0.0-rc.10", false},
+		{"2.0.0", "2.0.0-rc.10", true}, {"2.0.0-rc.10", "2.0.0", false}, {"2.0.0-rc.1", "2.0.0-rc.1", false},
+		{"2.0.0-rc.x", "1.0.178", false},
 	} {
 		if got := newerVersion(c.a, c.b); got != c.want {
 			t.Errorf("newerVersion(%q, %q) = %v", c.a, c.b, got)
 		}
 	}
+}
+
+// A release candidate's helper keeps `version` to the X.Y.Z an app from before
+// 2.0 can read, its rc beside it, and a relay of rc.1 still takes up rc.2.
+func TestReleaseCandidateHelper(t *testing.T) {
+	var v struct{ Version, Pre string }
+	out, err := exec.Command(release(t, "2.0.0-rc.1"), "version").Output()
+	if err != nil || json.Unmarshal(out, &v) != nil {
+		t.Fatalf("version: %v %q", err, out)
+	}
+	if v.Version != "2.0.0" || v.Pre != "rc.1" {
+		t.Fatalf("a candidate says version %q pre %q", v.Version, v.Pre)
+	}
+	if got := answeredVersion(out); got != "2.0.0-rc.1" {
+		t.Fatalf("read back as %q", got)
+	}
+
+	r := versionRig(t, "2.0.0-rc.1")
+	r.start("w", "t")
+	r.install("2.0.0-rc.2")
+	waitFor(t, "rc.2", 30*time.Second, func() bool { return r.meta().HelperVersion == "2.0.0-rc.2" })
 }
 
 // TestRealClaudeReload: the genuine Claude Code keeps the conversation across

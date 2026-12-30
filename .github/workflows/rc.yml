@@ -1,0 +1,167 @@
+# A release candidate for the Mac, to try on another machine: a push to a
+# branch rc/X.Y.Z-rc.N builds it. A workflow that is not on main cannot be
+# started by hand, so the branch is the button.
+#
+# Nothing of it reaches the people who run a release: no store, no R2, no
+# latest.json, no website, no release notes. The app is this run's artifact,
+# for 14 days. The one thing published is jeansh-agent, the helper the app
+# puts on a server, on a GitHub prerelease of the candidate's own version that
+# is never "latest": the app downloads the helper of its own version from
+# there. tag.yml and release.yml work from main and know nothing of this.
+# docs/release-candidate.md says how to make one and how to open it.
+name: Release candidate
+
+on:
+  push:
+    branches: ['rc/**']
+
+permissions:
+  contents: read
+
+concurrency: rc-${{ github.ref }}
+
+jobs:
+  # The version, from the branch's name: rc/2.0.0-rc.1 is 2.0.0-rc.1. One
+  # whose tag is there already is a candidate already made.
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      name: ${{ steps.v.outputs.name }}
+    steps:
+      - id: v
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          name=${BRANCH#rc/}
+          number='(0|[1-9][0-9]*)'
+          [[ $BRANCH =~ ^rc/$number\.$number\.$number-rc\.[1-9][0-9]*$ ]] ||
+            { echo "::error::the branch must be rc/X.Y.Z-rc.N, not $BRANCH"; exit 1; }
+          tags=$(git ls-remote --tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "refs/tags/v$name") ||
+            { echo "::error::could not read the tags"; exit 1; }
+          [ -z "$tags" ] ||
+            { echo "::error::v$name is a tag already: push the next rc"; exit 1; }
+          echo "release candidate $name"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+  # The app, standing beside an installed 1.x: its own name, bundle id and
+  # keychain service, so none of 1.x's data is read or changed. No update
+  # host and no crash reporting, so no secret and no `release` environment.
+  mac:
+    needs: version
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/flutter
+        timeout-minutes: 15
+
+      - name: Build Wren RC
+        env:
+          NAME: ${{ needs.version.outputs.name }}
+        run: |
+          id=dev.triasbrata.sshbox.rc
+          config=macos/Runner/Configs/AppInfo.xcconfig
+          sed -i.orig -e 's/^PRODUCT_NAME = .*/PRODUCT_NAME = Wren RC/' \
+            -e "s/^PRODUCT_BUNDLE_IDENTIFIER = .*/PRODUCT_BUNDLE_IDENTIFIER = $id/" "$config"
+          rm "$config.orig"
+          grep -qx 'PRODUCT_NAME = Wren RC' "$config" &&
+            grep -qx "PRODUCT_BUNDLE_IDENTIFIER = $id" "$config" ||
+            { echo "::error::$config did not take the candidate's name and id"; exit 1; }
+
+          # Flutter keeps only the numbers of --build-name on macOS, so the
+          # rc goes to the app in JEANSH_VERSION, and to macOS's About panel
+          # in the plist below.
+          flutter build macos --release \
+            --build-name "${NAME%-rc.*}" --build-number "$GITHUB_RUN_NUMBER" \
+            --dart-define "JEANSH_VERSION=$NAME+$GITHUB_RUN_NUMBER" \
+            --dart-define "MACOS_KEYCHAIN_SERVICE=$id"
+          app="build/macos/Build/Products/Release/Wren RC.app"
+          plutil -replace CFBundleShortVersionString -string "$NAME" "$app/Contents/Info.plist"
+
+          # Signed ad hoc again, the plist having changed.
+          codesign --force --sign - --entitlements macos/Runner/Release.entitlements "$app"
+          codesign --verify --deep --strict "$app"
+          archs=$(lipo -archs "$app/Contents/MacOS/Jeansh")
+          case " $archs " in *" arm64 "*) ;; *) echo "::error::no arm64 in $archs"; exit 1 ;; esac
+          case " $archs " in *" x86_64 "*) ;; *) echo "::error::no Intel in $archs"; exit 1 ;; esac
+
+          mkdir -p dist/rc
+          zip="Wren-RC-$NAME-macos.zip"
+          ditto -c -k --keepParent "$app" "dist/rc/$zip"
+          (cd dist/rc && shasum -a 256 "$zip" > "$zip.sha256")
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Wren-RC-${{ needs.version.outputs.name }}-macos
+          path: dist/rc/
+          if-no-files-found: error
+          retention-days: 14
+
+  # jeansh-agent's six builds, as release.yml's `agent` makes them.
+  agent:
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: agent/go.mod
+      - name: Build jeansh-agent
+        env:
+          JEANSH_AGENT_VERSION: ${{ needs.version.outputs.name }}
+        run: |
+          tools/build_agent.sh
+          mkdir -p dist/agent
+          for d in build/agent/*; do
+            case "$d" in
+              *windows*) cp "$d/jeansh-agent.exe" "dist/agent/jeansh-agent-$(basename "$d").exe" ;;
+              *) cp "$d/jeansh-agent" "dist/agent/jeansh-agent-$(basename "$d")" ;;
+            esac
+          done
+          (cd dist/agent && sha256sum -- jeansh-agent-* > jeansh-agent.SHA256SUMS)
+          [ "$(wc -l < dist/agent/jeansh-agent.SHA256SUMS)" -eq 6 ] ||
+            { echo "::error::expected six jeansh-agent binaries"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jeansh-agent
+          path: dist/agent/
+          if-no-files-found: error
+          retention-days: 1
+
+  # The tag and its prerelease, only once the app and the helpers have built.
+  # The one job that may write.
+  publish:
+    needs: [version, mac, agent]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: jeansh-agent
+          path: dist/agent
+      - name: Put jeansh-agent on the prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ needs.version.outputs.name }}
+        run: |
+          # --latest=false: the app reads latest.json off the latest release,
+          # which must stay the last real one.
+          gh release view "v$NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
+            gh release create "v$NAME" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --prerelease --latest=false --title "Wren $NAME" \
+              --notes "A release candidate to try, not a release. These files are jeansh-agent, which the candidate puts on a server; the app is not here."
+          gh release upload "v$NAME" dist/agent/* --repo "$GITHUB_REPOSITORY" --clobber
+
+          # What is there now, read back, against the sums made at the build.
+          mkdir -p check
+          gh release download "v$NAME" --repo "$GITHUB_REPOSITORY" --dir check
+          cmp dist/agent/jeansh-agent.SHA256SUMS check/jeansh-agent.SHA256SUMS ||
+            { echo "::error::the release's jeansh-agent.SHA256SUMS is not the one built"; exit 1; }
+          (cd check && sha256sum --strict -c jeansh-agent.SHA256SUMS) ||
+            { echo "::error::a file on the release does not match its sum"; exit 1; }

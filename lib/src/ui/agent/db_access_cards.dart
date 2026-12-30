@@ -11,6 +11,7 @@ import '../../db/ai/db_identity.dart';
 import '../../db/safety/safety_gate.dart';
 import '../termul/components.dart';
 import '../termul/termul_theme.dart';
+import 'permission_card.dart' show AskGate, AskGated;
 
 /// One of this device's connections, as these cards draw it.
 class DbCardChoice {
@@ -301,6 +302,7 @@ class DbPickerCard extends StatefulWidget {
     this.already = const [],
     this.phone = false,
     this.confirming,
+    this.asks,
   });
 
   /// Set where [wanted] is a grant this device has only seen in the host's
@@ -324,6 +326,9 @@ class DbPickerCard extends StatefulWidget {
   final void Function(Set<String> fps, bool wholeWorkspace) onAllow;
   final VoidCallback onNotNow;
   final bool phone;
+
+  /// See [AskGate.asks].
+  final String Function()? asks;
 
   @override
   State<DbPickerCard> createState() => _DbPickerCardState();
@@ -351,7 +356,10 @@ class _DbPickerCardState extends State<DbPickerCard> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      AskGated(asks: widget.asks, builder: (gate) => _card(context, gate));
+
+  Widget _card(BuildContext context, AskGate gate) {
     final p = TermulThemeData.of(context).palette;
     final phone = widget.phone;
     final muted = TextStyle(color: p.muted, fontSize: 12, height: 1.4);
@@ -403,12 +411,18 @@ class _DbPickerCardState extends State<DbPickerCard> {
       variant: TuiButtonVariant.secondary,
       onPressed: widget.onNotNow,
     );
-    final allow = TuiButton(
-      label: 'Allow',
-      logName: 'Database allow',
-      onPressed: _ticked.isEmpty
-          ? null
-          : () => widget.onAllow({..._ticked}, confirming ?? _wholeWorkspace),
+    final allow = gate.marked(
+      TuiButton(
+        label: 'Allow',
+        logName: 'Database allow',
+        unready: gate.early,
+        onPressed: _ticked.isEmpty
+            ? null
+            : () => gate.allowing(
+                () =>
+                    widget.onAllow({..._ticked}, confirming ?? _wholeWorkspace),
+              ),
+      ),
     );
     return Container(
       key: const ValueKey('db-picker'),
@@ -714,10 +728,14 @@ class DbDiffersCard extends StatelessWidget {
     required this.onAllow,
     required this.onNotNow,
     this.phone = false,
+    this.asks,
   });
 
   final bool phone;
   final String workspace;
+
+  /// See [AskGate.asks].
+  final String Function()? asks;
 
   /// The host the workspace's list is saved on.
   final String host;
@@ -727,7 +745,10 @@ class DbDiffersCard extends StatelessWidget {
   final VoidCallback onNotNow;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      AskGated(asks: asks, builder: (gate) => _card(context, gate));
+
+  Widget _card(BuildContext context, AskGate gate) {
     final p = TermulThemeData.of(context).palette;
     final fields = [
       ('Host', granted.host, here.host),
@@ -770,11 +791,14 @@ class DbDiffersCard extends StatelessWidget {
       centered: phone,
       onPressed: onNotNow,
     );
-    final allow = TuiButton(
-      label: 'Allow this one',
-      logName: 'Database allow this one',
-      centered: phone,
-      onPressed: onAllow,
+    final allow = gate.marked(
+      TuiButton(
+        label: 'Allow this one',
+        logName: 'Database allow this one',
+        centered: phone,
+        unready: gate.early,
+        onPressed: () => gate.allowing(onAllow),
+      ),
     );
     return Container(
       padding: const EdgeInsets.all(14),

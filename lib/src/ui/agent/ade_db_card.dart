@@ -179,6 +179,7 @@ class AdeDbCard extends StatelessWidget {
     required this.workspace,
     required this.tab,
     this.onOpen,
+    this.asks,
   });
 
   final ChatDbRequest entry;
@@ -189,6 +190,9 @@ class AdeDbCard extends StatelessWidget {
   final String workspace;
   final String tab;
   final OpenInDatabase? onOpen;
+
+  /// What else is waiting in the conversation, as a card's Allow waits for.
+  final String Function()? asks;
 
   @override
   Widget build(BuildContext context) {
@@ -243,6 +247,7 @@ class AdeDbCard extends StatelessWidget {
         result: ask.result,
         error: ask.error,
         outcome: ask.outcome,
+        asks: asks,
         onAllow: () {
           bridge.active();
           bridge.allow(ask.id);
@@ -289,6 +294,7 @@ class AdeDbCard extends StatelessWidget {
         onAllow: () => databases.pick(pick.id, {here.fp!}, whole: false),
         onNotNow: () => bridge.deny(pick.id),
         phone: phone,
+        asks: asks,
       );
     }
     return DbPickerCard(
@@ -300,6 +306,7 @@ class AdeDbCard extends StatelessWidget {
       choices: dbChoices(databases),
       wanted: pick.wanted,
       confirming: pick.confirming,
+      asks: asks,
       onAllow: (fps, whole) {
         bridge.active();
         databases.pick(pick.id, fps, whole: whole);

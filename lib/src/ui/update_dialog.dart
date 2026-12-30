@@ -93,10 +93,12 @@ class _UpdateTileState extends State<UpdateTile> {
           ],
         ),
         note(
-          enabled
-              ? 'This is $appName ${_updater.version}. $appName also looks once '
-                    'a day while it runs.'
-              : _noUpdates,
+          [
+            // A release candidate takes no updates and still says which it is.
+            if (_updater.version.isNotEmpty)
+              'This is $appName ${_updater.version}.',
+            enabled ? '$appName also looks once a day while it runs.' : _noUpdates,
+          ].join(' '),
         ),
       ],
     );

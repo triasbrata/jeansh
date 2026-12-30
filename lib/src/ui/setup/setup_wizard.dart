@@ -655,7 +655,7 @@ class _SetupWizardState extends State<SetupWizard> {
     return [
       for (final (letter, what) in const [
         ('T', 'Start an agent'),
-        ('P', 'Jump to anything'),
+        ('K', 'Jump to anything'),
         ('O', 'Switch machine or workspace'),
       ]) ...[
         TuiKeyHint.row(keys: mac ? '⌘$letter' : 'Ctrl+$letter', label: what),

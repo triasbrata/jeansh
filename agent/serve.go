@@ -1527,6 +1527,11 @@ func (s *server) handleInput(c *client, line []byte) {
 	case "jeansh_restore_cancel":
 		s.cancelRestore(p.Item)
 		return
+	default:
+		// Claude gets only what this switch names: these five types are all
+		// that any version of the app sends.
+		s.sendTo(c, map[string]any{"relay": "rejected", "request_id": p.RequestID, "reason": "this line type is not forwarded"})
+		return
 	}
 	s.mu.Lock()
 	running := s.state == "running"
