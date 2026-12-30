@@ -71,6 +71,27 @@ void main() {
     expect(git.readError, isNull);
   });
 
+  testWidgets('a host that says no more is not waited for', (tester) async {
+    var hungUp = 0;
+    final said = StreamController<String>(onCancel: () => hungUp++);
+    final repos = GitRepos(run: (_) => said.stream, start: '/w');
+    addTearDown(repos.dispose);
+    unawaited(repos.discover());
+
+    // Counted from the last line, so one still talking is waited for.
+    await tester.pump(const Duration(seconds: 8));
+    said.add('/w/app');
+    await tester.pump(const Duration(seconds: 8));
+    expect(repos.loading, isTrue);
+
+    await tester.pump(const Duration(seconds: 3));
+
+    expect(repos.loading, isFalse);
+    expect(repos.cut, isTrue);
+    expect(repos.repos.map((repo) => repo.root), ['/w/app']);
+    expect(hungUp, 1);
+  });
+
   test('a search stopped as it ends says nothing', () async {
     late final GitRepos repos;
     repos = GitRepos(

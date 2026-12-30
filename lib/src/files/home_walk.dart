@@ -34,49 +34,68 @@ const _guarded = [
 /// `sh` for before a `find` that starts at [root], a sh word such as `.` or
 /// `"$1"`: it sets `"$@"` to the tests that find prunes,
 /// `\( "$@" \) -prune -o …`, and `away` where [root] is the home or above it.
-/// `b` is [root] written as a `-path` pattern.
+/// `mac` is set where the guarded folders are among them. `b` is [root]
+/// written as a `-path` pattern.
+///
+/// With [rg], `"$@"` is the `-g '!…'` globs that keep ripgrep, run in [root],
+/// out of the same folders, and empty elsewhere.
 ///
 /// The caller's own arguments are gone after it.
-String homePrune(String root) {
-  // What a -path pattern would read as more than itself.
-  const literal = r"sed 's/[][*?\\]/\\&/g'";
-  final caches = [for (final name in _caches) '-o -name $name'].join(' ');
+String homePrune(String root, {bool rg = false}) {
+  // What a pattern would read as more than itself. The backslash is made by
+  // printf: fish, as a host's login shell, reads two of them as one even in
+  // single quotes.
+  const literal = r'sed "s/[][*?{}$B$B]/$B$B&/g"';
+  String skip(String name) => rg ? "-g '!$name'" : '-o -name $name';
+  String at(String path) => rg ? '-g "!\$p$path"' : '-o -path "\$p$path"';
+  final caches = [for (final name in _caches) skip(name)].join(' ');
   final guarded = [for (final name in _guarded) "'$name'"].join(' ');
-  // Matches no file, so that "$@" is never empty.
-  return 'set -- -path /dev/null/x; away=; '
+  return
+  // For find, a test that matches no file, so that "$@" is never empty.
+  '${rg ? 'set --' : 'set -- -path /dev/null/x'}; away=; mac=; '
+      r'B=$(printf "\134"); '
       'b=$root; b=\${b%/}; b=\$(printf %s "\$b" | $literal); '
-      r'h=$(CDPATH= cd -- "$HOME" 2>/dev/null && pwd -P); '
-      's=\$(CDPATH= cd -- $root 2>/dev/null && pwd -P); '
+      // The names the disk has, whatever letter case or link [root] and
+      // HOME are written with: the shell's own pwd keeps what was typed.
+      r'h=$(CDPATH= cd -- "$HOME" 2>/dev/null && env pwd -P); '
+      's=\$(CDPATH= cd -- $root 2>/dev/null && env pwd -P); '
       r'if [ -n "$h" ] && [ -n "$s" ]; then case "$h/" in "${s%/}/"*) away=1; '
       r'r=${h#"${s%/}"}; '
-      'p=\$b\$(printf %s "\$r" | $literal); '
-      'set -- "\$@" $caches -o -path "\$p/go/pkg"; '
-      r'if [ "$(uname -s)" = Darwin ]; then '
-      'for n in $guarded; do set -- "\$@" -o -path "\$p/\$n"; done; '
+      'p=${rg ? '' : r'$b'}\$(printf %s "\$r" | $literal); '
+      'set -- "\$@" $caches ${at('/go/pkg')}; '
+      r'if [ "$(uname -s)" = Darwin ]; then mac=1; '
+      'for n in $guarded; do set -- "\$@" ${at(r'/$n')}; done; '
       // Network and cloud volumes, reached only from the very top.
-      r'[ "$s" != / ] || set -- "$@" -o -path "$b/Volumes" '
-      r'-o -path "$b/System/Volumes"; '
+      '[ "\$s" != / ] || set -- "\$@" '
+      '${rg ? "-g '!/Volumes' -g '!/System/Volumes'" : r'-o -path "$b/Volumes" -o -path "$b/System/Volumes"'}; '
       'fi ;; esac; fi; ';
 }
 
 /// The line a walk ended by [endWith] sends.
 const walkCut = 'JCUT';
 
-/// `sh` for after a `find … &`: it waits for it, and ends it after [seconds],
-/// which [walkCut] then says, or once the script's stdin ends, which is what a
-/// closed channel, a dropped connection and a quit app give it. The script
-/// must have kept its stdin as fd 3, `exec 3<&0`. Nothing is left running.
+/// The line of a walk that stayed out of the guarded folders.
+const walkSkipped = 'JSKIP';
+
+/// What is said of such a walk that found nothing.
+const skippedNote = 'Documents, Desktop and similar folders were not searched.';
+
+/// `sh` for after a walk started with `&`: it waits for it, and ends it once
+/// the script's stdin ends, which is what a closed channel, a dropped
+/// connection and a quit app give it. With [seconds] it also ends it then,
+/// which [walkCut] says. `$e` is the walk's status. The script must have kept
+/// its stdin as fd 3, `exec 3<&0`. Nothing is left running.
 ///
 /// No `timeout`, which macOS has none of.
-String endWith(int seconds) {
+String endWith({int? seconds}) {
   // Ended itself, a watcher ends what it waits on.
   const own = r'''c=; trap '[ -z "$c" ] || kill $c 2>/dev/null; exit' TERM; ''';
+  final limit = seconds != null;
   return 'f=\$!; '
-      '( $own sleep $seconds & c=\$!; wait \$c && kill -9 \$f ) '
-      '>/dev/null 2>&1 & t=\$!; '
-      '( $own cat <&3 & c=\$!; wait \$c; kill -9 \$f; kill \$t ) '
+      '${limit ? '( $own sleep $seconds & c=\$!; wait \$c && kill -9 \$f ) >/dev/null 2>&1 & t=\$!; ' : ''}'
+      '( $own cat <&3 & c=\$!; wait \$c; kill -9 \$f${limit ? '; kill \$t' : ''} ) '
       '>/dev/null 2>&1 & k=\$!; '
-      r'wait $f 2>/dev/null; e=$?; kill $t $k 2>/dev/null; '
+      'wait \$f 2>/dev/null; e=\$?; kill ${limit ? r'$t ' : ''}\$k 2>/dev/null; '
       // Above 128 is a signal: the walk did not come to its own end.
-      '[ \$e -le 128 ] || echo $walkCut; ';
+      '${limit ? '[ \$e -le 128 ] || echo $walkCut; ' : ''}';
 }

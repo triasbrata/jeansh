@@ -1242,6 +1242,73 @@ void main() {
     await _end(tester, rig);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+  testWidgets('a folder picked with nothing in it is the one named and '
+      'acted on, and leads back', (tester) async {
+    final rig = await _open(
+      tester,
+      before: (host) {
+        host.write('api/sub/readme', 'hello\n');
+        host.workspace();
+      },
+    );
+    final picked = rig.host.path('api/sub');
+
+    await _tap(tester, _named('Pick a folder'));
+    await _tap(tester, find.text('▸ sub'));
+    await _tap(tester, find.bySemanticsLabel('Use this folder'));
+    await _settle(tester);
+    expect(_in('$picked is not under version control.'), findsOneWidget);
+    expect(_in('svc is not under version control.'), findsNothing);
+    expect(_named('Pick a folder'), findsOneWidget);
+
+    await _tap(tester, _named('Back to svc'));
+    await _settle(tester);
+    expect(_in('svc is not under version control.'), findsOneWidget);
+    expect(_named('Back to svc'), findsNothing);
+
+    await _tap(tester, _named('Pick a folder'));
+    await _tap(tester, find.text('▸ sub'));
+    await _tap(tester, find.bySemanticsLabel('Use this folder'));
+    await _settle(tester);
+    await _tap(tester, _named('Initialize'));
+    await _settle(tester);
+    expect(Directory('$picked/.git').existsSync(), isTrue);
+    expect(Directory(rig.host.path('api/.git')).existsSync(), isFalse);
+    // With a repository there, which folder it is and the way back stay.
+    expect(_in('Looking in $picked'), findsOneWidget);
+    await _tap(tester, _named('Back to svc'));
+    await _settle(tester);
+    // The project's own search finds it too now, as one inside its folder.
+    expect(_in('Looking in $picked'), findsNothing);
+    expect(_named('Back to svc'), findsNothing);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a Mac\'s home with nothing found says what was not searched', (
+    tester,
+  ) async {
+    final rig = await _open(
+      tester,
+      before: (host) {
+        host.write('bin/uname', '#!/bin/sh\necho Darwin\n');
+        Process.runSync('chmod', ['+x', host.path('bin/uname')]);
+        host.env['PATH'] =
+            '${host.path('bin')}:${Platform.environment['PATH']}';
+        host.workspace(folder: host.sandbox.path);
+      },
+    );
+
+    expect(
+      _in(
+        'svc is not under version control. Documents, Desktop and similar '
+        'folders were not searched.',
+      ),
+      findsOneWidget,
+    );
+    expect(_named('Pick a folder'), findsOneWidget);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   testWidgets('a folder holding several repositories picks between them', (
     tester,
   ) async {

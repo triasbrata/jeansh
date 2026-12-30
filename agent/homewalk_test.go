@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -46,6 +45,25 @@ func TestAWalkOfTheHomeKeepsOut(t *testing.T) {
 	if got := walk(me, "linux"); !slices.Equal(got, linux) {
 		t.Errorf("linux: %q", got)
 	}
+	// The home by another name is the home all the same: a link to it, and
+	// on a Mac another letter case.
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(me, link); err != nil {
+		t.Skip(err)
+	}
+	t.Setenv("HOME", link)
+	t.Setenv("USERPROFILE", link)
+	if got := walk(me, "darwin"); !slices.Equal(got, mac) {
+		t.Errorf("home a link: %q", got)
+	}
+	upper := filepath.Join(filepath.Dir(me), "ME")
+	if _, err := os.Stat(upper); err == nil {
+		if !homePrune(upper, "darwin")(filepath.Join(upper, "Documents")) {
+			t.Error("another letter case: Documents is walked")
+		}
+	}
+	t.Setenv("HOME", me)
+	t.Setenv("USERPROFILE", me)
 	// A folder opened is walked whole, also a guarded one.
 	for _, f := range []string{"Documents", "code"} {
 		want := []string{f}
@@ -72,8 +90,9 @@ func TestFilesOfTheHomeLeaveTheCachesOut(t *testing.T) {
 	r := newRig(t)
 	put(t, filepath.Join(r.home, ".cargo", "registry", "a.txt"))
 	put(t, filepath.Join(r.home, "code", "b.txt"))
+	// run trims what was printed, its last newline too.
 	out, code := r.run(nil, "files", "--cwd", r.home)
-	if code != 0 || !strings.Contains(out, "code/b.txt\n") || strings.Contains(out, "a.txt") {
+	if code != 0 || out != "code/\ncode/b.txt" {
 		t.Errorf("files %d %q", code, out)
 	}
 }

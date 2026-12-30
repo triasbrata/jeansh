@@ -8,7 +8,6 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 // Caches and package stores, at any depth below the home.
@@ -23,23 +22,40 @@ var macGuarded = []string{
 	"Box", "Box Sync", "iCloud Drive*", "Creative Cloud Files*",
 }
 
+// homeUnder says where the home is under root, "." where they are one folder.
+// The folders are asked which they are rather than their names compared, a Mac
+// taking a name in any letter case.
+func homeUnder(root string) (string, bool) {
+	top, err := os.Stat(root)
+	if err != nil {
+		return "", false
+	}
+	dir, err := filepath.EvalSymlinks(home())
+	if err != nil {
+		return "", false
+	}
+	rel := "."
+	for {
+		if info, err := os.Stat(dir); err == nil && os.SameFile(top, info) {
+			return rel, true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", false
+		}
+		rel, dir = filepath.Join(filepath.Base(dir), rel), parent
+	}
+}
+
 // homePrune answers whether a walk of root stays out of the folder at path,
 // a path under root as filepath.WalkDir says it.
 func homePrune(root, goos string) func(path string) bool {
 	none := func(string) bool { return false }
-	real, err := filepath.EvalSymlinks(root)
-	if err != nil {
+	rel, ok := homeUnder(root)
+	if !ok {
 		return none
 	}
-	me, err := filepath.EvalSymlinks(home())
-	if err != nil {
-		return none
-	}
-	// The home as the walk will say it, where root is it or above it.
-	rel, err := filepath.Rel(real, me)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
-		return none
-	}
+	// The home as the walk will say it.
 	mine := filepath.Join(root, rel)
 	return func(path string) bool {
 		name := filepath.Base(path)

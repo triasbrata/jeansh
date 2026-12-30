@@ -87,6 +87,10 @@ class _GitPageState extends State<GitPage> {
       // history are not its, so none of them stays on screen while its own
       // are read — a header naming the old branch offered to switch from it.
       if (root != _loaded) {
+        // What was read is gone, so the same repository found again is read
+        // again.
+        _loaded = null;
+        _error = null;
         _status = const [];
         _log = const [];
         _branch = '';
@@ -136,23 +140,49 @@ class _GitPageState extends State<GitPage> {
     }
   }
 
-  /// Says the search did not finish, above what it did find.
-  Widget _cutNotice(ThemeData theme) => Padding(
+  /// Back from a folder picked. Its name is not for the log.
+  String get _backLabel => _repos.own == GitRepos.loginHome
+      ? 'Back to home folder'
+      : 'Back to ${RemotePath.basename(_repos.own)}';
+
+  Widget _way(String label, String logName, VoidCallback onPressed) =>
+      TuiButton(
+        label: label,
+        logName: logName,
+        variant: TuiButtonVariant.secondary,
+        onPressed: onPressed,
+      );
+
+  Widget _pickButton() =>
+      _way('Pick a folder', 'Pick a folder', () => unawaited(_pickFolder()));
+
+  Widget _backButton() => _way(
+    _backLabel,
+    'Git back to own folder',
+    () => unawaited(_repos.lookIn(_repos.own)),
+  );
+
+  /// A line above what was found, with what to do about it.
+  Widget _notice(ThemeData theme, String text, Widget action) => Padding(
     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
     child: Row(
       children: [
-        Expanded(
-          child: Text(GitRepos.cutShort, style: theme.textTheme.bodySmall),
-        ),
+        Expanded(child: Text(text, style: theme.textTheme.bodySmall)),
         const SizedBox(width: 8),
-        TuiButton(
-          label: 'Pick a folder',
-          logName: 'Pick a folder',
-          variant: TuiButtonVariant.secondary,
-          onPressed: () => unawaited(_pickFolder()),
-        ),
+        action,
       ],
     ),
+  );
+
+  /// What stands in place of a repository: the folder really searched, another
+  /// to pick, and the way back.
+  Widget _nothing(String? problem) => _Message(
+    text: problem ?? 'Looking for repositories…',
+    onRetry: () => unawaited(_discover()),
+    actions: [
+      if (!_repos.loading && problem != null) _pickButton(),
+      if (_repos.picked) _backButton(),
+    ],
   );
 
   /// Reads the status, the branch and the history of the repository now
@@ -355,7 +385,11 @@ class _GitPageState extends State<GitPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _header(theme, repo),
-            if (_repos.cut) _cutNotice(theme),
+            // With nothing found the message below says it all.
+            if (repo != null && _repos.picked)
+              _notice(theme, 'Looking in ${_repos.start}', _backButton()),
+            if (repo != null && _repos.cut)
+              _notice(theme, GitRepos.cutShort, _pickButton()),
             // termul's tabs; both kept built, as a tab bar's pages are.
             TuiTabs(
               tabs: const ['Changes', 'History'],
@@ -474,11 +508,9 @@ class _GitPageState extends State<GitPage> {
     required List<GitStatusEntry> unstaged,
   }) {
     final problem = _error ?? _repos.problem;
-    if (repo == null || problem != null) {
-      return _Message(
-        text: problem ?? 'Looking for repositories…',
-        onRetry: () => unawaited(_discover()),
-      );
+    if (repo == null) return _nothing(problem);
+    if (problem != null) {
+      return _Message(text: problem, onRetry: () => unawaited(_discover()));
     }
 
     return Column(
@@ -568,7 +600,7 @@ class _GitPageState extends State<GitPage> {
   }
 
   Widget _history(ThemeData theme, GitRepo? repo) {
-    if (repo == null) return const _Message(text: 'No repository');
+    if (repo == null) return _nothing(_repos.problem ?? 'No repository');
     final viewing = _branches.where((b) => b.ref == _viewing).firstOrNull;
     return Column(
       children: [
@@ -764,10 +796,13 @@ class _FileRow extends StatelessWidget {
 /// Whatever there is to say when there is no list to draw: nothing changed,
 /// no repository, or why the search failed, with a way to try again.
 class _Message extends StatelessWidget {
-  const _Message({required this.text, this.onRetry});
+  const _Message({required this.text, this.onRetry, this.actions = const []});
 
   final String text;
   final VoidCallback? onRetry;
+
+  /// Buttons after Try again.
+  final List<Widget> actions;
 
   @override
   Widget build(BuildContext context) {
@@ -787,12 +822,20 @@ class _Message extends StatelessWidget {
             ),
             if (onRetry != null) ...[
               const SizedBox(height: 12),
-              TuiButton(
-                label: 'Try again',
-                logName: 'Try again',
-                prefix: '↻',
-                variant: TuiButtonVariant.secondary,
-                onPressed: onRetry,
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  TuiButton(
+                    label: 'Try again',
+                    logName: 'Try again',
+                    prefix: '↻',
+                    variant: TuiButtonVariant.secondary,
+                    onPressed: onRetry,
+                  ),
+                  ...actions,
+                ],
               ),
             ],
           ],

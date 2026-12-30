@@ -78,19 +78,21 @@ String projectSearchCommand(
     'elif can $grep; then by=grep; '
     'elif can grep -niIF -e "\$Q" && $findProbe; then by=find; '
     'else exit 2; fi; '
-    // A walk from the home is `find`'s: it alone keeps out of what that
-    // walk may not enter.
-    '${homePrune('.')}'
+    // Out of what a walk from the home may not enter: ripgrep by globs,
+    // and otherwise `find`, which grep's own walk cannot.
+    'if [ \$by = rg ]; then ${homePrune('.', rg: true)}'
+    // Globs rg would not take are not "nothing matches".
+    '[ -z "\$away" ] || can $rg "\$@" || exit 2; '
+    'else ${homePrune('.')}'
     'if [ -n "\$away" ]; then '
-    'can grep -niIF -e "\$Q" && $findProbe || exit 2; by=find; fi; '
+    'can grep -niIF -e "\$Q" && $findProbe || exit 2; by=find; fi; fi; '
     // fd 3 is that stdin: a background job's own fd 0 is /dev/null.
     'exec 3<&0; { case \$by in '
-    'rg) $rg . 2>/dev/null & ;; '
+    'rg) $rg "\$@" . 2>/dev/null & ;; '
     'grep) $grep . 2>/dev/null & ;; '
     '*) ${findGrep('.', '-niIF', projectSkip, prune: true)} 2>/dev/null & ;; '
     'esac; '
-    r's=$!; ( cat <&3; kill $s ) >/dev/null 2>&1 & w=$!; '
-    r'wait $s; e=$?; kill $w 2>/dev/null; '
+    '${endWith()}'
     // 126 and up: not runnable, not found or killed. 2 is also one file
     // nobody may read, so it is no sign of a failed search.
     '[ \$e -lt 126 ] || echo $_failed; } '

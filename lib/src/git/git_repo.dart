@@ -756,11 +756,16 @@ class GitRepos extends ChangeNotifier {
     required this.run,
     required this.start,
     this.seconds = searchSeconds,
-  });
+  }) : own = start;
 
   /// The most the search below [start] takes: see [cut].
   static const searchSeconds = 5;
   final int seconds;
+
+  /// How long past [seconds] the app waits for a host that says nothing
+  /// more: a `find` stuck in the disk or the network cannot be killed, and
+  /// its script does not end.
+  static const _grace = 5;
 
   /// What is said of a search that [seconds] ended.
   static const cutShort = 'The search for repositories was cut short.';
@@ -771,6 +776,11 @@ class GitRepos extends ChangeNotifier {
   /// Where the search begins: the host's file tree root, else [loginHome], or
   /// the folder [lookIn] was last given.
   String start;
+
+  /// Where it began, to go back to from a folder picked.
+  final String own;
+
+  bool get picked => start != own;
 
   /// The login home, for a host with no file tree root of its own.
   ///
@@ -810,8 +820,13 @@ class GitRepos extends ChangeNotifier {
   bool _cut = false;
   bool get cut => _cut;
 
-  /// The search under way, and what its waiter waits on.
-  (StreamSubscription<String>, Completer<void>)? _search;
+  /// The last search stayed out of the folders macOS guards.
+  bool _skipped = false;
+  bool get skipped => _skipped;
+
+  /// The search under way, what its waiter waits on, and what ends the wait
+  /// for a host gone silent.
+  (StreamSubscription<String>, Completer<void>, Timer)? _search;
 
   /// Counts the searches, so that one stopped says nothing.
   int _generation = 0;
@@ -842,6 +857,7 @@ class GitRepos extends ChangeNotifier {
     _search = null;
     _generation++;
     _loading = false;
+    search.$3.cancel();
     unawaited(search.$1.cancel());
     // Done already, where the answer is in and not yet listed.
     if (!search.$2.isCompleted) search.$2.complete();
@@ -859,6 +875,8 @@ class GitRepos extends ChangeNotifier {
     _repos = const [];
     _selected = null;
     _checkout = null;
+    _cut = false;
+    _skipped = false;
     return discover();
   }
 
@@ -890,12 +908,13 @@ class GitRepos extends ChangeNotifier {
           _repos.firstOrNull;
       if (_repos.isEmpty) {
         final where = start == loginHome ? 'your home folder' : start;
-        _problem = _cut
+        final said = _cut
             ? 'The search under $where was cut short before it found a '
                   'repository.'
             : start == loginHome
             ? 'No git repository in your home folder on this host.'
             : 'No git repository under $start.';
+        _problem = _skipped ? '$said $skippedNote' : said;
       }
     } on GitException catch (error) {
       if (generation != _generation) return;
@@ -940,15 +959,19 @@ class GitRepos extends ChangeNotifier {
     // No -mindepth, which would keep find from pruning the folders at depth 1:
     // the start's own .git is left out by name. And dirname per root, not
     // -print, whose buffer would be lost with a find that is ended.
+    // find does not follow a folder that is itself a link, which a home may
+    // be: the search starts where the link leads, as git names what is there.
     final script =
         'exec 3<&0; w=$quoted; '
+        '[ ! -L "\$w" ] || w=\$(cd "\$w" 2>/dev/null && env pwd -P); '
         'printf "top %s\\n" "\$(cd "\$w" 2>/dev/null && '
         '$ownGit rev-parse --show-toplevel 2>/dev/null)"; '
         '${homePrune(r'"$w"')}'
+        '[ -z "\$mac" ] || echo $walkSkipped; '
         '{ cd "\$w" && $ownGit rev-parse --show-toplevel; '
         r'find "$w" -maxdepth 3 \( "$@" \) -prune -o -name .git -prune '
         r'! -path "$b/.git" -exec dirname {} \; & '
-        '${endWith(seconds)}'
+        '${endWith(seconds: seconds)}'
         '} 2>/dev/null | '
         r'while IFS= read -r root; do printf "%s\n" "$root"; '
         '$ownGit -C "\$root" worktree list --porcelain </dev/null 2>/dev/null; '
@@ -981,9 +1004,12 @@ class GitRepos extends ChangeNotifier {
 
     String? checkout;
     var cut = false;
+    var skipped = false;
     void read(String line) {
       if (line == walkCut) {
         cut = true;
+      } else if (line == walkSkipped) {
+        skipped = true;
       } else if (line.startsWith('top /')) {
         checkout = line.substring('top '.length);
       } else if (line.startsWith('/')) {
@@ -1003,19 +1029,37 @@ class GitRepos extends ChangeNotifier {
 
     // Listened to by hand, so that [stop] can hang it up.
     final done = Completer<void>();
-    _search = (
-      run(command).listen(
-        read,
-        onError: done.completeError,
-        onDone: done.complete,
-        cancelOnError: true,
-      ),
-      done,
+    late final StreamSubscription<String> said;
+    // Counted from the last line, so that a slow host that is still talking is
+    // waited for.
+    Timer deadline() => Timer(Duration(seconds: seconds + _grace), () {
+      cut = true;
+      unawaited(said.cancel());
+      done.complete();
+    });
+    said = run(command).listen(
+      (line) {
+        if (_search case (final s, final d, final timer) when s == said) {
+          timer.cancel();
+          _search = (s, d, deadline());
+        }
+        read(line);
+      },
+      onError: done.completeError,
+      onDone: done.complete,
+      cancelOnError: true,
     );
-    await done.future;
+    _search = (said, done, deadline());
+    try {
+      await done.future;
+    } finally {
+      // [stop] has ended its own, and a search after it has another.
+      if (_search case (final s, _, final timer) when s == said) timer.cancel();
+    }
     end();
     _checkout = checkout;
     _cut = cut;
+    _skipped = skipped;
 
     final sorted = roots.keys.toList()..sort();
     return [

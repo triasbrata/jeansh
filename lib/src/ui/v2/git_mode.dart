@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../files/file_browser.dart' show RemotePath;
+import '../../files/home_walk.dart' show skippedNote;
 import '../../git/git_diff.dart';
 import '../../git/git_repo.dart';
 import '../../telemetry/tap_log.dart';
@@ -65,6 +66,20 @@ class _Section {
   bool get picked => projects.any((p) => p.picked);
 
   String get name => first.title ?? RemotePath.basename(git.folder);
+
+  /// What the header calls what is looked at: a folder picked is not the
+  /// project, whose name would be wrong over it.
+  String header({required bool ofRepo}) => ofRepo || git.picked
+      ? git.repo?.name ?? (git.picked ? RemotePath.basename(git.folder) : name)
+      : name;
+
+  /// The projects looking in a folder the person picked, one a controller:
+  /// that folder may be in another project's checkout, and they then share
+  /// this section.
+  Iterable<GitProject> get away => {
+    for (final p in projects)
+      if (p.controller.picked) p.controller: p,
+  }.values;
 }
 
 /// The sidebar's Git mode, the one place to commit: for each repository of
@@ -273,7 +288,10 @@ class _GitModeState extends State<GitMode> {
   /// A section of several: its header, then what is under it when open.
   List<Widget> _folding(_Section section) {
     final git = section.git;
-    final open = widget.view.isOpen(section.key) ?? section.picked;
+    // One just sent to another folder is open, whatever its checkout is now.
+    final open =
+        widget.view.isOpen(section.key) ??
+        (section.picked || section.away.isNotEmpty);
     // Named for its repository where one stands for several projects, or a
     // folder holds several.
     final ofRepo = section.projects.length > 1 || git.repos.length > 1;
@@ -284,7 +302,7 @@ class _GitModeState extends State<GitMode> {
         : null;
     return [
       TuiRepoHeader(
-        name: ofRepo ? git.repo?.name ?? section.name : section.name,
+        name: section.header(ofRepo: ofRepo),
         open: open,
         touch: widget.phone,
         onToggle: () => widget.view.setOpen(section.key, !open),
@@ -363,7 +381,7 @@ class _GitModeState extends State<GitMode> {
     final several = git.repos.length > 1;
     final ofRepo = several || section.first.title == null;
     final label = Text(
-      'Git · ${ofRepo ? git.repo?.name ?? section.name : section.name}',
+      'Git · ${section.header(ofRepo: ofRepo)}',
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: _small.copyWith(color: _p.muted, fontWeight: FontWeight.w700),
@@ -513,6 +531,36 @@ class _GitModeState extends State<GitMode> {
   /// What stands under a section's header.
   List<Widget> _body(_Section section, {required bool indented}) {
     final git = section.git;
+    // The project's name is in the label, and is not for the log.
+    final back = [
+      for (final project in section.away)
+        (
+          label: 'Back to ${project.title ?? 'the terminal\'s folder'}',
+          logName: 'Git back to own folder',
+          onPressed: project.controller.lookBack,
+        ),
+    ];
+    final pick = [
+      if (widget.onPickFolder case final onPickFolder?)
+        (
+          label: 'Pick a folder',
+          logName: 'Pick a folder',
+          onPressed: () => onPickFolder(git),
+        ),
+    ];
+    // Above what was found in a folder picked: which, and the way back.
+    final from = [
+      for (final (i, project) in section.away.indexed) ...[
+        _note('Looking in ${project.controller.folder}'),
+        SidebarRow(
+          label: back[i].label,
+          icon: Icons.arrow_back,
+          touch: widget.phone,
+          logName: back[i].logName,
+          onTap: back[i].onPressed,
+        ),
+      ],
+    ];
     if (git.readError != null) {
       return [
         _Card(
@@ -523,19 +571,21 @@ class _GitModeState extends State<GitMode> {
           action: 'Retry',
           alarm: true,
           onPressed: () => unawaited(git.refresh(fetch: true)),
+          more: back,
         ),
       ];
     }
+    final skipped = git.skipped && git.notRepository ? ' $skippedNote' : '';
     final cut = git.cut
         ? _Card(
             phone: widget.phone,
             icon: Icons.warning_amber_rounded,
             title: GitRepos.cutShort,
             detail: git.notRepository
-                ? 'No repository was found in the time it had.'
+                ? 'No repository was found in the time it had.$skipped'
                 : 'Repositories further down may be missing.',
-            action: widget.onPickFolder == null ? null : 'Pick a folder',
-            onPressed: () => widget.onPickFolder?.call(git),
+            // With repositories found, the way back is above already.
+            more: [...pick, if (git.notRepository) ...back],
           )
         : null;
     if (git.notRepository) {
@@ -545,17 +595,22 @@ class _GitModeState extends State<GitMode> {
           phone: widget.phone,
           icon: Icons.account_tree_outlined,
           title: 'Not a Git repository',
-          detail: '${section.name} is not under version control.',
+          // The folder looked from, which is the one Initialize acts on.
+          detail:
+              '${git.picked ? git.folder : section.name} is not under version '
+              'control.$skipped',
           action: widget.canInit ? 'Initialize' : null,
           onPressed: git.acting ? null : () => unawaited(git.init()),
+          more: [...pick, ...back],
         ),
       ];
     }
     final repo = git.repo;
-    if (repo == null || !git.loaded) return const [];
+    if (repo == null || !git.loaded) return from;
     final staged = git.staged;
     final unstaged = git.unstaged;
     return [
+      ...from,
       ?cut,
       if (git.naming)
         _newBranch(git)
@@ -1225,6 +1280,7 @@ class _Card extends StatelessWidget {
     this.detail,
     this.action,
     this.onPressed,
+    this.more = const [],
     this.alarm = false,
     this.phone = false,
   });
@@ -1234,9 +1290,12 @@ class _Card extends StatelessWidget {
   final String title;
   final String? detail;
 
-  /// Null for a card with no button.
+  /// Null for a card with no button but [more]'s.
   final String? action;
   final VoidCallback? onPressed;
+
+  /// Buttons after [action]'s.
+  final List<({String label, String logName, VoidCallback onPressed})> more;
 
   /// Something failed: its edge and icon are red.
   final bool alarm;
@@ -1285,22 +1344,34 @@ class _Card extends StatelessWidget {
             const SizedBox(height: 8),
             Text(detail!, style: text.bodySmall!.copyWith(color: p.dim)),
           ],
-          if (action case final action?) ...[
+          if (action != null || more.isNotEmpty) ...[
             const SizedBox(height: 10),
-            ConstrainedBox(
-              constraints: BoxConstraints(
-                minHeight: phone ? SidebarRow.touchHeight : 0,
-              ),
-              child: TuiButton(
-                label: action,
-                logName: action,
-                variant: TuiButtonVariant.secondary,
-                onPressed: onPressed,
-              ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (action case final action?)
+                  _button(action, action, onPressed),
+                for (final other in more)
+                  _button(other.label, other.logName, other.onPressed),
+              ],
             ),
           ],
         ],
       ),
     );
   }
+
+  Widget _button(String label, String logName, VoidCallback? onPressed) =>
+      ConstrainedBox(
+        constraints: BoxConstraints(
+          minHeight: phone ? SidebarRow.touchHeight : 0,
+        ),
+        child: TuiButton(
+          label: label,
+          logName: logName,
+          variant: TuiButtonVariant.secondary,
+          onPressed: onPressed,
+        ),
+      );
 }

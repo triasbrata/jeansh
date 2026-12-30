@@ -44,16 +44,20 @@ void main() {
 
   Map<String, String> env() => {'HOME': home, 'PATH': '$bin:/usr/bin:/bin'};
 
-  Future<Process> start(String command) => Process.start(
-    '/bin/sh',
-    ['-c', command],
-    environment: env(),
-    includeParentEnvironment: false,
-  );
+  Future<Process> start(String command, {Map<String, String>? environment}) =>
+      Process.start(
+        '/bin/sh',
+        ['-c', command],
+        environment: environment ?? env(),
+        includeParentEnvironment: false,
+      );
 
   /// [command]'s lines, its stdin open for as long as they come.
-  Stream<String> run(String command) async* {
-    final process = await start(command);
+  Stream<String> run(
+    String command, {
+    Map<String, String>? environment,
+  }) async* {
+    final process = await start(command, environment: environment);
     unawaited(process.stderr.drain<void>());
     try {
       yield* process.stdout
@@ -97,6 +101,14 @@ void main() {
     'go/pkg',
   ];
 
+  /// Whether this disk takes a name in any letter case, as a Mac's does.
+  final caseless = () {
+    final probe = Directory.systemTemp.createTempSync('case-probe');
+    final found = Directory(probe.path.toUpperCase()).existsSync();
+    probe.deleteSync();
+    return found;
+  }();
+
   group('the search for repositories', () {
     setUp(() {
       // git itself is only asked about the home, which is no checkout.
@@ -105,6 +117,19 @@ void main() {
         Directory('$home/$folder/.git').createSync(recursive: true);
       }
     });
+
+    /// What the search from [from] runs.
+    Future<String> asked(String from) async {
+      late final String command;
+      await GitRepos(
+        run: (line) {
+          command = line;
+          return const Stream.empty();
+        },
+        start: from,
+      ).discover();
+      return command;
+    }
 
     Future<List<String>> found(String from) async {
       final repos = GitRepos(run: run, start: from);
@@ -183,6 +208,58 @@ void main() {
 
       expect(repos.cut, isTrue);
       expect(repos.problem, contains('cut short'));
+    });
+
+    test('a home that is a link is searched, and kept out of the same '
+        'way', () async {
+      system('Darwin');
+      final link = '${temp.path}/link';
+      Link(link).createSync(home);
+      final said = await run(
+        await asked(GitRepos.loginHome),
+        environment: {...env(), 'HOME': link},
+      ).toList();
+
+      expect(said.where((line) => line.startsWith('/')).toList()..sort(), [
+        '$home/code/app',
+        '$home/w/Documents',
+      ]);
+    });
+
+    test('a home typed in another letter case is the home', () async {
+      system('Darwin');
+      final typed = '${temp.resolveSymbolicLinksSync()}/ME [1]';
+
+      expect(await found(typed), ['$typed/code/app', '$typed/w/Documents']);
+    }, skip: caseless ? false : 'this disk minds the letter case');
+
+    test('one that finds nothing says what was not searched', () async {
+      Directory('$home/code').deleteSync(recursive: true);
+      Directory('$home/w').deleteSync(recursive: true);
+      for (final name in caches) {
+        final top = '$home/${name.split('/').first}';
+        if (Directory(top).existsSync()) {
+          Directory(top).deleteSync(recursive: true);
+        }
+      }
+
+      system('Darwin');
+      final mac = GitRepos(run: run, start: GitRepos.loginHome);
+      await mac.discover();
+      expect(mac.skipped, isTrue);
+      expect(
+        mac.problem,
+        'No git repository in your home folder on this host. $skippedNote',
+      );
+
+      system('Linux');
+      for (final name in guarded) {
+        Directory('$home/$name').deleteSync(recursive: true);
+      }
+      final linux = GitRepos(run: run, start: GitRepos.loginHome);
+      await linux.discover();
+      expect(linux.skipped, isFalse);
+      expect(linux.problem, isNot(contains(skippedNote)));
     });
 
     group('leaves nothing running', () {
@@ -335,6 +412,157 @@ void main() {
       expect(await hits(home), kept);
       expect(await hits('$home/Music'), ['Music/a.txt']);
     });
+  });
+
+  group('a content search stopped', () {
+    setUp(() {
+      system('Darwin');
+      write('code/a.txt');
+      // Stands still over the files, as grep does over a big one. The probes
+      // of it, on /dev/null, find nothing.
+      standIn(
+        'grep',
+        'for a; do last=\$a; done\n'
+            '[ "\$last" != /dev/null ] || exit 1\n'
+            'echo \$\$ > "$bin/grep.pid"\n'
+            'exec /bin/sleep 30',
+      );
+    });
+
+    Future<void> stops(String command, void Function(Process) stop) async {
+      final process = await start(command);
+      unawaited(process.stdout.drain<void>());
+      unawaited(process.stderr.drain<void>());
+      final said = File('$bin/grep.pid');
+      await _until(
+        () => said.existsSync() && said.readAsStringSync().endsWith('\n'),
+      );
+      final pid = said.readAsStringSync().trim();
+      bool gone() =>
+          Process.runSync('/bin/sh', ['-c', 'kill -0 $pid']).exitCode != 0;
+      addTearDown(() => Process.runSync('/bin/sh', ['-c', 'kill $pid']));
+      expect(gone(), isFalse);
+
+      stop(process);
+
+      await _until(gone);
+      await process.exitCode.timeout(const Duration(seconds: 5));
+    }
+
+    /// Files mode's search, on a host with no rg.
+    String files(String folder) => projectSearchCommand(
+      folder,
+      'needle',
+    ).replaceFirst('command -v rg ', 'command -v no-such-rg ');
+
+    test('in Files, ends the grep of find', () async {
+      await stops(files(home), (process) => process.stdin.close());
+    });
+
+    test('in the drawer, over SSH, ends the grep of find', () async {
+      await stops(
+        treeSearchCommand(home, 'needle'),
+        (process) => process.stdin.close(),
+      );
+    });
+
+    test('in the drawer, on this machine, ends the grep of find', () async {
+      await stops(
+        treeSearchCommand(home, 'needle'),
+        (process) => process.kill(),
+      );
+    });
+
+    test('in the drawer away from the home, ends grep', () async {
+      await stops(
+        treeSearchCommand('$home/code', 'needle'),
+        (process) => process.stdin.close(),
+      );
+    });
+  });
+
+  group('the content search of a home with ripgrep', () {
+    test('is rg\'s, told what to stay out of', () async {
+      system('Darwin');
+      standIn('rg', 'printf "%s\\n" "\$@" >> "$bin/rg.args"\nexit 1');
+      standIn('find', 'exit 9');
+      Future<List<String>> args(String folder) async {
+        final said = File('$bin/rg.args');
+        if (said.existsSync()) said.deleteSync();
+        final lines = await run(projectSearchCommand(folder, 'x')).toList();
+        expect(parseProjectSearch(folder, lines), isNotNull);
+        return said.readAsLinesSync();
+      }
+
+      write('Documents/a.txt');
+
+      expect(
+        await args(home),
+        containsAll(['!/Library', '!/Documents', '!.cache', '!/go/pkg']),
+      );
+      expect(await args('$home/Documents'), isNot(contains('!/Library')));
+      // fish, as a login shell, reads two backslashes as one even in single
+      // quotes, so the script has none side by side.
+      expect(homePrune('.'), isNot(contains(r'\\')));
+      expect(homePrune('.', rg: true), isNot(contains(r'\\')));
+    });
+
+    const names = [
+      'me [1]',
+      'st*r?',
+      '{a,b}',
+      r'back\slash',
+      "it's",
+      'dq"x',
+      r'$HOME',
+      'sp ace ',
+      '!bang',
+      '#hash',
+      'new\nline',
+      'éa',
+    ];
+    final hasRg = [
+      '/opt/homebrew/bin/rg',
+      '/usr/local/bin/rg',
+      '/usr/bin/rg',
+    ].any((path) => File(path).existsSync());
+
+    for (final name in names) {
+      test('finds what find finds, in ${jsonEncode(name)}', () async {
+        final top = temp.resolveSymbolicLinksSync();
+        home = '$top/$name';
+        for (final folder in [
+          ...guarded,
+          ...caches,
+          'code/app',
+          'w/Documents',
+          'w/go/pkg',
+          'code/.hidden',
+        ]) {
+          write('$folder/a.txt');
+        }
+        // Files the guarded names take too.
+        write('Dropbox notes.txt');
+        write('code/Downloads.txt');
+
+        for (final os in ['Darwin', 'Linux']) {
+          system(os);
+          for (final from in [home, top]) {
+            final command = projectSearchCommand(from, 'needle');
+            standIn('find', 'exec /usr/bin/find "\$@"');
+            final byFind = await run(
+              command.replaceFirst('command -v rg ', 'command -v no-such-rg '),
+            ).toList();
+            standIn('find', 'exit 9');
+            final byRg = await run(command).toList();
+
+            expect(byRg, byFind, reason: '$os from $from');
+            expect(byFind.last, startsWith('JEND '));
+            expect(byFind.length, greaterThan(3));
+          }
+        }
+      }, skip: hasRg ? false : 'no ripgrep here');
+    }
   });
 
   test('a walk outside the home prunes nothing of its own', () async {
