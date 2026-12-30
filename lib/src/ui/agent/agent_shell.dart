@@ -52,11 +52,13 @@ import 'agent_defaults.dart';
 import 'agent_details.dart';
 import 'agent_composer.dart' show agentColumnWidth;
 import 'agent_dialogs.dart';
+import 'close_agent.dart';
 import 'agent_git_changes.dart';
 import '../../agent/agent_import.dart';
 import 'agent_import.dart';
 import 'agent_launcher.dart';
 import 'agent_palette.dart';
+import 'peer_view.dart';
 import 'process_view.dart';
 import 'schedules_view.dart';
 import 'sub_agent_view.dart';
@@ -312,6 +314,10 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   final Map<String, List<String>> _tails = {};
   String? _revealKey;
   String? _revealUuid;
+
+  /// The session whose messages stand in an agent's conversation's place, by
+  /// `workspace/tab`.
+  final _peerOpen = <String, AgentPeer>{};
   Timer? _poll;
 
   bool _paletteOpen = false;
@@ -436,12 +442,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       root: project.path,
       gitFiles: browses ? _gitFor(project).status?.files ?? const [] : const [],
       onOpenSub: (sub) {
-        if (!_inCard) {
-          if (chat != null) _openSubScreen(chat, agent, sub.id);
-          return;
-        }
-        close();
-        _openSubTab(wsId, tabId, [sub.id]);
+        if (_inCard) close();
+        _openSub(wsId, tabId, sub.id);
       },
       onStop: (sub) {
         if (chat != null) unawaited(_stopSubAgent(chat, agent, sub));
@@ -449,6 +451,15 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       onOpenAgent: (other) {
         close();
         _openAgent(other);
+      },
+      onOpenPeer: (peer) {
+        if (chat == null) return;
+        if (!_inCard) {
+          _openPeerScreen(chat, wsId, tabId, peer);
+          return;
+        }
+        close();
+        _showPeer(wsId, tabId, peer);
       },
       onDiff: (file) {
         under();
@@ -656,6 +667,16 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         host: widget.session.host.displayName,
       );
 
+  /// A sub-agent of an agent's: a tab of the card, or a screen on a phone.
+  void _openSub(String wsId, String tabId, String id) {
+    final chat = _chats['$wsId/$tabId'];
+    if (_inCard) {
+      _openSubTab(wsId, tabId, [id]);
+    } else if (chat != null) {
+      _openSubScreen(chat, _agentName(wsId, tabId), id);
+    }
+  }
+
   void _openSubTab(String wsId, String tabId, List<String> chain) {
     final chat = _chats['$wsId/$tabId'];
     final name = chat == null ? 'agent' : subNameOf(chat, chain.last);
@@ -675,7 +696,16 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     );
     if (!yes || !mounted) return;
     if (!chat.stopBackground(sub.taskId!)) {
-      showToast(context, 'Not stopped: no link to the agent just now.');
+      // It may have ended while the question was open.
+      final runs = chat.backgroundTasks.any(
+        (t) => t.taskId == sub.taskId && t.running,
+      );
+      showToast(
+        context,
+        runs
+            ? 'Not stopped: no link to the agent just now.'
+            : 'Not stopped: it has ended already.',
+      );
     }
   }
 
@@ -814,12 +844,15 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     );
   }
 
+  /// The sidebar's agents, by name.
+  List<({AgentRef ref, String name})> _namedAgents() => [
+    for (final w in _ws.workspaces)
+      for (final t in w.allTabs) (ref: (ws: w.id, tab: t.id), name: t.name),
+  ];
+
   /// The sessions [chat] talks with, each with the sidebar's agent it is.
   List<PanelPeer> _peersOf(AgentChat chat, AgentRef own) {
-    final agents = [
-      for (final w in _ws.workspaces)
-        for (final t in w.allTabs) (ref: (ws: w.id, tab: t.id), name: t.name),
-    ];
+    final agents = _namedAgents();
     return [for (final peer in chat.peers) _peerRow(peer, agents, own)];
   }
 
@@ -829,7 +862,10 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     AgentRef own,
   ) {
     final ref = agentOfPeer(peer, agents, own: own);
-    if (ref == null) return PanelPeer(peer: peer);
+    if (ref == null) {
+      final outside = agentsNamed(peer.name, agents, own: own).isEmpty;
+      return PanelPeer(peer: peer, outside: outside);
+    }
     final status = statusOf(ref.ws, ref.tab);
     final asking =
         (status == AgentTabStatus.running ||
@@ -838,8 +874,141 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     return PanelPeer(
       peer: peer,
       agent: ref,
-      status: asking ? 'needs you' : _word(status),
+      status: asking
+          ? 'needs you'
+          : status == AgentTabStatus.exited
+          ? 'ended'
+          : _word(status),
       needsYou: asking,
+    );
+  }
+
+  Widget _peerView(
+    AgentChat chat,
+    String wsId,
+    String tabId,
+    AgentPeer peer, {
+    required VoidCallback onBack,
+    VoidCallback? onAgent,
+    required void Function(String uuid) onShow,
+  }) => PeerView(
+    key: ValueKey('peer-view-$wsId/$tabId/${peer.uuid}/${peer.name}'),
+    chat: chat,
+    name: peer.name,
+    load: () =>
+        _ws.cli.peerMessages(wsId, tabId, of: peer.uuid ?? '', name: peer.name),
+    onBack: onBack,
+    onAgent: onAgent ?? onBack,
+    outside: agentsNamed(
+      peer.name,
+      _namedAgents(),
+      own: (ws: wsId, tab: tabId),
+    ).isEmpty,
+    onShow: onShow,
+    onTapLink: (text, href, title) {
+      final file = parseFileLink(href);
+      if (file == null) return _subLink(text, href, title);
+      unawaited(_openFrom(wsId, tabId, file.path, line: file.line));
+    },
+  );
+
+  /// The messages with [peer] in the place of the agent's conversation, in its
+  /// own tab. The conversation stays as it is under them.
+  void _showPeer(String wsId, String tabId, AgentPeer peer) {
+    _openAgent((ws: wsId, tab: tabId));
+    widget.onOpenSubTab?.call(wsId, tabId, const [], _agentName(wsId, tabId));
+    // A terminal filling the view would hide them.
+    if (agentLayout.terminal == AgentTerminalSize.maximized) {
+      unawaited(agentLayout.setTerminal(AgentTerminalSize.normal));
+    }
+    setState(() => _peerOpen['$wsId/$tabId'] = peer);
+  }
+
+  /// Whether the conversation can go to the line [uuid], reading it if it must.
+  Future<bool> _canShow(AgentChat chat, String uuid) async {
+    final shown = await chat.reveal(uuid);
+    if (!shown && mounted) {
+      showToast(context, 'That message is not in the conversation.');
+    }
+    return shown && mounted;
+  }
+
+  /// The same on a phone, a screen of its own, as a sub-agent's is.
+  void _openPeerScreen(
+    AgentChat chat,
+    String wsId,
+    String tabId,
+    AgentPeer peer,
+  ) => unawaited(
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (screen) => Scaffold(
+          body: SafeArea(
+            top: false,
+            child: _peerView(
+              chat,
+              wsId,
+              tabId,
+              peer,
+              onBack: () => Navigator.of(screen).pop(),
+              // Down to the agent's screen, past the Details it came from.
+              onAgent: () {
+                final own = ModalRoute.of(context);
+                Navigator.of(screen).popUntil((r) => r == own);
+                setState(() => _phoneTerminal = false);
+              },
+              onShow: (uuid) async {
+                // Down to the agent's screen, past the Details it came from.
+                final own = ModalRoute.of(context);
+                if (!await _canShow(chat, uuid)) return;
+                if (screen.mounted) {
+                  Navigator.of(screen).popUntil((r) => r == own);
+                }
+                setState(() {
+                  _phoneTerminal = false;
+                  _revealKey = '$wsId/$tabId';
+                  _revealUuid = uuid;
+                });
+              },
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  /// [conversation], or over it the messages with a session, the conversation
+  /// kept with what was typed and where it was scrolled to.
+  Widget _withPeer(String wsId, String tabId, Widget conversation) {
+    final key = '$wsId/$tabId';
+    final peer = _peerOpen[key];
+    final chat = _chats[key];
+    final open = peer != null && chat != null;
+    return IndexedStack(
+      index: open ? 1 : 0,
+      sizing: StackFit.expand,
+      children: [
+        TickerMode(
+          enabled: !open,
+          child: ExcludeFocus(excluding: open, child: conversation),
+        ),
+        if (open)
+          _peerView(
+            chat,
+            wsId,
+            tabId,
+            peer,
+            onBack: () => setState(() => _peerOpen.remove(key)),
+            onShow: (uuid) async {
+              if (!await _canShow(chat, uuid)) return;
+              setState(() {
+                _peerOpen.remove(key);
+                _revealKey = key;
+                _revealUuid = uuid;
+              });
+            },
+          ),
+      ],
     );
   }
 
@@ -850,6 +1019,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         .where((p) => p.tabs.any((t) => t.id == agent.tab))
         .firstOrNull;
     if (project == null) return;
+    // Its conversation, with what waits for an answer in it.
+    _peerOpen.remove('${agent.ws}/${agent.tab}');
     _setOpen(agent.ws, true);
     _ws.selectProject(agent.ws, project.id);
     _ws.selectTab(agent.tab);
@@ -996,6 +1167,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     widget.session.addListener(_changed);
     agentLayout.addListener(_changed);
     widget.focus?.addListener(_focusAsked);
+    closedAgent.addListener(_closedElsewhere);
     unawaited(agentLayout.load());
     unawaited(_loadRail());
     unawaited(
@@ -1037,6 +1209,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     _poll?.cancel();
     agentDefaults.idle.removeListener(_pushIdleDefault);
     widget.focus?.removeListener(_focusAsked);
+    closedAgent.removeListener(_closedElsewhere);
     agentNotices.unwatch(this);
     _ws.onStates = null;
     _ws.removeListener(_changed);
@@ -1084,6 +1257,13 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     final asked = widget.focus?.value;
     if (asked == null || identical(asked, _focused) || !_ws.loaded) return;
     _focused = asked;
+    // Picked again, an agent shows its conversation. Before any wait: a
+    // session opened right after its agent is picked stays.
+    if (asked.action == null) {
+      if (asked.tab case final tab?) {
+        _peerOpen.remove('${asked.workspace}/$tab');
+      }
+    }
     bool known() {
       final w = _ws.workspaces
           .where((w) => w.id == asked.workspace)
@@ -1182,7 +1362,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     _openSelected();
     // A project picked over a sub-agent's tab shows its agent.
     if (tab == null && _ws.selectedTab != null) {
-      _leaveSubTab(asked.workspace, _ws.selectedTab!.tab.id);
+      final shown = _ws.selectedTab!.tab.id;
+      setState(() => _peerOpen.remove('${asked.workspace}/$shown'));
+      _leaveSubTab(asked.workspace, shown);
     }
     if (card &&
         project != null &&
@@ -1261,8 +1443,6 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         if (tab != null) await _idleDialog((project: project!, tab: tab));
       case AgentMenuAction.reloadAgent:
         if (tab != null) await _reloadDialog(w.id, tab.id);
-      case AgentMenuAction.removeAgent:
-        if (tab != null) await _removeTab(w, tab);
     }
   }
 
@@ -2383,6 +2563,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
     setState(() {
       _phoneTerminal = false;
+      _peerOpen.remove('$wsId/$tabId');
       _revealKey = '$wsId/$tabId';
       _revealUuid = uuid;
     });
@@ -2521,22 +2702,35 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
   }
 
+  /// Close agent, from a phone's ⋮; the sidebar's ✕ goes the same way.
   Future<void> _removeTab(Workspace w, AgentTab t) async {
-    final running = _runningOf(w.id, t.id);
-    final ok = await showTuiConfirmDialog(
+    final shown = _ws.selectedTabId == t.id;
+    final project = w.projectOfTab(t.id);
+    final at = project?.tabs.indexWhere((x) => x.id == t.id) ?? 0;
+    final closed = await closeAgent(
       context,
-      title: 'Remove agent',
-      message: 'Remove ${t.name}?',
-      detail: running == 0
-          ? 'The agent is stopped and leaves the workspace on every device.'
-          : 'Its conversation leaves this list. $running running '
-                '${running == 1 ? 'job' : 'jobs'} will stop.',
-      confirmLabel: 'Remove',
-      cancelLabel: running == 0 || _phone(context) ? 'Keep it' : 'Cancel',
+      _ws,
+      hostId: widget.session.host.id,
+      workspace: w.id,
+      tab: t,
+      running: _runningOf(w.id, t.id),
+      undone: () {
+        if (mounted) unawaited(_ws.load());
+      },
     );
-    if (!ok || !mounted) return;
-    _dropChat(w.id, t.id);
-    await _guard(() => _ws.removeTab(w.id, t.id));
+    if (!closed || !shown || !mounted) return;
+    // The next in the list takes its place.
+    final left = _ws.selected?.project(project?.id ?? '')?.tabs ?? const [];
+    if (left.isNotEmpty) _ws.selectTab(left[math.min(at, left.length - 1)].id);
+  }
+
+  /// An agent closed here or from the sidebar leaves this window: its chat,
+  /// and its row in what was read.
+  void _closedElsewhere() {
+    final gone = closedAgent.value;
+    if (gone == null || gone.hostId != widget.session.host.id) return;
+    _dropChat(gone.workspace, gone.tab);
+    _ws.forget(gone.workspace, gone.tab);
   }
 
   void _dropChat(String wsId, String tabId) {
@@ -2618,6 +2812,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       return;
     }
     final key = '$wsId/$tabId';
+    // What is gone to lies in the conversation.
+    _peerOpen.remove(key);
     _noWake.add(key);
     _revealKey = uuid == null ? null : key;
     _revealUuid = uuid;
@@ -2836,7 +3032,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         if (_ws.infoOf(ws.id, sel.tab.id)?.needsReload ?? false)
           item('Reload agent…', () => _reloadDialog(ws.id, sel.tab.id)),
         item(
-          'Remove agent…',
+          'Close agent',
           () => unawaited(_removeTab(ws, sel.tab)),
           destructive: true,
         ),
@@ -3126,6 +3322,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                   });
                 },
                 onOpenPath: _openPicked,
+                onOpenSub: (id) => _openSub(ws.id, sel.tab.id, id),
                 files: _browser,
                 run: widget.gitRun ?? LiveAgentRemote(widget.session).exec,
                 startError: _startErrors['${ws.id}/${sel.tab.id}'],
@@ -3149,7 +3346,10 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           );
     // A window's tab has no header to hold a button, so it lies on the
     // conversation.
-    final content = _phone(context) ? agentView : _withFilesButton(agentView);
+    final covered = sel == null
+        ? agentView
+        : _withPeer(ws.id, sel.tab.id, agentView);
+    final content = _phone(context) ? covered : _withFilesButton(covered);
     final wide = _wide(context);
     // A project with no agent has its terminals too.
     final docked = sel?.project ?? _ws.selectedProject;

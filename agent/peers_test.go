@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -307,4 +308,137 @@ func TestPeersAreSaidToDevicesWhenTheyChangeAndToALateDevice(t *testing.T) {
 		return e.Seq == 0 && e.typ() == "relay:peers" && len(l) == 2
 	})
 	_ = fmt.Sprint
+}
+
+func said1(uuid, kind, text string, min int) tentry {
+	var content any = text
+	if kind == "assistant" {
+		content = []any{map[string]any{"type": "text", "text": text}}
+	}
+	return tentry{"type": kind, "uuid": uuid, "timestamp": tsAt(min),
+		"message": map[string]any{"role": kind, "content": content}}
+}
+
+// A message that arrived while a turn ran, as claude keeps it.
+func queuedIn(from, name, body string, min int, uuid string) tentry {
+	return tentry{"type": "attachment", "uuid": uuid, "timestamp": tsAt(min),
+		"attachment": map[string]any{"type": "queued_command", "commandMode": "prompt",
+			"prompt": crossWrap(from, body),
+			"origin": map[string]any{"kind": "peer", "from": from, "name": name, "body": body}}}
+}
+
+func TestPeerMessagesAreOneSessionsWholeOldestFirst(t *testing.T) {
+	const addr = "uds:/tmp/cc-socks/21.sock"
+	long := "first line\n\tindented " + strings.Repeat("x", 600) + "\x1b[31m\r\nlast line"
+	meta := peerIn(addr, "worker", long, crossWrap(addr, long), 3, "in1")
+	meta["isMeta"] = true
+	p := filepath.Join(t.TempDir(), "s.jsonl")
+	writeTranscript(t, p,
+		said1("typed", "user", "go", 1),
+		sendCall("c1", "worker", "start please", 2, "out1"), sendResult("c1", false, 2),
+		meta,
+		// Nothing drawn: a tool's result, a thought.
+		sendResult("other", false, 3),
+		tentry{"type": "assistant", "uuid": "think", "timestamp": tsAt(3), "message": map[string]any{
+			"role": "assistant", "content": []any{map[string]any{"type": "thinking", "thinking": "text"}}}},
+		said1("answer", "assistant", "Noted.", 4),
+		sendCall("c2", "somebody else", "not this one", 5, "out2"), sendResult("c2", false, 5),
+		sendCall("c3", "worker", "refused", 6, "out3"), sendResult("c3", true, 6),
+		queuedIn(addr, "worker", "mid turn", 7, "in2"),
+	)
+	got, more := readPeerMessages(p, "in2", "worker")
+	want := []peerMessage{
+		{Direction: "out", Text: "start please", Show: "out1"},
+		{Direction: "in", Text: strings.ReplaceAll(strings.ReplaceAll(long, "\x1b", ""), "\r\n", "\n"), Show: "answer"},
+		// Nothing drawn after it yet: the last thing drawn before it.
+		{Direction: "in", Text: "mid turn", Show: "out3"},
+	}
+	for i := range got {
+		if got[i].At == 0 {
+			t.Errorf("no time: %+v", got[i])
+		}
+		got[i].At = 0
+	}
+	if more || !slices.Equal(got, want) {
+		t.Fatalf("messages (more %v): %+q", more, got)
+	}
+	// The one that arrived mid-turn counts in the list too.
+	if w := peerByName(scanPeers(p), "worker"); w == nil || w.Count != 3 || w.UUID != "in2" || w.LastPreview != "mid turn" {
+		t.Errorf("the list: %+v", w)
+	}
+	// Found by the line alone, or by the name where the line is not there.
+	for _, a := range [][2]string{{"out1", ""}, {"gone", "Worker"}, {"", "worker"}} {
+		if got, _ := readPeerMessages(p, a[0], a[1]); len(got) != 3 {
+			t.Errorf("of %q name %q: %+q", a[0], a[1], got)
+		}
+	}
+	for _, a := range [][2]string{{"gone", "nobody"}, {"", peersUnnamed}} {
+		if got, _ := readPeerMessages(p, a[0], a[1]); len(got) != 0 {
+			t.Errorf("of %q name %q: %+q", a[0], a[1], got)
+		}
+	}
+}
+
+func TestPeerMessagesOfAnUnnamedSessionGoByTheLine(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "s.jsonl")
+	writeTranscript(t, p,
+		peerIn("uds:/tmp/cc-socks/22.sock", "", "", crossWrap("uds:/tmp/cc-socks/22.sock", "one"), 1, "u1"),
+		peerIn("uds:/tmp/cc-socks/23.sock", "", "", crossWrap("uds:/tmp/cc-socks/23.sock", "two"), 2, "u2"),
+	)
+	got, _ := readPeerMessages(p, "u1", peersUnnamed)
+	b, _ := json.Marshal(got)
+	if len(got) != 1 || got[0].Text != "one" || strings.Contains(string(b), "uds:") {
+		t.Fatalf("one of two unnamed: %s", b)
+	}
+}
+
+func TestPeerMessagesKeepTheNewestWhenThereAreTooMany(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "s.jsonl")
+	var lines []tentry
+	for i := range peerMessagesCap + 2 {
+		lines = append(lines, inMsg("alice", fmt.Sprint(i), i, fmt.Sprint("u", i)))
+	}
+	writeTranscript(t, p, lines...)
+	got, more := readPeerMessages(p, "", "alice")
+	if !more || len(got) != peerMessagesCap || got[0].Text != "2" {
+		t.Fatalf("by number: more %v, %d, first %q", more, len(got), got[0].Text)
+	}
+	// By size: the newest is whole however long, the rest only while they fit.
+	big := filepath.Join(t.TempDir(), "b.jsonl")
+	writeTranscript(t, big,
+		inMsg("alice", "small", 1, "u1"),
+		inMsg("alice", strings.Repeat("y", peerTextCap+1), 2, "u2"),
+	)
+	got, more = readPeerMessages(big, "", "alice")
+	if !more || len(got) != 1 || len(got[0].Text) != peerTextCap+1 {
+		t.Fatalf("by size: more %v, %d", more, len(got))
+	}
+}
+
+func TestPeerMessagesAreACommandOfTheirOwnNotPartOfTheList(t *testing.T) {
+	r := newRig(t, "JEANSH_AGENT_IDLE=0")
+	session := r.start("w", "t")
+	long := strings.Repeat("z", 1000)
+	writeTranscript(t, filepath.Join(r.home, ".claude", "projects", "-p", session+".jsonl"),
+		inMsg("alice", long, 1, "u1"))
+	if out, code := r.run(nil, "peers", "--ws", "w", "--tab", "t"); code != 0 || strings.Contains(out, long) {
+		t.Fatalf("the list carries the whole message: %d %s", code, out)
+	}
+	out, code := r.run(nil, "peermessages", "--ws", "w", "--tab", "t", "--of", "u1", "--name", "alice")
+	var res struct {
+		Messages []peerMessage
+		More     bool
+	}
+	if err := json.Unmarshal([]byte(out), &res); err != nil || code != 0 || res.More ||
+		len(res.Messages) != 1 || res.Messages[0].Text != long || res.Messages[0].Direction != "in" {
+		t.Fatalf("peermessages: %d %s", code, out)
+	}
+	for _, args := range [][]string{{"--ws", "../x", "--tab", "t", "--of", "u1"}, {"--ws", "w", "--tab", "t"}} {
+		if out, code := r.run(nil, append([]string{"peermessages"}, args...)...); code != 2 {
+			t.Errorf("%v: %d %s", args, code, out)
+		}
+	}
+	if out, code := r.run(nil, "peermessages", "--ws", "w", "--tab", "nope", "--of", "u1"); code != 1 {
+		t.Errorf("no such agent: %d %s", code, out)
+	}
 }

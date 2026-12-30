@@ -2204,6 +2204,7 @@ void main() {
       onOpenSub: (_) {},
       onStop: (_) {},
       onOpenAgent: (_) {},
+      onOpenPeer: (_) {},
       onDiff: (_) {},
       onOpen: (_) {},
     );

@@ -311,6 +311,7 @@ func cmdStop(args []string) int {
 	ws := fs.String("ws", "", "")
 	tab := fs.String("tab", "", "")
 	reload := fs.Bool("reload", false, "")
+	ifIdle := fs.Bool("if-idle", false, "")
 	if err := fs.Parse(args); err != nil {
 		return fail(2, "stop: %v", err)
 	}
@@ -321,6 +322,15 @@ func cmdStop(args []string) int {
 	if !agentRunning(dir) {
 		stopAgentJobs(dir)
 		return printJSON(map[string]any{"stopped": true, "was_alive": false})
+	}
+	if *ifIdle {
+		// The relay looks and takes the stop in one step, so no turn begins in
+		// between. One that cannot be asked is stopped as before.
+		if r := helloCmd(*ws, *tab, "stopidle"); r["code"] == codeBusy {
+			printJSON(r)
+			fmt.Fprintln(os.Stderr, "jeansh-agent: stop:", r["error"])
+			return exitBusy
+		}
 	}
 	if *reload {
 		stopForReload(dir)

@@ -8533,11 +8533,12 @@ touch '${done.path}'
         inAgentTab('inner says hi'),
         'the sub-agent in the Agent tab',
       );
+      // What it was asked to do, and its type after it.
+      expect(inAgentTab('reviewer'), findsOneWidget);
       expect(inAgentTab('general-purpose'), findsOneWidget);
       expect(inAgentTab('Sub-agents (1)'), findsOneWidget);
-      expect(inAgentTab('running'), findsOneWidget);
       // Its row opens a tab of its own, with where it is.
-      await tester.tap(inAgentTab('general-purpose'));
+      await tester.tap(inAgentTab('reviewer'));
       final crumbs = find.byKey(const ValueKey('sub-crumbs'));
       await adeWait(tester, crumbs, 'the sub-agent tab');
       expect(
@@ -8545,30 +8546,20 @@ touch '${done.path}'
         findsOneWidget,
       );
       expect(
-        find.descendant(of: crumbs, matching: find.text('general-purpose')),
+        find.descendant(of: crumbs, matching: find.text('reviewer')),
         findsOneWidget,
       );
       // Closed on the strip, which shows its agent again.
       await tester.tap(
         find.descendant(
           of: find.byType(TabStrip),
-          matching: find.byTooltip('Close general-purpose'),
+          matching: find.byTooltip('Close reviewer'),
         ),
       );
       await tester.pump(const Duration(milliseconds: 500));
       expect(crumbs, findsNothing);
-      // Stop asks first, and the sub-agent ends stopped. The button comes out
-      // under the pointer.
-      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      await mouse.addPointer(location: Offset.zero);
-      addTearDown(mouse.removePointer);
-      await adeWait(
-        tester,
-        inAgentTab('general-purpose'),
-        'the Agent tab again',
-      );
-      await mouse.moveTo(tester.getCenter(inAgentTab('general-purpose')));
-      await tester.pump(const Duration(milliseconds: 300));
+      // Stop, in sight with no pointer, asks first; the ended one leaves the
+      // list.
       final stop = find.byWidgetPredicate(
         (w) => '${w.key}'.contains("'sub-stop-"),
       );
@@ -8580,7 +8571,25 @@ touch '${done.path}'
         'the question',
       );
       await tester.tap(_label('Stop').last);
-      await adeWait(tester, inAgentTab('stopped'), 'the sub-agent stopped');
+      await adeWait(
+        tester,
+        inAgentTab('No sub-agents running'),
+        'the stopped sub-agent gone from the list',
+      );
+      // Its row in the conversation still opens it, saying how it ended.
+      final card = find.byWidgetPredicate(
+        (w) => '${w.key}'.contains("'sub-card-"),
+      );
+      await adeWait(tester, card, 'Open sub-agent in the conversation');
+      await tester.tap(card);
+      await _until(
+        tester,
+        () => find
+            .byKey(const ValueKey('sub-status'))
+            .evaluate()
+            .any((e) => (e.widget as TuiText).data.startsWith('stopped')),
+        'the stopped sub-agent from its row',
+      );
     },
   );
 
@@ -10630,7 +10639,7 @@ touch '${done.path}'
       await adeFilesPage(tester);
       await adeWait(
         tester,
-        _textHas('No sub-agents yet'),
+        _textHas('No sub-agents running'),
         'the lists of the plain folder',
       );
       await tester.pump(const Duration(seconds: 2));

@@ -1,6 +1,8 @@
+import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/material.dart';
 
 import '../../telemetry/tap_log.dart';
+import '../double_click.dart';
 import '../termul/tui_on_colour.dart';
 import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
@@ -93,7 +95,6 @@ class SidebarRow extends StatelessWidget {
     this.touch = false,
     this.tree,
     this.git,
-    this.openMark = false,
     this.chevronAtEnd = false,
     this.byAgent = false,
     this.focusNode,
@@ -198,14 +199,9 @@ class SidebarRow extends StatelessWidget {
   /// Null where git says nothing of the row.
   final SidebarGit? git;
 
-  /// What the row names is open as a tab: a small mark at the right edge.
-  final bool openMark;
-
   /// The chevron ends the row, its icon keeping the left edge in line with the
   /// rows about it.
   final bool chevronAtEnd;
-
-  static const openMarkIcon = Icons.tab_outlined;
 
   /// The agent on screen changed what the row names: a small mark at the
   /// right edge.
@@ -444,15 +440,6 @@ class SidebarRow extends StatelessWidget {
 
     // What ends the row.
     final end = <Widget>[
-      if (openMark) ...[
-        const SizedBox(width: 6),
-        Icon(
-          openMarkIcon,
-          size: 12,
-          color: p.dim,
-          semanticLabel: 'open in a tab',
-        ),
-      ],
       if (byAgent) ...[
         const SizedBox(width: 6),
         Tooltip(
@@ -513,64 +500,56 @@ class SidebarRow extends StatelessWidget {
                 8,
                 subtitle == null ? 0 : 4,
               ),
-              // A row with the open mark has its end centred on its height,
-              // whatever the rest is aligned to.
-              child: _ending(
-                openMark ? end : const [],
-                Row(
-                  crossAxisAlignment: subtitle == null
-                      ? CrossAxisAlignment.center
-                      : CrossAxisAlignment.start,
-                  children: [
-                    if (lead != null && onChevron != null && !chevronAtEnd)
-                      toggle!
-                    else if (lead != null && !chevronAtEnd) ...[
-                      lead,
-                      const SizedBox(width: 4),
-                    ],
-                    if (leading != null) ...[
-                      leading!,
-                      const SizedBox(width: 7),
-                    ],
-                    if (icon != null) ...[
-                      Padding(
-                        padding: EdgeInsets.only(top: subtitle == null ? 0 : 2),
-                        child: Icon(
-                          icon,
-                          size: 15,
-                          color:
-                              iconColor ??
-                              switch (colour) {
-                                final picked? => tuiProjectInk(context, picked),
-                                null => null,
-                              } ??
-                              switch (tree) {
-                                SidebarTree.folder => p.accent,
-                                SidebarTree.file => p.muted,
-                                null =>
-                                  gitInk ??
-                                      (!selected
-                                          ? p.dim
-                                          : neutral
-                                          ? p.text
-                                          : p.accent),
-                              },
-                        ),
-                      ),
-                      const SizedBox(width: 7),
-                    ],
-                    Expanded(child: body),
-                    if (beforeMark != null) ...[
-                      const SizedBox(width: 6),
-                      beforeMark!,
-                    ],
-                    if (active && hoverActions != null) ...[
-                      const SizedBox(width: 6),
-                      hoverActions!,
-                    ],
-                    if (!openMark) ...end,
+              child: Row(
+                crossAxisAlignment: subtitle == null
+                    ? CrossAxisAlignment.center
+                    : CrossAxisAlignment.start,
+                children: [
+                  if (lead != null && onChevron != null && !chevronAtEnd)
+                    toggle!
+                  else if (lead != null && !chevronAtEnd) ...[
+                    lead,
+                    const SizedBox(width: 4),
                   ],
-                ),
+                  if (leading != null) ...[leading!, const SizedBox(width: 7)],
+                  if (icon != null) ...[
+                    Padding(
+                      padding: EdgeInsets.only(top: subtitle == null ? 0 : 2),
+                      child: Icon(
+                        icon,
+                        size: 15,
+                        color:
+                            iconColor ??
+                            switch (colour) {
+                              final picked? => tuiProjectInk(context, picked),
+                              null => null,
+                            } ??
+                            switch (tree) {
+                              SidebarTree.folder => p.accent,
+                              SidebarTree.file => p.muted,
+                              null =>
+                                gitInk ??
+                                    (!selected
+                                        ? p.dim
+                                        : neutral
+                                        ? p.text
+                                        : p.accent),
+                            },
+                      ),
+                    ),
+                    const SizedBox(width: 7),
+                  ],
+                  Expanded(child: body),
+                  if (beforeMark != null) ...[
+                    const SizedBox(width: 6),
+                    beforeMark!,
+                  ],
+                  if (active && hoverActions != null) ...[
+                    const SizedBox(width: 6),
+                    hoverActions!,
+                  ],
+                  ...end,
+                ],
               ),
             ),
           ),
@@ -632,16 +611,6 @@ class SidebarLines extends StatelessWidget {
     );
   }
 }
-
-/// [row] with [end] after it, centred on its height.
-Widget _ending(List<Widget> end, Widget row) => end.isEmpty
-    ? row
-    : Row(
-        children: [
-          Expanded(child: row),
-          ...end,
-        ],
-      );
 
 /// Whether the pointer or the keyboard's focus is on what [builder] draws, or
 /// a screen reader is reading it, which has neither.
@@ -730,12 +699,23 @@ class SidebarAction extends StatelessWidget {
     required this.logName,
     required this.onPressed,
     this.touch = false,
+    this.singleClick = false,
   });
 
   final IconData icon;
   final String tooltip;
   final String logName;
   final VoidCallback? onPressed;
+
+  /// For one whose row goes as it is pressed, as a ✕: the next row slides
+  /// under the pointer, so the second press of a double-click is not taken,
+  /// whichever of these it falls on.
+  final bool singleClick;
+
+  /// The last press of a [singleClick] one, and whether it was the second
+  /// half of a double-click.
+  static PointerDownEvent? _press;
+  static bool _second = false;
 
   /// Sized for a finger, as on a phone.
   final bool touch;
@@ -744,7 +724,7 @@ class SidebarAction extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final onPressed = this.onPressed;
-    return Semantics(
+    final button = Semantics(
       container: true,
       button: true,
       enabled: onPressed != null,
@@ -757,6 +737,9 @@ class SidebarAction extends StatelessWidget {
           onTap: onPressed == null
               ? null
               : () {
+                  final second = singleClick && _second;
+                  _second = false;
+                  if (second) return;
                   logTap(context, logName, 'button');
                   onPressed();
                 },
@@ -776,6 +759,17 @@ class SidebarAction extends StatelessWidget {
           ),
         ),
       ),
+    );
+    if (!singleClick) return button;
+    return Listener(
+      onPointerDown: (press) {
+        final first = _press;
+        // A shorter way than a double-click's own: past it is another row.
+        _second =
+            first != null && isDoubleClick(first, press, slop: kTouchSlop);
+        _press = press;
+      },
+      child: button,
     );
   }
 }

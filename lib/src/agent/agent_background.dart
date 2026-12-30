@@ -111,6 +111,8 @@ class BackgroundTask {
   /// It runs again, whatever it had ended as.
   void runAgain() {
     status = BgStatus.running;
+    // A stop asked of the run before is over with it.
+    stopping = false;
     endedAt = null;
     duration = null;
   }
@@ -536,10 +538,12 @@ class SubAgentRun {
     return fromTask != null && fromTask.isNotEmpty ? fromTask : 'agent';
   }
 
+  /// What it was asked to do, not what it does now
+  /// ([BackgroundTask.description]).
   String get description {
     final d = call?.input['description'];
     if (d is String && d.trim().isNotEmpty) return BackgroundTask.text(d, 200);
-    return task?.description ?? '';
+    return task?.name ?? '';
   }
 
   /// How many tools it has called: Claude's count where it gave one, else

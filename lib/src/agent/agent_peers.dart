@@ -89,3 +89,55 @@ class AgentPeer {
       for (final p in list.take(100)) ?AgentPeer.parse(p),
   ];
 }
+
+/// One message between the agent and a session, whole.
+class PeerMessage {
+  const PeerMessage({
+    required this.incoming,
+    required this.text,
+    this.at,
+    this.show,
+  });
+
+  /// From the session to the agent; else the agent's own.
+  final bool incoming;
+  final String text;
+  final DateTime? at;
+
+  /// The transcript line the conversation shows it at, where the helper knows
+  /// one.
+  final String? show;
+
+  static PeerMessage? parse(Object? v) {
+    if (v is! Map) return null;
+    final direction = v['direction'];
+    final text = v['text'];
+    if (text is! String || direction != 'in' && direction != 'out') return null;
+    final at = v['at'];
+    final show = BackgroundTask.text(v['show'], 100);
+    return PeerMessage(
+      incoming: direction == 'in',
+      // Its lines are kept: only what steers a terminal goes.
+      text: text.replaceAll(RegExp(r'[\x00-\x08\x0b-\x1f\x7f-\x9f]'), ''),
+      at: at is num && at > 0
+          ? DateTime.fromMillisecondsSinceEpoch(at.toInt())
+          : null,
+      show: show.isEmpty ? null : show,
+    );
+  }
+}
+
+/// One session's messages, oldest first, as `peermessages` answers.
+class PeerMessages {
+  const PeerMessages(this.list, {this.more = false});
+
+  final List<PeerMessage> list;
+
+  /// Older ones were left out.
+  final bool more;
+
+  static PeerMessages parse(Map<String, dynamic> v) => PeerMessages([
+    if (v['messages'] case final List l)
+      for (final m in l) ?PeerMessage.parse(m),
+  ], more: v['more'] == true);
+}
