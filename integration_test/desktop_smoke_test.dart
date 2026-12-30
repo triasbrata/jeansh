@@ -79,6 +79,7 @@ import 'package:sshbox/src/ui/v2/home_mode.dart' show HomeMode;
 import 'package:sshbox/src/ui/v2/home_store.dart' show HomeStore;
 import 'package:sshbox/src/ui/v2/machine_picker.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
+import 'package:sshbox/src/ui/termul/tui_ask.dart' show TuiAskCard;
 import 'package:sshbox/src/ui/termul/tui_sheet.dart' show TuiSheetOption;
 import 'package:sshbox/src/ui/web_page.dart' show WebPage;
 import 'package:sshbox/src/session/local_process.dart' show macCoalitions;
@@ -312,6 +313,14 @@ Future<void> _until(
   String what, {
   Duration timeout = const Duration(seconds: 20),
 }) => _timed('until', () => _untilTimed(tester, done, what, timeout: timeout));
+
+/// A permission card or refused row allows nothing until it has been up and
+/// still for a moment, and neither does its menu.
+Future<void> _askSettles(WidgetTester tester) async {
+  for (var i = 0; i < 12; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
 
 /// Taps [finder] once it is drawn inside the window: the files drawer slides
 /// in from the right, and its rows exist before they are on the screen.
@@ -5890,7 +5899,7 @@ touch '${done.path}'
         'the permission card',
         timeout: const Duration(seconds: 40),
       );
-      expect(adeStatus('Permission needed'), findsWidgets);
+      expect(find.byType(TuiAskCard), findsWidgets);
       // The second instance: its own connection, on top of the first.
       final shell = tester.widget<TabsShell>(
         find.byType(TabsShell, skipOffstage: false),
@@ -5950,6 +5959,7 @@ touch '${done.path}'
         2,
         reason: 'one card on each instance',
       );
+      await _askSettles(tester);
       await tester.tap(_label('Allow'));
       await _until(
         tester,
@@ -5959,7 +5969,7 @@ touch '${done.path}'
             .isNotEmpty,
         'the first instance to close its card with "Answered on"',
       );
-      expect(adeStatus('Allowed'), findsWidgets);
+      expect(adeStatus('Allowed once'), findsWidgets);
       expect(
         await adeSh('grep -c . $adeState/responses.log'),
         '1',
@@ -6025,12 +6035,12 @@ touch '${done.path}'
     },
   );
 
-  // ---- #562: Allow and retry, and Allow always ------------------------------
+  // ---- #562: allow and retry, and allow always ------------------------------
   // The fake claude's `RUN cmd` asks can_use_tool for Bash with suggestions,
   // runs cmd on an Allow, and once an allow rule for exactly Bash(cmd) was
   // added by an answer's updatedPermissions, runs it without asking.
   _test(
-    'agent mode: a denied call is allowed again with Allow and retry (This '
+    'agent mode: a denied call is allowed after all from its row (For this '
     'agent), the call runs, and the same call is not asked about again',
     skip: adeSkip,
     (tester) async {
@@ -6048,17 +6058,20 @@ touch '${done.path}'
       await tester.tap(_label('Deny'));
       await _until(
         tester,
-        () => _label('Allow and retry').evaluate().isNotEmpty,
-        'Allow and retry on the denied row',
+        () => _label('Allow always…').evaluate().isNotEmpty,
+        'the denied row with its buttons',
         timeout: const Duration(seconds: 40),
       );
       expect(await log(), isNot(contains('ran ')), reason: 'nothing ran yet');
-      await tester.tap(_label('Allow and retry'));
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(_label('Once'), findsOneWidget);
-      expect(_label('Always in this project'), findsOneWidget);
-      expect(_label('Adds Bash($cmd)'), findsOneWidget);
-      await tester.tap(_label('This agent'));
+      expect(_label('Denied by you'), findsOneWidget);
+      expect(_label('Allow once & retry'), findsOneWidget);
+      await _askSettles(tester);
+      await tester.tap(_label('Allow always…'));
+      await _askSettles(tester);
+      expect(_label('Allow once'), findsNothing);
+      expect(_label('Always for this project'), findsOneWidget);
+      expect(_label('Until it stops\nBash($cmd)'), findsOneWidget);
+      await tester.tap(_label('For this agent'));
       await _until(
         tester,
         () async => (await log()).contains('ran $cmd'),
@@ -6073,7 +6086,7 @@ touch '${done.path}'
       );
       await _until(
         tester,
-        () => _textHas('Allowed · This agent').evaluate().isNotEmpty,
+        () => _label('Allowed for this agent').evaluate().isNotEmpty,
         'the retry card, allowed for this agent',
       );
       // The same call again: the rule lets it through, with no card.
@@ -6084,7 +6097,7 @@ touch '${done.path}'
         'the second call to run',
         timeout: const Duration(seconds: 40),
       );
-      expect(adeStatus('Permission needed'), findsNothing);
+      expect(find.byType(TuiAskCard), findsNothing);
       expect(
         await adeSh('grep -c . $adeState/responses.log'),
         '2',
@@ -6171,11 +6184,12 @@ touch '${done.path}'
         'the Allow menu on the card',
         timeout: const Duration(seconds: 40),
       );
+      await _askSettles(tester);
       await tester.tap(adeKeyed('allow-menu-'));
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(_label('This agent'), findsOneWidget);
-      expect(_label('Once'), findsNothing);
-      await tester.tap(_label('Always in this project'));
+      await _askSettles(tester);
+      expect(_label('Allow once'), findsOneWidget);
+      expect(_label('For this agent'), findsOneWidget);
+      await tester.tap(_label('Always for this project'));
       await _until(
         tester,
         () async =>
@@ -6191,7 +6205,7 @@ touch '${done.path}'
         'the second call to run',
         timeout: const Duration(seconds: 40),
       );
-      expect(adeStatus('Permission needed'), findsNothing);
+      expect(find.byType(TuiAskCard), findsNothing);
       expect(await adeSh('grep -c . $adeState/responses.log'), '1');
     },
   );
@@ -12617,7 +12631,7 @@ touch '${done.path}'
         // Selectable, so find.text; the note follows the result that ends the
         // turn.
         await adeWait(tester, find.text('Interrupted'), 'the note');
-        expect(_label('Allow and retry'), findsNothing);
+        expect(_label('Allow once & retry'), findsNothing);
       }
 
       // The button.

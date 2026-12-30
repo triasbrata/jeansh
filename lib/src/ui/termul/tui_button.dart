@@ -42,13 +42,18 @@ class TuiButton extends StatefulWidget {
     this.leading,
     this.logName,
     this.focusable = false,
+    this.focusNode,
     this.centered = false,
     this.icon,
     this.selected,
     this.fill,
+    this.unready = false,
     this.compact = false,
     this.oneLine = false,
   });
+
+  /// Jeansh: dimmed, and still pressed: what it does is not to be done yet.
+  final bool unready;
 
   /// Jeansh: keeps [size] on a phone too, for a bar too low for a phone's 44.
   final bool compact;
@@ -73,6 +78,9 @@ class TuiButton extends StatefulWidget {
   /// Jeansh: reached with Tab and worked with Enter or Space. Off unless a
   /// screen asks: a button that took focus would take it from a terminal too.
   final bool focusable;
+
+  /// Jeansh: a [focusable] button's node, for a caller that moves to it.
+  final FocusNode? focusNode;
   final VoidCallback? onPressed;
   final TuiButtonVariant variant;
   final TuiButtonSize size;
@@ -96,6 +104,9 @@ class _TuiButtonState extends State<TuiButton> {
   bool _hover = false;
   bool _pressed = false;
   bool _focused = false;
+
+  /// Jeansh: the focus itself, ringed or not, for a reader of the screen.
+  bool _has = false;
 
   @override
   Widget build(BuildContext context) {
@@ -146,6 +157,8 @@ class _TuiButtonState extends State<TuiButton> {
       button: true,
       enabled: enabled,
       selected: widget.selected,
+      focusable: widget.focusable ? enabled : null,
+      focused: widget.focusable ? _has : null,
       label: widget.label,
       onTap: onPressed,
       excludeSemantics: true,
@@ -158,7 +171,7 @@ class _TuiButtonState extends State<TuiButton> {
           onTapCancel: enabled ? () => setState(() => _pressed = false) : null,
           onTap: onPressed,
           child: Opacity(
-            opacity: enabled ? 1 : TermulButtons.disabled,
+            opacity: enabled && !widget.unready ? 1 : TermulButtons.disabled,
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 80),
               decoration: BoxDecoration(
@@ -228,6 +241,10 @@ class _TuiButtonState extends State<TuiButton> {
     if (!widget.focusable) return button;
     return FocusableActionDetector(
       enabled: enabled,
+      focusNode: widget.focusNode,
+      // No node of its own: an unnamed focusable node around the button is
+      // what a driver or a screen reader would land on instead of it.
+      includeFocusSemantics: false,
       actions: {
         ActivateIntent: CallbackAction<ActivateIntent>(
           onInvoke: (_) {
@@ -236,6 +253,7 @@ class _TuiButtonState extends State<TuiButton> {
           },
         ),
       },
+      onFocusChange: (has) => setState(() => _has = has),
       onShowFocusHighlight: (focused) => setState(() => _focused = focused),
       child: button,
     );

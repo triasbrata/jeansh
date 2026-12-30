@@ -48,6 +48,7 @@ class TuiMenuItem<T> extends TuiMenuEntry<T> {
     this.leading,
     this.key,
     this.line,
+    this.lineMono = false,
     this.badge,
     this.tooltip,
   });
@@ -61,6 +62,9 @@ class TuiMenuItem<T> extends TuiMenuEntry<T> {
   /// Jeansh: a second line under the label, where it says something the label
   /// does not.
   final String? line;
+
+  /// Jeansh: [line] in the code font.
+  final bool lineMono;
 
   /// Jeansh: a word in a box after the label.
   final String? badge;
@@ -257,6 +261,7 @@ PopupMenuEntry<T> _toPopupEntry<T>(
       :final leading,
       :final key,
       :final line,
+      :final lineMono,
       :final badge,
       :final tooltip,
     ) =>
@@ -270,6 +275,7 @@ PopupMenuEntry<T> _toPopupEntry<T>(
         child: TuiMenuRow(
           label: label,
           line: line,
+          lineMono: lineMono,
           badge: badge,
           tooltip: tooltip,
           shortcut: shortcut,
@@ -305,6 +311,7 @@ class TuiMenuRow extends StatelessWidget {
     this.hint,
     this.detail,
     this.line,
+    this.lineMono = false,
     this.badge,
     this.shortcut,
     this.tooltip,
@@ -335,6 +342,9 @@ class TuiMenuRow extends StatelessWidget {
 
   /// The second line, under the label.
   final String? line;
+
+  /// [line] in the code font.
+  final bool lineMono;
   final String? badge;
   final String? shortcut;
   final String? tooltip;
@@ -483,7 +493,10 @@ class TuiMenuRow extends StatelessWidget {
                         if (line case final line?)
                           words(
                             line,
-                            TermulInputs.note(p).copyWith(fontSize: 11),
+                            TermulInputs.note(p).copyWith(
+                              fontSize: 11,
+                              fontFamily: lineMono ? TermulFonts.mono : null,
+                            ),
                           ),
                       ],
                     ),
