@@ -189,7 +189,9 @@ pending asks), `user` (by, message: what a device sent, so the others see it),
 updated), `stopping`, `exited` (code, signal, and claude's last words as `stderr` and, for a session that runs in the background elsewhere, `reason: "running_in_background"`), `raw` (a non-JSON line of stdout).
 Neither `stderr` nor `raw` carries a line, or a piece of a line, of the control protocol.
 
-Input lines are Claude stream-json input, each checked to be one JSON object.
+Input lines are Claude stream-json input, each checked to be one JSON object. The relay
+takes the types `user`, `control_request`, `control_response`, `jeansh_restart` and
+`jeansh_restore_cancel`; any other gets `rejected` and never reaches Claude.
 Permissions: every control request from Claude goes to all clients; the first
 `control_response` for a `request_id` goes to Claude and is announced with
 `answered`; later ones are dropped (that client gets `dropped_answer`). Nothing is
