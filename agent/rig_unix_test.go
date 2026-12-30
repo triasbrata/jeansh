@@ -11,7 +11,9 @@ const exeExt = ""
 
 // baseEnv is a throwaway HOME with the fake claude first on PATH.
 func (r *rig) baseEnv(h string) []string {
-	return []string{"HOME=" + h, "PATH=" + fakeDir + ":/usr/bin:/bin", "SHELL=/nonexistent"}
+	// TMUX_TMPDIR: a tmux the agent runs only looks in the rig's own folder.
+	return []string{"HOME=" + h, "PATH=" + fakeDir + ":/usr/bin:/bin", "SHELL=/nonexistent",
+		"TMUX_TMPDIR=" + h}
 }
 
 func (r *rig) dataDir() string    { return filepath.Join(r.home, ".local/share/jeansh") }

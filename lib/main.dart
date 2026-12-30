@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'src/dictation.dart';
@@ -6,6 +9,7 @@ import 'src/data/profile_store.dart';
 import 'src/security/app_lock.dart';
 import 'src/session/port_forwards.dart';
 import 'src/session/session_log.dart';
+import 'src/session/tmux_stuck.dart';
 import 'src/telemetry/crash_reporting.dart';
 import 'src/telemetry/telemetry.dart';
 import 'src/ui/agent/agent_defaults.dart';
@@ -81,6 +85,12 @@ Future<void> startApp({Future<void> Function()? seed}) async {
   await telemetryOn.load();
   // Last run's log becomes the previous one a bug report can carry.
   await appLog.load();
+  // A tmux client the last run left behind holds its server once that ends
+  // (#1156). Not waited for: a server is slow to list only where one is stuck.
+  if (defaultTargetPlatform == TargetPlatform.macOS ||
+      defaultTargetPlatform == TargetPlatform.linux) {
+    unawaited(endLeftoverTmuxClients(tmux: localTmux.value.path));
+  }
   // Whether the runner can open more than one window decides what the app is
   // the root of: one view, which `runApp` gives it, or one a window, which
   // `runWidget` leaves to it. See [WindowSet].

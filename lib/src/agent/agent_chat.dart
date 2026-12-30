@@ -1164,7 +1164,8 @@ class AgentChat extends ChangeNotifier {
     List<PermissionRule>? rules,
   }) {
     if (!request.pending) return false;
-    final updates = updatesFor(rules ?? rulesForRequest(request), scope);
+    final added = rules ?? rulesForRequest(request);
+    final updates = updatesFor(added, scope);
     final sent = _respond(request.requestId, {
       'behavior': 'allow',
       'updatedInput': request.input,
@@ -1172,7 +1173,10 @@ class AgentChat extends ChangeNotifier {
     });
     if (!sent) return false;
     request.state = PermissionState.allowed;
-    request.scopeNote = scope == AllowScope.once ? null : scope.label;
+    request.scope = scope;
+    request.rules = updates == null
+        ? const []
+        : [for (final r in added) r.text];
     notifyListeners();
     return true;
   }
@@ -1194,14 +1198,14 @@ class AgentChat extends ChangeNotifier {
     return null;
   }
 
-  /// The rules "This agent" and "Always in this project" would add for a
+  /// The rules "For this agent" and "Always for this project" would add for a
   /// refused call, shown before they are.
   List<PermissionRule> rulesForRun(ChatToolRun run) => rulesOf(
     _cardOf(run)?.suggestions ?? const [],
     narrowestRule(run.name, run.input),
   );
 
-  /// "Allow and retry": tells the agent the user now allows [run]'s call and
+  /// Allow after all: tells the agent the user now allows [run]'s call and
   /// to try it again, and answers that retry's permission request with Allow
   /// when it arrives, with the rule added for [scope]. False when the call
   /// was not refused or there is no live attach.
@@ -3000,7 +3004,7 @@ class AgentChat extends ChangeNotifier {
   final List<ChatToolRun> _justRefused = [];
 
   /// Claude Code's line after a stopped turn's results: nothing there was
-  /// refused, so nothing there is offered to "Allow and retry".
+  /// refused, so nothing there is offered a retry.
   void _notRefused(String text) {
     if (!text.startsWith(_interruptMark)) return;
     for (final run in _justRefused) {
@@ -3086,11 +3090,8 @@ class AgentChat extends ChangeNotifier {
     _grants.removeWhere((_, g) => DateTime.now().difference(g.at) > _grantLife);
     final grant = _grants.remove(callKey(card.tool, card.input));
     if (grant != null) {
-      allow(
-        card,
-        scope: grant.scope,
-        rules: card.suggestions.isEmpty ? grant.rules : null,
-      );
+      // The rules the user was shown, not the ones this request suggests.
+      allow(card, scope: grant.scope, rules: grant.rules);
     }
   }
 

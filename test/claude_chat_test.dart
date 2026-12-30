@@ -10,6 +10,8 @@ import 'package:sshbox/src/telemetry/app_log.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:xterm2/xterm.dart' show Terminal;
 
+import 'support/test_tmux.dart';
+
 /// Claude Code's end of `claude -p --output-format stream-json`: whatever the
 /// test says it wrote, and whatever the app sent it.
 typedef OpenFor = Future<CommandChannel> Function(String command);
@@ -4056,24 +4058,11 @@ void main() {
     /// server of this test's own under [dir], so the machine's own sessions
     /// are never touched. HOME is [dir] too, so the state file the host reads
     /// is the one the test wrote.
-    Map<String, String> env() => {
-      'HOME': dir.path,
-      'PATH': '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
-      'SHELL': '/bin/sh',
-      'TMUX_TMPDIR': dir.path,
-    };
+    Map<String, String> env() => TestTmux(dir).env;
 
-    /// tmux against this test's own server only — never the parent's
-    /// environment, whose `$TMUX` would point it at the one the tests run in.
-    Future<String> tmux(List<String> args) async {
-      final result = await Process.run(
-        'tmux',
-        args,
-        environment: {...env(), 'LANG': 'C.UTF-8'},
-        includeParentEnvironment: false,
-      );
-      return (result.stdout as String).trim();
-    }
+    /// tmux against this test's own server only.
+    Future<String> tmux(List<String> args) =>
+        TestTmux(dir, env: {'LANG': 'C.UTF-8'}).out(args);
 
     /// Runs [command] as the host would, [stdin] written to it as the chat
     /// writes it, and hands back what it printed.
@@ -4095,7 +4084,7 @@ void main() {
       dir = await Directory.systemTemp.createTemp('sshbox-chat-pane');
     });
     tearDown(() async {
-      if (hasTmux) await tmux(['kill-server']);
+      await TestTmux(dir).killServer();
       await dir.delete(recursive: true);
     });
 

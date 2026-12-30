@@ -41,6 +41,7 @@ import 'package:sshbox/src/ui/tab_order.dart' show TabLayout, tabLayout;
 import 'package:sshbox/src/ui/text_size.dart' show uiTextSize;
 
 import 'shell_finders.dart';
+import '../test/support/test_tmux.dart';
 
 const _phase = String.fromEnvironment('JEANSH_E2E_MWINDOW');
 
@@ -2578,7 +2579,7 @@ List<String> _mvLines(TerminalView term) {
 Future<List<String>> _mvTmuxSessions() async {
   final ProcessResult r;
   try {
-    r = await Process.run('tmux', ['list-sessions', '-F', '#{session_name}']);
+    r = await runTmux(['list-sessions', '-F', '#{session_name}']);
   } on ProcessException {
     return [];
   }

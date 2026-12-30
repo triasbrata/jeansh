@@ -634,6 +634,28 @@ class LocalTransport implements SessionTransport {
                ? LaunchdRelay.shared
                : null);
 
+  /// What ends each tmux control client now running on this machine.
+  static final _controlClients = <void Function()>{};
+
+  /// Ends them, as the app goes: one whose app has gone does not end by
+  /// itself, and holds its server at `kill-server` (#1156). Its session stays.
+  static void endControlClients() {
+    for (final end in _controlClients.toList()) {
+      end();
+    }
+    _controlClients.clear();
+  }
+
+  /// [command] as [open] hands it to this machine's `sh`. A control client's
+  /// is `exec`ed: a `sh` that stays in front of one, as Linux's `dash` does
+  /// for any command, takes the signal meant for the client, and is its
+  /// parent once the app has gone, so that nothing ends it (#1156).
+  @visibleForTesting
+  static String asRun(String command) =>
+      TmuxSession.isControlClient(command) && command.startsWith('sh -c ')
+      ? 'exec $command'
+      : command;
+
   /// What starts the tmux server before a command that would fork one inside
   /// the app: a Mac only.
   @visibleForTesting
@@ -1213,7 +1235,7 @@ class _LocalSession
     if (_disposed) {
       throw const SshSessionException('This shell has ended.');
     }
-    final process = await _process(command);
+    final process = await _process(LocalTransport.asRun(command));
     // Disposed while it started: nothing would end it.
     if (_disposed) {
       process.kill();
@@ -1222,22 +1244,42 @@ class _LocalSession
     // A write after the command has gone fails here rather than anywhere.
     unawaited(process.stdin.done.catchError((Object _) {}));
     unawaited(process.stderr.drain<void>());
-    var closed = false;
-    void close() {
-      if (closed) return;
-      closed = true;
-      _channels.remove(close);
-      process.stdin.close().ignore();
-      process.kill();
-    }
-
-    _channels.add(close);
-    unawaited(process.exitCode.then((_) => _channels.remove(close)));
     final output = StreamController<Uint8List>();
     final reading = process.stdout.listen(
       (data) => output.add(Uint8List.fromList(data)),
       onError: output.addError,
       onDone: output.close,
+    );
+    // As the app goes: what the client says from here is dropped, so that the
+    // tab does not take it for its session ending, and saves itself as closed.
+    void leave() {
+      reading
+        ..onData((_) {})
+        ..onDone(null)
+        ..onError((Object _) {});
+      if (reading.isPaused) reading.resume();
+      process.kill();
+    }
+
+    if (TmuxSession.isControlClient(command)) {
+      LocalTransport._controlClients.add(leave);
+    }
+    var closed = false;
+    void close() {
+      if (closed) return;
+      closed = true;
+      _channels.remove(close);
+      LocalTransport._controlClients.remove(leave);
+      process.stdin.close().ignore();
+      process.kill();
+    }
+
+    _channels.add(close);
+    unawaited(
+      process.exitCode.then((_) {
+        _channels.remove(close);
+        LocalTransport._controlClients.remove(leave);
+      }),
     );
     // Cancelled, it reads on and drops what comes: cancelling [reading]
     // would shut the pipe.

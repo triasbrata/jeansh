@@ -286,10 +286,10 @@ class _RightPanelState extends State<RightPanel> {
       children: [
         TuiPanelTabs(
           tabs: [
-            (label: 'Files', icon: Icons.folder_outlined),
-            (label: 'Git', icon: Icons.account_tree_outlined),
+            (label: 'Files', icon: Icons.folder_outlined, count: 0),
+            (label: 'Git', icon: Icons.account_tree_outlined, count: 0),
             if (widget.agent != null)
-              (label: 'Agent', icon: Icons.auto_awesome),
+              (label: 'Agent', icon: Icons.auto_awesome, count: 0),
           ],
           index: widget.tab.index,
           onChanged: (i) => widget.onTab(RightPanelTab.values[i]),

@@ -24,15 +24,7 @@ import 'termul_theme.dart';
 import 'tui_text.dart';
 import '../../telemetry/tap_log.dart';
 
-enum TuiButtonVariant {
-  primary,
-  secondary,
-  ghost,
-  danger,
-  link,
-  soft,
-  profile,
-}
+enum TuiButtonVariant { primary, secondary, ghost, danger, link, soft, profile }
 
 /// The design's sizes for a desktop or a tablet; a phone draws every button
 /// at its own.
@@ -50,15 +42,24 @@ class TuiButton extends StatefulWidget {
     this.leading,
     this.logName,
     this.focusable = false,
+    this.focusNode,
     this.centered = false,
     this.icon,
     this.selected,
     this.fill,
-    this.cut = false,
+    this.unready = false,
+    this.compact = false,
+    this.oneLine = false,
   });
 
-  /// Jeansh: the label on one line, cut short where it has no room.
-  final bool cut;
+  /// Jeansh: dimmed, and still pressed: what it does is not to be done yet.
+  final bool unready;
+
+  /// Jeansh: keeps [size] on a phone too, for a bar too low for a phone's 44.
+  final bool compact;
+
+  /// Jeansh: a label too long for its room ends in … rather than wrapping.
+  final bool oneLine;
 
   /// The profile's colour, for [TuiButtonVariant.profile]; its label is
   /// black or white, whichever reads on it.
@@ -77,6 +78,9 @@ class TuiButton extends StatefulWidget {
   /// Jeansh: reached with Tab and worked with Enter or Space. Off unless a
   /// screen asks: a button that took focus would take it from a terminal too.
   final bool focusable;
+
+  /// Jeansh: a [focusable] button's node, for a caller that moves to it.
+  final FocusNode? focusNode;
   final VoidCallback? onPressed;
   final TuiButtonVariant variant;
   final TuiButtonSize size;
@@ -100,6 +104,9 @@ class _TuiButtonState extends State<TuiButton> {
   bool _hover = false;
   bool _pressed = false;
   bool _focused = false;
+
+  /// Jeansh: the focus itself, ringed or not, for a reader of the screen.
+  bool _has = false;
 
   @override
   Widget build(BuildContext context) {
@@ -130,7 +137,7 @@ class _TuiButtonState extends State<TuiButton> {
 
     // A touch screen narrower than a tablet, either way up.
     final phone = !isDesktop && MediaQuery.sizeOf(context).shortestSide < 600;
-    final size = phone
+    final size = phone && !widget.compact
         ? TermulButtons.phone
         : switch (widget.size) {
             TuiButtonSize.small => TermulButtons.small,
@@ -150,6 +157,8 @@ class _TuiButtonState extends State<TuiButton> {
       button: true,
       enabled: enabled,
       selected: widget.selected,
+      focusable: widget.focusable ? enabled : null,
+      focused: widget.focusable ? _has : null,
       label: widget.label,
       onTap: onPressed,
       excludeSemantics: true,
@@ -162,14 +171,12 @@ class _TuiButtonState extends State<TuiButton> {
           onTapCancel: enabled ? () => setState(() => _pressed = false) : null,
           onTap: onPressed,
           child: Opacity(
-            opacity: enabled ? 1 : TermulButtons.disabled,
+            opacity: enabled && !widget.unready ? 1 : TermulButtons.disabled,
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 80),
               decoration: BoxDecoration(
                 color: bg,
-                border: Border.all(
-                  color: _focused ? p.text : colors.border,
-                ),
+                border: Border.all(color: _focused ? p.text : colors.border),
                 borderRadius: TermulButtons.radius,
               ),
               child: widget.icon != null
@@ -213,8 +220,8 @@ class _TuiButtonState extends State<TuiButton> {
                                     child: Text(
                                       widget.label,
                                       style: style,
-                                      maxLines: widget.cut ? 1 : null,
-                                      overflow: widget.cut
+                                      maxLines: widget.oneLine ? 1 : null,
+                                      overflow: widget.oneLine
                                           ? TextOverflow.ellipsis
                                           : null,
                                     ),
@@ -234,6 +241,10 @@ class _TuiButtonState extends State<TuiButton> {
     if (!widget.focusable) return button;
     return FocusableActionDetector(
       enabled: enabled,
+      focusNode: widget.focusNode,
+      // No node of its own: an unnamed focusable node around the button is
+      // what a driver or a screen reader would land on instead of it.
+      includeFocusSemantics: false,
       actions: {
         ActivateIntent: CallbackAction<ActivateIntent>(
           onInvoke: (_) {
@@ -242,6 +253,7 @@ class _TuiButtonState extends State<TuiButton> {
           },
         ),
       },
+      onFocusChange: (has) => setState(() => _has = has),
       onShowFocusHighlight: (focused) => setState(() => _focused = focused),
       child: button,
     );
@@ -301,8 +313,10 @@ class TuiKeyHint extends StatelessWidget {
             Expanded(
               child: Text(
                 label,
-                style: TermulInputs.row(p, p.text)
-                    .copyWith(fontWeight: TermulButtons.weight),
+                style: TermulInputs.row(
+                  p,
+                  p.text,
+                ).copyWith(fontWeight: TermulButtons.weight),
               ),
             ),
           ],

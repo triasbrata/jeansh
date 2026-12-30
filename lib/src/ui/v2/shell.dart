@@ -1713,7 +1713,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
           ),
           variant: TuiButtonVariant.ghost,
           size: TuiButtonSize.small,
-          cut: true,
+          oneLine: true,
           logName: 'Tab on screen',
           onPressed: _openAtTab,
         ),

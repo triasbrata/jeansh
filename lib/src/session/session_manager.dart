@@ -1402,7 +1402,7 @@ class LiveSession extends ChangeNotifier {
         channel: await host.open(
           _attachTmuxOnly
               ? TmuxSession.attachExisting(tmuxName)
-              : _from(folder, TmuxSession.command(tmuxName)),
+              : commandFrom(folder, TmuxSession.command(tmuxName)),
         ),
         newTerminal: _newTerminal,
         transform: (data) => outputTransform?.call(data) ?? data,
@@ -1446,9 +1446,14 @@ class LiveSession extends ChangeNotifier {
   /// [command] run from [folder], where `new-session` then starts its shell:
   /// a folder that is gone leaves it in the home. Not tmux's `-c`, which reads
   /// a `#` in a folder's name as a format.
-  static String _from(String? folder, String command) => folder == null
+  ///
+  /// `exec`, or a Mac's `sh` stays in front of the command: ending this
+  /// machine's channel then ends that shell alone and leaves its tmux client
+  /// behind (#1156).
+  @visibleForTesting
+  static String commandFrom(String? folder, String command) => folder == null
       ? command
-      : 'cd -- ${TmuxSession.quoteArgument(folder)} 2>/dev/null; $command';
+      : 'cd -- ${TmuxSession.quoteArgument(folder)} 2>/dev/null; exec $command';
 
   /// Keeps [_folder] up with this machine's tmux tab, for as long as the
   /// connection is up.
