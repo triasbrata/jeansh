@@ -1890,7 +1890,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Try again'));
       await tester.pumpAndSettle();
-      expect(find.text('The host is not connected.'), findsOneWidget);
+      expect(
+        find.text('notes.txt was not uploaded: the host is not connected.'),
+        findsOneWidget,
+      );
       await tester.pump(const Duration(seconds: 10));
       await tester.pumpAndSettle();
       reachable = true;

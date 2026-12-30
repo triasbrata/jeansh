@@ -392,7 +392,11 @@ mixin MessageAttach<T extends StatefulWidget> on State<T> {
   void retryAttachment(ComposerAttachment item) {
     final files = attachFiles;
     if (files == null) {
-      showToast(context, _unreachable, type: TuiToastType.warning);
+      showToast(
+        context,
+        '${item.name} was not uploaded: the host is not connected.',
+        type: TuiToastType.warning,
+      );
       return;
     }
     setState(() {
