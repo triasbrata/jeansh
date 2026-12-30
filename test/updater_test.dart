@@ -176,6 +176,29 @@ void main() {
       expect(isNewer('1.0.62+66', '1.0.62+66'), isFalse);
       expect(isNewer('1.0.62+65', '1.0.62+66'), isFalse);
     });
+
+    test('puts a release candidate before its release', () {
+      const inOrder = [
+        '1.0.178+900',
+        '2.0.0-rc.1+3',
+        '2.0.0-rc.2+4',
+        '2.0.0-rc.10+5',
+        '2.0.0+1',
+        '2.0.1-rc.1+9',
+      ];
+      for (var i = 0; i < inOrder.length; i++) {
+        for (var j = 0; j < inOrder.length; j++) {
+          expect(
+            isNewer(inOrder[i], inOrder[j]),
+            i > j,
+            reason: '${inOrder[i]} against ${inOrder[j]}',
+          );
+        }
+      }
+      // The same candidate built again.
+      expect(isNewer('2.0.0-rc.1+4', '2.0.0-rc.1+3'), isTrue);
+      expect(isNewer('2.0.0-rc.1', '2.0.0-rc.1'), isFalse);
+    });
   });
 
   group('the feed', () {
@@ -424,6 +447,20 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Check for updates'));
     await tester.pumpAndSettle();
     expect(net.asked, isEmpty);
+  }, variant: TargetPlatformVariant.desktop());
+
+  testWidgets('a release candidate says which it is in Settings', (
+    tester,
+  ) async {
+    await pumpTile(
+      tester,
+      _updater(_Net({}), host: '', version: '2.0.0-rc.1+7'),
+    );
+
+    expect(
+      find.textContaining('This is Wren 2.0.0-rc.1+7. This build takes no'),
+      findsOneWidget,
+    );
   }, variant: TargetPlatformVariant.desktop());
 
   testWidgets('Check for updates offers what the feed names', (tester) async {
