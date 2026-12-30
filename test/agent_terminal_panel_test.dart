@@ -1052,6 +1052,18 @@ void main() {
           ..processes.value = [_process('a')];
         await _pump(tester, rig);
         await _keys(tester, 'terminal-row-1');
+        // Where nothing takes the keyboard: the column under its last row.
+        await tester.tapAt(
+          tester.getBottomLeft(_k('terminal-column')) + const Offset(20, -8),
+          kind: PointerDeviceKind.mouse,
+        );
+        await _frames(tester);
+        expect(kept(), isFalse);
+        await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+        await _frames(tester);
+        expect(rig.tmux.killed, isEmpty);
+
+        await _keys(tester, 'terminal-row-1');
         await tester.tap(
           _k('terminal-kind-processes'),
           kind: PointerDeviceKind.mouse,
