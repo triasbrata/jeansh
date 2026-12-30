@@ -26,7 +26,7 @@ String effortName(String level) => switch (level) {
 /// The name of a picked model, where no session has said what runs: the
 /// account's default by its own name where the list says which it is.
 String modelLabel(ModelCatalog catalog, String value) =>
-    catalog.of(value)?.name ?? ChatModel.shortName(value) ?? value;
+    catalog.of(value)?.name ?? unlistedModelName(value) ?? value;
 
 /// The effort to show and to send: the picked level where the model in use
 /// takes it, else the one Claude says it applies; null where neither does.
@@ -128,25 +128,30 @@ class OpenedMenu {
     return OpenedMenu._(_said(info), rows, ticked, more);
   }
 
-  static (String?, String?, String?) _said(ComposerInfo info) =>
-      (info.modelAlias, info.modelId, info.modelName);
+  /// What names the model in use: the pick, whatever a turn then ran, else
+  /// what Claude reports.
+  static (String?, String?, String?) _said(ComposerInfo info) {
+    final pick = info.modelAlias;
+    return pick != null && pick != ChatModel.defaultAlias
+        ? (pick, null, null)
+        : (pick, info.modelId, info.modelName);
+  }
 
   final (String?, String?, String?) _inUse;
   final Set<String> _rows;
   final String? _ticked;
   final bool _more;
 
-  /// The row the model in use, [used], is to be drawn on, where that is no
-  /// longer its own: a list that arrives may name the model another way, or
-  /// not at all, and a new row only comes at the next opening. Null where
-  /// [used] has its own row, or what is in use has changed.
+  /// The row the model in use, [used], stays on while it is what was in use at
+  /// the opening: a list that arrives may name it another way, put it under
+  /// More models or leave it out, and rows only move at the next opening.
+  /// Null where what is in use has changed.
   String? _rowFor(ComposerInfo info, String used) {
     final row = _ticked;
     if (row == null || _said(info) != _inUse) return null;
-    final own = 'choice-$used';
     // The `Default` of nothing known gives its tick to the row now known.
     final blank = row == 'choice-${ChatModel.defaultAlias}';
-    return own == row || blank && _rows.contains(own) ? null : row;
+    return blank && _rows.contains('choice-$used') ? null : row;
   }
 }
 
@@ -172,9 +177,10 @@ List<TuiMenuEntry<ModelPick>> modelMenuEntries(
   final top = [?none, ...first].map((m) => ('choice-${m.value}', m)).toList();
   final rest = more.map((m) => ('choice-${m.value}', m)).toList();
   if (kept != null) {
-    top.removeWhere((r) => r.$1 == kept);
-    rest.removeWhere((r) => r.$1 == kept);
-    (opened!._more ? rest : top).add((kept, used!));
+    final (there, other) = opened!._more ? (rest, top) : (top, rest);
+    other.removeWhere((r) => r.$1 == kept);
+    final at = there.indexWhere((r) => r.$1 == kept);
+    at < 0 ? there.add((kept, used!)) : there[at] = (kept, used!);
   }
 
   TuiMenuItem<ModelPick> model((String, ClaudeModel) row, int at) {
@@ -213,7 +219,9 @@ List<TuiMenuEntry<ModelPick>> modelMenuEntries(
       TuiMenuSubmenu(
         key: const ValueKey('menu-more-models'),
         label: 'More models',
-        value: kept == null && more.contains(used) ? used!.name : null,
+        value: (kept == null ? more.contains(used) : opened!._more)
+            ? used!.name
+            : null,
         entries: [for (final (i, row) in rest.indexed) model(row, i)],
       ),
     ],
@@ -314,14 +322,17 @@ ClaudeModel? _inUse(ComposerInfo info, ClaudeModel? none) {
   if (pick != null && pick != ChatModel.defaultAlias) {
     // A window is part of what was picked.
     return (pick.endsWith(']') ? catalog.of(pick) : find(pick)) ??
-        ClaudeModel(value: pick, name: ChatModel.shortName(pick) ?? pick);
+        ClaudeModel(value: pick, name: unlistedModelName(pick) ?? pick);
   }
   final id = info.modelId ?? info.modelName?.split(' ').first.toLowerCase();
   if (id == null || id == ChatModel.defaultAlias) return defaults;
-  // The id as reported, window and all, before the default's without it.
+  // An id that says its window is that window's row. One that does not is the
+  // default's model before any other row: a reply never says the window.
   final resolved = defaults?.resolvedModel;
-  if (resolved == id) return defaults;
-  if (catalog.of(id) case final exact?) return exact;
+  if (id.endsWith(']')) {
+    if (resolved == id) return defaults;
+    if (catalog.of(id) case final exact?) return exact;
+  }
   if (resolved != null && bareModelId(resolved) == bareModelId(id)) {
     return defaults;
   }
@@ -331,7 +342,7 @@ ClaudeModel? _inUse(ComposerInfo info, ClaudeModel? none) {
   return found ??
       (ChatModel.sendable(id) == null
           ? null
-          : ClaudeModel(value: id, name: ChatModel.shortName(id) ?? id));
+          : ClaudeModel(value: id, name: unlistedModelName(id) ?? id));
 }
 
 /// The first menu's models, one of each family and the account's default, and

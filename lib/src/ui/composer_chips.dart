@@ -182,16 +182,29 @@ class ComposerInfo {
   /// what Claude reports, else the account's default's where the list says
   /// which it is. Null only while no name is known.
   String? get shownName {
+    final pick = modelAlias;
     if (!_ofPick) {
-      return catalog.of(modelAlias)?.name ??
-          ChatModel.shortName(modelAlias) ??
-          modelAlias;
+      return catalog.of(pick)?.name ?? unlistedModelName(pick!) ?? pick;
     }
     // `Default` is no pick, not a model's name.
     final none = ChatModel.shortName(ChatModel.defaultAlias);
     final said = modelName == none ? null : modelName;
     final id = modelId == ChatModel.defaultAlias ? null : modelId;
-    return said ?? id ?? catalog.of(ChatModel.defaultAlias)?.name ?? modelName;
+    final defaults = catalog.of(ChatModel.defaultAlias);
+    // A reply never says the window it ran with: with nothing else picked, the
+    // default's model keeps the default's name.
+    final resolved = defaults?.resolvedModel;
+    if ((pick == null || pick == ChatModel.defaultAlias) &&
+        id != null &&
+        resolved != null &&
+        (id == resolved ||
+            !id.endsWith(']') && bareModelId(id) == bareModelId(resolved))) {
+      return defaults!.name;
+    }
+    return said ??
+        (id == null ? null : unlistedModelName(id) ?? id) ??
+        defaults?.name ??
+        modelName;
   }
 
   /// The reported id, left out while it is another model's than the pick.

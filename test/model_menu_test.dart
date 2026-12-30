@@ -1,7 +1,9 @@
 // #1174: the model and effort menu, by mouse, keys and touch.
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/chat/claude_chat.dart' show ChatEffort, ChatModel;
@@ -152,6 +154,13 @@ Map<Key?, Rect> _rows(WidgetTester tester) => {
   for (final row in find.byType(TuiMenuRow).evaluate())
     row.widget.key: tester.getRect(find.byWidget(row.widget)),
 };
+
+/// The smallest any word of a row on show is drawn, as a share of its size.
+double _smallestDrawn(WidgetTester tester) => find
+    .descendant(of: find.byType(TuiMenuRow), matching: find.byType(RichText))
+    .evaluate()
+    .map((e) => e.renderObject!.getTransformTo(null).storage[0])
+    .reduce(math.min);
 
 Future<void> _tap(WidgetTester tester, String key) async {
   await tester.ensureVisible(_key(key));
@@ -920,5 +929,194 @@ void main() {
       await words(_info(catalog: ModelCatalog.fallback)),
       contains('Default'),
     );
+  });
+
+  /// An account whose default model has the 1M window, with and without a row
+  /// that names that window.
+  final wideDefault = ModelCatalog.parse([
+    _row('default', 'claude-opus-5-6[1m]'),
+    _row('opus', 'claude-opus-5-6'),
+  ])!;
+  final wideTwin = ModelCatalog.parse([
+    _row('default', 'claude-opus-5-6[1m]'),
+    _row('opus', 'claude-opus-5-6'),
+    _row('opus[1m]', 'claude-opus-5-6[1m]'),
+  ])!;
+
+  testWidgets('a 1M default keeps the tick after the first reply, which names '
+      'its model without the window', (tester) async {
+    for (final (catalog, row) in [
+      (wideDefault, 'default'),
+      (wideTwin, 'opus[1m]'),
+    ]) {
+      await _open(tester, _info(catalog: catalog));
+      expect(_ticked(tester), [row]);
+      _said.value = _info(
+        catalog: catalog,
+        id: 'claude-opus-5-6',
+        name: 'Opus 5.6',
+      );
+      await tester.pumpAndSettle();
+      expect(_ticked(tester), [row]);
+      await tester.tapAt(const Offset(2, 2));
+      await tester.pumpAndSettle();
+
+      for (final alias in [null, 'default']) {
+        await _open(
+          tester,
+          _info(catalog: catalog, alias: alias, id: 'claude-opus-5-6'),
+        );
+        expect(_ticked(tester), [row], reason: '$catalog $alias');
+        await tester.tapAt(const Offset(2, 2));
+        await tester.pumpAndSettle();
+      }
+    }
+    // A pick of the model without the window is that row's.
+    await _open(
+      tester,
+      _info(catalog: wideDefault, alias: 'opus', id: 'claude-opus-5-6'),
+    );
+    expect(_ticked(tester), ['opus']);
+  });
+
+  test('the chip keeps a 1M default\'s name while nothing else is picked', () {
+    for (final catalog in [wideDefault, wideTwin]) {
+      for (final (alias, id) in [
+        (null, 'claude-opus-5-6'),
+        (null, 'claude-opus-5-6-20261001'),
+        ('default', 'claude-opus-5-6'),
+        (null, 'claude-opus-5-6[1m]'),
+      ]) {
+        expect(
+          _info(catalog: catalog, alias: alias, id: id, name: 'Opus 5.6')
+              .shownName,
+          'Opus 5.6 · 1M',
+          reason: '$alias $id',
+        );
+      }
+      // Another model, another window and a pick are named as they are.
+      for (final (alias, id, name) in [
+        (null, 'claude-sonnet-5-6', 'Sonnet 5.6'),
+        (null, 'claude-opus-5-6[200k]', 'Opus 5.6'),
+        ('opus', 'claude-opus-5-6', 'Opus 5.6'),
+      ]) {
+        expect(
+          _info(catalog: catalog, alias: alias, id: id, name: name).shownName,
+          name,
+          reason: '$alias $id',
+        );
+      }
+    }
+  });
+
+  testWidgets('a model picked or launched on keeps its row and tick when the '
+      'list puts it under More models', (tester) async {
+    ComposerInfo picked(ModelCatalog catalog, {String? id, String? effort}) =>
+        _info(
+          catalog: catalog,
+          alias: 'claude-opus-4-8',
+          id: id,
+          effort: effort,
+          recommended: null,
+        );
+    // The list alone, then with the first reply too.
+    for (final id in [null, 'claude-opus-4-8']) {
+      await _open(tester, picked(ModelCatalog.fallback));
+      final aim = tester.getCenter(_key('choice-claude-opus-4-8'));
+      _said.value = picked(_listed, id: id);
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(_key('choice-claude-opus-4-8')), aim);
+      final row = _menuRow(tester, 'choice-claude-opus-4-8');
+      expect((row.enabled, row.checked), (true, true), reason: '$id');
+      await tester.tapAt(aim);
+      await tester.pumpAndSettle();
+      expect(_picks, [(effort: false, value: 'claude-opus-4-8')]);
+    }
+    // Under More models from the start, its row there goes on saying so.
+    await _open(tester, picked(_listed));
+    _said.value = picked(_listed, effort: 'low');
+    await tester.pumpAndSettle();
+    expect(_menuRow(tester, 'menu-more-models').value, 'Opus 4.8');
+  });
+
+  testWidgets('words in a held row are never drawn under 0.8 of their size: '
+      'what does not fit is cut', (tester) async {
+    for (final scale in [1.0, 2.0, 3.0]) {
+      for (final next in [
+        // More models says the model in use, and Effort why it is off.
+        _info(alias: 'opus[1m]'),
+        _info(alias: 'haiku'),
+        _info(alias: 'claude-opus-4-8', recommended: null),
+      ]) {
+        await tester.pumpWidget(const SizedBox());
+        await _open(tester, _info(), scale: scale);
+        final opened = _rows(tester);
+        _said.value = next;
+        await tester.pumpAndSettle();
+        expect(_rows(tester), opened, reason: 'text size $scale');
+        expect(tester.takeException(), isNull);
+        expect(
+          _smallestDrawn(tester),
+          greaterThanOrEqualTo(.8 - 1e-9),
+          reason: 'text size $scale, ${next.modelAlias}',
+        );
+        await tester.tapAt(const Offset(2, 2));
+        await tester.pumpAndSettle();
+      }
+    }
+    // At twice the size the value has no room beside the words: they stay
+    // whole, and it is cut.
+    await tester.pumpWidget(const SizedBox());
+    await _open(tester, _info(), scale: 2);
+    _said.value = _info(alias: 'opus[1m]');
+    await tester.pumpAndSettle();
+    RenderParagraph drawn(String words) => tester.renderObject(
+      find.descendant(
+        of: _key('menu-more-models'),
+        matching: find.text(words),
+      ),
+    );
+    expect(drawn('More models').didExceedMaxLines, isFalse);
+    expect(drawn('Opus 5.6 · 1M').didExceedMaxLines, isTrue);
+  });
+
+  testWidgets('a narrow sheet resized on a second page holds the first '
+      'page\'s rows again', (tester) async {
+    await _open(tester, _info(), size: const Size(390, 800), scale: 2);
+    await _tap(tester, 'menu-effort');
+    tester.view.physicalSize = const Size(360, 800);
+    await tester.pumpAndSettle();
+    await _tap(tester, 'menu-back');
+    final back = _rows(tester);
+    _said.value = _info(alias: 'haiku');
+    await tester.pumpAndSettle();
+    expect(_rows(tester), back);
+  });
+
+  testWidgets('a model no list names is never shown raw', (tester) async {
+    final launched = _info(
+      catalog: ModelCatalog.fallback,
+      alias: 'opus[1m]',
+      id: 'opus[1m]',
+    );
+    expect(launched.shownName, 'Opus · 1M');
+    expect(
+      _info(catalog: ModelCatalog.fallback, id: 'opus[1m]').shownName,
+      'Opus · 1M',
+    );
+    expect(modelLabel(ModelCatalog.fallback, 'opus[1m]'), 'Opus · 1M');
+    expect(
+      modelLabel(ModelCatalog.fallback, 'claude-opus-5-6[1m]'),
+      'Opus 5.6 · 1M',
+    );
+    await _open(tester, launched);
+    expect(_menuRow(tester, 'choice-opus[1m]').label, 'Opus · 1M');
+  });
+
+  testWidgets('at three times the text size the first menu overflows '
+      'nowhere, a 1M model in use', (tester) async {
+    await _open(tester, _info(alias: 'opus[1m]'), scale: 3);
+    expect(_key('menu-more-models'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

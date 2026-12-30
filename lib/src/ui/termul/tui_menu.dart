@@ -24,6 +24,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../../telemetry/tap_log.dart';
@@ -480,7 +481,7 @@ class TuiMenuRow extends StatelessWidget {
     this.onTap,
     this.onHover,
     this.height,
-  });
+  }) : assert(detail == null || value == null);
 
   /// The width the label takes before a [detail].
   static const labelWidth = 220.0;
@@ -541,20 +542,51 @@ class TuiMenuRow extends StatelessWidget {
   final VoidCallback? onHover;
 
   /// Set for a row held to the height it had: words that now need more room,
-  /// such as a new second line, are drawn smaller in it.
+  /// such as a new second line, are drawn a little smaller in it, then cut.
   final double? height;
 
-  /// [words] as they are, or, in a row held to a [height], scaled down as far
-  /// as it takes to fit it.
-  Widget _kept(Widget words) => height == null
-      ? words
-      : LayoutBuilder(
-          builder: (context, room) => FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: AlignmentDirectional.centerStart,
-            child: SizedBox(width: room.maxWidth, child: words),
+  /// [words] as they are, or in a row held to a [height] as [_HeldWords].
+  Widget _kept(BuildContext context, TextStyle style, Widget words) {
+    if (height == null) return words;
+    final p = TermulThemeData.of(context).palette;
+    Text one(InlineSpan span, TextStyle style, [TextAlign? align]) => Text.rich(
+      span,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      textAlign: align,
+      style: style,
+    );
+    final rest = [
+      if (hint case final hint? when hint.isNotEmpty) TextSpan(text: hint),
+      if (line case final line?) TextSpan(text: line),
+      if (badge case final badge?)
+        TextSpan(
+          text: badge,
+          style: TextStyle(
+            color: TuiText.styleOf(context, tone: badgeTone).color,
           ),
-        );
+        ),
+      if (value case final value?) TextSpan(text: value),
+    ];
+    return _HeldWords(
+      whole: words,
+      label: one(TextSpan(text: label), style),
+      rest: rest.isEmpty
+          ? null
+          : one(
+              TextSpan(
+                children: [
+                  for (final (i, span) in rest.indexed) ...[
+                    if (i > 0) const TextSpan(text: ' '),
+                    span,
+                  ],
+                ],
+              ),
+              TermulInputs.note(p),
+              value == null ? null : TextAlign.end,
+            ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -578,6 +610,30 @@ class TuiMenuRow extends StatelessWidget {
     );
     final name = words(label, TermulInputs.row(p, fg));
     final keyed = onTap != null;
+    // A badge drops under the words where both do not fit.
+    final Widget first = switch (badge) {
+      final badge? => Wrap(
+        spacing: 8,
+        runSpacing: 2,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          name,
+          if (hint case final hint? when hint.isNotEmpty)
+            words(hint, TermulInputs.note(p)),
+          TuiBadge(label: badge, tone: badgeTone, icon: badgeIcon),
+        ],
+      ),
+      null => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(child: name),
+          if (hint case final hint? when hint.isNotEmpty) ...[
+            const SizedBox(width: 6),
+            Flexible(child: words(hint, TermulInputs.note(p))),
+          ],
+        ],
+      ),
+    };
     final Widget column = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -606,29 +662,20 @@ class TuiMenuRow extends StatelessWidget {
               ],
             ),
           )
-        // A badge drops under the words where both do not fit.
-        else if (badge case final badge?)
-          Wrap(
-            spacing: 8,
-            runSpacing: 2,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              name,
-              if (hint case final hint? when hint.isNotEmpty)
-                words(hint, TermulInputs.note(p)),
-              TuiBadge(label: badge, tone: badgeTone, icon: badgeIcon),
-            ],
+        // A value drops under them too, rather than squeezing them.
+        else if (value case final value?)
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 16,
+              runSpacing: 2,
+              children: [first, words(value, TermulInputs.note(p))],
+            ),
           )
         else
-          Row(
-            children: [
-              Flexible(child: name),
-              if (hint case final hint? when hint.isNotEmpty) ...[
-                const SizedBox(width: 6),
-                Flexible(child: words(hint, TermulInputs.note(p))),
-              ],
-            ],
-          ),
+          first,
         if (line case final line?)
           words(
             line,
@@ -680,11 +727,9 @@ class TuiMenuRow extends StatelessWidget {
                     ),
                     const SizedBox(width: 10),
                   ],
-                  Expanded(child: _kept(column)),
-                  if (value case final value?) ...[
-                    const SizedBox(width: 16),
-                    Text(value, style: TermulInputs.note(p)),
-                  ],
+                  Expanded(
+                    child: _kept(context, TermulInputs.row(p, fg), column),
+                  ),
                   if (keys != null) ...[
                     const SizedBox(width: 16),
                     Text(keys, style: TermulInputs.note(p)),
@@ -747,6 +792,127 @@ class TuiMenuRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The words of a row held to its height: [whole] as it is, or drawn smaller,
+/// down to 0.8 of its size. Past that the [label] with the [rest] beside it on
+/// one line, the rest cut first.
+class _HeldWords extends MultiChildRenderObjectWidget {
+  _HeldWords({
+    required Widget whole,
+    required Widget label,
+    required Widget? rest,
+  }) : super(children: [whole, label, ?rest]);
+
+  @override
+  MultiChildRenderObjectElement createElement() => _HeldWordsElement(this);
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderHeldWords();
+}
+
+class _HeldWordsElement extends MultiChildRenderObjectElement {
+  _HeldWordsElement(super.widget);
+
+  /// A finder sees the words drawn, not the ones kept for the other case.
+  @override
+  void debugVisitOnstageChildren(ElementVisitor visitor) {
+    final cut = (renderObject as _RenderHeldWords).cut;
+    for (final (i, child) in children.indexed) {
+      if ((i > 0) == cut) visitor(child);
+    }
+  }
+}
+
+class _HeldData extends ContainerBoxParentData<RenderBox> {}
+
+class _RenderHeldWords extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _HeldData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _HeldData> {
+  static const _smallest = .8;
+  static const _gap = 8.0;
+
+  /// The label's line is drawn, not [_HeldWords.whole].
+  var cut = false;
+  var _scale = 1.0;
+
+  List<RenderBox> get _drawn {
+    final all = getChildrenAsList();
+    return cut ? all.sublist(1) : [all.first];
+  }
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _HeldData) child.parentData = _HeldData();
+  }
+
+  @override
+  void performLayout() {
+    final [whole, label, ...rest] = getChildrenAsList();
+    final Size(:width, :height) = constraints.biggest;
+    var need = whole.getDryLayout(BoxConstraints.tightFor(width: width)).height;
+    cut = need * _smallest > height;
+    if (cut) {
+      need = [label, ...rest]
+          .map<double>(
+            (c) => c.getDryLayout(BoxConstraints(maxWidth: width)).height,
+          )
+          .reduce(math.max);
+    }
+    _scale = need > height ? height / need : 1;
+    // Laid out wider by what it is then drawn smaller, so what is at the right
+    // stays there.
+    final inner = width / _scale;
+    whole.layout(BoxConstraints.tightFor(width: inner), parentUsesSize: true);
+    label.layout(BoxConstraints(maxWidth: inner), parentUsesSize: true);
+    for (final r in rest) {
+      r.layout(
+        BoxConstraints.tightFor(
+          width: math.max(0, inner - label.size.width - _gap),
+        ),
+        parentUsesSize: true,
+      );
+    }
+    final tall = _drawn.map((c) => c.size.height).reduce(math.max);
+    for (final child in getChildrenAsList()) {
+      (child.parentData! as _HeldData).offset = Offset(
+        child == whole || child == label ? 0 : label.size.width + _gap,
+        (tall - child.size.height) / 2,
+      );
+    }
+    size = constraints.constrain(Size(width, tall * _scale));
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    layer = context.pushTransform(
+      needsCompositing,
+      offset,
+      Matrix4.diagonal3Values(_scale, _scale, 1),
+      (context, offset) {
+        for (final child in _drawn) {
+          context.paintChild(
+            child,
+            offset + (child.parentData! as _HeldData).offset,
+          );
+        }
+      },
+      oldLayer: layer as TransformLayer?,
+    );
+  }
+
+  @override
+  void applyPaintTransform(RenderBox child, Matrix4 transform) {
+    final at = (child.parentData! as _HeldData).offset;
+    transform
+      ..multiply(Matrix4.diagonal3Values(_scale, _scale, 1))
+      ..multiply(Matrix4.translationValues(at.dx, at.dy, 0));
+  }
+
+  @override
+  void visitChildrenForSemantics(RenderObjectVisitor visitor) =>
+      _drawn.forEach(visitor);
 }
 
 /// Jeansh: the small caption over a group of rows.
@@ -1155,6 +1321,7 @@ class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
         : -1;
     if (now >= 0) _open = now;
     if (now >= 0 && _sub != null) return;
+    if (_paged) _measure();
     _open = null;
     _paged = false;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1318,6 +1485,8 @@ class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
     if (at == null) return;
     if (_portal.isShowing) _portal.hide();
     if (_paged) {
+      // A window resized on the page left these rows unmeasured.
+      _measure();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         final row = _rows[at]?.currentContext;
         if (row != null && row.mounted) {

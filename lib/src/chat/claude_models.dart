@@ -32,6 +32,15 @@ class ClaudeModel {
 String bareModelId(String id) =>
     id.replaceFirst(RegExp(r'(-\d{8})?(\[\w+\])?$'), '');
 
+/// What a model no list names is called: `Opus · 1M` for `opus[1m]`, its
+/// window said. Null where [value] says no more than itself.
+String? unlistedModelName(String value) {
+  final window = ModelCatalog._window(value, null);
+  if (window == null) return ChatModel.shortName(value);
+  final bare = bareModelId(value);
+  return '${ChatModel.shortName(bare) ?? bare} · $window';
+}
+
 class ModelCatalog {
   const ModelCatalog({
     required this.models,
