@@ -1077,14 +1077,14 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     return focus?.findAncestorWidgetOfExactType<AgentTerminalView>() != null;
   }
 
-  /// Cmd+P (Ctrl+P elsewhere), heard whatever has the focus: a shortcut
+  /// Cmd+K (Ctrl+K elsewhere), heard whatever has the focus: a shortcut
   /// bound under the page's focus is lost the moment the focused widget goes
   /// (an agent that stops takes its composer along) and the focus falls to
   /// the route's own scope. Only this window's, only its topmost page.
   bool _onKey(KeyEvent event) {
     if (!widget.active || event is! KeyDownEvent) return false;
     final key = event.logicalKey;
-    if (key != LogicalKeyboardKey.keyP &&
+    if (key != LogicalKeyboardKey.keyK &&
         key != LogicalKeyboardKey.keyB &&
         key != LogicalKeyboardKey.keyJ &&
         key != LogicalKeyboardKey.keyT) {
@@ -1109,11 +1109,15 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       unawaited(_newAgent());
       return true;
     }
-    // P is the palette, Shift+B the panel, J and Shift+J the terminal; the
+    // K is the palette, Shift+B the panel, J and Shift+J the terminal; the
     // other pairs are not ours.
     final panel = key == LogicalKeyboardKey.keyB;
     final terminal = key == LogicalKeyboardKey.keyJ;
     if (!terminal && panel != keys.isShiftPressed) return false;
+    // Where Ctrl+K is the shell's own (kill to the line's end).
+    if (key == LogicalKeyboardKey.keyK && !mac && _terminalFocused()) {
+      return false;
+    }
     // A sub-agent's tab has neither.
     if ((panel || terminal) && widget.subTabs?.shown != null) return false;
     if (!mounted || !WindowKey.of(context)) return false;

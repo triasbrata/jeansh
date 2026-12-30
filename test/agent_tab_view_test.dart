@@ -50,7 +50,10 @@ import 'package:sshbox/src/ui/slash_command_menu.dart' show slashIcon;
 import 'package:sshbox/src/ui/chat_ask_card.dart' show ChatAskCard;
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/db/ai/ade_databases.dart';
-import 'package:sshbox/src/ui/agent/db_result_cards.dart' show DbResultPanel;
+import 'package:sshbox/src/db/ai/db_bridge.dart';
+import 'package:sshbox/src/db/ai/db_result.dart' show DbAskState;
+import 'package:sshbox/src/ui/agent/db_result_cards.dart'
+    show DbAskCard, DbResultPanel;
 
 import 'fake_drop.dart';
 
@@ -60,6 +63,27 @@ const _host = HostProfile(
   host: 'box.example',
   username: 'me',
 );
+
+/// The window's databases, holding the questions of [bridge] alone.
+class _Databases extends ChangeNotifier implements AdeDatabases {
+  @override
+  final _Bridge bridge = _Bridge();
+
+  void answered() => notifyListeners();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Bridge implements DbBridge {
+  final requests = <String, DbRequest>{};
+
+  @override
+  DbRequest? request(String id) => requests[id];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 class _Wire {
   final out = StreamController<Uint8List>();
@@ -6843,6 +6867,47 @@ void main() {
         tester.widget<TextField>(find.byType(TextField)).controller!.text,
         isEmpty,
       );
+      await close(tester, chat);
+    }, variant: linux);
+
+    testWidgets('a database question answered makes the card wait again, as '
+        'another permission card would', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      final databases = _Databases();
+      final asked = DbAsk(
+        id: 'a',
+        ws: 'w',
+        tab: 'p-main',
+        session: 's',
+        fp: 'f',
+        name: 'orders',
+        statement: 'DELETE FROM orders',
+        write: true,
+        local: null,
+        blocked: '',
+        impact: '',
+        mask: const [],
+        maxRows: 1,
+      );
+      databases.bridge.requests['a'] = asked;
+      await tester.pumpWidget(_view(chat, databases: databases));
+      wire.ev(_ask('r1'));
+      wire.relay('db_ask', {'request_id': 'db-a'});
+      await rest(tester);
+      expect(find.byType(DbAskCard), findsOneWidget);
+      final was = tester.getRect(allow('r1'));
+
+      asked.state = DbAskState.elsewhere;
+      databases.answered();
+      await tester.pump();
+      // Nothing moved it: what is waiting changed.
+      expect(tester.getRect(allow('r1')), was);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(answers(wire), isEmpty);
+      await rest(tester);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(answers(wire), {'r1': 'allow'});
       await close(tester, chat);
     }, variant: linux);
 

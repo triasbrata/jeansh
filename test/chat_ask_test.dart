@@ -466,5 +466,52 @@ void main() {
       await tester.pump();
       expect(declined, [ask]);
     });
+
+    // A database's and a permission's Allow wait before they count; a question
+    // needs none, having nothing to send until one of its own is picked.
+    testWidgets('a double click on Send does not answer the next question', (
+      tester,
+    ) async {
+      final one = {
+        'questions': [_input()['questions'][1]],
+      };
+      final asks = [_ask(one), _ask(one)];
+      final sent = <ChatAsk>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, redraw) => SingleChildScrollView(
+                child: Column(
+                  children: [
+                    for (final ask in asks)
+                      // An answered one leaves: the next takes its place.
+                      if (!sent.contains(ask))
+                        ChatAskCard(
+                          key: ObjectKey(ask),
+                          ask: ask,
+                          onAnswer: (a, _) {
+                            redraw(() => sent.add(a));
+                            return true;
+                          },
+                          onDecline: (_) => true,
+                        ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Small').first);
+      await tester.pump();
+      final at = tester.getCenter(find.text('Send answers').first);
+      await tester.tapAt(at);
+      await tester.pump(const Duration(milliseconds: 140));
+      expect(tester.getCenter(find.text('Send answers')), at);
+      await tester.tapAt(at);
+      await tester.pump();
+      expect(sent, [asks.first]);
+    });
   });
 }

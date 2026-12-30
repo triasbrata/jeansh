@@ -15,8 +15,9 @@
 // (TuiMenuRow, TuiMenuCaption, TuiMenuRule), and TuiMenuList is a menu of
 // them that a card or a sheet of its host's holds.
 // A menu can hold a submenu (TuiMenuSubmenu), a row with a switch
-// (TuiMenuSwitch) and a paragraph (TuiMenuText); a row can be picked by a
-// digit, and its badge can have a tone and an icon.
+// (TuiMenuSwitch) and a paragraph (TuiMenuText), in the code font where it is
+// code; a row can be picked by a digit, and its badge can have a tone and an
+// icon.
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -143,9 +144,12 @@ class TuiMenuHeader<T> extends TuiMenuEntry<T> {
 
 /// Jeansh: a paragraph in a menu; nothing to pick.
 class TuiMenuText<T> extends TuiMenuEntry<T> {
-  const TuiMenuText(this.text);
+  const TuiMenuText(this.text, {this.mono = false});
 
   final String text;
+
+  /// In the code font, such as rules.
+  final bool mono;
 }
 
 /// Jeansh: a row with a switch and a line under its words. A tap flips it and
@@ -373,11 +377,11 @@ PopupMenuEntry<T> _toPopupEntry<T>(
       endIndent: 10,
       color: p.border,
     ),
-    TuiMenuText(:final text) => PopupMenuItem<T>(
+    TuiMenuText(:final text, :final mono) => PopupMenuItem<T>(
       enabled: false,
       height: 0,
       padding: EdgeInsets.zero,
-      child: TuiMenuParagraph(text),
+      child: TuiMenuParagraph(text, mono: mono),
     ),
     TuiMenuSubmenu() || TuiMenuSwitch() => throw StateError('in a _ListEntry'),
     TuiMenuHeader(:final label, :final caps) => PopupMenuItem<T>(
@@ -795,16 +799,25 @@ class TuiMenuRule extends StatelessWidget {
 
 /// Jeansh: a paragraph of a menu.
 class TuiMenuParagraph extends StatelessWidget {
-  const TuiMenuParagraph(this.text, {super.key});
+  const TuiMenuParagraph(this.text, {super.key, this.mono = false});
 
   final String text;
+  final bool mono;
 
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-      child: Text(text, style: TermulInputs.note(p, p.muted)),
+      child: Text(
+        text,
+        style: mono
+            ? TermulInputs.note(
+                p,
+                p.muted,
+              ).copyWith(fontSize: 11, fontFamily: TermulFonts.mono)
+            : TermulInputs.note(p, p.muted),
+      ),
     );
   }
 }
@@ -1595,7 +1608,10 @@ class _TuiMenuListState<T> extends State<TuiMenuList<T>> {
               caps: caps,
             ),
             TuiMenuDivider() => const TuiMenuRule(),
-            TuiMenuText(:final text) => TuiMenuParagraph(text),
+            TuiMenuText(:final text, :final mono) => TuiMenuParagraph(
+              text,
+              mono: mono,
+            ),
             _ => row(index, entry),
           },
         if (widget.footer case final footer?)
