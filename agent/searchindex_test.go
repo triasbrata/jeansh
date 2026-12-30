@@ -504,6 +504,30 @@ func TestIndexManyOfOneTime(t *testing.T) {
 	}
 }
 
+// Past the candidates read one at a time, the rest are read file by file and
+// nothing is missed.
+func TestIndexManyCandidates(t *testing.T) {
+	r := searchRig(t)
+	at := func(i int) string { return fmt.Sprintf("2026-12-07T%02d:%02d:00.000Z", i/600, i/10%60) }
+	var lines []string
+	for i := range newestMax + 1000 { // the oldest first
+		said := "the fix, not that"
+		if i == 3 || i == newestMax+900 {
+			said = "the-fix"
+		}
+		lines = append(lines, tl("user", fmt.Sprint("c", i), at(i), said, ""))
+	}
+	r.transcript("-srv-billing", sidA, lines...)
+	r.index()
+	got, done := r.search("the-fix")
+	if done.Indexed == 0 || done.Truncated || len(got) != 2 || got[0].UUID != fmt.Sprint("c", newestMax+900) || got[1].UUID != "c3" {
+		t.Errorf("%+v %+v", got, done)
+	}
+	if got, done := r.search("--limit", "1", "the-fix"); !done.Truncated || len(got) != 1 {
+		t.Errorf("limit 1: %+v %+v", got, done)
+	}
+}
+
 // secretIndexed is a rig whose index holds, merged, a great deal of plain talk
 // and a little of a conversation to be deleted. Only a little: FTS5 writes a
 // segment anew by itself when a tenth of it is deleted.

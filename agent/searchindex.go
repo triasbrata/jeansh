@@ -13,6 +13,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"database/sql"
 	"errors"
 	"io"
@@ -20,9 +21,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -36,7 +39,7 @@ const (
 	indexPause   = 20 * time.Millisecond
 	indexMinFree = 1 << 30 // nothing more is written with less disk left
 	humpMaxRunes = 64      // a longer "word" is a blob, its parts not kept
-	openMax      = 200     // transcripts a search holds open at once
+	newestMax    = 1024    // candidates read one at a time, newest first
 )
 
 const indexSchema = `
@@ -540,6 +543,12 @@ func searchIndex(byPath map[string][]searchTab, words []string, col *collector) 
 	return from, listed
 }
 
+// span is a candidate's line in its transcript.
+type span struct {
+	off int64
+	n   int
+}
+
 func queryIndex(byPath map[string][]searchTab, words []string, query string, col *collector) (map[string]int64, []string, error) {
 	db, err := openSearchDB("")
 	if err != nil {
@@ -584,15 +593,22 @@ func queryIndex(byPath map[string][]searchTab, words []string, query string, col
 	// A candidate costs a read of its line and, if the line has the letters, a
 	// look at what it says.
 	pre := makePrefilter(words)
-	open := map[string]*os.File{}
-	shut := func() {
-		for p, f := range open {
-			f.Close()
-			delete(open, p)
+	look := func(path string, at []span, to *collector) {
+		f, err := os.Open(path)
+		if err != nil {
+			return
+		}
+		defer f.Close()
+		var line []byte
+		for _, s := range at {
+			line = slices.Grow(line[:0], s.n)[:s.n]
+			if _, err := f.ReadAt(line, s.off); err == nil && pre(line) {
+				for _, t := range slices.Backward(byPath[path]) {
+					searchLine(line, t, words, to)
+				}
+			}
 		}
 	}
-	defer shut()
-	var line []byte
 	// Newest first, so one more than the limit is all there is to read, and
 	// the rest of its minute, whose ids are not in the order of its times.
 	// A minute's hits are given over backwards, so that those of one time end
@@ -605,10 +621,14 @@ func queryIndex(byPath map[string][]searchTab, words []string, query string, col
 		one.hits = one.hits[:0]
 	}
 	var minute int64
-	for rows.Next() {
-		var row, id, off int64
-		var n int
-		if err := rows.Scan(&row, &id, &off, &n); err != nil {
+	// Reading one at a time goes from file to file. When that has not filled
+	// the limit, the candidates are mostly no hits: the rest are read file by
+	// file, each from its start on.
+	rest := map[string][]span{}
+	for read, most := 0, max(newestMax, 4*col.limit); rows.Next(); {
+		var row, id int64
+		var s span
+		if err := rows.Scan(&row, &id, &s.off, &s.n); err != nil {
 			return nil, nil, err
 		}
 		if row>>idSeqBits != minute {
@@ -618,26 +638,32 @@ func queryIndex(byPath map[string][]searchTab, words []string, query string, col
 			minute = row >> idSeqBits
 		}
 		path, ok := names[id]
-		if !ok || n < 0 || n > searchMaxLine {
+		if !ok || s.n < 0 || s.n > searchMaxLine {
 			continue
 		}
-		f := open[path]
-		if f == nil {
-			if len(open) >= openMax {
-				shut()
-			}
-			if f, err = os.Open(path); err != nil {
-				continue
-			}
-			open[path] = f
+		if read++; read > most {
+			rest[path] = append(rest[path], s)
+			continue
 		}
-		line = slices.Grow(line[:0], n)[:n]
-		if _, err := f.ReadAt(line, off); err == nil && pre(line) {
-			for _, t := range slices.Backward(byPath[path]) {
-				searchLine(line, t, words, one)
-			}
-		}
+		look(path, []span{s}, one)
 	}
 	give()
+	jobs := make(chan string)
+	var wg sync.WaitGroup
+	for range min(runtime.NumCPU(), 8) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for path := range jobs {
+				slices.SortFunc(rest[path], func(a, b span) int { return cmp.Compare(a.off, b.off) })
+				look(path, rest[path], col)
+			}
+		}()
+	}
+	for path := range rest {
+		jobs <- path
+	}
+	close(jobs)
+	wg.Wait()
 	return from, listed, rows.Err()
 }

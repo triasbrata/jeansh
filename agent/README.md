@@ -140,7 +140,10 @@ never synced or logged; "Remove from server" deletes it) is an SQLite FTS5 index
 (`modernc.org/sqlite`, no CGo) that keeps no text of its own, only words and where
 each message is in its transcript. A message's id begins with its time, so a
 common word is read newest first and only as far as the hits shown; a word of
-several parts (`a/b`, `1.2.3`) is asked as one phrase. It is made by `_index`, a process of its own
+several parts (`a/b`, `1.2.3`) is asked as one phrase. When 1,024 candidates have
+not given the hits, the rest are read file by file, in order, so a query whose
+words are everywhere and yet match nothing (`the/the`) costs a few seconds at
+most, not one jump between files for each. It is made by `_index`, a process of its own
 that a search starts when it finds the index behind, and that a relay starts at the
 end of a turn once the index exists. One runs at a time, at low priority, in steps
 of about 4 MB of transcript, reading only what is new; it stops while the disk has
