@@ -243,8 +243,9 @@ void main() {
     final c = await _pump(tester, typed);
     final words = typed.indexOf('quoted');
 
-    // At the line's left edge, where `>` stands unseen.
-    await _click(tester, _at(tester, 4));
+    // At the line's very left edge, where `>` stands unseen.
+    final left = _editable(tester).localToGlobal(Offset.zero).dx;
+    await _click(tester, Offset(left, _at(tester, 4).dy));
     expect(c.selection, TextSelection.collapsed(offset: words));
     await _rest(tester);
     expect(_seen(tester), typed);

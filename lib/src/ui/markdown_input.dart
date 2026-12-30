@@ -129,22 +129,14 @@ class MarkdownEditingController extends TextEditingController {
   /// The lines whose markers show, as the offsets they start and end at.
   (int, int)? get _shown => _holding ? _held : _linesOn(value);
 
-  /// The lines the selection and what is being composed stand on.
+  /// The lines the selection stands on; what an input method composes is at
+  /// the caret, so on one of them.
   static (int, int)? _linesOn(TextEditingValue value) {
     final text = value.text;
-    final ends = [
-      if (value.selection.isValid) ...[
-        value.selection.start,
-        value.selection.end,
-      ],
-      if (value.isComposingRangeValid && !value.composing.isCollapsed) ...[
-        value.composing.start,
-        value.composing.end,
-      ],
-    ];
-    if (ends.isEmpty) return null;
-    final from = ends.reduce(math.min).clamp(0, text.length);
-    final to = ends.reduce(math.max).clamp(0, text.length);
+    final selection = value.selection;
+    if (!selection.isValid) return null;
+    final from = selection.start.clamp(0, text.length);
+    final to = selection.end.clamp(0, text.length);
     final end = text.indexOf('\n', to);
     return (
       from == 0 ? 0 : text.lastIndexOf('\n', from - 1) + 1,
