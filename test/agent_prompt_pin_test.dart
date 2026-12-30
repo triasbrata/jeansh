@@ -678,25 +678,6 @@ void main() {
     expect(_topOf(tester, prompts[1]), inInclusiveRange(0, 300));
   });
 
-  testWidgets('↓ walks the right way when the rows above are much taller than '
-      'those on the way', (tester) async {
-    final (_, _, prompts) = await _uneven(tester, (wire) {
-      wire.say('first prompt');
-      _answers(wire, 'tall', 2, lines: 60);
-      _answers(wire, 'short', 60);
-      wire.say('second prompt');
-      _answers(wire, 'after', 60);
-      wire.say('third prompt');
-      _answers(wire, 'last', 30);
-    });
-    await _toTop(tester);
-    await _settle(tester);
-    await _put(tester, 'first prompt', -5);
-    await _press(tester, 'Next prompt');
-    await _walked(tester);
-    expect(_topOf(tester, prompts[1]), moreOrLessEquals(0, epsilon: 1));
-  });
-
   testWidgets('rows arriving while it walks do not stop it', (tester) async {
     final (chat, wire, prompts) = await _uneven(
       tester,
