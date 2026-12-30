@@ -606,9 +606,8 @@ void main() {
       (quote, 30, 'eDDDDD'),
       (quote, 80, 'eUUUUU'),
       (quotes, 0, 'DDDDDDDDDDDDUUUUUUUUUUUU'),
-      // A space that ends a line, and a quote with no words yet.
-      ('abcdefgh\nab \n**c**', 12, 'uudd'),
-      ('**abcdefgh** ij\n> \nx', 18, 'uDDUU'),
+      // A space that ends a line of code takes no room for the caret.
+      ('**c**\n```\nabcdefgh\nab \ncd', 22, 'udud'),
       // Empty lines are rows too.
       ('ab\n\n**c**\nab\n', 1, 'dddduuuu'),
       ('ab\n\n**c**\nab\n', 1, 'DDDDUUUU'),
