@@ -423,7 +423,6 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           (ModalRoute.of(over)?.isCurrent ?? false)) {
         Navigator.of(over).pop();
       }
-      _panes?.leave();
     }
 
     // A tab opens under [over]; a phone's pages open on top of it.

@@ -119,8 +119,6 @@ class AgentPanes extends ChangeNotifier {
   /// Whether the panel is a page over the views, as in a narrow window.
   bool Function()? isPage;
 
-  /// Takes that page away.
-  VoidCallback? onLeave;
 
   bool _telling = false;
   bool _disposed = false;
@@ -145,11 +143,6 @@ class AgentPanes extends ChangeNotifier {
   void toggle() => onToggle?.call();
 
   bool get paged => isPage?.call() ?? false;
-
-  /// What a row opened lies under the page.
-  void leave() {
-    if (paged) onLeave?.call();
-  }
 
   /// After what is going on: a view comes and goes while the tree is built.
   void _changed() {

@@ -413,7 +413,6 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     FocusManager.instance.addEarlyKeyEventHandler(_onEscape);
     _agents.onToggle = _right.toggle;
     _agents.isPage = () => _right.paged;
-    _agents.onLeave = _right.close;
     _right.addListener(_onPage);
     unawaited(_right.load());
     // Listening from the start, for an end nothing on screen showed.
