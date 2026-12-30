@@ -192,6 +192,11 @@ func lingerGrace() time.Duration {
 }
 
 func cmdServe(args []string) int {
+	// A relay started inside a tmux server (launch.go) is told where it is, and
+	// TMUX wins over TMUX_TMPDIR: a `tmux kill-server` that claude, or a test
+	// it runs, means for a server of its own would end that one (#1156).
+	os.Unsetenv("TMUX")
+	os.Unsetenv("TMUX_PANE")
 	args, extra := splitDashDash(args)
 	fs := newFlags("_serve")
 	ws := fs.String("ws", "", "")
