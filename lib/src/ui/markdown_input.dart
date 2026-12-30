@@ -10,7 +10,6 @@ import 'package:markdown/markdown.dart' as md;
 import 'code_languages.dart';
 import 'markdown_live.dart';
 import 'termul/termul_theme.dart';
-import 'termul/tui_text.dart';
 
 /// A line's marker as drawn: from, to, and whether it opens the line, as a
 /// quote's `>` or a heading's `#` does.
@@ -212,11 +211,11 @@ class MarkdownEditingController extends TextEditingController {
       final line = text.substring(from, eol < 0 ? text.length : eol);
       // Without its indent, which alone would read it as a code block.
       final indent = line.length - line.trimLeft().length;
-      if (_read.length > 256) _read.clear();
-      final hides = _read[line] ??= [
-        for (final hide in MdLive.parse(line.substring(indent)).hides)
-          hide.range,
-      ];
+      // More than a message of [plainPast] has lines with a marker.
+      if (_read.length > 4096) _read.clear();
+      final hides = _read[line] ??= _merged(
+        MdLive.parse(line.substring(indent)).hides,
+      );
       for (final hide in hides) {
         final a = math.max(start, from + indent + hide.start);
         final b = math.min(end, from + indent + hide.end);
@@ -225,30 +224,39 @@ class MarkdownEditingController extends TextEditingController {
     }
   }
 
-  /// [runs] with [unseen], in order, taken out of sight.
-  static Iterable<(int, int, TextStyle?)> _without(
-    List<(int, int, TextStyle?)> runs,
-    Iterable<(int, int)> unseen,
-  ) sync* {
-    final gone = unseen.iterator;
-    var more = gone.moveNext();
-    for (final (start, end, style) in runs) {
-      var at = start;
-      while (more && gone.current.$1 < end) {
-        final (from, to) = gone.current;
-        final a = math.max(at, from);
-        final b = math.min(end, to);
-        if (b > a) {
-          if (a > at) yield (at, a, style);
-          yield (a, b, style?.merge(tuiUnseenText) ?? tuiUnseenText);
-          at = b;
-        }
-        // One that runs past this run goes on in the next.
-        if (to > end) break;
-        more = gone.moveNext();
+  /// The ranges of [hides] in order, those that overlap as one: a line of
+  /// runs that never close has thousands of them over and over.
+  static List<MdRange> _merged(List<MdHide> hides) {
+    final out = <MdRange>[];
+    for (final hide
+        in hides.toList()
+          ..sort((a, b) => a.range.start.compareTo(b.range.start))) {
+      final range = hide.range;
+      if (out.isEmpty || range.start >= out.last.end) {
+        out.add(range);
+      } else if (range.end > out.last.end) {
+        out.last = MdRange(out.last.start, range.end);
       }
-      if (end > at) yield (at, end, style);
     }
+    return out;
+  }
+
+  /// [text] with each character of [unseen], in order, drawn as a zero width
+  /// space: every offset stays where it was, and it takes no room. A font of
+  /// no size would too, and have the paragraph shaped half again as slowly.
+  static String _without(String text, Iterable<(int, int)> unseen) {
+    final out = StringBuffer();
+    var at = 0;
+    for (final (from, to) in unseen) {
+      if (to <= at) continue;
+      final start = math.max(at, from);
+      out
+        ..write(text.substring(at, start))
+        ..write('\u200B' * (to - start));
+      at = to;
+    }
+    out.write(text.substring(at));
+    return out.toString();
   }
 
   @override
@@ -271,15 +279,12 @@ class MarkdownEditingController extends TextEditingController {
       );
     }
     final markers = <_Marker>[];
-    Iterable<(int, int, TextStyle?)> drawn = markdownRuns(
-      text,
-      this,
-      markers: markers,
-    );
+    final runs = markdownRuns(text, this, markers: markers);
+    var drawn = text;
     if (hidesMarkers) {
       _markersOf = text;
       _markers = markers;
-      drawn = _without(drawn.toList(), _unseen(text));
+      drawn = _without(text, _unseen(text));
     }
     final composing = withComposing && value.isComposingRangeValid
         ? value.composing
@@ -287,8 +292,8 @@ class MarkdownEditingController extends TextEditingController {
     return TextSpan(
       style: style,
       children: [
-        for (final (start, end, runStyle) in _split(drawn, composing))
-          TextSpan(text: text.substring(start, end), style: runStyle),
+        for (final (start, end, runStyle) in _split(runs, composing))
+          TextSpan(text: drawn.substring(start, end), style: runStyle),
       ],
     );
   }
@@ -296,7 +301,7 @@ class MarkdownEditingController extends TextEditingController {
   /// [runs] cut at the composing region's two ends, the part inside it
   /// underlined as Flutter underlines it in a plain field.
   static Iterable<(int, int, TextStyle?)> _split(
-    Iterable<(int, int, TextStyle?)> runs,
+    List<(int, int, TextStyle?)> runs,
     TextRange? composing,
   ) sync* {
     for (final (start, end, style) in runs) {

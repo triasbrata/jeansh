@@ -130,7 +130,8 @@ void main() {
 
     expect(_seen(tester), read);
     expect(c.text, marked);
-    expect(_editable(tester).text!.toPlainText(), marked);
+    // Every offset is where it was: the drawing is as long as the text.
+    expect(_editable(tester).text!.toPlainText(), hasLength(marked.length));
     final spans = _spans(tester);
     TextStyle of(String text) => spans.firstWhere((s) => s.$1 == text).$2!;
     expect(of('1c.').fontWeight, FontWeight.bold);
@@ -197,6 +198,39 @@ void main() {
   ) async {
     await _pump(tester, marked, controller: _controller(hides: false));
     expect(_seen(tester), marked);
+  });
+
+  testWidgets('a quote line with nothing but its marker keeps its bar, and '
+      'the history\'s ↑ finds the first line', (tester) async {
+    const typed = '> \nanswer';
+    await _pump(tester, typed);
+    expect(_seen(tester), '\nanswer');
+    final painter =
+        tester
+                .widget<CustomPaint>(
+                  find.descendant(
+                    of: find.byType(QuoteBars),
+                    matching: find.byWidgetPredicate(
+                      (w) =>
+                          w is CustomPaint &&
+                          w.foregroundPainter is QuoteBarsPainter,
+                    ),
+                  ),
+                )
+                .foregroundPainter!
+            as QuoteBarsPainter;
+    final editable = _editable(tester);
+    final line = editable.preferredLineHeight;
+    expect(
+      painter.bars().single.height,
+      moreOrLessEquals(line - 2, epsilon: 3),
+    );
+    // The caret's row by offset, on a hidden line as on a shown one.
+    final first = editable.getLocalRectForCaret(const TextPosition(offset: 0));
+    final last = editable.getLocalRectForCaret(
+      const TextPosition(offset: typed.length),
+    );
+    expect(last.top - first.top, moreOrLessEquals(line, epsilon: 1));
   });
 
   testWidgets('lines keep their height when their markers hide', (

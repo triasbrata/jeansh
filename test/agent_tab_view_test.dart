@@ -7354,7 +7354,7 @@ void main() {
         if (s is TextSpan && s.text != null) runs[s.text!] = s.style;
         return true;
       });
-      expect(span.toPlainText(), typed);
+      expect(span.toPlainText(), hasLength(typed.length));
       final code = codeColoursFor(Theme.of(field).brightness);
       expect(runs['func']!.color, code['keyword']!.color);
       expect(runs['go']!.color, colors.green);

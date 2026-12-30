@@ -1199,9 +1199,17 @@ class _Reader {
     return -1;
   }
 
+  /// What [_emphasis] said at (i, end). Without it a line of runs that never
+  /// close, `x*y**z` over and over, is read once for every way into each of
+  /// them, twice as often with each: a kilobyte of it ran out of memory.
+  final _emphasised = <(int, int), int>{};
+
   /// An emphasis run opening at [i]: where it ends, or [i] when it does not
   /// close on this line.
-  int _emphasis(int i, int end, int bits) {
+  int _emphasis(int i, int end, int bits) =>
+      _emphasised[(i, end)] ??= _emphasisAt(i, end, bits);
+
+  int _emphasisAt(int i, int end, int bits) {
     final c = text[i];
     var run = i;
     while (run < end && text[run] == c) {
