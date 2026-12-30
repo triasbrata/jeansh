@@ -93,15 +93,6 @@ class V2ShellController {
     return true;
   }
 
-  /// The right panel's key over its page, which the view under it does not
-  /// hear. False where no page shows.
-  bool closePanelPage() {
-    final state = _state;
-    if (state == null || !state._right.paged) return false;
-    state._right.close();
-    return true;
-  }
-
   /// ⌘B: hides or shows the sidebar. False where there is none.
   bool toggleSidebar() {
     final state = _state;
@@ -1774,6 +1765,16 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
           over: true,
           full: true,
           onDismiss: _right.close,
+          // The view under the page does not hear its panel's key.
+          dismissKeys: [
+            SingleActivator(
+              LogicalKeyboardKey.keyB,
+              meta: defaultTargetPlatform == TargetPlatform.macOS,
+              control: defaultTargetPlatform != TargetPlatform.macOS,
+              shift: true,
+              includeRepeats: false,
+            ),
+          ],
           onResize: _right.resize,
           onResizeEnd: () {},
           panel: narrow && _right.shown

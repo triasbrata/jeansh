@@ -21,7 +21,11 @@ class TuiSidePanelFrame extends StatefulWidget {
     required this.onResizeEnd,
     this.over = false,
     this.full = false,
+    this.dismissKeys = const [],
   });
+
+  /// Keys that dismiss it as Esc does, while it is over.
+  final List<ShortcutActivator> dismissKeys;
 
   final Widget child;
 
@@ -163,6 +167,7 @@ class _TuiSidePanelFrameState extends State<TuiSidePanelFrame> {
                 bindings: {
                   const SingleActivator(LogicalKeyboardKey.escape):
                       widget.onDismiss,
+                  for (final key in widget.dismissKeys) key: widget.onDismiss,
                 },
                 // Something to hold the keys while nothing in the panel does.
                 child: Focus(autofocus: true, child: framed!),
