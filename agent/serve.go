@@ -1453,9 +1453,18 @@ func (s *server) handleInput(c *client, line []byte) {
 			} `json:"response"`
 		} `json:"response"`
 	}
-	if json.Unmarshal(line, &p) != nil {
+	var top map[string]json.RawMessage
+	if json.Unmarshal(line, &p) != nil || json.Unmarshal(line, &top) != nil {
 		s.sendTo(c, map[string]any{"relay": "rejected", "reason": "input must be one JSON object per line"})
 		return
+	}
+	// The relay reads keys in any case and claude only as written: a "Type"
+	// beside "type" would be checked as one line and obeyed as another.
+	for k := range top {
+		if k != "type" && strings.EqualFold(k, "type") {
+			s.sendTo(c, map[string]any{"relay": "rejected", "reason": "input must name its type once, as \"type\""})
+			return
+		}
 	}
 	switch p.Type {
 	case "control_response":
@@ -1489,7 +1498,7 @@ func (s *server) handleInput(c *client, line []byte) {
 			s.interrupt(c, p.RequestID, p.Request.SendNow, p.Request.MessageUUID)
 			return
 		}
-		s.settingInput(c, line, p.RequestID, p.Request.Subtype, p.Request.Mode, p.Request.Model, p.Request.Settings, p.Request.TaskID)
+		s.settingInput(c, p.RequestID, p.Request.Subtype, p.Request.Mode, p.Request.Model, p.Request.Settings, p.Request.TaskID)
 		return
 	case "jeansh_restart":
 		s.restartWith(c, p.PermissionMode)
@@ -1557,14 +1566,16 @@ func checkUpdatedPermissions(raw json.RawMessage) string {
 }
 
 // settingInput forwards the control requests a device may send: change the
-// permission mode, the model or the effort. Anything
-// else, and anything with a value that is not plain, is refused. The change
-// is kept in meta when Claude answers success (see onClaudeLine).
-func (s *server) settingInput(c *client, line []byte, rid, sub, mode, model string, settings map[string]any, taskID string) {
+// permission mode, the model, the effort or Ultracode. Anything
+// else, and anything with a value that is not plain, is refused. What claude
+// gets is written here from the checked values, never the device's own line.
+// The change is kept in meta when Claude answers success (see onClaudeLine).
+func (s *server) settingInput(c *client, rid, sub, mode, model string, settings map[string]any, taskID string) {
 	reject := func(why string) {
 		s.sendTo(c, map[string]any{"relay": "rejected", "request_id": rid, "reason": why})
 	}
 	req := settingReq{by: c.label}
+	request := map[string]any{"subtype": sub}
 	switch sub {
 	case "set_permission_mode":
 		if !permModes[mode] {
@@ -1572,12 +1583,14 @@ func (s *server) settingInput(c *client, line []byte, rid, sub, mode, model stri
 			return
 		}
 		req.kind, req.value = "permission_mode", mode
+		request["mode"] = mode
 	case "set_model":
 		if !modelRe.MatchString(model) {
 			reject("unknown model")
 			return
 		}
 		req.kind, req.value = "model", model
+		request["model"] = model
 	case "apply_flag_settings":
 		if len(settings) != 1 {
 			reject("only effortLevel can be changed")
@@ -1585,6 +1598,7 @@ func (s *server) settingInput(c *client, line []byte, rid, sub, mode, model stri
 		}
 		if on, is := settings["ultracode"].(bool); is && !s.asOld {
 			req.kind, req.value = "ultracode", strconv.FormatBool(on)
+			request["settings"] = map[string]any{"ultracode": on}
 			break
 		}
 		v, has := settings["effortLevel"]
@@ -1598,6 +1612,7 @@ func (s *server) settingInput(c *client, line []byte, rid, sub, mode, model stri
 			return
 		}
 		req.kind, req.value = "effort", lv
+		request["settings"] = map[string]any{"effortLevel": v}
 	case "stop_task":
 		// Stops one background task (a shell, a monitor, a sub-agent) of this
 		// session. Claude answers success or an error; a task that has already
@@ -1606,6 +1621,7 @@ func (s *server) settingInput(c *client, line []byte, rid, sub, mode, model stri
 			reject("not a task id")
 			return
 		}
+		request["task_id"] = taskID
 	default:
 		reject("this control request is not forwarded")
 		return
@@ -1631,6 +1647,7 @@ func (s *server) settingInput(c *client, line []byte, rid, sub, mode, model stri
 		s.reqs[rid] = req
 	}
 	s.mu.Unlock()
+	line, _ := json.Marshal(map[string]any{"type": "control_request", "request_id": rid, "request": request})
 	s.writeClaude(line)
 }
 

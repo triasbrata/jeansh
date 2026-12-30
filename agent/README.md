@@ -208,9 +208,9 @@ Changing Claude live. A device may send these control requests, and only these
 (`low` … `max`, or null) or exactly `{"ultracode": true|false}`. `initialize` and `get_settings`
 are not forwarded: the first names the account and the second carries the host's whole Claude
 settings (env, hooks, permissions). A `request_id` starting `jeansh-relay-` is refused, those
-being the relay's own. They go to Claude as written, its
-`control_response` and the `system`/`status` event it prints reach every device, and
-when it answers `success` the relay keeps the value in meta (the next start or wake
+being the relay's own, and so is a line with a second spelling of `type` (`Type`). The relay
+writes Claude the request itself, from the values it checked. Claude's `control_response` and
+the `system`/`status` event it prints reach every device, and when it answers `success` the relay keeps the value in meta (the next start or wake
 passes `--permission-mode`, `--model`, `--effort`, and turns Ultracode on again) and logs
 `{"relay":"settings_changed","by":label,"permission_mode"|"model"|"effort"|"ultracode":value}`. Claude takes `bypassPermissions`
 live only in a process started with it, so for that (or any mode) a device sends the

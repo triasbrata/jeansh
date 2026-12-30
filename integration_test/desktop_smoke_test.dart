@@ -2102,6 +2102,7 @@ print(json.dumps({"type": "user", "message": {"role": "user", "content": sys.arg
   -p)
     printf '{"type":"system","subtype":"init","session_id":"%s"}\n' "$sid"
     while IFS= read -r line; do
+      case $line in *'"control_request"'*) continue ;; esac
       printf '%s\n' "$answer" '{"type":"result","subtype":"success"}'
     done ;;
 esac
@@ -2255,6 +2256,7 @@ print(json.dumps({"type": "assistant", "message": {"role": "assistant", "content
     fi
     printf '{"type":"system","subtype":"init","session_id":"%s"}\n' "$sid"
     while IFS= read -r line; do
+      case $line in *'"control_request"'*) continue ;; esac
       printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Continued by --resume"}]}}' '{"type":"result","subtype":"success"}'
     done ;;
 esac
@@ -17466,19 +17468,24 @@ touch '${done.path}'
       );
 
       // The mode as it was started with; nothing else reported yet, so no
-      // ring, no dot and no effort, and nothing asked of Claude for a chip
-      // nobody has opened.
+      // ring and no dot. The models and the effort the session applies are
+      // asked as Claude starts, before any message.
       expect(mode(), 'Accept edits');
       expect(find.byType(ContextGauge), findsNothing);
       expect(limitDot(), findsNothing);
-      expect(find.text('med'), findsNothing);
-      expect(count('get_settings'), 0);
-      // Opening the details asks which effort the session applies, once.
-      await click(infoChip);
       await _until(
         tester,
         () => find.text('med').evaluate().isNotEmpty,
         'the effort the session applies, read from get_settings',
+      );
+      expect(count('"initialize"'), 1);
+      expect(count('get_settings'), 1);
+      // Opening the details asks nothing more.
+      await click(infoChip);
+      await _until(
+        tester,
+        () => find.text('claude-opus-5-5').evaluate().isNotEmpty,
+        'the details',
       );
       expect(count('get_settings'), 1);
       await _escape(tester);

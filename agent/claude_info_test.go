@@ -108,19 +108,31 @@ func TestDevicesAreToldOnlyWhatIsCleanOfClaudesAnswers(t *testing.T) {
 	a.send(effortCtl("a-1", "high"))
 	a.mustWait("the read-back", appliedWith(map[string]any{"effort": "high", "recommended": "medium", "request_id": "a-1"}))
 
-	// A device cannot have claude answer with them either, however it writes
-	// the request: claude reads "type", the relay's own reading takes "Type".
-	a.sendRaw(`{"type":"control_request","request_id":"sly-1","request":{"subtype":"get_settings"},"Type":"keep_alive"}`)
-	a.sendRaw(`{"type":"control_request","request_id":"sly-2","request":{"subtype":"initialize"},"Type":"keep_alive"}`)
-	waitFor(t, "claude to get them", 10*time.Second, func() bool {
-		return strings.Contains(strings.Join(r.controls(), "\n"), "sly-2")
-	})
-	a.user("hi")
-	a.mustWait("answer", resultText("echo: hi"))
-	for _, e := range a.snapshot() {
-		if respondedTo("sly-1", "success")(e) || respondedTo("sly-2", "success")(e) {
-			t.Errorf("an answer with the account or settings reached a device: %v", e.Ev)
-		}
+	// Nor by writing a request so the relay reads one thing and claude
+	// another: a "Type" beside "type", a "Request" beside "request".
+	for _, sly := range []string{
+		`{"type":"control_request","request_id":"sly-1","request":{"subtype":"get_settings"},"Type":"keep_alive"}`,
+		`{"type":"control_request","request_id":"sly-2","request":{"subtype":"initialize"},"TYPE":"user"}`,
+	} {
+		n := len(a.snapshot())
+		a.sendRaw(sly)
+		waitFor(t, "a refusal", 10*time.Second, func() bool {
+			for _, e := range a.snapshot()[n:] {
+				if e.typ() == "relay:rejected" {
+					return true
+				}
+			}
+			return false
+		})
+	}
+	if got := r.controls(); len(got) != 1 {
+		t.Errorf("claude was sent %v", got)
+	}
+	a.sendRaw(`{"type":"control_request","request_id":"sly-3","request":{"subtype":"get_settings"},` +
+		`"Request":{"subtype":"set_model","model":"haiku"}}`)
+	a.mustWait("the change the relay checked", settingsChanged("model", "haiku"))
+	if got := strings.Join(r.controls(), "\n"); strings.Contains(got, "get_settings") || strings.Contains(got, "initialize") {
+		t.Errorf("claude was sent %v", got)
 	}
 	// Nor under an id the relay's own requests use.
 	a.send(ctl(relayAskPrefix+"init-9", "set_model", map[string]any{"model": "haiku"}))
@@ -304,6 +316,15 @@ func TestClaudesModelListIsCappedAndPlain(t *testing.T) {
 	kept, _ := os.ReadFile(filepath.Join(s.dir, infoFile))
 	if strings.Contains(string(kept), "owner@") {
 		t.Error("the account is in " + infoFile)
+	}
+	// An answer with the account or the settings under another id, however it
+	// was asked for, is not logged either.
+	for _, body := range []string{`{"account":{"email":"owner@example.com"}}`,
+		`{"effective":{"env":{}},"applied":{}}`, `{"sources":[]}`} {
+		s.onClaudeLine([]byte(`{"type":"control_response","response":{"subtype":"success","request_id":"other","response":` + body + `}}`))
+	}
+	if s.seq != 1 {
+		t.Errorf("%d events logged, want the models' one", s.seq)
 	}
 	// Half an answer, as from a claude killed while writing it, is not logged.
 	s.onClaudeLine([]byte(`{"type":"control_response","response":{"subtype":"success","request_id":"` +
