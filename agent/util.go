@@ -227,6 +227,9 @@ type meta struct {
 	ExitCode *int  `json:"exit_code,omitempty"`
 	// The agent's sessions before this one, oldest first, for `prompts`.
 	Past []string `json:"past_sessions,omitempty"`
+	// What claude last had of each setting ("model", "effort", "ultracode")
+	// picked while it could not be told (picks.go): there until claude answers.
+	PickedFrom map[string]string `json:"picked_from,omitempty"`
 }
 
 // readFileRetry reads a file that writeFileAtomic rewrites. On Windows a read

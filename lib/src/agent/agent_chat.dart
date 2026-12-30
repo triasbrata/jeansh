@@ -1533,6 +1533,25 @@ class AgentChat extends ChangeNotifier {
     });
   }
 
+  /// A helper from before it kept a pick for the next wake refuses a change to
+  /// a sleeping agent (#1212): said plainly. Null for any other refusal.
+  ChatNotice? _tooOldForAsleep(Map<String, dynamic> ev) {
+    final state = switch (ev['reason']) {
+      'claude is sleeping: change it once it is running' => 'asleep',
+      'claude is waking: change it once it is running' => 'waking up',
+      _ => null,
+    };
+    if (state == null) return null;
+    final what = _changeAsks.remove(ev['request_id']);
+    if (what == null) return null;
+    if (ev['request_id'] == _ultracodeAsk?.$1) _ultracodeAsk = null;
+    return ChatNotice(
+      'The $what was not changed: the agent is $state. '
+      'It can be changed once the agent runs.',
+      failed: true,
+    );
+  }
+
   /// The row a relay event leaves, read as it comes or long after.
   ChatNotice? _relayRow(String kind, Map<String, dynamic> ev) {
     switch (kind) {
@@ -1748,7 +1767,7 @@ class AgentChat extends ChangeNotifier {
             '${ev['reason']}'.startsWith('claude is not running')) {
           _freeRetries((_, retry) => !retry.relayed);
         }
-        _entries.add(_relayRow(kind, ev)!);
+        _entries.add(_tooOldForAsleep(ev) ?? _relayRow(kind, ev)!);
       case 'dropped':
         // Too slow a reader: the channel closes and reattaches by itself.
         break;

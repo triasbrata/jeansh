@@ -1568,6 +1568,74 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('a pick made on a sleeping agent moves the chips and the tick, '
+      'and goes back where Claude refuses it', (tester) async {
+    _big(tester);
+    final (chat, wire) = await _chat();
+    await tester.pumpWidget(_view(chat, model: 'opus'));
+    Future<void> settle() => tester.pump(const Duration(milliseconds: 100));
+    Finder onChip(String text) => find.descendant(
+      of: find.byKey(const ValueKey('model-chip')),
+      matching: find.text(text),
+    );
+    Future<List<String>> ticked() async {
+      await tester.tap(find.byKey(const ValueKey('model-chip')));
+      await tester.pumpAndSettle();
+      final rows = [
+        for (final r in tester.widgetList<TuiMenuRow>(find.byType(TuiMenuRow)))
+          if (r.checked == true) r.label,
+      ];
+      await tester.tapAt(const Offset(2, 2));
+      await tester.pumpAndSettle();
+      return rows;
+    }
+
+    wire.ev({
+      'type': 'system',
+      'subtype': 'init',
+      'model': 'claude-opus-5-6',
+      'permissionMode': 'default',
+    });
+    wire.relay('claude_applied', {'effort': 'medium'});
+    wire.relay('sleeping');
+    await settle();
+    expect(onChip('Opus 5.6'), findsOneWidget);
+    expect(find.text('med'), findsOneWidget);
+
+    // What the relay says when it keeps a pick.
+    wire.relay('settings_changed', {'model': 'haiku'});
+    wire.relay('settings_changed', {'effort': 'high'});
+    wire.relay('claude_applied', {'effort': 'high'});
+    await settle();
+    expect(onChip('Haiku'), findsOneWidget);
+    expect(find.text('high'), findsOneWidget);
+    expect((await ticked()).single, 'Haiku');
+
+    // The wake: the model is refused and goes back to what Claude applies.
+    wire.relay('waking');
+    wire.relay('started', {'pid': 2});
+    wire.relay('rejected', {'reason': 'The model was not changed: no'});
+    wire.relay('settings_changed', {'model': 'opus'});
+    wire.relay('claude_applied', {'effort': 'high'});
+    await settle();
+    expect(find.textContaining('The model was not changed'), findsOneWidget);
+    expect(onChip('Haiku'), findsNothing);
+    expect((await ticked()).single, startsWith('Opus'));
+    expect(find.text('high'), findsOneWidget);
+
+    // A later start (a wake, a reload, a stop) keeps a pick: launched on
+    // opus, the chip and the tick go on saying what was picked.
+    wire.relay('settings_changed', {'model': 'haiku'});
+    wire.relay('started', {'pid': 3});
+    wire.relay('claude_applied', {'effort': 'high'});
+    await settle();
+    expect(onChip('Haiku'), findsOneWidget);
+    expect((await ticked()).single, 'Haiku');
+    expect(find.text('high'), findsOneWidget);
+    chat.dispose();
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a model picked is named by its pick until a turn runs on it', (
     tester,
   ) async {
