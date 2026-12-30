@@ -87,6 +87,11 @@ typedef _Edit = ({DbConnection db, bool deleted});
 /// its back and Save along the top.
 enum DbEditorStyle { page, dialog, phone }
 
+/// v2's editor, as Home and the sidebar both open it: the dialog over a
+/// window, a page of its own on a [phone].
+DbEditorStyle v2DbEditorStyle({required bool phone}) =>
+    phone ? DbEditorStyle.phone : DbEditorStyle.dialog;
+
 /// The database editor, for a new database or [existing]. What it closes
 /// with is saved: the database and its password, or its deletion. True when
 /// anything changed.
