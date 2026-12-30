@@ -58,6 +58,7 @@ import 'package:xterm2/xterm.dart';
 import 'fake_agent_host.dart';
 import 'fake_file_browser.dart';
 import 'fake_web_view.dart';
+import 'support/panel_tab.dart';
 
 /// A shell that is up at once and keeps every byte the terminal sends it.
 class _Shell implements SessionTransport, TerminalSession {
@@ -493,6 +494,9 @@ void main() {
       await _chord(tester, LogicalKeyboardKey.keyK);
       expect(_palette, findsOneWidget);
       await _escape(tester);
+      // Files is beside a tab alone.
+      aTabBeside(_sessions(tester), theirs);
+      await _settle(tester);
       await _chord(tester, LogicalKeyboardKey.keyF, shift: true);
       expect(_files, findsOneWidget);
 
@@ -2826,8 +2830,12 @@ void main() {
       expect(picked(tester, 'Agent'), isTrue);
       expect(find.text('Sub-agents (0)'), findsOneWidget);
 
-      // Hosts: no agent on screen.
+      // Hosts: no tab, and no panel.
       _sessions(tester).select(null);
+      await _settle(tester);
+      expect(find.byKey(RightPanel.panelKey), findsNothing);
+      // A file's tab: the panel, with no agent on screen.
+      openLooseFile(_sessions(tester), theirs);
       await _settle(tester);
       expect(panelTab('Agent'), findsNothing);
       expect(find.byType(AgentTabBody), findsNothing);
@@ -2841,7 +2849,7 @@ void main() {
 
       // Picked away from, it stays away.
       await tap(tester, panelTab('Files'));
-      _sessions(tester).select(null);
+      openLooseFile(_sessions(tester), theirs);
       await _settle(tester);
       await _onMachine(tester);
       await _openRow(tester, 'two');

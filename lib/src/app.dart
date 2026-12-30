@@ -721,8 +721,13 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
             null;
     // The sidebar is ⌘B on a Mac and Ctrl+Shift+B elsewhere, where a
     // terminal keeps Ctrl+B.
+    // ⌘⇧B is the right panel's, an agent's own. On a tab with none it goes
+    // to one that has it.
+    final panel = mac && bar && shift;
     final chord = mac
-        ? keys.isMetaPressed && !keys.isControlPressed && shift == search
+        ? keys.isMetaPressed &&
+              !keys.isControlPressed &&
+              (panel || shift == search)
         : bar
         ? keys.isControlPressed && !keys.isMetaPressed && shift
         : keys.isControlPressed &&
@@ -758,7 +763,10 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
         !shell.tabsCovered) {
       return KeyEventResult.ignored;
     }
-    if (bar) {
+    if (panel) {
+      if (!shell.askPanel()) return KeyEventResult.ignored;
+      appLog.add('action panel key');
+    } else if (bar) {
       if (!shell.toggleSidebar()) return KeyEventResult.ignored;
       appLog.add('action sidebar key');
     } else if (launch) {
