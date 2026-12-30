@@ -699,6 +699,182 @@ void main() {
       expect(claude.closed, isTrue);
     });
 
+    // #1192: a `claude -p` still starting when the chat moves on would run
+    // beside whatever was picked.
+    group('a session picked while claude -p starts leaves no claude behind', () {
+      /// A chat whose `claude -p` opens only when the test says, over a
+      /// watched [_live] session.
+      ({
+        ClaudeChat chat,
+        List<Completer<CommandChannel>> starts,
+        Completer<void> history,
+        Completer<void> pane,
+      })
+      slow({bool slowHistory = false}) {
+        final starts = <Completer<CommandChannel>>[];
+        final history = Completer<void>();
+        final pane = Completer<void>();
+        if (!slowHistory) history.complete();
+        final chat = ClaudeChat(
+          open: (command) async {
+            if (command.contains('stream-json')) {
+              final gate = Completer<CommandChannel>();
+              starts.add(gate);
+              return gate.future;
+            }
+            if (command.contains('list-panes')) await pane.future;
+            if (command.contains(' -f ')) return _FakeClaude().channel;
+            if (command.contains('.jsonl')) await history.future;
+            return _noHistory();
+          },
+        );
+        addTearDown(chat.dispose);
+        return (chat: chat, starts: starts, history: history, pane: pane);
+      }
+
+      test('the start finishes after the pick', () async {
+        final t = slow();
+        final started = t.chat.start();
+        await _settle();
+        await t.chat.continueFrom(_live);
+        expect(t.chat.watching, _live);
+        final claude = _FakeClaude();
+        t.starts.single.complete(claude.channel);
+        await started;
+        expect(claude.closed, isTrue);
+        expect(claude.written, isEmpty);
+        expect(t.chat.ready, isFalse);
+      });
+
+      test('the start has finished before the pick', () async {
+        final t = slow();
+        final started = t.chat.start();
+        await _settle();
+        final claude = _FakeClaude();
+        t.starts.single.complete(claude.channel);
+        await started;
+        await t.chat.continueFrom(_live);
+        expect(claude.closed, isTrue);
+      });
+
+      test('a start that fails after the pick says nothing in it', () async {
+        final t = slow();
+        final started = t.chat.start();
+        await _settle();
+        await t.chat.continueFrom(_live);
+        final said = t.chat.entries.length;
+        t.starts.single.completeError(StateError('no connection'));
+        await started;
+        expect(t.chat.entries, hasLength(said));
+        expect(t.chat.ended, isFalse);
+      });
+
+      test('a finished session picked meanwhile gets a claude -p of its own',
+          () async {
+        final t = slow();
+        final first = t.chat.start();
+        await _settle();
+        final picked = t.chat.continueFrom(_finished);
+        await _settle();
+        await _settle();
+        expect(t.starts, hasLength(2));
+        final stale = _FakeClaude();
+        t.starts.first.complete(stale.channel);
+        await first;
+        expect(stale.closed, isTrue);
+        expect(t.chat.modelStarting, isTrue, reason: 'the second still is');
+        final claude = _FakeClaude();
+        t.starts.last.complete(claude.channel);
+        await picked;
+        expect(claude.closed, isFalse);
+        expect(t.chat.ready, isTrue);
+      });
+
+      test('a restart meanwhile ends it and starts one', () async {
+        final t = slow();
+        final first = t.chat.start();
+        await _settle();
+        final again = t.chat.restart();
+        await _settle();
+        expect(t.starts, hasLength(2));
+        final stale = _FakeClaude();
+        t.starts.first.complete(stale.channel);
+        final claude = _FakeClaude();
+        t.starts.last.complete(claude.channel);
+        await first;
+        await again;
+        expect(stale.closed, isTrue);
+        expect(claude.closed, isFalse);
+      });
+
+      test('a restart while the watched session is still read leaves none',
+          () async {
+        final t = slow(slowHistory: true);
+        final picked = t.chat.continueFrom(_live);
+        await _settle();
+        final again = t.chat.restart();
+        await _settle();
+        final claude = _FakeClaude();
+        t.starts.single.complete(claude.channel);
+        await again;
+        t.history.complete();
+        await picked;
+        await _settle();
+        expect(t.chat.watching, _live);
+        expect(claude.closed, isTrue);
+        expect(t.chat.ready, isFalse);
+      });
+
+      test('a terminal session still being looked up when a finished one is '
+          'picked leaves that one its claude', () async {
+        final t = slow();
+        final first = t.chat.continueFrom(_interactive);
+        await _settle();
+        await _settle();
+        const other = ClaudeAgent(
+          sessionId: '55555555-5555-4555-8555-555555555555',
+          name: 'other',
+          cwd: '/srv',
+          kind: 'background',
+          id: 'cafe0001',
+        );
+        final second = t.chat.continueFrom(other);
+        await _settle();
+        await _settle();
+        final claude = _FakeClaude();
+        t.starts.single.complete(claude.channel);
+        await second;
+        t.pane.complete();
+        await first;
+        expect(t.chat.watching, isNull);
+        expect(claude.closed, isFalse);
+        expect(t.chat.ready, isTrue);
+      });
+
+      test('a finished session whose history is still being read when a '
+          'watched one is picked starts nothing', () async {
+        final t = slow(slowHistory: true);
+        final first = t.chat.continueFrom(_finished);
+        await _settle();
+        const other = ClaudeAgent(
+          sessionId: '55555555-5555-4555-8555-555555555555',
+          name: 'other',
+          cwd: '/srv',
+          kind: 'background',
+          id: 'cafe0001',
+          state: 'done',
+          pid: 4242,
+        );
+        final second = t.chat.continueFrom(other);
+        await _settle();
+        t.history.complete();
+        await first;
+        await second;
+        expect(t.starts, isEmpty);
+        expect(t.chat.watching, other);
+      });
+    });
+
     test('a tail whose open lands after dispose is closed', () async {
       final gate = Completer<CommandChannel>();
       final chat = ClaudeChat(
@@ -8300,7 +8476,7 @@ void main() {
         void Function(bool) failStart,
       })
     >
-    gated() async {
+    gated({Completer<void>? fork}) async {
       final procs = <_FakeClaude>[];
       final commands = <String>[];
       final gate = Completer<void>();
@@ -8314,6 +8490,7 @@ void main() {
             return _says(transcript());
           }
           if (!command.contains('stream-json')) return _says('');
+          if (command.contains('--fork-session')) await fork?.future;
           if (failing) throw StateError('no connection');
           final claude = _FakeClaude();
           procs.add(claude);
@@ -8405,6 +8582,21 @@ void main() {
       final last = t.commands.lastWhere((c) => c.contains('stream-json'));
       expect(last, isNot(contains('resume-session-at')));
       expect(last, isNot(contains('--fork-session')));
+    });
+
+    test('a session picked while the fork starts is told nothing of it',
+        () async {
+      final fork = Completer<void>();
+      final t = await gated(fork: fork);
+      final revising = t.chat.reviseLast();
+      await _settle();
+      await _settle();
+      expect(t.commands.last, contains('--fork-session'));
+      await t.chat.newChat();
+      fork.complete();
+
+      expect(await revising, isNull);
+      expect(t.chat.entries, isEmpty);
     });
 
     test('the cut of a revision never leaks into the next session picked',
@@ -11652,13 +11844,14 @@ void main() {
         },
       );
       addTearDown(chat.dispose);
-      // Its own Claude is still coming up when a session is picked.
+      // Its own Claude is still coming up when a session is picked: it is
+      // ended as it arrives, so nothing it lists can reach the watched one.
       final starting = chat.start();
       await chat.continueFrom(_live);
       slow!.complete(claude.channel);
       await starting;
-      await claude.answer('initialize', models);
-      await claude.applies();
+      expect(claude.closed, isTrue);
+      expect(claude.written, isEmpty);
       expect(chat.watching, isNotNull);
       expect(chat.catalog, same(ModelCatalog.fallback));
       expect(chat.ultracode, isNull);

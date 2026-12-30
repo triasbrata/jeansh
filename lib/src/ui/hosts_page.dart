@@ -124,7 +124,7 @@ class _HostsPageState extends State<HostsPage> {
   /// How many host keys this profile trusts, for its shortcut.
   var _knownHosts = 0;
 
-  /// What the hosts are filtered by, where the page has no ⌘P to search with.
+  /// What the hosts are filtered by, where the page has no ⌘K to search with.
   final _search = TextEditingController();
 
   /// The sidebar's store, whose word on each machine the page repeats; null
@@ -484,7 +484,7 @@ class _HostsPageState extends State<HostsPage> {
         hosts.isEmpty &&
         databases.isEmpty &&
         (_home?.workspacesOf(localHostId).isEmpty ?? true);
-    // ⌘P searches hosts already, so where it is there the field opens it.
+    // ⌘K searches hosts already, so where it is there the field opens it.
     final openPalette = compact ? null : ShellScope.paletteOf(context);
     final query = openPalette != null ? '' : _search.text.trim().toLowerCase();
     bool matches(String text) => text.toLowerCase().contains(query);

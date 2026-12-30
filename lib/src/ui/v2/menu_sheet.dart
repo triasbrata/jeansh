@@ -51,6 +51,11 @@ Future<T?> showMenuSheet<T>(
                       .copyWith(color: p.muted),
                 ),
               ),
+              TuiMenuText(:final text, :final mono) => Padding(
+                // The paragraph's own 14, out to where a row's words start.
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: TuiMenuParagraph(text, mono: mono),
+              ),
               TuiMenuItem(
                 :final value,
                 :final label,
@@ -76,7 +81,7 @@ Future<T?> showMenuSheet<T>(
                     Navigator.of(sheet).pop(value);
                   },
                 ),
-              // The divider, the one other entry these menus hold.
+              // The divider, the one other entry these sheets hold.
               _ => Divider(
                 height: 9,
                 indent: icons ? 54 : 20,

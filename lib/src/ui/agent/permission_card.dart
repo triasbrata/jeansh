@@ -137,6 +137,16 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
 
   bool allows(FocusNode node) => node == allowFocus || node == moreFocus;
 
+  /// [button], an Allow that takes no focus, with [allowFocus] around it: the
+  /// gate sees where it is all the same.
+  Widget marked(Widget button) => Focus(
+    focusNode: allowFocus,
+    canRequestFocus: false,
+    skipTraversal: true,
+    includeSemantics: false,
+    child: button,
+  );
+
   @override
   void initState() {
     super.initState();
@@ -455,6 +465,40 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
     _tooSoon();
     return null;
   }
+}
+
+/// [AskGate] for a card whose Allow is a click and nothing else, such as a
+/// database's: [builder] draws the card, puts that button in [AskGate.marked],
+/// dims it while [AskGate.early] and presses it through [AskGate.allowing].
+class AskGated extends StatefulWidget {
+  const AskGated({super.key, required this.builder, this.asks});
+
+  final Widget Function(AskGate gate) builder;
+
+  /// See [AskGate.asks].
+  final String Function()? asks;
+
+  @override
+  State<AskGated> createState() => _AskGatedState();
+}
+
+class _AskGatedState extends State<AskGated> with AskGate<AskGated> {
+  @override
+  String get asks => widget.asks?.call() ?? '';
+
+  /// No key reaches its Allow.
+  @override
+  void allow() {}
+
+  @override
+  void initState() {
+    super.initState();
+    // Nothing of it is cut.
+    seen = read = true;
+  }
+
+  @override
+  Widget build(BuildContext context) => aimed(widget.builder(this));
 }
 
 /// Claude asks to use a tool: Allow (with its scopes), Deny or a few words of
