@@ -13,7 +13,9 @@ void aTabBeside(SessionManager sessions, HostProfile host) {
 /// a connection for files alone, so that no terminal's folder is followed
 /// either.
 void openLooseFile(SessionManager sessions, HostProfile host) {
-  var files = sessions.sessions.where((s) => s.filesOnly).firstOrNull;
+  var files = sessions.sessions
+      .where((s) => s.filesOnly && s.host.id == host.id)
+      .firstOrNull;
   if (files == null) {
     files = sessions.create(
       host,

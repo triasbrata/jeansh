@@ -3119,7 +3119,7 @@ void main() {
       final rig = await open(tester, two);
       final (session, term) = await shell(tester, rig, 'api');
       rig.host.cwd[term] = rig.host.path('web');
-      rig.sessions.select(null);
+      openLooseFile(rig.sessions, mine);
       await _settle(tester);
       expect(_row('page.ts'), findsOneWidget);
 
@@ -3162,7 +3162,7 @@ void main() {
       expect(files(notConnected), findsOneWidget);
       expect(_row('api'), findsNothing);
       // Another tab, another mode and back: it is still there.
-      rig.sessions.select(null);
+      openLooseFile(rig.sessions, mine);
       await _tap(tester, _panelTab('Git'));
       await _tap(tester, _panelTab('Files'));
       expect(files('Could not read ~'), findsOneWidget);
@@ -3413,9 +3413,10 @@ void main() {
         machine: true,
       );
       await _tap(tester, _named('Home').first);
-      // The sidebar's row, then the panel's and the Home page's buttons.
+      // The sidebar's row, then the Home page's button: no tab, no panel
+      // (#1138).
       expect(_row('Add host'), findsOneWidget);
-      expect(_button('Add host'), findsNWidgets(2));
+      expect(_button('Add host'), findsOneWidget);
       await shell(tester, rig, rig.host.path('api'));
 
       expect(find.text('This machine'), findsOneWidget);
@@ -3427,7 +3428,7 @@ void main() {
       // follows the shell's folder.
       expect(_row('Open folder'), findsOneWidget);
 
-      await _tap(tester, _panelTab('Files'));
+      await _side(tester, 'Files');
       expect(_row('limiter.go'), findsOneWidget);
       expect(noWorkspace, findsNothing);
       await _tap(tester, _panelTab('Git'));
@@ -3442,8 +3443,10 @@ void main() {
       await _settle(tester);
       await _tap(tester, closes.first);
       expect(closes, findsNothing);
-      await _tap(tester, _panelTab('Files'));
-      expect(noWorkspace, findsOneWidget);
+      // The last tab gone, the panel goes with it (#1138).
+      expect(find.byKey(RightPanel.panelKey), findsNothing);
+      expect(_named(RightPanelButton.open), findsNothing);
+      expect(_named(RightPanelButton.shut), findsNothing);
       await _end(tester, rig);
     }, variant: mac);
 
@@ -3495,7 +3498,10 @@ void main() {
       expect(rig.home.onMachine, isTrue);
       expect(rig.connects, before);
       expect(rig.home.otherHosts.map((h) => h.id), ['mine']);
-      // Nor by showing Files.
+      // Nor by showing Files, which stands beside a tab of this machine
+      // (#1138), one that no shell of its own is behind.
+      openLooseFile(rig.sessions, localHost());
+      await _settle(tester);
       await _tap(tester, _panelTab('Files'));
       expect(rig.connects, before);
       expect(_inPanel(_button('Create a workspace')), findsOneWidget);
@@ -3519,6 +3525,7 @@ void main() {
       rig.home.show(profileStore.activeId, [mine]);
       rig.home.opened(localHostId);
 
+      openLooseFile(rig.sessions, localHost());
       await _settle(tester);
       // The setup card asks first: nothing is connected until it is told to.
       await _tap(tester, _inPanel(_button('Create a workspace')));
@@ -3706,6 +3713,9 @@ void main() {
         findsOneWidget,
       );
       await asks(tester, _row('Open folder'));
+      // Home has no panel (#1138): beside a tab again.
+      aTabBeside(rig.sessions, mine);
+      await _settle(tester);
       for (final tab in ['Git', 'Files']) {
         await _side(tester, tab);
         expect(_inPanel(title), findsOneWidget, reason: tab);
@@ -3768,25 +3778,18 @@ void main() {
       await _end(tester, rig);
     }, variant: mac);
 
-    testWidgets('with no host, Files and Git offer to add one: in the middle '
-        'of a phone, at the sidebar\'s left elsewhere', (tester) async {
+    testWidgets('with no host, a phone\'s Files and Git offer to add one, in '
+        'the middle', (tester) async {
       final rig = await _open(
         tester,
         before: (_) {},
         hosts: false,
         connect: false,
       );
+      // No host, so no tab and, on a wide window, no panel (#1138).
+      expect(find.byKey(RightPanel.panelKey), findsNothing);
+      expect(_named(RightPanelButton.open), findsNothing);
       final add = find.text('Add a host, then create a workspace on it.');
-      for (final mode in ['Git', 'Files']) {
-        await _tap(tester, _panelTab(mode));
-        expect(_inPanel(add), findsOneWidget, reason: mode);
-        final panel = tester.getTopLeft(find.byKey(RightPanel.panelKey));
-        expect(
-          tester.getTopLeft(_inPanel(title)).dx - panel.dx,
-          lessThan(40),
-          reason: mode,
-        );
-      }
       await _phone(tester);
       for (final mode in ['Git mode', 'Files mode']) {
         await _tap(tester, _named(mode));
