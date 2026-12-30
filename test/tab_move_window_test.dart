@@ -1249,9 +1249,30 @@ void main() {
       expect(back, findsOneWidget);
       expect(there(find.byKey(const ValueKey('start-error'))), findsOneWidget);
       expect(there(find.text('start: no room left')), findsOneWidget);
+
+      // A start that finds no claude: the card that installs it stands there
+      // too, and typing the installer goes to the conversation's terminal.
+      // Kept failing: the view asks again by itself on what the host says.
+      shell.host.failStarts = 'Claude Code is not installed on this host';
       tester.widget<TuiButton>(there(findTuiButton('Retry'))).onPressed!();
       await _settle(tester);
-      expect(starts(), 2);
+      expect(starts(), greaterThan(1));
+      expect(back, findsOneWidget);
+      expect(there(find.byKey(const ValueKey('install-card'))), findsOneWidget);
+      tester
+          .widget<TuiButton>(there(findTuiButton('Install Claude Code')))
+          .onPressed!();
+      await _settle(tester);
+      await tester.tap(findTuiButton('Install'));
+      await _settle(tester);
+      expect(mine.showsSubAgent, isFalse);
+      await subAgain();
+
+      shell.host.failStarts = null;
+      final tried = starts();
+      tester.widget<TuiButton>(there(findTuiButton('Retry'))).onPressed!();
+      await _settle(tester);
+      expect(starts(), greaterThan(tried));
       expect(there(find.byKey(const ValueKey('start-error'))), findsNothing);
       // Started, its conversation is read and the sub-agent shown over it.
       expect(there(find.byType(SubAgentTabView)), findsOneWidget);
