@@ -475,6 +475,10 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
     setState(() {});
   }
 
+  void _point(int i) {
+    if (i != _hi) setState(() => _hi = i);
+  }
+
   void _pick(MongoRecentQuery r) {
     setState(() {
       _filter.text = r.query.filter;
@@ -1044,6 +1048,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
                         child: MongoSuggestionList(
                           items: _suggestions,
                           highlighted: _hi,
+                          onPoint: _point,
                           onPick: _pick,
                           now: DateTime.now(),
                           preview: false,
@@ -1061,6 +1066,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
                         child: MongoSuggestionList(
                           items: _suggestions,
                           highlighted: _hi,
+                          onPoint: _point,
                           onPick: _pick,
                           now: DateTime.now(),
                           maxWidth: _filterWidth,

@@ -469,19 +469,27 @@ class TuiPointerPick extends StatelessWidget {
 }
 
 /// A row of such a list that is tapped. It has no wash of its own under the
-/// pointer: [child] fills the picked row, the only one lit.
+/// pointer: [child] fills the picked row, the only one lit. While the list has
+/// nothing picked and waits for the keys, [onPoint] is null: the pointer then
+/// picks nothing, and the row under it has the light wash.
 class TuiPickRow extends StatelessWidget {
   const TuiPickRow({
     super.key,
     required this.onPoint,
     required this.onTap,
     this.borderRadius,
+    this.canRequestFocus = true,
     required this.child,
   });
 
-  final VoidCallback onPoint;
+  /// The light wash of a row under the pointer that is not picked.
+  static Color wash(TermulPalette p) =>
+      p.selection.withValues(alpha: p.selection.a / 2);
+
+  final VoidCallback? onPoint;
   final VoidCallback onTap;
   final BorderRadius? borderRadius;
+  final bool canRequestFocus;
   final Widget child;
 
   @override
@@ -490,7 +498,10 @@ class TuiPickRow extends StatelessWidget {
     child: InkWell(
       onTap: onTap,
       borderRadius: borderRadius,
-      hoverColor: Colors.transparent,
+      canRequestFocus: canRequestFocus,
+      hoverColor: onPoint == null
+          ? wash(TermulThemeData.of(context).palette)
+          : Colors.transparent,
       child: child,
     ),
   );
