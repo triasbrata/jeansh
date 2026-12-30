@@ -1477,6 +1477,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     transport: _agentTransport(host),
     ensure: widget.agentEnsure,
     onOpenTerminal: () => unawaited(_openTerminalOf(from, host)),
+    onOpenTerminalTab: (name) =>
+        unawaited(_openPanelTerminal(from, host, name)),
     onLaunch: (workspace, choice) =>
         unawaited(_launchOther(from, host, workspace, choice)),
     onOpenGit: (workspace, project, file) =>
@@ -1625,15 +1627,32 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     final context = window.navigator.currentContext;
     if (context == null || !context.mounted) return;
     // A Windows host's terminals live in its window: show that.
-    final n = _home.connected && !_home.tmux
-        ? 1
-        : await _home.newTerminal(context, project, choice.command);
-    if (n == null) return;
-    await _openAgent(
-      window,
-      host,
-      AgentFocus(workspace: workspace, project: project.id, terminal: n),
+    if (_home.connected && !_home.tmux) {
+      await _openAgent(
+        window,
+        host,
+        AgentFocus(workspace: workspace, project: project.id, terminal: 1),
+      );
+      return;
+    }
+    final session = await _home.newProjectTerminal(
+      context,
+      project,
+      run: choice.command,
     );
+    if (session != null) await _openLooseTerminal(window, host, session);
+  }
+
+  /// The panel's "Open as tab": the tmux session [name] is a tab of its own
+  /// now, so the sidebar lists it and it opens.
+  Future<void> _openPanelTerminal(
+    AppWindow from,
+    HostProfile host,
+    String name,
+  ) async {
+    unawaited(_home.refreshTerminals(host.id));
+    await _leaveAgentPage(from);
+    await _openLooseTerminal(from, host, name);
   }
 
   /// A terminal of no project: a tmux session in the host's home, and a tab

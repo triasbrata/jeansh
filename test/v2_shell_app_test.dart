@@ -45,6 +45,7 @@ import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/agent_tab.dart';
 import 'package:sshbox/src/ui/v2/right_panel.dart';
 import 'package:sshbox/src/ui/v2/files_body.dart';
+import 'package:sshbox/src/ui/v2/home_mode.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
 import 'package:sshbox/src/ui/v2/machine_picker.dart';
 import 'package:sshbox/src/ui/v2/palette.dart';
@@ -182,13 +183,22 @@ class _TmuxAgentShell extends _AgentShell {
   /// tmux makes no session.
   bool full = false;
 
+  /// The sessions' `@jeansh-project`.
+  final bound = <String, String>{};
+
   @override
   Future<CommandChannel> open(String command) async {
     final String answer;
     if (command.contains('list-sessions')) {
-      answer = [for (final name in tmux) '$name/ '].join('\n');
+      answer = [for (final name in tmux) '$name/${bound[name] ?? ''} ']
+          .join('\n');
     } else if (command.contains('new-session -d') && full) {
       answer = 'no space left';
+    } else if (command.contains('set-option') &&
+        command.contains('@jeansh-project')) {
+      final m = RegExp(r"sh '([^']+)' '([^']*)'$").firstMatch(command)!;
+      bound[m[1]!] = m[2]!;
+      answer = 'ok';
     } else if (command.contains('new-session -d')) {
       tmux.add(RegExp(r"'(ade_[^']+)'").firstMatch(command)!.group(1)!);
       answer = 'ok';
@@ -3182,7 +3192,9 @@ void main() {
     }, variant: linux);
 
     testWidgets('with a project picked New terminal still starts at No '
-        'project, and only a choice binds it', (tester) async {
+        'project, and only a choice binds it, to a tab of its own', (
+      tester,
+    ) async {
       final shell = _TmuxAgentShell();
       await _startAgents(tester, as: shell);
       tester.widget<V2Shell>(find.byType(V2Shell)).home.showProject('api');
@@ -3199,17 +3211,24 @@ void main() {
       await tester.tap(row('terminal'));
       await _settle(tester);
 
-      expect(shell.tmux, ['ade_shop_api_1']);
-      expect(_view(tester).focus!.value!.project, 'api');
-      expect(_view(tester).focus!.value!.terminal, 1);
-      expect(tmuxTabs(tester), isEmpty, reason: 'the agent window\'s');
+      expect(shell.tmux, ['ade_shop__1']);
+      expect(shell.bound, {'ade_shop__1': 'api'});
+      expect(tmuxTabs(tester), ['ade_shop__1']);
+      expect(find.byType(AgentWindowPage), findsNothing, reason: 'no panel');
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is SidebarRow && w.label == 'Terminal 1',
+        ),
+        findsOneWidget,
+      );
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(seconds: 6));
     }, variant: linux);
 
     for (final (project, session) in const [
+      // A project's is a tab of its own too, bound to the project.
       (null, 'ade_shop__1'),
-      ('api', 'ade_shop_api_1'),
+      ('api', 'ade_shop__1'),
     ]) {
       testWidgets('a command written in it runs in a new terminal of '
           '${project ?? 'no project'}', (tester) async {
@@ -3234,6 +3253,7 @@ void main() {
 
         expect(launcher, findsNothing);
         expect(shell.tmux, [session]);
+        expect(shell.bound, project == null ? isEmpty : {session: project});
         expect(shell.typed, ["'$session' 'htop -d 5' '15'"]);
         await tester.pumpWidget(const SizedBox());
         await tester.pump(const Duration(seconds: 6));
@@ -3289,6 +3309,45 @@ void main() {
         await tester.pump(const Duration(seconds: 31));
       }, variant: linux);
     }
+
+    testWidgets(
+      'Open as tab in an agent card\'s panel gives the terminal a tab '
+      'and a sidebar row',
+      (tester) async {
+        final shell = _TmuxAgentShell();
+        await _startAgents(tester, as: shell);
+        await _openRow(tester, 'one');
+        expect(shell.tmux, ['ade_shop_api_1']);
+        // The sidebar's: the panel's column has rows of the same names.
+        Finder rows(String label) => find.descendant(
+          of: find.byType(HomeMode),
+          matching: find.byWidgetPredicate(
+            (w) => w is SidebarRow && w.label == label,
+          ),
+        );
+        // The panel's + adds the panel's own: no sidebar row, read again too.
+        await tester.tap(find.byKey(const ValueKey('terminal-add')));
+        await _settle(tester);
+        await tester.widget<V2Shell>(find.byType(V2Shell)).home.refresh();
+        await _settle(tester);
+        expect(shell.tmux, ['ade_shop_api_1', 'ade_shop_api_2']);
+        expect(rows('Terminal 1'), findsNothing);
+        expect(rows('Terminal 2'), findsNothing);
+
+        // The one on show, the second.
+        await tester.tap(find.byKey(const ValueKey('terminal-more')));
+        await _settle(tester);
+        await tester.tap(find.text('Open as tab'));
+        await _settle(tester);
+        expect(shell.bound, {'ade_shop_api_2': 'api'});
+        expect(tmuxTabs(tester), ['ade_shop_api_2']);
+        expect(rows('Terminal 2'), findsOneWidget);
+        expect(rows('Terminal 1'), findsNothing);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 6));
+      },
+      variant: linux,
+    );
 
     testWidgets(
       'an agent card\'s launcher opens a terminal and a database too',

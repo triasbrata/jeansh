@@ -1258,8 +1258,9 @@ void main() {
     for (final used in [true, false]) {
       for (final how in ['click', 'drag']) {
         testWidgets('one Delete too many is typed nowhere'
-            '${used ? ', the terminal used before' : ', the composer'}, and a '
-            '$how in the terminal left gives it the typing', (tester) async {
+            '${used ? ', the terminal used before' : ', the composer'}, then '
+            'Esc and letters are the composer\'s, and a $how in the terminal '
+            'left gives it the typing', (tester) async {
           final h = await busy(tester);
           await _select(tester, 'terminal-row-3');
           await tester.enterText(find.byType(TextField), 'draft');
@@ -1274,11 +1275,17 @@ void main() {
             await _frames(tester, 10);
           }
           h.ptys.typed.clear();
-          await press(tester);
+          await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+          await _frames(tester);
           expect(h.tmux.killed, ['ade_blur_svc_1', 'ade_blur_svc_2']);
-          expect(h.ptys.typed, isEmpty);
           expect(draft(tester), 'draft');
-          expect(stops(h), isEmpty);
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await _frames(tester);
+          expect(stops(h), hasLength(1));
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
+          await _frames(tester);
+          expect(draft(tester), 'draftl');
+          expect(h.ptys.typed, isEmpty);
 
           final mouse = await tester.startGesture(
             tester.getTopLeft(_k('terminal-body')) + const Offset(60, 40),
@@ -1291,7 +1298,7 @@ void main() {
           await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
           await _frames(tester);
           expect(h.ptys.typed, ['l']);
-          expect(draft(tester), 'draft');
+          expect(draft(tester), 'draftl');
           await _end(tester);
         }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
       }
@@ -1307,6 +1314,29 @@ void main() {
       await _frames(tester);
       expect(draft(tester), '');
       expect(stops(h), isEmpty);
+      await _end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('⌘J over a row folds the panel: Delete ends nothing, and a '
+        'letter is the composer\'s, not the hidden terminal\'s', (
+      tester,
+    ) async {
+      final h = await busy(tester);
+      await _select(tester, 'terminal-row-2');
+      tester.widget<SidebarRow>(_k('terminal-row-1')).focusNode!.requestFocus();
+      await _frames(tester);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await _frames(tester, 10);
+      expect(agentLayout.terminal, AgentTerminalSize.folded);
+      h.ptys.typed.clear();
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyL);
+      await _frames(tester);
+      expect(h.tmux.killed, isEmpty);
+      expect(h.ptys.typed, isEmpty);
+      expect(draft(tester), 'l');
       await _end(tester);
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
