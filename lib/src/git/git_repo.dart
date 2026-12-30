@@ -9,12 +9,24 @@ import '../telemetry/app_log.dart';
 /// at a time, as `CommandCapable.run` does.
 typedef GitRunner = Stream<String> Function(String command);
 
-/// git as Wren runs it for itself, on any host: `core.fsmonitor` off for the
-/// one command, so that reading a working tree never starts a
-/// `git fsmonitor--daemon`. That daemon outlives its caller and stays in the
-/// app's coalition on a Mac, which keeps a closed Wren in the Dock (#1178). The
-/// host's own config is not touched, and what the user types is not either.
-const ownGit = 'git -c core.fsmonitor=false';
+/// git as Wren runs it for itself, on any host (#1178). The host's own config
+/// is not touched, and what the user types is not either.
+///
+/// `core.fsmonitor` is off, so that reading a working tree never starts a
+/// `git fsmonitor--daemon`: that daemon outlives its caller and stays in the
+/// app's coalition on a Mac, which keeps a closed Wren in the Dock.
+///
+/// And git takes no lock it may skip, so a status in the background neither
+/// holds `index.lock` while someone commits nor rewrites the index without the
+/// user's fsmonitor data. This is what `--no-optional-locks` sets, said as a
+/// variable so that a host's git older than 2.15 ignores it instead of failing.
+const ownGit = 'GIT_OPTIONAL_LOCKS=0 git -c core.fsmonitor=false';
+
+/// What [ownGit] is told before a `diff`, which rewrites the index after
+/// reading the working tree whatever [ownGit] says about locks. A file only
+/// touched still shows no lines. Not on every command: a hook that a commit or
+/// a switch runs would inherit it.
+const ownDiff = '-c diff.autoRefreshIndex=false';
 
 /// What git said when it would not do what was asked. Carries git's own words
 /// rather than a message of ours: "nothing to commit, working tree clean" and
@@ -144,7 +156,9 @@ class GitRepo {
     Duration? idle,
   }) async {
     final command =
-        '${remote ? _remoteEnv : ''}$ownGit --no-pager -C ${_quote(root)} '
+        '${remote ? _remoteEnv : ''}$ownGit '
+        '${arguments.contains('diff') ? '$ownDiff ' : ''}'
+        '--no-pager -C ${_quote(root)} '
         '${arguments.map(_quote).join(' ')} 2>&1; '
         'printf "\\n$_status%s\\n" "\$?"';
     var said = run(command);

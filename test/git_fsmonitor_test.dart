@@ -128,6 +128,51 @@ void main() {
     expect(ran.existsSync(), isTrue);
   }, skip: Platform.isWindows);
 
+  test('reading leaves the index byte for byte', () async {
+    // Where git has a daemon, the index now holds its fsmonitor data.
+    await must(['config', 'core.fsmonitor', 'true']);
+    write('other.txt', 'one\n');
+    await must(['add', 'other.txt']);
+    await must(['commit', '-q', '-m', 'other']);
+    await must(['status']);
+    await must(['status']);
+    // Touched and not changed beside changed: what makes git refresh it.
+    File('$repo/other.txt').setLastModifiedSync(DateTime(2020));
+    write('tracked.txt', 'two\n');
+    final index = File('$repo/.git/index');
+    final before = index.readAsBytesSync();
+
+    final repos = GitRepos(run: run, start: repo);
+    await repos.discover();
+    final panel = repos.selected!;
+    repos.dispose();
+    await panel.branch();
+    final status = await panel.status();
+    expect(status.map((e) => e.path), ['tracked.txt']);
+    final counts = await panel.counts(staged: false);
+    expect(counts.keys, ['tracked.txt']);
+    await panel.counts(staged: true);
+    await panel.diff('tracked.txt', staged: false);
+    await panel.log();
+    await panel.sync();
+    final probe = parseGitProbe(
+      (await run(gitProbeCommand(repo)).toList()).join('\n'),
+    )!;
+    expect(probe.files.map((f) => f.path), ['tracked.txt']);
+    await run(gitDiffCommand(repo, 'tracked.txt')).drain<void>();
+    await run(gitListCommand(repo, '.')).drain<void>();
+    expect(parseProjectStatus(await run(projectStatusCommand(repo)).toList()), {
+      'tracked.txt': 'M',
+    });
+    expect(index.readAsBytesSync(), before);
+
+    // Staging and committing still write it.
+    await panel.stage('tracked.txt');
+    await panel.commit('two');
+    expect(await panel.status(), isEmpty);
+    expect((await panel.log()).first.subject, 'two');
+  }, skip: Platform.isWindows);
+
   test('no daemon watches the repository after them', () async {
     await must(['config', 'core.fsmonitor', 'true']);
     Future<bool> watched() async =>

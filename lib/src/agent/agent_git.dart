@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
-import '../git/git_repo.dart' show ownGit;
+import '../git/git_repo.dart' show ownDiff, ownGit;
 import 'agent_cli.dart' show AgentCommands, agentQuote;
 
 /// One changed path of a work tree, as `git status` says it.
@@ -236,7 +236,7 @@ String gitProbeCommand(String folder) =>
     r'{ echo NOGIT; exit 0; }; '
     'echo GITSTATUS; $ownGit -c core.quotePath=false status --porcelain=v2 -b '
     r'2>/dev/null; echo GITNUMSTAT; '
-    '$ownGit -c core.quotePath=false diff --numstat HEAD 2>/dev/null; '
+    '$ownGit $ownDiff -c core.quotePath=false diff --numstat HEAD 2>/dev/null; '
     r'echo GITEND'
     "' sh ${agentQuote(folder)}";
 
@@ -259,7 +259,7 @@ GitStatus? parseGitProbe(String out) {
 String gitDiffCommand(String folder, String file) =>
     "sh -c '$_cdFolder"
     r'cd "$d" 2>/dev/null || exit 1; '
-    '$ownGit -c core.quotePath=false diff --no-color --no-ext-diff '
+    '$ownGit $ownDiff -c core.quotePath=false diff --no-color --no-ext-diff '
     r'--no-textconv '
     r'--src-prefix=a/ --dst-prefix=b/ HEAD -- "$2" 2>&1 | head -c 400000'
     "' sh ${agentQuote(folder)} ${agentQuote(file)}";

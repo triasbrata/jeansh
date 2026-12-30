@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
+	"time"
 )
 
 // What the panels ask of a folder never starts a `git fsmonitor--daemon`, even
@@ -80,5 +83,77 @@ func TestOwnGitLeavesFsmonitorOff(t *testing.T) {
 	git("status")
 	if !watched() {
 		t.Log("this git has no fsmonitor daemon: only the hook was checked")
+	}
+}
+
+// Reading for the panels leaves the index byte for byte, fsmonitor data and
+// all, so it holds no index.lock while someone commits (#1178).
+func TestOwnGitLeavesIndexAlone(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	r := newRig(t)
+	repo := filepath.Join(r.home, "repo")
+	os.MkdirAll(repo, 0o755)
+	command := func(args ...string) *exec.Cmd {
+		c := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
+		c.Dir = repo
+		c.Env = append(os.Environ(), r.env...)
+		c.Env = append(c.Env, "GIT_CONFIG_NOSYSTEM=1", "XDG_CONFIG_HOME="+r.home)
+		return c
+	}
+	git := func(args ...string) {
+		t.Helper()
+		if err := command(args...).Run(); err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	for _, name := range []string{"base.txt", "other.txt"} {
+		os.WriteFile(filepath.Join(repo, name), []byte("one\n"), 0o644)
+	}
+	git("add", ".")
+	git("commit", "-q", "-m", "init")
+	t.Cleanup(func() { command("fsmonitor--daemon", "stop").Run() })
+	// Where git has a daemon, the index now holds its fsmonitor data.
+	git("config", "core.fsmonitor", "true")
+	git("status")
+	git("status")
+	// Touched and not changed beside changed: what makes git refresh it.
+	old := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(filepath.Join(repo, "other.txt"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(repo, "base.txt"), []byte("two\n"), 0o644)
+	index := func() []byte {
+		b, err := os.ReadFile(filepath.Join(repo, ".git", "index"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	before := index()
+
+	for _, args := range [][]string{
+		{"gitprobe", "--cwd", repo},
+		{"gitlist", "--cwd", repo, "--dir", "."},
+		{"gitdiff", "--cwd", repo, "--file", "base.txt"},
+		{"gitdiff", "--cwd", repo, "--file", "other.txt"},
+		{"files", "--cwd", repo},
+	} {
+		out, code := r.run(nil, args...)
+		if code != 0 {
+			t.Fatalf("%v: %d %q", args, code, out)
+		}
+		if args[0] != "files" && strings.Contains(out, "other.txt") {
+			t.Errorf("%v: a file only touched shows: %q", args, out)
+		}
+	}
+	if !bytes.Equal(index(), before) {
+		t.Error("the index was rewritten")
+	}
+	git("-c", "core.fsmonitor=false", "status")
+	if bytes.Equal(index(), before) {
+		t.Fatal("git as typed leaves it too, so the test proves nothing")
 	}
 }
