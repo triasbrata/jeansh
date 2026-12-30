@@ -219,6 +219,7 @@ class TuiAskCard extends StatefulWidget {
     this.open = false,
     this.onOpen,
     this.onSeen,
+    this.onRead,
     this.onMore,
     this.moreKey,
     this.allowFocus,
@@ -226,13 +227,13 @@ class TuiAskCard extends StatefulWidget {
     this.tell,
     this.onTell,
     this.onTellToggle,
-    this.commandKey,
-    this.hint = '⏎ allow · esc deny',
+    this.hint = keysHint,
     this.unready = false,
   });
 
-  /// On the [TuiCommand], for a caller that asks where it is.
-  final Key? commandKey;
+  /// What a card whose keys answer says, and the room it keeps for the hint,
+  /// so that it does not change its size as the wait ends.
+  static const keysHint = '⏎ allow · esc deny';
 
   /// What the keys do now, said on a desktop; empty says nothing.
   final String hint;
@@ -258,6 +259,7 @@ class TuiAskCard extends StatefulWidget {
   final bool open;
   final VoidCallback? onOpen;
   final VoidCallback? onSeen;
+  final VoidCallback? onRead;
   final VoidCallback onAllow;
   final VoidCallback onDeny;
 
@@ -407,11 +409,11 @@ class _TuiAskCardState extends State<TuiAskCard> {
           if (widget.command.isNotEmpty) ...[
             const SizedBox(height: 10),
             TuiCommand(
-              key: widget.commandKey,
               text: widget.command,
               open: widget.open,
               onOpen: widget.onOpen,
               onSeen: widget.onSeen,
+              onRead: widget.onRead,
             ),
           ],
           if (widget.said.isNotEmpty) ...[
@@ -444,8 +446,28 @@ class _TuiAskCardState extends State<TuiAskCard> {
               runSpacing: 8,
               children: [
                 Wrap(spacing: 8, runSpacing: 8, children: [allow, deny, ?tell]),
-                if (isDesktop && widget.hint.isNotEmpty)
-                  Text(widget.hint, style: TermulInputs.note(p)),
+                if (isDesktop)
+                  Stack(
+                    alignment: Alignment.centerRight,
+                    children: [
+                      // Rich text, so that it is not read as the hint said.
+                      Visibility(
+                        visible: false,
+                        maintainSize: true,
+                        maintainAnimation: true,
+                        maintainState: true,
+                        child: RichText(
+                          textScaler: MediaQuery.textScalerOf(context),
+                          text: TextSpan(
+                            text: TuiAskCard.keysHint,
+                            style: DefaultTextStyle.of(context).style
+                                .merge(TermulInputs.note(p)),
+                          ),
+                        ),
+                      ),
+                      Text(widget.hint, style: TermulInputs.note(p)),
+                    ],
+                  ),
               ],
             ),
           if (widget.tell case final controller?) ...[
@@ -470,9 +492,32 @@ class _TuiAskCardState extends State<TuiAskCard> {
   }
 }
 
+/// The stretches of something long that have been in view.
+class TuiSeen {
+  final _parts = <(double, double)>[];
+
+  void clear() => _parts.clear();
+
+  /// From [from] to [to] is in view.
+  void add(double from, double to) {
+    var (a, b) = (from, to);
+    _parts.removeWhere((p) {
+      if (p.$2 < a - 1 || p.$1 > b + 1) return false;
+      if (p.$1 < a) a = p.$1;
+      if (p.$2 > b) b = p.$2;
+      return true;
+    });
+    _parts.add((a, b));
+  }
+
+  /// All of it, [length] long, has been: no part jumped over.
+  bool all(double length) => _parts.any((p) => p.$1 <= 1 && p.$2 >= length - 1);
+}
+
 /// A command or an input, never cut without saying so: past a few lines it
 /// scrolls under a scrollbar, says where it is cut how much is below, and
-/// opens to all of it. [onSeen] is told once the last of it has been in view.
+/// opens to all of it. [onSeen] is told once the last of it has been in view,
+/// [onRead] once every line has; both once it is opened.
 class TuiCommand extends StatefulWidget {
   const TuiCommand({
     super.key,
@@ -480,6 +525,7 @@ class TuiCommand extends StatefulWidget {
     this.open = false,
     this.onOpen,
     this.onSeen,
+    this.onRead,
     this.size = 13,
   });
 
@@ -487,6 +533,7 @@ class TuiCommand extends StatefulWidget {
   final bool open;
   final VoidCallback? onOpen;
   final VoidCallback? onSeen;
+  final VoidCallback? onRead;
   final double size;
 
   @override
@@ -498,6 +545,10 @@ class _TuiCommandState extends State<TuiCommand> {
 
   /// How many lines are below what shows.
   int _below = 0;
+
+  /// What has been scrolled through, of a text [_length] long.
+  final _seen = TuiSeen();
+  double _length = 0;
 
   @override
   void initState() {
@@ -523,9 +574,21 @@ class _TuiCommandState extends State<TuiCommand> {
 
   void _measure() {
     if (!mounted) return;
-    if (widget.open) return widget.onSeen?.call();
+    if (widget.open) {
+      widget.onSeen?.call();
+      widget.onRead?.call();
+      return;
+    }
     if (!_scroll.hasClients || !_scroll.position.hasContentDimensions) return;
-    final left = _scroll.position.extentAfter;
+    final at = _scroll.position;
+    final length = at.maxScrollExtent + at.viewportDimension;
+    if (length != _length) {
+      _length = length;
+      _seen.clear();
+    }
+    _seen.add(at.pixels, at.pixels + at.viewportDimension);
+    if (_seen.all(length)) widget.onRead?.call();
+    final left = at.extentAfter;
     final line = MediaQuery.textScalerOf(context).scale(widget.size) * 1.45;
     final below = left < 1 ? 0 : (left / line).ceil();
     if (below == 0) widget.onSeen?.call();
@@ -687,20 +750,18 @@ class TuiDeniedRow extends StatefulWidget {
     this.open = false,
     this.onOpen,
     this.onSeen,
-    this.commandKey,
+    this.onRead,
   });
-
-  /// On the [TuiCommand], for a caller that asks where it is.
-  final Key? commandKey;
 
   final String title;
 
-  /// Shown whole: see [TuiCommand], whose [open], [onOpen] and [onSeen] these
-  /// are.
+  /// Shown whole: see [TuiCommand], whose [open], [onOpen], [onSeen] and
+  /// [onRead] these are.
   final String command;
   final bool open;
   final VoidCallback? onOpen;
   final VoidCallback? onSeen;
+  final VoidCallback? onRead;
   final List<Widget> actions;
   final String whyLabel;
   final String reason;
@@ -768,12 +829,12 @@ class _TuiDeniedRowState extends State<TuiDeniedRow> {
                 if (widget.command.isNotEmpty) ...[
                   const SizedBox(height: 4),
                   TuiCommand(
-                    key: widget.commandKey,
                     text: widget.command,
                     size: 12,
                     open: widget.open,
                     onOpen: widget.onOpen,
                     onSeen: widget.onSeen,
+                    onRead: widget.onRead,
                   ),
                 ],
                 if (_why) ...[

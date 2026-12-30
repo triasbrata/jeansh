@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../../agent/agent_permission_rules.dart';
 import '../../chat/claude_chat.dart';
@@ -25,6 +27,9 @@ enum EnterFor {
 
   /// Nothing: there are words in the message box.
   words,
+
+  /// Nothing: dictation has the keys.
+  dictating,
 
   /// What has the focus on this card, not Allow.
   button,
@@ -58,7 +63,8 @@ class _Life with WidgetsBindingObserver {
 /// user has not had time to see, or cannot see whole. For [settles] the card or
 /// row has been painted and uncovered, in an active window, with the same
 /// requests waiting, and nothing has brought Allow under the pointer; and a
-/// command that is cut has been opened or scrolled to its end.
+/// command that is cut has been opened or scrolled to its end. A key also wants
+/// every part of it to have been in view.
 mixin AskGate<W extends StatefulWidget> on State<W> {
   static const settles = Duration(milliseconds: 500);
 
@@ -67,18 +73,20 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
   final allowFocus = FocusNode();
   final moreFocus = FocusNode();
 
-  /// On the command, for where its end is.
-  final commandKey = GlobalKey();
-
   /// The command is opened to all of it, and has been in view.
   bool open = false;
   bool seen = false;
 
+  /// Every line of the command has been in view, or it is opened.
+  bool read = false;
+
   /// A click came too soon: the buttons read as not ready.
   bool early = false;
 
-  /// Whom Enter answers, and whether this card is read enough for it.
-  (EnterFor, bool) hint = (EnterFor.here, true);
+  /// Whom Enter answers, whether this card is read enough for it, and whether
+  /// it would answer now: false during the wait or with something over it, null
+  /// where no key reaches it.
+  (EnterFor, bool, bool?) hint = (EnterFor.here, true, false);
 
   Object? _was;
   bool _settled = false;
@@ -87,9 +95,13 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
   Timer? _picking;
   Rect? _at;
 
-  /// The card's start, and its command's end, have each been in view.
-  bool _startSeen = false;
-  bool _endSeen = false;
+  /// Where Allow was before each move of the last [settles], and until when.
+  final _trail = <(Duration, Rect)>[];
+
+  /// What of the card has been in view, from its top, and the layout that
+  /// holds for.
+  final _covered = TuiSeen();
+  Object? _shape;
 
   late final _life = _Life(_again);
   Listenable? _window;
@@ -104,6 +116,9 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
 
   /// Still something to allow.
   bool get waiting => true;
+
+  /// Told when a cut command is opened to be read.
+  VoidCallback? get opening => null;
 
   /// The plain Allow, as a click on it.
   void allow();
@@ -155,13 +170,35 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
     if (!mounted || !waiting) return;
     _was = null;
     settled();
+    _look();
   }
 
   /// Keeps [hint] true.
   void _look() {
     if (!mounted || !waiting) return;
-    final now = (keys, seen && _readable);
+    final now = (
+      keys,
+      seen && read && _readable,
+      _shown && _answerable ? _settled && _clear : null,
+    );
     if (now != hint) setState(() => hint = now);
+  }
+
+  /// Opens a cut command, at its start where it does not fit.
+  void openUp() {
+    setState(() => open = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (!_whole) {
+        unawaited(
+          Scrollable.maybeOf(context)?.position
+              .ensureVisible(context.findRenderObject()!),
+        );
+      }
+      // What showed for that one frame was not read.
+      _covered.clear();
+    });
+    opening?.call();
   }
 
   /// True once nothing changed for [settles]. Coming back into view or out
@@ -171,40 +208,52 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
     _moved();
     final now = (asks, _shown, _answerable, _clear, _whole, open);
     if (now != _was) {
-      if (_was case (_, _, _, _, _, final bool was) when was != open) {
-        _endSeen = false;
-      }
       _was = now;
       _settled = false;
       _settling?.cancel();
-      _settling = Timer(settles, () => _settled = true);
+      _settling = Timer(settles, () {
+        _settled = true;
+        _look();
+      });
     }
     return _settled;
   }
 
   /// A move matters where it brings Allow under a pointer that was not on it.
-  /// A finger rests nowhere, so with no mouse only a leap counts, not a line
-  /// of new text.
+  /// A finger rests nowhere, so with no mouse it matters where Allow is more
+  /// than a button's height from where it was [settles] ago, however small the
+  /// steps: enough for another card's Allow to arrive under the finger. A line
+  /// of new text now and then is not.
   void _moved() {
     final was = _at;
     final now = _at = _allow;
     if (was == null || now == null || was == now) return;
+    final time = SchedulerBinding.instance.currentSystemFrameTimeStamp;
+    _trail
+      ..removeWhere((p) => time - p.$1 >= settles)
+      ..add((time, was));
     final at = _Mouse.at;
+    // A finger's button, so that a smaller one is not held back by less.
+    final height = math.max(
+      _rect(allowFocus.context)!.height,
+      TermulButtons.phone.height,
+    );
     final under = at == null
-        ? (now.center - was.center).distance > now.height * 2
+        ? (now.center - _trail.first.$2.center).distance > height + .5
         : now.contains(at) && !was.contains(at);
     if (under) _was = null;
   }
 
   void _see() {
-    if (!_shown || !_clear) return;
     if (_place case (final box, final view)) {
-      if (box.top >= view.top - 1 && box.top <= view.bottom) _startSeen = true;
-      final command = _rect(commandKey.currentContext);
-      final end = command?.bottom;
-      if (end != null && end >= view.top && end <= view.bottom + 1) {
-        _endSeen = true;
+      final shape = (box.width, open, MediaQuery.textScalerOf(context));
+      if (shape != _shape) {
+        _shape = shape;
+        _covered.clear();
       }
+      if (!_shown || !_clear || !view.overlaps(box)) return;
+      final part = view.intersect(box);
+      _covered.add(part.top - box.top, part.bottom - box.top);
     }
   }
 
@@ -270,15 +319,13 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
   }
 
   /// Read enough for a key: all of it on screen. One taller than the window
-  /// never is, so for it: its start and its command's end each seen, and Allow
-  /// on screen.
+  /// never is, so for it: every part of it seen, and Allow on screen.
   bool get _readable {
     if (_place case (final box, final view)) {
       if (_within(view, box)) return true;
       final allow = _allow;
       return box.height > view.height &&
-          _startSeen &&
-          _endSeen &&
+          _covered.all(box.height) &&
           allow != null &&
           _within(view, allow);
     }
@@ -309,7 +356,7 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
   }
 
   /// Whether a key may allow now.
-  bool keyReady() => settled() && seen && _shown && _readable && _clear;
+  bool keyReady() => settled() && seen && read && _shown && _readable && _clear;
 
   /// A click on Allow or its arrow: too soon, the buttons say so, and a
   /// command still cut is opened first.
@@ -317,7 +364,7 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
     if (!settled()) return _tooSoon();
     if (!seen) {
       _say('The whole command is open. Allow again to allow it.');
-      return setState(() => open = true);
+      return openUp();
     }
     go();
   }
@@ -370,6 +417,7 @@ class PermissionCard extends StatefulWidget {
     this.keys,
     this.onGate,
     this.onTelling,
+    this.onOpening,
   });
 
   final ChatPermissionRequest request;
@@ -401,6 +449,9 @@ class PermissionCard extends StatefulWidget {
   /// "Tell Claude…" was opened or closed.
   final ValueChanged<bool>? onTelling;
 
+  /// A cut command is being opened, to be read from its start.
+  final VoidCallback? onOpening;
+
   @override
   State<PermissionCard> createState() => _PermissionCardState();
 }
@@ -423,14 +474,18 @@ class _PermissionCardState extends State<PermissionCard>
   @override
   bool get waiting => widget.request.pending;
 
+  @override
+  VoidCallback? get opening => widget.onOpening;
+
   /// What the card says of the keys, so that it is never untrue.
   String get _hint => switch (hint) {
-    (EnterFor.here, true) => '⏎ allow · esc deny',
-    (EnterFor.here, false) => 'Read to the end to allow with ⏎ · esc deny',
-    (EnterFor.other, _) => '',
-    (EnterFor.away, _) => 'Click the conversation to use ⏎ and esc',
-    (EnterFor.words, _) => 'Clear the message box to use ⏎ and esc',
-    (EnterFor.button, _) => '',
+    (_, _, null) => '',
+    (EnterFor.here, false, _) => 'Read to the end to allow with ⏎ · esc deny',
+    (EnterFor.here, true, true) => TuiAskCard.keysHint,
+    (EnterFor.here, true, false) => 'esc deny',
+    (EnterFor.away, _, _) => 'Click the conversation to use ⏎ and esc',
+    (EnterFor.words, _, _) => 'Clear the message box to use ⏎ and esc',
+    (EnterFor.other || EnterFor.button || EnterFor.dictating, _, _) => '',
   };
 
   @override
@@ -480,7 +535,7 @@ class _PermissionCardState extends State<PermissionCard>
     final tool = visibleLine(run.title);
     final asked = askedOf(r.tool, r.input);
     // Nothing to read is read.
-    if (asked.runs.isEmpty) seen = true;
+    if (asked.runs.isEmpty) seen = read = true;
     // What ran, not what Claude called it.
     final call = '$tool(${asked.runs.replaceAll('\n', ' ⏎ ')})';
     return KeyedSubtree(
@@ -493,9 +548,9 @@ class _PermissionCardState extends State<PermissionCard>
           notes: asked.notes,
           warning: asked.unsandboxed ? _unsandboxed : '',
           open: open,
-          onOpen: () => setState(() => open = true),
+          onOpen: openUp,
           onSeen: () => seen = true,
-          commandKey: commandKey,
+          onRead: () => read = true,
           hint: _hint,
           unready: early,
           onAllow: allow,
@@ -530,7 +585,7 @@ class _PermissionCardState extends State<PermissionCard>
           title: 'Denied by you',
           command: asked.runs,
           open: open,
-          onOpen: () => setState(() => open = true),
+          onOpen: openUp,
         ),
         PermissionState.answeredElsewhere => TuiAskRow(
           end: TuiAskEnd.elsewhere,
@@ -557,6 +612,7 @@ class RefusedRow extends StatefulWidget {
     required this.onRetry,
     this.project = 'this project',
     this.asks,
+    this.onOpening,
   });
 
   final ChatToolRun run;
@@ -567,6 +623,9 @@ class RefusedRow extends StatefulWidget {
   /// See [AskGate.asks].
   final String Function()? asks;
 
+  /// See [PermissionCard.onOpening].
+  final VoidCallback? onOpening;
+
   @override
   State<RefusedRow> createState() => _RefusedRowState();
 }
@@ -574,6 +633,9 @@ class RefusedRow extends StatefulWidget {
 class _RefusedRowState extends State<RefusedRow> with AskGate<RefusedRow> {
   @override
   String get asks => widget.asks?.call() ?? '';
+
+  @override
+  VoidCallback? get opening => widget.onOpening;
 
   @override
   void allow() => allowing(() => widget.onRetry(AllowScope.once));
@@ -606,9 +668,9 @@ class _RefusedRowState extends State<RefusedRow> with AskGate<RefusedRow> {
         reason: visibleText(run.result ?? ''),
         whyLabel: title == 'Denied by you' ? 'Details' : 'Why?',
         open: open,
-        onOpen: () => setState(() => open = true),
+        onOpen: openUp,
         onSeen: () => seen = true,
-        commandKey: commandKey,
+        onRead: () => read = true,
         actions: [
           TuiButton(
             label: 'Allow once & retry',

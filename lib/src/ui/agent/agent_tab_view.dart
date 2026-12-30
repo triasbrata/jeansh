@@ -1063,8 +1063,19 @@ class _AgentTabViewState extends State<AgentTabView> {
       if (r is ChatPermissionRequest && r.pending) r.requestId,
   ].join(' ');
 
+  /// A command was opened to be read from its start: the end is not followed
+  /// meanwhile, unless that is where the view still is once it has opened.
+  void _readFromStart() {
+    if (!_pinned) return;
+    setState(() => _pinned = false);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _onScroll();
+    });
+  }
+
   /// Whom Enter answers, for the hint of [r]'s card.
   EnterFor _keysFor(ChatPermissionRequest r) {
+    if (_dictation.busy) return EnterFor.dictating;
     final focus = FocusManager.instance.primaryFocus;
     final at = focus?.context;
     final card = at?.findAncestorWidgetOfExactType<PermissionCard>();
@@ -2767,6 +2778,7 @@ class _AgentTabViewState extends State<AgentTabView> {
                           asks: _asks,
                           keys: () => _keysFor(r),
                           onGate: (gate) => _cards[r.requestId] = gate,
+                          onOpening: _readFromStart,
                           onTelling: (open) => open
                               ? _telling.add(r.requestId)
                               : _telling.remove(r.requestId),
@@ -2823,6 +2835,7 @@ class _AgentTabViewState extends State<AgentTabView> {
                     project: t.project.name,
                     rules: chat.rulesForRun(run),
                     asks: _asks,
+                    onOpening: _readFromStart,
                     onRetry: (scope) => chat.retryDenied(run, scope),
                   ),
                 ),

@@ -7080,10 +7080,11 @@ void main() {
       return (chat, wire);
     }
 
-    testWidgets('Allow answers a click while the conversation keeps moving', (
-      tester,
-    ) async {
+    testWidgets('Allow answers a mouse\'s click while the conversation keeps '
+        'moving', (tester) async {
       final (chat, wire) = await moving(tester);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(1, 1));
       final was = tester.getRect(allow('r1'));
       for (var i = 0; i < 4; i++) {
         say(wire, 'more $i');
@@ -7097,9 +7098,13 @@ void main() {
       );
       say(wire, 'and more');
       await frames(tester);
-      await tester.tap(allow('r1'));
+      final at = tester.getCenter(allow('r1'));
+      await mouse.moveTo(at);
+      await mouse.down(at);
+      await mouse.up();
       await frames(tester);
       expect(answers(wire), {'r1': 'allow'});
+      await mouse.removePointer();
       await close(tester, chat);
     }, variant: linux);
 
@@ -7197,21 +7202,48 @@ void main() {
       await close(tester, chat);
     }, variant: linux);
 
+    Map<String, dynamic> running(String id, String command) {
+      final ask = _ask(id);
+      (ask['request'] as Map)['input'] = {'command': command};
+      return ask;
+    }
+
+    String steps(int count) =>
+        [for (var i = 0; i < count; i++) 'echo step $i'].join('\n');
+
+    ScrollPosition conversation(WidgetTester tester) => tester
+        .stateList<ScrollableState>(find.byType(Scrollable))
+        .firstWhere((st) => st.position.maxScrollExtent > 0)
+        .position;
+
+    /// Down the conversation from where it is, a part of the view at a time.
+    Future<void> readDown(WidgetTester tester) async {
+      final list = conversation(tester);
+      while (list.pixels < list.maxScrollExtent - 1) {
+        list.jumpTo(
+          math.min(
+            list.pixels + list.viewportDimension * 0.8,
+            list.maxScrollExtent,
+          ),
+        );
+        await frames(tester);
+      }
+      await rest(tester);
+    }
+
     testWidgets(
-      'a command opened taller than the window: the hint says to read '
-      'to its end, and then Enter allows',
+      'a command opened taller than the window starts at its start, and no key '
+      'allows it until every part has been in view',
       (tester) async {
         _big(tester);
         final (chat, wire) = await _chat();
         await tester.pumpWidget(_view(chat));
-        final ask = _ask('r1');
-        (ask['request'] as Map)['input'] = {
-          'command': [
-            for (var i = 0; i < 90; i++) 'echo step $i',
-            'rm -rf /srv',
-          ].join('\n'),
-        };
-        wire.ev(ask);
+        for (var i = 0; i < 20; i++) {
+          say(wire, 'line number $i');
+        }
+        final lines = [for (var i = 0; i < 99; i++) 'echo step $i'];
+        lines[30] = 'rm -rf /srv';
+        wire.ev(running('r1', lines.join('\n')));
         await rest(tester);
         FocusManager.instance.primaryFocus!.unfocus();
         await frames(tester);
@@ -7220,23 +7252,30 @@ void main() {
         expect(find.text('⏎ allow · esc deny'), findsNothing);
         await tester.tap(find.text('Show all'));
         await rest(tester);
-        final scroll = tester
-            .stateList<ScrollableState>(find.byType(Scrollable))
-            .firstWhere((st) => st.position.maxScrollExtent > 0)
-            .position;
+        final list = conversation(tester);
         expect(
           tester.getSize(card('r1')).height,
-          greaterThan(900),
-          reason: 'tall',
+          greaterThan(1800),
+          reason: 'taller than two views: the middle is in neither end',
         );
-        // The start in view, Allow below: no key.
-        scroll.jumpTo(scroll.minScrollExtent);
+        final top = tester.getRect(find.byKey(const ValueKey('conversation')));
+        expect(
+          tester.getRect(card('r1')).top,
+          closeTo(top.top, 1),
+          reason: 'at the start of the command',
+        );
+        // Straight to the end: the middle was never shown.
+        list.jumpTo(list.maxScrollExtent);
         await rest(tester);
         FocusManager.instance.primaryFocus!.unfocus();
+        await frames(tester);
+        expect(find.text(unread), findsOneWidget);
+        expect(find.text('⏎ allow · esc deny'), findsNothing);
         await press(tester, LogicalKeyboardKey.enter);
         expect(wire.written, isEmpty);
-        scroll.jumpTo(scroll.maxScrollExtent);
+        list.jumpTo(list.maxScrollExtent - tester.getSize(card('r1')).height);
         await rest(tester);
+        await readDown(tester);
         expect(find.text('⏎ allow · esc deny'), findsOneWidget);
         await press(tester, LogicalKeyboardKey.enter);
         expect(answers(wire), {'r1': 'allow'});
@@ -7244,6 +7283,261 @@ void main() {
       },
       variant: linux,
     );
+
+    testWidgets('a command opened as a new line arrives stays at its start', (
+      tester,
+    ) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      for (var i = 0; i < 20; i++) {
+        say(wire, 'line number $i');
+      }
+      wire.ev(running('r1', steps(99)));
+      await rest(tester);
+      // The end is being gone to when the tap comes.
+      say(wire, 'one more');
+      await tester.idle();
+      await tester.tap(find.text('Show all'));
+      await rest(tester);
+      expect(
+        tester.getRect(card('r1')).top,
+        closeTo(
+          tester.getRect(find.byKey(const ValueKey('conversation'))).top,
+          1,
+        ),
+      );
+      await close(tester, chat);
+    }, variant: linux);
+
+    testWidgets('a cut command jumped to its end is not one a key allows: '
+        'every line has to have been in view', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      wire.ev(running('r1', steps(60)));
+      await rest(tester);
+      FocusManager.instance.primaryFocus!.unfocus();
+      final inner = tester
+          .widgetList<Scrollbar>(
+            find.descendant(of: card('r1'), matching: find.byType(Scrollbar)),
+          )
+          .first
+          .controller!;
+      inner.jumpTo(inner.position.maxScrollExtent);
+      await rest(tester);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(wire.written, isEmpty);
+      expect(
+        find.text('Read to the end to allow with ⏎ · esc deny'),
+        findsOneWidget,
+      );
+      for (var at = 0.0; at < inner.position.maxScrollExtent; at += 100) {
+        inner.jumpTo(at);
+        await tester.pump();
+      }
+      inner.jumpTo(inner.position.maxScrollExtent);
+      await rest(tester);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(answers(wire), {'r1': 'allow'});
+      await close(tester, chat);
+    }, variant: linux);
+
+    testWidgets('the hint says Enter allows only when it would: not during the '
+        'wait, not with something over the card, and the card keeps its size', (
+      tester,
+    ) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      wire.ev(_ask('r1'));
+      await frames(tester);
+      expect(find.text('⏎ allow · esc deny'), findsNothing);
+      expect(find.text('esc deny'), findsOneWidget);
+      final size = tester.getSize(card('r1'));
+      await rest(tester);
+      expect(find.text('⏎ allow · esc deny'), findsOneWidget);
+      expect(tester.getSize(card('r1')), size);
+
+      final over = OverlayEntry(
+        builder: (_) =>
+            const Positioned.fill(child: ColoredBox(color: Color(0xFF000000))),
+      );
+      Overlay.of(tester.element(card('r1'))).insert(over);
+      await rest(tester);
+      expect(find.text('⏎ allow · esc deny'), findsNothing);
+      over.remove();
+      over.dispose();
+      await rest(tester);
+      expect(find.text('⏎ allow · esc deny'), findsOneWidget);
+
+      unawaited(
+        showDialog<void>(
+          context: tester.element(card('r1')),
+          builder: (_) => const Dialog(child: Text('asks first')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await rest(tester);
+      expect(
+        find.descendant(of: card('r1'), matching: find.textContaining('⏎')),
+        findsNothing,
+      );
+      expect(find.text('esc deny'), findsNothing);
+      await close(tester, chat);
+    }, variant: linux);
+
+    testWidgets('while dictating the hint says nothing of the keys', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      dictationEnginesOverride = [FakeEngine()];
+      dictationEngine.value = 'device';
+      addTearDown(() {
+        dictationEnginesOverride = null;
+        dictationEngine.value = null;
+      });
+      final (chat, wire) = await open(tester);
+      await tester.tap(find.byKey(const ValueKey('mic-button')));
+      await rest(tester);
+      FocusManager.instance.primaryFocus!.unfocus();
+      await rest(tester);
+      expect(
+        find.descendant(of: card('r1'), matching: find.textContaining('⏎')),
+        findsNothing,
+      );
+      expect(find.text('esc deny'), findsNothing);
+      expect(wire.written, isEmpty);
+      await close(tester, chat);
+    }, variant: linux);
+
+    final android = TargetPlatformVariant.only(TargetPlatform.android);
+
+    /// Two cards at the end of a conversation long enough to scroll, on a
+    /// phone.
+    Future<(AgentChat, _Wire)> twoOnAPhone(
+      WidgetTester tester, {
+      required String first,
+      required String second,
+      double keyboard = 0,
+    }) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(390, 844)
+        ..viewInsets = FakeViewPadding(bottom: keyboard);
+      addTearDown(tester.view.reset);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      for (var i = 0; i < 40; i++) {
+        say(wire, 'line number $i');
+      }
+      wire.ev(running('r1', first));
+      wire.ev(running('r2', second));
+      await rest(tester);
+      // No mouse, whatever an earlier test left behind.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.removePointer();
+      return (chat, wire);
+    }
+
+    for (final over in const [128, 240, 400]) {
+      testWidgets('tool rows arriving over $over ms do not let a tap for one '
+          'card allow the one that came under the finger', (tester) async {
+        final (chat, wire) = await twoOnAPhone(
+          tester,
+          first: 'ls',
+          second: 'rm -rf /srv',
+        );
+        final aim = tester.getCenter(allow('r1'));
+        for (var i = 0; i < 4; i++) {
+          wire.ev({
+            'type': 'assistant',
+            'message': {
+              'content': [
+                {
+                  'type': 'tool_use',
+                  'id': 'read-$i',
+                  'name': 'Read',
+                  'input': {'file_path': '/srv/svc/file_$i.dart'},
+                },
+              ],
+            },
+          });
+          for (var f = 0; f < 4; f++) {
+            await tester.pump(Duration(milliseconds: over ~/ 16));
+          }
+        }
+        expect(
+          tester.getRect(allow('r2')).contains(aim),
+          isTrue,
+          reason: 'the other card is under the finger',
+        );
+        await tester.tapAt(aim);
+        await frames(tester);
+        expect(wire.written, isEmpty);
+        // Seen where it is now, it is the person's to allow.
+        await rest(tester);
+        await tester.tapAt(aim);
+        await frames(tester);
+        expect(answers(wire), {'r2': 'allow'});
+        await close(tester, chat);
+      }, variant: android);
+    }
+
+    testWidgets('a keyboard sliding away does not let a tap for one card '
+        'allow the one that came under the finger', (tester) async {
+      final (chat, wire) = await twoOnAPhone(
+        tester,
+        first: 'rm -rf /srv',
+        second: 'ls',
+        keyboard: 300,
+      );
+      final apart =
+          tester.getCenter(allow('r2')).dy - tester.getCenter(allow('r1')).dy;
+      expect(apart, inInclusiveRange(100, 300));
+      // A keyboard as tall as one card is from the next.
+      tester.view.viewInsets = FakeViewPadding(bottom: apart);
+      await rest(tester);
+      final aim = tester.getCenter(allow('r2'));
+      for (var i = 1; i <= 16; i++) {
+        tester.view.viewInsets = FakeViewPadding(bottom: apart * (16 - i) / 16);
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(
+        tester.getRect(allow('r1')).contains(aim),
+        isTrue,
+        reason: 'the other card is under the finger',
+      );
+      await tester.tapAt(aim);
+      await frames(tester);
+      expect(wire.written, isEmpty);
+      await close(tester, chat);
+    }, variant: android);
+
+    testWidgets('text that grows slowly, 22 every 300 ms, does not hold Allow '
+        'back', (tester) async {
+      final (chat, wire) = await twoOnAPhone(
+        tester,
+        first: 'ls',
+        second: 'pwd',
+      );
+      final was = tester.getRect(allow('r2')).top;
+      for (var i = 1; i <= 6; i++) {
+        tester.view.viewInsets = FakeViewPadding(bottom: 22.0 * i);
+        for (var f = 0; f < 6; f++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+      }
+      expect(tester.getRect(allow('r2')).top, closeTo(was - 132, 1));
+      tester.view.viewInsets = const FakeViewPadding(bottom: 154);
+      await tester.pump(const Duration(milliseconds: 30));
+      await tester.tap(allow('r2'));
+      await frames(tester);
+      expect(answers(wire), {'r2': 'allow'});
+      await close(tester, chat);
+    }, variant: android);
 
     testWidgets('a held key answers one card only', (tester) async {
       final (chat, wire) = await open(tester, asks: ['r1', 'r2', 'r3']);
