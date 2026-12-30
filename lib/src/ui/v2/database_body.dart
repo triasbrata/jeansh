@@ -111,14 +111,12 @@ class DatabaseModeBody extends SidebarModeBody {
       ..touch = touch
       ..open = open
       ..of = of
-      ..colour = colour
-      ..mark = true;
+      ..colour = colour;
     final rows = model.openRows(context, where);
     model
       ..open = null
       ..of = null
-      ..colour = null
-      ..mark = false;
+      ..colour = null;
     return rows;
   }
 
@@ -243,9 +241,6 @@ class _Model extends ChangeNotifier {
 
   /// And the colour of the project they are built for.
   Color? colour;
-
-  /// Whether a row marks that its tab is open.
-  var mark = false;
 
   /// Whether the saved queries have rows where the connections do.
   var _savedShown = false;
@@ -520,7 +515,6 @@ class _Model extends ChangeNotifier {
     final held = own == null ? null : list?.row(dbTabId(own));
     final actions = held == null ? null : list!.actions(held);
     final front = own != null && _sessions.activeDb == own;
-    final marked = mark && held != null;
     // Built ahead, its tables' rows taking their tabs.
     final tree = unfolded ? _tree(context, db) : const <Widget>[];
     // Its further queries, listed under it. A table's tab with no row, its
@@ -582,7 +576,6 @@ class _Model extends ChangeNotifier {
               icon: Icons.storage_outlined,
               colour: tint,
               selected: _menuFor == db.id || front,
-              openMark: marked,
               logName: 'Database connection',
               onTap: own == null
                   ? () => _tapConnection(context, db)

@@ -1833,6 +1833,15 @@ class AgentChat extends ChangeNotifier {
 
   List<ChatToolRun> _earlierRuns = const [];
 
+  /// Whether a permission card, a question or a database question waits for
+  /// an answer from this device.
+  bool get waitsForAnswer => _entries.any(
+    (e) =>
+        e is ChatPermissionRequest && e.pending ||
+        e is ChatQuestion && e.ask.open && e.ask.requestId != null ||
+        e is ChatDbRequest && !e.answered,
+  );
+
   /// What still waits for an answer.
   static bool _isWaiting(ChatEntry e) =>
       (e is ChatPermissionRequest && e.pending) ||

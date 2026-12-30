@@ -110,6 +110,7 @@ func helloCmdValue(ws, tab, cmd, value string) map[string]any {
 const (
 	codeUnknownCommand = "unknown_command" // the relay, to its caller
 	codeHelperTooOld   = "helper_too_old"  // what the caller tells the app
+	codeBusy           = "agent_busy"      // `stop --if-idle` would cut work off
 )
 
 // parseReply reads a relay's answer to a command. A relay older than the

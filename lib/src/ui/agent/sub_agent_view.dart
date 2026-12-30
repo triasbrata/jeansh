@@ -31,17 +31,32 @@ BackgroundTask? subTaskOf(AgentChat chat, String id) {
   return null;
 }
 
-/// The type of the sub-agent [id], as `Explore`.
-String subNameOf(AgentChat chat, String id) {
-  final run = chat.subAgentRun(id);
-  if (run != null) return run.type;
-  final type = subTaskOf(chat, id)?.subagentType;
-  return type != null && type.isNotEmpty ? type : 'agent';
-}
+/// Whether [run] has a sub-agent to go into: an Agent call that says so, or
+/// any call a sub-agent's task names.
+bool hasSubAgent(AgentChat chat, ChatToolRun run) =>
+    run.isSubAgentCall && chat.subAgentRun(run.id) != null ||
+    chat.backgroundTasks.any((t) => t.isSubAgent && t.toolUseId == run.id);
+
+/// The name of the sub-agent [id]: what it was asked to do, else its type.
+String subNameOf(AgentChat chat, String id) =>
+    subAgentName(chat.subAgentRun(id), subTaskOf(chat, id));
 
 SubAgentState _stateOf(AgentChat chat, String id) {
   final run = chat.subAgentRun(id);
   return run?.state ?? subAgentState(subTaskOf(chat, id), null);
+}
+
+/// Why the sub-agent [id] failed: what its call answered, else Claude's word of
+/// its end. Null where it did not fail or no reason is known.
+String? subFailure(AgentChat chat, String id) {
+  if (_stateOf(chat, id) != SubAgentState.failed) return null;
+  // A call that launched it in the background answered that alone.
+  final call = chat.subAgentRun(id)?.call;
+  final said = (call?.failed ?? false)
+      ? call?.result
+      : subTaskOf(chat, id)?.summary;
+  final line = said?.trim().split('\n').first ?? '';
+  return line.isEmpty ? null : line;
 }
 
 /// `done · 9 tools · 1m12s`, with [lead] in place of the state.
@@ -323,6 +338,7 @@ class _SubAgentViewState extends State<SubAgentView> {
       widget.id,
       subTaskOf(widget.chat, widget.id),
     );
+    final failed = _stateOf(widget.chat, widget.id) == SubAgentState.failed;
     Widget bubble(String words, {Widget? footer}) => drawAgentEntry(
       ChatSaid(words, mine: true),
       onTapLink: widget.onTapLink,
@@ -366,7 +382,8 @@ class _SubAgentViewState extends State<SubAgentView> {
                       )
                     else
                       drawAgentEntry(e, onTapLink: widget.onTapLink),
-                    if (e is ChatToolRun && e.isSubAgentCall)
+                    if (e is ChatToolRun &&
+                        (e.isSubAgentCall || hasSubAgent(widget.chat, e)))
                       Align(
                         alignment: Alignment.centerLeft,
                         child: TuiButton(
@@ -426,12 +443,24 @@ class _SubAgentViewState extends State<SubAgentView> {
               border: Border(top: BorderSide(color: p.border)),
             ),
             child: TuiText(
-              readOnly == null
-                  ? subSummary(widget.chat, widget.id)
-                  : '${subSummary(widget.chat, widget.id, lead: 'Read-only')}'
-                        ' · $readOnly',
+              [
+                if (readOnly == null)
+                  subSummary(widget.chat, widget.id)
+                else ...[
+                  subSummary(
+                    widget.chat,
+                    widget.id,
+                    // A failed one says so first.
+                    lead: failed ? null : 'Read-only',
+                  ),
+                  failed ? 'read-only: $readOnly' : readOnly,
+                ],
+                ?subFailure(widget.chat, widget.id),
+              ].join(' · '),
               size: 11,
-              tone: TuiTextTone.muted,
+              tone: failed ? TuiTextTone.red : TuiTextTone.muted,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
             ),
           ),
         if (readOnly == null)
@@ -541,13 +570,7 @@ class SubAgentTabView extends StatelessWidget {
     listenable: chat,
     builder: (context, _) {
       final sub = panelSubAgents(chat)
-          .where(
-            (s) =>
-                s.id == chain.last &&
-                s.state == SubAgentState.running &&
-                s.taskId != null &&
-                !s.stopping,
-          )
+          .where((s) => s.id == chain.last && s.canStop)
           .firstOrNull;
       if (sub == null) return const SizedBox.shrink();
       return TuiButton(
@@ -693,21 +716,18 @@ class _SubStatusState extends State<_SubStatus> {
 
   @override
   Widget build(BuildContext context) {
-    final run = widget.chat.subAgentRun(widget.id);
     final state = _stateOf(widget.chat, widget.id);
     final stopping =
         state == SubAgentState.running &&
         (subTaskOf(widget.chat, widget.id)?.stopping ?? false);
-    final error = state == SubAgentState.failed ? run?.call?.result : null;
     return TuiText(
       [
         subSummary(widget.chat, widget.id, lead: stopping ? 'stopping…' : null),
-        // Why it failed, as its call answered.
-        ?error?.trim().split('\n').first,
+        ?subFailure(widget.chat, widget.id),
       ].join(' · '),
       key: const ValueKey('sub-status'),
       size: 11,
-      tone: TuiTextTone.muted,
+      tone: state == SubAgentState.failed ? TuiTextTone.red : TuiTextTone.muted,
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
     );

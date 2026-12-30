@@ -26,6 +26,9 @@ class AgentCliException implements Exception {
 
   /// The agent's relay is older than the command: a reload brings it up.
   static const helperTooOld = 'helper_too_old';
+
+  /// A stop that was to cut nothing off would have: the agent is working.
+  static const busy = 'agent_busy';
   @override
   String toString() => message;
 }
@@ -160,10 +163,17 @@ class AgentCommands {
       '$program list${ws == null ? '' : ' --ws ${agentQuote(ws)}'}';
 
   /// With [reload], jobs run on and what else stops is written down for the
-  /// agent started next to start again.
-  static String stop(String ws, String tab, {bool reload = false}) =>
+  /// agent started next to start again. With [ifIdle] a working agent is not
+  /// stopped.
+  static String stop(
+    String ws,
+    String tab, {
+    bool reload = false,
+    bool ifIdle = false,
+  }) =>
       '$program stop --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}'
-      '${reload ? ' --reload' : ''}';
+      '${reload ? ' --reload' : ''}'
+      '${ifIdle ? ' --if-idle' : ''}';
 
   static String _job(String op, String ws, String tab) =>
       '$program jobs $op --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}';
@@ -251,6 +261,17 @@ class AgentCommands {
   /// Who an agent messaged and who messaged it, read from its transcript.
   static String peers(String ws, String tab) =>
       '$program peers --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}';
+
+  /// What an agent and one session said to each other, whole: the session the
+  /// line [of] is a message with, else the one called [name].
+  static String peerMessages(
+    String ws,
+    String tab, {
+    required String of,
+    required String name,
+  }) =>
+      '$program peermessages --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}'
+      ' --of ${agentQuote(of)} --name ${agentQuote(name)}';
 
   /// An agent's scheduled jobs and their runs, as its relay last wrote them.
   static String schedules(String ws, String tab) =>
@@ -551,6 +572,26 @@ class AgentCli {
         _json(await _run(AgentCommands.peers(ws, tab)))['peers'],
       );
 
+  /// One session's messages with an agent. A helper that has no such command
+  /// says nothing: [AgentCliException.helperTooOld].
+  Future<PeerMessages> peerMessages(
+    String ws,
+    String tab, {
+    required String of,
+    required String name,
+  }) async {
+    final out = await _run(
+      AgentCommands.peerMessages(ws, tab, of: of, name: name),
+    );
+    if (out.trim().isEmpty) {
+      throw const AgentCliException(
+        'The helper on the host is older.',
+        code: AgentCliException.helperTooOld,
+      );
+    }
+    return PeerMessages.parse(_json(out));
+  }
+
   /// An agent's scheduled jobs, from the host (what its relay last wrote).
   Future<AgentSchedules> schedules(String ws, String tab) async =>
       AgentSchedules.parse(_json(await _run(AgentCommands.schedules(ws, tab))));
@@ -652,8 +693,25 @@ class AgentCli {
     return id;
   }
 
-  Future<void> stop(String ws, String tab, {bool reload = false}) async {
-    _json(await _run(AgentCommands.stop(ws, tab, reload: reload)));
+  /// With [ifIdle] the host looks and stops in one step, and throws
+  /// [AgentCliException.busy] where the agent is working; a helper without
+  /// the flag stops it as without.
+  Future<void> stop(
+    String ws,
+    String tab, {
+    bool reload = false,
+    bool ifIdle = false,
+  }) async {
+    try {
+      _json(
+        await _run(
+          AgentCommands.stop(ws, tab, reload: reload, ifIdle: ifIdle),
+        ),
+      );
+    } on AgentCliException catch (e) {
+      if (!ifIdle || !e.message.contains('not defined: -if-idle')) rethrow;
+      _json(await _run(AgentCommands.stop(ws, tab, reload: reload)));
+    }
   }
 
   /// Whether the hooks that wake a sleeping agent for another Claude

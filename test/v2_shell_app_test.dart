@@ -175,6 +175,15 @@ class _AgentShell extends _Shell implements ChannelCapable {
 class _TmuxAgentShell extends _AgentShell {
   final tmux = <String>[];
 
+  /// What was typed into a session, one command each.
+  final typed = <String>[];
+
+  /// The shell never reaches its prompt.
+  bool busy = false;
+
+  /// tmux makes no session.
+  bool full = false;
+
   /// The sessions' `@jeansh-project`.
   final bound = <String, String>{};
 
@@ -184,6 +193,8 @@ class _TmuxAgentShell extends _AgentShell {
     if (command.contains('list-sessions')) {
       answer = [for (final name in tmux) '$name/${bound[name] ?? ''} ']
           .join('\n');
+    } else if (command.contains('new-session -d') && full) {
+      answer = 'no space left';
     } else if (command.contains('set-option') &&
         command.contains('@jeansh-project')) {
       final m = RegExp(r"sh '([^']+)' '([^']*)'$").firstMatch(command)!;
@@ -192,6 +203,11 @@ class _TmuxAgentShell extends _AgentShell {
     } else if (command.contains('new-session -d')) {
       tmux.add(RegExp(r"'(ade_[^']+)'").firstMatch(command)!.group(1)!);
       answer = 'ok';
+    } else if (command.contains('jeansh-command:done')) {
+      answer = 'jeansh-command:yes\njeansh-command:done';
+    } else if (command.contains('load-buffer')) {
+      typed.add(command.substring(command.indexOf("' sh ") + 5));
+      answer = busy ? 'busy' : 'ok';
     } else {
       return super.open(command);
     }
@@ -2491,9 +2507,12 @@ void main() {
         kind: PointerDeviceKind.mouse,
       );
       await _settle(tester);
-      await tester.tap(find.text('Remove agent…'));
+      await tester.tap(find.text('Close agent'));
       await _settle(tester);
-      await tester.tap(find.bySemanticsLabel('Remove'));
+      // This helper does not say whether it is mid-turn, so it is asked.
+      expect(find.text('Close one?'), findsOneWidget);
+      // The dialog's own ×, too, is labelled Close.
+      await tester.tap(find.text('Close'));
       await _settle(tester);
 
       expect(
@@ -2716,14 +2735,13 @@ void main() {
         [for (final t in shellTabs(_sessions(tester))) t.label],
         ['one', 'Explore'],
       );
-      // The sidebar has no rows of open tabs: its agent is marked open.
+      // The sidebar has no rows of open tabs.
       expect(
         find.byWidgetPredicate(
           (w) => w is SidebarRow && w.logName == 'Open tab',
         ),
         findsNothing,
       );
-      expect(tester.widget<SidebarRow>(_agentRow('one')).openMark, isTrue);
       final menu = tester
           .widget<TabsShell>(find.byType(TabsShell))
           .controller!
@@ -3216,6 +3234,91 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(seconds: 6));
     }, variant: linux);
+
+    for (final (project, session) in const [
+      // A project's is a tab of its own too, bound to the project.
+      (null, 'ade_shop__1'),
+      ('api', 'ade_shop__1'),
+    ]) {
+      testWidgets('a command written in it runs in a new terminal of '
+          '${project ?? 'no project'}', (tester) async {
+        final shell = _TmuxAgentShell();
+        await _startAgents(tester, as: shell);
+        await _chord(tester, LogicalKeyboardKey.keyT);
+        await tester.enterText(
+          find.byKey(const ValueKey('launcher-field')),
+          'htop -d 5',
+        );
+        await _settle(tester);
+        await tester.pump(const Duration(milliseconds: 700));
+        await _settle(tester);
+        if (project != null) {
+          await tester.tap(row('chip-run-project'));
+          await _settle(tester);
+          await tester.tap(find.text(project).last);
+          await _settle(tester);
+        }
+        await tester.tap(row('run'));
+        await _settle(tester);
+
+        expect(launcher, findsNothing);
+        expect(shell.tmux, [session]);
+        expect(shell.bound, project == null ? isEmpty : {session: project});
+        expect(shell.typed, ["'$session' 'htop -d 5' '15'"]);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 6));
+      }, variant: linux);
+    }
+
+    for (final (name, said, busy, full) in const [
+      (
+        'a shell that never reaches its prompt',
+        'did not reach its prompt',
+        true,
+        false,
+      ),
+      ('a terminal that cannot be made', 'no space left', false, true),
+    ]) {
+      testWidgets('$name keeps the command to copy', (tester) async {
+        final shell = _TmuxAgentShell()
+          ..busy = busy
+          ..full = full;
+        final copied = <String>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          (call) async {
+            if (call.method == 'Clipboard.setData') {
+              copied.add((call.arguments as Map)['text'] as String);
+            }
+            return null;
+          },
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            SystemChannels.platform,
+            null,
+          ),
+        );
+        await _startAgents(tester, as: shell);
+        await _chord(tester, LogicalKeyboardKey.keyT);
+        await tester.enterText(
+          find.byKey(const ValueKey('launcher-field')),
+          'htop -d 5',
+        );
+        await _settle(tester);
+        await tester.pump(const Duration(milliseconds: 700));
+        await _settle(tester);
+        await tester.tap(row('run'));
+        await _settle(tester);
+
+        expect(find.textContaining(said), findsOneWidget);
+        await tester.tap(find.text('Copy command'));
+        await _settle(tester);
+        expect(copied, ['htop -d 5']);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 31));
+      }, variant: linux);
+    }
 
     testWidgets(
       'Open as tab in an agent card\'s panel gives the terminal a tab '

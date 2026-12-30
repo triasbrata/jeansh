@@ -161,6 +161,9 @@ class HomeMode extends StatelessWidget {
     ];
     // The shells a terminal's row stands for.
     final stood = <String>{};
+    // The agents and terminals as listed, each with what a tap on it does:
+    // where a closed one on show goes next.
+    final order = <(String, VoidCallback)>[];
     Color? colourFor(String? project) => project == null
         ? null
         : store.projectColourOf(host!.id, ws!, project)?.picked;
@@ -180,7 +183,7 @@ class HomeMode extends StatelessWidget {
         project.id: [
           if (!away) ...[
             for (final tab in project.tabs)
-              _agent(context, host!, ws!, project, tab, list, every),
+              _agent(context, host!, ws!, project, tab, list, every, order),
             // Once, where all of them are listed.
             if (!store.tmux && project == shown.last)
               _Line('Terminals are in the agent window', color: p.dim),
@@ -195,6 +198,7 @@ class HomeMode extends StatelessWidget {
                 list: list,
                 every: every,
                 stood: stood,
+                order: order,
               ),
           ],
         ],
@@ -211,6 +215,7 @@ class HomeMode extends StatelessWidget {
               list: list,
               every: every,
               stood: stood,
+              order: order,
             ),
       ],
     };
@@ -669,6 +674,7 @@ class HomeMode extends StatelessWidget {
     AgentTab tab,
     SidebarTabs? list,
     bool every,
+    List<(String, VoidCallback)> order,
   ) {
     final p = TermulThemeData.of(context).palette;
     final views = _views(host, ws, tab);
@@ -690,8 +696,10 @@ class HomeMode extends StatelessWidget {
       );
     }
 
+    order.add(('agent:${tab.id}', open));
     void ask(AgentMenuAction action) =>
         _ask(host, ws, action, project: project, tab: tab);
+    void shut() => unawaited(_closeAgent(context, host, ws, tab, order));
     void menu(Offset at) => unawaited(
       showActionsAt(context, at, [
         TuiMenuItem(value: open, label: 'Open', logName: 'Open agent'),
@@ -716,17 +724,26 @@ class HomeMode extends StatelessWidget {
             label: 'Reload agent…',
             logName: 'Reload agent',
           ),
+        if (held != null) ...[const TuiMenuDivider(), ...list!.menu(held)],
         const TuiMenuDivider(),
         TuiMenuItem(
-          value: () => ask(AgentMenuAction.removeAgent),
-          label: 'Remove agent…',
-          logName: 'Remove agent',
+          value: shut,
+          label: 'Close agent',
+          logName: 'Close agent',
           destructive: true,
         ),
-        if (held != null) ...[const TuiMenuDivider(), ...list!.menu(held)],
       ]),
     );
-    final actions = held == null ? null : list!.actions(held);
+    // The ✕ closes the agent, open as a tab or not: the tab's own would close
+    // the view alone and leave the row.
+    final close = SidebarAction(
+      icon: Icons.close,
+      tooltip: 'Close ${tab.name}',
+      logName: 'Close agent',
+      onPressed: shut,
+      singleClick: true,
+    );
+    final actions = held == null ? close : list!.actions(held, close: close);
     final showing = sessions.activeAgent;
     return GestureDetector(
       onSecondaryTapUp: (d) => menu(d.globalPosition),
@@ -739,7 +756,6 @@ class HomeMode extends StatelessWidget {
             showing?.hostId == host.id &&
             showing?.workspaceId == ws.id &&
             showing?.agentTabId == tab.id,
-        openMark: views.isNotEmpty,
         // A finger cannot point at a row, so its ✕ stays.
         hoverActions: isDesktop ? actions : null,
         trailing: isDesktop ? null : actions,
@@ -752,6 +768,40 @@ class HomeMode extends StatelessWidget {
         onTap: open,
       ),
     );
+  }
+
+  /// Closes the agent [tab] and its views; where it was on show, the next row
+  /// of [order] takes its place, else the one before.
+  Future<void> _closeAgent(
+    BuildContext context,
+    HostProfile host,
+    Workspace ws,
+    AgentTab tab,
+    List<(String, VoidCallback)> order,
+  ) async {
+    // Read before the close: the row and its views are gone after it.
+    final shown = sessions.activeAgent;
+    final showing =
+        shown?.hostId == host.id &&
+        shown?.workspaceId == ws.id &&
+        shown?.agentTabId == tab.id;
+    final at = order.indexWhere((row) => row.$1 == 'agent:${tab.id}');
+    final next = at + 1 < order.length
+        ? order[at + 1]
+        : at > 0
+        ? order[at - 1]
+        : null;
+    if (!await store.closeAgent(context, tab)) return;
+    // The one on show last: closing it lands on another tab, never on one of
+    // these, which the window would read as the closed agent asked for.
+    final views = _views(host, ws, tab);
+    for (final view in [
+      ...views.where((v) => v != sessions.activeAgent),
+      ...views.where((v) => v == sessions.activeAgent),
+    ]) {
+      sessions.closeAgent(view);
+    }
+    if (showing) next?.$2();
   }
 
   /// The open tabs of the agent [tab], sub-agents' too.
@@ -776,6 +826,7 @@ class HomeMode extends StatelessWidget {
     required SidebarTabs? list,
     required bool every,
     required Set<String> stood,
+    required List<(String, VoidCallback)> order,
   }) {
     final attached = [
       for (final (tab, session) in shells)
@@ -793,10 +844,19 @@ class HomeMode extends StatelessWidget {
       logName: 'Close terminal',
       onPressed: () =>
           unawaited(_closeTerminal(context, project, terminal, attached)),
+      // An agent closed above it brings this ✕ under the pointer.
+      singleClick: true,
     );
     final actions = held == null ? close : list!.actions(held, close: close);
     void menu(Offset at) =>
         _terminalMenu(context, at, project, terminal, attached);
+    // Listed here, it is in no panel: a tab of its own.
+    void open() {
+      if (shown != null) return shown.select();
+      onOpenSession?.call(host, terminal.session);
+    }
+
+    order.add(('terminal:${terminal.session}', open));
     return GestureDetector(
       // The same key a row with a tab has anywhere in the list.
       key: ValueKey(
@@ -820,15 +880,10 @@ class HomeMode extends StatelessWidget {
         ),
         logName: 'Terminal',
         touch: phone,
-        openMark: attached.isNotEmpty,
         selected: attached.any((tab) => tab.active),
         hoverActions: isDesktop ? actions : null,
         trailing: isDesktop ? null : actions,
-        // Listed here, it is in no panel: a tab of its own.
-        onTap: () {
-          if (shown != null) return shown.select();
-          onOpenSession?.call(host, terminal.session);
-        },
+        onTap: open,
       ),
     );
   }
@@ -1533,7 +1588,6 @@ class _ShellRowState extends State<_ShellRow> {
       neutral: true,
       logName: 'Open tab',
       selected: tab.active,
-      openMark: widget.open == null,
       onTap: tab.select,
       subtitle: switch (widget.said ?? _folder) {
         final said? => SidebarStatus(said),

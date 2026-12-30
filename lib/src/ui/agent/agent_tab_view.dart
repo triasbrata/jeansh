@@ -41,7 +41,7 @@ import '../composer_chips.dart';
 import '../dictation_ui.dart';
 import '../markdown_input.dart';
 import '../own_keys.dart';
-import '../chat_page.dart' show drawAgentEntry;
+import '../chat_page.dart' show drawAgentEntry, markdownLimit;
 import '../../db/ai/ade_databases.dart';
 import 'ade_db_card.dart';
 import '../copy_on_select.dart';
@@ -55,7 +55,7 @@ import 'agent_composer_extras.dart';
 import 'quote_reply.dart';
 import 'agent_dialogs.dart' show confirmStop;
 import 'prompt_pin.dart';
-import 'sub_agent_view.dart' show shortSpan;
+import 'sub_agent_view.dart' show hasSubAgent, shortSpan;
 import 'permission_card.dart';
 import 'restore_card.dart';
 import 'sign_in_flow.dart';
@@ -98,6 +98,7 @@ class AgentTabContext {
     this.revealUuid,
     this.onRevealed,
     this.onOpenPath,
+    this.onOpenSub,
     this.startError,
     this.onRetry,
     this.onChangeFolder,
@@ -157,6 +158,10 @@ class AgentTabContext {
   /// A file path in the conversation was tapped: peek at it, at its line.
   final void Function(String path, int? line)? onOpenPath;
 
+  /// Opens the sub-agent an Agent row of the conversation started, running or
+  /// ended; null where there is nowhere to show it.
+  final void Function(String toolUseId)? onOpenSub;
+
   /// Why the host would not start this agent, when it would not; the tab then
   /// says so, with a way out, instead of waiting for ever.
   final String? startError;
@@ -185,7 +190,40 @@ class AgentTabContext {
 }
 
 /// What the box holds: its words and what is attached to them.
-typedef _Held = ({String text, List<ComposerAttachment> attached});
+typedef AgentDraft = ({String text, List<ComposerAttachment> attached});
+typedef _Held = AgentDraft;
+
+/// The boxes on screen, for a close to ask what was not sent.
+final _onScreen = <_AgentTabViewState>{};
+
+/// Drafts an Undo of a close gives back, by host, workspace and agent: each
+/// taken by the next box of its agent.
+final _givenBack = <(String, String, String), AgentDraft>{};
+
+/// What is written to the agent [tab] and not sent, in a box on screen; null
+/// with nothing.
+AgentDraft? unsentDraft(String hostId, String workspace, String tab) {
+  for (final box in _onScreen) {
+    if (box._agent != (hostId, workspace, tab)) continue;
+    if (box._unsent case final draft?) return draft;
+  }
+  return null;
+}
+
+/// Puts [draft] back into the agent's next box, but for what was still going
+/// up: its upload ended with the box that began it.
+void giveBackDraft(
+  String hostId,
+  String workspace,
+  String tab,
+  AgentDraft draft,
+) => _givenBack[(hostId, workspace, tab)] = (
+  text: draft.text,
+  attached: [
+    for (final a in draft.attached)
+      if (!a.uploading) a,
+  ],
+);
 
 /// The conversation of one agent, its composer and, below, its terminal.
 class AgentTabView extends StatefulWidget {
@@ -307,6 +345,10 @@ class _AgentTabViewState extends State<AgentTabView> {
     HardwareKeyboard.instance.addHandler(_onJumpKey);
     HardwareKeyboard.instance.addHandler(_onStopKey);
     FocusManager.instance.addEarlyKeyEventHandler(_onAskKey);
+    _onScreen.add(this);
+    if (_givenBack.remove(_agent) case final draft?) {
+      _put(draft, atEnd: true);
+    }
     _stopRefused = _chat?.stopUnsupported ?? 0;
     _maybeReveal();
     _scroll.addListener(_onScroll);
@@ -851,6 +893,7 @@ class _AgentTabViewState extends State<AgentTabView> {
 
   @override
   void dispose() {
+    _onScreen.remove(this);
     HardwareKeyboard.instance.removeHandler(_onTypeKey);
     HardwareKeyboard.instance.removeHandler(_onJumpKey);
     _pin.dispose();
@@ -1777,6 +1820,27 @@ class _AgentTabViewState extends State<AgentTabView> {
     return (caret.top - other.top).abs() < caret.height / 2;
   }
 
+  (String, String, String) get _agent => (
+    widget.tabContext.session.host.id,
+    widget.tabContext.workspace.id,
+    widget.tabContext.tab.id,
+  );
+
+  /// What is written here and not sent; null with nothing. While an earlier
+  /// prompt is recalled, that is what was being written before it, else the
+  /// recalled one as edited.
+  _Held? get _unsent {
+    bool holds(_Held h) =>
+        h.text.trim().isNotEmpty || h.attached.any((a) => a.error == null);
+    final here = (text: _text.text, attached: [..._attached]);
+    final at = _recall;
+    if (at == null) return holds(here) ? here : null;
+    if (_draft case final draft? when holds(draft)) return draft;
+    final all = _prompts;
+    final edited = at >= all.length || here.text != all[at];
+    return edited && holds(here) ? here : null;
+  }
+
   /// Puts prompt [to] in the box, or for null the draft, keeping what is
   /// there now: its text and what is attached to it.
   void _step(int? to, List<String> all, {required bool atEnd}) {
@@ -2388,7 +2452,11 @@ class _AgentTabViewState extends State<AgentTabView> {
       e is! ChatSaid || e.mine || !isDesktop || !_composerShown
       ? null
       : (selected, near) {
-          final quoted = quoteOf(e.text, selected, near: near);
+          // A longer one is drawn as written, and reading it as Markdown to
+          // find the words could freeze the app.
+          final quoted = e.text.length > markdownLimit
+              ? null
+              : quoteOf(e.text, selected, near: near);
           final text = withQuote(
             _text.text,
             quoteLines(quoted ?? selected.trim()),
@@ -2402,7 +2470,11 @@ class _AgentTabViewState extends State<AgentTabView> {
 
   /// What Claude says, with the file paths in it made links to open.
   ChatEntry _linked(ChatEntry e) =>
-      e is ChatSaid && !e.mine && widget.tabContext.onOpenPath != null
+      e is ChatSaid &&
+          !e.mine &&
+          // A longer one is plain text, where a link would read as its source.
+          e.text.length <= markdownLimit &&
+          widget.tabContext.onOpenPath != null
       ? ChatSaid(linkifyPaths(e.text), mine: false)
       : e;
 
@@ -2807,6 +2879,7 @@ class _AgentTabViewState extends State<AgentTabView> {
                     onOpen: t.onOpenDatabase,
                   ),
                   ended: (run) =>
+                      _subOpener(chat, run) ??
                       adeDbResult(
                         context,
                         run,
@@ -3055,6 +3128,21 @@ class _AgentTabViewState extends State<AgentTabView> {
       ],
     );
     return _dropTarget(body);
+  }
+
+  /// Under an Agent row, the way into its sub-agent.
+  Widget? _subOpener(AgentChat chat, ChatToolRun run) {
+    final open = widget.tabContext.onOpenSub;
+    if (open == null || !hasSubAgent(chat, run)) return null;
+    return TuiButton(
+      key: ValueKey('sub-card-${run.id}'),
+      label: 'Open sub-agent',
+      variant: TuiButtonVariant.secondary,
+      size: TuiButtonSize.small,
+      focusable: true,
+      logName: 'Agent open sub-agent from card',
+      onPressed: () => open(run.id),
+    );
   }
 
   /// What keeps a conversation row inside the composer's column.

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../session/duplicate_command.dart' show hasControl;
 import '../session/tmux.dart' show TmuxSession;
 import '../session/tmux_stuck.dart';
 import 'agent_cli.dart' show agentQuote;
@@ -224,6 +225,69 @@ String terminalMoveCommand(String name, String project) => _script(
         ? ''
         : _none,
   ],
+);
+
+/// Types [command] and Enter into session [name], whose shell runs it and
+/// stays, once that shell waits at its prompt: before, a start file may read
+/// the first key, and the tty drops what is past a line's limit. Says `ok`, or
+/// `busy` where no prompt came in [within]. It goes through a tmux buffer as it
+/// is: as an argument of `send-keys` a trailing `;` would be tmux's own.
+///
+/// At a prompt: the pane is not scrolled back, a shell is in front, and its
+/// line editor has the tty (no echo, ^V off; a `read` of one key leaves ^V on,
+/// but fish's own `read`, which the tty does not tell from its prompt). A shell
+/// with no line editor (dash) keeps the tty as it was, so there a prompt on the
+/// line must do, for a command a line of the tty can hold, and only where the
+/// pane's own default shell is in front: a script a start file runs may be at a
+/// `read` of its own. Seen twice in a row.
+String terminalTypeCommand(
+  String name,
+  String command, {
+  Duration within = const Duration(seconds: 15),
+}) => _script(
+  r'n=$1; max=1000; [ "$(uname -s)" = Linux ] && max=4000; '
+  r'len=$(($(printf %s "$2" | wc -c))); '
+  r'ask() { "$t" display-message -p -t "=$n:" "$1" 2>/dev/null; }; '
+  // The process tmux started holds the tty's foreground.
+  r'own() { p=$(ask "#{pane_pid}"); '
+  r'g=$(sed "s/.*) //" /proc/$p/stat 2>/dev/null | cut -d" " -f6); '
+  r'[ -n "$g" ] || g=$(ps -o tpgid= -p $p 2>/dev/null); '
+  r'[ "$(echo $g)" = "$p" ]; }; '
+  r'ready() { '
+  r'[ "$(ask "#{pane_in_mode}")" = 0 ] || return 1; '
+  r'c=$(ask "#{pane_current_command}"); c=${c#-}; '
+  r'd=$("$t" show-options -gv default-shell 2>/dev/null); '
+  r'case $c in zsh|bash|fish|sh|dash|ash|ksh|mksh|tcsh|csh|"${d##*/}") ;; '
+  r'*) return 1 ;; esac; '
+  r's=" $(stty -a <"$(ask "#{pane_tty}")" 2>/dev/null | tr "\t\n;" "   ") "; '
+  r'case $s in '
+  r'*" -icanon "*) '
+  r'case $s in *" -echo "*) ;; *) return 1 ;; esac; '
+  r'case $s in *"lnext = <undef>"*) return 0 ;; esac; '
+  // fish leaves ^V on and turns the tty's extensions off.
+  r'case $c$s in fish*" -iexten "*) return 0 ;; esac; '
+  // busybox ash, nu and the like take ^C themselves instead. Not asked of
+  // zsh or bash, under which a full-screen program of a start file may show.
+  r'case $c in zsh|bash|fish) return 1 ;; esac; '
+  r'case $s in *" -isig "*) return 0 ;; esac ;; '
+  r'*" icanon "*) '
+  r'case $c in sh|dash|ash|ksh) '
+  r'[ "$c" = "${d##*/}" ] && own && '
+  r'[ "$(ask "#{cursor_x}")" -gt 0 ] && [ $len -le $max ] && return 0 ;; '
+  r'esac ;; '
+  r'esac; return 1; }; '
+  r'end=$(($(date +%s) + $3)); seen=0; '
+  r'while :; do '
+  r'"$t" has-session -t "=$n" 2>/dev/null || exit; '
+  r'if ready; then seen=$((seen + 1)); else seen=0; fi; '
+  r'[ $seen -ge 2 ] && break; '
+  r'[ $(date +%s) -ge $end ] && { echo busy; exit; }; '
+  r'sleep 0.2 2>/dev/null || sleep 1; '
+  r'done; '
+  r'printf %s "$2" | "$t" load-buffer -b "jeansh-$n" - && '
+  r'"$t" paste-buffer -d -b "jeansh-$n" -t "=$n:" && '
+  r'"$t" send-keys -t "=$n:" Enter && echo ok',
+  [name, command, '${within.inSeconds}'],
 );
 
 /// The commands running in the panes of session [name], a line each.
@@ -449,6 +513,18 @@ class AgentTerminals extends ChangeNotifier {
     selected = n;
     _tell();
     return current;
+  }
+
+  /// Runs [command] in [tab]'s shell, which stays open after it; false where
+  /// it was not typed. Only a tmux session takes it.
+  Future<bool> type(TerminalTab tab, String command) async {
+    if (memory || tab.shell.isNotEmpty || hasControl(command)) return false;
+    try {
+      final out = await _run(terminalTypeCommand(tab.session, command));
+      return out.trim().split('\n').last.trim() == 'ok';
+    } catch (_) {
+      return false;
+    }
   }
 
   TerminalTab? _failed(String why) {

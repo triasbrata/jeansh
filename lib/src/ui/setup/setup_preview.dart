@@ -92,14 +92,12 @@ class _SetupPreviewState extends State<SetupPreview> {
       Color colour,
       String state,
       Color dot, {
-      bool open = false,
       bool selected = false,
     }) => SidebarRow(
       label: name,
       icon: Icons.auto_awesome,
       colour: colour,
       selected: selected,
-      openMark: open,
       subtitle: SidebarStatus(state, dot: dot),
       logName: 'Agent',
       onTap: _none,
@@ -183,7 +181,6 @@ class _SetupPreviewState extends State<SetupPreview> {
                     _api,
                     'Running · api',
                     p.green,
-                    open: true,
                     selected: true,
                   ),
                   SidebarRow(
@@ -191,7 +188,6 @@ class _SetupPreviewState extends State<SetupPreview> {
                     icon: Icons.terminal,
                     colour: _api,
                     neutral: true,
-                    openMark: true,
                     subtitle: const SidebarStatus('Terminal · api'),
                     logName: 'Terminal',
                     onTap: _none,

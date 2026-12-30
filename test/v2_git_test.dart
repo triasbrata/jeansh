@@ -737,6 +737,7 @@ class _Pane implements AgentPaneSource {
     onOpenSub: (_) {},
     onStop: (_) {},
     onOpenAgent: (_) {},
+    onOpenPeer: (_) {},
     onDiff: (_) {},
     onOpen: opened.add,
   );
