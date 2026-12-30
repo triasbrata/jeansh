@@ -52,6 +52,14 @@ String subMessageText(String taskId, String name, String words) {
 /// What the user is writing to each sub-agent, kept while the app runs.
 final subDrafts = <String, String>{};
 
+/// Where each sub-agent's conversation was read to, under the same keys as
+/// [subDrafts]; infinity for its end, which is then followed.
+final subPlaces = <String, double>{};
+
+/// The lost messages Try again was tapped on, so none is sent twice by a view
+/// opened again.
+final subRetried = Expando<bool>();
+
 /// Why the sub-agent [id] takes no message, or null where it takes one.
 String? subReadOnlyReason(AgentChat chat, String id, BackgroundTask? task) {
   final run = chat.subAgentRun(id);

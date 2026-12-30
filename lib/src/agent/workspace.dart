@@ -316,12 +316,17 @@ String agentTmuxName(String workspaceId, String tabId) =>
     'ade-$workspaceId-$tabId';
 
 /// A tab's id: the project's, then the tab's own name, unique in the
-/// workspace since the agent's state is keyed by workspace and tab.
-String newAgentTabId(Workspace ws, AgentProject project, String name) =>
-    uniqueAgentId(
-      agentIdFrom('${project.id}-${agentIdFrom(name, fallback: 'agent')}'),
-      ws.allTabs.map((t) => t.id),
-    );
+/// workspace since the agent's state is keyed by workspace and tab. [taken]
+/// are ids of agents the host still keeps that the workspace does not list.
+String newAgentTabId(
+  Workspace ws,
+  AgentProject project,
+  String name, {
+  Iterable<String> taken = const [],
+}) => uniqueAgentId(
+  agentIdFrom('${project.id}-${agentIdFrom(name, fallback: 'agent')}'),
+  [...ws.allTabs.map((t) => t.id), ...taken],
+);
 
 /// The first "Agent N" no agent of [names] has, N from 1.
 String nextAgentName(Iterable<String> names) {

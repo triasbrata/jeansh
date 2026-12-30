@@ -5,7 +5,7 @@ import '../agent/workspace.dart' show AgentTab;
 import '../models/host_profile.dart';
 import '../session/session_manager.dart';
 
-/// The one page behind a host's agent and sub-agent tabs: it keeps the
+/// The one page behind a host's agent tabs: it keeps the
 /// workspace view and the tabs on the same agent. A tab picked is told to the view through
 /// [focus]; an agent the view goes to by itself gets its tab.
 class AgentCard extends StatefulWidget {
@@ -40,7 +40,8 @@ class _AgentCardState extends State<AgentCard> {
   /// sub-agent shown over it.
   (String, String, String?)? _shown;
 
-  /// The sub-agent tab last shown: the view keeps it while the card is hidden.
+  /// The tab last shown on a sub-agent: the view keeps it while the card is
+  /// hidden.
   OpenAgentTab? _sub;
 
   static (String, String, String?) _key(OpenAgentTab tab) =>
@@ -81,8 +82,16 @@ class _AgentCardState extends State<AgentCard> {
     if (tab == null || tab.agentTabId.isEmpty) return;
     final arrived = tab.takeArrived();
     if (_shown == _key(tab)) return;
+    // The view is on this agent already: showing a sub-agent of it, or going
+    // back from one, is no reason to start it. A tab just moved here is told,
+    // as the view has to hear that nothing is to be started.
+    final there =
+        _later == null &&
+        _shown?.$1 == tab.workspaceId &&
+        _shown?.$2 == tab.agentTabId;
     _shown = _key(tab);
     _later = null;
+    if (there && !arrived) return;
     widget.focus.value = AgentFocus(
       workspace: tab.workspaceId,
       tab: tab.agentTabId,
@@ -103,7 +112,7 @@ class _AgentCardState extends State<AgentCard> {
       _later = (workspaceId, agent);
       return;
     }
-    // The view is on the agent of the tab showing: its own, or a sub-agent's.
+    // The view is on the agent of the tab showing, or on one of its sub-agents.
     if (tab.workspaceId == workspaceId && tab.agentTabId == agent.id) {
       _shown = _key(tab);
       return;
@@ -119,7 +128,6 @@ class _AgentCardState extends State<AgentCard> {
   }
 
   void _onAgentRemoved(String workspaceId, String tabId) {
-    // Its sub-agents' tabs have nothing left to read either.
     for (final tab in widget.sessions.agentTabs) {
       if (tab.hostId == widget.host.id &&
           tab.workspaceId == workspaceId &&
@@ -141,9 +149,9 @@ class _AgentCardState extends State<AgentCard> {
     }
     final open = [
       for (final t in widget.sessions.agentTabs)
-        if (t.hostId == widget.host.id && t.isSubAgent) t,
+        if (t.hostId == widget.host.id && t.showsSubAgent) t,
     ];
-    if (_tab case final tab?) _sub = tab.isSubAgent ? tab : null;
+    if (_tab case final tab?) _sub = tab.showsSubAgent ? tab : null;
     if (!open.contains(_sub)) _sub = null;
     return widget.builder(
       context,

@@ -5,9 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -27,12 +30,82 @@ type claudeAgent struct {
 	Status    string `json:"status"`
 }
 
-// live: the session's process is still there (a pending ask would be lost by
-// stopping it); busy: it is mid-turn.
+// live: the session's process is still there; busy: it is mid-turn; waits: it
+// has a question open, which stopping it loses. `claude agents` says a status,
+// whichever it is ("waiting" for a terminal session at a permission), only
+// while the process is alive.
 func (a claudeAgent) live() bool {
-	return a.Status == "idle" || a.Status == "busy" || a.State == "blocked" || a.State == "working"
+	return a.Status != "" || a.State == "blocked" || a.State == "working"
 }
-func (a claudeAgent) busy() bool { return a.Status == "busy" || a.State == "working" }
+func (a claudeAgent) busy() bool  { return a.Status == "busy" || a.State == "working" }
+func (a claudeAgent) waits() bool { return a.Status == "waiting" || a.State == "blocked" }
+
+// weight ranks the rows of one session by what they say of it.
+func (a claudeAgent) weight() int {
+	switch {
+	case a.busy():
+		return 3
+	case a.waits():
+		return 2
+	case a.live():
+		return 1
+	}
+	return 0
+}
+
+// claudeSession is every row of one session as one: claude can list a session
+// twice, an old row beside the live one. The row is the one that says most
+// (mid-turn, then waiting, then alive, then the newest), with no id where the
+// session lives in a terminal, which no id stops.
+type claudeSession struct {
+	claudeAgent
+	stop    []string // the background rows that are alive
+	waiting bool     // a row has a question open
+}
+
+// sessions are rows as one each, in the order first listed.
+func sessions(rows []claudeAgent) []*claudeSession {
+	by := map[string]*claudeSession{}
+	var out []*claudeSession
+	terminal := map[string]bool{}
+	for _, r := range rows {
+		if r.SessionID == "" {
+			continue
+		}
+		s := by[r.SessionID]
+		if s == nil {
+			s = &claudeSession{claudeAgent: r}
+			by[r.SessionID] = s
+			out = append(out, s)
+		} else if r.weight() > s.weight() || r.weight() == s.weight() && r.StartedAt > s.StartedAt {
+			s.claudeAgent = r
+		}
+		if r.live() {
+			if r.ID == "" {
+				terminal[r.SessionID] = true
+			} else if !slices.Contains(s.stop, r.ID) {
+				s.stop = append(s.stop, r.ID)
+			}
+		}
+		s.waiting = s.waiting || r.waits()
+	}
+	for _, s := range out {
+		if terminal[s.SessionID] {
+			s.ID = ""
+		}
+	}
+	return out
+}
+
+// findSession is the session of rows, nil where none is it.
+func findSession(rows []claudeAgent, session string) *claudeSession {
+	for _, s := range sessions(rows) {
+		if s.SessionID == session {
+			return s
+		}
+	}
+	return nil
+}
 
 func listClaudeAgents(cwd string) ([]claudeAgent, error) {
 	claude, err := findClaude()
@@ -73,9 +146,22 @@ func cmdImport(args []string) int {
 	return fail(2, "import: unknown subcommand %q", args[0])
 }
 
+// repeated is a flag that may be given several times.
+type repeated []string
+
+func (r *repeated) String() string     { return strings.Join(*r, " ") }
+func (r *repeated) Set(v string) error { *r = append(*r, v); return nil }
+
 func importList(args []string) int {
 	fs := newFlags("import list")
 	cwd := fs.String("cwd", "", "")
+	// What bringing one session in asks besides: the folders of the app's
+	// projects, and the agent and the name it knows another session by.
+	var folders repeated
+	fs.Var(&folders, "folder", "")
+	ws := fs.String("ws", "", "")
+	tab := fs.String("tab", "", "")
+	peer := fs.String("peer", "", "")
 	if err := fs.Parse(args); err != nil {
 		return fail(2, "import list: %v", err)
 	}
@@ -99,10 +185,7 @@ func importList(args []string) int {
 		Sessions []session `json:"sessions"`
 	}
 	by := map[string]*group{}
-	for _, r := range rows {
-		if r.SessionID == "" {
-			continue
-		}
+	for _, r := range sessions(rows) {
 		g := by[r.Cwd]
 		if g == nil {
 			g = &group{Cwd: r.Cwd, Sessions: []session{}}
@@ -130,7 +213,33 @@ func importList(args []string) int {
 		groups = append(groups, g)
 	}
 	sort.Slice(groups, func(i, j int) bool { return groups[i].Cwd < groups[j].Cwd })
-	return printJSON(map[string]any{"groups": groups})
+	// The same folder by another path (a symlink, /tmp on a Mac) is one.
+	real := map[string]string{}
+	resolve := func(p string) {
+		if r, err := filepath.EvalSymlinks(expandHome(p)); err == nil {
+			real[p] = r
+		}
+	}
+	for _, p := range folders {
+		resolve(p)
+	}
+	for _, g := range groups {
+		resolve(g.Cwd)
+	}
+	// home: a project's folder may be written "~/…", a session's never is.
+	out := map[string]any{"groups": groups, "home": home(), "real": real}
+	if *peer != "" && validID(*ws) && validID(*tab) {
+		var named []string // the listed sessions that go by the name
+		for _, g := range groups {
+			for _, s := range g.Sessions {
+				if peerKey(s.Name) == peerKey(*peer) {
+					named = append(named, s.SessionID)
+				}
+			}
+		}
+		out["peer"], out["peerCopies"] = peerSessions(*ws, *tab, *peer, named)
+	}
+	return printJSON(out)
 }
 
 // importStatus says whether a Claude Code session is still alive: what the
@@ -149,18 +258,56 @@ func importStatus(args []string) int {
 	if err != nil {
 		return fail(1, "import status: %v", err)
 	}
-	for _, r := range rows {
-		if r.SessionID == *session {
-			return printJSON(map[string]any{"found": true, "live": r.live(), "busy": r.busy(),
-				"id": r.ID, "state": r.State, "status": r.Status, "cwd": r.Cwd})
-		}
+	if r := findSession(rows, *session); r != nil {
+		return printJSON(map[string]any{"found": true, "live": r.live(), "busy": r.busy(),
+			"id": r.ID, "state": r.State, "status": r.Status, "cwd": r.Cwd})
 	}
 	return printJSON(map[string]any{"found": false, "live": false, "busy": false})
+}
+
+// orphaned: no file for the workspace, so no device lists the agent. A young
+// one may be another device's import into a workspace not yet written.
+func orphaned(ws, tab string) bool {
+	if _, err := os.Stat(wsPath(ws)); !os.IsNotExist(err) {
+		return false
+	}
+	age, err := time.ParseDuration(os.Getenv("JEANSH_AGENT_ORPHAN_AGE"))
+	if err != nil {
+		age = 2 * time.Minute
+	}
+	m, err := readMeta(agentDir(ws, tab))
+	if err != nil {
+		return false
+	}
+	started, err := time.Parse(time.RFC3339, m.Started)
+	return err == nil && time.Since(started) >= age
+}
+
+// relayOn is the agent other than ws/tab whose relay holds session, "" with
+// none: a second relay on it would be a second running copy.
+func relayOn(session, ws, tab string) (string, string) {
+	wss, _ := os.ReadDir(agentsRoot())
+	for _, w := range wss {
+		tabs, _ := os.ReadDir(filepath.Join(agentsRoot(), w.Name()))
+		for _, t := range tabs {
+			if w.Name() == ws && t.Name() == tab {
+				continue
+			}
+			dir := agentDir(w.Name(), t.Name())
+			m, err := readMeta(dir)
+			if err == nil && m.SessionID == session && !m.Exited && agentRunning(dir) {
+				return w.Name(), t.Name()
+			}
+		}
+	}
+	return "", ""
 }
 
 // importAdopt resumes a Claude Code session as a jeansh-agent tab. A session
 // whose process is alive is never touched without --stop (and --force when it
 // is mid-turn): stopping loses a pending ask, which the app has told the user.
+// What would make the start fail or make a second copy is looked at first, so
+// that nothing is stopped for it.
 func importAdopt(args []string) int {
 	fs := newFlags("import adopt")
 	session := fs.String("session", "", "")
@@ -175,29 +322,85 @@ func importAdopt(args []string) int {
 	if !validSession(*session) || !validID(*ws) || !validID(*tab) {
 		return fail(2, "import adopt: --session (a uuid), --ws and --tab are required")
 	}
+	// One adopt at a time: two devices taking the same session over would else
+	// both find it free.
+	if err := mkPrivDirs(agentsRoot(), agentsRoot()); err != nil {
+		return fail(1, "import adopt: %v", err)
+	}
+	lock, _, err := lockFile(filepath.Join(agentsRoot(), "adopt.lock"), false)
+	if err != nil {
+		return fail(1, "import adopt: %v", err)
+	}
+	defer lock.Close()
+	// An agent of a workspace that is gone is nobody's: it is stopped for the
+	// one asked for, unless it is mid-turn.
+	var orphan *meta
+	for {
+		w, t := relayOn(*session, *ws, *tab)
+		if w == "" {
+			break
+		}
+		if !orphaned(w, t) {
+			return fail(2, "import adopt: the agent %s/%s already runs this session", w, t)
+		}
+		if m, err := readMeta(agentDir(w, t)); err == nil {
+			orphan = m
+		}
+		if r := helloCmd(w, t, "stopidle"); r["code"] == codeBusy {
+			printJSON(map[string]any{"code": codeBusy, "error": "Wren still runs it for a workspace that is gone, " +
+				"in the middle of a turn. Import it again once that ends."})
+			return exitBusy
+		}
+		if _, err := endAgent(agentDir(w, t)); err != nil {
+			return fail(1, "import adopt: %v", err)
+		}
+	}
+	// The agent asked for may be there already. With another session a start
+	// would hand that one back, after this one was stopped for nothing, or
+	// write over the record of one that sleeps. With this one (another device
+	// took it over) it is joined, and nothing more; but one that sleeps has no
+	// claude of its own, so what runs the session is looked at as for any.
+	dir := agentDir(*ws, *tab)
+	m, merr := readMeta(dir)
+	running := agentRunning(dir)
+	if running && (merr != nil || m.SessionID == "") {
+		return fail(2, "import adopt: the agent %s/%s is starting; nothing was stopped", *ws, *tab)
+	}
+	held := false
+	if merr == nil && !m.Exited && (running || m.State == "sleeping") {
+		if m.SessionID != *session {
+			return fail(2, "import adopt: the agent %s/%s already runs another session; nothing was stopped", *ws, *tab)
+		}
+		if running && m.State != "sleeping" {
+			return startAgent([]string{"--ws", *ws, "--tab", *tab, "--cwd", m.Cwd, "--resume", *session}, true)
+		}
+		held = true
+	} else if !running && merr == nil && !m.Exited && m.SessionID == *session {
+		held = true // its relay is gone
+	}
 	rows, err := listClaudeAgents("")
 	if err != nil {
 		return fail(1, "import adopt: %v", err)
 	}
-	var a *claudeAgent
-	for i := range rows {
-		if rows[i].SessionID == *session {
-			a = &rows[i]
-			break
-		}
-	}
+	a := findSession(rows, *session)
 	if a == nil {
-		c := findClosed(*session)
-		if c == nil {
+		cwd, title := "", ""
+		if c := findClosed(*session); c != nil {
+			cwd, title = c.Cwd, c.Name
+		} else if held {
+			cwd, title = m.Cwd, m.Name
+		} else if orphan != nil {
+			cwd, title = orphan.Cwd, orphan.Name
+		} else {
 			return fail(2, "import adopt: no session %s in claude agents", *session)
 		}
-		a = &claudeAgent{SessionID: c.Session, Cwd: c.Cwd, Name: c.Name}
+		a = &claudeSession{claudeAgent: claudeAgent{SessionID: *session, Cwd: cwd, Name: title}}
 	}
 
 	if a.live() {
 		refuse := func(needs []string, why string) int {
-			printJSON(map[string]any{"error": why, "state": a.State, "status": a.Status, "live": true,
-				"busy": a.busy(), "needs": needs, "pending_ask_lost": a.State == "blocked"})
+			printJSON(map[string]any{"error": why, "code": "session_live", "state": a.State, "status": a.Status, "live": true,
+				"busy": a.busy(), "needs": needs, "pending_ask_lost": a.waiting})
 			return exitLive
 		}
 		switch {
@@ -210,7 +413,10 @@ func importAdopt(args []string) int {
 			return refuse([]string{"--stop"},
 				fmt.Sprintf("session is alive (state %s, status %s): stopping it loses a pending ask", a.State, a.Status))
 		}
-		if err := stopClaudeSession(a.ID, *session); err != nil {
+		if st, err := os.Stat(expandHome(a.Cwd)); err != nil || !st.IsDir() {
+			return fail(2, "import adopt: its folder %q is not there; nothing was stopped", a.Cwd)
+		}
+		if err := stopClaudeSession(a.stop, *session); err != nil {
 			return fail(1, "import adopt: %v", err)
 		}
 	}
@@ -223,20 +429,22 @@ func importAdopt(args []string) int {
 	if n != "" {
 		sargs = append(sargs, "--name", n)
 	}
-	return cmdStart(sargs)
+	return startAgent(sargs, held)
 }
 
-// stopClaudeSession runs `claude stop <id>` and waits until the session's
-// process is gone.
-func stopClaudeSession(id, session string) error {
+// stopClaudeSession runs `claude stop` for each of ids, the session's live
+// rows, and waits until none of it is alive.
+func stopClaudeSession(ids []string, session string) error {
 	claude, err := findClaude()
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if out, err := exec.CommandContext(ctx, claude, "stop", id).CombinedOutput(); err != nil {
-		return fmt.Errorf("claude stop %s failed: %v %s", id, err, bytes.TrimSpace(out))
+	for _, id := range ids {
+		if out, err := exec.CommandContext(ctx, claude, "stop", id).CombinedOutput(); err != nil {
+			return fmt.Errorf("claude stop %s failed: %v %s", id, err, bytes.TrimSpace(out))
+		}
 	}
 	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(250 * time.Millisecond) {
 		rows, err := listClaudeAgents("")

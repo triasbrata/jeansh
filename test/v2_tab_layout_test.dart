@@ -581,16 +581,16 @@ void main() {
 
     expect(_closeIn('backend'), findsOneWidget);
     expect(_closeIn('Terminal 1'), findsOneWidget);
-    // The shell has that row alone, and the sub-agent's view and the other
-    // host's terminal have one each at the list's end.
+    // The shell has that row alone, and the other host's terminal one at the
+    // list's end. A sub-agent shown has none: it is in its agent's tab.
     expect(_row('my box'), findsNothing);
-    expect(_row('sub task'), findsOneWidget);
+    expect(_row('sub task'), findsNothing);
     expect(_row('far box'), findsOneWidget);
     // The one ✕ for the shell is the terminal row's, which ends the terminal.
     expect(find.byTooltip('Close my box'), findsNothing);
     expect(find.byTooltip('Close Terminal 1'), findsOneWidget);
 
-    // The row is the agent: its ✕ closes it, and its sub-agents' views.
+    // The row is the agent: its ✕ closes it, and its sub-agent's view.
     await tester.tap(_closeIn('backend'));
     await _settle(tester);
     expect(rig.sessions.agentTabs, isEmpty);

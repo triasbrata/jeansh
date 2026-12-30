@@ -32,6 +32,35 @@ class FakeAgentHost {
   List<Map<String, dynamic>> importGroups = [];
   final Map<String, String> adoptRefusals = {};
 
+  /// The home `import list` names; what `import adopt` fails with once it has
+  /// stopped the session, once; what happens just before an adopt; and the
+  /// sessions adopted, by `ws/tab`, as `list` then says of them.
+  String home = '';
+  String? failAdoptStart;
+  void Function()? beforeAdopt;
+  final Map<String, String> agentSessions = {};
+
+  /// What `version` names among its features; which of the listed sessions
+  /// `import list --peer` proves the agent talked with (null: every one of
+  /// that name); and what each folder really is.
+  List<String> features = ['bring'];
+  List<String>? provenPeers;
+  Map<String, String> realPaths = {};
+
+  /// Every row of [importGroups] that is [session]: claude can list one
+  /// twice.
+  List<Map<String, dynamic>> importRows(String session) => [
+    for (final g in importGroups)
+      for (final r in g['sessions'] as List)
+        if ((r as Map)['sessionId'] == session) r as Map<String, dynamic>,
+  ];
+
+  /// What `import list` says of copies among the proven, and whether a `ws
+  /// put` is applied with its answer lost, every `ws list` after it failing.
+  bool peerCopies = false;
+  bool losePutAnswer = false;
+  bool failLists = false;
+
   /// What `import status` answers by Claude session (a missing one is not
   /// found), and what `transcript` prints: the lines of a transcript.
   final Map<String, Map<String, dynamic>> sessions = {};
@@ -64,6 +93,9 @@ class FakeAgentHost {
 
   /// The next start fails with this message.
   String? failNextStart;
+
+  /// Every start fails with this message while it is set.
+  String? failStarts;
 
   /// Whether the wake hooks are in the host's settings.json, as `hook status`
   /// says; null for a jeansh-agent that has no hooks (an unknown command).
@@ -141,6 +173,10 @@ class FakeAgentHost {
             '$id/${(t as Map)['id']}',
       };
       grants.removeWhere((k, _) => k.startsWith('$id/') && !kept.contains(k));
+      if (losePutAnswer) {
+        failLists = true;
+        return '';
+      }
       return jsonEncode(doc);
     }
     final listGrants = RegExp(r"db grants --ws '([^']+)'$").firstMatch(command);
@@ -179,8 +215,31 @@ class FakeAgentHost {
         return jsonEncode({'ok': true, 'installed': false, 'changed': true});
       }
     }
-    if (command.endsWith(' import list')) {
-      return jsonEncode({'groups': importGroups});
+    if (command.endsWith(' version')) {
+      return jsonEncode({
+        'version': '1.0.0',
+        'protocol': 1,
+        'features': features,
+      });
+    }
+    if (command.contains(' import list')) {
+      final peer = RegExp(r"--peer '([^']*)'$").firstMatch(command)?[1];
+      return jsonEncode({
+        'groups': importGroups,
+        'home': home,
+        'real': realPaths,
+        'peerCopies': peerCopies,
+        if (peer != null)
+          'peer':
+              provenPeers ??
+              [
+                for (final g in importGroups)
+                  for (final r in g['sessions'] as List)
+                    if ('${(r as Map)['name']}'.toLowerCase() ==
+                        peer.toLowerCase())
+                      r['sessionId'],
+              ],
+      });
     }
     final status = RegExp(r"import status --session '([^']+)'")
         .firstMatch(command);
@@ -199,6 +258,59 @@ class FakeAgentHost {
       r"import adopt --session '([^']+)' --ws '([^']+)' --tab '([^']+)'",
     ).firstMatch(command);
     if (adopt != null) {
+      beforeAdopt?.call();
+      beforeAdopt = null;
+      // An agent of a workspace that is gone is stopped for this one, unless
+      // it works; its own claude was what had the session listed as running in
+      // a terminal.
+      for (final e in agentSessions.entries.toList()) {
+        if (e.value != adopt.group(1) ||
+            e.key == '${adopt.group(2)}/${adopt.group(3)}' ||
+            files.containsKey(e.key.split('/').first)) {
+          continue;
+        }
+        if (busy.contains(e.key)) {
+          return jsonEncode({
+            'error':
+                'Wren still runs it for a workspace that is gone, in the '
+                'middle of a turn.',
+            'code': 'agent_busy',
+          });
+        }
+        states.remove(e.key);
+        agentSessions.remove(e.key);
+        for (final r in importRows(e.value)) {
+          if (r['id'] == '') r['live'] = false;
+        }
+      }
+      // A listed session is treated as the real helper treats it: live where
+      // any of its rows is.
+      final rows = importRows(adopt.group(1)!);
+      if (rows.any((r) => r['live'] == true)) {
+        final working = rows.any((r) => r['busy'] == true);
+        if (!command.contains(' --stop') ||
+            working && !command.contains(' --force')) {
+          return jsonEncode({
+            'error': 'session is alive',
+            'code': 'session_live',
+            'live': true,
+          });
+        }
+        for (final r in rows) {
+          r['live'] = false;
+          r['busy'] = false;
+        }
+      }
+      if (failAdoptStart case final why?) {
+        failAdoptStart = null;
+        return jsonEncode({'error': why});
+      }
+      if (rows.isNotEmpty) {
+        agentSessions.putIfAbsent(
+          '${adopt.group(2)}/${adopt.group(3)}',
+          () => adopt.group(1)!,
+        );
+      }
       final refused = adoptRefusals[adopt.group(1)];
       if (refused != null) return jsonEncode({'error': refused});
       final known = sessions[adopt.group(1)];
@@ -209,10 +321,17 @@ class FakeAgentHost {
         known['live'] = false;
       }
       final key = '${adopt.group(2)}/${adopt.group(3)}';
+      // An agent that is there is handed back as it is, as the helper does.
+      final there = states.containsKey(key);
       states.putIfAbsent(key, () => 'running');
-      return jsonEncode({'session_id': adopt.group(1), 'agent': key});
+      return jsonEncode({
+        'session_id': agentSessions[key] ?? adopt.group(1),
+        'agent': key,
+        'was_running': there,
+      });
     }
     if (command.endsWith('ws list')) {
+      if (failLists) return '';
       return jsonEncode({'workspaces': files.values.toList(), 'prefs': prefs});
     }
     final pref = RegExp(r"ws pref '([^']+)' (\w+) '([^']+)'$")
@@ -239,6 +358,7 @@ class FakeAgentHost {
     ).firstMatch(command);
     if (start != null) {
       final key = '${start.group(1)}/${start.group(2)}';
+      if (failStarts case final why?) return jsonEncode({'error': why});
       if (failNextStart != null) {
         final why = failNextStart!;
         failNextStart = null;
@@ -323,6 +443,7 @@ class FakeAgentHost {
               'ws': e.key.split('/').first,
               'tab': e.key.split('/').last,
               'state': e.value,
+              'session': ?agentSessions[e.key],
               'idle_secs': _secs(idleSet[e.key] ?? idleDefault ?? '15m'),
               if (idleSet[e.key] != null) 'idle_set': idleSet[e.key],
               if (oldRelays.contains(e.key)) 'needs_reload': true,

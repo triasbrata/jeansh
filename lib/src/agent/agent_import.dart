@@ -1,4 +1,5 @@
 import '../models/project_colour.dart';
+import 'agent_peers.dart' show peersUnnamed;
 import 'workspace.dart';
 
 /// Importing Claude Code sessions into a workspace (issue #538), on top of
@@ -44,6 +45,9 @@ class ImportSession {
       : DateTime.fromMillisecondsSinceEpoch(
           startedAt > 100000000000 ? startedAt : startedAt * 1000,
         );
+
+  /// It waits on a question, which stopping it loses.
+  bool get blocked => state == 'blocked' || status == 'waiting';
 
   /// `busy`, `idle` or `done`, the three words the list shows.
   String get stateLabel => busy ? 'busy' : (live ? 'idle' : 'done');
@@ -123,8 +127,9 @@ typedef ImportStep = ({ImportSession session, String project, String tab});
 /// the sessions in.
 ({Workspace draft, List<ImportStep> steps, int newProjects}) planImport(
   Workspace base,
-  List<ImportSession> picks,
-) {
+  List<ImportSession> picks, {
+  Set<String> taken = const {},
+}) {
   var draft = base;
   var made = 0;
   final steps = <ImportStep>[];
@@ -152,7 +157,7 @@ typedef ImportStep = ({ImportSession session, String project, String tab});
       made++;
     }
     final tab = AgentTab(
-      id: newAgentTabId(draft, project, s.title),
+      id: newAgentTabId(draft, project, s.title, taken: taken),
       name: s.title,
       session: s.sessionId,
     );
@@ -160,6 +165,268 @@ typedef ImportStep = ({ImportSession session, String project, String tab});
     steps.add((session: s, project: project.id, tab: tab.id));
   }
   return (draft: draft, steps: steps, newProjects: made);
+}
+
+/// Why a session another one talks with can or cannot be brought into Wren.
+enum BringState {
+  ready,
+
+  /// It runs in a terminal, with no id to stop it by.
+  terminal,
+
+  /// More than one session goes by the name.
+  several,
+
+  /// No session of this host does.
+  missing,
+
+  /// Some go by the name, and none is proven to be the one the agent talked
+  /// with: a sub-agent can have a session's name.
+  unsure,
+
+  /// Wren runs it already, here or from another device.
+  inWren,
+
+  /// An agent of Wren holds it that no workspace lists, one whose takeover
+  /// was not written down. It is added, with nothing stopped or started.
+  unlisted,
+
+  /// Such an agent of a workspace that is gone.
+  orphan,
+
+  /// The host's helper cannot take a session over.
+  oldHelper,
+}
+
+/// A peer's name as two spellings of it compare: on one line, and no longer
+/// than the host keeps it.
+String peerNameKey(String name) {
+  final line = name.replaceAll(RegExp(r'[\x00-\x1f\x7f-\x9f]'), ' ').trim();
+  return (line.length > 100 ? line.substring(0, 100) : line).toLowerCase();
+}
+
+/// The session of [groups] that the agent's peer [name] is: one of [proven],
+/// the sessions the host shows it exchanged messages with, never one that
+/// only has the name. The running one where only one of them runs, else the
+/// only one. None of [wren]'s, the sessions Wren already runs. [prefer] is one
+/// picked before. [unclear]: the host cannot tell which of the proven is a
+/// copy of another.
+({BringState state, ImportSession? session}) sessionToBring(
+  String name,
+  List<ImportGroup> groups, {
+  Set<String> proven = const {},
+  Set<String> wren = const {},
+  String? prefer,
+  bool unclear = false,
+}) {
+  ({BringState state, ImportSession? session}) no(BringState state) =>
+      (state: state, session: null);
+  final asked = peerNameKey(name);
+  if (asked.isEmpty || name == peersUnnamed) return no(BringState.missing);
+  // A session listed twice (its old row beside a running one) is one.
+  final all = <String, ImportSession>{};
+  for (final g in groups) {
+    for (final s in g.sessions) {
+      final seen = all[s.sessionId];
+      if (seen == null || s.live && !seen.live) all[s.sessionId] = s;
+    }
+  }
+  final named = [
+    for (final s in all.values)
+      if (proven.contains(s.sessionId)) s,
+  ];
+  if (named.isEmpty) {
+    final same = [
+      for (final s in all.values)
+        if (peerNameKey(s.name) == asked) s.sessionId,
+    ];
+    if (same.isEmpty) return no(BringState.missing);
+    return no(
+      same.every(wren.contains) ? BringState.inWren : BringState.unsure,
+    );
+  }
+  final free = [
+    for (final s in named)
+      if (!wren.contains(s.sessionId)) s,
+  ];
+  if (free.isEmpty) return no(BringState.inWren);
+  var picked = [
+    for (final s in free)
+      if (s.sessionId == prefer) s,
+  ];
+  if (picked.isEmpty) {
+    if (unclear && named.length > 1) return no(BringState.several);
+    final live = [
+      for (final s in free)
+        if (s.live) s,
+    ];
+    picked = live.isEmpty ? free : live;
+  }
+  if (picked.length > 1) return no(BringState.several);
+  final s = picked.single;
+  return (
+    state: s.live && s.id.isEmpty ? BringState.terminal : BringState.ready,
+    session: s,
+  );
+}
+
+/// Where [session] goes in [ws]: the project [from] when the session works in
+/// its folder, else the one of that folder, made where there is none, as
+/// Import does. [real] is what the host says a path really is, [home] what the
+/// "~" of one stands for otherwise, and [tab] the id of an agent already
+/// started for it. A project in [archived] is taken only where no other has
+/// the folder.
+({Workspace draft, AgentProject project, String tab, bool added}) planBring(
+  Workspace ws,
+  String from,
+  ImportSession session, {
+  String home = '',
+  Map<String, String> real = const {},
+  Set<String> archived = const {},
+  String? tab,
+  Set<String> taken = const {},
+}) {
+  String full(String path) =>
+      real[path] ??
+      (home.isNotEmpty && (path == '~' || path.startsWith('~/'))
+          ? '$home${path.substring(1)}'
+          : path);
+  final there = [
+    for (final p in ws.projects)
+      if (_samePath(full(p.path)) == _samePath(full(session.cwd))) p,
+  ];
+  final open = [
+    for (final p in there)
+      if (!archived.contains(p.id)) p,
+  ];
+  final same = open.isEmpty ? there : open;
+  final project =
+      same.where((p) => p.id == from).firstOrNull ?? same.firstOrNull;
+  if (project == null) {
+    final plan = planImport(ws, [session], taken: taken);
+    final step = plan.steps.single;
+    var made = plan.draft.project(step.project)!;
+    final id = tab ?? step.tab;
+    made = made.copyWith(
+      tabs: [
+        for (final t in made.tabs)
+          t.id == step.tab
+              ? AgentTab(id: id, name: t.name, session: t.session)
+              : t,
+      ],
+    );
+    return (
+      draft: plan.draft.withProject(made),
+      project: made,
+      tab: id,
+      added: true,
+    );
+  }
+  final agent = AgentTab(
+    id: tab ?? newAgentTabId(ws, project, session.title, taken: taken),
+    name: session.title,
+    session: session.sessionId,
+  );
+  final with_ = project.copyWith(tabs: [...project.tabs, agent]);
+  return (
+    draft: ws.withProject(with_),
+    project: with_,
+    tab: agent.id,
+    added: false,
+  );
+}
+
+/// What bringing a session in would take, as the host says it now.
+class BringCheck {
+  const BringCheck(
+    this.state, {
+    this.session,
+    this.home = '',
+    this.real = const {},
+    this.project = '',
+    this.workspace = '',
+    this.addsProject = false,
+    this.restores = false,
+    this.elsewhere = false,
+    this.held,
+    this.taken = const {},
+    this.renamed = false,
+  });
+
+  final BringState state;
+
+  /// The session; null where none was told apart.
+  final ImportSession? session;
+  final String home;
+  final Map<String, String> real;
+
+  /// The name of the project it goes into, whether that one is made, and
+  /// whether it is brought back from the archive.
+  final String project;
+  final bool addsProject;
+  final bool restores;
+
+  /// The name of the workspace it goes into, where that is not the one asked
+  /// from.
+  final String workspace;
+
+  /// It does not go into the project it is asked from.
+  final bool elsewhere;
+
+  /// The agent no workspace lists that holds it already, or sleeps on it
+  /// while it runs elsewhere and is taken over into.
+  final ({String ws, String tab})? held;
+
+  /// Ids of that workspace's agents the host still keeps, for other sessions.
+  final Set<String> taken;
+
+  /// The session goes by another name than the one asked for.
+  final bool renamed;
+
+  bool get ready =>
+      state == BringState.ready || state == BringState.unlisted;
+
+  /// Taking it over stops it where it runs.
+  bool get stops => state == BringState.ready && session!.live;
+
+  /// The person is asked before anything is done: where it runs, or goes
+  /// somewhere other than where it was asked from, or is called otherwise.
+  bool get asks => stops || elsewhere || restores || renamed;
+
+  /// Whether more is at stake now than when [asked] was put to the person.
+  bool moreThan(BringCheck asked) {
+    final now = session!, then = asked.session!;
+    return state != asked.state ||
+        now.sessionId != then.sessionId ||
+        stops && !asked.stops ||
+        stops && now.busy && !then.busy ||
+        stops && now.blocked && !then.blocked ||
+        project != asked.project ||
+        workspace != asked.workspace ||
+        addsProject != asked.addsProject ||
+        restores != asked.restores ||
+        held != asked.held ||
+        renamed && !asked.renamed;
+  }
+
+  /// Why it cannot be brought in, in one line; empty where nothing need be
+  /// said.
+  String get why => switch (state) {
+    BringState.ready || BringState.unlisted || BringState.inWren => '',
+    BringState.terminal => 'It runs in a terminal. End it there first.',
+    BringState.several =>
+      'Several sessions here have this name. Pick one in Import Claude '
+          'sessions.',
+    BringState.unsure =>
+      'Wren cannot tell which session this is. Pick it in Import Claude '
+          'sessions.',
+    BringState.missing => 'Claude Code lists no session of this name here.',
+    BringState.orphan =>
+      'Wren holds it for a workspace that is gone. Pick it in Import Claude '
+          'sessions.',
+    BringState.oldHelper =>
+      'The Wren helper on this host is older. Reconnect to update it first.',
+  };
 }
 
 /// One session that did not come in, and why.

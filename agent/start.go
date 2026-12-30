@@ -20,7 +20,12 @@ func splitDashDash(args []string) (before, after []string) {
 	return args, nil
 }
 
-func cmdStart(args []string) int {
+func cmdStart(args []string) int { return startAgent(args, false) }
+
+// startAgent is cmdStart. The answer says `was_running` when the agent was
+// there before this call, existed saying so for one with no relay up: whoever
+// asked did not make it, and must not stop it as their own.
+func startAgent(args []string, existed bool) int {
 	args, extra := splitDashDash(args)
 	fs := newFlags("start")
 	ws := fs.String("ws", "", "")
@@ -122,7 +127,7 @@ func cmdStart(args []string) int {
 				if cmd != nil {
 					cmd.Process.Release()
 				}
-				return printJSON(map[string]any{"session_id": sid, "agent": agent})
+				return printJSON(map[string]any{"session_id": sid, "agent": agent, "was_running": existed})
 			}
 		case <-exited:
 			if b, err := os.ReadFile(filepath.Join(dir, "startup.err")); err == nil && len(b) > 0 {
@@ -182,7 +187,7 @@ func printRunning(dir, agent string) int {
 	for {
 		m, err := readMeta(dir)
 		if err == nil && m.SessionID != "" {
-			return printJSON(map[string]any{"session_id": m.SessionID, "agent": agent})
+			return printJSON(map[string]any{"session_id": m.SessionID, "agent": agent, "was_running": true})
 		}
 		if !agentRunning(dir) {
 			return fail(1, "start: the agent stopped before it wrote its meta")
@@ -335,19 +340,29 @@ func cmdStop(args []string) int {
 	if *reload {
 		stopForReload(dir)
 	}
-	killed, err := stopDaemon(dir)
+	end := endAgent
+	if *reload {
+		end = stopDaemon // what runs beside it stays for the next relay
+	}
+	killed, err := end(dir)
 	if err != nil {
 		return fail(1, "stop: %v", err)
-	}
-	if !*reload {
-		os.Remove(filepath.Join(dir, restoreFile))
-		stopAgentJobs(dir)
 	}
 	r := map[string]any{"stopped": true, "was_alive": true}
 	if killed {
 		r["killed"] = true
 	}
 	return printJSON(r)
+}
+
+// endAgent stops the agent's relay for good, with what it kept and ran.
+func endAgent(dir string) (killed bool, err error) {
+	if killed, err = stopDaemon(dir); err != nil {
+		return killed, err
+	}
+	os.Remove(filepath.Join(dir, restoreFile))
+	stopAgentJobs(dir)
+	return killed, nil
 }
 
 // stopDaemon asks the daemon to stop (it closes claude's stdin, then TERMs,
