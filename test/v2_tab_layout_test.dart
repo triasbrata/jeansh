@@ -217,15 +217,25 @@ Future<_Rig> _open(
   return rig;
 }
 
-/// The labels of the tabs that have a ✕ under [where]: one a place a tab.
+/// The labels of the tabs that have a ✕ under [where]: one a place a tab. A
+/// chip's is found by its tooltip, a sidebar row's by the row, a desktop
+/// building it only once pointed at.
 List<String> _closes(WidgetTester tester, Finder where, List<String> labels) {
   final found = <String>[];
   for (final label in labels.toSet()) {
-    final closes = find.descendant(
+    bool mine(Widget w) =>
+        w is SidebarRow &&
+        w.close is SidebarAction &&
+        (w.close! as SidebarAction).tooltip == 'Close $label';
+    final rows = find.descendant(
       of: where,
-      matching: find.byTooltip('Close $label'),
+      matching: find.byWidgetPredicate(mine),
     );
-    found.addAll(List.filled(closes.evaluate().length, label));
+    final chips = find
+        .descendant(of: where, matching: find.byTooltip('Close $label'))
+        .evaluate()
+        .where((e) => e.findAncestorWidgetOfExactType<SidebarRow>() == null);
+    found.addAll(List.filled(rows.evaluate().length + chips.length, label));
   }
   return found..sort();
 }

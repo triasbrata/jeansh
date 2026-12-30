@@ -23,13 +23,6 @@ import 'toast.dart';
 import 'tui.dart';
 import 'v2/home_mode.dart' show forFinger, showModeActions;
 import 'v2/shell_scope.dart';
-import 'v2/sidebar_row.dart' show SidebarRow;
-
-/// A phone's icon button.
-const _finger = BoxConstraints(
-  minWidth: SidebarRow.touchHeight,
-  minHeight: SidebarRow.touchHeight,
-);
 
 /// Connects [db] on the window's shared connections, asking about a host key
 /// over [context], and notes when it was last used.
@@ -389,7 +382,6 @@ class _DbTablePageState extends State<DbTablePage> implements DbTabPageState {
       tooltip: 'Refresh',
       // Compact would take its height off a finger's.
       visualDensity: phone ? VisualDensity.standard : VisualDensity.compact,
-      constraints: phone ? _finger : null,
       iconSize: 16,
       icon: const Icon(Icons.refresh),
       onPressed: () => unawaited(_rows.currentState?.reload()),
@@ -716,7 +708,6 @@ class _DbQueryPageState extends State<DbQueryPage> implements DbTabPageState {
                 Builder(
                   builder: (button) => IconButton(
                     tooltip: 'More',
-                    constraints: _finger,
                     icon: const Icon(Icons.more_horiz),
                     onPressed: () => unawaited(
                       showModeActions(button, Offset.zero, more, sheet: true),

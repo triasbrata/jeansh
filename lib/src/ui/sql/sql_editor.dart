@@ -854,12 +854,6 @@ class SqlEditorState extends State<SqlEditor> {
                   visualDensity: ShellScope.phone(context)
                       ? VisualDensity.standard
                       : VisualDensity.compact,
-                  constraints: ShellScope.phone(context)
-                      ? const BoxConstraints(
-                          minWidth: SidebarRow.touchHeight,
-                          minHeight: SidebarRow.touchHeight,
-                        )
-                      : null,
                   iconSize: 15,
                   color: p.muted,
                   icon: const Icon(Icons.refresh),

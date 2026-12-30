@@ -42,38 +42,41 @@ class SidebarTabs {
     return tab;
   }
 
-  /// The strip's own menu of [tab], and Close tab for a row that shows no ✕
-  /// until pointed at. An agent's is Close view: its row closes the agent.
-  List<TuiMenuEntry<VoidCallback>> menu(ShellTab tab) {
-    final items = controller.menuOf(tab.id);
+  /// The strip's own menu of [tab], with its Close: see [withClose].
+  List<TuiMenuEntry<VoidCallback>> menu(ShellTab tab) =>
+      tabMenuEntries(withClose(controller, tab, controller.menuOf(tab.id)));
+
+  /// [items] of [tab]'s menu, and Close tab for a row that shows no ✕ until
+  /// pointed at. An agent's is Close view: its row closes the agent.
+  static List<(String, VoidCallback)> withClose(
+    TabsShellController controller,
+    ShellTab tab,
+    List<(String, VoidCallback)> items,
+  ) {
     final close = tab.agent == null ? 'Close tab' : 'Close view';
-    return tabMenuEntries([
+    return [
       ...items,
       if (!items.any((item) => item.$1 == close))
         (close, () => controller.close(tab.id)),
-    ]);
+    ];
   }
 
-  /// What the strip's chip ends in: ✕, and Reconnect where the connection is
-  /// gone. [close] stands in for the ✕ where the row ends more than the tab.
-  Widget actions(ShellTab tab, {Widget? close}) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      if (tab.lost)
-        SidebarAction(
+  /// Reconnect where [tab]'s connection is gone, for its row's
+  /// [SidebarRow.trailing]: news, which stays in sight.
+  Widget? reconnect(ShellTab tab) => tab.lost
+      ? SidebarAction(
           icon: Icons.refresh,
           tooltip: 'Reconnect ${tab.label}',
           logName: 'Reconnect tab',
           onPressed: () => controller.reconnect(tab.id),
-        ),
-      close ??
-          SidebarAction(
-            icon: Icons.close,
-            tooltip: 'Close ${tab.label}',
-            logName: 'Close tab',
-            onPressed: () => controller.close(tab.id),
-          ),
-    ],
+        )
+      : null;
+
+  /// The ✕ of [tab]'s row, for its [SidebarRow.close].
+  Widget close(ShellTab tab) => SidebarAction.close(
+    tooltip: 'Close ${tab.label}',
+    logName: 'Close tab',
+    onPressed: () => controller.close(tab.id),
   );
 
   /// A row a tab of [some], dragged to reorder among them, [said] giving a
@@ -85,12 +88,7 @@ class SidebarTabs {
   }) => _OpenTabs(this, some, said, colour);
 
   /// The row of a tab nothing else stands for.
-  Widget tabRow(
-    ShellTab tab, {
-    String? said,
-    Widget? trailing,
-    Color? colour,
-  }) => SidebarRow(
+  Widget tabRow(ShellTab tab, {String? said, Color? colour}) => SidebarRow(
     label: (tab.hostId == machine ? tab.file : null) ?? tab.label,
     icon: tab.icon,
     colour: colour,
@@ -98,7 +96,8 @@ class SidebarTabs {
     logName: 'Open tab',
     selected: tab.active,
     onTap: tab.select,
-    trailing: trailing,
+    trailing: reconnect(tab),
+    close: close(tab),
     subtitle: said == null ? null : SidebarStatus(said),
   );
 
@@ -134,7 +133,10 @@ class _OpenTabsState extends State<_OpenTabs> {
   Offset _at = Offset.zero;
 
   void _menu(ShellTab tab, Offset at) {
-    final entries = tabMenuEntries(widget.tabs.controller.menuOf(tab.id));
+    // A finger's row keeps its ✕, so its menu is the chip's own.
+    final entries = isDesktop
+        ? widget.tabs.menu(tab)
+        : tabMenuEntries(widget.tabs.controller.menuOf(tab.id));
     if (entries.isNotEmpty) unawaited(showActionsAt(context, at, entries));
   }
 
@@ -143,7 +145,6 @@ class _OpenTabsState extends State<_OpenTabs> {
     final row = widget.tabs.tabRow(
       tab,
       said: widget.said?.call(tab),
-      trailing: widget.tabs.actions(tab),
       colour: widget.colour,
     );
     final key = ValueKey('open:${tab.id}');
