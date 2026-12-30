@@ -1349,11 +1349,14 @@ class AgentChat extends ChangeNotifier {
   }
 
   /// The rules "For this agent" and "Always for this project" would add for a
-  /// refused call, shown before they are.
-  List<PermissionRule> rulesForRun(ChatToolRun run) => rulesOf(
-    _cardOf(run)?.suggestions ?? const [],
-    narrowestRule(run.name, run.input),
-  );
+  /// refused call, shown before they are. None where a rule would not help.
+  List<PermissionRule> rulesForRun(ChatToolRun run) =>
+      safetyRefused(run.rawResult ?? run.result ?? '')
+      ? const []
+      : rulesOf(
+          _cardOf(run)?.suggestions ?? const [],
+          narrowestRule(run.name, run.input),
+        );
 
   /// Allow after all: tells the agent the user now allows [run]'s call and
   /// to try it again. The rule of [scope] is saved first, since Claude may

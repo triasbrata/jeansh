@@ -14,6 +14,8 @@ import '../tui.dart';
 import 'allow_scope_menu.dart';
 
 const _unsandboxed = 'Runs outside the sandbox (dangerouslyDisableSandbox)';
+const _safety =
+    'Claude Code\'s own safety check refused this. A rule does not lift it.';
 
 /// Whom Enter answers, for a card's hint: see [TuiAskCard.hint].
 enum EnterFor {
@@ -833,7 +835,10 @@ class _RefusedRowState extends State<RefusedRow> with AskGate<RefusedRow> {
         TuiDeniedRow(
           title: title,
           command: all.isEmpty ? tool : '$tool: $all',
-          warning: asked.unsandboxed ? _unsandboxed : '',
+          warning: [
+            if (asked.unsandboxed) _unsandboxed,
+            if (safetyRefused(run.rawResult ?? run.result ?? '')) _safety,
+          ].join('\n'),
           note: retried == null ? told : '',
           answer: retried == null
               ? ''

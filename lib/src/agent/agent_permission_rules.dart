@@ -239,12 +239,18 @@ bool looksDenied(String result) {
               t.contains('denied by'));
 }
 
+/// Claude Code's own safety check refused the call, which no allow rule lifts
+/// (seen: the rule added, and the retry refused again).
+bool safetyRefused(String result) =>
+    result.toLowerCase().contains('built-in claude code safety check');
+
 /// The head of a refused call's row, from what Claude was told: who refused.
 String refusedBy(String result) {
   final t = result.toLowerCase();
   if (t.contains('the user denied') || t.contains("doesn't want to proceed")) {
     return 'Denied by you';
   }
+  if (safetyRefused(result)) return 'Blocked by a safety check';
   return t.contains('auto mode')
       ? 'Blocked by Auto mode'
       : 'Blocked by a permission rule';

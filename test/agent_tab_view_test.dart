@@ -8801,6 +8801,27 @@ void main() {
       await close(tester, chat);
     }, variant: linux);
 
+    testWidgets('a call Claude Code\'s safety check refused offers no rule '
+        '(#1259)', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      ran(
+        wire,
+        'c1',
+        'rm -rf /',
+        refused:
+            'Permission for this command was denied by a built-in Claude '
+            'Code safety check, not by the user.',
+      );
+      await rest(tester);
+      expect(find.text('Blocked by a safety check'), findsOneWidget);
+      expect(find.textContaining('A rule does not lift it.'), findsOneWidget);
+      expect(find.text('Allow always…'), findsNothing);
+      expect(find.text('Allow once'), findsOneWidget);
+      await close(tester, chat);
+    }, variant: linux);
+
     testWidgets('in Auto mode a wide rule is not promised as always, and '
         'Allow once saves none (#1259)', (tester) async {
       _big(tester);
