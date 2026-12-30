@@ -860,6 +860,51 @@ void main() {
     });
   });
 
+  group('typing goes on where the list and the composer swap', () {
+    /// The field on show takes what the keyboard writes, with no click on it.
+    Future<void> typesOn(WidgetTester tester, String text) async {
+      await frame(tester, 20);
+      expect(tester.testTextInput.hasAnyClients, isTrue);
+      tester.testTextInput.enterText(text);
+      await frame(tester);
+      expect(written(tester), text);
+    }
+
+    final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
+
+    testWidgets('after ⌘Enter, and after Esc back', (tester) async {
+      await open(tester);
+      await type(tester, 'ui work');
+      await held(tester, LogicalKeyboardKey.metaLeft, LogicalKeyboardKey.enter);
+      expect(_composer, findsOneWidget);
+      await typesOn(tester, 'ui work more');
+      await key(tester, LogicalKeyboardKey.escape);
+      expect(_composer, findsNothing);
+      await typesOn(tester, 'ui');
+    }, variant: mac);
+
+    testWidgets('after Enter on New agent', (tester) async {
+      await open(tester);
+      await type(tester, 'ui work');
+      await paused(tester);
+      await done(tester);
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(picked(tester), 'new');
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(_composer, findsOneWidget);
+      await typesOn(tester, 'ui work more');
+    }, variant: mac);
+
+    testWidgets('where the composer opens by itself', (tester) async {
+      await open(tester);
+      await type(tester, 'qqq');
+      await paused(tester);
+      await done(tester);
+      expect(_composer, findsOneWidget);
+      await typesOn(tester, 'qqq more');
+    }, variant: mac);
+  });
+
   group('asking the host', () {
     testWidgets('typing a word a key at a time asks once', (tester) async {
       await open(tester);

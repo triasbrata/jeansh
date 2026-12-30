@@ -312,7 +312,12 @@ class AgentLauncher extends StatefulWidget {
 
 class _AgentLauncherState extends State<AgentLauncher> {
   final _text = TextEditingController();
-  final _focus = FocusNode();
+
+  /// A node for each field: one shared by both kept the focus across the swap,
+  /// and the field that came in had no keyboard until it was clicked.
+  final _listFocus = FocusNode();
+  final _writeFocus = FocusNode();
+  FocusNode get _focus => _writing ? _writeFocus : _listFocus;
 
   /// Dictation into the box, the list's filter or the new agent's message.
   late final _dictation = Dictation(
@@ -427,7 +432,8 @@ class _AgentLauncherState extends State<AgentLauncher> {
     _opened?.cancel();
     _dictation.dispose();
     _text.dispose();
-    _focus.dispose();
+    _listFocus.dispose();
+    _writeFocus.dispose();
     _attachTick.dispose();
     super.dispose();
   }
@@ -961,8 +967,8 @@ class _AgentLauncherState extends State<AgentLauncher> {
     _refocus();
   }
 
-  /// The field is another widget in the list and in the composer: it takes the
-  /// focus again once it is there, the caret after what is written.
+  /// The list's field and the composer's are two: the one on show takes the
+  /// focus once it is there, the caret after what is written.
   void _refocus() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;

@@ -203,11 +203,13 @@ String terminalMoveCommand(String name, String project) {
 /// `busy` where no prompt came in [within]. It goes through a tmux buffer as it
 /// is: as an argument of `send-keys` a trailing `;` would be tmux's own.
 ///
-/// At a prompt: a shell is in front, and its line editor has the tty (no echo,
-/// ^V off; a `read` of one key leaves ^V on, but fish's own `read`, which the
-/// tty does not tell from its prompt). A shell with no line editor
-/// (dash) keeps the tty as it was, so there a prompt on the line must do, for a
-/// command a line of the tty can hold. Seen twice in a row.
+/// At a prompt: the pane is not scrolled back, a shell is in front, and its
+/// line editor has the tty (no echo, ^V off; a `read` of one key leaves ^V on,
+/// but fish's own `read`, which the tty does not tell from its prompt). A shell
+/// with no line editor (dash) keeps the tty as it was, so there a prompt on the
+/// line must do, for a command a line of the tty can hold, and only where the
+/// pane's own default shell is in front: a script a start file runs may be at a
+/// `read` of its own. Seen twice in a row.
 String terminalTypeCommand(
   String name,
   String command, {
@@ -216,7 +218,13 @@ String terminalTypeCommand(
   r'n=$1; max=1000; [ "$(uname -s)" = Linux ] && max=4000; '
   r'len=$(($(printf %s "$2" | wc -c))); '
   r'ask() { "$t" display-message -p -t "=$n:" "$1" 2>/dev/null; }; '
+  // The process tmux started holds the tty's foreground.
+  r'own() { p=$(ask "#{pane_pid}"); '
+  r'g=$(sed "s/.*) //" /proc/$p/stat 2>/dev/null | cut -d" " -f6); '
+  r'[ -n "$g" ] || g=$(ps -o tpgid= -p $p 2>/dev/null); '
+  r'[ "$(echo $g)" = "$p" ]; }; '
   r'ready() { '
+  r'[ "$(ask "#{pane_in_mode}")" = 0 ] || return 1; '
   r'c=$(ask "#{pane_current_command}"); c=${c#-}; '
   r'd=$("$t" show-options -gv default-shell 2>/dev/null); '
   r'case $c in zsh|bash|fish|sh|dash|ash|ksh|mksh|tcsh|csh|"${d##*/}") ;; '
@@ -234,6 +242,7 @@ String terminalTypeCommand(
   r'case $s in *" -isig "*) return 0 ;; esac ;; '
   r'*" icanon "*) '
   r'case $c in sh|dash|ash|ksh) '
+  r'[ "$c" = "${d##*/}" ] && own && '
   r'[ "$(ask "#{cursor_x}")" -gt 0 ] && [ $len -le $max ] && return 0 ;; '
   r'esac ;; '
   r'esac; return 1; }; '
