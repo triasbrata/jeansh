@@ -570,6 +570,9 @@ class _Tile extends StatelessWidget {
                 constraints: const BoxConstraints(),
                 style: IconButton.styleFrom(
                   backgroundColor: p.surface,
+                  // A mark on the picture's corner, not a button's square.
+                  minimumSize: Size.zero,
+                  fixedSize: const Size.square(18),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
                 iconSize: 14,

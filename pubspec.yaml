@@ -71,6 +71,9 @@ dependencies:
   # Already here under image, pure Dart: reads the entries of a desktop
   # update's archive so each is checked before anything unpacks it.
   archive: ^4.2.0
+  # Already here under archive's users, pure Dart: reads the plist that Import
+  # from Jeansh takes (lib/src/sync/jeansh_import.dart).
+  xml: ^7.0.1
   # Crash reporting (lib/src/telemetry/crash_reporting.dart), with the DSN
   # baked in at build time and nothing sent without one. 9 rather than the 8
   # pub picks by itself: 8.14.2's Android Gradle asks the Kotlin compiler for

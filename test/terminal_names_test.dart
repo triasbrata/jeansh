@@ -359,6 +359,48 @@ void main() {
     expect([host.name(1), host.name(2)], ['zsh', 'Terminal 2']);
   });
 
+  testWidgets('a header goes by the pushed name while it is heard, else by the '
+      'program it reads itself', (tester) async {
+    final host = await _two();
+    String? heading(String? read) => host.names.headingOf(_b, read);
+    host.client.says({_a: 'vim', _b: 'vim'});
+    await tester.pump(_settled);
+    expect(heading('zsh'), 'vim 2');
+
+    // Turned away: the names stay, and may be old by now.
+    host.client.end();
+    await tester.pump();
+    host.client.turnedAway();
+    await tester.pump();
+    expect(host.name(2), 'vim 2');
+    expect(heading('zsh'), 'zsh');
+    expect(heading('-zsh'), 'zsh');
+    expect(heading('/usr/bin/vim'), 'vim 2');
+    expect(heading(null), 'vim 2');
+
+    host.titles[_b] = 'logs';
+    await host.read();
+    expect(heading('zsh'), 'logs');
+    host.titles[_b] = '';
+
+    // Heard again: the pushed name goes first.
+    await host.read();
+    host.client
+      ..attach()
+      ..says({_a: 'vim', _b: 'vim'});
+    await tester.pump(_settled);
+    expect(heading('zsh'), 'vim 2');
+
+    // Nothing left to go by: what is read, the same program or not.
+    host.connected = false;
+    unawaited(host.client.output.close());
+    await tester.pump();
+    expect(host.name(2), 'Terminal 2');
+    expect(heading('zsh'), 'zsh');
+    expect(heading('vim'), 'vim');
+    expect(heading(null), isNull);
+  });
+
   testWidgets('an open that never answers is given up on, and its channel '
       'closed if it comes', (tester) async {
     final host = _Host()..titles[_a] = '';

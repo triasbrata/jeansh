@@ -129,10 +129,7 @@ class TuiField extends StatelessWidget {
                 // One line of the text in the box's height.
                 vertical: (height - 14 * 1.4) / 2,
               ),
-              border: TermulInputs.field(
-                p,
-                phone ? TermulInputs.phoneRadius : TermulInputs.radius,
-              ),
+              border: TermulInputs.field(p, TermulInputs.fieldRadius(context)),
               hintText: hint,
               hintStyle: TermulInputs.text(p).copyWith(color: p.dim),
               helperText: helper,
@@ -141,7 +138,11 @@ class TuiField extends StatelessWidget {
               errorStyle: TermulInputs.note(p, p.red),
               errorMaxLines: 3,
               errorText: errorText,
-              suffixIcon: suffix,
+              // Its own size in the box's middle, not stretched to the
+              // box's height.
+              suffixIcon: suffix == null
+                  ? null
+                  : Center(widthFactor: 1, heightFactor: 1, child: suffix),
               // As tall as the box, which an eye's own 48 would stretch.
               suffixIconConstraints: BoxConstraints(
                 minWidth: height,

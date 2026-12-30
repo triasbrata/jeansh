@@ -305,9 +305,8 @@ class PublicKeyPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    return TuiBox(
-      title: 'Public key',
-      expanded: false,
+    return TuiBlock(
+      label: 'Public key',
       padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
