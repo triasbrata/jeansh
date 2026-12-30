@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -22,6 +23,7 @@ import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/files/file_browser.dart';
+import 'package:sshbox/src/files/transfers.dart';
 import 'package:sshbox/src/git/git_diff.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/local_transport.dart';
@@ -57,6 +59,7 @@ import 'package:sshbox/src/ui/v2/workspace_setup.dart';
 import 'package:xterm2/xterm.dart';
 
 import 'fake_agent_host.dart';
+import 'fake_drop.dart';
 import 'fake_file_browser.dart';
 import 'fake_web_view.dart';
 import 'support/panel_tab.dart';
@@ -226,6 +229,61 @@ class _AgentFilesShell extends _AgentShell implements FileBrowseCapable {
 
   @override
   FileBrowser openFileBrowser() => files;
+}
+
+/// [_AgentShell] whose files are another browser each time, one closed or on
+/// a connection that is down taking nothing.
+class _FreshFilesShell extends _AgentShell implements FileBrowseCapable {
+  final made = <_Closing>[];
+
+  ValueNotifier<SessionStatus> get state =>
+      status as ValueNotifier<SessionStatus>;
+
+  @override
+  Future<TerminalSession> connect({
+    required HostProfile host,
+    required SecretStore secrets,
+    required int columns,
+    required int rows,
+    bool shell = true,
+    Map<String, String> environment = const {},
+    Future<Map<String, String>> Function(ForwardCapable host)? beforeShell,
+  }) async {
+    state.value = SessionStatus.connected;
+    return this;
+  }
+
+  @override
+  FileBrowser openFileBrowser() {
+    final files = _Closing(() => state.value != SessionStatus.connected);
+    made.add(files);
+    return files;
+  }
+}
+
+class _Closing extends FakeFileBrowser {
+  _Closing(this.down);
+  final bool Function() down;
+
+  @override
+  Future<void> upload(
+    String localPath,
+    String path, {
+    bool replace = false,
+    void Function(int sent, int total)? onProgress,
+    Future<void>? cancel,
+  }) async {
+    if (closed || down()) {
+      throw const FileBrowserException('Connection closed.');
+    }
+    await super.upload(
+      localPath,
+      path,
+      replace: replace,
+      onProgress: onProgress,
+      cancel: cancel,
+    );
+  }
 }
 
 /// A workspace with the agents `one` and `two` in one project.
@@ -2948,6 +3006,56 @@ void main() {
   });
 
   group('the launcher in the main window', () {
+    testWidgets('Try again after a reconnect goes up over the new connection, '
+        'the launcher still open', (tester) async {
+      final dir = Directory.systemTemp.createTempSync('launcher');
+      addTearDown(() {
+        dir.deleteSync(recursive: true);
+        transfers.clearFinished();
+      });
+      final notes = File('${dir.path}/notes.txt')..writeAsStringSync('x');
+      final shell = _FreshFilesShell();
+      await _startAgents(tester, as: shell);
+      final home = tester.widget<V2Shell>(find.byType(V2Shell)).home;
+      await _chord(tester, LogicalKeyboardKey.keyT);
+      Future<void> settle() async {
+        for (var i = 0; i < 15; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+      }
+
+      final again = find.descendant(
+        of: find.byType(AgentLauncher),
+        matching: find.text('Try again'),
+      );
+      // The connection goes as the file does, and the sidebar makes another.
+      shell.state.value = SessionStatus.closed;
+      await tester.runAsync(
+        () => dropOnTerminal(
+          tester,
+          [notes.path],
+          on: find.byKey(const ValueKey('launcher-field')),
+        ),
+      );
+      await settle();
+      expect(again, findsOneWidget);
+      unawaited(home.ensureConnected(tester.element(find.byType(V2Shell))));
+      await settle();
+      await tester.pump(const Duration(seconds: 10));
+      await _settle(tester);
+      expect(find.byType(AgentLauncher), findsOneWidget);
+      await tester.tap(again);
+      await settle();
+      expect(again, findsNothing);
+      expect(
+        shell.made.expand((files) => files.uploads).map((u) => u.from),
+        [notes.path],
+      );
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
     final linux = TargetPlatformVariant.only(TargetPlatform.linux);
     final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
     final launcher = find.byType(AgentLauncher);

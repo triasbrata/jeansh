@@ -168,28 +168,21 @@ class _DbAccessState extends State<_DbAccess> {
         ),
       );
     }
-    return Dialog(
-      backgroundColor: p.panel,
-      shape: const RoundedRectangleBorder(),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560),
-        child: Padding(
-          padding: const EdgeInsets.all(22),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+    return TuiDialogFrame(
+      maxWidth: 560,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  Expanded(child: title),
-                  leave('Close', Icons.close),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Flexible(child: SingleChildScrollView(child: _list())),
+              Expanded(child: title),
+              leave('Close', Icons.close),
             ],
           ),
-        ),
+          const SizedBox(height: 12),
+          Flexible(child: TuiDialogScroll(child: _list())),
+        ],
       ),
     );
   }

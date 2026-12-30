@@ -3,6 +3,9 @@
 // component_rule_baseline.json records for it, and a file not listed there
 // none at all. More is new debt; fewer must lower the record, or the slack
 // would let it creep back.
+//
+// The same for dialogs (#1161): termul's TuiDialog and TuiDialogFrame are the
+// card, and the theme's scrim dims behind it.
 
 import 'dart:convert';
 import 'dart:io';
@@ -23,17 +26,41 @@ final _rawStyling = RegExp(
 
 final _commentLine = RegExp(r'^\s*//.*$', multiLine: true);
 
-int countRawStyling(String source) =>
-    _rawStyling.allMatches(source.replaceAll(_commentLine, '')).length;
+/// A dialog of a file's own: Material's, which the theme draws square, or a
+/// barrier of a colour other than the theme's scrim. A clear one is for what
+/// floats without dimming.
+final _oneOffDialog = RegExp(
+  r'(?<![\w.])(?:Alert|Simple)?Dialog\('
+  r'|\bbarrierColor\s*:(?!\s*(?:Colors\.transparent|TermulCards\.scrim\())',
+);
 
-/// The count of each file that has any.
-Map<String, int> _scan() {
+/// Those still their own, none of them a form dialog of #1161. Never add to
+/// this: lower or drop a number when its file moves to the frame.
+const _oneOffDialogs = {
+  // The import of sessions, and three viewers of files and pictures.
+  'lib/src/ui/agent/agent_import.dart': 1,
+  'lib/src/ui/agent/attachment_preview.dart': 2,
+  'lib/src/ui/file_editor_page.dart': 1,
+  'lib/src/ui/mermaid_view.dart': 1,
+  // The launcher is being rebuilt (#1150); its palettes go with it.
+  'lib/src/ui/agent/agent_launcher.dart': 2,
+  'lib/src/ui/agent/agent_palette.dart': 2,
+  'lib/src/ui/v2/palette.dart': 1,
+};
+
+int countRawStyling(String source) => _count(_rawStyling, source);
+
+int _count(RegExp what, String source) =>
+    what.allMatches(source.replaceAll(_commentLine, '')).length;
+
+/// The count of each file under [root] that has any of [what].
+Map<String, int> _scan(RegExp what, String root) {
   final counts = <String, int>{};
-  for (final file in Directory('lib/src/ui').listSync(recursive: true)) {
+  for (final file in Directory(root).listSync(recursive: true)) {
     final path = file.path.replaceAll(r'\', '/');
     if (file is! File || !path.endsWith('.dart')) continue;
     if (path.startsWith('lib/src/ui/termul/')) continue;
-    final count = countRawStyling(file.readAsStringSync());
+    final count = _count(what, file.readAsStringSync());
     if (count > 0) counts[path] = count;
   }
   return counts;
@@ -57,7 +84,7 @@ TextButton.icon(); FilledButton(); DropdownButtonFormField<int>();
   test('each file of lib/src/ui has the raw styling its baseline says', () {
     final baseline = (jsonDecode(File(_baselinePath).readAsStringSync()) as Map)
         .cast<String, int>();
-    final now = _scan();
+    final now = _scan(_rawStyling, 'lib/src/ui');
 
     final off = [
       for (final file in {...baseline.keys, ...now.keys}.toList()..sort())
@@ -74,6 +101,32 @@ TextButton.icon(); FilledButton(); DropdownButtonFormField<int>();
           'component or a shared widget, take looks from the theme, and add a '
           'missing look as a variant inside the component (CLAUDE.md, '
           '"Components only"). Below it: change the number there.',
+    );
+  });
+
+  test('counts dialogs of their own and hand-made barriers', () {
+    expect(
+      _count(_oneOffDialog, '''
+// Dialog( in a comment
+Dialog(); AlertDialog(); SimpleDialog();
+barrierColor: p.text.withValues(alpha: .35),
+barrierColor: Colors.black26,
+barrierColor:
+    TermulCards.scrim(p),
+barrierColor: Colors.transparent,
+TuiDialog(); showDialog<int>(); Dialog.fullscreen(); _MyDialog();
+'''),
+      5,
+    );
+  });
+
+  test('no file outside termul/ draws a dialog of its own', () {
+    expect(
+      _scan(_oneOffDialog, 'lib/src'),
+      _oneOffDialogs,
+      reason:
+          'Use TuiDialog or TuiDialogFrame, and pass no barrierColor: the '
+          'theme dims with TermulCards.scrim.',
     );
   });
 }
