@@ -750,6 +750,8 @@ class TuiDeniedRow extends StatefulWidget {
     this.whyLabel = 'Details',
     this.reason = '',
     this.warning = '',
+    this.note = '',
+    this.answer = '',
     this.open = false,
     this.onOpen,
     this.onSeen,
@@ -771,6 +773,13 @@ class TuiDeniedRow extends StatefulWidget {
 
   /// Said in the warning colour, above the command.
   final String warning;
+
+  /// What a click that did not allow says, above the command too, where a
+  /// card opened by it starts.
+  final String note;
+
+  /// What was done about it, above the buttons.
+  final String answer;
 
   @override
   State<TuiDeniedRow> createState() => _TuiDeniedRowState();
@@ -819,16 +828,17 @@ class _TuiDeniedRowState extends State<TuiDeniedRow> {
                   style: TermulInputs.row(p)
                       .copyWith(fontWeight: TermulButtons.weight),
                 ),
-                if (widget.warning.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    widget.warning,
-                    style: TermulInputs.row(
-                      p,
-                      p.yellow,
-                    ).copyWith(fontWeight: TermulButtons.weight),
-                  ),
-                ],
+                for (final said in [widget.warning, widget.note])
+                  if (said.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      said,
+                      style: TermulInputs.row(
+                        p,
+                        p.yellow,
+                      ).copyWith(fontWeight: TermulButtons.weight),
+                    ),
+                  ],
                 if (widget.command.isNotEmpty) ...[
                   const SizedBox(height: 4),
                   TuiCommand(
@@ -845,6 +855,10 @@ class _TuiDeniedRowState extends State<TuiDeniedRow> {
                   _Scrolled(
                     SelectableText(widget.reason, style: _mono(p.muted, 11)),
                   ),
+                ],
+                if (widget.answer.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(widget.answer, style: TermulInputs.row(p)),
                 ],
                 if (buttons.isNotEmpty) ...[
                   const SizedBox(height: 6),

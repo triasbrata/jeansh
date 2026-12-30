@@ -122,18 +122,23 @@ func writeFileAtomic(path string, data []byte) error {
 		os.Remove(tmp)
 		return err
 	}
-	err = os.Rename(tmp, path)
+	if err := replaceFile(tmp, path); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// replaceFile renames tmp over path.
+func replaceFile(tmp, path string) error {
+	err := os.Rename(tmp, path)
 	// Windows refuses a rename over a file another process has open for a
 	// moment (a reader of the same workspace); a few tries get past it.
 	for i := 0; err != nil && runtime.GOOS == "windows" && i < 20; i++ {
 		time.Sleep(10 * time.Millisecond)
 		err = os.Rename(tmp, path)
 	}
-	if err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	return nil
+	return err
 }
 
 // lockFile takes an exclusive flock on path (created 0600). With nonblock it

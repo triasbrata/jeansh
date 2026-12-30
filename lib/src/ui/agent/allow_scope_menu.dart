@@ -26,6 +26,7 @@ Future<AllowScope?> pickAllowScope(
   final shown = [for (final r in rules) visibleLine(r.text)].join('\n');
   final long = rules.length > _rowRules || shown.length > _rowLetters;
   final count = rules.length == 1 ? '1 rule' : '${rules.length} rules';
+  final note = fileRuleNote(rules);
   TuiMenuItem<AllowScope> adds(AllowScope scope, String where, String log) {
     final head = long || rules.length > 1 ? '$where · $count' : where;
     return TuiMenuItem(
@@ -52,6 +53,8 @@ Future<AllowScope?> pickAllowScope(
     ],
     adds(AllowScope.project, visibleLine(project), 'Agent allow project'),
     adds(AllowScope.session, 'Until it stops', 'Agent allow session'),
+    // Of the two above.
+    if (note != null) TuiMenuText(note),
   ];
   return TermulCards.phone(anchor)
       ? showMenuSheet(anchor, entries)
