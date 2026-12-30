@@ -151,6 +151,9 @@ def stream(args):
             event = json.loads(line)
         except ValueError:
             continue
+        # Not what the app asks of the process as it starts.
+        if event.get('type') != 'user':
+            continue
         content = event.get('message', {}).get('content', [])
         if isinstance(content, str):
             content = [{'type': 'text', 'text': content}]

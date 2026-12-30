@@ -59,6 +59,7 @@ case "$1" in
   -p)
     printf '%s\n' '{"type":"system","subtype":"init","session_id":"0e2e0000-0000-4000-8000-00000000c0de"}'
     while IFS= read -r line; do
+      case $line in *'"control_request"'*) continue ;; esac
       printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Echo from the stand-in"}]}}'
       printf '%s\n' '{"type":"result","subtype":"success"}'
     done ;;

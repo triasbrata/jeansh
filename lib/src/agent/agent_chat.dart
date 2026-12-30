@@ -1046,6 +1046,27 @@ class AgentChat extends ChangeNotifier {
   String? get effort => _effort;
   String? _effort;
 
+  /// What the relay says this agent's Claude listed (`claude_models`), else
+  /// the built-in table: an older relay never says.
+  ModelCatalog get catalog => _catalog ?? ModelCatalog.fallback;
+  ModelCatalog? _catalog;
+
+  /// The model picked, null for the account's default.
+  String? get pickedModel =>
+      _modelAlias == ChatModel.defaultAlias ? null : _modelAlias;
+
+  /// The level Claude uses with no pick, null when not known.
+  String? get recommendedEffort => _recommendedEffort;
+  String? _recommendedEffort;
+
+  /// Whether Ultracode is in effect, as Claude reports it; null where it is
+  /// not offered.
+  bool? get ultracode => _ultracode;
+  bool? _ultracode;
+
+  /// This device's last Ultracode change, until it is read back.
+  (String, bool)? _ultracodeAsk;
+
   /// Changes a device asked for, by request id: said when Claude refuses.
   final _changeAsks = <String, String>{};
   int _changeCount = 0;
@@ -1082,8 +1103,10 @@ class AgentChat extends ChangeNotifier {
   }
 
   bool setModel(String alias) {
-    final known = ChatModel.known(alias);
+    final known = ChatModel.sendable(alias);
     if (known == null) return false;
+    // What an Ultracode ask reads back is no longer only its own doing.
+    _ultracodeAsk = null;
     return _change('model', {'subtype': 'set_model', 'model': known});
   }
 
@@ -1091,10 +1114,23 @@ class AgentChat extends ChangeNotifier {
   bool setEffort(String level) {
     final known = ChatEffort.known(level);
     if (known == null && level != ChatEffort.defaultLabel) return false;
+    // Another level turns Ultracode off: not a failure of an ask for it.
+    _ultracodeAsk = null;
     return _change('effort', {
       'subtype': 'apply_flag_settings',
       'settings': {'effortLevel': known},
     });
+  }
+
+  /// Turns Ultracode on or off for this agent; whether it was asked.
+  bool setUltracode(bool on) {
+    if (_ultracode == null || !canChange) return false;
+    final sent = _change('Ultracode setting', {
+      'subtype': 'apply_flag_settings',
+      'settings': {'ultracode': on},
+    });
+    if (sent) _ultracodeAsk = ('jeansh-$device-$_changeCount', on);
+    return sent;
   }
 
   /// The content of the last message a person sent, as it was sent: what a
@@ -1540,6 +1576,8 @@ class AgentChat extends ChangeNotifier {
         }
         // A new process: none of the old one's tasks run.
         _bg.endAll();
+        // What the old one applied is read again for this one.
+        _recommendedEffort = _ultracode = _ultracodeAsk = null;
         // The log begins with a session that was resumed: it was made
         // elsewhere (imported), so what was said before is in the transcript
         // and not here.
@@ -1649,6 +1687,16 @@ class AgentChat extends ChangeNotifier {
         final level = ev['effort'];
         // Empty: the pick was taken back.
         if (level is String) _effort = level.isEmpty ? null : level;
+        // Another device's pick, said before this Ultracode ask is read back.
+        if (model is String || level is String) _ultracodeAsk = null;
+      case 'claude_models':
+        final found = ModelCatalog.parse(ev['models']);
+        if (found != null) {
+          _catalog = found;
+          lastModelCatalog.value = found;
+        }
+      case 'claude_applied':
+        _onApplied(ev);
       case 'restart_deferred':
         // A restart for a new mode waits for background tasks or scheduled
         // jobs to finish, and applies by itself.
@@ -1666,6 +1714,24 @@ class AgentChat extends ChangeNotifier {
       case 'restore':
         _restore(ev);
     }
+  }
+
+  void _onApplied(Map<String, dynamic> ev) {
+    final level = ev['recommended'];
+    _recommendedEffort = ChatEffort.known(level is String ? level : null);
+    final on = ev['ultracode'] == true;
+    _ultracode = ev['ultracode_available'] == true ? on : null;
+    final asked = _ultracodeAsk;
+    if (asked == null || ev['request_id'] != asked.$1) return;
+    _ultracodeAsk = null;
+    if (on == asked.$2) return;
+    _entries.add(
+      ChatNotice(
+        'Ultracode did not turn ${asked.$2 ? 'on' : 'off'}: Claude Code '
+        'accepted it, and says it is ${on ? 'still on' : 'not in effect'}.',
+        failed: true,
+      ),
+    );
   }
 
   /// Why the agent went, in words: never a bare "exited".
@@ -2200,6 +2266,8 @@ class AgentChat extends ChangeNotifier {
     _earlierRuns = const [];
     _costUsd = null;
     _tokensIn = _tokensOut = null;
+    _catalog = null;
+    _recommendedEffort = _ultracode = _ultracodeAsk = null;
     _link = AgentLink.connecting;
     notifyListeners();
     unawaited(connect());
