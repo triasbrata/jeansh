@@ -373,6 +373,23 @@ abstract final class TermulDiff {
   static final current = Colors.orange.withValues(alpha: .8);
 }
 
+/// A tool call in a conversation, as the agent boards draw it: a quiet row
+/// set into the page ([TermulPalette.sunken]), with no edge.
+abstract final class TermulToolRows {
+  static const radius = BorderRadius.all(Radius.circular(8));
+  static const phoneRadius = BorderRadius.all(Radius.circular(10));
+  static const height = 32.0;
+  static const phoneHeight = 40.0;
+  static const font = 12.0;
+  static const phoneFont = 13.0;
+
+  /// Between one row and the next.
+  static const between = 10.0;
+  static const phoneBetween = 12.0;
+  static const icon = 16.0;
+  static const gap = 8.0;
+}
+
 /// The design's asks in a conversation ("Spaces · Components", Permission
 /// card): the card that waits, and the rows it ends as.
 abstract final class TermulAsk {

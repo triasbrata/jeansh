@@ -16,6 +16,7 @@ import '../../agent/agent_layout.dart';
 import '../../agent/agent_processes.dart';
 import '../../agent/agent_program.dart' show windowsShellCommand;
 import '../../agent/agent_terminals.dart';
+import '../../agent/terminal_names.dart';
 import '../../agent/workspace.dart';
 import '../../session/clipboard_terminal.dart';
 import '../../session/tmux.dart' show TmuxSession;
@@ -751,6 +752,8 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
           widget.project.id,
           widget.project.path,
           panel: true,
+          names: TerminalNames.of(widget.hostId),
+          open: widget.openCommand,
         );
   final Set<int> _visited = {};
   Timer? _poll;
@@ -1052,7 +1055,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     final title = await askText(
       context,
       title: 'Rename terminal',
-      label: 'Name (blank: ${'Terminal ${tab.number}'})',
+      label: tab.renameLabel,
       initial: tab.title,
     );
     if (title == null || !mounted) return;

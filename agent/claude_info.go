@@ -89,7 +89,8 @@ func (s *server) firstAsks() [][]byte {
 	s.info.Applied = nil
 	_, models := s.askLineLocked("init", map[string]any{"subtype": "initialize"})
 	lines := [][]byte{models}
-	if s.meta.Ultracode {
+	// One picked while claude could not be told is asked for as a pick.
+	if _, kept := s.meta.PickedFrom["ultracode"]; s.meta.Ultracode && !kept {
 		_, on := s.askLineLocked("set", map[string]any{"subtype": "apply_flag_settings", "settings": map[string]any{"ultracode": true}})
 		lines = append(lines, on)
 	}
@@ -176,16 +177,28 @@ func (s *server) relayAnswerLocked(id string, body json.RawMessage) {
 			s.info.Defaults[c.Model] = c.Effort
 		}
 		c.Recommended = s.info.Defaults[c.Model]
-		// A change can turn Ultracode off by itself, as another effort does.
-		if rid != "" && got.UltracodeRequested != nil && s.meta.Ultracode != *got.UltracodeRequested {
+		// A change can turn Ultracode off by itself, as another effort does;
+		// one picked since, and not yet asked for, stands.
+		if _, kept := s.meta.PickedFrom["ultracode"]; !kept && rid != "" && got.UltracodeRequested != nil && s.meta.Ultracode != *got.UltracodeRequested {
 			s.meta.Ultracode = *got.UltracodeRequested
 			writeMeta(s.dir, s.meta)
 		}
 		s.info.Applied = &c
 		s.emitRelayLocked(appliedEvent(c, rid))
+		if rid != "" && rid == s.ultraPick {
+			s.ultraPick = ""
+			if !c.Ultracode {
+				s.emitRelayLocked(map[string]any{"relay": "rejected",
+					"reason": "Ultracode did not turn on: Claude Code accepted it, and says it is not in effect."})
+			}
+		}
 	default:
 		return
 	}
+	s.saveInfoLocked()
+}
+
+func (s *server) saveInfoLocked() {
 	b, _ := json.Marshal(s.info)
 	writeFileAtomic(filepath.Join(s.dir, infoFile), append(b, '\n'))
 }

@@ -17,6 +17,7 @@ import 'package:sshbox/src/session/local_transport.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/session/tmux.dart';
+import 'package:sshbox/src/agent/terminal_names.dart';
 import 'package:sshbox/src/session/tmux_stuck.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/update/install.dart';
@@ -550,6 +551,8 @@ void main() {
         LiveSession.commandFrom(folder, TmuxSession.command('sshbox-t1156g')),
         TmuxSession.attachExisting('sshbox-t1156k'),
         TmuxSession.attachExisting('my work'),
+        // Last: it wants a terminal of the app's to be there.
+        terminalWatchCommand(),
       ])
         await server.leftover(
           '',
@@ -562,6 +565,31 @@ void main() {
     await endLeftoverTmuxClients(environment: server.env);
     await server.gone(clients);
   }, skip: _skip);
+
+  // A listening client is sent nothing and holds no server that is ending, so
+  // it is asked for as the app starts.
+  for (final (what, command) in [
+    (
+      'on a session that is no terminal of the app\'s',
+      'exec tmux -u -C if-shell -F -t =first: 1 '
+          '"attach-session -E -f ignore-size,no-output -t =first" '
+          '"display-message -p jeansh-names-busy"',
+    ),
+    (
+      'attached by hand',
+      'exec tmux -u -C attach-session -E -f ignore-size,no-output -t =first',
+    ),
+  ]) {
+    test('a listening client of the user\'s, $what, is left alone', () async {
+      final server = await _Server.make();
+      await server.start();
+      final client = await server.leftover('', held: true, command: command);
+      if (!await _orphansGoToOne(server, client)) return;
+
+      await endLeftoverTmuxClients(environment: server.env);
+      expect(await server.alive(client), isTrue);
+    }, skip: _skip);
+  }
 
   // What is set once the client is there, so that it is all that holds its
   // session: ending it would end what runs in it.

@@ -53,6 +53,7 @@ import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 
 import 'fake_agent_host.dart';
 import 'fake_file_browser.dart';
+import 'support/terminal_programs.dart';
 import 'support/panel_tab.dart';
 import 'support/pointer.dart';
 
@@ -1384,6 +1385,35 @@ void main() {
     await _tap(tester, _row('Terminal 1'));
     expect(rig.sessionOpens, [('mine', 'ade_shop__1')]);
     expect(rig.opened, isEmpty, reason: 'no agent window for it');
+    await rig.end(tester);
+  });
+
+  testWidgets('a terminal of the sidebar is called after its program; a name '
+      'given stays, and a blank one gives it back', (tester) async {
+    final rig = await _open(
+      tester,
+      prefs: _cached(),
+      before: (rig) {
+        _shop(rig);
+        rig.box.tmux.add('ade_shop__1 ');
+      },
+    );
+    await _tap(tester, _in('Reconnect'));
+    await hearPrograms('mine', {'ade_shop__1': 'npm'});
+    await tester.pumpAndSettle();
+    expect(_row('npm'), findsOneWidget);
+    expect(_row('Terminal 1'), findsNothing);
+
+    await _menu(tester, 'npm', 'Rename');
+    expect(find.text('Name (blank: the program it runs)'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'build');
+    await _tap(tester, find.bySemanticsLabel('Save'));
+    expect(_row('build'), findsOneWidget);
+
+    await _menu(tester, 'build', 'Rename');
+    await tester.enterText(find.byType(TextField), '');
+    await _tap(tester, find.bySemanticsLabel('Save'));
+    expect(_row('npm'), findsOneWidget);
     await rig.end(tester);
   });
 

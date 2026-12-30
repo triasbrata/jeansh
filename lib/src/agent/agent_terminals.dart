@@ -6,6 +6,7 @@ import '../session/duplicate_command.dart' show hasControl;
 import '../session/tmux.dart' show TmuxSession;
 import '../session/tmux_stuck.dart';
 import 'agent_cli.dart' show agentQuote;
+import 'terminal_names.dart';
 
 /// The tmux session of terminal number [n] of a project:
 /// `ade_<workspace>_<project>_<n>`, the same from every device. Ids are
@@ -23,6 +24,7 @@ class TerminalTab {
     this.shell = '',
     int? number,
     this.panel = false,
+    this.names,
   }) : number = number ?? n;
 
   /// What tells the tab from the others listed with it: its number, and for
@@ -47,7 +49,17 @@ class TerminalTab {
   /// not set. See [sidebarTerminals].
   final bool panel;
 
-  String get label => title.isEmpty ? 'Terminal $number' : title;
+  /// Where the program it runs is heard; null for a shell with no tmux.
+  final TerminalNames? names;
+
+  /// What it is called: see [TerminalNames].
+  String get label =>
+      title.isEmpty ? names?.auto(session) ?? 'Terminal $number' : title;
+
+  /// The rename dialog's field: what a blank name gives.
+  String get renameLabel => names?.knows(session) ?? false
+      ? 'Name (blank: the program it runs)'
+      : 'Name (blank: Terminal $number)';
 }
 
 /// tmux 3.4 (Ubuntu 24.04's) hands a `$` in an option's value back as `\$` where
@@ -90,7 +102,7 @@ Iterable<
     String title,
   })
 >
-_terminals(String out, String ws) sync* {
+_terminals(String out, String? ws) sync* {
   for (final line in out.split('\n')) {
     final space = line.indexOf(' ');
     final first = (space < 0 ? line : line.substring(0, space)).trim();
@@ -99,7 +111,8 @@ _terminals(String out, String ws) sync* {
     final name = slash < 0 ? first : first.substring(0, slash);
     final option = slash < 0 ? '' : first.substring(slash + 1);
     final parts = name.split('_');
-    if (parts.length != 4 || parts[0] != 'ade' || parts[1] != ws) continue;
+    if (parts.length != 4 || parts[0] != 'ade') continue;
+    if (ws != null && parts[1] != ws) continue;
     final n = int.tryParse(parts[3]);
     if (n == null || n < 1 || '$n' != parts[3]) continue;
     final at = switch (option) {
@@ -121,6 +134,12 @@ _terminals(String out, String ws) sync* {
   }
 }
 
+/// Every terminal in [out], of any workspace, by session, with the name the
+/// user gave it ('' for none).
+Map<String, String> terminalTitles(String out) => {
+  for (final t in _terminals(out, null)) t.session: t.title,
+};
+
 /// The terminal tabs listed under [ws]'s [project] ('' for those of no
 /// project) in [out], by number. With [known], the workspace's projects, those
 /// of no project take in what is listed under one that is gone.
@@ -129,6 +148,7 @@ List<TerminalTab> parseTerminalList(
   String ws,
   String project, {
   Set<String>? known,
+  TerminalNames? names,
 }) => [
   for (final t in _terminals(out, ws))
     if (t.at == project ||
@@ -142,6 +162,7 @@ List<TerminalTab> parseTerminalList(
         t.title,
         number: t.number,
         panel: t.panel,
+        names: names,
       ),
 ]..sort((a, b) => a.number.compareTo(b.number));
 
@@ -337,7 +358,11 @@ class AgentTerminals extends ChangeNotifier {
     this.project,
     this.folder, {
     this.panel = false,
-  }) : memory = false;
+    this.names,
+    this.open,
+  }) : memory = false {
+    names?.addListener(_tell);
+  }
 
   /// A project's terminals where there is no tmux (Windows): each tab is a
   /// pty shell of its own, kept here, for as long as the window is. Nothing is
@@ -346,6 +371,8 @@ class AgentTerminals extends ChangeNotifier {
     : _run = _noHost,
       memory = true,
       panel = true,
+      names = null,
+      open = null,
       loaded = true;
 
   static Future<String> _noHost(String command) async => '';
@@ -354,6 +381,11 @@ class AgentTerminals extends ChangeNotifier {
 
   /// The project panel's list: of the host's sessions only its own.
   final bool panel;
+
+  /// What the host's terminals are called, and what hears their programs
+  /// over [open]; null leaves them `Terminal N`.
+  final TerminalNames? names;
+  final TerminalOpen? open;
 
   final TerminalRun _run;
   final String ws;
@@ -412,12 +444,14 @@ class AgentTerminals extends ChangeNotifier {
     try {
       final out = await _run(terminalListCommand());
       if (_disposed) return;
+      names?.listed(this, out, open);
       _tabs = _withPlain([
         for (final t in parseTerminalList(
           out,
           ws,
           project,
           known: known?.call(),
+          names: names,
         ))
           if (!panel || t.panel) t,
       ]);
@@ -609,6 +643,9 @@ class AgentTerminals extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    names
+      ?..removeListener(_tell)
+      ..leave(this);
     super.dispose();
   }
 }

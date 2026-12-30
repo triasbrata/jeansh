@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/agent/terminal_names.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/models/host_profile.dart';
@@ -132,8 +133,13 @@ class _TmuxHost implements SessionTransport, TerminalSession, ChannelCapable {
   Future<void> dispose() async {}
 }
 
-LiveSession _session(SessionTransport transport, {bool tmux = false}) {
+LiveSession _session(
+  SessionTransport transport, {
+  bool tmux = false,
+  String? tmuxName,
+}) {
   final session = LiveSession(
+    tmuxName: tmuxName,
     host: HostProfile(
       id: 'box',
       label: 'box',
@@ -354,5 +360,30 @@ void main() {
     final pane = session.tmux!.focused!.terminal;
     expect(_inStatus('${pane.viewWidth} × ${pane.viewHeight}'), findsOneWidget);
     expect(find.byType(TerminalView), findsOneWidget);
+  }, variant: _desktop);
+
+  testWidgets('a terminal of the sidebar whose program nothing pushes is '
+      'headed by the program read here, and a name given wins', (tester) async {
+    final names = TerminalNames.of('box');
+    final list = Object();
+    // No client to push with: a tmux before 3.2, say.
+    void read(String title) => names.listed(
+      list,
+      'ade_w_p_1/ $title',
+      (_) async => throw StateError('Not connected.'),
+    );
+    addTearDown(() => names.leave(list));
+    final session = _session(_TmuxHost(), tmux: true, tmuxName: 'ade_w_p_1');
+    await _pump(tester, session);
+    unawaited(session.connect(secrets: _NoSecrets()));
+    read('');
+    await _settle(tester);
+    expect(session.title, 'Terminal 1');
+    expect(_inHeader('zsh'), findsOneWidget);
+    expect(_inHeader('Terminal 1'), findsNothing);
+
+    read('logs');
+    await _settle(tester);
+    expect(_inHeader('logs'), findsOneWidget);
   }, variant: _desktop);
 }
