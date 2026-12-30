@@ -86,10 +86,32 @@ Future<void> _until(
 }) async {
   final end = DateTime.now().add(timeout);
   while (!done()) {
-    if (DateTime.now().isAfter(end)) fail('Gave up waiting for $what');
+    if (DateTime.now().isAfter(end)) {
+      fail('Gave up waiting for $what\n${await _seen()}');
+    }
     await Future<void>.delayed(const Duration(milliseconds: 100));
     await tester.pump();
   }
+}
+
+/// What is on screen and what the sshd said, for a failure to name.
+Future<String> _seen() async {
+  String words<T extends Widget>(String? Function(T) of) => find
+      .byType(T)
+      .evaluate()
+      .map((e) => of(e.widget as T))
+      .whereType<String>()
+      .take(80)
+      .join(' | ');
+  final log = await Process.run('sudo', [
+    'tail',
+    '-n',
+    '30',
+    '/private/tmp/e2e_sshd/sshd.log',
+  ]);
+  return 'On screen: ${words<Text>((t) => t.data ?? t.textSpan?.toPlainText())}\n'
+      'Buttons: ${words<Tooltip>((t) => t.message)}\n'
+      'sshd log:\n${log.stdout}';
 }
 
 /// What the throwaway user runs now: each process's terminal and name.
@@ -253,25 +275,10 @@ Future<void> _body(WidgetTester tester) async {
         // Decided and reported from one reading, and said in the failure
         // itself: see integration_test/login_shell.dart (#1063).
         if (!hasLoginShell(theirs)) {
-          String words<T extends Widget>(String? Function(T) of) => find
-              .byType(T)
-              .evaluate()
-              .map((e) => of(e.widget as T))
-              .whereType<String>()
-              .take(80)
-              .join(' | ');
-          final log = await Process.run('sudo', [
-            'tail',
-            '-n',
-            '30',
-            '/private/tmp/e2e_sshd/sshd.log',
-          ]);
           fail(
             'no login shell on the host within 60 s.\n'
-            'On screen: ${words<Text>((t) => t.data ?? t.textSpan?.toPlainText())}\n'
-            'Buttons: ${words<Tooltip>((t) => t.message)}\n'
             'Their processes (terminal, name):\n$theirs'
-            'sshd log:\n${log.stdout}',
+            '${await _seen()}',
           );
         }
         expect(
