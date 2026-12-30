@@ -6724,7 +6724,7 @@ touch '${done.path}'
   );
 
   _test(
-    'agent mode: Ctrl+P lists recent agents, finds a word from a message and '
+    'agent mode: Ctrl+K lists recent agents, finds a word from a message and '
     'scrolls to it, shows a stopped hit with Start and starts nothing, keeps '
     'a sleeping one asleep, and finds nothing in tool output',
     skip: adeSkip,
@@ -6784,7 +6784,7 @@ touch '${done.path}'
       await openSidebarAgent(tester, first);
 
       // Opened again, the agents are dormant: a stopped one then offers Start.
-      // (Ctrl+P with the stopped agent on show is its own test below.)
+      // (Ctrl+K with the stopped agent on show is its own test below.)
       await adeRestart(tester);
       await adeTapCard(tester, adeLabel);
       await adeWait(tester, sidebarAgent(first), 'both agents again');
@@ -6794,7 +6794,7 @@ touch '${done.path}'
         'EXIT3 giraffe stopped on the host',
       );
       // The sidebar reads the host on its own: the card's view may not have
-      // yet, and its Ctrl+P then has no recent agents to list.
+      // yet, and its Ctrl+K then has no recent agents to list.
       await adeWait(
         tester,
         find.descendant(
@@ -6806,7 +6806,7 @@ touch '${done.path}'
 
       Future<void> palette() async {
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-        await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
         await _until(
           tester,
@@ -6911,7 +6911,7 @@ touch '${done.path}'
   );
 
   _test(
-    'agent mode: Ctrl+P still opens the palette after the agent that had the '
+    'agent mode: Ctrl+K still opens the palette after the agent that had the '
     'focus has stopped',
     skip: adeSkip,
     (tester) async {
@@ -6934,15 +6934,15 @@ touch '${done.path}'
         reason: 'the focus is not on a scope, so this proves nothing',
       );
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await _until(
         tester,
         () => find.byKey(const ValueKey('palette-field')).evaluate().isNotEmpty,
-        'Ctrl+P to open the palette with the stopped agent on show',
+        'Ctrl+K to open the palette with the stopped agent on show',
       );
       expect(adeStatus('RECENT'), findsOneWidget);
-      // Closed with Escape, the focus is the route's own scope: Ctrl+P again.
+      // Closed with Escape, the focus is the route's own scope: Ctrl+K again.
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await _until(
         tester,
@@ -6950,12 +6950,12 @@ touch '${done.path}'
         'Escape to close the palette',
       );
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await _until(
         tester,
         () => find.byKey(const ValueKey('palette-field')).evaluate().isNotEmpty,
-        'Ctrl+P to open the palette again after Escape',
+        'Ctrl+K to open the palette again after Escape',
       );
     },
   );
@@ -7812,10 +7812,10 @@ touch '${done.path}'
       await tester.tap(find.byKey(const ValueKey('import-done')));
       await tester.pump(const Duration(milliseconds: 500));
 
-      // Again, from Ctrl+P: those three are already in a workspace and cannot
+      // Again, from Ctrl+K: those three are already in a workspace and cannot
       // be picked.
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyK);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await tester.pump(const Duration(milliseconds: 500));
       await tester.enterText(
@@ -11462,7 +11462,7 @@ touch '${done.path}'
       FocusManager.instance.primaryFocus?.unfocus();
       await tester.pump(const Duration(milliseconds: 300));
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-      await tester.sendKeyEvent(LogicalKeyboardKey.keyK, character: 'k');
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyY, character: 'y');
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await tester.pump(const Duration(milliseconds: 300));
       expect(text(), 'h');

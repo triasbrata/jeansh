@@ -679,9 +679,9 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
 
   final _sidebarKeysTaken = <LogicalKeyboardKey>{};
 
-  /// ⌘P and ⌘K open the palette, ⌘O the machine and workspace picker, ⌘T on
+  /// ⌘P and ⌘O open the machine and workspace picker, ⌘K the palette, ⌘T on
   /// a desktop the agent launcher, ⌘⇧F searches the files, in the window in
-  /// front while its sidebar is what shows. On Linux and Windows a focused
+  /// front while no page is over its tabs. On Linux and Windows a focused
   /// terminal keeps Ctrl+P, Ctrl+K, Ctrl+O and Ctrl+T, a shell's own keys,
   /// and Ctrl+Shift+P opens the palette from anywhere.
   KeyEventResult _onSidebarKey(KeyEvent event) {
@@ -690,12 +690,11 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     final key = event.logicalKey;
     final search = key == LogicalKeyboardKey.keyF;
     final launch = key == LogicalKeyboardKey.keyT && isDesktop;
-    final place = key == LogicalKeyboardKey.keyO;
     final bar = key == LogicalKeyboardKey.keyB;
     if (!search &&
         !bar &&
         !launch &&
-        !place &&
+        key != LogicalKeyboardKey.keyO &&
         key != LogicalKeyboardKey.keyP &&
         key != LogicalKeyboardKey.keyK) {
       return KeyEventResult.ignored;
@@ -748,9 +747,9 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       return KeyEventResult.ignored;
     }
     final shell = _sidebarOf(window).shell;
-    // On an agent's tab ⌘P is the view's: the conversation search. So is ⌘T:
+    // On an agent's tab ⌘K is the view's: the conversation search. So is ⌘T:
     // its own launcher.
-    if ((key == LogicalKeyboardKey.keyP || launch) &&
+    if ((key == LogicalKeyboardKey.keyK || launch) &&
         !shift &&
         window.sessions.activeAgent != null &&
         !shell.tabsCovered) {
@@ -774,7 +773,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       if (host == null) return KeyEventResult.ignored;
       unawaited(_launchAgent(window, host));
       appLog.add('action new agent key');
-    } else if (place) {
+    } else if (key == LogicalKeyboardKey.keyO ||
+        (key == LogicalKeyboardKey.keyP && !shift)) {
       if (!shell.openPicker()) return KeyEventResult.ignored;
       appLog.add('action picker key');
     } else {
