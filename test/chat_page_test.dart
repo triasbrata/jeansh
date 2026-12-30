@@ -4092,6 +4092,23 @@ void main() {
       });
     });
 
+    testWidgets('with a line under a quote, goes as typed too', (tester) async {
+      const asked = '> The label still says "blocked".\nwhy is it blocked?';
+      final (:shell, inTab: _, launched: _) = await send(tester, asked);
+      final sent = jsonDecode(shell.written.single.trim()) as Map;
+      expect(((sent['message'] as Map)['content'] as List).single, {
+        'type': 'text',
+        'text': asked,
+      });
+      // The turn over, so nothing is left spinning.
+      shell.event({'type': 'result', 'subtype': 'success'});
+      await tester.pump();
+      expect(
+        bubbleSpans(tester).map((s) => s.$1),
+        contains('why is it blocked?'),
+      );
+    });
+
     testWidgets('is drawn in its bubble as Markdown: bold, a code block with '
         'its copy button, and a link', (tester) async {
       await send(tester, typed);

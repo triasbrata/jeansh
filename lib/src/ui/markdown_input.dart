@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:markdown/markdown.dart' as md;
 
 import 'code_languages.dart';
 
@@ -299,6 +300,26 @@ List<(int, int)> quoteRuns(String text) {
     at += line.length + 1;
   }
   return out;
+}
+
+/// The quote of a sent message, as the box marked it (see [quoteRuns]): a
+/// line is in it only where it starts with `>`. Markdown would also take the
+/// unmarked lines under it, and an answer would read as quoted.
+class TypedQuoteSyntax extends md.BlockquoteSyntax {
+  const TypedQuoteSyntax();
+
+  static final _mark = RegExp(r'^ {0,3}>[ \t]?');
+
+  @override
+  md.Node parse(md.BlockParser parser) {
+    final lines = <md.Line>[];
+    while (!parser.isDone && pattern.hasMatch(parser.current.content)) {
+      lines.add(md.Line(parser.current.content.replaceFirst(_mark, '')));
+      parser.advance();
+    }
+    final inside = md.BlockParser(lines, parser.document);
+    return md.Element('blockquote', inside.parseLines(parentSyntax: this));
+  }
 }
 
 /// A bar beside each run of quote lines in the field [child] holds, drawn in
