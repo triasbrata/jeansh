@@ -816,21 +816,10 @@ class HomeMode extends StatelessWidget {
         selected: attached.any((tab) => tab.active),
         hoverActions: isDesktop ? actions : null,
         trailing: isDesktop ? null : actions,
+        // Listed here, it is in no panel: a tab of its own.
         onTap: () {
           if (shown != null) return shown.select();
-          if (project == null) {
-            onOpenSession?.call(host, terminal.session);
-            return;
-          }
-          store.showProject(project.id);
-          onOpenAgent(
-            host,
-            AgentFocus(
-              workspace: ws.id,
-              project: project.id,
-              terminal: terminal.n,
-            ),
-          );
+          onOpenSession?.call(host, terminal.session);
         },
       ),
     );
@@ -849,7 +838,11 @@ class HomeMode extends StatelessWidget {
     final hostId = store.host?.id;
     TuiMenuItem<VoidCallback> to(String id, String label, String logName) =>
         TuiMenuItem(
-          value: () => unawaited(store.moveTerminal(context, terminal, id)),
+          // Where it is already: a panel's own stays the panel's.
+          value: () {
+            if (id == (project?.id ?? '')) return;
+            unawaited(store.moveTerminal(context, terminal, id));
+          },
           label: label,
           leading: TuiProjectIcon(
             ws == null || hostId == null
@@ -878,7 +871,7 @@ class HomeMode extends StatelessWidget {
         : tabMenuEntries([
             // Its own Rename is the session's, which every device reads.
             for (final entry in _tabMenu(context, tab))
-              if (project != null || entry.$1 != 'Rename tab…') entry,
+              if (entry.$1 != 'Rename tab…') entry,
           ]);
     // Where to list it goes above the tab's record and its ✕.
     var split = held.indexWhere(
@@ -892,13 +885,12 @@ class HomeMode extends StatelessWidget {
         context,
         at,
         [
-          if (project == null)
-            _action(
-              'Rename',
-              Icons.edit_outlined,
-              () => unawaited(store.renameTerminal(context, terminal)),
-              logName: 'Rename terminal',
-            ),
+          _action(
+            'Rename',
+            Icons.edit_outlined,
+            () => unawaited(store.renameTerminal(context, terminal)),
+            logName: 'Rename terminal',
+          ),
           ...held.take(split),
           TuiMenuItem(
             value: projects,
@@ -969,14 +961,15 @@ class HomeMode extends StatelessWidget {
     AgentProject project,
   ) async {
     // A Windows host's terminals live in its window: show that.
-    final n = store.connected && !store.tmux
-        ? 1
-        : await store.newTerminal(context, project);
-    if (n == null) return;
-    onOpenAgent(
-      host,
-      AgentFocus(workspace: ws.id, project: project.id, terminal: n),
-    );
+    if (store.connected && !store.tmux) {
+      onOpenAgent(
+        host,
+        AgentFocus(workspace: ws.id, project: project.id, terminal: 1),
+      );
+      return;
+    }
+    final session = await store.newProjectTerminal(context, project);
+    if (session != null) onOpenSession?.call(host, session);
   }
 }
 
