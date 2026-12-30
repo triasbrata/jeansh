@@ -190,49 +190,43 @@ void main() {
       expect(find.byType(ContextGauge), findsOneWidget);
       await open(tester, 'model-chip');
       expect(find.text('5-hour limit'), findsNothing, reason: 'not the card');
-      expect(find.text('Applies to the next message · /model'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('choice-haiku')));
       await tester.pumpAndSettle();
       for (final id in ['max', 'default']) {
         await open(tester, 'info-chip');
         await tester.tap(find.byKey(const ValueKey('detail-Effort')));
         await tester.pumpAndSettle();
-        expect(find.text('Xhigh'), findsOneWidget);
+        await open(tester, 'menu-effort');
+        expect(find.text('Extra'), findsOneWidget);
         await tester.ensureVisible(find.byKey(ValueKey('effort-$id')));
         await tester.tap(find.byKey(ValueKey('effort-$id')));
         await tester.pumpAndSettle();
       }
-      expect(picks, ['model haiku', 'effort max', 'effort Default']);
+      expect(picks, ['model haiku', 'effort max', 'effort null']);
     });
 
     testWidgets("the model chip's menu offers Default and each family, marks "
-        'the one in use, and lists the efforts as rows', (tester) async {
+        'the one in use, and keeps the efforts behind their row', (
+      tester,
+    ) async {
       await tester.pumpWidget(chip(info()));
       await open(tester, 'model-chip');
-      for (final line in [
-        'What your account uses',
-        'Deep work',
-        'Everyday coding',
-        'Hardest problems',
-        'Quick answers',
-      ]) {
-        expect(find.text(line), findsOneWidget, reason: line);
-      }
       // The version is known only for the one in use.
       expect(find.text('Opus 5.5'), findsNWidgets(2));
       expect(find.text('Sonnet'), findsOneWidget);
+      expect(find.byKey(const ValueKey('effort-low')), findsNothing);
+      await open(tester, 'menu-effort');
       TuiMenuRow effort(String id) =>
           tester.widget(find.byKey(ValueKey('effort-$id')));
       final ids = ['default', ...ChatEffort.levels];
       expect(
         [for (final id in ids) effort(id).label],
-        ['Default', 'Low', 'Medium', 'High', 'Xhigh', 'Max'],
+        ['Default', 'Low', 'Medium', 'High', 'Extra', 'Max'],
       );
       expect(
         [for (final id in ids) effort(id).checked],
         [false, false, false, true, false, false],
       );
-      expect(effort('high').tooltip, 'Thinks longer · slower · more tokens');
       await tester.tap(find.byKey(const ValueKey('effort-low')));
       await tester.pumpAndSettle();
       await open(tester, 'model-chip');
@@ -619,8 +613,9 @@ void main() {
       expect(find.text('Context'), findsOneWidget);
     });
 
-    testWidgets('the model picker checks the one in use and says 1M context '
-        'only where Claude reported that window', (tester) async {
+    testWidgets('the model picker checks the one in use, one line a model', (
+      tester,
+    ) async {
       tester.view
         ..physicalSize = const Size(1280, 720)
         ..devicePixelRatio = 1;
@@ -649,7 +644,8 @@ void main() {
       for (final name in ['Sonnet', 'Haiku', 'Fable']) {
         expect(find.text(name), findsOneWidget, reason: name);
       }
-      expect(find.text('1M context'), findsOneWidget);
+      // The built-in table: the context window is the details', not a row's.
+      expect(find.text('1M context'), findsNothing);
       expect(find.text('✓'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('choice-haiku')));
       await tester.pumpAndSettle();
@@ -657,7 +653,7 @@ void main() {
     });
 
     testWidgets('the effort picker lists the five levels and warns on the '
-        'high ones', (tester) async {
+        'highest', (tester) async {
       tester.view
         ..physicalSize = const Size(1280, 720)
         ..devicePixelRatio = 1;
@@ -680,26 +676,14 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('detail-Effort')));
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('menu-effort')));
+      await tester.pumpAndSettle();
       for (final level in ChatEffort.levels) {
-        expect(find.byKey(ValueKey('choice-$level')), findsOneWidget);
+        expect(find.byKey(ValueKey('effort-$level')), findsOneWidget);
       }
-      // What a level costs is said on hover.
-      expect(
-        [
-          for (final level in ChatEffort.levels)
-            tester
-                .widget<TuiMenuRow>(find.byKey(ValueKey('choice-$level')))
-                .tooltip,
-        ],
-        [
-          'Quick answers',
-          'Default balance',
-          'Thinks longer · slower · more tokens',
-          'Thinks much longer · slower · more tokens',
-          'Deepest thinking · slowest · most tokens',
-        ],
-      );
-      await tester.tap(find.byKey(const ValueKey('choice-xhigh')));
+      // What the costliest level does to the plan is said on its row.
+      expect(find.text('5× or more usage'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('effort-xhigh')));
       await tester.pumpAndSettle();
       expect(picked, 'xhigh');
     });
@@ -760,7 +744,6 @@ void main() {
         wide(tester);
         final same = pick == 'opus';
         final name = same ? 'Opus 5.5' : 'Sonnet';
-        final badge = same && window == 1000000 ? findsOneWidget : findsNothing;
         final info = ComposerInfo(
           modelId: 'claude-opus-5-5',
           modelName: 'Opus 5.5',
@@ -799,8 +782,6 @@ void main() {
             );
           }
           expect(inRow(pick, find.text('✓')), findsOneWidget);
-          expect(inRow(pick, find.text('1M context')), badge);
-          expect(find.text('1M context'), badge);
           await away(tester);
         }
       });
@@ -825,10 +806,6 @@ void main() {
         expect(find.text(name), findsOneWidget);
         await tap(tester, 'model-chip');
         expect(inRow('default', find.text('✓')), findsOneWidget);
-        expect(
-          inRow('default', find.text('1M context')),
-          reported ? findsOneWidget : findsNothing,
-        );
         await away(tester);
         await tester.pumpWidget(chip(InfoChipPart.ring, info));
         await tap(tester, 'info-chip');
@@ -842,7 +819,7 @@ void main() {
 
     // Chat mode after a pick: no id of the new model yet, and the window of
     // the last turn still there.
-    testWidgets('no id reported for the pick: no 1M badge', (tester) async {
+    testWidgets('no id reported for the pick: its own name', (tester) async {
       wide(tester);
       await tester.pumpWidget(
         chip(
@@ -858,7 +835,6 @@ void main() {
       await tap(tester, 'info-chip');
       await tap(tester, 'detail-Model');
       expect(inRow('sonnet', find.text('Sonnet')), findsOneWidget);
-      expect(find.text('1M context'), findsNothing);
     });
   });
 

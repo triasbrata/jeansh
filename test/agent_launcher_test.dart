@@ -18,6 +18,8 @@ import 'package:sshbox/src/agent/agent_import.dart';
 import 'package:sshbox/src/agent/agent_search.dart';
 import 'package:sshbox/src/agent/agent_workspaces.dart';
 import 'package:sshbox/src/agent/workspace.dart';
+import 'package:sshbox/src/chat/claude_chat.dart' show ChatEffort;
+import 'package:sshbox/src/chat/claude_models.dart';
 import 'package:sshbox/src/chat/slash_commands.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
@@ -84,6 +86,7 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     defaults = AgentDefaults();
+    forgetModelCatalogs();
   });
 
   /// What the panel returned, once it has closed.
@@ -102,6 +105,7 @@ void main() {
     Future<ProjectFiles> Function(String cwd)? loadFiles,
     Map<String, Color> colours = const {},
     List<AgentProject> projects = _projects,
+    String host = '',
   }) async {
     tester.view
       ..physicalSize = size
@@ -126,6 +130,7 @@ void main() {
                 sessionsOnly: sessionsOnly,
                 openers: openers,
                 machine: 'dev-box',
+                host: host,
                 current: current,
                 loadCommands: loadCommands,
                 loadFiles: loadFiles,
@@ -427,6 +432,118 @@ void main() {
       expect(made.model, 'default');
       expect(made.permission, 'default');
       await searched(tester);
+    });
+
+    testWidgets("the model chip opens the message box's menu: a level "
+        "picked there is this agent's, and Default takes Settings' back", (
+      tester,
+    ) async {
+      await defaults.setEffort('high');
+      Future<void> menu() async {
+        await tester.tap(_key('launcher-chip-model'));
+        await tester.pumpAndSettle();
+        await tester.tap(_key('menu-effort'));
+        await tester.pumpAndSettle();
+      }
+
+      Future<LaunchNew> started(String? level) async {
+        await open(tester);
+        await type(tester, 'x');
+        await searched(tester);
+        expect(find.text('Default model · High'), findsOneWidget);
+        if (level != null) {
+          await menu();
+          await tester.tap(_key('effort-$level'));
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(composer);
+        await tester.pumpAndSettle();
+        return got! as LaunchNew;
+      }
+
+      expect((await started(null)).effort, 'high');
+      expect((await started('max')).effort, 'max');
+      expect((await started('default')).effort, isNull);
+      expect(defaults.effort.value, 'high');
+    });
+
+    testWidgets("the model chip offers its own host's models, names the "
+        "account's default, and gives no effort to a model without one", (
+      tester,
+    ) async {
+      reportModelCatalog(
+        ModelCatalog.parse([
+          {
+            'value': 'default',
+            'resolvedModel': 'claude-opus-5-6',
+            'effortLevels': ChatEffort.levels,
+          },
+          {
+            'value': 'opus',
+            'resolvedModel': 'claude-opus-5-6',
+            'effortLevels': ChatEffort.levels,
+          },
+          {
+            'value': 'haiku',
+            'resolvedModel': 'claude-haiku-5-5',
+            'effortLevels': <String>[],
+          },
+        ])!,
+        host: 'a',
+      );
+      await defaults.setEffort('high');
+      Future<void> pick(String host, String key) async {
+        await open(tester, host: host);
+        await type(tester, 'x');
+        await searched(tester);
+        await tester.tap(_key('launcher-chip-model'));
+        await tester.pumpAndSettle();
+        await tester.tap(_key(key));
+        await tester.pumpAndSettle();
+      }
+
+      Future<LaunchNew> start() async {
+        await tester.tap(composer);
+        await tester.pumpAndSettle();
+        return got! as LaunchNew;
+      }
+
+      await pick('a', 'choice-opus');
+      expect(find.text('Opus 5.6 model · High'), findsOneWidget);
+      expect(find.textContaining('Default model'), findsNothing);
+      var made = await start();
+      expect((made.model, made.effort), ('default', 'high'));
+
+      await pick('a', 'choice-haiku');
+      expect(find.text('Haiku 5.5 model'), findsOneWidget);
+      made = await start();
+      expect((made.model, made.effort), ('haiku', null));
+
+      // Another host has said nothing: the built-in table, not host a's list.
+      await pick('b', 'choice-haiku');
+      expect(find.text('Haiku model · High'), findsOneWidget);
+      expect((await start()).effort, 'high');
+    });
+
+    testWidgets("the model chip follows its host's list as it arrives", (
+      tester,
+    ) async {
+      await open(tester, host: 'late');
+      await type(tester, 'x');
+      await searched(tester);
+      expect(find.text('Default model'), findsOneWidget);
+      reportModelCatalog(
+        ModelCatalog.parse([
+          {
+            'value': 'default',
+            'resolvedModel': 'claude-opus-5-6',
+            'effortLevels': ChatEffort.levels,
+          },
+        ])!,
+        host: 'late',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Opus 5.6 model'), findsOneWidget);
     });
 
     testWidgets('the composer starts from what Settings says, and what is '
@@ -850,7 +967,7 @@ void main() {
         await back.load();
         expect(back.value, (model: 'haiku', permission: 'acceptEdits'));
         SharedPreferences.setMockInitialValues({
-          'sshbox.agent.defaultModel': 'gpt-9',
+          'sshbox.agent.defaultModel': 'gpt 9; rm',
           'sshbox.agent.defaultPermission': 'yolo',
         });
         final odd = AgentDefaults();
@@ -858,6 +975,11 @@ void main() {
         expect(odd.value, (model: 'default', permission: 'default'));
         await odd.setModel('not a model');
         expect(odd.value.model, 'default');
+        // A name from Claude's own list is kept.
+        await odd.setModel('sonnet[1m]');
+        final listed = AgentDefaults();
+        await listed.load();
+        expect(listed.value.model, 'sonnet[1m]');
       },
     );
   });

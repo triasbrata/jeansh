@@ -1520,6 +1520,13 @@ class ClaudeChat extends ChangeNotifier {
     return level == ChatEffort.defaultLabel ? null : level;
   }
 
+  /// The level this chat's own Claude says it applies, picked or not.
+  String? get appliedEffort => _watching == null ? _appliedEffort : null;
+
+  /// A watched session nothing has said the level of: not the same as one on
+  /// the default.
+  bool get effortUnknown => _watching != null && _watchedEffort == null;
+
   /// Taken where a model pick is taken, for the same reasons.
   bool get canPickEffort => canPickModel;
 
@@ -6148,7 +6155,7 @@ class ClaudeChat extends ChangeNotifier {
             inner is Map ? inner['models'] : null,
           );
           _catalog = found;
-          if (found != null) lastModelCatalog.value = found;
+          if (found != null) reportModelCatalog(found, host: hostKey);
           notifyListeners();
         }
         if (response is Map &&

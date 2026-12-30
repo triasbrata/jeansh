@@ -8208,7 +8208,8 @@ touch '${done.path}'
           adeSh('cat $adeHome/.local/state/jeansh/agents/*/*/meta.json');
       Future<String> controls() =>
           adeSh('cat $adeState/controls.log 2>/dev/null; true');
-      // A row of a picker is choice-<id>, an effort effort-<level>.
+      // A row of the model menu is choice-<id>, an effort, behind the Effort
+      // row, effort-<level>.
       Future<void> choose(
         Finder chip,
         String id, {
@@ -8216,6 +8217,10 @@ touch '${done.path}'
       }) async {
         await tester.tap(chip);
         await tester.pump(const Duration(milliseconds: 500));
+        if (row == 'effort') {
+          await tester.tap(find.byKey(const ValueKey('menu-effort')));
+          await tester.pump(const Duration(milliseconds: 500));
+        }
         await tester.ensureVisible(find.byKey(ValueKey('$row-$id')));
         await tester.pump(const Duration(milliseconds: 300));
         await tester.tap(find.byKey(ValueKey('$row-$id')));

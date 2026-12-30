@@ -64,9 +64,19 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    // The composer's menu: the models, then the efforts.
+    Future<void> effort(String key) async {
+      await open();
+      await tester.tap(find.byKey(const ValueKey('menu-effort')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey(key)));
+      await tester.pumpAndSettle();
+    }
+
+    // The composer's menu: the models, then the efforts behind their row.
     await open();
     expect(find.byKey(const ValueKey('choice-sonnet')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('menu-effort')));
+    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('effort-default')), findsOneWidget);
     // What it says of a running agent is not said of a default.
     expect(find.textContaining('next message'), findsNothing);
@@ -82,6 +92,9 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('effort-max')), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('menu-effort')), findsNothing);
     await open();
     await tester.tapAt(const Offset(10, 890));
     await tester.pumpAndSettle();
@@ -89,7 +102,7 @@ void main() {
     expect(agentDefaults.effort.value, isNull);
     expect(_box(tester, 'Default model'), 'Default');
 
-    await pick('effort-high');
+    await effort('effort-high');
     expect(agentDefaults.effort.value, 'high');
     expect(agentDefaults.value.model, 'default');
     expect(_box(tester, 'Default model'), 'Default · High effort');
@@ -100,7 +113,7 @@ void main() {
     await pick('choice-opus');
     expect(_box(tester, 'Default model'), 'Opus · High effort');
 
-    await pick('effort-default');
+    await effort('effort-default');
     expect(agentDefaults.effort.value, isNull);
     expect(_box(tester, 'Default model'), 'Opus');
     await back.load();
@@ -129,6 +142,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(BottomSheet), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('menu-effort')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('effort-max')));
     await tester.pumpAndSettle();
     expect(_box(tester, 'Default model'), 'Default · Max effort');

@@ -2303,6 +2303,8 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                     unawaited(chat.setModel(alias)),
                                 onPickEffort: (level) =>
                                     unawaited(chat.setEffort(level)),
+                                onUltracode: (on) =>
+                                    unawaited(chat.setUltracode(on)),
                                 onCompact: () => unawaited(chat.compact()),
                                 onOpen: () {
                                   chat.probeSettings();

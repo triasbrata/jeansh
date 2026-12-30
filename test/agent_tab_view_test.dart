@@ -165,10 +165,11 @@ Widget _view(
   void Function(String, int?)? onOpenPath,
   VoidCallback? onUpdateNeeded,
   AdeDatabases? databases,
+  String? model,
 }) {
   final session = SessionManager().create(_host);
   const project = AgentProject(id: 'p', name: 'svc', path: '/srv/svc');
-  const tab = AgentTab(id: 'p-main', name: 'main');
+  final tab = AgentTab(id: 'p-main', name: 'main', model: model);
   return MaterialApp(
     theme: jeanshTheme(TermulPalette.paper),
     home: Scaffold(
@@ -179,7 +180,7 @@ Widget _view(
           child: AgentTabView(
             tabContext: AgentTabContext(
               session: session,
-              workspace: const Workspace(
+              workspace: Workspace(
                 id: 'w',
                 name: 'w',
                 projects: [
@@ -1516,11 +1517,18 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
     }
 
+    // With no pick, the chip says the level Claude reports it applies.
+    expect(find.text('med'), findsNothing);
+    wire.relay('claude_applied', {'effort': 'medium'});
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('med'), findsOneWidget);
+
     // The model from its chip, the effort from the card's row.
     Future<void> pick(String id, {bool effort = false}) async {
       if (effort) {
         await tap('info-chip');
         await tap('detail-Effort');
+        await tap('menu-effort');
       } else {
         await tap('model-chip');
       }
@@ -1559,8 +1567,9 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('a model picked is named by its pick, with no badge, until a '
-      'turn runs on it', (tester) async {
+  testWidgets('a model picked is named by its pick until a turn runs on it', (
+    tester,
+  ) async {
     _big(tester);
     final (chat, wire) = await _chat();
     await tester.pumpWidget(_view(chat));
@@ -1615,7 +1624,6 @@ void main() {
     expect(onChip('Opus 5.5'), findsOneWidget);
     await menu();
     expect(inRow('opus', 'Opus 5.5'), findsOneWidget);
-    expect(inRow('opus', '1M context'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('choice-sonnet')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
@@ -1627,7 +1635,6 @@ void main() {
     expect(inRow('sonnet', 'Sonnet'), findsOneWidget);
     expect(inRow('opus', 'Opus'), findsOneWidget);
     expect(find.text('Opus 5.5'), findsNothing);
-    expect(find.text('1M context'), findsNothing);
     await away();
 
     turn('claude-sonnet-5-6', 1000000);
@@ -1635,7 +1642,6 @@ void main() {
     expect(onChip('Sonnet 5.6'), findsOneWidget);
     await menu();
     expect(inRow('sonnet', 'Sonnet 5.6'), findsOneWidget);
-    expect(inRow('sonnet', '1M context'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('choice-default')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
@@ -1647,7 +1653,6 @@ void main() {
     await menu();
     expect(inRow('default', 'Default'), findsOneWidget);
     expect(inRow('sonnet', 'Sonnet'), findsOneWidget);
-    expect(find.text('1M context'), findsNothing);
     await away();
 
     turn('claude-opus-5-5', 200000);
@@ -1658,6 +1663,72 @@ void main() {
     expect(inRow('default', 'Default'), findsOneWidget);
     expect(inRow('default', 'Opus 5.5'), findsNothing);
     await away();
+    chat.dispose();
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('an agent launched on a 1M model is named and ticked as it, '
+      'before its first turn and after', (tester) async {
+    _big(tester);
+    Map<String, Object> row(String value, String id) => {
+      'value': value,
+      'resolvedModel': id,
+      'effortLevels': ChatEffort.levels,
+    };
+    final (chat, wire) = await _chat();
+    await tester.pumpWidget(_view(chat, model: 'opus[1m]'));
+    wire.relay('claude_models', {
+      'models': [
+        row('default', 'claude-opus-5-6'),
+        row('opus', 'claude-opus-5-6'),
+        row('opus[1m]', 'claude-opus-5-6[1m]'),
+        row('sonnet', 'claude-sonnet-5-6'),
+      ],
+    });
+    await tester.pump(const Duration(milliseconds: 100));
+    Finder onChip(String text) => find.descendant(
+      of: find.byKey(const ValueKey('model-chip')),
+      matching: find.text(text),
+    );
+    Future<void> ticked() async {
+      await tester.tap(find.byKey(const ValueKey('model-chip')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('menu-more-models')));
+      await tester.pumpAndSettle();
+      expect(
+        [
+          for (final r in tester.widgetList<TuiMenuRow>(
+            find.byType(TuiMenuRow),
+          ))
+            if (r.checked == true) r.label,
+        ],
+        ['Opus 5.6 · 1M'],
+      );
+      await tester.tapAt(const Offset(2, 2));
+      await tester.pumpAndSettle();
+    }
+
+    expect(onChip('Opus 5.6 · 1M'), findsOneWidget);
+    await ticked();
+    // A reported id never says the window.
+    wire.ev({
+      'type': 'system',
+      'subtype': 'init',
+      'model': 'claude-opus-5-6',
+      'permissionMode': 'default',
+    });
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(onChip('Opus 5.6 · 1M'), findsOneWidget);
+    await ticked();
+    // Claude running another family: what it was launched on is over.
+    wire.ev({
+      'type': 'system',
+      'subtype': 'init',
+      'model': 'claude-sonnet-5-6',
+      'permissionMode': 'default',
+    });
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(onChip('Sonnet 5.6'), findsOneWidget);
     chat.dispose();
     await tester.pumpWidget(const SizedBox());
   });

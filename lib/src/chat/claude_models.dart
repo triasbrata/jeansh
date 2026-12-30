@@ -28,6 +28,19 @@ class ClaudeModel {
   final List<String> effortLevels;
 }
 
+/// An id without its date and window: `claude-haiku-5-5-20261001[1m]`.
+String bareModelId(String id) =>
+    id.replaceFirst(RegExp(r'(-\d{8})?(\[\w+\])?$'), '');
+
+/// What a model no list names is called: `Opus · 1M` for `opus[1m]`, its
+/// window said. Null where [value] says no more than itself.
+String? unlistedModelName(String value) {
+  final window = ModelCatalog._window(value, null);
+  if (window == null) return ChatModel.shortName(value);
+  final bare = bareModelId(value);
+  return '${ChatModel.shortName(bare) ?? bare} · $window';
+}
+
 class ModelCatalog {
   const ModelCatalog({
     required this.models,
@@ -160,6 +173,27 @@ class ModelCatalog {
   }
 }
 
-/// The last list any session reported, for the launcher and Settings, which
-/// have no session. In memory only.
+/// The last list any session reported, for Settings, whose default model is
+/// every host's. In memory only.
 final lastModelCatalog = ValueNotifier<ModelCatalog>(ModelCatalog.fallback);
+
+/// The last list each host's sessions reported, by host id, for the launcher:
+/// one host's models are not offered for another.
+final _hostCatalogs = <String, ModelCatalog>{};
+
+/// A session on [host] listed [models].
+void reportModelCatalog(ModelCatalog models, {String? host}) {
+  if (host != null) _hostCatalogs[host] = models;
+  // After the map: what listens here reads it.
+  lastModelCatalog.value = models;
+}
+
+/// [host]'s list, the built-in table until one of its sessions has said.
+ModelCatalog hostModelCatalog(String host) =>
+    _hostCatalogs[host] ?? ModelCatalog.fallback;
+
+@visibleForTesting
+void forgetModelCatalogs() {
+  _hostCatalogs.clear();
+  lastModelCatalog.value = ModelCatalog.fallback;
+}

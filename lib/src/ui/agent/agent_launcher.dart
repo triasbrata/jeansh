@@ -15,11 +15,14 @@ import '../../agent/agent_import.dart';
 import '../../agent/agent_search.dart';
 import '../../agent/command_check.dart';
 import '../../agent/workspace.dart';
-import '../../chat/claude_chat.dart' show ChatModel, ClaudeChat;
+import '../../chat/claude_chat.dart' show ClaudeChat;
+import '../../chat/claude_models.dart'
+    show hostModelCatalog, lastModelCatalog;
 import '../../chat/slash_commands.dart';
 import '../../session/duplicate_command.dart' show hasControl;
 import '../composer_chips.dart'
     show
+        ComposerInfo,
         composerModes,
         composerSheetBelow,
         confirmBypass,
@@ -28,6 +31,7 @@ import '../composer_chips.dart'
         showComposerMenu;
 import '../attach_gate.dart';
 import '../dictation_ui.dart';
+import '../model_menu.dart';
 import '../slash_command_menu.dart';
 import '../termul/tui_on_colour.dart';
 import '../toast.dart';
@@ -61,6 +65,7 @@ class LaunchNew extends LauncherChoice {
     required this.text,
     required this.model,
     required this.permission,
+    this.effort,
     this.images = const [],
   });
   final String projectId;
@@ -68,6 +73,9 @@ class LaunchNew extends LauncherChoice {
   final String text;
   final String model;
   final String permission;
+
+  /// The level the agent is given, or null for the model's own.
+  final String? effort;
 }
 
 /// A terminal in [projectId], '' for one of no project, running [command]
@@ -148,6 +156,7 @@ Future<LauncherChoice?> showAgentLauncher(
   bool sessionsOnly = false,
   bool openers = false,
   String machine = '',
+  String host = '',
   (String ws, String tab)? current,
   Future<List<SlashCommand>> Function(String cwd)? loadCommands,
   Future<ProjectFiles> Function(String cwd)? loadFiles,
@@ -167,6 +176,7 @@ Future<LauncherChoice?> showAgentLauncher(
     sessionsOnly: sessionsOnly,
     openers: openers,
     machine: machine,
+    host: host,
     current: current,
     loadCommands: loadCommands,
     loadFiles: loadFiles,
@@ -192,6 +202,7 @@ Future<LauncherChoice?> showHostLauncher(
   bool sessionsOnly = false,
   bool openers = false,
   String machine = '',
+  String host = '',
   (String ws, String tab)? current,
 }) async {
   final used = [for (final r in await recent.load()) '${r.ws}/${r.tab}'];
@@ -236,6 +247,7 @@ Future<LauncherChoice?> showHostLauncher(
       sessionsOnly: sessionsOnly,
       openers: openers,
       machine: machine,
+      host: host,
       current: current,
       loadSessions: () async => [
         for (final g in await cli.importList())
@@ -284,6 +296,7 @@ class AgentLauncher extends StatefulWidget {
     this.sessionsOnly = false,
     this.openers = false,
     this.machine = '',
+    this.host = '',
     this.current,
     this.loadCommands,
     this.loadFiles,
@@ -294,6 +307,9 @@ class AgentLauncher extends StatefulWidget {
   final Future<List<SlashCommand>> Function(String cwd)? loadCommands;
   final Future<ProjectFiles> Function(String cwd)? loadFiles;
   final String machine;
+
+  /// The window's host id: whose model list the chips offer.
+  final String host;
   final (String ws, String tab)? current;
   final List<AgentProject> projects;
 
@@ -408,6 +424,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
   /// sidebar is on.
   String _terminalProject = '';
   String? _model;
+  ({String? level})? _effort;
   String? _permission;
 
   @override
@@ -621,6 +638,10 @@ class _AgentLauncherState extends State<AgentLauncher> {
   String get _projectId =>
       _project ?? (widget.project ?? widget.projects.first).id;
   String get _modelAlias => _model ?? widget.defaults.value.model;
+  String? get _effortLevel => switch (_effort) {
+    null => widget.defaults.effort.value,
+    final picked => picked.level,
+  };
   String get _permissionFlag => _permission ?? widget.defaults.value.permission;
 
   bool _matches(String q, Iterable<String> fields) {
@@ -1080,6 +1101,11 @@ class _AgentLauncherState extends State<AgentLauncher> {
         text: _typed,
         model: _modelAlias,
         permission: _permissionFlag,
+        effort: startEffort(
+          hostModelCatalog(widget.host),
+          _modelAlias,
+          _effortLevel,
+        ),
         images: [for (final a in _images) a.image!],
       ),
     );
@@ -1689,27 +1715,56 @@ class _AgentLauncherState extends State<AgentLauncher> {
     onPicked: (v) => _pickProject(v, terminal: false),
   );
 
-  Widget _modelChip() {
-    final label = ChatModel.choices
-        .firstWhere(
-          (m) => m.alias == _modelAlias,
-          orElse: () => ChatModel.choices.first,
-        )
-        .label;
+  // Drawn again as a host's list arrives.
+  Widget _modelChip() => ValueListenableBuilder(
+    valueListenable: lastModelCatalog,
+    builder: (context, _, _) => _modelChipNow(),
+  );
+
+  Widget _modelChipNow() {
+    final catalog = hostModelCatalog(widget.host);
+    final label = modelLabel(catalog, _modelAlias);
+    // Not said beside a model that does not take it.
+    final effort = startEffort(catalog, _modelAlias, _effortLevel);
+    // The icon says what it is where there is no room for the word.
+    final words = MediaQuery.sizeOf(context).width < 600
+        ? label
+        : '$label model';
     return _Chip<String>(
       keyName: 'model',
       composer: true,
       icon: Icons.auto_awesome_outlined,
-      // The icon says what it is where there is no room for the word.
-      label: MediaQuery.sizeOf(context).width < 600 ? label : '$label model',
-      overridden: _model != null,
-      picked: _modelAlias,
-      options: [for (final m in ChatModel.choices) (m.alias, m.label)],
-      onPicked: (v) {
-        setState(() => _model = v);
-        _focus.requestFocus();
-      },
+      label: effort == null ? words : '$words · ${effortName(effort)}',
+      overridden: _model != null || _effort != null,
+      menu: _modelMenu,
     );
+  }
+
+  /// The message box's own menu, for the agent about to start.
+  Future<void> _modelMenu(BuildContext anchor) async {
+    final picked = await showModelMenu(
+      context,
+      anchor: anchor,
+      fromLeft: true,
+      flip: true,
+      listenable: lastModelCatalog,
+      info: () => ComposerInfo(
+        modelAlias: _modelAlias,
+        effort: _effortLevel,
+        catalog: hostModelCatalog(widget.host),
+        canPickModel: true,
+        canPickEffort: true,
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      if (picked.effort) {
+        _effort = (level: picked.value);
+      } else {
+        _model = picked.value;
+      }
+    });
+    _focus.requestFocus();
   }
 
   Widget _modeChip() {
@@ -1951,6 +2006,7 @@ class _Chip<T> extends StatelessWidget {
     this.framed = false,
     this.options = const [],
     this.onPicked,
+    this.menu,
     this.onTap,
   });
   final String keyName;
@@ -1978,6 +2034,9 @@ class _Chip<T> extends StatelessWidget {
   final bool framed;
   final List<(T, String)> options;
   final void Function(T)? onPicked;
+
+  /// A composer's chip that opens a menu of its own under [anchor].
+  final Future<void> Function(BuildContext anchor)? menu;
   final VoidCallback? onTap;
 
   Future<void> _menu(BuildContext context, BuildContext anchor) async {
@@ -2021,8 +2080,10 @@ class _Chip<T> extends StatelessWidget {
         tint: iconColor,
         words: [label],
         ink: overridden ? p.accent : null,
-        chevron: options.isNotEmpty,
-        onTap: options.isEmpty ? null : (anchor) => _menu(context, anchor),
+        chevron: options.isNotEmpty || menu != null,
+        onTap:
+            menu ??
+            (options.isEmpty ? null : (anchor) => _menu(context, anchor)),
       );
     }
     Widget chip = Container(

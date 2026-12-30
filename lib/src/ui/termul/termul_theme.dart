@@ -286,6 +286,9 @@ abstract final class TermulInputs {
   static const rowRadius = BorderRadius.all(Radius.circular(6));
   static const menuWidth = 240.0;
 
+  /// A badge's corners: round ends, whatever its height.
+  static const badgeRadius = BorderRadius.all(Radius.circular(999));
+
   /// A row of a menu or of a dropdown's list.
   static TextStyle row(TermulPalette p, [Color? color]) =>
       _words(13, color ?? p.text, weight: FontWeight.w500);
