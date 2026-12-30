@@ -564,6 +564,11 @@ final _menuGlyph = find
     )
     .first;
 
+/// The commands [shell] ran from the [from]th on, less the ask for the plan's
+/// usage: opening the details sends it, at most once a minute for a host.
+Iterable<String> _ranSince(_Shell shell, int from) =>
+    shell.commands.skip(from).where((c) => c != ClaudeChat.usageCommand());
+
 /// Picks the finished session [name] from the list, on a phone's drawer:
 /// it is continued in place, by a Claude of this chat's own.
 Future<void> _continue(WidgetTester tester, String name) async {
@@ -582,6 +587,10 @@ const _host = HostProfile(
 );
 
 void main() {
+  // The plan's usage is remembered for a host across chats, so what a test
+  // runs would otherwise depend on the tests before it.
+  setUp(ClaudeChat.forgetQuotas);
+
   // The tests that name no size are a narrow chat's, its sessions in a drawer:
   // the widest page without the sidebar, at the test view's density of 3.
   setUp(() {
@@ -7027,7 +7036,7 @@ void main() {
       expect(find.byKey(const ValueKey('detail-Model')), findsNothing);
       expect(find.text('Haiku'), findsNothing);
       await typing(tester);
-      expect(shell.commands.length, before);
+      expect(_ranSince(shell, before), isEmpty);
       expect(shell.written, isEmpty);
       expect(shell.paneTyped, isEmpty);
       expect(shell.typed, isEmpty);
@@ -7118,7 +7127,7 @@ void main() {
       final process = shell.commands.length;
       await pick(tester, 'haiku');
       // No restart: the same process was written to.
-      expect(shell.commands.length, process);
+      expect(_ranSince(shell, process), isEmpty);
       final sent = jsonDecode(shell.written.last.trim()) as Map;
       expect(sent['type'], 'control_request');
       expect(sent['request'], {'subtype': 'set_model', 'model': 'haiku'});
@@ -7401,7 +7410,7 @@ void main() {
       final process = shell.commands.length;
       await pickEffort(tester, 'high');
       // No restart: the same process was written to.
-      expect(shell.commands.length, process);
+      expect(_ranSince(shell, process), isEmpty);
       var sent = jsonDecode(shell.written.last.trim()) as Map;
       expect(sent['type'], 'control_request');
       expect(sent['request'], {
@@ -7514,7 +7523,7 @@ void main() {
       expect(find.text(ClaudeChat.effortReadOnlyHint), findsOneWidget);
       expect(find.byKey(const ValueKey('detail-Effort')), findsNothing);
       await typing(tester);
-      expect(shell.commands.length, before);
+      expect(_ranSince(shell, before), isEmpty);
       expect(shell.written, isEmpty);
       expect(shell.paneTyped, isEmpty);
       expect(shell.typed, isEmpty);
