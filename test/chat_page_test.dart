@@ -6846,9 +6846,17 @@ void main() {
       await tester.pump();
     }
 
+    /// From the open model menu into its Effort submenu.
+    Future<void> openEfforts(WidgetTester tester) async {
+      await tester.tap(find.byKey(const ValueKey('menu-effort')));
+      await tester.pump();
+      await _frames(tester);
+    }
+
     Future<void> pickEffort(WidgetTester tester, String level) async {
       await openRow(tester, 'Effort');
-      await tester.tap(find.byKey(ValueKey('choice-$level')));
+      await openEfforts(tester);
+      await tester.tap(find.byKey(ValueKey('effort-$level')));
       await tester.pump();
     }
 
@@ -7394,9 +7402,14 @@ void main() {
       expect(find.text('high'), findsOneWidget);
       // The picker marks it, and only it, and lists the others.
       await openRow(tester, 'Effort');
-      expect(marked('high'), findsOneWidget);
-      expect(marked('low'), findsNothing);
-      expect(find.byKey(const ValueKey('choice-xhigh')), findsOneWidget);
+      await openEfforts(tester);
+      Finder level(String id) => find.descendant(
+        of: find.byKey(ValueKey('effort-$id')),
+        matching: find.text('✓'),
+      );
+      expect(level('high'), findsOneWidget);
+      expect(level('low'), findsNothing);
+      expect(find.byKey(const ValueKey('effort-xhigh')), findsOneWidget);
       await closePopup(tester);
       await tester.enterText(find.byType(TextField), 'why is nginx slow?');
       await tester.pump();

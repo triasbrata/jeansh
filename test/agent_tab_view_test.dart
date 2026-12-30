@@ -1496,6 +1496,7 @@ void main() {
       if (effort) {
         await tap('info-chip');
         await tap('detail-Effort');
+        await tap('menu-effort');
       } else {
         await tap('model-chip');
       }
@@ -1534,8 +1535,9 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('a model picked is named by its pick, with no badge, until a '
-      'turn runs on it', (tester) async {
+  testWidgets('a model picked is named by its pick until a turn runs on it', (
+    tester,
+  ) async {
     _big(tester);
     final (chat, wire) = await _chat();
     await tester.pumpWidget(_view(chat));
@@ -1590,7 +1592,6 @@ void main() {
     expect(onChip('Opus 5.5'), findsOneWidget);
     await menu();
     expect(inRow('opus', 'Opus 5.5'), findsOneWidget);
-    expect(inRow('opus', '1M context'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('choice-sonnet')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
@@ -1602,7 +1603,6 @@ void main() {
     expect(inRow('sonnet', 'Sonnet'), findsOneWidget);
     expect(inRow('opus', 'Opus'), findsOneWidget);
     expect(find.text('Opus 5.5'), findsNothing);
-    expect(find.text('1M context'), findsNothing);
     await away();
 
     turn('claude-sonnet-5-6', 1000000);
@@ -1610,7 +1610,6 @@ void main() {
     expect(onChip('Sonnet 5.6'), findsOneWidget);
     await menu();
     expect(inRow('sonnet', 'Sonnet 5.6'), findsOneWidget);
-    expect(inRow('sonnet', '1M context'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('choice-default')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
@@ -1622,7 +1621,6 @@ void main() {
     await menu();
     expect(inRow('default', 'Default'), findsOneWidget);
     expect(inRow('sonnet', 'Sonnet'), findsOneWidget);
-    expect(find.text('1M context'), findsNothing);
     await away();
 
     turn('claude-opus-5-5', 200000);

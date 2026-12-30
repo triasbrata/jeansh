@@ -14,11 +14,13 @@ import '../../agent/agent_import.dart';
 import '../../agent/agent_search.dart';
 import '../../agent/command_check.dart';
 import '../../agent/workspace.dart';
-import '../../chat/claude_chat.dart' show ChatModel, ClaudeChat;
+import '../../chat/claude_chat.dart' show ClaudeChat;
+import '../../chat/claude_models.dart' show lastModelCatalog;
 import '../../chat/slash_commands.dart';
 import '../../session/duplicate_command.dart' show hasControl;
 import '../composer_chips.dart'
     show
+        ComposerInfo,
         composerModes,
         composerSheetBelow,
         confirmBypass,
@@ -27,6 +29,7 @@ import '../composer_chips.dart'
         showComposerMenu;
 import '../attach_gate.dart';
 import '../dictation_ui.dart';
+import '../model_menu.dart';
 import '../slash_command_menu.dart';
 import '../termul/tui_on_colour.dart';
 import '../toast.dart';
@@ -60,6 +63,7 @@ class LaunchNew extends LauncherChoice {
     required this.text,
     required this.model,
     required this.permission,
+    this.effort,
     this.images = const [],
   });
   final String projectId;
@@ -67,6 +71,9 @@ class LaunchNew extends LauncherChoice {
   final String text;
   final String model;
   final String permission;
+
+  /// The level the agent is given, or null for the model's own.
+  final String? effort;
 }
 
 /// A terminal in [projectId], '' for one of no project, running [command]
@@ -403,6 +410,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
   /// sidebar is on.
   String _terminalProject = '';
   String? _model;
+  ({String? level})? _effort;
   String? _permission;
 
   @override
@@ -616,6 +624,10 @@ class _AgentLauncherState extends State<AgentLauncher> {
   String get _projectId =>
       _project ?? (widget.project ?? widget.projects.first).id;
   String get _modelAlias => _model ?? widget.defaults.value.model;
+  String? get _effortLevel => switch (_effort) {
+    null => widget.defaults.effort.value,
+    final picked => picked.level,
+  };
   String get _permissionFlag => _permission ?? widget.defaults.value.permission;
 
   bool _matches(String q, Iterable<String> fields) {
@@ -1020,6 +1032,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
         text: _typed,
         model: _modelAlias,
         permission: _permissionFlag,
+        effort: _effortLevel,
         images: [for (final a in _images) a.image!],
       ),
     );
@@ -1606,26 +1619,50 @@ class _AgentLauncherState extends State<AgentLauncher> {
   );
 
   Widget _modelChip() {
-    final label = ChatModel.choices
-        .firstWhere(
-          (m) => m.alias == _modelAlias,
-          orElse: () => ChatModel.choices.first,
-        )
-        .label;
+    final catalog = lastModelCatalog.value;
+    final label = modelLabel(catalog, _modelAlias);
+    // Not said beside a model that takes none.
+    final takesNone = catalog.of(_modelAlias)?.effortLevels.isEmpty ?? false;
+    final effort = takesNone ? null : _effortLevel;
+    // The icon says what it is where there is no room for the word.
+    final words = MediaQuery.sizeOf(context).width < 600
+        ? label
+        : '$label model';
     return _Chip<String>(
       keyName: 'model',
       composer: true,
       icon: Icons.auto_awesome_outlined,
-      // The icon says what it is where there is no room for the word.
-      label: MediaQuery.sizeOf(context).width < 600 ? label : '$label model',
-      overridden: _model != null,
-      picked: _modelAlias,
-      options: [for (final m in ChatModel.choices) (m.alias, m.label)],
-      onPicked: (v) {
-        setState(() => _model = v);
-        _focus.requestFocus();
-      },
+      label: effort == null ? words : '$words · ${effortName(effort)}',
+      overridden: _model != null || _effort != null,
+      menu: _modelMenu,
     );
+  }
+
+  /// The message box's own menu, for the agent about to start.
+  Future<void> _modelMenu(BuildContext anchor) async {
+    final picked = await showModelMenu(
+      context,
+      anchor: anchor,
+      fromLeft: true,
+      flip: true,
+      listenable: lastModelCatalog,
+      info: () => ComposerInfo(
+        modelAlias: _modelAlias,
+        effort: _effortLevel,
+        catalog: lastModelCatalog.value,
+        canPickModel: true,
+        canPickEffort: true,
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      if (picked.effort) {
+        _effort = (level: picked.value);
+      } else {
+        _model = picked.value;
+      }
+    });
+    _focus.requestFocus();
   }
 
   Widget _modeChip() {
@@ -1855,6 +1892,7 @@ class _Chip<T> extends StatelessWidget {
     this.framed = false,
     this.options = const [],
     this.onPicked,
+    this.menu,
     this.onTap,
   });
   final String keyName;
@@ -1882,6 +1920,9 @@ class _Chip<T> extends StatelessWidget {
   final bool framed;
   final List<(T, String)> options;
   final void Function(T)? onPicked;
+
+  /// A composer's chip that opens a menu of its own under [anchor].
+  final Future<void> Function(BuildContext anchor)? menu;
   final VoidCallback? onTap;
 
   Future<void> _menu(BuildContext context, BuildContext anchor) async {
@@ -1925,8 +1966,10 @@ class _Chip<T> extends StatelessWidget {
         tint: iconColor,
         words: [label],
         ink: overridden ? p.accent : null,
-        chevron: options.isNotEmpty,
-        onTap: options.isEmpty ? null : (anchor) => _menu(context, anchor),
+        chevron: options.isNotEmpty || menu != null,
+        onTap:
+            menu ??
+            (options.isEmpty ? null : (anchor) => _menu(context, anchor)),
       );
     }
     Widget chip = Container(

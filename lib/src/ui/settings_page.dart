@@ -25,7 +25,8 @@ import '../terminal_prefs.dart';
 import '../telemetry/app_log.dart';
 import '../telemetry/crash_reporting.dart';
 import '../telemetry/telemetry.dart';
-import '../chat/claude_chat.dart' show ChatModel, ChatPermission;
+import '../chat/claude_chat.dart' show ChatPermission;
+import '../chat/claude_models.dart' show lastModelCatalog;
 import '../data/host_repository.dart';
 import '../data/profile_store.dart';
 import '../data/secret_store.dart';
@@ -35,13 +36,9 @@ import '../agent/agent_idle.dart' show idleChoices;
 import 'agent/agent_defaults.dart';
 import 'bug_report.dart';
 import 'composer_chips.dart'
-    show
-        ComposerInfo,
-        composerModes,
-        confirmBypass,
-        modeIcon,
-        showModelEffortMenu;
+    show ComposerInfo, composerModes, confirmBypass, modeIcon;
 import 'key_bar.dart';
+import 'model_menu.dart';
 import 'settings_hooks.dart';
 import 'settings_index.dart';
 import 'settings_profiles.dart';
@@ -3584,25 +3581,46 @@ class _NewAgentsSection extends StatelessWidget {
   const _NewAgentsSection();
 
   /// The model and the effort in one box, whose menu is the model chip's.
-  static Widget _modelBox(String model, String? effort) {
-    final label = ChatModel.choices.firstWhere((m) => m.alias == model).label;
-    return SelectBox(
-      label: 'Default model',
-      value: effort == null
-          ? label
-          : '$label · ${effort[0].toUpperCase()}${effort.substring(1)} effort',
-      onTap: (box) async {
-        final picked = await showModelEffortMenu(
-          box,
-          anchor: box,
-          info: ComposerInfo(modelAlias: model, effort: effort),
-          flip: true,
+  static Widget _modelBox() {
+    final listenable = Listenable.merge([
+      agentDefaults,
+      agentDefaults.effort,
+      lastModelCatalog,
+    ]);
+    ComposerInfo info() => ComposerInfo(
+      modelAlias: agentDefaults.value.model,
+      effort: agentDefaults.effort.value,
+      catalog: lastModelCatalog.value,
+      canPickModel: true,
+      canPickEffort: true,
+    );
+    return ListenableBuilder(
+      listenable: listenable,
+      builder: (context, _) {
+        final label = modelLabel(
+          lastModelCatalog.value,
+          agentDefaults.value.model,
         );
-        if (picked == null) return;
-        final (isEffort, value) = picked;
-        await (isEffort
-            ? agentDefaults.setEffort(value)
-            : agentDefaults.setModel(value));
+        final effort = agentDefaults.effort.value;
+        return SelectBox(
+          label: 'Default model',
+          value: effort == null
+              ? label
+              : '$label · ${effortName(effort)} effort',
+          onTap: (box) async {
+            final picked = await showModelMenu(
+              box,
+              anchor: box,
+              listenable: listenable,
+              info: info,
+              flip: true,
+            );
+            if (picked == null) return;
+            await (picked.effort
+                ? agentDefaults.setEffort(picked.value)
+                : agentDefaults.setModel(picked.value!));
+          },
+        );
       },
     );
   }
@@ -3663,10 +3681,7 @@ class _NewAgentsSection extends StatelessWidget {
             child: SettingRow(
               title: 'Default model',
               subtitle: 'Used when an agent starts',
-              control: ValueListenableBuilder<String?>(
-                valueListenable: agentDefaults.effort,
-                builder: (context, effort, _) => _modelBox(d.model, effort),
-              ),
+              control: _modelBox(),
             ),
           ),
           SettingAnchor(

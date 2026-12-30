@@ -3187,6 +3187,9 @@ class _AgentTabViewState extends State<AgentTabView> {
             ChatModel.shortName(id) ?? ChatModel.shortName(chat.modelAlias),
         modelAlias: chat.modelAlias,
         effort: chat.effort,
+        catalog: chat.catalog,
+        recommendedEffort: chat.recommendedEffort,
+        ultracode: chat.ultracode,
         contextTokens: chat.context?.recounting ?? false
             ? null
             : chat.context?.tokens,
@@ -3207,9 +3210,8 @@ class _AgentTabViewState extends State<AgentTabView> {
       box: _focus,
       listenable: chat,
       onPickModel: (alias) => chat.setModel(alias),
-      onPickEffort: (level) {
-        if (level != null) chat.setEffort(level);
-      },
+      onPickEffort: (level) => chat.setEffort(level ?? ChatEffort.defaultLabel),
+      onUltracode: chat.setUltracode,
       onCompact: () => chat.send('/compact'),
       info: info,
     );

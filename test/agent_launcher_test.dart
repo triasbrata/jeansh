@@ -429,6 +429,39 @@ void main() {
       await searched(tester);
     });
 
+    testWidgets("the model chip opens the message box's menu: a level "
+        "picked there is this agent's, and Default takes Settings' back", (
+      tester,
+    ) async {
+      await defaults.setEffort('high');
+      Future<void> menu() async {
+        await tester.tap(_key('launcher-chip-model'));
+        await tester.pumpAndSettle();
+        await tester.tap(_key('menu-effort'));
+        await tester.pumpAndSettle();
+      }
+
+      Future<LaunchNew> started(String? level) async {
+        await open(tester);
+        await type(tester, 'x');
+        await searched(tester);
+        expect(find.text('Default model · High'), findsOneWidget);
+        if (level != null) {
+          await menu();
+          await tester.tap(_key('effort-$level'));
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(composer);
+        await tester.pumpAndSettle();
+        return got! as LaunchNew;
+      }
+
+      expect((await started(null)).effort, 'high');
+      expect((await started('max')).effort, 'max');
+      expect((await started('default')).effort, isNull);
+      expect(defaults.effort.value, 'high');
+    });
+
     testWidgets('the composer starts from what Settings says, and what is '
         'picked there goes with this agent only', (tester) async {
       await defaults.setModel('sonnet');
@@ -685,7 +718,7 @@ void main() {
         await back.load();
         expect(back.value, (model: 'haiku', permission: 'acceptEdits'));
         SharedPreferences.setMockInitialValues({
-          'sshbox.agent.defaultModel': 'gpt-9',
+          'sshbox.agent.defaultModel': 'gpt 9; rm',
           'sshbox.agent.defaultPermission': 'yolo',
         });
         final odd = AgentDefaults();
@@ -693,6 +726,11 @@ void main() {
         expect(odd.value, (model: 'default', permission: 'default'));
         await odd.setModel('not a model');
         expect(odd.value.model, 'default');
+        // A name from Claude's own list is kept.
+        await odd.setModel('sonnet[1m]');
+        final listed = AgentDefaults();
+        await listed.load();
+        expect(listed.value.model, 'sonnet[1m]');
       },
     );
   });

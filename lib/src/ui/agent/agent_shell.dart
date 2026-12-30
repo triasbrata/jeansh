@@ -1404,7 +1404,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       ),
     );
     _makingFirst.remove(key);
-    if (tab is AgentTab) _giveDefaultEffort('$wsId/${tab.id}');
+    if (tab is AgentTab) {
+      _giveEffort('$wsId/${tab.id}', agentDefaults.effort.value);
+    }
   }
 
   /// What a menu of the sidebar asked: what the same entry of the rail or the
@@ -2031,15 +2033,15 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     if (made.text.isNotEmpty || made.images.isNotEmpty) {
       _firstMessages[key] = (made.text, made.images);
     }
-    _giveDefaultEffort(key);
+    _giveEffort(key, made.effort);
   }
 
-  /// Settings' default effort for an agent just made. jeansh-agent's start
-  /// takes none, so it is set on the running agent, ahead of its first
-  /// message; the host keeps it with that agent from then on.
-  void _giveDefaultEffort(String key) {
+  /// The effort of an agent just made. jeansh-agent's start takes none, so it
+  /// is set on the running agent, ahead of its first message; the host keeps
+  /// it with that agent from then on.
+  void _giveEffort(String key, String? effort) {
     if (!mounted) return;
-    if (agentDefaults.effort.value case final level?) {
+    if (effort case final level?) {
       _firstEfforts[key] = level;
     }
     _sendFirst(key);

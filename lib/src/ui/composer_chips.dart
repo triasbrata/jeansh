@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 
 import '../chat/claude_chat.dart';
 import '../platform.dart';
+import 'model_menu.dart';
 import 'tui.dart';
 
 /// Below this width the pickers and the details are bottom sheets.
@@ -29,6 +30,9 @@ class ComposerInfo {
     this.modelName,
     this.modelAlias,
     this.effort,
+    this.catalog = ModelCatalog.fallback,
+    this.recommendedEffort,
+    this.ultracode,
     this.contextTokens,
     this.contextWindow,
     this.contextRecounting = false,
@@ -61,6 +65,9 @@ class ComposerInfo {
       modelAlias: chat.modelAlias,
       modelName: chat.modelName,
       effort: chat.effort,
+      catalog: chat.catalog,
+      recommendedEffort: chat.recommendedEffort,
+      ultracode: chat.ultracode,
       contextTokens: context != null && !context.recounting
           ? context.tokens
           : null,
@@ -95,6 +102,12 @@ class ComposerInfo {
   /// The alias the picker marks: the one picked, else the family of the id.
   final String? modelAlias;
   final String? effort;
+
+  /// The models to pick from, the level Claude uses with no pick, and whether
+  /// Ultracode is on: null where each is not known or not offered.
+  final ModelCatalog catalog;
+  final String? recommendedEffort;
+  final bool? ultracode;
   final int? contextTokens;
   final int? contextWindow;
   final bool contextRecounting;
@@ -122,28 +135,34 @@ class ComposerInfo {
   /// Claude Code was asked for the plan's usage and had none to report.
   final bool limitsNotReported;
 
-  /// Whether [modelId], [modelName] and [contextWindow] describe the model
-  /// picked. After a pick they are still the last turn's, until a turn reports
-  /// the new one. Default is no family: any reported model is what it is, and
-  /// [modelId] is the alias itself until one is.
+  /// Whether [modelId] and [modelName] describe the model picked. After a pick
+  /// they are still the last turn's, until a turn reports the new one. Default
+  /// is no family: any reported model is what it is, and [modelId] is the
+  /// alias itself until one is.
   bool get _ofPick {
-    final pick = ChatModel.known(modelAlias);
+    final pick = modelAlias;
     if (pick == null) return true;
     if (pick == ChatModel.defaultAlias) {
       return modelId != ChatModel.defaultAlias;
     }
-    return InfoChip._family(modelId) == pick;
+    if (ChatModel.known(pick) != null) return _family(modelId) == pick;
+    // A value of the list: an id, or a name with a window.
+    final row = catalog.of(pick);
+    return row == null || !pick.endsWith(']') && row.resolvedModel == modelId;
   }
 
-  /// The model's name to show: the reported one, else the pick's own label.
-  String? get shownName =>
-      _ofPick ? modelName : ChatModel.shortName(modelAlias);
+  static String? _family(String? id) {
+    final m = RegExp(r'^claude-([a-z]+)-').firstMatch(id ?? '');
+    return ChatModel.known(m?.group(1));
+  }
+
+  /// The model's name to show: the reported one, else the pick's own.
+  String? get shownName => _ofPick
+      ? modelName
+      : catalog.of(modelAlias)?.name ?? ChatModel.shortName(modelAlias);
 
   /// The reported id, left out while it is another model's than the pick.
   String? get shownId => _ofPick ? modelId : null;
-
-  /// Said only where Claude reported that window for the model picked.
-  bool get millionContext => _ofPick && (contextWindow ?? 0) >= 1000000;
 
   /// 0 to 1, or more, null when the window or the count is not known.
   double? get fraction {
@@ -312,38 +331,6 @@ Future<T?> showComposerMenu<T>(
       TuiMenuList<T>(entries: entries, footer: footer, onPick: close),
 );
 
-/// The model chip's one menu: the models, then the efforts. Gives back what
-/// was picked, `effort` saying which of the two lists it is from, or null when
-/// closed with nothing picked. [efforts] false leaves the efforts out.
-Future<(bool effort, String value)?> showModelEffortMenu(
-  BuildContext context, {
-  required BuildContext anchor,
-  required ComposerInfo info,
-  bool efforts = true,
-  String? footer,
-  bool flip = false,
-}) => showComposerMenu<(bool effort, String value)>(
-  context,
-  anchor: anchor,
-  width: 264,
-  flip: flip,
-  footer: footer,
-  entries: [
-    const TuiMenuHeader('Model'),
-    ...InfoChip._agentModels(info, (alias) => (false, alias)),
-    if (efforts) ...[
-      const TuiMenuDivider(),
-      const TuiMenuHeader('Effort'),
-      ...InfoChip._efforts(
-        info,
-        (level) => (true, level),
-        withDefault: true,
-        key: 'effort',
-      ),
-    ],
-  ],
-);
-
 /// The icon of a mode.
 IconData modeIcon(ChatPermission mode) => switch (mode) {
   ChatPermission.manual => Icons.shield_outlined,
@@ -496,6 +483,7 @@ class InfoChip extends StatelessWidget {
     required this.info,
     this.onPickModel,
     this.onPickEffort,
+    this.onUltracode,
     this.onCompact,
     this.onOpen,
     this.part,
@@ -514,6 +502,7 @@ class InfoChip extends StatelessWidget {
   final ComposerInfo Function() info;
   final ValueChanged<String>? onPickModel;
   final ValueChanged<String?>? onPickEffort;
+  final ValueChanged<bool>? onUltracode;
   final VoidCallback? onCompact;
 
   /// Called when the details open: a caller refreshes what it can then.
@@ -572,7 +561,7 @@ class InfoChip extends StatelessWidget {
         chevron: canPick,
         onTap: canPick
             ? (anchor) async {
-                await _pickModelAndEffort(context, anchor);
+                await _pickModel(context, anchor);
                 _refocus(box);
               }
             : null,
@@ -721,12 +710,8 @@ class InfoChip extends StatelessWidget {
     switch (action) {
       case 'compact':
         onCompact?.call();
-      case 'model' || 'effort' when part != null:
-        await _pickModelAndEffort(context, anchor);
-      case 'model':
+      case 'model' || 'effort':
         await _pickModel(context, anchor);
-      case 'effort':
-        await _pickEffort(context, anchor);
     }
     _refocus(box);
   }
@@ -748,179 +733,22 @@ class InfoChip extends StatelessWidget {
     ].join('\n');
   }
 
-  /// Agent mode's one menu: the models, then the efforts.
-  Future<void> _pickModelAndEffort(
-    BuildContext context,
-    BuildContext anchor,
-  ) async {
-    final i = info();
-    final picked = await showModelEffortMenu(
+  /// The model and effort menu.
+  Future<void> _pickModel(BuildContext context, BuildContext anchor) async {
+    final picked = await showModelMenu(
       context,
       anchor: anchor,
-      info: i,
-      efforts: i.canPickEffort && onPickEffort != null,
-      footer: 'Applies to the next message · /model',
+      listenable: listenable,
+      info: info,
+      efforts: onPickEffort != null,
+      onUltracode: onUltracode,
     );
     if (picked == null) return;
-    final (effort, value) = picked;
-    (effort ? onPickEffort : onPickModel)?.call(value);
-  }
-
-  /// Agent mode's models, with Default: no model of this app's choosing.
-  static List<TuiMenuItem<T>> _agentModels<T>(
-    ComposerInfo i,
-    T Function(String alias) value,
-  ) {
-    const lines = {
-      ChatModel.defaultAlias: 'What your account uses',
-      'opus': 'Deep work',
-      'sonnet': 'Everyday coding',
-      'fable': 'Hardest problems',
-      'haiku': 'Quick answers',
-    };
-    final current = _currentModel(i);
-    return [
-      for (final m in ChatModel.choices)
-        _model(
-          i,
-          m.alias,
-          value(m.alias),
-          // The version is known only for the model in use.
-          m.alias == current &&
-                  m.alias != ChatModel.defaultAlias &&
-                  i.shownName != null
-              ? i.shownName!
-              : m.label,
-          lines[m.alias]!,
-          current,
-        ),
-    ];
-  }
-
-  static TuiMenuItem<T> _model<T>(
-    ComposerInfo i,
-    String alias,
-    T value,
-    String label,
-    String line,
-    String? current,
-  ) => TuiMenuItem(
-    key: ValueKey('choice-$alias'),
-    value: value,
-    label: label,
-    line: line,
-    leading: const Icon(Icons.auto_awesome),
-    checked: alias == current,
-    badge: alias == current && i.millionContext ? '1M context' : null,
-  );
-
-  static String? _currentModel(ComposerInfo i) =>
-      ChatModel.known(i.modelAlias) ??
-      ChatModel.known(i.modelId) ??
-      _family(i.modelId) ??
-      ChatModel.known(i.modelName?.split(' ').first.toLowerCase());
-
-  Future<void> _pickModel(BuildContext context, BuildContext anchor) async {
-    final i = info();
-    // Where the picker puts the model's version, only the one in use is
-    // known; the others show the alias's own name.
-    const order = [
-      ('opus', 'Most capable; best for hard, long work'),
-      ('sonnet', 'Fast and strong for everyday coding'),
-      ('haiku', 'Fastest and cheapest; quick edits'),
-      ('fable', 'Newest family member'),
-    ];
-    final current = _currentModel(i);
-    final picked = await showComposerMenu<String>(
-      context,
-      anchor: anchor,
-      footer: 'Applies to the next message · /model',
-      entries: [
-        const TuiMenuHeader('Model'),
-        for (final (alias, line) in order)
-          _model(
-            i,
-            alias,
-            alias,
-            alias == current && i.shownName != null
-                ? i.shownName!
-                : ChatModel.choices.firstWhere((m) => m.alias == alias).label,
-            line,
-            current,
-          ),
-      ],
-    );
-    if (picked != null) onPickModel?.call(picked);
-  }
-
-  static String? _family(String? id) {
-    final m = RegExp(r'^claude-([a-z]+)-').firstMatch(id ?? '');
-    return ChatModel.known(m?.group(1));
-  }
-
-  Future<void> _pickEffort(BuildContext context, BuildContext anchor) async {
-    final picked = await showComposerMenu<String>(
-      context,
-      anchor: anchor,
-      width: 264,
-      footer: 'Applies to the next message · /effort',
-      entries: [
-        const TuiMenuHeader('Effort'),
-        ..._efforts(info(), (level) => level, withDefault: part != null),
-      ],
-    );
-    if (picked != null) onPickEffort?.call(picked);
-  }
-
-  /// [withDefault] is Agent mode's: a Default row, which takes a pick back,
-  /// and the levels capitalised. What a level costs is said on hover.
-  static List<TuiMenuItem<T>> _efforts<T>(
-    ComposerInfo i,
-    T Function(String level) value, {
-    bool withDefault = false,
-    String key = 'choice',
-  }) {
-    const lines = {
-      'low': 'Quick answers',
-      'medium': 'Default balance',
-      'high': 'Thinks longer · slower · more tokens',
-      'xhigh': 'Thinks much longer · slower · more tokens',
-      'max': 'Deepest thinking · slowest · most tokens',
-    };
-    TuiMenuItem<T> row(
-      String id,
-      String level,
-      String label,
-      String line,
-      bool checked,
-    ) => TuiMenuItem(
-      key: ValueKey('$key-$id'),
-      value: value(level),
-      label: label,
-      tooltip: line,
-      leading: const Icon(Icons.bolt),
-      checked: checked,
-    );
-    return [
-      if (withDefault)
-        row(
-          'default',
-          ChatEffort.defaultLabel,
-          ChatEffort.defaultLabel,
-          "The model's own",
-          i.effort == null,
-        ),
-      for (final level in ChatEffort.levels)
-        row(
-          level,
-          level,
-          withDefault
-              ? '${level[0].toUpperCase()}${level.substring(1)}'
-              : level,
-          lines[level]!,
-          i.effort == level,
-        ),
-    ];
+    if (picked.effort) {
+      onPickEffort?.call(picked.value);
+    } else {
+      onPickModel?.call(picked.value!);
+    }
   }
 }
 
