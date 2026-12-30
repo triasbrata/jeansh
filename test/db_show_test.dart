@@ -92,7 +92,12 @@ Future<void> _page(
           db: DbConnection(id: 'd', kind: kind, hostId: 'h', port: 1),
           title: 'd',
           show: show,
-          open: (db, {required confirmHostKey, required onSignIn}) => session,
+          open: (
+            db, {
+            required confirmHostKey,
+            required onSignIn,
+            required askSecret,
+          }) => session,
         ),
       ),
     ),

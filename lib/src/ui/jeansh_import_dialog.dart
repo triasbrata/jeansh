@@ -265,8 +265,8 @@ String jeanshSummary(ImportResult result) {
       '${result.filesElsewhere} databases are files on the other Mac, so they '
           'stay there.',
     if (ask.isNotEmpty)
-      'No passwords or keys come over. Enter them again for $ask: edit each '
-          'before you connect.',
+      'No passwords or keys come over for $ask. Each asks for its own on '
+          'its first connect.',
     'Agents and workspaces live on each machine, so they show up with it.',
   ].join('\n\n');
 }

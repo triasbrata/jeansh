@@ -122,7 +122,12 @@ void main() {
             sessions: sessions,
             onOpenHost: (_) async {},
             openDatabase:
-                (db, {required confirmHostKey, required onSignIn}) async {
+                (
+                  db, {
+                  required confirmHostKey,
+                  required onSignIn,
+                  required askSecret,
+                }) async {
                   opens++;
                   return session;
                 },

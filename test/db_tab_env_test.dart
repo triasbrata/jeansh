@@ -32,8 +32,12 @@ void main() {
           secrets: _NoSecrets(),
           sessions: manager,
           onOpenHost: (_) async {},
-          openDatabase: (db, {required confirmHostKey, required onSignIn}) =>
-              Future.error(StateError('no database here')),
+          openDatabase: (
+            db, {
+            required confirmHostKey,
+            required onSignIn,
+            required askSecret,
+          }) => Future.error(StateError('no database here')),
         ),
       ),
     );

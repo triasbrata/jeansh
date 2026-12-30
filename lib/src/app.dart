@@ -651,6 +651,12 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       transportFor: _agentTransport,
       ensure: widget.agentEnsure,
     ),
+    connectQuietly: homeConnectQuiet(
+      () => _window.sessions,
+      _secrets,
+      transportFor: _agentTransport,
+      ensure: widget.agentEnsure,
+    ),
     // Named for the sidebar, not for a tab.
     machine: (id) {
       if (!isDesktop) return null;

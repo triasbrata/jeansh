@@ -388,6 +388,13 @@ class _Guarded implements SyncPrefs {
   }
 }
 
+/// Whether database [db] can ever ask for a password: a SQLite one is a file,
+/// and MongoDB with no user does not sign in. Any other may need none too,
+/// which only its server can say.
+bool _signsIn(SyncValues db) =>
+    db['kind'] != DbKind.sqlite.name &&
+    !(db['kind'] == DbKind.mongo.name && (db['user'] ?? '') == '');
+
 /// Machines settings sync saw deleted: an import brings such a one back.
 Set<String> _deletedMachines(SyncPrefs here) {
   try {
@@ -649,7 +656,7 @@ Future<ImportResult> importJeansh(
       .where((m) => m['authMethod'] != SshAuthMethod.tailscale.name)
       .length;
   result.askDatabases = add[ImportKind.databases]!.values
-      .where((db) => db['kind'] != DbKind.sqlite.name)
+      .where(_signsIn)
       .length;
   final deleted = _deletedMachines(here);
   result.back = add[ImportKind.machines]!.keys.where(deleted.contains).length;

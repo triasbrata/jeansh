@@ -1270,11 +1270,17 @@ class _TabsShellState extends State<TabsShell> {
     final key = _pageKeys.putIfAbsent(_dbIdOf(tab), GlobalKey.new);
     final open =
         widget.openDatabase ??
-        (db, {required confirmHostKey, required onSignIn}) => DbSession.open(
+        (
+          db, {
+          required confirmHostKey,
+          required onSignIn,
+          required askSecret,
+        }) => DbSession.open(
           db,
           secrets: widget.secrets,
           confirmHostKey: confirmHostKey,
           onSignIn: onSignIn,
+          askSecret: askSecret,
         );
     return switch (tab.view) {
       null => DbBrowserPage(
@@ -1283,6 +1289,7 @@ class _TabsShellState extends State<TabsShell> {
         title: tab.title,
         open: open,
         show: tab.show,
+        quiet: tab.restored,
       ),
       TableTabView() => DbTablePage(
         key: key,
@@ -1412,6 +1419,9 @@ class _TabsShellState extends State<TabsShell> {
               tab.session,
               secrets: widget.secrets,
               inTab: (url) => widget.sessions.openWeb(tab.session.id, url),
+              // Nobody pressed anything: a password not saved is asked for
+              // by the tab's own button.
+              ask: false,
             ),
           );
         });

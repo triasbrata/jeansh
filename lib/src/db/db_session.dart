@@ -14,6 +14,7 @@ import '../models/host_profile.dart';
 import '../platform.dart';
 import '../session/isolate_transport.dart';
 import '../session/local_transport.dart' show LocalTransport, localHost;
+import '../session/secret_ask.dart';
 import '../session/session_manager.dart' show LiveSession;
 import '../session/terminal_session.dart';
 import '../sync/moved_gate.dart';
@@ -588,6 +589,18 @@ String _pgCondition(int row, PgFilter filter) {
 /// `view`, `timeseries`), or what Redis's TYPE says (`hash`, `zset`).
 typedef DbObject = ({String name, String type});
 
+/// What was typed for a session's connect, until [keepSecrets] saves it.
+final _unsaved = Expando<TypedSecrets>();
+
+/// Saves what was typed to open [session], once: for whoever takes it, so
+/// that a connect given up saves nothing. Null, or the sentence to say when
+/// it could not be saved.
+Future<String?> keepSecrets(DbSession session) async {
+  final typed = _unsaved[session];
+  _unsaved[session] = null;
+  return typed?.save();
+}
+
 /// An open database, and the SSH connection it goes through: what the
 /// database browser lists, and runs what the user types on.
 abstract class DbSession {
@@ -653,6 +666,11 @@ abstract class DbSession {
   /// the database, and the database's sign-in. One with no host is dialled
   /// from here, with no SSH. [onSignIn] hears of a Tailscale check to
   /// finish. [transport] is a test's.
+  ///
+  /// [askSecret] asks for a password or a key that is not saved, the host's
+  /// or the database's own; left out, for a connect nobody opened, such a
+  /// connect fails saying what it needs. What is typed is saved by
+  /// [keepSecrets], once whoever opened it has taken the session.
   static Future<DbSession> open(
     DbConnection db, {
     required SecretStore secrets,
@@ -660,6 +678,32 @@ abstract class DbSession {
     void Function(Uri url)? onSignIn,
     SessionTransport? transport,
     bool? readOnly,
+    AskSecret? askSecret,
+  }) async {
+    final typed = TypedSecrets(secrets);
+    final session = await _open(
+      db,
+      secrets: secrets,
+      typed: typed,
+      confirmHostKey: confirmHostKey,
+      onSignIn: onSignIn,
+      transport: transport,
+      readOnly: readOnly,
+      askSecret: askSecret,
+    );
+    _unsaved[session] = typed;
+    return session;
+  }
+
+  static Future<DbSession> _open(
+    DbConnection db, {
+    required SecretStore secrets,
+    required TypedSecrets typed,
+    Future<bool> Function(HostKeyCheck check)? confirmHostKey,
+    void Function(Uri url)? onSignIn,
+    SessionTransport? transport,
+    bool? readOnly,
+    AskSecret? askSecret,
   }) async {
     // Before the machine is connected to or the password read.
     try {
@@ -668,32 +712,55 @@ abstract class DbSession {
       throw DbException(error.message);
     }
     if (db.direct) {
-      return _openDirect(db, secrets: secrets, readOnly: readOnly);
+      return _openDirect(
+        db,
+        secrets: typed,
+        readOnly: readOnly,
+        askSecret: askSecret,
+      );
     }
-    final host = (await HostRepository(
-      secrets,
-    ).load()).where((host) => host.id == db.hostId).firstOrNull;
+    Future<List<HostProfile>> hosts() => HostRepository(secrets).load();
+    Future<HostProfile?> saved() async =>
+        (await hosts()).where((host) => host.id == db.hostId).firstOrNull;
+    var host = await saved();
     if (host == null) {
       throw const DbException(
         'Its host was deleted. Edit it and pick another.',
       );
     }
-    final ssh =
-        await (transport ??
-                IsolateTransport(
-                  confirmHostKey: confirmHostKey,
-                  onAuthBanner: (banner) {
-                    final url = LiveSession.extractAuthUrl(banner);
-                    if (url != null) onSignIn?.call(url);
-                  },
-                ))
-            .connect(
-              host: host,
-              secrets: secrets,
-              columns: 80,
-              rows: 24,
-              shell: false,
-            );
+    final through =
+        transport ??
+        IsolateTransport(
+          confirmHostKey: confirmHostKey,
+          onAuthBanner: (banner) {
+            final url = LiveSession.extractAuthUrl(banner);
+            if (url != null) onSignIn?.call(url);
+          },
+        );
+    final TerminalSession ssh;
+    try {
+      ssh = await connectAsking(
+        typed,
+        askSecret,
+        placeNow: (id) async => placeOfChain(id, await hosts()),
+        () async {
+          // As it is now: one edited under a question is asked about again.
+          host = await saved() ?? host;
+          return through.connect(
+            host: host!,
+            secrets: typed,
+            columns: 80,
+            rows: 24,
+            shell: false,
+          );
+        },
+      );
+    } on SecretException catch (error) {
+      final kind = error.kind;
+      throw kind == null
+          ? DbException(error.message)
+          : DbNeedsSecret(error.message, kind.action);
+    }
     try {
       if (db.kind == DbKind.sqlite) {
         if (ssh is! ChannelCapable) {
@@ -708,22 +775,17 @@ abstract class DbSession {
       if (ssh is! ForwardCapable) {
         throw const DbException('This connection cannot forward.');
       }
-      final Tunnel tunnel;
-      try {
-        tunnel = await (ssh as ForwardCapable).forward(db.address, db.port);
-      } on SshSessionException catch (error) {
-        throw DbException(
-          '${host.displayName} cannot reach ${db.address}:${db.port}: '
-          '${error.message}',
-        );
-      }
-      final password = await secrets.read(DbConnection.passwordKey(db.id));
-      return (await over(
-        tunnel,
-        db,
-        password ?? '',
-        redial: () => (ssh as ForwardCapable).forward(db.address, db.port),
-      )).._ssh = ssh;
+      final machine = host!.displayName;
+      return (await _signIn(db, typed, askSecret, through: machine, () async {
+        try {
+          return await (ssh as ForwardCapable).forward(db.address, db.port);
+        } on SshSessionException catch (error) {
+          throw DbException(
+            '$machine cannot reach ${db.address}:${db.port}: '
+            '${error.message}',
+          );
+        }
+      })).._ssh = ssh;
     } catch (_) {
       await ssh.dispose();
       rethrow;
@@ -735,8 +797,9 @@ abstract class DbSession {
   /// commands.
   static Future<DbSession> _openDirect(
     DbConnection db, {
-    required SecretStore secrets,
+    required TypedSecrets secrets,
     bool? readOnly,
+    AskSecret? askSecret,
   }) async {
     if (db.kind == DbKind.sqlite) {
       final local = await LocalTransport().connect(
@@ -758,15 +821,46 @@ abstract class DbSession {
         rethrow;
       }
     }
-    final password = await secrets.read(DbConnection.passwordKey(db.id));
-    Future<Tunnel> dial() => _dial(db.address, db.port);
-    final tunnel = await dial();
-    try {
-      return await over(tunnel, db, password ?? '', redial: dial);
-    } catch (_) {
-      // What refused it may not have let the socket go.
-      unawaited(tunnel.input.close().then<void>((_) {}, onError: (_) {}));
-      rethrow;
+    return _signIn(db, secrets, askSecret, () => _dial(db.address, db.port));
+  }
+
+  /// [over] a tunnel [dial] opens, asking for the password where the server
+  /// refuses for want of one: a database that needs none is never asked
+  /// about. A saved password that is refused is the server's to say.
+  static Future<DbSession> _signIn(
+    DbConnection db,
+    TypedSecrets secrets,
+    AskSecret? ask,
+    Future<Tunnel> Function() dial, {
+    String through = '',
+  }) async {
+    while (true) {
+      final password = await secrets.read(DbConnection.passwordKey(db.id));
+      final tunnel = await dial();
+      try {
+        return await over(tunnel, db, password ?? '', redial: dial);
+      } catch (error) {
+        // What refused it may not have let the socket go.
+        unawaited(tunnel.input.close().then<void>((_) {}, onError: (_) {}));
+        if (error is! DbSignInException) rethrow;
+        final question = await secrets.databaseQuestion(db, through: through);
+        if (question == null) rethrow;
+        final SecretAnswer? answer;
+        try {
+          answer = ask == null
+              ? null
+              : await askForSecret(secrets, question, ask);
+        } on SshSessionException catch (refused) {
+          throw DbException(refused.message);
+        }
+        if (answer == null) {
+          throw DbNeedsSecret(
+            SecretKind.databasePassword.needs,
+            SecretKind.databasePassword.action,
+          );
+        }
+        secrets.put(question, answer);
+      }
     }
   }
 
@@ -894,14 +988,35 @@ abstract class DbSession {
         database,
       ),
       DbKind.redis => _RedisSession(
-        await RedisClient.connect(
-          tunnel,
-          user: user,
-          password: password,
-          db: int.tryParse(database) ?? 0,
-        ),
+        await _redis(tunnel, user, password, int.tryParse(database) ?? 0),
       ),
     };
+  }
+
+  /// A Redis that wants a password, given none, says so only at a command.
+  static Future<RedisClient> _redis(
+    Tunnel tunnel,
+    String user,
+    String password,
+    int db,
+  ) async {
+    final client = await RedisClient.connect(
+      tunnel,
+      user: user,
+      password: password,
+      db: db,
+    );
+    if (password.isNotEmpty) return client;
+    try {
+      await client.command(['PING']);
+    } on DbException catch (error) {
+      // Anything else, as a user not allowed to PING, is not about this.
+      if (error.message.startsWith('NOAUTH')) {
+        await client.close();
+        throw DbSignInException(error.message);
+      }
+    }
+    return client;
   }
 }
 

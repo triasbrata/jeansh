@@ -39,6 +39,14 @@ class RedisClient {
       }
       if (db != 0) await client.command(['SELECT', '$db']);
       return client;
+    } on DbException catch (error) {
+      await client.close();
+      if (RegExp(
+        r'^(NOAUTH|WRONGPASS|ERR invalid password)',
+      ).hasMatch(error.message)) {
+        throw DbSignInException(error.message);
+      }
+      rethrow;
     } catch (_) {
       await client.close();
       rethrow;

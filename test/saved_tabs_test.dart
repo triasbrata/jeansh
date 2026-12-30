@@ -479,7 +479,7 @@ void main() {
           secrets: InMemorySecretStore(),
           sessions: manager,
           onOpenHost: (_) async {},
-          openDatabase: (db, {required confirmHostKey, required onSignIn}) async {
+          openDatabase: (db, {required confirmHostKey, required onSignIn, required askSecret}) async {
             opens++;
             return _Db();
           },

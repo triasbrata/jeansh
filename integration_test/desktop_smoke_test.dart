@@ -14076,8 +14076,9 @@ touch '${done.path}'
   // flutter_secure_storage_linux keeps every key in one secret, a JSON map under
   // the attribute account=<application id>.secureStorage. A 2x2 through the real
   // host editor: a password typed is in the map under sshbox.password.<id>,
-  // and the host saved with none adds no such key (negative). Mutation: a
-  // store that never writes the password fails the first.
+  // and the host saved with none adds no such key (negative): its connect asks
+  // for the password (#1253), and Cancel leaves the host to be saved without
+  // one. Mutation: a store that never writes the password fails the first.
   _test(
     'a saved host\'s password is in the desktop\'s Secret Service, and a host '
     'saved with none adds no entry',
@@ -14102,7 +14103,8 @@ touch '${done.path}'
 
       Future<void> saveHost(String label, {String password = ''}) async {
         // Nothing listens on port 1: the connect fails, and the host is kept
-        // without it.
+        // without it. With no password it is not tried at all: the connect
+        // asks for one first, and Cancel there fails it.
         await _addHostEditor(
           tester,
           label: label,
@@ -14110,6 +14112,15 @@ touch '${done.path}'
           password: password,
         );
         await tester.tap(_label('Add & connect'));
+        if (password.isEmpty) {
+          await _until(
+            tester,
+            () => _label('Password for $label').evaluate().isNotEmpty,
+            'the question for the password of the new host',
+          );
+          await tester.pump(const Duration(milliseconds: 600));
+          await tester.tap(_label('Cancel'));
+        }
         await _until(
           tester,
           () => _label('Save without connecting').evaluate().isNotEmpty,

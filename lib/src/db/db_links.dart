@@ -37,6 +37,9 @@ class DbLink {
   /// after one of them lets its session go.
   int _attempt = 0;
   VoidCallback? _unwatch;
+
+  /// Completed when the connect under way is let go.
+  Completer<void>? _letGo;
 }
 
 /// One connection to each saved database that a window uses, shared by the
@@ -47,6 +50,10 @@ class DbLinks extends ChangeNotifier {
   /// The connection of the database [id], off until [connect].
   DbLink of(String id) => _links[id] ??= DbLink._();
 
+  /// Done once the connect of [id] now under way is given up: what it has on
+  /// screen, as a question for a password, goes then. Null with none.
+  Future<void>? letGo(String id) => _links[id]?._letGo?.future;
+
   /// Connects the database [id] through [dial]; nothing to do while it is up
   /// or on its way.
   Future<void> connect(String id, DbDial dial) async {
@@ -56,6 +63,7 @@ class DbLinks extends ChangeNotifier {
       return;
     }
     final attempt = ++link._attempt;
+    link._letGo = Completer<void>();
     link
       .._state = DbLinkState.connecting
       .._error = null
@@ -107,6 +115,8 @@ class DbLinks extends ChangeNotifier {
 
   void _drop(DbLink link) {
     link._attempt++;
+    link._letGo?.complete();
+    link._letGo = null;
     link._unwatch?.call();
     link._unwatch = null;
     final session = link._session;
