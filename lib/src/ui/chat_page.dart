@@ -3162,6 +3162,7 @@ class _Bubble extends StatelessWidget {
         text: said.text,
         onTapLink: onTapLink,
         ink: TuiChatBubble.bubbleTextStyle(context),
+        typed: true,
       ),
     ),
   );
@@ -3218,9 +3219,19 @@ class _Answer extends StatelessWidget {
 /// answered alike: the renderer the Markdown preview uses, its code blocks
 /// with their copy buttons, and every link through the same [onTapLink].
 class _ChatMarkdown extends StatefulWidget {
-  const _ChatMarkdown({required this.text, required this.onTapLink, this.ink});
+  const _ChatMarkdown({
+    required this.text,
+    required this.onTapLink,
+    this.ink,
+    this.typed = false,
+  });
 
   final String text;
+
+  /// The user's own words, drawn as they were typed: each line break is one,
+  /// and a quote ends at the first line without its `>`. An answer keeps
+  /// Markdown's rules.
+  final bool typed;
 
   /// Without it the package draws a link and does nothing when it is tapped.
   final MarkdownTapLinkCallback onTapLink;
@@ -3280,6 +3291,8 @@ class _ChatMarkdownState extends State<_ChatMarkdown> {
         // A ```mermaid fence is a diagram, as in the Markdown preview,
         // once it has closed.
         data: holdOpenMermaid(text),
+        softLineBreak: widget.typed,
+        blockSyntaxes: widget.typed ? const [TypedQuoteSyntax()] : null,
         onTapLink: onTapLink,
         builders: chatMarkdownBuilders,
         // A message is text, and any picture in it lives on a server we do
