@@ -12,7 +12,7 @@ import 'ctrl_click.dart' show hyperlinkIn, selectedText;
 import 'mermaid_view.dart'
     show canShowMermaid, mermaidSource, showMermaidDialog;
 import 'toast.dart';
-import 'tui.dart' show TermulFonts, TermulThemeData;
+import 'tui.dart' show TermulButtons, TermulFonts, TermulThemeData;
 import '../telemetry/tap_log.dart';
 
 /// Applications that request DECCKM (vim, less, many TUIs) expect the SS3
@@ -819,7 +819,12 @@ class KeyButton extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 2),
       child: Material(
         color: bg,
-        shape: Border.all(color: p.border),
+        // As the design's extra keys, and as the icon keys beside them.
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: TermulButtons.radius,
+          side: BorderSide(color: p.border),
+        ),
         child: InkWell(
           onTap: () {
             logTap(context, logName, 'key');
@@ -914,8 +919,9 @@ class _IconKey extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // termul's terminal header buttons: an accent icon in a hairline square.
+    // termul's terminal header buttons: an accent icon in a hairline.
     final p = TermulThemeData.of(context).palette;
+    final size = compact ? const Size(30, 24) : const Size(38, 38);
 
     return Padding(
       // Level with the keys: the bar's height less the keys' 5 above and
@@ -926,16 +932,18 @@ class _IconKey extends StatelessWidget {
       ),
       child: IconButtonTheme(
         data: IconButtonThemeData(
+          // A key's face and size; the shape stays the theme's.
           style: IconButton.styleFrom(
             foregroundColor: p.accent,
             backgroundColor: Colors.transparent,
             // Greyed out rather than gone: still a key, just not one to press.
             disabledForegroundColor: p.dim,
             iconSize: compact ? 15 : 16,
-            minimumSize: compact ? const Size(30, 24) : const Size(38, 38),
+            minimumSize: size,
+            fixedSize: size,
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            shape: RoundedRectangleBorder(side: BorderSide(color: p.border)),
-          ),
+            side: BorderSide(color: p.border),
+          ).merge(Theme.of(context).iconButtonTheme.style),
         ),
         child: child,
       ),

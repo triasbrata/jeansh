@@ -89,7 +89,7 @@ class TuiCheckbox extends StatelessWidget {
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: fill,
-              borderRadius: BorderRadius.circular(4),
+              borderRadius: TermulInputs.checkRadius,
               border: Border.all(
                 color: hovered && enabled ? p.accent : border,
                 width: 1.5,
