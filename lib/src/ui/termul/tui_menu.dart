@@ -610,7 +610,12 @@ class TuiMenuRow extends StatelessWidget {
                               ],
                             ),
                           )
-                        else if (badge case final badge?)
+                        // A warning, a badge with a tone or an icon, drops under
+                        // the words where both do not fit; a plain one keeps its
+                        // place and the words wrap beside it.
+                        else if (badge case final badge?
+                            when badgeIcon != null ||
+                                badgeTone != TuiTextTone.muted)
                           Wrap(
                             spacing: 8,
                             runSpacing: 2,
@@ -636,6 +641,10 @@ class TuiMenuRow extends StatelessWidget {
                                 Flexible(
                                   child: words(hint, TermulInputs.note(p)),
                                 ),
+                              ],
+                              if (badge case final badge?) ...[
+                                const SizedBox(width: 8),
+                                TuiBadge(label: badge),
                               ],
                             ],
                           ),
