@@ -67,7 +67,8 @@
 // and the socket go when claude exits.
 //
 // FAKE_CLAUDE_STATE (a folder) holds <session>.txt (memory),
-// responses.log (every control_response received, one JSON per line) and
+// responses.log (every control_response received, one JSON per line),
+// said.log (each user message's words, one JSON string per line) and
 // rules.log (each allow rule added, "<destination> <Tool(content)>", and each
 // Bash command that ran, "ran <cmd>") and unknown.log (every line of another type).
 package main
@@ -573,6 +574,12 @@ func main() {
 					text, _ := m.Message.Content.(string)
 					if blocks, isList := m.Message.Content.([]any); isList {
 						text = blocksText(blocks)
+					}
+					if state != "" {
+						said, _ := json.Marshal(text)
+						f, _ := os.OpenFile(state+"/said.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+						f.Write(append(said, '\n'))
+						f.Close()
 					}
 					if text == "HOOKASK" {
 						// An ask of the host that is no permission's: an

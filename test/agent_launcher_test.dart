@@ -35,6 +35,7 @@ import 'package:sshbox/src/ui/agent/agent_shell.dart';
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart'
     show agentPickFilesOverride;
 import 'package:sshbox/src/ui/composer_chips.dart' show ContextGauge;
+import 'package:sshbox/src/ui/markdown_input.dart';
 import 'package:sshbox/src/ui/termul/tui_on_colour.dart';
 import 'package:sshbox/src/ui/tui.dart';
 
@@ -42,6 +43,7 @@ import 'fake_agent_host.dart';
 import 'fake_drop.dart';
 import 'fake_file_picker.dart';
 import 'support/pointer.dart';
+import 'support/seen_text.dart';
 
 const _projects = [
   AgentProject(id: 'dev', name: 'dev', path: '/srv/dev'),
@@ -445,6 +447,34 @@ void main() {
       await searched(tester);
       expect(composer, findsNothing);
     });
+
+    testWidgets('on a desktop the composer draws Markdown and hides the '
+        'markers of the lines away from the caret, the search field apart', (
+      tester,
+    ) async {
+      await open(tester);
+      final field = find.byType(EditableText);
+      // A search is drawn as typed; looked at before it has answered, with
+      // nothing, which would open the composer.
+      await tester.enterText(_key('launcher-field'), '**zeb**');
+      await tester.pump();
+      tester.state<EditableTextState>(field).renderEditable.text!.visitChildren(
+        (span) {
+          expect(span.style?.fontWeight, isNot(FontWeight.bold));
+          return true;
+        },
+      );
+      expect(find.byType(QuoteBars), findsNothing);
+
+      const typed = '> **quoted** words\nanswer';
+      await type(tester, typed);
+      await searched(tester);
+      expect(find.byType(QuoteBars), findsOneWidget);
+      expect(seenText(tester, field), 'quoted words\nanswer');
+      await key(tester, LogicalKeyboardKey.enter);
+      expect((got! as LaunchNew).text, typed);
+      await searched(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('Enter in the composer sends what is written, Shift+Enter is '
         'a new line, and nothing written sends nothing', (tester) async {

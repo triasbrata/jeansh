@@ -432,20 +432,26 @@ void main() {
   });
 
   group('what agents may do with a database', () {
-    Map<String, Object> values(Map<String, Object?> extra) => {
-      'flutter.$_hosts': jsonEncode([machine('box')]),
-      'flutter.$_databases': jsonEncode([
-        {...database('shop', 'box'), ...extra},
-      ]),
-    };
+    Map<String, Object> values(
+      Map<String, Object?> extra, {
+      bool noHost = false,
+    }) {
+      final db = {...database('shop', 'box'), ...extra};
+      if (noHost) db.remove('hostId');
+      return {
+        'flutter.$_hosts': jsonEncode([machine('box')]),
+        'flutter.$_databases': jsonEncode([db]),
+      };
+    }
 
     Future<DbConnection> stored(
       Map<String, Object?> extra,
       bool mac, [
       Map<String, Object> settings = const {},
+      bool noHost = false,
     ]) async {
       addTearDown(() => jeanshSource = const JeanshSource());
-      final bytes = plistBytes({...values(extra), ...settings});
+      final bytes = plistBytes({...values(extra, noHost: noHost), ...settings});
       jeanshSource = FakeJeansh(bytes: bytes);
       final from = mac
           ? (await JeanshSettings.onThisMac())!
@@ -509,6 +515,24 @@ void main() {
           final db = await stored(extra, mac, settings);
 
           expect(db.aiAccess, DbAiAccess.never, reason: '$name, $mac');
+        }
+      }
+    });
+
+    test('with no machine named is this computer, as Jeansh read it', () async {
+      // A file edited by hand can leave the machine out.
+      for (final mac in [true, false]) {
+        for (final (answer, access) in [
+          ('never', DbAiAccess.never),
+          ('ask', DbAiAccess.ask),
+        ]) {
+          final db = await stored({}, mac, {
+            general: answer == 'ask' ? 'never' : 'ask',
+            hosts: byHost({'': answer}),
+          }, true);
+
+          expect(db.hostId, '');
+          expect(db.aiAccess, access, reason: '$answer, $mac');
         }
       }
     });

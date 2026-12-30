@@ -100,29 +100,23 @@ class _AgentWorkingLineState extends State<AgentWorkingLine> {
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: ClipRect(
-              child: AnimatedSwitcher(
-                duration: _still
-                    ? Duration.zero
-                    : const Duration(milliseconds: 300),
-                layoutBuilder: (current, previous) => Stack(
-                  alignment: Alignment.centerLeft,
-                  children: [...previous, ?current],
-                ),
-                // The new one comes from below as the old one leaves upwards.
-                transitionBuilder: (child, animation) => SlideTransition(
-                  position: Tween(
-                    begin: Offset(0, child.key == ValueKey(tokens) ? 1 : -1),
-                    end: Offset.zero,
-                  ).animate(animation),
-                  child: child,
-                ),
-                child: Text(
-                  text,
-                  key: ValueKey(tokens),
-                  style: style,
-                  maxLines: 1,
-                ),
+            child: AnimatedSwitcher(
+              duration: _still
+                  ? Duration.zero
+                  : const Duration(milliseconds: 300),
+              // The old one fades out before the new one fades in, both in
+              // place: there is never a second line, nor half of one.
+              switchInCurve: const Interval(0.5, 1),
+              switchOutCurve: const Interval(0.5, 1),
+              layoutBuilder: (current, previous) => Stack(
+                alignment: Alignment.centerLeft,
+                children: [...previous, ?current],
+              ),
+              child: Text(
+                text,
+                key: ValueKey(tokens),
+                style: style,
+                maxLines: 1,
               ),
             ),
           ),

@@ -662,7 +662,8 @@ void main() {
       lessThan(tester.getRect(strip).center.dx),
     );
 
-    tester.view.physicalSize = const Size(600, 450);
+    // Narrow, with + , the bug button and the panel's button after the tab.
+    tester.view.physicalSize = const Size(700, 450);
     await _settle(tester);
     expect(
       tester.getRect(close).right,
