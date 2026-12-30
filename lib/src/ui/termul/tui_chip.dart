@@ -217,6 +217,70 @@ class _TuiChipState extends State<TuiChip> {
   }
 }
 
+/// A word on a list with its way off it, with a field's corners: a tap takes
+/// it off.
+class TuiRemovableChip extends StatelessWidget {
+  const TuiRemovableChip({
+    super.key,
+    this.tapKey,
+    required this.label,
+    required this.semanticLabel,
+    required this.onRemove,
+    this.minHeight = 28,
+  });
+
+  /// On what takes the tap.
+  final Key? tapKey;
+  final String label;
+
+  /// What a screen reader calls the button.
+  final String semanticLabel;
+  final VoidCallback onRemove;
+
+  /// A finger's height on a phone.
+  final double minHeight;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final radius = TermulInputs.fieldRadius(context);
+    return Semantics(
+      button: true,
+      label: semanticLabel,
+      excludeSemantics: true,
+      onTap: onRemove,
+      child: InkWell(
+        key: tapKey,
+        onTap: onRemove,
+        borderRadius: radius,
+        child: Container(
+          constraints: BoxConstraints(minHeight: minHeight),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            border: Border.all(color: p.border),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                label,
+                style: TextStyle(
+                  fontFamily: TermulFonts.ui,
+                  fontSize: 12,
+                  color: p.text,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Icon(Icons.close, size: 13, color: p.muted),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// A round spot of colour, such as a state's before its word.
 class TuiDot extends StatelessWidget {
   const TuiDot({super.key, required this.color, this.size = 7});
