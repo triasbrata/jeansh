@@ -13,7 +13,6 @@
   "lib/src/ui/agent/db_access_cards.dart": 23,
   "lib/src/ui/agent/db_add_connection.dart": 4,
   "lib/src/ui/agent/db_result_cards.dart": 21,
-  "lib/src/ui/agent/process_view.dart": 1,
   "lib/src/ui/agent/quote_reply.dart": 4,
   "lib/src/ui/agent/restore_card.dart": 6,
   "lib/src/ui/agent/schedules_view.dart": 1,
