@@ -176,6 +176,7 @@ import 'shard_plan.dart';
 import 'shell_finders.dart';
 
 import '../test/fake_dictation.dart';
+import '../test/support/seen_text.dart';
 import '../test/support/test_tmux.dart';
 
 /// Where [_shot] writes, from `--dart-define=JEANSH_SHOTS=folder`; empty, as
@@ -11363,6 +11364,28 @@ touch '${done.path}'
           .position;
       expect(inner.axis, Axis.vertical);
       expect(inner.maxScrollExtent, greaterThan(0));
+    },
+  );
+
+  _test(
+    'agent mode: a quote in the message box hides its > and ** away from the '
+    'caret, and is sent with them',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      const typed = '> **1c.** quoted words\n\nmy answer';
+      await tester.tap(agentInput);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.enterText(agentInput, typed);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(seenText(tester, agentInput), '1c. quoted words\n\nmy answer');
+      await adeSend(tester, typed);
+      await _until(tester, () async {
+        final said = await adeSh('cat $adeState/said.log 2>/dev/null; true');
+        return const LineSplitter()
+            .convert(said)
+            .any((line) => jsonDecode(line) == typed);
+      }, 'the quote as typed in what claude was given');
     },
   );
 

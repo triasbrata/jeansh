@@ -620,4 +620,12 @@ void main() {
       same(MdLive.update(live, next), MdLive.parse(next), 'front matter');
     });
   });
+
+  test('a line of runs that never close is read once, not once for every way '
+      'into each', () {
+    // Read once for every way in, the runs doubled with each one more: a
+    // kilobyte of this in the message box ran out of memory.
+    final hides = MdLive.parse('x*y**z' * 40).hides;
+    expect(hides.length, lessThan(10000));
+  });
 }

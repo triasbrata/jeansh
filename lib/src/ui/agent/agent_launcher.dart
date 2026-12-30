@@ -18,6 +18,7 @@ import '../../chat/claude_models.dart' show hostModelCatalog, lastModelCatalog;
 import '../../chat/slash_commands.dart';
 import '../../files/file_browser.dart';
 import '../../files/transfers.dart';
+import '../../platform.dart';
 import '../../session/duplicate_command.dart' show hasControl;
 import '../../session/terminal_session.dart' show SshSessionException;
 import '../composer_chips.dart'
@@ -30,8 +31,10 @@ import '../composer_chips.dart'
         modeIcon,
         showComposerMenu;
 import '../dictation_ui.dart';
+import '../markdown_input.dart';
 import '../model_menu.dart';
 import '../owned_routes.dart';
+import '../settings_page.dart' show terminalSettings;
 import '../slash_command_menu.dart';
 import '../terminal_paste.dart' show clipboardImage;
 import '../termul/tui_on_colour.dart';
@@ -357,7 +360,17 @@ class AgentLauncher extends StatefulWidget {
 
 class _AgentLauncherState extends State<AgentLauncher>
     with MessageAttach<AgentLauncher> {
-  final _text = TextEditingController();
+  /// The list's filter and, on a desktop drawn as Markdown, the new agent's
+  /// message.
+  final TextEditingController _text = isDesktop
+      ? MarkdownEditingController(
+          mono: '',
+          dim: Colors.grey,
+          accent: Colors.grey,
+          panel: Colors.transparent,
+          hidesMarkers: true,
+        )
+      : TextEditingController();
 
   /// A node for each field: one shared by both kept the focus across the swap,
   /// and the field that came in had no keyboard until it was clicked.
@@ -1433,6 +1446,10 @@ class _AgentLauncherState extends State<AgentLauncher>
 
   @override
   Widget build(BuildContext context) {
+    // A search is not a message: only the composer draws Markdown.
+    if (_text case final MarkdownEditingController markdown) {
+      markdown.plain = !_writing;
+    }
     final p = TermulThemeData.of(context).palette;
     final narrow = MediaQuery.sizeOf(context).width < 600;
     final body = ListenableBuilder(
@@ -1652,6 +1669,12 @@ class _AgentLauncherState extends State<AgentLauncher>
   /// The new agent, before it exists: where it works, then the box.
   Widget _composer(BuildContext context, bool narrow) {
     final p = TermulThemeData.of(context).palette;
+    if (_text case final MarkdownEditingController markdown) {
+      markdown.wear(context, font: terminalSettings.value.fontFamily);
+    }
+    Widget quoted(Widget field) => _text is MarkdownEditingController
+        ? QuoteBars(controller: _text, color: p.dim, child: field)
+        : field;
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): () => _escape(_back),
@@ -1736,26 +1759,29 @@ class _AgentLauncherState extends State<AgentLauncher>
                             skipTraversal: true,
                             onKeyEvent: _onMentionKey,
                             child: attachPaste(
-                              TuiInput(
-                                key: const ValueKey('launcher-field'),
-                                framed: false,
-                                prompt: '',
-                                hint:
-                                    _listeningHint ?? 'Message the new agent…',
-                                controller: _text,
-                                focusNode: _focus,
-                                autofocus: !_covered,
-                                minLines: 2,
-                                maxLines: 8,
-                                // A phone's Return is a new line.
-                                textInputAction: narrow
-                                    ? TextInputAction.newline
-                                    : TextInputAction.send,
-                                // Focused again within the call, the field
-                                // keeps the on-screen keyboard it was to close.
-                                onSubmitted: (_) => _opened?.isActive ?? false
-                                    ? _focus.requestFocus()
-                                    : _send(),
+                              quoted(
+                                TuiInput(
+                                  key: const ValueKey('launcher-field'),
+                                  framed: false,
+                                  prompt: '',
+                                  hint:
+                                      _listeningHint ??
+                                      'Message the new agent…',
+                                  controller: _text,
+                                  focusNode: _focus,
+                                  autofocus: !_covered,
+                                  minLines: 2,
+                                  maxLines: 8,
+                                  // A phone's Return is a new line.
+                                  textInputAction: narrow
+                                      ? TextInputAction.newline
+                                      : TextInputAction.send,
+                                  // Focused again within the call, the field
+                                  // keeps the on-screen keyboard it was to close.
+                                  onSubmitted: (_) => _opened?.isActive ?? false
+                                      ? _focus.requestFocus()
+                                      : _send(),
+                                ),
                               ),
                             ),
                           ),
