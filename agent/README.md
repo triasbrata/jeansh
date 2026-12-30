@@ -288,13 +288,27 @@ relay's own line `{"type":"jeansh_restart","permission_mode":M}`: the relay stor
 logs `settings_changed`, closes Claude as a sleep does and starts it again with
 `--resume` (`restarted`, then `started` with `resumed:true`). It is refused, with
 `rejected` and the reason, while a turn runs or an ask is pending. A sleeping agent just
-takes the mode for its next start; a control request to a sleeping agent is rejected.
+takes the mode for its next start.
 While an agent is `waking`, both `set_permission_mode` and `jeansh_restart` are taken:
 the relay stores the mode, logs `settings_changed`, and the Claude coming up runs with it
 (if its arguments were already built it is closed and started again, `restarted`, before
 it is given any message). Once a queued message has been handed to it, a new mode is
-refused like any other during a turn. `set_model` and `apply_flag_settings` are
-still rejected while waking.
+refused like any other during a turn.
+
+A model, effort or Ultracode picked while the agent sleeps, or wakes and has not been handed
+a queued message, is kept: the relay stores it in meta, logs `settings_changed` and a
+`claude_applied` with what is now to be expected, and wakes nothing. The next Claude is given
+it before any message. Effort and Ultracode go with its start and are then asked for; the
+model is asked with `set_model` only, `--model` carrying the one Claude last had, since
+`--model` takes any name and only `set_model` says no. When Claude refuses, the relay logs
+`rejected` with `The model was not changed: …`, then `settings_changed` back to what it had,
+and answers the message all the same; an Ultracode it accepts and does not put in effect is
+said with `rejected` too. Two picks before the wake: the last counts. A relay from before
+this rejects `set_model` and `apply_flag_settings` while sleeping or waking. A `set_permission_mode`
+to a sleeping agent is rejected.
+
+The last model, effort and Ultracode picked also stand over a stop and a start that resumes
+the same session, whatever `--model` that start names.
 
 What Claude offers and applies. The relay asks each Claude it starts itself, before anything
 else is written to it: `initialize`, then `apply_flag_settings` where Ultracode was on, then
