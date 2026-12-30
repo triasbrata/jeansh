@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 )
@@ -48,6 +49,7 @@ func cmdFiles(args []string) int {
 			}
 		}
 	} else {
+		prune := homePrune(dir, runtime.GOOS)
 		filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return nil
@@ -55,7 +57,7 @@ func cmdFiles(args []string) int {
 			if p == dir {
 				return nil
 			}
-			if d.IsDir() && skipWalk[d.Name()] {
+			if d.IsDir() && (skipWalk[d.Name()] || prune(p)) {
 				return filepath.SkipDir
 			}
 			if !d.IsDir() {
