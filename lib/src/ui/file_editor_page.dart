@@ -19,6 +19,7 @@ import 'editor_wrap.dart';
 import 'file_download.dart';
 import 'key_bar.dart';
 import 'mermaid_view.dart';
+import 'owned_routes.dart';
 import 'save_chord.dart';
 import 'markdown_rich_editor.dart';
 import 'settings_page.dart' show terminalSettings;
@@ -2310,7 +2311,7 @@ Future<void> showPicture(
   // A window has room for a viewer over the page: Esc or a click outside
   // closes it. A phone gets the whole screen.
   if (MediaQuery.sizeOf(context).width >= pictureDialogFrom) {
-    return showDialog<void>(
+    final shown = showDialog<void>(
       context: context,
       builder: (context) {
         final size = MediaQuery.sizeOf(context);
@@ -2352,8 +2353,9 @@ Future<void> showPicture(
         );
       },
     );
+    return ownedRoute(context, shown);
   }
-  return Navigator.of(context).push(
+  final shown = Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (context) => Scaffold(
         appBar: TuiAppBar(
@@ -2369,6 +2371,7 @@ Future<void> showPicture(
       ),
     ),
   );
+  return ownedRoute(context, shown);
 }
 
 /// From this width a picture opens in a dialog over the page, below it on a

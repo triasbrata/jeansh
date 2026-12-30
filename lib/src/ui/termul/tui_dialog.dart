@@ -179,9 +179,12 @@ class TuiDialogFrame extends StatelessWidget {
     this.maxHeight = double.infinity,
     this.padding = TermulCards.dialogPadding,
     this.insetPadding = TermulCards.dialogInset,
+    this.alignment,
     required this.child,
   });
 
+  /// Where in the window; the middle where null.
+  final Alignment? alignment;
   final double maxWidth;
   final double maxHeight;
 
@@ -199,6 +202,7 @@ class TuiDialogFrame extends StatelessWidget {
     elevation: 0,
     shape: const RoundedRectangleBorder(),
     insetPadding: insetPadding,
+    alignment: alignment,
     child: ConstrainedBox(
       constraints: BoxConstraints(maxWidth: maxWidth, maxHeight: maxHeight),
       child: TuiRaised(

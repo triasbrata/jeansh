@@ -40,6 +40,10 @@ mixin MessageAttach<T extends StatefulWidget> on State<T> {
   /// Why nothing can be attached now; null where it can.
   String? get attachBlocked => null;
 
+  /// Whether the host can be reached now: where not, that is why its files
+  /// cannot be.
+  bool get attachConnected => true;
+
   /// What the attach button opens; the system's own picker where null.
   Future<List<({String path, String name})>> Function()? get attachPicker;
 
@@ -266,7 +270,12 @@ mixin MessageAttach<T extends StatefulWidget> on State<T> {
   Future<void> _attachFile(File file, String name, int size) async {
     final files = attachFiles;
     if (files == null) {
-      return refuseAttach('Files cannot be attached to this host.', name: name);
+      return refuseAttach(
+        attachConnected
+            ? 'Files cannot be attached to this host.'
+            : _unreachable,
+        name: name,
+      );
     }
     if (size > confirmUploadBytes) {
       final ok = await showTuiConfirmDialog(
