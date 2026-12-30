@@ -33,6 +33,9 @@ for line in print_.splitlines():
     if m:
         kinds[m[3].strip()] = kinds.get(m[3].strip(), 0) + MB(m[1], m[2])
 
+# The window as it came up, which a smaller screen makes smaller than asked.
+window = re.findall(r"IOSurface.*?\s(\d{3,}x\d{3,})\s.*'FlutterMacOS'", map_)
+
 blocks = []
 for line in map_.splitlines():
     m = re.match(r'(IOSurface|IOAccelerator|owned)(.*?)\s+(?:[0-9a-f]+-[0-9a-f]+|unmapped-unmapped)\s+\[\s*([\d.]+)([KMG])', line)
@@ -61,6 +64,7 @@ rows = [
     ('footprint', total),
     ('peak', peak),
 ]
+print(f'window buffer: {window[0] if window else "none found"} pixels\n')
 print('| | MB |\n|---|---|')
 for name, mb in rows:
     print(f'| {name} | {mb:.0f} |')
@@ -86,7 +90,12 @@ if [ "${1:-}" = --dry-run ]; then
 fi
 
 # Another run's state is not this one's to remove.
-[ ! -e "$STATE" ] || { echo "$STATE exists: tools/conformance/down.sh first" >&2; exit 1; }
+[ ! -e "$STATE" ] || {
+  echo "$STATE exists. Left by this script:" >&2
+  echo "  CONFORMANCE_BUNDLE_ID=$ID CONFORMANCE_CONTAINERS= tools/conformance/down.sh" >&2
+  echo "Left by a conformance pass: finish it, and its own tools/conformance/down.sh" >&2
+  exit 1
+}
 trap '"$here/conformance/down.sh" >/dev/null' EXIT
 mkdir -p "$STATE/home"
 echo '{"hosts":[],"databases":[]}' >"$STATE/seed.json"
@@ -101,15 +110,21 @@ pid="$(cat "$STATE/app.pid")"
 drive() { "$here/conformance/drive.sh" "$@"; }
 # The load: a shell of this machine, with 500 lines in it.
 deadline=$((SECONDS + 90))
-until drive term 'seq 1 500\n' >/dev/null 2>&1; do
+# Until the app is still up and there is time left.
+waiting() {
   if [ $SECONDS -ge $deadline ] || ! kill -0 "$pid" 2>/dev/null; then
-    echo "no shell came up; on screen:" >&2
+    echo "$1; on screen:" >&2
     drive list >&2 || true
     exit 1
   fi
-  drive tap 'Not now' >/dev/null 2>&1 || drive tap 'This machine' >/dev/null 2>&1 || true
   sleep 1
+}
+# Pressed once: a second press could open a second tab, another load.
+until drive tap 'This machine' >/dev/null 2>&1; do waiting "Home did not come up"; done
+until drive term 'seq 1 500\n' >/dev/null 2>&1; do
+  drive tap 'Not now' >/dev/null 2>&1 || true # no agent on this machine
+  waiting "no shell came up"
 done
 sleep "$settle" # at rest: what stays is what is measured
-echo "Window $size, one shell tab with 500 lines, ${settle}s at rest$([ "${1:-}" != --wide ] || echo ', wide colour')"
+echo "Asked for a window of $size points, one shell tab with 500 lines, ${settle}s at rest$([ "${1:-}" != --wide ] || echo ', wide colour')"
 table "$pid"
