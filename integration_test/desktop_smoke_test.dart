@@ -176,6 +176,7 @@ import 'shard_plan.dart';
 import 'shell_finders.dart';
 
 import '../test/fake_dictation.dart';
+import '../test/support/test_tmux.dart';
 
 /// Where [_shot] writes, from `--dart-define=JEANSH_SHOTS=folder`; empty, as
 /// on CI, writes nothing.
@@ -2748,21 +2749,21 @@ Future<void> _expectLines(
 /// failed before closing its tab left one, which the next tmux test, that
 /// begins by expecting none, then failed on.
 Future<void> _killSshboxTmux() async {
-  final listed = await Process.run('tmux', [
+  final listed = await runTmux([
     'list-sessions',
     '-F',
     '#{session_name}',
   ]);
   for (final name in '${listed.stdout}'.split('\n')) {
     if (name.startsWith('sshbox-')) {
-      await Process.run('tmux', ['kill-session', '-t', name]);
+      await runTmux(['kill-session', '-t', name]);
     }
   }
 }
 
 /// Every session on this run's private tmux server, by name (#447).
 Future<List<String>> _tmuxNames() async {
-  final listed = await Process.run('tmux', [
+  final listed = await runTmux([
     'list-sessions',
     '-F',
     '#{session_name}',
@@ -2792,7 +2793,8 @@ Future<void> _tmuxMake(List<String> names) async {
           'sh',
           name,
         ],
-        environment: {'TERM': 'xterm-256color'},
+        environment: {...runTmuxEnv, 'TERM': 'xterm-256color'},
+        includeParentEnvironment: false,
         workingDirectory: logs.path,
       );
       if (made.exitCode != 0) {
@@ -2819,7 +2821,7 @@ Future<void> _tmuxMake(List<String> names) async {
 
 /// This run's tmux server gone, with whatever a test left on it.
 Future<void> _tmuxEnd() async {
-  await Process.run('tmux', ['kill-server']);
+  await endRunTmux();
   await Future<void>.delayed(const Duration(seconds: 1));
 }
 
@@ -2849,7 +2851,7 @@ Future<bool> _toastSeen(
 /// What the one pane of this run's private tmux server is running in the
 /// foreground, as tmux names it: `bash`, `cat`.
 Future<String> _paneCommand() async {
-  final listed = await Process.run('tmux', [
+  final listed = await runTmux([
     'list-panes',
     '-a',
     '-F',
@@ -2891,7 +2893,7 @@ Future<({File got, File stop})> _paneRecorder(
 /// tab reconnected: a new terminal drawn from tmux's capture, which holds
 /// text and no modes. Returns that terminal's view, focused.
 Future<TerminalView> _reattach(WidgetTester tester, TerminalView before) async {
-  final clients = await Process.run('tmux', [
+  final clients = await runTmux([
     'list-clients',
     '-F',
     '#{client_pid}',
@@ -4848,13 +4850,19 @@ touch '${done.path}'
     // go while one of them is still leaving can stay behind refusing every
     // client ("server exited unexpectedly"): so wait for it to be gone, and
     // end what is left of it, before the next test makes its own.
+    // The host here is the job's own sshd, and its tmux server is the
+    // runner's: ended on CI alone, never where the server is someone's.
+    final endHost = !onCI
+        ? ''
+        : 'env -u TMUX -u TMUX_TMPDIR tmux kill-server 2>/dev/null; '
+              'for i in 1 2 3 4 5 6 7 8; do '
+              'env -u TMUX_TMPDIR tmux ls >/dev/null 2>&1 || break; '
+              'sleep 0.25; done; '
+              'pkill -x tmux 2>/dev/null; sleep 0.3; '
+              'rm -f /tmp/tmux-\$(id -u)/default; '
+              'pkill -x jeansh-agent 2>/dev/null; pkill -x claude 2>/dev/null; ';
     await adeSh(
-      'env -u TMUX_TMPDIR tmux kill-server 2>/dev/null; '
-      'for i in 1 2 3 4 5 6 7 8; do '
-      'env -u TMUX_TMPDIR tmux ls >/dev/null 2>&1 || break; sleep 0.25; done; '
-      'pkill -x tmux 2>/dev/null; sleep 0.3; '
-      'rm -f /tmp/tmux-\$(id -u)/default; '
-      'pkill -x jeansh-agent 2>/dev/null; pkill -x claude 2>/dev/null; '
+      '$endHost'
       'rm -rf $adeHome/.local/share/jeansh $adeHome/.local/state/jeansh '
       '$adeHome/.claude/projects $adeState $adeHome/work $adeHome/other; '
       'mkdir -p $adeState $adeHome/work/alpha $adeHome/other/beta; true',
@@ -13533,6 +13541,7 @@ touch '${done.path}'
   /// The throwaway user's tmux server gone, so a test sees only its own
   /// session.
   Future<void> splitClean() async {
+    if (!onCI) return;
     final user = Platform.environment['SSH_USER']!;
     await Process.run('sudo', [
       '-n',
@@ -16791,7 +16800,7 @@ touch '${done.path}'
           .widget<TerminalPage>(find.byType(TerminalPage))
           .session;
       Future<String> pane() async =>
-          '${(await Process.run('tmux', ['capture-pane', '-p', '-J', '-S', '-100'])).stdout}';
+          '${(await runTmux(['capture-pane', '-p', '-J', '-S', '-100'])).stdout}';
 
       // At a shell.
       await _until(tester, () async {
@@ -18106,7 +18115,7 @@ touch '${done.path}'
         : null,
     (tester) async {
       Future<List<String>> sessions() async {
-        final listed = await Process.run('tmux', [
+        final listed = await runTmux([
           'list-sessions',
           '-F',
           '#{session_name}',
@@ -18139,7 +18148,7 @@ touch '${done.path}'
       );
       await _pick(tester, 'Split right');
       await _until(tester, () async {
-        final listed = await Process.run('tmux', [
+        final listed = await runTmux([
           'list-panes',
           '-a',
           '-F',
@@ -18156,7 +18165,7 @@ touch '${done.path}'
       // #111: a mouse drags the border between them, and tmux itself, not
       // only the page, gives the left pane the room.
       Future<List<int>> widths() async {
-        final listed = await Process.run('tmux', [
+        final listed = await runTmux([
           'list-panes',
           '-a',
           '-F',
@@ -18340,7 +18349,7 @@ touch '${done.path}'
       }
 
       Future<String> folderOf(String session) async {
-        final shown = await Process.run('tmux', [
+        final shown = await runTmux([
           'display',
           '-p',
           '-t',
@@ -18374,10 +18383,10 @@ touch '${done.path}'
 
       // This run's own server and clients, by pid, while the app is up.
       final server =
-          '${(await Process.run('tmux', ['display', '-p', '#{pid}'])).stdout}'
+          '${(await runTmux(['display', '-p', '#{pid}'])).stdout}'
               .trim();
       final clients =
-          '${(await Process.run('tmux', ['list-clients', '-F', '#{client_pid}'])).stdout}'
+          '${(await runTmux(['list-clients', '-F', '#{client_pid}'])).stdout}'
               .trim()
               .split('\n');
       expect(clients, hasLength(2), reason: 'a client for each tab');
@@ -22103,7 +22112,7 @@ touch '${done.path}'
 
         // The tab's tmux client dies, as a dropped connection takes it; the
         // session and its program stay. The tab goes to Reconnect.
-        final clients = await Process.run('tmux', [
+        final clients = await runTmux([
           'list-clients',
           '-F',
           '#{client_pid}',
@@ -23099,14 +23108,14 @@ touch '${done.path}'
       expect(agents.existsSync(), isFalse, reason: '${agents.path} is there');
       final hadConfig = config.existsSync();
       addTearDown(() {
-        final shown = Process.runSync('tmux', [
+        final shown = runTmuxSync([
           'capture-pane',
           '-p',
           '-t',
           'e2e-pane',
         ]);
         debugPrint('Pane: ${shown.stdout}${shown.stderr}');
-        Process.runSync('tmux', ['kill-session', '-t', 'e2e-pane']);
+        runTmuxSync(['kill-session', '-t', 'e2e-pane']);
         if (claude.existsSync()) claude.deleteSync();
         if (agents.existsSync()) agents.deleteSync();
         if (!hadConfig && config.existsSync()) {
@@ -23141,14 +23150,12 @@ touch '${done.path}'
           })}\n',
         );
       agents.writeAsStringSync('[]');
-      final pane = await Process.run(
-        'tmux',
-        [
+      final pane = await runTmux([
           'new-session', '-d', '-s', 'e2e-pane', '-x', '120', '-y', '30', //
           '-c', home,
           'env PYTHONIOENCODING=utf-8 python3 ${script.path} $sid',
         ],
-        environment: const {'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8'},
+        env: const {'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8'},
       );
       expect(pane.exitCode, 0, reason: 'tmux: ${pane.stderr}');
       // The stand-in's own pid, as `claude agents` gives Claude's.
@@ -23595,14 +23602,14 @@ touch '${done.path}'
       final hadConfig = config.existsSync();
       addTearDown(() {
         // What the session saw, for a run that went red.
-        final shown = Process.runSync('tmux', [
+        final shown = runTmuxSync([
           'capture-pane',
           '-p',
           '-t',
           'e2e-live',
         ]);
         debugPrint('Pane: ${shown.stdout}${shown.stderr}');
-        final env = Process.runSync('tmux', ['show-environment', '-g']);
+        final env = runTmuxSync(['show-environment', '-g']);
         debugPrint(
           'tmux env: ${'${env.stdout}'.split('\n').where((l) => l.startsWith('HOME') || l.startsWith('CLAUDE') || l.startsWith('LANG')).join(' ')}',
         );
@@ -23619,7 +23626,7 @@ touch '${done.path}'
         if (agents.existsSync()) {
           debugPrint('Listing: ${agents.readAsStringSync()}');
         }
-        Process.runSync('tmux', ['kill-session', '-t', 'e2e-live']);
+        runTmuxSync(['kill-session', '-t', 'e2e-live']);
         if (claude.existsSync()) claude.deleteSync();
         if (agents.existsSync()) agents.deleteSync();
         if (!hadConfig && config.existsSync()) {
@@ -23655,15 +23662,15 @@ touch '${done.path}'
       );
       agents.writeAsStringSync('[]');
       const utf8Env = {'LANG': 'C.UTF-8', 'LC_ALL': 'C.UTF-8'};
-      final pane = await Process.run('tmux', [
+      final pane = await runTmux([
         'new-session', '-d', '-s', 'e2e-live', '-x', '120', '-y', '30', //
         '-c', home,
         'env PYTHONIOENCODING=utf-8 python3 ${script.path} $sid',
-      ], environment: utf8Env);
+      ], env: utf8Env);
       expect(pane.exitCode, 0, reason: 'tmux: ${pane.stderr}');
       await Future<void>.delayed(const Duration(seconds: 1));
       final pid = int.parse(
-        '${(await Process.run('tmux', ['list-panes', '-t', 'e2e-live', '-F', '#{pane_pid}'])).stdout}'
+        '${(await runTmux(['list-panes', '-t', 'e2e-live', '-F', '#{pane_pid}'])).stdout}'
             .trim(),
       );
       // Listed as the CLI lists an interactive session: its pid, idle.

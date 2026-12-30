@@ -518,6 +518,8 @@ func handle(text string, memory []string, askFor func(string, map[string]any) (s
 	case strings.Contains(text, "WHICH"):
 		exe, _ := os.Executable()
 		result("which: " + exe + " user=" + os.Getenv("USER") + " path=" + os.Getenv("PATH"))
+	case strings.Contains(text, "TMUXENV"):
+		result("tmux=" + os.Getenv("TMUX") + " pane=" + os.Getenv("TMUX_PANE"))
 	case strings.Contains(text, "TOKENVALUE"):
 		result("token: " + os.Getenv("CLAUDE_CODE_OAUTH_TOKEN") + " other: " + os.Getenv("OTHER_SECRET"))
 	case strings.Contains(text, "EXIT3"):
