@@ -119,7 +119,7 @@ class ShellScope extends InheritedWidget {
   static bool underHeader(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<ShellScope>()?.headed ?? false;
 
-  /// Opens the ⌘P palette; null where there is no sidebar to open it from.
+  /// Opens the ⌘K palette; null where there is no sidebar to open it from.
   final VoidCallback? openPalette;
 
   static VoidCallback? paletteOf(BuildContext context) =>

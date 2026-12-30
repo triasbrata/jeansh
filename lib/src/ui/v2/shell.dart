@@ -58,10 +58,10 @@ import 'update_popover.dart';
 class V2ShellController {
   _V2ShellState? _state;
 
-  /// Opens the ⌘P palette. False where there is no sidebar to open it from.
+  /// Opens the ⌘K palette. False before the shell is up.
   bool openPalette() => _state?._palette() ?? false;
 
-  /// ⌘O: the machine and workspace picker. False where there is no sidebar.
+  /// ⌘O and ⌘P: the machine and workspace picker. False before the shell is up.
   bool openPicker() => _state?._pick() ?? false;
 
   /// The saved databases, one to open picked, as New Tab's menu offers them.
@@ -961,10 +961,10 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
       _from?.mode == mode ? _openPanel : null;
 
   bool _pick() {
-    if (!_hasSidebar) return false;
     if (_picking) return true;
-    // It opens under the sidebar's field, so the sidebar comes first.
-    if ((!_beside || _hidden) && !_over) {
+    // It opens under the sidebar's field, so a sidebar comes first where there
+    // is one; a narrow window with none has it in the corner.
+    if (_hasSidebar && (!_beside || _hidden) && !_over) {
       _openOver();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && !_picking) unawaited(_openPicker());
@@ -1768,8 +1768,8 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   Widget _search(BuildContext context) => TuiSidebarSpot(
     icon: Icons.search,
     tooltip: defaultTargetPlatform == TargetPlatform.macOS
-        ? 'Search ⌘P'
-        : 'Search Ctrl+P',
+        ? 'Search ⌘K'
+        : 'Search Ctrl+K',
     on: _paletteOpen,
     onPressed: _palette,
   );
@@ -1942,7 +1942,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   }
 }
 
-/// A phone's ⌘P field: where the user is, beside the profile's avatar. Too
+/// A phone's ⌘K field: where the user is, beside the profile's avatar. Too
 /// narrow for all of it, the front goes first and the last is cut short.
 class Breadcrumb extends StatelessWidget {
   const Breadcrumb({

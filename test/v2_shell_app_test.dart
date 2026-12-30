@@ -485,14 +485,11 @@ void main() {
   tearDown(profileStore.reset);
 
   testWidgets(
-    '⌘P and ⌘K open the palette, ⌘⇧F the files, and a page over the tabs '
-    'keeps them',
+    '⌘K opens the palette, ⌘⇧F the files, and a page over the tabs keeps '
+    'them and ⌘P',
     (tester) async {
       await _start(tester, _Shell());
-      await _chord(tester, LogicalKeyboardKey.keyP, repeat: true);
-      expect(_palette, findsOneWidget);
-      await _escape(tester);
-      await _chord(tester, LogicalKeyboardKey.keyK);
+      await _chord(tester, LogicalKeyboardKey.keyK, repeat: true);
       expect(_palette, findsOneWidget);
       await _escape(tester);
       // Files is beside a tab alone.
@@ -504,7 +501,7 @@ void main() {
       // Settings is a tab, and keeps them too.
       await _chord(tester, LogicalKeyboardKey.comma);
       expect(find.byType(SettingsPage), findsOneWidget);
-      await _chord(tester, LogicalKeyboardKey.keyP);
+      await _chord(tester, LogicalKeyboardKey.keyK);
       expect(_palette, findsOneWidget);
       await _escape(tester);
 
@@ -514,14 +511,16 @@ void main() {
         ),
       );
       await _settle(tester);
-      await _chord(tester, LogicalKeyboardKey.keyP);
+      await _chord(tester, LogicalKeyboardKey.keyK);
       expect(_palette, findsNothing);
+      await _chord(tester, LogicalKeyboardKey.keyP);
+      expect(find.byKey(machinePickerKey), findsNothing);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
 
   testWidgets(
-    'in Rich text the link chord is the editor\'s, and ⌘P still the palette\'s',
+    'in Rich text the link chord is the editor\'s, and ⌘P still the picker\'s',
     (tester) async {
       // A store of this test's own: the shared one remembers a future of the
       // test before, which never completes under this one's clock.
@@ -548,7 +547,7 @@ void main() {
       await _escape(tester);
       await tester.showKeyboard(rich);
       await _chord(tester, LogicalKeyboardKey.keyP);
-      expect(_palette, findsOneWidget);
+      expect(find.byKey(machinePickerKey), findsOneWidget);
     },
     variant: const TargetPlatformVariant({
       TargetPlatform.macOS,
@@ -562,7 +561,7 @@ void main() {
     (tester) async {
       final shell = _Shell();
       await _start(tester, shell);
-      await _chord(tester, LogicalKeyboardKey.keyP);
+      await _chord(tester, LogicalKeyboardKey.keyK);
       expect(_palette, findsOneWidget);
       await _escape(tester);
 
@@ -571,6 +570,7 @@ void main() {
       await _chord(tester, LogicalKeyboardKey.keyP);
       await _chord(tester, LogicalKeyboardKey.keyK);
       expect(_palette, findsNothing);
+      expect(find.byKey(machinePickerKey), findsNothing);
       expect(shell.sent, ['\x10', '\x0b']);
       await _chord(tester, LogicalKeyboardKey.keyP, shift: true);
       expect(_palette, findsOneWidget);
@@ -582,7 +582,7 @@ void main() {
   );
 
   testWidgets(
-    '⌘O opens the picker, once, and Esc closes it; ⌘P is still the palette',
+    '⌘O and ⌘P open the picker, once, and Esc closes it; ⌘K is the palette',
     (tester) async {
       await _start(tester, _Shell());
       final picker = find.byKey(machinePickerKey);
@@ -594,6 +594,20 @@ void main() {
       expect(picker, findsNothing);
 
       await _chord(tester, LogicalKeyboardKey.keyP);
+      await _chord(tester, LogicalKeyboardKey.keyP, repeat: true);
+      expect(picker, findsOneWidget);
+      expect(_palette, findsNothing);
+      await _escape(tester);
+      expect(picker, findsNothing);
+
+      // On Settings, a tab, it opens too.
+      await _chord(tester, LogicalKeyboardKey.comma);
+      expect(find.byType(SettingsPage), findsOneWidget);
+      await _chord(tester, LogicalKeyboardKey.keyP);
+      expect(picker, findsOneWidget);
+      await _escape(tester);
+
+      await _chord(tester, LogicalKeyboardKey.keyK);
       expect(_palette, findsOneWidget);
       expect(picker, findsNothing);
     },
@@ -607,7 +621,7 @@ void main() {
     "the sidebar's search icon opens the palette",
     (tester) async {
       await _start(tester, _Shell());
-      final search = _button('Search ${_chordName('P')}');
+      final search = _button('Search ${_chordName('K')}');
       // At the right of the sidebar's title row.
       expect(tester.getRect(search).right, lessThanOrEqualTo(V2Shell.width));
       expect(tester.getRect(search).left, greaterThan(V2Shell.width / 2));
@@ -726,7 +740,7 @@ void main() {
   ) async {
     SharedPreferences.setMockInitialValues(_prefs(active: work));
     await _start(tester, _Shell());
-    await _chord(tester, LogicalKeyboardKey.keyP);
+    await _chord(tester, LogicalKeyboardKey.keyK);
     await tester.enterText(find.byType(TextField), 'work box');
     await _settle(tester);
     await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -2201,12 +2215,25 @@ void main() {
     }, variant: desk);
   });
 
-  testWidgets('a narrow window answers the palette chord too', (tester) async {
+  testWidgets('a narrow window answers the palette and picker chords too', (
+    tester,
+  ) async {
     await _start(tester, _Shell());
+    // No sidebar at all: the picker has no field to open under.
     tester.view.physicalSize = const Size(400, 800);
     await _settle(tester);
-    await _chord(tester, LogicalKeyboardKey.keyP);
+    await _chord(tester, LogicalKeyboardKey.keyK);
     expect(_palette, findsOneWidget);
+    await _escape(tester);
+    await _chord(tester, LogicalKeyboardKey.keyP);
+    final picker = find.byKey(machinePickerKey);
+    expect(picker, findsOneWidget);
+    expect(_palette, findsNothing);
+    expect(tester.takeException(), isNull);
+    expect(tester.getRect(picker).left, greaterThanOrEqualTo(0));
+    expect(tester.getRect(picker).right, lessThanOrEqualTo(400));
+    await _escape(tester);
+    expect(picker, findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('a Local shell stays with the profile it was opened in, after a '
@@ -2341,7 +2368,7 @@ void main() {
       await _startAgents(tester);
       await AgentRecent(theirs.id).touch('shop', 'two');
       await _openRow(tester, 'one');
-      await _chord(tester, LogicalKeyboardKey.keyP);
+      await _chord(tester, LogicalKeyboardKey.keyK);
       await tester.tap(find.textContaining('shop › api › two'));
       await _settle(tester);
 
@@ -2438,24 +2465,34 @@ void main() {
     }, variant: linux);
 
     testWidgets(
-      '⌘P on an agent tab searches the conversation, elsewhere opens the '
-      'palette',
+      '⌘K on an agent tab searches the conversation, elsewhere opens the '
+      'palette; ⌘P opens the picker on both',
       (tester) async {
         await _startAgents(tester);
         await _openRow(tester, 'one');
+        final picker = find.byKey(machinePickerKey);
+
+        await _chord(tester, LogicalKeyboardKey.keyK);
+        expect(find.byType(AgentPalette), findsOneWidget);
+        expect(_palette, findsNothing);
+        await _escape(tester);
 
         await _chord(tester, LogicalKeyboardKey.keyP);
-        expect(find.byType(AgentPalette), findsOneWidget);
+        expect(picker, findsOneWidget);
+        expect(find.byType(AgentPalette), findsNothing);
         expect(_palette, findsNothing);
         await _escape(tester);
 
         _sessions(tester).select(null);
         await _settle(tester);
-        await _chord(tester, LogicalKeyboardKey.keyP);
+        await _chord(tester, LogicalKeyboardKey.keyK);
         expect(_palette, findsOneWidget);
         expect(find.byType(AgentPalette), findsNothing);
       },
-      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+      variant: const TargetPlatformVariant({
+        TargetPlatform.macOS,
+        TargetPlatform.linux,
+      }),
     );
 
     testWidgets("a host card's Agent mode opens the agent last used there", (

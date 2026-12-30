@@ -55,8 +55,8 @@ the whole loop.
 - **Agent mode.** Workspaces, projects and Claude Code agents are kept on the
   host, so several devices can attach to the same conversation. A permission
   card shows on every device, and one Allow answers them all. Idle agents
-  sleep and wake when a message arrives, and Ctrl+P searches every
-  conversation.
+  sleep and wake when a message arrives, and Ctrl+K (⌘K on a Mac)
+  searches every conversation.
 - **Chat mode.** Follow an agent running in a tmux pane or in the background as
   a chat: its tasks, sub-agents, questions, pictures and how much context it
   has used. Messages queue and retry, so none are lost on a bad connection.

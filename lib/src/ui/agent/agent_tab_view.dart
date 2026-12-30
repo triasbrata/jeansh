@@ -44,6 +44,7 @@ import '../markdown_input.dart';
 import '../own_keys.dart';
 import '../chat_page.dart' show drawAgentEntry, drawnPlain;
 import '../../db/ai/ade_databases.dart';
+import '../../db/ai/db_result.dart' show DbAskState;
 import 'ade_db_card.dart';
 import '../copy_on_select.dart';
 import '../settings_page.dart' show terminalSettings;
@@ -1200,12 +1201,17 @@ class _AgentTabViewState extends State<AgentTabView> {
       .where((r) => r.pending)
       .firstOrNull;
 
-  /// The requests waiting and whether dictation runs, as [AskGate.asks]
-  /// compares them.
+  /// The requests waiting, a database's too, and whether dictation runs, as
+  /// [AskGate.asks] compares them.
   String _asks() => [
     if (_dictation.busy) 'dictating',
     for (final r in _chat?.entries ?? const [])
-      if (r is ChatPermissionRequest && r.pending) r.requestId,
+      if (r is ChatPermissionRequest && r.pending)
+        r.requestId
+      else if (r is ChatDbRequest &&
+          widget.tabContext.databases?.bridge?.request(r.id)?.state ==
+              DbAskState.asking)
+        r.id,
   ].join(' ');
 
   /// A command was opened to be read from its start: the end is not followed
@@ -3002,6 +3008,7 @@ class _AgentTabViewState extends State<AgentTabView> {
                     workspace: t.workspace.name,
                     tab: t.tab.id,
                     onOpen: t.onOpenDatabase,
+                    asks: _asks,
                   ),
                   ended: (run) =>
                       _subOpener(chat, run) ??

@@ -53,7 +53,7 @@ Color _cardColor(
       null => p.muted,
     };
 
-/// The search field where ⌘P is there to do the searching.
+/// The search field where ⌘K is there to do the searching.
 class HostsSearchField extends StatelessWidget {
   const HostsSearchField({super.key, required this.onTap});
 
@@ -64,8 +64,8 @@ class HostsSearchField extends StatelessWidget {
     final p = TermulThemeData.of(context).palette;
     final theme = Theme.of(context);
     final chord = defaultTargetPlatform == TargetPlatform.macOS
-        ? '⌘P'
-        : 'Ctrl+P';
+        ? '⌘K'
+        : 'Ctrl+K';
     return Semantics(
       container: true,
       button: true,

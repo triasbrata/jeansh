@@ -15,6 +15,7 @@ import '../../db/safety/safety_gate.dart';
 import '../code_languages.dart';
 import '../termul/components.dart';
 import '../termul/termul_theme.dart';
+import 'permission_card.dart' show AskGate, AskGated;
 import 'db_access_cards.dart';
 
 /// The rows a device shows of what Claude got.
@@ -624,6 +625,7 @@ class DbAskCard extends StatelessWidget {
     this.result,
     this.outcome,
     this.error = '',
+    this.asks,
   });
 
   final String name;
@@ -654,6 +656,9 @@ class DbAskCard extends StatelessWidget {
   /// How it went on the device that was tapped.
   final DbOutcome? outcome;
   final String error;
+
+  /// See [AskGate.asks].
+  final String Function()? asks;
 
   String get _status => switch (state) {
     DbAskState.asking => 'waiting for you',
@@ -699,7 +704,7 @@ class DbAskCard extends StatelessWidget {
     );
   }
 
-  List<Widget> _asking(BuildContext context) {
+  List<Widget> _asking(BuildContext context, AskGate gate) {
     final p = TermulThemeData.of(context).palette;
     final muted = TextStyle(color: p.muted, fontSize: 12);
     final question = read
@@ -720,12 +725,15 @@ class DbAskCard extends StatelessWidget {
       centered: !wide,
       onPressed: onDeny,
     );
-    final yes = TuiButton(
-      label: 'Allow',
-      logName: 'Database allow',
-      variant: allow,
-      centered: !wide,
-      onPressed: blocked.isEmpty ? onAllow : null,
+    final yes = gate.marked(
+      TuiButton(
+        label: 'Allow',
+        logName: 'Database allow',
+        variant: allow,
+        centered: !wide,
+        unready: gate.early,
+        onPressed: blocked.isEmpty ? () => gate.allowing(onAllow) : null,
+      ),
     );
     return [
       if (!read && title.isNotEmpty)
@@ -824,7 +832,8 @@ class DbAskCard extends StatelessWidget {
     ];
   }
 
-  List<Widget> _end(BuildContext context) {
+  /// [gate] is there while the card is asking.
+  List<Widget> _end(BuildContext context, AskGate? gate) {
     final p = TermulThemeData.of(context).palette;
     final muted = TextStyle(color: p.muted, fontSize: 12);
     final done = switch (result) {
@@ -832,7 +841,7 @@ class DbAskCard extends StatelessWidget {
       null => 'Done',
     };
     return switch (state) {
-      DbAskState.asking => _asking(context),
+      DbAskState.asking => _asking(context, gate!),
       DbAskState.allowed => [Text('Sending…', style: muted)],
       DbAskState.running => [
         Text('Running…', style: muted),
@@ -859,8 +868,7 @@ class DbAskCard extends StatelessWidget {
     };
   }
 
-  @override
-  Widget build(BuildContext context) => _Card(
+  Widget _card(BuildContext context, AskGate? gate) => _Card(
     name: name,
     engine: engine,
     env: env,
@@ -870,7 +878,13 @@ class DbAskCard extends StatelessWidget {
     children: [
       DbStatement(statement: statement, engine: engine),
       const SizedBox(height: 8),
-      ..._end(context),
+      ..._end(context, gate),
     ],
   );
+
+  // Gated only while it asks, so that asked again it waits again.
+  @override
+  Widget build(BuildContext context) => state == DbAskState.asking
+      ? AskGated(asks: asks, builder: (gate) => _card(context, gate))
+      : _card(context, null);
 }
