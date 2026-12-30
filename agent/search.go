@@ -103,17 +103,23 @@ func cmdSearch(args []string) int {
 			}
 		}()
 	}
+	var answered int // tabs the index had all of: nothing of theirs to read
 	for p, ts := range byPath {
-		if st, err := os.Stat(p); err == nil && from[p] < st.Size() {
-			behind = true
-		}
 		if from[p] > 0 {
 			indexed += len(ts)
+		}
+		if st, err := os.Stat(p); err == nil {
+			if from[p] > 0 && st.Size() == from[p] {
+				answered += len(ts)
+				continue
+			}
+			behind = behind || from[p] < st.Size()
 		}
 		jobs <- p
 	}
 	close(jobs)
 	wg.Wait()
+	scanned += answered
 
 	hits, truncated := col.result()
 	w := bufio.NewWriter(os.Stdout)
