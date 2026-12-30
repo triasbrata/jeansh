@@ -19,22 +19,26 @@ String? promptOf(ChatEntry entry) {
 
 /// What the pin says and where its arrows go: whether it is on show, the
 /// prompt it names (null where a jump left that prompt on screen), and the
-/// prompts before and after the one being read.
+/// prompts before and after the one being read. [earlier] is where ↑ looks
+/// back from when the prompt before is in a page not read yet.
 typedef PromptPin = ({
   bool shown,
   ChatEntry? pinned,
   ChatEntry? previous,
   ChatEntry? next,
+  ChatEntry? earlier,
 });
 
 /// The pin for a view whose first row on show is [first], [firstTop] below
 /// the view's top (negative where it began above it). [jumped] is the prompt a
-/// jump went to, while the view is still where it left it.
+/// jump went to, while the view is still where it left it. [more] says older
+/// messages are still to be read.
 PromptPin pinFor(
   List<ChatEntry> entries, {
   required int first,
   required double firstTop,
   ChatEntry? jumped,
+  bool more = false,
 }) {
   // The last row that began above the view.
   final above = firstTop < -0.5 ? first : first - 1;
@@ -62,11 +66,15 @@ PromptPin pinFor(
   for (var k = current + 1; k < entries.length && next == null; k++) {
     if (promptOf(entries[k]) != null) next = entries[k];
   }
+  final earlier = more && previous == null
+      ? entries[math.max(current, 0)]
+      : null;
   return (
-    shown: pinned >= 0 || target >= 0,
+    shown: pinned >= 0 || target >= 0 || earlier != null,
     pinned: pinned < 0 ? null : entries[pinned],
     previous: previous,
     next: next,
+    earlier: earlier,
   );
 }
 
@@ -80,6 +88,8 @@ class PromptPinBar extends StatelessWidget {
     required this.scroll,
     required this.push,
     required this.onJump,
+    required this.onEarlier,
+    required this.loading,
     required this.touch,
   });
 
@@ -92,26 +102,45 @@ class PromptPinBar extends StatelessWidget {
   final double Function(ChatEntry pinned, double height) push;
   final void Function(ChatEntry prompt) onJump;
 
+  /// ↑ where the prompt before is in a page not read yet, and whether that
+  /// page is being read.
+  final void Function(ChatEntry from) onEarlier;
+  final ValueListenable<bool> loading;
+
   /// Sized for a thumb, as on a phone.
   final bool touch;
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder(
-    valueListenable: pin,
-    builder: (context, state, _) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([pin, loading]),
+    builder: (context, _) {
+      final state = pin.value;
       if (state == null || !state.shown) return const SizedBox.shrink();
       final p = TermulThemeData.of(context).palette;
       final height = touch ? SidebarRow.touchHeight : 30.0;
       final pinned = state.pinned;
       final keys = defaultTargetPlatform == TargetPlatform.macOS ? '⌥' : 'Alt+';
-      Widget arrow(String name, String key, IconData icon, ChatEntry? to) =>
-          SidebarAction(
-            icon: icon,
-            tooltip: touch ? name : '$name ($keys$key)',
-            logName: name,
-            touch: touch,
-            onPressed: to == null ? null : () => onJump(to),
-          );
+      Widget arrow(
+        String name,
+        String key,
+        IconData icon,
+        VoidCallback? onPressed, {
+        bool busy = false,
+      }) => SidebarAction(
+        icon: icon,
+        tooltip: busy
+            ? 'Loading earlier messages'
+            : touch
+            ? name
+            : '$name ($keys$key)',
+        logName: name,
+        touch: touch,
+        busy: busy,
+        onPressed: onPressed,
+      );
+      VoidCallback? to(ChatEntry? prompt) =>
+          prompt == null ? null : () => onJump(prompt);
+      final earlier = state.earlier;
       return Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -172,9 +201,17 @@ class PromptPinBar extends StatelessWidget {
                       'Previous prompt',
                       '↑',
                       Icons.arrow_upward,
-                      state.previous,
+                      earlier == null
+                          ? to(state.previous)
+                          : () => onEarlier(earlier),
+                      busy: loading.value,
                     ),
-                    arrow('Next prompt', '↓', Icons.arrow_downward, state.next),
+                    arrow(
+                      'Next prompt',
+                      '↓',
+                      Icons.arrow_downward,
+                      to(state.next),
+                    ),
                   ],
                 ),
               ),

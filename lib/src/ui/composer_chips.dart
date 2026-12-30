@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import '../chat/claude_chat.dart';
 import '../platform.dart';
 import 'model_menu.dart';
+import 'owned_routes.dart';
 import 'tui.dart';
 
 /// Below this width the pickers and the details are bottom sheets.
@@ -272,7 +273,7 @@ Future<T?> showComposerPopup<T>(
 }) {
   final screen = MediaQuery.sizeOf(context);
   if (!card && screen.width < composerSheetBelow) {
-    return showTuiSheet<T>(
+    final sheet = showTuiSheet<T>(
       context,
       builder: (ctx) => Flexible(
         child: SingleChildScrollView(
@@ -283,6 +284,7 @@ Future<T?> showComposerPopup<T>(
         ),
       ),
     );
+    return ownedRoute(context, sheet);
   }
   final box = anchor.findRenderObject()! as RenderBox;
   final top = box.localToGlobal(Offset.zero);
@@ -296,7 +298,7 @@ Future<T?> showComposerPopup<T>(
       : flip
       ? (under ? screen.height - foot : top.dy) - 14
       : screen.height - 24;
-  return showGeneralDialog<T>(
+  final popup = showGeneralDialog<T>(
     context: context,
     barrierDismissible: true,
     barrierLabel: 'Close',
@@ -361,6 +363,7 @@ Future<T?> showComposerPopup<T>(
       );
     },
   );
+  return ownedRoute(context, popup);
 }
 
 /// Opens a menu of [entries] over [anchor], or as a sheet on a phone, and
@@ -417,17 +420,20 @@ ChatPermission nextMode(ChatPermission mode) {
 
 /// Asks to turn Bypass on; true when the user confirmed.
 Future<bool> confirmBypass(BuildContext context, {required bool restarts}) =>
-    showTuiConfirmDialog(
+    ownedRoute(
       context,
-      title: 'Turn on Bypass?',
-      message:
-          'Claude runs every edit and command without asking, including '
-          'deletes and git push. Use it only in a sandbox or a throwaway '
-          'checkout.',
-      detail: restarts
-          ? 'Claude restarts to apply it, and picks up this conversation.'
-          : null,
-      confirmLabel: 'Turn on Bypass',
+      showTuiConfirmDialog(
+        context,
+        title: 'Turn on Bypass?',
+        message:
+            'Claude runs every edit and command without asking, including '
+            'deletes and git push. Use it only in a sandbox or a throwaway '
+            'checkout.',
+        detail: restarts
+            ? 'Claude restarts to apply it, and picks up this conversation.'
+            : null,
+        confirmLabel: 'Turn on Bypass',
+      ),
     );
 
 /// The spot of colour before a mode's name, from the theme's status colours.

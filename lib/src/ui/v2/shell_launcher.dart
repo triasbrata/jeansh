@@ -5,6 +5,7 @@ import '../../agent/agent_focus.dart';
 import '../../agent/agent_install.dart' show agentConsent;
 import '../../agent/agent_search.dart' show AgentRecent;
 import '../../models/host_profile.dart';
+import '../../session/terminal_session.dart' show SshSessionException;
 import '../agent/agent_launcher.dart';
 import 'home_store.dart';
 
@@ -39,17 +40,22 @@ Future<AgentFocus?> launchFromShell(
     return null;
   }
   final link = home.linkTo(host.id);
-  final open = link?.open;
-  if (link == null || open == null) return null;
+  if (link == null || link.open == null) return null;
   if (home.projects.isEmpty) {
     await home.addProject(context);
     return null;
   }
+  // Asked each time: a reconnect is another link, with commands, channels and
+  // files of its own.
+  HomeLink now() =>
+      home.linkTo(host.id) ??
+      (throw const SshSessionException('Not connected.'));
+  Future<String> run(String command) async => now().run(command);
   final choice = await showHostLauncher(
     context,
-    run: link.run,
-    cli: AgentCli(link.run, device: link.device),
-    open: open,
+    run: run,
+    cli: AgentCli(run, device: link.device),
+    open: (command) async => now().open!(command),
     recent: AgentRecent(host.id),
     workspaces: () => home.workspaces,
     status: (ws, tab) =>
@@ -62,8 +68,8 @@ Future<AgentFocus?> launchFromShell(
     project:
         home.projects.where((p) => p.id == project).firstOrNull ?? home.project,
     openers: true,
-    // Asked each time: a reconnect is another link, with files of its own.
     files: () => home.linkTo(host.id)?.browser,
+    connected: () => home.linkTo(host.id)?.isConnected() ?? false,
     machine: host.displayName,
     current: current,
   );

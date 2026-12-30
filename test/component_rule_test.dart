@@ -42,8 +42,7 @@ const _oneOffDialogs = {
   'lib/src/ui/agent/attachment_preview.dart': 2,
   'lib/src/ui/file_editor_page.dart': 1,
   'lib/src/ui/mermaid_view.dart': 1,
-  // The launcher is being rebuilt (#1150); its palettes go with it.
-  'lib/src/ui/agent/agent_launcher.dart': 2,
+  // The palettes, which the launcher (#1150) takes the place of.
   'lib/src/ui/agent/agent_palette.dart': 2,
   'lib/src/ui/v2/palette.dart': 1,
 };

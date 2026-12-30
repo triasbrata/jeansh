@@ -19,7 +19,8 @@ import 'package:sshbox/src/agent/agent_import.dart';
 import 'package:sshbox/src/agent/agent_search.dart';
 import 'package:sshbox/src/agent/agent_workspaces.dart';
 import 'package:sshbox/src/agent/workspace.dart';
-import 'package:sshbox/src/chat/claude_chat.dart' show ChatEffort;
+import 'package:sshbox/src/chat/claude_chat.dart'
+    show ChatEffort, ChatPermission;
 import 'package:sshbox/src/chat/claude_models.dart';
 import 'package:sshbox/src/chat/slash_commands.dart';
 import 'package:sshbox/src/data/secret_store.dart';
@@ -167,6 +168,7 @@ void main() {
                           ? files
                           : throw const SshSessionException('Not connected.'),
                 run: run,
+                connected: () => reachable,
                 clipboardPicture: clipboardPicture,
               );
               closed = true;
@@ -1750,25 +1752,46 @@ void main() {
       }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
     }
 
-    for (final (cover, open) in <(String, Future<void> Function(WidgetTester))>[
-      (
-        'the + menu',
-        (tester) => tester.tap(_key('launcher-attach')),
-      ),
-      (
-        'the project chip',
-        (tester) => tester.tap(_key('launcher-chip-project')),
-      ),
-      (
-        'the mode chip',
-        (tester) => tester.tap(_key('launcher-chip-permission')),
-      ),
-      ('a picture preview', (tester) => tester.tap(tile)),
-    ]) {
+    Future<void> plus(WidgetTester tester) =>
+        tester.tap(_key('launcher-attach'));
+    Future<void> picture(WidgetTester tester) => tester.tap(tile);
+    const wide = Size(1000, 900), phone = Size(400, 800);
+    for (final (cover, size, open)
+        in <(String, Size, Future<void> Function(WidgetTester))>[
+          ('the + menu', wide, plus),
+          (
+            'the project chip',
+            wide,
+            (tester) => tester.tap(_key('launcher-chip-project')),
+          ),
+          (
+            'the mode chip',
+            wide,
+            (tester) => tester.tap(_key('launcher-chip-permission')),
+          ),
+          (
+            'the model menu',
+            wide,
+            (tester) => tester.tap(_key('launcher-chip-model')),
+          ),
+          (
+            'the Bypass question',
+            wide,
+            (tester) async {
+              await tester.tap(_key('launcher-chip-permission'));
+              await tester.pump(const Duration(milliseconds: 500));
+              await tester.tap(find.text(ChatPermission.bypass.label).last);
+              await tester.pump();
+            },
+          ),
+          ('a picture preview', wide, picture),
+          ('the + menu as a phone’s sheet', phone, plus),
+          ('a picture preview as a phone’s page', phone, picture),
+        ]) {
       testWidgets('a send that waited starts the agent with $cover open', (
         tester,
       ) async {
-        await launcher(tester);
+        await launcher(tester, size: size);
         await type(tester, 'zz');
         await searched(tester);
         await drop(tester, [shot]);
@@ -1785,9 +1808,11 @@ void main() {
           top.add(r);
           return true;
         });
-        expect(top.single, isA<PopupRoute<Object?>>());
+        expect(top.single.isFirst, isFalse);
         expect(
-          ModalRoute.of(tester.element(find.byType(AgentLauncher)))!.isCurrent,
+          ModalRoute.of(
+            tester.element(find.byType(AgentLauncher, skipOffstage: false)),
+          )!.isCurrent,
           isFalse,
           reason: '$cover is over the panel',
         );
@@ -1797,10 +1822,118 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(closed, isTrue);
         expect((got! as LaunchNew).text, startsWith('zz [image1] @.jeansh/'));
-        expect(find.byType(AgentLauncher), findsNothing);
+        expect(find.byType(AgentLauncher, skipOffstage: false), findsNothing);
         expect(navigator.canPop(), isFalse, reason: 'nothing left over it');
       }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
     }
+
+    // Settings, or a question with something half typed in it.
+    for (final dialog in [false, true]) {
+      for (final menu in [false, true]) {
+        final what = dialog ? 'a dialog' : 'a page';
+        final under = menu ? ', and takes the + menu under it along' : '';
+        testWidgets('a send that waited leaves $what opened over the panel'
+            '$under', (tester) async {
+          await launcher(tester);
+          await type(tester, 'zz');
+          await searched(tester);
+          await drop(tester, [shot]);
+          uploads.hold = Completer<void>();
+          await drop(tester, [notes]);
+          await tester.tap(_key('launcher-send'));
+          await tester.pump();
+          if (menu) {
+            await plus(tester);
+            await tester.pump(const Duration(milliseconds: 500));
+          }
+          final context = tester.element(find.byType(AgentLauncher));
+          const theirs = TextField(key: ValueKey('theirs'), autofocus: true);
+          unawaited(
+            dialog
+                ? showDialog<void>(
+                    context: context,
+                    builder: (_) => const Dialog(child: theirs),
+                  )
+                : Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const Scaffold(body: theirs),
+                    ),
+                  ),
+          );
+          await tester.pump(const Duration(milliseconds: 500));
+          await tester.enterText(_key('theirs'), 'half');
+          final focused = FocusManager.instance.primaryFocus;
+          uploads.hold!.complete();
+          await settle(tester);
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+          expect(closed, isTrue);
+          expect(got, isA<LaunchNew>());
+          expect(find.text('half'), findsOneWidget, reason: 'untouched');
+          expect(FocusManager.instance.primaryFocus, same(focused));
+          expect(find.byType(AgentLauncher, skipOffstage: false), findsNothing);
+          expect(
+            find.text('Photo or file…', skipOffstage: false),
+            findsNothing,
+          );
+          final navigator = tester.state<NavigatorState>(
+            find.byType(Navigator),
+          );
+          navigator.pop();
+          await tester.pumpAndSettle();
+          expect(navigator.canPop(), isFalse, reason: 'theirs alone was left');
+        }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+      }
+    }
+
+    testWidgets('a send that waited starts the agent with an uploaded file\'s '
+        'preview open', (tester) async {
+      final clipboard = Completer<({String path, String name})?>();
+      await launcher(tester, clipboard: () => clipboard.future);
+      await type(tester, 'zz');
+      await searched(tester);
+      await drop(tester, [notes]);
+      await paste(tester);
+      await tester.tap(_key('launcher-send'));
+      await tester.pump();
+      await tester.tap(_key('attach-notes.txt'));
+      await settle(tester);
+      expect(_key('file-preview'), findsOneWidget);
+      clipboard.complete((path: shot, name: 'shot.png'));
+      await settle(tester);
+      await tester.pumpAndSettle();
+      expect(closed, isTrue);
+      expect(got, isA<LaunchNew>());
+      expect(_key('file-preview'), findsNothing);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('a file dropped while the host is not connected says that, not '
+        'that the host takes none', (tester) async {
+      await launcher(tester);
+      reachable = false;
+      await tester.runAsync(
+        () => dropOnTerminal(tester, [notes], on: _key('launcher-field')),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('The host is not connected.'), findsOneWidget);
+      expect(find.text('Files cannot be attached to this host.'), findsNothing);
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets("the panel dims the page with the theme's scrim", (
+      tester,
+    ) async {
+      await launcher(tester);
+      expect(
+        tester.widget<ModalBarrier>(find.byType(ModalBarrier).last).color,
+        TermulCards.scrim(TermulPalette.paper),
+      );
+    });
 
     testWidgets('a file that lands under a picture preview does not take the '
         'focus, and the box has it once that closes', (tester) async {
@@ -1808,9 +1941,8 @@ void main() {
       var pasted = 0;
       await launcher(
         tester,
-        clipboard: () async => pasted++ == 0
-            ? (path: shot, name: 'shot.png')
-            : clipboard.future,
+        clipboard: () async =>
+            pasted++ == 0 ? (path: shot, name: 'shot.png') : clipboard.future,
       );
       await paste(tester);
       await key(tester, LogicalKeyboardKey.escape);
@@ -1827,51 +1959,13 @@ void main() {
       await key(tester, LogicalKeyboardKey.escape);
       expect(composer, findsOneWidget, reason: 'the preview alone closed');
       expect(
-        tester.widget<EditableText>(find.byType(EditableText)).focusNode
+        tester
+            .widget<EditableText>(find.byType(EditableText))
+            .focusNode
             .hasPrimaryFocus,
         isTrue,
       );
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
-
-    // Nothing to press reaches this: every way from the composer to the list
-    // calls the waiting send off. Send's own callback is called under it.
-    for (final (answer, keeps) in [('Cancel', true), ('Drop', false)]) {
-      testWidgets('a send that waited under "Drop the attachments?" answered '
-          '$answer ${keeps ? 'starts the agent' : 'starts none'}', (
-        tester,
-      ) async {
-        final clipboard = Completer<({String path, String name})?>();
-        var pasted = 0;
-        uploads.hold = Completer<void>();
-        await launcher(
-          tester,
-          clipboard: () async => pasted++ == 0
-              ? (path: shot, name: 'shot.png')
-              : clipboard.future,
-        );
-        await paste(tester);
-        await key(tester, LogicalKeyboardKey.escape);
-        await paste(tester);
-        await key(tester, LogicalKeyboardKey.escape);
-        // The paste lands under the question, and its file starts up.
-        clipboard.complete((path: notes, name: 'notes.txt'));
-        await settle(tester);
-        tester.widget<TuiButton>(_key('launcher-send')).onPressed!();
-        await tester.pump();
-        uploads.hold!.complete();
-        await settle(tester);
-        await tester.pumpAndSettle();
-        expect(tester.takeException(), isNull);
-        expect(find.text('Drop the attachments?'), findsOneWidget);
-        expect(closed, isFalse, reason: 'it waits for the answer');
-        await tester.tap(find.text(answer));
-        await tester.pumpAndSettle();
-        expect(tester.takeException(), isNull);
-        expect(closed, isTrue);
-        expect(got, keeps ? isA<LaunchNew>() : isNull);
-        expect(find.byType(AgentLauncher), findsNothing);
-      }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
-    }
 
     testWidgets('with the host out of reach, Try again says so and another '
         'project keeps the file to try', (tester) async {
@@ -2275,6 +2369,31 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Drop'));
       await tester.pumpAndSettle();
+      await _end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets("a file dropped while the agent view's host is not connected "
+        'says so', (tester) async {
+      final dir = Directory.systemTemp.createTempSync('launcher');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final notes = File('${dir.path}/notes.txt')..writeAsStringSync('x');
+      final h = _Harness(transport: (_, _) => _Shell());
+      await h.session.connect(secrets: InMemorySecretStore());
+      await _pump(tester, h);
+      await _newAgent(tester);
+      await tester.pumpAndSettle();
+      unawaited(h.session.disconnect());
+      await tester.pump();
+      await tester.runAsync(
+        () => dropOnTerminal(tester, [notes.path], on: _key('launcher-field')),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('The host is not connected.'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 10));
       await _end(tester);
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 

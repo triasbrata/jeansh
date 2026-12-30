@@ -28,6 +28,9 @@ import 'package:sshbox/src/git/git_diff.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/local_transport.dart';
 import 'package:sshbox/src/session/session_manager.dart';
+import 'package:sshbox/src/agent/agent_cli.dart';
+import 'package:sshbox/src/agent/command_check.dart';
+import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/chat_page.dart';
 import 'package:sshbox/src/ui/agent/agent_import.dart';
@@ -240,6 +243,18 @@ class _AgentFilesShell extends _AgentShell implements FileBrowseCapable {
 class _FreshFilesShell extends _AgentShell implements FileBrowseCapable {
   final made = <_Closing>[];
 
+  /// While set, an upload waits for it.
+  Completer<void>? hold;
+
+  /// Every command any connection ran.
+  final ran = <String>[];
+
+  @override
+  Future<CommandChannel> open(String command) {
+    ran.add(command);
+    return super.open(command);
+  }
+
   ValueNotifier<SessionStatus> get state =>
       status as ValueNotifier<SessionStatus>;
 
@@ -259,15 +274,19 @@ class _FreshFilesShell extends _AgentShell implements FileBrowseCapable {
 
   @override
   FileBrowser openFileBrowser() {
-    final files = _Closing(() => state.value != SessionStatus.connected);
+    final files = _Closing(
+      () => state.value != SessionStatus.connected,
+      () => hold?.future,
+    );
     made.add(files);
     return files;
   }
 }
 
 class _Closing extends FakeFileBrowser {
-  _Closing(this.down);
+  _Closing(this.down, this.held);
   final bool Function() down;
+  final Future<void>? Function() held;
 
   @override
   Future<void> upload(
@@ -277,6 +296,7 @@ class _Closing extends FakeFileBrowser {
     void Function(int sent, int total)? onProgress,
     Future<void>? cancel,
   }) async {
+    await held();
     if (closed || down()) {
       throw const FileBrowserException('Connection closed.');
     }
@@ -3326,11 +3346,9 @@ void main() {
       // The connection goes as the file does, and the sidebar makes another.
       shell.state.value = SessionStatus.closed;
       await tester.runAsync(
-        () => dropOnTerminal(
-          tester,
-          [notes.path],
-          on: find.byKey(const ValueKey('launcher-field')),
-        ),
+        () => dropOnTerminal(tester, [
+          notes.path,
+        ], on: find.byKey(const ValueKey('launcher-field'))),
       );
       await settle();
       expect(again, findsOneWidget);
@@ -3342,9 +3360,127 @@ void main() {
       await tester.tap(again);
       await settle();
       expect(again, findsNothing);
+      expect(shell.made.expand((files) => files.uploads).map((u) => u.from), [
+        notes.path,
+      ]);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets(
+      'after a reconnect with New Tab open, its lists, command check, '
+      'search and uploads go over the new connection',
+      (tester) async {
+        final dir = Directory.systemTemp.createTempSync('launcher');
+        addTearDown(() {
+          dir.deleteSync(recursive: true);
+          transfers.clearFinished();
+        });
+        final notes = File('${dir.path}/notes.txt')..writeAsStringSync('x');
+        final shell = _FreshFilesShell();
+        await _startAgents(tester, as: shell);
+        final home = tester.widget<V2Shell>(find.byType(V2Shell)).home;
+        await _chord(tester, LogicalKeyboardKey.keyT);
+        final field = find.byKey(const ValueKey('launcher-field'));
+        Future<void> settle() async {
+          for (var i = 0; i < 10; i++) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 20)),
+            );
+            await tester.pump(const Duration(milliseconds: 100));
+          }
+        }
+
+        Future<void> type(String text) async {
+          await tester.enterText(field, text);
+          await settle();
+        }
+
+        final asked = CommandCheck.command('htop', '~');
+        final commands = ClaudeChat.slashCommandsCommand(cwd: '/srv/api');
+        final files = AgentCommands.files('/srv/api');
+        // All that is wanted while the host is away.
+        shell.state.value = SessionStatus.closed;
+        await type('htop');
+        await _chord(tester, LogicalKeyboardKey.enter);
+        await type('/');
+        await type('@');
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await settle();
+        unawaited(home.ensureConnected(tester.element(find.byType(V2Shell))));
+        await settle();
+        await tester.pump(const Duration(seconds: 10));
+        await _settle(tester);
+        shell.ran.clear();
+
+        await type('htop ');
+        expect(shell.ran, contains(asked), reason: 'the command check');
+        expect(
+          shell.ran.where((c) => c.contains(' search --limit ')),
+          isNotEmpty,
+          reason: 'the search',
+        );
+        await _chord(tester, LogicalKeyboardKey.enter);
+        await type('');
+        await type('/');
+        expect(shell.ran, contains(commands), reason: 'the / list');
+        await type('');
+        await type('@');
+        expect(shell.ran, contains(files), reason: 'the @ list');
+        await type('');
+        await tester.runAsync(
+          () => dropOnTerminal(tester, [notes.path], on: field),
+        );
+        await settle();
+        expect(
+          shell.ran,
+          contains(AgentCommands.exclude('/srv/api', '.jeansh/')),
+          reason: 'uploads stay out of git',
+        );
+        await tester.pump(const Duration(seconds: 10));
+        await _settle(tester);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.linux),
+    );
+
+    testWidgets('a send that waited for an upload starts the agent and leaves '
+        'Settings, opened meanwhile, open', (tester) async {
+      final dir = Directory.systemTemp.createTempSync('launcher');
+      addTearDown(() {
+        dir.deleteSync(recursive: true);
+        transfers.clearFinished();
+      });
+      final notes = File('${dir.path}/notes.txt')..writeAsStringSync('x');
+      final shell = _FreshFilesShell()..hold = Completer<void>();
+      await _startAgents(tester, as: shell);
+      await _chord(tester, LogicalKeyboardKey.keyT);
+      final field = find.byKey(const ValueKey('launcher-field'));
+      Future<void> settle() async {
+        for (var i = 0; i < 15; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+      }
+
+      await tester.runAsync(
+        () => dropOnTerminal(tester, [notes.path], on: field),
+      );
+      await settle();
+      await tester.tap(find.byKey(const ValueKey('launcher-send')));
+      await tester.pump();
+      await _chord(tester, LogicalKeyboardKey.comma);
+      expect(find.byType(SettingsPage), findsOneWidget);
+      shell.hold!.complete();
+      await settle();
+      await tester.pump(const Duration(seconds: 10));
+      await _settle(tester);
+      expect(find.byType(SettingsPage), findsOneWidget, reason: 'still open');
+      expect(find.byType(AgentLauncher, skipOffstage: false), findsNothing);
       expect(
-        shell.made.expand((files) => files.uploads).map((u) => u.from),
-        [notes.path],
+        shell.host.files['shop']!['projects'][0]['tabs'],
+        hasLength(3),
+        reason: 'the new agent started',
       );
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
