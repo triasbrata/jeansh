@@ -142,38 +142,105 @@ Future<(AgentChat, _Attach, ChatToolRun)> _denied() async {
 
 void main() {
   group('the rule a call gets', () {
-    test('Bash is the exact command, a long or multi-line one its first words '
-        'with a prefix match', () {
-      expect(narrowestRule('Bash', _bash).text, 'Bash(go test ./...)');
-      expect(
-        narrowestRule('Bash', {'command': 'go test ./...\nrm -rf x'}).text,
-        'Bash(go test:*)',
-      );
-      expect(narrowestRule('Bash', {}).text, 'Bash');
+    test('Bash is the exact command, and no rule where one would allow more', () {
+      expect(narrowestRule('Bash', _bash)!.text, 'Bash(go test ./...)');
+      for (final command in [
+        'rm -rf build/*', // reads as a pattern
+        'git log:*',
+        'go test ./...\nrm -rf x',
+        'bash -c "\necho 1"',
+        'env FOO=1 ${'x' * 300}',
+        'export PATH=/a\t/b',
+      ]) {
+        expect(
+          narrowestRule('Bash', {'command': command}),
+          isNull,
+          reason: command,
+        );
+      }
+      expect(narrowestRule('Bash', {}), isNull);
     });
 
     test('the edit tools are one Edit rule on the file, from the root with '
         'two slashes, as Claude reads it', () {
       for (final tool in ['Edit', 'Write', 'MultiEdit']) {
         expect(
-          narrowestRule(tool, {'file_path': '/tmp/a b.txt'}).text,
+          narrowestRule(tool, {'file_path': '/tmp/a b.txt'})!.text,
           'Edit(//tmp/a b.txt)',
         );
       }
       expect(
-        narrowestRule('NotebookEdit', {'notebook_path': '/n.ipynb'}).text,
+        narrowestRule('NotebookEdit', {'notebook_path': '/n.ipynb'})!.text,
         'Edit(//n.ipynb)',
       );
-      expect(narrowestRule('Read', {'file_path': '/x'}).text, 'Read(//x)');
+      expect(narrowestRule('Read', {'file_path': '/x'})!.text, 'Read(//x)');
+      expect(
+        narrowestRule('Read', {'file_path': '~/x'})!.text,
+        'Read(~/x)',
+      );
+      expect(
+        narrowestRule('Edit', {'file_path': r'C:\p\a.txt'})!.text,
+        r'Edit(C:\p\a.txt)',
+      );
     });
 
-    test('WebFetch is the site, any other tool its name alone', () {
+    test('a path that names more than one file gets no rule', () {
+      for (final path in [
+        'config.json', // the same name in every folder
+        './a.txt',
+        '/app/[id].ts',
+        '/a?.ts',
+        '/a/*',
+        '/a/dir/',
+        r'/a\b',
+        '/a ',
+        '/a\nb',
+      ]) {
+        for (final tool in ['Edit', 'Read']) {
+          expect(
+            narrowestRule(tool, {'file_path': path}),
+            isNull,
+            reason: '$tool $path',
+          );
+        }
+      }
+    });
+
+    test('only a rule naming one file is said to cover its later changes or '
+        'reads', () {
+      for (final content in ['//a/b.txt', '~/b.txt', '/src/b.txt', r'C:\b.txt']) {
+        expect(
+          fileRuleNote([PermissionRule('Edit', content)]),
+          'Also allows later changes of this file.',
+          reason: content,
+        );
+      }
+      // A pattern, a folder, a name in every folder, the whole tool.
+      for (final content in ['//a/**', '//a/', '/a?.txt', 'b.txt', null]) {
+        expect(
+          fileRuleNote([PermissionRule('Read', content)]),
+          isNull,
+          reason: '$content',
+        );
+      }
+      expect(fileRuleNote([const PermissionRule('Bash', '/bin/ls')]), isNull);
       expect(
-        narrowestRule('WebFetch', {'url': 'https://example.com/a?b=1'}).text,
-        'WebFetch(domain:example.com)',
+        fileRuleNote(const [
+          PermissionRule('Edit', '//a'),
+          PermissionRule('Edit', '//b'),
+        ]),
+        isNull,
       );
-      expect(narrowestRule('WebSearch', {'query': 'x'}).text, 'WebSearch');
-      expect(narrowestRule('mcp__s__t', {'a': 1}).text, 'mcp__s__t');
+    });
+
+    test('no other tool gets one: its rule is the whole tool or a whole '
+        'site', () {
+      expect(
+        narrowestRule('WebFetch', {'url': 'https://example.com/a?b=1'}),
+        isNull,
+      );
+      expect(narrowestRule('WebSearch', {'query': 'x'}), isNull);
+      expect(narrowestRule('mcp__s__t', {'a': 1}), isNull);
     });
 
     test('a content of * alone is never offered: read again from text it is '
@@ -431,6 +498,22 @@ void main() {
       'state': state,
     });
 
+    /// What jeansh-agent says once the rule asked for last is saved.
+    Future<void> kept(
+      _Attach a, {
+      String destination = 'session',
+      bool live = true,
+    }) async {
+      a.logged('rules_kept', {
+        'request_id': a.written.last['request_id'],
+        'destination': destination,
+        'project': 'svc',
+        'rules': ['Bash(go test ./...)'],
+        if (!live) 'live': false,
+      });
+      await a.flush();
+    }
+
     /// The relay's echo of the message [a] wrote last.
     void echo(_Attach a) => a.logged('user', {'message': a.written.last});
 
@@ -572,6 +655,7 @@ void main() {
       final (chat, a, run) = await _denied();
       expect(chat.rulesForRun(run).single.text, 'Bash(go test ./...)');
       chat.retryDenied(run, AllowScope.session);
+      await kept(a);
       expect(
         ((a.written.last['message'] as Map)['content'] as String),
         contains('for this agent'),
@@ -586,6 +670,7 @@ void main() {
     test('always in this project adds it to the local settings', () async {
       final (chat, a, run) = await _denied();
       chat.retryDenied(run, AllowScope.project);
+      await kept(a, destination: 'localSettings');
       a.ev(_ask('r2', 'Bash', _bash));
       await a.flush();
       final ups = a.answers.last['updatedPermissions'] as List;
@@ -604,6 +689,7 @@ void main() {
         final (chat, a, run) = await _denied();
         final shown = [for (final r in chat.rulesForRun(run)) r.toJson()];
         chat.retryDenied(run, AllowScope.project);
+        await kept(a, destination: 'localSettings');
         a.ev(
           _ask(
             'r2',
@@ -645,6 +731,7 @@ void main() {
     test('another call is never let through by it', () async {
       final (chat, a, run) = await _denied();
       chat.retryDenied(run, AllowScope.session);
+      await kept(a);
       a.ev(_ask('r2', 'Bash', {'command': 'rm -rf /'}));
       a.ev(_ask('r3', 'Write', {'file_path': '/x', 'content': ''}));
       await a.flush();
@@ -654,6 +741,214 @@ void main() {
         hasLength(2),
       );
       chat.dispose();
+    });
+
+    /// The messages [a] was given to send the agent.
+    List<String> told(_Attach a) => [
+      for (final w in a.written)
+        if (w['type'] == 'user') (w['message'] as Map)['content'] as String,
+    ];
+    String words(AllowScope scope) =>
+        retryMessage('Bash(go test ./...)', scope);
+
+    /// The relay's echo of [text], said on any device.
+    void said(_Attach a, String text) => a.logged('user', {
+      'message': {
+        'type': 'user',
+        'uuid': 'u1',
+        'message': {'role': 'user', 'content': text},
+      },
+    });
+
+    test('with a rule, the agent is told only once it is saved, and every '
+        'device reads a line of it', () async {
+      final (chat, a, run) = await _denied();
+      chat.retryDenied(run, AllowScope.project);
+      expect(a.written.last['type'], 'control_request');
+      expect(told(a), isEmpty);
+      expect(chat.retryOf(run)!.rule, RuleSave.saving);
+      await kept(a, destination: 'localSettings');
+      expect(told(a), [words(AllowScope.project)]);
+      expect(chat.retryOf(run)!.rule, RuleSave.kept);
+      expect(
+        chat.entries.whereType<ChatNotice>().last.text,
+        'Always allowed in svc: Bash(go test ./...)',
+      );
+      // Another device's pick is the line alone.
+      a.logged('rules_kept', {
+        'request_id': 'jeansh-phone-allow-1',
+        'destination': 'session',
+        'rules': ['Bash(ls)'],
+      });
+      await a.flush();
+      expect(told(a), hasLength(1));
+      expect(
+        chat.entries.whereType<ChatNotice>().last.text,
+        'Allowed for this agent: Bash(ls)',
+      );
+      chat.dispose();
+    });
+
+    test('a running Claude that did not take the rule is not said to allow '
+        'it', () async {
+      final (chat, a, run) = await _denied();
+      chat.retryDenied(run, AllowScope.project);
+      await kept(a, destination: 'localSettings', live: false);
+      expect(told(a), [words(AllowScope.once)]);
+      expect(chat.retryOf(run)!.rule, RuleSave.notLive);
+      expect(
+        chat.entries.whereType<ChatNotice>().last.text,
+        endsWith('it holds from its next start.'),
+      );
+      chat.dispose();
+    });
+
+    test('a rule that was not saved is told as once, and not added on the '
+        'retry either', () async {
+      final (chat, a, run) = await _denied();
+      chat.retryDenied(run, AllowScope.project);
+      a.logged('rejected', {
+        'request_id': a.written.last['request_id'],
+        'reason': 'its settings are behind a link',
+      });
+      await a.flush();
+      expect(told(a), [words(AllowScope.once)]);
+      final r = chat.retryOf(run)!;
+      expect((r.rule, r.why), (RuleSave.unsaved, 'its settings are behind a link'));
+      a.ev(_ask('r2', 'Bash', _bash));
+      await a.flush();
+      expect(a.answers.last.containsKey('updatedPermissions'), isFalse);
+      expect(chat.entries.whereType<ChatNotice>(), isEmpty);
+      chat.dispose();
+    });
+
+    for (final (end, lose) in <(String, void Function(_Attach, String))>[
+      ('cancelled', (a, uuid) => lifecycle(a, uuid, 'cancelled')),
+      ('unread at exit', (a, uuid) => a.logged('exited')),
+    ]) {
+      test('a saved rule stays when the retry ends $end, and the agent can be '
+          'told again', () async {
+        final (chat, a, run) = await _denied();
+        chat.retryDenied(run, AllowScope.session);
+        await kept(a);
+        lose(a, a.written.last['uuid'] as String);
+        await a.flush();
+        final r = chat.retryOf(run)!;
+        expect((r.rule, r.told), (RuleSave.kept, false));
+        expect(chat.retryDenied(run, AllowScope.once), isTrue);
+        // The same words, the rule not asked for again.
+        expect(told(a), [
+          words(AllowScope.session),
+          words(AllowScope.session),
+        ]);
+        expect(
+          a.written.where((w) => w['type'] == 'control_request'),
+          hasLength(1),
+        );
+        expect(chat.retryOf(run)!.told, isTrue);
+        chat.dispose();
+      });
+    }
+
+    test('a rule kept while this device was away is not told by itself', () async {
+      final (chat, a, run) = await _denied();
+      chat.retryDenied(run, AllowScope.session);
+      a.relay('attached');
+      await kept(a);
+      a.relay('live');
+      await a.flush();
+      expect(told(a), isEmpty);
+      final r = chat.retryOf(run)!;
+      expect((r.rule, r.told), (RuleSave.kept, false));
+      chat.retryDenied(run, AllowScope.session);
+      expect(told(a), [words(AllowScope.session)]);
+      chat.dispose();
+    });
+
+    test('a pick the log says nothing of gives the buttons back, and its late '
+        'answer is still the row\'s', () async {
+      final (chat, a, run) = await _denied();
+      chat.retryDenied(run, AllowScope.session);
+      final ask = a.written.last['request_id'];
+      a.relay('attached');
+      a.relay('live');
+      await a.flush();
+      expect(chat.retried(run), isFalse);
+      a.logged('rules_kept', {
+        'request_id': ask,
+        'destination': 'session',
+        'rules': ['Bash(go test ./...)'],
+      });
+      await a.flush();
+      expect(chat.retryOf(run)!.rule, RuleSave.kept);
+      chat.dispose();
+    });
+
+    test('a retry already in the conversation is not offered again', () async {
+      for (final scope in AllowScope.values) {
+        final (chat, a, run) = await _denied();
+        // Said on another device, or before the app started again.
+        said(a, words(scope));
+        await a.flush();
+        final r = chat.retryOf(run)!;
+        expect(r.scope, scope);
+        expect(r.told, isTrue);
+        expect(chat.retryDenied(run, scope), isTrue);
+        expect(a.written.where((w) => w['type'] != 'control_response'), isEmpty);
+        chat.dispose();
+      }
+      // Another call's words are not this one's.
+      final (chat, a, run) = await _denied();
+      said(a, retryMessage('Bash(go vet)', AllowScope.once));
+      await a.flush();
+      expect(chat.retried(run), isFalse);
+      chat.dispose();
+    });
+
+    test('allowed later is the same call in the same folder', () async {
+      Future<bool> later(List<Map<String, dynamic>> between) async {
+        final (chat, a) = await _open();
+        void init(String cwd) =>
+            a.ev({'type': 'system', 'subtype': 'init', 'cwd': cwd});
+        init('/p/one');
+        a.ev(_use('c1', 'Bash', _bash));
+        a.ev(_result('c1', 'The user denied this.'));
+        for (final ev in between) {
+          a.ev(ev);
+        }
+        a.ev(_use('c9', 'Bash', _bash));
+        a.ev(_result('c9', 'ok', error: false));
+        await a.flush();
+        final allowed = chat.allowedLater(
+          chat.entries.whereType<ChatToolRun>().first,
+        );
+        chat.dispose();
+        return allowed;
+      }
+
+      Map<String, dynamic> init(String cwd) => {
+        'type': 'system',
+        'subtype': 'init',
+        'cwd': cwd,
+      };
+      expect(await later([]), isTrue);
+      expect(await later([init('/p/one')]), isTrue);
+      expect(await later([init('/p/two')]), isFalse);
+      // Moved within the turn, before the next init says where to.
+      expect(
+        await later([
+          _use('m', 'Bash', {'command': 'ls && cd ../two'}),
+          _result('m', '', error: false),
+        ]),
+        isFalse,
+      );
+      expect(
+        await later([
+          _use('m', 'Bash', {'command': 'cd ../two'}),
+          _result('m', 'no such folder'),
+        ]),
+        isTrue,
+      );
     });
 
     test(

@@ -99,12 +99,14 @@ func loadRules(dir, session, folder string) []keptRule {
 	return addKept(nil, f.Rules)
 }
 
-func saveRules(dir, session, folder string, rules []keptRule) {
+func saveRules(dir, session, folder string, rules []keptRule) error {
 	b, _ := json.Marshal(keptRules{Session: session, Cwd: folder, Rules: rules})
-	if err := writeFileAtomic(filepath.Join(dir, rulesFile), b); err != nil {
+	err := writeFileAtomic(filepath.Join(dir, rulesFile), b)
+	if err != nil {
 		// The rule holds until claude next starts, and is then asked again.
 		os.Stderr.WriteString("jeansh-agent: cannot keep the allowed rules: " + err.Error() + "\n")
 	}
+	return err
 }
 
 // sessionRules are what a checked answer to a can_use_tool gives claude for its

@@ -17,7 +17,9 @@
 //	SAY text      answer with text as it is
 //	RUN cmd       a Bash call for cmd: runs at once when an allow rule for
 //	              exactly Bash(cmd) was added (by an Allow's updatedPermissions,
-//	              for this process alone) or given at the start (bashRules),
+//	              for this process alone), by apply_flag_settings, by the
+//	              project's .claude/settings.local.json or given at the start
+//	              (bashRules),
 //	              else asks can_use_tool with permission_suggestions, and a
 //	              deny comes back as a failed result. A command listed in
 //	              $FAKE_CLAUDE_DENY_ONCE (comma separated) is first refused by a
@@ -100,6 +102,30 @@ func emit(v any) {
 	outMu.Unlock()
 }
 
+// bashCommand is the command a Bash rule's text names.
+func bashCommand(rule string) (string, bool) {
+	c, ok := strings.CutPrefix(rule, "Bash(")
+	return strings.NewReplacer(`\(`, "(", `\)`, ")", `\\`, `\`).Replace(strings.TrimSuffix(c, ")")), ok
+}
+
+// fileAllows says the project's settings.local.json allows cmd: read at each
+// call, as Claude Code follows the file while it runs.
+func fileAllows(cmd string) bool {
+	var f struct {
+		Permissions struct {
+			Allow []string `json:"allow"`
+		} `json:"permissions"`
+	}
+	b, _ := os.ReadFile(filepath.Join(".claude", "settings.local.json"))
+	json.Unmarshal(b, &f)
+	for _, r := range f.Permissions.Allow {
+		if c, ok := bashCommand(r); ok && c == cmd {
+			return true
+		}
+	}
+	return false
+}
+
 // bashRules are the commands allowed as claude starts: the exact Bash rules of
 // `--allowedTools` and of the `--settings` file's permissions.allow. all is
 // every command: the text `Bash`, or `Bash(*)`, which Claude Code reads as the
@@ -127,11 +153,10 @@ func bashRules(args []string) (rules map[string]bool, all bool) {
 		}
 	}
 	rules = map[string]bool{}
-	plain := strings.NewReplacer(`\(`, "(", `\)`, ")", `\\`, `\`)
 	for _, r := range given {
 		all = all || r == "Bash" || r == "Bash(*)"
-		if c, ok := strings.CutPrefix(r, "Bash("); ok {
-			rules[plain.Replace(strings.TrimSuffix(c, ")"))] = true
+		if c, ok := bashCommand(r); ok {
+			rules[c] = true
 		}
 	}
 	return rules, all
@@ -228,6 +253,9 @@ func main() {
 	}
 	var cmu sync.Mutex
 	reads := 0
+	// The Bash commands apply_flag_settings allowed: each apply replaces them.
+	var fmu sync.Mutex
+	flagRules := map[string]bool{}
 	control := func(line []byte) {
 		var c struct {
 			RequestID string `json:"request_id"`
@@ -299,6 +327,27 @@ func main() {
 			}
 			if v, isBool := c.Request.Settings["ultracode"].(bool); isBool {
 				ultracode = v && !is("old")
+			}
+			if perms, has := c.Request.Settings["permissions"].(map[string]any); has {
+				// A claude that does not take rules this way.
+				if is("dierules") {
+					os.Exit(1)
+				}
+				if is("norules") {
+					emit(map[string]any{"type": "control_response", "response": map[string]any{
+						"subtype": "error", "request_id": c.RequestID, "error": "permissions cannot be set"}})
+					return
+				}
+				list, _ := perms["allow"].([]any)
+				fmu.Lock()
+				flagRules = map[string]bool{}
+				for _, r := range list {
+					text, _ := r.(string)
+					if cmd, ok := bashCommand(text); ok {
+						flagRules[cmd] = true
+					}
+				}
+				fmu.Unlock()
 			}
 			ok(nil)
 		case "stop_task":
@@ -406,6 +455,10 @@ func main() {
 		rmu.Lock()
 		allowed := allBash || rules[cmd]
 		rmu.Unlock()
+		fmu.Lock()
+		allowed = allowed || flagRules[cmd]
+		fmu.Unlock()
+		allowed = allowed || fileAllows(cmd)
 		if allowed {
 			ran()
 			return
