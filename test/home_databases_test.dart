@@ -163,7 +163,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('db box').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Save'));
+      await tester.tap(find.bySemanticsLabel('Save'));
       await tester.pumpAndSettle();
 
       expect(
@@ -215,12 +215,17 @@ void main() {
         expect(link(), DbLinkState.on);
       }
 
+      // With no v2 shell around it Home opens the editor as a dialog, which
+      // the app draws from 720 dp up. A phone's page is v2_database_test's.
+      tester.view.physicalSize = const Size(1200, 900);
+      await tester.pumpAndSettle();
+
       await connect();
       await tester.tap(find.byType(TuiMenuButton<VoidCallback>).last);
       await tester.pumpAndSettle();
       await tester.tap(find.bySemanticsLabel('Edit'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Save'));
+      await tester.tap(find.bySemanticsLabel('Save'));
       await tester.pumpAndSettle();
       expect(link(), DbLinkState.off);
 

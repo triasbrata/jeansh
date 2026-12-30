@@ -321,6 +321,7 @@ class _HostsPageState extends State<HostsPage> {
       hosts: _hosts ?? const [],
       secrets: widget.secrets,
       existing: existing,
+      style: v2DbEditorStyle(phone: ShellScope.phone(context)),
     );
     if (!changed) return;
     // What it connects to may have changed: its open tabs take the new

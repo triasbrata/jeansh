@@ -1148,10 +1148,6 @@ class _Model extends ChangeNotifier {
   Future<List<HostProfile>> _profileHosts() =>
       body.repository.inProfile(profileStore.activeId);
 
-  /// The editor over a desktop window, a page of its own on a phone.
-  DbEditorStyle get _style =>
-      touch ? DbEditorStyle.phone : DbEditorStyle.dialog;
-
   Future<void> add(BuildContext context) async {
     final hosts = await _profileHosts();
     if (!context.mounted) return;
@@ -1159,7 +1155,7 @@ class _Model extends ChangeNotifier {
       context,
       hosts: hosts,
       secrets: body.secrets,
-      style: _style,
+      style: v2DbEditorStyle(phone: touch),
     );
   }
 
@@ -1171,7 +1167,7 @@ class _Model extends ChangeNotifier {
       hosts: hosts,
       secrets: body.secrets,
       existing: db,
-      style: _style,
+      style: v2DbEditorStyle(phone: touch),
     );
     if (!saved) return;
     // What it connects to may have changed, or the editor's Delete removed
