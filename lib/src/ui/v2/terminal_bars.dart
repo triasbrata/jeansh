@@ -173,7 +173,7 @@ class TerminalHeader extends StatelessWidget {
               children: [
                 Flexible(
                   child: Text(
-                    now.program ?? session.title,
+                    session.terminalName ?? now.program ?? session.title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: text.titleSmall!.copyWith(

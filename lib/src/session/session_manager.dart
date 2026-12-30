@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xterm2/xterm.dart';
 
 import '../terminal_prefs.dart';
+import '../agent/terminal_names.dart';
 import '../agent/agent_program.dart'
     show
         parseWindowsShell,
@@ -132,6 +133,21 @@ class LiveSession extends ChangeNotifier {
     // Wired up front, not at connect time: the view reports its size during
     // the first layout, which happens before the shell exists.
     _wireTerminal();
+    _names = TerminalNames.of(_host.id)..addListener(_renamed);
+  }
+
+  /// The host's terminal names, for a tab on one of them.
+  late final TerminalNames _names;
+  String? _named;
+
+  /// What the sidebar calls the terminal this tab is on; null for a tab on a
+  /// session of its own, or one the host has not listed.
+  String? get terminalName => _names.nameOf(_tmuxName);
+
+  void _renamed() {
+    if (_named == terminalName) return;
+    _named = terminalName;
+    _notify();
   }
 
   HostProfile _host;
@@ -597,9 +613,12 @@ class LiveSession extends ChangeNotifier {
 
   String? get remoteTitle => _remoteTitle;
 
-  /// In tmux mode the focused pane's, the shell's own terminal being idle.
+  /// A terminal of the sidebar's is called as it is there; else in tmux mode
+  /// the focused pane's, the shell's own terminal being idle.
   String get title =>
-      (_tmux != null ? _tmux!.title : _remoteTitle) ?? host.displayName;
+      terminalName ??
+      (_tmux != null ? _tmux!.title : _remoteTitle) ??
+      host.displayName;
 
   /// True only while a shell is actually attached — what the host list uses to
   /// decide between "resume" and "connect".
@@ -2213,6 +2232,7 @@ printf "sshbox\t%s\t%s\t%s\t%s\t%s\t1\n" "${p#/proc/}" "$t" "$(cat "$f/comm" 2>/
     // Flag first: teardown continues after this method returns, and anything
     // it triggers must not touch a disposed notifier.
     _disposed = true;
+    _names.removeListener(_renamed);
     if (!_gone.isCompleted) _gone.complete();
     // Closing the tab ends its tmux session — except where [detach] has
     // already let it go on purpose, or the session was never the app's.

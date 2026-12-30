@@ -21,6 +21,8 @@ import 'package:sshbox/src/ui/own_keys.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 
+import 'support/terminal_programs.dart';
+
 /// The host's tmux, as far as the panel uses it.
 class _Tmux {
   final sessions = <String, ({String title, String running})>{};
@@ -272,6 +274,26 @@ void main() {
   });
 
   group('the column', () {
+    testWidgets('a terminal is called after its program, at the top right and '
+        'in the column', (tester) async {
+      final rig = _Rig();
+      await _pump(tester, rig);
+      final says = await hearPrograms('agent', {'ade_w_p_1': 'zsh'});
+      await _frames(tester);
+      expect(tester.widget<TuiText>(_k('terminal-name')).data, 'zsh');
+
+      await _tap(tester, 'terminal-add');
+      says({'ade_w_p_1': 'zsh', 'ade_w_p_2': 'zsh'});
+      await _frames(tester);
+      expect(tester.widget<SidebarRow>(_k('terminal-row-1')).label, 'zsh');
+      expect(tester.widget<SidebarRow>(_k('terminal-row-2')).label, 'zsh 2');
+
+      says({'ade_w_p_1': 'htop', 'ade_w_p_2': 'zsh'});
+      await tester.pump(const Duration(seconds: 2));
+      expect(tester.widget<SidebarRow>(_k('terminal-row-1')).label, 'htop');
+      expect(tester.widget<SidebarRow>(_k('terminal-row-2')).label, 'zsh 2');
+    });
+
     testWidgets('one terminal alone has none and is named at the top right; a '
         'second one brings it, the picked row filled', (tester) async {
       final rig = _Rig();
