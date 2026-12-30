@@ -593,12 +593,14 @@ class _Sending extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: transfers,
     builder: (context, _) {
-      final share = transfer?.fraction ?? 0;
+      // Null until the size is known: a bar with no percent. The percent's
+      // line is kept, so nothing grows when it comes.
+      final share = transfer?.fraction;
       return Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           TuiText(
-            '${(share * 100).floor()}%',
+            share == null ? '' : '${(share * 100).floor()}%',
             tone: TuiTextTone.dim,
             size: size,
           ),

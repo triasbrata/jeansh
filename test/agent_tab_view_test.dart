@@ -4740,17 +4740,17 @@ void main() {
       expect(transfers.items.first.name, 'f1.txt');
       expect(transfers.items.first.direction, TransferDirection.upload);
       expect(transfers.items.first.state, TransferState.running);
-      expect(onTile(find.text('0%')), findsOneWidget);
+      double? value() => tester
+          .widget<TuiProgressBar>(onTile(find.byType(TuiProgressBar)))
+          .value;
+      // The size not known yet: a bar with no percent.
+      expect(onTile(find.textContaining('%')), findsNothing);
+      expect(value(), isNull);
       await realIo(tester);
       browser.progress!(1, 2);
       await tester.pump();
       expect(onTile(find.text('50%')), findsOneWidget);
-      expect(
-        tester
-            .widget<TuiProgressBar>(onTile(find.byType(TuiProgressBar)))
-            .value,
-        .5,
-      );
+      expect(value(), .5);
       expect(onTile(find.textContaining('uploading')), findsNothing);
       browser.holdUpload!.complete();
       await realIo(tester);
@@ -4786,6 +4786,61 @@ void main() {
         tester.widget<EditableText>(find.byType(EditableText)).controller.text,
         'read it',
       );
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a message sent after the ✕, while the upload is still '
+        'stopping, goes', (tester) async {
+      _big(tester);
+      addTearDown(transfers.clearFinished);
+      final browser = _Browser()
+        ..holdUpload = Completer<void>()
+        ..holdStop = Completer<void>();
+      final (chat, wire) = await _chat();
+      await attach(tester, chat, await texts(tester, 1), browser: browser);
+      await tester.tap(find.byTooltip('Cancel upload of f1.txt'));
+      await tester.pump();
+      await tester.enterText(find.byType(EditableText), 'read it');
+      final before = wire.written.length;
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(wire.written, hasLength(before), reason: 'it waits for the stop');
+      browser.holdStop!.complete();
+      await realIo(tester);
+      expect(wire.written.length, greaterThan(before));
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+        isEmpty,
+      );
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('cancelled from the bar or the Transfers page, a send that '
+        'waited for it says it did not go', (tester) async {
+      _big(tester);
+      addTearDown(transfers.clearFinished);
+      final browser = _Browser()..holdUpload = Completer<void>();
+      final (chat, wire) = await _chat();
+      await attach(tester, chat, await texts(tester, 1), browser: browser);
+      await tester.enterText(find.byType(EditableText), 'read it');
+      final before = wire.written.length;
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      transfers.cancel(transfers.items.first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        find.text('Not sent: the upload of f1.txt was cancelled.'),
+        findsOneWidget,
+      );
+      expect(wire.written, hasLength(before));
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+        'read it',
+      );
+      await tester.pump(const Duration(seconds: 6));
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
     });
@@ -7836,6 +7891,9 @@ class _Browser implements FileBrowser {
   /// While set, an upload waits for it.
   Completer<void>? holdUpload;
 
+  /// While set, a cancelled upload is not done stopping until it completes.
+  Completer<void>? holdStop;
+
   /// Where the held upload says how far along it is, and how many were
   /// cancelled under it.
   void Function(int sent, int total)? progress;
@@ -7867,6 +7925,7 @@ class _Browser implements FileBrowser {
       await Future.any([held.future, ?cancel]);
       if (!held.isCompleted) {
         cancelled++;
+        await holdStop?.future;
         throw FileBrowserException.cancelled;
       }
     }

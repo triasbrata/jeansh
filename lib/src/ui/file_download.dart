@@ -27,9 +27,8 @@ bool _saving = false;
 /// Where a download is saved through file_selector's dialog and copied by the
 /// OS, rather than through Android's channel or file_picker's.
 bool get desktopDownloads => switch (defaultTargetPlatform) {
-  TargetPlatform.linux ||
-  TargetPlatform.macOS ||
-  TargetPlatform.windows => true,
+  TargetPlatform.linux || TargetPlatform.macOS || TargetPlatform.windows =>
+    true,
   _ => false,
 };
 
@@ -200,8 +199,9 @@ Future<void> Function(String from, String to) copyDownload = (from, to) =>
 /// internet, as a browser marks a download, so Windows warns before running
 /// what a host sent.
 Future<void> _saveInPlace(String copy, String target) async {
-  final part = Directory(File(target).parent.path)
-      .createTempSync('.jeansh-part-');
+  final part = Directory(File(target).parent.path).createTempSync(
+    '.jeansh-part-',
+  );
   try {
     final staged = '${part.path}${Platform.pathSeparator}file';
     await copyDownload(copy, staged);
@@ -217,8 +217,9 @@ Future<void> _saveInPlace(String copy, String target) async {
     try {
       // Zone 3, the internet, and nothing else: no referrer, so the host's
       // name does not travel with the file.
-      File('$target:Zone.Identifier')
-          .writeAsStringSync('[ZoneTransfer]\r\nZoneId=3\r\n');
+      File(
+        '$target:Zone.Identifier',
+      ).writeAsStringSync('[ZoneTransfer]\r\nZoneId=3\r\n');
     } on FileSystemException {
       // A drive with no streams, FAT among them: openDownload will not
       // launch this file, only show it.

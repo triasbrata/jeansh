@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:collection';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -10,6 +12,7 @@ import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/files/transfers.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
+import 'package:sshbox/src/ui/termul/tui_tooltip.dart';
 import 'package:sshbox/src/ui/termul/tui_progress.dart';
 import 'package:sshbox/src/ui/transfers_page.dart';
 import 'package:sshbox/src/ui/v2/home_list.dart';
@@ -17,6 +20,7 @@ import 'package:sshbox/src/ui/v2/home_store.dart';
 import 'package:sshbox/src/ui/v2/phone_chrome.dart';
 import 'package:sshbox/src/ui/v2/profile_bar.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
+import 'package:sshbox/src/ui/v2/transfer_dock.dart';
 
 /// The window's one transfer bar (#1131): at the foot of the sidebar, or of
 /// the page where there is none.
@@ -244,11 +248,160 @@ void main() {
     await show(tester);
     final job = _Job('notes.txt');
     await tester.pump();
+    await _settle(tester);
     await tester.tap(inDock(find.byTooltip('Cancel upload')));
     await _settle(tester);
     expect(job.transfer.state, TransferState.cancelled);
     expect(dock, findsNothing);
     await end(tester);
+  });
+
+  testWidgets('a second click on Dismiss does not cancel the upload whose ✕ '
+      'took its place', (tester) async {
+    await show(tester);
+    final big = _Job('big.bin');
+    final small = _Job('notes.txt');
+    await tester.pump();
+    await small.fail(tester);
+    await _settle(tester);
+    await tester.tap(inDock(find.byTooltip('Dismiss')));
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.tap(inDock(find.byTooltip('Cancel upload')));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(big.transfer.cancelling, isFalse);
+    expect(big.transfer.state, TransferState.running);
+    // Nor did it fall through to the bar, which opens the Transfers page.
+    expect(find.byType(TransfersPage), findsNothing);
+
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(inDock(find.byTooltip('Cancel upload')));
+    await _settle(tester);
+    expect(big.transfer.state, TransferState.cancelled);
+    await end(tester);
+  });
+
+  testWidgets('one that ends stays in the total until nothing runs, so the '
+      'percent does not drop', (tester) async {
+    await show(tester);
+    final first = _Job('a');
+    final second = _Job('b');
+    await tester.pump();
+    await first.report(tester, 90, 100);
+    await second.report(tester, 10, 100);
+    expect(inDock(find.text('50%')), findsOneWidget);
+    await first.finish(tester);
+    expect(inDock(find.text('2 transfers')), findsOneWidget);
+    expect(inDock(find.text('55%')), findsOneWidget);
+    await second.finish(tester);
+    expect(inDock(find.text('Uploaded b')), findsOneWidget);
+
+    // The next batch starts from its own.
+    final next = _Job('c');
+    await tester.pump();
+    await next.report(tester, 10, 100);
+    expect(inDock(find.text('c')), findsOneWidget);
+    expect(inDock(find.text('10%')), findsOneWidget);
+    await next.finish(tester);
+    await tester.pump(const Duration(seconds: 4));
+    await end(tester);
+  });
+
+  testWidgets('one cancelled or failed leaves the total', (tester) async {
+    await show(tester);
+    final kept = _Job('a');
+    final dropped = _Job('b');
+    final broken = _Job('c');
+    await tester.pump();
+    await kept.report(tester, 50, 100);
+    await dropped.report(tester, 0, 100);
+    await broken.report(tester, 0, 100);
+    transfers.cancel(dropped.transfer);
+    await broken.fail(tester);
+    await tester.tap(inDock(find.byTooltip('Dismiss')));
+    await _settle(tester);
+    expect(inDock(find.text('a')), findsOneWidget);
+    expect(inDock(find.text('50%')), findsOneWidget);
+    await kept.finish(tester);
+    await tester.pump(const Duration(seconds: 4));
+    await end(tester);
+  });
+
+  for (final (name, size) in const [
+    ('the sidebar', Size(1200, 900)),
+    ('a phone', Size(400, 800)),
+  ]) {
+    testWidgets(
+      'on $name the bar is one height in every state',
+      (tester) async {
+        await show(tester, size: size);
+        final heights = <String, double>{};
+        void take(String state) => heights[state] = tester.getSize(dock).height;
+
+        final one = _Job('notes.txt');
+        await tester.pump();
+        await one.report(tester, 45, 100);
+        take('one');
+        one.transfer.setPhase('Compressing on the host');
+        await tester.pump();
+        take('phase');
+        // The phase is on the name's line.
+        expect(
+          tester.getCenter(inDock(find.text('Compressing on the host'))).dy,
+          tester.getCenter(inDock(find.text('notes.txt'))).dy,
+        );
+        final two = _Job('b');
+        await tester.pump();
+        take('several');
+        await two.fail(tester);
+        take('failed');
+        await tester.tap(inDock(find.byTooltip('Dismiss')));
+        await _settle(tester);
+        await one.finish(tester);
+        take('done');
+        expect(heights.values.toSet(), hasLength(1), reason: '$heights');
+        await tester.pump(const Duration(seconds: 4));
+        await end(tester);
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.android,
+        TargetPlatform.linux,
+      }),
+    );
+  }
+
+  testWidgets(
+    'its ✕ is a finger wide on a phone',
+    (tester) async {
+      await show(tester, size: const Size(400, 800));
+      final job = _Job('notes.txt');
+      await tester.pump();
+      await _settle(tester);
+      final side = defaultTargetPlatform == TargetPlatform.android ? 44 : 24;
+      expect(
+        tester.getSize(inDock(find.byType(TuiIconButton))),
+        Size.square(side.toDouble()),
+      );
+      await job.finish(tester);
+      await tester.pump(const Duration(seconds: 4));
+      await end(tester);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.linux,
+    }),
+  );
+
+  test('a change is looked through once for each transfer, not once for each '
+      'pair', () {
+    final source = _Counted();
+    final news = TransferNews(source, announce: (_) {});
+    addTearDown(news.dispose);
+    for (var i = 0; i < 200; i++) {
+      _Job('$i', source: source);
+    }
+    source.reads = 0;
+    source.clearFinished();
+    expect(source.reads, lessThan(200 * 10));
   });
 
   testWidgets('with the sidebar hidden it runs along the foot of the page', (
@@ -359,9 +512,13 @@ Future<void> _settle(WidgetTester tester) async {
 
 /// A transfer the test moves along.
 class _Job {
-  _Job(String name, {TransferDirection direction = TransferDirection.upload}) {
+  _Job(
+    String name, {
+    TransferDirection direction = TransferDirection.upload,
+    Transfers? source,
+  }) {
     unawaited(
-      transfers
+      (source ?? transfers)
           .run(
             name: name,
             host: 'box',
@@ -406,4 +563,35 @@ class _Job {
     await tester.pump();
     await tester.pump();
   }
+}
+
+/// Transfers that count how many of their rows were looked at.
+class _Counted extends Transfers {
+  int reads = 0;
+
+  @override
+  List<Transfer> get items => _Rows(super.items, () => reads++);
+}
+
+class _Rows extends ListBase<Transfer> {
+  _Rows(this._of, this._read);
+
+  final List<Transfer> _of;
+  final void Function() _read;
+
+  @override
+  int get length => _of.length;
+
+  @override
+  set length(int value) => throw UnsupportedError('read only');
+
+  @override
+  Transfer operator [](int index) {
+    _read();
+    return _of[index];
+  }
+
+  @override
+  void operator []=(int index, Transfer value) =>
+      throw UnsupportedError('read only');
 }

@@ -4,10 +4,12 @@
 //
 // Changed for Jeansh:
 // A compact form, TuiTransferRow.compact: a name, a percent and a bar, for
-// the window's transfer bar and the line over a file page.
+// the window's transfer bar and the line over a file page. Boxed, it is one
+// height in every state, and its ✕ is a finger's size on a touch screen.
 
 import 'package:flutter/material.dart';
 
+import '../../platform.dart';
 import 'termul_theme.dart';
 import 'tui_button.dart';
 import 'tui_progress.dart';
@@ -210,50 +212,75 @@ class TuiTransferRow extends StatelessWidget {
     final percent = _running && share != null ? (share * 100).floor() : null;
     final close = _running ? onCancel : onDismiss;
 
-    final body = Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    final line = Row(
       children: [
-        Row(
-          children: [
-            Text(
-              both ? '↕' : direction.glyph,
-              style: words.copyWith(
-                fontFamily: TermulFonts.ui,
-                color: failed ? p.red : p.accent,
-              ),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: words,
-              ),
-            ),
-            if (percent != null) ...[
-              const SizedBox(width: 6),
-              Text('$percent%', style: words.copyWith(color: p.muted)),
-            ],
-          ],
+        Text(
+          both ? '↕' : direction.glyph,
+          style: words.copyWith(
+            fontFamily: TermulFonts.ui,
+            color: failed ? p.red : p.accent,
+          ),
         ),
-        if (_running && phase != null)
-          Text(
-            phase!,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: words.copyWith(color: p.muted),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Row(
+            children: [
+              Flexible(
+                child: Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: words,
+                ),
+              ),
+              if (_running && phase != null) ...[
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    phase!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: words.copyWith(color: p.muted),
+                  ),
+                ),
+              ],
+            ],
           ),
-        if (_running) ...[
-          const SizedBox(height: 4),
-          TuiProgressBar(
-            value: share,
-            tone: cancelling ? TuiProgressTone.muted : TuiProgressTone.accent,
-          ),
+        ),
+        if (percent != null) ...[
+          const SizedBox(width: 6),
+          Text('$percent%', style: words.copyWith(color: p.muted)),
         ],
       ],
     );
+    final content = _running
+        ? Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              line,
+              const SizedBox(height: 4),
+              TuiProgressBar(
+                value: share,
+                tone: cancelling
+                    ? TuiProgressTone.muted
+                    : TuiProgressTone.accent,
+              ),
+            ],
+          )
+        // The room the bar had, so the row keeps its height.
+        : Padding(
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: line,
+          );
+    // In the body, so a press on the wash over and under the words is heard.
+    final body = boxed
+        ? Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: content,
+          )
+        : content;
+    final target = isDesktop ? 24.0 : TermulButtons.phone.height;
 
     final row = Row(
       children: [
@@ -283,7 +310,7 @@ class TuiTransferRow extends StatelessWidget {
             icon: '×',
             data: Icons.close,
             color: p.muted,
-            size: 24,
+            size: target,
             tooltip: _running
                 ? 'Cancel ${direction.noun.toLowerCase()}'
                 : 'Dismiss',
@@ -298,7 +325,13 @@ class TuiTransferRow extends StatelessWidget {
         color: p.surface,
         borderRadius: TermulInputs.rowRadius,
       ),
-      child: Padding(padding: const EdgeInsets.all(8), child: row),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: isDesktop ? 40 : target),
+          child: row,
+        ),
+      ),
     );
   }
 

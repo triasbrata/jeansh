@@ -2146,17 +2146,25 @@ class _AgentTabViewState extends State<AgentTabView> {
         },
       );
     } on Object catch (error) {
-      // Taken out: nothing left to say it on.
-      if (!mounted) return;
+      // Taken out: nothing left to say it on. Its ✕ has answered for a send
+      // that waited then, and one pressed since goes without it.
+      if (!mounted || !_attached.contains(item)) return;
       final cancelled =
           error is FileBrowserException &&
           error.fault == FileBrowserFault.cancelled;
       // A send waiting for it does not go without it.
-      _gate.fail();
-      if (!_attached.contains(item)) return;
+      final held = _gate.fail();
       if (cancelled) {
         setState(() => _attached.remove(item));
         _attachTick.poke();
+        // Cancelled from the bar or the Transfers page, not at the box.
+        if (held) {
+          showToast(
+            context,
+            'Not sent: the upload of $name was cancelled.',
+            type: TuiToastType.warning,
+          );
+        }
         return;
       }
       final why = error is FileBrowserException ? error.message : '$error';

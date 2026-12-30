@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../files/transfers.dart';
 import '../../telemetry/tap_log.dart';
+import '../agent/permission_card.dart' show AskGate;
 import '../termul/tui_transfer_row.dart';
 
 /// What the window's one transfer bar has to say, from [source]: what runs,
@@ -14,9 +15,12 @@ class TransferNews extends ChangeNotifier {
   TransferNews(this.source, {required this.announce}) {
     for (final transfer in source.items) {
       _states[transfer.id] = transfer.state;
+      if (transfer.state == TransferState.running) _batch.add(transfer);
     }
     source.addListener(_look);
-    shown.value = _bar != null;
+    final bar = _bar;
+    _subject = _subjectOf(bar);
+    shown.value = bar != null;
   }
 
   /// How long "Uploaded name" stays.
@@ -36,6 +40,15 @@ class TransferNews extends ChangeNotifier {
 
   final _states = <int, TransferState>{};
 
+  /// What runs, and what has finished beside it: every transfer since nothing
+  /// ran, less the cancelled and the failed. The total is theirs, so one that
+  /// ends does not take the percent back.
+  final _batch = <Transfer>[];
+
+  /// What the bar speaks for, and the wait after that turns: see [cancel].
+  String _subject = '';
+  Timer? _turned;
+
   /// Failed and not yet opened or dismissed, oldest first.
   final _failed = <Transfer>[];
 
@@ -54,6 +67,7 @@ class TransferNews extends ChangeNotifier {
       switch (transfer.state) {
         case TransferState.running:
           _failureNew = false;
+          _batch.add(transfer);
           // Tried again: the old failure is answered.
           _failed.removeWhere(
             (old) =>
@@ -70,16 +84,19 @@ class TransferNews extends ChangeNotifier {
           });
           _sayOnce(transfer, _words(transfer));
         case TransferState.failed:
+          _batch.remove(transfer);
           _failed.add(transfer);
           _failureNew = true;
           _sayOnce(transfer, _words(transfer));
         case TransferState.cancelled:
-          break;
+          _batch.remove(transfer);
       }
     }
+    if (!source.anyRunning) _batch.clear();
     // Cleared from the Transfers page.
-    _failed.removeWhere((old) => !items.contains(old));
-    _states.removeWhere((id, _) => !items.any((item) => item.id == id));
+    final ids = {for (final item in items) item.id};
+    _failed.removeWhere((old) => !ids.contains(old.id));
+    _states.removeWhere((id, _) => !ids.contains(id));
     _tell();
   }
 
@@ -87,9 +104,27 @@ class TransferNews extends ChangeNotifier {
     if (_said.add(transfer.id)) announce(words);
   }
 
+  static String _subjectOf(_Bar? bar) => bar == null
+      ? ''
+      : '${bar.status.name} ${[for (final t in bar.of) t.id].join(' ')}';
+
   void _tell() {
-    shown.value = _bar != null;
+    final bar = _bar;
+    final subject = _subjectOf(bar);
+    if (subject != _subject) {
+      _subject = subject;
+      _turned?.cancel();
+      _turned = Timer(AskGate.settles, () {});
+    }
+    shown.value = bar != null;
     notifyListeners();
+  }
+
+  /// The bar's ✕. Not heard just after the bar came to speak for something
+  /// else: the second click of one meant for what was there would cancel it.
+  void cancel(Transfer transfer) {
+    if (_turned?.isActive ?? false) return;
+    source.cancel(transfer);
   }
 
   /// The failures were seen, or put away.
@@ -120,14 +155,11 @@ class TransferNews extends ChangeNotifier {
             : '${_failed.length} transfers failed',
       );
     }
-    if (running.length == 1) {
-      return _Bar(TuiTransferStatus.running, running, running.single.name);
-    }
     if (running.isNotEmpty) {
       return _Bar(
         TuiTransferStatus.running,
-        running,
-        '${running.length} transfers',
+        [..._batch],
+        _batch.length == 1 ? _batch.single.name : '${_batch.length} transfers',
       );
     }
     final done = _done;
@@ -139,6 +171,7 @@ class TransferNews extends ChangeNotifier {
   void dispose() {
     source.removeListener(_look);
     _timer?.cancel();
+    _turned?.cancel();
     shown.dispose();
     super.dispose();
   }
@@ -183,10 +216,14 @@ class TransferDockBar extends StatelessWidget {
       final ups = of.where((t) => t.direction == TransferDirection.upload);
       // A total not known leaves the bar without a percent.
       double? share;
-      if (running && of.every((t) => t.total > 0)) {
+      bool ended(Transfer t) => t.state == TransferState.done;
+      if (running && of.every((t) => ended(t) || t.total > 0)) {
         final total = of.fold(0, (sum, t) => sum + t.total);
-        final done = of.fold(0, (sum, t) => sum + t.done);
-        share = (done / total).clamp(0, 1).toDouble();
+        final done = of.fold(
+          0,
+          (sum, t) => sum + (ended(t) ? t.total : t.done),
+        );
+        if (total > 0) share = (done / total).clamp(0, 1).toDouble();
       }
       final percent = share == null ? null : (share * 100).floor();
       final direction = ups.length == of.length
@@ -215,9 +252,7 @@ class TransferDockBar extends StatelessWidget {
             logTap(context, 'Transfer bar', 'button');
             onOpen();
           },
-          onCancel: running && one != null
-              ? () => news.source.cancel(one)
-              : null,
+          onCancel: running && one != null ? () => news.cancel(one) : null,
           onDismiss: bar.status == TuiTransferStatus.failed
               ? news.dismiss
               : null,
