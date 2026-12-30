@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 
 import '../../data/profile_store.dart';
 import '../../models/host_profile.dart';
@@ -63,6 +64,8 @@ class HomeList extends StatelessWidget {
       return ListView(
         key: const PageStorageKey('home-rows'),
         padding: const EdgeInsets.only(top: 8),
+        // Every row built: the strip's name scrolls to the tab's own.
+        scrollCacheExtent: const ScrollCacheExtent.pixels(10000),
         children: [
           ?open?.section(),
           SidebarSection(
