@@ -78,6 +78,7 @@ import 'package:sshbox/src/ui/v2/right_panel.dart';
 import 'package:sshbox/src/ui/v2/home_mode.dart' show HomeMode;
 import 'package:sshbox/src/ui/v2/home_store.dart' show HomeStore;
 import 'package:sshbox/src/ui/v2/machine_picker.dart';
+import 'package:sshbox/src/ui/v2/shell.dart' show V2Shell;
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 import 'package:sshbox/src/ui/termul/tui_ask.dart' show TuiAskCard;
 import 'package:sshbox/src/ui/termul/tui_sheet.dart' show TuiSheetOption;
@@ -26225,7 +26226,8 @@ sequenceDiagram
   // open it takes the real clicks of any test after it (runs 51000101214,
   // 51006871564), so none may follow.
   _test(
-    'agent mode: Open in new window on an agent tab opens a second window',
+    'agent mode: Open in new window on an agent with no tab opens a second '
+    'window',
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
@@ -26243,14 +26245,18 @@ sequenceDiagram
       await tester.tap(_homeCard(adeLabel));
       await adeAnswer(tester, 'echo: hello');
       final strip = tester.widget<TabsShell>(find.byType(TabsShell));
-      final id = 'agent:${strip.sessions.agentTabs.single.id}';
+      // The sidebar's row of an agent with no tab offers it (#1177).
+      strip.sessions.closeAgent(strip.sessions.agentTabs.single);
+      await tester.pump(const Duration(milliseconds: 600));
+      tester.widget<V2Shell>(find.byType(V2Shell)).controller!.showPlace();
+      await adeWait(tester, sidebarAgent('Hello'), 'the agent with no tab');
+      await tester.tap(sidebarAgent('Hello'), buttons: kSecondaryButton);
+      await adeWait(tester, _label('Open in new window'), 'the menu');
+      await tester.pump(const Duration(milliseconds: 600));
       final before = ui.PlatformDispatcher.instance.views.length;
       // The new window opens under the X pointer: see the function's doc.
       hearOnlyFirstWindow(ui.PlatformDispatcher.instance, tester.view.viewId);
-      strip.controller!
-          .menuOf(id)
-          .firstWhere((e) => e.$1 == 'Open in new window')
-          .$2();
+      await tester.tap(_label('Open in new window'));
       await _until(
         tester,
         () => ui.PlatformDispatcher.instance.views.length == before + 1,
