@@ -53,12 +53,11 @@ const _watchScript =
     r'if (n < 2) print n, s, all[s] } }" | '
     r'sort | head -n 1); set -- $s; '
     '[ -n "\$2" ] || { echo $terminalWatchBusy; exit 0; }; '
-    // A comma in what `==` compares with is written `#,`.
-    r'l=$(printf %s "$3" | sed "s/,/#,/g"); '
+    // `==` splits at its first comma, so those in the list stay in it.
     r'exec "$t" -u -C if-shell -F -t "=$2:" '
     r'"#{&&:#{==:#{session_name},$2},#{==:'
     '$_attached'
-    r',$l}}" '
+    r',$3}}" '
     r'"attach-session -E -f ignore-size,no-output -t =$2" '
     '"display-message -p $terminalWatchBusy" 2>&1';
 
