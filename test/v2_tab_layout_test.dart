@@ -93,7 +93,7 @@ class _Box extends ChangeNotifier {
   Future<HomeLink?> connect(BuildContext context, HostProfile host) async =>
       HomeLink(
         run: (command) async => command.contains('list-sessions')
-            ? 'ade_shop_api_1'
+            ? 'ade_shop_api_1/api'
             : await agent.run(command),
         changes: this,
         isConnected: () => true,
