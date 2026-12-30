@@ -473,8 +473,21 @@ void main() {
       '${(await server.tmux(['display', '-p', '#{pid}'])).stdout}'.trim(),
     );
 
+    // Two sockets of the server's own, joined to each other, would make it
+    // its own client.
+    if (Platform.isMacOS) {
+      await server.fake(
+        'lsof',
+        'case "\$*" in *"-F pdn") /usr/sbin/lsof "\$@"; '
+            'printf "p$pid\\nd0x1\\nn->0x2\\nd0x2\\nn->0x1\\n"; exit 0;; esac\n'
+            'exec /usr/sbin/lsof "\$@"',
+      );
+    }
+
     await endLeftoverTmuxClients(environment: server.env);
     await server.gone([client]);
+    // Long enough for a signal to the server to have ended it.
+    await Future<void>.delayed(const Duration(milliseconds: 500));
 
     expect(await server.alive(pid), isTrue);
     final has = await server.tmux(['has-session', '-t', '=sshbox-t1156e']);
