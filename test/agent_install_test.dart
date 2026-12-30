@@ -1012,8 +1012,13 @@ void main() {
         find.textContaining('even when Wren is closed', findRichText: true),
         findsOneWidget,
       );
+      // Both folders: the helper's, and the search index beside its state.
       expect(
-        find.textContaining('delete that folder', findRichText: true),
+        find.textContaining(
+          'delete ~/.local/share/jeansh/ and the search index in '
+          '~/.local/state/jeansh/search',
+          findRichText: true,
+        ),
         findsOneWidget,
       );
       // No server wording, no host-settings remove.

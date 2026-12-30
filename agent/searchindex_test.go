@@ -446,8 +446,8 @@ func TestIndexNewestFirst(t *testing.T) {
 	}
 	var offs []string
 	for rows.Next() {
-		var file, off, n int
-		rows.Scan(&file, &off, &n)
+		var row, file, off, n int
+		rows.Scan(&row, &file, &off, &n)
 		var path string
 		db.QueryRow(`SELECT path FROM files WHERE id = ?`, file).Scan(&path)
 		line := make([]byte, n)
@@ -458,9 +458,49 @@ func TestIndexNewestFirst(t *testing.T) {
 		offs = append(offs, l.UUID)
 	}
 	rows.Close()
-	// Two of the same time come as they were written, as reading gives them.
-	if want := []string{"new", "mid", "twin", "old"}; len(offs) != 6 || !slices.Equal(offs[:4], want) {
+	if want := []string{"new", "twin", "mid", "old"}; len(offs) != 6 || !slices.Equal(offs[:4], want) {
 		t.Errorf("order %v, want %v then the undated", offs, want)
+	}
+	// A search gives two of one time as they were written, as reading does.
+	hits, _ := r.search("word")
+	var got []string
+	for _, h := range hits {
+		got = append(got, h.UUID)
+	}
+	if want := []string{"new", "mid", "twin", "old", "undated", "undated2"}; !slices.Equal(got, want) {
+		t.Errorf("search order %v, want %v", got, want)
+	}
+}
+
+// The limit cuts by time, also among the messages of one minute, whose ids are
+// in the order they were written and not of their times.
+func TestIndexNewestOfOneMinute(t *testing.T) {
+	r := searchRig(t)
+	var lines []string
+	for i := range 10 { // w9 the newest, written first
+		lines = append(lines, tl("user", fmt.Sprint("w", 9-i), fmt.Sprintf("2026-12-07T10:00:%02d.000Z", 9-i), "word", ""))
+	}
+	r.transcript("-srv-billing", sidA, lines...)
+	r.index()
+	if got, done := r.search("--limit", "2", "word"); done.Indexed == 0 || len(got) != 2 || got[0].UUID != "w9" || got[1].UUID != "w8" {
+		t.Errorf("%+v %+v", got, done)
+	}
+}
+
+// More of one time than a minute has ids for, and none with a time: all are
+// kept.
+func TestIndexManyOfOneTime(t *testing.T) {
+	r := searchRig(t)
+	var lines []string
+	for i := range 1<<idSeqBits + 10 {
+		lines = append(lines, tl("user", fmt.Sprint("d", i), "2026-12-07T10:00:00.000Z", "word", ""),
+			tl("user", fmt.Sprint("u", i), "", "word", ""))
+	}
+	r.transcript("-srv-billing", sidA, lines...)
+	r.index()
+	got := r.rows(`SELECT count(*) FROM words WHERE words MATCH 'word'`)
+	if want := fmt.Sprint(len(lines)); got[0] != want {
+		t.Errorf("%s indexed, want %s", got[0], want)
 	}
 }
 

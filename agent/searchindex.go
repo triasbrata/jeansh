@@ -53,7 +53,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(body, humps, content='',
 // candidates are the messages that may match, newest first: in the order of
 // their ids, so that FTS5 gives them one at a time and a common word costs no
 // more than the hits that are shown.
-const candidates = `SELECT m.file, m.off, m.len FROM words CROSS JOIN msgs m ON m.id = words.rowid
+const candidates = `SELECT words.rowid, m.file, m.off, m.len FROM words CROSS JOIN msgs m ON m.id = words.rowid
 	WHERE words MATCH ? ORDER BY words.rowid DESC`
 
 var (
@@ -345,14 +345,13 @@ func indexStep(db *sql.DB, f *os.File, br *bufio.Reader, path string, have *inde
 			break
 		}
 		if l, text, ok := saidLine(line); ok {
-			first := firstID(l.Timestamp)
-			res, err := tx.Exec(`INSERT INTO msgs(id, file, off, len) VALUES(
-				(SELECT coalesce(min(id) - 1, ?1 + ?2 - 1) FROM msgs WHERE id >= ?1 AND id < ?1 + ?2), ?3, ?4, ?5)`,
-				first, int64(1)<<idSeqBits, have.id, have.covered, n)
+			id, err := newID(tx, l.Timestamp)
 			if err != nil {
 				return false, err
 			}
-			id, _ := res.LastInsertId()
+			if _, err := tx.Exec(`INSERT INTO msgs(id, file, off, len) VALUES(?, ?, ?, ?)`, id, have.id, have.covered, n); err != nil {
+				return false, err
+			}
 			rs := []rune(text)
 			if _, err := tx.Exec(`INSERT INTO words(rowid, body, humps) VALUES(?, ?, ?)`, id, spaced(rs), humps(rs)); err != nil {
 				return false, err
@@ -371,17 +370,30 @@ func indexStep(db *sql.DB, f *os.File, br *bufio.Reader, path string, have *inde
 	return more, tx.Commit()
 }
 
-// A message's id is its time in milliseconds, then what tells it from the
-// others of that millisecond, counting down: newest first then gives those in
-// the order they were written, as reading the transcript does.
-const idSeqBits = 20
+// A message's id is its time in minutes, then its place among the others of
+// that minute; one with no time is below them all. Ids that go up as a
+// transcript is read cost little: FTS5 writes a segment out each time one goes
+// back. It keeps the difference between them too, which finer times would make
+// longer (seconds: the index a third bigger).
+const idSeqBits = 12
 
-func firstID(timestamp string) int64 {
-	at, err := time.Parse(time.RFC3339Nano, timestamp)
-	if err != nil {
-		return 0
+func newID(tx *sql.Tx, timestamp string) (id int64, err error) {
+	// after is the next id of [from, to), from itself when there is none.
+	after := func(from, to int64) (int64, error) {
+		var last int64
+		err := tx.QueryRow(`SELECT id FROM msgs WHERE id >= ? AND id < ? ORDER BY id DESC LIMIT 1`, from, to).Scan(&last)
+		if errors.Is(err, sql.ErrNoRows) {
+			return from, nil
+		}
+		return last + 1, err
 	}
-	return min(max(at.UnixMilli(), 0), 1<<42) << idSeqBits
+	if at, err := time.Parse(time.RFC3339Nano, timestamp); err == nil && at.Unix() > 0 {
+		first := min(at.Unix()/60, 1<<40) << idSeqBits
+		if id, err = after(first, first+1<<idSeqBits); err != nil || id < first+1<<idSeqBits {
+			return id, err
+		}
+	}
+	return after(-1<<50, 0)
 }
 
 // spaced is rs as the index is to split it: each character of a script written
@@ -581,12 +593,29 @@ func queryIndex(byPath map[string][]searchTab, words []string, query string, col
 	}
 	defer shut()
 	var line []byte
-	// Newest first, so one more than the limit is all there is to read.
-	for col.added <= col.limit && rows.Next() {
-		var id, off int64
+	// Newest first, so one more than the limit is all there is to read, and
+	// the rest of its minute, whose ids are not in the order of its times.
+	// A minute's hits are given over backwards, so that those of one time end
+	// as they were written, as reading the transcript gives them.
+	one := &collector{limit: 1 << 30}
+	give := func() {
+		for _, h := range slices.Backward(one.hits) {
+			col.add(h)
+		}
+		one.hits = one.hits[:0]
+	}
+	var minute int64
+	for rows.Next() {
+		var row, id, off int64
 		var n int
-		if err := rows.Scan(&id, &off, &n); err != nil {
+		if err := rows.Scan(&row, &id, &off, &n); err != nil {
 			return nil, nil, err
+		}
+		if row>>idSeqBits != minute {
+			if give(); col.added > col.limit {
+				break
+			}
+			minute = row >> idSeqBits
 		}
 		path, ok := names[id]
 		if !ok || n < 0 || n > searchMaxLine {
@@ -604,10 +633,11 @@ func queryIndex(byPath map[string][]searchTab, words []string, query string, col
 		}
 		line = slices.Grow(line[:0], n)[:n]
 		if _, err := f.ReadAt(line, off); err == nil && pre(line) {
-			for _, t := range byPath[path] {
-				searchLine(line, t, words, col)
+			for _, t := range slices.Backward(byPath[path]) {
+				searchLine(line, t, words, one)
 			}
 		}
 	}
+	give()
 	return from, listed, rows.Err()
 }

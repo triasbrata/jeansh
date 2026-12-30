@@ -1,6 +1,7 @@
 # jeansh-agent
 
-A small static Go program (no CGo; its one dependency is the search index's SQLite) that the app uploads to a host
+A small static Go program (no CGo; its one large dependency is the search index's SQLite, licences in
+`THIRD_PARTY_NOTICES.md`) that the app uploads to a host
 (`~/.local/share/jeansh/jeansh-agent`) and drives over SSH exec channels. It keeps
 each agent's `claude -p --input-format stream-json --output-format stream-json
 --verbose --permission-prompt-tool stdio` process alive independent of the app,
@@ -118,7 +119,9 @@ Rules: every word of the query must occur in the same message, each at the
 **beginning** of a word, in any order, without regard to case or Latin accents
 ("cafe" finds `Café`). The later parts of a camelCase name, a snake_case name and a
 path count as beginnings ("pane" finds `TerminalPaneView` and `terminal_pane.dart`);
-the middle of a word does not ("ane" finds neither). A word that begins with no
+the middle of a word does not ("ane" finds neither). Scripts written without
+spaces (Chinese, Japanese, Thai, Lao, Khmer, Burmese) are found from any
+character. A word that begins with no
 letter or digit (`/srv`, `->`) is found anywhere. Only what was said counts: a
 user's own text and an assistant's `text` blocks. Tool calls and results, thinking,
 meta lines, sub-agent (sidechain) lines, compact summaries, and what Claude Code or
@@ -135,18 +138,25 @@ else by session id in any project folder; they are only ever read.
 `~/.local/state/jeansh/search/words.db` (0600 in a 0700 folder, on this host only,
 never synced or logged; "Remove from server" deletes it) is an SQLite FTS5 index
 (`modernc.org/sqlite`, no CGo) that keeps no text of its own, only words and where
-each message is in its transcript. It is made by `_index`, a process of its own
+each message is in its transcript. A message's id begins with its time, so a
+common word is read newest first and only as far as the hits shown; a word of
+several parts (`a/b`, `1.2.3`) is asked as one phrase. It is made by `_index`, a process of its own
 that a search starts when it finds the index behind, and that a relay starts at the
 end of a turn once the index exists. One runs at a time, at low priority, in steps
 of about 4 MB of transcript, reading only what is new; it stops while the disk has
 less than 1 GB left. No search and no relay waits for it: what the index does not
 have yet, a search reads from the transcripts, so the answer is the same without
-one. A transcript cut, replaced or deleted leaves the index at the next run, and an
-index that is damaged or of another version is deleted and made again.
+one. A transcript cut, replaced or deleted leaves the index at the next run, its
+words cleared from the files (the index is written anew with `secure_delete`, and
+deleted whole if the disk has no room for that). An entry is dropped only when its
+transcript is gone, or every workspace file was read and none names it; one under
+another `CLAUDE_CONFIG_DIR` stays. An index that is damaged or of another version
+is deleted and made again.
 
 On made-up transcripts (2,000 conversations, 2 GB, Apple M1 under load): reading
-them took 2 to 59 s a query; the index answers in 2 to 105 ms (a single letter up
-to 0.7 s), takes about 15% of the transcripts' size and about 3 minutes to make.
+them takes 0.5 to 11 s a query; the index answers in 0.1 to 0.4 s, `a/b`
+included, takes 6 to 8% of that data's size (15% of data that is mostly talk) and
+2 to 3 minutes to make.
 `JEANSH_AGENT_BENCH=<MB> go test -run TestSearchBenchmark -v` measures a search.
 
 ## History index
