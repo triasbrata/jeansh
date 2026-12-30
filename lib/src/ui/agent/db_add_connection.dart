@@ -204,47 +204,40 @@ class _DbAddConnectionState extends State<DbAddConnection> {
         ),
       );
     }
-    return Dialog(
-      backgroundColor: p.panel,
-      shape: const RoundedRectangleBorder(),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 560),
-        child: Padding(
-          padding: const EdgeInsets.all(22),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+    return TuiDialogFrame(
+      maxWidth: 560,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  Expanded(child: title),
-                  IconButton(
-                    tooltip: 'Close',
-                    icon: const Icon(Icons.close, size: 18),
-                    color: p.muted,
-                    onPressed: () => Navigator.of(context).pop(),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Flexible(child: SingleChildScrollView(child: body)),
-              const SizedBox(height: 12),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TuiButton(
-                    label: 'Cancel',
-                    logName: 'Cancel',
-                    variant: TuiButtonVariant.secondary,
-                    onPressed: () => Navigator.of(context).pop(),
-                  ),
-                  const SizedBox(width: 8),
-                  save,
-                ],
+              Expanded(child: title),
+              IconButton(
+                tooltip: 'Close',
+                icon: const Icon(Icons.close, size: 18),
+                color: p.muted,
+                onPressed: () => Navigator.of(context).pop(),
               ),
             ],
           ),
-        ),
+          const SizedBox(height: 12),
+          Flexible(child: TuiDialogScroll(child: body)),
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TuiButton(
+                label: 'Cancel',
+                logName: 'Cancel',
+                variant: TuiButtonVariant.secondary,
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+              const SizedBox(width: 8),
+              save,
+            ],
+          ),
+        ],
       ),
     );
   }

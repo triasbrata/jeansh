@@ -325,8 +325,6 @@ Future<int?> showTuiGoToLineDialog(
   );
   final result = await showDialog<int>(
     context: context,
-    barrierColor: TermulThemeData.of(context).palette.text
-        .withValues(alpha: 0.35),
     builder: (ctx) {
       return TuiDialog(
         title: 'Go to line',

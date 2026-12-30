@@ -28,6 +28,8 @@ Future<MongoEditResult?> showMongoDocEditor(
 }) {
   final phone = MediaQuery.sizeOf(context).width < 600;
   Widget body(BuildContext ctx) => MongoDocEditor(
+    // The dialog's card pads it; a page does not.
+    padding: phone ? const EdgeInsets.all(16) : EdgeInsets.zero,
     doc: doc,
     isNew: isNew,
     quickWrite: quickWrite,
@@ -47,14 +49,8 @@ Future<MongoEditResult?> showMongoDocEditor(
   return showDialog<MongoEditResult>(
     context: context,
     barrierDismissible: false,
-    builder: (ctx) => Dialog(
-      backgroundColor: TermulThemeData.of(ctx).palette.panel,
-      shape: const RoundedRectangleBorder(),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 720, maxHeight: 720),
-        child: body(ctx),
-      ),
-    ),
+    builder: (ctx) =>
+        TuiDialogFrame(maxWidth: 720, maxHeight: 720, child: body(ctx)),
   );
 }
 
@@ -84,12 +80,14 @@ class MongoDocEditor extends StatefulWidget {
     required this.isNew,
     required this.quickWrite,
     required this.title,
+    this.padding = EdgeInsets.zero,
   });
 
   final Map<String, Object?> doc;
   final bool isNew;
   final bool quickWrite;
   final String title;
+  final EdgeInsets padding;
 
   @override
   State<MongoDocEditor> createState() => _MongoDocEditorState();
@@ -279,7 +277,7 @@ class _MongoDocEditorState extends State<MongoDocEditor> {
         ? _problem == null
         : _fields.every((f) => f.error == null);
     return Padding(
-      padding: const EdgeInsets.all(16),
+      padding: widget.padding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -314,7 +312,7 @@ class _MongoDocEditorState extends State<MongoDocEditor> {
           ),
           const SizedBox(height: 12),
           Expanded(
-            child: SingleChildScrollView(
+            child: TuiDialogScroll(
               child: _json ? _jsonBody(muted) : _fieldsBody(p, muted),
             ),
           ),
