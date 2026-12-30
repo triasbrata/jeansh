@@ -902,6 +902,241 @@ void main() {
     });
   });
 
+  // #1211: a tail, a history or a pane lookup still on its way for the
+  // session left must not stay on the host or land in the one picked next.
+  group('a session left while its channels open', () {
+    const other = ClaudeAgent(
+      sessionId: '55555555-5555-4555-8555-555555555555',
+      name: 'other',
+      cwd: '/srv',
+      kind: 'background',
+      id: 'cafe0001',
+      state: 'done',
+      pid: 4242,
+    );
+
+    /// A chat over a host that answers a command [holds] picks only once
+    /// `release` is completed.
+    ({
+      ClaudeChat chat,
+      Completer<void> release,
+      List<String> commands,
+      List<({String session, _FakeClaude claude})> tails,
+    })
+    held(bool Function(String command) holds) {
+      final release = Completer<void>();
+      final commands = <String>[];
+      final tails = <({String session, _FakeClaude claude})>[];
+      final chat = ClaudeChat(
+        openTerminal: (command) async => _FakeClaude().channel,
+        open: (command) async {
+          commands.add(command);
+          final of = command.contains(other.sessionId) ? other : _live;
+          if (holds(command)) await release.future;
+          // Before the follow: the other host scripts test files with -f too.
+          if (command.contains('list-panes')) {
+            return _says('sshbox:no terminal\n');
+          }
+          if (command.contains('ls "\$dir"')) return _says('');
+          if (command.contains(' -f ')) {
+            final tail = _FakeClaude();
+            tails.add((session: of.sessionId, claude: tail));
+            return tail.channel;
+          }
+          if (command.contains('agents --json')) return _says('[]');
+          if (command.contains('stream-json')) return _FakeClaude().channel;
+          if (command.contains('/tasks')) {
+            return _says(
+              jsonEncode({
+                'id': '1',
+                'subject': 'task of ${of.name}',
+                'status': 'pending',
+              }),
+            );
+          }
+          if (command.contains('.jsonl')) {
+            final line = '${jsonEncode(_said('history of ${of.name}'))}\n';
+            return _says('${utf8.encode(line).length}\n$line');
+          }
+          return _noHistory();
+        },
+      );
+      addTearDown(chat.dispose);
+      return (chat: chat, release: release, commands: commands, tails: tails);
+    }
+
+    bool follows(String command) =>
+        command.contains(' -f ') && command.contains(_live.sessionId);
+    bool reads(String command) =>
+        command.contains('.jsonl') &&
+        !command.contains(' -f ') &&
+        !command.contains('ls "\$dir"') &&
+        command.contains(_live.sessionId);
+
+    Iterable<String> said(ClaudeChat chat) =>
+        chat.entries.whereType<ChatSaid>().map((said) => said.text);
+    Iterable<String> notices(ClaudeChat chat) =>
+        chat.entries.whereType<ChatNotice>().map((notice) => notice.text);
+
+    test('the tail that opens after another is picked is ended', () async {
+      final t = held(follows);
+      final first = t.chat.continueFrom(_live);
+      await _settle();
+      await t.chat.continueFrom(other);
+      t.release.complete();
+      await first;
+
+      final old = t.tails.singleWhere((x) => x.session == _live.sessionId);
+      expect(old.claude.closed, isTrue);
+      // Never listened to, so nothing it writes can be drawn.
+      expect(old.claude._output.hasListener, isFalse);
+      final kept = t.tails.singleWhere((x) => x.session == other.sessionId);
+      expect(kept.claude.closed, isFalse);
+      expect(said(t.chat), ['history of other']);
+      expect(t.chat.watching, other);
+    });
+
+    test('the tail that opens after New chat is ended', () async {
+      final t = held(follows);
+      final first = t.chat.continueFrom(_live);
+      await _settle();
+      await t.chat.newChat();
+      t.release.complete();
+      await first;
+
+      expect(t.tails.single.claude.closed, isTrue);
+      expect(t.tails.single.claude._output.hasListener, isFalse);
+      expect(t.chat.entries, isEmpty);
+    });
+
+    test('the tail that opens after the session is found ended is ended',
+        () async {
+      final t = held(follows);
+      final first = t.chat.continueFrom(_live);
+      await _settle();
+      // The listing has no such session: the chat goes on in a claude -p.
+      await t.chat.send('still there?');
+      await pumpEventQueue();
+      expect(t.chat.watching, isNull);
+      t.release.complete();
+      await first;
+
+      expect(t.tails.single.claude.closed, isTrue);
+    });
+
+    test('its history is not drawn into the next one', () async {
+      final t = held(reads);
+      final first = t.chat.continueFrom(_live);
+      await _settle();
+      await t.chat.continueFrom(other);
+      t.release.complete();
+      await first;
+
+      expect(said(t.chat), ['history of other']);
+      expect(t.tails.single.session, other.sessionId);
+    });
+
+    test('a history read that fails after the pick says nothing', () async {
+      final t = held(reads);
+      final first = t.chat.continueFrom(_live);
+      await _settle();
+      await t.chat.continueFrom(other);
+      t.release.completeError(StateError('the connection dropped'));
+      await first;
+
+      expect(notices(t.chat), isNot(contains(contains('could not be read'))));
+    });
+
+    test('New chat while the last view is still closing reads nothing of the '
+        'pick', () async {
+      final t = held((_) => false);
+      final first = t.chat.continueFrom(_live);
+      final fresh = t.chat.newChat();
+      await first;
+      await fresh;
+
+      expect(t.chat.composing, isTrue);
+      expect(t.chat.pickedFrom, isNull);
+      expect(t.chat.entries, isEmpty);
+      expect(t.commands, isEmpty);
+    });
+
+    for (final fails in [false, true]) {
+      test('a pane lookup that ${fails ? 'fails' : 'finds none'} after the '
+          'pick does not make the next one read-only', () async {
+        final t = held((command) => command.contains('list-panes'));
+        final first = t.chat.continueFrom(_interactive);
+        await _settle();
+        await _settle();
+        await t.chat.continueFrom(other);
+        if (fails) {
+          t.release.completeError(StateError('the connection dropped'));
+        } else {
+          t.release.complete();
+        }
+        await first;
+
+        expect(t.chat.watching, other);
+        expect(t.chat.readOnly, isNull);
+      });
+    }
+
+    test('one picked, left and picked again is watched once', () async {
+      final t = held((command) => command.contains('list-panes'));
+      final first = t.chat.continueFrom(_interactive);
+      await _settle();
+      await _settle();
+      await t.chat.continueFrom(other);
+      final again = t.chat.continueFrom(_interactive);
+      await _settle();
+      await _settle();
+      t.release.complete();
+      await first;
+      await again;
+
+      expect(
+        notices(t.chat).where((text) => text.startsWith('Watching')),
+        hasLength(1),
+      );
+      final open = t.tails.where((x) => !x.claude.closed);
+      expect(open.single.session, _live.sessionId);
+    });
+
+    test('its task list still being read does not cost the next one its own',
+        () async {
+      final t = held(
+        (command) =>
+            command.contains('/tasks') && command.contains(_live.sessionId),
+      );
+      await t.chat.continueFrom(_live);
+      await t.chat.continueFrom(other);
+      t.release.complete();
+      await pumpEventQueue();
+
+      expect(t.chat.openTasks.map((task) => task.subject), ['task of other']);
+    });
+
+    test('its sub-agents still being listed do not cost the next one its own',
+        () async {
+      bool lists(String command) => command.contains('ls "\$dir"');
+      final t = held(
+        (command) => lists(command) && command.contains(_live.sessionId),
+      );
+      await t.chat.continueFrom(_live);
+      final first = t.chat.refreshSubAgents();
+      await t.chat.continueFrom(other);
+      await t.chat.refreshSubAgents();
+      t.release.complete();
+      await first;
+      await pumpEventQueue();
+
+      expect(
+        t.commands.where((c) => lists(c) && c.contains(other.sessionId)),
+        hasLength(1),
+      );
+    });
+  });
+
   // What a Mac's e2e hit closing a chat tab: a "used after being disposed"
   // thrown after the test, failing the tests that came next.
   test('a chat closed while a new session starts and Claude still writes '
@@ -4941,6 +5176,35 @@ void main() {
       addTearDown(chat.dispose);
       return (host: host, chat: chat, commands: commands);
     }
+
+    test('New chat while `claude --bg` answers stays a new chat: the started '
+        'session is not taken up', () async {
+      final answer = Completer<void>();
+      final host = _LiveHost('0\n')..listed = startedRow(pid: 7);
+      final commands = <String>[];
+      final chat = ClaudeChat(
+        open: (command) async {
+          commands.add(command);
+          if (command.contains(' --bg ')) {
+            await answer.future;
+            return _says(printed);
+          }
+          return host.open(command);
+        },
+        cwd: '/srv/app',
+      );
+      addTearDown(chat.dispose);
+      final sent = chat.send('hello');
+      await _settle();
+      await chat.newChat();
+      answer.complete();
+      await sent;
+
+      expect(chat.composing, isTrue);
+      expect(chat.watching, isNull);
+      expect(chat.pickedFrom, isNull);
+      expect(commands.any((c) => c.contains(' -f ')), isFalse);
+    });
 
     test('one listed first with no pid is looked for again until it has '
         'one, then watched, and never resumed', () async {
