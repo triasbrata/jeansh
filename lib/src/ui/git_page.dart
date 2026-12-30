@@ -124,6 +124,7 @@ class _GitPageState extends State<GitPage> {
     final picked = await showDialog<String>(
       context: context,
       builder: (_) => FolderPicker(
+        title: 'Look for repositories in',
         start: _repos.start == GitRepos.loginHome ? '~' : _repos.start,
         browser: browser,
         recent: const [],

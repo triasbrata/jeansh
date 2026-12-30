@@ -214,6 +214,7 @@ class GitModeBody extends SidebarModeBody {
     final picked = await showDialog<String>(
       context: context,
       builder: (_) => FolderPicker(
+        title: 'Look for repositories in',
         start: git.folder,
         browser: browser,
         recent: const [],

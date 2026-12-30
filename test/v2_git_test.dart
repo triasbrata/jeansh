@@ -1233,7 +1233,7 @@ void main() {
     expect(_named('Branch main'), findsOneWidget);
 
     await _tap(tester, _named('Pick a folder'));
-    await _tap(tester, find.text('two'));
+    await _tap(tester, find.text('▸ two'));
     await _tap(tester, find.bySemanticsLabel('Use this folder'));
     await _settle(tester);
 

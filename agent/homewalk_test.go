@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -64,5 +65,15 @@ func put(t *testing.T, path string) {
 	}
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestFilesOfTheHomeLeaveTheCachesOut(t *testing.T) {
+	r := newRig(t)
+	put(t, filepath.Join(r.home, ".cargo", "registry", "a.txt"))
+	put(t, filepath.Join(r.home, "code", "b.txt"))
+	out, code := r.run(nil, "files", "--cwd", r.home)
+	if code != 0 || !strings.Contains(out, "code/b.txt\n") || strings.Contains(out, "a.txt") {
+		t.Errorf("files %d %q", code, out)
 	}
 }
