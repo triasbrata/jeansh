@@ -13,7 +13,7 @@ env:
     timeout: 15000
 - tapOn: "Add database"
 - extendedWaitUntil:
-    visible: "New database"
+    visible: "(?i)import uri"
     timeout: 10000
 - scrollUntilVisible:
     element: "SQLite.*"
