@@ -35,7 +35,6 @@ Future<void> showPalette(
 }) async {
   final picked = await showDialog<PaletteEntry>(
     context: context,
-    barrierColor: Colors.black26,
     builder: (_) => _Palette(groups: groups, changes: changes, onType: onType),
   );
   picked?.run();
