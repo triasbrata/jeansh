@@ -49,6 +49,7 @@ import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalView;
 import 'package:sshbox/src/session/terminal_session.dart' show CommandChannel;
 import 'package:sshbox/src/ui/slash_command_menu.dart' show slashIcon;
 import 'package:sshbox/src/ui/chat_ask_card.dart' show ChatAskCard;
+import 'package:sshbox/src/ui/termul/tui_covered.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/title_bar.dart';
 import 'package:sshbox/src/db/ai/ade_databases.dart';
@@ -322,6 +323,85 @@ Finder get _stopButton => find.bySemanticsLabel('Stop');
 Finder get _sendButton => find.bySemanticsLabel('Send');
 
 void main() {
+  testWidgets('under a panel laid over it, no key from outside the focus '
+      'stops the turn, scrolls, jumps or types', (tester) async {
+    _big(tester);
+    final (chat, wire) = await _chat();
+    final view = _view(chat);
+    // As the frame holds what is under its panel: no focus, and covered.
+    Widget laid(bool covered) => TuiCovered(
+      covered: covered,
+      child: ExcludeFocus(excluding: covered, child: view),
+    );
+    await tester.pumpWidget(laid(false));
+    for (var i = 0; i < 4; i++) {
+      wire.logged('user', {
+        'message': {
+          'type': 'user',
+          'message': {'role': 'user', 'content': 'prompt $i'},
+        },
+      });
+      wire.ev({
+        'type': 'assistant',
+        'message': {
+          'content': [
+            {'type': 'text', 'text': List.filled(30, 'line $i').join('\n\n')},
+          ],
+        },
+      });
+    }
+    await _settle(tester);
+    await _settle(tester);
+    await tester.pumpWidget(laid(true));
+    await _settle(tester);
+    final list = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position;
+    final at = list.pixels;
+    String typed() =>
+        tester.widget<EditableText>(find.byType(EditableText)).controller.text;
+    Future<void> keys() async {
+      await tester.sendKeyEvent(LogicalKeyboardKey.pageUp);
+      await _settle(tester);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await _settle(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _settle(tester);
+    }
+
+    await keys();
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyH, character: 'h');
+    await _settle(tester);
+    expect(list.pixels, at);
+    expect(_stops(wire), isEmpty);
+    expect(typed(), '');
+
+    // Uncovered, the same keys do each of those.
+    await tester.pumpWidget(laid(false));
+    await _settle(tester);
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await _settle(tester);
+    await _settle(tester);
+    expect(list.pixels, isNot(at), reason: 'jumped');
+    final jumped = list.pixels;
+    await tester.sendKeyEvent(LogicalKeyboardKey.pageUp);
+    await _settle(tester);
+    expect(list.pixels, isNot(jumped), reason: 'paged');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await _settle(tester);
+    expect(_stops(wire), hasLength(1));
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyH, character: 'h');
+    await _settle(tester);
+    expect(typed(), 'h');
+    await _close(tester, chat);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   testWidgets('a database question keeps its place in the conversation, and '
       "a query's result is drawn under its row", (tester) async {
     _big(tester);
@@ -4852,6 +4932,24 @@ void main() {
       await _close(tester, chat);
     });
 
+    testWidgets('a tab a panel is laid over stops listening', (tester) async {
+      dictationEngine.value = 'device';
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 900);
+      addTearDown(tester.view.reset);
+      final (chat, _) = await _chat();
+      final view = _view(chat);
+      Widget shown(bool covered) => TuiCovered(covered: covered, child: view);
+      await tester.pumpWidget(shown(false));
+      await _settle(tester);
+      await tester.tap(key('mic-button'));
+      await _settle(tester);
+      await tester.pumpWidget(shown(true));
+      await _settle(tester);
+      expect(here.session.finished, isTrue);
+      await _close(tester, chat);
+    });
+
     testWidgets('a phone has the mic too, and asks in a sheet', (tester) async {
       final (chat, _) = await show(tester, size: const Size(390, 800));
       await tester.tap(key('mic-button'));
@@ -7631,6 +7729,10 @@ void main() {
         (hidden, view) => TickerMode(enabled: !hidden, child: view),
       ),
       (
+        'under a panel or a page laid over it',
+        (hidden, view) => TuiCovered(covered: hidden, child: view),
+      ),
+      (
         'kept unpainted, as under a maximized terminal',
         (hidden, view) => Offstage(offstage: hidden, child: view),
       ),
@@ -7678,6 +7780,47 @@ void main() {
         await close(tester, chat);
       }, variant: linux);
     }
+
+    testWidgets('under a panel laid over it, Enter is left to what is in '
+        'front, and uncovered it waits again', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      final view = _view(chat);
+      // What the view sits in holds the focus, as a page's own scope does.
+      final outer = FocusNode();
+      addTearDown(outer.dispose);
+      var heard = 0;
+      Widget laid(bool covered) => Focus(
+        focusNode: outer,
+        onKeyEvent: (_, event) {
+          if (event is KeyDownEvent &&
+              event.logicalKey == LogicalKeyboardKey.enter) {
+            heard++;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: TuiCovered(covered: covered, child: view),
+      );
+      await tester.pumpWidget(laid(false));
+      wire.ev(_ask('r1'));
+      await rest(tester);
+      await tester.pumpWidget(laid(true));
+      outer.requestFocus();
+      await rest(tester);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(heard, 1);
+      expect(answers(wire), isEmpty);
+
+      // Back in sight, it has not been seen long enough yet.
+      await tester.pumpWidget(laid(false));
+      await tester.pump();
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(answers(wire), isEmpty);
+      await rest(tester);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(answers(wire), {'r1': 'allow'});
+      await close(tester, chat);
+    }, variant: linux);
 
     testWidgets('never while part of the command is unseen; opened and seen '
         'whole, it may', (tester) async {

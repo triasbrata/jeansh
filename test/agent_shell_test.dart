@@ -2301,7 +2301,6 @@ void main() {
       await _pumpCard(tester, h);
       expectNoWindowParts(tester);
       expect(find.text('VIEW media/tests'), findsOneWidget);
-      expect(find.byKey(const ValueKey('agent-files-button')), findsOneWidget);
       expect(find.byType(AgentTerminalDock), findsOneWidget);
       await _end(tester);
     });
@@ -2493,17 +2492,6 @@ void main() {
       focus.value = AgentFocus(workspace: 'blur', project: 'docs', terminal: 1);
       await tester.pumpAndSettle();
       expect(docsTabs(h), isEmpty);
-      await _end(tester);
-    });
-
-    testWidgets('with no right panel beside it, the button to the agent’s '
-        'lists lies on the conversation', (tester) async {
-      await _pumpCard(tester, _Harness());
-      final corner = tester.getRect(
-        find.byKey(const ValueKey('agent-files-button')),
-      );
-      expect(corner.size, const Size(32, 32));
-      expect(corner.right, 1280 - 12);
       await _end(tester);
     });
 

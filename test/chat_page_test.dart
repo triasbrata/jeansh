@@ -42,6 +42,7 @@ import 'package:sshbox/src/ui/settings_page.dart' show chatEnterSends;
 import 'package:sshbox/src/ui/terminal_schemes.dart';
 import 'package:url_launcher_platform_interface/link.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
+import 'package:sshbox/src/ui/termul/tui_covered.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/windows/windows.dart' show WindowKey;
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
@@ -5068,6 +5069,7 @@ void main() {
       WidgetTester tester, {
       String answer = 'hello world answer',
       bool isKey = true,
+      bool covered = false,
     }) async {
       final shell = _Shell()
         ..listing = jsonEncode([_finished('cf58d27a', 'Notes')])
@@ -5085,16 +5087,18 @@ void main() {
       final session = LiveSession(host: _host, transport: (_, _) => shell);
       addTearDown(session.dispose);
       await session.connect(secrets: _NoSecrets());
-      await tester.pumpWidget(
-        WindowKey(
-          isKey: isKey,
-          child: MaterialApp(
-            home: Scaffold(body: ChatPage(session: session)),
-          ),
+      final page = WindowKey(
+        isKey: isKey,
+        child: MaterialApp(
+          home: Scaffold(body: ChatPage(session: session)),
         ),
       );
+      await tester.pumpWidget(TuiCovered(covered: false, child: page));
       await tester.pump();
       await _continue(tester, 'Notes');
+      if (covered) {
+        await tester.pumpWidget(TuiCovered(covered: true, child: page));
+      }
       return shell;
     }
 
@@ -5169,6 +5173,18 @@ void main() {
       expect(typed(tester), '');
       expect(box(tester).focusNode!.hasFocus, isFalse);
       expect(FocusManager.instance.primaryFocus, same(button));
+    });
+
+    testWidgets('a letter heard while a panel is laid over the chat is left '
+        'alone', (tester) async {
+      await pumpChat(tester, covered: true);
+      await focusAButton(tester);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyH);
+      await tester.pump();
+
+      expect(typed(tester), '');
+      expect(box(tester).focusNode!.hasFocus, isFalse);
     });
 
     testWidgets('a letter, with focus on a button, goes into the box once', (
@@ -6467,6 +6483,34 @@ void main() {
         await tester.pump();
         expect(find.text('[Image #1] early.png'), findsOneWidget);
         expect(send().onPressed, isNotNull);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.linux),
+    );
+
+    testWidgets(
+      'a picture dropped on a chat a panel is laid over is not taken',
+      (tester) async {
+        final shell = _Shell();
+        final session = LiveSession(host: _host, transport: (_, _) => shell);
+        addTearDown(session.dispose);
+        final page = MaterialApp(
+          home: Scaffold(body: ChatPage(session: session)),
+        );
+        final shot = File('${dir.path}/under.png')..writeAsBytesSync(pixel);
+        Future<void> drop(bool covered) async {
+          await tester.pumpWidget(TuiCovered(covered: covered, child: page));
+          await tester.pump();
+          await tester.runAsync(() async {
+            await dropOnTerminal(tester, [shot.path], on: find.byType(TextField));
+            await Future<void>.delayed(const Duration(milliseconds: 200));
+          });
+          await tester.pump();
+        }
+
+        await drop(true);
+        expect(find.textContaining('under.png'), findsNothing);
+        await drop(false);
+        expect(find.text('[Image #1] under.png'), findsOneWidget);
       },
       variant: TargetPlatformVariant.only(TargetPlatform.linux),
     );
