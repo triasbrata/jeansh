@@ -5,7 +5,8 @@ import 'dart:math' as math;
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
-import 'package:flutter/gestures.dart' show kPrecisePointerPanSlop;
+import 'package:flutter/gestures.dart'
+    show GestureBinding, PointerDownEvent, PointerEvent, kPrecisePointerPanSlop;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:xterm2/xterm.dart';
@@ -32,6 +33,7 @@ import '../pane_ops.dart' show closeTmuxPane, runPaneCommand;
 import '../right_click.dart' show TabActions, disabledAction;
 import '../tmux_panes.dart' show TmuxPaneLayout;
 import '../text_size.dart' show ContentText;
+import '../toast.dart';
 import '../tui.dart';
 import '../v2/sidebar_row.dart';
 import 'agent_dialogs.dart';
@@ -642,7 +644,16 @@ class AgentTerminalDock extends StatefulWidget {
     this.focus,
     this.processes,
     this.schedules,
+    this.agentTab,
+    this.onOpenAsTab,
   });
+
+  /// The selected agent's id, when it is one of this project's.
+  final String? agentTab;
+
+  /// "Open as tab" in a terminal's menu: the session is a tab of its own by
+  /// now, to be opened as one. Null leaves the entry out.
+  final void Function(String session)? onOpenAsTab;
 
   /// The selected agent's schedules, when it has any: a kind of their own.
   final DockSchedules? schedules;
@@ -739,6 +750,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
           widget.workspace.id,
           widget.project.id,
           widget.project.path,
+          panel: true,
         );
   final Set<int> _visited = {};
   Timer? _poll;
@@ -775,7 +787,8 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
   Timer? _headerClosed;
 
   /// Where the keyboard goes when its row is gone and no row is left: nothing
-  /// that types, and no composer reads it there.
+  /// that a stray Delete or Enter acts on. Letters and Esc are the composer's
+  /// there, as elsewhere.
   final _rest = FocusNode(debugLabel: 'agent dock rest', skipTraversal: true);
 
   /// The column's ids as last built, to know which row is next to one gone.
@@ -863,6 +876,22 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     widget.processes!.onDismiss(proc);
   }
 
+  /// Gives up the keyboard where a row or [_rest] holds it.
+  void _free() {
+    for (final node in [_rest, ..._nodes.values]) {
+      if (node.hasFocus) node.unfocus();
+    }
+  }
+
+  /// Any press, anywhere, is the user gone elsewhere. In a microtask, after
+  /// whatever the press gives the keyboard to has taken it.
+  void _pressed(PointerEvent event) {
+    if (event is! PointerDownEvent) return;
+    scheduleMicrotask(() {
+      if (mounted) _free();
+    });
+  }
+
   /// A row that holds the keyboard is about to go: closed, dismissed, ended
   /// on another device, or gone with the column. Left alone, Flutter gives the
   /// keyboard to whatever had it before, a terminal or the composer, so it is
@@ -917,6 +946,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     _terminals.selected = widget.focus?.terminal;
     agentLayout.addListener(_layoutChanged);
     agentTerminalInput.addListener(_typed);
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_pressed);
     unawaited(_terminals.refresh().then((_) => _maybeEnsure()));
     if (!widget.windows) {
       _poll = Timer.periodic(widget.pollEvery, (_) {
@@ -928,6 +958,10 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
   @override
   void didUpdateWidget(AgentTerminalDock old) {
     super.didUpdateWidget(old);
+    // Another agent, or another project's dock in front.
+    if (old.agentTab != widget.agentTab || (old.active && !widget.active)) {
+      _free();
+    }
     final asked = widget.focus?.terminal;
     if (!identical(widget.focus, old.focus) && asked != null) {
       _kind = _Kind.terminal;
@@ -944,6 +978,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     _poll?.cancel();
     agentLayout.removeListener(_layoutChanged);
     agentTerminalInput.removeListener(_typed);
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_pressed);
     _terminals.removeListener(_changed);
     _terminals.dispose();
     for (final node in _nodes.values) {
@@ -970,6 +1005,8 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
 
   void _layoutChanged() {
     if (!mounted) return;
+    // A key folds it without a press: ⌘J.
+    if (agentLayout.terminal == AgentTerminalSize.folded) _free();
     setState(() {});
     _maybeEnsure();
   }
@@ -1044,6 +1081,25 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
       _closing.remove(tab.n);
     }
   }
+
+  /// [tab] gets a sidebar row and a tab of its own, and leaves the panel. Its
+  /// shell is not touched.
+  Future<void> _asTab(TerminalTab tab) async {
+    final open = widget.onOpenAsTab!;
+    if (await _terminals.move(tab, widget.project.id)) {
+      open(tab.session);
+    } else if (mounted) {
+      showToast(
+        context,
+        'The terminal could not be opened as a tab.',
+        type: TuiToastType.warning,
+      );
+    }
+  }
+
+  /// Whether [tab] is a tmux session a tab can be opened on.
+  bool _opensAsTab(TerminalTab tab) =>
+      widget.onOpenAsTab != null && !widget.windows && tab.shell.isEmpty;
 
   /// The header's ✕. Pressed again at once, it would end the terminal that
   /// has just taken the closed one's place.
@@ -1190,12 +1246,10 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
       ),
       child: Column(
         children: [
-          OwnKeys(
-            child: Focus(
-              focusNode: _rest,
-              skipTraversal: true,
-              child: const SizedBox.shrink(),
-            ),
+          Focus(
+            focusNode: _rest,
+            skipTraversal: true,
+            child: const SizedBox.shrink(),
           ),
           _header(
             p,
@@ -1216,13 +1270,17 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (column)
-                    TuiSideColumn(
-                      key: const ValueKey('terminal-column'),
-                      width: math.min(agentLayout.terminalColumn, width / 2),
-                      onResize: agentLayout.dragTerminalColumn,
-                      onResizeEnd: () =>
-                          unawaited(agentLayout.saveTerminalColumn()),
-                      child: _column(listed, live.keys.toSet(), icons),
+                    // Folded out of sight, no row takes keys.
+                    ExcludeFocus(
+                      excluding: folded,
+                      child: TuiSideColumn(
+                        key: const ValueKey('terminal-column'),
+                        width: math.min(agentLayout.terminalColumn, width / 2),
+                        onResize: agentLayout.dragTerminalColumn,
+                        onResizeEnd: () =>
+                            unawaited(agentLayout.saveTerminalColumn()),
+                        child: _column(listed, live.keys.toSet(), icons),
+                      ),
                     ),
                   Expanded(
                     key: const ValueKey('terminal-body'),
@@ -1541,11 +1599,21 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
   Widget _withMenu(TerminalTab? tab, Widget child) => tab == null
       ? child
       : TuiContextMenuRegion<String>(
-          entries: const [
-            TuiMenuItem(value: 'rename', label: 'Rename…'),
-            TuiMenuItem(value: 'close', label: 'Close…', destructive: true),
+          entries: [
+            const TuiMenuItem(value: 'rename', label: 'Rename…'),
+            if (_opensAsTab(tab))
+              const TuiMenuItem(value: 'tab', label: 'Open as tab'),
+            const TuiMenuItem(
+              value: 'close',
+              label: 'Close…',
+              destructive: true,
+            ),
           ],
-          onSelected: (v) => v == 'rename' ? _rename(tab) : _close(tab),
+          onSelected: (v) => switch (v) {
+            'rename' => _rename(tab),
+            'tab' => _asTab(tab),
+            _ => _close(tab),
+          },
           child: child,
         );
 
@@ -1777,6 +1845,8 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
             anchor: anchor,
             entries: [
               const TuiMenuItem(value: 'rename', label: 'Rename…'),
+              if (_opensAsTab(tab))
+                const TuiMenuItem(value: 'tab', label: 'Open as tab'),
               if (splits) ...const [
                 TuiMenuItem(value: 'right', label: 'Split side by side'),
                 TuiMenuItem(value: 'down', label: 'Split one above the other'),
@@ -1787,6 +1857,8 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
           switch (picked) {
             case 'rename':
               await _rename(tab);
+            case 'tab':
+              await _asTab(tab);
             case 'right':
               _split(sideBySide: true);
             case 'down':

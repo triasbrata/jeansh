@@ -849,9 +849,12 @@ class HomeStore extends ChangeNotifier {
 
   bool get tmux => _here?.link.tmux ?? true;
 
-  /// The terminals of [project]; empty until read.
-  List<TerminalTab> terminalsOf(AgentProject project) =>
-      _terminalsFor(project)?.tabs ?? const [];
+  /// The terminals of [project] with a row in the sidebar, see
+  /// [sidebarTerminals]; empty until read.
+  List<TerminalTab> terminalsOf(AgentProject project) => sidebarTerminals(
+    _terminalsFor(project)?.tabs ?? const [],
+    hasPanel: project.tabs.isNotEmpty,
+  );
 
   /// The terminals of no project; empty until read.
   List<TerminalTab> get looseTerminals => _loose?.tabs ?? const [];
@@ -1418,9 +1421,43 @@ class HomeStore extends ChangeNotifier {
     );
   }
 
-  /// A new terminal on [of], else on [project]; its number, or null.
-  Future<int?> newTerminal(BuildContext context, [AgentProject? of]) async =>
-      (await _newTerminal(context, () => _terminalsFor(of ?? project)))?.n;
+  /// A new terminal of the project [of] that is a tab of its own, in no
+  /// panel: a session of no project, started in its folder and bound to it.
+  /// The session's name, or null where none was made.
+  Future<String?> newProjectTerminal(
+    BuildContext context,
+    AgentProject of,
+  ) async {
+    AgentTerminals? loose;
+    final made = await _newTerminal(
+      context,
+      () => loose = _loose,
+      folder: of.path,
+    );
+    if (made == null) return null;
+    // The list it goes to is made, so that it shows there at once.
+    _terminalsFor(of);
+    // Where it is not bound it is one of no project, still opened.
+    if (!await loose!.move(made, of.id) && context.mounted) {
+      showToast(
+        context,
+        'The terminal could not be listed under ${of.name}.',
+        type: TuiToastType.warning,
+      );
+    }
+    await refreshTerminals();
+    return made.session;
+  }
+
+  /// Reads every terminal list of the host [hostId], else the one shown,
+  /// again: one was made, moved or renamed.
+  Future<void> refreshTerminals([String? hostId]) async {
+    final live = hostId == null ? _here : _live[hostId];
+    if (live == null) return;
+    for (final list in [...live.terminals.values]) {
+      await list.refresh();
+    }
+  }
 
   /// A new terminal of no project; null where none was made.
   Future<TerminalTab?> newLooseTerminal(BuildContext context) =>
@@ -1433,9 +1470,8 @@ class HomeStore extends ChangeNotifier {
     String to,
   ) async {
     if (!await ensureConnected(context) || !context.mounted) return;
-    final live = _here;
     final from = _loose;
-    if (live == null || from == null) return;
+    if (from == null) return;
     // The list it goes to is made, so that it shows there at once.
     _terminalsFor(projects.where((p) => p.id == to).firstOrNull);
     if (!await from.move(terminal, to)) {
@@ -1448,13 +1484,11 @@ class HomeStore extends ChangeNotifier {
       }
       return;
     }
-    for (final list in [...live.terminals.values]) {
-      await list.refresh();
-    }
+    await refreshTerminals();
   }
 
-  /// Asks for a name for [terminal], one of no project, and gives it to its
-  /// session, for every device; blank for the default.
+  /// Asks for a name for [terminal] and gives it to its session, for every
+  /// device; blank for the default.
   Future<void> renameTerminal(
     BuildContext context,
     TerminalTab terminal,
@@ -1470,7 +1504,7 @@ class HomeStore extends ChangeNotifier {
     );
     if (title == null) return;
     try {
-      if (await list.rename(terminal, title)) return;
+      if (await list.rename(terminal, title)) return await refreshTerminals();
     } catch (_) {}
     if (context.mounted) {
       showToast(
@@ -1508,13 +1542,14 @@ class HomeStore extends ChangeNotifier {
 
   Future<TerminalTab?> _newTerminal(
     BuildContext context,
-    AgentTerminals? Function() list,
-  ) async {
+    AgentTerminals? Function() list, {
+    String? folder,
+  }) async {
     if (!await ensureConnected(context) || !context.mounted) return null;
     final terminals = list();
     if (terminals == null) return null;
     await terminals.refresh();
-    final made = await terminals.add();
+    final made = await terminals.add(folder: folder);
     if (made == null && context.mounted) {
       showToast(
         context,

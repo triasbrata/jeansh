@@ -21,6 +21,7 @@ class TerminalTab {
     this.title, {
     this.shell = '',
     int? number,
+    this.panel = false,
   }) : number = number ?? n;
 
   /// What tells the tab from the others listed with it: its number, and for
@@ -41,6 +42,10 @@ class TerminalTab {
 
   static const plain = 'sh';
 
+  /// The project panel's own: named for its project, and `@jeansh-project`
+  /// not set. See [sidebarTerminals].
+  final bool panel;
+
   String get label => title.isEmpty ? 'Terminal $number' : title;
 }
 
@@ -53,6 +58,20 @@ final _escapedDollar = RegExp(r'\\\$(?=[A-Za-z_{])');
 /// id has an underscore.
 const _none = '_';
 
+/// Every terminal is listed in one place. The panel's own ([TerminalTab.panel])
+/// only its project's panel lists; every other one, of no project or of a
+/// project the user chose (`@jeansh-project` set, its own too), is a tab of
+/// its own and only the sidebar lists it. This is what the sidebar lists of a
+/// project's [tabs]: a project with no agent ([hasPanel] false) has no panel,
+/// so the panel's own are listed there too, none out of reach.
+List<TerminalTab> sidebarTerminals(
+  List<TerminalTab> tabs, {
+  required bool hasPanel,
+}) => [
+  for (final t in tabs)
+    if (!hasPanel || !t.panel) t,
+];
+
 /// The terminals of [ws] in [out], the answer of [terminalListCommand]:
 /// sessions named `ade_<ws>_<project>_<n>`, each listed under [at], the
 /// project it is named for unless it was moved (see [terminalMoveCommand]),
@@ -60,7 +79,16 @@ const _none = '_';
 /// a name that only looks like one (another project whose id starts with this
 /// one's, a session of the user's own, the `ade-…` names of earlier builds) is
 /// not a terminal.
-Iterable<({String session, int number, bool moved, String at, String title})>
+Iterable<
+  ({
+    String session,
+    int number,
+    bool moved,
+    bool panel,
+    String at,
+    String title,
+  })
+>
 _terminals(String out, String ws) sync* {
   for (final line in out.split('\n')) {
     final space = line.indexOf(' ');
@@ -85,6 +113,7 @@ _terminals(String out, String ws) sync* {
       session: name,
       number: n,
       moved: at != parts[2],
+      panel: option.isEmpty && parts[2].isNotEmpty,
       at: at,
       title: title,
     );
@@ -111,6 +140,7 @@ List<TerminalTab> parseTerminalList(
         t.session,
         t.title,
         number: t.number,
+        panel: t.panel,
       ),
 ]..sort((a, b) => a.number.compareTo(b.number));
 
@@ -178,23 +208,23 @@ String terminalRenameCommand(String name, String title) => _script(
   [name, title],
 );
 
-/// Lists session [name] under [project], '' for no project. The session and
-/// what runs in it are not touched.
-String terminalMoveCommand(String name, String project) {
-  final named = name.split('_')[2];
-  return _script(
-    r'if [ -z "$2" ]; then "$t" set-option -u -t "=$1:" @jeansh-project; '
-    r'else "$t" set-option -t "=$1:" @jeansh-project "$2"; fi && echo ok',
-    [
-      name,
-      project == named
-          ? ''
-          : project.isEmpty
-          ? _none
-          : project,
-    ],
-  );
-}
+/// Lists session [name] under [project], '' for no project, as a tab of its
+/// own: `@jeansh-project` names the project, the session's own too, which takes
+/// it off that project's panel. A build that reads the option only as "moved"
+/// still lists it under the project. The session and what runs in it are not
+/// touched.
+String terminalMoveCommand(String name, String project) => _script(
+  r'if [ -z "$2" ]; then "$t" set-option -u -t "=$1:" @jeansh-project; '
+  r'else "$t" set-option -t "=$1:" @jeansh-project "$2"; fi && echo ok',
+  [
+    name,
+    project.isNotEmpty
+        ? project
+        : name.split('_')[2].isEmpty
+        ? ''
+        : _none,
+  ],
+);
 
 /// The commands running in the panes of session [name], a line each.
 String terminalBusyCommand(String name) => _script(
@@ -237,8 +267,13 @@ typedef TerminalRun = Future<String> Function(String command);
 /// The terminal tabs of one project: read from the host's tmux, so what one
 /// device adds, renames or closes the others see at their next look.
 class AgentTerminals extends ChangeNotifier {
-  AgentTerminals(this._run, this.ws, this.project, this.folder)
-    : memory = false;
+  AgentTerminals(
+    this._run,
+    this.ws,
+    this.project,
+    this.folder, {
+    this.panel = false,
+  }) : memory = false;
 
   /// A project's terminals where there is no tmux (Windows): each tab is a
   /// pty shell of its own, kept here, for as long as the window is. Nothing is
@@ -246,11 +281,15 @@ class AgentTerminals extends ChangeNotifier {
   AgentTerminals.memory(this.ws, this.project, this.folder)
     : _run = _noHost,
       memory = true,
+      panel = true,
       loaded = true;
 
   static Future<String> _noHost(String command) async => '';
 
   final bool memory;
+
+  /// The project panel's list: of the host's sessions only its own.
+  final bool panel;
 
   final TerminalRun _run;
   final String ws;
@@ -309,9 +348,15 @@ class AgentTerminals extends ChangeNotifier {
     try {
       final out = await _run(terminalListCommand());
       if (_disposed) return;
-      _tabs = _withPlain(
-        parseTerminalList(out, ws, project, known: known?.call()),
-      );
+      _tabs = _withPlain([
+        for (final t in parseTerminalList(
+          out,
+          ws,
+          project,
+          known: known?.call(),
+        ))
+          if (!panel || t.panel) t,
+      ]);
       _highest = highestTerminalNumber(out, ws, project);
       onMoved?.call(movedTerminals(out, ws));
       if (_tabs.isNotEmpty) _notMade = null;
@@ -359,9 +404,12 @@ class AgentTerminals extends ChangeNotifier {
     if (loaded && _tabs.isEmpty && error == null) await add();
   }
 
-  /// Another terminal, numbered after the highest there is, in the folder.
-  /// [shell] is the Windows kind, `powershell` or `gitbash`.
-  Future<TerminalTab?> add({String shell = 'powershell'}) async {
+  /// Another terminal, numbered after the highest there is, in [folder] or
+  /// the list's own. [shell] is the Windows kind, `powershell` or `gitbash`.
+  Future<TerminalTab?> add({
+    String shell = 'powershell',
+    String? folder,
+  }) async {
     final n = _next;
     if (memory) {
       _tabs = [
@@ -375,7 +423,7 @@ class AgentTerminals extends ChangeNotifier {
     try {
       final command = terminalCreateCommand(
         agentTerminalSession(ws, project, n),
-        folder,
+        folder ?? this.folder,
       );
       // The last line: tmux's own words may hold "ok" in them.
       bool made(String out) => out.trim().split('\n').last.trim() == 'ok';

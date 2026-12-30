@@ -8824,6 +8824,9 @@ touch '${done.path}'
       // the path for its root, each a sheet.
       tester.view.physicalSize = const Size(420, 900);
       await tester.pump(const Duration(milliseconds: 600));
+      // Made narrow it keeps the tab on screen, the agent's.
+      await tester.tap(find.bySemanticsLabel('Back to modes'));
+      await tester.pump(const Duration(milliseconds: 600));
       await tester.tap(find.bySemanticsLabel('Files mode'));
       final more = find.byTooltip('Tree actions');
       await adeWait(tester, more, 'the phone Files');

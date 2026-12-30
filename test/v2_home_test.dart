@@ -794,6 +794,10 @@ void main() {
         before: (rig) {
           _shop(rig);
           rig.box.tmux.addAll(['ade_shop_api_1', 'ade_shop_api_2']);
+          rig.box.moves.addAll({
+            'ade_shop_api_1': 'api',
+            'ade_shop_api_2': 'api',
+          });
         },
       );
       unawaited(
@@ -970,14 +974,15 @@ void main() {
     await rig.end(tester);
   });
 
-  testWidgets('an agent, a new agent and the terminals open in the Agent mode '
-      'window', (tester) async {
+  testWidgets('an agent and a new agent open in the Agent mode window, and a '
+      'terminal as a tab', (tester) async {
     final rig = await _open(
       tester,
       prefs: _cached(),
       before: (rig) {
         _shop(rig);
         rig.box.tmux.add('ade_shop_api_1 server');
+        rig.box.moves['ade_shop_api_1'] = 'api';
       },
     );
     await _tap(tester, _in('Reconnect'));
@@ -992,23 +997,40 @@ void main() {
     expect(rig.opened.last.focus.newAgent, isTrue);
 
     expect(_under('server', '/srv/api'), findsOneWidget);
+    final window = rig.opened.length;
     await _tap(tester, _row('server'));
-    expect(rig.opened.last.focus.terminal, 1);
+    expect(rig.sessionOpens, [('mine', 'ade_shop_api_1')]);
+    expect(rig.opened, hasLength(window), reason: 'in no panel');
 
     // The menu's is of no project, which is the app's to make.
     await _newTab(tester, 'Terminal');
     expect(rig.newTerminals, ['mine']);
     expect(rig.box.tmux, hasLength(1));
 
+    // A project's is a tab of its own: of no project by name, bound to it.
     await _menu(tester, 'api', 'New terminal here');
-    expect(rig.box.tmux.last, 'ade_shop_api_2');
-    expect(rig.opened.last.focus.terminal, 2);
-    expect(_row('Terminal 2'), findsOneWidget);
+    expect(rig.box.tmux.last, 'ade_shop__1');
+    expect(rig.box.commands.first, contains("'/srv/api'"));
+    expect(rig.box.moves['ade_shop__1'], 'api');
+    expect(rig.sessionOpens.last, ('mine', 'ade_shop__1'));
+    expect(rig.opened, hasLength(window), reason: 'no panel');
+    expect(_under('Terminal 1', '/srv/api'), findsOneWidget);
+
+    // One the host will not bind is of no project, opened all the same.
+    rig.box.noMove = true;
+    await _menu(tester, 'api', 'New terminal here');
+    expect(rig.sessionOpens.last, ('mine', 'ade_shop__2'));
+    expect(
+      shownToasts,
+      contains('The terminal could not be listed under api.'),
+    );
+    rig.box.noMove = false;
+    await tester.pump(const Duration(seconds: 6));
 
     rig.box.noNewTerminal = true;
-    final before = rig.opened.length;
+    final opens = rig.sessionOpens.length;
     await _menu(tester, 'api', 'New terminal here');
-    expect(rig.opened, hasLength(before));
+    expect(rig.sessionOpens, hasLength(opens));
     expect(find.text('no server here'), findsOneWidget);
     await tester.pump(const Duration(seconds: 6));
     await rig.end(tester);
@@ -1029,6 +1051,10 @@ void main() {
         rig.box.agent.states['shop/web-lint'] = 'running';
         rig.box.agent.holds['shop/web-lint'] = {'turn': true, 'asking': 1};
         rig.box.tmux.addAll(['ade_shop_api_1 server', 'ade_shop_web_1 vite']);
+        rig.box.moves.addAll({
+          'ade_shop_api_1': 'api',
+          'ade_shop_web_1': 'web',
+        });
       },
     );
     await _tap(tester, _in('Reconnect'));
@@ -1056,6 +1082,7 @@ void main() {
     expect(rig.home.project?.id, 'web');
 
     rig.box.tmux.add('ade_shop_web_2 logs');
+    rig.box.moves['ade_shop_web_2'] = 'web';
     await rig.home.refresh();
     await _settle(tester);
     expect(_row('logs'), findsOneWidget);
@@ -1094,8 +1121,9 @@ void main() {
     expect(rig.opened.last.focus.project, 'web');
     expect(rig.opened.last.focus.newAgent, isTrue);
     await _menu(tester, 'api', 'New terminal here');
-    expect(rig.box.tmux, ['ade_shop_api_1']);
-    expect(rig.opened.last.focus.terminal, 1);
+    expect(rig.box.tmux, ['ade_shop__1']);
+    expect(rig.box.moves, {'ade_shop__1': 'api'});
+    expect(rig.sessionOpens, [('mine', 'ade_shop__1')]);
 
     await _menu(tester, 'web', 'Set as default');
     expect(_under('web', 'default'), findsOneWidget);
@@ -1382,21 +1410,18 @@ void main() {
       before: (rig) {
         _shop(rig);
         rig.box.tmux.addAll(['ade_shop__1', 'ade_shop_api_1 server']);
+        rig.box.moves['ade_shop_api_1'] = 'api';
       },
     );
     await _tap(tester, _in('Reconnect'));
 
-    // A project's is renamed in its agent window, as it was.
-    await tester.tapAt(
-      tester.getCenter(_row('server')),
-      buttons: kSecondaryButton,
-      kind: PointerDeviceKind.mouse,
-    );
-    await _settle(tester);
-    expect(find.text('Move to project'), findsOneWidget);
-    expect(find.text('Rename'), findsNothing);
-    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-    await _settle(tester);
+    // A project's tab of its own is renamed here too: no panel lists it.
+    await _menu(tester, 'server', 'Rename');
+    await tester.enterText(find.byType(TextField), 'web server');
+    await _tap(tester, find.bySemanticsLabel('Save'));
+    expect(rig.box.renames, {'ade_shop_api_1': 'web server'});
+    expect(_row('web server'), findsOneWidget);
+    rig.box.renames.clear();
 
     await _menu(tester, 'Terminal 1', 'Rename');
     expect(find.text('Name (blank: Terminal 1)'), findsOneWidget);
@@ -1457,26 +1482,34 @@ void main() {
         before: (rig) {
           _shop(rig);
           rig.box.tmux.addAll(['ade_shop__1 build', 'ade_shop_api_1 server']);
+          rig.box.moves['ade_shop_api_1'] = 'api';
         },
       );
       await _tap(tester, _in('Reconnect'));
       await _tap(tester, _row('api'));
 
+      // Where it is already, nothing is asked of the host.
+      await _menu(tester, 'server', 'Move to project');
+      await _tap(tester, find.text('api').last);
+      await _menu(tester, 'build', 'Move to project');
+      await _tap(tester, find.text('No project').last);
+      expect(rig.box.commands, isEmpty);
+
       await _menu(tester, 'build', 'Move to project');
       await _tap(tester, find.text('web').last);
-      expect(rig.box.moves, {'ade_shop__1': 'web'});
+      expect(rig.box.moves, {'ade_shop__1': 'web', 'ade_shop_api_1': 'api'});
       expect(_row('build'), findsNothing, reason: 'api is picked');
       await _tap(tester, _row('web'));
       expect(_under('build', '/srv/web'), findsOneWidget);
       await _tap(tester, _row('build'));
-      expect(rig.opened.last.focus.project, 'web');
-      expect(rig.sessionOpens, isEmpty);
+      expect(rig.sessionOpens, [('mine', 'ade_shop__1')]);
+      expect(rig.opened, isEmpty, reason: 'a tab, in no panel');
       // Nothing was made or ended: the session is where it was.
       expect(rig.box.commands, hasLength(1));
 
       await _menu(tester, 'build', 'Move to project');
       await _tap(tester, find.text('No project').last);
-      expect(rig.box.moves, isEmpty);
+      expect(rig.box.moves, {'ade_shop_api_1': 'api'});
       expect(_under('build', '~'), findsOneWidget);
 
       // One made in a project leaves it the same way.
@@ -1487,7 +1520,7 @@ void main() {
       await _tap(tester, _row('web'));
       expect(_under('server', '~'), findsOneWidget);
       await _tap(tester, _row('server'));
-      expect(rig.sessionOpens, [('mine', 'ade_shop_api_1')]);
+      expect(rig.sessionOpens.last, ('mine', 'ade_shop_api_1'));
       expect(rig.box.tmux, ['ade_shop__1 build', 'ade_shop_api_1 server']);
 
       rig.box.noMove = true;
@@ -1511,6 +1544,7 @@ void main() {
           'ade_shop__2 logs',
           'ade_shop_api_1 server',
         ]);
+        rig.box.moves['ade_shop_api_1'] = 'api';
       },
     );
     await _tap(tester, _in('Reconnect'));
@@ -1545,6 +1579,7 @@ void main() {
         before: (rig) {
           _shop(rig);
           rig.box.tmux.addAll(['ade_shop__1 build', 'ade_shop_api_1 server']);
+          rig.box.moves['ade_shop_api_1'] = 'api';
         },
       );
       await _tap(tester, _in('Reconnect'));
@@ -1571,6 +1606,7 @@ void main() {
       // An idle one goes without a word, of each.
       rig.box.busy = 'zsh\n';
       rig.box.tmux.addAll(['ade_shop__2 logs', 'ade_shop_api_2 web-server']);
+      rig.box.moves['ade_shop_api_2'] = 'api';
       await rig.home.refresh();
       await _settle(tester);
       for (final name in ['logs', 'web-server']) {
@@ -1599,6 +1635,7 @@ void main() {
         before: (rig) {
           _shop(rig);
           rig.box.tmux.addAll(['ade_shop__1 build', 'ade_shop_api_1 server']);
+          rig.box.moves['ade_shop_api_1'] = 'api';
         },
       );
       await _tap(tester, _in('Reconnect'));
@@ -1670,6 +1707,7 @@ void main() {
       before: (rig) {
         _shop(rig);
         rig.box.tmux.addAll(['ade_shop__1 build', 'ade_shop_api_1 server']);
+        rig.box.moves['ade_shop_api_1'] = 'api';
       },
     );
     await _tap(tester, _in('Reconnect'));
@@ -1707,6 +1745,38 @@ void main() {
     expect(shownToasts, isNot(contains(_notClosed)));
     expect(_row('build'), findsNothing);
     await tester.pump(const Duration(seconds: 6));
+    await rig.end(tester);
+  });
+
+  testWidgets('a panel\'s terminal has no row, one of a project with no agent '
+      'has, and opens as a tab', (tester) async {
+    final rig = await _open(
+      tester,
+      prefs: _cached(),
+      before: (rig) {
+        _shop(rig);
+        rig.box.tmux.addAll(['ade_shop_api_1 server', 'ade_shop_web_1 vite']);
+      },
+    );
+    await _tap(tester, _in('Reconnect'));
+    // api has agents, so a panel; web has none.
+    await _tap(tester, _row('All projects'));
+    expect(_row('server'), findsNothing);
+    expect(_row('vite'), findsOneWidget);
+    await _tap(tester, _row('vite'));
+    expect(rig.sessionOpens, [('mine', 'ade_shop_web_1')]);
+    expect(rig.opened, isEmpty, reason: 'it has no panel to open in');
+
+    // The project's first agent: its terminals are the panel's again.
+    final shop = rig.box.agent.files['shop']!;
+    (shop['projects'] as List)[1]['tabs'] = [
+      {'id': 'web-lint', 'name': 'lint'},
+    ];
+    shop['updated'] = 'u1';
+    await rig.home.refresh();
+    await _settle(tester);
+    expect(_row('lint'), findsOneWidget);
+    expect(_row('vite'), findsNothing);
     await rig.end(tester);
   });
 
