@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../telemetry/app_log.dart';
+import 'double_click.dart';
 import 'right_click.dart';
 import 'text_size.dart';
 import 'tui.dart';
@@ -152,7 +153,7 @@ void dragWindow(PointerDownEvent event) {
   }
   final last = _lastPress;
   if (last != null &&
-      event.timeStamp - last.at < kDoubleTapTimeout &&
+      event.timeStamp - last.at < mouseDoubleClickTime &&
       (event.position - last.where).distance < kDoubleTapSlop) {
     _lastPress = null;
     _ask(
