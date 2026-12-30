@@ -191,6 +191,102 @@ class AgentTabContext {
   final void Function(String text)? onTypeInTerminal;
 }
 
+/// What stands where the conversation would of an agent that has none here:
+/// that it is not running, or why it did not start. Null where neither is so.
+Widget? agentNotStarted(AgentTabContext t) {
+  final chat = t.chat;
+  if (chat == null && t.dormant) {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const TuiText('This agent is not running.', tone: TuiTextTone.muted),
+          const SizedBox(height: 4),
+          const TuiText(
+            'Opening it from a search does not start it.',
+            tone: TuiTextTone.muted,
+            size: 11,
+          ),
+          const SizedBox(height: 12),
+          TuiButton(
+            label: 'Start ${t.tab.name}',
+            logName: 'Agent start',
+            onPressed: t.onStart,
+          ),
+        ],
+      ),
+    );
+  }
+  if (chat == null &&
+      t.startError != null &&
+      startErrorIsClaudeMissing(t.startError!)) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: _InstallCard(
+            key: const ValueKey('install-card'),
+            host: t.session.host.displayName,
+            windows: t.session.agentOnWindows,
+            onType: t.onTypeInTerminal,
+            onRetry: t.onRetry,
+          ),
+        ),
+      ),
+    );
+  }
+  if (chat == null && t.startError != null) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: Column(
+            key: const ValueKey('start-error'),
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TuiText(
+                '${t.tab.name} did not start',
+                bold: true,
+                tone: TuiTextTone.red,
+              ),
+              const SizedBox(height: 6),
+              TuiText(t.startError!, tone: TuiTextTone.muted, size: 12),
+              const SizedBox(height: 4),
+              TuiText(
+                'Project folder: ${t.project.path}',
+                tone: TuiTextTone.dim,
+                size: 11,
+              ),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  TuiButton(
+                    label: 'Change project folder',
+                    logName: 'Agent change folder',
+                    onPressed: t.onChangeFolder,
+                  ),
+                  TuiButton(
+                    label: 'Retry',
+                    variant: TuiButtonVariant.secondary,
+                    logName: 'Agent retry start',
+                    onPressed: t.onRetry,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+  return null;
+}
+
 /// What the box holds: its words and what is attached to them.
 typedef AgentDraft = ({String text, List<ComposerAttachment> attached});
 typedef _Held = AgentDraft;
@@ -2815,98 +2911,7 @@ class _AgentTabViewState extends State<AgentTabView> {
   Widget build(BuildContext context) {
     final t = widget.tabContext;
     final chat = _chat;
-    if (chat == null && t.dormant) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const TuiText(
-              'This agent is not running.',
-              tone: TuiTextTone.muted,
-            ),
-            const SizedBox(height: 4),
-            const TuiText(
-              'Opening it from a search does not start it.',
-              tone: TuiTextTone.muted,
-              size: 11,
-            ),
-            const SizedBox(height: 12),
-            TuiButton(
-              label: 'Start ${t.tab.name}',
-              logName: 'Agent start',
-              onPressed: t.onStart,
-            ),
-          ],
-        ),
-      );
-    }
-    if (chat == null &&
-        t.startError != null &&
-        startErrorIsClaudeMissing(t.startError!)) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 460),
-            child: _InstallCard(
-              key: const ValueKey('install-card'),
-              host: t.session.host.displayName,
-              windows: t.session.agentOnWindows,
-              onType: t.onTypeInTerminal,
-              onRetry: t.onRetry,
-            ),
-          ),
-        ),
-      );
-    }
-    if (chat == null && t.startError != null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 460),
-            child: Column(
-              key: const ValueKey('start-error'),
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                TuiText(
-                  '${t.tab.name} did not start',
-                  bold: true,
-                  tone: TuiTextTone.red,
-                ),
-                const SizedBox(height: 6),
-                TuiText(t.startError!, tone: TuiTextTone.muted, size: 12),
-                const SizedBox(height: 4),
-                TuiText(
-                  'Project folder: ${t.project.path}',
-                  tone: TuiTextTone.dim,
-                  size: 11,
-                ),
-                const SizedBox(height: 14),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    TuiButton(
-                      label: 'Change project folder',
-                      logName: 'Agent change folder',
-                      onPressed: t.onChangeFolder,
-                    ),
-                    TuiButton(
-                      label: 'Retry',
-                      variant: TuiButtonVariant.secondary,
-                      logName: 'Agent retry start',
-                      onPressed: t.onRetry,
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
+    if (agentNotStarted(t) case final away?) return away;
     if (chat == null) {
       return Center(
         child: TuiText('Starting ${t.tab.name}…', tone: TuiTextTone.muted),

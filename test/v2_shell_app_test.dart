@@ -40,6 +40,7 @@ import 'package:sshbox/src/ui/git_diff_page.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/v2/git_body.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
+import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/agent_tab.dart';
@@ -2696,9 +2697,9 @@ void main() {
       expect(shell.host.files['shop'].toString(), isNot(contains('ops')));
     }, variant: linux);
 
-    testWidgets("a sub-agent and a file open as tabs of the window's strip", (
-      tester,
-    ) async {
+    testWidgets("sub-agents are shown in their agent's tab, and add no chip "
+        'and no row; a file is a tab of its own', (tester) async {
+      addTearDown(() => tabLayout.value = TabLayout.horizontal);
       final shell = _AgentFilesShell();
       await _startAgents(tester, as: shell);
       await _openRow(tester, 'one');
@@ -2722,12 +2723,13 @@ void main() {
               'name': 'Read',
               'input': {'file_path': '/home/me/notes.txt'},
             },
-            {
-              'type': 'tool_use',
-              'id': 'a1',
-              'name': 'Agent',
-              'input': {'subagent_type': 'Explore', 'prompt': 'look'},
-            },
+            for (var i = 1; i <= 5; i++)
+              {
+                'type': 'tool_use',
+                'id': 'a$i',
+                'name': 'Agent',
+                'input': {'subagent_type': 'Explore', 'prompt': 'look $i'},
+              },
           ],
         },
       });
@@ -2757,39 +2759,71 @@ void main() {
         ),
       );
       await _settle(tester);
-      await tester.tap(find.byKey(const ValueKey('sub-a1')));
-      await _settle(tester);
+      Future<void> openSub(int i) async {
+        final row = find.byKey(ValueKey('sub-a$i'));
+        await tester.ensureVisible(row);
+        await tester.tap(row);
+        await _settle(tester);
+      }
+
+      Finder chips(String name) => find.descendant(
+        of: find.byType(TabStrip),
+        matching: find.byTooltip('Close $name'),
+      );
+      for (var i = 1; i <= 5; i++) {
+        await openSub(i);
+        expect(_sessions(tester).activeAgent!.chain, ['a$i']);
+      }
       expect(find.byType(SubAgentTabView), findsOneWidget);
-      // Its chip, on the strip beside its agent's.
+      // The agent's chip and no other, and its row stays the picked one.
+      expect(chips('one'), findsOneWidget);
+      expect(chips('Explore'), findsNothing);
+      expect([for (final t in shellTabs(_sessions(tester))) t.label], ['one']);
+      expect(tester.widget<SidebarRow>(_agentRow('one')).selected, isTrue);
+
+      // Tab layout Vertical: the agent has its row and a sub-agent none.
+      tabLayout.value = TabLayout.vertical;
+      await _settle(tester);
+      expect(_agentRow('one'), findsOneWidget);
+      // The sidebar's own rows: the right panel lists the sub-agents.
       expect(
         find.descendant(
-          of: find.byType(TabStrip),
-          matching: find.byTooltip('Close Explore'),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        [for (final t in shellTabs(_sessions(tester))) t.label],
-        ['one', 'Explore'],
-      );
-      // The sidebar has no rows of open tabs.
-      expect(
-        find.byWidgetPredicate(
-          (w) => w is SidebarRow && w.logName == 'Open tab',
+          of: find.byType(HomeMode),
+          matching: find.byWidgetPredicate(
+            (w) => w is SidebarRow && w.label == 'Explore',
+          ),
         ),
         findsNothing,
       );
-      final menu = tester
-          .widget<TabsShell>(find.byType(TabsShell))
-          .controller!
-          .menuOf(shellTabs(_sessions(tester)).last.id);
-      expect(menu.map((e) => e.$1), isNot(contains('Open in new window')));
+      tabLayout.value = TabLayout.horizontal;
+      await _settle(tester);
+
+      // The way back, then the close shortcut: the sub-agent's view first.
+      await tester.tap(find.byKey(const ValueKey('sub-crumb-agent')));
+      await _settle(tester);
+      expect(find.byType(SubAgentTabView), findsNothing);
+      await openSub(2);
+      await _sessions(tester).closeSmallest!();
+      await _settle(tester);
+      expect(_sessions(tester).agentTabs, hasLength(1));
+      expect(_sessions(tester).activeAgent!.showsSubAgent, isFalse);
+      expect(find.byType(SubAgentTabView), findsNothing);
+
+      // So is a click on the agent's own chip.
+      await openSub(3);
+      await tester.tap(
+        find.descendant(of: find.byType(TabStrip), matching: find.text('one')),
+      );
+      await _settle(tester);
+      expect(_sessions(tester).activeAgent!.showsSubAgent, isFalse);
+      expect(find.byType(SubAgentTabView), findsNothing);
 
       // The agent's row is the agent again, and a file it read, above the
       // right panel's tree, is the host's own file tab, on a connection of the
       // window's.
+      await openSub(3);
       await _openRow(tester, 'one');
-      expect(_sessions(tester).activeAgent!.isSubAgent, isFalse);
+      expect(_sessions(tester).activeAgent!.showsSubAgent, isFalse);
       final open = _button(RightPanelButton.open);
       if (open.evaluate().isNotEmpty) await tester.tap(open);
       await _settle(tester);
@@ -2807,7 +2841,7 @@ void main() {
       expect(_sessions(tester).activeAgent, isNull);
       expect(_sessions(tester).activeKind, TabKind.file);
       expect(_sessions(tester).activePath, '/home/me/notes.txt');
-      expect(_sessions(tester).agentTabs, hasLength(2));
+      expect(_sessions(tester).agentTabs, hasLength(1));
     }, variant: linux);
 
     testWidgets('a narrow device still opens the agent page', (tester) async {

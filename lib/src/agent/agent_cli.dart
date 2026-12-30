@@ -29,6 +29,9 @@ class AgentCliException implements Exception {
 
   /// A stop that was to cut nothing off would have: the agent is working.
   static const busy = 'agent_busy';
+
+  /// `import adopt` found the session running somewhere else.
+  static const sessionLive = 'session_live';
   @override
   String toString() => message;
 }
@@ -313,8 +316,19 @@ class AgentCommands {
   static String files(String folder, {int max = 5000}) =>
       '$program files --cwd ${agentQuote(folder)} --max $max';
 
-  /// The Claude Code sessions on the host, by folder (issue #538).
-  static String importList() => '$program import list';
+  /// The Claude Code sessions on the host, by folder (issue #538). [folders]
+  /// are resolved to their real paths too, and [peer] asks which session an
+  /// agent's peer of that name is (helpers with `bring`).
+  static String importList({
+    Iterable<String> folders = const [],
+    ({String ws, String tab, String name})? peer,
+  }) => [
+    '$program import list',
+    for (final f in folders) '--folder ${agentQuote(f)}',
+    if (peer != null)
+      '--ws ${agentQuote(peer.ws)} --tab ${agentQuote(peer.tab)}'
+          ' --peer ${agentQuote(peer.name)}',
+  ].join(' ');
   static String hookStatus() => '$program hook status';
   static String hookInstall() => '$program hook install';
   static String hookUninstall() => '$program hook uninstall';
@@ -473,12 +487,57 @@ class AgentCli {
 
   /// The host's Claude Code sessions, as `import list` groups them.
   Future<List<ImportGroup>> importList() async =>
-      parseImportList(_json(await _run(AgentCommands.importList())));
+      (await importSources()).groups;
+
+  /// [importList] with the host's home folder; the real path of [folders] and
+  /// of each session's folder; and the sessions [peer] is proven to be, with
+  /// whether one of those may be a copy of another. An older agent says none
+  /// of that.
+  Future<
+    ({
+      List<ImportGroup> groups,
+      String home,
+      Map<String, String> real,
+      Set<String> peer,
+      bool peerCopies,
+    })
+  >
+  importSources({
+    Iterable<String> folders = const [],
+    ({String ws, String tab, String name})? peer,
+  }) async {
+    final v = _json(
+      await _run(AgentCommands.importList(folders: folders, peer: peer)),
+    );
+    return (
+      groups: parseImportList(v),
+      home: v['home'] is String ? v['home'] as String : '',
+      real: {
+        if (v['real'] case final Map real)
+          for (final e in real.entries)
+            if (e.value case final String path) '${e.key}': path,
+      },
+      peer: {
+        if (v['peer'] case final List ids) ...ids.whereType<String>(),
+      },
+      peerCopies: v['peerCopies'] == true,
+    );
+  }
+
+  /// Whether the helper can take a session over: one before it has no lock
+  /// against a second copy and stops a session without looking.
+  Future<bool> canBring() async {
+    final v = _json(await _run(AgentCommands.version));
+    return v['features'] is List && (v['features'] as List).contains('bring');
+  }
 
   /// Resumes a finished session as an agent tab. Throws an
   /// [AgentCliException] saying why it would not (a running session is
   /// refused, never stopped).
-  Future<void> importAdopt({
+  ///
+  /// Gives the session the agent holds, and whether that agent was there
+  /// before this call.
+  Future<({String session, bool wasRunning})> importAdopt({
     required String session,
     required String ws,
     required String tab,
@@ -486,7 +545,7 @@ class AgentCli {
     bool stop = false,
     bool force = false,
   }) async {
-    _json(
+    final v = _json(
       await _run(
         AgentCommands.importAdopt(
           session: session,
@@ -497,6 +556,10 @@ class AgentCli {
           force: force,
         ),
       ),
+    );
+    return (
+      session: v['session_id'] is String ? v['session_id'] as String : '',
+      wasRunning: v['was_running'] == true,
     );
   }
 
@@ -704,9 +767,7 @@ class AgentCli {
   }) async {
     try {
       _json(
-        await _run(
-          AgentCommands.stop(ws, tab, reload: reload, ifIdle: ifIdle),
-        ),
+        await _run(AgentCommands.stop(ws, tab, reload: reload, ifIdle: ifIdle)),
       );
     } on AgentCliException catch (e) {
       if (!ifIdle || !e.message.contains('not defined: -if-idle')) rethrow;

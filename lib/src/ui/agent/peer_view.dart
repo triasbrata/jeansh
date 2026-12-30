@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../agent/agent_chat.dart';
 import '../../agent/agent_cli.dart' show AgentCliException;
+import '../../agent/agent_import.dart' show BringCheck, BringState;
 import '../../agent/agent_peers.dart';
 import '../../agent/message_time.dart';
 import '../../chat/claude_chat.dart' show ChatSaid;
@@ -28,6 +29,8 @@ class PeerView extends StatefulWidget {
     required this.outside,
     required this.onShow,
     required this.onTapLink,
+    this.check,
+    this.onBring,
   });
 
   /// The agent's conversation, whose word of a new message reads them again.
@@ -50,6 +53,11 @@ class PeerView extends StatefulWidget {
   final void Function(String uuid) onShow;
   final void Function(String text, String? href, String title) onTapLink;
 
+  /// Whether the session can be brought into Wren (#1147), and doing it;
+  /// null where that is not offered.
+  final Future<BringCheck> Function()? check;
+  final Future<void> Function(ValueChanged<bool> working)? onBring;
+
   @override
   State<PeerView> createState() => _PeerViewState();
 }
@@ -63,6 +71,14 @@ class _PeerViewState extends State<PeerView> {
   List<AgentPeer>? _askedFor;
   bool _loading = false;
 
+  /// What the host said of bringing the session in, or why it said nothing.
+  BringCheck? _can;
+  String? _cannot;
+
+  /// Asking or bringing in; [_working] once the takeover itself runs.
+  bool _asking = false;
+  bool _working = false;
+
   /// Whether the agent waits for an answer, which this view hides.
   late bool _waits = widget.chat.waitsForAnswer;
 
@@ -71,6 +87,7 @@ class _PeerViewState extends State<PeerView> {
     super.initState();
     widget.chat.addListener(_changed);
     unawaited(_load());
+    unawaited(_look());
     // Esc is heard here once the conversation under this gave up the keys.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _focus.requestFocus();
@@ -128,6 +145,65 @@ class _PeerViewState extends State<PeerView> {
     if (mounted && !identical(widget.chat.peers, asked)) unawaited(_load());
   }
 
+  Future<void> _look() async {
+    final check = widget.check;
+    if (check == null) return;
+    BringCheck? can;
+    String? cannot;
+    try {
+      can = await check();
+    } catch (e) {
+      cannot = 'Could not ask whether it can be brought in: $e';
+    }
+    if (!mounted) return;
+    setState(() {
+      _can = can;
+      _cannot = cannot;
+    });
+  }
+
+  Future<void> _bring() async {
+    setState(() => _asking = true);
+    try {
+      await widget.onBring!((working) {
+        if (mounted) setState(() => _working = working);
+      });
+    } finally {
+      if (mounted) setState(() => _asking = _working = false);
+    }
+    if (mounted) await _look();
+  }
+
+  /// The button to bring the session into Wren, or the line saying why there
+  /// is none.
+  Widget? _bringLine() {
+    final why = _cannot ?? _can?.why ?? '';
+    final ready = _can?.ready ?? false;
+    if (!ready && why.isEmpty) return null;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      child: Align(
+        alignment: Alignment.centerRight,
+        child: ready
+            ? TuiButton(
+                key: const ValueKey('peer-bring'),
+                label: _working ? 'Bringing in…' : 'Bring into Wren',
+                variant: TuiButtonVariant.secondary,
+                size: TuiButtonSize.small,
+                focusable: true,
+                logName: 'Agent session bring into Wren',
+                onPressed: _asking ? null : () => unawaited(_bring()),
+              )
+            : TuiText(
+                why,
+                key: const ValueKey('peer-bring-why'),
+                size: 12,
+                tone: TuiTextTone.muted,
+              ),
+      ),
+    );
+  }
+
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent ||
         event.logicalKey != LogicalKeyboardKey.escape) {
@@ -175,13 +251,14 @@ class _PeerViewState extends State<PeerView> {
                       ),
                     ),
                   ),
-                  if (widget.outside) ...[
+                  if (widget.outside && _can?.state != BringState.inWren) ...[
                     const SizedBox(width: 8),
                     const TuiBadge(label: 'Not in Wren'),
                   ],
                 ],
               ),
             ),
+            ?_bringLine(),
             if (_waits)
               Padding(
                 padding: const EdgeInsets.symmetric(
