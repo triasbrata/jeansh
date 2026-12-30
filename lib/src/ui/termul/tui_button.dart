@@ -45,6 +45,7 @@ class TuiButton extends StatefulWidget {
     this.logName,
     this.focusable = false,
     this.focusNode,
+    this.autofocus = false,
     this.centered = false,
     this.icon,
     this.selected,
@@ -93,6 +94,9 @@ class TuiButton extends StatefulWidget {
 
   /// Jeansh: a [focusable] button's node, for a caller that moves to it.
   final FocusNode? focusNode;
+
+  /// Jeansh: a [focusable] button that takes the keyboard when it appears.
+  final bool autofocus;
   final VoidCallback? onPressed;
   final TuiButtonVariant variant;
   final TuiButtonSize size;
@@ -279,6 +283,7 @@ class _TuiButtonState extends State<TuiButton> {
     return FocusableActionDetector(
       enabled: enabled,
       focusNode: widget.focusNode,
+      autofocus: widget.autofocus,
       // No node of its own: an unnamed focusable node around the button is
       // what a driver or a screen reader would land on instead of it.
       includeFocusSemantics: false,

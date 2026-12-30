@@ -78,6 +78,7 @@ import 'package:sshbox/src/ui/v2/right_panel.dart';
 import 'package:sshbox/src/ui/v2/home_mode.dart' show HomeMode;
 import 'package:sshbox/src/ui/v2/home_store.dart' show HomeStore;
 import 'package:sshbox/src/ui/v2/machine_picker.dart';
+import 'package:sshbox/src/ui/v2/shell.dart' show V2Shell;
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 import 'package:sshbox/src/ui/termul/tui_ask.dart' show TuiAskCard;
 import 'package:sshbox/src/ui/termul/tui_sheet.dart' show TuiSheetOption;
@@ -8551,10 +8552,10 @@ touch '${done.path}'
       expect(inAgentTab('reviewer'), findsOneWidget);
       expect(inAgentTab('general-purpose'), findsOneWidget);
       expect(inAgentTab('Sub-agents (1)'), findsOneWidget);
-      // Its row opens a tab of its own, with where it is.
+      // Its row shows it in the agent's tab, with where it is.
       await tester.tap(inAgentTab('reviewer'));
       final crumbs = find.byKey(const ValueKey('sub-crumbs'));
-      await adeWait(tester, crumbs, 'the sub-agent tab');
+      await adeWait(tester, crumbs, 'the sub-agent view');
       expect(
         find.descendant(of: crumbs, matching: find.text('Hello')),
         findsOneWidget,
@@ -8563,13 +8564,15 @@ touch '${done.path}'
         find.descendant(of: crumbs, matching: find.text('reviewer')),
         findsOneWidget,
       );
-      // Closed on the strip, which shows its agent again.
-      await tester.tap(
+      // No chip of its own, and the way back shows its agent again.
+      expect(
         find.descendant(
           of: find.byType(TabStrip),
           matching: find.byTooltip('Close reviewer'),
         ),
+        findsNothing,
       );
+      await tester.tap(find.byKey(const ValueKey('sub-crumb-agent')));
       await tester.pump(const Duration(milliseconds: 500));
       expect(crumbs, findsNothing);
       // Stop, in sight with no pointer, asks first; the ended one leaves the
@@ -11589,7 +11592,7 @@ touch '${done.path}'
   );
 
   _test(
-    'agent mode: a sub-agent opens as a tab in the card and follows live',
+    'agent mode: a sub-agent is shown in its agent’s tab and follows live',
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
@@ -11604,22 +11607,11 @@ touch '${done.path}'
       await adeWait(tester, inAgentTab('inner says hi'), 'the sub-agent row');
       await tester.tap(inAgentTab('general-purpose'));
       final crumbs = find.byKey(const ValueKey('sub-crumbs'));
-      await adeWait(tester, crumbs, 'the sub-agent tab');
+      await adeWait(tester, crumbs, 'the sub-agent view');
       final sessions = tester
           .widget<TabsShell>(find.byType(TabsShell))
           .sessions;
-      expect(sessions.agentTabs, hasLength(2));
-      expect(sessions.activeAgent!.isSubAgent, isTrue);
-
-      // The agent's tab is closed: the sub-agent's stays, and still follows.
-      await tester.tap(
-        find.descendant(
-          of: find.byType(TabStrip),
-          matching: find.byTooltip('Close ${sessions.agentTabs.first.title}'),
-        ),
-      );
-      await tester.pump(const Duration(milliseconds: 600));
-      expect(sessions.agentTabs.single.isSubAgent, isTrue);
+      expect(sessions.agentTabs.single.showsSubAgent, isTrue);
       bool stands(String word) => find
           .byKey(const ValueKey('sub-status'))
           .evaluate()
@@ -26243,7 +26235,8 @@ sequenceDiagram
   // open it takes the real clicks of any test after it (runs 51000101214,
   // 51006871564), so none may follow.
   _test(
-    'agent mode: Open in new window on an agent tab opens a second window',
+    'agent mode: Open in new window on an agent with no tab opens a second '
+    'window',
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
@@ -26261,14 +26254,18 @@ sequenceDiagram
       await tester.tap(_homeCard(adeLabel));
       await adeAnswer(tester, 'echo: hello');
       final strip = tester.widget<TabsShell>(find.byType(TabsShell));
-      final id = 'agent:${strip.sessions.agentTabs.single.id}';
+      // The sidebar's row of an agent with no tab offers it (#1177).
+      strip.sessions.closeAgent(strip.sessions.agentTabs.single);
+      await tester.pump(const Duration(milliseconds: 600));
+      tester.widget<V2Shell>(find.byType(V2Shell)).controller!.showPlace();
+      await adeWait(tester, sidebarAgent('Hello'), 'the agent with no tab');
+      await tester.tap(sidebarAgent('Hello'), buttons: kSecondaryButton);
+      await adeWait(tester, _label('Open in new window'), 'the menu');
+      await tester.pump(const Duration(milliseconds: 600));
       final before = ui.PlatformDispatcher.instance.views.length;
       // The new window opens under the X pointer: see the function's doc.
       hearOnlyFirstWindow(ui.PlatformDispatcher.instance, tester.view.viewId);
-      strip.controller!
-          .menuOf(id)
-          .firstWhere((e) => e.$1 == 'Open in new window')
-          .$2();
+      await tester.tap(_label('Open in new window'));
       await _until(
         tester,
         () => ui.PlatformDispatcher.instance.views.length == before + 1,

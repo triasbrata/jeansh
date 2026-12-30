@@ -2028,8 +2028,9 @@ class ClaudeChat extends ChangeNotifier {
   /// [_orphans], for when [loadEarlier] reaches the call.
   final Map<String, Object?> _orphanAnswers = {};
 
-  /// Bumped whenever what is shown is thrown away, so an earlier part still
-  /// on its way for the old session is dropped rather than drawn into the new.
+  /// Bumped whenever what is shown is thrown away, before anything is waited
+  /// for, so what is still on its way for the old session — a pick under way,
+  /// its history, an earlier part — is dropped rather than drawn into the new.
   int _shown = 0;
 
   CommandChannel? _channel;
@@ -2085,6 +2086,10 @@ class ClaudeChat extends ChangeNotifier {
 
   CommandChannel? _follower;
   StreamSubscription<String>? _followed;
+
+  /// Goes up in [_stopFollowing]: a [_follow] still waiting for the host is
+  /// void then, and ends the tail it opened.
+  int _follows = 0;
 
   /// Set when the follow says the session's process has gone, as against the
   /// channel simply ending with the connection.
@@ -2268,6 +2273,10 @@ class ClaudeChat extends ChangeNotifier {
       } while (_rereadTasks);
     } finally {
       _readingTasks = false;
+      // Asked for again by a session picked while this read was out: its turn.
+      if (shown != _shown && _rereadTasks && !_disposed) {
+        unawaited(_readTasks());
+      }
     }
   }
 
@@ -2468,6 +2477,10 @@ class ClaudeChat extends ChangeNotifier {
       } while (top._rereadSubs);
     } finally {
       top._readingSubs = false;
+      // As in [_readTasks]: the session picked meanwhile asked too.
+      if (shown != top._shown && top._rereadSubs) {
+        unawaited(refreshSubAgents());
+      }
     }
     _askAgainForMissing();
   }
@@ -3971,7 +3984,9 @@ class ClaudeChat extends ChangeNotifier {
     bool waitForTranscript = false,
     bool running = false,
   }) async {
-    await _reset();
+    final shown = await _reset();
+    // Another pick, or a new chat, came while the last view was closed.
+    if (_disposed || shown != _shown) return;
     _composing = false;
     _sessionId = agent.sessionId;
     _pickedFrom = agent.sessionId;
@@ -3983,7 +3998,7 @@ class ClaudeChat extends ChangeNotifier {
     if (waitForTranscript) {
       final found = await _awaitTranscript(agent.sessionId);
       _trace('continue: transcript found=$found');
-      if (_disposed || _pickedFrom != agent.sessionId) return;
+      if (_disposed || shown != _shown) return;
       if (!found) {
         // Started, and nothing written after every look: said, not left
         // silent. What was sent stays in the outbox as not yet answered and
@@ -4000,7 +4015,6 @@ class ClaudeChat extends ChangeNotifier {
         return;
       }
     }
-    if (_disposed || _pickedFrom != agent.sessionId) return;
     final read = await _loadHistory(
       agent.sessionId,
       keepRunning: pid != null,
@@ -4008,7 +4022,7 @@ class ClaudeChat extends ChangeNotifier {
     );
     _trace('continue: history from=${read?.from} carry=${read?.carry.length}');
     // Another session was picked while the history was read.
-    if (_disposed || _pickedFrom != agent.sessionId) return;
+    if (_disposed || shown != _shown) return;
     // The task list, from the session's own store, whatever the history said.
     unawaited(_readTasks());
     if (held) {
@@ -4037,7 +4051,7 @@ class ClaudeChat extends ChangeNotifier {
         return;
       }
       final pane = agent.interactive ? await _findPane(agent, pid) : null;
-      if (_disposed || _pickedFrom != agent.sessionId) return;
+      if (_disposed || shown != _shown) return;
       // A Restart or a reconnect while the session was read may have started
       // a claude -p: it ends here.
       unawaited(_stop());
@@ -4124,7 +4138,10 @@ class ClaudeChat extends ChangeNotifier {
     unawaited(restoreOutbox());
   }
 
-  Future<void> _reset() async {
+  /// Throws away what is shown. Gives back [_shown] as it is for this call,
+  /// for a caller to tell whether it has been overtaken.
+  Future<int> _reset() async {
+    final shown = ++_shown;
     // What was typed for the session being left and not recorded yet: its
     // entry goes with the rest of the view, so it is said again, once the
     // view is new, where the user will see it.
@@ -4170,7 +4187,6 @@ class ClaudeChat extends ChangeNotifier {
     _resumeAt = null;
     _fork = false;
     _subTries.clear();
-    _shown++;
     _earlier = 0;
     _shownFrom = 0;
     _skipping = false;
@@ -4203,7 +4219,7 @@ class ClaudeChat extends ChangeNotifier {
       for (final said in unsent) {
         said.keepInOutbox = true;
       }
-      return;
+      return shown;
     }
     for (final said in gone) {
       // Told it was not sent, so it is kept as failed, to be sent again by
@@ -4226,6 +4242,7 @@ class ClaudeChat extends ChangeNotifier {
         failed: true,
       ));
     }
+    return shown;
   }
 
   /// Messages [_reset] has already said were not sent, so [_movedOn] does
@@ -4235,6 +4252,7 @@ class ClaudeChat extends ChangeNotifier {
   /// The tmux pane [agent], an interactive session, runs in — or null, with
   /// [_readOnly] saying why it cannot be typed into.
   Future<String?> _findPane(ClaudeAgent agent, int pid) async {
+    final shown = _shown;
     final String answer;
     try {
       answer = utf8.decode(
@@ -4245,10 +4263,14 @@ class ClaudeChat extends ChangeNotifier {
         allowMalformed: true,
       );
     } catch (error) {
-      _readOnly = 'where it runs could not be found out ($error), so it is '
-          'not typed into from here.';
+      if (shown == _shown) {
+        _readOnly = 'where it runs could not be found out ($error), so it is '
+            'not typed into from here.';
+      }
       return null;
     }
+    // Another session was picked: whether it can be typed into is its own.
+    if (shown != _shown) return null;
     final pane = RegExp(
       r'^sshbox:pane (%\d+)$',
       multiLine: true,
@@ -4289,6 +4311,7 @@ class ClaudeChat extends ChangeNotifier {
       ..delivery = Delivery.sending
       ..outboxKey = kept?.key
       ..outboxId = kept?.id;
+    final shown = _shown;
     _busy = true;
     _say(said);
     // The session's short id once `--bg` has started one: from then on the
@@ -4376,6 +4399,9 @@ class ClaudeChat extends ChangeNotifier {
         }
         unawaited(_outboxDelivered(said.outboxKey, said.outboxId, null));
       }
+      // A new chat, or a pick and then one, since this began: that is what
+      // shows now, and the session stays in the list.
+      if (shown != _shown) return;
       _busy = false;
       // Still running with no pid after every look: held, not resumed.
       await continueFrom(agent, waitForTranscript: true);
@@ -4463,6 +4489,7 @@ class ClaudeChat extends ChangeNotifier {
     required List<int> carry,
   }) async {
     if (_disposed) return;
+    final mine = _follows;
     _trace('follow: from=$from');
     final CommandChannel channel;
     try {
@@ -4470,11 +4497,13 @@ class ClaudeChat extends ChangeNotifier {
         followCommand(agent.sessionId, from: from, pid: pid),
       );
     } catch (error) {
+      if (mine != _follows) return;
       _say(ChatNotice('It could not be followed live: $error', failed: true));
       return;
     }
-    // The tab closed while the host answered: the tail is ended at once.
-    if (_disposed) {
+    // The tab closed, or the chat moved on, while the host answered: the tail
+    // is ended at once, or it runs on the host and draws into what is picked.
+    if (mine != _follows) {
       channel.close();
       return;
     }
@@ -5465,6 +5494,7 @@ class ClaudeChat extends ChangeNotifier {
       .replaceAll(RegExp(r'\s+'), ' ');
 
   Future<void> _stopFollowing() async {
+    _follows++;
     final followed = _followed;
     final follower = _follower;
     _followed = null;
@@ -5497,6 +5527,7 @@ class ClaudeChat extends ChangeNotifier {
       _say(ChatNotice('This session has no id that can be looked up.'));
       return null;
     }
+    final shown = _shown;
     final Uint8List bytes;
     try {
       bytes = await _readAll(
@@ -5504,9 +5535,13 @@ class ClaudeChat extends ChangeNotifier {
         Duration(seconds: wait ? 40 : 20),
       );
     } catch (error) {
-      _say(ChatNotice('Its earlier turns could not be read: $error'));
+      if (shown == _shown) {
+        _say(ChatNotice('Its earlier turns could not be read: $error'));
+      }
       return null;
     }
+    // Another session was picked meanwhile: none of this is drawn into it.
+    if (shown != _shown) return null;
     // Malformed allowed: a cut by bytes can land inside a character.
     const text = Utf8Decoder(allowMalformed: true);
     final firstLine = bytes.indexOf(10);
