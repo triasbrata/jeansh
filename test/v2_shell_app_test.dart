@@ -3626,6 +3626,14 @@ void main() {
       expect(files.uploads, isEmpty);
       await tap(tester, back);
       await drop();
+      // The file is read off this disk before it goes up, and a loaded
+      // machine takes longer over that than the drop's wait.
+      for (var i = 0; i < 500 && files.uploads.isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
       expect(files.uploads, hasLength(1));
       await tester.pump(const Duration(seconds: 10));
     }, variant: linux);
