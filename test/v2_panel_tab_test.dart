@@ -301,6 +301,13 @@ void main() {
     expect(rig.home.allProjects, isTrue, reason: 'the sidebar stays');
     expect(rig.home.panelAll, isFalse);
     expect(_root(tester), 'api');
+    // Not the first project, which is what All projects alone would say.
+    rig.agent('frontend');
+    await _settle(tester);
+    expect(rig.home.allProjects, isTrue);
+    expect(_root(tester), 'web');
+    rig.agent('backend');
+    await _settle(tester);
 
     rig.home.openProject('web');
     await _settle(tester);
