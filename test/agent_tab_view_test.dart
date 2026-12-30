@@ -59,6 +59,7 @@ import 'package:sshbox/src/ui/agent/db_result_cards.dart'
 
 import 'fake_drop.dart';
 import 'support/pointer.dart';
+import 'support/seen_text.dart';
 
 const _host = HostProfile(
   id: 'box',
@@ -7258,6 +7259,32 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     }, variant: TargetPlatformVariant.desktop());
 
+    testWidgets('the quote hides its markers once the answer is being '
+        'written, and is sent with them', (tester) async {
+      final (chat, wire) = await open(tester);
+      await select(tester);
+      await quote(tester);
+      final field = find.byType(EditableText);
+      expect(
+        seenText(tester, field),
+        'The limiter lives in internal/limiter.go, and all calls go '
+        'there.\n\n',
+      );
+      await tester.enterText(find.byType(TextField), '${quoted}Move **it**.');
+      await _settle(tester);
+      expect(seenText(tester, field), endsWith('there.\n\nMove **it**.'));
+      expect(seenText(tester, field), startsWith('The limiter'));
+
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
+      await _settle(tester);
+      expect(
+        jsonEncode(wire.written),
+        contains(jsonEncode('${quoted}Move **it**.').replaceAll('"', '')),
+      );
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
     testWidgets('a second Quote goes after what is written, one blank line '
         'between', (tester) async {
       final (chat, wire) = await open(tester);
@@ -8584,10 +8611,12 @@ void main() {
         await rest(tester);
         final inner = tester
             .state<ScrollableState>(
-              find.descendant(
-                of: find.byType(TuiCommand),
-                matching: find.byType(Scrollable),
-              ).first,
+              find
+                  .descendant(
+                    of: find.byType(TuiCommand),
+                    matching: find.byType(Scrollable),
+                  )
+                  .first,
             )
             .position;
         inner.jumpTo(inner.maxScrollExtent);

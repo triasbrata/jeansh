@@ -107,3 +107,14 @@ class TuiTerminalText extends StatelessWidget {
     ),
   );
 }
+
+/// Characters a field holds but shows nothing of and gives no room, as a
+/// Markdown marker away from the caret.
+const tuiUnseenText = TextStyle(
+  fontSize: 0.01,
+  letterSpacing: 0,
+  wordSpacing: 0,
+  color: Color(0x00000000),
+  backgroundColor: Color(0x00000000),
+  decoration: TextDecoration.none,
+);

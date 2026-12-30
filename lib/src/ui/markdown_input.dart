@@ -1,10 +1,20 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:markdown/markdown.dart' as md;
 
 import 'code_languages.dart';
+import 'markdown_live.dart';
+import 'termul/termul_theme.dart';
+import 'termul/tui_text.dart';
+
+/// A line's marker as drawn: from, to, and whether it opens the line, as a
+/// quote's `>` or a heading's `#` does.
+typedef _Marker = (int, int, bool);
 
 /// A text field's controller that draws its Markdown as it is typed, the way
 /// Discord's message box does: bold bold, code in the monospace on a panel,
@@ -14,6 +24,11 @@ import 'code_languages.dart';
 /// character, so the caret, a selection, a paste, undo and what is sent all
 /// work on exactly what they did; an IME's composing region keeps its
 /// underline on top of whatever style is under it.
+///
+/// With [hidesMarkers], a line's markers show only while the caret or the
+/// selection is on it, as the file editor's live preview does (and by its
+/// reading, [MdLive]). They are hidden by drawing alone, so [text] and every
+/// offset in it stay as typed.
 class MarkdownEditingController extends TextEditingController {
   MarkdownEditingController({
     required this.mono,
@@ -23,7 +38,13 @@ class MarkdownEditingController extends TextEditingController {
     this.quoteInk,
     this.languageInk,
     this.codeBrightness,
+    this.hidesMarkers = false,
   });
+
+  final bool hidesMarkers;
+
+  /// Set, the box draws [text] as it is, as while it is a search field.
+  bool plain = false;
 
   /// The monospace family code is drawn in, and the colours of a marker, of
   /// a list's bullet and a link, and behind code.
@@ -46,9 +67,203 @@ class MarkdownEditingController extends TextEditingController {
   /// one is drawn as a chip, and any other is text.
   Set<int> pictures = const {};
 
+  /// The colours of a message box under [context]'s theme, its code in
+  /// [font].
+  void wear(BuildContext context, {required String font}) {
+    final palette = TermulThemeData.of(context).palette;
+    mono = font;
+    dim = palette.dim;
+    accent = palette.accent;
+    // See-through, so a selection over code still shows.
+    panel = palette.text.withValues(alpha: 0.08);
+    quoteInk = palette.dim;
+    languageInk = palette.green;
+    codeBrightness = Theme.of(context).brightness;
+  }
+
   /// Past this many characters the box is plain text: styling runs at every
   /// keystroke, and a paste this big is not being read as it is typed.
   static const plainPast = 20 * 1024;
+
+  /// The text [_markers] were read from.
+  String? _markersOf;
+  List<_Marker> _markers = const [];
+
+  /// [MdLive]'s reading of single lines, by the line.
+  final _read = <String, List<MdRange>>{};
+
+  /// While a pointer is at the box what is shown is kept as it was at the
+  /// press: a marker showing under it would move the words being pointed at.
+  bool _holding = false;
+  (int, int)? _held;
+  Timer? _release;
+
+  void hold() {
+    if (!hidesMarkers || plain) return;
+    _release?.cancel();
+    if (_holding) return;
+    _held = _linesOn(value);
+    _holding = true;
+  }
+
+  /// The pointer is up: held a double tap's time more, so that the second
+  /// press lands on the words the first one did.
+  void release() {
+    if (!_holding) return;
+    _release?.cancel();
+    _release = Timer(kDoubleTapTimeout, _settle);
+  }
+
+  /// A key after a click acts on the caret's line as it is, markers shown.
+  void keyPressed() {
+    if (_release?.isActive ?? false) _settle();
+  }
+
+  void _settle() {
+    _release?.cancel();
+    if (!_holding) return;
+    _holding = false;
+    notifyListeners();
+  }
+
+  /// The lines whose markers show, as the offsets they start and end at.
+  (int, int)? get _shown => _holding ? _held : _linesOn(value);
+
+  /// The lines the selection and what is being composed stand on.
+  static (int, int)? _linesOn(TextEditingValue value) {
+    final text = value.text;
+    final ends = [
+      if (value.selection.isValid) ...[
+        value.selection.start,
+        value.selection.end,
+      ],
+      if (value.isComposingRangeValid && !value.composing.isCollapsed) ...[
+        value.composing.start,
+        value.composing.end,
+      ],
+    ];
+    if (ends.isEmpty) return null;
+    final from = ends.reduce(math.min).clamp(0, text.length);
+    final to = ends.reduce(math.max).clamp(0, text.length);
+    final end = text.indexOf('\n', to);
+    return (
+      from == 0 ? 0 : text.lastIndexOf('\n', from - 1) + 1,
+      end < 0 ? text.length : end,
+    );
+  }
+
+  static bool _hidden(_Marker marker, (int, int)? shown) =>
+      shown == null || marker.$2 <= shown.$1 || marker.$1 > shown.$2;
+
+  @override
+  set value(TextEditingValue next) {
+    if (hidesMarkers) {
+      if (next.text != value.text) {
+        _release?.cancel();
+        _holding = false;
+      } else {
+        next = _intoWords(next);
+      }
+    }
+    super.value = next;
+  }
+
+  /// A caret put before the words of a line whose `>` or `#` is hidden, by a
+  /// click or ↑ ↓, goes to the words: left there, it would look the same and
+  /// the next ⌫ would take the line break.
+  TextEditingValue _intoWords(TextEditingValue next) {
+    final selection = next.selection;
+    if (plain ||
+        !selection.isValid ||
+        !selection.isCollapsed ||
+        selection == value.selection ||
+        next.text.length > plainPast) {
+      return next;
+    }
+    final shown = _shown;
+    final at = selection.baseOffset;
+    for (final marker in _markersIn(next.text)) {
+      final (start, end, opens) = marker;
+      if (opens && at >= start && at < end && _hidden(marker, shown)) {
+        return next.copyWith(selection: TextSelection.collapsed(offset: end));
+      }
+    }
+    return next;
+  }
+
+  List<_Marker> _markersIn(String text) {
+    if (_markersOf != text) {
+      final markers = <_Marker>[];
+      markdownRuns(text, this, markers: markers);
+      _markersOf = text;
+      _markers = markers;
+    }
+    return _markers;
+  }
+
+  /// What of [_markers] to leave unseen: those away from the shown lines.
+  /// An inline one only as far as [MdLive] hides it too, so both readings
+  /// agree it is a marker and no typed character goes unseen.
+  Iterable<(int, int)> _unseen(String text) sync* {
+    final shown = _shown;
+    for (final marker in _markers) {
+      if (!_hidden(marker, shown)) continue;
+      final (start, end, opens) = marker;
+      // A quote's is the bar's own reading: [MdLive] has a fence inside a
+      // quote as one block.
+      if (opens && text.substring(start, end).trimLeft().startsWith('>')) {
+        yield (start, end);
+        continue;
+      }
+      final from = start == 0 ? 0 : text.lastIndexOf('\n', start - 1) + 1;
+      final eol = text.indexOf('\n', from);
+      final line = text.substring(from, eol < 0 ? text.length : eol);
+      // Without its indent, which alone would read it as a code block.
+      final indent = line.length - line.trimLeft().length;
+      if (_read.length > 256) _read.clear();
+      final hides = _read[line] ??= [
+        for (final hide in MdLive.parse(line.substring(indent)).hides)
+          hide.range,
+      ];
+      for (final hide in hides) {
+        final a = math.max(start, from + indent + hide.start);
+        final b = math.min(end, from + indent + hide.end);
+        if (b > a) yield (a, b);
+      }
+    }
+  }
+
+  /// [runs] with [unseen], in order, taken out of sight.
+  static Iterable<(int, int, TextStyle?)> _without(
+    List<(int, int, TextStyle?)> runs,
+    Iterable<(int, int)> unseen,
+  ) sync* {
+    final gone = unseen.iterator;
+    var more = gone.moveNext();
+    for (final (start, end, style) in runs) {
+      var at = start;
+      while (more && gone.current.$1 < end) {
+        final (from, to) = gone.current;
+        final a = math.max(at, from);
+        final b = math.min(end, to);
+        if (b > a) {
+          if (a > at) yield (at, a, style);
+          yield (a, b, style?.merge(tuiUnseenText) ?? tuiUnseenText);
+          at = b;
+        }
+        // One that runs past this run goes on in the next.
+        if (to > end) break;
+        more = gone.moveNext();
+      }
+      if (end > at) yield (at, end, style);
+    }
+  }
+
+  @override
+  void dispose() {
+    _release?.cancel();
+    super.dispose();
+  }
 
   @override
   TextSpan buildTextSpan({
@@ -56,21 +271,31 @@ class MarkdownEditingController extends TextEditingController {
     TextStyle? style,
     required bool withComposing,
   }) {
-    if (text.length > plainPast || text.isEmpty) {
+    if (plain || text.length > plainPast || text.isEmpty) {
       return super.buildTextSpan(
         context: context,
         style: style,
         withComposing: withComposing,
       );
     }
-    final runs = markdownRuns(text, this);
+    final markers = <_Marker>[];
+    Iterable<(int, int, TextStyle?)> drawn = markdownRuns(
+      text,
+      this,
+      markers: markers,
+    );
+    if (hidesMarkers) {
+      _markersOf = text;
+      _markers = markers;
+      drawn = _without(drawn.toList(), _unseen(text));
+    }
     final composing = withComposing && value.isComposingRangeValid
         ? value.composing
         : null;
     return TextSpan(
       style: style,
       children: [
-        for (final (start, end, runStyle) in _split(runs, composing))
+        for (final (start, end, runStyle) in _split(drawn, composing))
           TextSpan(text: text.substring(start, end), style: runStyle),
       ],
     );
@@ -79,7 +304,7 @@ class MarkdownEditingController extends TextEditingController {
   /// [runs] cut at the composing region's two ends, the part inside it
   /// underlined as Flutter underlines it in a plain field.
   static Iterable<(int, int, TextStyle?)> _split(
-    List<(int, int, TextStyle?)> runs,
+    Iterable<(int, int, TextStyle?)> runs,
     TextRange? composing,
   ) sync* {
     for (final (start, end, style) in runs) {
@@ -129,16 +354,23 @@ final _inline = RegExp(
 );
 
 /// [text] as runs of (start, end, style) that cover it end to end, in order.
+/// The markers of its lines, a fence's apart, are added to [markers].
 @visibleForTesting
 List<(int, int, TextStyle?)> markdownRuns(
   String text,
-  MarkdownEditingController c,
-) {
+  MarkdownEditingController c, {
+  List<(int, int, bool)>? markers,
+}) {
   final runs = <(int, int, TextStyle?)>[];
   final marker = TextStyle(color: c.dim);
   final code = TextStyle(fontFamily: c.mono, backgroundColor: c.panel);
   void add(int start, int end, TextStyle? style) {
     if (end > start) runs.add((start, end, style));
+  }
+
+  void mark(int start, int end, TextStyle style, {bool opens = false}) {
+    markers?.add((start, end, opens));
+    add(start, end, style);
   }
 
   final block = c.codeBrightness == null ? code : TextStyle(fontFamily: c.mono);
@@ -189,15 +421,15 @@ List<(int, int, TextStyle?)> markdownRuns(
       final m = _quote.firstMatch(line)!;
       final fenced = _fence.hasMatch(line.substring(m.end));
       if (fenced || quotedFence) {
-        add(at, at + m.end, marker);
+        mark(at, at + m.end, marker, opens: true);
         add(at + m.end, end, TextStyle(fontFamily: c.mono, color: c.quoteInk));
         if (fenced) quotedFence = !quotedFence;
       } else {
-        _line(line, at, c, marker, code, add);
+        _line(line, at, c, marker, code, add, mark);
       }
     } else {
       quotedFence = false;
-      _line(line, at, c, marker, code, add);
+      _line(line, at, c, marker, code, add, mark);
     }
     // The line break belongs to no style.
     if (end < text.length) add(end, end + 1, null);
@@ -323,7 +555,8 @@ class TypedQuoteSyntax extends md.BlockquoteSyntax {
 }
 
 /// A bar beside each run of quote lines in the field [child] holds, drawn in
-/// the field's own left padding so that no word moves.
+/// the field's own left padding so that no word moves. Where [controller]
+/// hides markers, it is also told of the pointer and the keys at the field.
 class QuoteBars extends StatefulWidget {
   const QuoteBars({
     super.key,
@@ -356,22 +589,42 @@ class _QuoteBarsState extends State<QuoteBars> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      NotificationListener<ScrollMetricsNotification>(
+  Widget build(BuildContext context) {
+    final controller = widget.controller;
+    final bars = NotificationListener<ScrollMetricsNotification>(
+      onNotification: _note,
+      child: NotificationListener<ScrollNotification>(
         onNotification: _note,
-        child: NotificationListener<ScrollNotification>(
-          onNotification: _note,
-          child: CustomPaint(
-            foregroundPainter: QuoteBarsPainter._(
-              context,
-              widget.controller,
-              widget.color,
-              Listenable.merge([widget.controller, _moved]),
-            ),
-            child: widget.child,
+        child: CustomPaint(
+          foregroundPainter: QuoteBarsPainter._(
+            context,
+            controller,
+            widget.color,
+            Listenable.merge([controller, _moved]),
           ),
+          child: widget.child,
         ),
-      );
+      ),
+    );
+    if (controller is! MarkdownEditingController || !controller.hidesMarkers) {
+      return bars;
+    }
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      includeSemantics: false,
+      onKeyEvent: (_, event) {
+        if (event is! KeyUpEvent) controller.keyPressed();
+        return KeyEventResult.ignored;
+      },
+      child: Listener(
+        onPointerDown: (_) => controller.hold(),
+        onPointerUp: (_) => controller.release(),
+        onPointerCancel: (_) => controller.release(),
+        child: bars,
+      ),
+    );
+  }
 }
 
 @visibleForTesting
@@ -440,13 +693,17 @@ class QuoteBarsPainter extends CustomPainter {
   bool shouldRepaint(QuoteBarsPainter old) => true;
 }
 
+typedef _Add = void Function(int, int, TextStyle?);
+typedef _Mark = void Function(int, int, TextStyle, {bool opens});
+
 void _line(
   String line,
   int at,
   MarkdownEditingController c,
   TextStyle marker,
   TextStyle code,
-  void Function(int, int, TextStyle?) add,
+  _Add add,
+  _Mark mark,
 ) {
   // An opener with no closer scans to the line's end, at every opener, on
   // every keystroke: on a long line, a pasted log's, that is seconds. Nobody
@@ -458,11 +715,11 @@ void _line(
   TextStyle? base;
   var from = 0;
   if (_heading.firstMatch(line) case final m?) {
-    add(at, at + m.end, marker);
+    mark(at, at + m.end, marker, opens: true);
     from = m.end;
     base = const TextStyle(fontWeight: FontWeight.bold);
   } else if (_quote.firstMatch(line) case final m?) {
-    add(at, at + m.end, marker);
+    mark(at, at + m.end, marker, opens: true);
     from = m.end;
     base = c.quoteInk == null
         ? TextStyle(color: c.dim, fontStyle: FontStyle.italic)
@@ -473,7 +730,7 @@ void _line(
     add(at + indent, at + m.end, TextStyle(color: c.accent));
     from = m.end;
   }
-  _spans(line, from, line.length, at, base, c, marker, code, add);
+  _spans(line, from, line.length, at, base, c, marker, code, add, mark);
 }
 
 /// The inline Markdown in [line] between [from] and [to], over [base]; bold,
@@ -487,7 +744,8 @@ void _spans(
   MarkdownEditingController c,
   TextStyle marker,
   TextStyle code,
-  void Function(int, int, TextStyle?) add,
+  _Add add,
+  _Mark mark,
 ) {
   TextStyle over(TextStyle style) => (base ?? const TextStyle()).merge(style);
   var i = from;
@@ -497,13 +755,13 @@ void _spans(
     final e = at + m.end;
     if (m[1] != null) {
       final n = m[1]!.length;
-      add(s, s + n, over(code).merge(marker));
+      mark(s, s + n, over(code).merge(marker));
       add(s + n, e - n, over(code));
-      add(e - n, e, over(code).merge(marker));
+      mark(e - n, e, over(code).merge(marker));
     } else if (m[3] != null) {
       // Drawn as a link and not tappable: it is being typed, not read.
       final label = s + 1 + m[3]!.length;
-      add(s, s + 1, over(marker));
+      mark(s, s + 1, over(marker));
       add(
         s + 1,
         label,
@@ -515,7 +773,7 @@ void _spans(
           ),
         ),
       );
-      add(label, e, over(marker));
+      mark(label, e, over(marker));
     } else if (m[10] != null) {
       add(
         s,
@@ -536,7 +794,7 @@ void _spans(
           : m[7] != null
           ? (2, const TextStyle(decoration: TextDecoration.lineThrough))
           : (1, const TextStyle(fontStyle: FontStyle.italic));
-      add(s, s + n, over(marker));
+      mark(s, s + n, over(marker));
       _spans(
         line,
         m.start + n,
@@ -547,8 +805,9 @@ void _spans(
         marker,
         code,
         add,
+        mark,
       );
-      add(e - n, e, over(marker));
+      mark(e - n, e, over(marker));
     }
     i = m.end;
   }
