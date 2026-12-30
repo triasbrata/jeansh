@@ -3214,9 +3214,32 @@ class _Answer extends StatelessWidget {
   }
 }
 
-/// Above this many characters a message is drawn as plain text: reading it as
-/// Markdown takes time that can grow with the square of its length.
-const markdownLimit = 20000;
+/// Above this many characters a message is drawn as plain text: drawing it as
+/// Markdown takes too long. This many are drawn in about 100 ms in a release
+/// build, from 50 ms of prose to 170 ms of lists, headings and tables.
+const markdownLimit = 50000;
+
+/// And so is one with more than this many characters in a row with no space,
+/// outside a code block: the parser reads such a run once from each of its
+/// characters, about 100 ms for this many in a release build.
+const markdownRunLimit = 2000;
+
+/// Whether a message of [text] is drawn as plain text, as written, rather
+/// than read as Markdown.
+bool drawnPlain(String text) =>
+    text.length > markdownLimit ||
+    (text.length > markdownRunLimit && unfencedLines(text).any(_longRun));
+
+bool _longRun(String line) {
+  var run = 0;
+  for (var i = 0; i < line.length; i++) {
+    final c = line.codeUnitAt(i);
+    // A space, a tab or the CR of a CR LF.
+    run = c == 0x20 || c == 0x09 || c == 0x0D ? 0 : run + 1;
+    if (run > markdownRunLimit) return true;
+  }
+  return false;
+}
 
 /// How much of a longer one is laid out as one piece, and shown before the
 /// rest is asked for.
@@ -3269,7 +3292,7 @@ class _PiecesDelegate extends StaticSelectionContainerDelegate {
   }
 }
 
-/// A message too long to draw as Markdown: its start as plain text, and the
+/// A message too slow to draw as Markdown: its start as plain text, and the
 /// rest at a tap.
 class _LongMessage extends StatefulWidget {
   const _LongMessage({required this.text, this.ink});
@@ -3366,7 +3389,7 @@ class _ChatMarkdownState extends State<_ChatMarkdown> {
   /// Inside a selection container that copies blocks and cells apart.
   @override
   Widget build(BuildContext context) {
-    if (widget.text.length > markdownLimit) {
+    if (drawnPlain(widget.text)) {
       return _LongMessage(text: widget.text, ink: widget.ink);
     }
     final theme = Theme.of(context);

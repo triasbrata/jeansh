@@ -205,6 +205,28 @@ void copyMermaid(BuildContext context, String source) {
 
 final _fence = RegExp(r'^ {0,3}(`{3,}|~{3,})(.*)$');
 
+/// The lines of [markdown] that are not in a fenced code block, the fences
+/// themselves left out. A block still open holds everything after it.
+Iterable<String> unfencedLines(String markdown) sync* {
+  String? open;
+  for (final line in markdown.split('\n')) {
+    final m = _fence.firstMatch(line);
+    if (open == null) {
+      // A backtick in a backtick fence's info makes it no fence.
+      if (m != null && !(m[1]!.startsWith('`') && m[2]!.contains('`'))) {
+        open = m[1];
+      } else {
+        yield line;
+      }
+    } else if (m != null &&
+        m[1]![0] == open[0] &&
+        m[1]!.length >= open.length &&
+        m[2]!.trim().isEmpty) {
+      open = null;
+    }
+  }
+}
+
 /// [markdown] with a fence still open at its end — a reply that has not
 /// finished arriving — as plain code when it is a mermaid one, so a diagram
 /// is drawn once its closing fence is there rather than tried at every chunk

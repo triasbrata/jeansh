@@ -41,7 +41,7 @@ import '../composer_chips.dart';
 import '../dictation_ui.dart';
 import '../markdown_input.dart';
 import '../own_keys.dart';
-import '../chat_page.dart' show drawAgentEntry, markdownLimit;
+import '../chat_page.dart' show drawAgentEntry, drawnPlain;
 import '../../db/ai/ade_databases.dart';
 import 'ade_db_card.dart';
 import '../copy_on_select.dart';
@@ -2454,7 +2454,7 @@ class _AgentTabViewState extends State<AgentTabView> {
       : (selected, near) {
           // A longer one is drawn as written, and reading it as Markdown to
           // find the words could freeze the app.
-          final quoted = e.text.length > markdownLimit
+          final quoted = drawnPlain(e.text)
               ? null
               : quoteOf(e.text, selected, near: near);
           final text = withQuote(
@@ -2469,14 +2469,18 @@ class _AgentTabViewState extends State<AgentTabView> {
         };
 
   /// What Claude says, with the file paths in it made links to open.
-  ChatEntry _linked(ChatEntry e) =>
-      e is ChatSaid &&
-          !e.mine &&
-          // A longer one is plain text, where a link would read as its source.
-          e.text.length <= markdownLimit &&
-          widget.tabContext.onOpenPath != null
-      ? ChatSaid(linkifyPaths(e.text), mine: false)
-      : e;
+  ChatEntry _linked(ChatEntry e) {
+    // In plain text a link would read as its source.
+    if (e is! ChatSaid ||
+        e.mine ||
+        widget.tabContext.onOpenPath == null ||
+        drawnPlain(e.text)) {
+      return e;
+    }
+    // The links make the text longer, and can take it past a limit.
+    final linked = linkifyPaths(e.text);
+    return drawnPlain(linked) ? e : ChatSaid(linked, mine: false);
+  }
 
   /// [child] with the day's divider above it when [day] is set, and a message's
   /// time under it: at the right for the user's, at the left for Claude's.
