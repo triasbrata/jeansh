@@ -73,9 +73,8 @@ class DbAiAccessForm extends StatelessWidget {
         ),
         if (production && access == DbAiAccess.ask) ...[
           const SizedBox(height: 12),
-          Container(
+          TuiBlock(
             key: const ValueKey('ai-production-warning'),
-            padding: const EdgeInsets.all(12),
             color: p.red.withValues(alpha: 0.14),
             child: Text(
               phone
@@ -116,9 +115,12 @@ class DbAiAccessForm extends StatelessWidget {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               for (final column in masked)
-                _MaskChip(
-                  column,
-                  touch: phone,
+                TuiRemovableChip(
+                  tapKey: ValueKey('mask-$column'),
+                  label: column,
+                  semanticLabel: 'Remove masked column $column',
+                  // A finger's height on a phone.
+                  minHeight: phone ? 44 : 28,
                   onRemove: () => onMasked([
                     for (final m in masked)
                       if (m != column) m,
@@ -147,44 +149,6 @@ class DbAiAccessForm extends StatelessWidget {
           ],
         ),
       ],
-    );
-  }
-}
-
-/// One masked column, with its way off the list.
-class _MaskChip extends StatelessWidget {
-  const _MaskChip(this.column, {required this.onRemove, required this.touch});
-
-  final String column;
-  final VoidCallback onRemove;
-  final bool touch;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    return Semantics(
-      button: true,
-      label: 'Remove masked column $column',
-      excludeSemantics: true,
-      onTap: onRemove,
-      child: InkWell(
-        key: ValueKey('mask-$column'),
-        onTap: onRemove,
-        child: Container(
-          // A finger's height on a phone.
-          constraints: BoxConstraints(minHeight: touch ? 44 : 28),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          decoration: BoxDecoration(border: Border.all(color: p.border)),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(column, style: TextStyle(color: p.text, fontSize: 12)),
-              const SizedBox(width: 8),
-              Icon(Icons.close, size: 13, color: p.muted),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }
