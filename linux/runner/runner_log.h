@@ -58,6 +58,7 @@ static void runner_log_signal(int signal_number) {
                      : signal_number == SIGBUS  ? "SIGBUS"
                      : signal_number == SIGFPE  ? "SIGFPE"
                      : signal_number == SIGILL  ? "SIGILL"
+                     : signal_number == SIGTRAP ? "SIGTRAP"
                                                 : "signal";
   if (runner_log_fd >= 0) {
     ssize_t ignored = write(runner_log_fd, "fatal signal: ", 14);
@@ -77,7 +78,8 @@ static void runner_log_exit() { runner_log("atexit: process exiting"); }
 static void runner_log_start() {
   runner_log_open();
   runner_log("---- start");
-  const int signals[] = {SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL};
+  // SIGTRAP is GLib's own end on an error it cannot go on from (#779).
+  const int signals[] = {SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL, SIGTRAP};
   for (int s : signals) signal(s, runner_log_signal);
   atexit(runner_log_exit);
 }

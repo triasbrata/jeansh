@@ -608,6 +608,31 @@ static void extra_first_frame_cb(ExtraWindow* extra, FlView* view) {
   gtk_widget_show(GTK_WIDGET(extra->window));
 }
 
+// The engine's raster thread can still be drawing into a view as its window is
+// destroyed: it holds the view, but not the widgets under it, one of which owns
+// the frame it draws into, and the process ended in the engine (#779). So each
+// widget of the view is held until well after that frame.
+static void hold_widgets(GtkWidget* widget, gpointer held) {
+  g_ptr_array_add(static_cast<GPtrArray*>(held), g_object_ref(widget));
+  if (GTK_IS_CONTAINER(widget)) {
+    gtk_container_forall(GTK_CONTAINER(widget), hold_widgets, held);
+  }
+}
+
+static gboolean release_widgets(gpointer held) {
+  g_ptr_array_unref(static_cast<GPtrArray*>(held));
+  return G_SOURCE_REMOVE;
+}
+
+static void destroy_extra(ExtraWindow* extra) {
+  GPtrArray* held = g_ptr_array_new_with_free_func(g_object_unref);
+  hold_widgets(GTK_WIDGET(extra->view), held);
+  // A view that lives on must not call back into what goes with its window.
+  g_signal_handlers_disconnect_by_data(extra->view, extra);
+  gtk_widget_destroy(GTK_WIDGET(extra->window));
+  g_timeout_add_seconds(2, release_widgets, held);
+}
+
 // A window after the first, on the engine the first window's view runs.
 static ExtraWindow* create_extra(MyApplication* self, FlValue* frame) {
   FlEngine* engine = fl_view_get_engine(self->main_view);
@@ -713,7 +738,7 @@ static void windows_call_cb(FlMethodChannel* channel, FlMethodCall* call,
       }
     } else if (extra != nullptr) {
       runner_log("close %d: gtk_widget_destroy", id);
-      gtk_widget_destroy(GTK_WIDGET(extra->window));
+      destroy_extra(extra);
       runner_log("close %d: gtk_widget_destroy returned", id);
     }
     fl_method_call_respond_success(call, nullptr, nullptr);

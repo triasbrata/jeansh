@@ -150,6 +150,58 @@ lost_result() {
     [ "$2" -gt "$3" ]
 }
 
+# quit_by_itself RUNNER_LOG: whether the last launch in the Linux runner's log
+# ended by quitting: its exit is there, and no fatal signal (#779).
+quit_by_itself() {
+  awk '/---- start/ { quit = 0; died = 0 }
+    /atexit: process exiting/ { quit = 1 }
+    /fatal signal:/ { died = 1 }
+    END { exit !(quit && !died) }' "$1" 2>/dev/null
+}
+
+# last_verdict NOTE RUNNER_LOG: the phase whose end is the app's end. Nothing
+# and 0 when that end is the wanted one, otherwise what went wrong instead.
+last_verdict() {
+  if ! grep -q ready "$1" 2>/dev/null; then
+    echo "the app ended before the last window was closed"
+  elif grep -q asked "$1"; then
+    echo "closing the last window asked a question"
+  elif ! grep -q ended "$1" && grep -q 'windows left' "$1"; then
+    echo "the last window was closed and the process did not end"
+  elif ! quit_by_itself "$2"; then
+    echo "the process ended by a crash, not by quitting"
+  else
+    return 0
+  fi
+  return 1
+}
+
+# phase_verdict TRACE PHASE DONE_BEFORE FAILED_BEFORE: for a phase that exited
+# non-zero, whether its test failed or the app went from under it: a test that
+# fails says so in the trace, an app that dies says nothing.
+phase_verdict() {
+  local done failed
+  done=$(grep -c "phase $2 done," "$1" 2>/dev/null || true)
+  failed=$(grep -c "phase $2 failed," "$1" 2>/dev/null || true)
+  if [ "${failed:-0}" -gt "$4" ]; then
+    echo "the test failed"
+  elif [ "${done:-0}" -gt "$3" ]; then
+    echo "the phase finished, and flutter test still failed"
+  else
+    echo "the app ended before the phase was done"
+  fi
+}
+
+# How the app of a phase ended: the runner's own log, and the kernel's word on
+# a crash that left no line there (#779).
+app_end() { # RUNNER_LOG
+  echo "--- the end of runner.log:"
+  tail -n 30 "$1" 2>/dev/null
+  echo "--- the kernel on a crash, if it saw one:"
+  sudo -n dmesg 2>/dev/null |
+    grep -iE 'segfault|general protection|traps:' | tail -n 5
+}
+
 # integration_test/multi_window_phases_test.dart, several windows (#344): a
 # phase a fresh start of the app on a data folder of its own, under a window
 # manager. The last phase ends with the app quitting, since its last window
@@ -157,12 +209,11 @@ lost_result() {
 # is written to a file by the test and by a watcher that outlives it, and
 # read here.
 mw_phases() {
-  local rc=0 lost=0 data note out done_before done_now
+  local rc=0 lost=0 data note out done_before done_now failed_before why
+  local runner_log
   data=$(mktemp -d)
   note="$data/jeansh-e2e-mw-last.txt"
-  # churn is quarantined on Linux: the engine crashes on some runners when
-  # windows close quickly (#779). Windows and macOS keep it.
-  for phase in ${E2E_MW_PHASES:-t1 t2 t3 t4 save restore buttons drop last}; do
+  for phase in ${E2E_MW_PHASES:-t1 t2 t3 t4 save restore churn buttons drop last}; do
     echo "experiment: ${JEANSH_WIN_EXPERIMENT:-control} phase: $phase"
     # A drag between windows is run with no window manager, as the smoke
     # tests' file drops are: under openbox the same drag reached no window.
@@ -176,19 +227,17 @@ mw_phases() {
         integration_test/multi_window_phases_test.dart -d linux \
         --dart-define=JEANSH_E2E_MWINDOW=$phase 2>&1 | tee "$data/last.log" || true
       # The process is gone when the test never got to write "windows left"
-      # (3 s after the click) or the watcher saw it end; and no question.
-      if grep -q ready "$note" 2>/dev/null && ! grep -q asked "$note" &&
-        { grep -q ended "$note" || ! grep -q 'windows left' "$note"; }; then
+      # (3 s after the click) or the watcher saw it end; and no question; and
+      # it went by quitting, not by a crash.
+      runner_log=$data/cloud.brata.terminal/runner.log
+      if why=$(last_verdict "$note" "$runner_log"); then
         echo "✅ multi-window: the last window closed with no question and the process ended"
       else
-        echo "❌ multi-window: the last window: $(cat "$note" 2>/dev/null | tr '\n' ' ')"
+        echo "❌ multi-window: the last window: $why: $(cat "$note" 2>/dev/null | tr '\n' ' ')"
         echo "trace: $(cat "$data/jeansh-e2e-mw-trace.txt" 2>/dev/null | tr '\n' ' ')"
         echo "--- the last phase's output, its tail:"
         tail -n 80 "$data/last.log"
-        # An app that died under the test says so to the kernel alone (#779).
-        echo "--- the kernel on a crash, if it saw one:"
-        sudo -n dmesg 2>/dev/null |
-          grep -iE 'segfault|general protection|traps:' | tail -n 5
+        app_end "$runner_log"
         rc=1
       fi
     elif [ "$phase" = bisect ]; then
@@ -220,6 +269,7 @@ mw_phases() {
       else
         echo "❌ multi-window: $rounds of 10 A+B+C rounds, $crashes crash lines"
         echo "trace: $(cat "$data/jeansh-e2e-mw-trace.txt" 2>/dev/null | tr '\n' ' ' | tail -c 6000)"
+        app_end "$data/cloud.brata.terminal/runner.log"
         rc=1
       fi
     else
@@ -240,6 +290,7 @@ mw_phases() {
       # a failed check throws first and writes "failed" instead.
       out=$data/$phase.log
       done_before=$(grep -c "phase $phase done," "$data/jeansh-e2e-mw-trace.txt" 2>/dev/null || true)
+      failed_before=$(grep -c "phase $phase failed," "$data/jeansh-e2e-mw-trace.txt" 2>/dev/null || true)
       if ! JEANSH_E2E_MW_DIR=$data XDG_DATA_HOME=$home timeout 420 flutter test \
         integration_test/multi_window_phases_test.dart -d linux \
         --dart-define=JEANSH_E2E_MWINDOW=$phase 2>&1 | tee "$out"; then
@@ -250,7 +301,11 @@ mw_phases() {
           echo "::warning::multi-window phase $phase: result lost by flutter_tools, accepted on its finished marker"
         else
           rc=1
+          # flutter test's own group for a test the app died under says ✅, so
+          # the phase is named here.
+          echo "❌ multi-window: phase $phase: $(phase_verdict "$data/jeansh-e2e-mw-trace.txt" "$phase" "${done_before:-0}" "${failed_before:-0}")"
           echo "trace: $(cat "$data/jeansh-e2e-mw-trace.txt" 2>/dev/null | tr '\n' ' ')"
+          app_end "$home/cloud.brata.terminal/runner.log"
         fi
       fi
     fi
