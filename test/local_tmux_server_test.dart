@@ -10,6 +10,7 @@ import 'package:sshbox/src/telemetry/app_log.dart';
 import 'package:xterm2/xterm.dart';
 
 import 'coalition.dart';
+import 'support/test_tmux.dart';
 
 /// A Mac's tmux server as a launchd job of its own (#1042): with a tmux and a
 /// launchctl of the test's own everywhere, and on a Mac with the real ones,
@@ -206,17 +207,6 @@ void main() {
     expect(LocalTransport(environment: const {}).tmuxServer, isNull);
   });
 
-  String? realTmux() {
-    for (final path in [
-      '/opt/homebrew/bin/tmux',
-      '/usr/local/bin/tmux',
-      '/opt/local/bin/tmux',
-    ]) {
-      if (File(path).existsSync()) return path;
-    }
-    return null;
-  }
-
   test(
     'on a Mac, the server a tab starts is in a coalition of its own, not its '
     "starter's, has the app's environment, and leaves no job behind",
@@ -224,26 +214,17 @@ void main() {
       // Under /tmp: a socket's path holds 104 bytes at most.
       final dir = await Directory('/tmp').createTemp('jt');
       addTearDown(() => dir.delete(recursive: true));
-      // `-L` as well as a TMUX_TMPDIR of its own, so that nothing here can
-      // reach a server of the person running it.
-      final tmux = await _script(
-        '${dir.path}/tmux',
-        'exec ${realTmux()} -L jeansh-1042 "\$@"',
+      final own = TestTmux(
+        dir,
+        socket: 'jeansh-1042',
+        path: '/usr/bin:/bin',
+        env: {'ODD': 'a<b>&amp; "c" é'},
       );
-      final env = {
-        'HOME': dir.path,
-        'PATH': '/usr/bin:/bin',
-        'SHELL': '/bin/sh',
-        'TMUX_TMPDIR': dir.path,
-        'ODD': 'a<b>&amp; "c" é',
-      };
-      Future<String> ask(List<String> args) async => (await Process.run(
-        tmux,
-        args,
-        environment: env,
-        includeParentEnvironment: false,
-      )).stdout.toString().trim();
-      addTearDown(() => ask(['kill-server']));
+      final env = own.env;
+      // With no tmux here the test is skipped.
+      final tmux = env['SSHBOX_TMUX'] ?? '';
+      Future<String> ask(List<String> args) => own.out(args);
+      addTearDown(own.killServer);
 
       final transport = LocalTransport(
         windows: false,
@@ -277,7 +258,7 @@ void main() {
 
       final global = await ask(['-u', 'show-environment', '-g']);
       expect(global, contains('ODD=${env['ODD']}'));
-      expect(global, contains('PATH=/usr/bin:/bin'));
+      expect(global, contains('PATH=${env['PATH']}'));
       expect(
         (await Process.run('/bin/launchctl', ['list'])).stdout,
         isNot(contains('sshbox.tmux-server.')),
@@ -294,7 +275,7 @@ void main() {
     },
     skip: !Platform.isMacOS
         ? 'coalitions are a Mac thing'
-        : realTmux() == null
+        : realTmux == null
         ? 'no tmux here'
         : false,
   );
