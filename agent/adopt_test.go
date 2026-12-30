@@ -94,6 +94,20 @@ func TestImportAdoptNeverRunsASecondCopy(t *testing.T) {
 	}
 }
 
+// setName renames the fake claude's rows of session.
+func (r *rig) setName(session, name string) {
+	b, _ := os.ReadFile(r.agentsFile())
+	var rows []map[string]any
+	json.Unmarshal(b, &rows)
+	for _, row := range rows {
+		if row["sessionId"] == session {
+			row["name"] = name
+		}
+	}
+	b, _ = json.Marshal(rows)
+	os.WriteFile(r.agentsFile(), b, 0o600)
+}
+
 // addRow puts one more row in the fake claude's list.
 func (r *rig) addRow(row map[string]any) {
 	b, _ := os.ReadFile(r.agentsFile())
@@ -332,7 +346,8 @@ func TestImportAdoptTakesFromAWorkspaceThatIsGone(t *testing.T) {
 	r.start("gone", "t", "--resume", sDone)
 	// A young one may be another device's import, its workspace not written yet.
 	out, code := r.run(nil, "import", "adopt", "--session", sDone, "--ws", "w", "--tab", "t")
-	if code != 2 || !strings.Contains(out, "gone/t") || !r.alive("gone", "t") {
+	if code != 2 || !strings.Contains(out, "gone/t") || !r.alive("gone", "t") ||
+		!strings.Contains(out, "is gone; try again in two minutes") {
 		t.Fatalf("a young one: %d %s", code, out)
 	}
 	r.env = append(r.env, "JEANSH_AGENT_ORPHAN_AGE=0s")
@@ -346,7 +361,7 @@ func TestImportAdoptTakesFromAWorkspaceThatIsGone(t *testing.T) {
 		t.Fatalf("ws put: %d %s", code, out)
 	}
 	out, code = r.run(nil, "import", "adopt", "--session", sDone, "--ws", "w2", "--tab", "t")
-	if code != 2 || !strings.Contains(out, "w/t") || !r.alive("w", "t") {
+	if code != 2 || !strings.Contains(out, "w/t already runs this session") || !r.alive("w", "t") {
 		t.Errorf("from a workspace that is there: %d %s", code, out)
 	}
 }
@@ -362,6 +377,70 @@ func TestImportAdoptNeverCutsATurnOfAnOrphan(t *testing.T) {
 	out, code := r.run(nil, "import", "adopt", "--session", sDone, "--ws", "w", "--tab", "t")
 	if code != 3 || !strings.Contains(out, "agent_busy") || !r.alive("gone", "t") || r.alive("w", "t") {
 		t.Errorf("an orphan that works: %d %s", code, out)
+	}
+}
+
+func TestImportAdoptStopsAnOrphanOnlyOnceNothingRefuses(t *testing.T) {
+	r := newRig(t)
+	dirA, _ := r.setupImport()
+	r.env = append(r.env, "JEANSH_AGENT_ORPHAN_AGE=0s")
+	r.start("gone", "t", "--resume", sDone)
+	m, err := readMeta(r.agentDir("gone", "t"))
+	if err != nil || m.ClaudePid <= 0 {
+		t.Fatalf("its claude: %+v %v", m, err)
+	}
+	// Claude Code 2.1.358 lists an agent's own claude as one in a terminal: a
+	// row for each process, with a status and no id.
+	r.addRow(map[string]any{"pid": m.ClaudePid, "sessionId": sDone, "cwd": dirA,
+		"kind": "interactive", "startedAt": 9000, "name": "own", "status": "idle"})
+	adopt := func() (string, int) {
+		return r.run(nil, "import", "adopt", "--session", sDone, "--ws", "w", "--tab", "t")
+	}
+	if err := os.Rename(dirA, dirA+".away"); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := adopt(); code != 2 || !strings.Contains(out, "nothing was stopped") || !r.alive("gone", "t") {
+		t.Fatalf("its folder gone: %d %s", code, out)
+	}
+	os.Rename(dirA+".away", dirA)
+	const terminal = `{"cwd":"/","kind":"interactive","name":"mine","sessionId":"` + sDone + `","status":"idle"}`
+	before, _ := os.ReadFile(r.agentsFile())
+	var row map[string]any
+	json.Unmarshal([]byte(terminal), &row)
+	r.addRow(row)
+	if out, code := adopt(); code != 4 || !strings.Contains(out, "terminal") || !r.alive("gone", "t") {
+		t.Fatalf("a terminal runs it too: %d %s", code, out)
+	}
+	os.WriteFile(r.agentsFile(), before, 0o600)
+	if out, code := adopt(); code != 0 || r.alive("gone", "t") || !r.alive("w", "t") || r.stops() != "" {
+		t.Errorf("nothing in the way: %d %s", code, out)
+	}
+}
+
+func TestImportAdoptKeepsTheFirstAgentsOfALongImport(t *testing.T) {
+	r := newRig(t)
+	r.setupImport()
+	const none = "66666666-6666-4666-8666-666666666666"
+	r.env = append(r.env, "JEANSH_AGENT_ORPHAN_AGE=4s")
+	adopt := func(session, ws, tab string) (string, int) {
+		return r.run(nil, "import", "adopt", "--session", session, "--ws", ws, "--tab", tab)
+	}
+	// Neither workspace has a file: "new" is being imported into, "re" is left
+	// from before and is being made again.
+	if out, code := adopt(sDone, "new", "a"); code != 0 {
+		t.Fatalf("adopt: %d %s", code, out)
+	}
+	r.start("re", "old", "--resume", sStopped)
+	time.Sleep(5 * time.Second)
+	adopt(none, "new", "b") // the import goes on, this one refused
+	out, code := adopt(sDone, "other", "c")
+	if code != 2 || !strings.Contains(out, "try again in two minutes") || !r.alive("new", "a") {
+		t.Errorf("taken from an import still going on: %d %s", code, out)
+	}
+	// What is imported into does not keep its own old agents.
+	adopt(none, "re", "x")
+	if out, code := adopt(sStopped, "re", "y"); code != 0 || r.alive("re", "old") {
+		t.Errorf("an old agent of the same workspace: %d %s", code, out)
 	}
 }
 
@@ -400,7 +479,8 @@ func TestImportListTellsAForkFromItsOriginal(t *testing.T) {
 	if err := writeMeta(r.agentDir("w", "t"), &meta{Ws: "w", Tab: "t", SessionID: me}); err != nil {
 		t.Fatal(err)
 	}
-	r.transcript("p", me, got("uds:/tmp/cc-socks/1.sock", "reviewer", "m-in"))
+	r.transcript("p", me, got("uds:/tmp/cc-socks/1.sock", "reviewer", "m-in"),
+		got("uds:/tmp/cc-socks/1.sock", "reviewer", "m-later"))
 	for _, s := range []string{sStopped, sDone} {
 		r.addRow(map[string]any{"sessionId": s, "cwd": r.home, "kind": "background",
 			"startedAt": 8000, "name": "reviewer", "state": "done"})
@@ -433,7 +513,26 @@ func TestImportListTellsAForkFromItsOriginal(t *testing.T) {
 	if p, copies := ask(); p != sDone || copies {
 		t.Errorf("a marked copy: %s %v", p, copies)
 	}
+	// The original no longer under the name: the copy is not taken for it.
+	r.setName(sDone, "renamed")
+	for _, copied := range [][]string{
+		{head("2026-01-02T11:00:00.000Z"), msg("")},
+		{head("2026-01-02T09:00:00.000Z"), msg(`,"forkedFrom":{"sessionId":"` + sDone + `"}`)},
+	} {
+		r.transcript("p", sStopped, copied...)
+		if p, copies := ask(); p != "" || copies {
+			t.Errorf("a copy alone under the name: %s %v", p, copies)
+		}
+	}
+	// A fork that was written to afterwards is one the agent talked with.
+	r.transcript("p", sStopped, head("2026-01-02T11:00:00.000Z"), msg(""),
+		`{"type":"user","timestamp":"2026-01-02T12:00:00.000Z","origin":{"msg_id":"m-later"}}`)
+	if p, _ := ask(); p != sStopped {
+		t.Errorf("a fork with a message of its own: %s", p)
+	}
+	r.setName(sDone, "reviewer")
 	// Nothing tells them apart.
+	r.transcript("p", sStopped, msg(""))
 	r.transcript("p", sDone, msg(""))
 	r.transcript("p", sStopped, msg(""))
 	if p, copies := ask(); p != sStopped+" "+sDone || !copies {

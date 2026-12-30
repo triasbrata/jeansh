@@ -35,6 +35,8 @@ type job struct {
 	pgid int
 }
 
+func running(pid int) bool { return syscall.Kill(pid, 0) == nil }
+
 var (
 	jobMu  sync.Mutex
 	jobs   = map[string]*job{}
