@@ -396,6 +396,7 @@ mixin MessageAttach<T extends StatefulWidget> on State<T> {
         context,
         '${item.name} was not uploaded: the host is not connected.',
         type: TuiToastType.warning,
+        duration: const Duration(seconds: 5),
       );
       return;
     }

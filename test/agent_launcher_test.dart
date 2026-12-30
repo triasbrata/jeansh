@@ -1889,7 +1889,9 @@ void main() {
       await tester.pump(const Duration(seconds: 10));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Try again'));
-      await tester.pumpAndSettle();
+      // Not settled: a toast is gone by then.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
       expect(
         find.text('notes.txt was not uploaded: the host is not connected.'),
         findsOneWidget,
