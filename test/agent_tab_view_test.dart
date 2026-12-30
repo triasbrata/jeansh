@@ -1331,17 +1331,15 @@ void main() {
       expect(box.top, greaterThan(0));
       expect(box.bottom, lessThan(900));
       // Flashed, then back to plain.
-      final flash = find.byWidgetPredicate(
-        (w) => w is Container && w.color != null && w.key is GlobalKey,
+      final flash = find.ancestor(
+        of: find.text('message number 40'),
+        matching: find.byWidgetPredicate(
+          (w) => w is Container && (w.color?.a ?? 0) > 0,
+        ),
       );
       expect(flash, findsOneWidget);
       await tester.pump(const Duration(seconds: 2));
-      expect(
-        find.byWidgetPredicate(
-          (w) => w is Container && w.key is GlobalKey && w.color != null,
-        ),
-        findsNothing,
-      );
+      expect(flash, findsNothing);
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
     });

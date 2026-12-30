@@ -7,6 +7,7 @@ import '../double_click.dart';
 import '../termul/tui_on_colour.dart';
 import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
+import '../termul/tui_progress.dart';
 import '../termul/tui_row_close.dart';
 
 /// What stands in front of a [SidebarRow]'s icon.
@@ -764,6 +765,7 @@ class SidebarAction extends StatelessWidget {
     required this.onPressed,
     this.touch = false,
     this.singleClick = false,
+    this.busy = false,
   }) : closesRow = false;
 
   /// The ✕ of a tab's row, for [SidebarRow.close]: a [TuiRowClose].
@@ -775,9 +777,14 @@ class SidebarAction extends StatelessWidget {
     this.singleClick = false,
   }) : icon = Icons.close,
        touch = false,
+       busy = false,
        closesRow = true;
 
   final bool closesRow;
+
+  /// What it was pressed for is under way: a spinner in the icon's place, and
+  /// no press.
+  final bool busy;
   final IconData icon;
   final String tooltip;
   final String logName;
@@ -799,7 +806,8 @@ class SidebarAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final onPressed = this.onPressed;
+    final onPressed = busy ? null : this.onPressed;
+    final size = touch ? 18.0 : 14.0;
     final tap = onPressed == null
         ? null
         : () {
@@ -829,13 +837,18 @@ class SidebarAction extends StatelessWidget {
                   ),
                   child: Padding(
                     padding: const EdgeInsets.all(5),
-                    child: Icon(
-                      icon,
-                      size: touch ? 18 : 14,
-                      color: onPressed == null
-                          ? p.dim.withValues(alpha: 0.4)
-                          : p.dim,
-                    ),
+                    child: busy
+                        ? SizedBox.square(
+                            dimension: size,
+                            child: Center(child: TuiSpinner(size: size - 2)),
+                          )
+                        : Icon(
+                            icon,
+                            size: size,
+                            color: onPressed == null
+                                ? p.dim.withValues(alpha: 0.4)
+                                : p.dim,
+                          ),
                   ),
                 ),
               ),

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -713,4 +714,180 @@ void main() {
     await _walked(tester);
     expect(_topOf(tester, tall), moreOrLessEquals(-600, epsilon: 2));
   });
+
+  group('after a search match', () {
+    double fromEnd(WidgetTester tester) =>
+        _scroll(tester).position.maxScrollExtent - _scroll(tester).offset;
+
+    /// A prompt far up, and much after it.
+    Future<(AgentChat, _Wire, List<ChatEntry>)> found(
+      WidgetTester tester,
+    ) async {
+      final r = await _uneven(tester, (wire) {
+        wire.say('first prompt');
+        _answers(wire, 'before', 10);
+        wire.say('the match');
+        _answers(wire, 'after', 40);
+      });
+      final (chat, _, prompts) = r;
+      await tester.pumpWidget(_view(chat, reveal: chat.idOf(prompts[1])));
+      await _walked(tester);
+      expect(_topOf(tester, prompts[1]), inInclusiveRange(0, 300));
+      return r;
+    }
+
+    testWidgets('“Jump to latest” follows the new output again', (
+      tester,
+    ) async {
+      final (_, wire, _) = await found(tester);
+      await tester.tap(find.byKey(const ValueKey('jump-latest')));
+      await _settle(tester);
+      expect(fromEnd(tester), lessThan(1));
+      wire.answer('arriving', lines: 30);
+      await _settle(tester);
+      expect(fromEnd(tester), lessThan(1));
+    });
+
+    testWidgets('a scroll to the end follows the new output again', (
+      tester,
+    ) async {
+      final (_, wire, _) = await found(tester);
+      for (var i = 0; i < 40 && fromEnd(tester) > 1; i++) {
+        await tester.drag(
+          find.byType(AnchoredScrollView),
+          const Offset(0, -500),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await _settle(tester);
+      wire.answer('arriving', lines: 30);
+      await _settle(tester);
+      expect(fromEnd(tester), lessThan(1));
+    });
+
+    testWidgets('a message sent follows the new output again', (tester) async {
+      final (_, wire, _) = await found(tester);
+      await tester.enterText(find.byType(TextField), 'go on');
+      await tester.pump();
+      await tester.tap(find.bySemanticsLabel('Send'));
+      await _settle(tester);
+      wire.answer('arriving', lines: 30);
+      await _settle(tester);
+      expect(fromEnd(tester), lessThan(1));
+    });
+
+    testWidgets('the place saved is where the view is, not the end', (
+      tester,
+    ) async {
+      final (chat, _, prompts) = await found(tester);
+      final top = _topOf(tester, prompts[1]);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(_view(chat));
+      await _walked(tester);
+      expect(_topOf(tester, prompts[1]), moreOrLessEquals(top, epsilon: 2));
+    });
+
+    testWidgets('a match at the end is followed from there', (tester) async {
+      final (chat, wire, _) = await _uneven(tester, (wire) {
+        wire.say('first prompt');
+        _answers(wire, 'before', 40);
+        wire.say('the match');
+      });
+      await tester.pumpWidget(_view(chat, reveal: chat.idOf(chat.drawn.last)));
+      await _walked(tester);
+      wire.answer('arriving', lines: 30);
+      await _settle(tester);
+      expect(fromEnd(tester), lessThan(1));
+    });
+
+    /// A match the walk takes many frames to reach, the view at the end.
+    Future<(AgentChat, ChatEntry)> walking(WidgetTester tester) async {
+      final (chat, _, prompts) = await _uneven(tester, (wire) {
+        wire.say('first prompt');
+        _answers(wire, 'short', 10);
+        wire.say('the match');
+        _answers(wire, 'tall', 40, lines: 20);
+        _answers(wire, 'end', 100);
+      });
+      await tester.pumpWidget(_view(chat, reveal: chat.idOf(prompts[1])));
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(_of(prompts[1]), findsNothing, reason: 'still on the way');
+      return (chat, prompts[1]);
+    }
+
+    testWidgets('a touch on the way stops the walk', (tester) async {
+      final (_, match) = await walking(tester);
+      final touch = await tester.startGesture(
+        tester.getCenter(find.byType(AnchoredScrollView)),
+      );
+      await touch.up();
+      final at = _scroll(tester).offset;
+      await _walked(tester);
+      expect(_of(match), findsNothing);
+      expect(_scroll(tester).offset, moreOrLessEquals(at, epsilon: 1));
+    });
+
+    testWidgets('a wheel on the way stops the walk', (tester) async {
+      final (_, match) = await walking(tester);
+      final pointer = TestPointer(1, PointerDeviceKind.mouse);
+      await tester.sendEventToBinding(
+        pointer.hover(tester.getCenter(find.byType(AnchoredScrollView))),
+      );
+      await tester.sendEventToBinding(pointer.scroll(const Offset(0, -20)));
+      await _walked(tester);
+      expect(_of(match), findsNothing);
+    });
+
+    testWidgets('“Jump to latest” on the way stops the walk', (tester) async {
+      final (_, match) = await walking(tester);
+      await tester.tap(find.byKey(const ValueKey('jump-latest')));
+      await _walked(tester);
+      expect(_of(match), findsNothing);
+      expect(fromEnd(tester), lessThan(1));
+    });
+
+    testWidgets('a message sent on the way stops the walk', (tester) async {
+      final (_, match) = await walking(tester);
+      await tester.enterText(find.byType(TextField), 'go on');
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.tap(find.bySemanticsLabel('Send'));
+      await _walked(tester);
+      expect(_of(match), findsNothing);
+      expect(fromEnd(tester), lessThan(1));
+    });
+  });
+
+  testWidgets(
+    'a place kept on the second text block of a message opens there',
+    (tester) async {
+      String block(String name) =>
+          [name, for (var i = 0; i < 30; i++) 'line $i'].join('\n\n');
+      final (chat, _, _) = await _uneven(tester, (wire) {
+        wire.say('first prompt');
+        wire.ev({
+          'type': 'assistant',
+          'uuid': 'a1',
+          'message': {
+            'content': [
+              {'type': 'text', 'text': block('one block')},
+              {'type': 'text', 'text': block('other block')},
+            ],
+          },
+        });
+        _answers(wire, 'later', 30);
+      });
+      final [one, other] = [chat.drawn[1], chat.drawn[2]];
+      expect(chat.idOf(one), 'u:a1', reason: 'as places kept before read');
+      expect(chat.idOf(other), isNot(chat.idOf(one)));
+      await _put(tester, 'other block', -200);
+      expect(_topOf(tester, other), moreOrLessEquals(-200, epsilon: 2));
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(_view(chat));
+      await _walked(tester);
+      expect(_topOf(tester, other), moreOrLessEquals(-200, epsilon: 2));
+    },
+  );
 }
