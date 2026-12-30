@@ -570,7 +570,8 @@ void main() {
         expect(tester.getSize(_k('terminal-picker')).width, greaterThan(60));
         expect(
           tester.getRect(_k('terminal-kind-processes')).right,
-          lessThan(tester.getRect(_k('terminal-picker')).left),
+          // The count is in the tab, so nothing stands between the two.
+          lessThanOrEqualTo(tester.getRect(_k('terminal-picker')).left),
         );
         expect(tester.takeException(), isNull);
         // The splits make room: they are under more.

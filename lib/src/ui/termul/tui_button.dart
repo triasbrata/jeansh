@@ -12,7 +12,8 @@
 // own, so that word is not run together with the text beside it; a label
 // wider than the room it is given, as at a large UI text size, wraps rather
 // than overflows. A button can carry a widget before its label (leading), for
-// the spinner of one that is running; `centered` puts the label in the middle
+// the spinner of one that is running, and a `count` after it, in the
+// button's own ink, part of the one button; `centered` puts the label in the middle
 // of a button given a width to fill, as a profile one always does; `icon`
 // draws a square button with that
 // icon, its label still what is read.
@@ -21,6 +22,7 @@ import 'package:flutter/material.dart';
 
 import '../../platform.dart';
 import 'termul_theme.dart';
+import 'tui_badge.dart';
 import 'tui_text.dart';
 import '../../telemetry/tap_log.dart';
 
@@ -50,7 +52,17 @@ class TuiButton extends StatefulWidget {
     this.unready = false,
     this.compact = false,
     this.oneLine = false,
+    this.count = 0,
+    this.spoken,
   });
+
+  /// Jeansh: a number after the label, or after the [icon], none shown at
+  /// nothing.
+  final int count;
+
+  /// Jeansh: what a screen reader says in the [label]'s place, such as the
+  /// label with what [count] counts.
+  final String? spoken;
 
   /// Jeansh: dimmed, and still pressed: what it does is not to be done yet.
   final bool unready;
@@ -152,6 +164,13 @@ class _TuiButtonState extends State<TuiButton> {
       height: 1.2,
     );
 
+    final count = TuiCountBadge(
+      count: widget.count,
+      pill: true,
+      ink: fg,
+      on: bg,
+    );
+
     final button = Semantics(
       container: true,
       button: true,
@@ -159,7 +178,7 @@ class _TuiButtonState extends State<TuiButton> {
       selected: widget.selected,
       focusable: widget.focusable ? enabled : null,
       focused: widget.focusable ? _has : null,
-      label: widget.label,
+      label: widget.spoken ?? widget.label,
       onTap: onPressed,
       excludeSemantics: true,
       child: MouseRegion(
@@ -180,12 +199,26 @@ class _TuiButtonState extends State<TuiButton> {
                 borderRadius: TermulButtons.radius,
               ),
               child: widget.icon != null
-                  ? SizedBox.square(
-                      dimension: TermulButtons.square,
-                      child: Icon(
-                        widget.icon,
-                        size: TermulButtons.icon,
-                        color: fg,
+                  ? SizedBox(
+                      height: TermulButtons.square,
+                      width: widget.count > 0 ? null : TermulButtons.square,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          if (widget.count > 0)
+                            const SizedBox(width: TermulButtons.gap),
+                          Icon(
+                            widget.icon,
+                            size: TermulButtons.icon,
+                            color: fg,
+                          ),
+                          if (widget.count > 0) ...[
+                            const SizedBox(width: TermulButtons.gap),
+                            count,
+                            const SizedBox(width: TermulButtons.gap),
+                          ],
+                        ],
                       ),
                     )
                   : ConstrainedBox(
@@ -226,6 +259,10 @@ class _TuiButtonState extends State<TuiButton> {
                                           : null,
                                     ),
                                   ),
+                                  if (widget.count > 0) ...[
+                                    const SizedBox(width: TermulButtons.gap),
+                                    count,
+                                  ],
                                 ],
                               ),
                             ),
