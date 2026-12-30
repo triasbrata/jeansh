@@ -9782,14 +9782,12 @@ void main() {
       final shell = await own(tester);
       init(shell);
       await tester.pump();
-      // Nothing is asked of the process for a chip nobody has looked into.
-      expect(shell.written, isEmpty);
+      // Asked as the process started, and answered with what applies.
+      final ask = lastRequest(shell);
       expect(find.text('med'), findsNothing);
-      // Asked when the details open, and answered with what applies.
       await tester.tap(find.byKey(const ValueKey('info-chip')));
       await tester.pump();
       await _frames(tester);
-      final ask = lastRequest(shell);
       expect((ask['request'] as Map)['subtype'], 'get_settings');
       expect(
         shell.written.where((l) => l.contains('get_settings')),

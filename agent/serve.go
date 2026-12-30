@@ -132,6 +132,11 @@ type server struct {
 	jobsSaved string // what jobs.json holds
 	held      *heldWakeup
 	wakeSaved string // what wakeup.json holds
+	// What claude said of its models and what it applies, cleaned; the count
+	// of the relay's own requests, and the change each read-back is for.
+	info      claudeInfo
+	asks      int
+	readBacks map[string]string
 }
 
 type pendingRestart struct{ perm, by string }
@@ -139,7 +144,7 @@ type pendingRestart struct{ perm, by string }
 // settingReq is a control request a device sent to change Claude's mode,
 // model or effort: only these are forwarded.
 type settingReq struct {
-	kind  string // permission_mode, model or effort
+	kind  string // permission_mode, model, effort or ultracode
 	value string
 	by    string
 }
@@ -274,6 +279,7 @@ func cmdServe(args []string) int {
 		s.sched.load(b)
 		s.schedVer = s.sched.ver
 	}
+	s.loadInfo()
 	stderrPath := filepath.Join(dir, "claude.err")
 	if st, err := os.Stat(stderrPath); err == nil && st.Size() > stderrKeepSize {
 		os.Remove(stderrPath)
@@ -589,8 +595,12 @@ func (s *server) startChild(resume bool) error {
 		return err
 	}
 	done := make(chan struct{})
+	asks := s.firstAsks()
 	s.stdinMu.Lock()
 	s.stdin, s.stdinClosed = stdin, false
+	for _, l := range asks {
+		stdin.Write(append(l, '\n'))
+	}
 	s.stdinMu.Unlock()
 	s.childMu.Lock()
 	s.child, s.childDone = cmd, done
@@ -728,12 +738,27 @@ type evProbe struct {
 func (s *server) onClaudeLine(line []byte) {
 	var p evProbe
 	if !json.Valid(line) || json.Unmarshal(line, &p) != nil {
+		// Half an answer (claude killed as it wrote) could name the account.
+		if bytes.Contains(line, []byte(`"control_response"`)) || bytes.Contains(line, []byte(relayAskPrefix)) {
+			return
+		}
 		cut := line
 		if len(cut) > rawLineLimit {
 			cut = cut[:rawLineLimit]
 		}
 		s.emitRelay(map[string]any{"relay": "raw", "line": string(cut)})
 		return
+	}
+	if p.Type == "control_response" {
+		if id := p.Response.RequestID; strings.HasPrefix(id, relayAskPrefix) {
+			s.mu.Lock()
+			s.relayAnswerLocked(id, p.Response.Response)
+			s.mu.Unlock()
+			return
+		}
+		if privateAnswer(p.Response.Response) {
+			return
+		}
 	}
 	s.mu.Lock()
 	s.lastActive = time.Now()
@@ -800,11 +825,22 @@ func (s *server) onClaudeLine(line []byte) {
 				case "effort":
 					s.meta.Effort = req.value
 					ev["effort"] = req.value
+				case "ultracode":
+					s.meta.Ultracode = req.value == "true"
+					ev["ultracode"] = s.meta.Ultracode
 				}
 				writeMeta(s.dir, s.meta)
 				s.emitLocked(line)
 				s.emitRelayLocked(ev)
+				var ask []byte
+				if req.kind != "permission_mode" && !s.asOld {
+					ask = s.readBackLocked(p.Response.RequestID)
+				}
 				s.mu.Unlock()
+				if ask != nil {
+					// Not here: this is the goroutine that reads claude.
+					go s.writeClaude(ask)
+				}
 				return
 			}
 		}
@@ -1293,6 +1329,9 @@ func (s *server) writer(c *client, files []*os.File, from uint64, tail int64, sn
 		banner(state.banner())
 	}
 	banner(map[string]any{"relay": "live", "upto": snap})
+	for _, ev := range s.infoEvents() {
+		banner(ev)
+	}
 	// What runs in the background now, for a device whose replay began after
 	// the task did: the last list wins over whatever the replay said.
 	s.mu.Lock()
@@ -1442,6 +1481,10 @@ func (s *server) handleInput(c *client, line []byte) {
 		s.userInput(c, line)
 		return
 	case "control_request":
+		if strings.HasPrefix(p.RequestID, relayAskPrefix) {
+			s.sendTo(c, map[string]any{"relay": "rejected", "request_id": p.RequestID, "reason": "this request_id is the relay's"})
+			return
+		}
 		if p.Request.Subtype == "interrupt" {
 			s.interrupt(c, p.RequestID, p.Request.SendNow, p.Request.MessageUUID)
 			return
@@ -1539,6 +1582,10 @@ func (s *server) settingInput(c *client, line []byte, rid, sub, mode, model stri
 		if len(settings) != 1 {
 			reject("only effortLevel can be changed")
 			return
+		}
+		if on, is := settings["ultracode"].(bool); is && !s.asOld {
+			req.kind, req.value = "ultracode", strconv.FormatBool(on)
+			break
 		}
 		v, has := settings["effortLevel"]
 		if !has {

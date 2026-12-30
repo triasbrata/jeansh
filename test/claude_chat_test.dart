@@ -39,13 +39,70 @@ class _FakeClaude {
 
   Future<void> end() => _output.close();
 
-  /// The messages the app sent, decoded: not the probe it makes of the
-  /// session's own settings once it is up.
+  /// The messages the app sent, decoded: not what it asks of the process
+  /// once it is up, its models and its own settings.
   List<Map<String, dynamic>> get sent => [
     for (final line in written)
-      if (!line.contains('"sshbox-settings-'))
+      if (!line.contains('"sshbox-settings-') &&
+          !line.contains('"sshbox-init-'))
         jsonDecode(line.trim()) as Map<String, dynamic>,
   ];
+
+  /// Every line written, decoded.
+  List<Map<String, dynamic>> get all => [
+    for (final line in written) jsonDecode(line.trim()) as Map<String, dynamic>,
+  ];
+
+  /// What each line asked for, `user` for a message.
+  List<String> get asked => [
+    for (final m in all)
+      m['type'] == 'control_request'
+          ? (m['request'] as Map)['subtype'] as String
+          : m['type'] as String,
+  ];
+
+  /// Answers the latest request of [subtype], success with [response].
+  Future<void> answer(
+    String subtype, [
+    Map<String, Object?> response = const {},
+    String? error,
+  ]) async {
+    final ask = all.lastWhere(
+      (m) => (m['request'] as Map?)?['subtype'] == subtype,
+    );
+    event({
+      'type': 'control_response',
+      'response': {
+        'subtype': error == null ? 'success' : 'error',
+        'request_id': ask['request_id'],
+        'response': response,
+        'error': ?error,
+      },
+    });
+    await _settle();
+  }
+
+  /// Answers the latest get_settings, with the host's settings beside what is
+  /// applied, as 2.1.358 does.
+  Future<void> applies({
+    String effort = 'medium',
+    bool? ultracode = false,
+    bool? requested,
+    bool available = true,
+  }) => answer('get_settings', {
+    'effective': {
+      'env': {'TOKEN': 'settings-secret'},
+    },
+    'applied': {
+      'model': 'claude-opus-5-6',
+      'effort': effort,
+      if (ultracode != null) ...{
+        'ultracode': ultracode,
+        'ultracodeRequested': requested ?? ultracode,
+        'ultracodeAvailable': available,
+      },
+    },
+  });
 }
 
 /// A transcript as the host keeps it: one JSON object a line, in the shapes
@@ -11262,6 +11319,196 @@ void main() {
       );
       expect(dialogShows(['anything'], blank), isFalse);
     });
+  });
+
+  group('the models, the recommended effort and Ultracode (#1174)', () {
+    const models = {
+      'account': {'email': 'owner@example.com', 'organization': 'Fake Org'},
+      'models': [
+        {
+          'value': 'default',
+          'resolvedModel': 'claude-opus-5-6',
+          'supportsEffort': true,
+        },
+        {
+          'value': 'opus',
+          'resolvedModel': 'claude-opus-5-6',
+          'supportsEffort': true,
+        },
+        {'value': 'claude-opus-4-8[1m]', 'displayName': 'Opus 4.8'},
+      ],
+    };
+
+    Future<(ClaudeChat, _FakeClaude)> own({String? effort}) async {
+      final claude = _FakeClaude();
+      final chat = ClaudeChat(open: _routed(claude));
+      addTearDown(chat.dispose);
+      if (effort != null) await chat.setEffort(effort);
+      await chat.start();
+      return (chat, claude);
+    }
+
+    List<String> notices(ClaudeChat chat) => [
+      for (final n in chat.entries.whereType<ChatNotice>()) n.text,
+    ];
+
+    test('asked as the process starts, before any message; the account and '
+        'the host\'s settings are kept nowhere', () async {
+      final mark = appLog.current.length;
+      lastModelCatalog.value = ModelCatalog.fallback;
+      final (chat, claude) = await own();
+      expect(claude.asked, ['initialize', 'get_settings']);
+      expect(chat.catalog.reported, isFalse);
+      expect(chat.ultracode, isNull);
+      expect(chat.recommendedEffort, isNull);
+
+      var told = 0;
+      chat.addListener(() => told++);
+      await claude.answer('initialize', models);
+      expect(told, greaterThan(0));
+      expect(chat.catalog.defaultValue, 'opus');
+      expect(chat.catalog.models.map((m) => m.name), [
+        'Opus 5.6',
+        'Opus 4.8 · 1M',
+      ]);
+      expect(lastModelCatalog.value, same(chat.catalog));
+      await claude.applies();
+      expect(chat.recommendedEffort, 'medium');
+      expect(chat.effort, 'medium');
+      expect(chat.pickedModel, isNull);
+      expect(chat.ultracode, isFalse);
+
+      final kept = [
+        appLog.current.substring(mark),
+        ...notices(chat),
+      ].join('\n');
+      for (final private in ['owner@', 'Fake Org', 'settings-secret']) {
+        expect(kept, isNot(contains(private)));
+      }
+    });
+
+    test(
+      'an older Claude Code: the built-in table, and no Ultracode',
+      () async {
+        final (chat, claude) = await own();
+        await claude.answer('initialize', {'commands': <Object>[]});
+        await claude.applies(ultracode: null);
+        expect(chat.catalog, same(ModelCatalog.fallback));
+        expect(chat.ultracode, isNull);
+        await chat.setUltracode(true);
+        expect(claude.asked, ['initialize', 'get_settings']);
+      },
+    );
+
+    test('with a level picked before the start, the default was never seen; '
+        'taking the pick back shows it', () async {
+      final (chat, claude) = await own(effort: 'high');
+      await claude.applies(effort: 'high');
+      expect(chat.recommendedEffort, isNull);
+      await chat.setEffort(null);
+      await claude.answer('apply_flag_settings');
+      await claude.applies();
+      expect(chat.recommendedEffort, 'medium');
+      expect(chat.effort, 'medium');
+      // And it is still known with another pick.
+      await chat.setEffort('max');
+      await claude.answer('apply_flag_settings');
+      await claude.applies(effort: 'max');
+      expect(chat.recommendedEffort, 'medium');
+      expect(chat.effort, 'max');
+    });
+
+    test('Ultracode on is read back, and given to the next process', () async {
+      final claudes = <_FakeClaude>[];
+      final chat = ClaudeChat(
+        open: (command) async {
+          if (!command.contains('--permission-prompt-tool')) {
+            return _FakeClaude().channel;
+          }
+          claudes.add(_FakeClaude());
+          return claudes.last.channel;
+        },
+      );
+      addTearDown(chat.dispose);
+      await chat.start();
+      await claudes.single.applies();
+      await chat.setUltracode(true);
+      expect(claudes.single.all.last['request'], {
+        'subtype': 'apply_flag_settings',
+        'settings': {'ultracode': true},
+      });
+      // Not said to be on until Claude says so.
+      expect(chat.ultracode, isFalse);
+      await claudes.single.answer('apply_flag_settings');
+      await claudes.single.applies(ultracode: true);
+      expect(chat.ultracode, isTrue);
+      expect(notices(chat), isEmpty);
+
+      await chat.restart();
+      expect(claudes.last.asked, [
+        'initialize',
+        'apply_flag_settings',
+        'get_settings',
+      ]);
+
+      // Another level turns it off: the next process is not given it.
+      await claudes.last.applies(ultracode: true);
+      await chat.setEffort('low');
+      await claudes.last.answer('apply_flag_settings');
+      await claudes.last.applies(effort: 'low');
+      expect(chat.ultracode, isFalse);
+      await chat.restart();
+      expect(claudes.last.asked, ['initialize', 'get_settings']);
+    });
+
+    test('Ultracode refused, or accepted and not in effect, is said', () async {
+      final (chat, claude) = await own();
+      await claude.applies();
+      await chat.setUltracode(true);
+      await claude.answer('apply_flag_settings', const {}, 'not allowed');
+      expect(notices(chat), ['Ultracode was not changed: not allowed']);
+
+      await chat.setUltracode(true);
+      await claude.answer('apply_flag_settings');
+      await claude.applies(ultracode: false, requested: true);
+      expect(chat.ultracode, isFalse);
+      expect(notices(chat).last, startsWith('Ultracode did not turn on'));
+    });
+
+    test('Ultracode not available is not offered', () async {
+      final (chat, claude) = await own();
+      await claude.applies(available: false);
+      expect(chat.ultracode, isNull);
+    });
+
+    test('a value from the list goes on the command line quoted, and reaches '
+        'claude as it is', () async {
+      expect(
+        ClaudeChat.command(model: 'claude-opus-4-8[1m]'),
+        contains('claude-opus-4-8[1m]'),
+      );
+      expect(ClaudeChat.command(model: 'opus'), contains(' --model opus'));
+      expect(ClaudeChat.command(model: 'a b'), isNot(contains('--model')));
+      final dir = Directory.systemTemp.createTempSync('models');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final bin = Directory('${dir.path}/bin')..createSync();
+      final stand = File('${bin.path}/claude')
+        ..writeAsStringSync('#!/bin/sh\nprintf "%s\\n" "\$@"\n');
+      Process.runSync('chmod', ['+x', stand.path]);
+      // What an unquoted [1m] would be taken for.
+      File('${dir.path}/claude-opus-4-81').createSync();
+      final run = await Process.run(
+        '/bin/sh',
+        ['-c', ClaudeChat.command(cwd: dir.path, model: 'claude-opus-4-8[1m]')],
+        environment: {
+          'HOME': dir.path,
+          'PATH': '${bin.path}:/usr/bin:/bin',
+          'SHELL': '/bin/sh',
+        },
+        includeParentEnvironment: false,
+      );
+      expect('${run.stdout}', contains('--model\nclaude-opus-4-8[1m]\n'));
+    }, skip: Platform.isWindows);
   });
 }
 

@@ -12,12 +12,14 @@ import '../app_name.dart';
 import '../session/terminal_session.dart';
 import '../session/tmux.dart';
 import 'chat_ask.dart';
+import 'claude_models.dart';
 import 'outbox.dart';
 import 'slash_commands.dart';
 import '../telemetry/app_log.dart';
 import '../telemetry/input_log.dart' show sizeBucket;
 
 export 'chat_ask.dart';
+export 'claude_models.dart';
 export 'slash_commands.dart';
 
 /// How much of a tool's result is kept for the transcript. A `cat` of a large
@@ -523,10 +525,19 @@ class ChatModel {
     ChatModel('haiku', 'Haiku'),
   ];
 
-  /// An alias this offers, else null: the only text that ever reaches a
-  /// command line.
+  /// An alias this offers, else null.
   static String? known(String? alias) =>
       choices.any((c) => c.alias == alias) ? alias : null;
+
+  /// A value `--model` and `set_model` may be given, else null: an alias this
+  /// offers, or a name as plain as the relay's own rule, from the CLI's list.
+  /// The only text that ever reaches a command line, where it is quoted too.
+  static String? sendable(String? value) =>
+      value != null && (known(value) != null || _plain.hasMatch(value))
+      ? value
+      : null;
+
+  static final _plain = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,63}$');
 
   /// What the app log says of a model: the id comes from the host, so only a
   /// name this app knows is written, `other` for any other: an alias it
@@ -1456,7 +1467,7 @@ class ClaudeChat extends ChangeNotifier {
   /// CLI applies without a dialog when it is given an alias — measured on
   /// 2.1.287, `Set model to …` — and the chip follows from its record.
   Future<void> setModel(String alias) async {
-    final known = ChatModel.known(alias);
+    final known = ChatModel.sendable(alias);
     if (known == null || !canPickModel || modelStarting) return;
     if (_watching != null) return send('/model $known');
     if (!_composing && _ready && _channel != null) {
@@ -1574,6 +1585,64 @@ class ClaudeChat extends ChangeNotifier {
     }
     notifyListeners();
   }
+
+  /// What this chat's own Claude listed. A session watched has no control
+  /// channel, so it is offered the built-in table.
+  ModelCatalog get catalog =>
+      (_watching == null ? _catalog : null) ?? ModelCatalog.fallback;
+  ModelCatalog? _catalog;
+  String? _initAsk;
+  int _initRequests = 0;
+
+  /// The model picked, null for the account's default.
+  String? get pickedModel {
+    final alias = modelAlias;
+    return alias == ChatModel.defaultAlias ? null : alias;
+  }
+
+  /// The level Claude uses with no pick, where it was seen with none; null
+  /// when not known.
+  String? get recommendedEffort =>
+      _watching == null ? _defaultEfforts[_appliedModel] : null;
+  final _defaultEfforts = <String, String>{};
+  String? _appliedModel;
+
+  /// Whether Ultracode is in effect, as Claude reports it; null where it is
+  /// not offered.
+  bool? get ultracode => _watching == null && _ready ? _ultracode : null;
+  bool? _ultracode;
+
+  /// What the next process is given again, as [_effort] is.
+  bool _ultracodeWanted = false;
+
+  /// What a change asked for, checked against the next read of what applies.
+  bool? _ultracodeCheck;
+  final _ultracodeAsks = <String, bool>{};
+  int _ultracodeRequests = 0;
+
+  Future<void> setUltracode(bool on) async {
+    if (ultracode == null || !canPickModel || modelStarting) return;
+    final id = 'sshbox-ultra-${++_ultracodeRequests}';
+    _ultracodeAsks[id] = on;
+    if (!_write(_ultracodeRequest(id, on))) {
+      _ultracodeAsks.remove(id);
+      _say(
+        ChatNotice(
+          'Ultracode was not changed: Claude is not running.',
+          failed: true,
+        ),
+      );
+    }
+  }
+
+  static Map<String, dynamic> _ultracodeRequest(String id, bool on) => {
+    'type': 'control_request',
+    'request_id': id,
+    'request': {
+      'subtype': 'apply_flag_settings',
+      'settings': {'ultracode': on},
+    },
+  };
 
   /// Claude is on its way up: a pick now would apply only at the next start,
   /// so the picker waits.
@@ -1810,10 +1879,10 @@ class ClaudeChat extends ChangeNotifier {
 
   bool _settingsProbed = false;
 
-  /// Asks this chat's own Claude, once for each process, which effort it
-  /// applies: when the details are first opened, so a process is not written
-  /// to for a chip nobody looks into. A session watched, or not yet running,
-  /// is not asked.
+  /// Asks this chat's own Claude which effort it applies, where a process
+  /// has not been asked: each is asked as it starts, so the answer is there
+  /// by the time a picker opens. A session watched, or not yet running, is
+  /// not asked.
   void probeSettings() {
     if (_settingsProbed || _watching != null || !_ready || _channel == null) {
       return;
@@ -1822,8 +1891,10 @@ class ClaudeChat extends ChangeNotifier {
     _askSettings();
   }
 
-  /// Asks the session which effort it applies.
-  void _askSettings() {
+  /// Asks the session what it applies; [changed] after a change from here,
+  /// whose Ultracode the next start is then given.
+  void _askSettings({bool changed = false}) {
+    _settingsChanged = changed;
     final id = 'sshbox-settings-${++_settingsRequests}';
     _settingsAsk = id;
     if (!_write({
@@ -1833,6 +1904,52 @@ class ClaudeChat extends ChangeNotifier {
     })) {
       _settingsAsk = null;
     }
+  }
+
+  bool _settingsChanged = false;
+
+  void _onApplied(Map<Object?, Object?> applied) {
+    final model = applied['model'];
+    _appliedModel = model is String ? ChatModel.sendable(model) : null;
+    final raw = applied['effort'];
+    final level = ChatEffort.known(raw is String ? raw : null);
+    _appliedEffort = level;
+    // With no level picked, what is applied is the model's own default.
+    if (_effort == null && level != null && _appliedModel != null) {
+      _defaultEfforts[_appliedModel!] = level;
+    }
+    final on = applied['ultracode'] == true;
+    _ultracode = applied['ultracodeAvailable'] == true ? on : null;
+    final requested = applied['ultracodeRequested'];
+    if (_settingsChanged && requested is bool) _ultracodeWanted = requested;
+    final asked = _ultracodeCheck;
+    _ultracodeCheck = null;
+    if (asked != null && asked != on) {
+      _say(
+        ChatNotice(
+          'Ultracode did not turn ${asked ? 'on' : 'off'}: Claude Code '
+          'accepted it, and says it is ${on ? 'still on' : 'not in effect'}.',
+          failed: true,
+        ),
+      );
+    }
+    notifyListeners();
+  }
+
+  /// What a Claude just started is asked, before anything else is written to
+  /// it: its models, Ultracode again where it was on, and what it applies.
+  void _askAtStart() {
+    _initAsk = 'sshbox-init-${++_initRequests}';
+    _write({
+      'type': 'control_request',
+      'request_id': _initAsk,
+      'request': {'subtype': 'initialize'},
+    });
+    if (_ultracodeWanted) {
+      _write(_ultracodeRequest('sshbox-reapply-$_initRequests', true));
+    }
+    _settingsProbed = true;
+    _askSettings();
   }
 
   /// Sends `/compact`: Claude Code summarises the conversation to free the
@@ -2712,7 +2829,6 @@ class ClaudeChat extends ChangeNotifier {
       }
       _retarget();
       _channel = channel;
-      _settingsProbed = false;
       _ready = true;
       _lines = utf8.decoder
           .bind(channel.output)
@@ -2721,6 +2837,7 @@ class ClaudeChat extends ChangeNotifier {
             _say(ChatNotice('$error', failed: true));
             _onDone();
           });
+      _askAtStart();
     } catch (error) {
       _say(ChatNotice('$error', failed: true));
       _ended = true;
@@ -3565,6 +3682,18 @@ class ClaudeChat extends ChangeNotifier {
     };
   }
 
+  /// What the process now gone said it applies, and what it was being asked.
+  void _forgetApplied() {
+    _appliedEffort = null;
+    _appliedModel = null;
+    _ultracode = null;
+    _ultracodeCheck = null;
+    _ultracodeAsks.clear();
+    _effortAsks.clear();
+    _initAsk = null;
+    _settingsAsk = null;
+  }
+
   /// Starts Claude again, resuming the same conversation when it got far
   /// enough to have one. What a changed permission mode needs, since the
   /// mode is fixed when the process starts, and what a dropped connection
@@ -3577,7 +3706,7 @@ class ClaudeChat extends ChangeNotifier {
     // Asked of the process being replaced: no answer will come.
     _modelAsks.clear();
     _modeAsks.clear();
-    _appliedEffort = null;
+    _forgetApplied();
     _settingsProbed = false;
     if (permission != null) _permission = permission;
     // Watching runs no Claude of its own to restart: follow it afresh.
@@ -3987,7 +4116,10 @@ class ClaudeChat extends ChangeNotifier {
     _costUsd = null;
     _tokensIn = null;
     _tokensOut = null;
-    _appliedEffort = null;
+    _forgetApplied();
+    _catalog = null;
+    _defaultEfforts.clear();
+    _ultracodeWanted = false;
     _settingsProbed = false;
     _sessionCwd = null;
     _model = null;
@@ -5868,6 +6000,7 @@ class ClaudeChat extends ChangeNotifier {
           if (response['subtype'] == 'success') {
             _model = asked;
             _alias = asked == ChatModel.defaultAlias ? null : asked;
+            _askSettings(changed: true);
           } else {
             _say(
               ChatNotice(
@@ -5896,20 +6029,47 @@ class ClaudeChat extends ChangeNotifier {
         }
         if (response is Map && response['request_id'] == _settingsAsk) {
           _settingsAsk = null;
+          // The answer holds the host's whole settings: only what is applied
+          // is read, and none of it is logged.
           final inner = response['response'];
           final applied = inner is Map ? inner['applied'] : null;
-          final raw = applied is Map ? applied['effort'] : null;
-          final level = ChatEffort.known(raw is String ? raw : null);
-          if (level != null) {
-            _appliedEffort = level;
-            notifyListeners();
+          if (applied is Map) _onApplied(applied);
+        }
+        if (response is Map && response['request_id'] == _initAsk) {
+          _initAsk = null;
+          // As above: the answer names the account.
+          final inner = response['response'];
+          final found = ModelCatalog.parse(
+            inner is Map ? inner['models'] : null,
+          );
+          _catalog = found;
+          if (found != null) lastModelCatalog.value = found;
+          notifyListeners();
+        }
+        if (response is Map &&
+            _ultracodeAsks.containsKey(response['request_id'])) {
+          final on = _ultracodeAsks.remove(response['request_id'])!;
+          if (response['subtype'] == 'success') {
+            // Success says nothing about whether it is in effect.
+            _ultracodeCheck = on;
+            _askSettings(changed: true);
+          } else {
+            _say(
+              ChatNotice(
+                'Ultracode was not changed: ${response['error'] ?? 'refused'}',
+                failed: true,
+              ),
+            );
           }
+          notifyListeners();
         }
         if (response is Map &&
             _effortAsks.containsKey(response['request_id'])) {
           final level = _effortAsks.remove(response['request_id']);
           if (response['subtype'] == 'success') {
             _effort = level;
+            // Another level can turn Ultracode off.
+            _askSettings(changed: true);
           } else {
             _say(
               ChatNotice(
@@ -6862,13 +7022,15 @@ class ClaudeChat extends ChangeNotifier {
     r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
   );
 
-  /// ` --model <alias>` for an alias [ChatModel.choices] offers; nothing for
-  /// the default or for any other text, which never reaches the shell.
+  /// ` --model <value>` for an alias [ChatModel.choices] offers, or a plain
+  /// name from the CLI's list, quoted; nothing for the default or for any
+  /// other text, which never reaches the shell.
   static String _modelFlag(String? alias) {
-    final known = ChatModel.known(alias);
-    return known == null || known == ChatModel.defaultAlias
-        ? ''
-        : ' --model $known';
+    final value = ChatModel.sendable(alias);
+    if (value == null || value == ChatModel.defaultAlias) return '';
+    return ChatModel.known(value) != null
+        ? ' --model $value'
+        : ' --model ${_shellQuote(value)}';
   }
 
   /// ` --effort <level>` for a level [ChatEffort.levels] offers; nothing for

@@ -1,0 +1,236 @@
+package main
+
+// What Claude itself says about its models and what it applies (#1174): the
+// relay asks it (`initialize`, `get_settings`) with request ids of its own and
+// hands the devices a cleaned event. The answers themselves name the account
+// and hold the host's whole settings, so they are never logged or sent on.
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+)
+
+const (
+	relayAskPrefix = "jeansh-relay-"
+	// The last cleaned answers, for a device that attaches to an agent asleep
+	// after its relay was started again.
+	infoFile  = "claude_info.json"
+	maxModels = 32
+)
+
+var allEfforts = []string{"low", "medium", "high", "xhigh", "max"}
+
+type claudeModel struct {
+	Value         string   `json:"value"`
+	ResolvedModel string   `json:"resolvedModel,omitempty"`
+	DisplayName   string   `json:"displayName,omitempty"`
+	EffortLevels  []string `json:"effortLevels"` // empty: the model takes no effort
+}
+
+type claudeApplied struct {
+	Model              string `json:"model,omitempty"`
+	Effort             string `json:"effort,omitempty"`
+	Recommended        string `json:"recommended,omitempty"`
+	Ultracode          bool   `json:"ultracode"`
+	UltracodeAvailable bool   `json:"ultracode_available"`
+}
+
+type claudeInfo struct {
+	Models  []claudeModel  `json:"models,omitempty"`
+	Applied *claudeApplied `json:"applied,omitempty"`
+	// The effort each model was seen to use with no level picked.
+	Defaults map[string]string `json:"defaults,omitempty"`
+}
+
+func modelsEvent(m []claudeModel) map[string]any {
+	return map[string]any{"relay": "claude_models", "models": m}
+}
+
+// appliedEvent is the claude_applied event; rid, when not empty, is the
+// device's change that was read back.
+func appliedEvent(a claudeApplied, rid string) map[string]any {
+	ev := map[string]any{}
+	b, _ := json.Marshal(a)
+	json.Unmarshal(b, &ev)
+	ev["relay"] = "claude_applied"
+	if rid != "" {
+		ev["request_id"] = rid
+	}
+	return ev
+}
+
+// askLineLocked is a control request of the relay's own, of a kind that its id
+// keeps, so the answer is known for what it is.
+func (s *server) askLineLocked(kind string, request map[string]any) (id string, line []byte) {
+	s.asks++
+	id = relayAskPrefix + kind + "-" + strconv.Itoa(s.asks)
+	line, _ = json.Marshal(map[string]any{"type": "control_request", "request_id": id, "request": request})
+	return id, line
+}
+
+// firstAsks is what a claude just started is asked, before anything else is
+// written to it: its models, Ultracode again where it was on, and what it
+// applies.
+func (s *server) firstAsks() [][]byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.asOld {
+		return nil
+	}
+	s.readBacks = map[string]string{}
+	s.info.Applied = nil
+	_, models := s.askLineLocked("init", map[string]any{"subtype": "initialize"})
+	lines := [][]byte{models}
+	if s.meta.Ultracode {
+		_, on := s.askLineLocked("set", map[string]any{"subtype": "apply_flag_settings", "settings": map[string]any{"ultracode": true}})
+		lines = append(lines, on)
+	}
+	_, get := s.askLineLocked("get", map[string]any{"subtype": "get_settings"})
+	return append(lines, get)
+}
+
+// readBackLocked asks what Claude applies after a device's change rid: success
+// alone says nothing about it.
+func (s *server) readBackLocked(rid string) []byte {
+	id, line := s.askLineLocked("get", map[string]any{"subtype": "get_settings"})
+	s.readBacks[id] = rid
+	return line
+}
+
+// relayAnswerLocked takes Claude's answer to one of the relay's own requests.
+// An older Claude Code answers an error, or leaves fields out: then less is
+// said, and nothing for the models when it lists none.
+func (s *server) relayAnswerLocked(id string, body json.RawMessage) {
+	rid := s.readBacks[id]
+	delete(s.readBacks, id)
+	var a struct {
+		Models []struct {
+			Value                 string   `json:"value"`
+			ResolvedModel         string   `json:"resolvedModel"`
+			DisplayName           string   `json:"displayName"`
+			SupportsEffort        bool     `json:"supportsEffort"`
+			SupportedEffortLevels []string `json:"supportedEffortLevels"`
+		} `json:"models"`
+		Applied *struct {
+			Model              string `json:"model"`
+			Effort             string `json:"effort"`
+			Ultracode          bool   `json:"ultracode"`
+			UltracodeRequested *bool  `json:"ultracodeRequested"`
+			UltracodeAvailable bool   `json:"ultracodeAvailable"`
+		} `json:"applied"`
+	}
+	// A field of another type is left at its zero; the rest is still read.
+	json.Unmarshal(body, &a)
+	switch {
+	case strings.HasPrefix(id, relayAskPrefix+"init-"):
+		var models []claudeModel
+		seen := map[string]bool{}
+		for _, m := range a.Models {
+			if !modelRe.MatchString(m.Value) || seen[m.Value] || len(models) == maxModels {
+				continue
+			}
+			seen[m.Value] = true
+			c := claudeModel{Value: m.Value, DisplayName: plainName(m.DisplayName), EffortLevels: []string{}}
+			if modelRe.MatchString(m.ResolvedModel) {
+				c.ResolvedModel = m.ResolvedModel
+			}
+			if m.SupportsEffort {
+				levels := m.SupportedEffortLevels
+				if len(levels) == 0 {
+					levels = allEfforts
+				}
+				for _, l := range levels {
+					if effortOK[l] && !slices.Contains(c.EffortLevels, l) {
+						c.EffortLevels = append(c.EffortLevels, l)
+					}
+				}
+			}
+			models = append(models, c)
+		}
+		s.info.Models = models
+		if len(models) > 0 {
+			s.emitRelayLocked(modelsEvent(models))
+		}
+	case strings.HasPrefix(id, relayAskPrefix+"get-") && a.Applied != nil:
+		got := a.Applied
+		c := claudeApplied{Ultracode: got.Ultracode, UltracodeAvailable: got.UltracodeAvailable}
+		if modelRe.MatchString(got.Model) {
+			c.Model = got.Model
+		}
+		if effortOK[got.Effort] {
+			c.Effort = got.Effort
+		}
+		// With no level picked, what is applied is the model's own default.
+		if s.meta.Effort == "" && !hasFlag(s.extra, "--effort") && c.Model != "" && c.Effort != "" {
+			if s.info.Defaults == nil || len(s.info.Defaults) >= maxModels {
+				s.info.Defaults = map[string]string{}
+			}
+			s.info.Defaults[c.Model] = c.Effort
+		}
+		c.Recommended = s.info.Defaults[c.Model]
+		// A change can turn Ultracode off by itself, as another effort does.
+		if rid != "" && got.UltracodeRequested != nil && s.meta.Ultracode != *got.UltracodeRequested {
+			s.meta.Ultracode = *got.UltracodeRequested
+			writeMeta(s.dir, s.meta)
+		}
+		s.info.Applied = &c
+		s.emitRelayLocked(appliedEvent(c, rid))
+	default:
+		return
+	}
+	b, _ := json.Marshal(s.info)
+	writeFileAtomic(filepath.Join(s.dir, infoFile), append(b, '\n'))
+}
+
+func (s *server) loadInfo() {
+	if b, err := readFileRetry(filepath.Join(s.dir, infoFile)); err == nil {
+		json.Unmarshal(b, &s.info)
+	}
+}
+
+// infoEvents are the cleaned events as they stand, for a device that attaches
+// after they were logged, or from a tail that leaves them out.
+func (s *server) infoEvents() []map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []map[string]any
+	if len(s.info.Models) > 0 {
+		out = append(out, modelsEvent(s.info.Models))
+	}
+	if s.info.Applied != nil {
+		out = append(out, appliedEvent(*s.info.Applied, ""))
+	}
+	return out
+}
+
+func plainName(v string) string {
+	r := []rune(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, v))
+	if len(r) > 64 {
+		r = r[:64]
+	}
+	return string(r)
+}
+
+// privateAnswer says that a control response carries what must stay on this
+// host: the account, or its Claude settings. However it was asked for.
+func privateAnswer(body json.RawMessage) bool {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(body, &m) != nil {
+		return false
+	}
+	for _, k := range []string{"account", "effective", "sources"} {
+		if _, has := m[k]; has {
+			return true
+		}
+	}
+	return false
+}
