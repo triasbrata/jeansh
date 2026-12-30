@@ -240,6 +240,10 @@ class _Shell
   final commands = <String>[];
   final written = <String>[];
 
+  /// What the chat asks a process of its own about itself, its models and
+  /// what it applies: not among [written], being no message of the user's.
+  final asked = <String>[];
+
   /// A channel of its own per command, as the host gives one: the chat opens
   /// a second when it picks a session up, and the first one's is over.
   final _channels = <StreamController<Uint8List>>[];
@@ -446,7 +450,13 @@ class _Shell
     _channels.add(output);
     return (
       output: output.stream,
-      write: (Uint8List data) => written.add(utf8.decode(data)),
+      write: (Uint8List data) {
+        final line = utf8.decode(data);
+        final ask =
+            line.contains('"sshbox-init-') ||
+            line.contains('"sshbox-settings-');
+        (ask ? asked : written).add(line);
+      },
       close: output.close,
     );
   }
@@ -564,6 +574,11 @@ final _menuGlyph = find
     )
     .first;
 
+/// The commands [shell] ran from the [from]th on, less the ask for the plan's
+/// usage: opening the details sends it, at most once a minute for a host.
+Iterable<String> _ranSince(_Shell shell, int from) =>
+    shell.commands.skip(from).where((c) => c != ClaudeChat.usageCommand());
+
 /// Picks the finished session [name] from the list, on a phone's drawer:
 /// it is continued in place, by a Claude of this chat's own.
 Future<void> _continue(WidgetTester tester, String name) async {
@@ -582,6 +597,10 @@ const _host = HostProfile(
 );
 
 void main() {
+  // The plan's usage is remembered for a host across chats, so what a test
+  // runs would otherwise depend on the tests before it.
+  setUp(ClaudeChat.forgetQuotas);
+
   // The tests that name no size are a narrow chat's, its sessions in a drawer:
   // the widest page without the sidebar, at the test view's density of 3.
   setUp(() {
@@ -4083,6 +4102,23 @@ void main() {
       });
     });
 
+    testWidgets('with a line under a quote, goes as typed too', (tester) async {
+      const asked = '> The label still says "blocked".\nwhy is it blocked?';
+      final (:shell, inTab: _, launched: _) = await send(tester, asked);
+      final sent = jsonDecode(shell.written.single.trim()) as Map;
+      expect(((sent['message'] as Map)['content'] as List).single, {
+        'type': 'text',
+        'text': asked,
+      });
+      // The turn over, so nothing is left spinning.
+      shell.event({'type': 'result', 'subtype': 'success'});
+      await tester.pump();
+      expect(
+        bubbleSpans(tester).map((s) => s.$1),
+        contains('why is it blocked?'),
+      );
+    });
+
     testWidgets('is drawn in its bubble as Markdown: bold, a code block with '
         'its copy button, and a link', (tester) async {
       await send(tester, typed);
@@ -7027,7 +7063,7 @@ void main() {
       expect(find.byKey(const ValueKey('detail-Model')), findsNothing);
       expect(find.text('Haiku'), findsNothing);
       await typing(tester);
-      expect(shell.commands.length, before);
+      expect(_ranSince(shell, before), isEmpty);
       expect(shell.written, isEmpty);
       expect(shell.paneTyped, isEmpty);
       expect(shell.typed, isEmpty);
@@ -7118,7 +7154,7 @@ void main() {
       final process = shell.commands.length;
       await pick(tester, 'haiku');
       // No restart: the same process was written to.
-      expect(shell.commands.length, process);
+      expect(_ranSince(shell, process), isEmpty);
       final sent = jsonDecode(shell.written.last.trim()) as Map;
       expect(sent['type'], 'control_request');
       expect(sent['request'], {'subtype': 'set_model', 'model': 'haiku'});
@@ -7401,7 +7437,7 @@ void main() {
       final process = shell.commands.length;
       await pickEffort(tester, 'high');
       // No restart: the same process was written to.
-      expect(shell.commands.length, process);
+      expect(_ranSince(shell, process), isEmpty);
       var sent = jsonDecode(shell.written.last.trim()) as Map;
       expect(sent['type'], 'control_request');
       expect(sent['request'], {
@@ -7514,7 +7550,7 @@ void main() {
       expect(find.text(ClaudeChat.effortReadOnlyHint), findsOneWidget);
       expect(find.byKey(const ValueKey('detail-Effort')), findsNothing);
       await typing(tester);
-      expect(shell.commands.length, before);
+      expect(_ranSince(shell, before), isEmpty);
       expect(shell.written, isEmpty);
       expect(shell.paneTyped, isEmpty);
       expect(shell.typed, isEmpty);
@@ -9782,17 +9818,16 @@ void main() {
       final shell = await own(tester);
       init(shell);
       await tester.pump();
-      // Nothing is asked of the process for a chip nobody has looked into.
-      expect(shell.written, isEmpty);
+      // Asked as the process started, and answered with what applies.
+      final ask = (jsonDecode(shell.asked.last.trim()) as Map)
+          .cast<String, Object?>();
       expect(find.text('med'), findsNothing);
-      // Asked when the details open, and answered with what applies.
       await tester.tap(find.byKey(const ValueKey('info-chip')));
       await tester.pump();
       await _frames(tester);
-      final ask = lastRequest(shell);
       expect((ask['request'] as Map)['subtype'], 'get_settings');
       expect(
-        shell.written.where((l) => l.contains('get_settings')),
+        shell.asked.where((l) => l.contains('get_settings')),
         hasLength(1),
       );
       shell.event({

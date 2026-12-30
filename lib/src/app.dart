@@ -1620,7 +1620,9 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     final project = _home.projects
         .where((p) => p.id == choice.projectId)
         .firstOrNull;
-    if (project == null) return _newLooseTerminal(window, host);
+    if (project == null) {
+      return _newLooseTerminal(window, host, run: choice.command);
+    }
     _home.showProject(project.id);
     final context = window.navigator.currentContext;
     if (context == null || !context.mounted) return;
@@ -1633,7 +1635,11 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       );
       return;
     }
-    final session = await _home.newProjectTerminal(context, project);
+    final session = await _home.newProjectTerminal(
+      context,
+      project,
+      run: choice.command,
+    );
     if (session != null) await _openLooseTerminal(window, host, session);
   }
 
@@ -1650,8 +1656,12 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   }
 
   /// A terminal of no project: a tmux session in the host's home, and a tab
-  /// on it.
-  Future<void> _newLooseTerminal(AppWindow window, HostProfile host) async {
+  /// on it, running [run] where one is given.
+  Future<void> _newLooseTerminal(
+    AppWindow window,
+    HostProfile host, {
+    String run = '',
+  }) async {
     final context = window.navigator.currentContext;
     if (context == null || !context.mounted) return;
     if (!await _home.ensureConnected(context)) return;
@@ -1661,7 +1671,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       return;
     }
     if (!context.mounted) return;
-    final terminal = await _home.newLooseTerminal(context);
+    final terminal = await _home.newLooseTerminal(context, run: run);
     if (terminal != null) {
       await _openLooseTerminal(window, host, terminal.session);
     }

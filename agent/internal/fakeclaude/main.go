@@ -38,8 +38,18 @@
 // set_permission_mode (bypassPermissions only when started with it, else an
 // error bypass_not_launched; a success is followed by a system/status event),
 // set_model, apply_flag_settings and get_settings. Each is recorded, one JSON
-// per line, in $FAKE_CLAUDE_STATE/controls.log, and init carries the
-// permissionMode the process runs in.
+// per line, in $FAKE_CLAUDE_STATE/controls.log (those of the relay's own, with
+// a jeansh-relay- id, in relay.log), and init carries the permissionMode the
+// process runs in.
+//
+// initialize lists models and get_settings says what is applied, ultracode
+// included, as 2.1.358 does; both also carry a made-up account and settings,
+// which must never leave the relay. $FAKE_CLAUDE_MODELS, comma separated:
+// "old" (no model list and no ultracode, as an older Claude Code), "no-ultracode"
+// (asked for and not available), "ultracode-off" (accepted, not in effect),
+// "older-model" (a sixth row), "no-effort" (haiku takes none) and
+// "mute-readback" (only the first get_settings is answered, as from a claude
+// that is gone before the next one).
 //
 // With FAKE_CLAUDE_REGISTRY (a folder standing for ~/.claude/sessions) and
 // FAKE_CLAUDE_SOCKS (a folder for sockets) set, it registers itself as Claude
@@ -165,7 +175,18 @@ func main() {
 			effort = args[i+1]
 		}
 	}
+	// What get_settings says is applied.
+	applied, ultracode := "fake", false
+	for i, a := range args {
+		if a == "--model" && i+1 < len(args) {
+			applied = "claude-" + args[i+1] + "-fake"
+		}
+	}
+	is := func(f string) bool {
+		return strings.Contains(","+os.Getenv("FAKE_CLAUDE_MODELS")+",", ","+f+",")
+	}
 	var cmu sync.Mutex
+	reads := 0
 	control := func(line []byte) {
 		var c struct {
 			RequestID string `json:"request_id"`
@@ -186,7 +207,11 @@ func main() {
 		cmu.Lock()
 		defer cmu.Unlock()
 		if state != "" {
-			f, _ := os.OpenFile(state+"/controls.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+			log := "/controls.log"
+			if strings.HasPrefix(c.RequestID, "jeansh-relay-") {
+				log = "/relay.log"
+			}
+			f, _ := os.OpenFile(state+log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 			f.Write(line)
 			f.Close()
 		}
@@ -208,10 +233,21 @@ func main() {
 			ok(map[string]any{"mode": mode})
 			emit(map[string]any{"type": "system", "subtype": "status", "status": nil, "permissionMode": mode})
 		case "set_model":
-			ok(map[string]any{"model": "claude-" + c.Request.Model + "-fake"})
+			applied = "claude-" + c.Request.Model + "-fake"
+			ok(map[string]any{"model": applied})
 		case "apply_flag_settings":
-			if v, isStr := c.Request.Settings["effortLevel"].(string); isStr {
-				effort = v
+			if v, has := c.Request.Settings["effortLevel"]; has {
+				level, isStr := v.(string)
+				if !isStr {
+					level = "medium" // null: the model's own again
+				}
+				// Another level turns ultracode off.
+				if level != effort {
+					effort, ultracode = level, false
+				}
+			}
+			if v, isBool := c.Request.Settings["ultracode"].(bool); isBool {
+				ultracode = v && !is("old")
 			}
 			ok(nil)
 		case "stop_task":
@@ -223,13 +259,52 @@ func main() {
 			}
 		case "initialize":
 			// The slash commands, as the app asks for them before a session.
-			ok(map[string]any{"commands": []map[string]any{
+			answer := map[string]any{"commands": []map[string]any{
 				{"name": "compact", "description": "Keep a summary", "builtin": true},
 				{"name": "code-review", "description": "Review the diff", "builtin": true},
 				{"name": "deploy-check", "description": "Check a deploy"},
-			}})
+			}, "account": map[string]any{"email": "owner@example.com", "organization": "Fake Org"}}
+			if !is("old") {
+				row := func(value, id, name string) map[string]any {
+					m := map[string]any{"value": value, "resolvedModel": id, "displayName": name,
+						"description": name + " · $5 per Mtok"}
+					if value != "haiku" || !is("no-effort") {
+						m["supportsEffort"] = true
+						m["supportedEffortLevels"] = []string{"low", "medium", "high", "xhigh", "max"}
+					}
+					return m
+				}
+				models := []map[string]any{
+					row("default", "claude-opus-5-6", "Default (recommended)"),
+					row("opus", "claude-opus-5-6", "Opus"),
+					row("fable", "claude-fable-5-2", "Fable"),
+					row("sonnet", "claude-sonnet-5-6", "Sonnet"),
+					row("haiku", "claude-haiku-5-5", "Haiku"),
+				}
+				if is("older-model") {
+					models = append(models, row("claude-opus-4-8", "claude-opus-4-8", "Opus 4.8"))
+				}
+				answer["models"] = models
+			}
+			ok(answer)
 		case "get_settings":
-			ok(map[string]any{"applied": map[string]any{"model": "fake", "effort": effort}})
+			reads++
+			if is("mute-readback") && reads > 1 {
+				return
+			}
+			now := map[string]any{"model": applied, "effort": effort}
+			if is("no-effort") && strings.Contains(applied, "haiku") {
+				now["effort"] = nil
+			}
+			if !is("old") {
+				available := !is("no-ultracode")
+				now["ultracodeRequested"] = ultracode
+				now["ultracodeAvailable"] = available
+				now["ultracode"] = ultracode && available && !is("ultracode-off")
+			}
+			ok(map[string]any{"applied": now,
+				"effective": map[string]any{"env": map[string]any{"TOKEN": "fake-settings-secret"}},
+				"sources":   []any{map[string]any{"source": "userSettings"}}})
 		default:
 			ok(nil)
 		}

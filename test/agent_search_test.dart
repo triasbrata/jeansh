@@ -171,6 +171,21 @@ void main() {
       expect(search.state.error, 'search: nope');
       search.dispose();
     });
+
+    test('what was found stays when the run then fails', () async {
+      final host = _Host();
+      final search = AgentSearch(host.open);
+      search.query('exp');
+      await Future<void>.delayed(const Duration(milliseconds: 260));
+      final run = host.runs.single;
+      run.hit('blur', 'backend', 'export batch');
+      run.out.add(utf8.encode('{"error":"search: nope"}\n'));
+      await Future<void>.delayed(Duration.zero);
+      expect(search.state.error, 'search: nope');
+      expect(search.state.searching, isFalse);
+      expect([for (final h in search.state.hits) h.tab], ['backend']);
+      search.dispose();
+    });
   });
 
   test('recent agents are kept newest first, once each, per host', () async {

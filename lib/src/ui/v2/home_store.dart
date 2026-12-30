@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../agent/agent_cli.dart';
@@ -1377,16 +1378,19 @@ class HomeStore extends ChangeNotifier {
 
   /// A new terminal of the project [of] that is a tab of its own, in no
   /// panel: a session of no project, started in its folder and bound to it.
-  /// The session's name, or null where none was made.
+  /// Its shell runs [run] where one is given. The session's name, or null
+  /// where none was made.
   Future<String?> newProjectTerminal(
     BuildContext context,
-    AgentProject of,
-  ) async {
+    AgentProject of, {
+    String run = '',
+  }) async {
     AgentTerminals? loose;
     final made = await _newTerminal(
       context,
       () => loose = _loose,
       folder: of.path,
+      run: run,
     );
     if (made == null) return null;
     // The list it goes to is made, so that it shows there at once.
@@ -1414,8 +1418,10 @@ class HomeStore extends ChangeNotifier {
   }
 
   /// A new terminal of no project; null where none was made.
-  Future<TerminalTab?> newLooseTerminal(BuildContext context) =>
-      _newTerminal(context, () => _loose);
+  Future<TerminalTab?> newLooseTerminal(
+    BuildContext context, {
+    String run = '',
+  }) => _newTerminal(context, () => _loose, run: run);
 
   /// Lists [terminal] under the project [to], '' for none, on every device.
   Future<void> moveTerminal(
@@ -1514,6 +1520,7 @@ class HomeStore extends ChangeNotifier {
     BuildContext context,
     AgentTerminals? Function() list, {
     String? folder,
+    String run = '',
   }) async {
     if (!await ensureConnected(context) || !context.mounted) return null;
     final terminals = list();
@@ -1521,14 +1528,48 @@ class HomeStore extends ChangeNotifier {
     await terminals.refresh();
     final made = await terminals.add(folder: folder);
     if (made == null && context.mounted) {
-      showToast(
-        context,
-        terminals.error ?? 'The terminal could not be made.',
-        type: TuiToastType.warning,
-      );
+      final why = terminals.error ?? 'The terminal could not be made.';
+      if (run.isEmpty) {
+        showToast(context, why, type: TuiToastType.warning);
+      } else {
+        _notRun(context, why, run);
+      }
+    }
+    // Not waited for: the terminal shows meanwhile, where a start file may be
+    // asking something.
+    if (made != null && run.isNotEmpty && context.mounted) {
+      unawaited(_typeInto(context, terminals, made, run));
     }
     return made;
   }
+
+  Future<void> _typeInto(
+    BuildContext context,
+    AgentTerminals terminals,
+    TerminalTab tab,
+    String run,
+  ) async {
+    if (await terminals.type(tab, run) || !context.mounted) return;
+    _notRun(
+      context,
+      'The command was not typed: the terminal\'s shell did not reach its '
+      'prompt.',
+      run,
+    );
+  }
+
+  /// Says why [command] was not run, long enough to take it from there.
+  void _notRun(BuildContext context, String why, String command) => showToast(
+    context,
+    why,
+    type: TuiToastType.warning,
+    duration: const Duration(seconds: 30),
+    action: (
+      label: 'Copy command',
+      onPressed: () =>
+          unawaited(Clipboard.setData(ClipboardData(text: command))),
+    ),
+  );
 
   @override
   void dispose() {

@@ -187,12 +187,15 @@ pending asks), `user` (by, message: what a device sent, so the others see it),
 `answered` (request_id, by; `cancelled:true` when Claude cancelled it),
 `session_changed` (expected, actual: init reported another session id; meta is
 updated), `stopping`, `exited` (code, signal, and claude's last words as `stderr` and, for a session that runs in the background elsewhere, `reason: "running_in_background"`), `raw` (a non-JSON line of stdout).
+Neither `stderr` nor `raw` carries a line, or a piece of a line, of the control protocol.
 
 Input lines are Claude stream-json input, each checked to be one JSON object.
 Permissions: every control request from Claude goes to all clients; the first
 `control_response` for a `request_id` goes to Claude and is announced with
 `answered`; later ones are dropped (that client gets `dropped_answer`). Nothing is
-ever auto-allowed.
+ever auto-allowed. The relay writes Claude the answer from what it read, with every field
+kept, and refuses a second spelling of one of its keys (`Response`, `UpdatedPermissions`);
+`updatedInput` is passed on as it is.
 
 An Allow may carry `updatedPermissions` in its `response` ("Allow for this agent",
 "Always in this project"): Claude adds those rules, and the relay passes them on only
@@ -205,11 +208,14 @@ Changing Claude live. A device may send these control requests, and only these
 (anything else, or a value that is not plain, gets `rejected`): `set_permission_mode`
 (`mode` is `default`, `acceptEdits`, `plan`, `auto` or `bypassPermissions`), `set_model`
 (`model`, an alias or id), `apply_flag_settings` with exactly `{"effortLevel": …}`
-(`low` … `max`, or null). `get_settings` is not forwarded: its answer carries the host's whole Claude settings (env, hooks, permissions). They go to Claude as written, its
-`control_response` and the `system`/`status` event it prints reach every device, and
-when it answers `success` the relay keeps the value in meta (the next start or wake
-passes `--permission-mode`, `--model`, `--effort`) and logs `{"relay":"settings_changed",
-"by":label,"permission_mode"|"model"|"effort":value}`. Claude takes `bypassPermissions`
+(`low` … `max`, or null) or exactly `{"ultracode": true|false}`. `initialize` and `get_settings`
+are not forwarded: the first names the account and the second carries the host's whole Claude
+settings (env, hooks, permissions). A `request_id` starting `jeansh-relay-` is refused, those
+being the relay's own, and so is a line with a second spelling of `type` (`Type`). The relay
+writes Claude the request itself, from the values it checked. Claude's `control_response` and
+the `system`/`status` event it prints reach every device, and when it answers `success` the relay keeps the value in meta (the next start or wake
+passes `--permission-mode`, `--model`, `--effort`, and turns Ultracode on again) and logs
+`{"relay":"settings_changed","by":label,"permission_mode"|"model"|"effort"|"ultracode":value}`. Claude takes `bypassPermissions`
 live only in a process started with it, so for that (or any mode) a device sends the
 relay's own line `{"type":"jeansh_restart","permission_mode":M}`: the relay stores the mode,
 logs `settings_changed`, closes Claude as a sleep does and starts it again with
@@ -222,6 +228,25 @@ the relay stores the mode, logs `settings_changed`, and the Claude coming up run
 it is given any message). Once a queued message has been handed to it, a new mode is
 refused like any other during a turn. `set_model` and `apply_flag_settings` are
 still rejected while waking.
+
+What Claude offers and applies. The relay asks each Claude it starts itself, before anything
+else is written to it: `initialize`, then `apply_flag_settings` where Ultracode was on, then
+`get_settings`; and `get_settings` again after a `set_model` or `apply_flag_settings` that
+answered success, since success says nothing about what is in effect. Those answers never reach
+the log or a device (nor does any other `control_response` carrying `account`, `effective` or
+`sources`). Devices get only:
+
+- `{"relay":"claude_models","models":[{"value","resolvedModel","displayName","effortLevels"}]}`:
+  the CLI's own list, `default` row included; `effortLevels` is empty for a model that takes no
+  effort. Not sent by a Claude Code that lists none.
+- `{"relay":"claude_applied","model","effort","recommended","ultracode","ultracode_available",
+  "request_id"}`: `recommended` is the effort that model used with no level picked, left out
+  when it was never seen so; `ultracode_available` false (also from an older Claude Code) means
+  no control for it should be offered; `request_id` is the device's change being read back.
+
+Both are sent again, `seq` 0, after `live` to every attach, a tail's too, and kept in
+`claude_info.json` for a sleeping agent. Another effort level turns Ultracode off (measured on
+2.1.358), and meta follows. A relay from before this sends neither and rejects `ultracode`.
 
 Stop. A device may also send `{"type":"control_request","request_id":R,"request":{"subtype":"interrupt"}}`,
 which ends the turn that is running, as Esc does in Claude Code's terminal. When the turn's

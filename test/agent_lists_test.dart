@@ -28,6 +28,7 @@ import 'package:sshbox/src/ui/agent/peer_view.dart';
 import 'package:sshbox/src/ui/agent/permission_card.dart';
 import 'package:sshbox/src/ui/agent/sub_agent_view.dart';
 import 'package:sshbox/src/ui/agent_card.dart';
+import 'package:sshbox/src/ui/chat_page.dart' show markdownRunLimit;
 import 'package:sshbox/src/ui/git_diff_page.dart';
 import 'package:sshbox/src/ui/settings_page.dart' show copyOnSelect;
 import 'package:sshbox/src/ui/toast.dart';
@@ -639,7 +640,24 @@ void main() {
     ) async {
       final h = _Harness();
       await _pumpCard(tester, h);
-      h.wire.say('See src/auth.go:42 now.\n${'more words here. ' * 1500}');
+      h.wire.say('See src/auth.go:42 now.\n${'more words here. ' * 3000}');
+      await _frames(tester);
+      expect(
+        find.textContaining('See src/auth.go:42 now.', skipOffstage: false),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining(fileLinkScheme, skipOffstage: false),
+        findsNothing,
+      );
+      await _end(tester);
+    });
+
+    testWidgets('an answer with a long run with no space is plain text too, '
+        'its paths as written', (tester) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      h.wire.say('See src/auth.go:42 now.\n${'a' * (markdownRunLimit + 1)}');
       await _frames(tester);
       expect(
         find.textContaining('See src/auth.go:42 now.', skipOffstage: false),

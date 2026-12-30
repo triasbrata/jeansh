@@ -608,12 +608,25 @@ func TestReloadWaitsForAJob(t *testing.T) {
 	r.install("1.0.0")
 	r.start("w", "t")
 	a := r.attach("A")
-	a.user("JOB 2500 slow")
+	// It runs until stopped: the first build of 2.0.0 alone can take longer
+	// than a job of a few seconds on a busy host.
+	a.user("JOB 60000 slow")
 	a.mustWait("turn over", isType("result"))
+	j := r.theJob("w", "t")
+	r.start("w", "clock")
 	r.install("2.0.0")
+	// An agent with no job takes the newer helper: the file is there to be
+	// seen. Five more looks of the one with the job follow.
+	waitFor(t, "the newer helper, with no job", 30*time.Second, func() bool {
+		m, err := readMetaFor(r, "w", "clock")
+		return err == nil && m.HelperVersion == "2.0.0"
+	})
 	time.Sleep(time.Second)
 	if v := r.meta().HelperVersion; v != "1.0.0" {
 		t.Fatalf("reloaded with a job running: %s", v)
+	}
+	if out, code := r.run(nil, "jobs", "stop", "--ws", "w", "--tab", "t", "--id", j.ID); code != 0 {
+		t.Fatalf("stop: %d %s", code, out)
 	}
 	waitFor(t, "the newer helper", 30*time.Second, func() bool { return r.meta().HelperVersion == "2.0.0" })
 }
