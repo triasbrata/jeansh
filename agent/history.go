@@ -383,6 +383,10 @@ func kickIndex(session string) {
 		if _, f, err := updateIndex(session, false); err == nil && f != nil {
 			f.Close()
 		}
+		// The words follow too, once a search has made their index.
+		if _, err := os.Stat(searchPath()); err == nil {
+			startIndexer()
+		}
 	}()
 }
 

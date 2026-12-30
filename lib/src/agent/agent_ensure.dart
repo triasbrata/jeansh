@@ -481,7 +481,7 @@ Future<bool?> askAgentInstall(
       '• Download: ${target.asset}, '
       '${size == null ? 'a few MB' : formatBytes(size)}, from '
       'github.com/triasbrata/sshbox/releases, checked against its SHA-256.\n'
-      '${windowsDir != null ? '• Where: $windowsDir, with its state and workspaces beside it.\n' : '• Where: ~/.local/share/jeansh/ in your home folder, only you can run it. No sudo.\n• It stores agent state in ~/.local/state/jeansh/agents and workspaces in ~/.local/share/jeansh/workspaces.\n'}'
+      '${windowsDir != null ? '• Where: $windowsDir, with its state, workspaces and a search index of your conversations beside it.\n' : '• Where: ~/.local/share/jeansh/ in your home folder, only you can run it. No sudo.\n• It stores agent state in ~/.local/state/jeansh/agents and workspaces in ~/.local/share/jeansh/workspaces. The first search makes an index of your conversations in ~/.local/state/jeansh/search.\n'}'
       '• Newer versions install themselves later, with a notice.\n'
       '${local ? '• To remove it, delete that folder; nothing else is touched.' : '• You can remove it from this host\'s settings.'}',
       style: Theme.of(ctx).textTheme.bodyMedium,

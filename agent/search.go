@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -50,8 +51,8 @@ type searchHit struct {
 }
 
 // cmdSearch: search [--ws W] [--limit N] [--] <query>. Prints one JSON line per
-// hit, newest first, then {"done":true,"scanned":n,"truncated":bool}. It only
-// ever reads: workspace files and Claude's transcripts.
+// hit, newest first, then {"done":true,"scanned":n,"indexed":n,"truncated":bool}.
+// What the index has is asked of it, the rest is read from the transcripts.
 func cmdSearch(args []string) int {
 	fs := newFlags("search")
 	wsFilter := fs.String("ws", "", "")
@@ -65,12 +66,9 @@ func cmdSearch(args []string) int {
 	if *limit < 1 || *limit > 1000 {
 		return fail(exitUsage, "search: --limit must be 1..1000")
 	}
-	words := strings.Fields(strings.Join(fs.Args(), " "))
+	words := strings.Fields(foldString(strings.Join(fs.Args(), " ")))
 	if len(words) == 0 {
 		return fail(exitUsage, "search: a query is required")
-	}
-	for i := range words {
-		words[i] = foldString(words[i])
 	}
 
 	tabs := searchTabs(*wsFilter)
@@ -84,27 +82,35 @@ func cmdSearch(args []string) int {
 			col.add(h)
 		}
 	}
-	jobs := make(chan searchTab)
+	byPath := transcripts(tabs)
+	from := searchIndex(byPath, words, col)
+	var indexed int
+	behind := false
+	jobs := make(chan string)
 	var wg sync.WaitGroup
 	for i := 0; i < runtime.NumCPU() && i < 8; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for t := range jobs {
-				p := findTranscript(t)
-				if p == "" {
-					continue
-				}
-				if scanTranscript(p, t, words, col) {
-					smu.Lock()
-					scanned++
-					smu.Unlock()
+			for p := range jobs {
+				for _, t := range byPath[p] {
+					if scanTranscript(p, from[p], t, words, col) {
+						smu.Lock()
+						scanned++
+						smu.Unlock()
+					}
 				}
 			}
 		}()
 	}
-	for _, t := range tabs {
-		jobs <- t
+	for p, ts := range byPath {
+		if st, err := os.Stat(p); err == nil && from[p] < st.Size() {
+			behind = true
+		}
+		if from[p] > 0 {
+			indexed += len(ts)
+		}
+		jobs <- p
 	}
 	close(jobs)
 	wg.Wait()
@@ -115,8 +121,11 @@ func cmdSearch(args []string) int {
 	for _, h := range hits {
 		enc.Encode(h)
 	}
-	enc.Encode(map[string]any{"done": true, "scanned": scanned, "truncated": truncated})
+	enc.Encode(map[string]any{"done": true, "scanned": scanned, "indexed": indexed, "truncated": truncated})
 	w.Flush()
+	if behind {
+		startIndexer() // for the next search; this one has read what it missed
+	}
 	return 0
 }
 
@@ -199,11 +208,53 @@ func findTranscript(t searchTab) string {
 	return ""
 }
 
+// transcripts is the tabs by the transcript each one's conversation is in; a
+// tab with none is left out.
+func transcripts(tabs []searchTab) map[string][]searchTab {
+	out := map[string][]searchTab{}
+	for _, t := range tabs {
+		if p := findTranscript(t); p != "" {
+			out[p] = append(out[p], t)
+		}
+	}
+	return out
+}
+
 // ---- matching ---------------------------------------------------------------
 
-func foldRune(r rune) rune { return unicode.ToLower(r) }
+// unaccented is the plain letter of an accented Latin one.
+var unaccented = func() map[rune]rune {
+	m := map[rune]rune{}
+	for _, s := range []string{"aàáâãäåāăą", "cçćĉċč", "dď", "eèéêëēĕėęě", "gĝğġģ", "hĥ", "iìíîïĩīĭį", "jĵ", "kķ",
+		"lĺļľ", "nñńņň", "oòóôõöōŏő", "rŕŗř", "sśŝşš", "tţť", "uùúûüũūŭůűų", "wŵ", "yýÿŷ", "zźżž"} {
+		rs := []rune(s)
+		for _, r := range rs[1:] {
+			m[r] = rs[0]
+		}
+	}
+	return m
+}()
 
-func foldString(s string) string { return strings.Map(foldRune, s) }
+// foldRune is r as a search compares it: in lower case, without its accent.
+func foldRune(r rune) rune {
+	r = unicode.ToLower(r)
+	if b, ok := unaccented[r]; ok {
+		return b
+	}
+	return r
+}
+
+// accentMark: an accent written as a character of its own, after its letter.
+func accentMark(r rune) bool { return r >= 0x300 && r <= 0x36f }
+
+func foldString(s string) string {
+	return strings.Map(func(r rune) rune {
+		if accentMark(r) {
+			return -1
+		}
+		return foldRune(r)
+	}, s)
+}
 
 func foldRunes(rs []rune) []rune {
 	f := make([]rune, len(rs))
@@ -213,11 +264,12 @@ func foldRunes(rs []rune) []rune {
 	return f
 }
 
-// metaHit: every word occurs in the names, model or folder of the tab.
+// metaHit: every word begins something in the names, model or folder of the tab.
 func metaHit(t searchTab, words []string) (searchHit, bool) {
-	hay := foldString(strings.Join([]string{t.wsName, t.pName, t.tabName, t.model, t.pPath}, "\n"))
+	hay := []rune(strings.Join([]string{t.wsName, t.pName, t.tabName, t.model, t.pPath}, "\n"))
+	folded := foldRunes(hay)
 	for _, w := range words {
-		if !strings.Contains(hay, w) {
+		if i, _ := findWord(hay, folded, []rune(w), 0); i < 0 {
 			return searchHit{}, false
 		}
 	}
@@ -259,24 +311,47 @@ func collapse(rs []rune) []rune {
 	return out
 }
 
-// runeIndex finds needle (already folded) in the folded hay, from 'from'.
-func runeIndex(hay, needle []rune, from int) int {
-	if len(needle) == 0 {
-		return -1
+// wordRune: a character of a word, as the index splits text into words.
+func wordRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r) || unicode.Is(unicode.Co, r)
+}
+
+// wordStart: a word, or a part of a camelCase one, begins at rs[i].
+func wordStart(rs []rune, i int) bool {
+	if i == 0 || !wordRune(rs[i-1]) {
+		return true
 	}
-	for i := from; i+len(needle) <= len(hay); i++ {
-		if hay[i] != needle[0] {
+	// paneView at V, XMLParser at P
+	return unicode.IsUpper(rs[i]) && (!unicode.IsUpper(rs[i-1]) || i+1 < len(rs) && unicode.IsLower(rs[i+1]))
+}
+
+// findWord finds the first place from 'from' where needle (already folded)
+// begins a word of rs, whose folded form is folded: [start,end), or -1. A
+// needle that begins with no letter or digit is found anywhere.
+func findWord(rs, folded, needle []rune, from int) (int, int) {
+	anywhere := !wordRune(needle[0])
+	for i := from; i < len(folded); i++ {
+		if folded[i] != needle[0] || !anywhere && !wordStart(rs, i) {
 			continue
 		}
-		j := 1
-		for j < len(needle) && hay[i+j] == needle[j] {
+		j, k := 1, i+1
+		for ; j < len(needle) && k < len(folded); k++ {
+			if accentMark(folded[k]) {
+				continue
+			}
+			if folded[k] != needle[j] {
+				break
+			}
 			j++
 		}
 		if j == len(needle) {
-			return i
+			for k < len(folded) && accentMark(folded[k]) {
+				k++
+			}
+			return i, k
 		}
 	}
-	return -1
+	return -1, -1
 }
 
 // matchRanges returns every occurrence of every word inside rs[lo:hi], as
@@ -294,12 +369,12 @@ func matchRanges(rs, folded []rune, words []string, lo, hi int) [][2]int {
 	for _, w := range words {
 		wr := []rune(w)
 		for from := lo; len(out) < searchMaxMatches; {
-			i := runeIndex(folded[:hi], wr, from)
+			i, j := findWord(rs[:hi], folded[:hi], wr, from)
 			if i < 0 {
 				break
 			}
-			out = append(out, [2]int{units(i), units(i + len(wr))})
-			from = i + len(wr)
+			out = append(out, [2]int{units(i), units(j)})
+			from = j
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i][0] < out[j][0] })
@@ -315,20 +390,31 @@ type tline struct {
 	IsMeta           bool   `json:"isMeta"`
 	IsSidechain      bool   `json:"isSidechain"`
 	IsCompactSummary bool   `json:"isCompactSummary"`
-	Message          struct {
+	IsAPIError       bool   `json:"isApiErrorMessage"`
+	Origin           struct {
+		Kind string `json:"kind"`
+	} `json:"origin"`
+	Message struct {
 		Role    string          `json:"role"`
+		Model   string          `json:"model"`
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
 }
 
-// injected prefixes of "user" text that the user did not type
-var injected = []string{"<command-name>", "<command-message>", "<command-args>", "<local-command-",
-	"<system-reminder>", "<user-prompt-submit-hook>",
-	// The app's message for a sub-agent (lib/src/agent/sub_message.dart).
-	"<jeansh-to-sub-agent ", "Caveat: The messages below were generated by the user while running local commands"}
+// What Claude Code and the app write as a user's text. Their tags all have a -
+// or a _ in the name (<task-notification>, <bash-stdout>,
+// <jeansh-to-sub-agent …>); the HTML somebody pasted does not.
+var (
+	injectedTag = regexp.MustCompile(`^<[a-z]+([-_][a-z]+)+[\s/>]`)
+	injected    = []string{"Caveat: The messages below were generated by the user while running local commands",
+		"[Request interrupted by user", "Another Claude session sent a message:\n<"}
+)
 
 func isInjected(s string) bool {
 	s = strings.TrimLeft(s, " \t\r\n")
+	if injectedTag.MatchString(s) {
+		return true
+	}
 	for _, p := range injected {
 		if strings.HasPrefix(s, p) {
 			return true
@@ -340,10 +426,14 @@ func isInjected(s string) bool {
 // messageText is the conversation text of a line: a user's own words or an
 // assistant's text blocks, never tool results, tool calls or thinking.
 func messageText(l *tline) (string, bool) {
-	if l.IsMeta || l.IsSidechain || l.IsCompactSummary {
+	// Claude Code's own "answers", as for a failed request, are not the agent's.
+	if l.IsMeta || l.IsSidechain || l.IsCompactSummary || l.IsAPIError || l.Message.Model == "<synthetic>" {
 		return "", false
 	}
 	if l.Type != "user" && l.Type != "assistant" {
+		return "", false
+	}
+	if k := l.Origin.Kind; l.Type == "user" && k != "" && k != "human" {
 		return "", false
 	}
 	c := bytes.TrimSpace(l.Message.Content)
@@ -405,6 +495,13 @@ func makePrefilter(words []string) func([]byte) bool {
 	lo := []byte(pick)
 	up := bytes.ToUpper(lo)
 	return func(line []byte) bool {
+		// The first bytes of an accented letter or an accent: "cafe" is in
+		// "Café" without being in its bytes.
+		for _, c := range []byte{0xc3, 0xc4, 0xc5, 0xcc} {
+			if bytes.IndexByte(line, c) >= 0 {
+				return true
+			}
+		}
 		for i := 0; i+len(lo) <= len(line); {
 			j := indexByte2(line[i:], lo[0], up[0])
 			if j < 0 {
@@ -446,13 +543,17 @@ var (
 	typeAssistant = []byte(`"type":"assistant"`)
 )
 
-// scanTranscript streams one transcript and adds its hits; false if unreadable.
-func scanTranscript(path string, t searchTab, words []string, col *collector) bool {
+// scanTranscript streams one transcript from byte 'from', a line's start, and
+// adds its hits; false if unreadable.
+func scanTranscript(path string, from int64, t searchTab, words []string, col *collector) bool {
 	f, err := os.Open(path)
 	if err != nil {
 		return false
 	}
 	defer f.Close()
+	if _, err := f.Seek(from, io.SeekStart); err != nil {
+		return false
+	}
 	pre := makePrefilter(words)
 	br := bufio.NewReaderSize(f, 1<<20)
 	var acc []byte
@@ -472,25 +573,27 @@ func scanTranscript(path string, t searchTab, words []string, col *collector) bo
 				line = nil
 			}
 		}
-		if len(line) > 0 && pre(line) &&
-			(bytes.Contains(line, typeUser) || bytes.Contains(line, typeAssistant)) {
+		if len(line) > 0 && pre(line) {
 			searchLine(line, t, words, col)
 		}
 		if err != nil {
-			if err != io.EOF {
-				return true
-			}
 			return true
 		}
 	}
 }
 
-func searchLine(line []byte, t searchTab, words []string, col *collector) {
-	var l tline
-	if json.Unmarshal(line, &l) != nil {
-		return
+// saidLine is a transcript line that holds something said, and what it says.
+func saidLine(line []byte) (l tline, text string, ok bool) {
+	if len(line) > searchMaxLine || !(bytes.Contains(line, typeUser) || bytes.Contains(line, typeAssistant)) ||
+		json.Unmarshal(line, &l) != nil {
+		return l, "", false
 	}
-	text, ok := messageText(&l)
+	text, ok = messageText(&l)
+	return l, text, ok
+}
+
+func searchLine(line []byte, t searchTab, words []string, col *collector) {
+	l, text, ok := saidLine(line)
 	if !ok {
 		return
 	}
@@ -498,7 +601,7 @@ func searchLine(line []byte, t searchTab, words []string, col *collector) {
 	folded := foldRunes(rs)
 	first := -1
 	for i, w := range words {
-		p := runeIndex(folded, []rune(w), 0)
+		p, _ := findWord(rs, folded, []rune(w), 0)
 		if p < 0 {
 			return
 		}
@@ -533,12 +636,14 @@ type collector struct {
 	limit     int
 	hits      []searchHit
 	truncated bool
+	added     int // hits ever added
 }
 
 func (c *collector) add(h searchHit) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.hits = append(c.hits, h)
+	c.added++
 	if len(c.hits) >= 4*c.limit+16 {
 		c.trimLocked()
 	}

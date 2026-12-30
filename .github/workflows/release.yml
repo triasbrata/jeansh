@@ -405,7 +405,7 @@ jobs:
           ref: ${{ inputs.tag }}
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.24'
+          go-version: '1.26'
           cache-dependency-path: agent/go.mod
       - name: Build and attach jeansh-agent
         env:

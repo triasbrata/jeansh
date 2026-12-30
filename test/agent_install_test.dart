@@ -696,6 +696,8 @@ void main() {
         await installer(remote).install(target);
         Directory('$home/.local/state/jeansh/agents/w1/t1')
             .createSync(recursive: true);
+        File('$home/.local/state/jeansh/search/words.db')
+            .createSync(recursive: true);
         Directory('$home/.local/share/jeansh/workspaces').createSync();
         File('$home/.local/share/jeansh/workspaces/a.json')
             .writeAsStringSync('{}');
@@ -708,6 +710,11 @@ void main() {
         expect(File(binary()).existsSync(), isFalse);
         expect(
           Directory('$home/.local/state/jeansh/agents').existsSync(),
+          isFalse,
+        );
+        // The words of the conversations go with it.
+        expect(
+          Directory('$home/.local/state/jeansh/search').existsSync(),
           isFalse,
         );
         expect(

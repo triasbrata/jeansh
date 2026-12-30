@@ -32,6 +32,8 @@ func TestMain(m *testing.M) {
 	// this a tmux run by a test would be the runner's own server (#1156).
 	os.Unsetenv("TMUX")
 	os.Unsetenv("TMUX_PANE")
+	// No search or relay of a test starts an indexer behind its back.
+	os.Setenv("JEANSH_AGENT_INDEXER", "off")
 	os.Setenv("TMUX_TMPDIR", tmp)
 	agentBin = filepath.Join(tmp, "jeansh-agent"+exeExt)
 	fakeDir = filepath.Join(tmp, "fakebin")
@@ -76,6 +78,7 @@ func newRig(t *testing.T, extra ...string) *rig {
 		// Never into the machine's own tmux server: a test's relay lives
 		// where it was started unless a test asks otherwise.
 		"JEANSH_AGENT_VIA=direct",
+		"JEANSH_AGENT_INDEXER=off",
 		// The tests may put an agent to sleep on request; nobody else can.
 		"JEANSH_AGENT_TEST_SLEEP=1",
 	), extra...)

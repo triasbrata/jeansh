@@ -1,6 +1,6 @@
 # jeansh-agent
 
-A small static Go program (stdlib only) that the app uploads to a host
+A small static Go program (no CGo; its one dependency is the search index's SQLite) that the app uploads to a host
 (`~/.local/share/jeansh/jeansh-agent`) and drives over SSH exec channels. It keeps
 each agent's `claude -p --input-format stream-json --output-format stream-json
 --verbose --permission-prompt-tool stdio` process alive independent of the app,
@@ -102,7 +102,8 @@ card may wait for the user; `mcp-db` sends progress meanwhile.
 `search [--ws W] [--limit N=50] [--] QUERY...` searches the conversations of every
 tab that has a `session` in the workspace files on this host (any schema, sleeping
 and stopped agents included). Output is JSON lines, newest first, then a last line
-`{"done":true,"scanned":N,"truncated":bool}` (`scanned` = transcripts read;
+`{"done":true,"scanned":N,"indexed":N,"truncated":bool}` (`scanned` = transcripts
+searched; `indexed` = those the index answered for, wholly or in part;
 `truncated` = more hits existed than `--limit`).
 
 Hit: `{ws, ws_name, project, project_name, tab, tab_name, session, model, path,
@@ -113,21 +114,40 @@ the first word, whitespace collapsed; `match` is `[[start,end],...]` (end exclus
 for every query word inside the snippet, in UTF-16 code units, which is what Dart
 strings index by.
 
-Rules: case-insensitive, every word must occur in the same message. Only what was
-said counts: a user's own text and an assistant's `text` blocks. Tool calls and results,
-thinking, meta lines, sub-agent (sidechain) lines, compact summaries and injected
-`<command-...>` / `<system-reminder>` text are skipped. A `meta` hit means every
-word occurs in the workspace, project or agent name, the model or the folder; its
-snippet is `workspace › project › agent`. A tab whose transcript is missing is
-skipped (it still gets its `meta` hit). Transcripts are found in
-`${CLAUDE_CONFIG_DIR:-~/.claude}/projects/<folder encoded>/<session>.jsonl`, else by
-session id in any project folder; they are only ever read.
+Rules: every word of the query must occur in the same message, each at the
+**beginning** of a word, in any order, without regard to case or Latin accents
+("cafe" finds `Café`). The later parts of a camelCase name, a snake_case name and a
+path count as beginnings ("pane" finds `TerminalPaneView` and `terminal_pane.dart`);
+the middle of a word does not ("ane" finds neither). A word that begins with no
+letter or digit (`/srv`, `->`) is found anywhere. Only what was said counts: a
+user's own text and an assistant's `text` blocks. Tool calls and results, thinking,
+meta lines, sub-agent (sidechain) lines, compact summaries, and what Claude Code or
+the app wrote as a user's or an assistant's text (tags such as
+`<task-notification>`, another session's message, a failed request) are skipped. A
+`meta` hit means every word begins something in the workspace, project or agent
+name, the model or the folder; its snippet is `workspace › project › agent`. A tab
+whose transcript is missing is skipped (it still gets its `meta` hit). Transcripts
+are found in `${CLAUDE_CONFIG_DIR:-~/.claude}/projects/<folder encoded>/<session>.jsonl`,
+else by session id in any project folder; they are only ever read.
 
-Speed: files are streamed, lines that cannot hold the longest ASCII word are skipped
-before JSON decoding, and files are read in parallel. On a 200 MB transcript
-(warm cache, 8 cores) a rare word takes about 35 ms and a phrase that matches a large
-share of all messages about 1.1 s. `JEANSH_AGENT_BENCH=<MB> go test -run TestSearchBenchmark -v`
-measures it.
+### The search index
+
+`~/.local/state/jeansh/search/words.db` (0600 in a 0700 folder, on this host only,
+never synced or logged; "Remove from server" deletes it) is an SQLite FTS5 index
+(`modernc.org/sqlite`, no CGo) that keeps no text of its own, only words and where
+each message is in its transcript. It is made by `_index`, a process of its own
+that a search starts when it finds the index behind, and that a relay starts at the
+end of a turn once the index exists. One runs at a time, at low priority, in steps
+of about 4 MB of transcript, reading only what is new; it stops while the disk has
+less than 1 GB left. No search and no relay waits for it: what the index does not
+have yet, a search reads from the transcripts, so the answer is the same without
+one. A transcript cut, replaced or deleted leaves the index at the next run, and an
+index that is damaged or of another version is deleted and made again.
+
+On made-up transcripts (2,000 conversations, 2 GB, Apple M1 under load): reading
+them took 2 to 59 s a query; the index answers in 2 to 105 ms (a single letter up
+to 0.7 s), takes about 15% of the transcripts' size and about 3 minutes to make.
+`JEANSH_AGENT_BENCH=<MB> go test -run TestSearchBenchmark -v` measures a search.
 
 ## History index
 

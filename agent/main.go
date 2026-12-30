@@ -64,6 +64,8 @@ func run(args []string) int {
 		return cmdImport(rest)
 	case "search":
 		return cmdSearch(rest)
+	case "_index":
+		return cmdIndex(rest)
 	case "transcript":
 		return cmdTranscript(rest)
 	case "prompts":
