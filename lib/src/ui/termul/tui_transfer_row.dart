@@ -2,12 +2,15 @@
 // lib/components/tui_transfer_row.dart. MIT License, Copyright (c) 2026 TUI-Termul: see
 // LICENSE beside this file.
 //
-// As upstream.
+// Changed for Jeansh:
+// A compact form, TuiTransferRow.compact: a name, a percent and a bar, for
+// the window's transfer bar and the line over a file page.
 
 import 'package:flutter/material.dart';
 
 import 'termul_theme.dart';
 import 'tui_button.dart';
+import 'tui_on_colour.dart';
 import 'tui_progress.dart';
 import 'tui_tooltip.dart';
 
@@ -108,7 +111,56 @@ class TuiTransferRow extends StatelessWidget {
     this.onOpen,
     this.onRetry,
     this.dense = false,
-  });
+  }) : compact = false,
+       both = false,
+       boxed = false,
+       semanticLabel = null,
+       onTap = null,
+       onDismiss = null;
+
+  /// The short form: [name] is all it says, as the caller words it, with the
+  /// percent beside it and the bar under it while it runs.
+  const TuiTransferRow.compact({
+    super.key,
+    required this.name,
+    required this.direction,
+    required this.status,
+    this.progress,
+    this.phase,
+    this.cancelling = false,
+    this.onCancel,
+    this.onDismiss,
+    this.onTap,
+    this.both = false,
+    this.boxed = false,
+    this.semanticLabel,
+  }) : compact = true,
+       host = null,
+       doneBytes = 0,
+       totalBytes = 0,
+       speedBytesPerSec = 0,
+       error = null,
+       note = null,
+       onOpen = null,
+       onRetry = null,
+       dense = false;
+
+  final bool compact;
+
+  /// Compact: transfers both ways, so neither arrow alone will do.
+  final bool both;
+
+  /// Compact: on a wash of its own, as the foot of a sidebar has it.
+  final bool boxed;
+
+  /// Compact: what a screen reader says in place of [name] and the percent.
+  final String? semanticLabel;
+
+  /// Compact: the row was pressed, apart from its ✕.
+  final VoidCallback? onTap;
+
+  /// Compact: takes a failed row away.
+  final VoidCallback? onDismiss;
 
   final String name;
   final TuiTransferDirection direction;
@@ -148,8 +200,117 @@ class TuiTransferRow extends StatelessWidget {
     note: note,
   );
 
+  Widget _compact(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final theme = Theme.of(context);
+    final failed = status == TuiTransferStatus.failed;
+    // On a profile's look `deep` is the ink itself, and its red is the one
+    // that reads there.
+    final danger = TuiOnColour.maybeOf(context) == null && p.isLight
+        ? p.deep
+        : p.red;
+    final words = theme.textTheme.bodySmall!.copyWith(
+      color: failed ? danger : p.text,
+    );
+    final share = progress;
+    final percent = _running && share != null ? (share * 100).floor() : null;
+    final close = _running ? onCancel : onDismiss;
+
+    final body = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Text(
+              both ? '⇅' : direction.glyph,
+              style: words.copyWith(
+                fontFamily: TermulFonts.ui,
+                color: failed ? danger : p.accent,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: words,
+              ),
+            ),
+            if (percent != null) ...[
+              const SizedBox(width: 6),
+              Text('$percent%', style: words.copyWith(color: p.muted)),
+            ],
+          ],
+        ),
+        if (_running && phase != null)
+          Text(
+            phase!,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: words.copyWith(color: p.muted),
+          ),
+        if (_running) ...[
+          const SizedBox(height: 4),
+          TuiProgressBar(
+            value: share,
+            tone: cancelling ? TuiProgressTone.muted : TuiProgressTone.accent,
+          ),
+        ],
+      ],
+    );
+
+    final row = Row(
+      children: [
+        Expanded(
+          child: Semantics(
+            container: true,
+            button: onTap != null,
+            label:
+                semanticLabel ?? (percent == null ? name : '$name $percent%'),
+            onTap: onTap,
+            excludeSemantics: true,
+            child: onTap == null
+                ? body
+                : MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: onTap,
+                      child: body,
+                    ),
+                  ),
+          ),
+        ),
+        if (close != null) ...[
+          const SizedBox(width: 4),
+          TuiIconButton(
+            icon: '×',
+            data: Icons.close,
+            color: p.muted,
+            size: 24,
+            tooltip: _running
+                ? 'Cancel ${direction.noun.toLowerCase()}'
+                : 'Dismiss',
+            onPressed: _running && cancelling ? null : close,
+          ),
+        ],
+      ],
+    );
+    if (!boxed) return row;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: TermulInputs.rowRadius,
+      ),
+      child: Padding(padding: const EdgeInsets.all(8), child: row),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (compact) return _compact(context);
     final p = TermulThemeData.of(context).palette;
     final theme = Theme.of(context);
     final failed = status == TuiTransferStatus.failed;

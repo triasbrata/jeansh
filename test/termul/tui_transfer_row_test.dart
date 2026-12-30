@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/ui/termul/tui_transfer_row.dart';
 import 'package:sshbox/src/ui/termul/termul_palette.dart';
 import 'package:sshbox/src/ui/termul/termul_theme.dart';
+import 'package:sshbox/src/ui/termul/tui_on_colour.dart';
 
 void main() {
   Future<void> pumpHost(WidgetTester tester, {required Widget under}) async {
@@ -100,5 +101,23 @@ void main() {
     expect(find.textContaining('permission denied'), findsOneWidget);
     await tester.tap(find.text('Retry'));
     expect(retried, isTrue);
+  });
+
+  testWidgets('the compact row that failed is red on a look under dark ink, '
+      'not the ink', (tester) async {
+    const ink = Color(0xFF16161D);
+    await pumpHost(
+      tester,
+      under: const TuiOnColour(
+        ink: ink,
+        child: TuiTransferRow.compact(
+          name: 'Upload failed: notes.md',
+          direction: TuiTransferDirection.upload,
+          status: TuiTransferStatus.failed,
+        ),
+      ),
+    );
+    final words = tester.widget<Text>(find.text('Upload failed: notes.md'));
+    expect(words.style!.color, onColourPalette(ink).red);
   });
 }
