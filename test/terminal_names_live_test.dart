@@ -37,11 +37,14 @@ void main() {
     return '${r.stdout}'.trim();
   }
 
-  Future<CommandChannel> open(String command) async {
+  Future<CommandChannel> open(
+    String command, [
+    Map<String, String> more = const {},
+  ]) async {
     final process = await Process.start(
       '/bin/sh',
       ['-c', 'exec $command'],
-      environment: server.env,
+      environment: {...server.env, ...more},
       includeParentEnvironment: false,
     );
     started.add(process);
@@ -192,6 +195,80 @@ void main() {
       second = await view(one, '82x26');
       expect(await size(one), '82x26');
       await resizes(second, one, '92x32');
+    },
+    skip: realTmux == null ? 'no tmux here' : null,
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  test(
+    'two devices, each with a view and a listening client: both hear, and '
+    'the terminal is still sized',
+    () async {
+      if (await tooOld()) return;
+      final (mac, readMac) = await listen([one]);
+      final (phone, readPhone) = await listen([]);
+      final macView = await view(one, '120x40');
+      await readMac();
+      await eventually(() async => mac.knownNameOf(one) != null, 'the Mac');
+      // The Mac's view and listener do not turn the phone's listener away.
+      await readPhone();
+      await eventually(() async => phone.knownNameOf(one) != null, 'the phone');
+      expect(await clients(), [one, one, one]);
+      await resizes(macView, one, '130x45');
+
+      var phoneView = await view(one, '80x24');
+      expect(await size(one), '80x24');
+      await resizes(phoneView, one, '90x30');
+      phoneView.close();
+      await eventually(() async => (await clients()).length == 3, 'left');
+      await resizes(macView, one, '132x47');
+
+      phoneView = await view(one, '82x26');
+      expect(await size(one), '82x26');
+      await resizes(phoneView, one, '92x32');
+      expect(mac.knownNameOf(one), phone.knownNameOf(one));
+    },
+    skip: realTmux == null ? 'no tmux here' : null,
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  test(
+    'a listening client that leaves as a view joins, between the count and '
+    'the attach: as many clients, and still turned away',
+    () async {
+      if (await tooOld()) return;
+      expect(await sh(terminalCreateCommand(one, dir.path)), 'ok');
+      await view(one, '120x40');
+      final first = await open(terminalWatchCommand());
+      first.output.listen((_) {});
+      await eventually(() async => (await clients()).length == 2, 'listening');
+
+      // The command counts, then waits here before it attaches.
+      final slow = Directory('${dir.path}/slow')..createSync();
+      File('${slow.path}/sort').writeAsStringSync(
+        '#!/bin/sh\ntouch "${slow.path}/counted"\nsleep 3\n'
+        'exec /usr/bin/sort "\$@"\n',
+      );
+      await Process.run('chmod', ['700', '${slow.path}/sort']);
+      final late = await open(terminalWatchCommand(), {
+        'PATH': '${slow.path}:${server.env['PATH']}',
+      });
+      final said = <int>[];
+      late.output.listen(said.addAll);
+      await eventually(
+        () async => File('${slow.path}/counted').existsSync(),
+        'counted',
+      );
+      first.close();
+      await eventually(() async => (await clients()).length == 1, 'left');
+      final second = await view(one, '80x24');
+
+      await eventually(
+        () async => utf8.decode(said).contains(terminalWatchBusy),
+        'turned away',
+      );
+      expect(await clients(), [one, one]);
+      await resizes(second, one, '90x30');
     },
     skip: realTmux == null ? 'no tmux here' : null,
     timeout: const Timeout(Duration(minutes: 2)),

@@ -217,8 +217,7 @@ class _TailscaleNotice extends StatelessWidget {
     final theme = Theme.of(context);
     final ink = p.isLight ? p.panel : p.bg;
 
-    return Container(
-      width: double.infinity,
+    return TuiBlock(
       color: p.accent,
       padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
       child: Column(
@@ -1021,9 +1020,13 @@ class _HostEditPageState extends State<HostEditPage> {
 
   static const _gap = SizedBox(height: 16);
 
+  /// As [TuiField] and [TuiDropdown] label theirs.
   Widget _fieldLabel(String text) => Padding(
-    padding: const EdgeInsets.only(bottom: 8),
-    child: TuiText(text, tone: TuiTextTone.muted, size: 11, bold: true),
+    padding: const EdgeInsets.only(bottom: 6),
+    child: Text(
+      text,
+      style: TermulInputs.label(TermulThemeData.of(context).palette),
+    ),
   );
 
   List<Widget> _general(BuildContext context, bool sheet) {
@@ -1182,48 +1185,12 @@ class _HostEditPageState extends State<HostEditPage> {
   };
 
   /// What signs this host in, and the menu that changes it.
-  Widget _keyField(bool sheet) => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      _fieldLabel('Key'),
-      Builder(
-        builder: (context) {
-          final p = TermulThemeData.of(context).palette;
-          return Semantics(
-            button: true,
-            label: 'Key: $_keySummary',
-            excludeSemantics: true,
-            onTap: () => _openKeyMenu(context, sheet),
-            child: InkWell(
-              onTap: () => _openKeyMenu(context, sheet),
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 12,
-                ),
-                decoration: BoxDecoration(border: Border.all(color: p.border)),
-                child: Row(
-                  children: [
-                    Icon(Icons.key, size: 16, color: p.muted),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        _keySummary,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: p.text, fontSize: 14),
-                      ),
-                    ),
-                    Icon(Icons.expand_more, size: 18, color: p.muted),
-                  ],
-                ),
-              ),
-            ),
-          );
-        },
-      ),
-    ],
+  Widget _keyField(bool sheet) => TuiDropdownBox(
+    label: 'Key',
+    semanticLabel: 'Key: $_keySummary',
+    icon: Icons.key,
+    value: _keySummary,
+    onTap: (anchor) => _openKeyMenu(anchor, sheet),
   );
 
   Future<void> _openKeyMenu(BuildContext anchor, bool sheet) async {

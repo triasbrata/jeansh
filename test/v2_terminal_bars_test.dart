@@ -15,6 +15,7 @@ import 'package:sshbox/src/ui/file_browser_page.dart';
 import 'package:sshbox/src/ui/key_bar.dart';
 import 'package:sshbox/src/ui/right_click.dart';
 import 'package:sshbox/src/ui/terminal_page.dart';
+import 'package:sshbox/src/ui/v2/followed_shell.dart';
 import 'package:sshbox/src/ui/v2/shell_scope.dart';
 import 'package:sshbox/src/ui/v2/terminal_bars.dart';
 import 'package:xterm2/xterm.dart';
@@ -385,5 +386,38 @@ void main() {
     read('logs');
     await _settle(tester);
     expect(_inHeader('logs'), findsOneWidget);
+  }, variant: _desktop);
+
+  testWidgets('a header drops an old pushed name for the program read here '
+      'once nothing is heard', (tester) async {
+    final names = TerminalNames.of('box');
+    final list = Object();
+    final output = StreamController<Uint8List>(sync: true);
+    addTearDown(() => names.leave(list));
+    var opens = 0;
+    names.listed(list, 'ade_w_p_1/ ', (_) async {
+      // The one client; turned away from then on.
+      if (opens++ > 0) throw StateError('Not connected.');
+      return (output: output.stream, write: (Uint8List _) {}, close: () {});
+    });
+    final session = _session(_TmuxHost(), tmux: true, tmuxName: 'ade_w_p_1');
+    await _pump(tester, session);
+    unawaited(session.connect(secrets: _NoSecrets()));
+    await _settle(tester);
+    for (final line in [
+      '%session-changed \$0 ade_w_p_1',
+      '%subscription-changed jeansh-names \$0 - - - : ade_w_p_1=vim ',
+    ]) {
+      output.add(Uint8List.fromList(utf8.encode('$line\n')));
+    }
+    await _settle(tester);
+    expect(_inHeader('vim'), findsOneWidget);
+
+    // It ends before it says anything new, and no other comes.
+    unawaited(output.close());
+    await tester.pump(ShellFolder.every);
+    await _settle(tester);
+    expect(_inHeader('zsh'), findsOneWidget);
+    expect(_inHeader('vim'), findsNothing);
   }, variant: _desktop);
 }
