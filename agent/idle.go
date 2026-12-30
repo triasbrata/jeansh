@@ -50,11 +50,24 @@ func hostConfigPath() string {
 	return filepath.Join(home(), ".config", "jeansh", "agent.json")
 }
 
+// limitSetting is the host file's key for "continue when the usage limit
+// resets": absent is on.
+const limitSetting = "continue_after_limit"
+
 var hostIdleCache struct {
 	sync.Mutex
-	at  time.Time
-	val time.Duration
-	set bool
+	at       time.Time
+	val      time.Duration
+	set      bool
+	limitOff bool
+}
+
+// hostLimitOn is the host's "continue when the usage limit resets".
+func hostLimitOn() bool {
+	hostIdle() // reads the file, at most once a second
+	hostIdleCache.Lock()
+	defer hostIdleCache.Unlock()
+	return !hostIdleCache.limitOff
 }
 
 // hostIdle is the host's idle time: the file's value, else the environment's,
@@ -76,9 +89,13 @@ func hostIdle() time.Duration {
 		}
 	}
 	var f struct {
-		Idle string `json:"idle"`
+		Idle  string `json:"idle"`
+		Limit string `json:"continue_after_limit"`
 	}
-	if b, err := readFileRetry(hostConfigPath()); err == nil && json.Unmarshal(b, &f) == nil && f.Idle != "" {
+	b, err := readFileRetry(hostConfigPath())
+	read := err == nil && json.Unmarshal(b, &f) == nil
+	c.limitOff = read && f.Limit == "off"
+	if read && f.Idle != "" {
 		if d, never, def, err := parseIdleSetting(f.Idle); err == nil && !def {
 			c.val = d
 			if never {
@@ -162,6 +179,14 @@ func writeHostIdle(v string) error {
 	if err != nil {
 		return err
 	}
+	if def {
+		return writeHostSetting("idle", "")
+	}
+	return writeHostSetting("idle", normIdle(d, never))
+}
+
+// writeHostSetting sets one key of the host's file, "" taking it out.
+func writeHostSetting(key, val string) error {
 	if err := os.MkdirAll(filepath.Dir(hostConfigPath()), 0o700); err != nil {
 		return err
 	}
@@ -169,10 +194,10 @@ func writeHostIdle(v string) error {
 	if b, err := readFileRetry(hostConfigPath()); err == nil {
 		json.Unmarshal(b, &f)
 	}
-	if def {
-		delete(f, "idle")
+	if val == "" {
+		delete(f, key)
 	} else {
-		f["idle"] = normIdle(d, never)
+		f[key] = val
 	}
 	b, _ := json.MarshalIndent(f, "", " ")
 	if err := writeFileAtomic(hostConfigPath(), append(b, '\n')); err != nil {
