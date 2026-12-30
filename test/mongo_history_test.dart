@@ -8,8 +8,10 @@ import 'package:sshbox/src/db/wire.dart' show DbException;
 import 'package:sshbox/src/ui/mongo/mongo_history_panel.dart';
 import 'package:sshbox/src/ui/mongo/mongo_workspace.dart';
 import 'package:sshbox/src/ui/termul/components.dart';
+import 'package:sshbox/src/ui/termul/termul_theme.dart';
 
 import 'support/fake_mongo.dart';
+import 'support/pointer.dart';
 
 FakeMongo seeded() => FakeMongo({
   'admin': {},
@@ -382,6 +384,81 @@ void main() {
       await t.testTextInput.receiveAction(TextInputAction.done);
       await t.pumpAndSettle();
       expect(finds(r.fake).length, before + 1);
+    });
+
+    Finder row(int i) => find.byKey(ValueKey('suggestion-$i'));
+
+    /// Inside the row [i], to look for its ground.
+    Finder inRow(int i) =>
+        find.descendant(of: row(i), matching: find.byType(Text)).first;
+
+    /// The rows lit: (filled as picked, washed under the pointer).
+    (int, int) lit(WidgetTester t) {
+      final p = TermulThemeData.of(t.element(row(0))).palette;
+      return (
+        fills(t, inRow(0), p.selection),
+        fills(t, inRow(0), TuiPickRow.wash(p)),
+      );
+    }
+
+    testWidgets('with nothing picked, the row under the pointer has the light '
+        'wash only, and Enter runs what was typed', (t) async {
+      final r = await withRecents(t);
+      await focus(r);
+      final before = finds(r.fake).length;
+      final mouse = await mouseAt(t, t.getCenter(row(0)));
+      await mouse.moveTo(t.getCenter(row(1)));
+      await t.pumpAndSettle();
+      expect(lit(t), (0, 1));
+      expect(find.text('Move down to see a query formatted.'), findsOneWidget);
+      await t.sendKeyEvent(LogicalKeyboardKey.enter);
+      await t.testTextInput.receiveAction(TextInputAction.done);
+      await t.pumpAndSettle();
+      expect(r.typed, '', reason: 'the pointer picked nothing');
+      expect(finds(r.fake).length, before + 1);
+    });
+
+    testWidgets('with a row picked by the keys, a pointer that moves over '
+        'another takes the pick, and Enter takes that one', (t) async {
+      final r = await withRecents(t);
+      await focus(r);
+      // At rest over a row, it takes nothing from the keys.
+      final mouse = await mouseAt(t, t.getCenter(row(1)));
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await t.pumpAndSettle();
+      final preview = find.byKey(const ValueKey('suggestion-preview'));
+      Finder previewed(String text) =>
+          find.descendant(of: preview, matching: find.textContaining(text));
+      expect(previewed('done'), findsOneWidget);
+      expect(lit(t), (1, 0));
+      await mouse.moveTo(t.getCenter(row(2)));
+      await t.pumpAndSettle();
+      expect(previewed('pending'), findsOneWidget);
+      expect(lit(t), (1, 0));
+      await t.sendKeyEvent(LogicalKeyboardKey.enter);
+      await t.pumpAndSettle();
+      expect(r.typed, '{"status":"pending"}');
+    });
+
+    testWidgets('typing drops the pick the pointer took', (t) async {
+      final r = await withRecents(t);
+      await focus(r);
+      final mouse = await mouseAt(t, t.getCenter(row(0)));
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await mouse.moveTo(t.getCenter(row(1)));
+      await t.pumpAndSettle();
+      await t.enterText(r.filter, '{"status"');
+      await t.pumpAndSettle();
+      expect(lit(t).$1, 0);
+      expect(find.text('Move down to see a query formatted.'), findsOneWidget);
+      // The list moved under the error text: the pointer comes back to a row,
+      // which it only washes again.
+      await mouse.moveTo(t.getCenter(row(0)));
+      await t.pumpAndSettle();
+      expect(lit(t), (0, 1));
+      await t.sendKeyEvent(LogicalKeyboardKey.enter);
+      await t.pumpAndSettle();
+      expect(r.typed, '{"status"');
     });
 
     testWidgets('a tap on a suggestion applies it', (t) async {

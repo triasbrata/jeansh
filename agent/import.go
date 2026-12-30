@@ -21,6 +21,7 @@ const exitLive = 4
 // claudeAgent is one row of `claude agents --json --all`.
 type claudeAgent struct {
 	ID        string `json:"id"`
+	Pid       int    `json:"pid"` // of one whose process is alive
 	SessionID string `json:"sessionId"`
 	Cwd       string `json:"cwd"`
 	Name      string `json:"name"`
@@ -265,15 +266,29 @@ func importStatus(args []string) int {
 	return printJSON(map[string]any{"found": false, "live": false, "busy": false})
 }
 
-// orphaned: no file for the workspace, so no device lists the agent. A young
-// one may be another device's import into a workspace not yet written.
-func orphaned(ws, tab string) bool {
-	if _, err := os.Stat(wsPath(ws)); !os.IsNotExist(err) {
+// wsGone: there is no file for the workspace, so no device lists its agents.
+func wsGone(ws string) bool {
+	_, err := os.Stat(wsPath(ws))
+	return os.IsNotExist(err)
+}
+
+// orphaned: an agent of a workspace that is gone. A young one may be another
+// device's import into a workspace not yet written, and so may any one of a
+// workspace something was lately imported into (markImport), unless that is
+// into, the workspace this import adds to.
+func orphaned(ws, tab, into string) bool {
+	if !wsGone(ws) {
 		return false
 	}
 	age, err := time.ParseDuration(os.Getenv("JEANSH_AGENT_ORPHAN_AGE"))
 	if err != nil {
 		age = 2 * time.Minute
+	}
+	if ws != into {
+		st, err := os.Stat(filepath.Join(agentsRoot(), ws))
+		if err != nil || time.Since(st.ModTime()) < age {
+			return false
+		}
 	}
 	m, err := readMeta(agentDir(ws, tab))
 	if err != nil {
@@ -283,9 +298,22 @@ func orphaned(ws, tab string) bool {
 	return err == nil && time.Since(started) >= age
 }
 
-// relayOn is the agent other than ws/tab whose relay holds session, "" with
-// none: a second relay on it would be a second running copy.
-func relayOn(session, ws, tab string) (string, string) {
+// markImport says ws was imported into now. Its file is written only once the
+// last agent is in, however long that takes; the mark is the time of the
+// folder that holds its agents.
+func markImport(ws string) {
+	now := time.Now()
+	os.Chtimes(filepath.Join(agentsRoot(), ws), now, now)
+}
+
+type relay struct {
+	ws, tab string
+	m       *meta
+}
+
+// relaysOn are the agents other than ws/tab whose relay holds session: a
+// second relay on it would be a second running copy.
+func relaysOn(session, ws, tab string) (out []relay) {
 	wss, _ := os.ReadDir(agentsRoot())
 	for _, w := range wss {
 		tabs, _ := os.ReadDir(filepath.Join(agentsRoot(), w.Name()))
@@ -296,18 +324,42 @@ func relayOn(session, ws, tab string) (string, string) {
 			dir := agentDir(w.Name(), t.Name())
 			m, err := readMeta(dir)
 			if err == nil && m.SessionID == session && !m.Exited && agentRunning(dir) {
-				return w.Name(), t.Name()
+				out = append(out, relay{w.Name(), t.Name(), m})
 			}
 		}
 	}
-	return "", ""
+	return out
+}
+
+// stopOrphans ends the relays of orphans, never one mid-turn or one that does
+// not say whether it is. 0 with all of them ended, else the exit code of what
+// was printed.
+func stopOrphans(orphans []relay) int {
+	for _, o := range orphans {
+		// An older relay that sleeps cannot answer: it is replaced first.
+		replaceOldRelay(o.ws, o.tab)
+		r := helloCmd(o.ws, o.tab, "stopidle")
+		if r["code"] == codeBusy {
+			printJSON(map[string]any{"code": codeBusy, "error": "Wren still runs it for a workspace that is gone, " +
+				"in the middle of a turn. Import it again once that ends."})
+			return exitBusy
+		}
+		if r["ok"] != true {
+			return fail(1, "import adopt: the agent %s/%s, of a workspace that is gone, does not say whether "+
+				"it is in the middle of a turn (%v); it was not stopped", o.ws, o.tab, r["error"])
+		}
+		if _, err := endAgent(agentDir(o.ws, o.tab)); err != nil {
+			return fail(1, "import adopt: %v", err)
+		}
+	}
+	return 0
 }
 
 // importAdopt resumes a Claude Code session as a jeansh-agent tab. A session
 // whose process is alive is never touched without --stop (and --force when it
 // is mid-turn): stopping loses a pending ask, which the app has told the user.
 // What would make the start fail or make a second copy is looked at first, so
-// that nothing is stopped for it.
+// that nothing is stopped for it: the agent of a gone workspace included.
 func importAdopt(args []string) int {
 	fs := newFlags("import adopt")
 	session := fs.String("session", "", "")
@@ -332,27 +384,22 @@ func importAdopt(args []string) int {
 		return fail(1, "import adopt: %v", err)
 	}
 	defer lock.Close()
+	defer markImport(*ws)
 	// An agent of a workspace that is gone is nobody's: it is stopped for the
-	// one asked for, unless it is mid-turn.
-	var orphan *meta
-	for {
-		w, t := relayOn(*session, *ws, *tab)
-		if w == "" {
-			break
+	// one asked for, once nothing else stands in the way.
+	orphans := relaysOn(*session, *ws, *tab)
+	// Its claude is listed as one in a terminal is: told apart by its process.
+	var own []int
+	for _, o := range orphans {
+		if !orphaned(o.ws, o.tab, *ws) {
+			if wsGone(o.ws) {
+				return fail(2, "import adopt: the workspace of the agent %s/%s, which runs this session, "+
+					"is gone; try again in two minutes", o.ws, o.tab)
+			}
+			return fail(2, "import adopt: the agent %s/%s already runs this session", o.ws, o.tab)
 		}
-		if !orphaned(w, t) {
-			return fail(2, "import adopt: the agent %s/%s already runs this session", w, t)
-		}
-		if m, err := readMeta(agentDir(w, t)); err == nil {
-			orphan = m
-		}
-		if r := helloCmd(w, t, "stopidle"); r["code"] == codeBusy {
-			printJSON(map[string]any{"code": codeBusy, "error": "Wren still runs it for a workspace that is gone, " +
-				"in the middle of a turn. Import it again once that ends."})
-			return exitBusy
-		}
-		if _, err := endAgent(agentDir(w, t)); err != nil {
-			return fail(1, "import adopt: %v", err)
+		if o.m.ClaudePid > 0 {
+			own = append(own, o.m.ClaudePid)
 		}
 	}
 	// The agent asked for may be there already. With another session a start
@@ -372,6 +419,9 @@ func importAdopt(args []string) int {
 			return fail(2, "import adopt: the agent %s/%s already runs another session; nothing was stopped", *ws, *tab)
 		}
 		if running && m.State != "sleeping" {
+			if code := stopOrphans(orphans); code != 0 {
+				return code
+			}
 			return startAgent([]string{"--ws", *ws, "--tab", *tab, "--cwd", m.Cwd, "--resume", *session}, true)
 		}
 		held = true
@@ -382,6 +432,9 @@ func importAdopt(args []string) int {
 	if err != nil {
 		return fail(1, "import adopt: %v", err)
 	}
+	rows = slices.DeleteFunc(rows, func(r claudeAgent) bool {
+		return slices.ContainsFunc(own, func(pid int) bool { return startedBy(r.Pid, pid) })
+	})
 	a := findSession(rows, *session)
 	if a == nil {
 		cwd, title := "", ""
@@ -389,8 +442,8 @@ func importAdopt(args []string) int {
 			cwd, title = c.Cwd, c.Name
 		} else if held {
 			cwd, title = m.Cwd, m.Name
-		} else if orphan != nil {
-			cwd, title = orphan.Cwd, orphan.Name
+		} else if len(orphans) > 0 {
+			cwd, title = orphans[0].m.Cwd, orphans[0].m.Name
 		} else {
 			return fail(2, "import adopt: no session %s in claude agents", *session)
 		}
@@ -413,9 +466,15 @@ func importAdopt(args []string) int {
 			return refuse([]string{"--stop"},
 				fmt.Sprintf("session is alive (state %s, status %s): stopping it loses a pending ask", a.State, a.Status))
 		}
-		if st, err := os.Stat(expandHome(a.Cwd)); err != nil || !st.IsDir() {
-			return fail(2, "import adopt: its folder %q is not there; nothing was stopped", a.Cwd)
-		}
+	}
+	if st, err := os.Stat(expandHome(a.Cwd)); err != nil || !st.IsDir() {
+		return fail(2, "import adopt: its folder %q is not there; nothing was stopped", a.Cwd)
+	}
+	// Nothing was stopped so far.
+	if code := stopOrphans(orphans); code != 0 {
+		return code
+	}
+	if a.live() {
 		if err := stopClaudeSession(a.stop, *session); err != nil {
 			return fail(1, "import adopt: %v", err)
 		}
