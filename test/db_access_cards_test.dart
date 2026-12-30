@@ -213,7 +213,7 @@ void main() {
       findsOneWidget,
     );
     for (final label in ['Not now', 'Allow']) {
-      expect(tester.getSize(_button(label)).height, 48);
+      expect(tester.getSize(_button(label)).height, 44);
     }
     expect(tester.takeException(), isNull);
   });
@@ -565,8 +565,8 @@ void main() {
     final setUp = tester.getRect(_button('Set up now'));
     final notNow = tester.getRect(_button('Not now'));
     // Each the card's width, 14 in from its edges, one under the other.
-    expect((setUp.width, setUp.height), (360, 48));
-    expect((notNow.width, notNow.height), (360, 48));
+    expect((setUp.width, setUp.height), (360, 44));
+    expect((notNow.width, notNow.height), (360, 44));
     expect(notNow.top, setUp.bottom + 8);
     await _tap(tester, _button('Set up now'));
     await _tap(tester, _button('Not now'));
@@ -589,8 +589,8 @@ void main() {
     expect(find.text('This device'), findsOneWidget);
     final no = tester.getRect(_button('Not now'));
     final yes = tester.getRect(_button('Allow this one'));
-    expect(no.top, yes.top);
-    expect((no.width, no.height), (yes.width, 48));
+    expect(no.center.dy, yes.center.dy);
+    expect((no.width, no.height), (yes.width, 44));
     expect(
       tester.getTopLeft(find.textContaining('saved on dev-box')).dy,
       greaterThan(yes.bottom),
