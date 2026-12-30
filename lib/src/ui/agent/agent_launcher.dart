@@ -585,8 +585,9 @@ class _AgentLauncherState extends State<AgentLauncher> {
       _checks[key] = said;
     }
     _changed();
-    // What was typed while it was asked, where its pause is over too.
-    if (!(_checkTimer?.isActive ?? false)) _askHost();
+    // What was typed while it was asked, where its pause is over too. Never
+    // the same question again, or one that fails at once would not end.
+    if (!(_checkTimer?.isActive ?? false) && _checkKey != key) _askHost();
   }
 
   /// Escape ends dictation first; [then] is what it does with none.
