@@ -349,7 +349,6 @@ class BringCheck {
     this.restores = false,
     this.elsewhere = false,
     this.held,
-    this.heldState = '',
     this.taken = const {},
     this.renamed = false,
   });
@@ -375,9 +374,8 @@ class BringCheck {
   final bool elsewhere;
 
   /// The agent no workspace lists that holds it already, or sleeps on it
-  /// while it runs elsewhere and is taken over into; and what it does.
+  /// while it runs elsewhere and is taken over into.
   final ({String ws, String tab})? held;
-  final String heldState;
 
   /// Ids of that workspace's agents the host still keeps, for other sessions.
   final Set<String> taken;

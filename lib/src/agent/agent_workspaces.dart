@@ -710,7 +710,6 @@ class AgentWorkspaces extends ChangeNotifier {
       restores: archived.contains(plan.project.id),
       elsewhere: into.id != wsId || plan.project.id != from,
       held: held == null ? null : (ws: held.ws, tab: held.tab),
-      heldState: held?.state ?? '',
       taken: taken,
       renamed: peerNameKey(session.title) != peerNameKey(name),
     );
@@ -819,11 +818,7 @@ class AgentWorkspaces extends ChangeNotifier {
         listed.ws,
         listed.tab,
         // Where an agent was there already, the host says what it does.
-        state: check.state == BringState.unlisted
-            ? check.heldState
-            : check.held == null
-            ? 'running'
-            : null,
+        state: check.held == null ? 'running' : null,
       );
     } catch (_) {
       // Nothing lists it: an agent made here is let go again.
