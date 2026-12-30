@@ -53,6 +53,7 @@ class AgentWindowPage extends StatefulWidget {
     required this.onClose,
     this.transport,
     this.onOpenTerminal,
+    this.onOpenTerminalTab,
     this.onLaunch,
     this.onOpenGit,
     this.onOpenDatabase,
@@ -83,6 +84,9 @@ class AgentWindowPage extends StatefulWidget {
 
   /// Opens a plain terminal on this host, from the window's top bar.
   final VoidCallback? onOpenTerminal;
+
+  /// See [AgentWorkspaceView.onOpenTerminalTab].
+  final void Function(String session)? onOpenTerminalTab;
 
   /// See [AgentWorkspaceView.onLaunch].
   final void Function(String workspaceId, LauncherChoice choice)? onLaunch;
@@ -264,6 +268,7 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
             onOpenDatabase: widget.onOpenDatabase,
             onClose: _close,
             onOpenTerminal: widget.onOpenTerminal,
+            onOpenTerminalTab: widget.onOpenTerminalTab,
             onLaunch: widget.onLaunch,
             onOpenGit: widget.onOpenGit,
             phoneBar: widget.phoneBar,
