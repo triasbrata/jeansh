@@ -1126,6 +1126,9 @@ void main() {
       await frames(tester, 20);
       await arrive(tester, index);
       expect(msg(199).hitTestable(), findsOneWidget);
+      // The old conversation's match takes nothing from this one.
+      await more(tester, wire);
+      expect(msg(519).hitTestable(), findsOneWidget);
       expect(fromEnd(tester), lessThan(1));
       chat.dispose();
       await end(tester, other);
