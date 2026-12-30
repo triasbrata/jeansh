@@ -17,34 +17,49 @@ typedef TerminalOpen = Future<CommandChannel> Function(String command);
 /// no option of tmux's. All three want tmux 3.2.
 ///
 /// A client that attaches becomes its window's `latest` all the same, and with
-/// `window-size latest` two others on that window can then change its size no
-/// more. So it goes only to a terminal with one other client at most, one with
-/// none first, and the server looks at the count again in the command that
-/// attaches (`if-shell`), where nothing can come between. Where there is no
-/// such terminal it says [terminalWatchBusy] and ends.
+/// `window-size latest` two clients that do size it can then change it no more.
+/// So it goes only to a terminal that one client at most sizes, one with none
+/// first. The listening clients of this and other devices count for nothing.
+/// The server looks again in the command that attaches (`if-shell`), where
+/// nothing can come between, that the very same clients are there. Where there
+/// is no such terminal it says [terminalWatchBusy] and ends.
 String terminalWatchCommand() =>
     "sh -c '${TmuxSession.findTmux}$_watchScript' sh";
 
 /// What [terminalWatchCommand] says where it attaches to nothing.
 const terminalWatchBusy = 'jeansh-names-busy';
 
-/// The clients on a session, and on those grouped with it, which show the
-/// same window.
-const _others =
-    '#{?session_grouped,#{session_group_attached},#{session_attached}}';
+/// The names of the clients on a session, and on those grouped with it, which
+/// show the same window.
+const _attached =
+    '#{?session_grouped,#{session_group_attached_list},'
+    '#{session_attached_list}}';
 
+/// A row `1 name clients` for each session, then one `0 client flags` for each
+/// client. A client not known to have `ignore-size` counts as one that sizes.
+/// What is left is `count name clients`, one row for each terminal to attach
+/// to.
 const _watchScript =
     r'case $("$t" -V) in "tmux "[12].*|"tmux 3.0"*|"tmux 3.1"*) '
     r'echo "tmux is older than 3.2"; exit 1;; esac; '
-    r's=$("$t" list-sessions -F "'
-    '$_others'
-    r' #{session_name}" 2>/dev/null | '
-    r'grep -E "^[01] ade_[0-9A-Za-z-]+_[0-9A-Za-z-]*_[0-9]+\$" | '
-    r'sort | head -n 1); s=${s#* }; '
-    '[ -n "\$s" ] || { echo $terminalWatchBusy; exit 0; }; '
-    r'exec "$t" -u -C if-shell -F -t "=$s:" "#{m/r:^[01]\$,'
-    '$_others'
-    r'}" "attach-session -E -f ignore-size,no-output -t =$s" '
+    r's=$("$t" list-sessions -F "1 #{session_name} '
+    '$_attached'
+    r'" \; list-clients -F "0 #{client_name} #{client_flags}" 2>/dev/null | '
+    r'awk "/^1 ade_[0-9A-Za-z-]+_[0-9A-Za-z-]*_[0-9]+ [^ ]*\$/ '
+    r'{ all[\$2] = \$3 } '
+    r'\$1 == 0 && \$3 ~ /ignore-size/ { deaf[\$2] = 1 } '
+    r'END { for (s in all) { n = k = split(all[s], c, /,/); '
+    r'for (i = 1; i <= k; i++) if (c[i] in deaf) n--; '
+    r'if (n < 2) print n, s, all[s] } }" | '
+    r'sort | head -n 1); set -- $s; '
+    '[ -n "\$2" ] || { echo $terminalWatchBusy; exit 0; }; '
+    // A comma in what `==` compares with is written `#,`.
+    r'l=$(printf %s "$3" | sed "s/,/#,/g"); '
+    r'exec "$t" -u -C if-shell -F -t "=$2:" '
+    r'"#{&&:#{==:#{session_name},$2},#{==:'
+    '$_attached'
+    r',$l}}" '
+    r'"attach-session -E -f ignore-size,no-output -t =$2" '
     '"display-message -p $terminalWatchBusy" 2>&1';
 
 /// Asks tmux to say what runs in the active pane of every terminal, now and
@@ -121,6 +136,9 @@ class TerminalNames extends ChangeNotifier {
   /// The session the client is on; null until tmux has said.
   String? _watched;
 
+  /// The client has said what runs, and is still there to say it anew.
+  bool _heard = false;
+
   /// The client found no terminal it may attach to.
   bool _busy = false;
 
@@ -142,6 +160,18 @@ class TerminalNames extends ChangeNotifier {
     final title = _titles[session];
     if (title == null) return null;
     return title.isNotEmpty ? title : auto(session);
+  }
+
+  /// What a header calls [session], where it reads [read] itself: as
+  /// [knownNameOf], else [read]. While nothing is heard a pushed name may be
+  /// old, so another program read there goes first.
+  String? headingOf(String session, String? read) {
+    final known = knownNameOf(session);
+    final mark = _marks[session];
+    // No mark: a name the person gave, or a program never heard.
+    if (_heard || read == null || mark == null) return known ?? read;
+    final program = terminalProgramName(read);
+    return program == mark.$1 ? known ?? program : program ?? known;
   }
 
   /// The name its program gives [session], numbered; null while not known.
@@ -294,6 +324,7 @@ class TerminalNames extends ChangeNotifier {
     final value = line.indexOf(' : ');
     if (value < 0) return;
     _gone = 0;
+    _heard = true;
     _said({
       for (final word in line.substring(value + 3).split(' '))
         if (word.indexOf('=') case final at when at > 0)
@@ -335,6 +366,7 @@ class TerminalNames extends ChangeNotifier {
     _lines = null;
     _channel?.close();
     _channel = null;
+    _heard = false;
   }
 
   /// The client is gone. One turned away is tried again at the next list, the
