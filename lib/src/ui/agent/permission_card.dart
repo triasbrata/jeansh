@@ -64,8 +64,8 @@ class _Life with WidgetsBindingObserver {
 /// row has been painted and uncovered, in an active window, with the same
 /// requests waiting, and nothing has brought Allow under the pointer; and a
 /// command that is cut has been opened or scrolled to its end. A key also wants
-/// every part of it to have been in view. A press that is not a mouse's also
-/// wants Allow to have been under its point for [aims], see [aimed].
+/// every part of it to have been in view. A press is judged as it goes down
+/// too, see [aimed].
 mixin AskGate<W extends StatefulWidget> on State<W> {
   static const settles = Duration(milliseconds: 500);
 
@@ -106,8 +106,9 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
   /// Where else Allow was in the last [aims], each until its timer is up.
   final _lately = <Timer, Rect>{};
 
-  /// The last finger or pen went down where Allow had only just come.
-  bool _missed = false;
+  /// The pointers that are down, or just lifted, whose press on Allow came
+  /// too soon or where Allow had only just come.
+  final _missed = <int>{};
 
   /// What of the card has been in view, from its top, and the layout that
   /// holds for.
@@ -262,23 +263,29 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
     if (under) _was = null;
   }
 
-  /// Each press is judged by its own pointer, wherever a mouse was left: a
-  /// finger or a pen does not count on an Allow that was not under it [aims]
-  /// ago, such as one that just took the place of another card's, or of "Tell
-  /// Claude…". A mouse is seen on its way, so its rule is in [_moved].
+  /// Each press on Allow is judged by its own pointer, as it goes down, so
+  /// that holding it does not wait the wait out. A finger or a pen, wherever a
+  /// mouse was left, does not count on an Allow that was not under it [aims]
+  /// ago either, such as one that just took the place of another card's, or of
+  /// "Tell Claude…". A mouse is seen on its way, so its rule is in [_moved].
   Widget aimed(Widget child) => Listener(
     onPointerDown: (e) {
-      if (e.kind == PointerDeviceKind.mouse) {
-        _missed = false;
-        return;
+      if (!(_allow?.contains(e.position) ?? false)) return;
+      // [settled] first: it notes where Allow has just been.
+      if (!settled() ||
+          e.kind != PointerDeviceKind.mouse &&
+              !_lately.values.every((was) => was.contains(e.position))) {
+        _missed.add(e.pointer);
       }
-      _moved();
-      _missed =
-          (_allow?.contains(e.position) ?? false) &&
-          !_lately.values.every((was) => was.contains(e.position));
     },
+    onPointerUp: _lifted,
+    onPointerCancel: _lifted,
     child: child,
   );
+
+  /// Not at once: the tap the same event makes comes after this.
+  void _lifted(PointerEvent e) =>
+      scheduleMicrotask(() => _missed.remove(e.pointer));
 
   void _see() {
     if (_place case (final box, final view)) {
@@ -403,18 +410,15 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
   }
 
   /// Whether a key may allow now.
-  bool keyReady() {
-    // A key is not the last press's.
-    _missed = false;
-    return settled() && seen && read && _shown && _readable && _clear;
-  }
+  bool keyReady() => settled() && seen && read && _shown && _readable && _clear;
 
   /// A click on Allow or its arrow: too soon, the buttons say so, and a
   /// command still cut is opened first.
   void allowing(VoidCallback go) {
-    final missed = _missed;
-    _missed = false;
-    if (!settled() || missed) return _tooSoon();
+    // A press that missed starts the wait over: the buttons are not ready
+    // for as long as they look it.
+    if (_missed.isNotEmpty) _was = null;
+    if (!settled()) return _tooSoon();
     if (!seen) {
       _say('The whole command is open. Allow again to allow it.');
       return openUp();
@@ -533,8 +537,10 @@ class _PermissionCardState extends State<PermissionCard>
   /// What the card says of the keys, so that it is never untrue.
   String get _hint => switch (hint) {
     (_, _, null, _) => '',
+    // No longer than the one below, or the card grows where that one does
+    // not, and Allow moves.
     (EnterFor.here, false, _, true) =>
-      'Read the skipped lines to allow with ⏎ · esc deny',
+      'Read skipped lines to allow ⏎ · esc deny',
     (EnterFor.here, false, _, false) =>
       'Read to the end to allow with ⏎ · esc deny',
     (EnterFor.here, true, true, _) => TuiAskCard.keysHint,

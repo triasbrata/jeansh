@@ -7248,7 +7248,7 @@ void main() {
         FocusManager.instance.primaryFocus!.unfocus();
         await frames(tester);
         const unread = 'Read to the end to allow with ⏎ · esc deny';
-        const skipped = 'Read the skipped lines to allow with ⏎ · esc deny';
+        const skipped = 'Read skipped lines to allow ⏎ · esc deny';
         expect(find.text(unread), findsOneWidget);
         expect(find.text('⏎ allow · esc deny'), findsNothing);
         await tester.tap(find.text('Show all'));
@@ -7332,7 +7332,7 @@ void main() {
       expect(wire.written, isEmpty);
       // It was at the end: what is missing is what the jump went past.
       expect(
-        find.text('Read the skipped lines to allow with ⏎ · esc deny'),
+        find.text('Read skipped lines to allow ⏎ · esc deny'),
         findsOneWidget,
       );
       for (var at = 0.0; at < inner.position.maxScrollExtent; at += 100) {
@@ -7733,6 +7733,44 @@ void main() {
       );
       await close(tester, chat);
     }, variant: linux);
+
+    for (final width in const [600.0, 700.0]) {
+      testWidgets('the hint for skipped lines does not grow a card $width '
+          'wide', (tester) async {
+        tester.view
+          ..devicePixelRatio = 1
+          ..physicalSize = Size(width, 900);
+        addTearDown(tester.view.reset);
+        final (chat, wire) = await _chat();
+        await tester.pumpWidget(_view(chat));
+        wire.ev(running('r1', steps(99)));
+        await rest(tester);
+        // The hint's place under or beside the buttons, by Allow's.
+        (double, double) place(String hint) {
+          final at = tester.getRect(find.text(hint));
+          return (at.top - tester.getTopLeft(allow('r1')).dy, at.height);
+        }
+
+        final unread = place('Read to the end to allow with ⏎ · esc deny');
+        final list = conversation(tester);
+        list.jumpTo(list.minScrollExtent);
+        await rest(tester);
+        list.jumpTo(list.maxScrollExtent);
+        await rest(tester);
+        final inner = tester
+            .state<ScrollableState>(
+              find.descendant(
+                of: find.byType(TuiCommand),
+                matching: find.byType(Scrollable),
+              ).first,
+            )
+            .position;
+        inner.jumpTo(inner.maxScrollExtent);
+        await rest(tester);
+        expect(place('Read skipped lines to allow ⏎ · esc deny'), unread);
+        await close(tester, chat);
+      }, variant: linux);
+    }
 
     testWidgets('a held key answers one card only', (tester) async {
       final (chat, wire) = await open(tester, asks: ['r1', 'r2', 'r3']);
