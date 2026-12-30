@@ -24,6 +24,9 @@ Future<bool> showTuiConfirmDialog(
   String confirmLabel = 'Confirm',
   String cancelLabel = 'Cancel',
   TuiButtonVariant confirmVariant = TuiButtonVariant.danger,
+
+  /// Jeansh: the cancel button has the keyboard, so Enter cancels.
+  bool cancelDefault = false,
 }) async {
   final result = await showDialog<bool>(
     context: context,
@@ -36,11 +39,14 @@ Future<bool> showTuiConfirmDialog(
         TuiButton(
           label: cancelLabel,
           variant: TuiButtonVariant.secondary,
+          focusable: cancelDefault,
+          autofocus: cancelDefault,
           onPressed: () => Navigator.pop(ctx, false),
         ),
         TuiButton(
           label: confirmLabel,
           variant: confirmVariant,
+          focusable: cancelDefault,
           onPressed: () => Navigator.pop(ctx, true),
         ),
       ],
@@ -48,6 +54,30 @@ Future<bool> showTuiConfirmDialog(
   );
   return result ?? false;
 }
+
+/// Jeansh: a dialog that only says something, with OK to shut it.
+Future<void> showTuiNoticeDialog(
+  BuildContext context, {
+  required String title,
+  required String message,
+  String? detail,
+}) => showDialog<void>(
+  context: context,
+  barrierColor: TermulCards.scrim(TermulThemeData.page(context).palette),
+  builder: (ctx) => TuiDialog(
+    title: title,
+    message: message,
+    detail: detail,
+    actions: [
+      TuiButton(
+        label: 'OK',
+        focusable: true,
+        autofocus: true,
+        onPressed: () => Navigator.pop(ctx),
+      ),
+    ],
+  ),
+);
 
 class TuiDialog extends StatelessWidget {
   const TuiDialog({

@@ -1,4 +1,5 @@
 import '../models/project_colour.dart';
+import 'agent_peers.dart' show peersUnnamed;
 import 'workspace.dart';
 
 /// Importing Claude Code sessions into a workspace (issue #538), on top of
@@ -44,6 +45,9 @@ class ImportSession {
       : DateTime.fromMillisecondsSinceEpoch(
           startedAt > 100000000000 ? startedAt : startedAt * 1000,
         );
+
+  /// It waits on a question, which stopping it loses.
+  bool get blocked => state == 'blocked';
 
   /// `busy`, `idle` or `done`, the three words the list shows.
   String get stateLabel => busy ? 'busy' : (live ? 'idle' : 'done');
@@ -160,6 +164,180 @@ typedef ImportStep = ({ImportSession session, String project, String tab});
     steps.add((session: s, project: project.id, tab: tab.id));
   }
   return (draft: draft, steps: steps, newProjects: made);
+}
+
+/// Why a session another one talks with can or cannot be brought into Wren.
+enum BringState {
+  ready,
+
+  /// It runs in a terminal, with no id to stop it by.
+  terminal,
+
+  /// More than one session goes by the name.
+  several,
+
+  /// No session of this host does.
+  missing,
+
+  /// Wren runs it already, here or from another device.
+  inWren,
+}
+
+/// The one of [groups] another session calls [name]: the running one where
+/// only one of that name runs, else the only one. None of [wren]'s, the
+/// sessions Wren already runs. [prefer] is one picked before.
+({BringState state, ImportSession? session}) sessionToBring(
+  String name,
+  List<ImportGroup> groups, {
+  Set<String> wren = const {},
+  String? prefer,
+}) {
+  ({BringState state, ImportSession? session}) no(BringState state) =>
+      (state: state, session: null);
+  // As a peer's name is kept: on one line, and no longer than that.
+  String key(String s) {
+    final line = s.replaceAll(RegExp(r'[\x00-\x1f\x7f-\x9f]'), ' ').trim();
+    return (line.length > 100 ? line.substring(0, 100) : line).toLowerCase();
+  }
+
+  final asked = key(name);
+  if (asked.isEmpty || name == peersUnnamed) return no(BringState.missing);
+  final named = [
+    for (final g in groups)
+      for (final s in g.sessions)
+        if (key(s.name) == asked) s,
+  ];
+  if (named.isEmpty) return no(BringState.missing);
+  final free = [
+    for (final s in named)
+      if (!wren.contains(s.sessionId)) s,
+  ];
+  if (free.isEmpty) return no(BringState.inWren);
+  var picked = [
+    for (final s in free)
+      if (s.sessionId == prefer) s,
+  ];
+  if (picked.isEmpty) {
+    final live = [
+      for (final s in free)
+        if (s.live) s,
+    ];
+    picked = live.isEmpty ? free : live;
+  }
+  if (picked.length > 1) return no(BringState.several);
+  final s = picked.single;
+  return (
+    state: s.live && s.id.isEmpty ? BringState.terminal : BringState.ready,
+    session: s,
+  );
+}
+
+/// Where [session] goes in [ws]: the project [from] when the session works in
+/// its folder, else the one of that folder, made where there is none, as
+/// Import does. [home] is what the "~" of a project's path stands for, and
+/// [tab] the id of an agent already started for it.
+({Workspace draft, AgentProject project, String tab, bool added}) planBring(
+  Workspace ws,
+  String from,
+  ImportSession session, {
+  String home = '',
+  String? tab,
+}) {
+  String full(String path) =>
+      home.isNotEmpty && (path == '~' || path.startsWith('~/'))
+      ? '$home${path.substring(1)}'
+      : path;
+  final same = [
+    for (final p in ws.projects)
+      if (_samePath(full(p.path)) == _samePath(session.cwd)) p,
+  ];
+  final project =
+      same.where((p) => p.id == from).firstOrNull ?? same.firstOrNull;
+  if (project == null) {
+    final plan = planImport(ws, [session]);
+    final step = plan.steps.single;
+    var made = plan.draft.project(step.project)!;
+    final id = tab ?? step.tab;
+    made = made.copyWith(
+      tabs: [
+        for (final t in made.tabs)
+          t.id == step.tab
+              ? AgentTab(id: id, name: t.name, session: t.session)
+              : t,
+      ],
+    );
+    return (
+      draft: plan.draft.withProject(made),
+      project: made,
+      tab: id,
+      added: true,
+    );
+  }
+  final agent = AgentTab(
+    id: tab ?? newAgentTabId(ws, project, session.title),
+    name: session.title,
+    session: session.sessionId,
+  );
+  final with_ = project.copyWith(tabs: [...project.tabs, agent]);
+  return (
+    draft: ws.withProject(with_),
+    project: with_,
+    tab: agent.id,
+    added: false,
+  );
+}
+
+/// What bringing a session in would take, as the host says it now.
+class BringCheck {
+  const BringCheck(
+    this.state, {
+    this.session,
+    this.home = '',
+    this.project = '',
+    this.addsProject = false,
+    this.elsewhere = false,
+  });
+
+  final BringState state;
+
+  /// The session; null where none was told apart.
+  final ImportSession? session;
+  final String home;
+
+  /// The name of the project it goes into, and whether that one is made.
+  final String project;
+  final bool addsProject;
+
+  /// It does not go into the project it is asked from.
+  final bool elsewhere;
+
+  bool get ready => state == BringState.ready;
+
+  /// The person is asked before anything is done: where it runs, or goes
+  /// somewhere other than where it was asked from.
+  bool get asks => session!.live || elsewhere;
+
+  /// Whether more is at stake now than when [asked] was put to the person.
+  bool moreThan(BringCheck asked) {
+    final now = session!, then = asked.session!;
+    return now.sessionId != then.sessionId ||
+        now.live && !then.live ||
+        now.busy && !then.busy ||
+        now.blocked && !then.blocked ||
+        project != asked.project ||
+        addsProject != asked.addsProject;
+  }
+
+  /// Why it cannot be brought in, in one line; empty where nothing need be
+  /// said.
+  String get why => switch (state) {
+    BringState.ready || BringState.inWren => '',
+    BringState.terminal => 'It runs in a terminal. End it there first.',
+    BringState.several =>
+      'Several sessions here have this name. Pick one in Import Claude '
+          'sessions.',
+    BringState.missing => 'Claude Code lists no session of this name here.',
+  };
 }
 
 /// One session that did not come in, and why.

@@ -6,6 +6,9 @@ import 'agent_background.dart' show BackgroundTask;
 /// the session's transcript on the host (see agent/README.md). Host text:
 /// drawn, never run, and kept short.
 
+/// What the host calls a session that was never named: no one session.
+const peersUnnamed = 'Unnamed session';
+
 enum PeerDirection {
   /// They message this agent.
   incoming,

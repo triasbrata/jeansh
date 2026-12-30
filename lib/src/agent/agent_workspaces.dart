@@ -586,6 +586,137 @@ class AgentWorkspaces extends ChangeNotifier {
     );
   }
 
+  /// The sessions stopped to be brought in, by the name they were asked by:
+  /// where the agent did not come to be, the next look goes to the same one.
+  final _takenOver = <String, String>{};
+
+  /// What bringing the session another one calls [name] into [wsId] would
+  /// take, asked from [projectId] and read from the host now (#1147).
+  Future<BringCheck> checkBring(
+    String wsId,
+    String projectId,
+    String name,
+  ) async {
+    await _reread();
+    final ws = _workspaces.where((w) => w.id == wsId).firstOrNull;
+    if (ws == null) throw const AgentCliException('The workspace is gone.');
+    final list = await cli.importSources();
+    final wren = <String>{
+      for (final w in _workspaces)
+        for (final t in w.allTabs) ?t.session,
+      // An agent whose relay is up, asleep too, listed in a workspace or not.
+      for (final a in await cli.agents())
+        if (a.state != 'exited') ?a.session,
+    };
+    final found = sessionToBring(
+      name,
+      list.groups,
+      wren: wren,
+      prefer: _takenOver[name],
+    );
+    final session = found.session;
+    if (found.state != BringState.ready || session == null) {
+      return BringCheck(found.state, session: session);
+    }
+    final plan = planBring(ws, projectId, session, home: list.home);
+    return BringCheck(
+      found.state,
+      session: session,
+      home: list.home,
+      project: plan.project.name,
+      addsProject: plan.added,
+      elsewhere: plan.project.id != projectId,
+    );
+  }
+
+  /// Makes the session of [check] an agent of [wsId], stopping it where it
+  /// runs with [stop], a turn and all with [force], and picks it. The
+  /// workspace is written only once the agent runs, so nothing is left behind
+  /// by a takeover that fails. Gives the agent's tab; throws with the reason.
+  Future<String> bringIn(
+    String wsId,
+    String projectId,
+    String name,
+    BringCheck check, {
+    bool stop = false,
+    bool force = false,
+  }) async {
+    final session = check.session!;
+    await _reread();
+    final ws = _workspaces.where((w) => w.id == wsId).firstOrNull;
+    if (ws == null) throw const AgentCliException('The workspace is gone.');
+    final tab = planBring(ws, projectId, session, home: check.home).tab;
+    if (stop) _takenOver[name] = session.sessionId;
+    try {
+      await cli.importAdopt(
+        session: session.sessionId,
+        ws: wsId,
+        tab: tab,
+        name: session.name,
+        stop: stop,
+        force: force,
+      );
+    } catch (_) {
+      // The answer may have been lost after the agent started.
+      if (!await _runsSession(wsId, tab, session.sessionId)) rethrow;
+    }
+    try {
+      var taken = false;
+      Workspace add(Workspace w) {
+        if (w.allTabs.any((t) => t.session == session.sessionId)) return w;
+        taken = w.allTabs.any((t) => t.id == tab);
+        return taken
+            ? w
+            : planBring(
+                w,
+                projectId,
+                session,
+                home: check.home,
+                tab: tab,
+              ).draft;
+      }
+
+      // Once more where another device wrote in between.
+      final stored = await _mutate(wsId, add) ?? await _mutate(wsId, add);
+      final project = stored?.projects
+          .where((p) => p.tabs.any((t) => t.session == session.sessionId))
+          .firstOrNull;
+      if (taken || project == null) {
+        throw const AgentCliException('The workspace could not be written.');
+      }
+      final listed = project.tabs.firstWhere(
+        (t) => t.session == session.sessionId,
+      );
+      _takenOver.remove(name);
+      _selected = wsId;
+      _selectedProject = project.id;
+      _selectedTab = listed.id;
+      _states = {..._states, '$wsId/${listed.id}': 'running'};
+      _changed();
+      return listed.id;
+    } catch (_) {
+      // Nothing lists it: it is let go again.
+      try {
+        await cli.stop(wsId, tab);
+      } catch (_) {}
+      rethrow;
+    }
+  }
+
+  Future<bool> _runsSession(String wsId, String tabId, String session) async {
+    try {
+      return (await cli.agents()).any(
+        (a) =>
+            a.ws == wsId &&
+            a.tab == tabId &&
+            a.session == session &&
+            a.state == 'running',
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Points a project at another folder of the host, for every device. Its
   /// agents start there from now on.
   Future<bool> setProjectPath(

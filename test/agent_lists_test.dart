@@ -2884,7 +2884,7 @@ void main() {
       await _frames(tester, 8);
       expect(reads(h), 1);
       expect(
-        h.host.commands.last,
+        h.host.commands.lastWhere((c) => c.contains(' peermessages ')),
         contains(
           "peermessages --ws 'blur' --tab 'svc-main' --of 'u9' "
           "--name 'reviewer'",
@@ -3210,6 +3210,337 @@ void main() {
       expect(find.byType(PeerView), findsNothing);
       expect(_k('agent-details'), findsNothing);
       await tester.pump(const Duration(seconds: 3));
+      await _end(tester);
+    });
+  });
+
+  group('Bring into Wren', () {
+    const id = '11111111-1111-4111-8111-111111111111';
+
+    /// `reviewer`, a Claude Code session in the project's folder that Wren
+    /// does not run.
+    Map<String, dynamic> row({
+      bool live = false,
+      bool busy = false,
+      String bg = 'bg1',
+      String state = 'done',
+      String session = id,
+    }) => {
+      'id': bg,
+      'sessionId': session,
+      'name': 'reviewer',
+      'live': live,
+      'busy': busy,
+      'state': busy ? 'working' : state,
+    };
+
+    Future<_Harness> start(
+      WidgetTester tester,
+      List<Map<String, dynamic>> rows, {
+      String cwd = '/srv/svc',
+      Size? phone,
+    }) async {
+      final h = _Harness();
+      h.host.states['blur/svc-main'] = 'running';
+      h.host.importGroups = [
+        {'cwd': cwd, 'sessions': rows},
+      ];
+      if (phone == null) {
+        await _pumpCard(tester, h);
+      } else {
+        await _pump(tester, h, size: phone);
+      }
+      h.wire.ev({
+        'relay': 'peers',
+        'peers': [
+          {'name': 'reviewer', 'direction': 'in', 'count': 1, 'last_at': 1000},
+        ],
+      });
+      await _frames(tester);
+      return h;
+    }
+
+    Future<void> view(WidgetTester tester) async {
+      await tester.tap(_k('peer-reviewer'));
+      await _frames(tester, 8);
+      expect(find.byType(PeerView), findsOneWidget);
+    }
+
+    Future<void> press(WidgetTester tester, Finder finder) async {
+      await tester.tap(finder);
+      await _frames(tester, 12);
+    }
+
+    List<String> adopts(_Harness h) =>
+        h.host.commands.where((c) => c.contains('import adopt')).toList();
+
+    Map<String, dynamic> project(_Harness h, String name) =>
+        (h.host.files['blur']!['projects'] as List)
+            .cast<Map<String, dynamic>>()
+            .firstWhere((p) => p['name'] == name);
+
+    List<String?> sessionsOf(_Harness h, String name) => [
+      for (final t in project(h, name)['tabs'] as List)
+        (t as Map)['session'] as String?,
+    ];
+
+    String? selected(WidgetTester tester) => (tester.state(
+      find.byType(AgentWorkspaceView),
+    ) as dynamic).selectedForTest;
+
+    Finder dialog(String text) => find.descendant(
+      of: find.byType(TuiDialog),
+      matching: find.textContaining(text),
+    );
+
+    testWidgets('a finished one comes in without a question, and is opened', (
+      tester,
+    ) async {
+      final h = await start(tester, [row()]);
+      await view(tester);
+      await press(tester, _k('peer-bring'));
+      expect(find.byType(TuiDialog), findsNothing);
+      expect(adopts(h).single, isNot(contains('--stop')));
+      expect(adopts(h).single, contains("--name 'reviewer'"));
+      expect(sessionsOf(h, 'svc'), ['s1', id]);
+      expect(find.byType(PeerView), findsNothing);
+      expect(selected(tester), 'blur/svc-reviewer');
+      await _end(tester);
+    });
+
+    testWidgets(
+      'a running one is asked about first, Cancel being the default',
+      (tester) async {
+        final h = await start(tester, [row(live: true)]);
+        await view(tester);
+        await press(tester, _k('peer-bring'));
+        expect(dialog('It is stopped where it runs now'), findsOneWidget);
+        expect(dialog('It goes into the project svc.'), findsOneWidget);
+        expect(dialog('cut off'), findsNothing);
+        // Nothing is stopped before the answer, and Enter gives the default.
+        expect(adopts(h), isEmpty);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await _frames(tester, 12);
+        expect(find.byType(TuiDialog), findsNothing);
+        expect(adopts(h), isEmpty);
+        expect(sessionsOf(h, 'svc'), ['s1']);
+        expect(find.byType(PeerView), findsOneWidget);
+
+        await press(tester, _k('peer-bring'));
+        await press(tester, find.text('Stop and bring in'));
+        expect(adopts(h).single, contains('--stop'));
+        expect(adopts(h).single, isNot(contains('--force')));
+        expect(sessionsOf(h, 'svc'), ['s1', id]);
+        await _end(tester);
+      },
+    );
+
+    testWidgets('in the middle of a turn the question says the work is cut '
+        'off, and its button is the danger one', (tester) async {
+      final h = await start(tester, [row(live: true, busy: true)]);
+      await view(tester);
+      await press(tester, _k('peer-bring'));
+      expect(dialog('the work in progress is cut off'), findsOneWidget);
+      final yes = find.widgetWithText(TuiButton, 'Cut it off and bring it in');
+      expect(tester.widget<TuiButton>(yes).variant, TuiButtonVariant.danger);
+      await press(tester, find.text('Cancel'));
+      expect(adopts(h), isEmpty);
+      await press(tester, _k('peer-bring'));
+      await press(tester, yes);
+      expect(adopts(h).single, contains('--stop --force'));
+      await _end(tester);
+    });
+
+    testWidgets('a turn that began while the question was open asks again', (
+      tester,
+    ) async {
+      final r = row(live: true);
+      final h = await start(tester, [r]);
+      await view(tester);
+      await press(tester, _k('peer-bring'));
+      r['busy'] = true;
+      r['state'] = 'working';
+      await press(tester, find.text('Stop and bring in'));
+      expect(adopts(h), isEmpty);
+      expect(dialog('the work in progress is cut off'), findsOneWidget);
+      await press(tester, find.text('Cut it off and bring it in'));
+      expect(adopts(h).single, contains('--stop --force'));
+      await _end(tester);
+    });
+
+    testWidgets(
+      'one that began between the last look and the stop asks again',
+      (tester) async {
+        final r = row(live: true);
+        final h = await start(tester, [r]);
+        h.host.beforeAdopt = () {
+          r['busy'] = true;
+          r['state'] = 'working';
+        };
+        await view(tester);
+        await press(tester, _k('peer-bring'));
+        await press(tester, find.text('Stop and bring in'));
+        expect(r['live'], isTrue);
+        expect(sessionsOf(h, 'svc'), ['s1']);
+        expect(dialog('the work in progress is cut off'), findsOneWidget);
+        await press(tester, find.text('Cut it off and bring it in'));
+        expect(adopts(h).last, contains('--stop --force'));
+        expect(sessionsOf(h, 'svc'), ['s1', id]);
+        await _end(tester);
+      },
+    );
+
+    testWidgets('a start that fails after the stop says it was stopped, and '
+        'bringing it in again goes on', (tester) async {
+      final h = await start(tester, [
+        row(live: true),
+        // An older one of the same name, which the next look must not mix up.
+        row(session: '22222222-2222-4222-8222-222222222222'),
+      ]);
+      h.host.failAdoptStart = 'start: no room';
+      await view(tester);
+      await press(tester, _k('peer-bring'));
+      await press(tester, find.text('Stop and bring in'));
+      expect(dialog('was stopped where it ran'), findsOneWidget);
+      expect(dialog('start: no room'), findsOneWidget);
+      expect(sessionsOf(h, 'svc'), ['s1']);
+      await press(tester, find.text('OK'));
+      await press(tester, _k('peer-bring'));
+      expect(adopts(h).last, contains(id));
+      expect(adopts(h).last, isNot(contains('--stop')));
+      expect(sessionsOf(h, 'svc'), ['s1', id]);
+      await _end(tester);
+    });
+
+    testWidgets('a workspace that will not be written lets the agent go and '
+        'leaves no project', (tester) async {
+      final h = await start(tester, [row()], cwd: '/srv/other');
+      // Another device writes before each of the two tries.
+      var writes = 0;
+      void elsewhere() {
+        h.host.otherDeviceWrites('blur', (_) {});
+        if (++writes < 2) scheduleMicrotask(() => h.host.beforePut = elsewhere);
+      }
+
+      h.host.beforePut = elsewhere;
+      await view(tester);
+      await press(tester, _k('peer-bring'));
+      await press(tester, find.text('Bring it in'));
+      expect(writes, 2);
+      expect(dialog('"reviewer" is as it was.'), findsOneWidget);
+      expect(
+        h.host.commands.where((c) => c.contains(' stop --ws')),
+        hasLength(1),
+      );
+      expect(h.host.files['blur']!['projects'], hasLength(1));
+      await press(tester, find.text('OK'));
+      await tester.pump(const Duration(seconds: 6));
+      await _end(tester);
+    });
+
+    testWidgets('one of another folder names the project it adds, which is '
+        'made only after the answer', (tester) async {
+      final h = await start(tester, [row()], cwd: '/srv/other');
+      await view(tester);
+      await press(tester, _k('peer-bring'));
+      expect(dialog('Adds the project other, for /srv/other.'), findsOneWidget);
+      expect(h.host.files['blur']!['projects'], hasLength(1));
+      await press(tester, find.text('Cancel'));
+      expect(h.host.files['blur']!['projects'], hasLength(1));
+      await press(tester, _k('peer-bring'));
+      await press(tester, find.text('Bring it in'));
+      expect(sessionsOf(h, 'other'), [id]);
+      expect(selected(tester), 'blur/other-reviewer');
+      await _end(tester);
+    });
+
+    testWidgets('a project written with ~ is the session’s folder', (
+      tester,
+    ) async {
+      final h = _Harness();
+      final ws = _ws();
+      ((ws['projects'] as List).first as Map)['path'] = '~/svc';
+      h.host.files['blur'] = ws;
+      h.host.home = '/home/u';
+      h.host.importGroups = [
+        {
+          'cwd': '/home/u/svc',
+          'sessions': [row()],
+        },
+      ];
+      final model = AgentWorkspaces(AgentCli(h.host.run));
+      final check = await model.checkBring('blur', 'svc', 'reviewer');
+      expect(check.asks, isFalse);
+      expect(check.project, 'svc');
+    });
+
+    testWidgets('one in a terminal has no button, and says to end it there', (
+      tester,
+    ) async {
+      final h = await start(tester, [row(live: true, bg: '')]);
+      await view(tester);
+      expect(_k('peer-bring'), findsNothing);
+      expect(
+        find.text('It runs in a terminal. End it there first.'),
+        findsOneWidget,
+      );
+      await press(tester, _k('peer-back'));
+      // Its menu says the same, and stops nothing.
+      await press(tester, _k('peer-reviewer').hitTestable());
+      await press(tester, _k('peer-back'));
+      await tester.longPress(_k('peer-reviewer'));
+      await _frames(tester, 12);
+      await press(tester, find.text('Bring into Wren'));
+      expect(dialog('End it there first.'), findsOneWidget);
+      expect(adopts(h), isEmpty);
+      await press(tester, find.text('OK'));
+      await _end(tester);
+    });
+
+    testWidgets('one Wren runs already is not offered', (tester) async {
+      final h = await start(tester, [row(session: 's1')]);
+      await view(tester);
+      expect(_k('peer-bring'), findsNothing);
+      expect(_k('peer-bring-why'), findsNothing);
+      expect(find.text('Not in Wren'), findsNothing);
+      expect(adopts(h), isEmpty);
+      await _end(tester);
+    });
+
+    testWidgets('several of the name, or none, say why there is no button', (
+      tester,
+    ) async {
+      final h = await start(tester, [
+        row(),
+        row(session: '22222222-2222-4222-8222-222222222222'),
+      ]);
+      await view(tester);
+      expect(find.textContaining('Several sessions here'), findsOneWidget);
+      expect(_k('peer-bring'), findsNothing);
+      await press(tester, _k('peer-back'));
+      h.host.importGroups = [];
+      await view(tester);
+      expect(find.textContaining('lists no session'), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('the row’s menu brings it in without opening its messages, on '
+        'a phone past Details', (tester) async {
+      final h = await start(tester, [
+        row(live: true),
+      ], phone: const Size(400, 800));
+      await tester.tap(_k('agent-details-button'));
+      await _frames(tester, 12);
+      await tester.ensureVisible(_k('peer-reviewer'));
+      await _frames(tester, 12);
+      await tester.longPress(_k('peer-reviewer'));
+      await _frames(tester, 12);
+      await press(tester, find.text('Bring into Wren'));
+      await press(tester, find.text('Stop and bring in'));
+      await _frames(tester, 30);
+      expect(sessionsOf(h, 'svc'), ['s1', id]);
+      expect(_k('agent-details'), findsNothing);
+      expect(selected(tester), 'blur/svc-reviewer');
       await _end(tester);
     });
   });

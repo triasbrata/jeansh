@@ -473,7 +473,16 @@ class AgentCli {
 
   /// The host's Claude Code sessions, as `import list` groups them.
   Future<List<ImportGroup>> importList() async =>
-      parseImportList(_json(await _run(AgentCommands.importList())));
+      (await importSources()).groups;
+
+  /// [importList] with the host's home folder, "" from an older agent.
+  Future<({List<ImportGroup> groups, String home})> importSources() async {
+    final v = _json(await _run(AgentCommands.importList()));
+    return (
+      groups: parseImportList(v),
+      home: v['home'] is String ? v['home'] as String : '',
+    );
+  }
 
   /// Resumes a finished session as an agent tab. Throws an
   /// [AgentCliException] saying why it would not (a running session is
@@ -704,9 +713,7 @@ class AgentCli {
   }) async {
     try {
       _json(
-        await _run(
-          AgentCommands.stop(ws, tab, reload: reload, ifIdle: ifIdle),
-        ),
+        await _run(AgentCommands.stop(ws, tab, reload: reload, ifIdle: ifIdle)),
       );
     } on AgentCliException catch (e) {
       if (!ifIdle || !e.message.contains('not defined: -if-idle')) rethrow;

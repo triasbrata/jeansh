@@ -34,6 +34,7 @@ class AgentPane {
     required this.onStop,
     required this.onOpenAgent,
     required this.onOpenPeer,
+    this.onBringPeer,
     required this.onDiff,
     required this.onOpen,
     this.onOpenInGit,
@@ -61,6 +62,9 @@ class AgentPane {
 
   /// Shows the messages with a session that is not one of them.
   final void Function(AgentPeer peer) onOpenPeer;
+
+  /// Brings such a session into Wren (#1147), from its row's menu.
+  final void Function(AgentPeer peer)? onBringPeer;
 
   /// The agent's own edits to a changed file, as a diff.
   final void Function(ChangedFile file) onDiff;
@@ -374,8 +378,31 @@ class _AgentTabBodyState extends State<AgentTabBody> {
       if (at != null) shortWhen(at, messageNow()),
       if (s.peer.lastPreview.isNotEmpty) s.peer.lastPreview,
     ].join(' · ');
-    return SidebarRow(
-      key: keyed ? ValueKey('peer-${s.peer.name}') : null,
+    void open() => agent == null
+        ? widget.pane.onOpenPeer(s.peer)
+        : widget.pane.onOpenAgent(agent);
+    // One Wren does not run can be brought in, where it has a name to be
+    // found by.
+    final bring = s.outside && s.peer.name != peersUnnamed
+        ? widget.pane.onBringPeer
+        : null;
+    void menu(Offset at) => unawaited(
+      showModeActions(context, at, [
+        TuiMenuItem(
+          value: open,
+          label: 'Open',
+          leading: Icon(Icons.open_in_new, color: _p.dim),
+          logName: 'Agent session open',
+        ),
+        TuiMenuItem(
+          value: () => bring!(s.peer),
+          label: 'Bring into Wren',
+          leading: Icon(Icons.move_to_inbox_outlined, color: _p.dim),
+          logName: 'Agent session bring into Wren',
+        ),
+      ], sheet: false),
+    );
+    final row = SidebarRow(
       label: s.peer.name,
       icon: Icons.forum_outlined,
       // Nothing is said where two agents share the name.
@@ -403,9 +430,16 @@ class _AgentTabBodyState extends State<AgentTabBody> {
       markLabel: agent == null ? null : 'opens the agent',
       logName: 'Agent session',
       touch: widget.touch,
-      onTap: () => agent == null
-          ? widget.pane.onOpenPeer(s.peer)
-          : widget.pane.onOpenAgent(agent),
+      onTap: open,
+    );
+    return GestureDetector(
+      // The outer widget, as a sub-agent's row.
+      key: keyed ? ValueKey('peer-${s.peer.name}') : null,
+      onSecondaryTapUp: bring == null ? null : rightClick(menu),
+      onLongPressStart: bring == null
+          ? null
+          : (details) => menu(details.globalPosition),
+      child: row,
     );
   }
 

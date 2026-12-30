@@ -32,6 +32,26 @@ class FakeAgentHost {
   List<Map<String, dynamic>> importGroups = [];
   final Map<String, String> adoptRefusals = {};
 
+  /// The home `import list` names; what `import adopt` fails with once it has
+  /// stopped the session, once; what happens just before an adopt; and the
+  /// sessions adopted, by `ws/tab`, as `list` then says of them.
+  String home = '';
+  String? failAdoptStart;
+  void Function()? beforeAdopt;
+  final Map<String, String> agentSessions = {};
+
+  /// The row of [importGroups] that is [session].
+  Map<String, dynamic>? importRow(String session) {
+    for (final g in importGroups) {
+      for (final r in g['sessions'] as List) {
+        if ((r as Map)['sessionId'] == session) {
+          return r as Map<String, dynamic>;
+        }
+      }
+    }
+    return null;
+  }
+
   /// What `import status` answers by Claude session (a missing one is not
   /// found), and what `transcript` prints: the lines of a transcript.
   final Map<String, Map<String, dynamic>> sessions = {};
@@ -180,7 +200,7 @@ class FakeAgentHost {
       }
     }
     if (command.endsWith(' import list')) {
-      return jsonEncode({'groups': importGroups});
+      return jsonEncode({'groups': importGroups, 'home': home});
     }
     final status = RegExp(r"import status --session '([^']+)'")
         .firstMatch(command);
@@ -199,6 +219,26 @@ class FakeAgentHost {
       r"import adopt --session '([^']+)' --ws '([^']+)' --tab '([^']+)'",
     ).firstMatch(command);
     if (adopt != null) {
+      beforeAdopt?.call();
+      beforeAdopt = null;
+      // A listed session is treated as the real helper treats it.
+      final row = importRow(adopt.group(1)!);
+      if (row != null && row['live'] == true) {
+        final busy = row['busy'] == true;
+        if (!command.contains(' --stop') ||
+            busy && !command.contains(' --force')) {
+          return jsonEncode({'error': 'session is alive', 'live': true});
+        }
+        row['live'] = false;
+        row['busy'] = false;
+      }
+      if (failAdoptStart case final why?) {
+        failAdoptStart = null;
+        return jsonEncode({'error': why});
+      }
+      if (row != null) {
+        agentSessions['${adopt.group(2)}/${adopt.group(3)}'] = adopt.group(1)!;
+      }
       final refused = adoptRefusals[adopt.group(1)];
       if (refused != null) return jsonEncode({'error': refused});
       final known = sessions[adopt.group(1)];
@@ -323,6 +363,7 @@ class FakeAgentHost {
               'ws': e.key.split('/').first,
               'tab': e.key.split('/').last,
               'state': e.value,
+              'session': ?agentSessions[e.key],
               'idle_secs': _secs(idleSet[e.key] ?? idleDefault ?? '15m'),
               if (idleSet[e.key] != null) 'idle_set': idleSet[e.key],
               if (oldRelays.contains(e.key)) 'needs_reload': true,

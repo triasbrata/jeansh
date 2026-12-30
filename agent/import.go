@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"sort"
 	"time"
@@ -130,7 +132,8 @@ func importList(args []string) int {
 		groups = append(groups, g)
 	}
 	sort.Slice(groups, func(i, j int) bool { return groups[i].Cwd < groups[j].Cwd })
-	return printJSON(map[string]any{"groups": groups})
+	// home: a project's folder may be written "~/…", a session's never is.
+	return printJSON(map[string]any{"groups": groups, "home": home()})
 }
 
 // importStatus says whether a Claude Code session is still alive: what the
@@ -158,9 +161,31 @@ func importStatus(args []string) int {
 	return printJSON(map[string]any{"found": false, "live": false, "busy": false})
 }
 
+// relayOn is the agent other than ws/tab whose relay holds session, "" with
+// none: a second relay on it would be a second running copy.
+func relayOn(session, ws, tab string) string {
+	wss, _ := os.ReadDir(agentsRoot())
+	for _, w := range wss {
+		tabs, _ := os.ReadDir(filepath.Join(agentsRoot(), w.Name()))
+		for _, t := range tabs {
+			if w.Name() == ws && t.Name() == tab {
+				continue
+			}
+			dir := agentDir(w.Name(), t.Name())
+			m, err := readMeta(dir)
+			if err == nil && m.SessionID == session && !m.Exited && agentRunning(dir) {
+				return w.Name() + "/" + t.Name()
+			}
+		}
+	}
+	return ""
+}
+
 // importAdopt resumes a Claude Code session as a jeansh-agent tab. A session
 // whose process is alive is never touched without --stop (and --force when it
 // is mid-turn): stopping loses a pending ask, which the app has told the user.
+// What would make the start fail or make a second copy is looked at first, so
+// that nothing is stopped for it.
 func importAdopt(args []string) int {
 	fs := newFlags("import adopt")
 	session := fs.String("session", "", "")
@@ -174,6 +199,19 @@ func importAdopt(args []string) int {
 	}
 	if !validSession(*session) || !validID(*ws) || !validID(*tab) {
 		return fail(2, "import adopt: --session (a uuid), --ws and --tab are required")
+	}
+	// One adopt at a time: two devices taking the same session over would else
+	// both find it free.
+	if err := mkPrivDirs(agentsRoot(), agentsRoot()); err != nil {
+		return fail(1, "import adopt: %v", err)
+	}
+	lock, _, err := lockFile(filepath.Join(agentsRoot(), "adopt.lock"), false)
+	if err != nil {
+		return fail(1, "import adopt: %v", err)
+	}
+	defer lock.Close()
+	if other := relayOn(*session, *ws, *tab); other != "" {
+		return fail(2, "import adopt: the agent %s already runs this session", other)
 	}
 	rows, err := listClaudeAgents("")
 	if err != nil {
@@ -209,6 +247,9 @@ func importAdopt(args []string) int {
 		case !a.busy() && !*stop:
 			return refuse([]string{"--stop"},
 				fmt.Sprintf("session is alive (state %s, status %s): stopping it loses a pending ask", a.State, a.Status))
+		}
+		if st, err := os.Stat(expandHome(a.Cwd)); err != nil || !st.IsDir() {
+			return fail(2, "import adopt: its folder %q is not there; nothing was stopped", a.Cwd)
 		}
 		if err := stopClaudeSession(a.ID, *session); err != nil {
 			return fail(1, "import adopt: %v", err)
