@@ -8,6 +8,7 @@ import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/known_host_store.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/models/host_profile.dart';
+import 'package:sshbox/src/session/secret_ask.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/host_actions.dart';
@@ -23,7 +24,10 @@ const _fingerprint = 'SHA256:q1w2e3r4t5y6u7i8o9p0';
 /// A host as a connect meets it: it asks about its key until that was
 /// trusted once, then refuses while [refuse] says so.
 class _Sshd implements SessionTransport, TerminalSession {
-  _Sshd({this.refuse = false, this.asks = true});
+  _Sshd({this.refuse = false, this.asks = true, this.needsPassword = false});
+
+  /// Stops for a password that is not saved, before it dials.
+  final bool needsPassword;
 
   bool refuse;
   bool asks;
@@ -53,6 +57,13 @@ class _Sshd implements SessionTransport, TerminalSession {
   }) async {
     hosts.add(host);
     passwords.add(await secrets.read(SecretKeys.password(host.id)));
+    if (needsPassword && (passwords.last ?? '').isEmpty) {
+      throw SecretException(
+        'Needs its password.',
+        host: host,
+        kind: SecretKind.password,
+      );
+    }
     if (asks) {
       final trusted = await confirm!((
         host: host,
@@ -264,6 +275,62 @@ void main() {
       expect(rig.done, isTrue);
     });
   }
+
+  for (final narrow in [false, true]) {
+    for (final pinned in [false, true]) {
+      testWidgets('Cancel on the password question leaves a new host to be '
+          'saved without connecting, on a ${narrow ? 'phone' : 'desktop'}'
+          '${pinned ? ', its key pinned before' : ''}', (tester) async {
+        final sshd = _Sshd(needsPassword: true);
+        final rig = await _add(
+          tester,
+          sshd,
+          narrow: narrow,
+          prefs: {
+            if (pinned)
+              'sshbox.knownhosts.v2': jsonEncode({
+                '10.0.0.9:22': {'ssh-ed25519': _fingerprint},
+              }),
+          },
+        );
+        await tester.enterText(findTuiField('Host'), 'me@10.0.0.9');
+        await tester.enterText(findTuiField('Name'), 'bare');
+        await _tap(tester, 'Add & connect');
+        expect(find.text('Password for bare'), findsOneWidget);
+
+        await _tap(tester, 'Cancel');
+        expect(find.text("Couldn't connect"), findsOneWidget);
+        expect(await rig.saved, isEmpty);
+
+        // The next try asks again.
+        await _tap(tester, narrow ? 'Retry' : 'Try again');
+        expect(find.text('Password for bare'), findsOneWidget);
+        await _tap(tester, 'Cancel');
+
+        await _tap(tester, 'Save without connecting');
+        final host = (await rig.saved).single;
+        expect(host.label, 'bare');
+        expect(await rig.password(host.id), isNull);
+        expect(rig.sessions.sessions, isEmpty);
+        expect(rig.done, isTrue);
+      });
+    }
+  }
+
+  testWidgets('Cancel on the password question, then Cancel, discards a new '
+      'host', (tester) async {
+    final rig = await _add(tester, _Sshd(needsPassword: true));
+    await tester.enterText(findTuiField('Host'), 'me@10.0.0.9');
+    await _tap(tester, 'Add & connect');
+    await _tap(tester, 'Cancel');
+
+    await _tap(tester, 'Cancel');
+
+    expect(await rig.saved, isEmpty);
+    expect(rig.sessions.sessions, isEmpty);
+    expect(find.byType(Dialog), findsNothing);
+    expect(rig.done, isTrue);
+  });
 
   testWidgets('Cancel after a failed connect discards the host', (
     tester,

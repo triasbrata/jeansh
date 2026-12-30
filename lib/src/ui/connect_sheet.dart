@@ -522,6 +522,9 @@ class _ConnectSheetState extends State<_ConnectSheet> {
   /// A host just added that is saved by now.
   bool _kept = false;
 
+  /// Cancel was pressed on this try's question for a secret.
+  bool _left = false;
+
   Future<void> _keep() async {
     if (_kept) return;
     await widget.keep!();
@@ -595,6 +598,7 @@ class _ConnectSheetState extends State<_ConnectSheet> {
   /// go of, and Try again starts over.
   Future<void> _connect() async {
     if (!mounted) return;
+    _left = false;
     await _session.reconnect(
       secrets: widget.secrets,
       askSecret: widget.ask ? _askSecret : null,
@@ -607,8 +611,9 @@ class _ConnectSheetState extends State<_ConnectSheet> {
     // Nobody opened this connect: the tab says what it needs, not this sheet.
     if (!widget.ask && _session.needsSecret != null) return _close();
     // A host whose key was trusted before this connect asked nothing: it
-    // counts as trusted, and a failure does not unsave it.
-    if (widget.keep != null && !_kept && !_session.isConnected) {
+    // counts as trusted, and a failure does not unsave it. A question left
+    // unanswered is not such a failure: the person says what is kept.
+    if (widget.keep != null && !_kept && !_left && !_session.isConnected) {
       final host = _session.host;
       final pins = KnownHostStore(host.profile);
       for (final address in host.addresses) {
@@ -710,14 +715,18 @@ class _ConnectSheetState extends State<_ConnectSheet> {
     }
   }
 
-  /// Connect carries on with it; Cancel closes the sheet, which gives the
-  /// connect up.
+  /// Connect carries on with it. Cancel closes the sheet, which gives the
+  /// connect up — but over a host just added and not saved yet it stays, the
+  /// connect failed, so the host can still be saved without connecting.
   void _type(SecretAnswer? answer) {
     _typed?.complete(answer);
     _typed = null;
     if (answer == null) {
-      _leaveRoute(context, false);
-      return;
+      if (widget.keep == null || _kept) {
+        _leaveRoute(context, false);
+        return;
+      }
+      _left = true;
     }
     setState(() => _secret = null);
   }
