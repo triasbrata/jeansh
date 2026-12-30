@@ -24,15 +24,7 @@ import 'termul_theme.dart';
 import 'tui_text.dart';
 import '../../telemetry/tap_log.dart';
 
-enum TuiButtonVariant {
-  primary,
-  secondary,
-  ghost,
-  danger,
-  link,
-  soft,
-  profile,
-}
+enum TuiButtonVariant { primary, secondary, ghost, danger, link, soft, profile }
 
 /// The design's sizes for a desktop or a tablet; a phone draws every button
 /// at its own.
@@ -54,7 +46,15 @@ class TuiButton extends StatefulWidget {
     this.icon,
     this.selected,
     this.fill,
+    this.compact = false,
+    this.oneLine = false,
   });
+
+  /// Jeansh: keeps [size] on a phone too, for a bar too low for a phone's 44.
+  final bool compact;
+
+  /// Jeansh: a label too long for its room ends in … rather than wrapping.
+  final bool oneLine;
 
   /// The profile's colour, for [TuiButtonVariant.profile]; its label is
   /// black or white, whichever reads on it.
@@ -126,7 +126,7 @@ class _TuiButtonState extends State<TuiButton> {
 
     // A touch screen narrower than a tablet, either way up.
     final phone = !isDesktop && MediaQuery.sizeOf(context).shortestSide < 600;
-    final size = phone
+    final size = phone && !widget.compact
         ? TermulButtons.phone
         : switch (widget.size) {
             TuiButtonSize.small => TermulButtons.small,
@@ -163,9 +163,7 @@ class _TuiButtonState extends State<TuiButton> {
               duration: const Duration(milliseconds: 80),
               decoration: BoxDecoration(
                 color: bg,
-                border: Border.all(
-                  color: _focused ? p.text : colors.border,
-                ),
+                border: Border.all(color: _focused ? p.text : colors.border),
                 borderRadius: TermulButtons.radius,
               ),
               child: widget.icon != null
@@ -206,7 +204,14 @@ class _TuiButtonState extends State<TuiButton> {
                                     const SizedBox(width: TermulButtons.gap),
                                   ],
                                   Flexible(
-                                    child: Text(widget.label, style: style),
+                                    child: Text(
+                                      widget.label,
+                                      style: style,
+                                      maxLines: widget.oneLine ? 1 : null,
+                                      overflow: widget.oneLine
+                                          ? TextOverflow.ellipsis
+                                          : null,
+                                    ),
                                   ),
                                 ],
                               ),
@@ -290,8 +295,10 @@ class TuiKeyHint extends StatelessWidget {
             Expanded(
               child: Text(
                 label,
-                style: TermulInputs.row(p, p.text)
-                    .copyWith(fontWeight: TermulButtons.weight),
+                style: TermulInputs.row(
+                  p,
+                  p.text,
+                ).copyWith(fontWeight: TermulButtons.weight),
               ),
             ),
           ],
