@@ -19,8 +19,9 @@ class SshSessionException implements Exception {
 }
 
 /// A connect that failed before the server was reached: timed out, refused,
-/// no route. Nothing was said to it, so what was typed for the connect is
-/// still good for another try.
+/// no route, or an answer that never got to the password or key question.
+/// Nothing secret was sent to it, so what was typed for the connect is still
+/// good for another try.
 class UnreachedException extends SshSessionException {
   const UnreachedException(super.message);
 }
