@@ -178,7 +178,9 @@ void main() {
 
   group('the launcher', () {
     testWidgets('an empty box starts with New agent, then the agents and '
-        'sessions; typing puts New agent first', (tester) async {
+        'sessions; typing puts the matches first and New agent last', (
+      tester,
+    ) async {
       await open(tester);
       expect(
         find.descendant(
@@ -195,13 +197,13 @@ void main() {
       expect(find.text('Write the first message, then start'), findsOneWidget);
       // Its project is the row's choice.
       expect(
-        find.descendant(of: _key('launcher-row-0'), matching: find.text('dev')),
+        find.descendant(of: _key('launcher-row-1'), matching: find.text('dev')),
         findsOneWidget,
       );
       expect(
         find.descendant(
           of: _key('launcher-row-0'),
-          matching: find.text('New agent · db'),
+          matching: find.text('db migrate'),
         ),
         findsOneWidget,
       );
@@ -343,6 +345,8 @@ void main() {
         'text, Escape again closes', (tester) async {
       await open(tester);
       await type(tester, 'ui work');
+      // New agent is one up from the match.
+      await key(tester, LogicalKeyboardKey.arrowUp);
       await key(tester, LogicalKeyboardKey.enter);
       expect(composer, findsOneWidget);
       expect(written(tester), 'ui work');
@@ -361,6 +365,7 @@ void main() {
       expect(find.text('New agent · ui work'), findsOneWidget);
       expect(closed, isFalse);
       // Into it again, and back with the header's own button.
+      await key(tester, LogicalKeyboardKey.arrowUp);
       await key(tester, LogicalKeyboardKey.enter);
       await tester.tap(_key('launcher-back'));
       await tester.pumpAndSettle();
@@ -486,14 +491,12 @@ void main() {
         'imports it, and the arrows move the fill', (tester) async {
       await open(tester);
       await type(tester, 'migrate');
-      await key(tester, LogicalKeyboardKey.arrowDown);
       await key(tester, LogicalKeyboardKey.enter);
       final sw = got! as LaunchSwitch;
       expect((sw.ws, sw.tab), ('w', 'ops-db'));
       await searched(tester);
       await open(tester);
       await type(tester, 'billing');
-      await key(tester, LogicalKeyboardKey.arrowDown);
       await key(tester, LogicalKeyboardKey.enter);
       expect((got! as LaunchImport).session.sessionId, startsWith('bbbbbbbb'));
       await searched(tester);
@@ -670,6 +673,171 @@ void main() {
       expect(composer, findsNothing);
       await searched(tester);
     });
+  });
+
+  group("the list's box", () {
+    final field = find.byType(EditableText);
+    double tall(WidgetTester tester) => tester.getSize(field).height;
+    int caret(WidgetTester tester) =>
+        tester.widget<EditableText>(field).controller.selection.extentOffset;
+
+    /// The index of the row filled.
+    int lit(WidgetTester tester) => [
+      for (var i = 0; _key('launcher-row-$i').evaluate().isNotEmpty; i++)
+        if (fill(tester, 'launcher-row-$i') != null) i,
+    ].single;
+
+    Future<void> shiftEnter(WidgetTester tester) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('wraps and grows with its text to 8 lines, then scrolls '
+        'inside', (tester) async {
+      await open(tester);
+      await type(tester, 'ui');
+      final one = tall(tester);
+      // Words of an agent, so that the list stays.
+      await type(tester, 'ui work ' * 30);
+      expect(tall(tester), greaterThan(one * 1.5));
+      await type(tester, List.filled(8, 'ui').join('\n'));
+      final eight = tall(tester);
+      expect(eight, closeTo(one * 8, 1));
+      await type(tester, List.filled(14, 'ui').join('\n'));
+      expect(tall(tester), eight);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Shift+Enter is a new line, Enter runs the picked row', (
+      tester,
+    ) async {
+      await open(tester);
+      await type(tester, 'ui');
+      await searched(tester);
+      await shiftEnter(tester);
+      expect(written(tester), 'ui\n');
+      expect(closed, isFalse);
+      expect(composer, findsNothing);
+      // The line break was typed: what is picked goes by the words.
+      expect(find.text('ui work'), findsOneWidget);
+      await searched(tester);
+      await key(tester, LogicalKeyboardKey.enter);
+      expect((got! as LaunchSwitch).tab, 'dev-ui');
+    });
+
+    testWidgets('⌘Enter over several lines makes the agent with them', (
+      tester,
+    ) async {
+      await open(tester);
+      await type(tester, 'ui\nwork');
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pumpAndSettle();
+      expect(composer, findsOneWidget);
+      expect(written(tester), 'ui\nwork');
+    });
+
+    testWidgets('↑ ↓ move the picked row over one line; over several they '
+        'move the caret, and the rows only from the last line down', (
+      tester,
+    ) async {
+      await open(tester);
+      await type(tester, 'ui work');
+      await searched(tester);
+      expect(lit(tester), 0);
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(lit(tester), 1);
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(lit(tester), 0);
+
+      await type(tester, 'ui\nwork');
+      await searched(tester);
+      expect(caret(tester), 7);
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(caret(tester), lessThan(3));
+      expect(lit(tester), 0);
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(caret(tester), greaterThan(2));
+      expect(lit(tester), 0);
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(lit(tester), 1);
+      // Back up the rows first, then into the text.
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(lit(tester), 0);
+      expect(caret(tester), greaterThan(2));
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(caret(tester), lessThan(3));
+    });
+
+    testWidgets('a line that only wraps counts as its own, and typing puts ↑ '
+        'back on the caret', (tester) async {
+      await open(tester);
+      final long = List.filled(20, 'ui work').join(' ');
+      await type(tester, long);
+      await searched(tester);
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(caret(tester), lessThan(long.length));
+      expect(lit(tester), 0);
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      expect(lit(tester), 1);
+      await type(tester, '$long ui');
+      await searched(tester);
+      await key(tester, LogicalKeyboardKey.arrowUp);
+      expect(caret(tester), lessThan(long.length + 3));
+    });
+
+    testWidgets('"Tab · project" has a place of its own, the text never under '
+        'it', (tester) async {
+      await open(tester);
+      await type(tester, 'ui work ' * 12);
+      await searched(tester);
+      final before = tester.getRect(field);
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      await key(tester, LogicalKeyboardKey.arrowDown);
+      final hint = tester.getRect(find.text('Tab · project'));
+      expect(tester.getRect(field).width, before.width);
+      expect(tester.getRect(field).right, lessThanOrEqualTo(hint.left));
+    });
+
+    for (final (name, size, keyboard) in const [
+      ('a short window', Size(640, 400), 0.0),
+      ('a phone with its keyboard up', Size(390, 750), 330.0),
+    ]) {
+      testWidgets('on $name it leaves two rows and the pinned New agent', (
+        tester,
+      ) async {
+        tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+        await open(
+          tester,
+          size: size,
+          agents: [
+            for (var i = 0; i < 6; i++)
+              LauncherAgent(ws: 'w', tab: '$i', name: 'job $i', where: 'Dev'),
+          ],
+        );
+        await type(tester, List.filled(12, 'job').join('\n'));
+        await searched(tester);
+        expect(tester.takeException(), isNull);
+        expect(tall(tester), greaterThan(30));
+        for (final row in ['agent-w-0', 'agent-w-1', 'new']) {
+          expect(_key('launcher-$row').hitTestable(), findsOneWidget);
+        }
+        final pinned = tester.getRect(_key('launcher-new'));
+        expect(
+          tester.getRect(_key('launcher-agent-w-1')).bottom,
+          lessThanOrEqualTo(pinned.top),
+        );
+        expect(
+          tester.getRect(_key('launcher-go')).bottom,
+          lessThanOrEqualTo(size.height - keyboard),
+        );
+      });
+    }
   });
 
   group('the defaults', () {
@@ -1258,7 +1426,6 @@ void main() {
       await tester.pumpAndSettle();
       await tester.enterText(_key('launcher-field'), 'old tests');
       await tester.pump();
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
       expect(h.ws.selectedTabId, 'ops-tests');
@@ -1292,7 +1459,6 @@ void main() {
       await tester.pumpAndSettle();
       await tester.enterText(_key('launcher-field'), 'billing');
       await tester.pump();
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
       expect(

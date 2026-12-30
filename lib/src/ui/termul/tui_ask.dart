@@ -510,6 +510,9 @@ class TuiSeen {
     _parts.add((a, b));
   }
 
+  /// The last of it, [length] long, has been, whatever was jumped over.
+  bool end(double length) => _parts.any((p) => p.$2 >= length - 1);
+
   /// All of it, [length] long, has been: no part jumped over.
   bool all(double length) => _parts.any((p) => p.$1 <= 1 && p.$2 >= length - 1);
 }

@@ -285,27 +285,16 @@ class TransferBar extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: transfers,
     builder: (context, _) {
-      final fraction = transfer.fraction;
-      final text =
-          label ??
-          '${transfer.direction == TransferDirection.download ? 'Downloading' : 'Uploading'} '
-              '${transfer.name}';
+      final direction = transfer.direction == TransferDirection.download
+          ? TuiTransferDirection.download
+          : TuiTransferDirection.upload;
       return Padding(
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              fraction == null
-                  ? text
-                  : '$text  ${(fraction * 100).floor()}%',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            const SizedBox(height: 4),
-            TuiProgressBar(value: fraction),
-          ],
+        child: TuiTransferRow.compact(
+          name: label ?? '${direction.verb} ${transfer.name}',
+          direction: direction,
+          status: TuiTransferStatus.running,
+          progress: transfer.fraction,
         ),
       );
     },

@@ -9,7 +9,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart'
     show ValueListenable, defaultTargetPlatform;
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/rendering.dart' show ScrollDirection, SelectedContent;
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
@@ -3162,6 +3162,7 @@ class _Bubble extends StatelessWidget {
         text: said.text,
         onTapLink: onTapLink,
         ink: TuiChatBubble.bubbleTextStyle(context),
+        typed: true,
       ),
     ),
   );
@@ -3214,13 +3215,165 @@ class _Answer extends StatelessWidget {
   }
 }
 
+/// Above this many characters a message is drawn as plain text: drawing it as
+/// Markdown takes too long. This many are drawn in about 100 ms in a release
+/// build, from 50 ms of prose to 170 ms of lists, headings and tables.
+const markdownLimit = 50000;
+
+/// And so is one with more than this many characters in a row with no space,
+/// outside a code block: the parser reads such a run once from each of its
+/// characters, about 100 ms for this many in a release build.
+const markdownRunLimit = 2000;
+
+/// Whether a message of [text] is drawn as plain text, as written, rather
+/// than read as Markdown.
+bool drawnPlain(String text) =>
+    text.length > markdownLimit ||
+    (text.length > markdownRunLimit && unfencedLines(text).any(_longRun));
+
+bool _longRun(String line) {
+  var run = 0;
+  for (var i = 0; i < line.length; i++) {
+    final c = line.codeUnitAt(i);
+    // A space, a tab or the CR of a CR LF.
+    run = c == 0x20 || c == 0x09 || c == 0x0D ? 0 : run + 1;
+    if (run > markdownRunLimit) return true;
+  }
+  return false;
+}
+
+/// How much of a longer one is laid out as one piece, and shown before the
+/// rest is asked for.
+const _plainPiece = 4000;
+
+/// A piece of a long message, and what stands between it and the next one in
+/// the text: a new line, or nothing where a line was too long to keep whole.
+typedef _Piece = ({String text, String join});
+
+/// [text] in pieces of [_plainPiece] at most, cut at a line's end where there
+/// is one.
+List<_Piece> _pieces(String text) {
+  final out = <_Piece>[];
+  var at = 0;
+  while (text.length - at > _plainPiece) {
+    var cut = text.lastIndexOf('\n', at + _plainPiece);
+    if (cut > at) {
+      out.add((text: text.substring(at, cut), join: '\n'));
+      at = cut + 1;
+      continue;
+    }
+    cut = at + _plainPiece;
+    // Never between the two halves of one character.
+    if (text.codeUnitAt(cut - 1) & 0xFC00 == 0xD800) cut--;
+    out.add((text: text.substring(at, cut), join: ''));
+    at = cut;
+  }
+  out.add((text: text.substring(at), join: ''));
+  return out;
+}
+
+/// Copies the pieces as the text they were cut from.
+class _PiecesDelegate extends StaticSelectionContainerDelegate {
+  List<_Piece> pieces = const [];
+
+  @override
+  SelectedContent? getSelectedContent() {
+    final buffer = StringBuffer();
+    var join = '';
+    var any = false;
+    for (final (i, selectable) in selectables.indexed) {
+      final content = selectable.getSelectedContent();
+      if (content == null) continue;
+      if (any) buffer.write(join);
+      any = true;
+      buffer.write(content.plainText);
+      join = i < pieces.length ? pieces[i].join : '';
+    }
+    return any ? SelectedContent(plainText: buffer.toString()) : null;
+  }
+}
+
+/// A message too slow to draw as Markdown: its start as plain text, and the
+/// rest at a tap.
+class _LongMessage extends StatefulWidget {
+  const _LongMessage({required this.text, this.ink});
+
+  final String text;
+  final TextStyle? ink;
+
+  @override
+  State<_LongMessage> createState() => _LongMessageState();
+}
+
+class _LongMessageState extends State<_LongMessage>
+    with AutomaticKeepAliveClientMixin {
+  bool _all = false;
+  final _delegate = _PiecesDelegate();
+
+  @override
+  void dispose() {
+    _delegate.dispose();
+    super.dispose();
+  }
+
+  /// Shown whole, it stays so when it is scrolled away.
+  @override
+  bool get wantKeepAlive => _all;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    final style = widget.ink ?? Theme.of(context).textTheme.bodyMedium;
+    final pieces = _delegate.pieces = _pieces(widget.text);
+    return SelectionContainer(
+      delegate: _delegate,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final piece in _all ? pieces : pieces.take(1))
+            Text(piece.text, style: style),
+          if (!_all && pieces.length > 1)
+            SelectionContainer.disabled(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: TuiButton(
+                  key: const ValueKey('show-all'),
+                  label: 'Show all (${widget.text.length} characters)',
+                  variant: TuiButtonVariant.secondary,
+                  size: TuiButtonSize.small,
+                  focusable: true,
+                  logName: 'Show long message whole',
+                  onPressed: () {
+                    setState(() => _all = true);
+                    updateKeepAlive();
+                  },
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 /// The one Markdown setup a chat draws with, what was asked and what was
 /// answered alike: the renderer the Markdown preview uses, its code blocks
 /// with their copy buttons, and every link through the same [onTapLink].
 class _ChatMarkdown extends StatefulWidget {
-  const _ChatMarkdown({required this.text, required this.onTapLink, this.ink});
+  const _ChatMarkdown({
+    required this.text,
+    required this.onTapLink,
+    this.ink,
+    this.typed = false,
+  });
 
   final String text;
+
+  /// The user's own words, drawn as they were typed: each line break is one,
+  /// and a quote ends at the first line without its `>`. An answer keeps
+  /// Markdown's rules.
+  final bool typed;
 
   /// Without it the package draws a link and does nothing when it is tapped.
   final MarkdownTapLinkCallback onTapLink;
@@ -3247,6 +3400,9 @@ class _ChatMarkdownState extends State<_ChatMarkdown> {
   /// Inside a selection container that copies blocks and cells apart.
   @override
   Widget build(BuildContext context) {
+    if (drawnPlain(widget.text)) {
+      return _LongMessage(text: widget.text, ink: widget.ink);
+    }
     final theme = Theme.of(context);
     if (_built == null ||
         _text != widget.text ||
@@ -3280,6 +3436,8 @@ class _ChatMarkdownState extends State<_ChatMarkdown> {
         // A ```mermaid fence is a diagram, as in the Markdown preview,
         // once it has closed.
         data: holdOpenMermaid(text),
+        softLineBreak: widget.typed,
+        blockSyntaxes: widget.typed ? const [TypedQuoteSyntax()] : null,
         onTapLink: onTapLink,
         builders: chatMarkdownBuilders,
         // A message is text, and any picture in it lives on a server we do

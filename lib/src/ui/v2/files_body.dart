@@ -232,9 +232,9 @@ class FilesModeBody extends SidebarModeBody {
   /// now says of its projects and of the connection.
   _Files _of(HostProfile host, Workspace workspace) {
     final projects = store.projects;
-    final projectId = store.project?.id ?? '';
+    final projectId = store.panelProject?.id ?? '';
     final defaultId = store.defaultProject;
-    final whole = store.allProjects;
+    final whole = store.panelAll;
     final said = [
       for (final p in projects) '${p.id} ${p.name} ${p.path}',
       projectId,

@@ -8,10 +8,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../agent/agent_background.dart' show SubAgentState;
 import '../../agent/agent_files.dart';
 import '../../agent/agent_git.dart';
+import '../../agent/agent_peers.dart';
 import '../../agent/agent_working.dart';
+import '../../agent/message_time.dart';
 import '../right_click.dart';
 import '../termul/components.dart';
 import '../termul/termul_palette.dart';
@@ -32,6 +33,7 @@ class AgentPane {
     required this.onOpenSub,
     required this.onStop,
     required this.onOpenAgent,
+    required this.onOpenPeer,
     required this.onDiff,
     required this.onOpen,
     this.onOpenInGit,
@@ -39,7 +41,7 @@ class AgentPane {
 
   final List<PanelSubAgent> subAgents;
 
-  /// The sessions the agent talks with.
+  /// The sessions the agent talks with, newest first.
   final List<PanelPeer> peers;
   final List<ChangedFile> changed;
 
@@ -56,6 +58,9 @@ class AgentPane {
 
   /// Goes to a session that is one of the sidebar's agents.
   final void Function(AgentRef agent) onOpenAgent;
+
+  /// Shows the messages with a session that is not one of them.
+  final void Function(AgentPeer peer) onOpenPeer;
 
   /// The agent's own edits to a changed file, as a diff.
   final void Function(ChangedFile file) onDiff;
@@ -283,7 +288,7 @@ class AgentUsedSection extends StatelessWidget {
   );
 }
 
-/// Sub-agents, the sessions under them, and Changed files, each folding.
+/// Sub-agents, Working with and Changed files, each folding.
 class AgentTabBody extends StatefulWidget {
   const AgentTabBody({
     super.key,
@@ -296,7 +301,7 @@ class AgentTabBody extends StatefulWidget {
   final AgentPane pane;
   final Set<String> shut;
 
-  /// Rows for a finger, their stop button always in sight.
+  /// Rows and buttons sized for a finger.
   final bool touch;
 
   /// Part of a list that scrolls by itself, as a phone's Details.
@@ -318,13 +323,13 @@ class _AgentTabBodyState extends State<AgentTabBody> {
         name: 'Sub-agents',
         count: pane.subAgents.length,
         shut: widget.shut,
-        empty: 'No sub-agents yet',
+        empty: 'No sub-agents running',
         rows: [for (final sub in pane.subAgents) _sub(sub)],
         touch: widget.touch,
       ),
       if (pane.peers.isNotEmpty)
         _Section(
-          name: 'Sessions',
+          name: 'Working with',
           count: pane.peers.length,
           shut: widget.shut,
           rows: [
@@ -358,69 +363,110 @@ class _AgentTabBodyState extends State<AgentTabBody> {
 
   Widget _peer(PanelPeer s, {required bool keyed}) {
     final agent = s.agent;
-    final line = s.peer.lastPreview;
+    final at = s.peer.lastAt;
+    // Which way, when, and the newest message's start.
+    final line = [
+      switch (s.peer.direction) {
+        PeerDirection.incoming => 'received',
+        PeerDirection.outgoing => 'sent',
+        PeerDirection.both => 'both',
+      },
+      if (at != null) shortWhen(at, messageNow()),
+      if (s.peer.lastPreview.isNotEmpty) s.peer.lastPreview,
+    ].join(' · ');
     return SidebarRow(
       key: keyed ? ValueKey('peer-${s.peer.name}') : null,
       label: s.peer.name,
       icon: Icons.forum_outlined,
-      detail: s.status.isEmpty ? null : s.status,
-      detailDot: s.status.isEmpty ? null : (s.needsYou ? _p.yellow : _p.dim),
-      subtitle: line.isEmpty
+      // Nothing is said where two agents share the name.
+      detail: agent != null
+          ? s.status
+          : s.outside
+          ? 'not in Wren'
+          : null,
+      detailDot: agent == null
           ? null
-          : TuiText(
-              line,
-              size: 11,
-              tone: TuiTextTone.muted,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-      // Only one of the sidebar's agents can be gone to.
+          : s.needsYou
+          ? _p.yellow
+          : s.status == 'working'
+          ? _p.green
+          : _p.dim,
+      subtitle: TuiText(
+        line,
+        size: 11,
+        tone: TuiTextTone.muted,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      // One of the sidebar's agents is gone to; another's messages are shown.
       mark: agent == null ? null : '↗',
       markLabel: agent == null ? null : 'opens the agent',
       logName: 'Agent session',
       touch: widget.touch,
-      onTap: agent == null ? null : () => widget.pane.onOpenAgent(agent),
+      onTap: () => agent == null
+          ? widget.pane.onOpenPeer(s.peer)
+          : widget.pane.onOpenAgent(agent),
     );
   }
 
   Widget _sub(PanelSubAgent sub) {
-    final running = sub.state == SubAgentState.running;
-    final stop = running && sub.taskId != null && !sub.stopping
-        ? SidebarAction(
-            key: ValueKey('sub-stop-${sub.id}'),
-            icon: Icons.close,
-            tooltip: 'Stop ${sub.name}',
+    void open() => widget.pane.onOpenSub(sub);
+    void stop() => widget.pane.onStop(sub);
+    void menu(Offset at) => unawaited(
+      showModeActions(context, at, [
+        TuiMenuItem(
+          value: open,
+          label: 'Open',
+          leading: Icon(Icons.open_in_new, color: _p.dim),
+          logName: 'Agent open sub-agent',
+        ),
+        if (sub.canStop)
+          TuiMenuItem(
+            value: stop,
+            label: 'Stop sub-agent…',
+            leading: Icon(Icons.close, color: _p.dim),
             logName: 'Agent stop sub-agent',
-            touch: widget.touch,
-            onPressed: () => widget.pane.onStop(sub),
-          )
-        : null;
-    return SidebarRow(
+          ),
+      ], sheet: false),
+    );
+    return GestureDetector(
+      // The outer widget: a row keeps the keyboard and a held press when
+      // another comes or goes.
       key: ValueKey('sub-${sub.id}'),
-      label: sub.name,
-      icon: Icons.auto_awesome,
-      bold: true,
-      detail: sub.stopping && running ? 'stopping…' : sub.state.name,
-      detailDot: switch (sub.state) {
-        SubAgentState.running => _p.green,
-        SubAgentState.failed => _p.red,
-        SubAgentState.done || SubAgentState.stopped => _p.dim,
-      },
-      subtitle: sub.line.isEmpty
-          ? null
-          : TuiText(
-              sub.line,
-              size: 11,
-              tone: TuiTextTone.muted,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-      // A finger has no pointer to bring the button out.
-      trailing: widget.touch ? stop : null,
-      hoverActions: widget.touch ? null : stop,
-      logName: 'Agent sub-agent',
-      touch: widget.touch,
-      onTap: () => widget.pane.onOpenSub(sub),
+      onSecondaryTapUp: rightClick(menu),
+      onLongPressStart: (details) => menu(details.globalPosition),
+      child: SidebarRow(
+        label: sub.name,
+        icon: Icons.auto_awesome,
+        bold: true,
+        detail: sub.type,
+        // The type gives way before what it was asked to do.
+        detailYields: true,
+        subtitle: sub.line.isEmpty
+            ? null
+            : TuiText(
+                sub.line,
+                size: 11,
+                tone: TuiTextTone.muted,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+        trailing: sub.stopping
+            ? const TuiText('stopping…', size: 11, tone: TuiTextTone.muted)
+            : sub.canStop
+            ? SidebarAction(
+                key: ValueKey('sub-stop-${sub.id}'),
+                icon: Icons.close,
+                tooltip: 'Stop ${sub.name}',
+                logName: 'Agent stop sub-agent',
+                touch: widget.touch,
+                onPressed: stop,
+              )
+            : null,
+        logName: 'Agent sub-agent',
+        touch: widget.touch,
+        onTap: open,
+      ),
     );
   }
 

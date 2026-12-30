@@ -1,0 +1,165 @@
+/// The models Claude Code itself lists (`initialize`'s `models`, or the
+/// relay's `claude_models` event), for the model and effort menu (#1174).
+library;
+
+import 'package:flutter/foundation.dart';
+
+import 'claude_chat.dart' show ChatEffort, ChatModel;
+
+/// One row of the CLI's own model list.
+class ClaudeModel {
+  const ClaudeModel({
+    required this.value,
+    required this.name,
+    this.resolvedModel,
+    this.effortLevels = ChatEffort.levels,
+  });
+
+  /// What `set_model` and `--model` take.
+  final String value;
+
+  /// `Opus 5.6`, with ` · 1M` where the model has that window.
+  final String name;
+
+  /// `claude-opus-5-6`.
+  final String? resolvedModel;
+
+  /// Empty: the model takes no effort.
+  final List<String> effortLevels;
+}
+
+class ModelCatalog {
+  const ModelCatalog({
+    required this.models,
+    this.defaultValue,
+    this.reported = true,
+  });
+
+  /// Never holds the `default` row, but where no other row is that model.
+  final List<ClaudeModel> models;
+
+  /// The value of the row that is the account's default.
+  final String? defaultValue;
+
+  /// False: the built-in table, not what a session said.
+  final bool reported;
+
+  static const fallback = ModelCatalog(
+    models: [
+      ClaudeModel(value: 'opus', name: 'Opus'),
+      ClaudeModel(value: 'fable', name: 'Fable'),
+      ClaudeModel(value: 'sonnet', name: 'Sonnet'),
+      ClaudeModel(value: 'haiku', name: 'Haiku'),
+    ],
+    reported: false,
+  );
+
+  /// What the host sends is kept short and plain.
+  static const _most = 32;
+
+  /// The CLI's `models`, or null when there are none. The `default` row becomes
+  /// [defaultValue]: the row with the same resolved model, else itself, kept
+  /// first.
+  static ModelCatalog? parse(Object? models) {
+    if (models is! List) return null;
+    final rows = <ClaudeModel>[];
+    ClaudeModel? defaults;
+    for (final row in models) {
+      if (row is! Map || rows.length >= _most) continue;
+      final value = row['value'];
+      if (value is! String || !_plain(value)) continue;
+      if (value == ChatModel.defaultAlias) {
+        defaults ??= _row(value, row);
+      } else if (!rows.any((m) => m.value == value)) {
+        rows.add(_row(value, row));
+      }
+    }
+    String? defaultValue;
+    if (defaults != null) {
+      final id = defaults.resolvedModel;
+      final twins = [
+        for (final m in rows)
+          if (id != null && m.resolvedModel == id) m,
+      ];
+      if (twins.isEmpty) {
+        rows.insert(0, defaults);
+        defaultValue = defaults.value;
+      } else {
+        // Two rows can name one model, with and without the 1M window.
+        final wide = _window(defaults.value, id);
+        defaultValue = twins
+            .firstWhere(
+              (m) => _window(m.value, m.resolvedModel) == wide,
+              orElse: () => twins.first,
+            )
+            .value;
+      }
+    }
+    if (rows.isEmpty) return null;
+    return ModelCatalog(models: rows, defaultValue: defaultValue);
+  }
+
+  /// The row for an alias or a full id.
+  ClaudeModel? of(String? valueOrId) {
+    if (valueOrId == null) return null;
+    final wanted = valueOrId == ChatModel.defaultAlias
+        ? defaultValue
+        : valueOrId;
+    // No default known: not the first row with no resolved model either.
+    if (wanted == null) return null;
+    for (final m in models) {
+      if (m.value == wanted) return m;
+    }
+    for (final m in models) {
+      if (m.resolvedModel == wanted) return m;
+    }
+    return null;
+  }
+
+  static bool _plain(String value) => ChatModel.sendable(value) != null;
+
+  static String? _window(String value, String? id) {
+    final tag = RegExp(r'\[(\w+)\]$');
+    return (tag.firstMatch(value) ?? tag.firstMatch(id ?? ''))
+        ?.group(1)
+        ?.toUpperCase();
+  }
+
+  static ClaudeModel _row(String value, Map<Object?, Object?> row) {
+    final id = row['resolvedModel'];
+    final resolved = id is String && _plain(id) ? id : null;
+    final display = row['displayName'];
+    var shown = display is String
+        ? display.replaceAll(RegExp(r'[\x00-\x1f\x7f-\x9f]'), '')
+        : '';
+    if (shown.length > 64) shown = shown.substring(0, 64);
+    var name = ChatModel.shortName(resolved) ?? (shown.isEmpty ? value : shown);
+    final window = _window(value, resolved);
+    if (window != null && !name.toUpperCase().contains(window)) {
+      name = '$name · $window';
+    }
+    // The relay names the levels as `effortLevels`, the CLI as two fields.
+    var levels = row['effortLevels'];
+    if (levels is! List) {
+      final named = row['supportedEffortLevels'];
+      levels = row['supportsEffort'] != true
+          ? const <String>[]
+          : named is List && named.isNotEmpty
+          ? named
+          : ChatEffort.levels;
+    }
+    return ClaudeModel(
+      value: value,
+      name: name,
+      resolvedModel: resolved,
+      effortLevels: [
+        for (final level in ChatEffort.levels)
+          if (levels.contains(level)) level,
+      ],
+    );
+  }
+}
+
+/// The last list any session reported, for the launcher and Settings, which
+/// have no session. In memory only.
+final lastModelCatalog = ValueNotifier<ModelCatalog>(ModelCatalog.fallback);

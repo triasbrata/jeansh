@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -132,6 +133,14 @@ type server struct {
 	jobsSaved string // what jobs.json holds
 	held      *heldWakeup
 	wakeSaved string // what wakeup.json holds
+	// What claude said of its models and what it applies, cleaned; the count
+	// of the relay's own requests, and the change each read-back is for.
+	info      claudeInfo
+	asks      int
+	readBacks map[string]string
+	// Claude's last line was not whole: what follows may be the rest of it.
+	// Only the goroutine that reads claude touches it.
+	lineBroken bool
 }
 
 type pendingRestart struct{ perm, by string }
@@ -139,7 +148,7 @@ type pendingRestart struct{ perm, by string }
 // settingReq is a control request a device sent to change Claude's mode,
 // model or effort: only these are forwarded.
 type settingReq struct {
-	kind  string // permission_mode, model or effort
+	kind  string // permission_mode, model, effort or ultracode
 	value string
 	by    string
 }
@@ -274,6 +283,7 @@ func cmdServe(args []string) int {
 		s.sched.load(b)
 		s.schedVer = s.sched.ver
 	}
+	s.loadInfo()
 	stderrPath := filepath.Join(dir, "claude.err")
 	if st, err := os.Stat(stderrPath); err == nil && st.Size() > stderrKeepSize {
 		os.Remove(stderrPath)
@@ -589,8 +599,12 @@ func (s *server) startChild(resume bool) error {
 		return err
 	}
 	done := make(chan struct{})
+	asks := s.firstAsks()
 	s.stdinMu.Lock()
 	s.stdin, s.stdinClosed = stdin, false
+	for _, l := range asks {
+		stdin.Write(append(l, '\n'))
+	}
 	s.stdinMu.Unlock()
 	s.childMu.Lock()
 	s.child, s.childDone = cmd, done
@@ -694,6 +708,7 @@ func (s *server) startChild(resume bool) error {
 // line, and tracks init and control requests on the way.
 func (s *server) pump(r io.Reader) {
 	br := bufio.NewReaderSize(r, 1<<20)
+	s.lineBroken = false // nothing of this Claude's has been read
 	for {
 		line, err := br.ReadBytes('\n')
 		line = bytes.TrimRight(line, "\r\n")
@@ -728,12 +743,39 @@ type evProbe struct {
 func (s *server) onClaudeLine(line []byte) {
 	var p evProbe
 	if !json.Valid(line) || json.Unmarshal(line, &p) != nil {
+		// What a wrapper around claude printed without a newline is in front
+		// of a control line: the line is read, the text before it dropped.
+		if at := bytes.Index(line, []byte(`{"type":"control_`)); at > 0 && json.Valid(line[at:]) {
+			s.onClaudeLine(line[at:])
+			return
+		}
+		// A piece of a line, as half an answer from a claude killed while
+		// writing it, could name the account.
+		if controlPiece(line) {
+			s.lineBroken = true
+			return
+		}
+		if s.lineBroken && bytes.ContainsAny(line, `"{}`) {
+			return
+		}
 		cut := line
 		if len(cut) > rawLineLimit {
 			cut = cut[:rawLineLimit]
 		}
 		s.emitRelay(map[string]any{"relay": "raw", "line": string(cut)})
 		return
+	}
+	s.lineBroken = false
+	if p.Type == "control_response" {
+		if id := p.Response.RequestID; strings.HasPrefix(id, relayAskPrefix) {
+			s.mu.Lock()
+			s.relayAnswerLocked(id, p.Response.Response)
+			s.mu.Unlock()
+			return
+		}
+		if privateAnswer(p.Response.Response) {
+			return
+		}
 	}
 	s.mu.Lock()
 	s.lastActive = time.Now()
@@ -800,11 +842,25 @@ func (s *server) onClaudeLine(line []byte) {
 				case "effort":
 					s.meta.Effort = req.value
 					ev["effort"] = req.value
+					// Another level turns Ultracode off: a wake or a restart
+					// before the read-back must not turn it on again.
+					s.meta.Ultracode = false
+				case "ultracode":
+					s.meta.Ultracode = req.value == "true"
+					ev["ultracode"] = s.meta.Ultracode
 				}
 				writeMeta(s.dir, s.meta)
 				s.emitLocked(line)
 				s.emitRelayLocked(ev)
+				var ask []byte
+				if req.kind != "permission_mode" && !s.asOld {
+					ask = s.readBackLocked(p.Response.RequestID)
+				}
 				s.mu.Unlock()
+				if ask != nil {
+					// Not here: this is the goroutine that reads claude.
+					go s.writeClaude(ask)
+				}
 				return
 			}
 		}
@@ -1109,7 +1165,7 @@ func (s *server) handleConn(conn net.Conn) {
 		conn.Close()
 		return
 	}
-	if s.asOld && (h.Cmd == "idle" || h.Cmd == "taskrunning") {
+	if s.asOld && (h.Cmd == "idle" || h.Cmd == "taskrunning" || h.Cmd == "stopidle") {
 		h.Cmd = "" // taken for a device attaching, as such a relay did
 	}
 	if h.Cmd == "stop" {
@@ -1117,6 +1173,12 @@ func (s *server) handleConn(conn net.Conn) {
 			go s.stopFn()
 		}
 		conn.Write([]byte("{\"ok\":true}\n"))
+		conn.Close()
+		return
+	}
+	if h.Cmd == "stopidle" {
+		b, _ := json.Marshal(s.stopIfIdle())
+		conn.Write(append(b, '\n'))
 		conn.Close()
 		return
 	}
@@ -1293,6 +1355,9 @@ func (s *server) writer(c *client, files []*os.File, from uint64, tail int64, sn
 		banner(state.banner())
 	}
 	banner(map[string]any{"relay": "live", "upto": snap})
+	for _, ev := range s.infoEvents() {
+		banner(ev)
+	}
 	// What runs in the background now, for a device whose replay began after
 	// the task did: the last list wins over whatever the replay said.
 	s.mu.Lock()
@@ -1407,26 +1472,30 @@ func (s *server) handleInput(c *client, line []byte) {
 			SendNow     bool   `json:"send_now"`
 			MessageUUID string `json:"message_uuid"`
 		} `json:"request"`
-		Response struct {
-			RequestID string `json:"request_id"`
-			Response  struct {
-				UpdatedPermissions json.RawMessage `json:"updatedPermissions"`
-			} `json:"response"`
-		} `json:"response"`
 	}
-	if json.Unmarshal(line, &p) != nil {
+	var top map[string]json.RawMessage
+	if json.Unmarshal(line, &p) != nil || json.Unmarshal(line, &top) != nil {
 		s.sendTo(c, map[string]any{"relay": "rejected", "reason": "input must be one JSON object per line"})
 		return
 	}
+	// The relay reads keys in any case and claude only as written: a "Type"
+	// beside "type" would be checked as one line and obeyed as another.
+	for k := range top {
+		if k != "type" && strings.EqualFold(k, "type") {
+			s.sendTo(c, map[string]any{"relay": "rejected", "reason": "input must name its type once, as \"type\""})
+			return
+		}
+	}
 	switch p.Type {
 	case "control_response":
-		rid := p.Response.RequestID
-		if why := checkUpdatedPermissions(p.Response.Response.UpdatedPermissions); why != "" {
+		rid, checked, why := checkedAnswer(line)
+		if why != "" {
 			// Refused before the ask is looked up, so it stays open for a
 			// proper answer from this or another device.
 			s.sendTo(c, map[string]any{"relay": "rejected", "request_id": rid, "reason": why})
 			return
 		}
+		line = checked
 		s.mu.Lock()
 		_, ok := s.pending[rid]
 		if ok {
@@ -1442,11 +1511,15 @@ func (s *server) handleInput(c *client, line []byte) {
 		s.userInput(c, line)
 		return
 	case "control_request":
+		if strings.HasPrefix(p.RequestID, relayAskPrefix) {
+			s.sendTo(c, map[string]any{"relay": "rejected", "request_id": p.RequestID, "reason": "this request_id is the relay's"})
+			return
+		}
 		if p.Request.Subtype == "interrupt" {
 			s.interrupt(c, p.RequestID, p.Request.SendNow, p.Request.MessageUUID)
 			return
 		}
-		s.settingInput(c, line, p.RequestID, p.Request.Subtype, p.Request.Mode, p.Request.Model, p.Request.Settings, p.Request.TaskID)
+		s.settingInput(c, p.RequestID, p.Request.Subtype, p.Request.Mode, p.Request.Model, p.Request.Settings, p.Request.TaskID)
 		return
 	case "jeansh_restart":
 		s.restartWith(c, p.PermissionMode)
@@ -1514,14 +1587,16 @@ func checkUpdatedPermissions(raw json.RawMessage) string {
 }
 
 // settingInput forwards the control requests a device may send: change the
-// permission mode, the model or the effort. Anything
-// else, and anything with a value that is not plain, is refused. The change
-// is kept in meta when Claude answers success (see onClaudeLine).
-func (s *server) settingInput(c *client, line []byte, rid, sub, mode, model string, settings map[string]any, taskID string) {
+// permission mode, the model, the effort or Ultracode. Anything
+// else, and anything with a value that is not plain, is refused. What claude
+// gets is written here from the checked values, never the device's own line.
+// The change is kept in meta when Claude answers success (see onClaudeLine).
+func (s *server) settingInput(c *client, rid, sub, mode, model string, settings map[string]any, taskID string) {
 	reject := func(why string) {
 		s.sendTo(c, map[string]any{"relay": "rejected", "request_id": rid, "reason": why})
 	}
 	req := settingReq{by: c.label}
+	request := map[string]any{"subtype": sub}
 	switch sub {
 	case "set_permission_mode":
 		if !permModes[mode] {
@@ -1529,16 +1604,23 @@ func (s *server) settingInput(c *client, line []byte, rid, sub, mode, model stri
 			return
 		}
 		req.kind, req.value = "permission_mode", mode
+		request["mode"] = mode
 	case "set_model":
 		if !modelRe.MatchString(model) {
 			reject("unknown model")
 			return
 		}
 		req.kind, req.value = "model", model
+		request["model"] = model
 	case "apply_flag_settings":
 		if len(settings) != 1 {
 			reject("only effortLevel can be changed")
 			return
+		}
+		if on, is := settings["ultracode"].(bool); is && !s.asOld {
+			req.kind, req.value = "ultracode", strconv.FormatBool(on)
+			request["settings"] = map[string]any{"ultracode": on}
+			break
 		}
 		v, has := settings["effortLevel"]
 		if !has {
@@ -1551,6 +1633,7 @@ func (s *server) settingInput(c *client, line []byte, rid, sub, mode, model stri
 			return
 		}
 		req.kind, req.value = "effort", lv
+		request["settings"] = map[string]any{"effortLevel": v}
 	case "stop_task":
 		// Stops one background task (a shell, a monitor, a sub-agent) of this
 		// session. Claude answers success or an error; a task that has already
@@ -1559,6 +1642,7 @@ func (s *server) settingInput(c *client, line []byte, rid, sub, mode, model stri
 			reject("not a task id")
 			return
 		}
+		request["task_id"] = taskID
 	default:
 		reject("this control request is not forwarded")
 		return
@@ -1584,6 +1668,7 @@ func (s *server) settingInput(c *client, line []byte, rid, sub, mode, model stri
 		s.reqs[rid] = req
 	}
 	s.mu.Unlock()
+	line, _ := json.Marshal(map[string]any{"type": "control_request", "request_id": rid, "request": request})
 	s.writeClaude(line)
 }
 
@@ -1820,6 +1905,43 @@ func (s *server) trySleep() map[string]any {
 	return map[string]any{"ok": true, "state": "sleeping"}
 }
 
+// busyLocked says what a stop would cut off now, "" for nothing: `sleepable`'s
+// reasons, and what a sleeping agent keeps that a stop ends.
+func (s *server) busyLocked() string {
+	switch {
+	case s.jobsRunningLocked() > 0 || s.bgRunning > 0:
+		return "background tasks are running"
+	case s.state == "exited":
+		return ""
+	case s.state == "waking" || s.wakeAfter || len(s.queue) > 0:
+		return "a message is waiting for claude"
+	case len(s.pending) > 0 || len(s.dbAsks) > 0:
+		return "a permission ask is pending"
+	case s.turnActive:
+		return "a turn is in progress"
+	case s.restore.pending():
+		return "what the reload stopped is being started again"
+	case s.sched.active(time.Now()) > 0 || s.sched.nextRun() > 0 || s.held != nil:
+		return "scheduled jobs are active"
+	}
+	return ""
+}
+
+// stopIfIdle serves `jeansh-agent stop --if-idle`: the stop is taken where it
+// cuts nothing off, and no message is taken from then on.
+func (s *server) stopIfIdle() map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if why := s.busyLocked(); why != "" {
+		return map[string]any{"ok": false, "code": codeBusy, "error": why}
+	}
+	if s.stopFn != nil {
+		s.stopping.Store(true)
+		go s.stopFn() // it takes s.mu, let go on return
+	}
+	return map[string]any{"ok": true}
+}
+
 // reloadDueLocked says nothing is lost by replacing this relay now: no job
 // runs, and claude is asleep, or idle long enough with no turn, ask, task or
 // scheduled job.
@@ -2035,7 +2157,8 @@ func withoutImageData(line []byte) ([]byte, bool) {
 }
 
 // stderrSince reads what claude wrote to its stderr file since [from], its last
-// 600 bytes, trimmed.
+// 600 bytes, trimmed. A line of the control protocol, as a debug log writes,
+// is left out: it can name the account.
 func stderrSince(path string, from int64) string {
 	f, err := os.Open(path)
 	if err != nil {
@@ -2046,13 +2169,20 @@ func stderrSince(path string, from int64) string {
 	if err != nil || st.Size() <= from {
 		return ""
 	}
-	start := from
-	if st.Size()-start > 600 {
-		start = st.Size() - 600
-	}
+	// Far more than is kept, so a line is judged whole, not by its end.
+	start := max(from, st.Size()-stderrScanSize)
 	b := make([]byte, st.Size()-start)
 	n, _ := f.ReadAt(b, start)
-	return strings.TrimSpace(string(b[:n]))
+	lines := strings.Split(string(b[:n]), "\n")
+	if start > from {
+		lines = lines[1:] // the end of a line, whatever it was
+	}
+	lines = slices.DeleteFunc(lines, func(l string) bool { return controlWords.MatchString(l) })
+	out := strings.Join(lines, "\n")
+	if len(out) > 600 {
+		out = out[len(out)-600:]
+	}
+	return strings.TrimSpace(out)
 }
 
 // reasonBackground: claude refusing to resume a session that still runs as a

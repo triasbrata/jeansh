@@ -15,7 +15,6 @@ enum AgentMenuAction {
   resetAgentName,
   sleepWhenIdle,
   reloadAgent,
-  removeAgent,
 }
 
 /// What the sidebar asks an Agent mode window to show. Each request is its

@@ -27,6 +27,10 @@ class _Attach {
   int _seq = 0;
   void ev(Map<String, dynamic> ev) =>
       out.add(utf8.encode('${jsonEncode({'seq': ++_seq, 'ev': ev})}\n'));
+  /// A relay event the log numbers.
+  void logged(String kind, [Map<String, dynamic> more = const {}]) =>
+      ev({'relay': kind, ...more});
+
   void relay(String kind) => out.add(
     utf8.encode(
       '${jsonEncode({
@@ -122,6 +126,18 @@ final _suggestions = <Object?>[
   },
   {'type': 'setMode', 'mode': 'acceptEdits', 'destination': 'session'},
 ];
+
+/// A Bash call that the user denied on its card.
+Future<(AgentChat, _Attach, ChatToolRun)> _denied() async {
+  final (chat, a) = await _open();
+  a.ev(_ask('r1', 'Bash', _bash, call: 'c1', suggestions: _suggestions));
+  a.ev(_use('c1', 'Bash', _bash));
+  await a.flush();
+  chat.deny(chat.entries.whereType<ChatPermissionRequest>().single);
+  a.ev(_result('c1', 'The user denied this.'));
+  await a.flush();
+  return (chat, a, chat.entries.whereType<ChatToolRun>().single);
+}
 
 void main() {
   group('the rule a call gets', () {
@@ -348,21 +364,107 @@ void main() {
   });
 
   group('Allow and retry', () {
-    /// A Bash call that the user denied on its card.
-    Future<(AgentChat, _Attach, ChatToolRun)> denied() async {
-      final (chat, a) = await _open();
-      a.ev(_ask('r1', 'Bash', _bash, call: 'c1', suggestions: _suggestions));
-      a.ev(_use('c1', 'Bash', _bash));
-      await a.flush();
-      chat.deny(chat.entries.whereType<ChatPermissionRequest>().single);
-      a.ev(_result('c1', 'The user denied this.'));
-      await a.flush();
-      return (chat, a, chat.entries.whereType<ChatToolRun>().single);
+    /// A retry asked for [run], and the uuid of the message that asked.
+    String ask(AgentChat chat, _Attach a, ChatToolRun run) {
+      expect(chat.retryDenied(run, AllowScope.once), isTrue);
+      return a.written.last['uuid'] as String;
     }
+
+    void lifecycle(_Attach a, String uuid, String state) => a.ev({
+      'type': 'command_lifecycle',
+      'command_uuid': uuid,
+      'state': state,
+    });
+
+    /// The relay's echo of the message [a] wrote last.
+    void echo(_Attach a) => a.logged('user', {'message': a.written.last});
+
+    /// The retry did not reach Claude: the call can be asked for again, and
+    /// what it had allowed lets nothing through.
+    Future<void> free(AgentChat chat, _Attach a, ChatToolRun run) async {
+      await a.flush();
+      expect(chat.retried(run), isFalse);
+      final answered = a.answers.length;
+      a.ev(_ask('r9', 'Bash', _bash));
+      await a.flush();
+      expect(a.answers, hasLength(answered));
+    }
+
+    for (final state in ['cancelled', 'failed']) {
+      test('a retry whose message ends $state can be asked again', () async {
+        final (chat, a, run) = await _denied();
+        final uuid = ask(chat, a, run);
+        lifecycle(a, uuid, 'queued');
+        lifecycle(a, uuid, state);
+        await free(chat, a, run);
+        expect(chat.retryDenied(run, AllowScope.once), isTrue);
+        chat.dispose();
+      });
+    }
+
+    for (final end in ['exited', 'wake_failed']) {
+      test('a retry still unread at $end can be asked again', () async {
+        final (chat, a, run) = await _denied();
+        ask(chat, a, run);
+        echo(a);
+        a.logged(end);
+        await free(chat, a, run);
+        chat.dispose();
+      });
+    }
+
+    test('a retry refused because Claude is gone can be asked again; another '
+        'refusal keeps it', () async {
+      final (chat, a, run) = await _denied();
+      ask(chat, a, run);
+      a.logged('rejected', {'reason': 'a turn is in progress'});
+      await a.flush();
+      expect(chat.retried(run), isTrue);
+      a.logged('rejected', {
+        'reason': 'claude is not running; start --resume brings it back',
+      });
+      await free(chat, a, run);
+      chat.dispose();
+    });
+
+    test('a retry the log does not hold after attaching again can be asked '
+        'again; one it holds cannot', () async {
+      final (chat, a, run) = await _denied();
+      ask(chat, a, run);
+      a.relay('attached');
+      a.relay('live');
+      await free(chat, a, run);
+      ask(chat, a, run);
+      echo(a);
+      a.relay('attached');
+      a.relay('live');
+      await a.flush();
+      expect(chat.retried(run), isTrue);
+      chat.dispose();
+    });
+
+    test('a retry Claude took stays asked, whatever comes after', () async {
+      for (final took in [
+        (_Attach a, String uuid) => lifecycle(a, uuid, 'started'),
+        (_Attach a, String uuid) => lifecycle(a, uuid, 'completed'),
+        // A CLI that says nothing of a message's life: the turn's end does.
+        (_Attach a, String uuid) {
+          echo(a);
+          a.ev({'type': 'result', 'subtype': 'success', 'result': 'ok'});
+        },
+      ]) {
+        final (chat, a, run) = await _denied();
+        took(a, ask(chat, a, run));
+        a.logged('exited');
+        await a.flush();
+        expect(chat.retried(run), isTrue);
+        chat.dispose();
+      }
+    });
 
     test('a call the user denied, one a rule refused and one Auto mode '
         'refused are denied; one that failed is not', () async {
-      final (chat, a, run) = await denied();
+      final (chat, a, run) = await _denied();
       expect(run.denied, isTrue);
       a.ev(_use('c2', 'Bash', {'command': 'x'}));
       a.ev(
@@ -381,7 +483,7 @@ void main() {
 
     test('once tells the agent to retry that call, adds no rule and lets '
         'that one request through', () async {
-      final (chat, a, run) = await denied();
+      final (chat, a, run) = await _denied();
       expect(chat.retryDenied(run, AllowScope.once), isTrue);
       final sent = a.written.last;
       expect(sent['type'], 'user');
@@ -412,7 +514,7 @@ void main() {
 
     test('this agent adds the rule for the session when the retry comes, '
         'with Claude\'s own text', () async {
-      final (chat, a, run) = await denied();
+      final (chat, a, run) = await _denied();
       expect(chat.rulesForRun(run).single.text, 'Bash(go test ./...)');
       chat.retryDenied(run, AllowScope.session);
       expect(
@@ -427,7 +529,7 @@ void main() {
     });
 
     test('always in this project adds it to the local settings', () async {
-      final (chat, a, run) = await denied();
+      final (chat, a, run) = await _denied();
       chat.retryDenied(run, AllowScope.project);
       a.ev(_ask('r2', 'Bash', _bash));
       await a.flush();
@@ -444,7 +546,7 @@ void main() {
     test(
       'saves the rules that were shown, not the ones the retry suggests',
       () async {
-        final (chat, a, run) = await denied();
+        final (chat, a, run) = await _denied();
         final shown = [for (final r in chat.rulesForRun(run)) r.toJson()];
         chat.retryDenied(run, AllowScope.project);
         a.ev(
@@ -473,7 +575,7 @@ void main() {
     );
 
     test('a retry that asks for more than the refused call is asked', () async {
-      final (chat, a, run) = await denied();
+      final (chat, a, run) = await _denied();
       chat.retryDenied(run, AllowScope.once);
       a.ev(_ask('r2', 'Bash', {..._bash, 'dangerouslyDisableSandbox': true}));
       await a.flush();
@@ -486,7 +588,7 @@ void main() {
     });
 
     test('another call is never let through by it', () async {
-      final (chat, a, run) = await denied();
+      final (chat, a, run) = await _denied();
       chat.retryDenied(run, AllowScope.session);
       a.ev(_ask('r2', 'Bash', {'command': 'rm -rf /'}));
       a.ev(_ask('r3', 'Write', {'file_path': '/x', 'content': ''}));
@@ -502,7 +604,7 @@ void main() {
     test(
       'nothing is sent and nothing waits when there is no live attach',
       () async {
-        final (chat, a, run) = await denied();
+        final (chat, a, run) = await _denied();
         a.out.close();
         await a.flush();
         await a.flush();

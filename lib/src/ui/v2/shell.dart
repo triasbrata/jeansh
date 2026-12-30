@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -12,6 +13,7 @@ import '../../data/profile_store.dart';
 import '../../data/secret_store.dart';
 import '../../db/db_session.dart';
 import '../../files/file_browser.dart' show RemotePath;
+import '../../files/transfers.dart';
 import '../../models/host_profile.dart';
 import '../../platform.dart';
 import '../../session/session_manager.dart';
@@ -26,11 +28,12 @@ import '../settings_page.dart'
 import '../tabs_shell.dart';
 import '../db_browser_page.dart' show DbOpener;
 import '../termul/termul_theme.dart';
+import '../termul/tui_button.dart';
 import '../termul/tui_look.dart';
 import '../termul/tui_menu.dart';
 import '../termul/tui_on_colour.dart';
 import '../title_bar.dart';
-import '../toast.dart' show ToastLayer;
+import '../toast.dart' show ToastLayer, showToast;
 import '../update_dialog.dart';
 import 'agent_tab.dart';
 import 'database_body.dart';
@@ -47,6 +50,8 @@ import 'profile_bar.dart';
 import 'right_panel.dart';
 import 'shell_scope.dart';
 import 'sidebar_mode.dart';
+import 'sidebar_row.dart';
+import 'transfer_dock.dart';
 import 'update_popover.dart';
 
 /// What the app's keys ask of a window's sidebar.
@@ -78,10 +83,19 @@ class V2ShellController {
   /// The mode screen in the tabs' place, as ‹ on a phone's tab bar.
   void showModes() => _state?._showModes();
 
+  /// The right panel's key on a tab with no panel: on to the last tab that
+  /// has one. False where there is no panel, or the tab showing has its own.
+  bool askPanel() {
+    final state = _state;
+    if (state == null || !state._beside || state._right.offered) return false;
+    state._showPanel(state._right.tab);
+    return true;
+  }
+
   /// ⌘B: hides or shows the sidebar. False where there is none.
   bool toggleSidebar() {
     final state = _state;
-    if (state == null || !state._beside) return false;
+    if (state == null || !state._hasSidebar) return false;
     state._toggleSidebar();
     return true;
   }
@@ -280,6 +294,21 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   /// The sidebar's field, which the picker opens under.
   final _field = GlobalKey();
 
+  /// What the transfer bar says, wherever the window has it.
+  late final _transfers = TransferNews(
+    transfers,
+    announce: (words) {
+      if (!mounted) return;
+      unawaited(
+        SemanticsService.sendAnnouncement(
+          View.of(context),
+          words,
+          Directionality.of(context),
+        ),
+      );
+    },
+  );
+
   /// On a phone, the tabs cover the mode screen. They do from the start: the
   /// first thing there is to do is to pick a host.
   bool _tabsShown = true;
@@ -293,6 +322,12 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   String _seen = '';
   Set<String> _known = {};
   String? _revealed;
+
+  /// The tabs shown that have the right panel, the last one last.
+  final _panelTabs = <String>[];
+
+  /// The floating sidebar, to find the row of the tab on screen in.
+  final _floatingKey = GlobalKey();
 
   /// The mode screen a phone's terminal opened, and that terminal's own panel.
   ({SidebarMode mode, VoidCallback panel})? _from;
@@ -360,8 +395,10 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     widget.controller?._state = this;
     profileStore.addListener(_loadHosts);
     tabLayout.addListener(_onLayout);
+    widget.sessions.addListener(_offer);
     widget.sessions.addListener(_follow);
     widget.sessions.askedAgain.addListener(_askedAgain);
+    _offer();
     _seen = _activeTab();
     _atHome = _seen.isEmpty;
     _known = {for (final tab in shellTabs(widget.sessions)) tab.id};
@@ -371,6 +408,72 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     FocusManager.instance.addEarlyKeyEventHandler(_onEscape);
     _agents.onToggle = _right.toggle;
     unawaited(_right.load());
+    // Listening from the start, for an end nothing on screen showed.
+    _transfers;
+  }
+
+  /// The transfer bar was pressed: the Transfers page, what failed now seen.
+  void _openTransfers() {
+    _transfers.dismiss();
+    // Already the tab showing, nothing turns that would uncover it from
+    // under a phone's mode screen.
+    final there = widget.sessions.transfersActive;
+    widget.sessions.showTransfers(select: true);
+    setState(() {
+      _over = false;
+      if (there) _uncover();
+    });
+  }
+
+  /// The panel is there for the tab showing, or not, at once: before anything
+  /// is drawn of it.
+  void _offer() =>
+      _right.offer(panelShowing(widget.sessions) != PanelOffer.none);
+
+  /// Tells Files and Git which tab they are beside; a phone's screens follow
+  /// none.
+  void _tellPanel() {
+    final tab = _beside
+        ? shellTabs(widget.sessions).where((tab) => tab.active).firstOrNull
+        : null;
+    final host = tab?.hostId;
+    if (tab != null && tab.panel != PanelOffer.none) {
+      _panelTabs
+        ..remove(tab.id)
+        ..add(tab.id);
+    }
+    widget.home.onTab(
+      host == null
+          ? null
+          : (host: host, agent: tab!.agent, folder: tab.folder, tmux: tab.tmux),
+    );
+  }
+
+  /// Opens the panel on [which]; where the tab showing has none, on the last
+  /// tab that does. False, and said, where no open tab does.
+  bool _showPanel(RightPanelTab which) {
+    if (_right.offered) {
+      _right.show(which);
+      return true;
+    }
+    final open = {
+      for (final tab in shellTabs(widget.sessions))
+        if (tab.panel != PanelOffer.none) tab.id: tab,
+    };
+    final last =
+        _panelTabs.reversed.map((id) => open[id]).nonNulls.firstOrNull ??
+        open.values.lastOrNull;
+    if (last == null) {
+      showToast(context, 'No open tab has Files or Git');
+      return false;
+    }
+    last.select();
+    // After the switch is looked at, which would take a panel over the card
+    // away again.
+    scheduleMicrotask(() {
+      if (mounted) _right.show(which);
+    });
+    return true;
   }
 
   @override
@@ -385,23 +488,31 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     FocusManager.instance.removeEarlyKeyEventHandler(_onEscape);
     _covered?.removeStatusListener(_onCover);
     if (!_lights) showWindowLights(true, _view);
+    widget.sessions.removeListener(_offer);
     widget.sessions.removeListener(_follow);
     widget.sessions.askedAgain.removeListener(_askedAgain);
     widget.repository.changes.removeListener(_loadHosts);
+    _transfers.dispose();
     for (final body in _bodies.values) {
       body.dispose();
     }
     _right.dispose();
     _agents.dispose();
+    _revealing?.cancel();
     super.dispose();
   }
 
   void _onLayout() => setState(() {});
 
-  /// The sidebar's rows are the window's tabs: Vertical, with the sidebar in
-  /// its own place. Hidden, or over the page, the tabs stay on top.
+  /// The sidebar's rows are the window's tabs, and none are on top: Vertical,
+  /// off a phone, with the sidebar in its place, hidden or over the page
+  /// (#1139).
   bool get _listsTabs =>
-      _beside && !_hidden && tabLayout.value == TabLayout.vertical;
+      (_beside || isDesktop) && tabLayout.value == TabLayout.vertical;
+
+  /// A narrow desktop window has a sidebar over the page where it lists the
+  /// tabs, and no other.
+  bool get _hasSidebar => _beside || _listsTabs;
 
   String _activeTab() =>
       shellTabs(widget.sessions).where((tab) => tab.active).firstOrNull?.id ??
@@ -442,8 +553,9 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         .firstOrNull;
     setState(() {
       _seen = now;
-      // Picked: a tablet's sidebar gets out of the way.
-      if (_tablet) _over = false;
+      // Picked: a tablet's sidebar gets out of the way, and a narrow
+      // window's.
+      if (_tablet || !_beside) _over = false;
       // Hosts is Home; a tab of a machine is on it; Settings and Transfers
       // are neither.
       if (now.isEmpty) {
@@ -461,8 +573,9 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         _revealed = null;
       }
     });
-    if (_beside) _followTab();
+    if (_hasSidebar) _followTab();
     _followProject();
+    if (now != before) _tellPanel();
   }
 
   /// The sidebar is where the tab showing is: its machine, and its workspace
@@ -480,10 +593,15 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     if (db != null) return widget.home.follow(db.db.hostId);
     final hostId = tab.hostId;
     if (hostId == null) return;
-    final path = tab.path;
+    final workspace = widget.home
+        .placeOfTab(hostId, folder: tab.folder, tmux: tab.tmux)
+        ?.workspace;
     widget.home.follow(
       hostId,
-      path == null ? null : widget.home.projectAt(hostId, path)?.workspace,
+      // A terminal's session may name one that is gone.
+      widget.home.workspacesOf(hostId).any((w) => w.id == workspace)
+          ? workspace
+          : null,
     );
   }
 
@@ -582,7 +700,9 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   }
 
   void _toggleSidebar() {
-    if (!_tablet) {
+    if (!_beside) {
+      _over ? _closeOver() : _openOver();
+    } else if (!_tablet) {
       _over = false;
       unawaited(_setCollapsed(!_hidden));
     } else if (!_hidden) {
@@ -614,6 +734,41 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     if (_over) setState(() => _over = false);
   }
 
+  Timer? _revealing;
+
+  /// The sidebar over the page, at the row of the tab on screen.
+  void _openAtTab() {
+    _openOver();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _revealTab());
+    // Once more: a shell's row grows a line as its folder is read.
+    _revealing?.cancel();
+    _revealing = Timer(const Duration(milliseconds: 300), _revealTab);
+  }
+
+  void _revealTab() {
+    final sidebar = _floatingKey.currentContext;
+    if (!mounted || sidebar == null) return;
+    Element? row;
+    void look(Element element) {
+      if (row != null) return;
+      final widget = element.widget;
+      // A project picked is marked too, and is no tab's row.
+      if (widget is SidebarRow &&
+          widget.selected &&
+          widget.logName != 'Project' &&
+          widget.logName != 'All projects') {
+        row = element;
+        return;
+      }
+      element.visitChildren(look);
+    }
+
+    sidebar.visitChildElements(look);
+    if (row case final row?) {
+      unawaited(Scrollable.ensureVisible(row, alignment: .5));
+    }
+  }
+
   KeyEventResult _onEscape(KeyEvent event) {
     if (!_over ||
         event is! KeyDownEvent ||
@@ -628,7 +783,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   /// A pointer at the left edge brings the hidden sidebar, and one out on the
   /// page takes it away. What is opened over it, a menu, keeps it.
   void _pointer(double x) {
-    if (!_beside || !_hidden) return;
+    if (!(_beside ? _hidden : _listsTabs)) return;
     if (!_over && x <= _frame) {
       setState(() => _over = true);
     } else if (_over && x > _frame + V2Shell.width + 16) {
@@ -665,7 +820,10 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   /// right panel, and the rest is Home, which has the databases.
   void _show(SidebarMode mode) {
     if (_beside) {
-      if (_panelTab(mode) case final tab?) return _right.show(tab);
+      if (_panelTab(mode) case final tab?) {
+        _showPanel(tab);
+        return;
+      }
     }
     setState(() {
       _mode = mode;
@@ -699,7 +857,8 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   }
 
   bool _searchFiles() {
-    _show(SidebarMode.files);
+    if (_beside && !_showPanel(RightPanelTab.files)) return true;
+    if (!_beside) _show(SidebarMode.files);
     final files = _bodies[SidebarMode.files]!;
     if (_beside) {
       // Its box can take the keys once the panel shows it.
@@ -798,10 +957,10 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
       _from?.mode == mode ? _openPanel : null;
 
   bool _pick() {
-    if (!_beside) return false;
+    if (!_hasSidebar) return false;
     if (_picking) return true;
     // It opens under the sidebar's field, so the sidebar comes first.
-    if (_hidden && !_over) {
+    if ((!_beside || _hidden) && !_over) {
       _openOver();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && !_picking) unawaited(_openPicker());
@@ -1133,8 +1292,14 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         _roomy = box.maxWidth >= V2Shell.roomyFrom;
         // A window made narrow keeps what the user was looking at.
         if (_wasBeside && !beside) _tabsShown = true;
+        if (_wasBeside != beside) {
+          _over = false;
+          scheduleMicrotask(() {
+            if (mounted) _tellPanel();
+          });
+        }
         _wasBeside = beside;
-        if (!beside || !_hidden) _over = false;
+        if (beside ? !_hidden : !_listsTabs) _over = false;
         // A page over the shell has no sidebar, and keeps the Mac's buttons.
         _showLights(
           context,
@@ -1278,9 +1443,12 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
       left: inset,
       top: inset,
       bottom: inset,
-      child: _onLook(
-        SafeArea(right: false, child: _inked()),
-        float: _tablet ? TuiFloat.drawer : TuiFloat.card,
+      child: KeyedSubtree(
+        key: _floatingKey,
+        child: _onLook(
+          SafeArea(right: false, child: _inked()),
+          float: _tablet ? TuiFloat.drawer : TuiFloat.card,
+        ),
       ),
     );
   }
@@ -1296,6 +1464,9 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     // and the mode bar are Hosts' and the modes'.
     final chrome = phone && (!shown || _activeTab().isEmpty);
     final bar = chrome && keyboard == 0;
+    // With no sidebar to stand at the foot of, the transfer bar is at the
+    // page's, over the phone's mode bar. A soft keyboard would cover it.
+    final docked = (phone || _hidden) && keyboard == 0;
     return Column(
       children: [
         if (chrome) _titled(_header(context)) else const SizedBox.shrink(),
@@ -1313,10 +1484,10 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                 maintainState: true,
                 child: ExcludeFocus(
                   excluding: !shown,
-                  child: MediaQuery.removePadding(
-                    context: context,
+                  child: _clearOfTransfers(
                     removeTop: chrome,
                     removeBottom: bar,
+                    docked: docked,
                     child: ShellScope(
                       beside: beside,
                       headed: chrome,
@@ -1331,10 +1502,15 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                           ? RightPanelButton(controller: _right)
                           : null,
                       agentPanes: beside ? _agents : null,
-                      sidebarButton: beside ? Builder(builder: _toggle) : null,
-                      sidebarHidden: _hidden,
+                      sidebarButton: _hasSidebar
+                          ? Builder(builder: _toggle)
+                          : null,
+                      sidebarHidden: !beside || _hidden,
                       lightsOverStrip: beside && _hidden && !_putAway,
                       listsTabs: _listsTabs,
+                      tabName: _listsTabs && (!beside || _hidden)
+                          ? Builder(builder: _tabName)
+                          : null,
                       toModes: _showModes,
                       child: widget.child,
                     ),
@@ -1344,10 +1520,10 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
               if (!shown)
                 ColoredBox(
                   color: TermulThemeData.of(context).palette.sidebar,
-                  child: MediaQuery.removePadding(
-                    context: context,
+                  child: _clearOfTransfers(
                     removeTop: true,
                     removeBottom: bar,
+                    docked: docked,
                     child: Padding(
                       padding: EdgeInsets.fromLTRB(10, 0, 10, keyboard),
                       child: ShellScope(
@@ -1362,12 +1538,63 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
             ],
           ),
         ),
+        if (docked)
+          // Under the floating sidebar, which has a bar of its own: the room
+          // is kept, so the page does not jump.
+          Visibility(
+            visible: !_over,
+            maintainSize: true,
+            maintainAnimation: true,
+            maintainState: true,
+            child: _dock(bottom: !bar, sidebar: false),
+          )
+        else
+          const SizedBox.shrink(),
         if (bar)
           // Over Hosts none of the four is the screen.
           PhoneModeBar(mode: shown ? null : _mode, onMode: _show)
         else
           const SizedBox.shrink(),
       ],
+    );
+  }
+
+  /// [child] without the bottom inset where the mode bar, or the transfer bar
+  /// under it, has it. Built again only as the transfer bar comes and goes.
+  Widget _clearOfTransfers({
+    required bool removeTop,
+    required bool removeBottom,
+    required bool docked,
+    required Widget child,
+  }) => ValueListenableBuilder(
+    valueListenable: _transfers.shown,
+    child: child,
+    builder: (context, shown, child) => MediaQuery.removePadding(
+      context: context,
+      removeTop: removeTop,
+      removeBottom: removeBottom || (docked && shown),
+      child: child!,
+    ),
+  );
+
+  /// The transfer bar on the page's own colour. [bottom] keeps it clear of a
+  /// phone's gesture bar where nothing is under it.
+  Widget _dock({required bool bottom, required bool sidebar}) {
+    final bar = TransferDockBar(
+      news: _transfers,
+      onOpen: _openTransfers,
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+    );
+    if (sidebar) return bar;
+    return ValueListenableBuilder(
+      valueListenable: _transfers.shown,
+      child: bar,
+      builder: (context, shown, bar) => shown
+          ? ColoredBox(
+              color: TermulThemeData.of(context).palette.bg,
+              child: SafeArea(top: false, bottom: bottom, child: bar!),
+            )
+          : const SizedBox.shrink(),
     );
   }
 
@@ -1500,7 +1727,6 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
             : _agents.pane(tab.hostId, tab.workspaceId, tab.agentTabId);
         return RightPanel(
           tab: _right.tabFor(agent: agent != null),
-          changes: (_bodies[SidebarMode.git]! as GitModeBody).changes,
           onTab: _right.select,
           files: _bodies[SidebarMode.files]!.build(context),
           git: _bodies[SidebarMode.git]!.build(context),
@@ -1546,10 +1772,40 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   Widget _toggle(BuildContext context) => TuiSidebarSpot(
     icon: Icons.view_sidebar_outlined,
     mirrored: true,
-    tooltip: _hidden ? 'Show sidebar' : 'Hide sidebar',
+    tooltip: !_beside || _hidden ? 'Show sidebar' : 'Hide sidebar',
     onPressed: () {
       logTap(context, 'Sidebar', 'button');
       _toggleSidebar();
+    },
+  );
+
+  /// The tab on screen, icon and name, in a strip with no tabs of its own:
+  /// it says where the user is, and opens the sidebar there.
+  Widget _tabName(BuildContext context) => ListenableBuilder(
+    listenable: widget.sessions,
+    builder: (context, _) {
+      final tab = shellTabs(widget.sessions)
+          .where((tab) => tab.active)
+          .firstOrNull;
+      // Within the sidebar's width: a pointer past it would take the sidebar
+      // away again. 48 is the button ahead of it.
+      final inset = drawsInTitleBar ? titleBar.value.inset : 0.0;
+      return ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: V2Shell.width - inset - 48),
+        child: TuiButton(
+          label: tab?.label ?? 'Home',
+          leading: Icon(
+            tab?.icon ?? Icons.home_outlined,
+            size: TermulButtons.icon,
+            color: TermulThemeData.of(context).palette.muted,
+          ),
+          variant: TuiButtonVariant.ghost,
+          size: TuiButtonSize.small,
+          oneLine: true,
+          logName: 'Tab on screen',
+          onPressed: _openAtTab,
+        ),
+      );
     },
   );
 
@@ -1649,6 +1905,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
               child: body,
             ),
           ),
+          _dock(bottom: false, sidebar: true),
           Padding(
             padding: const EdgeInsets.all(10),
             child: TuiSidebarFoot(

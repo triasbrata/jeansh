@@ -31,6 +31,7 @@ import 'package:sshbox/src/ui/agent/agent_shell.dart';
 import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalDock;
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart'
     show AgentTabContext, AgentTabView;
+import 'package:sshbox/src/ui/agent/close_agent.dart';
 import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/phone_tabs.dart';
@@ -377,7 +378,7 @@ void main() {
     await _end(tester);
   });
 
-  testWidgets('removing an agent, a project or a workspace says how many '
+  testWidgets('removing a project or a workspace says how many '
       'running jobs stop with it', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final h = _Harness();
@@ -402,23 +403,6 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await asks(
-      AgentMenuAction.removeAgent,
-      tab: 'media-ui',
-      equals('Its conversation leaves this list. 1 running job will stop.'),
-      keep: 'Cancel',
-    );
-    await asks(
-      AgentMenuAction.removeAgent,
-      tab: 'media-tests',
-      equals('Its conversation leaves this list. 2 running jobs will stop.'),
-      keep: 'Cancel',
-    );
-    await asks(
-      AgentMenuAction.removeAgent,
-      tab: 'media-old',
-      endsWith('every device.'),
-    );
     await asks(
       AgentMenuAction.removeProject,
       allOf(
@@ -1578,7 +1562,7 @@ void main() {
         'Sleep when idle…',
         'Rename…',
         'Reset to automatic name',
-        'Remove agent…',
+        'Close agent',
       ];
       final tops = [for (final l in labels) tester.getTopLeft(item(l)).dy];
       expect(tops, [...tops]..sort());
@@ -1589,10 +1573,11 @@ void main() {
 
       await tester.tap(more);
       await tester.pumpAndSettle();
-      await tester.tap(item('Remove agent…'));
+      h.host.holds['blur/media-ui'] = {'jobs': 1};
+      await tester.tap(item('Close agent'));
       await tester.pumpAndSettle();
-      expect(find.text('Remove ui?'), findsOneWidget);
-      expect(find.text('Remove'), findsOneWidget);
+      expect(find.text('Close ui?'), findsOneWidget);
+      expect(find.textContaining('has 1 job running.'), findsOneWidget);
       await tester.tap(find.text('Keep it'));
       await tester.pumpAndSettle();
       expect(h.ws.selectedTabId, 'media-ui');
@@ -2033,19 +2018,6 @@ void main() {
       expect(starts(h), isEmpty);
       await _end(tester);
       await tester.pumpAndSettle();
-
-      h = _Harness();
-      done = await ask(
-        tester,
-        h,
-        AgentMenuAction.removeAgent,
-        project: 'media',
-        tab: 'media-tests',
-      );
-      expect(find.text('Remove tests?'), findsOneWidget);
-      await confirm(tester, done, 'Remove');
-      expect(h.host.files['blur']!.toString(), isNot(contains('media-tests')));
-      expect(starts(h), isEmpty);
     });
 
     testWidgets("asked about another workspace's first agent, the window "
@@ -2069,13 +2041,13 @@ void main() {
       final done = await ask(
         tester,
         h,
-        AgentMenuAction.removeAgent,
+        AgentMenuAction.renameAgent,
         workspace: 'zeta',
         project: 'z',
         tab: 'z-one',
       );
       expect(h.ws.selectedId, 'zeta');
-      await confirm(tester, done, 'Keep it');
+      await confirm(tester, done, 'Cancel');
       expect(
         h.host.commands.where((c) => c.contains(' start ')),
         everyElement(isNot(contains('z-one'))),
@@ -2097,13 +2069,13 @@ void main() {
         workspace: 'blur',
         project: 'media',
         tab: 'nobody',
-        action: AgentMenuAction.removeAgent,
+        action: AgentMenuAction.renameAgent,
         done: () => done.add(1),
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('That is gone.'), findsOneWidget);
-      expect(find.textContaining('Remove '), findsNothing);
+      expect(find.textContaining('Rename'), findsNothing);
       expect(done, isEmpty);
       await tester.pumpAndSettle(const Duration(seconds: 10));
       await _end(tester);
@@ -2124,6 +2096,110 @@ void main() {
       await tester.pumpAndSettle();
       expect(h.ws.selectedProjectId, isNull);
       await _end(tester);
+    });
+  });
+
+  group('closing an agent from its window', () {
+    Future<void> settle(WidgetTester tester) async {
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    /// Whether [chat] was let go of.
+    Matcher dropped() => throwsFlutterError;
+
+    /// The offer of an Undo, waited out.
+    Future<void> end(WidgetTester tester) async {
+      await tester.pump(const Duration(seconds: 7));
+      await settle(tester);
+      await _end(tester);
+    }
+
+    testWidgets('a phone shows the next agent, and drops the closed one’s '
+        'chat', (tester) async {
+      final h = _Harness();
+      h.host.states['blur/media-tests'] = 'running';
+      h.host.holds['blur/media-tests'] = {'turn': false};
+      await _pumpPhone(tester, h);
+      final chat = h.chats['blur/media-tests']!;
+      await _menu(tester, 'Close agent');
+      // The next in the list, not the first.
+      expect(h.ws.selectedTabId, 'media-old');
+      expect(find.text('VIEW media/old'), findsOneWidget);
+      expect(() => chat.addListener(() {}), dropped());
+      await end(tester);
+    });
+
+    testWidgets('closed from the sidebar: this window forgets it, drops its '
+        'chat and starts nothing', (tester) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      final chat = h.chats['blur/media-tests']!;
+      int starts() =>
+          h.host.commands.where((c) => c.contains(' start ')).length;
+      final started = starts();
+      Iterable<String> listed() =>
+          h.ws.workspaces.single.allTabs.map((t) => t.id);
+
+      // Another host's agent of the same id is not this window's.
+      closedAgent.value = ClosedAgent('other', 'blur', 'media-tests');
+      await settle(tester);
+      expect(listed(), contains('media-tests'));
+
+      closedAgent.value = ClosedAgent(_host.id, 'blur', 'media-tests');
+      await settle(tester);
+      expect(listed(), isNot(contains('media-tests')));
+      expect(() => chat.addListener(() {}), dropped());
+      expect(starts(), started);
+      await end(tester);
+    });
+
+    testWidgets('a message not sent is asked about, and Undo gives its words '
+        'back', (tester) async {
+      final h = _Harness()..view = (_, t) => AgentTabView(tabContext: t);
+      // Nothing to lose on the host.
+      h.host.states['blur/media-tests'] = 'sleeping';
+      await _pumpPhone(tester, h);
+      await settle(tester);
+      await tester.enterText(find.byType(EditableText), 'half a thought');
+      await tester.pump();
+
+      Future<void> close() async {
+        await tester.tap(find.byKey(const ValueKey('agent-header-more')));
+        await settle(tester);
+        await tester.tap(find.text('Close agent'));
+        await settle(tester);
+      }
+
+      await close();
+      expect(
+        find.text(
+          'It has a message you have not sent. Closing stops it. Its '
+          'conversation is kept.',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Keep it'));
+      await settle(tester);
+      expect(h.ws.selectedTabId, 'media-tests');
+
+      await close();
+      await tester.tap(find.text('Close'));
+      await settle(tester);
+      expect(h.ws.selectedTabId, 'media-old');
+      await tester.tap(find.text('Undo'));
+      await settle(tester);
+      h.ws.selectTab('media-tests');
+      await settle(tester);
+      expect(
+        tester
+            .widget<EditableText>(find.byType(EditableText))
+            .controller
+            .text,
+        'half a thought',
+      );
+      await end(tester);
     });
   });
 

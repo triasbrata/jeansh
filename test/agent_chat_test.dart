@@ -409,7 +409,9 @@ void main() {
       expect(notices(chat), [...rows, 'Scheduled wakeup', 'Scheduled wakeup']);
       expectNobodys(chat);
       expect(chat.lastSent, isNull);
-      final details = chat.entries.whereType<ChatNotice>().map((n) => n.details);
+      final details = chat.entries.whereType<ChatNotice>().map(
+        (n) => n.details,
+      );
       expect(details.first, '/tmp/a1.output');
       expect(details.skip(rows.length), [
         'check the deploy\nand say',
@@ -1202,7 +1204,7 @@ void main() {
     expect(chat.setEffort('xhigh'), isTrue);
     // Not a model this app offers, not a level it knows: nothing is sent.
     expect(chat.setModel('x; touch pwned'), isFalse);
-    expect(chat.setModel('gpt'), isFalse);
+    expect(chat.setModel('--resume'), isFalse);
     expect(chat.setEffort('turbo'), isFalse);
     expect(a.written.map((l) => l['request']), [
       {'subtype': 'set_permission_mode', 'mode': 'plan'},
@@ -1320,6 +1322,198 @@ void main() {
     await attach.flush();
     expect(chat.restartWaiting, isNull);
     chat.dispose();
+  });
+
+  group('the models, the recommended effort and Ultracode (#1174)', () {
+    Map<String, dynamic> applied({
+      bool ultracode = false,
+      bool available = true,
+      String? requestId,
+    }) => {
+      'model': 'claude-opus-5-6',
+      'effort': 'medium',
+      'recommended': 'medium',
+      'ultracode': ultracode,
+      'ultracode_available': available,
+      'request_id': ?requestId,
+    };
+
+    List<String> notices(AgentChat chat) => [
+      for (final n in chat.entries.whereType<ChatNotice>()) n.text,
+    ];
+
+    test('what the relay says is what the chat offers', () async {
+      lastModelCatalog.value = ModelCatalog.fallback;
+      final (chat, a, _) = await _open();
+      addTearDown(chat.dispose);
+      // An older relay says neither.
+      expect(chat.catalog, same(ModelCatalog.fallback));
+      expect(chat.ultracode, isNull);
+      expect(chat.recommendedEffort, isNull);
+      expect(chat.pickedModel, isNull);
+      expect(chat.setUltracode(true), isFalse);
+      expect(a.written, isEmpty);
+
+      var told = 0;
+      chat.addListener(() => told++);
+      a.logged('claude_models', {
+        'models': [
+          {
+            'value': 'default',
+            'resolvedModel': 'claude-opus-5-6',
+            'effortLevels': ['low', 'high'],
+          },
+          {'value': 'haiku', 'effortLevels': <String>[]},
+        ],
+      });
+      a.logged('claude_applied', applied());
+      await a.flush();
+      expect(told, greaterThan(0));
+      expect(chat.catalog.models.map((m) => m.value), ['default', 'haiku']);
+      expect(chat.catalog.of('haiku')!.effortLevels, isEmpty);
+      expect(lastModelCatalog.value, same(chat.catalog));
+      expect(chat.recommendedEffort, 'medium');
+      expect(chat.effort, isNull);
+      expect(chat.ultracode, isFalse);
+      a.logged('settings_changed', {'by': 'tablet', 'model': 'haiku'});
+      await a.flush();
+      expect(chat.pickedModel, 'haiku');
+
+      // Not available, as with workflows off on the host.
+      a.relay('claude_applied', applied(available: false));
+      await a.flush();
+      expect(chat.ultracode, isNull);
+
+      // A new process is asked again.
+      a.relay('claude_applied', applied(ultracode: true));
+      a.logged('started', {'pid': 2});
+      await a.flush();
+      expect(chat.ultracode, isNull);
+      expect(chat.recommendedEffort, isNull);
+    });
+
+    test('Ultracode: asked, read back, refused or not in effect', () async {
+      final (chat, a, _) = await _open();
+      addTearDown(chat.dispose);
+      a.logged('claude_applied', applied());
+      await a.flush();
+
+      expect(chat.setUltracode(true), isTrue);
+      final ask = a.written.single;
+      expect(ask['request'], {
+        'subtype': 'apply_flag_settings',
+        'settings': {'ultracode': true},
+      });
+      expect(chat.ultracode, isFalse);
+      // Another device's read-back says nothing about this one's ask.
+      a.logged('claude_applied', applied(requestId: 'jeansh-tablet-1'));
+      a.logged(
+        'claude_applied',
+        applied(ultracode: true, requestId: ask['request_id'] as String),
+      );
+      await a.flush();
+      expect(chat.ultracode, isTrue);
+      expect(notices(chat), isEmpty);
+
+      expect(chat.setUltracode(false), isTrue);
+      a.logged(
+        'claude_applied',
+        applied(
+          ultracode: true,
+          requestId: a.written.last['request_id'] as String,
+        ),
+      );
+      await a.flush();
+      expect(notices(chat).single, startsWith('Ultracode did not turn off'));
+
+      expect(chat.setUltracode(false), isTrue);
+      a.ev({
+        'type': 'control_response',
+        'response': {
+          'subtype': 'error',
+          'request_id': a.written.last['request_id'],
+          'error': 'not now',
+        },
+      });
+      await a.flush();
+      expect(
+        notices(chat).last,
+        'The Ultracode setting was not changed: not now',
+      );
+    });
+
+    test('a pick after an Ultracode ask is not its failure', () async {
+      final (chat, a, _) = await _open();
+      addTearDown(chat.dispose);
+      a.logged('claude_applied', applied());
+      await a.flush();
+      for (final pick in [
+        () => chat.setEffort('low'),
+        () => chat.setModel('haiku'),
+      ]) {
+        expect(chat.setUltracode(true), isTrue);
+        final ask = a.written.last['request_id'] as String;
+        expect(pick(), isTrue);
+        // Read back with the pick already applied.
+        a.logged('claude_applied', applied(requestId: ask));
+        await a.flush();
+        expect(notices(chat), isEmpty);
+      }
+      // The same, picked on another device.
+      for (final theirs in [
+        {'effort': 'low'},
+        {'model': 'haiku'},
+      ]) {
+        expect(chat.setUltracode(true), isTrue);
+        final ask = a.written.last['request_id'] as String;
+        a.logged('settings_changed', theirs);
+        a.logged('claude_applied', applied(requestId: ask));
+        await a.flush();
+        expect(notices(chat), isEmpty);
+      }
+    });
+
+    test('reading the whole log again forgets what was said', () async {
+      final attaches = <_Attach>[];
+      final chat = AgentChat(
+        open: (_) async {
+          attaches.add(_Attach());
+          return attaches.last.channel;
+        },
+        ws: 'blur',
+        tab: 'svc-main',
+        device: 'mac',
+        reconnectDelay: const Duration(milliseconds: 10),
+      );
+      addTearDown(chat.dispose);
+      await chat.connect();
+      var a = attaches.single;
+      a.relay('attached', {'protocol': 1});
+      a.relay('live', {'upto': 0});
+      a.logged('claude_models', {
+        'models': [
+          {'value': 'haiku', 'effortLevels': <String>[]},
+        ],
+      });
+      a.logged('claude_applied', applied(ultracode: true));
+      await a.flush();
+      expect(chat.setUltracode(false), isTrue);
+      final ask = a.written.single['request_id'] as String;
+      expect(chat.catalog.reported, isTrue);
+
+      chat.showAll();
+      await a.flush();
+      expect(chat.catalog, same(ModelCatalog.fallback));
+      expect(chat.ultracode, isNull);
+      expect(chat.recommendedEffort, isNull);
+      // The replay's read-back of the old ask says nothing again.
+      a = attaches.last;
+      a.relay('attached', {'protocol': 1});
+      a.relay('live', {'upto': 0});
+      a.logged('claude_applied', applied(ultracode: true, requestId: ask));
+      await a.flush();
+      expect(notices(chat), isEmpty);
+    });
   });
 }
 

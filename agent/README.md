@@ -19,9 +19,9 @@ Every command prints JSON on stdout; errors are `{"error":"…"}` with a non-zer
 | `start --ws W --tab T --cwd DIR [--name N] [--model M] [--permission-mode M] [--resume ID] [--idle DUR] [-- claude args]` | detaches a daemon, prints `{"session_id","agent"}`, exits 0. Already running: same output, nothing started (if that agent is still setting up, `start` waits up to 5 s for its meta before failing). New tab: `--session-id <uuid v4> --name N`; resume: `--resume ID` |
 | `attach --ws W --tab T [--from SEQ] [--label L] [--tail BYTES]` | bridges stdin/stdout to the agent (what the app's exec channel runs); stdin closing ends the attach, the agent carries on |
 | `list [--ws W]` | `{"agents":[{ws,tab,session,pid,claude_pid,alive,state,cwd,name,started,exited,exit_code}]}`; `state` is `running`, `sleeping` or `exited`. A running one with scheduled jobs also gives `next_run`, unix ms of the soonest |
-| `stop --ws W --tab T [--reload]` | closes claude's stdin, then TERM after 5 s, KILL after 8 s; `--reload` keeps the jobs running and writes down what else it stops, for the next `start --resume` to start again |
+| `stop --ws W --tab T [--reload] [--if-idle]` | closes claude's stdin, then TERM after 5 s, KILL after 8 s; `--reload` keeps the jobs running and writes down what else it stops, for the next `start --resume` to start again; `--if-idle` asks the relay first, which refuses (exit 3, `"code":"agent_busy"`) a turn, an ask, a waiting message, background tasks, jobs or a schedule, and takes the stop in the same step (a relay too old to ask is stopped as without it) |
 | `sleep --ws W --tab T` / `sleep --all-idle` | sleep now: `{"ok":true,"state":"sleeping"}`, or exit 3 with `{"ok":false,"error":"a permission ask is pending"\|"a turn is in progress"}`; `--all-idle` prints `{"results":[{ws,tab,ok,error}]}` for every running agent |
-| `import list [--cwd P]` | `claude agents --json --all` grouped by cwd: `{"groups":[{"cwd","sessions":[{id,sessionId,name,startedAt,state,status,live,busy}]}]}`, newest first; `live` = status idle/busy or state blocked/working |
+| `import list [--cwd P]` | `claude agents --json --all` grouped by cwd: `{"groups":[{"cwd","sessions":[{id,sessionId,name,startedAt,state,status,live,busy}]}]}`, newest first; `live` = status idle/busy or state blocked/working. Also the conversations of closed agents, which `claude` no longer lists: what `ws put` took off a workspace and has a transcript, kept (the newest 200) in `closed.json` beside the workspaces; `import adopt` takes those too |
 | `import adopt --session S --ws W --tab T [--name N] [--stop] [--force]` | finished/stopped session: `start --resume` in its cwd. Alive: refused with exit 4 and `{"error","state","status","needs":["--stop"[,"--force"]],"pending_ask_lost"}`; `--stop` runs `claude stop <id>`, waits until it is gone, then resumes; a working session also needs `--force`. A session running in a terminal (no id) is always refused. Nothing is ever stopped without the flags |
 | `import status --session S` | `{"found","live","busy","id","state","status","cwd"}`: whether the session is still alive (`claude` refuses to resume one that runs in the background, "running in the background (id)", unless `--fork-session`; pass it to `start` after `--`). `found:false` for a session `claude agents` does not know |
 | `transcript --session S [--max BYTES]` | the conversation of a session read from Claude's own transcript (`<config>/projects/*/<session>.jsonl`): the `user` and `assistant` lines only, not a sidechain's, the last `--max` bytes (default 2 MiB, a cut first line and any line over 512 KiB dropped, except that pictures are first taken out of it as for an echo, see Pictures); nothing for a session with no transcript. What a tab shows of what was said before the relay's own log began (an imported session) |
@@ -220,12 +220,15 @@ pending asks), `user` (by, message: what a device sent, so the others see it),
 `answered` (request_id, by; `cancelled:true` when Claude cancelled it),
 `session_changed` (expected, actual: init reported another session id; meta is
 updated), `stopping`, `exited` (code, signal, and claude's last words as `stderr` and, for a session that runs in the background elsewhere, `reason: "running_in_background"`), `raw` (a non-JSON line of stdout).
+Neither `stderr` nor `raw` carries a line, or a piece of a line, of the control protocol.
 
 Input lines are Claude stream-json input, each checked to be one JSON object.
 Permissions: every control request from Claude goes to all clients; the first
 `control_response` for a `request_id` goes to Claude and is announced with
 `answered`; later ones are dropped (that client gets `dropped_answer`). Nothing is
-ever auto-allowed.
+ever auto-allowed. The relay writes Claude the answer from what it read, with every field
+kept, and refuses a second spelling of one of its keys (`Response`, `UpdatedPermissions`);
+`updatedInput` is passed on as it is.
 
 An Allow may carry `updatedPermissions` in its `response` ("Allow for this agent",
 "Always in this project"): Claude adds those rules, and the relay passes them on only
@@ -238,11 +241,14 @@ Changing Claude live. A device may send these control requests, and only these
 (anything else, or a value that is not plain, gets `rejected`): `set_permission_mode`
 (`mode` is `default`, `acceptEdits`, `plan`, `auto` or `bypassPermissions`), `set_model`
 (`model`, an alias or id), `apply_flag_settings` with exactly `{"effortLevel": …}`
-(`low` … `max`, or null). `get_settings` is not forwarded: its answer carries the host's whole Claude settings (env, hooks, permissions). They go to Claude as written, its
-`control_response` and the `system`/`status` event it prints reach every device, and
-when it answers `success` the relay keeps the value in meta (the next start or wake
-passes `--permission-mode`, `--model`, `--effort`) and logs `{"relay":"settings_changed",
-"by":label,"permission_mode"|"model"|"effort":value}`. Claude takes `bypassPermissions`
+(`low` … `max`, or null) or exactly `{"ultracode": true|false}`. `initialize` and `get_settings`
+are not forwarded: the first names the account and the second carries the host's whole Claude
+settings (env, hooks, permissions). A `request_id` starting `jeansh-relay-` is refused, those
+being the relay's own, and so is a line with a second spelling of `type` (`Type`). The relay
+writes Claude the request itself, from the values it checked. Claude's `control_response` and
+the `system`/`status` event it prints reach every device, and when it answers `success` the relay keeps the value in meta (the next start or wake
+passes `--permission-mode`, `--model`, `--effort`, and turns Ultracode on again) and logs
+`{"relay":"settings_changed","by":label,"permission_mode"|"model"|"effort"|"ultracode":value}`. Claude takes `bypassPermissions`
 live only in a process started with it, so for that (or any mode) a device sends the
 relay's own line `{"type":"jeansh_restart","permission_mode":M}`: the relay stores the mode,
 logs `settings_changed`, closes Claude as a sleep does and starts it again with
@@ -255,6 +261,25 @@ the relay stores the mode, logs `settings_changed`, and the Claude coming up run
 it is given any message). Once a queued message has been handed to it, a new mode is
 refused like any other during a turn. `set_model` and `apply_flag_settings` are
 still rejected while waking.
+
+What Claude offers and applies. The relay asks each Claude it starts itself, before anything
+else is written to it: `initialize`, then `apply_flag_settings` where Ultracode was on, then
+`get_settings`; and `get_settings` again after a `set_model` or `apply_flag_settings` that
+answered success, since success says nothing about what is in effect. Those answers never reach
+the log or a device (nor does any other `control_response` carrying `account`, `effective` or
+`sources`). Devices get only:
+
+- `{"relay":"claude_models","models":[{"value","resolvedModel","displayName","effortLevels"}]}`:
+  the CLI's own list, `default` row included; `effortLevels` is empty for a model that takes no
+  effort. Not sent by a Claude Code that lists none.
+- `{"relay":"claude_applied","model","effort","recommended","ultracode","ultracode_available",
+  "request_id"}`: `recommended` is the effort that model used with no level picked, left out
+  when it was never seen so; `ultracode_available` false (also from an older Claude Code) means
+  no control for it should be offered; `request_id` is the device's change being read back.
+
+Both are sent again, `seq` 0, after `live` to every attach, a tail's too, and kept in
+`claude_info.json` for a sleeping agent. Another effort level turns Ultracode off (measured on
+2.1.358), and meta follows. A relay from before this sends neither and rejects `ultracode`.
 
 Stop. A device may also send `{"type":"control_request","request_id":R,"request":{"subtype":"interrupt"}}`,
 which ends the turn that is running, as Esc does in Claude Code's terminal. When the turn's
@@ -559,7 +584,17 @@ newest first, at most 50, names compared without case. The relay says the same a
 a second and never holding its lock, when a turn begins and when one ends; a peer's message is
 written to the transcript when it is taken) and sends it as a banner to a device that attaches.
 A message claude holds or refuses (`crossSessionInbound`) is never in the transcript, so is never
-listed.
+listed. One that arrives while a turn runs is kept as a `queued_command` attachment with
+that origin, and counts like a user line.
+
+`peermessages --ws W --tab T [--of UUID] [--name N]` prints
+`{"messages":[{direction (in|out), at (unix ms), text (whole, its lines kept), show}],"more"}`,
+oldest first, for the one session that the line `--of` is a message with (else the one called
+`--name`). It reads the whole transcript, so it is for one session when its view opens, never
+with the list. `show` is the line the conversation shows the message at: a sent one's own, and
+for a received one, which the conversation does not draw, the first thing drawn after it (else
+the last before). At most the newest 500 and about 1 MiB of text; `more` says older ones were
+left out.
 
 **taskfollow.** `taskfollow --session S --task T [--ws W --tab A] [--lines N | --from BYTE]
 [--quiet D]` streams a background task's output file as `tasktail` finds it (by ids alone,

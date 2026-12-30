@@ -74,6 +74,17 @@ typedef AgentSubAgentLines = Future<List<String>> Function(
   String file,
 );
 
+/// A retry that was asked for: the refused call's id, the [callKey] of what
+/// was allowed, and how far the message that asks has got.
+class _Retry {
+  _Retry(this.call, this.key);
+
+  final String call;
+  final String key;
+  bool relayed = false;
+  bool started = false;
+}
+
 class _Grant {
   _Grant(this.scope, this.at, this.rules);
 
@@ -734,6 +745,16 @@ class AgentChat extends ChangeNotifier {
   void _lifecycle(Map<String, dynamic> ev) {
     final id = ev['command_uuid'];
     if (id is! String) return;
+    switch (ev['state']) {
+      case 'queued':
+        _retries[id]?.relayed = true;
+      case 'started':
+        _retries[id]?.started = true;
+      case 'completed':
+        _retries.remove(id);
+      case 'cancelled' || 'failed':
+        _freeRetries((uuid, _) => uuid == id);
+    }
     // Claude has it in hand: a turn that ended meanwhile was not its.
     if (ev['state'] == 'queued' || ev['state'] == 'started') {
       for (final e in _entries) {
@@ -1011,7 +1032,7 @@ class AgentChat extends ChangeNotifier {
 
   bool _write(Map<String, Object?> line) {
     // A message's name: Claude says by it when it takes one up.
-    if (line['type'] == 'user') line = {...line, 'uuid': _newUuid()};
+    if (line['type'] == 'user') line = {'uuid': _newUuid(), ...line};
     final channel = _channel;
     if (channel == null || _link != AgentLink.live) {
       appLog.add('agent chat $tab: write refused, link ${_link.name}');
@@ -1045,6 +1066,27 @@ class AgentChat extends ChangeNotifier {
   String? _modelAlias;
   String? get effort => _effort;
   String? _effort;
+
+  /// What the relay says this agent's Claude listed (`claude_models`), else
+  /// the built-in table: an older relay never says.
+  ModelCatalog get catalog => _catalog ?? ModelCatalog.fallback;
+  ModelCatalog? _catalog;
+
+  /// The model picked, null for the account's default.
+  String? get pickedModel =>
+      _modelAlias == ChatModel.defaultAlias ? null : _modelAlias;
+
+  /// The level Claude uses with no pick, null when not known.
+  String? get recommendedEffort => _recommendedEffort;
+  String? _recommendedEffort;
+
+  /// Whether Ultracode is in effect, as Claude reports it; null where it is
+  /// not offered.
+  bool? get ultracode => _ultracode;
+  bool? _ultracode;
+
+  /// This device's last Ultracode change, until it is read back.
+  (String, bool)? _ultracodeAsk;
 
   /// Changes a device asked for, by request id: said when Claude refuses.
   final _changeAsks = <String, String>{};
@@ -1082,8 +1124,10 @@ class AgentChat extends ChangeNotifier {
   }
 
   bool setModel(String alias) {
-    final known = ChatModel.known(alias);
+    final known = ChatModel.sendable(alias);
     if (known == null) return false;
+    // What an Ultracode ask reads back is no longer only its own doing.
+    _ultracodeAsk = null;
     return _change('model', {'subtype': 'set_model', 'model': known});
   }
 
@@ -1091,10 +1135,23 @@ class AgentChat extends ChangeNotifier {
   bool setEffort(String level) {
     final known = ChatEffort.known(level);
     if (known == null && level != ChatEffort.defaultLabel) return false;
+    // Another level turns Ultracode off: not a failure of an ask for it.
+    _ultracodeAsk = null;
     return _change('effort', {
       'subtype': 'apply_flag_settings',
       'settings': {'effortLevel': known},
     });
+  }
+
+  /// Turns Ultracode on or off for this agent; whether it was asked.
+  bool setUltracode(bool on) {
+    if (_ultracode == null || !canChange) return false;
+    final sent = _change('Ultracode setting', {
+      'subtype': 'apply_flag_settings',
+      'settings': {'ultracode': on},
+    });
+    if (sent) _ultracodeAsk = ('jeansh-$device-$_changeCount', on);
+    return sent;
   }
 
   /// The content of the last message a person sent, as it was sent: what a
@@ -1189,6 +1246,36 @@ class AgentChat extends ChangeNotifier {
   final Map<String, _Grant> _grants = {};
   static const _grantLife = Duration(minutes: 10);
 
+  /// The refused calls a retry was asked for, by the call's id.
+  final _retried = <String>{};
+
+  /// The retries that may yet come to nothing, by the uuid of the message
+  /// that asks.
+  final _retries = <String, _Retry>{};
+
+  /// Frees the calls of the retries [lost] names: their words never reached
+  /// Claude, or were dropped, so they can be asked for again. What each one
+  /// allowed goes too: nobody is left to use it.
+  void _freeRetries(bool Function(String uuid, _Retry retry) lost) {
+    final gone = <_Retry>[];
+    _retries.removeWhere((uuid, retry) {
+      if (!lost(uuid, retry)) return false;
+      gone.add(retry);
+      return true;
+    });
+    if (gone.isEmpty) return;
+    for (final retry in gone) {
+      _retried.remove(retry.call);
+      if (!_retries.values.any((r) => r.key == retry.key)) {
+        _grants.remove(retry.key);
+      }
+    }
+    notifyListeners();
+  }
+
+  /// [run] was asked to be retried: a second ask would send the message twice.
+  bool retried(ChatToolRun run) => _retried.contains(run.id);
+
   /// The card that asked for [run]'s call in this tab, whose suggestions
   /// Claude made, if it still is in memory.
   ChatPermissionRequest? _cardOf(ChatToolRun run) {
@@ -1210,7 +1297,7 @@ class AgentChat extends ChangeNotifier {
   /// when it arrives, with the rule added for [scope]. False when the call
   /// was not refused or there is no live attach.
   bool retryDenied(ChatToolRun run, AllowScope scope) {
-    if (!run.denied) return false;
+    if (!run.denied || retried(run)) return false;
     final key = callKey(run.name, run.input);
     final before = _grants[key];
     _grants[key] = _Grant(scope, DateTime.now(), rulesForRun(run));
@@ -1220,7 +1307,15 @@ class AgentChat extends ChangeNotifier {
       AllowScope.session => 'for this agent',
       AllowScope.project => 'always in this project',
     };
-    if (!send('The user now allows `$what` $tail — please retry it.')) {
+    final uuid = _newUuid();
+    if (!_write({
+      'type': 'user',
+      'uuid': uuid,
+      'message': {
+        'role': 'user',
+        'content': 'The user now allows `$what` $tail — please retry it.',
+      },
+    })) {
       if (before == null) {
         _grants.remove(key);
       } else {
@@ -1228,6 +1323,9 @@ class AgentChat extends ChangeNotifier {
       }
       return false;
     }
+    _retried.add(run.id);
+    _retries[uuid] = _Retry(run.id, key);
+    notifyListeners();
     appLog.add('agent chat $tab: allow and retry, ${scope.name}');
     return true;
   }
@@ -1500,6 +1598,9 @@ class AgentChat extends ChangeNotifier {
         _link = AgentLink.live;
         _replaying = false;
         _liveMark = _entries.length;
+        // The whole log was read and a retry is not in it: it was lost on the
+        // way there.
+        if (!_tail) _freeRetries((_, retry) => !retry.relayed);
         if (_gapped) _gapLive();
         // A tail alone is not shown: it comes with what was before it.
         _quiet = _tail && _gapped;
@@ -1510,6 +1611,7 @@ class AgentChat extends ChangeNotifier {
         if (_working && sent is Map && sent['uuid'] is String) {
           _midTurn.add(sent['uuid'] as String);
         }
+        if (sent is Map) _retries[sent['uuid']]?.relayed = true;
         _content(
           ev['message'] is Map<String, dynamic>
               ? {...(ev['message'] as Map<String, dynamic>), '_by': ev['by']}
@@ -1540,6 +1642,8 @@ class AgentChat extends ChangeNotifier {
         }
         // A new process: none of the old one's tasks run.
         _bg.endAll();
+        // What the old one applied is read again for this one.
+        _recommendedEffort = _ultracode = _ultracodeAsk = null;
         // The log begins with a session that was resumed: it was made
         // elsewhere (imported), so what was said before is in the transcript
         // and not here.
@@ -1599,6 +1703,7 @@ class AgentChat extends ChangeNotifier {
         _sleep = 'waking';
       case 'wake_failed':
         // What was to wake it is not read.
+        _freeRetries((_, retry) => !retry.started);
         _endTurn();
         _working = false;
         _sleep = null;
@@ -1609,6 +1714,7 @@ class AgentChat extends ChangeNotifier {
           _release(id, lost: 'The agent stopped before it read this.');
         }
         _midTurn.clear();
+        _freeRetries((_, retry) => !retry.started);
         _working = false;
         _stopAsk = null;
         _sleep = null;
@@ -1627,6 +1733,11 @@ class AgentChat extends ChangeNotifier {
           _stopAsk = null;
           _stopUnsupported++;
           break;
+        }
+        // Refused because Claude is gone, which the message was not told of.
+        if (ev['request_id'] == null &&
+            '${ev['reason']}'.startsWith('claude is not running')) {
+          _freeRetries((_, retry) => !retry.relayed);
         }
         _entries.add(_relayRow(kind, ev)!);
       case 'dropped':
@@ -1649,6 +1760,16 @@ class AgentChat extends ChangeNotifier {
         final level = ev['effort'];
         // Empty: the pick was taken back.
         if (level is String) _effort = level.isEmpty ? null : level;
+        // Another device's pick, said before this Ultracode ask is read back.
+        if (model is String || level is String) _ultracodeAsk = null;
+      case 'claude_models':
+        final found = ModelCatalog.parse(ev['models']);
+        if (found != null) {
+          _catalog = found;
+          lastModelCatalog.value = found;
+        }
+      case 'claude_applied':
+        _onApplied(ev);
       case 'restart_deferred':
         // A restart for a new mode waits for background tasks or scheduled
         // jobs to finish, and applies by itself.
@@ -1666,6 +1787,24 @@ class AgentChat extends ChangeNotifier {
       case 'restore':
         _restore(ev);
     }
+  }
+
+  void _onApplied(Map<String, dynamic> ev) {
+    final level = ev['recommended'];
+    _recommendedEffort = ChatEffort.known(level is String ? level : null);
+    final on = ev['ultracode'] == true;
+    _ultracode = ev['ultracode_available'] == true ? on : null;
+    final asked = _ultracodeAsk;
+    if (asked == null || ev['request_id'] != asked.$1) return;
+    _ultracodeAsk = null;
+    if (on == asked.$2) return;
+    _entries.add(
+      ChatNotice(
+        'Ultracode did not turn ${asked.$2 ? 'on' : 'off'}: Claude Code '
+        'accepted it, and says it is ${on ? 'still on' : 'not in effect'}.',
+        failed: true,
+      ),
+    );
   }
 
   /// Why the agent went, in words: never a bare "exited".
@@ -1832,6 +1971,15 @@ class AgentChat extends ChangeNotifier {
   }
 
   List<ChatToolRun> _earlierRuns = const [];
+
+  /// Whether a permission card, a question or a database question waits for
+  /// an answer from this device.
+  bool get waitsForAnswer => _entries.any(
+    (e) =>
+        e is ChatPermissionRequest && e.pending ||
+        e is ChatQuestion && e.ask.open && e.ask.requestId != null ||
+        e is ChatDbRequest && !e.answered,
+  );
 
   /// What still waits for an answer.
   static bool _isWaiting(ChatEntry e) =>
@@ -2191,6 +2339,8 @@ class AgentChat extends ChangeNotifier {
     _earlierRuns = const [];
     _costUsd = null;
     _tokensIn = _tokensOut = null;
+    _catalog = null;
+    _recommendedEffort = _ultracode = _ultracodeAsk = null;
     _link = AgentLink.connecting;
     notifyListeners();
     unawaited(connect());
@@ -2296,6 +2446,7 @@ class AgentChat extends ChangeNotifier {
       final id = message['uuid'];
       if (id is! String) continue;
       _midTurn.add(id);
+      _retries[id]?.relayed = true;
       final before = _entries.length;
       _content(message, fromRelay: true);
       _stamp(before, parseStamp(message['_at']));
@@ -2666,6 +2817,11 @@ class AgentChat extends ChangeNotifier {
           if (id is String) _note(_bg.byId(id));
         }
       case 'result':
+        // The turn that ran a retry's words is over: one that did not wait
+        // for a later turn reached Claude.
+        _retries.removeWhere(
+          (uuid, retry) => retry.relayed && !_midTurn.contains(uuid),
+        );
         _endTurn();
         _working = false;
         _stopAsk = null;

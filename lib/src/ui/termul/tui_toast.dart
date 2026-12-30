@@ -15,6 +15,9 @@
 //
 // A card's Semantics is its own node too, for the same reason.
 //
+// A toast with an action is never dropped as a double of one still up: its
+// button does its own thing, such as the Undo of another agent of one name.
+//
 // Drawn as the v2 design draws it (TermulCards): a rounded raised card as
 // wide as the design's unless its words need more, a drawn icon for the
 // type, the action as written, and no countdown bar.
@@ -69,7 +72,8 @@ const tuiToastMaxStack = 3;
 /// (wire via `MaterialApp.builder`).
 ///
 /// [title] is the primary line. [body] is an optional second line in muted
-/// type. Passing the same title+body while one is still up is a no-op.
+/// type. Passing the same title+body while one is still up is a no-op, unless
+/// it has an [action].
 void showTuiToast(
   BuildContext context, {
   required String title,
@@ -234,7 +238,7 @@ class TuiToastController extends ChangeNotifier {
     required Duration duration,
   }) {
     final key = '$title\n${body ?? ''}';
-    if (_entries.any((e) => e.dedupeKey == key)) return;
+    if (action == null && _entries.any((e) => e.dedupeKey == key)) return;
 
     final entry = _ToastEntry(
       id: 'toast-${DateTime.now().microsecondsSinceEpoch}-$_seq',

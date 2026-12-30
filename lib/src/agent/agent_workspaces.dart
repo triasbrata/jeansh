@@ -7,6 +7,10 @@ import 'agent_cli.dart';
 import 'agent_import.dart';
 import 'workspace.dart';
 
+/// What [AgentWorkspaces.restoreTab] did: put the agent back, or not, its
+/// project or its id being gone, or its conversation open already.
+enum TabRestore { back, gone, alreadyOpen }
+
 /// The workspaces of one host as an Agent mode window shows them: read from
 /// the host, changed only through `ws put --if-updated`, so two devices never
 /// overwrite each other. A write that lost the race reloads and says so in
@@ -668,14 +672,37 @@ class AgentWorkspaces extends ChangeNotifier {
     }
   }
 
-  /// Removes a tab: its agent is stopped first.
-  Future<bool> removeTab(String wsId, String tabId) async {
+  /// Removes a tab: its agent is stopped first, and one that does not stop
+  /// keeps its row, [notice] saying so. With [ifIdle] a working one is not
+  /// stopped either: thrown as [AgentCliException.busy].
+  ///
+  /// [removed] is told the tab as the host had it, and where.
+  Future<bool> removeTab(
+    String wsId,
+    String tabId, {
+    bool ifIdle = false,
+    void Function(AgentTab tab, String projectId, int at)? removed,
+  }) async {
     try {
-      await cli.stop(wsId, tabId);
-    } catch (_) {}
-    final stored = await _mutate(
-      wsId,
-      (w) => w.copyWith(
+      await cli.stop(wsId, tabId, ifIdle: ifIdle);
+    } catch (e) {
+      if (e is AgentCliException && e.code == AgentCliException.busy) rethrow;
+      final name = _workspaces
+          .where((w) => w.id == wsId)
+          .expand((w) => w.allTabs)
+          .where((t) => t.id == tabId)
+          .firstOrNull
+          ?.name;
+      notice =
+          '${name ?? 'The agent'} could not be stopped, so it was not closed.';
+      return false;
+    }
+    final stored = await _mutate(wsId, (w) {
+      for (final p in w.projects) {
+        final at = p.tabs.indexWhere((t) => t.id == tabId);
+        if (at >= 0) removed?.call(p.tabs[at], p.id, at);
+      }
+      return w.copyWith(
         projects: [
           for (final p in w.projects)
             p.copyWith(
@@ -685,12 +712,60 @@ class AgentWorkspaces extends ChangeNotifier {
               ],
             ),
         ],
-      ),
-    );
+      );
+    });
     if (stored == null) return false;
     _fixTab();
     _changed();
     return true;
+  }
+
+  /// Puts [tab], closed a moment ago, back into [projectId] at [at], not
+  /// started. Not where its id was taken since, or any agent of the host has
+  /// its session: two on one conversation would write over each other.
+  Future<TabRestore> restoreTab(
+    String wsId,
+    String projectId,
+    AgentTab tab,
+    int at,
+  ) async {
+    var done = TabRestore.gone;
+    final stored = await _mutate(wsId, (w) {
+      final project = w.project(projectId)!;
+      // Read by [_mutate] just now.
+      done =
+          tab.session != null &&
+              _workspaces.any(
+                (other) => other.allTabs.any((t) => t.session == tab.session),
+              )
+          ? TabRestore.alreadyOpen
+          : w.allTabs.any((t) => t.id == tab.id)
+          ? TabRestore.gone
+          : TabRestore.back;
+      if (done != TabRestore.back) return w;
+      final tabs = [...project.tabs];
+      tabs.insert(at.clamp(0, tabs.length), tab);
+      return w.withProject(project.copyWith(tabs: tabs));
+    }, project: projectId);
+    return stored == null ? TabRestore.gone : done;
+  }
+
+  /// Drops [tabId], closed from another view, without writing. Nothing is
+  /// picked in its place, so no other agent is started by it.
+  void forget(String wsId, String tabId) {
+    final ws = _workspaces.where((w) => w.id == wsId).firstOrNull;
+    final project = ws?.projectOfTab(tabId);
+    if (ws == null || project == null) return;
+    final left = ws.withProject(
+      project.copyWith(
+        tabs: [
+          for (final t in project.tabs)
+            if (t.id != tabId) t,
+        ],
+      ),
+    );
+    _workspaces = [for (final w in _workspaces) w.id == wsId ? left : w];
+    _changed();
   }
 
   /// Makes sure the tab's agent runs: a new one, or the saved session

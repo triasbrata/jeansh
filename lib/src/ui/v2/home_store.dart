@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../agent/agent_cli.dart';
@@ -20,6 +21,7 @@ import '../../notifications/agent_notices.dart';
 import '../../session/local_transport.dart' show isLocalHostId, localHostId;
 import '../../session/session_manager.dart';
 import '../agent/agent_dialogs.dart';
+import '../agent/close_agent.dart' as closing;
 import '../agent/agent_shell.dart' show agentDeviceName;
 import '../chat_page.dart' show FolderPicker;
 import '../connect_sheet.dart';
@@ -70,6 +72,15 @@ typedef HomeConnect = Future<HomeLink?> Function(
   BuildContext context,
   HostProfile host,
 );
+
+/// A tab as the right panel reads it: its host, and what says which project
+/// it is of.
+typedef PanelTab = ({
+  String host,
+  ({String workspace, String tab})? agent,
+  String? folder,
+  String? tmux,
+});
 
 /// [HomeConnect] that shows the install on a card of the app, [ui], in place
 /// of the install dialog and its toast.
@@ -803,6 +814,41 @@ class HomeStore extends ChangeNotifier {
         all.firstOrNull;
   }
 
+  // ---- what the right panel shows ------------------------------------------
+
+  /// What the tab on screen is of, as the right panel's Files and Git follow
+  /// it (#1138): its project is theirs, on All projects too. A pick by hand
+  /// takes it away until another tab is shown. Null on a phone.
+  PanelTab? _onTab;
+
+  void onTab(PanelTab? tab) {
+    if (tab == _onTab) return;
+    _onTab = tab;
+    _tell();
+  }
+
+  String? get _tabProject => switch (_onTab) {
+    null => null,
+    final t => listedProject(
+      t.host,
+      placeOfTab(t.host, agent: t.agent, folder: t.folder, tmux: t.tmux),
+    ),
+  };
+
+  /// The project Files and Git are on: the tab's, else the sidebar's.
+  AgentProject? get panelProject {
+    final tab = _tabProject;
+    return projects.where((p) => p.id == tab).firstOrNull ?? project;
+  }
+
+  /// Whether they show every project, as the sidebar's All projects does.
+  bool get panelAll => _tabProject == null && allProjects;
+
+  /// The projects whose roots they show.
+  List<AgentProject> get panelProjects => [
+    if (panelAll) ...projects else ?panelProject,
+  ];
+
   bool get tmux => _here?.link.tmux ?? true;
 
   /// The terminals of [project] with a row in the sidebar, see
@@ -958,6 +1004,7 @@ class HomeStore extends ChangeNotifier {
   // ---- picking --------------------------------------------------------------
 
   void pickWorkspace(String id) {
+    _onTab = null;
     _memo.workspace = id;
     _changed();
   }
@@ -967,6 +1014,7 @@ class HomeStore extends ChangeNotifier {
   void openProject(String id) {
     final ws = workspace?.id;
     if (ws == null) return;
+    _onTab = null;
     // With one project there is no All projects to leave.
     if (offersAll) _memo.all.remove(ws);
     _memo.open[ws] = id;
@@ -982,6 +1030,7 @@ class HomeStore extends ChangeNotifier {
   void pickAllProjects() {
     final ws = workspace?.id;
     if (ws == null) return;
+    _onTab = null;
     _memo.all.add(ws);
     _changed();
   }
@@ -1376,16 +1425,19 @@ class HomeStore extends ChangeNotifier {
 
   /// A new terminal of the project [of] that is a tab of its own, in no
   /// panel: a session of no project, started in its folder and bound to it.
-  /// The session's name, or null where none was made.
+  /// Its shell runs [run] where one is given. The session's name, or null
+  /// where none was made.
   Future<String?> newProjectTerminal(
     BuildContext context,
-    AgentProject of,
-  ) async {
+    AgentProject of, {
+    String run = '',
+  }) async {
     AgentTerminals? loose;
     final made = await _newTerminal(
       context,
       () => loose = _loose,
       folder: of.path,
+      run: run,
     );
     if (made == null) return null;
     // The list it goes to is made, so that it shows there at once.
@@ -1413,8 +1465,10 @@ class HomeStore extends ChangeNotifier {
   }
 
   /// A new terminal of no project; null where none was made.
-  Future<TerminalTab?> newLooseTerminal(BuildContext context) =>
-      _newTerminal(context, () => _loose);
+  Future<TerminalTab?> newLooseTerminal(
+    BuildContext context, {
+    String run = '',
+  }) => _newTerminal(context, () => _loose, run: run);
 
   /// Lists [terminal] under the project [to], '' for none, on every device.
   Future<void> moveTerminal(
@@ -1438,6 +1492,22 @@ class HomeStore extends ChangeNotifier {
       return;
     }
     await refreshTerminals();
+  }
+
+  /// Closes the agent [tab] of the workspace on show, as the agent window
+  /// does; false where it was not closed.
+  Future<bool> closeAgent(BuildContext context, AgentTab tab) async {
+    final live = _here;
+    final ws = workspace?.id;
+    if (live == null || ws == null) return false;
+    return closing.closeAgent(
+      context,
+      live.model,
+      hostId: live.host.id,
+      workspace: ws,
+      tab: tab,
+      undone: () => unawaited(refresh()),
+    );
   }
 
   /// Asks for a name for [terminal] and gives it to its session, for every
@@ -1497,6 +1567,7 @@ class HomeStore extends ChangeNotifier {
     BuildContext context,
     AgentTerminals? Function() list, {
     String? folder,
+    String run = '',
   }) async {
     if (!await ensureConnected(context) || !context.mounted) return null;
     final terminals = list();
@@ -1504,14 +1575,48 @@ class HomeStore extends ChangeNotifier {
     await terminals.refresh();
     final made = await terminals.add(folder: folder);
     if (made == null && context.mounted) {
-      showToast(
-        context,
-        terminals.error ?? 'The terminal could not be made.',
-        type: TuiToastType.warning,
-      );
+      final why = terminals.error ?? 'The terminal could not be made.';
+      if (run.isEmpty) {
+        showToast(context, why, type: TuiToastType.warning);
+      } else {
+        _notRun(context, why, run);
+      }
+    }
+    // Not waited for: the terminal shows meanwhile, where a start file may be
+    // asking something.
+    if (made != null && run.isNotEmpty && context.mounted) {
+      unawaited(_typeInto(context, terminals, made, run));
     }
     return made;
   }
+
+  Future<void> _typeInto(
+    BuildContext context,
+    AgentTerminals terminals,
+    TerminalTab tab,
+    String run,
+  ) async {
+    if (await terminals.type(tab, run) || !context.mounted) return;
+    _notRun(
+      context,
+      'The command was not typed: the terminal\'s shell did not reach its '
+      'prompt.',
+      run,
+    );
+  }
+
+  /// Says why [command] was not run, long enough to take it from there.
+  void _notRun(BuildContext context, String why, String command) => showToast(
+    context,
+    why,
+    type: TuiToastType.warning,
+    duration: const Duration(seconds: 30),
+    action: (
+      label: 'Copy command',
+      onPressed: () =>
+          unawaited(Clipboard.setData(ClipboardData(text: command))),
+    ),
+  );
 
   @override
   void dispose() {

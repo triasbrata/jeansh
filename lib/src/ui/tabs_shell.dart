@@ -52,6 +52,7 @@ import 'termul/tui_on_colour.dart';
 import 'v2/home_store.dart';
 import 'v2/open_tabs.dart' show colourOfTab;
 import 'v2/phone_tabs.dart';
+import 'v2/right_panel.dart' show PanelOffer, panelOffer;
 import 'v2/shell_scope.dart';
 import 'tab_tags.dart';
 import 'terminal_page.dart';
@@ -1874,6 +1875,9 @@ typedef ShellTab = ({
   String? folder,
   String? tmux,
   ({String workspace, String tab})? agent,
+
+  /// What the right panel offers for it: see [panelOffer].
+  PanelOffer panel,
 });
 
 /// The tabs of the profile showing, in the strip's order, without Hosts.
@@ -1940,6 +1944,7 @@ List<ShellTab> shellTabs(SessionManager sessions) {
             ? null
             : tab.session.tmuxName,
         agent: null,
+        panel: panelOffer(kind: tab.kind, web: tab.web),
         select: () => sessions.select(
           tab.session.id,
           kind: tab.kind,
@@ -1968,6 +1973,7 @@ List<ShellTab> shellTabs(SessionManager sessions) {
             : null,
         tmux: null,
         agent: null,
+        panel: panelOffer(database: tab),
         select: () => sessions.select(null, db: tab),
       ),
     for (final tab in agents)
@@ -1988,6 +1994,7 @@ List<ShellTab> shellTabs(SessionManager sessions) {
         folder: null,
         tmux: null,
         agent: (workspace: tab.workspaceId, tab: tab.agentTabId),
+        panel: panelOffer(agent: tab),
         select: () => sessions.select(null, agent: tab),
       ),
     for (final page in sessions.appPages)
@@ -2008,6 +2015,7 @@ List<ShellTab> shellTabs(SessionManager sessions) {
         folder: null,
         tmux: null,
         agent: null,
+        panel: panelOffer(page: page),
         select: () => sessions.showPage(page, select: true),
       ),
   };
@@ -3840,7 +3848,7 @@ class _TabStripState extends State<TabStrip> {
         // Nor a sub-agent: the window would open on its agent.
         if (window != null && tab.agentTabId.isNotEmpty && !tab.isSubAgent)
           ('Open in new window', () => window(tab)),
-        if (lost) ('Close tab', close),
+        if (lost) ('Close view', close),
         ..._tagMenu(id, tab.title),
         if (tab.agentTabId.isNotEmpty && !tab.isSubAgent) ..._moveMenu(id),
       ];
@@ -4015,7 +4023,13 @@ class _TabStripState extends State<TabStrip> {
                   child: Center(widthFactor: 1, child: button),
                 ),
               if (widget.bare)
-                const Spacer()
+                // With the sidebar away, the name of the tab on screen.
+                if (ShellScope.tabNameOf(context) case final name?)
+                  Expanded(
+                    child: Align(alignment: Alignment.centerLeft, child: name),
+                  )
+                else
+                  const Spacer()
               else ...[
                 // Pinned: the host list is how a new tab gets opened, so it is never
                 // scrolled away or closed. It drops to its icon while you are on a

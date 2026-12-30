@@ -721,8 +721,13 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
             null;
     // The sidebar is ⌘B on a Mac and Ctrl+Shift+B elsewhere, where a
     // terminal keeps Ctrl+B.
+    // ⌘⇧B is the right panel's, an agent's own. On a tab with none it goes
+    // to one that has it.
+    final panel = mac && bar && shift;
     final chord = mac
-        ? keys.isMetaPressed && !keys.isControlPressed && shift == search
+        ? keys.isMetaPressed &&
+              !keys.isControlPressed &&
+              (panel || shift == search)
         : bar
         ? keys.isControlPressed && !keys.isMetaPressed && shift
         : keys.isControlPressed &&
@@ -758,7 +763,10 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
         !shell.tabsCovered) {
       return KeyEventResult.ignored;
     }
-    if (bar) {
+    if (panel) {
+      if (!shell.askPanel()) return KeyEventResult.ignored;
+      appLog.add('action panel key');
+    } else if (bar) {
       if (!shell.toggleSidebar()) return KeyEventResult.ignored;
       appLog.add('action sidebar key');
     } else if (launch) {
@@ -1620,7 +1628,9 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     final project = _home.projects
         .where((p) => p.id == choice.projectId)
         .firstOrNull;
-    if (project == null) return _newLooseTerminal(window, host);
+    if (project == null) {
+      return _newLooseTerminal(window, host, run: choice.command);
+    }
     _home.showProject(project.id);
     final context = window.navigator.currentContext;
     if (context == null || !context.mounted) return;
@@ -1633,7 +1643,11 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       );
       return;
     }
-    final session = await _home.newProjectTerminal(context, project);
+    final session = await _home.newProjectTerminal(
+      context,
+      project,
+      run: choice.command,
+    );
     if (session != null) await _openLooseTerminal(window, host, session);
   }
 
@@ -1650,8 +1664,12 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   }
 
   /// A terminal of no project: a tmux session in the host's home, and a tab
-  /// on it.
-  Future<void> _newLooseTerminal(AppWindow window, HostProfile host) async {
+  /// on it, running [run] where one is given.
+  Future<void> _newLooseTerminal(
+    AppWindow window,
+    HostProfile host, {
+    String run = '',
+  }) async {
     final context = window.navigator.currentContext;
     if (context == null || !context.mounted) return;
     if (!await _home.ensureConnected(context)) return;
@@ -1661,7 +1679,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       return;
     }
     if (!context.mounted) return;
-    final terminal = await _home.newLooseTerminal(context);
+    final terminal = await _home.newLooseTerminal(context, run: run);
     if (terminal != null) {
       await _openLooseTerminal(window, host, terminal.session);
     }

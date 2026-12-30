@@ -2102,6 +2102,7 @@ print(json.dumps({"type": "user", "message": {"role": "user", "content": sys.arg
   -p)
     printf '{"type":"system","subtype":"init","session_id":"%s"}\n' "$sid"
     while IFS= read -r line; do
+      case $line in *'"control_request"'*) continue ;; esac
       printf '%s\n' "$answer" '{"type":"result","subtype":"success"}'
     done ;;
 esac
@@ -2255,6 +2256,7 @@ print(json.dumps({"type": "assistant", "message": {"role": "assistant", "content
     fi
     printf '{"type":"system","subtype":"init","session_id":"%s"}\n' "$sid"
     while IFS= read -r line; do
+      case $line in *'"control_request"'*) continue ;; esac
       printf '%s\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Continued by --resume"}]}}' '{"type":"result","subtype":"success"}'
     done ;;
 esac
@@ -5208,14 +5210,17 @@ touch '${done.path}'
   }
 
   /// The launcher's composer, for what is typed: already there where nothing
-  /// matched it, else from the "New agent" row.
+  /// matched it, else by Ctrl+Enter, whatever row is picked (#1148).
   Future<void> adeWrite(WidgetTester tester) async {
     final send = find.byKey(const ValueKey('launcher-send'));
     if (send.evaluate().isEmpty) {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     }
     await adeWait(tester, send, 'the new agent\'s composer');
-    await tester.pump(const Duration(milliseconds: 300));
+    // Past the half second in which one that opened by itself takes no Enter.
+    await tester.pump(const Duration(milliseconds: 600));
   }
 
   /// The sidebar's New Tab, New agent: the launcher, [text] typed, "New agent"
@@ -6065,6 +6070,13 @@ touch '${done.path}'
       expect(await log(), isNot(contains('ran ')), reason: 'nothing ran yet');
       expect(_label('Denied by you'), findsOneWidget);
       expect(_label('Allow once & retry'), findsOneWidget);
+      // Retried only once the agent sleeps, as a person who took a while: the
+      // ask then comes from a claude started again, and must still show (#1199).
+      await adeWait(
+        tester,
+        adeStatus('Sleeping. A message wakes it.'),
+        'the agent to sleep before the retry',
+      );
       await _askSettles(tester);
       await tester.tap(_label('Allow always…'));
       await _askSettles(tester);
@@ -6078,18 +6090,13 @@ touch '${done.path}'
         'the retried call to run',
         timeout: const Duration(seconds: 40),
       );
-      expect(await log(), contains('session Bash($cmd)'));
-      expect(
-        await adeSh('grep -c updatedPermissions $adeState/responses.log'),
-        '1',
-        reason: 'the rule rode on the retry answer, not on the deny',
-      );
       await _until(
         tester,
         () => _label('Allowed for this agent').evaluate().isNotEmpty,
         'the retry card, allowed for this agent',
       );
-      // The same call again: the rule lets it through, with no card.
+      // The same call again: the rule lets it through, with no card. Sent at
+      // once: claude forgets a rule for this agent when the agent sleeps.
       await adeSend(tester, 'RUN $cmd');
       await _until(
         tester,
@@ -6098,6 +6105,12 @@ touch '${done.path}'
         timeout: const Duration(seconds: 40),
       );
       expect(find.byType(TuiAskCard), findsNothing);
+      expect(await log(), contains('session Bash($cmd)'));
+      expect(
+        await adeSh('grep -c updatedPermissions $adeState/responses.log'),
+        '1',
+        reason: 'the rule rode on the retry answer, not on the deny',
+      );
       expect(
         await adeSh('grep -c . $adeState/responses.log'),
         '2',
@@ -7605,7 +7618,7 @@ touch '${done.path}'
         () => find.text('Switch to agent').evaluate().isNotEmpty,
         'the agent in the list',
       );
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      // The first match is the one picked.
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await _until(
         tester,
@@ -8533,11 +8546,12 @@ touch '${done.path}'
         inAgentTab('inner says hi'),
         'the sub-agent in the Agent tab',
       );
+      // What it was asked to do, and its type after it.
+      expect(inAgentTab('reviewer'), findsOneWidget);
       expect(inAgentTab('general-purpose'), findsOneWidget);
       expect(inAgentTab('Sub-agents (1)'), findsOneWidget);
-      expect(inAgentTab('running'), findsOneWidget);
       // Its row opens a tab of its own, with where it is.
-      await tester.tap(inAgentTab('general-purpose'));
+      await tester.tap(inAgentTab('reviewer'));
       final crumbs = find.byKey(const ValueKey('sub-crumbs'));
       await adeWait(tester, crumbs, 'the sub-agent tab');
       expect(
@@ -8545,30 +8559,20 @@ touch '${done.path}'
         findsOneWidget,
       );
       expect(
-        find.descendant(of: crumbs, matching: find.text('general-purpose')),
+        find.descendant(of: crumbs, matching: find.text('reviewer')),
         findsOneWidget,
       );
       // Closed on the strip, which shows its agent again.
       await tester.tap(
         find.descendant(
           of: find.byType(TabStrip),
-          matching: find.byTooltip('Close general-purpose'),
+          matching: find.byTooltip('Close reviewer'),
         ),
       );
       await tester.pump(const Duration(milliseconds: 500));
       expect(crumbs, findsNothing);
-      // Stop asks first, and the sub-agent ends stopped. The button comes out
-      // under the pointer.
-      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      await mouse.addPointer(location: Offset.zero);
-      addTearDown(mouse.removePointer);
-      await adeWait(
-        tester,
-        inAgentTab('general-purpose'),
-        'the Agent tab again',
-      );
-      await mouse.moveTo(tester.getCenter(inAgentTab('general-purpose')));
-      await tester.pump(const Duration(milliseconds: 300));
+      // Stop, in sight with no pointer, asks first; the ended one leaves the
+      // list.
       final stop = find.byWidgetPredicate(
         (w) => '${w.key}'.contains("'sub-stop-"),
       );
@@ -8580,7 +8584,25 @@ touch '${done.path}'
         'the question',
       );
       await tester.tap(_label('Stop').last);
-      await adeWait(tester, inAgentTab('stopped'), 'the sub-agent stopped');
+      await adeWait(
+        tester,
+        inAgentTab('No sub-agents running'),
+        'the stopped sub-agent gone from the list',
+      );
+      // Its row in the conversation still opens it, saying how it ended.
+      final card = find.byWidgetPredicate(
+        (w) => '${w.key}'.contains("'sub-card-"),
+      );
+      await adeWait(tester, card, 'Open sub-agent in the conversation');
+      await tester.tap(card);
+      await _until(
+        tester,
+        () => find
+            .byKey(const ValueKey('sub-status'))
+            .evaluate()
+            .any((e) => (e.widget as TuiText).data.startsWith('stopped')),
+        'the stopped sub-agent from its row',
+      );
     },
   );
 
@@ -8674,6 +8696,9 @@ touch '${done.path}'
             'touch $adeAlpha/.hidden-e2e',
       );
       await adeRestart(tester);
+      // The panel stands beside a tab alone (#1138): the agent's, after each
+      // start.
+      await adeTapCard(tester, adeLabel);
 
       final body = find.byKey(const ValueKey('files-body'));
       Finder inBody(Finder f) => find.descendant(of: body, matching: f);
@@ -8813,6 +8838,7 @@ touch '${done.path}'
 
       // The choice is kept when the app is started again.
       await adeRestart(tester);
+      await adeTapCard(tester, adeLabel);
       await open();
       await adeWait(tester, row('.hidden-e2e'), 'the hidden files still shown');
 
@@ -8820,7 +8846,12 @@ touch '${done.path}'
       // the path for its root, each a sheet.
       tester.view.physicalSize = const Size(420, 900);
       await tester.pump(const Duration(milliseconds: 600));
-      await tester.tap(find.bySemanticsLabel('Files mode'));
+      // Made narrow it keeps the tab on screen, the agent's: Home has the bar
+      // of modes.
+      final mode = find.bySemanticsLabel('Files mode');
+      await tester.tap(find.byTooltip('Home'));
+      await adeWait(tester, mode, "a phone's bar");
+      await tester.tap(mode);
       final more = find.byTooltip('Tree actions');
       await adeWait(tester, more, 'the phone Files');
       expect(find.byTooltip('Collapse all'), findsNothing);
@@ -8869,6 +8900,8 @@ touch '${done.path}'
             'echo x > $adeAlpha/sub/inner.txt',
       );
       await adeRestart(tester);
+      // The panel stands beside a tab alone (#1138): the agent's.
+      await adeTapCard(tester, adeLabel);
 
       final files = find.byKey(const ValueKey('files-body'));
       final git = find.byKey(const ValueKey('git-body'));
@@ -8965,7 +8998,7 @@ touch '${done.path}'
   // button makes the first one on the host.
   _test(
     'agent mode: the sidebar says a host has no workspace and makes one, in a '
-    'wide window and a narrow one',
+    'narrow window',
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
@@ -8990,60 +9023,40 @@ touch '${done.path}'
       final detail = inBody(find.text('Create a workspace on $adeLabel.'));
       final create = inBody(_label('Create a workspace'));
 
-      // The mode does not connect by itself where it knows of no workspace:
-      // the button does, and asks for one. Asked once, and cancelled.
-      var asked = false;
-      var shown = false;
-      await openShellPanel(tester, 'Files');
+      // The tabs were closed, and with none a wide window has no right panel
+      // (#1138): a host with no workspace is said in the narrow window.
+      expect(find.byTooltip(RightPanelButton.open), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('machine:$adeHostId')));
+      await tester.pump(const Duration(milliseconds: 600));
+      tester.view.physicalSize = const Size(420, 900);
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(find.bySemanticsLabel('Files mode'));
       await _until(
         tester,
         () async {
-          await pickShellPanelTab(tester, 'Files');
           final trust = _label('Trust & connect').hitTestable();
           if (trust.evaluate().isNotEmpty) {
             await tester.tap(trust.first);
             return false;
           }
-          // The setup card: the host has the agent, so it asks for the name.
-          if (find.text('Name your workspace').evaluate().isNotEmpty) {
-            shown = true;
-            await tester.tap(
-              find.descendant(
-                of: find.byType(Dialog),
-                matching: _label('Cancel'),
-              ),
-            );
+          // Asked for the name unasked: put away, to be asked for below.
+          final cancel = find.descendant(
+            of: find.byType(Dialog),
+            matching: _label('Cancel'),
+          );
+          if (find.text('Name your workspace').evaluate().isNotEmpty &&
+              cancel.evaluate().isNotEmpty) {
+            await tester.tap(cancel.first);
             await tester.pump(const Duration(milliseconds: 600));
             return false;
           }
-          if (!asked && create.hitTestable().evaluate().isNotEmpty) {
-            asked = true;
-            await tester.tap(create.first);
-            return false;
-          }
-          return shown && title.evaluate().isNotEmpty;
+          return title.evaluate().isNotEmpty;
         },
-        'the panel\'s Files saying the host has no workspace',
+        'the phone Files saying the host has no workspace',
         timeout: const Duration(seconds: 70),
       );
       await tester.pump(const Duration(milliseconds: 600));
-      // On the machine, the field names the host, with no workspace.
-      await tester.tap(find.byKey(const ValueKey('machine:$adeHostId')));
-      await tester.pump(const Duration(milliseconds: 600));
-      expect(_place(adeLabel, null), findsOneWidget);
       expect(detail, findsOneWidget);
-      final panel = find.byKey(RightPanel.panelKey);
-      expect(find.descendant(of: panel, matching: title), findsOneWidget);
-      expect(
-        tester.getTopLeft(title).dx - tester.getTopLeft(panel).dx,
-        lessThan(40),
-        reason: 'a wide window says it at the right panel\'s left',
-      );
-
-      tester.view.physicalSize = const Size(420, 900);
-      await tester.pump(const Duration(milliseconds: 600));
-      await tester.tap(find.bySemanticsLabel('Files mode'));
-      await adeWait(tester, title, 'the phone Files');
       await tester.pump(const Duration(milliseconds: 600));
       expect(header('No workspace'), findsOneWidget);
       expect(header('No workspace · $adeLabel'), findsNothing);
@@ -9831,8 +9844,8 @@ touch '${done.path}'
 
   // The v2 sidebar's Git mode on a project of the job's host: the branch
   // switch asks first and refuses in the repository's words, and a change
-  // opens its diff split on a wide page. The app is started again to be at
-  // Hosts, with its sidebar not yet connected.
+  // opens its diff split on a wide page. The app is started again, so that
+  // the sidebar reads the repository as it was left.
   _test(
     'agent mode: the sidebar Git switches branch after a question, refuses '
     'with changes, and a change opens its diff split',
@@ -9859,6 +9872,8 @@ touch '${done.path}'
         "cd $adeAlpha && printf 'one\\nafter-e2e\\nthree\\n' > base.txt",
       );
       await adeRestart(tester);
+      // The panel stands beside a tab alone (#1138): the agent's.
+      await adeTapCard(tester, adeLabel);
 
       final body = find.byKey(const ValueKey('git-body'));
       Finder inBody(Finder f) => find.descendant(of: body, matching: f);
@@ -9867,8 +9882,7 @@ touch '${done.path}'
         tester,
         () async {
           await pickShellPanelTab(tester, 'Git');
-          // The mode connects the sidebar by itself, which is not up after a
-          // start: a host key to trust the first time, and never the empty
+          // A host key to trust the first time, and never the empty
           // state that offers to create a workspace the host has.
           if (_label('Trust & connect').evaluate().isNotEmpty) {
             tester.tap(_label('Trust & connect'));
@@ -10630,7 +10644,7 @@ touch '${done.path}'
       await adeFilesPage(tester);
       await adeWait(
         tester,
-        _textHas('No sub-agents yet'),
+        _textHas('No sub-agents running'),
         'the lists of the plain folder',
       );
       await tester.pump(const Duration(seconds: 2));
@@ -11108,10 +11122,7 @@ touch '${done.path}'
       await _until(
         tester,
         () => find
-            .descendant(
-              of: find.byKey(const ValueKey('attach-ade-notes.txt')),
-              matching: find.textContaining('uploading', findRichText: true),
-            )
+            .byTooltip('Cancel upload of ade-notes.txt')
             .evaluate()
             .isEmpty,
         'the file to be uploaded',
@@ -17466,19 +17477,24 @@ touch '${done.path}'
       );
 
       // The mode as it was started with; nothing else reported yet, so no
-      // ring, no dot and no effort, and nothing asked of Claude for a chip
-      // nobody has opened.
+      // ring and no dot. The models and the effort the session applies are
+      // asked as Claude starts, before any message.
       expect(mode(), 'Accept edits');
       expect(find.byType(ContextGauge), findsNothing);
       expect(limitDot(), findsNothing);
-      expect(find.text('med'), findsNothing);
-      expect(count('get_settings'), 0);
-      // Opening the details asks which effort the session applies, once.
-      await click(infoChip);
       await _until(
         tester,
         () => find.text('med').evaluate().isNotEmpty,
         'the effort the session applies, read from get_settings',
+      );
+      expect(count('"initialize"'), 1);
+      expect(count('get_settings'), 1);
+      // Opening the details asks nothing more.
+      await click(infoChip);
+      await _until(
+        tester,
+        () => find.text('claude-opus-5-5').evaluate().isNotEmpty,
+        'the details',
       );
       expect(count('get_settings'), 1);
       await _escape(tester);

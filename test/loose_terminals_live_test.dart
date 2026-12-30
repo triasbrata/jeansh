@@ -36,7 +36,15 @@ void main() {
 
   tearDown(() async {
     await server.killServer();
-    dir.deleteSync(recursive: true);
+    // A shell told to end still writes its history into the folder.
+    for (var i = 0; ; i++) {
+      try {
+        return dir.deleteSync(recursive: true);
+      } on FileSystemException {
+        if (i == 50) rethrow;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    }
   });
 
   Future<List<String>> sessions() async =>
@@ -44,6 +52,151 @@ void main() {
         ..sort();
 
   group('against a real tmux', skip: realTmux == null ? 'no tmux here' : null, () {
+    test('a command typed into a terminal runs as written, and the shell '
+        'stays', () async {
+      const name = 'ade_shop__1';
+      expect(await sh(terminalCreateCommand(name, dir.path)), 'ok');
+      // Quotes, `;`, and at the end a `;` that tmux's own parser would take.
+      for (final (command, file, said) in const [
+        (r'''echo "a; b" '$x' > one;''', 'one', 'a; b \$x\n'),
+        (r'''echo > two two \;''', 'two', 'two ;\n'),
+      ]) {
+        expect(await sh(terminalTypeCommand(name, command)), 'ok');
+        final out = File('${dir.path}/$file');
+        for (var i = 0; i < 100; i++) {
+          if (out.existsSync() && out.lengthSync() > 0) break;
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+        expect(out.readAsStringSync(), said, reason: command);
+      }
+      expect(await sessions(), [name]);
+    });
+
+    Future<void> written(String file) async {
+      final out = File('${dir.path}/$file');
+      for (var i = 0; i < 100; i++) {
+        if (out.existsSync() && out.lengthSync() > 0) return;
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    }
+
+    test('a command longer than a line of the tty is typed once a slow start '
+        'file is over', () async {
+      File('${dir.path}/.profile').writeAsStringSync('sleep 2\n');
+      expect(await sh(terminalCreateCommand('ade_shop__1', dir.path)), 'ok');
+      // Past macOS's 1024, under what a shell with no line editor takes.
+      final word = 'a' * (Platform.isMacOS ? 1500 : 3000);
+      expect(
+        await sh(terminalTypeCommand('ade_shop__1', 'echo $word > long')),
+        'ok',
+      );
+      await written('long');
+      expect(File('${dir.path}/long').readAsStringSync(), '$word\n');
+    });
+
+    test('a start file that reads a key is not given one, and the command is '
+        'typed once it has its own', () async {
+      env['SHELL'] = '/bin/bash';
+      File('${dir.path}/.bash_profile').writeAsStringSync(
+        'read -s -n 1 -p "press a key " k; printf %s "\$k" > key\n',
+      );
+      expect(await sh(terminalCreateCommand('ade_shop__1', dir.path)), 'ok');
+      const command = 'echo ran > ran';
+      expect(
+        await sh(
+          terminalTypeCommand(
+            'ade_shop__1',
+            command,
+            within: const Duration(seconds: 2),
+          ),
+        ),
+        'busy',
+      );
+      expect(File('${dir.path}/key').existsSync(), isFalse);
+
+      // Answered by hand while it waits.
+      final typed = sh(terminalTypeCommand('ade_shop__1', command));
+      await Future<void>.delayed(const Duration(seconds: 1));
+      await sh("'$wrapper' send-keys -t =ade_shop__1: y");
+      expect(await typed, 'ok');
+      await written('ran');
+      expect(File('${dir.path}/ran').readAsStringSync(), 'ran\n');
+      expect(File('${dir.path}/key').readAsStringSync(), 'y');
+    });
+
+    // A shell with no line editor leaves the tty as a `read` does: only which
+    // process is in front tells a start file's script from the prompt, even
+    // one of the default shell's own name.
+    for (final (shell, start) in const [
+      ('/bin/zsh', '.zshrc'),
+      ('/bin/dash', '.profile'),
+    ]) {
+      test(
+        'a script that $start of $shell runs is not given the command as its '
+        'answer',
+        skip: File(shell).existsSync() && File('/bin/dash').existsSync()
+            ? null
+            : 'no $shell or dash here',
+        () async {
+          env['SHELL'] = shell;
+          File('${dir.path}/ask.sh')
+              .writeAsStringSync('printf "name? "; read k; echo "\$k" > key\n');
+          File('${dir.path}/$start')
+              .writeAsStringSync('/bin/dash "\$HOME/ask.sh"\n');
+          expect(
+            await sh(terminalCreateCommand('ade_shop__1', dir.path)),
+            'ok',
+          );
+          const command = 'echo ran > ran';
+          expect(
+            await sh(
+              terminalTypeCommand(
+                'ade_shop__1',
+                command,
+                within: const Duration(seconds: 2),
+              ),
+            ),
+            'busy',
+          );
+          expect(File('${dir.path}/key').existsSync(), isFalse);
+
+          await sh("'$wrapper' send-keys -t =ade_shop__1: y Enter");
+          expect(await sh(terminalTypeCommand('ade_shop__1', command)), 'ok');
+          await written('ran');
+          expect(File('${dir.path}/ran').readAsStringSync(), 'ran\n');
+          expect(File('${dir.path}/key').readAsStringSync(), 'y\n');
+        },
+      );
+    }
+
+    test(
+      'a terminal scrolled back takes no command until it is back',
+      () async {
+        expect(await sh(terminalCreateCommand('ade_shop__1', dir.path)), 'ok');
+        expect(
+          await sh(terminalTypeCommand('ade_shop__1', 'echo up > up')),
+          'ok',
+        );
+        await written('up');
+        await sh("'$wrapper' copy-mode -t =ade_shop__1:");
+        const command = 'echo ran > ran';
+        expect(
+          await sh(
+            terminalTypeCommand(
+              'ade_shop__1',
+              command,
+              within: const Duration(seconds: 2),
+            ),
+          ),
+          'busy',
+        );
+        await sh("'$wrapper' send-keys -X -t =ade_shop__1: cancel");
+        expect(await sh(terminalTypeCommand('ade_shop__1', command)), 'ok');
+        await written('ran');
+        expect(File('${dir.path}/ran').readAsStringSync(), 'ran\n');
+      },
+    );
+
     test('a removed project\'s terminals are of no project, and can be ended; '
         'an archived one\'s stay its own', () async {
       for (final name in [
