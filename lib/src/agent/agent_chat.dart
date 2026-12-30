@@ -22,6 +22,26 @@ import 'agent_login.dart';
 import 'agent_permission_rules.dart';
 import 'message_time.dart';
 
+/// How far an allowed retry reaches, as its message says it.
+const _retryReach = {
+  AllowScope.once: 'once',
+  AllowScope.session: 'for this agent',
+  AllowScope.project: 'always in this project',
+};
+
+/// What "Allow and retry" sends the agent in the user's name.
+String retryMessage(String what, AllowScope scope) =>
+    'The user now allows `$what` ${_retryReach[scope]} — please retry it.';
+
+final _retryWords = RegExp(
+  '^The user now allows `[\\s\\S]*` (${_retryReach.values.join('|')}) '
+  r'— please retry it\.$',
+);
+
+/// Whether [text] is what [retryMessage] wrote: a button's words, which the
+/// prompt history leaves out.
+bool isRetryMessage(String text) => _retryWords.hasMatch(text);
+
 /// Where an Agent mode tab's attach stands.
 enum AgentLink {
   /// Opening the attach, or waiting to open it again.
@@ -1310,19 +1330,11 @@ class AgentChat extends ChangeNotifier {
     final before = _grants[key];
     _grants[key] = _Grant(scope, DateTime.now(), rulesForRun(run));
     final what = _shown(run);
-    final tail = switch (scope) {
-      AllowScope.once => 'once',
-      AllowScope.session => 'for this agent',
-      AllowScope.project => 'always in this project',
-    };
     final uuid = _newUuid();
     if (!_write({
       'type': 'user',
       'uuid': uuid,
-      'message': {
-        'role': 'user',
-        'content': 'The user now allows `$what` $tail — please retry it.',
-      },
+      'message': {'role': 'user', 'content': retryMessage(what, scope)},
     })) {
       if (before == null) {
         _grants.remove(key);

@@ -232,6 +232,11 @@ abstract final class TermulCards {
       ? p.text.withValues(alpha: .4)
       : Colors.black.withValues(alpha: .64);
 
+  /// Under a card that leaves the page behind it to be read.
+  static Color lightScrim(TermulPalette p) => p.isLight
+      ? p.text.withValues(alpha: .12)
+      : Colors.black.withValues(alpha: .32);
+
   static TextStyle title(TermulPalette p) => TextStyle(
     fontFamily: TermulFonts.ui,
     fontSize: 17,

@@ -1874,6 +1874,8 @@ class _AgentTabViewState extends State<AgentTabView>
     }
     final out = <String>[];
     for (final p in [..._past, ...here.skip(both)]) {
+      // A button's words are not the user's, in an old conversation either.
+      if (isRetryMessage(p)) continue;
       if (out.isEmpty || out.last != p) out.add(p);
     }
     return out;
@@ -1993,10 +1995,20 @@ class _AgentTabViewState extends State<AgentTabView>
     return null;
   }
 
-  /// The history list a phone opens, where there is no ↑.
   /// The composer's box, which the history card opens over.
   final _composerKey = GlobalKey();
 
+  static final _pictureTag = RegExp(r'[ \t]*\[(image\d+|Image #\d+)\][ \t]*');
+
+  /// A prompt as the history list says it: its words first, and "Picture" for
+  /// what went as pictures.
+  static String _promptRow(String text) {
+    if (!text.contains(_pictureTag)) return text;
+    final words = text.replaceAll(_pictureTag, ' ').trim();
+    return words.isEmpty ? 'Picture' : '$words · Picture';
+  }
+
+  /// The history list a phone opens, where there is no ↑.
   Future<void> _historyList() async {
     final anchor = _composerKey.currentContext;
     if (anchor == null) return;
@@ -2010,53 +2022,28 @@ class _AgentTabViewState extends State<AgentTabView>
         ? (text: _text.text, attached: [...attached])
         : _draft;
     // A prompt's place in [all], or -1 for the draft.
-    final picked = await showComposerPopup<int>(
+    final picked = await showTuiPickCard<int>(
       context,
       anchor: anchor,
-      card: true,
-      builder: (ctx, close) {
-        final p = TermulThemeData.of(ctx).palette;
-        return Column(
-          key: const ValueKey('history-list'),
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: TuiText('PROMPT HISTORY', size: 10, tone: TuiTextTone.dim),
-            ),
-            if (draft != null &&
-                (draft.text.isNotEmpty || draft.attached.isNotEmpty))
-              InkWell(
-                key: const ValueKey('history-draft'),
-                onTap: () => close(-1),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Text(
-                    'Your draft: ${draft.text}',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: p.accent, fontSize: 13),
-                  ),
-                ),
-              ),
-            for (final (i, text) in all.reversed.take(30).indexed)
-              InkWell(
-                key: ValueKey('history-$i'),
-                onTap: () => close(all.length - 1 - i),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Text(
-                    text,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: p.text, fontSize: 13),
-                  ),
-                ),
-              ),
-          ],
-        );
-      },
+      title: 'PROMPT HISTORY',
+      cardKey: const ValueKey('history-list'),
+      rows: [
+        if (draft != null &&
+            (draft.text.isNotEmpty || draft.attached.isNotEmpty))
+          (
+            key: const ValueKey('history-draft'),
+            value: -1,
+            text: 'Your draft: ${_promptRow(draft.text)}',
+            accent: true,
+          ),
+        for (final (i, text) in all.reversed.take(30).indexed)
+          (
+            key: ValueKey('history-$i'),
+            value: all.length - 1 - i,
+            text: _promptRow(text),
+            accent: false,
+          ),
+      ],
     );
     if (picked == null || !mounted) return;
     // Nothing was recalled: the draft is in the box still.
