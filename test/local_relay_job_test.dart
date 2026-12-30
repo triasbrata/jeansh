@@ -59,6 +59,23 @@ Future<void> _until(Future<bool> Function() done, String what) async {
   }
 }
 
+/// Waits until every job loaded as [dir]'s `launchd` log says is off launchd
+/// again. The app does not wait for a job's `bootout`, which the test's
+/// launchctl logs in [dir], so it can still be writing there after the answer.
+/// [LaunchdJob.remove] deletes the job's folder once that launchctl has ended.
+Future<void> _jobsEnded(Directory dir) async {
+  final log = File('${dir.path}/launchd');
+  if (!log.existsSync()) return;
+  for (final line in await log.readAsLines()) {
+    if (line.split(' ') case ['bootstrap', _, final plist]) {
+      await _until(
+        () async => !File(plist).parent.existsSync(),
+        'the job is still ending: $line',
+      );
+    }
+  }
+}
+
 String _startVia([String? via]) => AgentCommands.start(
   ws: 'w',
   tab: 't',
@@ -111,13 +128,18 @@ void main() {
     late Directory dir;
 
     setUp(() async => dir = await Directory.systemTemp.createTemp('jr'));
-    tearDown(() => dir.delete(recursive: true));
+    tearDown(() async {
+      await _jobsEnded(dir);
+      await dir.delete(recursive: true);
+    });
 
     /// A helper that notes what it was run with, a tmux whose server has the
     /// pid in `server`, where that is there, and a launchctl that runs the
     /// job's script as launchd does: with none of the app's environment.
+    /// [onBootout] is what else that launchctl does to take a job off.
     Future<TerminalSession> machine({
       String? launchctl,
+      String onBootout = ':',
       Duration wait = const Duration(seconds: 5),
       bool Function(int server)? endsWithApp,
     }) async {
@@ -152,6 +174,7 @@ fi''';
           launchctl: await _script(
             '$d/launchctl',
             'echo "\$*" >> $d/launchd\n'
+                'if [ "\$1" = bootout ]; then $onBootout; fi\n'
                 '${launchctl ?? run.replaceAll('JOB', '$d/job.plist')}',
           ),
           jobWait: wait,
@@ -206,6 +229,18 @@ fi''';
         () async => !File(path).parent.existsSync(),
         'the pipes and the plist are still there',
       );
+    });
+
+    test('is waited for until its bootout has ended, which may still write in '
+        'the folder after the answer', () async {
+      final session = await machine(
+        onBootout: 'sleep 1; echo ended > ${dir.path}/late',
+      );
+
+      await _ask(session, _start);
+      await _jobsEnded(dir);
+
+      expect(await lines('late'), ['ended']);
     });
 
     test('falls back to running the command itself where launchd refuses, and '
