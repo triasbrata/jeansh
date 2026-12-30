@@ -490,6 +490,7 @@ class MongoSuggestionList extends StatelessWidget {
     super.key,
     required this.items,
     required this.highlighted,
+    required this.onPoint,
     required this.onPick,
     required this.now,
     this.preview = true,
@@ -497,7 +498,12 @@ class MongoSuggestionList extends StatelessWidget {
   });
 
   final List<MongoRecentQuery> items;
+
+  /// The row the keys picked, -1 for none.
   final int highlighted;
+
+  /// The pointer moved over a row while one was picked: the pick goes there.
+  final ValueChanged<int> onPoint;
   final ValueChanged<MongoRecentQuery> onPick;
   final DateTime now;
   final bool preview;
@@ -521,9 +527,10 @@ class MongoSuggestionList extends StatelessWidget {
           ),
         ),
         for (final (i, r) in items.indexed)
-          InkWell(
+          TuiPickRow(
             key: ValueKey('suggestion-$i'),
             canRequestFocus: false,
+            onPoint: highlighted < 0 ? null : () => onPoint(i),
             onTap: () => onPick(r),
             child: Container(
               color: i == highlighted ? p.selection : null,
