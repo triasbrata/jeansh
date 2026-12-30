@@ -3487,12 +3487,10 @@ class _ChatMarkdownState extends State<_ChatMarkdown> {
   }
 }
 
-/// One tool Claude reached for, drawn as termul's [TuiToolRow] draws one:
-/// its glyph, its name and the one line it is about, which opens to what it
-/// was given and what came back. termul's row takes plain text; what a tool
-/// was given is drawn here the way the tool reads, so the row is termul's
-/// look around Jeansh's own body.
-class _ToolRow extends StatefulWidget {
+/// One tool Claude reached for, in a [TuiToolRow]: its icon, its name and the
+/// one line it is about, which opens to what it was given and what came back,
+/// drawn here the way the tool reads.
+class _ToolRow extends StatelessWidget {
   const _ToolRow({required this.run, this.sub, this.onOpenSub, this.action});
 
   final ChatToolRun run;
@@ -3536,8 +3534,102 @@ class _ToolRow extends StatefulWidget {
     }
   }
 
+  String get _slot => 'tool-open-${run.id}';
+
   @override
-  State<_ToolRow> createState() => _ToolRowState();
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final result = run.result;
+    final theme = Theme.of(context);
+    return ValueListenableBuilder(
+      valueListenable: terminalSettings,
+      builder: (context, terminal, _) {
+        final mono = theme.textTheme.bodySmall!.copyWith(
+          fontFamily: terminal.fontFamily,
+          fontFamilyFallback: terminal.fontFamilyFallback,
+        );
+        return TuiToolRow(
+          key: ValueKey(run.id),
+          name: run.name,
+          title: run.title,
+          summary: run.skipped
+              ? 'Skipped — a new message came first'
+              : run.summary,
+          status: !run.done
+              ? TuiToolStatus.running
+              : run.skipped
+              ? TuiToolStatus.skipped
+              : run.failed
+              ? TuiToolStatus.failed
+              : TuiToolStatus.done,
+          skippedDetail: run.rawResult,
+          // Open or shut, kept in page storage by the run's id, so a row
+          // scrolled off and built again comes back as it was left.
+          initiallyExpanded:
+              PageStorage.maybeOf(context)
+                      ?.readState(context, identifier: _slot)
+                  as bool? ??
+              false,
+          onExpandedChanged: (open) =>
+              PageStorage.maybeOf(context)
+                  ?.writeState(context, open, identifier: _slot),
+          below: [
+            if (action case final action?)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                child: Align(alignment: Alignment.centerLeft, child: action),
+              ),
+            if (sub case final sub?)
+              _SubAgentStrip(sub: sub, running: !run.done, onOpen: onOpenSub),
+          ],
+          // Built only once the row is opened: colouring code is work. Each
+          // block is under a storage key of its own: a SelectableText
+          // scrolls, and without one it would read the row's bool as its
+          // offset.
+          body: (context) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (run.input.isNotEmpty) ...[
+                _label(p, 'input'),
+                _ToolInput(
+                  key: const PageStorageKey('input'),
+                  run: run,
+                  mono: mono,
+                ),
+              ],
+              if (result != null && result.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                _label(p, 'result'),
+                if (_ToolRow._resultTree(run) case final tree?)
+                  _ToolInput._tree(context, 'result', tree)
+                else
+                  _block(
+                    context,
+                    'result',
+                    SelectableText(
+                      _ToolRow._unquoted(result),
+                      style: mono.copyWith(color: run.failed ? p.red : null),
+                    ),
+                    copy: _ToolRow._unquoted(result),
+                  ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// termul's word over a block.
+  Widget _label(TermulPalette p, String text) => Text(
+    text.toUpperCase(),
+    style: TextStyle(
+      fontFamily: TermulFonts.mono,
+      fontSize: 10,
+      letterSpacing: 0.6,
+      color: p.dim,
+    ),
+  );
 }
 
 /// Under an Agent row: what the sub-agent is, whether it is running, how much
@@ -3579,7 +3671,7 @@ class _SubAgentStrip extends StatelessWidget {
       child: InkWell(
         onTap: onOpen,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
           child: Row(
             children: [
               const TuiText('⧉', size: 12, tone: TuiTextTone.accent),
@@ -3612,192 +3704,6 @@ class _SubAgentStrip extends StatelessWidget {
       ),
     );
   }
-}
-
-class _ToolRowState extends State<_ToolRow> {
-  /// Open or shut, kept in page storage by the run's id, so a row scrolled
-  /// off and built again comes back as it was left.
-  late bool _open =
-      PageStorage.maybeOf(context)?.readState(context, identifier: _slot)
-          as bool? ??
-      false;
-
-  String get _slot => 'tool-open-${widget.run.id}';
-
-  void _toggle() {
-    setState(() => _open = !_open);
-    PageStorage.maybeOf(context)?.writeState(context, _open, identifier: _slot);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    final run = widget.run;
-    final result = run.result;
-    final theme = Theme.of(context);
-    return ValueListenableBuilder(
-      valueListenable: terminalSettings,
-      builder: (context, terminal, _) {
-        final mono = theme.textTheme.bodySmall!.copyWith(
-          fontFamily: terminal.fontFamily,
-          fontFamilyFallback: terminal.fontFamilyFallback,
-        );
-        return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: p.surface,
-              border: Border.all(color: p.border),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                InkWell(
-                  onTap: _toggle,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
-                    ),
-                    child: Row(
-                      children: [
-                        SizedBox(
-                          width: 22,
-                          child: run.done
-                              ? Text(
-                                  tuiToolGlyph(run.name),
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    fontFamily: TermulFonts.mono,
-                                    fontSize: 13,
-                                    color: run.failed
-                                        ? p.red
-                                        : run.skipped
-                                        ? p.dim
-                                        : p.accent,
-                                  ),
-                                )
-                              : const Center(child: TuiSpinner(size: 14)),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          run.title,
-                          style: TextStyle(
-                            fontFamily: TermulFonts.mono,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: p.text,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: run.skipped
-                              ? Tooltip(
-                                  message: run.rawResult ?? '',
-                                  child: Text(
-                                    'Skipped — a new message came first',
-                                    key: const ValueKey('tool-skipped'),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontStyle: FontStyle.italic,
-                                      color: p.dim,
-                                    ),
-                                  ),
-                                )
-                              : Text(
-                                  run.summary,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontFamily: TermulFonts.mono,
-                                    fontSize: 11,
-                                    color: p.dim,
-                                  ),
-                                ),
-                        ),
-                        // An icon: not every font has the triangles.
-                        Icon(
-                          _open ? Icons.arrow_drop_down : Icons.arrow_right,
-                          size: 16,
-                          color: p.dim,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                if (widget.action case final action?)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(10, 0, 10, 8),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: action,
-                    ),
-                  ),
-                if (widget.sub case final sub?)
-                  _SubAgentStrip(
-                    sub: sub,
-                    running: !run.done,
-                    onOpen: widget.onOpenSub,
-                  ),
-                // Built only once the row is opened: colouring code is work.
-                // Under a storage key of its own, as every block is: a
-                // SelectableText scrolls, and without one it would read the
-                // row's bool as its offset.
-                if (_open)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (run.input.isNotEmpty) ...[
-                          _label(p, 'input'),
-                          _ToolInput(
-                            key: const PageStorageKey('input'),
-                            run: run,
-                            mono: mono,
-                          ),
-                        ],
-                        if (result != null && result.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          _label(p, 'result'),
-                          if (_ToolRow._resultTree(run) case final tree?)
-                            _ToolInput._tree(context, 'result', tree)
-                          else
-                            _block(
-                              context,
-                              'result',
-                              SelectableText(
-                                _ToolRow._unquoted(result),
-                                style: mono.copyWith(
-                                  color: run.failed ? p.red : null,
-                                ),
-                              ),
-                              copy: _ToolRow._unquoted(result),
-                            ),
-                        ],
-                      ],
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  /// termul's word over a block.
-  Widget _label(TermulPalette p, String text) => Text(
-    text.toUpperCase(),
-    style: TextStyle(
-      fontFamily: TermulFonts.mono,
-      fontSize: 10,
-      letterSpacing: 0.6,
-      color: p.dim,
-    ),
-  );
 }
 
 /// A slab of text that never grows past a screenful — a tool's answer, or a

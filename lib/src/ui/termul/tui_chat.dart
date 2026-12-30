@@ -10,6 +10,8 @@
 // message can be drawn as Markdown; bubbleTextStyle names its text style.
 // It takes a footer, in place of the delivery note.
 // TuiChatBubble is rounded, as the library's "Chat / User bubble" is.
+// TuiToolRow is the agent boards' tool row: sunken, rounded, no edge, an icon
+// for the kind of tool and no chevron. What it opens to is the host's.
 
 import 'package:flutter/material.dart';
 
@@ -22,7 +24,7 @@ import 'tui_text.dart';
 enum TuiChatDelivery { sending, queued, failed }
 
 /// Tool call lifecycle for [TuiToolRow].
-enum TuiToolStatus { running, done, failed }
+enum TuiToolStatus { running, done, failed, skipped }
 
 /// Session row kind for [TuiChatSessionList].
 enum TuiChatSessionKind { pinned, running, finished }
@@ -195,46 +197,60 @@ class TuiChatAnswer extends StatelessWidget {
   }
 }
 
-/// Glyph for a common coding-agent tool name.
-String tuiToolGlyph(String name) => switch (name) {
-  'Bash' || 'BashOutput' || 'KillShell' => r'$',
-  'Read' || 'NotebookEdit' => '◇',
-  'Edit' || 'MultiEdit' || 'Write' => '✎',
-  'Grep' || 'Glob' => '/',
-  'WebFetch' || 'WebSearch' => '@',
-  'Task' => '⊞',
-  'TodoWrite' => '☑',
-  _ => '▸',
+/// The icon of a coding agent's tool, by the name it is called with.
+IconData tuiToolIcon(String name) => switch (name) {
+  'Bash' || 'BashOutput' || 'KillShell' => Icons.terminal,
+  'Edit' || 'MultiEdit' || 'Write' || 'NotebookEdit' => Icons.edit_outlined,
+  'Read' => Icons.description_outlined,
+  'Grep' || 'Glob' => Icons.search,
+  'WebFetch' || 'WebSearch' => Icons.public,
+  'Agent' || 'Task' => Icons.auto_awesome,
+  'TodoWrite' ||
+  'TaskCreate' ||
+  'TaskUpdate' ||
+  'TaskList' ||
+  'TaskGet' => Icons.checklist,
+  _ when name.startsWith('Cron') => Icons.history,
+  _ when name.startsWith('mcp__') => Icons.extension_outlined,
+  _ => Icons.build_outlined,
 };
 
-/// Expandable tool call row — name, summary, optional input/result.
+/// A tool call as one quiet line, "Tool · summary", which a tap opens to
+/// [body].
 class TuiToolRow extends StatefulWidget {
   const TuiToolRow({
     super.key,
     required this.name,
     required this.summary,
+    this.title,
     this.status = TuiToolStatus.done,
-    this.input,
-    this.result,
+    this.skippedDetail,
+    this.body,
+    this.below = const [],
     this.initiallyExpanded = false,
     this.onExpandedChanged,
-    this.glyph,
-    this.resultMaxHeight = 240,
   });
 
+  /// The tool as it is called, which picks the icon.
   final String name;
+
+  /// The tool as the row names it; [name] when null.
+  final String? title;
+
+  /// What the call is about; for a skipped one, why it never ran.
   final String summary;
   final TuiToolStatus status;
 
-  /// Plain dump of tool args (host may prettify).
-  final String? input;
-  final String? result;
+  /// What a skipped call answered, on a tooltip over [summary].
+  final String? skippedDetail;
+
+  /// What the row opens to, built only once it is opened.
+  final WidgetBuilder? body;
+
+  /// Under the line, inside the row, open or shut.
+  final List<Widget> below;
   final bool initiallyExpanded;
   final ValueChanged<bool>? onExpandedChanged;
-
-  /// Override lead glyph; defaults via [tuiToolGlyph].
-  final String? glyph;
-  final double resultMaxHeight;
 
   @override
   State<TuiToolRow> createState() => _TuiToolRowState();
@@ -259,175 +275,105 @@ class _TuiToolRowState extends State<TuiToolRow> {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final failed = widget.status == TuiToolStatus.failed;
-    final running = widget.status == TuiToolStatus.running;
-    final mark = widget.glyph ?? tuiToolGlyph(widget.name);
-    final markColor = failed
-        ? p.red
-        : running
-        ? p.accent
-        : p.accent;
+    final phone = TermulCards.phone(context);
+    final skipped = widget.status == TuiToolStatus.skipped;
+    final title = widget.title ?? widget.name;
+    final words = TextStyle(
+      fontFamily: TermulFonts.ui,
+      fontSize: phone ? TermulToolRows.phoneFont : TermulToolRows.font,
+      height: 1.35,
+      color: p.muted,
+    );
+    Widget summary = Text(
+      widget.summary,
+      key: skipped ? const ValueKey('tool-skipped') : null,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: skipped
+          ? words.copyWith(fontStyle: FontStyle.italic, color: p.dim)
+          : words,
+    );
+    if (skipped) {
+      summary = Tooltip(message: widget.skippedDetail ?? '', child: summary);
+    }
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: p.surface,
-          border: Border.all(color: p.border),
-        ),
+      padding: EdgeInsets.symmetric(
+        vertical:
+            (phone ? TermulToolRows.phoneBetween : TermulToolRows.between) / 2,
+      ),
+      child: Material(
+        color: p.sunken,
+        borderRadius: phone
+            ? TermulToolRows.phoneRadius
+            : TermulToolRows.radius,
+        clipBehavior: Clip.antiAlias,
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            InkWell(
-              onTap: _toggle,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 8,
-                ),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 22,
-                      child: running
-                          ? SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 1.5,
-                                color: p.accent,
-                              ),
-                            )
-                          : Text(
-                              mark,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                fontFamily: TermulFonts.ui,
-                                fontSize: 13,
-                                color: markColor,
-                              ),
-                            ),
+            // Said to a screen reader too: shut, no mark says it opens.
+            Semantics(
+              expanded: _open,
+              child: InkWell(
+                onTap: _toggle,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minHeight: phone
+                        ? TermulToolRows.phoneHeight
+                        : TermulToolRows.height,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
                     ),
-                    const SizedBox(width: 8),
-                    Text(
-                      widget.name,
-                      style: TextStyle(
-                        fontFamily: TermulFonts.ui,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: p.text,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        widget.summary,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontFamily: TermulFonts.ui,
-                          fontSize: 11,
-                          color: p.dim,
+                    child: Row(
+                      children: [
+                        SizedBox.square(
+                          dimension: TermulToolRows.icon,
+                          child: widget.status == TuiToolStatus.running
+                              ? const Center(child: TuiSpinner(size: 14))
+                              : Icon(
+                                  tuiToolIcon(widget.name),
+                                  size: TermulToolRows.icon,
+                                  color: widget.status == TuiToolStatus.failed
+                                      ? p.red
+                                      : p.dim,
+                                ),
                         ),
-                      ),
-                    ),
-                    // An icon: not every font has the triangles.
-                    Icon(
-                      _open ? Icons.arrow_drop_down : Icons.arrow_right,
-                      size: 16,
-                      color: p.dim,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            if (_open) ...[
-              if (widget.input != null && widget.input!.isNotEmpty)
-                _ToolBlock(
-                  label: 'input',
-                  text: widget.input!,
-                  maxHeight: widget.resultMaxHeight,
-                ),
-              if (widget.result != null && widget.result!.isNotEmpty)
-                _ToolBlock(
-                  label: 'result',
-                  text: widget.result!,
-                  maxHeight: widget.resultMaxHeight,
-                  danger: failed,
-                ),
-              if ((widget.input == null || widget.input!.isEmpty) &&
-                  (widget.result == null || widget.result!.isEmpty))
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-                  child: Text(
-                    running ? 'Running…' : '(no payload)',
-                    style: TextStyle(
-                      fontFamily: TermulFonts.ui,
-                      fontSize: 11,
-                      color: p.dim,
+                        const SizedBox(width: TermulToolRows.gap),
+                        Text(title, style: words),
+                        if (widget.summary.isNotEmpty) ...[
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            child: Text('·', style: words),
+                          ),
+                          Expanded(child: summary),
+                        ] else
+                          const Spacer(),
+                        // Open only: the board's row has no mark at rest.
+                        if (_open)
+                          Icon(
+                            Icons.keyboard_arrow_down,
+                            size: TermulToolRows.icon,
+                            color: p.dim,
+                          ),
+                      ],
                     ),
                   ),
                 ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ToolBlock extends StatelessWidget {
-  const _ToolBlock({
-    required this.label,
-    required this.text,
-    required this.maxHeight,
-    this.danger = false,
-  });
-
-  final String label;
-  final String text;
-  final double maxHeight;
-  final bool danger;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            label.toUpperCase(),
-            style: TextStyle(
-              fontFamily: TermulFonts.ui,
-              fontSize: 10,
-              letterSpacing: 0.6,
-              color: p.dim,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Container(
-            width: double.infinity,
-            constraints: BoxConstraints(maxHeight: maxHeight),
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: p.panel,
-              border: Border.all(color: p.border),
-            ),
-            child: SingleChildScrollView(
-              child: SelectableText(
-                text,
-                style: TextStyle(
-                  fontFamily: TermulFonts.ui,
-                  fontSize: 11,
-                  height: 1.4,
-                  color: danger ? p.red : p.text,
-                ),
               ),
             ),
-          ),
-        ],
+            ...widget.below,
+            if (_open)
+              if (widget.body case final body?)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                  child: body(context),
+                ),
+          ],
+        ),
       ),
     );
   }

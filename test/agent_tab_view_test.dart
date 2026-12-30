@@ -7809,7 +7809,8 @@ void main() {
           second: 'rm -rf /srv',
         );
         final aim = tester.getCenter(allow('r1'));
-        for (var i = 0; i < 4; i++) {
+        // As many rows as push one card to where the other was.
+        for (var i = 0; i < 3; i++) {
           wire.ev({
             'type': 'assistant',
             'message': {
@@ -7824,7 +7825,7 @@ void main() {
             },
           });
           for (var f = 0; f < 4; f++) {
-            await tester.pump(Duration(milliseconds: over ~/ 16));
+            await tester.pump(Duration(milliseconds: over ~/ 12));
           }
         }
         expect(
@@ -7909,7 +7910,7 @@ void main() {
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: const Offset(1, 1));
       final aim = tester.getCenter(allow('r1'));
-      for (var i = 0; i < 4; i++) {
+      for (var i = 0; i < 3; i++) {
         wire.ev({
           'type': 'assistant',
           'message': {
@@ -7924,7 +7925,7 @@ void main() {
           },
         });
         for (var f = 0; f < 4; f++) {
-          await tester.pump(const Duration(milliseconds: 15));
+          await tester.pump(const Duration(milliseconds: 20));
         }
       }
       expect(
