@@ -14,7 +14,7 @@ Every command prints JSON on stdout; errors are `{"error":"…"}` with a non-zer
 
 | command | |
 |---|---|
-| `version` | `{"version","protocol","features"}` (`version` is the release's X.Y.Z stamped by build_agent.sh, `dev` when unstamped); the app uploads a newer build when this differs. `features` names what an app may use: `history` (the verbs below) and `tail` (`attach --tail`) |
+| `version` | `{"version","protocol","features"}` (`version` is the release's X.Y.Z stamped by build_agent.sh, `dev` when unstamped; a release candidate `X.Y.Z-rc.N` answers `version` X.Y.Z and `pre` `rc.N`, so that an app from before 2.0 does not take it for no helper); the app uploads a newer build when this differs. `features` names what an app may use: `history` (the verbs below) and `tail` (`attach --tail`) |
 | `start --ws W --tab T --cwd DIR [--name N] [--model M] [--permission-mode M] [--resume ID] [--idle DUR] [-- claude args]` | detaches a daemon, prints `{"session_id","agent"}`, exits 0. Already running: same output, nothing started (if that agent is still setting up, `start` waits up to 5 s for its meta before failing). New tab: `--session-id <uuid v4> --name N`; resume: `--resume ID` |
 | `attach --ws W --tab T [--from SEQ] [--label L] [--tail BYTES]` | bridges stdin/stdout to the agent (what the app's exec channel runs); stdin closing ends the attach, the agent carries on |
 | `list [--ws W]` | `{"agents":[{ws,tab,session,pid,claude_pid,alive,state,cwd,name,started,exited,exit_code}]}`; `state` is `running`, `sleeping` or `exited`. A running one with scheduled jobs also gives `next_run`, unix ms of the soonest |
@@ -328,7 +328,7 @@ hard makes claude exit on EOF; the next `start --resume` recovers.
 
 A relay outlives the helper it was started from. It records its own version in meta
 (`helper_version`), and when the file it came from holds a newer one (`version` of that
-file) it execs it over itself at a safe moment: claude asleep, or idle for 2 s
+file, its `pre` with it: `X.Y.Z-rc.1` is before `-rc.2`, which is before `X.Y.Z`) it execs it over itself at a safe moment: claude asleep, or idle for 2 s
 (`JEANSH_AGENT_RELOAD_EVERY`) with no turn, ask, background task, scheduled job or
 deferred restart. The pid, the lock and the listening socket are handed over and meta is
 read back, so settings stay; an asleep agent stays asleep, an awake one is closed and

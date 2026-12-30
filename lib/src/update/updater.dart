@@ -434,26 +434,48 @@ Update parseFeed(String body, String platform) {
 }
 
 /// Whether [candidate] is a newer `X.Y.Z+N` than [current], compared part by
-/// part as numbers rather than as text: 1.0.10 is newer than 1.0.9. The build
-/// number settles a version name built again.
+/// part as numbers rather than as text: 1.0.10 is newer than 1.0.9. A release
+/// candidate `X.Y.Z-rc.N` comes before its `X.Y.Z` and after rc.N-1. The
+/// build number settles a version built again.
 bool isNewer(String candidate, String current) {
-  final a = _parts(candidate);
-  final b = _parts(current);
-  for (var i = 0; i < a.length && i < b.length; i++) {
-    if (a[i] != b[i]) return a[i] > b[i];
-  }
-  return a.length > b.length;
+  final (a, rcA, buildA) = _parts(candidate);
+  final (b, rcB, buildB) = _parts(current);
+  final name = _compare(a, b);
+  if (name != 0) return name > 0;
+  // No rc is the release itself, after every one of its candidates.
+  if (rcA != rcB) return rcA == null || (rcB != null && rcA > rcB);
+  return _compare(buildA, buildB) > 0;
 }
 
-/// The numbers in `X.Y.Z+N`, in order; anything that is not one ends it.
-List<int> _parts(String version) {
-  final parts = <int>[];
-  for (final part in version.split(RegExp(r'[.+]'))) {
+/// The numbers of `X.Y.Z`, the N of `-rc.N` if it has one, and the build.
+(List<int>, int?, List<int>) _parts(String version) {
+  final [name, ...build] = version.split('+');
+  final [release, ...rc] = name.split('-rc.');
+  return (
+    _numbers(release),
+    rc.isEmpty ? null : int.tryParse(rc.first),
+    _numbers(build.join('.')),
+  );
+}
+
+/// The numbers in `1.2.3`, in order; anything that is not one ends it.
+List<int> _numbers(String dotted) {
+  final numbers = <int>[];
+  for (final part in dotted.split('.')) {
     final number = int.tryParse(part);
     if (number == null) break;
-    parts.add(number);
+    numbers.add(number);
   }
-  return parts;
+  return numbers;
+}
+
+/// Below zero, zero or above it, as [a] is before, equal to or after [b]; the
+/// longer of two that agree so far is after.
+int _compare(List<int> a, List<int> b) {
+  for (var i = 0; i < a.length && i < b.length; i++) {
+    if (a[i] != b[i]) return a[i] - b[i];
+  }
+  return a.length - b.length;
 }
 
 /// Where a download lands: the user's Downloads, or their home if there is no
