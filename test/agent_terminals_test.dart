@@ -67,6 +67,64 @@ ade_other__1/
       expect({for (final t in svc) t.n}, hasLength(3));
     });
 
+    test('every terminal is listed in one place: a panel has its project\'s '
+        'own, the sidebar every other, and the panel\'s own only where the '
+        'project has no agent', () async {
+      const out = '''
+ade_w_p_1/ 
+ade_w_p_2/p 
+ade_w__1/p 
+ade_w__2/ 
+ade_w_q_1/p 
+ade_w_p_3/q 
+ade_w_p_4/_ 
+ade_w_gone_1/ 
+''';
+      Future<List<String>> listed(String project, {bool panel = false}) async {
+        final terminals = AgentTerminals(
+          (_) async => out,
+          'w',
+          project,
+          '~',
+          panel: panel,
+        )..known = () => {'p', 'q'};
+        addTearDown(terminals.dispose);
+        await terminals.refresh();
+        return [for (final t in terminals.tabs) t.session];
+      }
+
+      Future<List<String>> side(String project, {bool agents = true}) async {
+        final terminals = AgentTerminals((_) async => out, 'w', project, '~');
+        addTearDown(terminals.dispose);
+        await terminals.refresh();
+        return [
+          for (final t in sidebarTerminals(terminals.tabs, hasPanel: agents))
+            t.session,
+        ];
+      }
+
+      // Named for it and not moved: the panel's alone.
+      expect(await listed('p', panel: true), ['ade_w_p_1']);
+      // Chosen for it, its own name's too, moved in or made of no project.
+      expect(
+        await side('p'),
+        unorderedEquals(['ade_w_p_2', 'ade_w__1', 'ade_w_q_1']),
+      );
+      // No agent, no panel: none is out of reach.
+      expect(
+        await side('p', agents: false),
+        unorderedEquals(['ade_w_p_1', 'ade_w_p_2', 'ade_w__1', 'ade_w_q_1']),
+      );
+      // Moved out of one project, it is the other's row and no panel's.
+      expect(await listed('q', panel: true), isEmpty);
+      expect(await side('q'), ['ade_w_p_3']);
+      // Of none, moved to none, and of a project that is gone.
+      expect(
+        await listed(''),
+        unorderedEquals(['ade_w__2', 'ade_w_p_4', 'ade_w_gone_1']),
+      );
+    });
+
     test('a title tmux 3.4 escaped reads as it was typed', () {
       const out = r'ade_a_b_1 \$HOME \${X} $1 a\b';
       expect(
@@ -125,6 +183,13 @@ ade_other__1/
     expect(await terminals.add(), isNull);
     expect(terminals.error, 'lost server: broken pipe');
   }, testOn: '!windows');
+
+  test('the move command names the project, the session\'s own too', () {
+    expect(terminalMoveCommand('ade_w_p_1', 'p'), endsWith("'ade_w_p_1' 'p'"));
+    expect(terminalMoveCommand('ade_w__1', 'p'), endsWith("'ade_w__1' 'p'"));
+    expect(terminalMoveCommand('ade_w_p_1', ''), endsWith("'ade_w_p_1' '_'"));
+    expect(terminalMoveCommand('ade_w__1', ''), endsWith("'ade_w__1' ''"));
+  });
 
   group('against a real tmux on a private server', () {
     final tmux = realTmux != null;
@@ -210,6 +275,43 @@ ade_other__1/
         expect(left, contains('work'));
         expect(left, contains('ade_blur_media_1'));
         terminals.dispose();
+      },
+      skip: tmux ? false : 'no tmux here',
+    );
+
+    test(
+      'open as tab takes a terminal off its panel, the same shell in it, and '
+      'every device reads it',
+      () async {
+        AgentTerminals of({bool panel = false}) {
+          final terminals = AgentTerminals(
+            run,
+            'blur',
+            'svc',
+            '${dir.path}/home/proj',
+            panel: panel,
+          );
+          addTearDown(terminals.dispose);
+          return terminals;
+        }
+
+        Future<String> pid() async => (await run(
+          'tmux list-panes -s -t =ade_blur_svc_1: -F "#{pane_pid}"',
+        )).trim();
+
+        final panel = of(panel: true);
+        await panel.add();
+        final shell = await pid();
+        expect(shell, matches(r'^\d+$'));
+
+        expect(await panel.move(panel.tabs.single, 'svc'), isTrue);
+        expect(panel.tabs, isEmpty);
+        final elsewhere = of();
+        await elsewhere.refresh();
+        expect(sidebarTerminals(elsewhere.tabs, hasPanel: true), hasLength(1));
+        expect(await pid(), shell);
+        // Its number is still taken.
+        expect((await panel.add())!.session, 'ade_blur_svc_2');
       },
       skip: tmux ? false : 'no tmux here',
     );

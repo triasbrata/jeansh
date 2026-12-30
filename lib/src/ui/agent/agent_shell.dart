@@ -112,6 +112,7 @@ class AgentWorkspaceView extends StatefulWidget {
     required this.onClose,
     this.onReconnect,
     this.onOpenTerminal,
+    this.onOpenTerminalTab,
     this.onLaunch,
     this.onOpenGit,
     this.phoneBar,
@@ -151,6 +152,10 @@ class AgentWorkspaceView extends StatefulWidget {
   /// Opens a plain terminal on this host: the top bar's SSH terminal button.
   /// Null shows none.
   final VoidCallback? onOpenTerminal;
+
+  /// The panel's "Open as tab": opens a tab on the tmux session, which is one
+  /// of its own by now. Null leaves the menu entry out.
+  final void Function(String session)? onOpenTerminalTab;
 
   /// The launcher's terminal or database, which are the app's to open; null
   /// and it offers neither.
@@ -3333,6 +3338,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                                   )
                             : null,
                         openLink: _openTerminalLink,
+                        onOpenAsTab: widget.onOpenTerminalTab,
+                        agentTab: e.key == current ? sel?.tab.id : null,
                         processes: e.key == current
                             ? _processes(ws, sel)
                             : null,

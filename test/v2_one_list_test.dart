@@ -97,7 +97,8 @@ class _Box extends ChangeNotifier {
       'by': 'x',
     };
 
-  final tmux = ['ade_shop_api_1', 'ade_shop_web_1'];
+  // Tabs of their own: `@jeansh-project` set, so the sidebar lists them.
+  final tmux = ['ade_shop_api_1/api', 'ade_shop_web_1/web'];
 
   Future<HomeLink?> connect(BuildContext context, HostProfile host) async =>
       HomeLink(
@@ -142,6 +143,7 @@ class _Rig {
   final box = _Box();
   final opened = <AgentFocus>[];
   final newTerminals = <String>[];
+  final sessionOpens = <String>[];
   late HomeStore home = HomeStore(connect: box.connect);
 
   Future<LiveSession> shell({String? tmux}) async {
@@ -207,6 +209,7 @@ class _Rig {
           onOpenDiff: (_, _) {},
           onOpenAgent: (_, focus) => opened.add(focus),
           onNewTerminal: (host) => newTerminals.add(host.id),
+          onOpenSession: (_, session) => sessionOpens.add(session),
           child: TabsShell(
             controller: tabs,
             repository: repository,
@@ -480,8 +483,8 @@ void main() {
     expect(rig.opened.last.project, 'web');
     expect(rig.opened.last.tab, 'web-front');
     await _tap(tester, _row('Terminal 1').last);
-    expect(rig.opened.last.project, 'web');
-    expect(rig.opened.last.terminal, 1);
+    expect(rig.sessionOpens, ['ade_shop_web_1']);
+    expect(rig.opened, hasLength(1), reason: 'a tab, in no panel');
     expect(rig.home.allProjects, isTrue);
     await rig.end(tester);
   });
