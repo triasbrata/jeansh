@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import '../../models/host_profile.dart';
 import 'agent_tab.dart' show AgentPanes;
 import 'home_store.dart';
+import 'right_panel.dart' show RightPanelController;
 import 'sidebar_mode.dart';
 
 /// Tells the tab strip it sits beside the v2 sidebar: the window's buttons
@@ -18,6 +19,7 @@ class ShellScope extends InheritedWidget {
     this.showFolder,
     this.openPalette,
     this.besidePages,
+    this.rightPanel,
     this.panelButton,
     this.agentPanes,
     this.home,
@@ -60,6 +62,12 @@ class ShellScope extends InheritedWidget {
           ?.besidePages
           ?.call(pages) ??
       pages;
+
+  /// The panel, which the strip's chords ask whether it is in front.
+  final RightPanelController? rightPanel;
+
+  static RightPanelController? rightPanelOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<ShellScope>()?.rightPanel;
 
   /// The button at the strip's right end; null where there is no panel.
   final Widget? panelButton;

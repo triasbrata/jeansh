@@ -355,7 +355,8 @@ Map<String, SyncValues> _takeGuards(
     final guard = out.putIfAbsent(db['id'] as String, () => {});
     if (ai != null && ai != 'ask' ||
         mask != null && !masks ||
-        closed(db['hostId'])) {
+        // None is this computer, as [DbConnection.fromJson] reads it.
+        closed(db['hostId'] ?? '')) {
       guard['ai'] = 'never';
     }
     if (masks) guard['mask'] = mask;

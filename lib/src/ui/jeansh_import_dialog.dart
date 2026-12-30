@@ -192,7 +192,7 @@ Future<Set<ImportKind>?> _which(BuildContext context, JeanshSettings settings) {
                 : () => Navigator.pop(context, picked),
           ),
         ],
-        child: SingleChildScrollView(
+        child: TuiDialogScroll(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

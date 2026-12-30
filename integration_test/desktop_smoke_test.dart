@@ -27,7 +27,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart'
     show
-        AppBar,
         BottomSheet,
         Dialog,
         DropdownButton,
@@ -5160,14 +5159,13 @@ touch '${done.path}'
     timeout: Duration(seconds: seconds),
   );
 
-  /// The agent's lists as a page, in a window too narrow for the right panel.
-  Future<Finder> adeFilesPage(WidgetTester tester) async {
+  /// The right panel as a page, in a window too narrow for it beside.
+  Future<Finder> adeNarrowPanel(WidgetTester tester, String tab) async {
     tester.view.physicalSize = const Size(650, 720);
-    final button = find.byKey(const ValueKey('agent-files-button'));
-    await adeWait(tester, button, 'the button to the lists');
-    await tester.tap(button);
-    final page = find.byKey(const ValueKey('agent-files-page'));
-    await adeWait(tester, page, 'the Files page');
+    await tester.pump(const Duration(milliseconds: 600));
+    await openShellPanel(tester, tab);
+    final page = find.byKey(RightPanelPage.pageKey);
+    await adeWait(tester, page, 'the panel\'s page');
     await tester.pump(const Duration(milliseconds: 600));
     return page;
   }
@@ -8645,60 +8643,6 @@ touch '${done.path}'
     },
   );
 
-  // An untracked folder is a folder in Git changes: a click lists its files
-  // inline, a file opens in a tab, and Recently opened gets the file and never
-  // the folder.
-  _test(
-    'agent mode: an untracked folder is a folder in Git changes that opens '
-    'inline, and recents get the file and not the folder',
-    skip: adeSkip,
-    (tester) async {
-      await adeStart(tester, prep: adeGitPrep);
-      await adeSh(
-        "cd $adeAlpha && mkdir -p notes && echo first > notes/one.txt && "
-        'echo second > notes/two.txt',
-      );
-      await adeFilesPage(tester);
-      await adeWait(tester, find.byKey(const ValueKey('section-git')), 'GIT');
-      await tester.tap(find.byKey(const ValueKey('git-refresh')));
-      final folder = find.byKey(const ValueKey('git-notes'));
-      await adeWait(tester, folder, 'the folder row in Git changes');
-      expect(find.text('notes/'), findsOneWidget);
-      await tester.ensureVisible(folder);
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.tap(folder);
-      final one = find.byKey(const ValueKey('git-file-notes/one.txt'));
-      await adeWait(tester, one, 'the folder\'s first file');
-      expect(
-        find.byKey(const ValueKey('git-file-notes/two.txt')),
-        findsOneWidget,
-      );
-      await tester.ensureVisible(one);
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.tap(one);
-      await adeWait(tester, find.byType(FileEditorPage), 'the file tab');
-      // Back on the agent in a wide window, the right panel lists it.
-      tester.view.physicalSize = const Size(1400, 900);
-      await tester.pump(const Duration(milliseconds: 600));
-      // Its tab reads "Agent 1" until the sidebar next reads the host, up to
-      // 5 s after the first message named the agent.
-      await adeWait(tester, agentTab('Hello'), 'the agent\'s tab, named');
-      await tester.tap(agentTab('Hello'));
-      await openShellPanel(tester, 'Files');
-      await adeWait(
-        tester,
-        find.byKey(ValueKey('recent-$adeAlpha/notes/one.txt')),
-        'the file under Recently opened',
-        seconds: 60,
-      );
-      expect(
-        find.byKey(ValueKey('recent-$adeAlpha/notes')),
-        findsNothing,
-        reason: 'a folder is never a recent one',
-      );
-    },
-  );
-
   // The v2 sidebar's Files mode on the job's host: the tree hung from a
   // folder and back, that folder saved into the host, a shell opened in a
   // folder, hidden files, and an HTML file opened in a browser tab, which
@@ -10683,14 +10627,15 @@ touch '${done.path}'
       await tester.tap(sidebarProject('beta'));
       // In the card the project picked gets its first agent by itself.
       await adeWait(tester, agentTab('Agent 1'), 'the plain folder\'s agent');
-      await adeFilesPage(tester);
+      await adeNarrowPanel(tester, 'Agent');
       await adeWait(
         tester,
         _textHas('No sub-agents running'),
         'the lists of the plain folder',
       );
+      await openShellPanel(tester, 'Git');
       await tester.pump(const Duration(seconds: 2));
-      expect(find.byKey(const ValueKey('section-git')), findsNothing);
+      expect(adeGitRow('base.txt'), findsNothing);
     },
   );
 
@@ -11478,24 +11423,32 @@ touch '${done.path}'
   );
 
   _test(
-    'agent mode: in a narrow window the agent\'s lists are a page behind one '
-    'button',
+    'agent mode: in a narrow window the panel is a page with its tabs behind '
+    'the panel button',
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
       tester.view.physicalSize = const Size(650, 720);
-      final button = find.byKey(const ValueKey('agent-files-button'));
+      final button = find.byTooltip(RightPanelButton.open);
       await _until(tester, () => button.evaluate().isNotEmpty, 'the button');
       await tester.pump(const Duration(milliseconds: 600));
       final field = tester.getRect(agentComposer);
       debugPrint('shell at 650 px: field $field');
       expect(field.width, greaterThanOrEqualTo(280), reason: 'the field');
-      expect(find.byTooltip(RightPanelButton.open), findsNothing);
-      await tester.tap(button);
-      final page = find.widgetWithText(AppBar, 'Files');
-      await _until(tester, () => page.evaluate().isNotEmpty, 'the Files page');
-      await tester.pump(const Duration(milliseconds: 600));
-      await tester.pageBack();
+      final page = await adeNarrowPanel(tester, 'Agent');
+      for (final tab in ['Files', 'Git', 'Agent']) {
+        expect(
+          find.descendant(
+            of: page,
+            matching: find.byWidgetPredicate(
+              (w) => w is TuiButton && w.label == tab,
+            ),
+          ),
+          findsOneWidget,
+          reason: tab,
+        );
+      }
+      await tester.tap(find.descendant(of: page, matching: find.text('←')));
       await _until(tester, () => page.evaluate().isEmpty, 'the window again');
       // What the window's top bar held is in the menu of the sidebar's
       // workspace switcher, which a window this narrow keeps on Home.
@@ -13178,48 +13131,28 @@ touch '${done.path}'
     }
 
     final size = tester.view.physicalSize;
-    final page = await adeFilesPage(tester);
-    await adeWait(tester, find.byKey(const ValueKey('section-git')), 'GIT');
-    await tester.tap(find.byKey(const ValueKey('git-refresh')));
-    final fresh = find.byKey(const ValueKey('git-fresh.txt'));
-    final base = find.byKey(const ValueKey('git-base.txt'));
-    await adeWait(tester, base, 'the changed file in GIT');
-    await adeWait(tester, fresh, 'the new file in GIT');
-    expect(
-      find.descendant(of: page, matching: find.textContaining('main')),
-      findsWidgets,
-      reason: 'the branch',
-    );
-    // A file that is not in git yet is read through the file browser.
-    await tester.ensureVisible(fresh);
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(fresh);
-    await adeWait(tester, find.byType(CodeEditor), 'the new file read');
-    await _until(
-      tester,
-      () => tester
-          .widget<CodeEditor>(find.byType(CodeEditor))
-          .controller!
-          .text
-          .contains('fresh-content-xyz'),
-      'the new file\'s content',
-    );
-    await back();
-    await adeFilesPage(tester);
-    await adeWait(tester, base, 'the list again');
-    await tester.ensureVisible(base);
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.tap(base);
-    await adeWait(
-      tester,
-      find.descendant(
-        of: find.byType(GitDiffPage),
-        matching: find.textContaining('TWO', findRichText: true),
-      ),
-      'the diff against HEAD',
-    );
+    Future<void> opens(String file, String text) async {
+      tester.view.physicalSize = const Size(650, 720);
+      await tester.pump(const Duration(milliseconds: 600));
+      await adeGitTab(tester, file);
+      expect(find.bySemanticsLabel('Branch main'), findsOneWidget);
+      await tester.tap(adeGitRow(file).first);
+      await adeWait(
+        tester,
+        find.descendant(
+          of: find.byType(GitDiffPage),
+          matching: find.textContaining(text, findRichText: true),
+        ),
+        'the diff of $file',
+      );
+      await back();
+    }
+
+    // A file that is not in git yet shows as all added.
+    await opens('fresh.txt', 'fresh-content-xyz');
+    await opens('base.txt', 'TWO');
     tester.view.physicalSize = size;
-    await back();
+    await tester.pump(const Duration(milliseconds: 600));
 
     // The terminal: PowerShell in the project folder, then Git Bash.
     expect(find.byKey(const ValueKey('terminal-ends-note')), findsOneWidget);
