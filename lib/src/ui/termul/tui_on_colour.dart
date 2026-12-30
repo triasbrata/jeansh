@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import '../tui.dart' show tuiContrasted;
 import 'termul_palette.dart';
 import 'termul_theme.dart';
+import 'tui_fill.dart';
 import 'tui_look.dart';
 import 'tui_tooltip.dart';
 
@@ -269,12 +270,10 @@ class TuiLookSurface extends StatelessWidget {
     final look = this.look;
     Widget surface = DecoratedBox(
       key: paintKey,
-      decoration: look == null
-          ? const BoxDecoration()
-          : BoxDecoration(
-              color: solid ? look.gradient.colors.first : null,
-              gradient: solid ? null : look.gradient,
-            ),
+      decoration: TuiFillDecoration(
+        color: look != null && solid ? look.gradient.colors.first : null,
+        gradient: solid ? null : look?.gradient,
+      ),
       child: look == null || solid
           ? const SizedBox.expand()
           : CustomPaint(
@@ -314,8 +313,14 @@ class TuiLookSurface extends StatelessWidget {
   }
 }
 
-/// Fine grain over a look: specks of the ink's shade, none stronger than
-/// [opacity], tiled a noise pixel to a device pixel and never scaled.
+/// Fine grain over a look: specks of the ink's shade, the strongest at
+/// [opacity] and the rest evenly under it, tiled a noise pixel to a device
+/// pixel and never scaled. It is what [lookPaint] holds the words readable
+/// over, the same on every platform.
+///
+/// The ink is in the tile, so there is no colour filter: a filter drew a
+/// picture the size of the window and kept it (#1293), and on the desktops
+/// laid the grain at [opacity] squared, hardly to be seen.
 class TuiGrainPainter extends CustomPainter {
   const TuiGrainPainter({
     required this.ink,
@@ -330,15 +335,19 @@ class TuiGrainPainter extends CustomPainter {
   /// The tile's side, in noise pixels.
   static const side = 128;
 
-  /// White specks of every strength, the same every run.
-  static final ui.Image tile = () {
+  static final _tiles = <Color, ui.Image>{};
+
+  /// The specks of [ink], every strength, the same places every run. Kept for
+  /// the run: a look's ink is its white or its dark one, so there are two
+  /// tiles at most, whatever colours are picked.
+  static ui.Image tileOf(Color ink) => _tiles[ink] ??= () {
     final random = Random(1074);
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
     final speck = Paint()..isAntiAlias = false;
     for (var y = 0; y < side; y++) {
       for (var x = 0; x < side; x++) {
-        speck.color = _white.withAlpha(random.nextInt(256));
+        speck.color = ink.withAlpha(random.nextInt(256));
         canvas.drawRect(Rect.fromLTWH(x.toDouble(), y.toDouble(), 1, 1), speck);
       }
     }
@@ -356,20 +365,18 @@ class TuiGrainPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (opacity <= 0) return;
     final shader = ImageShader(
-      tile,
+      tileOf(ink),
       TileMode.repeated,
       TileMode.repeated,
       transform.storage,
       filterQuality: FilterQuality.none,
     );
-    canvas.drawRect(
+    paintBox(
+      canvas,
       Offset.zero & size,
       Paint()
-        ..shader = shader
-        ..colorFilter = ColorFilter.mode(
-          ink.withValues(alpha: opacity),
-          BlendMode.modulate,
-        ),
+        ..color = _white.withValues(alpha: opacity)
+        ..shader = shader,
     );
     shader.dispose();
   }

@@ -34,6 +34,7 @@ import 'package:sshbox/src/ui/v2/home_mode.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
 import 'package:sshbox/src/ui/v2/git_body.dart';
 import 'package:sshbox/src/ui/v2/palette.dart';
+import 'package:sshbox/src/ui/termul/tui_fill.dart';
 import 'package:sshbox/src/ui/termul/tui_look.dart';
 import 'package:sshbox/src/ui/termul/tui_on_colour.dart';
 import 'package:sshbox/src/ui/terminal_page.dart';
@@ -354,11 +355,11 @@ Finder _inSidebar(String text) =>
     find.descendant(of: find.byType(HomeMode), matching: find.text(text));
 
 /// What the window draws behind the sidebar and the card.
-BoxDecoration _backdrop(WidgetTester tester) =>
+TuiFillDecoration _backdrop(WidgetTester tester) =>
     tester
             .widget<DecoratedBox>(find.byKey(const ValueKey('space-backdrop')))
             .decoration
-        as BoxDecoration;
+        as TuiFillDecoration;
 
 /// The colours the backdrop should have for the profile showing.
 LookPaint _paint(Brightness brightness) =>
@@ -505,11 +506,11 @@ void main() {
       size: const Size(400, 800),
       theme: _spaces(Brightness.dark),
     );
-    expect(_backdrop(tester), const BoxDecoration());
+    expect(_backdrop(tester), const TuiFillDecoration());
     await reduceTransparency.choose(true);
     addTearDown(() => reduceTransparency.value = false);
     await _settle(tester);
-    expect(_backdrop(tester), const BoxDecoration());
+    expect(_backdrop(tester), const TuiFillDecoration());
   });
 
   testWidgets('Reduce transparency draws a flat backdrop', (tester) async {

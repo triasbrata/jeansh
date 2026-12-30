@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 
 import 'termul_theme.dart';
 import 'tui_button.dart';
+import 'tui_fill.dart';
 
 /// Centered confirm dialog.
 Future<bool> showTuiConfirmDialog(
@@ -256,7 +257,7 @@ class _TuiDialogScrollState extends State<TuiDialogScroll> {
     height: TuiDialogScroll.fade,
     child: IgnorePointer(
       child: DecoratedBox(
-        decoration: BoxDecoration(
+        decoration: TuiFillDecoration(
           gradient: LinearGradient(
             begin: top ? Alignment.topCenter : Alignment.bottomCenter,
             end: top ? Alignment.bottomCenter : Alignment.topCenter,

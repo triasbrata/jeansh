@@ -57,6 +57,24 @@ enum RunnerLog {
   }
 }
 
+/// The engine's project with wide colour off (#1293). On a P3 screen the
+/// engine draws in wide colour, 8 bytes a pixel where sRGB takes 4, in every
+/// buffer the size of the window; the app's colours are all sRGB. iOS has
+/// Info.plist's FLTEnableWideGamut for this and macOS reads no key, so the
+/// engine's own getter is answered here: it is in no public header, and an
+/// engine that drops it never calls this and starts as before.
+/// integration_test's "the window is drawn in 32-bit sRGB" goes red then.
+final class SRGBProject: FlutterDartProject {
+  @objc(enableWideGamut) func drawsWideGamut() -> Bool { false }
+
+  /// nil, the engine's own project, where Info.plist asks for wide colour:
+  /// tools/mem_macos.sh --wide sets it, to measure against.
+  static func chosen() -> FlutterDartProject? {
+    Bundle.main.object(forInfoDictionaryKey: "FLTEnableWideGamut") as? Bool == true
+      ? nil : SRGBProject()
+  }
+}
+
 class MainFlutterWindow: NSWindow {
   /// Kept for as long as the window: it answers the tab strip's channel.
   private var titleBar: TitleBar?
@@ -70,7 +88,7 @@ class MainFlutterWindow: NSWindow {
     let engine = Windows.makeEngine()
     let flutterViewController =
       engine.map { FlutterViewController(engine: $0, nibName: nil, bundle: nil) }
-      ?? FlutterViewController()
+      ?? FlutterViewController(project: SRGBProject.chosen())
     // The window can be closed while others stay up, and is then let go.
     isReleasedWhenClosed = false
     let windowFrame = self.frame
@@ -461,7 +479,8 @@ final class Windows {
   /// The engine, running, with its views on, or nil where this Flutter
   /// cannot: then the view controller makes its own engine.
   static func makeEngine() -> FlutterEngine? {
-    let engine = FlutterEngine(name: "io.flutter", project: nil, allowHeadlessExecution: true)
+    let engine = FlutterEngine(
+      name: "io.flutter", project: SRGBProject.chosen(), allowHeadlessExecution: true)
     guard responds(engine, to: enableMultiView) else { return nil }
     _ = engine.perform(enableMultiView)
     // The first window is the engine's implicit view, number 0, as on Linux

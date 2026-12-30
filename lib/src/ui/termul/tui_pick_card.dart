@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../title_bar.dart';
 import 'termul_palette.dart';
 import 'termul_theme.dart';
+import 'tui_fill.dart';
 import 'tui_text.dart';
 
 /// A row of a [showTuiPickCard], and what picking it gives.
@@ -213,7 +214,7 @@ class _PickListState<T> extends State<_PickList<T>> {
       height: 24,
       child: IgnorePointer(
         child: DecoratedBox(
-          decoration: BoxDecoration(
+          decoration: TuiFillDecoration(
             gradient: LinearGradient(
               begin: top ? Alignment.topCenter : Alignment.bottomCenter,
               end: top ? Alignment.bottomCenter : Alignment.topCenter,

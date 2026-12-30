@@ -16324,6 +16324,27 @@ touch '${done.path}'
     },
   );
 
+  // #1293, macOS: the engine draws a P3 screen in wide colour, 8 bytes a
+  // pixel in every window-size buffer, unless the runner's SRGBProject says
+  // no. The engine's own screenshot channel names the format of the surface on
+  // screen: BGRA10_XR without it, on a runner whose GPU can draw wide.
+  _test(
+    'the window is drawn in 32-bit sRGB, not wide colour',
+    skip: !Platform.isMacOS ? "only the Mac's engine draws wide here" : null,
+    (tester) async {
+      await _launch(tester);
+      await tester.pump(const Duration(milliseconds: 500));
+      final front = await tester.runAsync(
+        () =>
+            const MethodChannel('flutter/screenshot')
+                .invokeListMethod<Object?>('front'),
+      );
+      final [width, height, format, _] = front!;
+      debugPrint('window surface: $width x $height $format');
+      expect(format, 'MTLPixelFormatBGRA8Unorm');
+    },
+  );
+
   // #272, macOS: a web tab, drawn by WKWebView, runs the page's script from
   // the file beside it (it sets the page's title, which names the tab), and a
   // text file has no such button's effect: no tab.
