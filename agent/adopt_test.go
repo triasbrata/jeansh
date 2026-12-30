@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Bringing a session into Wren (#1147): what `import adopt` does around the
@@ -235,5 +236,207 @@ func TestImportListProvesWhichSessionAPeerIs(t *testing.T) {
 	}
 	if p := peer("helper"); len(p) != 0 {
 		t.Errorf("a sub-agent's name proves %v", p)
+	}
+}
+
+// oldRow puts an ended row of session before its others, as claude lists a
+// session it ran before.
+func (r *rig) oldRow(session, cwd string) {
+	b, _ := os.ReadFile(r.agentsFile())
+	var rows []map[string]any
+	json.Unmarshal(b, &rows)
+	old := map[string]any{"id": "old", "sessionId": session, "cwd": cwd, "kind": "background",
+		"startedAt": 100, "name": "earlier", "state": "done"}
+	b, _ = json.Marshal(append([]map[string]any{old}, rows...))
+	os.WriteFile(r.agentsFile(), b, 0o600)
+}
+
+func TestImportAdoptReadsEveryRowOfASession(t *testing.T) {
+	r := newRig(t)
+	_, dirB := r.setupImport()
+	r.oldRow(sIdle, dirB)
+	if out, _ := r.run(nil, "import", "status", "--session", sIdle); !strings.Contains(out, `"live":true`) ||
+		!strings.Contains(out, `"id":"i3"`) {
+		t.Errorf("status behind an old row: %s", out)
+	}
+	out, _ := r.run(nil, "import", "list")
+	if n := strings.Count(out, sIdle); n != 1 {
+		t.Errorf("listed %d times: %s", n, out)
+	}
+	out, code := r.run(nil, "import", "adopt", "--session", sIdle, "--ws", "w", "--tab", "t")
+	if code != 4 || r.alive("w", "t") || r.stops() != "" {
+		t.Fatalf("a second copy behind an old row: %d %s stops=%q", code, out, r.stops())
+	}
+	// Alive twice in the background: both are stopped.
+	r.addRow(map[string]any{"id": "i3b", "sessionId": sIdle, "cwd": dirB, "kind": "background",
+		"startedAt": 3500, "name": "waiting at prompt", "state": "working", "status": "busy"})
+	out, code = r.run(nil, "import", "adopt", "--session", sIdle, "--ws", "w", "--tab", "t", "--stop")
+	if code != 4 || !strings.Contains(out, `"busy":true`) || r.stops() != "" {
+		t.Fatalf("one of its rows is mid-turn: %d %s stops=%q", code, out, r.stops())
+	}
+	out, code = r.run(nil, "import", "adopt", "--session", sIdle, "--ws", "w", "--tab", "t", "--stop", "--force")
+	if code != 0 || r.stops() != "i3\ni3b" || !r.alive("w", "t") {
+		t.Errorf("adopt of a session alive twice: %d %s stops=%q", code, out, r.stops())
+	}
+}
+
+func TestImportAdoptTakesNoIdForASessionAlsoInATerminal(t *testing.T) {
+	r := newRig(t)
+	_, dirB := r.setupImport()
+	r.addRow(map[string]any{"sessionId": sIdle, "cwd": dirB, "kind": "interactive",
+		"startedAt": 9000, "name": "waiting at prompt", "status": "idle"})
+	out, code := r.run(nil, "import", "adopt", "--session", sIdle, "--ws", "w", "--tab", "t", "--stop", "--force")
+	if code != 4 || r.alive("w", "t") || r.stops() != "" || !strings.Contains(out, "terminal") {
+		t.Errorf("adopt of one also in a terminal: %d %s stops=%q", code, out, r.stops())
+	}
+}
+
+func TestImportAdoptLooksBehindASleepingAgent(t *testing.T) {
+	r := newRig(t)
+	_, dirB := r.setupImport()
+	r.setState(sIdle, "done", "") // nobody runs it while the agent is made
+	r.start("w", "t", "--cwd", dirB, "--resume", sIdle, "--idle", "200ms")
+	waitFor(t, "asleep", 10*time.Second, func() bool { return r.agentState("w", "t") == "sleeping" })
+	// The session went on in the background meanwhile.
+	r.setState(sIdle, "done", "idle")
+	out, code := r.run(nil, "import", "adopt", "--session", sIdle, "--ws", "w", "--tab", "t")
+	if code != 4 || r.stops() != "" {
+		t.Fatalf("joined though it runs elsewhere: %d %s", code, out)
+	}
+	out, code = r.run(nil, "import", "adopt", "--session", sIdle, "--ws", "w", "--tab", "t", "--stop")
+	if code != 0 || r.stops() != "i3" || !strings.Contains(out, `"was_running":true`) {
+		t.Errorf("taken over into the sleeping agent: %d %s stops=%q", code, out, r.stops())
+	}
+}
+
+func TestImportAdoptNeverWritesOverASleepingAgent(t *testing.T) {
+	r := newRig(t)
+	r.setupImport()
+	// Its relay left while it slept.
+	os.MkdirAll(r.agentDir("w", "t"), 0o700)
+	if err := writeMeta(r.agentDir("w", "t"), &meta{Ws: "w", Tab: "t", SessionID: sStopped, State: "sleeping"}); err != nil {
+		t.Fatal(err)
+	}
+	out, code := r.run(nil, "import", "adopt", "--session", sDone, "--ws", "w", "--tab", "t")
+	if code != 2 || !strings.Contains(out, "already runs another session") || r.alive("w", "t") {
+		t.Errorf("over a sleeping agent: %d %s", code, out)
+	}
+	if m, err := readMeta(r.agentDir("w", "t")); err != nil || m.SessionID != sStopped {
+		t.Errorf("its record: %+v %v", m, err)
+	}
+}
+
+func TestImportAdoptTakesFromAWorkspaceThatIsGone(t *testing.T) {
+	r := newRig(t)
+	r.setupImport()
+	r.start("gone", "t", "--resume", sDone)
+	// A young one may be another device's import, its workspace not written yet.
+	out, code := r.run(nil, "import", "adopt", "--session", sDone, "--ws", "w", "--tab", "t")
+	if code != 2 || !strings.Contains(out, "gone/t") || !r.alive("gone", "t") {
+		t.Fatalf("a young one: %d %s", code, out)
+	}
+	r.env = append(r.env, "JEANSH_AGENT_ORPHAN_AGE=0s")
+	out, code = r.run(nil, "import", "adopt", "--session", sDone, "--ws", "w", "--tab", "t")
+	if code != 0 || r.alive("gone", "t") || !r.alive("w", "t") {
+		t.Errorf("from a workspace that is gone: %d %s", code, out)
+	}
+	// A workspace that is there keeps its agent.
+	doc := []byte(`{"v":2,"id":"w","name":"w","projects":[]}`)
+	if out, code := r.run(doc, "ws", "put", "w"); code != 0 {
+		t.Fatalf("ws put: %d %s", code, out)
+	}
+	out, code = r.run(nil, "import", "adopt", "--session", sDone, "--ws", "w2", "--tab", "t")
+	if code != 2 || !strings.Contains(out, "w/t") || !r.alive("w", "t") {
+		t.Errorf("from a workspace that is there: %d %s", code, out)
+	}
+}
+
+func TestImportAdoptNeverCutsATurnOfAnOrphan(t *testing.T) {
+	r := newRig(t)
+	r.setupImport()
+	r.env = append(r.env, "JEANSH_AGENT_ORPHAN_AGE=0s")
+	r.start("gone", "t", "--resume", sDone)
+	a := r.attachArgs([]string{"attach", "--ws", "gone", "--tab", "t", "--label", "A"})
+	a.user("OPENASK please")
+	a.mustWait("ask", isType("control_request"))
+	out, code := r.run(nil, "import", "adopt", "--session", sDone, "--ws", "w", "--tab", "t")
+	if code != 3 || !strings.Contains(out, "agent_busy") || !r.alive("gone", "t") || r.alive("w", "t") {
+		t.Errorf("an orphan that works: %d %s", code, out)
+	}
+}
+
+func TestImportListLeavesAStrangersSocketOut(t *testing.T) {
+	r := newRig(t)
+	r.setupImport()
+	const me = "88888888-8888-4888-8888-888888888888"
+	os.MkdirAll(r.agentDir("w", "t"), 0o700)
+	if err := writeMeta(r.agentDir("w", "t"), &meta{Ws: "w", Tab: "t", SessionID: me}); err != nil {
+		t.Fatal(err)
+	}
+	r.transcript("p", me, got("uds:/tmp/cc-socks/1.sock", "reviewer", "m-in"),
+		got("uds:/tmp/cc-socks/2.sock", "reviewer", "m-two"))
+	// Two sessions with no name sit at those addresses now; one of them sent
+	// the message.
+	r.transcript("p", sStopped, `{"type":"user","message":{"content":"a stranger"}}`)
+	r.transcript("p", sDone, sent("x", "me", "m-two")...)
+	reg := filepath.Join(r.home, ".claude", "sessions")
+	os.MkdirAll(reg, 0o700)
+	for f, v := range map[string][2]string{"1.json": {sStopped, "1"}, "2.json": {sDone, "2"}} {
+		os.WriteFile(filepath.Join(reg, f),
+			[]byte(`{"sessionId":"`+v[0]+`","messagingSocketPath":"/tmp/cc-socks/`+v[1]+`.sock"}`), 0o600)
+	}
+	out, code := r.run(nil, "import", "list", "--ws", "w", "--tab", "t", "--peer", "reviewer")
+	var l struct{ Peer []string }
+	if err := json.Unmarshal([]byte(out), &l); code != 0 || err != nil || strings.Join(l.Peer, " ") != sDone {
+		t.Errorf("proven by a socket used again: %d %s", code, out)
+	}
+}
+
+func TestImportListTellsAForkFromItsOriginal(t *testing.T) {
+	r := newRig(t)
+	r.setupImport()
+	const me = "88888888-8888-4888-8888-888888888888"
+	os.MkdirAll(r.agentDir("w", "t"), 0o700)
+	if err := writeMeta(r.agentDir("w", "t"), &meta{Ws: "w", Tab: "t", SessionID: me}); err != nil {
+		t.Fatal(err)
+	}
+	r.transcript("p", me, got("uds:/tmp/cc-socks/1.sock", "reviewer", "m-in"))
+	for _, s := range []string{sStopped, sDone} {
+		r.addRow(map[string]any{"sessionId": s, "cwd": r.home, "kind": "background",
+			"startedAt": 8000, "name": "reviewer", "state": "done"})
+	}
+	head := func(at string) string { return `{"type":"queue-operation","timestamp":"` + at + `"}` }
+	msg := func(extra string) string {
+		return `{"type":"user","timestamp":"2026-01-02T10:00:05.000Z"` + extra +
+			`,"toolUseResult":{"success":true,"msg_id":"m-in"}}`
+	}
+	ask := func() (peer string, copies bool) {
+		out, code := r.run(nil, "import", "list", "--ws", "w", "--tab", "t", "--peer", "reviewer")
+		var l struct {
+			Peer       []string
+			PeerCopies bool
+		}
+		if err := json.Unmarshal([]byte(out), &l); code != 0 || err != nil {
+			t.Fatalf("import list: %d %s", code, out)
+		}
+		return strings.Join(l.Peer, " "), l.PeerCopies
+	}
+	// As claude writes a fork: its own first lines, then the copied ones as
+	// they were.
+	r.transcript("p", sDone, head("2026-01-02T10:00:00.000Z"), msg(""))
+	r.transcript("p", sStopped, head("2026-01-02T11:00:00.000Z"), msg(""))
+	if p, copies := ask(); p != sDone || copies {
+		t.Errorf("the fork is taken for the original: %s %v", p, copies)
+	}
+	// A line that says it was copied.
+	r.transcript("p", sStopped, head("2026-01-02T09:00:00.000Z"), msg(`,"forkedFrom":{"sessionId":"`+sDone+`"}`))
+	if p, copies := ask(); p != sDone || copies {
+		t.Errorf("a marked copy: %s %v", p, copies)
+	}
+	// Nothing tells them apart.
+	r.transcript("p", sDone, msg(""))
+	r.transcript("p", sStopped, msg(""))
+	if p, copies := ask(); p != sStopped+" "+sDone || !copies {
+		t.Errorf("two that cannot be told apart: %s %v", p, copies)
 	}
 }

@@ -29,6 +29,9 @@ class AgentCliException implements Exception {
 
   /// A stop that was to cut nothing off would have: the agent is working.
   static const busy = 'agent_busy';
+
+  /// `import adopt` found the session running somewhere else.
+  static const sessionLive = 'session_live';
   @override
   String toString() => message;
 }
@@ -487,14 +490,16 @@ class AgentCli {
       (await importSources()).groups;
 
   /// [importList] with the host's home folder; the real path of [folders] and
-  /// of each session's folder; and the sessions [peer] is proven to be. An
-  /// older agent says none of the three.
+  /// of each session's folder; and the sessions [peer] is proven to be, with
+  /// whether one of those may be a copy of another. An older agent says none
+  /// of that.
   Future<
     ({
       List<ImportGroup> groups,
       String home,
       Map<String, String> real,
       Set<String> peer,
+      bool peerCopies,
     })
   >
   importSources({
@@ -515,6 +520,7 @@ class AgentCli {
       peer: {
         if (v['peer'] case final List ids) ...ids.whereType<String>(),
       },
+      peerCopies: v['peerCopies'] == true,
     );
   }
 

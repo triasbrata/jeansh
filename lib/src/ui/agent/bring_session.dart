@@ -151,6 +151,7 @@ Future<bool> _ask(
       else if (check.stops)
         'A turn begun at this very moment is cut off too.',
       if (blocked) 'A question it is waiting on is lost.',
+      if (check.renamed) 'Claude Code lists this session as "${s.title}".',
       if (check.addsProject)
         'Adds the project ${check.project}$where, for ${s.cwd}.'
       else if (check.restores)

@@ -3531,7 +3531,7 @@ void main() {
         'nothing is stopped and nothing started', (tester) async {
       // Its own claude is listed as a terminal would be.
       final h = await start(tester, [row(), row(live: true, bg: '')]);
-      h.host.states['blur/svc-lost'] = 'sleeping';
+      h.host.states['blur/svc-lost'] = 'running';
       h.host.agentSessions['blur/svc-lost'] = id;
       await view(tester);
       await press(tester, _k('peer-bring'));
@@ -3550,7 +3550,10 @@ void main() {
       await view(tester);
       expect(_k('peer-bring'), findsNothing);
       expect(
-        find.text('Wren holds it for a workspace that is gone.'),
+        find.text(
+          'Wren holds it for a workspace that is gone. Pick it in Import '
+          'Claude sessions.',
+        ),
         findsOneWidget,
       );
       await _end(tester);
@@ -3796,6 +3799,148 @@ void main() {
       final seen = await check(model);
       expect(seen.state, BringState.ready);
       expect(seen.session!.sessionId, other);
+    });
+
+    /// An agent the host keeps for [session], listed in no workspace.
+    void holds(_Harness h, String key, String state, [String session = id]) {
+      h.host.states[key] = state;
+      h.host.agentSessions[key] = session;
+    }
+
+    test('one an agent sleeps on while a terminal runs it is not joined', () async {
+      final (:h, :model) = bare([row(), row(live: true, bg: '')]);
+      holds(h, 'blur/svc-lost', 'sleeping');
+      final seen = await check(model);
+      expect(seen.state, BringState.terminal);
+      expect(seen.why, contains('End it there first.'));
+    });
+
+    test('one an agent sleeps on while it runs in the background is asked about, '
+        'and taken over into that agent', () async {
+      final (:h, :model) = bare([row(live: true)]);
+      holds(h, 'blur/svc-lost', 'sleeping');
+      final seen = await check(model);
+      expect(seen.state, BringState.ready);
+      expect(seen.stops && seen.asks, isTrue);
+      expect(
+        await model.bringIn('blur', 'svc-main', 'reviewer', seen, stop: true),
+        (ws: 'blur', tab: 'svc-lost'),
+      );
+      expect(adopts(h).single, contains("--tab 'svc-lost'"));
+      expect(adopts(h).single, contains('--stop'));
+      expect(sessionsOf(h, 'svc'), ['s1', id]);
+    });
+
+    test('one a sleeping agent of a gone workspace holds, running elsewhere, is '
+        'taken over as any', () async {
+      final (:h, :model) = bare([row(live: true)]);
+      holds(h, 'gone/t', 'sleeping');
+      final seen = await check(model);
+      expect(seen.state, BringState.ready);
+      expect(seen.held, isNull);
+      expect(seen.stops, isTrue);
+    });
+
+    test('an agent that sleeps on another session keeps its id', () async {
+      final (:h, :model) = bare([row()]);
+      holds(h, 'blur/svc-reviewer', 'sleeping', 'another');
+      final seen = await check(model);
+      expect(
+        await model.bringIn('blur', 'svc-main', 'reviewer', seen),
+        (ws: 'blur', tab: 'svc-reviewer-2'),
+      );
+    });
+
+    test('Import keeps off the id of an agent that sleeps on another session', () async {
+      final (:h, :model) = bare([row()]);
+      holds(h, 'blur/svc-reviewer', 'sleeping', 'another');
+      final groups = await model.cli.importList();
+      final out = await model.importSessions(groups.single.sessions, wsId: 'blur');
+      expect(out.failures, isEmpty);
+      expect(adopts(h).single, contains("--tab 'svc-reviewer-2'"));
+    });
+
+    Future<ImportOutcome> imports(AgentWorkspaces model) async {
+      final groups = await model.cli.importList();
+      return model.importSessions(groups.single.sessions, wsId: 'blur');
+    }
+
+    test('Import takes a session an agent of a gone workspace runs', () async {
+      final (:h, :model) = bare([row(live: true, bg: '')]);
+      holds(h, 'gone/t', 'running');
+      final out = await imports(model);
+      expect(out.failures, isEmpty);
+      expect(out.keptRunning, 0);
+      expect(adopts(h), hasLength(1));
+      expect(h.host.states.containsKey('gone/t'), isFalse);
+      expect(sessionsOf(h, 'svc'), ['s1', id]);
+    });
+
+    test('Import says why where that agent is in a turn', () async {
+      final (:h, :model) = bare([row(live: true, bg: '')]);
+      holds(h, 'gone/t', 'running');
+      h.host.busy.add('gone/t');
+      final out = await imports(model);
+      expect(out.imported, 0);
+      expect(out.failures.single.reason, contains('workspace that is gone'));
+      expect(sessionsOf(h, 'svc'), ['s1']);
+    });
+
+    test('Import keeps one that also runs elsewhere as running', () async {
+      final (:h, :model) = bare([row(live: true)]);
+      holds(h, 'gone/t', 'sleeping');
+      final out = await imports(model);
+      expect(out.failures, isEmpty);
+      expect(out.keptRunning, 1);
+      expect(sessionsOf(h, 'svc'), ['s1', id]);
+    });
+
+    test('a write whose answer is lost, the list then unreadable, stops nothing', () async {
+      final (:h, :model) = bare([row()]);
+      final seen = await check(model);
+      h.host.losePutAnswer = true;
+      await expectLater(
+        model.bringIn('blur', 'svc-main', 'reviewer', seen),
+        throwsA(isA<AgentCliException>()),
+      );
+      expect(sessionsOf(h, 'svc'), ['s1', id]);
+      expect(stops(h), isEmpty);
+    });
+
+    for (final state in ['running', 'sleeping']) {
+      test('an agent no workspace lists is $state the moment it is added', () async {
+        final (:h, :model) = bare([row()]);
+        holds(h, 'blur/svc-lost', state);
+        final seen = await check(model);
+        await model.bringIn('blur', 'svc-main', 'reviewer', seen);
+        expect(model.stateOf('blur', 'svc-lost'), state);
+      });
+    }
+
+    test('two copies the host cannot tell apart are several', () async {
+      const fork = '22222222-2222-4222-8222-222222222222';
+      final (:h, :model) = bare([row(), row(session: fork, live: true)]);
+      h.host.peerCopies = true;
+      expect((await check(model)).state, BringState.several);
+      // One the host does tell is taken.
+      h.host.provenPeers = [id];
+      expect((await check(model)).session!.sessionId, id);
+    });
+
+    testWidgets('one Claude Code calls otherwise is named in a question', (
+      tester,
+    ) async {
+      final h = await start(tester, [row()..['name'] = 'Review the diff']);
+      h.host.provenPeers = [id];
+      await view(tester);
+      await press(tester, _k('peer-bring'));
+      expect(
+        dialog('Claude Code lists this session as "Review the diff".'),
+        findsOneWidget,
+      );
+      await press(tester, find.text('Cancel'));
+      expect(adopts(h), isEmpty);
+      await _end(tester);
     });
   });
 

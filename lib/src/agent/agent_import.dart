@@ -127,8 +127,9 @@ typedef ImportStep = ({ImportSession session, String project, String tab});
 /// the sessions in.
 ({Workspace draft, List<ImportStep> steps, int newProjects}) planImport(
   Workspace base,
-  List<ImportSession> picks,
-) {
+  List<ImportSession> picks, {
+  Set<String> taken = const {},
+}) {
   var draft = base;
   var made = 0;
   final steps = <ImportStep>[];
@@ -156,7 +157,7 @@ typedef ImportStep = ({ImportSession session, String project, String tab});
       made++;
     }
     final tab = AgentTab(
-      id: newAgentTabId(draft, project, s.title),
+      id: newAgentTabId(draft, project, s.title, taken: taken),
       name: s.title,
       session: s.sessionId,
     );
@@ -197,27 +198,30 @@ enum BringState {
   oldHelper,
 }
 
+/// A peer's name as two spellings of it compare: on one line, and no longer
+/// than the host keeps it.
+String peerNameKey(String name) {
+  final line = name.replaceAll(RegExp(r'[\x00-\x1f\x7f-\x9f]'), ' ').trim();
+  return (line.length > 100 ? line.substring(0, 100) : line).toLowerCase();
+}
+
 /// The session of [groups] that the agent's peer [name] is: one of [proven],
 /// the sessions the host shows it exchanged messages with, never one that
 /// only has the name. The running one where only one of them runs, else the
 /// only one. None of [wren]'s, the sessions Wren already runs. [prefer] is one
-/// picked before.
+/// picked before. [unclear]: the host cannot tell which of the proven is a
+/// copy of another.
 ({BringState state, ImportSession? session}) sessionToBring(
   String name,
   List<ImportGroup> groups, {
   Set<String> proven = const {},
   Set<String> wren = const {},
   String? prefer,
+  bool unclear = false,
 }) {
   ({BringState state, ImportSession? session}) no(BringState state) =>
       (state: state, session: null);
-  // As a peer's name is kept: on one line, and no longer than that.
-  String key(String s) {
-    final line = s.replaceAll(RegExp(r'[\x00-\x1f\x7f-\x9f]'), ' ').trim();
-    return (line.length > 100 ? line.substring(0, 100) : line).toLowerCase();
-  }
-
-  final asked = key(name);
+  final asked = peerNameKey(name);
   if (asked.isEmpty || name == peersUnnamed) return no(BringState.missing);
   // A session listed twice (its old row beside a running one) is one.
   final all = <String, ImportSession>{};
@@ -234,7 +238,7 @@ enum BringState {
   if (named.isEmpty) {
     final same = [
       for (final s in all.values)
-        if (key(s.name) == asked) s.sessionId,
+        if (peerNameKey(s.name) == asked) s.sessionId,
     ];
     if (same.isEmpty) return no(BringState.missing);
     return no(
@@ -251,6 +255,7 @@ enum BringState {
       if (s.sessionId == prefer) s,
   ];
   if (picked.isEmpty) {
+    if (unclear && named.length > 1) return no(BringState.several);
     final live = [
       for (final s in free)
         if (s.live) s,
@@ -279,6 +284,7 @@ enum BringState {
   Map<String, String> real = const {},
   Set<String> archived = const {},
   String? tab,
+  Set<String> taken = const {},
 }) {
   String full(String path) =>
       real[path] ??
@@ -297,7 +303,7 @@ enum BringState {
   final project =
       same.where((p) => p.id == from).firstOrNull ?? same.firstOrNull;
   if (project == null) {
-    final plan = planImport(ws, [session]);
+    final plan = planImport(ws, [session], taken: taken);
     final step = plan.steps.single;
     var made = plan.draft.project(step.project)!;
     final id = tab ?? step.tab;
@@ -317,7 +323,7 @@ enum BringState {
     );
   }
   final agent = AgentTab(
-    id: tab ?? newAgentTabId(ws, project, session.title),
+    id: tab ?? newAgentTabId(ws, project, session.title, taken: taken),
     name: session.title,
     session: session.sessionId,
   );
@@ -343,6 +349,9 @@ class BringCheck {
     this.restores = false,
     this.elsewhere = false,
     this.held,
+    this.heldState = '',
+    this.taken = const {},
+    this.renamed = false,
   });
 
   final BringState state;
@@ -365,8 +374,16 @@ class BringCheck {
   /// It does not go into the project it is asked from.
   final bool elsewhere;
 
-  /// The agent no workspace lists that holds it already.
+  /// The agent no workspace lists that holds it already, or sleeps on it
+  /// while it runs elsewhere and is taken over into; and what it does.
   final ({String ws, String tab})? held;
+  final String heldState;
+
+  /// Ids of that workspace's agents the host still keeps, for other sessions.
+  final Set<String> taken;
+
+  /// The session goes by another name than the one asked for.
+  final bool renamed;
 
   bool get ready =>
       state == BringState.ready || state == BringState.unlisted;
@@ -375,8 +392,8 @@ class BringCheck {
   bool get stops => state == BringState.ready && session!.live;
 
   /// The person is asked before anything is done: where it runs, or goes
-  /// somewhere other than where it was asked from.
-  bool get asks => stops || elsewhere || restores;
+  /// somewhere other than where it was asked from, or is called otherwise.
+  bool get asks => stops || elsewhere || restores || renamed;
 
   /// Whether more is at stake now than when [asked] was put to the person.
   bool moreThan(BringCheck asked) {
@@ -389,7 +406,9 @@ class BringCheck {
         project != asked.project ||
         workspace != asked.workspace ||
         addsProject != asked.addsProject ||
-        restores != asked.restores;
+        restores != asked.restores ||
+        held != asked.held ||
+        renamed && !asked.renamed;
   }
 
   /// Why it cannot be brought in, in one line; empty where nothing need be
@@ -404,7 +423,9 @@ class BringCheck {
       'Wren cannot tell which session this is. Pick it in Import Claude '
           'sessions.',
     BringState.missing => 'Claude Code lists no session of this name here.',
-    BringState.orphan => 'Wren holds it for a workspace that is gone.',
+    BringState.orphan =>
+      'Wren holds it for a workspace that is gone. Pick it in Import Claude '
+          'sessions.',
     BringState.oldHelper =>
       'The Wren helper on this host is older. Reconnect to update it first.',
   };

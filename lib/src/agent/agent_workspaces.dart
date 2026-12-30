@@ -169,13 +169,17 @@ class AgentWorkspaces extends ChangeNotifier {
   /// left to the change that follows, since a view told before it would start
   /// an agent that is being removed. A read that fails is left to the change
   /// to say.
-  Future<void> _reread() async {
+  /// False where it could not be read.
+  Future<bool> _reread() async {
     try {
       final read = await cli.workspaces();
       _workspaces = read.workspaces;
       _prefs = read.prefs;
       _fixSelection();
-    } catch (_) {}
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> refreshStates() async {
@@ -481,7 +485,7 @@ class AgentWorkspaces extends ChangeNotifier {
     const movedOn = ImportOutcome(
       error: 'The workspace was changed from another device. Nothing was imported; try again.',
     );
-    await _reread();
+    final read = await _reread();
     final existing = wsId == null
         ? null
         : _workspaces.where((w) => w.id == wsId).firstOrNull;
@@ -501,13 +505,31 @@ class AgentWorkspaces extends ChangeNotifier {
           ),
           name: newName.trim(),
         );
-    final plan = planImport(base, picks);
+    var agents = const <AgentInfo>[];
+    try {
+      agents = await cli.agents();
+    } catch (_) {
+      // The host says at the adopt what it will not do.
+    }
+    // Of a workspace that is gone: theirs is the claude that makes the session
+    // look live, and `import adopt` stops them for this one.
+    final ids = {for (final w in _workspaces) w.id};
+    final orphaned = {
+      if (read)
+        for (final a in agents)
+          if (a.state != 'exited' && !ids.contains(a.ws)) ?a.session,
+    };
+    final plan = planImport(
+      base,
+      picks,
+      taken: _held(agents, base.id, {for (final s in picks) s.sessionId}),
+    );
     final failures = <ImportFailure>[];
     final started = <ImportStep>[];
     final kept = <ImportStep>[];
     for (final step in plan.steps) {
       final s = step.session;
-      if (s.live) {
+      if (s.live && !orphaned.contains(s.sessionId)) {
         // Running elsewhere: a tab, nothing started, nothing stopped.
         kept.add(step);
         continue;
@@ -521,7 +543,15 @@ class AgentWorkspaces extends ChangeNotifier {
         );
         started.add(step);
       } catch (e) {
-        failures.add(ImportFailure(s.title, '$e'));
+        // The orphan is gone and the session runs elsewhere too: kept, as any
+        // running one.
+        if (s.live &&
+            e is AgentCliException &&
+            e.code == AgentCliException.sessionLive) {
+          kept.add(step);
+        } else {
+          failures.add(ImportFailure(s.title, '$e'));
+        }
       }
     }
     final ok = {
@@ -618,12 +648,13 @@ class AgentWorkspaces extends ChangeNotifier {
     // or, where the takeover was never written down, in none.
     final wren = {...listed};
     final unlisted = <String, AgentInfo>{};
-    for (final a in await cli.agents()) {
+    final agents = await cli.agents();
+    for (final a in agents) {
       final session = a.session;
       if (a.state == 'exited' || session == null) continue;
       if (listed.contains(session) || tabs.contains('${a.ws}/${a.tab}')) {
         wren.add(session);
-      } else {
+      } else if (unlisted[session]?.state != 'running') {
         unlisted[session] = a;
       }
     }
@@ -634,19 +665,29 @@ class AgentWorkspaces extends ChangeNotifier {
       proven: {...list.peer, ?before},
       wren: wren,
       prefer: before,
+      unclear: list.peerCopies,
     );
     final session = found.session;
-    final held = unlisted[session?.sessionId];
-    // The agent's own claude is listed as a terminal would be: no matter.
-    if (session == null || found.state != BringState.ready && held == null) {
+    var held = unlisted[session?.sessionId];
+    // A running agent's own claude is listed as a terminal would be: no
+    // matter. One that sleeps has none, so what runs the session is somebody
+    // else's, and is asked about or refused as for any.
+    final asleep = held?.state == 'sleeping' && (session?.live ?? false);
+    if (session == null ||
+        found.state != BringState.ready && (held == null || asleep)) {
       return BringCheck(found.state, session: session);
     }
-    final into = held == null
+    final heldIn = held?.ws;
+    var into = held == null
         ? ws
-        : _workspaces.where((w) => w.id == held.ws).firstOrNull;
+        : _workspaces.where((w) => w.id == heldIn).firstOrNull;
     if (into == null) {
-      return BringCheck(BringState.orphan, session: session);
+      if (!asleep) return BringCheck(BringState.orphan, session: session);
+      // The host stops an agent of a gone workspace for the one asked for.
+      held = null;
+      into = ws;
     }
+    final taken = _held(agents, into.id, {session.sessionId});
     final archived = _prefs.archived[into.id] ?? const <String>{};
     final plan = planBring(
       into,
@@ -656,9 +697,10 @@ class AgentWorkspaces extends ChangeNotifier {
       real: list.real,
       archived: archived,
       tab: held?.tab,
+      taken: taken,
     );
     return BringCheck(
-      held == null ? BringState.ready : BringState.unlisted,
+      held == null || asleep ? BringState.ready : BringState.unlisted,
       session: session,
       home: list.home,
       real: list.real,
@@ -668,8 +710,23 @@ class AgentWorkspaces extends ChangeNotifier {
       restores: archived.contains(plan.project.id),
       elsewhere: into.id != wsId || plan.project.id != from,
       held: held == null ? null : (ws: held.ws, tab: held.tab),
+      heldState: held?.state ?? '',
+      taken: taken,
+      renamed: peerNameKey(session.title) != peerNameKey(name),
     );
   }
+
+  /// The tab ids of [wsId] whose agents the host keeps for a session that is
+  /// none of [sessions].
+  Set<String> _held(
+    List<AgentInfo> agents,
+    String wsId,
+    Set<String> sessions,
+  ) => {
+    for (final a in agents)
+      if (a.ws == wsId && a.state != 'exited' && !sessions.contains(a.session))
+        a.tab,
+  };
 
   /// Makes the session of [check] an agent of Wren, stopping it where it runs
   /// with [stop], a turn and all with [force], and picks it. The workspace is
@@ -713,11 +770,12 @@ class AgentWorkspaces extends ChangeNotifier {
       real: check.real,
       archived: _prefs.archived[into] ?? const {},
       tab: tab,
+      taken: check.taken,
     );
     final tab = check.held?.tab ?? plan(target, null).tab;
     // Whether the agent is one this call made, and so may stop again.
     var made = false;
-    if (check.held == null) {
+    if (check.state != BringState.unlisted) {
       if (stop) _takenOver[key] = session.sessionId;
       try {
         final said = await cli.importAdopt(
@@ -757,11 +815,15 @@ class AgentWorkspaces extends ChangeNotifier {
       _takenOver.remove(key);
       // The writes that lost the race said so; this one did not.
       notice = null;
-      // Running for sure only where it was taken over just now.
       return await _brought(
         listed.ws,
         listed.tab,
-        started: check.held == null,
+        // Where an agent was there already, the host says what it does.
+        state: check.state == BringState.unlisted
+            ? check.heldState
+            : check.held == null
+            ? 'running'
+            : null,
       );
     } catch (_) {
       // Nothing lists it: an agent made here is let go again.
@@ -784,7 +846,7 @@ class AgentWorkspaces extends ChangeNotifier {
   Future<({String ws, String tab})> _brought(
     String wsId,
     String tabId, {
-    bool started = false,
+    String? state,
   }) async {
     final project = _workspaces
         .firstWhere((w) => w.id == wsId)
@@ -798,10 +860,16 @@ class AgentWorkspaces extends ChangeNotifier {
             'see the agent.';
       }
     }
+    // Before it is picked: an agent with no state yet would have its own
+    // claude taken for a session that runs elsewhere.
+    if (state != null) {
+      _states = {..._states, '$wsId/$tabId': state};
+    } else {
+      await _readStates();
+    }
     _selected = wsId;
     _selectedProject = project.id;
     _selectedTab = tabId;
-    if (started) _states = {..._states, '$wsId/$tabId': 'running'};
     _changed();
     return (ws: wsId, tab: tabId);
   }
@@ -810,8 +878,9 @@ class AgentWorkspaces extends ChangeNotifier {
   /// came to list it.
   Future<void> _letGo(String wsId, String tabId, String session) async {
     try {
-      await _reread();
-      if (_listing(session) != null) return;
+      // Where the list cannot be read it may well be listed, the answer of
+      // the write lost: nothing is stopped.
+      if (!await _reread() || _listing(session) != null) return;
       final holds = (await cli.agents()).any(
         (a) => a.ws == wsId && a.tab == tabId && a.session == session,
       );

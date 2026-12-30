@@ -47,17 +47,19 @@ class FakeAgentHost {
   List<String>? provenPeers;
   Map<String, String> realPaths = {};
 
-  /// The row of [importGroups] that is [session].
-  Map<String, dynamic>? importRow(String session) {
-    for (final g in importGroups) {
-      for (final r in g['sessions'] as List) {
-        if ((r as Map)['sessionId'] == session) {
-          return r as Map<String, dynamic>;
-        }
-      }
-    }
-    return null;
-  }
+  /// Every row of [importGroups] that is [session]: claude can list one
+  /// twice.
+  List<Map<String, dynamic>> importRows(String session) => [
+    for (final g in importGroups)
+      for (final r in g['sessions'] as List)
+        if ((r as Map)['sessionId'] == session) r as Map<String, dynamic>,
+  ];
+
+  /// What `import list` says of copies among the proven, and whether a `ws
+  /// put` is applied with its answer lost, every `ws list` after it failing.
+  bool peerCopies = false;
+  bool losePutAnswer = false;
+  bool failLists = false;
 
   /// What `import status` answers by Claude session (a missing one is not
   /// found), and what `transcript` prints: the lines of a transcript.
@@ -168,6 +170,10 @@ class FakeAgentHost {
             '$id/${(t as Map)['id']}',
       };
       grants.removeWhere((k, _) => k.startsWith('$id/') && !kept.contains(k));
+      if (losePutAnswer) {
+        failLists = true;
+        return '';
+      }
       return jsonEncode(doc);
     }
     final listGrants = RegExp(r"db grants --ws '([^']+)'$").firstMatch(command);
@@ -219,6 +225,7 @@ class FakeAgentHost {
         'groups': importGroups,
         'home': home,
         'real': realPaths,
+        'peerCopies': peerCopies,
         if (peer != null)
           'peer':
               provenPeers ??
@@ -250,22 +257,52 @@ class FakeAgentHost {
     if (adopt != null) {
       beforeAdopt?.call();
       beforeAdopt = null;
-      // A listed session is treated as the real helper treats it.
-      final row = importRow(adopt.group(1)!);
-      if (row != null && row['live'] == true) {
-        final busy = row['busy'] == true;
-        if (!command.contains(' --stop') ||
-            busy && !command.contains(' --force')) {
-          return jsonEncode({'error': 'session is alive', 'live': true});
+      // An agent of a workspace that is gone is stopped for this one, unless
+      // it works; its own claude was what had the session listed as running in
+      // a terminal.
+      for (final e in agentSessions.entries.toList()) {
+        if (e.value != adopt.group(1) ||
+            e.key == '${adopt.group(2)}/${adopt.group(3)}' ||
+            files.containsKey(e.key.split('/').first)) {
+          continue;
         }
-        row['live'] = false;
-        row['busy'] = false;
+        if (busy.contains(e.key)) {
+          return jsonEncode({
+            'error':
+                'Wren still runs it for a workspace that is gone, in the '
+                'middle of a turn.',
+            'code': 'agent_busy',
+          });
+        }
+        states.remove(e.key);
+        agentSessions.remove(e.key);
+        for (final r in importRows(e.value)) {
+          if (r['id'] == '') r['live'] = false;
+        }
+      }
+      // A listed session is treated as the real helper treats it: live where
+      // any of its rows is.
+      final rows = importRows(adopt.group(1)!);
+      if (rows.any((r) => r['live'] == true)) {
+        final working = rows.any((r) => r['busy'] == true);
+        if (!command.contains(' --stop') ||
+            working && !command.contains(' --force')) {
+          return jsonEncode({
+            'error': 'session is alive',
+            'code': 'session_live',
+            'live': true,
+          });
+        }
+        for (final r in rows) {
+          r['live'] = false;
+          r['busy'] = false;
+        }
       }
       if (failAdoptStart case final why?) {
         failAdoptStart = null;
         return jsonEncode({'error': why});
       }
-      if (row != null) {
+      if (rows.isNotEmpty) {
         agentSessions.putIfAbsent(
           '${adopt.group(2)}/${adopt.group(3)}',
           () => adopt.group(1)!,
@@ -291,6 +328,7 @@ class FakeAgentHost {
       });
     }
     if (command.endsWith('ws list')) {
+      if (failLists) return '';
       return jsonEncode({'workspaces': files.values.toList(), 'prefs': prefs});
     }
     final pref = RegExp(r"ws pref '([^']+)' (\w+) '([^']+)'$")

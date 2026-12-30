@@ -340,19 +340,29 @@ func cmdStop(args []string) int {
 	if *reload {
 		stopForReload(dir)
 	}
-	killed, err := stopDaemon(dir)
+	end := endAgent
+	if *reload {
+		end = stopDaemon // what runs beside it stays for the next relay
+	}
+	killed, err := end(dir)
 	if err != nil {
 		return fail(1, "stop: %v", err)
-	}
-	if !*reload {
-		os.Remove(filepath.Join(dir, restoreFile))
-		stopAgentJobs(dir)
 	}
 	r := map[string]any{"stopped": true, "was_alive": true}
 	if killed {
 		r["killed"] = true
 	}
 	return printJSON(r)
+}
+
+// endAgent stops the agent's relay for good, with what it kept and ran.
+func endAgent(dir string) (killed bool, err error) {
+	if killed, err = stopDaemon(dir); err != nil {
+		return killed, err
+	}
+	os.Remove(filepath.Join(dir, restoreFile))
+	stopAgentJobs(dir)
+	return killed, nil
 }
 
 // stopDaemon asks the daemon to stop (it closes claude's stdin, then TERMs,
