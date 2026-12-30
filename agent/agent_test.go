@@ -751,6 +751,17 @@ func TestSessionMismatchUpdatesMeta(t *testing.T) {
 	}
 }
 
+// lastLogged is the seq of the newest event of the log among evs: what follows
+// `live` has none.
+func lastLogged(evs []env) uint64 {
+	for i := len(evs) - 1; i >= 0; i-- {
+		if evs[i].Seq != 0 {
+			return evs[i].Seq
+		}
+	}
+	return 0
+}
+
 func TestLogRotationWindowAndGap(t *testing.T) {
 	r := newRig(t, "JEANSH_AGENT_LOG_MAX=1000000")
 	r.start("w", "t")
@@ -794,8 +805,7 @@ func TestLogRotationWindowAndGap(t *testing.T) {
 		prev = e.Seq
 	}
 	// a client that is within the window gets no gap
-	snap := b.snapshot()
-	near := snap[len(snap)-2].Seq
+	near := lastLogged(b.snapshot())
 	c := r.attach("C", "--from", strconv.FormatUint(near, 10))
 	c.mustWait("live", isType("relay:live"))
 	for _, e := range c.snapshot() {
@@ -804,8 +814,7 @@ func TestLogRotationWindowAndGap(t *testing.T) {
 		}
 	}
 	// the numbering survives a restart of the relay
-	last := b.snapshot()
-	lastSeq := last[len(last)-1].Seq
+	lastSeq := lastLogged(b.snapshot())
 	a.close()
 	b.close()
 	c.close()

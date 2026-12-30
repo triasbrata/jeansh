@@ -102,6 +102,49 @@ void main() {
     expect(_showAll, findsNothing);
   });
 
+  // Read as Markdown, the first of these takes many seconds: the parser reads
+  // a run of letters again from each of them.
+  for (final (what, text) in [
+    ('letters', 'a' * 20000),
+    ('minified JSON', '[${'{"id":1},' * 2000}{}]'),
+    ('base64 after a line of prose', 'The key:\n${'QUJD+REVG/' * 2000}'),
+  ]) {
+    testWidgets('a run of $what with no space is plain text, drawn at once', (
+      tester,
+    ) async {
+      final watch = Stopwatch()..start();
+      await _show(tester, ChatSaid(text, mine: false));
+      expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
+      expect(find.byType(MarkdownBody), findsNothing);
+      expect(_showAll, findsOneWidget);
+    });
+  }
+
+  for (final (what, text) in [
+    ('the limit’s length', 'see\t${'a' * markdownRunLimit}\r\nand on'),
+    ('words', 'one two\n' * 1000),
+    ('a code block', 'Run:\n```sh\n${'a' * 3000}\n```\ndone'),
+    ('a code block still open', '~~~~\n```\n${'a' * 3000}'),
+  ]) {
+    testWidgets('a run of $what is still Markdown', (tester) async {
+      await _show(tester, ChatSaid(text, mine: false));
+      expect(find.byType(MarkdownBody), findsOneWidget);
+      expect(_showAll, findsNothing);
+    });
+  }
+
+  test('a long run after a code block, or after a line that only looks like '
+      'a fence, is found', () {
+    final run = 'a' * (markdownRunLimit + 1);
+    expect(drawnPlain(run), isTrue);
+    expect(drawnPlain('```\ncode\n```\n$run'), isTrue);
+    // A backtick in the info makes it no fence, and a shorter or another mark
+    // does not close one.
+    expect(drawnPlain('``` a`b\n$run'), isTrue);
+    expect(drawnPlain('````\n```\n~~~~\n$run'), isFalse);
+    expect(drawnPlain('````\n````\n$run'), isTrue);
+  });
+
   for (final (what, text) in [
     ('its lines', _long(markdownLimit)),
     // A blank line at a cut, and a line longer than a piece.
@@ -130,8 +173,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.textContaining('the very end'));
       await tester.pump();
-      await tester.tap(
-        find.textContaining('the very end'),
+      // At its top: the last piece can be taller than the view.
+      await tester.tapAt(
+        tester.getTopLeft(find.textContaining('the very end')) +
+            const Offset(4, 4),
         kind: PointerDeviceKind.mouse,
       );
       await tester.pump(const Duration(milliseconds: 500));

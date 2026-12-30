@@ -27,6 +27,7 @@ import '../../agent/agent_processes.dart';
 import '../../agent/workspace.dart';
 import '../../chat/claude_chat.dart';
 import '../../files/file_browser.dart';
+import '../../files/transfers.dart';
 import '../../platform.dart';
 import '../../session/session_manager.dart';
 import '../../windows/windows.dart' show WindowKey;
@@ -41,7 +42,7 @@ import '../composer_chips.dart';
 import '../dictation_ui.dart';
 import '../markdown_input.dart';
 import '../own_keys.dart';
-import '../chat_page.dart' show drawAgentEntry, markdownLimit;
+import '../chat_page.dart' show drawAgentEntry, drawnPlain;
 import '../../db/ai/ade_databases.dart';
 import 'ade_db_card.dart';
 import '../copy_on_select.dart';
@@ -2157,13 +2158,6 @@ class _AgentTabViewState extends State<AgentTabView> {
       if (!ok) _gate.fail();
       if (!ok || !mounted) return;
     }
-    final safe = uploadFileName(name);
-    final stamp = (DateTime.now().millisecondsSinceEpoch ~/ 1000).toRadixString(
-      36,
-    );
-    final folder = uploadFolder(t.project.path);
-    final remote = '$folder/$stamp-$safe';
-    final relative = '.jeansh/uploads/$stamp-$safe';
     final item = ComposerAttachment.file(
       name: name,
       size: size,
@@ -2172,35 +2166,106 @@ class _AgentTabViewState extends State<AgentTabView> {
     );
     setState(() => _attached.add(item));
     _attachTick.poke();
+    await _sendUp(item, files);
+  }
+
+  /// [item]'s file to the project's uploads, as a transfer: in the Transfers
+  /// tab and the window's bar, and cancelled from either or from its ✕. One
+  /// that fails stays on its chip, with Try again.
+  Future<void> _sendUp(ComposerAttachment item, FileBrowser files) async {
+    final t = widget.tabContext;
+    final name = item.name;
+    final safe = uploadFileName(name);
+    final stamp = (DateTime.now().millisecondsSinceEpoch ~/ 1000).toRadixString(
+      36,
+    );
+    final folder = uploadFolder(t.project.path);
+    final remote = '$folder/$stamp-$safe';
+    final relative = '.jeansh/uploads/$stamp-$safe';
     try {
-      for (final dir in [
-        folder.substring(0, folder.length - '/uploads'.length),
-        folder,
-      ]) {
-        try {
-          await files.makeDirectory(dir);
-        } on FileBrowserException {
-          // It is there already, or the upload says what is wrong.
-        }
-      }
-      await files.upload(file.path, remote);
-      await _excludeUploads();
-      // Taken out while it went up: not named in the text.
+      await transfers.run(
+        name: name,
+        host: t.session.host.displayName,
+        direction: TransferDirection.upload,
+        work: (transfer) async {
+          item.transfer = transfer;
+          _attachTick.poke();
+          for (final dir in [
+            folder.substring(0, folder.length - '/uploads'.length),
+            folder,
+          ]) {
+            try {
+              await files.makeDirectory(dir);
+            } on FileBrowserException {
+              // It is there already, or the upload says what is wrong.
+            }
+          }
+          if (transfer.cancelling) throw FileBrowserException.cancelled;
+          await files.upload(
+            item.localPath!,
+            remote,
+            onProgress: transfer.report,
+            cancel: transfer.cancelled,
+          );
+        },
+      );
+    } on Object catch (error) {
+      // Taken out: nothing left to say it on. Its ✕ has answered for a send
+      // that waited then, and one pressed since goes without it.
       if (!mounted || !_attached.contains(item)) return;
-      setState(() {
-        item.uploading = false;
-        item.mention = '@$relative';
-        item.remotePath = relative;
-      });
-      _attachTick.poke();
-      _insertAtCaret('@$relative ');
-    } on FileBrowserException catch (error) {
-      if (mounted) {
+      final cancelled =
+          error is FileBrowserException &&
+          error.fault == FileBrowserFault.cancelled;
+      // A send waiting for it does not go without it.
+      final held = _gate.fail();
+      if (cancelled) {
         setState(() => _attached.remove(item));
         _attachTick.poke();
-        _refuse('$name was not uploaded: ${error.message}', name: name);
+        // Cancelled from the bar or the Transfers page, not at the box.
+        if (held) {
+          showToast(
+            context,
+            'Not sent: the upload of $name was cancelled.',
+            type: TuiToastType.warning,
+          );
+        }
+        return;
       }
+      final why = error is FileBrowserException ? error.message : '$error';
+      setState(() {
+        item.uploading = false;
+        item.error = why;
+      });
+      _attachTick.poke();
+      showToast(
+        context,
+        '$name was not uploaded: $why',
+        type: TuiToastType.warning,
+        duration: const Duration(seconds: 5),
+      );
+      return;
     }
+    await _excludeUploads();
+    // Taken out while it went up: not named in the text.
+    if (!mounted || !_attached.contains(item)) return;
+    setState(() {
+      item.uploading = false;
+      item.mention = '@$relative';
+      item.remotePath = relative;
+    });
+    _attachTick.poke();
+    _insertAtCaret('@$relative ');
+  }
+
+  void _retry(ComposerAttachment item) {
+    final files = widget.tabContext.files;
+    if (files == null) return;
+    setState(() {
+      item.error = null;
+      item.uploading = true;
+    });
+    _attachTick.poke();
+    unawaited(_gate.hold(() => _sendUp(item, files)));
   }
 
   /// The first upload into a repository puts `.jeansh/` in its own
@@ -2235,6 +2300,13 @@ class _AgentTabViewState extends State<AgentTabView> {
   }
 
   void _removeAttachment(ComposerAttachment item) {
+    // On its way up: stopped, and no part of it left on the host.
+    if (item.uploading) {
+      if (item.transfer case final transfer?) {
+        _gate.fail();
+        transfers.cancel(transfer);
+      }
+    }
     setState(() => _attached.remove(item));
     _attachTick.poke();
     if (item.isPicture) {
@@ -2385,8 +2457,12 @@ class _AgentTabViewState extends State<AgentTabView> {
         failed: a.error != null,
         thumb: a.image?.bytes,
         uploading: a.uploading,
+        transfer: a.transfer,
         onOpen: () => _previewAttachment(a),
         onRemove: () => _removeAttachment(a),
+        onRetry: a.error != null && a.localPath != null
+            ? () => _retry(a)
+            : null,
       ),
   ];
 
@@ -2454,7 +2530,7 @@ class _AgentTabViewState extends State<AgentTabView> {
       : (selected, near) {
           // A longer one is drawn as written, and reading it as Markdown to
           // find the words could freeze the app.
-          final quoted = e.text.length > markdownLimit
+          final quoted = drawnPlain(e.text)
               ? null
               : quoteOf(e.text, selected, near: near);
           final text = withQuote(
@@ -2469,14 +2545,18 @@ class _AgentTabViewState extends State<AgentTabView> {
         };
 
   /// What Claude says, with the file paths in it made links to open.
-  ChatEntry _linked(ChatEntry e) =>
-      e is ChatSaid &&
-          !e.mine &&
-          // A longer one is plain text, where a link would read as its source.
-          e.text.length <= markdownLimit &&
-          widget.tabContext.onOpenPath != null
-      ? ChatSaid(linkifyPaths(e.text), mine: false)
-      : e;
+  ChatEntry _linked(ChatEntry e) {
+    // In plain text a link would read as its source.
+    if (e is! ChatSaid ||
+        e.mine ||
+        widget.tabContext.onOpenPath == null ||
+        drawnPlain(e.text)) {
+      return e;
+    }
+    // The links make the text longer, and can take it past a limit.
+    final linked = linkifyPaths(e.text);
+    return drawnPlain(linked) ? e : ChatSaid(linked, mine: false);
+  }
 
   /// [child] with the day's divider above it when [day] is set, and a message's
   /// time under it: at the right for the user's, at the left for Claude's.

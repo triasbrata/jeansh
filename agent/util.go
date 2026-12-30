@@ -194,6 +194,7 @@ type meta struct {
 	Model     string `json:"model,omitempty"`
 	PermMode  string `json:"permission_mode,omitempty"`
 	Effort    string `json:"effort,omitempty"`
+	Ultracode bool   `json:"ultracode,omitempty"`
 	Started   string `json:"started"`
 	// The jeansh-agent the relay runs; none from a relay older than reloads.
 	HelperVersion string `json:"helper_version,omitempty"`
