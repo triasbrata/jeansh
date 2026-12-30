@@ -19,6 +19,7 @@ import '../../chat/slash_commands.dart';
 import '../../files/file_browser.dart';
 import '../../files/transfers.dart';
 import '../../session/duplicate_command.dart' show hasControl;
+import '../../session/terminal_session.dart' show SshSessionException;
 import '../composer_chips.dart'
     show
         ComposerInfo,
@@ -161,7 +162,7 @@ Future<LauncherChoice?> showAgentLauncher(
   Future<List<SlashCommand>> Function(String cwd)? loadCommands,
   Future<ProjectFiles> Function(String cwd)? loadFiles,
   Future<bool> Function(String word, String folder)? isCommand,
-  FileBrowser? files,
+  FileBrowser? Function()? files,
   Future<String> Function(String command)? run,
   @visibleForTesting
   Future<({String path, String name})?> Function()? clipboardPicture,
@@ -211,7 +212,7 @@ Future<LauncherChoice?> showHostLauncher(
   String machine = '',
   String host = '',
   (String ws, String tab)? current,
-  FileBrowser? files,
+  FileBrowser? Function()? files,
 }) async {
   final used = [for (final r in await recent.load()) '${r.ws}/${r.tab}'];
   int rank(LauncherAgent a) {
@@ -316,7 +317,8 @@ class AgentLauncher extends StatefulWidget {
     this.clipboardPicture,
   });
 
-  final FileBrowser? files;
+  /// The host's files as they are when asked: a reconnect makes them anew.
+  final FileBrowser? Function()? files;
   final Future<String> Function(String command)? run;
 
   /// Where a paste looks for a picture; the system's clipboard where null.
@@ -443,7 +445,14 @@ class _AgentLauncherState extends State<AgentLauncher>
   @override
   TextEditingController get attachText => _text;
   @override
-  FileBrowser? get attachFiles => widget.files;
+  FileBrowser? get attachFiles {
+    try {
+      return widget.files?.call();
+    } on SshSessionException {
+      return null; // Still connecting.
+    }
+  }
+
   @override
   Future<String> Function(String command)? get attachRun => widget.run;
   @override
@@ -1098,11 +1107,28 @@ class _AgentLauncherState extends State<AgentLauncher>
     Navigator.pop(context, c);
   }
 
+  /// Answers with [choice] and closes the panel, with whatever is open over
+  /// it: a send that waited must not pop a menu or a picture instead. Nothing
+  /// where the panel is closing already.
+  void _close([LauncherChoice? choice]) {
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isActive) return;
+    Navigator.of(context)
+      ..popUntil((r) => r == route)
+      ..pop(choice);
+  }
+
+  /// The answer to "Drop the attachments?" while it is asked.
+  Future<bool>? _dropAsk;
+
+  /// Something is attached, or on its way in.
+  bool get _holds => attached.isNotEmpty || attachGate.busy;
+
   /// Escape on the list, or a tap outside it: closes, but asks before what is
   /// attached is dropped with it.
   Future<void> _leave() async {
-    if (attached.isEmpty) return Navigator.pop(context);
-    final drop = await showTuiConfirmDialog(
+    if (!_holds) return Navigator.pop(context);
+    final ask = _dropAsk = showTuiConfirmDialog(
       context,
       title: 'Drop the attachments?',
       message:
@@ -1110,7 +1136,9 @@ class _AgentLauncherState extends State<AgentLauncher>
       confirmLabel: 'Drop',
       cancelDefault: true,
     );
-    if (drop && mounted) Navigator.pop(context);
+    final drop = await ask;
+    _dropAsk = null;
+    if (drop && mounted) _close();
   }
 
   /// Nothing to switch to or import for what is written, and the search has
@@ -1166,11 +1194,31 @@ class _AgentLauncherState extends State<AgentLauncher>
         : 0;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _focus.requestFocus();
+      // Not from a menu or a picture open over the panel: once that closes.
+      if (_covered) {
+        _owesFocus = true;
+      } else {
+        _focus.requestFocus();
+      }
       _text.selection = TextSelection.collapsed(
         offset: (_text.text.length - after).clamp(0, _text.text.length),
       );
     });
+  }
+
+  /// Something is open over the panel.
+  bool get _covered => !(ModalRoute.isCurrentOf(context) ?? true);
+
+  /// The box on show was to take the focus while the panel was covered.
+  bool _owesFocus = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_owesFocus && !_covered) {
+      _owesFocus = false;
+      _refocus(keepCaret: true);
+    }
   }
 
   /// A word is being composed (an IME): Enter finishes it, and is not ours.
@@ -1189,11 +1237,7 @@ class _AgentLauncherState extends State<AgentLauncher>
     if (_dictation.busy) return;
     // What is still being read or uploaded goes in this message too.
     if (attachGate.busy) {
-      unawaited(
-        attachGate.sendAfter(() {
-          if (mounted) _send();
-        }),
-      );
+      unawaited(attachGate.sendAfter(() => unawaited(_sendOnceAnswered())));
       return;
     }
     if (attached.any((a) => a.error != null)) {
@@ -1216,8 +1260,7 @@ class _AgentLauncherState extends State<AgentLauncher>
       );
       return;
     }
-    Navigator.pop(
-      context,
+    _close(
       LaunchNew(
         projectId: _projectId,
         text: _typed,
@@ -1231,6 +1274,13 @@ class _AgentLauncherState extends State<AgentLauncher>
         images: images,
       ),
     );
+  }
+
+  /// A send that waited: with "Drop the attachments?" open it goes only once
+  /// that is answered by keeping them.
+  Future<void> _sendOnceAnswered() async {
+    if (await _dropAsk ?? false) return;
+    if (mounted) _send();
   }
 
   AgentProject get _chosen =>
@@ -1375,7 +1425,7 @@ class _AgentLauncherState extends State<AgentLauncher>
     // Back, and a tap outside, leave the composer before they close the panel.
     final guarded = attachDropTarget(
       PopScope(
-        canPop: !_writing && attached.isEmpty,
+        canPop: !_writing && !_holds,
         onPopInvokedWithResult: (popped, _) {
           if (popped) return;
           _writing ? _back() : unawaited(_leave());
@@ -1681,7 +1731,7 @@ class _AgentLauncherState extends State<AgentLauncher>
                                     _listeningHint ?? 'Message the new agent…',
                                 controller: _text,
                                 focusNode: _focus,
-                                autofocus: true,
+                                autofocus: !_covered,
                                 minLines: 2,
                                 maxLines: 8,
                                 // A phone's Return is a new line.

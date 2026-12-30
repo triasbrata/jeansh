@@ -62,7 +62,8 @@ Future<AgentFocus?> launchFromShell(
     project:
         home.projects.where((p) => p.id == project).firstOrNull ?? home.project,
     openers: true,
-    files: link.browser,
+    // Asked each time: a reconnect is another link, with files of its own.
+    files: () => home.linkTo(host.id)?.browser,
     machine: host.displayName,
     current: current,
   );
