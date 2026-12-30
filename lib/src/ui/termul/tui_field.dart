@@ -129,10 +129,7 @@ class TuiField extends StatelessWidget {
                 // One line of the text in the box's height.
                 vertical: (height - 14 * 1.4) / 2,
               ),
-              border: TermulInputs.field(
-                p,
-                phone ? TermulInputs.phoneRadius : TermulInputs.radius,
-              ),
+              border: TermulInputs.field(p, TermulInputs.fieldRadius(context)),
               hintText: hint,
               hintStyle: TermulInputs.text(p).copyWith(color: p.dim),
               helperText: helper,
