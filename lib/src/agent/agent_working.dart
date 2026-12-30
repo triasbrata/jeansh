@@ -41,13 +41,28 @@ List<SessionFile> sessionFiles(List<ChatEntry> entries, {String root = '/'}) {
   return out;
 }
 
-/// One sub-agent of the conversation, as a row.
+/// The type of a sub-agent, as `Explore`.
+String subAgentType(SubAgentRun? run, BackgroundTask? task) {
+  if (run != null) return run.type;
+  final type = task?.subagentType;
+  return type != null && type.isNotEmpty ? type : 'agent';
+}
+
+/// A sub-agent's name on screen: what it was asked to do, else its type.
+String subAgentName(SubAgentRun? run, BackgroundTask? task) {
+  final asked = (run?.description ?? task?.name ?? '')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  return asked.isEmpty ? subAgentType(run, task) : asked;
+}
+
+/// One running sub-agent of the conversation, as a row.
 class PanelSubAgent {
   const PanelSubAgent({
     required this.id,
     required this.name,
-    required this.state,
     required this.line,
+    this.type,
     this.taskId,
     this.foreground = false,
     this.stopping = false,
@@ -62,14 +77,18 @@ class PanelSubAgent {
   /// A stop was asked for and Claude has not yet said it ended.
   final bool stopping;
 
+  bool get canStop => taskId != null && !stopping;
+
   /// The Agent call that started it, else its task's id.
   final String id;
 
-  /// Its type, as `Explore`.
+  /// What it was asked to do, else its type.
   final String name;
-  final SubAgentState state;
 
-  /// The last thing it said or did.
+  /// Its type, where [name] is not that already.
+  final String? type;
+
+  /// What it does now.
   final String line;
 }
 
@@ -80,50 +99,90 @@ String _lastLine(String text) {
   return '';
 }
 
-String _lineOf(SubAgentRun? run, BackgroundTask? task) {
-  for (final e in (run?.entries ?? const <ChatEntry>[]).reversed) {
-    if (e is ChatSaid && !e.mine) return _lastLine(e.text);
-    if (e is ChatToolRun) return '${e.title} ${e.summary}'.trim();
+/// A tool call of a sub-agent's in plain words, without the tool's name; null
+/// for a tool of Claude's own that says nothing of the work.
+String? _step(String tool, Map<String, dynamic> input) {
+  String? text(String key) {
+    final value = input[key];
+    if (value is! String) return null;
+    final clean = BackgroundTask.text(
+      value.replaceAll(RegExp(r'\s+'), ' '),
+      200,
+    );
+    return clean.isEmpty ? null : clean;
   }
-  return task?.description ?? run?.description ?? '';
+
+  String? file(String key) => text(key)?.split(RegExp(r'[/\\]')).last;
+  String say(String verb, String? what) => what == null ? verb : '$verb $what';
+  return switch (tool) {
+    'Read' => say('Reading', file('file_path')),
+    'NotebookRead' => say('Reading', file('notebook_path')),
+    'Write' => say('Writing', file('file_path')),
+    'Edit' || 'MultiEdit' => say('Editing', file('file_path')),
+    'NotebookEdit' => say('Editing', file('notebook_path')),
+    'Bash' => text('description') ?? say('Running', text('command')),
+    'Grep' || 'Glob' => say('Searching for', text('pattern')),
+    'WebFetch' => say('Fetching', text('url')),
+    'WebSearch' => say('Searching the web for', text('query')),
+    'Agent' || 'Task' => say('Starting', text('description')),
+    'Skill' => say('Using the skill', text('skill')),
+    'SendMessage' => 'Sending a message',
+    'TodoWrite' || 'TaskCreate' || 'TaskUpdate' => 'Updating its task list',
+    _ when tool.startsWith('mcp__') => 'Using ${tool.split('__')[1]}',
+    _ => null,
+  };
 }
 
-/// The conversation's own sub-agents, running ones first and then the latest
-/// started. Nested ones are inside their parent's own conversation.
+/// What it does now: its latest words or step, else Claude's line of its
+/// progress. Never the name of a tool.
+String _lineOf(SubAgentRun? run, BackgroundTask? task, String name) {
+  for (final e in (run?.entries ?? const <ChatEntry>[]).reversed) {
+    if (e is ChatSaid && !e.mine) return _lastLine(e.text);
+    if (e is ChatToolRun) {
+      if (_step(e.name, e.input) case final step?) return step;
+    }
+  }
+  final now = _lastLine(task?.description ?? '');
+  final tool = task?.lastTool;
+  // Claude words its progress with the tool's name where it has no better.
+  final named =
+      tool != null && _step(tool, const {}) == null && now.contains(tool);
+  return named || now == name ? '' : now;
+}
+
+PanelSubAgent _panelSub(String id, SubAgentRun? run, BackgroundTask? task) {
+  final name = subAgentName(run, task);
+  final type = subAgentType(run, task);
+  return PanelSubAgent(
+    id: id,
+    name: name,
+    type: type == name ? null : type,
+    line: _lineOf(run, task, name),
+    taskId: task?.taskId,
+    foreground: task?.foreground ?? false,
+    stopping: task?.stopping ?? false,
+  );
+}
+
+/// The conversation's own sub-agents that run, the latest started first. One
+/// that ends leaves the list and one started again comes back; its row in the
+/// conversation opens it either way. Nested ones are inside their parent's own
+/// conversation.
 List<PanelSubAgent> panelSubAgents(AgentChat chat) {
   final runs = chat.subAgentsOf(null);
   final covered = {for (final r in runs) r.toolUseId};
-  final all = [
+  return [
     for (final r in runs)
-      PanelSubAgent(
-        id: r.toolUseId,
-        name: r.type,
-        state: r.state,
-        line: _lineOf(r, r.task),
-        taskId: r.task?.taskId,
-        foreground: r.task?.foreground ?? false,
-        stopping: r.task?.stopping ?? false,
-      ),
+      if (r.state == SubAgentState.running) _panelSub(r.toolUseId, r, r.task),
     // One the log no longer holds the call of: only its task says it is there.
     for (final t in chat.backgroundTasks)
       if (t.isSubAgent &&
+          t.running &&
           !t.ownedBySubagent &&
           !covered.contains(t.toolUseId) &&
           chat.subAgentRun(t.toolUseId ?? '')?.parentToolUseId == null)
-        PanelSubAgent(
-          id: t.toolUseId ?? t.taskId,
-          name: t.subagentType?.isNotEmpty == true ? t.subagentType! : 'agent',
-          state: subAgentState(t, null),
-          line: _lineOf(null, t),
-          taskId: t.taskId,
-          foreground: t.foreground,
-          stopping: t.stopping,
-        ),
+        _panelSub(t.toolUseId ?? t.taskId, null, t),
   ].reversed.toList();
-  return [
-    ...all.where((a) => a.state == SubAgentState.running),
-    ...all.where((a) => a.state != SubAgentState.running),
-  ];
 }
 
 /// Where an agent of this host is.

@@ -436,12 +436,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       root: project.path,
       gitFiles: browses ? _gitFor(project).status?.files ?? const [] : const [],
       onOpenSub: (sub) {
-        if (!_inCard) {
-          if (chat != null) _openSubScreen(chat, agent, sub.id);
-          return;
-        }
-        close();
-        _openSubTab(wsId, tabId, [sub.id]);
+        if (_inCard) close();
+        _openSub(wsId, tabId, sub.id);
       },
       onStop: (sub) {
         if (chat != null) unawaited(_stopSubAgent(chat, agent, sub));
@@ -664,6 +660,16 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         draftKey: '${widget.session.host.id}:$path',
         host: widget.session.host.displayName,
       );
+
+  /// A sub-agent of an agent's: a tab of the card, or a screen on a phone.
+  void _openSub(String wsId, String tabId, String id) {
+    final chat = _chats['$wsId/$tabId'];
+    if (_inCard) {
+      _openSubTab(wsId, tabId, [id]);
+    } else if (chat != null) {
+      _openSubScreen(chat, _agentName(wsId, tabId), id);
+    }
+  }
 
   void _openSubTab(String wsId, String tabId, List<String> chain) {
     final chat = _chats['$wsId/$tabId'];
@@ -3258,6 +3264,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                   });
                 },
                 onOpenPath: _openPicked,
+                onOpenSub: (id) => _openSub(ws.id, sel.tab.id, id),
                 files: _browser,
                 run: widget.gitRun ?? LiveAgentRemote(widget.session).exec,
                 startError: _startErrors['${ws.id}/${sel.tab.id}'],

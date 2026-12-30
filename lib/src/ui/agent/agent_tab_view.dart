@@ -95,6 +95,7 @@ class AgentTabContext {
     this.revealUuid,
     this.onRevealed,
     this.onOpenPath,
+    this.onOpenSub,
     this.startError,
     this.onRetry,
     this.onChangeFolder,
@@ -153,6 +154,10 @@ class AgentTabContext {
 
   /// A file path in the conversation was tapped: peek at it, at its line.
   final void Function(String path, int? line)? onOpenPath;
+
+  /// Opens the sub-agent an Agent row of the conversation started, running or
+  /// ended; null where there is nowhere to show it.
+  final void Function(String toolUseId)? onOpenSub;
 
   /// Why the host would not start this agent, when it would not; the tab then
   /// says so, with a way out, instead of waiting for ever.
@@ -2543,6 +2548,7 @@ class _AgentTabViewState extends State<AgentTabView> {
                     onOpen: t.onOpenDatabase,
                   ),
                   ended: (run) =>
+                      _subOpener(chat, run) ??
                       adeDbResult(
                         context,
                         run,
@@ -2787,6 +2793,25 @@ class _AgentTabViewState extends State<AgentTabView> {
       ],
     );
     return _dropTarget(body);
+  }
+
+  /// Under an Agent row, the way into its sub-agent.
+  Widget? _subOpener(AgentChat chat, ChatToolRun run) {
+    final open = widget.tabContext.onOpenSub;
+    if (open == null ||
+        !run.isSubAgentCall ||
+        chat.subAgentRun(run.id) == null) {
+      return null;
+    }
+    return TuiButton(
+      key: ValueKey('sub-card-${run.id}'),
+      label: 'Open sub-agent',
+      variant: TuiButtonVariant.secondary,
+      size: TuiButtonSize.small,
+      focusable: true,
+      logName: 'Agent open sub-agent from card',
+      onPressed: () => open(run.id),
+    );
   }
 
   /// What keeps a conversation row inside the composer's column.

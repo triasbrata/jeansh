@@ -22,6 +22,7 @@ import 'package:sshbox/src/git/git_diff.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/agent/agent_details.dart';
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
 import 'package:sshbox/src/ui/agent/peer_view.dart';
 import 'package:sshbox/src/ui/agent/sub_agent_view.dart';
@@ -171,10 +172,16 @@ class _Wire {
   }
 
   /// An Agent call that runs as a task, saying [line].
-  void subAgent(String id, String type, String line, {bool waits = false}) {
+  void subAgent(
+    String id,
+    String type,
+    String line, {
+    bool waits = false,
+    String asked = '',
+  }) {
     call(id, 'Agent', {
       'subagent_type': type,
-      'description': 'd',
+      'description': asked,
       'prompt': 'Look for $type',
     }, result: null);
     ev({
@@ -183,7 +190,8 @@ class _Wire {
       'task_id': 't-$id',
       'tool_use_id': id,
       'task_type': 'local_agent',
-      'description': 'd',
+      'subagent_type': type,
+      'description': asked,
       if (waits) 'is_backgrounded': false,
     });
     ev({
@@ -717,7 +725,7 @@ void main() {
       await _pumpCard(tester, h);
       for (final text in [
         'Sub-agents (0)',
-        'No sub-agents yet',
+        'No sub-agents running',
         'Changed files (0)',
         'No files changed yet',
       ]) {
@@ -736,7 +744,7 @@ void main() {
 
       expect(inTab(find.text('Sub-agents (1)')), findsOneWidget);
       expect(inTab(find.text('Changed files (2)')), findsOneWidget);
-      for (final text in ['Explore', 'running', 'Reading the limiter']) {
+      for (final text in ['Explore', 'Reading the limiter']) {
         expect(_in('sub-a1', text), findsOneWidget, reason: text);
       }
       final added = _k('changed-/srv/svc/src/new.go');
@@ -762,23 +770,233 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('sub-agents are listed running ones first, and say how they '
-        'stand', (tester) async {
+    testWidgets('only running sub-agents are listed: one that ends, fails or '
+        'is stopped leaves, and one started again comes back', (tester) async {
       final h = _Harness();
       await _pumpCard(tester, h);
       h.wire.subAgent('a1', 'Explore', 'Looking at the tests');
       h.wire.subAgent('a2', 'Plan', 'first\nWriting the plan\n');
-      h.wire.taskEnded('a2', 'completed');
+      h.wire.subAgent('a3', 'Search', 'Searching');
       await _frames(tester);
-      expect(_in('sub-a2', 'done'), findsOneWidget);
+      expect(inTab(find.text('Sub-agents (3)')), findsOneWidget);
       expect(_in('sub-a2', 'Writing the plan'), findsOneWidget);
+      // The latest started first.
       expect(
-        tester.getTopLeft(_k('sub-a1')).dy,
-        lessThan(tester.getTopLeft(_k('sub-a2')).dy),
+        tester.getTopLeft(_k('sub-a3')).dy,
+        lessThan(tester.getTopLeft(_k('sub-a1')).dy),
       );
-      h.wire.taskEnded('a1', 'failed');
+      for (final (id, status, left) in [
+        ('a2', 'completed', 2),
+        ('a1', 'failed', 1),
+        ('a3', 'stopped', 0),
+      ]) {
+        h.wire.taskEnded(id, status);
+        await _frames(tester);
+        expect(_k('sub-$id'), findsNothing, reason: status);
+        expect(inTab(find.text('Sub-agents ($left)')), findsOneWidget);
+      }
+      expect(inTab(find.text('No sub-agents running')), findsOneWidget);
+
+      // One the log no longer holds the call of leaves the same way.
+      h.wire.ev({
+        'type': 'system',
+        'subtype': 'task_started',
+        'task_id': 't-gone',
+        'tool_use_id': 'gone',
+        'task_type': 'local_agent',
+        'subagent_type': 'Explore',
+        'description': 'Cut from the log',
+      });
       await _frames(tester);
-      expect(_in('sub-a1', 'failed'), findsOneWidget);
+      expect(_in('sub-gone', 'Cut from the log'), findsOneWidget);
+      h.wire.taskEnded('gone', 'completed');
+      await _frames(tester);
+      expect(_k('sub-gone'), findsNothing);
+
+      // A SendMessage starts an ended one again, under its task's id.
+      h.wire.ev({
+        'type': 'system',
+        'subtype': 'task_started',
+        'task_id': 't-a1',
+        'tool_use_id': 'send1',
+        'task_type': 'local_agent',
+        'description': 'again',
+      });
+      await _frames(tester);
+      expect(_k('sub-a1'), findsOneWidget);
+      expect(_k('sub-stop-a1'), findsOneWidget);
+      expect(inTab(find.text('Sub-agents (1)')), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('the ✕ is in sight with no pointer, asks first, sends one '
+        'stop_task, and is back on a sub-agent started again', (tester) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking', asked: 'Review PR 1172');
+      await _frames(tester);
+      expect(_k('sub-stop-a1'), findsOneWidget);
+      expect(find.byTooltip('Stop Review PR 1172'), findsOneWidget);
+      int stops() => h.wire.written
+          .where((l) => l.contains('"subtype":"stop_task"'))
+          .length;
+      await tester.tap(_k('sub-stop-a1'));
+      await _frames(tester, 8);
+      expect(stops(), 0);
+      expect(find.text('Stop the Review PR 1172 sub-agent?'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel('Stop').last);
+      await _frames(tester, 8);
+      expect(stops(), 1);
+      expect(_in('sub-a1', 'stopping…'), findsOneWidget);
+      expect(_k('sub-stop-a1'), findsNothing);
+
+      h.wire.taskEnded('a1', 'stopped');
+      await _frames(tester);
+      expect(_k('sub-a1'), findsNothing);
+      h.wire.ev({
+        'type': 'system',
+        'subtype': 'task_started',
+        'task_id': 't-a1',
+        'task_type': 'local_agent',
+      });
+      await _frames(tester);
+      expect(_in('sub-a1', 'stopping…'), findsNothing);
+      expect(_k('sub-stop-a1'), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('one with no task yet has no ✕ and no Stop in its menu; the '
+        'menu opens and stops the others', (tester) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      h.wire.call('a0', 'Agent', {
+        'subagent_type': 'Explore',
+        'description': 'Not started',
+        'prompt': 'p',
+      }, result: null);
+      h.wire.subAgent('a1', 'Plan', 'Planning', asked: 'Plan it');
+      await _frames(tester);
+      expect(_k('sub-a0'), findsOneWidget);
+      expect(_k('sub-stop-a0'), findsNothing);
+
+      Future<void> menu(String id) async {
+        await tester.tap(_k('sub-$id'), buttons: kSecondaryButton);
+        await _frames(tester, 8);
+      }
+
+      await menu('a0');
+      expect(find.text('Open'), findsOneWidget);
+      expect(find.text('Stop sub-agent…'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _frames(tester, 8);
+
+      await menu('a1');
+      await tester.tap(find.text('Stop sub-agent…'));
+      await _frames(tester, 8);
+      expect(find.text('Stop the Plan it sub-agent?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await _frames(tester, 8);
+
+      await menu('a1');
+      await tester.tap(find.text('Open'));
+      await _frames(tester, 8);
+      expect(h.tabs.activeAgent!.chain, ['a1']);
+      await _end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('a row is what it was asked to do, its type second, and what '
+        'it does now in words, never a tool’s name', (tester) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      h.wire.subAgent('a1', 'general-purpose', 'x', asked: 'Review PR 1172');
+      h.wire.subAgent('a2', 'Explore', 'y');
+      await _frames(tester);
+      expect(_in('sub-a1', 'Review PR 1172'), findsOneWidget);
+      expect(_in('sub-a1', 'general-purpose'), findsOneWidget);
+      expect(
+        tester.getTopLeft(_in('sub-a1', 'general-purpose')).dx,
+        greaterThan(tester.getTopLeft(_in('sub-a1', 'Review PR 1172')).dx),
+      );
+      // With nothing asked, the type alone.
+      expect(_in('sub-a2', 'Explore'), findsOneWidget);
+
+      void call(String id, String name, Map<String, dynamic> input) =>
+          h.wire.ev({
+            'type': 'assistant',
+            'parent_tool_use_id': 'a1',
+            'message': {
+              'content': [
+                {'type': 'tool_use', 'id': id, 'name': name, 'input': input},
+              ],
+            },
+          });
+      call('r1', 'Read', {'file_path': '/srv/svc/lib/main.dart'});
+      await _frames(tester);
+      expect(_in('sub-a1', 'Reading main.dart'), findsOneWidget);
+      call('h1', 'SubagentHandback', {'report': 'all done'});
+      await _frames(tester);
+      expect(_in('sub-a1', 'Reading main.dart'), findsOneWidget);
+      expect(find.textContaining('SubagentHandback'), findsNothing);
+
+      // Nor from Claude's line of its progress.
+      h.wire.subAgent('a3', 'Plan', ' ', asked: 'Plan it');
+      h.wire.ev({
+        'type': 'system',
+        'subtype': 'task_progress',
+        'task_id': 't-a3',
+        'tool_use_id': 'a3',
+        'description': 'SubagentHandback',
+        'last_tool_name': 'SubagentHandback',
+      });
+      await _frames(tester);
+      expect(_k('sub-a3'), findsOneWidget);
+      expect(find.textContaining('SubagentHandback'), findsNothing);
+
+      // The same name in the view's header and its tab.
+      await tester.tap(_k('sub-a1'));
+      await _frames(tester);
+      expect(h.tabs.activeAgent!.title, 'Review PR 1172');
+      expect(_in('sub-crumbs', 'Review PR 1172'), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('one that ended opens from its row in the conversation, failed '
+        'in red with the reason; a view open when its sub-agent ends stays', (
+      tester,
+    ) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking at it', asked: 'Look');
+      await _frames(tester);
+      await tester.tap(_k('sub-a1'));
+      await _frames(tester);
+      final sub = h.tabs.activeAgent!;
+      h.wire.ev({
+        'type': 'system',
+        'subtype': 'task_notification',
+        'task_id': 't-a1',
+        'tool_use_id': 'a1',
+        'status': 'failed',
+        'summary': 'API Error: overloaded\nmore',
+      });
+      await _frames(tester);
+      expect(h.tabs.activeAgent, sub);
+      expect(find.byType(SubAgentTabView), findsOneWidget);
+      expect(_k('sub-a1'), findsNothing);
+      TuiText status() => tester.widget<TuiText>(_k('sub-status'));
+      expect(status().data, startsWith('failed'));
+      expect(status().data, endsWith('API Error: overloaded'));
+      expect(status().tone, TuiTextTone.red);
+
+      // Closed, and found again under its Agent row.
+      h.tabs.closeAgent(sub);
+      await _frames(tester, 8);
+      expect(find.byType(SubAgentTabView), findsNothing);
+      await tester.tap(_k('sub-card-a1'));
+      await _frames(tester, 8);
+      expect(h.tabs.activeAgent!.chain, ['a1']);
+      expect(find.textContaining('Looking at it'), findsWidgets);
+      expect(status().tone, TuiTextTone.red);
       await _end(tester);
     });
 
@@ -839,11 +1057,6 @@ void main() {
       h.wire.subAgent('a1', 'Explore', 'Looking');
       await _frames(tester);
 
-      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      await mouse.addPointer(location: Offset.zero);
-      addTearDown(mouse.removePointer);
-      await mouse.moveTo(tester.getCenter(_k('sub-a1')));
-      await _frames(tester);
       await tester.tap(_k('sub-stop-a1'));
       await _frames(tester, 8);
       expect(find.text('Stop the Explore sub-agent?'), findsOneWidget);
@@ -2263,7 +2476,7 @@ void main() {
       // Ended, so it is not stopped by anything.
       h.wire.background('b3', 'bg3', 'npm test');
       h.wire.updated('bg3', 'completed');
-      h.wire.subAgent('a1', 'Explore', 'map the routes');
+      h.wire.subAgent('a1', 'Explore', 'map the routes', asked: 'd');
       h.wire.ev({
         'relay': 'schedules',
         'jobs': [
@@ -2693,6 +2906,45 @@ void main() {
 
     String status(WidgetTester tester) =>
         tester.widget<TuiText>(_k('agent-phone-status')).data;
+
+    testWidgets('Details lists running sub-agents only, and an ended one '
+        'opens from its row in the conversation, its failure in red', (
+      tester,
+    ) async {
+      final h = _Harness();
+      await _pump(tester, h, size: phone);
+      h.wire.subAgent('a1', 'Explore', 'Looking', asked: 'Review PR 1172');
+      await _frames(tester);
+      await details(tester);
+      expect(_in('sub-a1', 'Review PR 1172'), findsOneWidget);
+      expect(_k('sub-stop-a1'), findsOneWidget);
+      h.wire.ev({
+        'type': 'system',
+        'subtype': 'task_notification',
+        'task_id': 't-a1',
+        'tool_use_id': 'a1',
+        'status': 'failed',
+        'summary': 'API Error: overloaded',
+      });
+      await _frames(tester);
+      expect(_k('sub-a1'), findsNothing);
+      expect(find.text('No sub-agents running'), findsOneWidget);
+      await tester.tapAt(const Offset(20, 20));
+      await _frames(tester, 12);
+      expect(_k('agent-details'), findsNothing);
+
+      await tester.tap(_k('sub-card-a1'));
+      await _frames(tester, 12);
+      expect(find.byType(SubAgentScreen), findsOneWidget);
+      expect(find.text('main › Review PR 1172'), findsOneWidget);
+      final footer = tester.widget<TuiText>(
+        find.descendant(of: _k('sub-footer'), matching: find.byType(TuiText)),
+      );
+      expect(footer.data, startsWith('failed'));
+      expect(footer.data, endsWith('API Error: overloaded'));
+      expect(footer.tone, TuiTextTone.red);
+      await _end(tester);
+    });
 
     testWidgets('has the name, a status line and Details over the '
         'conversation, and no panel button, dock or tab strip', (tester) async {

@@ -8,7 +8,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../agent/agent_background.dart' show SubAgentState;
 import '../../agent/agent_files.dart';
 import '../../agent/agent_git.dart';
 import '../../agent/agent_peers.dart';
@@ -302,7 +301,7 @@ class AgentTabBody extends StatefulWidget {
   final AgentPane pane;
   final Set<String> shut;
 
-  /// Rows for a finger, their stop button always in sight.
+  /// Rows and buttons sized for a finger.
   final bool touch;
 
   /// Part of a list that scrolls by itself, as a phone's Details.
@@ -324,7 +323,7 @@ class _AgentTabBodyState extends State<AgentTabBody> {
         name: 'Sub-agents',
         count: pane.subAgents.length,
         shut: widget.shut,
-        empty: 'No sub-agents yet',
+        empty: 'No sub-agents running',
         rows: [for (final sub in pane.subAgents) _sub(sub)],
         touch: widget.touch,
       ),
@@ -406,43 +405,61 @@ class _AgentTabBodyState extends State<AgentTabBody> {
   }
 
   Widget _sub(PanelSubAgent sub) {
-    final running = sub.state == SubAgentState.running;
-    final stop = running && sub.taskId != null && !sub.stopping
-        ? SidebarAction(
-            key: ValueKey('sub-stop-${sub.id}'),
-            icon: Icons.close,
-            tooltip: 'Stop ${sub.name}',
+    void open() => widget.pane.onOpenSub(sub);
+    void stop() => widget.pane.onStop(sub);
+    void menu(Offset at) => unawaited(
+      showModeActions(context, at, [
+        TuiMenuItem(
+          value: open,
+          label: 'Open',
+          leading: Icon(Icons.open_in_new, color: _p.dim),
+          logName: 'Agent open sub-agent',
+        ),
+        if (sub.canStop)
+          TuiMenuItem(
+            value: stop,
+            label: 'Stop sub-agent…',
+            leading: Icon(Icons.close, color: _p.dim),
             logName: 'Agent stop sub-agent',
-            touch: widget.touch,
-            onPressed: () => widget.pane.onStop(sub),
-          )
-        : null;
-    return SidebarRow(
-      key: ValueKey('sub-${sub.id}'),
-      label: sub.name,
-      icon: Icons.auto_awesome,
-      bold: true,
-      detail: sub.stopping && running ? 'stopping…' : sub.state.name,
-      detailDot: switch (sub.state) {
-        SubAgentState.running => _p.green,
-        SubAgentState.failed => _p.red,
-        SubAgentState.done || SubAgentState.stopped => _p.dim,
-      },
-      subtitle: sub.line.isEmpty
-          ? null
-          : TuiText(
-              sub.line,
-              size: 11,
-              tone: TuiTextTone.muted,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-      // A finger has no pointer to bring the button out.
-      trailing: widget.touch ? stop : null,
-      hoverActions: widget.touch ? null : stop,
-      logName: 'Agent sub-agent',
-      touch: widget.touch,
-      onTap: () => widget.pane.onOpenSub(sub),
+          ),
+      ], sheet: false),
+    );
+    return GestureDetector(
+      onSecondaryTapUp: rightClick(menu),
+      onLongPressStart: (details) => menu(details.globalPosition),
+      child: SidebarRow(
+        key: ValueKey('sub-${sub.id}'),
+        label: sub.name,
+        icon: Icons.auto_awesome,
+        bold: true,
+        detail: sub.type,
+        // The type gives way before what it was asked to do.
+        detailYields: true,
+        subtitle: sub.line.isEmpty
+            ? null
+            : TuiText(
+                sub.line,
+                size: 11,
+                tone: TuiTextTone.muted,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+        trailing: sub.stopping
+            ? const TuiText('stopping…', size: 11, tone: TuiTextTone.muted)
+            : sub.canStop
+            ? SidebarAction(
+                key: ValueKey('sub-stop-${sub.id}'),
+                icon: Icons.close,
+                tooltip: 'Stop ${sub.name}',
+                logName: 'Agent stop sub-agent',
+                touch: widget.touch,
+                onPressed: stop,
+              )
+            : null,
+        logName: 'Agent sub-agent',
+        touch: widget.touch,
+        onTap: open,
+      ),
     );
   }
 
