@@ -30,6 +30,7 @@ import '../terminal_prefs.dart';
 import 'ctrl_click.dart';
 import 'double_click.dart';
 import 'key_bar.dart' show SwipeKeyPad;
+import 'own_keys.dart';
 import 'settings_page.dart';
 import 'terminal_paste.dart';
 import 'terminal_text_input.dart';
@@ -229,7 +230,14 @@ class TerminalPaneViewState extends State<TerminalPaneView>
       _unwatchWheel(oldWidget.terminal);
       _watchWheel(widget.terminal);
     }
-    if (!oldWidget.focused) _followFocus();
+    if (!oldWidget.focused) {
+      // A pane that yields to a field reads what has the focus, which may be
+      // a widget this very build takes away (the row of a terminal closed
+      // from the keyboard): after the frame, then.
+      widget.grabsFocus
+          ? _followFocus()
+          : WidgetsBinding.instance.addPostFrameCallback((_) => _followFocus());
+    }
   }
 
   /// A pane going away mid-drag — its tab closed, its tmux pane gone — still
@@ -435,8 +443,9 @@ class TerminalPaneViewState extends State<TerminalPaneView>
 
   void _mouseDown(PointerDownEvent event) {
     // A press is a choice: the typing is this terminal's, even from a box
-    // that had it. A pane that grabs focus has it from its own rescue.
-    if (!widget.grabsFocus && !_focusNode.hasFocus && widget.focused) {
+    // that had it, and even where it did not bring the keyboard by itself. A
+    // pane that grabs focus has it from its own rescue.
+    if (!widget.grabsFocus && !_focusNode.hasFocus) {
       _focusNode.requestFocus();
       _focusNode.consumeKeyboardToken();
       FocusManager.instance.applyFocusChangesIfNeeded();
@@ -1074,7 +1083,8 @@ class TerminalPaneViewState extends State<TerminalPaneView>
     return primary != null &&
         primary.mounted &&
         (primary.widget is EditableText ||
-            primary.findAncestorWidgetOfExactType<EditableText>() != null);
+            primary.findAncestorWidgetOfExactType<EditableText>() != null ||
+            OwnKeys.holds(primary));
   }
 
   void requestKeyboard() => _inputKey.currentState?.requestKeyboard();

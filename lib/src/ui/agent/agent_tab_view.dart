@@ -40,6 +40,7 @@ import '../chat_ask_card.dart';
 import '../composer_chips.dart';
 import '../dictation_ui.dart';
 import '../markdown_input.dart';
+import '../own_keys.dart';
 import '../chat_page.dart' show drawAgentEntry;
 import '../../db/ai/ade_databases.dart';
 import 'ade_db_card.dart';
@@ -909,7 +910,8 @@ class _AgentTabViewState extends State<AgentTabView> {
     if (at != null &&
         (at.widget is EditableText ||
             at.findAncestorWidgetOfExactType<EditableText>() != null ||
-            at.findAncestorWidgetOfExactType<AgentTerminalView>() != null)) {
+            at.findAncestorWidgetOfExactType<AgentTerminalView>() != null ||
+            OwnKeys.holds(at))) {
       return false;
     }
     // At the end, as a chat app does.
@@ -971,7 +973,8 @@ class _AgentTabViewState extends State<AgentTabView> {
           : at.findAncestorWidgetOfExactType<EditableText>();
       // Text that is only selected is not a field being typed into.
       if (field != null && !field.readOnly ||
-          at.findAncestorWidgetOfExactType<AgentTerminalView>() != null) {
+          at.findAncestorWidgetOfExactType<AgentTerminalView>() != null ||
+          OwnKeys.holds(at)) {
         return false;
       }
     }

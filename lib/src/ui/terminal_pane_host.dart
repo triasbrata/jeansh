@@ -243,6 +243,14 @@ class TerminalPaneController {
     target?.showKeyboard();
   }
 
+  /// Hands the typing to [terminal]'s pane, as a tap on it does; false where
+  /// that pane is not on screen.
+  bool typeInto(Terminal terminal) {
+    final view = _views[terminal]?.currentState;
+    view?.requestKeyboard();
+    return view != null;
+  }
+
   /// With Ctrl, opens the link under the tap and types nothing; without, asks
   /// for focus — and for the soft keyboard too, unless a hardware keyboard has
   /// typed, in which case reopening it would double the next key.

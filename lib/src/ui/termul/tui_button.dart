@@ -48,10 +48,18 @@ class TuiButton extends StatefulWidget {
     this.selected,
     this.fill,
     this.unready = false,
+    this.compact = false,
+    this.oneLine = false,
   });
 
   /// Jeansh: dimmed, and still pressed: what it does is not to be done yet.
   final bool unready;
+
+  /// Jeansh: keeps [size] on a phone too, for a bar too low for a phone's 44.
+  final bool compact;
+
+  /// Jeansh: a label too long for its room ends in … rather than wrapping.
+  final bool oneLine;
 
   /// The profile's colour, for [TuiButtonVariant.profile]; its label is
   /// black or white, whichever reads on it.
@@ -129,7 +137,7 @@ class _TuiButtonState extends State<TuiButton> {
 
     // A touch screen narrower than a tablet, either way up.
     final phone = !isDesktop && MediaQuery.sizeOf(context).shortestSide < 600;
-    final size = phone
+    final size = phone && !widget.compact
         ? TermulButtons.phone
         : switch (widget.size) {
             TuiButtonSize.small => TermulButtons.small,
@@ -209,7 +217,14 @@ class _TuiButtonState extends State<TuiButton> {
                                     const SizedBox(width: TermulButtons.gap),
                                   ],
                                   Flexible(
-                                    child: Text(widget.label, style: style),
+                                    child: Text(
+                                      widget.label,
+                                      style: style,
+                                      maxLines: widget.oneLine ? 1 : null,
+                                      overflow: widget.oneLine
+                                          ? TextOverflow.ellipsis
+                                          : null,
+                                    ),
                                   ),
                                 ],
                               ),
