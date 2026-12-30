@@ -144,6 +144,9 @@ class LiveSession extends ChangeNotifier {
   /// session of its own, or one the host has not listed.
   String? get terminalName => _names.nameOf(_tmuxName);
 
+  /// The same, where the person or its program named it: no `Terminal N`.
+  String? get knownTerminalName => _names.knownNameOf(_tmuxName);
+
   void _renamed() {
     if (_named == terminalName) return;
     _named = terminalName;

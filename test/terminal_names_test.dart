@@ -29,10 +29,17 @@ class _Client {
   void line(String line) =>
       output.add(Uint8List.fromList(utf8.encode('$line\n')));
 
-  /// The session it was asked to attach to.
-  String get session => RegExp(r"sh '(.*)'$").firstMatch(command)![1]!;
+  /// tmux has put it on session [to], which the host's script picks.
+  void attach([String to = _a]) => line('%session-changed \$0 $to');
 
-  void attach([String? to]) => line('%session-changed \$0 ${to ?? session}');
+  /// The host found no terminal it may attach to.
+  void turnedAway() {
+    line(terminalWatchBusy);
+    line('%exit');
+    end();
+  }
+
+  void end() => unawaited(output.close());
 
   void says(Map<String, String> programs) => line(
     '%subscription-changed jeansh-names \$0 - - - : '
@@ -45,14 +52,21 @@ class _Host {
   final clients = <_Client>[];
   final titles = <String, String>{};
   bool connected = true;
+
+  /// Set, the next channel is not opened until it completes.
+  Completer<void>? held;
   final list = Object();
 
   _Client get client => clients.last;
 
   Future<CommandChannel> open(String command) async {
     if (!connected) throw StateError('Not connected.');
-    clients.add(_Client(command));
-    return client.channel;
+    final opened = _Client(command);
+    clients.add(opened);
+    final wait = held;
+    held = null;
+    await wait?.future;
+    return opened.channel;
   }
 
   /// The list is read, as `terminalListCommand` answers it.
@@ -90,7 +104,6 @@ void main() {
       'once it ends', (tester) async {
     final host = await _two();
     expect(host.client.command, contains('-E -f ignore-size,no-output'));
-    expect(host.client.session, _a);
     expect(host.client.written, [terminalWatchSubscribe]);
     expect([host.name(1), host.name(2)], ['zsh', 'zsh 2']);
 
@@ -253,26 +266,168 @@ void main() {
   ) async {
     final host = await _two();
     final first = host.client;
-    unawaited(first.output.close());
+    first.end();
     await tester.pump();
     expect(host.client, isNot(first));
-    expect(host.client.session, _b);
     // Still named while the new one comes.
     expect(host.name(2), 'zsh 2');
 
     final second = host.client
-      ..attach()
+      ..attach(_b)
       ..says({_a: 'zsh', _b: 'zsh'});
     second.attach('mine');
     await tester.pump();
     expect(second.closed, isTrue);
     expect(host.client, isNot(second));
-    expect(host.client.session, startsWith('ade_'));
 
     final third = host.client..attach();
     host.names.leave(host.list);
     await tester.pump();
     expect(third.closed, isTrue);
     expect(host.name(1), isNull);
+  });
+
+  testWidgets('clients that end before they report are replaced, at once and '
+      'then after a growing wait, and the names stay', (tester) async {
+    final host = await _two();
+    Future<void> endOne() async {
+      host.client
+        ..attach()
+        ..end();
+      await tester.pump();
+      expect([host.name(1), host.name(2)], ['zsh', 'zsh 2']);
+    }
+
+    // The watched terminal is closed, and the one the next client got too.
+    await endOne();
+    expect(host.clients, hasLength(2));
+    await endOne();
+    expect(host.clients, hasLength(2));
+    await tester.pump(const Duration(seconds: 1));
+    expect(host.clients, hasLength(3));
+
+    // Each waits twice as long as the one before, a minute at the most.
+    var clients = 3;
+    for (final seconds in [2, 4, 8, 16, 32, 60, 60]) {
+      await endOne();
+      await tester.pump(Duration(seconds: seconds - 1));
+      expect(host.clients, hasLength(clients), reason: '${seconds}s');
+      await tester.pump(const Duration(seconds: 1));
+      expect(host.clients, hasLength(++clients), reason: '${seconds}s');
+    }
+
+    // One that reports starts the waits afresh.
+    host.client
+      ..attach()
+      ..says({_a: 'zsh', _b: 'zsh'});
+    await endOne();
+    expect(host.clients, hasLength(clients + 1));
+  });
+
+  testWidgets('a link lost before the first report does not hold the next '
+      'try back', (tester) async {
+    final host = await _two();
+    host.connected = false;
+    host.client.end();
+    await tester.pump();
+    expect(host.name(1), 'Terminal 1');
+    host.connected = true;
+    await host.read();
+    expect(host.clients, hasLength(2));
+  });
+
+  testWidgets('a client turned away leaves the names known and the next list '
+      'asks again', (tester) async {
+    final host = await _two();
+    host.client.end();
+    await tester.pump();
+    host.client.turnedAway();
+    await tester.pump();
+    expect([host.name(1), host.name(2)], ['zsh', 'zsh 2']);
+    expect(host.clients, hasLength(2));
+
+    await host.read();
+    expect(host.clients, hasLength(3));
+    host.client.turnedAway();
+    await tester.pump();
+    // A terminal closed since is not named for what it ran, nor a new one of
+    // its session's name.
+    host.titles.remove(_b);
+    await host.read();
+    host.titles[_b] = '';
+    await host.read();
+    expect([host.name(1), host.name(2)], ['zsh', 'Terminal 2']);
+  });
+
+  testWidgets('an open that never answers is given up on, and its channel '
+      'closed if it comes', (tester) async {
+    final host = _Host()..titles[_a] = '';
+    addTearDown(() => host.names.leave(host.list));
+    final held = host.held = Completer<void>();
+    await host.read();
+    final late = host.client;
+    await tester.pump(TerminalNames.openWithin - const Duration(seconds: 1));
+    await host.read();
+    expect(host.clients, hasLength(1));
+    await tester.pump(const Duration(seconds: 1));
+    await host.read();
+    expect(host.clients, hasLength(2));
+    host.client
+      ..attach()
+      ..says({_a: 'zsh'});
+
+    held.complete();
+    await tester.pump();
+    expect([late.closed, host.client.closed], [true, false]);
+    expect(host.name(1), 'zsh');
+  });
+
+  testWidgets('the lists leaving gives up an open still on its way', (
+    tester,
+  ) async {
+    final host = _Host()..titles[_a] = '';
+    addTearDown(() => host.names.leave(host.list));
+    final held = host.held = Completer<void>();
+    await host.read();
+    final late = host.client;
+    host.names.leave(host.list);
+    await host.read();
+    expect(host.clients, hasLength(2));
+    final now = host.client..attach();
+    held.complete();
+    await tester.pump();
+    expect([late.closed, now.closed], [true, false]);
+    now.says({_a: 'zsh'});
+    expect(host.name(1), 'zsh');
+  });
+
+  testWidgets('a name the person gave is taken: no program is numbered into '
+      'it', (tester) async {
+    final host = await _two();
+    host.titles[_a] = 'zsh';
+    await host.read();
+    expect([host.name(1), host.name(2)], ['zsh', 'zsh 2']);
+
+    host.titles[_b] = '';
+    host.titles[_a] = 'zsh 2';
+    await host.read();
+    expect([host.name(1), host.name(2)], ['zsh 2', 'zsh']);
+
+    // One that held the name gives it up.
+    host.titles[_a] = 'zsh';
+    host.titles['ade_w_p_3'] = '';
+    // Another workspace's names are its own.
+    host.titles['ade_x_p_1'] = '';
+    await host.read();
+    host.client.says({_b: 'zsh', 'ade_w_p_3': 'zsh', 'ade_x_p_1': 'zsh'});
+    expect(
+      [
+        host.name(1),
+        host.name(2),
+        host.name(3),
+        host.names.nameOf('ade_x_p_1'),
+      ],
+      ['zsh', 'zsh 2', 'zsh 3', 'zsh'],
+    );
   });
 }

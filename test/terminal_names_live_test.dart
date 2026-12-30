@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -9,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/agent/agent_terminals.dart';
 import 'package:sshbox/src/agent/terminal_names.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/session/tmux.dart';
 
 import 'support/test_tmux.dart';
 
@@ -49,6 +51,198 @@ void main() {
       close: () => unawaited(process.stdin.close()),
     );
   }
+
+  /// A terminal open somewhere, as a tab or an agent's has it: its control
+  /// client, which can ask the window for another size.
+  Future<CommandChannel> view(String session, String size) async {
+    final channel = await open(TmuxSession.agentCommand(session, dir.path));
+    channel.output.listen((_) {});
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    channel.write(utf8.encode('refresh-client -C $size\n'));
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    return channel;
+  }
+
+  Future<String> size(String session) async => (await server.out([
+    'display-message',
+    '-p',
+    '-t',
+    '=$session:',
+    '#{window_width}x#{window_height}',
+  ]));
+
+  /// [view]'s client asks for [wanted], and the window of [session] has it.
+  Future<void> resizes(
+    CommandChannel view,
+    String session,
+    String wanted,
+  ) async {
+    view.write(utf8.encode('refresh-client -C $wanted\n'));
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    expect(await size(session), wanted);
+  }
+
+  /// The sessions that have a client, one for each.
+  Future<List<String>> clients() async =>
+      (await server.out(['list-clients', '-F', '#{session_name}']))
+          .split('\n')
+          .where((s) => s.isNotEmpty)
+          .toList()
+        ..sort();
+
+  Future<void> eventually(Future<bool> Function() done, String what) async {
+    for (var i = 0; i < 100; i++) {
+      if (await done()) return;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    fail(what);
+  }
+
+  Future<bool> tooOld() async {
+    final said = '${(await server.run(['-V'])).stdout}';
+    final version = double.parse(RegExp(r'\d+\.\d+').stringMatch(said)!);
+    if (version >= 3.2) return false;
+    markTestSkipped('needs tmux 3.2, not $said');
+    return true;
+  }
+
+  const one = 'ade_w_p_1';
+  const two = 'ade_w_p_2';
+
+  /// Names [sessions], each with a terminal made for it.
+  Future<(TerminalNames, Future<void> Function())> listen(
+    List<String> sessions,
+  ) async {
+    for (final session in sessions) {
+      expect(await sh(terminalCreateCommand(session, dir.path)), 'ok');
+    }
+    final names = TerminalNames();
+    final list = Object();
+    addTearDown(() => names.leave(list));
+    Future<void> read() async =>
+        names.listed(list, await sh(terminalListCommand()), open);
+    return (names, read);
+  }
+
+  test(
+    'a terminal open twice gets no listening client, so it can still be sized; '
+    'one open once does',
+    () async {
+      if (await tooOld()) return;
+      final (names, read) = await listen([one, two]);
+      await view(one, '120x40');
+      final second = await view(one, '80x24');
+      final other = await view(two, '100x30');
+      await view(two, '90x20');
+
+      await read();
+      await Future<void>.delayed(const Duration(seconds: 2));
+      expect(await clients(), [one, one, two, two]);
+      expect(names.knownNameOf(one), isNull);
+      await resizes(second, one, '90x30');
+
+      // One of them goes: the next list finds room beside the other.
+      other.close();
+      await eventually(() async => (await clients()).length == 3, 'left');
+      await read();
+      await eventually(
+        () async => names.knownNameOf(one) != null,
+        'the names to be heard',
+      );
+      expect(await clients(), [one, one, two, two]);
+      await resizes(second, one, '91x31');
+    },
+    skip: realTmux == null ? 'no tmux here' : null,
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  test(
+    'the listening client goes to a terminal nothing has open',
+    () async {
+      if (await tooOld()) return;
+      final (names, read) = await listen([one, two]);
+      await view(one, '120x40');
+      await read();
+      await eventually(() async => names.knownNameOf(one) != null, 'heard');
+      expect(await clients(), [one, two]);
+    },
+    skip: realTmux == null ? 'no tmux here' : null,
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  test(
+    'beside the listening client a second view joins, resizes, leaves and '
+    'joins again as it would without it',
+    () async {
+      if (await tooOld()) return;
+      final (names, read) = await listen([one]);
+      final first = await view(one, '120x40');
+      await read();
+      await eventually(() async => names.knownNameOf(one) != null, 'heard');
+      expect(await clients(), [one, one]);
+      await resizes(first, one, '130x45');
+
+      var second = await view(one, '80x24');
+      expect(await size(one), '80x24');
+      await resizes(second, one, '90x30');
+      second.close();
+      await eventually(() async => (await clients()).length == 2, 'left');
+      await resizes(first, one, '132x47');
+
+      second = await view(one, '82x26');
+      expect(await size(one), '82x26');
+      await resizes(second, one, '92x32');
+    },
+    skip: realTmux == null ? 'no tmux here' : null,
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  // Off, tmux moves the client of a session that ends on to another.
+  for (final detach in ['on', 'off']) {
+    test(
+      'the watched terminal closed while another is open twice, '
+      'detach-on-destroy $detach: no client stays on that one',
+      () async {
+        if (await tooOld()) return;
+        final (names, read) = await listen([one, two]);
+        await server.run(['set-option', '-g', 'detach-on-destroy', detach]);
+        final first = await view(two, '120x40');
+        final second = await view(two, '80x24');
+        await read();
+        await eventually(() async => names.knownNameOf(two) != null, 'heard');
+        final said = names.knownNameOf(two);
+        expect(await clients(), [one, two, two]);
+
+        await sh(terminalKillCommand(one));
+        await eventually(
+          () async => (await clients()).length == 2,
+          'the client to leave',
+        );
+        await read();
+        await Future<void>.delayed(const Duration(seconds: 2));
+        expect(await clients(), [two, two]);
+        // The names known stay.
+        expect(names.knownNameOf(two), said);
+        await resizes(second, two, '90x30');
+        first.close();
+      },
+      skip: realTmux == null ? 'no tmux here' : null,
+      timeout: const Timeout(Duration(minutes: 2)),
+    );
+  }
+
+  test('a tmux before 3.2 is not asked to listen', () async {
+    final old = File('${dir.path}/old-tmux')
+      ..writeAsStringSync('#!/bin/sh\necho "tmux 2.6"\n');
+    await Process.run('chmod', ['700', old.path]);
+    final r = await Process.run(
+      '/bin/sh',
+      ['-c', terminalWatchCommand()],
+      environment: {...server.env, 'SSHBOX_TMUX': old.path},
+      includeParentEnvironment: false,
+    );
+    expect('${r.stdout}'.trim(), 'tmux is older than 3.2');
+  }, skip: Platform.isWindows ? 'needs sh' : null);
 
   tearDown(() async {
     for (final process in started) {
