@@ -8681,6 +8681,9 @@ touch '${done.path}'
       // Back on the agent in a wide window, the right panel lists it.
       tester.view.physicalSize = const Size(1400, 900);
       await tester.pump(const Duration(milliseconds: 600));
+      // Its tab reads "Agent 1" until the sidebar next reads the host, up to
+      // 5 s after the first message named the agent.
+      await adeWait(tester, agentTab('Hello'), 'the agent\'s tab, named');
       await tester.tap(agentTab('Hello'));
       await openShellPanel(tester, 'Files');
       await adeWait(
