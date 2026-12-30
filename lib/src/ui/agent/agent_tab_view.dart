@@ -3,10 +3,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
-import 'dart:io';
 
-import 'package:desktop_drop/desktop_drop.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
@@ -27,7 +24,6 @@ import '../../agent/agent_processes.dart';
 import '../../agent/workspace.dart';
 import '../../chat/claude_chat.dart';
 import '../../files/file_browser.dart';
-import '../../files/transfers.dart';
 import '../../platform.dart';
 import '../../session/session_manager.dart';
 import '../../windows/windows.dart' show WindowKey;
@@ -50,7 +46,6 @@ import '../copy_on_select.dart';
 import '../settings_page.dart' show terminalSettings;
 import '../slash_command_menu.dart';
 import '../terminal_page.dart' show openUrl;
-import '../attach_gate.dart';
 import '../terminal_paste.dart' show clipboardImage;
 import 'agent_composer.dart';
 import 'agent_composer_extras.dart';
@@ -62,6 +57,7 @@ import 'permission_card.dart';
 import 'restore_card.dart';
 import 'sign_in_flow.dart';
 import 'attachment_preview.dart';
+import 'message_attach.dart';
 import '../toast.dart';
 import '../tui.dart';
 
@@ -336,7 +332,8 @@ class AgentTabView extends StatefulWidget {
   State<AgentTabView> createState() => _AgentTabViewState();
 }
 
-class _AgentTabViewState extends State<AgentTabView> {
+class _AgentTabViewState extends State<AgentTabView>
+    with MessageAttach<AgentTabView> {
   late final _scroll = _EndController(
     reading: () => !_pinned && _anchorId != null,
     following: () => _pinned && !_held && _restoreDone && _target == null,
@@ -398,17 +395,6 @@ class _AgentTabViewState extends State<AgentTabView> {
   final _targetKey = GlobalKey();
   ChatEntry? _flash;
   Timer? _flashTimer;
-
-  /// What is attached to the message being written.
-  final List<ComposerAttachment> _attached = [];
-
-  /// The pastes and attachments a send waits for.
-  late final _gate = AttachGate(() {
-    if (mounted) setState(() {});
-  });
-  bool _dropping = false;
-  bool _excluded = false;
-  final _attachTick = _Tick();
 
   /// The project's files for `@`, read once when one is first typed.
   ProjectFiles? _projectFiles;
@@ -1090,7 +1076,7 @@ class _AgentTabViewState extends State<AgentTabView> {
   // --- Stop ------------------------------------------------------------------
 
   /// Nothing written and nothing attached: the button stops rather than sends.
-  bool get _composerEmpty => _text.text.trim().isEmpty && _attached.isEmpty;
+  bool get _composerEmpty => _text.text.trim().isEmpty && attached.isEmpty;
 
   /// Refusals of a Stop already answered with the Update needed dialog.
   int _stopRefused = 0;
@@ -1778,84 +1764,29 @@ class _AgentTabViewState extends State<AgentTabView> {
 
   bool get _attachable => _chat != null && widget.tabContext.chat != null;
 
-  static final _imageToken = RegExp(r'\[image(\d+)\]');
-  bool _syncing = false;
-
-  /// What is written and what is attached are one: a picture's `[imageN]` in
-  /// the text and its chip go together, and the numbers run 1, 2, 3 in the
-  /// order the tokens stand, which is the order the pictures are sent in. A
-  /// token that has been deleted takes its chip with it, and so does the
-  /// `@path` of an uploaded file.
-  void _syncTokens() {
-    if (_syncing || _attached.isEmpty) return;
-    final text = _text.text;
-    final pictures = [
-      for (final a in _attached)
-        if (a.isPicture) a,
-    ];
-    final inText = <ComposerAttachment>[];
-    final firsts = <Match, ComposerAttachment>{};
-    for (final m in _imageToken.allMatches(text)) {
-      final n = int.parse(m[1]!);
-      final a = pictures.where((p) => p.number == n).firstOrNull;
-      if (a != null && !inText.contains(a)) {
-        inText.add(a);
-        firsts[m] = a;
-      }
-    }
-    final gone = [
-      ...pictures.where((a) => !inText.contains(a)),
-      for (final a in _attached)
-        if (!a.isPicture &&
-            !a.uploading &&
-            a.mention != null &&
-            !text.contains(a.mention!))
-          a,
-    ];
-    var renumbered = false;
-    for (final (i, a) in inText.indexed) {
-      if (a.number != i + 1) renumbered = true;
-    }
-    if (gone.isEmpty && !renumbered) return;
-    // The text with each first token named by its new number.
-    final sel = _text.selection.baseOffset;
-    var shift = 0;
-    final out = StringBuffer();
-    var at = 0;
-    for (final e in firsts.entries) {
-      final m = e.key;
-      final label = '[image${inText.indexOf(e.value) + 1}]';
-      out.write(text.substring(at, m.start));
-      out.write(label);
-      if (sel >= m.end) shift += label.length - (m.end - m.start);
-      at = m.end;
-    }
-    out.write(text.substring(at));
-    for (final (i, a) in inText.indexed) {
-      a.number = i + 1;
-    }
-    _syncing = true;
-    try {
-      final next = out.toString();
-      if (next != text) {
-        _text.value = TextEditingValue(
-          text: next,
-          selection: sel < 0
-              ? const TextSelection.collapsed(offset: 0)
-              : TextSelection.collapsed(
-                  offset: (sel + shift).clamp(0, next.length),
-                ),
-        );
-      }
-    } finally {
-      _syncing = false;
-    }
-    setState(() => _attached.removeWhere(gone.contains));
-    _attachTick.poke();
-  }
+  @override
+  TextEditingController get attachText => _text;
+  @override
+  FileBrowser? get attachFiles => widget.tabContext.files;
+  @override
+  Future<String> Function(String command)? get attachRun =>
+      widget.tabContext.run;
+  @override
+  String get attachHost => widget.tabContext.session.host.displayName;
+  @override
+  String get attachProject => widget.tabContext.project.path;
+  @override
+  String? get attachBlocked =>
+      _attachable ? null : 'Not attached to the agent yet.';
+  @override
+  Future<List<({String path, String name})>> Function()? get attachPicker =>
+      widget.tabContext.pickFiles ?? agentPickFilesOverride;
+  @override
+  Future<({String path, String name})?> Function() get attachClipboard =>
+      widget.tabContext.clipboardPicture ?? clipboardImage;
 
   void _onText() {
-    _syncTokens();
+    syncAttachTokens();
     final sel = _text.selection;
     final at = sel.isValid && sel.isCollapsed
         ? mentionAt(_text.text, sel.baseOffset)
@@ -1993,7 +1924,7 @@ class _AgentTabViewState extends State<AgentTabView> {
   _Held? get _unsent {
     bool holds(_Held h) =>
         h.text.trim().isNotEmpty || h.attached.any((a) => a.error == null);
-    final here = (text: _text.text, attached: [..._attached]);
+    final here = (text: _text.text, attached: [...attached]);
     final at = _recall;
     if (at == null) return holds(here) ? here : null;
     if (_draft case final draft? when holds(draft)) return draft;
@@ -2005,7 +1936,7 @@ class _AgentTabViewState extends State<AgentTabView> {
   /// Puts prompt [to] in the box, or for null the draft, keeping what is
   /// there now: its text and what is attached to it.
   void _step(int? to, List<String> all, {required bool atEnd}) {
-    final here = (text: _text.text, attached: [..._attached]);
+    final here = (text: _text.text, attached: [...attached]);
     if (_recall == null) {
       _draft = here;
     } else {
@@ -2022,14 +1953,14 @@ class _AgentTabViewState extends State<AgentTabView> {
 
   void _put(_Held held, {required bool atEnd}) {
     // First, so that the text's tokens find what they name.
-    _attached
+    attached
       ..clear()
       ..addAll(held.attached);
     _text.value = TextEditingValue(
       text: held.text,
       selection: TextSelection.collapsed(offset: atEnd ? held.text.length : 0),
     );
-    _attachTick.poke();
+    attachTick.poke();
   }
 
   void _forgetHistory() {
@@ -2052,7 +1983,7 @@ class _AgentTabViewState extends State<AgentTabView> {
     if (composing.isValid && !composing.isCollapsed) return null;
     // An upload writes its path into the box when it is done, and a waiting
     // send takes what is there: the box stays.
-    if (_gate.waiting || _attached.any((a) => a.uploading)) return null;
+    if (attachGate.waiting || attached.any((a) => a.uploading)) return null;
     final at = _recall;
     if (key == LogicalKeyboardKey.escape && at != null) {
       // Over an edit Esc is not history: what was typed stays.
@@ -2088,13 +2019,13 @@ class _AgentTabViewState extends State<AgentTabView> {
     final anchor = _composerKey.currentContext;
     if (anchor == null) return;
     final all = _prompts;
-    if (all.isEmpty || _gate.waiting || _attached.any((a) => a.uploading)) {
+    if (all.isEmpty || attachGate.waiting || attached.any((a) => a.uploading)) {
       return;
     }
     // A phone has no ↓ to come back by: what was being written is listed too,
     // from the box itself before anything was recalled.
     final draft = _recall == null
-        ? (text: _text.text, attached: [..._attached])
+        ? (text: _text.text, attached: [...attached])
         : _draft;
     // A prompt's place in [all], or -1 for the draft.
     final picked = await showComposerPopup<int>(
@@ -2179,321 +2110,11 @@ class _AgentTabViewState extends State<AgentTabView> {
       return KeyEventResult.ignored;
     }
     if (HardwareKeyboard.instance.isShiftPressed) {
-      _insertAtCaret('\n', spaced: false);
+      insertAtCaret('\n', spaced: false);
     } else if (event is KeyDownEvent) {
       _send();
     }
     return KeyEventResult.handled;
-  }
-
-  /// Says why [name] was not attached; under a waiting send it stays as a
-  /// chip saying so, and the send does not go.
-  void _refuse(String why, {String name = 'Attachment'}) {
-    if (!mounted) return;
-    if (_gate.fail()) {
-      var label = name;
-      for (var i = 2; _attached.any((a) => a.name == label); i++) {
-        label = '$name ($i)';
-      }
-      setState(() => _attached.add(ComposerAttachment.failed(label, why)));
-      _attachTick.poke();
-    }
-    showToast(
-      context,
-      why,
-      type: TuiToastType.warning,
-      duration: const Duration(seconds: 5),
-    );
-  }
-
-  /// The attach button: any file. A picture becomes an image block, any other
-  /// file goes up to the host and is named in the text.
-  Future<void> _pickFiles() async {
-    final picked = <({String path, String name})>[];
-    final custom = widget.tabContext.pickFiles ?? agentPickFilesOverride;
-    if (custom != null) {
-      picked.addAll(await custom());
-    } else {
-      for (final file in await FilePicker.pickFiles()) {
-        final path = file.path;
-        if (path == null) {
-          _refuse('${file.name} is not on this device to send.');
-          continue;
-        }
-        picked.add((path: path, name: file.name));
-      }
-    }
-    await _attach(picked);
-  }
-
-  Future<void> _dropped(DropDoneDetails details) =>
-      _gate.hold(() => _takeDropped(details));
-
-  Future<void> _takeDropped(DropDoneDetails details) async {
-    setState(() => _dropping = false);
-    final files = <({String path, String name})>[];
-    for (final item in details.files) {
-      if (FileSystemEntity.isDirectorySync(item.path)) {
-        _refuse(
-          '${item.name} is a folder: type @ to name one of the project’s.',
-        );
-        continue;
-      }
-      files.add((path: item.path, name: item.name));
-    }
-    await _attach(files);
-  }
-
-  /// A paste of a picture from the clipboard; anything else is the field's.
-  Future<bool> _pasteImage() => _gate.hold(_takeClipboardPicture);
-
-  Future<bool> _takeClipboardPicture() async {
-    try {
-      final image =
-          await (widget.tabContext.clipboardPicture ?? clipboardImage)();
-      if (image == null) return false;
-      await _attach([image]);
-    } on PlatformException catch (error) {
-      _refuse(
-        error.message ?? 'The picture on the clipboard could not be taken.',
-        name: 'Pasted picture',
-      );
-    }
-    return true;
-  }
-
-  Future<void> _attach(List<({String path, String name})> files) =>
-      _gate.hold(() => _takeFiles(files));
-
-  Future<void> _takeFiles(List<({String path, String name})> files) async {
-    if (!_attachable) {
-      return _refuse('Not attached to the agent yet.');
-    }
-    for (final file in files) {
-      if (!mounted) return;
-      try {
-        final f = File(file.path);
-        final size = await f.length();
-        final head = await f
-            .openRead(0, 16)
-            .fold<List<int>>(<int>[], (a, b) => a..addAll(b));
-        if (imageMediaType(Uint8List.fromList(head)) != null) {
-          final image = await prepareImage(await f.readAsBytes(), file.name);
-          if (mounted) {
-            final picture = ComposerAttachment.picture(image)
-              ..number = _attached.where((a) => a.isPicture).length + 1;
-            setState(() => _attached.add(picture));
-            _insertAtCaret('[image${picture.number}] ');
-            _attachTick.poke();
-          }
-        } else {
-          await _attachFile(f, file.name, size);
-        }
-      } on AttachException catch (error) {
-        _refuse(error.message, name: file.name);
-      } on FileSystemException catch (error) {
-        _refuse(
-          '${file.name} could not be read: ${error.message}',
-          name: file.name,
-        );
-      }
-    }
-  }
-
-  Future<void> _attachFile(File file, String name, int size) async {
-    final t = widget.tabContext;
-    final files = t.files;
-    if (files == null) {
-      return _refuse('Files cannot be attached to this host.', name: name);
-    }
-    if (size > confirmUploadBytes) {
-      final ok = await showTuiConfirmDialog(
-        context,
-        title: 'Upload a large file',
-        message: 'Upload $name (${humanSize(size)}) to the project?',
-        detail: 'It goes to ${uploadFolder(t.project.path)} on the host.',
-        confirmLabel: 'Upload',
-      );
-      // Said no to: a send waiting for it does not go without it.
-      if (!ok) _gate.fail();
-      if (!ok || !mounted) return;
-    }
-    final item = ComposerAttachment.file(
-      name: name,
-      size: size,
-      uploading: true,
-      localPath: file.path,
-    );
-    setState(() => _attached.add(item));
-    _attachTick.poke();
-    await _sendUp(item, files);
-  }
-
-  /// [item]'s file to the project's uploads, as a transfer: in the Transfers
-  /// tab and the window's bar, and cancelled from either or from its ✕. One
-  /// that fails stays on its chip, with Try again.
-  Future<void> _sendUp(ComposerAttachment item, FileBrowser files) async {
-    final t = widget.tabContext;
-    final name = item.name;
-    final safe = uploadFileName(name);
-    final stamp = (DateTime.now().millisecondsSinceEpoch ~/ 1000).toRadixString(
-      36,
-    );
-    final folder = uploadFolder(t.project.path);
-    final remote = '$folder/$stamp-$safe';
-    final relative = '.jeansh/uploads/$stamp-$safe';
-    try {
-      await transfers.run(
-        name: name,
-        host: t.session.host.displayName,
-        direction: TransferDirection.upload,
-        work: (transfer) async {
-          item.transfer = transfer;
-          _attachTick.poke();
-          for (final dir in [
-            folder.substring(0, folder.length - '/uploads'.length),
-            folder,
-          ]) {
-            try {
-              await files.makeDirectory(dir);
-            } on FileBrowserException {
-              // It is there already, or the upload says what is wrong.
-            }
-          }
-          if (transfer.cancelling) throw FileBrowserException.cancelled;
-          await files.upload(
-            item.localPath!,
-            remote,
-            onProgress: transfer.report,
-            cancel: transfer.cancelled,
-          );
-        },
-      );
-    } on Object catch (error) {
-      // Taken out: nothing left to say it on. Its ✕ has answered for a send
-      // that waited then, and one pressed since goes without it.
-      if (!mounted || !_attached.contains(item)) return;
-      final cancelled =
-          error is FileBrowserException &&
-          error.fault == FileBrowserFault.cancelled;
-      // A send waiting for it does not go without it.
-      final held = _gate.fail();
-      if (cancelled) {
-        setState(() => _attached.remove(item));
-        _attachTick.poke();
-        // Cancelled from the bar or the Transfers page, not at the box.
-        if (held) {
-          showToast(
-            context,
-            'Not sent: the upload of $name was cancelled.',
-            type: TuiToastType.warning,
-          );
-        }
-        return;
-      }
-      final why = error is FileBrowserException ? error.message : '$error';
-      setState(() {
-        item.uploading = false;
-        item.error = why;
-      });
-      _attachTick.poke();
-      showToast(
-        context,
-        '$name was not uploaded: $why',
-        type: TuiToastType.warning,
-        duration: const Duration(seconds: 5),
-      );
-      return;
-    }
-    await _excludeUploads();
-    // Taken out while it went up: not named in the text.
-    if (!mounted || !_attached.contains(item)) return;
-    setState(() {
-      item.uploading = false;
-      item.mention = '@$relative';
-      item.remotePath = relative;
-    });
-    _attachTick.poke();
-    _insertAtCaret('@$relative ');
-  }
-
-  void _retry(ComposerAttachment item) {
-    final files = widget.tabContext.files;
-    if (files == null) return;
-    setState(() {
-      item.error = null;
-      item.uploading = true;
-    });
-    _attachTick.poke();
-    unawaited(_gate.hold(() => _sendUp(item, files)));
-  }
-
-  /// The first upload into a repository puts `.jeansh/` in its own
-  /// .git/info/exclude, so uploads stay out of the Git panel and commits.
-  /// Said nowhere if it fails: the upload is what was asked for.
-  Future<void> _excludeUploads() async {
-    final run = widget.tabContext.run;
-    if (_excluded || run == null) return;
-    _excluded = true;
-    try {
-      await run(
-        AgentCommands.exclude(widget.tabContext.project.path, '.jeansh/'),
-      );
-    } on Object {
-      _excluded = false;
-    }
-  }
-
-  void _insertAtCaret(String insert, {bool spaced = true}) {
-    final v = _text.value;
-    final sel = v.selection.isValid
-        ? v.selection
-        : TextSelection.collapsed(offset: v.text.length);
-    final before = v.text.substring(0, sel.start);
-    final apart =
-        spaced && before.isNotEmpty && !RegExp(r'\s$').hasMatch(before);
-    final text = '${apart ? ' ' : ''}$insert';
-    _text.value = TextEditingValue(
-      text: v.text.replaceRange(sel.start, sel.end, text),
-      selection: TextSelection.collapsed(offset: sel.start + text.length),
-    );
-  }
-
-  void _removeAttachment(ComposerAttachment item) {
-    // On its way up: stopped, and no part of it left on the host.
-    if (item.uploading) {
-      if (item.transfer case final transfer?) {
-        _gate.fail();
-        transfers.cancel(transfer);
-      }
-    }
-    setState(() => _attached.remove(item));
-    _attachTick.poke();
-    if (item.isPicture) {
-      final text = _text.text;
-      final m = RegExp('\\[image${item.number}\\] ?').firstMatch(text);
-      if (m != null) {
-        _text.value = TextEditingValue(
-          text: text.replaceRange(m.start, m.end, ''),
-          selection: TextSelection.collapsed(offset: m.start),
-        );
-      }
-      _syncTokens();
-      return;
-    }
-    final token = item.mention;
-    if (token != null) {
-      final text = _text.text;
-      final at = text.indexOf(token);
-      if (at >= 0) {
-        final end = at + token.length;
-        final cut = end < text.length && text[end] == ' ' ? end + 1 : end;
-        _text.value = TextEditingValue(
-          text: text.replaceRange(at, cut, ''),
-          selection: TextSelection.collapsed(offset: at),
-        );
-      }
-    }
   }
 
   /// `/login` was typed: shown the sign-in card instead of sending it, which a
@@ -2541,21 +2162,21 @@ class _AgentTabViewState extends State<AgentTabView> {
     // The words are not all in the box yet.
     if (chat == null || _dictation.busy) return;
     // What is still being pasted or attached goes in this message too.
-    if (_gate.busy) {
+    if (attachGate.busy) {
       unawaited(
-        _gate.sendAfter(() {
+        attachGate.sendAfter(() {
           if (mounted) _send();
         }),
       );
       return;
     }
-    if (_attached.any((a) => a.error != null)) {
-      return _refuse('Not sent: remove the attachment that failed first.');
+    if (attached.any((a) => a.error != null)) {
+      return refuseAttach('Not sent: remove the attachment that failed first.');
     }
     final text = _text.text;
     // In the order of their tokens in the text, which is how they are named.
     final images = [
-      for (final a in [..._attached]..sort((x, y) => x.number - y.number))
+      for (final a in [...attached]..sort((x, y) => x.number - y.number))
         if (a.image != null) a.image!,
     ];
     if (text.trim().isEmpty && images.isEmpty) return;
@@ -2582,10 +2203,10 @@ class _AgentTabViewState extends State<AgentTabView> {
     if (chat.sendWith(text, images)) {
       _text.clear();
       setState(() {
-        _attached.clear();
+        attached.clear();
         _mention = null;
       });
-      _attachTick.poke();
+      attachTick.poke();
       // A recalled prompt was sent: what was being written comes back.
       final draft = _draft;
       _forgetHistory();
@@ -2603,47 +2224,6 @@ class _AgentTabViewState extends State<AgentTabView> {
         type: TuiToastType.warning,
       );
     }
-  }
-
-  List<AttachItem> _composerItems() => [
-    for (final a in _attached)
-      AttachItem(
-        name: a.isPicture ? 'image${a.number}' : a.name,
-        subtitle:
-            a.error ??
-            (a.isPicture
-                ? '${a.name} · ${humanSize(a.size)}'
-                : '${humanSize(a.size)} · ${fileTypeOf(a.name)}'),
-        failed: a.error != null,
-        thumb: a.image?.bytes,
-        uploading: a.uploading,
-        transfer: a.transfer,
-        onOpen: () => _previewAttachment(a),
-        onRemove: () => _removeAttachment(a),
-        onRetry: a.error != null && a.localPath != null
-            ? () => _retry(a)
-            : null,
-      ),
-  ];
-
-  /// A chip's preview: the picture, the file's text, or what it is.
-  void _previewAttachment(ComposerAttachment item) {
-    if (item.uploading || item.error != null) return;
-    final image = item.image;
-    unawaited(
-      showAttachmentPreview(
-        context,
-        AttachmentSource(
-          name: item.name,
-          size: item.size,
-          imageBytes: image?.bytes,
-          path: item.remotePath,
-          loadText: item.localPath == null
-              ? null
-              : () => readLocalText(item.localPath!),
-        ),
-      ),
-    );
   }
 
   /// An `@.jeansh/uploads/…` in a sent message, opened as its chip is.
@@ -2893,34 +2473,6 @@ class _AgentTabViewState extends State<AgentTabView> {
               (ref == null ? null : chat.pictureOf(ref).bytes);
         },
         changes: chat,
-      ),
-    );
-  }
-
-  /// On a desktop, files dropped on the tab are attached, as the button does.
-  Widget _dropTarget(Widget child) {
-    if (!isDesktop) return child;
-    final p = TermulThemeData.of(context).palette;
-    return DropTarget(
-      enable: _attachable && Visibility.of(context),
-      onDragEntered: (_) => setState(() => _dropping = true),
-      onDragExited: (_) => setState(() => _dropping = false),
-      onDragDone: _dropped,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          child,
-          if (_dropping)
-            IgnorePointer(
-              child: DecoratedBox(
-                key: const ValueKey('drop-highlight'),
-                decoration: BoxDecoration(
-                  color: p.accent.withValues(alpha: 0.08),
-                  border: Border.all(color: p.accent, width: 2),
-                ),
-              ),
-            ),
-        ],
       ),
     );
   }
@@ -3276,7 +2828,7 @@ class _AgentTabViewState extends State<AgentTabView> {
         ?widget.terminal?.call(context, t),
       ],
     );
-    return _dropTarget(body);
+    return attachDropTarget(body, enabled: _attachable);
   }
 
   /// Under an Agent row, the way into its sub-agent.
@@ -3463,8 +3015,8 @@ class _AgentTabViewState extends State<AgentTabView> {
                   machine: t.session.host.displayName,
                   ring: chip(InfoChipPart.ring),
                   attachments: AttachStrip(
-                    items: _composerItems,
-                    changes: _attachTick,
+                    items: attachItems,
+                    changes: attachTick,
                     tiles: true,
                     padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
                   ),
@@ -3472,14 +3024,8 @@ class _AgentTabViewState extends State<AgentTabView> {
                     canRequestFocus: false,
                     skipTraversal: true,
                     onKeyEvent: _onMentionKey,
-                    child: Actions(
-                      actions: {
-                        PasteTextIntent: _PasteImageOrText(
-                          _pasteImage,
-                          _gate.hold,
-                        ),
-                      },
-                      child: quoted(
+                    child: attachPaste(
+                      quoted(
                         TuiInput(
                           controller: _text,
                           focusNode: _focus,
@@ -3509,7 +3055,7 @@ class _AgentTabViewState extends State<AgentTabView> {
                       tooltip: 'Attach a file or picture',
                       visualDensity: VisualDensity.compact,
                       iconSize: 20,
-                      onPressed: _pickFiles,
+                      onPressed: pickAttachments,
                       icon: const Icon(Icons.add),
                     ),
                     const SizedBox(width: 4),
@@ -3536,7 +3082,7 @@ class _AgentTabViewState extends State<AgentTabView> {
                       listenable: _text,
                       builder: (context, _) =>
                           chat.working &&
-                              ((_composerEmpty && !_gate.busy) ||
+                              ((_composerEmpty && !attachGate.busy) ||
                                   _dictation.busy)
                           ? TuiButton(
                               key: const ValueKey('composer-stop'),
@@ -3550,14 +3096,16 @@ class _AgentTabViewState extends State<AgentTabView> {
                               key: const ValueKey('composer-send'),
                               // While it waits it says so in words, lit;
                               // a second press adds nothing.
-                              label: _gate.waiting ? 'Attaching…' : 'Send',
+                              label: attachGate.waiting ? 'Attaching…' : 'Send',
                               logName: 'Agent send',
-                              icon: _gate.waiting ? null : Icons.arrow_upward,
-                              leading: _gate.waiting
+                              icon: attachGate.waiting
+                                  ? null
+                                  : Icons.arrow_upward,
+                              leading: attachGate.waiting
                                   ? const TuiSpinner(size: 10)
                                   : null,
                               variant:
-                                  (_composerEmpty && !_gate.busy) ||
+                                  (_composerEmpty && !attachGate.busy) ||
                                       _dictation.busy
                                   ? TuiButtonVariant.secondary
                                   : TuiButtonVariant.primary,
@@ -4091,34 +3639,6 @@ class _StatusLine extends StatelessWidget {
     padding: const EdgeInsets.only(top: 4),
     child: child,
   );
-}
-
-/// Paste in the box: a picture on the clipboard is attached, and the field's
-/// own text paste happens only when there was none.
-class _PasteImageOrText extends Action<PasteTextIntent> {
-  _PasteImageOrText(this.take, this.hold);
-
-  final Future<bool> Function() take;
-
-  /// A send waits for a paste, a text one too.
-  final Future<void> Function(Future<void> Function() work) hold;
-
-  @override
-  Object? invoke(PasteTextIntent intent) {
-    final text = callingAction;
-    unawaited(
-      hold(() async {
-        if (await take()) return;
-        final pasted = text?.invoke(intent);
-        if (pasted is Future) await pasted;
-      }),
-    );
-    return null;
-  }
-}
-
-class _Tick extends ChangeNotifier {
-  void poke() => notifyListeners();
 }
 
 /// The floating button over the end of the conversation while the reader is
