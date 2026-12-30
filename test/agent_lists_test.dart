@@ -2418,13 +2418,13 @@ void main() {
         tester.widget<TuiText>(_k('process-outcome')).data;
     /// The colour of a process's mark.
     Color dot(WidgetTester tester, String id) => tester
-        .widget<Icon>(
+        .widget<TuiBolt>(
           find.descendant(
             of: _k('process-mark-$id'),
-            matching: find.byType(Icon),
+            matching: find.byType(TuiBolt),
           ),
         )
-        .color!;
+        .color;
     Finder inside(String key, String text) =>
         find.descendant(of: _k(key), matching: find.textContaining(text));
 

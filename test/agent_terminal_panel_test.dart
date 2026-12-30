@@ -631,19 +631,21 @@ void main() {
         // It ends while on show: one that ended well stays until left.
         rig.processes.value = [_process('a', status: status), _process('z')];
         await _frames(tester);
-        final icon = tester.widget<Icon>(
-          find.descendant(
-            of: _k('process-mark-a'),
-            matching: find.byType(Icon),
-          ),
+        Finder inMark(Type type) => find.descendant(
+          of: _k('process-mark-a'),
+          matching: find.byType(type),
         );
-        // Filled while it runs, outlined once ended: not colour alone.
-        expect(
-          icon.icon,
-          status == BgStatus.running ? Icons.bolt : Icons.bolt_outlined,
-        );
-        expect(icon.color, processDot(TermulPalette.paper, status));
-        expect(icon.size, 15);
+        final bolt = tester.widget<TuiBolt>(inMark(TuiBolt));
+        expect(bolt.color, processDot(TermulPalette.paper, status));
+        expect(bolt.size, 15);
+        // Filled while it runs, drawn in outline once ended: not colour alone.
+        if (status == BgStatus.running) {
+          expect(tester.widget<Icon>(inMark(Icon)).icon, Icons.bolt);
+        } else {
+          expect(inMark(Icon), findsNothing);
+          final glyph = tester.widget<RichText>(inMark(RichText)).text;
+          expect(glyph.style!.foreground!.style, PaintingStyle.stroke);
+        }
         expect(
           tester.getSemantics(
             find.descendant(
@@ -751,8 +753,8 @@ void main() {
       );
 
       await _tap(tester, 'terminal-kind-processes');
-      centred(tester, 'process-row-a', Icon);
-      centred(tester, 'process-row-b', Icon);
+      centred(tester, 'process-row-a', TuiBolt);
+      centred(tester, 'process-row-b', TuiBolt);
       expect(
         tester.getSemantics(_k('process-row-b')),
         // Its mark's state is read after the name.

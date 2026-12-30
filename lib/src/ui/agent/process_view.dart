@@ -60,11 +60,10 @@ class ProcessMark extends StatelessWidget {
   final BgStatus status;
 
   @override
-  Widget build(BuildContext context) => Icon(
-    status == BgStatus.running ? Icons.bolt : Icons.bolt_outlined,
-    size: 15,
+  Widget build(BuildContext context) => TuiBolt(
+    filled: status == BgStatus.running,
     color: processDot(TermulThemeData.of(context).palette, status),
-    semanticLabel: processState(status),
+    label: processState(status),
   );
 }
 

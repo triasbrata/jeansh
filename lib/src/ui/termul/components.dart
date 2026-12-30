@@ -9,6 +9,7 @@ library;
 
 export 'tui_ask.dart';
 export 'tui_badge.dart';
+export 'tui_bolt.dart';
 export 'tui_box.dart';
 export 'tui_brand_badge.dart';
 export 'tui_button.dart';
