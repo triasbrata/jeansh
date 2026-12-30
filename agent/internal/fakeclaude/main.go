@@ -762,7 +762,7 @@ func subcommand(args []string) {
 		}
 		out := []map[string]any{}
 		for _, r := range rows {
-			if c, _ := r["cwd"].(string); cwd == "" || strings.HasPrefix(c, cwd) {
+			if c, _ := r["cwd"].(string); !ended(r) && (cwd == "" || strings.HasPrefix(c, cwd)) {
 				out = append(out, r)
 			}
 		}
@@ -810,6 +810,12 @@ func blocksText(blocks []any) string {
 	return strings.Join(parts, "\n")
 }
 
+// ended: the row is of a process that has gone, which claude no longer lists.
+func ended(r map[string]any) bool {
+	pid, ok := r["pid"].(float64)
+	return ok && !running(int(pid))
+}
+
 // liveElsewhere says whether the session is listed as still running (the
 // agents file's status idle or busy, state blocked or working): what the real
 // claude refuses to resume without --fork-session.
@@ -824,7 +830,7 @@ func liveElsewhere(session string) bool {
 	}
 	// Every row of it: an old one can be listed before the live one.
 	for _, r := range rows {
-		if r["sessionId"] != session {
+		if r["sessionId"] != session || ended(r) {
 			continue
 		}
 		st, _ := r["status"].(string)

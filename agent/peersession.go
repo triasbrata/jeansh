@@ -48,8 +48,9 @@ func eachLine(path string, fn func([]byte)) {
 // listed sessions of that name. A send to a sub-agent has neither proof.
 //
 // A fork holds the messages of the session it was made from, so one proven by
-// those alone is left out where its original is there. unclear: two hold the
-// same messages and which is the copy cannot be told.
+// copied ones alone is left out, its original listed or not (renamed, or gone):
+// it is not the session the agent talked with. unclear: two hold the same
+// messages and which is the copy cannot be told.
 func peerSessions(ws, tab, name string, named []string) (out []string, unclear bool) {
 	out = []string{}
 	m, err := readMeta(agentDir(ws, tab))
@@ -119,7 +120,7 @@ func peerSessions(ws, tab, name string, named []string) (out []string, unclear b
 		out = append(out, session)
 	}
 	for session, h := range held {
-		if found[session] {
+		if found[session] || !h.own {
 			continue
 		}
 		copied := false
@@ -148,6 +149,7 @@ type heldMessages struct {
 	ids    map[string]bool // the ones it received or sent
 	since  time.Time       // its first stamped line: a fork stamps its own before the copied ones
 	marked bool            // a line of one says it was copied from another session
+	own    bool            // one is not such a copy, by that mark or by its stamp
 }
 
 // within: o holds every message h does.
@@ -188,7 +190,10 @@ func sawMessages(path string, ids map[string]bool) heldMessages {
 		for _, id := range []string{e.Origin.MsgID, e.Attachment.Origin.MsgID, sent.MsgID} {
 			if ids[id] {
 				h.ids[id] = true
-				h.marked = h.marked || len(e.ForkedFrom) > 0
+				copied := len(e.ForkedFrom) > 0
+				h.marked = h.marked || copied
+				at, err := time.Parse(time.RFC3339Nano, e.Timestamp)
+				h.own = h.own || !copied && (err != nil || !at.Before(h.since))
 			}
 		}
 	})

@@ -18,6 +18,16 @@ import (
 // be signalled.
 func childAttr() *syscall.SysProcAttr { return &syscall.SysProcAttr{Setpgid: true} }
 
+// startedBy: pid is the claude started as leader, or one a wrapper of that name
+// runs in its group.
+func startedBy(pid, leader int) bool {
+	if pid <= 0 {
+		return false
+	}
+	group, err := syscall.Getpgid(pid)
+	return pid == leader || err == nil && group == leader
+}
+
 // daemonAttr detaches the daemon from the terminal and session that started it.
 func daemonAttrs() []*syscall.SysProcAttr {
 	return []*syscall.SysProcAttr{{Setsid: true}}
