@@ -24,6 +24,7 @@ import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/ade_db_card.dart';
 import 'package:sshbox/src/ui/agent/db_access_cards.dart';
 import 'package:sshbox/src/ui/agent/db_result_cards.dart';
+import 'package:sshbox/src/ui/agent/permission_card.dart' show AskGate;
 import 'package:sshbox/src/ui/toast.dart' show shownToasts;
 
 const _box = HostProfile(
@@ -474,6 +475,7 @@ void main() {
     await show(databases: rig.hub, tab: 'other');
     expect(find.byType(DbAskCard), findsNothing);
     await show(databases: rig.hub);
+    await tester.pump(AskGate.settles);
     await tester.tap(find.bySemanticsLabel('Allow'));
     await tester.pumpAndSettle();
     expect(rig.channel.written.where((l) => l['t'] == 'answer').single, {
@@ -551,6 +553,8 @@ void main() {
     expect(find.byType(DbPickerCard), findsOneWidget);
     expect(dbChoices(rig.hub).first.via, 'dev-box');
     await tester.ensureVisible(find.bySemanticsLabel('Allow'));
+    await tester.pumpAndSettle();
+    await tester.pump(AskGate.settles);
     await tester.tap(find.bySemanticsLabel('Allow'));
     await tester.pumpAndSettle();
     expect(rig.last['t'], 'picked');
@@ -600,6 +604,8 @@ void main() {
     tester.view.reset();
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.bySemanticsLabel('Allow this one'));
+    await tester.pumpAndSettle();
+    await tester.pump(AskGate.settles);
     await tester.tap(find.bySemanticsLabel('Allow this one'));
     await tester.pumpAndSettle();
     expect((rig.last['connections'] as List).single['fp'], fp);

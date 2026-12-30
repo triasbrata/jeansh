@@ -456,10 +456,10 @@ void main() {
           size: size,
         );
         await _menu(tester, _arrow);
-        for (final note in ['svc\n$shown', 'Until it stops\n$shown']) {
-          final text = tester.widget<Text>(find.text(note));
-          expect((text.maxLines, text.overflow), (null, null));
-        }
+        final text = tester.widget<Text>(find.text(shown));
+        expect((text.maxLines, text.overflow), (null, null));
+        expect(find.text('svc · 2 rules'), findsOneWidget);
+        expect(find.text('Until it stops · 2 rules'), findsOneWidget);
         await tester.tapAt(const Offset(5, 5));
         await tester.pumpAndSettle();
         await tester.pumpWidget(const SizedBox());
@@ -474,6 +474,99 @@ void main() {
         ),
       );
       expect(tester.widget<Text>(find.text(shown)).maxLines, isNull);
+    });
+
+    testWidgets('a few short rules stay in their entries, which say how many', (
+      tester,
+    ) async {
+      await _show(
+        tester,
+        PermissionCard(
+          request: _request(),
+          project: 'svc',
+          rules: const [
+            PermissionRule('Bash', 'ls:*'),
+            PermissionRule('Bash', 'rm:*'),
+          ],
+          onAllow: () {},
+          onDeny: () {},
+          onAllowScope: (_) {},
+        ),
+      );
+      await _menu(tester, _arrow);
+      const rules = 'Bash(ls:*)\nBash(rm:*)';
+      expect(find.text('svc · 2 rules\n$rules'), findsOneWidget);
+      expect(find.text('Until it stops · 2 rules\n$rules'), findsOneWidget);
+      expect(find.text('Rules these add'), findsNothing);
+    });
+
+    for (final (where, size) in [
+      // Short enough that the list does not fit.
+      ('a computer', const Size(900, 600)),
+      ('a phone', _phone),
+    ]) {
+      testWidgets('a long list of rules on $where stands over the entries that '
+          'add it, which are reached only past all of it', (tester) async {
+        final rules = [
+          for (var i = 0; i < 25; i++)
+            PermissionRule('Bash', 'some-long-command number-$i --flag:*'),
+        ];
+        final shown = rules.map((r) => r.text).join('\n');
+        final picked = <AllowScope>[];
+        await _show(
+          tester,
+          PermissionCard(
+            request: _request(),
+            project: 'svc',
+            rules: rules,
+            onAllow: () {},
+            onDeny: () {},
+            onAllowScope: picked.add,
+          ),
+          size: size,
+        );
+        await _menu(tester, _arrow);
+        final list = find.text(shown);
+        final entry = find.text('Always for this project');
+        expect(find.text('Allow once').hitTestable(), findsOneWidget);
+        // Not there to be picked while the list runs off the menu.
+        expect(entry.hitTestable(), findsNothing);
+        await tester.scrollUntilVisible(
+          find.text('Until it stops · 25 rules'),
+          200,
+          scrollable: find
+              .ancestor(of: find.text('Allow once'), matching: find.byType(Scrollable))
+              .first,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('svc · 25 rules'), findsOneWidget);
+        expect(
+          tester.getTopLeft(entry).dy,
+          greaterThanOrEqualTo(tester.getBottomLeft(list).dy),
+        );
+        await tester.tap(entry);
+        await tester.pumpAndSettle();
+        expect(picked, [AllowScope.project]);
+      });
+    }
+
+    testWidgets('one rule too long for its entry is listed too', (
+      tester,
+    ) async {
+      final rule = PermissionRule('Bash', 'echo ${'long ' * 40}end');
+      await _show(
+        tester,
+        RefusedRow(
+          run: _run(denied: true),
+          project: 'svc',
+          rules: [rule],
+          onRetry: (_) {},
+        ),
+      );
+      await _menu(tester, find.text('Allow always…'));
+      expect(find.text(rule.text), findsOneWidget);
+      expect(find.text('svc · 1 rule'), findsOneWidget);
+      expect(find.text('Until it stops · 1 rule'), findsOneWidget);
     });
 
     testWidgets('what runs is what the card shows: an MCP tool\'s input with '

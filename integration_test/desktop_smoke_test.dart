@@ -314,8 +314,8 @@ Future<void> _until(
   Duration timeout = const Duration(seconds: 20),
 }) => _timed('until', () => _untilTimed(tester, done, what, timeout: timeout));
 
-/// A permission card or refused row allows nothing until it has been up and
-/// still for a moment, and neither does its menu.
+/// A permission card, a database card or a refused row allows nothing until it
+/// has been up and still for a moment, and neither does its menu.
 Future<void> _askSettles(WidgetTester tester) async {
   for (var i = 0; i < 12; i++) {
     await tester.pump(const Duration(milliseconds: 100));
@@ -5632,7 +5632,7 @@ touch '${done.path}'
           timeout: const Duration(seconds: 40),
         );
         await tester.ensureVisible(target.last);
-        await tester.pump(const Duration(milliseconds: 500));
+        await _askSettles(tester);
         await tester.tap(target.last);
         await tester.pump(const Duration(milliseconds: 300));
       }
@@ -5744,7 +5744,8 @@ touch '${done.path}'
   Future<void> adeTap(WidgetTester tester, Finder target, String what) async {
     await adeWait(tester, target, what, seconds: 60);
     await tester.ensureVisible(target.last);
-    await tester.pump(const Duration(milliseconds: 500));
+    // An Allow counts only once it has stood still.
+    await _askSettles(tester);
     await tester.tap(target.last);
     await tester.pump(const Duration(milliseconds: 500));
   }
