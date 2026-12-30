@@ -203,6 +203,7 @@ class JeanshSettings {
       if (xml.length > jeanshFileLimit) throw _tooLarge;
     }
     final values = _readPlist(xml);
+    final closed = _takeAgentSettings(values);
     if (values.isEmpty) throw _empty;
     final items = {
       for (final kind in ImportKind.values) kind: <String, SyncValues>{},
@@ -211,7 +212,7 @@ class JeanshSettings {
     var filesElsewhere = 0;
     final Map<String, SyncValues> guards;
     try {
-      guards = _takeGuards(values);
+      guards = _takeGuards(values, closed);
       final source = _Values(values);
       for (final kind in SyncKind.values) {
         for (final MapEntry(key: id, value: fields) in readLocal(
@@ -303,10 +304,41 @@ ImportKind _kindOf(SyncKind kind, String id) => switch (kind) {
 
 final _control = RegExp(r'[\x00-\x1f\x7f]');
 
+/// Settings › Database's answers in Jeansh, general and by machine. Sync has no
+/// kind for them: an import reads them to keep a closed database closed, and
+/// never writes them.
+const _aiDefault = 'sshbox.db.aiDefault';
+const _aiHosts = 'sshbox.db.aiHosts';
+
+/// Takes those two out of [values]: whether they closed to agents the databases
+/// reached through a machine. One that is there and not valid counts as never.
+bool Function(Object? hostId) _takeAgentSettings(Map<String, Object> values) {
+  final general = values.remove(_aiDefault);
+  final saved = values.remove(_aiHosts);
+  var hosts = const <String, dynamic>{};
+  var broken = false;
+  if (saved != null) {
+    try {
+      hosts = jsonDecode(saved as String) as Map<String, dynamic>;
+    } catch (_) {
+      broken = true;
+    }
+  }
+  return (hostId) {
+    if (broken) return true;
+    final answer = hosts.containsKey(hostId) ? hosts[hostId] : general ?? 'ask';
+    return answer != 'ask';
+  };
+}
+
 /// Takes each database's answer to agents and its masked columns out of
-/// [values], by id. One that is there and not valid is taken for the careful
-/// answer: never.
-Map<String, SyncValues> _takeGuards(Map<String, Object> values) {
+/// [values], by id. A database closed by its own answer, or by Jeansh's
+/// settings ([closed]), arrives closed. An answer or a mask that is there and
+/// not valid is taken for the careful one: never.
+Map<String, SyncValues> _takeGuards(
+  Map<String, Object> values,
+  bool Function(Object? hostId) closed,
+) {
   final raw = values[databasesKey];
   if (raw == null) return {};
   final list = jsonDecode(raw as String) as List;
@@ -321,7 +353,9 @@ Map<String, SyncValues> _takeGuards(Map<String, Object> values) {
           (c) => c is String && c.length <= 128 && !_control.hasMatch(c),
         );
     final guard = out.putIfAbsent(db['id'] as String, () => {});
-    if (ai != null && ai != 'ask' || mask != null && !masks) {
+    if (ai != null && ai != 'ask' ||
+        mask != null && !masks ||
+        closed(db['hostId'])) {
       guard['ai'] = 'never';
     }
     if (masks) guard['mask'] = mask;
@@ -372,8 +406,8 @@ Set<String> _deletedMachines(SyncPrefs here) {
 }
 
 /// The values of the `flutter.` keys of an XML plist that sync has a kind for,
-/// as the app stores them. Every other key, a secret-looking one too, is never
-/// taken.
+/// as the app stores them, and the two answers to agents. Every other key, a
+/// secret-looking one too, is never taken.
 Map<String, Object> _readPlist(Uint8List bytes) {
   try {
     final plist = XmlDocument.parse(utf8.decode(bytes)).rootElement;
@@ -384,8 +418,10 @@ Map<String, Object> _readPlist(Uint8List bytes) {
       final name = entries[i].innerText;
       if (!name.startsWith('flutter.')) continue;
       final key = name.substring('flutter.'.length);
-      if (syncKeys[key] == null) continue;
-      final value = _value(entries[i + 1]);
+      final answer = key == _aiDefault || key == _aiHosts;
+      if (syncKeys[key] == null && !answer) continue;
+      // An answer of a type the app never stores is kept, to count as never.
+      final value = _value(entries[i + 1]) ?? (answer ? false : null);
       if (value != null) out[key] = value;
     }
     return out;

@@ -416,14 +416,21 @@ void main() {
       ]),
     };
 
-    Future<DbConnection> stored(Map<String, Object?> extra, bool mac) async {
+    Future<DbConnection> stored(
+      Map<String, Object?> extra,
+      bool mac, [
+      Map<String, Object> settings = const {},
+    ]) async {
       addTearDown(() => jeanshSource = const JeanshSource());
-      jeanshSource = FakeJeansh(bytes: plistBytes(values(extra)));
+      final bytes = plistBytes({...values(extra), ...settings});
+      jeanshSource = FakeJeansh(bytes: bytes);
       final from = mac
           ? (await JeanshSettings.onThisMac())!
-          : await JeanshSettings.fromFile(file(plistBytes(values(extra))));
+          : await JeanshSettings.fromFile(file(bytes));
       final here = MemoryPrefs();
       await importJeansh(from, _all, here);
+      // Jeansh's answers are read, never taken over.
+      expect(here.values.keys.where((k) => k.contains('.ai')), isEmpty);
       final list = jsonDecode(here.values[_databases] as String) as List;
       return DbConnection.fromJson(list.single as Map<String, dynamic>);
     }
@@ -437,6 +444,91 @@ void main() {
 
         expect(db.aiAccess, DbAiAccess.never, reason: 'this Mac: $mac');
         expect(db.maskedColumns, ['ssn']);
+      }
+    });
+
+    const general = 'flutter.sshbox.db.aiDefault';
+    const hosts = 'flutter.sshbox.db.aiHosts';
+    String byHost(Map<String, Object?> answers) => jsonEncode(answers);
+
+    test('closed by Jeansh\'s settings arrives closed, from both', () async {
+      final closed = <String, (Map<String, Object?>, Map<String, Object>)>{
+        'its own, over an open machine': (
+          {'ai': 'never'},
+          {
+            hosts: byHost({'box': 'ask'}),
+          },
+        ),
+        'the machine\'s': (
+          {},
+          {
+            hosts: byHost({'box': 'never'}),
+          },
+        ),
+        'the machine\'s, over its own ask': (
+          {'ai': 'ask'},
+          {
+            hosts: byHost({'box': 'never'}),
+          },
+        ),
+        'the general one': ({}, {general: 'never'}),
+        'the general one, the machine having none': (
+          {},
+          {
+            general: 'never',
+            hosts: byHost({'other': 'ask'}),
+          },
+        ),
+      };
+      for (final MapEntry(key: name, value: (extra, settings))
+          in closed.entries) {
+        for (final mac in [true, false]) {
+          final db = await stored(extra, mac, settings);
+
+          expect(db.aiAccess, DbAiAccess.never, reason: '$name, $mac');
+        }
+      }
+    });
+
+    test('open there stays open', () async {
+      for (final settings in <Map<String, Object>>[
+        {general: 'ask'},
+        {
+          general: 'never',
+          hosts: byHost({'box': 'ask'}),
+        },
+        {
+          hosts: byHost({'other': 'never'}),
+        },
+      ]) {
+        for (final mac in [true, false]) {
+          final db = await stored({}, mac, settings);
+
+          expect(db.aiAccess, DbAiAccess.ask, reason: '$settings, $mac');
+        }
+      }
+    });
+
+    test('by an answer there that is not valid arrives closed', () async {
+      for (final settings in <Map<String, Object>>[
+        {general: 'sometimes'},
+        {general: 3},
+        {general: <String>[]},
+        {hosts: '{'},
+        {hosts: '[]'},
+        {hosts: 3},
+        {
+          hosts: byHost({'box': null}),
+        },
+        {
+          hosts: byHost({'box': 'maybe'}),
+        },
+      ]) {
+        for (final mac in [true, false]) {
+          final db = await stored({}, mac, settings);
+
+          expect(db.aiAccess, DbAiAccess.never, reason: '$settings, $mac');
+        }
       }
     });
 
