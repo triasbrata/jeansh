@@ -698,12 +698,7 @@ class TuiMenuRow extends StatelessWidget {
       row = TuiTooltip(message: tip, excludeFromSemantics: true, child: row);
     }
     if (onHover case final moved? when enabled) {
-      row = MouseRegion(
-        onHover: (event) {
-          if (event.delta != Offset.zero) moved();
-        },
-        child: row,
-      );
+      row = TuiPointerPick(onPoint: moved, child: row);
     }
     if (onTap == null) {
       // A row that is a switch says whether it is on, not only by its glyph.

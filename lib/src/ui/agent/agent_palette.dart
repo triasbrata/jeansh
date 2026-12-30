@@ -127,6 +127,11 @@ class _AgentPaletteState extends State<AgentPalette> {
     setState(() => _index = (_index + by).clamp(0, _count - 1));
   }
 
+  /// The pointer moved over the row [i]: the keys go on from it.
+  void _point(int i) {
+    if (i != _index) setState(() => _index = i);
+  }
+
   void _choose(int i) {
     if (i < 0 || i >= _count) return;
     if (_importRow) {
@@ -201,6 +206,7 @@ class _AgentPaletteState extends State<AgentPalette> {
             _Row(
               key: const ValueKey('palette-import'),
               selected: _index == 0,
+              onPoint: () => _point(0),
               onTap: () => _choose(0),
               icon: Icons.download_outlined,
               title: const Text('Import Claude sessions…'),
@@ -257,6 +263,7 @@ class _AgentPaletteState extends State<AgentPalette> {
             _Row(
               key: ValueKey('palette-row-$i'),
               selected: i + off == _index,
+              onPoint: () => _point(i + off),
               onTap: () => _choose(i + off),
               icon: Icons.history,
               title: Text(r.where),
@@ -298,6 +305,7 @@ class _AgentPaletteState extends State<AgentPalette> {
           _Row(
             key: ValueKey('palette-row-$i'),
             selected: i + off == _index,
+            onPoint: () => _point(i + off),
             onTap: () => _choose(i + off),
             icon: switch (h.role) {
               'user' => Icons.person_outline,
@@ -343,6 +351,7 @@ class _Row extends StatelessWidget {
   const _Row({
     super.key,
     required this.selected,
+    required this.onPoint,
     required this.onTap,
     required this.icon,
     required this.title,
@@ -350,6 +359,7 @@ class _Row extends StatelessWidget {
   });
 
   final bool selected;
+  final VoidCallback onPoint;
   final VoidCallback onTap;
   final IconData icon;
   final Widget title;
@@ -358,7 +368,8 @@ class _Row extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    return InkWell(
+    return TuiPickRow(
+      onPoint: onPoint,
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),

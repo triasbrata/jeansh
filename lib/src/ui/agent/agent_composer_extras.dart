@@ -328,9 +328,11 @@ class _AttachmentListState extends State<_AttachmentList> {
               button: true,
               selected: i == at,
               label: '${rows[i].name}. ${rows[i].subtitle}',
-              child: InkWell(
+              child: TuiPickRow(
                 key: ValueKey('attach-row-${rows[i].name}'),
-                hoverColor: p.selection,
+                onPoint: () {
+                  if (i != _at) setState(() => _at = i);
+                },
                 onTap: () => _open(rows[i]),
                 child: Container(
                   color: i == at ? p.selection : null,

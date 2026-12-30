@@ -873,6 +873,19 @@ class _AgentLauncherState extends State<AgentLauncher> {
     return (items.where((i) => i.id != shown).firstOrNull ?? items.first).id;
   }
 
+  /// The pointer moved over the row [id]: picked by hand, as with the arrows.
+  void _point(String id) {
+    if (_hand == id) return;
+    final items = _items();
+    final auto = _autoId(items);
+    // Over a text of several lines ↑ comes back up the rows from here.
+    _down =
+        (items.indexWhere((i) => i.id == id) -
+            items.indexWhere((i) => i.id == auto)) %
+        items.length;
+    setState(() => _pickByHand(id));
+  }
+
   /// The row filled: the one picked by hand while it is there.
   int _at(List<_Item> items) {
     var i = items.indexWhere((it) => it.id == _hand);
@@ -1812,6 +1825,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
         selected: i == at,
         item: item,
         onTap: () => _run(item),
+        onPoint: () => _point(item.id),
         shortcut: item.id != 'new' || _typed.isEmpty || narrow
             ? null
             : apple
@@ -2088,12 +2102,14 @@ class _LauncherRow extends StatelessWidget {
     required this.selected,
     required this.item,
     required this.onTap,
+    required this.onPoint,
     this.shortcut,
     this.choice,
   });
   final bool selected;
   final _Item item;
   final VoidCallback onTap;
+  final VoidCallback onPoint;
 
   /// The key that runs it from any row.
   final String? shortcut;
@@ -2120,9 +2136,10 @@ class _LauncherRow extends StatelessWidget {
         fontWeight: bold ? FontWeight.w600 : null,
       ),
     );
-    return InkWell(
+    return TuiPickRow(
       key: ValueKey('launcher-${item.id}'),
       onTap: onTap,
+      onPoint: onPoint,
       borderRadius: radius,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),

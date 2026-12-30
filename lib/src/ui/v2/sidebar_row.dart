@@ -98,7 +98,13 @@ class SidebarRow extends StatelessWidget {
     this.chevronAtEnd = false,
     this.byAgent = false,
     this.focusNode,
+    this.onPoint,
   });
+
+  /// In a list with one picked row: the pointer moved over this one. The row
+  /// then has no wash of its own under the pointer, [selected] alone lighting
+  /// it (see [TuiPointerPick]).
+  final VoidCallback? onPoint;
 
   /// Where a list moves the keyboard from row to row itself.
   final FocusNode? focusNode;
@@ -471,7 +477,7 @@ class SidebarRow extends StatelessWidget {
             onTap!();
           };
 
-    return Semantics(
+    final said = Semantics(
       container: true,
       button: onTap != null,
       selected: selected,
@@ -482,7 +488,9 @@ class SidebarRow extends StatelessWidget {
           onTap: handler,
           focusNode: focusNode,
           borderRadius: BorderRadius.circular(6),
-          hoverColor: p.selection.withValues(alpha: p.selection.a / 2),
+          hoverColor: onPoint == null
+              ? p.selection.withValues(alpha: p.selection.a / 2)
+              : Colors.transparent,
           child: ConstrainedBox(
             constraints: BoxConstraints(
               minHeight: touch
@@ -556,6 +564,9 @@ class SidebarRow extends StatelessWidget {
         ),
       ),
     );
+    return onPoint == null
+        ? said
+        : TuiPointerPick(onPoint: onPoint, child: said);
   }
 }
 
