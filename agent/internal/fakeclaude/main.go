@@ -312,12 +312,13 @@ func main() {
 
 	responses := make(map[string]chan string)
 	var rmu sync.Mutex
-	nreq := 0
+	// An ask's id is used once, also by the process a wake or a restart
+	// starts: claude's are UUIDs, and a device takes one it has seen for the
+	// ask it already shows.
 	askFor := func(tool string, input map[string]any) (string, chan string) {
-		rmu.Lock()
-		nreq++
-		id := fmt.Sprintf("req-%d", nreq)
+		id := uniqueID("req-")
 		ch := make(chan string, 4)
+		rmu.Lock()
 		responses[id] = ch
 		rmu.Unlock()
 		emit(map[string]any{"type": "control_request", "request_id": id, "request": map[string]any{
@@ -358,10 +359,9 @@ func main() {
 			ran()
 			return
 		}
-		rmu.Lock()
-		nreq++
-		id := fmt.Sprintf("req-%d", nreq)
+		id := uniqueID("req-")
 		ch := make(chan string, 4)
+		rmu.Lock()
 		responses[id] = ch
 		rmu.Unlock()
 		callID := uniqueID("toolu_")
