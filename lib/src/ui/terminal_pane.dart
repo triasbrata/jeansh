@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'dart:ui' show ViewFocusEvent, ViewFocusState;
 
@@ -19,7 +18,6 @@ import 'package:flutter/gestures.dart'
         PointerSignalEvent;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:win32/win32.dart' show GetDoubleClickTime;
 import 'package:xterm2/xterm.dart';
 
 import '../windows/windows.dart' show WindowKey;
@@ -474,24 +472,6 @@ class TerminalPaneViewState extends State<TerminalPaneView>
     }
   }
 
-  /// How long after a press the next still counts as the same run of
-  /// clicks. Flutter's own 300 ms, [kDoubleTapTimeout], is a touch's, and a
-  /// mouse's second press on a loaded machine, or from a slower hand, comes
-  /// later: it was counted as a first click and xterm2's drag of characters
-  /// took over.
-  ///
-  /// Windows says what the user set. macOS and Linux would need a native
-  /// channel for it (NSEvent.doubleClickInterval, GTK's
-  /// gtk-double-click-time), so they get their defaults: 500 ms and 400 ms.
-  static Duration get _doubleClickInterval {
-    final ms = switch (defaultTargetPlatform) {
-      TargetPlatform.windows => Platform.isWindows ? GetDoubleClickTime() : 0,
-      TargetPlatform.linux => 400,
-      _ => 500,
-    };
-    return Duration(milliseconds: ms > 0 ? ms : 500);
-  }
-
   /// Clicks in a row on one spot, and the last of them.
   int _clicks = 0;
   PointerDownEvent? _clickDown;
@@ -528,7 +508,7 @@ class TerminalPaneViewState extends State<TerminalPaneView>
         isDoubleClick(
           last,
           event,
-          within: _doubleClickInterval,
+          within: mouseDoubleClickTime,
           slop: kDoubleTapTouchSlop,
         );
     _clicks = again ? math.min(_clicks + 1, 3) : 1;
