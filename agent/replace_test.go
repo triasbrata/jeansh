@@ -154,6 +154,20 @@ func TestAnOldAwakeRelayIsNotReplaced(t *testing.T) {
 func TestWhatKeepsAnOldSleepingRelay(t *testing.T) {
 	r, _, _ := oldSleeper(t)
 	dir := r.agentDir("w", "t")
+	// The relay goes first: asleep, it still writes meta.json, and over a
+	// row's. The test holds its lock instead, so the agent still counts as
+	// running.
+	killDaemon(r.meta().Pid)
+	var held *os.File
+	waitFor(t, "the relay to be gone", 10*time.Second, func() bool {
+		f, ok, err := lockFile(filepath.Join(dir, "lock"), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = f
+		return ok
+	})
+	defer held.Close()
 	before := r.meta()
 	write := func(change func(m *meta)) {
 		m := before
