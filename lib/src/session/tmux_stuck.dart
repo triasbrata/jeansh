@@ -125,13 +125,16 @@ links() {
       }
       END { for (d in peer) if (peer[d] in owner) print "C", owner[peer[d]], owner[d] }';;
   Linux)
+    # Every pair, not only those at the path: the client that started the
+    # server is joined to it by a pair of sockets with no name.
     ss -xapn 2>/dev/null | awk -v s="$s" '
       $1 == "u_str" && match($0, /pid=[0-9]+/) {
         p = substr($0, RSTART + 4, RLENGTH - 4)
         owner[$6] = p
-        if ($5 == s) { if ($2 == "LISTEN") print "S", p; else server[$8] = p }
+        peer[$6] = $8
+        if ($5 == s && $2 == "LISTEN") print "S", p
       }
-      END { for (i in server) if (i in owner) print "C", server[i], owner[i] }';;
+      END { for (i in peer) if (peer[i] in owner) print "C", owner[peer[i]], owner[i] }';;
   esac
 }
 l=$(links)

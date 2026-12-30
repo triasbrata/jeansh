@@ -397,11 +397,14 @@ void main() {
     final relay = await server.relay();
     final mine = await server.leftover('sshbox-t1085h');
     final theirs = await server.leftover('mine');
+    // Stands for the client that started the server.
+    final starter = await server.leftover('sshbox-t1156j');
     if (!await _orphansGoToOne(server, mine)) return;
     await server.stick();
 
     // As `ss -xapn` prints it: the server's end of a connection names the
-    // socket and its peer, the client's end only the two numbers.
+    // socket and its peer, the client's end only the two numbers. The client
+    // that started the server is joined to it by a pair with no name at all.
     final uid = '${(await Process.run('id', ['-u'])).stdout}'.trim();
     final at = '${server.dir.path}/tmux-$uid/default';
     String held(int process, int fd) =>
@@ -414,6 +417,8 @@ void main() {
         'u_str ESTAB  0      0      * 201      * 101  ${held(mine, 5)}',
         'u_str ESTAB  0      0      $at 102    * 202  ${held(pid, 8)}',
         'u_str ESTAB  0      0      * 202      * 102  ${held(theirs, 5)}',
+        'u_str ESTAB  0      0      * 103      * 203  ${held(pid, 9)}',
+        'u_str ESTAB  0      0      * 203      * 103  ${held(starter, 3)}',
         '',
       ].join('\n'),
     );
@@ -429,6 +434,7 @@ void main() {
     // Theirs still holds it, so it stays stuck; ours is ended.
     expect(await clearStuckTmux(server.run), isFalse);
     expect(await server.alive(mine), isFalse);
+    expect(await server.alive(starter), isFalse);
     expect(await server.alive(theirs), isTrue);
     expect(await server.alive(relay), isTrue);
   }, skip: _skip);
