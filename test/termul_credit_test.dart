@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/update/updater.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:url_launcher_platform_interface/link.dart';
@@ -75,5 +76,28 @@ void main() {
     await tester.tap(licences);
     await tester.pumpAndSettle();
     expect(find.byType(LicensePage), findsOneWidget);
+  });
+
+  testWidgets('Settings › About says the version with its rc, and nothing '
+      'for a build that was given none', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final real = updater;
+    addTearDown(() => updater = real);
+
+    Future<void> about() async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(
+        const MaterialApp(home: SettingsPage(initialSection: 'about')),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    updater = Updater(version: '2.0.0-rc.1+7');
+    await about();
+    expect(find.text('Wren 2.0.0-rc.1+7'), findsOneWidget);
+
+    updater = Updater(version: '');
+    await about();
+    expect(find.textContaining(RegExp(r'^Wren( |$)')), findsNothing);
   });
 }

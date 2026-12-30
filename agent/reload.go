@@ -99,7 +99,7 @@ func versionOf(path string) string {
 	if err != nil {
 		return ""
 	}
-	return jsonString(out, "version")
+	return answeredVersion(out)
 }
 
 // handover execs path over this process. It returns only when that failed.

@@ -45,7 +45,7 @@ func run(args []string) int {
 	rest := args[1:]
 	switch args[0] {
 	case "version":
-		return printJSON(map[string]any{"version": Version, "protocol": Protocol, "features": features})
+		return printJSON(versionAnswer())
 	case "start":
 		return cmdStart(rest)
 	case "_serve":

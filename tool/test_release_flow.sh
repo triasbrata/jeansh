@@ -12,7 +12,10 @@
 #   - release.yml's feed: latest.json from R2 as the builds leave it, Windows'
 #     binary-mode SHA256SUMS included;
 #   - tag.yml's issue for a failed candidate, and promote closing it, against
-#     a stand-in for gh.
+#     a stand-in for gh;
+#   - rc.yml, the 2.0 candidate's: the version off the branch, a tag already
+#     there, the Mac app's own identity, the helpers, the prerelease that is
+#     never latest, and that it touches no R2, store or feed.
 #
 # Needs python3 with PyYAML, to read the steps out of the workflows, and jq.
 #
@@ -38,6 +41,12 @@ issue = step('tag.yml', 'issue', lambda s: 'run' in s)
 open(os.path.join(work, 'issue.sh'), 'w').write(issue['run'])
 close = step('tag.yml', 'promote', lambda s: 'issue' in s.get('name', ''))
 open(os.path.join(work, 'close.sh'), 'w').write(close['run'])
+for job, out, match in (
+        ('version', 'rc_version.sh', lambda s: s.get('id') == 'v'),
+        ('mac', 'rc_mac.sh', lambda s: s.get('name') == 'Build Wren RC'),
+        ('agent', 'rc_agent.sh', lambda s: s.get('name') == 'Build jeansh-agent'),
+        ('publish', 'rc_publish.sh', lambda s: 'prerelease' in s.get('name', ''))):
+    open(os.path.join(work, out), 'w').write(step('rc.yml', job, match)['run'])
 print(nxt['env']['RELEASE_EVERY'])
 PY
 ) || exit 1
@@ -440,6 +449,233 @@ gh_step "promoting closes the release's issue" \
   close.sh "[{\"number\":4,\"title\":\"v1.0.72 did not pass its end-to-end tests\"},{\"number\":5,\"title\":\"$title\"}]" "issue close 5"
 gh_step "promoting with no issue closes nothing" \
   close.sh '[]' ""
+
+## rc.yml ###################################################################
+
+# What must be true of the file whatever its steps say: it starts from an rc/
+# branch and nothing else, only its publishing job may write, after both
+# builds, and nothing in it reaches a store, R2, the feed or the website.
+rc_bad=$(python3 - "$root/.github/workflows/rc.yml" <<'PY'
+import sys, yaml
+doc = yaml.safe_load(open(sys.argv[1]))
+on = doc.get('on', doc.get(True))   # YAML 1.1 reads on: as True
+if on != {'push': {'branches': ['rc/**']}}:
+    print(f'it is started by {on}')
+if doc.get('permissions') != {'contents': 'read'}:
+    print(f"the workflow's permissions are {doc.get('permissions')}")
+jobs = doc['jobs']
+for name, job in jobs.items():
+    perms = job.get('permissions')
+    if name == 'publish':
+        if perms != {'contents': 'write'}:
+            print(f'publish may {perms}')
+    elif perms is not None:
+        print(f'{name} has permissions of its own: {perms}')
+    if 'environment' in job:
+        print(f'{name} is in an environment, so it can reach its secrets')
+    if 'uses' in job or 'secrets' in job:
+        print(f'{name} calls another workflow')
+if not {'mac', 'agent'} <= set(jobs['publish'].get('needs', [])):
+    print('publish does not wait for both builds')
+# Comments out: a step may well say what it keeps away from.
+for job in jobs.values():
+    for s in job.get('steps', []):
+        if 'run' in s:
+            s['run'] = '\n'.join(l for l in s['run'].splitlines() if not l.lstrip().startswith('#'))
+text = yaml.safe_dump(doc)
+for word in ('secrets.', 'vars.', 'aws ', 's3://', 'R2_', 'latest.json', 'release.sh',
+             'release.yml', 'tag.yml', 'play', 'PLAY_', 'releases.json', 'release_notes',
+             'JEANSH_UPDATE_HOST', 'JEANSH_SENTRY_DSN', 'build_apple.sh'):
+    if word in text:
+        print(f'it names {word}')
+PY
+) || rc_bad='could not read rc.yml'
+if [ -z "$rc_bad" ]; then
+  pass "rc.yml starts from rc/ branches, writes in publish alone, reaches no R2, store or feed"
+else
+  fail "rc.yml starts from rc/ branches, writes in publish alone, reaches no R2, store or feed" "$rc_bad"
+fi
+
+# The tags rc.yml reads, on a "server" of this machine's own.
+git init -q --bare -b main "$work/server/o/r"
+git clone -q "$work/server/o/r" "$work/seed" 2>/dev/null
+( cd "$work/seed" &&
+  git -c user.name=CI -c user.email=ci@invalid -c commit.gpgsign=false commit -q --allow-empty -m one &&
+  git -c user.name=CI -c user.email=ci@invalid -c tag.gpgsign=false tag -a v2.0.0-rc.2 -m two &&
+  git -c tag.gpgsign=false tag v2.0.0-rc.10 &&
+  git push -q origin HEAD:main --tags )
+
+# rc_version <what> <branch> <the name it should give, or '' to be refused> [repository]
+rc_version() {
+  : > "$work/rc.out"
+  log=$(BRANCH=$2 GITHUB_SERVER_URL=$work/server GITHUB_REPOSITORY=${4:-o/r} \
+    GITHUB_OUTPUT=$work/rc.out $step_shell "$work/rc_version.sh" 2>&1); code=$?
+  got=$(sed -n 's/^name=//p' "$work/rc.out")
+  # Refused is a failed step; given is a passed one.
+  if [ "$got" = "$3" ] && [ $((code == 0)) = $((${#3} > 0)) ]; then
+    pass "$1"
+  else
+    fail "$1" "want [$3], got [$got] (exit $code): $(tail -n 1 <<< "$log")"
+  fi
+}
+
+rc_version "an rc branch gives its version" rc/2.0.0-rc.1 2.0.0-rc.1
+rc_version "a two-digit rc and patch too" rc/2.10.12-rc.11 2.10.12-rc.11
+for bad in rc/2.0.0 rc/2.0.0-rc.0 rc/2.0.0-rc.01 rc/02.0.0-rc.1 rc/2.0-rc.1 \
+  rc/v2.0.0-rc.1 rc/2.0.0-beta.1 rc/2.0.0-rc.1-again rc/x/2.0.0-rc.1 main \
+  'rc/2.0.0-rc.1$(id)'; do
+  rc_version "branch $bad is refused" "$bad" ""
+done
+rc_version "a version whose tag exists is refused" rc/2.0.0-rc.2 ""
+rc_version "a lightweight tag counts too" rc/2.0.0-rc.10 ""
+rc_version "tags that cannot be read refuse, rather than pass" rc/2.0.0-rc.1 "" o/nowhere
+
+# The Mac app, with stand-ins for Flutter and Apple's tools, in a copy of
+# what the step changes.
+mkdir -p "$work/macbin"
+cat > "$work/macbin/flutter" <<'SH'
+#!/bin/bash
+printf '%s\n' "flutter $*" >> "$RC_LOG"
+name=$(sed -n 's/^PRODUCT_NAME = //p' macos/Runner/Configs/AppInfo.xcconfig)
+app="build/macos/Build/Products/Release/$name.app/Contents"
+mkdir -p "$app/MacOS"; : > "$app/MacOS/Jeansh"; : > "$app/Info.plist"
+SH
+cat > "$work/macbin/lipo" <<'SH'
+#!/bin/bash
+echo "$RC_ARCHS"
+SH
+cat > "$work/macbin/ditto" <<'SH'
+#!/bin/bash
+echo "the app" > "${@: -1}"
+SH
+for tool in plutil codesign; do
+  printf '#!/bin/bash\necho "%s $*" >> "$RC_LOG"\n' "$tool" > "$work/macbin/$tool"
+done
+chmod +x "$work/macbin"/*
+
+# rc_mac <archs> [xcconfig to start from]
+rc_mac() {
+  rm -rf "$work/mac"; mkdir -p "$work/mac/macos/Runner/Configs"
+  cp "${2:-$root/macos/Runner/Configs/AppInfo.xcconfig}" "$work/mac/macos/Runner/Configs/AppInfo.xcconfig"
+  : > "$work/rc.log"
+  log=$(cd "$work/mac" && PATH=$work/macbin:$PATH RC_LOG=$work/rc.log RC_ARCHS=$1 \
+    NAME=2.0.0-rc.1 GITHUB_RUN_NUMBER=7 $step_shell "$work/rc_mac.sh" 2>&1); code=$?
+}
+
+rc_mac 'x86_64 arm64'
+config=$work/mac/macos/Runner/Configs/AppInfo.xcconfig
+built=$(grep '^flutter ' "$work/rc.log")
+want='flutter build macos --release --build-name 2.0.0 --build-number 7 --dart-define JEANSH_VERSION=2.0.0-rc.1+7 --dart-define MACOS_KEYCHAIN_SERVICE=dev.triasbrata.sshbox.rc'
+if [ $code -eq 0 ] && [ "$built" = "$want" ]; then
+  pass "the candidate is built with its version and a keychain service of its own, and nothing else baked"
+else
+  fail "the candidate is built with its version and a keychain service of its own, and nothing else baked" \
+    "exit $code: $built $(tail -n 1 <<< "$log")"
+fi
+if grep -qx 'PRODUCT_NAME = Wren RC' "$config" &&
+   grep -qx 'PRODUCT_BUNDLE_IDENTIFIER = dev.triasbrata.sshbox.rc' "$config" &&
+   grep -qx 'EXECUTABLE_NAME = Jeansh' "$config"; then
+  pass "it is Wren RC under its own bundle id"
+else
+  fail "it is Wren RC under its own bundle id" "$(grep -v '^//' "$config")"
+fi
+signed='plutil -replace CFBundleShortVersionString -string 2.0.0-rc.1 build/macos/Build/Products/Release/Wren RC.app/Contents/Info.plist
+codesign --force --sign - --entitlements macos/Runner/Release.entitlements build/macos/Build/Products/Release/Wren RC.app
+codesign --verify --deep --strict build/macos/Build/Products/Release/Wren RC.app'
+if [ "$(grep -v '^flutter ' "$work/rc.log")" = "$signed" ]; then
+  pass "the plist says the rc, then it is signed and the signature checked"
+else
+  fail "the plist says the rc, then it is signed and the signature checked" "$(cat "$work/rc.log")"
+fi
+zip=Wren-RC-2.0.0-rc.1-macos.zip
+if (cd "$work/mac/dist/rc" && shasum -a 256 -c "$zip.sha256") > /dev/null 2>&1; then
+  pass "the zip is there with its SHA-256"
+else
+  fail "the zip is there with its SHA-256" "$(ls "$work/mac/dist/rc" 2>&1)"
+fi
+rc_mac arm64
+if [ $code -ne 0 ] && [ ! -e "$work/mac/dist/rc/$zip" ]; then
+  pass "a build with no Intel half is not packaged"
+else
+  fail "a build with no Intel half is not packaged" "exit $code"
+fi
+grep -v '^PRODUCT_BUNDLE_IDENTIFIER' "$root/macos/Runner/Configs/AppInfo.xcconfig" > "$work/noid.xcconfig"
+rc_mac 'x86_64 arm64' "$work/noid.xcconfig"
+if [ $code -ne 0 ] && [ ! -s "$work/rc.log" ]; then
+  pass "a config that will not take the candidate's id stops before the build"
+else
+  fail "a config that will not take the candidate's id stops before the build" "exit $code"
+fi
+
+# The helpers, from a stand-in for tools/build_agent.sh.
+rm -rf "$work/agent"; mkdir -p "$work/agent/tools"
+cat > "$work/agent/tools/build_agent.sh" <<'SH'
+#!/bin/bash
+for t in linux-amd64 linux-arm64 darwin-arm64 darwin-amd64 windows-amd64 windows-arm64; do
+  exe=; case $t in windows-*) exe=.exe ;; esac
+  mkdir -p "build/agent/$t"; echo "$t $JEANSH_AGENT_VERSION" > "build/agent/$t/jeansh-agent$exe"
+done
+SH
+chmod +x "$work/agent/tools/build_agent.sh"
+log=$(cd "$work/agent" && JEANSH_AGENT_VERSION=2.0.0-rc.1 $step_shell "$work/rc_agent.sh" 2>&1); code=$?
+if [ $code -eq 0 ] && [ "$(wc -l < "$work/agent/dist/agent/jeansh-agent.SHA256SUMS" | tr -d ' ')" = 6 ] &&
+   grep -q '2.0.0-rc.1' "$work/agent/dist/agent/jeansh-agent-windows-arm64.exe" &&
+   (cd "$work/agent/dist/agent" && sha256sum -c jeansh-agent.SHA256SUMS) > /dev/null 2>&1; then
+  pass "six helpers with the version stamped, and their sums"
+else
+  fail "six helpers with the version stamped, and their sums" "exit $code: $(tail -n 2 <<< "$log")"
+fi
+
+# gh, as far as publishing uses it: the release is a folder.
+mkdir -p "$work/rcbin"
+cat > "$work/rcbin/gh" <<'SH'
+#!/bin/bash
+echo "gh $*" >> "$RC_LOG"
+verb="$1 $2"; tag=$3; shift 3
+case $verb in
+  "release view") [ -d "$RC_RELEASE" ] ;;
+  "release create") mkdir "$RC_RELEASE" ;;
+  "release upload")
+    for f; do case $f in --*) break ;; esac; cp "$f" "$RC_RELEASE/"; done
+    [ -z "${RC_CORRUPT:-}" ] || echo damage >> "$RC_RELEASE/$RC_CORRUPT" ;;
+  "release download")
+    while [ $# -gt 0 ]; do [ "$1" = --dir ] && dir=$2; shift; done
+    cp "$RC_RELEASE"/* "$dir/" ;;
+  *) echo "stub gh: unexpected $verb $*" >&2; exit 1 ;;
+esac
+SH
+chmod +x "$work/rcbin/gh"
+
+# rc_publish -> runs the step on the helpers just built
+rc_publish() {
+  rm -rf "$work/agent/check"; : > "$work/rc.log"
+  log=$(cd "$work/agent" && PATH=$work/rcbin:$PATH RC_LOG=$work/rc.log RC_RELEASE=$work/release \
+    GH_TOKEN=x GITHUB_REPOSITORY=o/r GITHUB_SHA=abc NAME=2.0.0-rc.1 \
+    $step_shell "$work/rc_publish.sh" 2>&1); code=$?
+}
+
+rm -rf "$work/release"; rc_publish
+made=$(grep '^gh release create' "$work/rc.log")
+case $made in
+  "gh release create v2.0.0-rc.1 --repo o/r --target abc --prerelease --latest=false "*) ok=1 ;;
+  *) ok= ;;
+esac
+if [ $code -eq 0 ] && [ -n "$ok" ] && [ "$(ls "$work/release" | wc -l | tr -d ' ')" = 7 ]; then
+  pass "the tag gets a prerelease that is never latest, with the helpers and their sums"
+else
+  fail "the tag gets a prerelease that is never latest, with the helpers and their sums" "exit $code: $made $(tail -n 2 <<< "$log")"
+fi
+rc_publish
+if [ $code -eq 0 ] && ! grep -q '^gh release create' "$work/rc.log"; then
+  pass "a publish run again keeps the release it made"
+else
+  fail "a publish run again keeps the release it made" "exit $code: $(tail -n 2 <<< "$log")"
+fi
+for damaged in jeansh-agent-linux-arm64 jeansh-agent.SHA256SUMS; do
+  rm -rf "$work/release"; RC_CORRUPT=$damaged; export RC_CORRUPT; rc_publish; unset RC_CORRUPT
+  if [ $code -ne 0 ]; then pass "a damaged $damaged on the release fails the run"
+  else fail "a damaged $damaged on the release fails the run" "exit 0"; fi
+done
 
 [ $fails -eq 0 ] && echo "all passed" || echo "$fails failed"
 exit $fails

@@ -79,7 +79,8 @@ Map<String, String> parseSha256Sums(String text) {
 class AgentRelease {
   const AgentRelease({required this.version, required this.baseUrl});
 
-  /// `X.Y.Z`, the app's own, which `jeansh-agent version` must report.
+  /// `X.Y.Z` or `X.Y.Z-rc.N`, the app's own, which `jeansh-agent version` must
+  /// report.
   final String version;
 
   /// Ends in `/`: `https://github.com/…/releases/download/vX.Y.Z/`.
@@ -486,14 +487,21 @@ const agentUnameCommand = 'uname -sm';
 const agentVersionCommand =
     r'''sh -c '"$HOME/.local/share/jeansh/jeansh-agent" version 2>/dev/null || echo none' ''';
 
-/// The version in `jeansh-agent version`'s answer, or null.
+/// The version in `jeansh-agent version`'s answer, or null. A release
+/// candidate's helper answers `X.Y.Z` with `pre: rc.N` beside it, not in it:
+/// an app from before 2.0 reads `version` alone, takes anything but `X.Y.Z`
+/// for no agent at all, and would put its own over a candidate's.
 String? parseAgentVersion(String output) {
   for (final line in output.split('\n').reversed) {
     final t = line.trim();
     if (!t.startsWith('{')) continue;
     try {
-      final v = (jsonDecode(t) as Map)['version'];
-      if (v is String && RegExp(r'^\d+\.\d+\.\d+$').hasMatch(v)) return v;
+      final answer = jsonDecode(t) as Map;
+      final v = answer['version'];
+      if (v is! String || !RegExp(r'^\d+\.\d+\.\d+$').hasMatch(v)) continue;
+      final pre = answer['pre'];
+      if (pre is String && RegExp(r'^rc\.\d+$').hasMatch(pre)) return '$v-$pre';
+      return v;
     } catch (_) {}
   }
   return null;
