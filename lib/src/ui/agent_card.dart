@@ -82,8 +82,16 @@ class _AgentCardState extends State<AgentCard> {
     if (tab == null || tab.agentTabId.isEmpty) return;
     final arrived = tab.takeArrived();
     if (_shown == _key(tab)) return;
+    // The view is on this agent already: showing a sub-agent of it, or going
+    // back from one, is no reason to start it. A tab just moved here is told,
+    // as the view has to hear that nothing is to be started.
+    final there =
+        _later == null &&
+        _shown?.$1 == tab.workspaceId &&
+        _shown?.$2 == tab.agentTabId;
     _shown = _key(tab);
     _later = null;
+    if (there && !arrived) return;
     widget.focus.value = AgentFocus(
       workspace: tab.workspaceId,
       tab: tab.agentTabId,

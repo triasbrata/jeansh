@@ -678,6 +678,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   }
 
   void _openSubTab(String wsId, String tabId, List<String> chain) {
+    // It takes the place of whatever lies over the conversation, so the way
+    // back leads to the conversation.
+    _peerOpen.remove('$wsId/$tabId');
     widget.onOpenSubTab?.call(wsId, tabId, chain, _agentName(wsId, tabId));
   }
 
@@ -718,12 +721,25 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   Widget _cardSubView(OpenAgentTab t) {
     final key = '${t.workspaceId}/${t.agentTabId}';
     final chat = _chats[key];
+    final agent = _agentName(t.workspaceId, t.agentTabId);
     if (chat == null) {
-      return const Center(
-        child: TuiText('Reading the agent…', tone: TuiTextTone.muted),
+      // Its agent has no conversation here, as one that was moved while it was
+      // not running: said as the conversation's place says it, with a way back.
+      final ws = _ws.workspaces.where((w) => w.id == t.workspaceId).firstOrNull;
+      final project = ws?.projectOfTab(t.agentTabId);
+      final tab = project?.tabs.where((x) => x.id == t.agentTabId).firstOrNull;
+      return SubAgentAwayView(
+        agent: agent,
+        onAgent: () => _leaveSubTab(t.workspaceId, t.agentTabId),
+        child:
+            (tab == null
+                ? null
+                : agentNotStarted(_tabContext(ws!, project!, tab))) ??
+            const Center(
+              child: TuiText('Reading the agent…', tone: TuiTextTone.muted),
+            ),
       );
     }
-    final agent = _agentName(t.workspaceId, t.agentTabId);
     void open(List<String> chain) =>
         _openSubTab(t.workspaceId, t.agentTabId, chain);
     return SubAgentTabView(
@@ -753,6 +769,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     if (url != null && url.hasScheme) unawaited(openUrl(context, url));
   }
 
+  /// The agent's name; before the host was read, the one its tab has.
   String _agentName(String wsId, String tabId) =>
       _ws.workspaces
           .where((w) => w.id == wsId)
@@ -761,6 +778,10 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           .where((t) => t.id == tabId)
           .firstOrNull
           ?.name ??
+      widget.subTabs?.open
+          .where((t) => t.workspaceId == wsId && t.agentTabId == tabId)
+          .firstOrNull
+          ?.title ??
       'agent';
 
   /// A path in the picked agent's conversation.
@@ -1830,6 +1851,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// Types [text] into the project's terminal for the person, opening the
   /// terminal if it is folded. No Enter: they press it.
   void _typeInTerminal(String wsId, String projectId, String text) {
+    // A sub-agent's view lies over the terminal.
+    if (_ws.selectedTab case final sel?) _leaveSubTab(wsId, sel.tab.id);
     if (_phone(context)) setState(() => _phoneTerminal = true);
     if (agentLayout.terminal == AgentTerminalSize.folded) {
       unawaited(agentLayout.setTerminal(AgentTerminalSize.normal));
@@ -3254,6 +3277,49 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     );
   }
 
+  /// What the view of [tab]'s conversation is told.
+  AgentTabContext _tabContext(
+    Workspace ws,
+    AgentProject project,
+    AgentTab tab,
+  ) => AgentTabContext(
+    databases: widget.databases,
+    onOpenDatabase: widget.onOpenDatabase,
+    session: widget.session,
+    workspace: ws,
+    project: project,
+    tab: tab,
+    chat: _chats['${ws.id}/${tab.id}'],
+    dormant:
+        _noWake.contains('${ws.id}/${tab.id}') &&
+        const {'running', 'sleeping'}.contains(_ws.stateOf(ws.id, tab.id)) ==
+            false,
+    onStart: () => _startDormant(ws.id, tab.id),
+    revealUuid: _revealKey == '${ws.id}/${tab.id}' ? _revealUuid : null,
+    onRevealed: () {
+      if (!mounted) return;
+      setState(() {
+        _revealKey = null;
+        _revealUuid = null;
+      });
+    },
+    onOpenPath: _openPicked,
+    onOpenSub: (id) => _openSub(ws.id, tab.id, id),
+    files: _browser,
+    run: widget.gitRun ?? LiveAgentRemote(widget.session).exec,
+    startError: _startErrors['${ws.id}/${tab.id}'],
+    onRetry: () => _retryStart(ws.id, tab.id),
+    onChangeFolder: () => _changeFolder(ws, project),
+    outdated: () => _ws.infoOf(ws.id, tab.id)?.needsReload ?? false,
+    onUpdateNeeded: () => unawaited(_updateNeeded(ws.id, tab.id)),
+    onHoldWait: () => _holdWait(ws.id, tab.id),
+    onHoldFork: () => _holdFork(ws.id, tab.id),
+    onHoldStop: () => _holdStop(ws, tab),
+    holdWaiting: _holdWaiting.contains('${ws.id}/${tab.id}'),
+    signInRetrying: _authRetrying.contains('${ws.id}/${tab.id}'),
+    onTypeInTerminal: (text) => _typeInTerminal(ws.id, project.id, text),
+  );
+
   Widget _body() {
     final ws = _ws.selected;
     if (!_ws.loaded) {
@@ -3293,53 +3359,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             key: ValueKey('${ws.id}/${sel.tab.id}'),
             child: (widget.tabView ?? _defaultTabView)(
               context,
-              AgentTabContext(
-                databases: widget.databases,
-                onOpenDatabase: widget.onOpenDatabase,
-                session: widget.session,
-                workspace: ws,
-                project: sel.project,
-                tab: sel.tab,
-                chat: _chats['${ws.id}/${sel.tab.id}'],
-                dormant:
-                    _noWake.contains('${ws.id}/${sel.tab.id}') &&
-                    const {
-                          'running',
-                          'sleeping',
-                        }.contains(_ws.stateOf(ws.id, sel.tab.id)) ==
-                        false,
-                onStart: () => _startDormant(ws.id, sel.tab.id),
-                revealUuid: _revealKey == '${ws.id}/${sel.tab.id}'
-                    ? _revealUuid
-                    : null,
-                onRevealed: () {
-                  if (!mounted) return;
-                  setState(() {
-                    _revealKey = null;
-                    _revealUuid = null;
-                  });
-                },
-                onOpenPath: _openPicked,
-                onOpenSub: (id) => _openSub(ws.id, sel.tab.id, id),
-                files: _browser,
-                run: widget.gitRun ?? LiveAgentRemote(widget.session).exec,
-                startError: _startErrors['${ws.id}/${sel.tab.id}'],
-                onRetry: () => _retryStart(ws.id, sel.tab.id),
-                onChangeFolder: () => _changeFolder(ws, sel.project),
-                outdated: () =>
-                    _ws.infoOf(ws.id, sel.tab.id)?.needsReload ?? false,
-                onUpdateNeeded: () =>
-                    unawaited(_updateNeeded(ws.id, sel.tab.id)),
-                onHoldWait: () => _holdWait(ws.id, sel.tab.id),
-                onHoldFork: () => _holdFork(ws.id, sel.tab.id),
-                onHoldStop: () => _holdStop(ws, sel.tab),
-                holdWaiting: _holdWaiting.contains('${ws.id}/${sel.tab.id}'),
-                signInRetrying: _authRetrying.contains(
-                  '${ws.id}/${sel.tab.id}',
-                ),
-                onTypeInTerminal: (text) =>
-                    _typeInTerminal(ws.id, sel.project.id, text),
-              ),
+              _tabContext(ws, sel.project, sel.tab),
             ),
           );
     // A window's tab has no header to hold a button, so it lies on the

@@ -99,7 +99,7 @@ class SubAgentView extends StatefulWidget {
 }
 
 class _SubAgentViewState extends State<SubAgentView> {
-  final _scroll = ScrollController();
+  late final ScrollController _scroll;
   Timer? _tick;
   int _drawn = 0;
   final _text = TextEditingController();
@@ -112,19 +112,58 @@ class _SubAgentViewState extends State<SubAgentView> {
   String? _lookedAt;
   static const _lookAfter = Duration(seconds: 2);
 
-  /// The lost messages Try again was tapped on.
-  final _retried = <ChatEntry>{};
-
   @override
   void initState() {
     super.initState();
+    final place = subPlaces[_draftKey];
+    _scroll = ScrollController(
+      initialScrollOffset: place != null && place.isFinite ? place : 0,
+    );
+    if (place == double.infinity) _toEnd();
     widget.chat.addListener(_changed);
     _text.addListener(_keepDraft);
     _load();
     _keepTime();
   }
 
-  String get _draftKey => '${widget.chat.ws}/${widget.chat.tab}/${widget.id}';
+  String get _draftKey => _keyOf(widget);
+
+  static String _keyOf(SubAgentView view) =>
+      '${view.chat.ws}/${view.chat.tab}/${view.id}';
+
+  /// Keeps where [view] was read to, for the next time it is opened. Nothing
+  /// is kept of one that had nothing to read yet.
+  void _keepPlace(SubAgentView view) {
+    if (!_scroll.hasClients || !_scroll.position.hasContentDimensions) return;
+    if (view.chat.subAgentRun(view.id)?.entries.isEmpty ?? true) return;
+    final at = _scroll.position;
+    subPlaces[_keyOf(view)] = at.maxScrollExtent - at.pixels <= 2
+        ? double.infinity
+        : at.pixels;
+  }
+
+  /// To the end of a list that knows its length only as far as it is laid
+  /// out: again while the end moves away.
+  void _toEnd([int tries = 5]) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final end = _scroll.position.maxScrollExtent;
+      if (_scroll.position.pixels >= end) return;
+      _scroll.jumpTo(end);
+      if (tries > 1) _toEnd(tries - 1);
+    });
+  }
+
+  int _count() =>
+      (widget.chat.subAgentRun(widget.id)?.entries.length ?? 0) +
+      _relays().length;
+
+  @override
+  void deactivate() {
+    // Here, not in dispose: the list still holds its place.
+    _keepPlace(widget);
+    super.deactivate();
+  }
 
   void _keepDraft() {
     if (_text.text.isEmpty) {
@@ -141,6 +180,7 @@ class _SubAgentViewState extends State<SubAgentView> {
       old.chat.removeListener(_changed);
       widget.chat.addListener(_changed);
     }
+    if (_keyOf(old) != _draftKey) _keepPlace(old);
     if (old.chat != widget.chat || old.id != widget.id) {
       _lookedAt = null;
       _look?.cancel();
@@ -243,8 +283,9 @@ class _SubAgentViewState extends State<SubAgentView> {
   /// Once for a lost message, however often it is tapped before the new one is
   /// in the conversation.
   void _tryAgain(SubRelay relay) {
-    if (!_retried.add(relay.entry)) return;
-    if (!_pass(relay.words)) _retried.remove(relay.entry);
+    if (subRetried[relay.entry] ?? false) return;
+    subRetried[relay.entry] = true;
+    if (!_pass(relay.words)) subRetried[relay.entry] = false;
     setState(() {});
   }
 
@@ -290,9 +331,7 @@ class _SubAgentViewState extends State<SubAgentView> {
 
   void _changed() {
     if (!mounted) return;
-    final n =
-        (widget.chat.subAgentRun(widget.id)?.entries.length ?? 0) +
-        _relays().length;
+    final n = _count();
     final following =
         !_scroll.hasClients ||
         _scroll.position.maxScrollExtent - _scroll.position.pixels <= 2;
@@ -415,7 +454,7 @@ class _SubAgentViewState extends State<SubAgentView> {
                                     label: 'Try again',
                                     variant: TuiButtonVariant.link,
                                     logName: 'Agent sub-agent try again',
-                                    onPressed: _retried.contains(r.entry)
+                                    onPressed: subRetried[r.entry] ?? false
                                         ? null
                                         : () => _tryAgain(r),
                                   ),
@@ -528,10 +567,87 @@ class _SubAgentViewState extends State<SubAgentView> {
   }
 }
 
+/// The way back to the agent, said as a button.
+Widget _backTo(BuildContext context, String agent, VoidCallback onAgent) =>
+    TuiButton(
+      key: const ValueKey('sub-crumb-agent'),
+      label: agent,
+      leading: Icon(
+        Icons.arrow_back,
+        size: TermulButtons.icon,
+        color: TermulThemeData.of(context).palette.text,
+      ),
+      variant: TuiButtonVariant.secondary,
+      size: TuiButtonSize.small,
+      compact: true,
+      oneLine: true,
+      logName: 'Agent back from sub-agent',
+      onPressed: onAgent,
+    );
+
+/// The one bar over a sub-agent's place: [child], and [end] at its end.
+class _SubBar extends StatelessWidget {
+  const _SubBar({required this.child, this.end});
+
+  final Widget child;
+  final Widget? end;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(22, 4, 8, 4),
+      constraints: const BoxConstraints(minHeight: 40),
+      decoration: BoxDecoration(
+        color: p.sidebar,
+        border: Border(bottom: BorderSide(color: p.border)),
+      ),
+      child: Row(
+        children: [
+          Expanded(child: child),
+          ?end,
+        ],
+      ),
+    );
+  }
+}
+
+/// A sub-agent's place while its agent has no conversation here: the way back,
+/// and [child], which says why.
+class SubAgentAwayView extends StatelessWidget {
+  const SubAgentAwayView({
+    super.key,
+    required this.agent,
+    required this.onAgent,
+    required this.child,
+  });
+
+  final String agent;
+  final VoidCallback onAgent;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ColoredBox(
+    color: TermulThemeData.of(context).palette.bg,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _SubBar(
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: _backTo(context, agent, onAgent),
+          ),
+        ),
+        Expanded(child: child),
+      ],
+    ),
+  );
+}
+
 /// A sub-agent in its agent's place: where it is under its agent, how it
-/// stands, and its conversation. In a window's tab it has no [onClose], the
-/// agent's chip being the tab's: the board's one bar, with the way back to the
-/// agent and Stop while it can be.
+/// stands, and its conversation. The agent's chip is the tab's, so the board's
+/// one bar has the way back to the agent, and Stop while it can be. A phone has
+/// a screen of its own for one instead.
 class SubAgentTabView extends StatelessWidget {
   const SubAgentTabView({
     super.key,
@@ -540,7 +656,6 @@ class SubAgentTabView extends StatelessWidget {
     required this.chain,
     required this.onAgent,
     required this.onLevel,
-    this.onClose,
     this.onStop,
     required this.onTapLink,
     required this.onOpenSub,
@@ -559,7 +674,6 @@ class SubAgentTabView extends StatelessWidget {
 
   /// Back to the sub-agent at this place in [chain].
   final void Function(int index) onLevel;
-  final VoidCallback? onClose;
 
   /// Asks for one of the agent's own sub-agents to be stopped; a nested one
   /// has no Stop, as in the panel.
@@ -586,8 +700,6 @@ class SubAgentTabView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    final card = onClose == null;
     Widget crumb(String key, String name, VoidCallback? onTap) => InkWell(
       key: ValueKey(key),
       onTap: onTap,
@@ -602,80 +714,34 @@ class SubAgentTabView extends StatelessWidget {
       ),
     );
     return ColoredBox(
-      color: p.bg,
+      color: TermulThemeData.of(context).palette.bg,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            padding: EdgeInsets.fromLTRB(card ? 22 : 12, 4, card ? 8 : 4, 4),
-            constraints: const BoxConstraints(minHeight: 40),
-            decoration: BoxDecoration(
-              color: card ? p.sidebar : null,
-              border: Border(bottom: BorderSide(color: p.border)),
-            ),
-            child: Row(
+          _SubBar(
+            end: onStop == null ? null : _stop(),
+            child: Wrap(
+              spacing: 14,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Expanded(
-                  child: Builder(
-                    builder: (context) {
-                      final parts = [
-                        Wrap(
-                          key: const ValueKey('sub-crumbs'),
-                          spacing: 6,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            // The way back to the agent, said as a button.
-                            TuiButton(
-                              key: const ValueKey('sub-crumb-agent'),
-                              label: agent,
-                              leading: Icon(
-                                Icons.arrow_back,
-                                size: TermulButtons.icon,
-                                color: p.text,
-                              ),
-                              variant: TuiButtonVariant.secondary,
-                              size: TuiButtonSize.small,
-                              compact: true,
-                              oneLine: true,
-                              logName: 'Agent back from sub-agent',
-                              onPressed: onAgent,
-                            ),
-                            for (final (i, id) in chain.indexed) ...[
-                              const TuiText('›', tone: TuiTextTone.dim),
-                              crumb(
-                                'sub-crumb-$i',
-                                subNameOf(chat, id),
-                                i == chain.length - 1 ? null : () => onLevel(i),
-                              ),
-                            ],
-                          ],
-                        ),
-                        // Its own listener keeps it counting with the view
-                        // below.
-                        _SubStatus(chat: chat, id: chain.last),
-                      ];
-                      return card
-                          ? Wrap(
-                              spacing: 14,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: parts,
-                            )
-                          : Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: parts,
-                            );
-                    },
-                  ),
+                Wrap(
+                  key: const ValueKey('sub-crumbs'),
+                  spacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    _backTo(context, agent, onAgent),
+                    for (final (i, id) in chain.indexed) ...[
+                      const TuiText('›', tone: TuiTextTone.dim),
+                      crumb(
+                        'sub-crumb-$i',
+                        subNameOf(chat, id),
+                        i == chain.length - 1 ? null : () => onLevel(i),
+                      ),
+                    ],
+                  ],
                 ),
-                if (onStop != null) _stop(),
-                if (onClose != null)
-                  IconButton(
-                    key: const ValueKey('sub-close'),
-                    tooltip: 'Close sub-agent',
-                    visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.close, size: 16),
-                    onPressed: onClose,
-                  ),
+                // Its own listener keeps it counting with the view below.
+                _SubStatus(chat: chat, id: chain.last),
               ],
             ),
           ),
@@ -683,9 +749,7 @@ class SubAgentTabView extends StatelessWidget {
             child: Align(
               alignment: Alignment.topCenter,
               child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: card ? agentColumnWidth : double.infinity,
-                ),
+                constraints: const BoxConstraints(maxWidth: agentColumnWidth),
                 child: SubAgentView(
                   key: ValueKey('sub-of-${chain.last}'),
                   chat: chat,

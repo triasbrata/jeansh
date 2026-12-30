@@ -1884,6 +1884,18 @@ void main() {
       await tester.tap(_k('sub-try-again-0'), warnIfMissed: false);
       await _frames(tester);
       expect(h.wire.written.length, before + 1);
+      // Nor by the view left and opened again.
+      await tester.tap(_k('sub-crumb-agent'));
+      await _frames(tester);
+      h.tabs.openAgent(
+        _host,
+        workspaceId: 'blur',
+        agentTabId: 'svc-main',
+        title: 'main',
+        chain: ['a1'],
+      );
+      await _frames(tester);
+      expect(tester.widget<TuiButton>(_k('sub-try-again-0')).onPressed, isNull);
       await _end(tester);
     });
 
@@ -2175,6 +2187,81 @@ void main() {
       await _frames(tester);
       expect(h.opened, ['/srv/svc/b.go:3']);
       expect(find.textContaining('EDITOR'), findsNothing);
+      await _end(tester);
+    });
+
+    testWidgets('a sub-agent opened again is where it was left, and one left '
+        'at its end follows it', (tester) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking');
+      void say(int from, int to) {
+        for (var i = from; i < to; i++) {
+          h.wire.ev({
+            'type': 'assistant',
+            'parent_tool_use_id': 'a1',
+            'message': {
+              'content': [
+                {'type': 'text', 'text': 'step $i'},
+              ],
+            },
+          });
+        }
+      }
+
+      say(0, 60);
+      await _frames(tester);
+      await openSubTab(tester);
+      ScrollPosition at() => tester
+          .state<ScrollableState>(
+            find
+                .descendant(
+                  of: _k('sub-view'),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          )
+          .position;
+      Future<void> again() async {
+        await openSubTab(tester);
+        await _frames(tester, 8);
+      }
+
+      Future<void> back() async {
+        await tester.tap(_k('sub-crumb-agent'));
+        await _frames(tester);
+        expect(_k('sub-view'), findsNothing);
+      }
+
+      expect(at().maxScrollExtent, greaterThan(800));
+      at().jumpTo(400);
+      await _frames(tester);
+      await back();
+      await again();
+      expect(at().pixels, 400);
+      // More said since: what is read stays put.
+      say(60, 62);
+      await _frames(tester);
+      expect(at().pixels, 400);
+
+      at().jumpTo(at().maxScrollExtent);
+      await _frames(tester);
+      at().jumpTo(at().maxScrollExtent);
+      await _frames(tester);
+      await back();
+      say(62, 80);
+      await _frames(tester);
+      await again();
+      expect(at().pixels, at().maxScrollExtent);
+      // The panel's row says the same line.
+      expect(
+        find.descendant(
+          of: find.byType(SubAgentView),
+          matching: find.text('step 79'),
+        ),
+        findsOneWidget,
+      );
+      subPlaces.clear();
       await _end(tester);
     });
 
@@ -3146,6 +3233,24 @@ void main() {
       await tester.tap(_k('peer-reviewer'));
       await _frames(tester, 8);
       expect(find.byType(PeerView), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('a sub-agent opened over one takes its place, and the way back '
+        'leads to the conversation', (tester) async {
+      final h = await start(tester);
+      h.wire.subAgent('a1', 'Explore', 'Looking', asked: 'Look');
+      await _frames(tester);
+      await tester.tap(_k('peer-reviewer'));
+      await _frames(tester, 8);
+      expect(find.byType(PeerView), findsOneWidget);
+      await tester.tap(_k('sub-a1'));
+      await _frames(tester, 8);
+      expect(find.byType(SubAgentTabView), findsOneWidget);
+      await tester.tap(_k('sub-crumb-agent'));
+      await _frames(tester, 8);
+      expect(find.byType(SubAgentTabView), findsNothing);
+      expect(find.byType(PeerView), findsNothing);
       await _end(tester);
     });
 

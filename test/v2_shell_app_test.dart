@@ -2772,6 +2772,15 @@ void main() {
       expect(_sessions(tester).activeAgent!.showsSubAgent, isFalse);
       expect(find.byType(SubAgentTabView), findsNothing);
 
+      // So is a click on the agent's own chip.
+      await openSub(3);
+      await tester.tap(
+        find.descendant(of: find.byType(TabStrip), matching: find.text('one')),
+      );
+      await _settle(tester);
+      expect(_sessions(tester).activeAgent!.showsSubAgent, isFalse);
+      expect(find.byType(SubAgentTabView), findsNothing);
+
       // The agent's row is the agent again, and a file it read, above the
       // right panel's tree, is the host's own file tab, on a connection of the
       // window's.

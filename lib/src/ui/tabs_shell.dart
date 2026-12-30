@@ -1065,12 +1065,7 @@ class _TabsShellState extends State<TabsShell> {
     // A sub-agent shown in its agent's tab is the smaller thing: back to the
     // agent's conversation, the tab staying.
     if (_agentTabOf(id ?? '') case final agent? when agent.showsSubAgent) {
-      widget.sessions.openAgent(
-        agent.host,
-        workspaceId: agent.workspaceId,
-        agentTabId: agent.agentTabId,
-        title: agent.title,
-      );
+      widget.sessions.showConversation(agent);
       return;
     }
     if (id == null) {
@@ -1479,7 +1474,12 @@ class _TabsShellState extends State<TabsShell> {
       },
       agents: shownAgents,
       agentOn: _agentOf,
-      onSelectAgent: (tab) => widget.sessions.select(null, agent: tab),
+      // A click on the chip already showing a sub-agent goes back to the
+      // agent's conversation.
+      onSelectAgent: (tab) =>
+          widget.sessions.activeAgent == tab && tab.showsSubAgent
+          ? widget.sessions.showConversation(tab)
+          : widget.sessions.select(null, agent: tab),
       onCloseAgent: (tab) => unawaited(_askThenCloseId(_agentIdOf(tab))),
       onReconnectAgent: (tab) =>
           unawaited(widget.agents!.connectHost(context, tab.host)),

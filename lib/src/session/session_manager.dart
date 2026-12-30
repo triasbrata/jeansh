@@ -2904,6 +2904,15 @@ class SessionManager extends ChangeNotifier {
     return tab;
   }
 
+  /// [tab] back on its agent's conversation, from a sub-agent. Nothing is
+  /// started by it.
+  void showConversation(OpenAgentTab tab) => openAgent(
+    tab.host,
+    workspaceId: tab.workspaceId,
+    agentTabId: tab.agentTabId,
+    title: tab.title,
+  );
+
   /// The host calls an open agent something else now.
   void renameAgent(OpenAgentTab tab, String title) {
     if (tab.title == title) return;
@@ -3330,18 +3339,19 @@ class SessionManager extends ChangeNotifier {
   }
 
   /// Takes an agent's tab in from another window, and shows it unless [show]
-  /// is false. An agent already open here just goes back to its tab.
+  /// is false. An agent already open here just goes back to its tab, which
+  /// shows what the moved one did: its sub-agent, or the conversation.
   void adoptAgent(OpenAgentTab tab, {bool show = true}) {
     var own = _agentTabs.where((t) => t.stableKey == tab.stableKey).firstOrNull;
     if (own == null) {
       appLog.add('tab: took in agent tab');
       _agentTabs.add(own = tab.._arrived = true);
-    }
-    if (show) {
-      select(null, agent: own);
     } else {
-      notifyListeners();
+      own.chain = tab.chain;
     }
+    if (show) select(null, agent: own);
+    // Selecting the tab already showing tells no one what it shows now.
+    notifyListeners();
   }
 
   /// Hands an edited profile to every session open on its host, so their

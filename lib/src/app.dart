@@ -1502,7 +1502,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     onShowAgent: onShowAgent,
     onAgentRemoved: onAgentRemoved,
     subTabs: subTabs,
-    // In the card a sub-agent and a file are the window's own tabs.
+    // In the card a sub-agent shows in its agent's tab, and a file is a tab
+    // of the window's own.
     onOpenSubTab: subTabs == null
         ? null
         : (workspace, tab, chain, title) => from.sessions.openAgent(
@@ -1769,7 +1770,19 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     // A tab that only stands in until the view says which agent it shows.
     OpenAgentTab? standIn;
     if (asked.tab case final tab? when asked.action == null) {
+      final shown = sessions.activeAgent;
+      final back =
+          asked.terminal == null &&
+          !asked.newAgent &&
+          shown != null &&
+          shown.showsSubAgent &&
+          shown.hostId == host.id &&
+          shown.workspaceId == asked.workspace &&
+          shown.agentTabId == tab;
       open(tab, _home.agentOn(host.id, asked.workspace, tab).name ?? 'Agent');
+      // The row of the agent whose sub-agent shows is the way back to its
+      // conversation: nothing is asked of the view, and nothing started.
+      if (back) return;
     } else if (mine.isNotEmpty) {
       if (sessions.activeAgent?.hostId != host.id) {
         sessions.select(null, agent: mine.last);
