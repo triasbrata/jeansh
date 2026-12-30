@@ -877,13 +877,16 @@ func liveElsewhere(session string) bool {
 	if json.Unmarshal(b, &rows) != nil {
 		return false
 	}
+	// Every row of it: an old one can be listed before the live one.
 	for _, r := range rows {
 		if r["sessionId"] != session {
 			continue
 		}
 		st, _ := r["status"].(string)
 		state, _ := r["state"].(string)
-		return st == "idle" || st == "busy" || state == "blocked" || state == "working"
+		if st == "idle" || st == "busy" || state == "blocked" || state == "working" {
+			return true
+		}
 	}
 	return false
 }

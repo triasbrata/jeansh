@@ -57,6 +57,7 @@ type peerView struct {
 }
 
 type peerMsg struct {
+	id         string // claude's msg_id, the same in both transcripts; "" for a sub-agent's
 	name, from string // name: who a send was to, or signed a message
 	text, uuid string // text: the message, whole
 	show       string // the line the conversation shows it at
@@ -149,10 +150,11 @@ func contentText(raw json.RawMessage) string {
 }
 
 type peerOrigin struct {
-	Kind string `json:"kind"`
-	From string `json:"from"`
-	Name string `json:"name"`
-	Body string `json:"body"`
+	Kind  string `json:"kind"`
+	From  string `json:"from"`
+	Name  string `json:"name"`
+	Body  string `json:"body"`
+	MsgID string `json:"msg_id"`
 }
 
 // peerScan gathers a transcript's messages to and from other sessions, a line
@@ -234,7 +236,9 @@ func (s *peerScan) line(l []byte) {
 		Message   struct {
 			Content json.RawMessage `json:"content"`
 		} `json:"message"`
-		Attachment struct {
+		// An object where a send went, a string where the call was refused.
+		ToolUseResult json.RawMessage `json:"toolUseResult"`
+		Attachment    struct {
 			Type   string          `json:"type"`
 			Prompt json.RawMessage `json:"prompt"`
 			Origin peerOrigin      `json:"origin"`
@@ -253,7 +257,7 @@ func (s *peerScan) line(l []byte) {
 	}
 	switch {
 	case ev.Type == "user" && ev.Origin.Kind == "peer":
-		m := &peerMsg{name: peerPreview(ev.Origin.Name), from: peerPreview(ev.Origin.From),
+		m := &peerMsg{id: ev.Origin.MsgID, name: peerPreview(ev.Origin.Name), from: peerPreview(ev.Origin.From),
 			text: peerText(ev.Origin.Body), uuid: ev.UUID, at: at, in: true}
 		if peerPreview(m.text) == "" {
 			m.text = peerText(unwrapPeer(contentText(ev.Message.Content)))
@@ -316,6 +320,11 @@ func (s *peerScan) line(l []byte) {
 			}
 			if m, ok := s.calls[bl.ToolUseID]; ok {
 				delete(s.calls, bl.ToolUseID)
+				var said struct {
+					MsgID string `json:"msg_id"`
+				}
+				json.Unmarshal(ev.ToolUseResult, &said)
+				m.id = said.MsgID
 				if !bl.IsError {
 					s.msgs = append(s.msgs, &m)
 				}

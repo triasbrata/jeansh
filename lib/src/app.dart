@@ -615,6 +615,10 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     onNewTerminal: (host) => unawaited(_newLooseTerminal(window, host)),
     onOpenSession: (host, session) =>
         unawaited(_openLooseTerminal(window, host, session)),
+    // Only where the runner can open a second window.
+    onAgentWindow: _windowSet.multi
+        ? (host, focus) => unawaited(_openAgentInNewWindow(host, focus))
+        : null,
     onOpenFile: (host, path, {line, highlight}) => unawaited(
       _openSidebarFile(window, host, path, line: line, highlight: highlight),
     ),
@@ -1498,7 +1502,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     onShowAgent: onShowAgent,
     onAgentRemoved: onAgentRemoved,
     subTabs: subTabs,
-    // In the card a sub-agent and a file are the window's own tabs.
+    // In the card a sub-agent shows in its agent's tab, and a file is a tab
+    // of the window's own.
     onOpenSubTab: subTabs == null
         ? null
         : (workspace, tab, chain, title) => from.sessions.openAgent(
@@ -1765,13 +1770,22 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     // A tab that only stands in until the view says which agent it shows.
     OpenAgentTab? standIn;
     if (asked.tab case final tab? when asked.action == null) {
+      final shown = sessions.activeAgent;
+      final back =
+          asked.terminal == null &&
+          !asked.newAgent &&
+          shown != null &&
+          shown.showsSubAgent &&
+          shown.hostId == host.id &&
+          shown.workspaceId == asked.workspace &&
+          shown.agentTabId == tab;
       open(tab, _home.agentOn(host.id, asked.workspace, tab).name ?? 'Agent');
+      // The row of the agent whose sub-agent shows is the way back to its
+      // conversation: nothing is asked of the view, and nothing started.
+      if (back) return;
     } else if (mine.isNotEmpty) {
       if (sessions.activeAgent?.hostId != host.id) {
-        sessions.select(
-          null,
-          agent: mine.where((t) => !t.isSubAgent).lastOrNull ?? mine.last,
-        );
+        sessions.select(null, agent: mine.last);
       }
     } else {
       standIn = open('', 'New agent');
@@ -1804,16 +1818,11 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     );
   }
 
-  /// "Open in new window" in an agent tab's menu: a window like any other,
+  /// "Open in new window" on an agent with no tab: a window like any other,
   /// with that agent's tab in its card.
-  Future<void> _openAgentInNewWindow(OpenAgentTab tab) async {
+  Future<void> _openAgentInNewWindow(HostProfile host, AgentFocus focus) async {
     final window = await _windowSet.openNew();
-    if (window == null) return;
-    _openAgentTab(
-      window,
-      tab.host,
-      AgentFocus(workspace: tab.workspaceId, tab: tab.agentTabId),
-    );
+    if (window != null) _openAgentTab(window, host, focus);
   }
 
   /// A phone's agent screen, over the tabs.
@@ -2444,9 +2453,6 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
                       sessions: window.sessions,
                       agents: _home,
                       agentCard: (host) => _agentCard(window, host),
-                      onAgentWindow: _windowSet.multi
-                          ? (tab) => unawaited(_openAgentInNewWindow(tab))
-                          : null,
                       onCloseWindow: () => _windowSet.closeWindow(window),
                       onPlus: () => _plus(window),
                       groups: window.groups,

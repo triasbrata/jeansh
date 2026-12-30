@@ -35,6 +35,7 @@ import 'package:sshbox/src/ui/termul/tui_on_colour.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/toast.dart';
+import 'package:sshbox/src/ui/termul/tui_menu.dart';
 import 'package:sshbox/src/ui/v2/right_panel.dart';
 import 'package:sshbox/src/ui/v2/no_workspace.dart';
 import 'package:sshbox/src/ui/tab_order.dart';
@@ -2472,6 +2473,49 @@ void main() {
       await rig.end(tester);
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
+    testWidgets('its menu, open and not, item by item: Open only where there '
+        'is no tab, one Rename, and no entry twice', (tester) async {
+      addTearDown(() => tabLayout.value = TabLayout.horizontal);
+      final rig = await shop(tester);
+      view(rig, 'busy');
+      await _settle(tester);
+      Future<List<String>> menuOf(String name) async {
+        await tester.tapAt(
+          tester.getCenter(_row(name)),
+          buttons: kSecondaryButton,
+          kind: PointerDeviceKind.mouse,
+        );
+        await _settle(tester);
+        final labels = [
+          for (final row in tester.widgetList<TuiMenuRow>(
+            find.byType(TuiMenuRow),
+          ))
+            row.label,
+        ];
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await _settle(tester);
+        expect(find.byType(TuiMenuRow), findsNothing);
+        expect(labels.toSet(), hasLength(labels.length), reason: name);
+        return labels;
+      }
+
+      const own = ['Rename…', 'Reset to automatic name', 'Sleep when idle…'];
+      expect(await menuOf('idle'), ['Open', ...own, 'Close agent']);
+      expect(await menuOf('busy'), [...own, 'Close agent']);
+      // Tab layout Vertical: the open one's row carries its tab's entries.
+      tabLayout.value = TabLayout.vertical;
+      await _settle(tester);
+      expect(await menuOf('idle'), ['Open', ...own, 'Close agent']);
+      expect(await menuOf('busy'), [
+        ...own,
+        'Add to tag…',
+        'Close view',
+        'Close agent',
+      ]);
+      await tester.pump(const Duration(seconds: 7));
+      await rig.end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
     testWidgets('closing the one on show shows the next row', (tester) async {
       final rig = await shop(tester);
       view(rig, 'busy');
@@ -2643,9 +2687,7 @@ void main() {
       await _settle(tester);
       shownToasts.clear();
       await _x(tester, 'idle');
-      expect(shownToasts, [
-        'idle could not be stopped, so it was not closed.',
-      ]);
+      expect(shownToasts, ['idle could not be stopped, so it was not closed.']);
       expect(_row('idle'), findsOneWidget);
       expect(kept(rig), contains('api-idle'));
       expect(rig.sessions.agentTabs, hasLength(1));
@@ -2781,11 +2823,9 @@ void main() {
         before: (rig) => rig.box.agent.holds['shop/api-old'] = {'turn': false},
       );
       rig.box.agent.files['shop']!['projects'][0]['tabs'][2]['session'] = 's1';
-      List<Map<String, dynamic>> web() => (rig
-          .box
-          .agent
-          .files['shop']!['projects'][1]['tabs'] as List)
-          .cast<Map<String, dynamic>>();
+      List<Map<String, dynamic>> web() =>
+          (rig.box.agent.files['shop']!['projects'][1]['tabs'] as List)
+              .cast<Map<String, dynamic>>();
       shownToasts.clear();
       await _x(tester, 'idle');
       // Opened again meanwhile, in another project.

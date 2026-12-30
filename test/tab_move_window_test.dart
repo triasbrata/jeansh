@@ -22,10 +22,11 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
+import 'package:sshbox/src/ui/agent/sub_agent_view.dart';
 import 'package:sshbox/src/ui/file_editor_page.dart'
     show FileEditorPage, unkeptFiles;
 import 'package:sshbox/src/ui/tabs_shell.dart';
-import 'package:sshbox/src/ui/termul/tui_dialog.dart';
+import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
@@ -307,12 +308,12 @@ List<String> _agents(SessionManager sessions) => [
   for (final tab in sessions.agentTabs) tab.agentTabId,
 ];
 
+Finder _agentRowOf(String name) => find.byWidgetPredicate(
+  (w) => w is SidebarRow && w.logName == 'Agent' && w.label == name,
+);
+
 Future<void> _openRow(WidgetTester tester, String name) async {
-  await tester.tap(
-    find.byWidgetPredicate(
-      (w) => w is SidebarRow && w.logName == 'Agent' && w.label == name,
-    ),
-  );
+  await tester.tap(_agentRowOf(name));
   await _settle(tester);
 }
 
@@ -1150,31 +1151,29 @@ void main() {
       expect(shell.asked('start', 'two', from: ran), isEmpty);
     }, variant: linux);
 
-    testWidgets("a sub-agent's tab goes with its agent's, and not alone", (
+    testWidgets("a sub-agent shown goes with its agent's tab, and one whose "
+        'agent has stopped says so, with ways back that start nothing', (
       tester,
     ) async {
       final runner = _Runner();
-      await _startApp(tester, runner);
+      final shell = await _startApp(tester, runner);
       await _openRow(tester, 'two');
       await _openRow(tester, 'one');
       final first = _tabsOf(tester, 0);
       final mine = first.activeAgent!;
-      final sub = first.openAgent(
+      first.openAgent(
         mine.host,
         workspaceId: mine.workspaceId,
         agentTabId: mine.agentTabId,
-        title: 'Explore',
+        title: mine.title,
         chain: ['s1'],
       );
       await _settle(tester);
-      first.select(null, agent: mine);
-      await _settle(tester);
-
-      final shell = tester.widget<TabsShell>(find.byType(TabsShell));
-      final entries = [
-        for (final e in shell.controller!.menuOf('agent:${sub.id}')) e.$1,
-      ];
-      expect(entries, isNot(contains('Move to new window')));
+      expect(find.byType(SubAgentTabView), findsOneWidget);
+      // It has stopped on the host since: only a start would bring it back.
+      shell.host.states.remove('shop/one');
+      final ran = shell.host.commands.length;
+      int starts() => shell.asked('start', 'one', from: ran).length;
 
       await _chipMenu(tester, 'one', 'Move to new window');
       runner.say.add(const WindowOpened(1, 1));
@@ -1182,8 +1181,101 @@ void main() {
 
       expect(_agents(first), ['two']);
       final moved = _tabsOf(tester, 1);
-      expect(moved.agentTabs, [mine, sub]);
+      expect(moved.agentTabs, [mine]);
+      expect(mine.chain, ['s1']);
       expect(moved.activeAgent, same(mine));
+
+      // The second window: what it shows.
+      Finder there(Finder what) => find.descendant(
+        of: find.byType(V2Shell, skipOffstage: false).at(1),
+        matching: what,
+      );
+      final back = there(find.byKey(const ValueKey('sub-crumb-agent')));
+      final stopped = there(find.text('This agent is not running.'));
+      expect(back, findsOneWidget);
+      expect(stopped, findsOneWidget);
+      expect(there(findTuiButton('Start one')), findsOneWidget);
+      expect(starts(), 0);
+
+      Future<void> subAgain() async {
+        moved.openAgent(
+          mine.host,
+          workspaceId: mine.workspaceId,
+          agentTabId: mine.agentTabId,
+          title: mine.title,
+          chain: ['s1'],
+        );
+        await _settle(tester);
+        expect(back, findsOneWidget);
+      }
+
+      // Every way back shows the same words for the conversation, and no one
+      // of them starts the agent.
+      final ways = <String, Future<void> Function()>{
+        'the button': () async {
+          tester.widget<TuiButton>(back).onPressed!();
+        },
+        'the close shortcut': () => moved.closeSmallest!(),
+        "the agent's chip": () async {
+          final chip = there(
+            find.descendant(
+              of: find.byType(TabStrip),
+              matching: find.text('one'),
+            ),
+          );
+          await tester.tap(chip);
+        },
+        "the agent's row": () async {
+          await tester.tap(there(_agentRowOf('one')));
+        },
+      };
+      for (final MapEntry(key: name, value: way) in ways.entries) {
+        await way();
+        await _settle(tester);
+        expect(mine.showsSubAgent, isFalse, reason: name);
+        expect(moved.agentTabs, [mine], reason: name);
+        expect(back, findsNothing, reason: name);
+        expect(stopped, findsOneWidget, reason: name);
+        expect(starts(), 0, reason: name);
+        await subAgain();
+      }
+
+      // A start from here that the host refuses is said in the sub-agent's
+      // place too, with Retry, which starts it again.
+      shell.host.failNextStart = 'start: no room left';
+      tester.widget<TuiButton>(there(findTuiButton('Start one'))).onPressed!();
+      await _settle(tester);
+      expect(starts(), 1);
+      expect(back, findsOneWidget);
+      expect(there(find.byKey(const ValueKey('start-error'))), findsOneWidget);
+      expect(there(find.text('start: no room left')), findsOneWidget);
+
+      // A start that finds no claude: the card that installs it stands there
+      // too, and typing the installer goes to the conversation's terminal.
+      // Kept failing: the view asks again by itself on what the host says.
+      shell.host.failStarts = 'Claude Code is not installed on this host';
+      tester.widget<TuiButton>(there(findTuiButton('Retry'))).onPressed!();
+      await _settle(tester);
+      expect(starts(), greaterThan(1));
+      expect(back, findsOneWidget);
+      expect(there(find.byKey(const ValueKey('install-card'))), findsOneWidget);
+      tester
+          .widget<TuiButton>(there(findTuiButton('Install Claude Code')))
+          .onPressed!();
+      await _settle(tester);
+      await tester.tap(findTuiButton('Install'));
+      await _settle(tester);
+      expect(mine.showsSubAgent, isFalse);
+      await subAgain();
+
+      shell.host.failStarts = null;
+      final tried = starts();
+      tester.widget<TuiButton>(there(findTuiButton('Retry'))).onPressed!();
+      await _settle(tester);
+      expect(starts(), greaterThan(tried));
+      expect(there(find.byKey(const ValueKey('start-error'))), findsNothing);
+      // Started, its conversation is read and the sub-agent shown over it.
+      expect(there(find.byType(SubAgentTabView)), findsOneWidget);
     }, variant: linux);
 
     test('one the other window has already is one tab there', () async {
@@ -1210,20 +1302,82 @@ void main() {
       expect(theirs.takeArrived(), isFalse);
     });
 
-    testWidgets('Open in new window gives a window like any other, with the '
-        "agent's tab in it", (tester) async {
+    test('moved onto a window that has the agent, what was moved is what '
+        'shows', () async {
+      final set = _set(_Runner());
+      await set.start();
+      final first = set.windows.single;
+      final second = (await set.openNew())!;
+      OpenAgentTab open(SessionManager sessions, List<String> chain) =>
+          sessions.openAgent(
+            _host('one'),
+            workspaceId: 'shop',
+            agentTabId: 'one',
+            title: 'one',
+            chain: chain,
+          );
+      var told = 0;
+      for (final (moved, there) in [
+        // A sub-agent onto the conversation, and the conversation onto one.
+        (['s1'], <String>[]),
+        (<String>[], ['s2']),
+        (['s1'], ['s2']),
+      ]) {
+        final mine = open(first.sessions, moved);
+        final theirs = open(second.sessions, there);
+        void count() => told++;
+        second.sessions.addListener(count);
+        told = 0;
+
+        await set.moveTabs(first, TabMove(agents: [mine]), to: second);
+
+        expect(second.sessions.agentTabs, [theirs]);
+        expect(theirs.chain, moved);
+        // Also where its tab was the one showing already.
+        expect(told, greaterThan(0));
+        second.sessions.removeListener(count);
+        second.sessions.closeAgent(theirs);
+      }
+    });
+
+    testWidgets('Open in new window, on an agent with no tab, gives a window '
+        "like any other, with the agent's tab in it", (tester) async {
       final runner = _Runner();
       await _startApp(tester, runner);
-      await _openRow(tester, 'one');
-      await _chipMenu(tester, 'one', 'Open in new window');
+      await tester.tapAt(
+        tester.getCenter(_agentRowOf('one')),
+        buttons: kSecondaryButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await _settle(tester);
+      await tester.tap(find.text('Open in new window'));
+      await _settle(tester);
       runner.say.add(const WindowOpened(1, 1));
       await _settle(tester);
 
       expect(find.byType(V2Shell, skipOffstage: false), findsNWidgets(2));
       expect(_agents(_tabsOf(tester, 1)), ['one']);
       expect(_tabsOf(tester, 1).activeAgent?.agentTabId, 'one');
-      // Beside it, not moved out of the first.
-      expect(_agents(_tabsOf(tester, 0)), ['one']);
+      // No tab of it was opened in the first.
+      expect(_tabsOf(tester, 0).agentTabs, isEmpty);
+    }, variant: linux);
+
+    testWidgets("an open agent tab's chip offers Move to new window and no "
+        'second way to a window', (tester) async {
+      final runner = _Runner();
+      await _startApp(tester, runner);
+      await _openRow(tester, 'one');
+      final id = 'agent:${_tabsOf(tester, 0).agentTabs.single.id}';
+      final entries = [
+        for (final e
+            in tester
+                .widget<TabsShell>(find.byType(TabsShell))
+                .controller!
+                .menuOf(id))
+          e.$1,
+      ];
+      expect(entries, contains('Move to new window'));
+      expect(entries, isNot(contains('Open in new window')));
     }, variant: linux);
   });
 }

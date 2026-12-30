@@ -12,11 +12,12 @@ import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
 import 'package:sshbox/src/agent/agent_files.dart' show fileLinkScheme;
 import 'package:sshbox/src/agent/agent_focus.dart';
+import 'package:sshbox/src/agent/agent_import.dart';
 import 'package:sshbox/src/agent/agent_layout.dart';
 import 'package:sshbox/src/agent/message_time.dart';
 import 'package:sshbox/src/agent/sub_message.dart';
 import 'package:sshbox/src/agent/agent_workspaces.dart';
-import 'package:sshbox/src/agent/workspace.dart' show AgentTab;
+import 'package:sshbox/src/agent/workspace.dart' show AgentTab, Workspace;
 import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/git/git_diff.dart';
 import 'package:sshbox/src/models/host_profile.dart';
@@ -1005,10 +1006,10 @@ void main() {
       expect(_k('sub-a3'), findsOneWidget);
       expect(find.textContaining('SubagentHandback'), findsNothing);
 
-      // The same name in the view's header and its tab.
+      // The same name in the view's header; the tab keeps its agent's.
       await tester.tap(_k('sub-a1'));
       await _frames(tester);
-      expect(h.tabs.activeAgent!.title, 'Review PR 1172');
+      expect(h.tabs.activeAgent!.title, 'main');
       expect(_in('sub-crumbs', 'Review PR 1172'), findsOneWidget);
       await _end(tester);
     });
@@ -1168,8 +1169,8 @@ void main() {
       expect(status().data, endsWith('API Error: overloaded'));
       expect(status().tone, TuiTextTone.red);
 
-      // Closed, and found again under its Agent row.
-      h.tabs.closeAgent(sub);
+      // Left by the way back, and found again under its Agent row.
+      await tester.tap(_k('sub-crumb-agent'));
       await _frames(tester, 8);
       expect(find.byType(SubAgentTabView), findsNothing);
       await tester.tap(_k('sub-card-a1'));
@@ -1230,8 +1231,8 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('a sub-agent opens its tab, and a running one stops once '
-        'asked', (tester) async {
+    testWidgets('a sub-agent opens in its agent’s tab, and a running one '
+        'stops once asked', (tester) async {
       final h = _Harness();
       await _pumpCard(tester, h);
       h.wire.subAgent('a1', 'Explore', 'Looking');
@@ -1249,7 +1250,7 @@ void main() {
       );
       expect(_k('sub-stop-a1'), findsNothing);
       // Its own tab, not the stop's.
-      expect(h.tabs.activeAgent?.isSubAgent, isFalse);
+      expect(h.tabs.activeAgent?.showsSubAgent, isFalse);
 
       await tester.tap(_k('sub-a1'));
       await _frames(tester);
@@ -1514,7 +1515,8 @@ void main() {
     String status(WidgetTester tester) =>
         tester.widget<TuiText>(_k('sub-status')).data;
 
-    testWidgets('Open as tab adds a sub-agent tab to the card', (tester) async {
+    testWidgets('a sub-agent is shown in its agent’s tab, a nested one in its '
+        'place', (tester) async {
       final h = _Harness();
       await _pumpCard(tester, h);
       h.wire.subAgent('a1', 'Explore', 'Looking');
@@ -1533,13 +1535,14 @@ void main() {
         },
       });
       await _frames(tester);
+      final tab = h.tabs.activeAgent!;
       await openSubTab(tester);
 
-      final sub = h.tabs.agentTabs.last;
-      expect(h.tabs.agentTabs, hasLength(2));
-      expect(h.tabs.activeAgent, sub);
-      expect(sub.title, 'Explore');
-      expect(sub.chain, ['a1']);
+      // No tab of its own: the agent's, under the agent's name.
+      expect(h.tabs.agentTabs, [tab]);
+      expect(h.tabs.activeAgent, tab);
+      expect(tab.title, 'main');
+      expect(tab.chain, ['a1']);
       expect(find.byType(SubAgentTabView), findsOneWidget);
       expect(status(tester), startsWith('running · 1 tool'));
       // The window's strip holds the tab: the view draws none, no panel and
@@ -1561,11 +1564,11 @@ void main() {
         isEmpty,
       );
 
-      // A nested one is a tab of its own, with no Stop and no box of its own.
+      // A nested one takes its place, with no Stop and no box of its own.
       await tester.tap(_k('sub-open-a2'));
       await _frames(tester);
       expect(h.tabs.activeAgent!.chain, ['a1', 'a2']);
-      expect(h.tabs.agentTabs, hasLength(3));
+      expect(h.tabs.agentTabs, [tab]);
       expect(_k('sub-tab-stop'), findsNothing);
       expect(_k('sub-field'), findsNothing);
       expect(
@@ -1574,8 +1577,8 @@ void main() {
       );
       await tester.tap(_k('sub-crumb-0'));
       await _frames(tester);
-      expect(h.tabs.activeAgent, sub);
-      expect(h.tabs.agentTabs, hasLength(3));
+      expect(tab.chain, ['a1']);
+      expect(h.tabs.agentTabs, [tab]);
 
       // Stop asks first; the tab says how it ended and stays readable.
       await tester.tap(_k('sub-tab-stop'));
@@ -1591,20 +1594,13 @@ void main() {
       expect(status(tester), startsWith('stopped'));
       expect(find.textContaining('Looking'), findsWidgets);
 
-      // The agent's crumb shows its own tab, and the sub-agent's stays.
+      // The way back shows the agent's conversation in the same tab.
       await tester.tap(_k('sub-crumb-agent'));
       await _frames(tester);
-      expect(h.tabs.activeAgent, h.tabs.agentTabs.first);
-      expect(h.tabs.agentTabs, contains(sub));
+      expect(h.tabs.activeAgent, tab);
+      expect(tab.showsSubAgent, isFalse);
       expect(find.byType(SubAgentTabView), findsNothing);
-      // Picked again, and closed: back to the agent.
-      h.tabs.select(null, agent: sub);
-      await _frames(tester);
-      expect(find.byType(SubAgentTabView), findsOneWidget);
-      h.tabs.closeAgent(sub);
-      await _frames(tester);
-      expect(h.tabs.activeAgent, h.tabs.agentTabs.first);
-      expect(find.byType(SubAgentTabView), findsNothing);
+      expect(find.byType(SubAgentTabView, skipOffstage: false), findsNothing);
       await _end(tester);
     });
 
@@ -1638,6 +1634,36 @@ void main() {
       await _frames(tester);
       return _echo(tester, h);
     }
+
+    testWidgets('five sub-agents opened are one tab, the last replacing the '
+        'one before, and what was typed stays', (tester) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      for (var i = 1; i <= 5; i++) {
+        h.wire.subAgent('a$i', 'Explore', 'Looking $i');
+      }
+      await _frames(tester);
+      final tab = h.tabs.activeAgent!;
+      await openSubTab(tester);
+      await type(tester, 'not sent');
+      for (var i = 2; i <= 5; i++) {
+        await tester.ensureVisible(_k('sub-a$i'));
+        await tester.tap(_k('sub-a$i'));
+        await _frames(tester);
+        expect(h.tabs.agentTabs, [tab]);
+        expect(tab.chain, ['a$i']);
+        expect(
+          find.byType(SubAgentTabView, skipOffstage: false),
+          findsOneWidget,
+        );
+      }
+      await tester.ensureVisible(_k('sub-a1'));
+      await tester.tap(_k('sub-a1'));
+      await _frames(tester);
+      expect(field(tester), 'not sent');
+      subDrafts.clear();
+      await _end(tester);
+    });
 
     testWidgets('words for a sub-agent go through the main agent and show '
         'once it has them', (tester) async {
@@ -1859,6 +1885,18 @@ void main() {
       await tester.tap(_k('sub-try-again-0'), warnIfMissed: false);
       await _frames(tester);
       expect(h.wire.written.length, before + 1);
+      // Nor by the view left and opened again.
+      await tester.tap(_k('sub-crumb-agent'));
+      await _frames(tester);
+      h.tabs.openAgent(
+        _host,
+        workspaceId: 'blur',
+        agentTabId: 'svc-main',
+        title: 'main',
+        chain: ['a1'],
+      );
+      await _frames(tester);
+      expect(tester.widget<TuiButton>(_k('sub-try-again-0')).onPressed, isNull);
       await _end(tester);
     });
 
@@ -2056,7 +2094,6 @@ void main() {
       h.wire.subAgent('a2', 'Plan', 'Planning');
       await _frames(tester);
       await openSubTab(tester);
-      final first = h.tabs.activeAgent!;
       await type(tester, 'one');
       await tester.tap(_k('sub-crumb-agent'));
       await _frames(tester);
@@ -2064,7 +2101,7 @@ void main() {
       await _frames(tester);
       expect(field(tester), isEmpty);
       await type(tester, 'two');
-      h.tabs.select(null, agent: first);
+      await tester.tap(_k('sub-a1'));
       await _frames(tester);
       expect(field(tester), 'one');
 
@@ -2154,43 +2191,99 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets("closing the agent's tab keeps the sub-agent tab", (
-      tester,
-    ) async {
+    testWidgets('a sub-agent opened again is where it was left, and one left '
+        'at its end follows it', (tester) async {
+      final h = _Harness();
+      await _pumpCard(tester, h);
+      h.wire.subAgent('a1', 'Explore', 'Looking');
+      void say(int from, int to) {
+        for (var i = from; i < to; i++) {
+          h.wire.ev({
+            'type': 'assistant',
+            'parent_tool_use_id': 'a1',
+            'message': {
+              'content': [
+                {'type': 'text', 'text': 'step $i'},
+              ],
+            },
+          });
+        }
+      }
+
+      say(0, 60);
+      await _frames(tester);
+      await openSubTab(tester);
+      ScrollPosition at() => tester
+          .state<ScrollableState>(
+            find
+                .descendant(
+                  of: _k('sub-view'),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          )
+          .position;
+      Future<void> again() async {
+        await openSubTab(tester);
+        await _frames(tester, 8);
+      }
+
+      Future<void> back() async {
+        await tester.tap(_k('sub-crumb-agent'));
+        await _frames(tester);
+        expect(_k('sub-view'), findsNothing);
+      }
+
+      expect(at().maxScrollExtent, greaterThan(800));
+      at().jumpTo(400);
+      await _frames(tester);
+      await back();
+      await again();
+      expect(at().pixels, 400);
+      // More said since: what is read stays put.
+      say(60, 62);
+      await _frames(tester);
+      expect(at().pixels, 400);
+
+      at().jumpTo(at().maxScrollExtent);
+      await _frames(tester);
+      at().jumpTo(at().maxScrollExtent);
+      await _frames(tester);
+      await back();
+      say(62, 80);
+      await _frames(tester);
+      await again();
+      expect(at().pixels, at().maxScrollExtent);
+      // The panel's row says the same line.
+      expect(
+        find.descendant(
+          of: find.byType(SubAgentView),
+          matching: find.text('step 79'),
+        ),
+        findsOneWidget,
+      );
+      subPlaces.clear();
+      await _end(tester);
+    });
+
+    testWidgets("closing the agent's tab closes its sub-agent's view, and "
+        'stops nothing', (tester) async {
       final h = _Harness();
       await _pumpCard(tester, h);
       h.wire.subAgent('a1', 'Explore', 'Looking');
       await _frames(tester);
       await openSubTab(tester);
-      final view = tester.state(find.byType(AgentWorkspaceView));
 
-      h.tabs.closeAgent(h.tabs.agentTabs.first);
+      h.tabs.closeAgent(h.tabs.activeAgent!);
       await _frames(tester);
-      expect(h.tabs.agentTabs.single.isSubAgent, isTrue);
-      expect(tester.state(find.byType(AgentWorkspaceView)), same(view));
-      // It still follows.
-      h.wire.ev({
-        'type': 'assistant',
-        'parent_tool_use_id': 'a1',
-        'message': {
-          'content': [
-            {'type': 'text', 'text': 'Found it'},
-          ],
-        },
-      });
-      await _frames(tester);
-      expect(find.textContaining('Found it'), findsWidgets);
-      h.wire.taskEnded('a1', 'completed');
-      await _frames(tester);
-      expect(status(tester), startsWith('done'));
-      // Nothing was asked of the host: no stop.
+      expect(h.tabs.agentTabs, isEmpty);
+      expect(find.byType(SubAgentTabView, skipOffstage: false), findsNothing);
       expect(h.wire.written.where((w) => w.contains('stop_task')), isEmpty);
 
-      // Its agent's crumb opens the agent's tab again.
-      await tester.tap(_k('sub-crumb-agent'));
+      // Opened again, the agent shows its conversation.
+      h.openTab();
       await _frames(tester);
-      expect(h.tabs.agentTabs, hasLength(2));
-      expect(h.tabs.activeAgent!.isSubAgent, isFalse);
+      expect(h.tabs.activeAgent!.showsSubAgent, isFalse);
       expect(find.byType(SubAgentTabView), findsNothing);
       await _end(tester);
     });
@@ -2902,7 +2995,7 @@ void main() {
       await _frames(tester, 8);
       expect(reads(h), 1);
       expect(
-        h.host.commands.last,
+        h.host.commands.lastWhere((c) => c.contains(' peermessages ')),
         contains(
           "peermessages --ws 'blur' --tab 'svc-main' --of 'u9' "
           "--name 'reviewer'",
@@ -3129,7 +3222,7 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('one opened while a sub-agent’s tab shows stays open', (
+    testWidgets('one opened while a sub-agent shows stays open', (
       tester,
     ) async {
       final h = await start(tester);
@@ -3141,6 +3234,24 @@ void main() {
       await tester.tap(_k('peer-reviewer'));
       await _frames(tester, 8);
       expect(find.byType(PeerView), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('a sub-agent opened over one takes its place, and the way back '
+        'leads to the conversation', (tester) async {
+      final h = await start(tester);
+      h.wire.subAgent('a1', 'Explore', 'Looking', asked: 'Look');
+      await _frames(tester);
+      await tester.tap(_k('peer-reviewer'));
+      await _frames(tester, 8);
+      expect(find.byType(PeerView), findsOneWidget);
+      await tester.tap(_k('sub-a1'));
+      await _frames(tester, 8);
+      expect(find.byType(SubAgentTabView), findsOneWidget);
+      await tester.tap(_k('sub-crumb-agent'));
+      await _frames(tester, 8);
+      expect(find.byType(SubAgentTabView), findsNothing);
+      expect(find.byType(PeerView), findsNothing);
       await _end(tester);
     });
 
@@ -3228,6 +3339,717 @@ void main() {
       expect(find.byType(PeerView), findsNothing);
       expect(_k('agent-details'), findsNothing);
       await tester.pump(const Duration(seconds: 3));
+      await _end(tester);
+    });
+  });
+
+  group('Bring into Wren', () {
+    const id = '11111111-1111-4111-8111-111111111111';
+
+    /// `reviewer`, a Claude Code session in the project's folder that Wren
+    /// does not run.
+    Map<String, dynamic> row({
+      bool live = false,
+      bool busy = false,
+      String bg = 'bg1',
+      String state = 'done',
+      String session = id,
+    }) => {
+      'id': bg,
+      'sessionId': session,
+      'name': 'reviewer',
+      'live': live,
+      'busy': busy,
+      'state': busy ? 'working' : state,
+    };
+
+    Future<_Harness> start(
+      WidgetTester tester,
+      List<Map<String, dynamic>> rows, {
+      String cwd = '/srv/svc',
+      Size? phone,
+    }) async {
+      final h = _Harness();
+      h.host.states['blur/svc-main'] = 'running';
+      h.host.importGroups = [
+        {'cwd': cwd, 'sessions': rows},
+      ];
+      if (phone == null) {
+        await _pumpCard(tester, h);
+      } else {
+        await _pump(tester, h, size: phone);
+      }
+      h.wire.ev({
+        'relay': 'peers',
+        'peers': [
+          {'name': 'reviewer', 'direction': 'in', 'count': 1, 'last_at': 1000},
+        ],
+      });
+      await _frames(tester);
+      return h;
+    }
+
+    Future<void> view(WidgetTester tester) async {
+      await tester.tap(_k('peer-reviewer'));
+      await _frames(tester, 8);
+      expect(find.byType(PeerView), findsOneWidget);
+    }
+
+    Future<void> press(WidgetTester tester, Finder finder) async {
+      await tester.tap(finder);
+      await _frames(tester, 12);
+    }
+
+    List<String> adopts(_Harness h) =>
+        h.host.commands.where((c) => c.contains('import adopt')).toList();
+
+    Map<String, dynamic> project(_Harness h, String name) =>
+        (h.host.files['blur']!['projects'] as List)
+            .cast<Map<String, dynamic>>()
+            .firstWhere((p) => p['name'] == name);
+
+    List<String?> sessionsOf(_Harness h, String name) => [
+      for (final t in project(h, name)['tabs'] as List)
+        (t as Map)['session'] as String?,
+    ];
+
+    String? selected(WidgetTester tester) => (tester.state(
+      find.byType(AgentWorkspaceView),
+    ) as dynamic).selectedForTest;
+
+    Finder dialog(String text) => find.descendant(
+      of: find.byType(TuiDialog),
+      matching: find.textContaining(text),
+    );
+
+    testWidgets('a finished one comes in without a question, and is opened', (
+      tester,
+    ) async {
+      final h = await start(tester, [row()]);
+      await view(tester);
+      await press(tester, _k('peer-bring'));
+      expect(find.byType(TuiDialog), findsNothing);
+      expect(adopts(h).single, isNot(contains('--stop')));
+      expect(adopts(h).single, contains("--name 'reviewer'"));
+      expect(sessionsOf(h, 'svc'), ['s1', id]);
+      expect(find.byType(PeerView), findsNothing);
+      expect(selected(tester), 'blur/svc-reviewer');
+      await _end(tester);
+    });
+
+    testWidgets(
+      'a running one is asked about first, Cancel being the default',
+      (tester) async {
+        final h = await start(tester, [row(live: true)]);
+        await view(tester);
+        await press(tester, _k('peer-bring'));
+        expect(dialog('It is stopped where it runs now'), findsOneWidget);
+        expect(dialog('It goes into the project svc.'), findsOneWidget);
+        expect(dialog('the work in progress'), findsNothing);
+        expect(dialog('A turn begun at this very moment'), findsOneWidget);
+        // Nothing is stopped before the answer, and Enter gives the default.
+        expect(adopts(h), isEmpty);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await _frames(tester, 12);
+        expect(find.byType(TuiDialog), findsNothing);
+        expect(adopts(h), isEmpty);
+        expect(sessionsOf(h, 'svc'), ['s1']);
+        expect(find.byType(PeerView), findsOneWidget);
+
+        await press(tester, _k('peer-bring'));
+        await press(tester, find.text('Stop and bring in'));
+        expect(adopts(h).single, contains('--stop'));
+        expect(adopts(h).single, isNot(contains('--force')));
+        expect(sessionsOf(h, 'svc'), ['s1', id]);
+        await _end(tester);
+      },
+    );
+
+    testWidgets('in the middle of a turn the question says the work is cut '
+        'off, and its button is the danger one', (tester) async {
+      final h = await start(tester, [row(live: true, busy: true)]);
+      await view(tester);
+      await press(tester, _k('peer-bring'));
+      expect(dialog('the work in progress is cut off'), findsOneWidget);
+      final yes = find.widgetWithText(TuiButton, 'Cut it off and bring it in');
+      expect(tester.widget<TuiButton>(yes).variant, TuiButtonVariant.danger);
+      await press(tester, find.text('Cancel'));
+      expect(adopts(h), isEmpty);
+      await press(tester, _k('peer-bring'));
+      await press(tester, yes);
+      expect(adopts(h).single, contains('--stop --force'));
+      await _end(tester);
+    });
+
+    testWidgets('a turn that began while the question was open asks again', (
+      tester,
+    ) async {
+      final r = row(live: true);
+      final h = await start(tester, [r]);
+      await view(tester);
+      await press(tester, _k('peer-bring'));
+      r['busy'] = true;
+      r['state'] = 'working';
+      await press(tester, find.text('Stop and bring in'));
+      expect(adopts(h), isEmpty);
+      expect(dialog('the work in progress is cut off'), findsOneWidget);
+      await press(tester, find.text('Cut it off and bring it in'));
+      expect(adopts(h).single, contains('--stop --force'));
+      await _end(tester);
+    });
+
+    testWidgets(
+      'one that began between the last look and the stop asks again',
+      (tester) async {
+        final r = row(live: true);
+        final h = await start(tester, [r]);
+        h.host.beforeAdopt = () {
+          r['busy'] = true;
+          r['state'] = 'working';
+        };
+        await view(tester);
+        await press(tester, _k('peer-bring'));
+        await press(tester, find.text('Stop and bring in'));
+        expect(r['live'], isTrue);
+        expect(sessionsOf(h, 'svc'), ['s1']);
+        expect(dialog('the work in progress is cut off'), findsOneWidget);
+        await press(tester, find.text('Cut it off and bring it in'));
+        expect(adopts(h).last, contains('--stop --force'));
+        expect(sessionsOf(h, 'svc'), ['s1', id]);
+        await _end(tester);
+      },
+    );
+
+    testWidgets('a start that fails after the stop says it was stopped, and '
+        'bringing it in again goes on', (tester) async {
+      final h = await start(tester, [
+        row(live: true),
+        // An older one of the same name, which the next look must not mix up.
+        row(session: '22222222-2222-4222-8222-222222222222'),
+      ]);
+      h.host.failAdoptStart = 'start: no room';
+      await view(tester);
+      await press(tester, _k('peer-bring'));
+      await press(tester, find.text('Stop and bring in'));
+      expect(dialog('was stopped where it ran'), findsOneWidget);
+      expect(dialog('start: no room'), findsOneWidget);
+      expect(sessionsOf(h, 'svc'), ['s1']);
+      await press(tester, find.text('OK'));
+      await press(tester, _k('peer-bring'));
+      expect(adopts(h).last, contains(id));
+      expect(adopts(h).last, isNot(contains('--stop')));
+      expect(sessionsOf(h, 'svc'), ['s1', id]);
+      await _end(tester);
+    });
+
+    testWidgets('a workspace that will not be written lets the agent go and '
+        'leaves no project', (tester) async {
+      final h = await start(tester, [row()], cwd: '/srv/other');
+      // Another device writes before each of the two tries.
+      var writes = 0;
+      void elsewhere() {
+        h.host.otherDeviceWrites('blur', (_) {});
+        if (++writes < 2) scheduleMicrotask(() => h.host.beforePut = elsewhere);
+      }
+
+      h.host.beforePut = elsewhere;
+      await view(tester);
+      await press(tester, _k('peer-bring'));
+      await press(tester, find.text('Bring it in'));
+      expect(writes, 2);
+      expect(dialog('"reviewer" is as it was.'), findsOneWidget);
+      expect(
+        h.host.commands.where((c) => c.contains(' stop --ws')),
+        hasLength(1),
+      );
+      expect(h.host.files['blur']!['projects'], hasLength(1));
+      await press(tester, find.text('OK'));
+      await tester.pump(const Duration(seconds: 6));
+      await _end(tester);
+    });
+
+    testWidgets('one of another folder names the project it adds, which is '
+        'made only after the answer', (tester) async {
+      final h = await start(tester, [row()], cwd: '/srv/other');
+      await view(tester);
+      await press(tester, _k('peer-bring'));
+      expect(dialog('Adds the project other, for /srv/other.'), findsOneWidget);
+      expect(h.host.files['blur']!['projects'], hasLength(1));
+      await press(tester, find.text('Cancel'));
+      expect(h.host.files['blur']!['projects'], hasLength(1));
+      await press(tester, _k('peer-bring'));
+      await press(tester, find.text('Bring it in'));
+      expect(sessionsOf(h, 'other'), [id]);
+      expect(selected(tester), 'blur/other-reviewer');
+      await _end(tester);
+    });
+
+    testWidgets('a project written with ~ is the session’s folder', (
+      tester,
+    ) async {
+      final h = _Harness();
+      final ws = _ws();
+      ((ws['projects'] as List).first as Map)['path'] = '~/svc';
+      h.host.files['blur'] = ws;
+      h.host.home = '/home/u';
+      h.host.importGroups = [
+        {
+          'cwd': '/home/u/svc',
+          'sessions': [row()],
+        },
+      ];
+      final model = AgentWorkspaces(AgentCli(h.host.run));
+      final check = await model.checkBring('blur', 'svc-main', 'reviewer');
+      expect(check.asks, isFalse);
+      expect(check.project, 'svc');
+    });
+
+    testWidgets('one in a terminal has no button, and says to end it there', (
+      tester,
+    ) async {
+      final h = await start(tester, [row(live: true, bg: '')]);
+      await view(tester);
+      expect(_k('peer-bring'), findsNothing);
+      expect(
+        find.text('It runs in a terminal. End it there first.'),
+        findsOneWidget,
+      );
+      await press(tester, _k('peer-back'));
+      // Its menu says the same, and stops nothing.
+      await press(tester, _k('peer-reviewer').hitTestable());
+      await press(tester, _k('peer-back'));
+      await tester.longPress(_k('peer-reviewer'));
+      await _frames(tester, 12);
+      await press(tester, find.text('Bring into Wren'));
+      expect(dialog('End it there first.'), findsOneWidget);
+      expect(adopts(h), isEmpty);
+      await press(tester, find.text('OK'));
+      await _end(tester);
+    });
+
+    testWidgets('one Wren runs already is not offered', (tester) async {
+      final h = await start(tester, [row(session: 's1')]);
+      await view(tester);
+      expect(_k('peer-bring'), findsNothing);
+      expect(_k('peer-bring-why'), findsNothing);
+      expect(find.text('Not in Wren'), findsNothing);
+      expect(adopts(h), isEmpty);
+      await _end(tester);
+    });
+
+    testWidgets('one an agent’s relay holds, listed in no workspace, is added: '
+        'nothing is stopped and nothing started', (tester) async {
+      // Its own claude is listed as a terminal would be.
+      final h = await start(tester, [row(), row(live: true, bg: '')]);
+      h.host.states['blur/svc-lost'] = 'running';
+      h.host.agentSessions['blur/svc-lost'] = id;
+      await view(tester);
+      await press(tester, _k('peer-bring'));
+      expect(find.byType(TuiDialog), findsNothing);
+      expect(adopts(h), isEmpty);
+      expect(h.host.commands.where((c) => c.contains(' stop --ws')), isEmpty);
+      expect(sessionsOf(h, 'svc'), ['s1', id]);
+      expect(selected(tester), 'blur/svc-lost');
+      await _end(tester);
+    });
+
+    testWidgets('one held for a workspace that is gone says so', (tester) async {
+      final h = await start(tester, [row()]);
+      h.host.states['other/tab'] = 'sleeping';
+      h.host.agentSessions['other/tab'] = id;
+      await view(tester);
+      expect(_k('peer-bring'), findsNothing);
+      expect(
+        find.text(
+          'Wren holds it for a workspace that is gone. Pick it in Import '
+          'Claude sessions.',
+        ),
+        findsOneWidget,
+      );
+      await _end(tester);
+    });
+
+    testWidgets('several of the name, or none, say why there is no button', (
+      tester,
+    ) async {
+      final h = await start(tester, [
+        row(),
+        row(session: '22222222-2222-4222-8222-222222222222'),
+      ]);
+      await view(tester);
+      expect(find.textContaining('Several sessions here'), findsOneWidget);
+      expect(_k('peer-bring'), findsNothing);
+      await press(tester, _k('peer-back'));
+      h.host.importGroups = [];
+      await view(tester);
+      expect(find.textContaining('lists no session'), findsOneWidget);
+      await _end(tester);
+    });
+
+    testWidgets('the row’s menu brings it in without opening its messages, on '
+        'a phone past Details', (tester) async {
+      final h = await start(tester, [
+        row(live: true),
+      ], phone: const Size(400, 800));
+      await tester.tap(_k('agent-details-button'));
+      await _frames(tester, 12);
+      await tester.ensureVisible(_k('peer-reviewer'));
+      await _frames(tester, 12);
+      await tester.longPress(_k('peer-reviewer'));
+      await _frames(tester, 12);
+      await press(tester, find.text('Bring into Wren'));
+      await press(tester, find.text('Stop and bring in'));
+      await _frames(tester, 30);
+      expect(sessionsOf(h, 'svc'), ['s1', id]);
+      expect(_k('agent-details'), findsNothing);
+      expect(selected(tester), 'blur/svc-reviewer');
+      await _end(tester);
+    });
+
+    /// The model alone, over [rows] in [cwd].
+    ({_Harness h, AgentWorkspaces model}) bare(
+      List<Map<String, dynamic>> rows, {
+      String cwd = '/srv/svc',
+    }) {
+      final h = _Harness();
+      h.host.states['blur/svc-main'] = 'running';
+      h.host.importGroups = [
+        {'cwd': cwd, 'sessions': rows},
+      ];
+      return (h: h, model: AgentWorkspaces(AgentCli(h.host.run)));
+    }
+
+    Future<BringCheck> check(AgentWorkspaces model) =>
+        model.checkBring('blur', 'svc-main', 'reviewer');
+
+    Iterable<String> stops(_Harness h) =>
+        h.host.commands.where((c) => c.contains(' stop --ws'));
+
+    /// Another device writes before each of the two tries of a write.
+    void refuseWrites(_Harness h) {
+      var writes = 0;
+      void elsewhere() {
+        h.host.otherDeviceWrites('blur', (_) {});
+        if (++writes < 2) scheduleMicrotask(() => h.host.beforePut = elsewhere);
+      }
+
+      h.host.beforePut = elsewhere;
+    }
+
+    test('an agent another device made is not stopped when the write is lost', () async {
+      final (:h, :model) = bare([row()]);
+      final seen = await check(model);
+      // It takes the same session over between the look and the adopt.
+      h.host.beforeAdopt = () {
+        h.host.states['blur/svc-reviewer'] = 'running';
+        h.host.agentSessions['blur/svc-reviewer'] = id;
+      };
+      refuseWrites(h);
+      await expectLater(
+        model.bringIn('blur', 'svc-main', 'reviewer', seen),
+        throwsA(isA<AgentCliException>()),
+      );
+      expect(stops(h), isEmpty);
+    });
+
+    test('an agent that holds another session is neither taken nor stopped', () async {
+      final (:h, :model) = bare([row()]);
+      final seen = await check(model);
+      h.host.beforeAdopt = () {
+        h.host.states['blur/svc-reviewer'] = 'running';
+        h.host.agentSessions['blur/svc-reviewer'] = 'another';
+      };
+      await expectLater(
+        model.bringIn('blur', 'svc-main', 'reviewer', seen),
+        throwsA(isA<AgentCliException>()),
+      );
+      expect(stops(h), isEmpty);
+      expect((h.host.files['blur']!['projects'] as List).single['tabs'], hasLength(1));
+    });
+
+    test('one another device listed meanwhile is opened, with nothing stopped', () async {
+      final (:h, :model) = bare([row(live: true)]);
+      final seen = await check(model);
+      h.host.otherDeviceWrites('blur', (doc) {
+        ((doc['projects'] as List).first['tabs'] as List).add({
+          'id': 'svc-theirs',
+          'name': 'reviewer',
+          'session': id,
+        });
+      });
+      final agent = await model.bringIn(
+        'blur',
+        'svc-main',
+        'reviewer',
+        seen,
+        stop: true,
+      );
+      expect(agent, (ws: 'blur', tab: 'svc-theirs'));
+      expect(adopts(h), isEmpty);
+      expect(stops(h), isEmpty);
+    });
+
+    test('one an agent of another workspace holds is added there, and the question names it', () async {
+      final (:h, :model) = bare([row()]);
+      h.host.files['two'] = {..._ws(), 'id': 'two', 'name': 'second', 'projects': <dynamic>[]};
+      h.host.states['two/x'] = 'sleeping';
+      h.host.agentSessions['two/x'] = id;
+      final seen = await check(model);
+      expect(seen.state, BringState.unlisted);
+      expect(seen.asks, isTrue);
+      expect(seen.workspace, 'second');
+      expect(
+        await model.bringIn('blur', 'svc-main', 'reviewer', seen),
+        (ws: 'two', tab: 'x'),
+      );
+      expect(adopts(h), isEmpty);
+    });
+
+    testWidgets('an archived project is brought back, and the question says so', (
+      tester,
+    ) async {
+      final h = await start(tester, [row()], cwd: '/srv/old');
+      (h.host.files['blur']!['projects'] as List).add({
+        'id': 'old',
+        'name': 'old',
+        'path': '/srv/old',
+        'tabs': <dynamic>[],
+      });
+      h.host.prefs['archived'] = <String, dynamic>{
+        'blur': <dynamic>['old'],
+      };
+      await view(tester);
+      await press(tester, _k('peer-bring'));
+      expect(dialog('Brings back the archived project old.'), findsOneWidget);
+      await press(tester, find.text('Bring it in'));
+      expect((h.host.prefs['archived'] as Map)['blur'], isEmpty);
+      expect(sessionsOf(h, 'old'), [id]);
+      await _end(tester);
+    });
+
+    test('a project that is not archived goes before one that is', () {
+      final ws = Workspace.fromJson({
+        ..._ws(),
+        'projects': [
+          {'id': 'a', 'name': 'a', 'path': '/srv/x', 'tabs': <dynamic>[]},
+          {'id': 'b', 'name': 'b', 'path': '/srv/x', 'tabs': <dynamic>[]},
+        ],
+      })!;
+      final plan = planBring(
+        ws,
+        '',
+        const ImportSession(sessionId: id, cwd: '/srv/x'),
+        archived: {'a'},
+      );
+      expect(plan.project.id, 'b');
+    });
+
+    testWidgets('a session that waits for an answer: the question says it is '
+        'lost, and the button is the danger one', (tester) async {
+      final r = row(live: true)..['status'] = 'waiting';
+      await start(tester, [r]);
+      await view(tester);
+      await press(tester, _k('peer-bring'));
+      expect(dialog('A question it is waiting on is lost.'), findsOneWidget);
+      expect(dialog('A turn begun at this very moment'), findsOneWidget);
+      final yes = find.widgetWithText(TuiButton, 'Stop and bring in');
+      expect(tester.widget<TuiButton>(yes).variant, TuiButtonVariant.danger);
+      await press(tester, find.text('Cancel'));
+      await _end(tester);
+    });
+
+    test('the same folder by another path is the same project', () async {
+      final (:h, :model) = bare([row()], cwd: '/private/srv/svc');
+      h.host.realPaths = {'/srv/svc': '/private/srv/svc'};
+      final seen = await check(model);
+      expect(seen.project, 'svc');
+      expect(seen.addsProject, isFalse);
+      expect(
+        h.host.commands.singleWhere((c) => c.contains(' import list')),
+        contains("--folder '/srv/svc'"),
+      );
+    });
+
+    testWidgets('an older helper is asked to be updated, and nothing is read '
+        'or stopped', (tester) async {
+      final h = await start(tester, [row(live: true)]);
+      h.host.features = ['history', 'tail'];
+      await view(tester);
+      expect(_k('peer-bring'), findsNothing);
+      expect(
+        find.textContaining('helper on this host is older'),
+        findsOneWidget,
+      );
+      expect(h.host.commands.where((c) => c.contains(' import ')), isEmpty);
+      await _end(tester);
+    });
+
+    testWidgets('a name alone brings nothing in: a sub-agent can have it', (
+      tester,
+    ) async {
+      final h = await start(tester, [row()]);
+      h.host.provenPeers = [];
+      await view(tester);
+      expect(_k('peer-bring'), findsNothing);
+      expect(
+        find.textContaining('cannot tell which session this is'),
+        findsOneWidget,
+      );
+      expect(
+        h.host.commands.where((c) => c.contains(' import list')).last,
+        contains("--ws 'blur' --tab 'svc-main' --peer 'reviewer'"),
+      );
+      await _end(tester);
+    });
+
+    test('of two sessions of one name, the one the agent talked with', () async {
+      const other = '22222222-2222-4222-8222-222222222222';
+      final (:h, :model) = bare([row(), row(session: other)]);
+      h.host.provenPeers = [other];
+      final seen = await check(model);
+      expect(seen.state, BringState.ready);
+      expect(seen.session!.sessionId, other);
+    });
+
+    /// An agent the host keeps for [session], listed in no workspace.
+    void holds(_Harness h, String key, String state, [String session = id]) {
+      h.host.states[key] = state;
+      h.host.agentSessions[key] = session;
+    }
+
+    test('one an agent sleeps on while a terminal runs it is not joined', () async {
+      final (:h, :model) = bare([row(), row(live: true, bg: '')]);
+      holds(h, 'blur/svc-lost', 'sleeping');
+      final seen = await check(model);
+      expect(seen.state, BringState.terminal);
+      expect(seen.why, contains('End it there first.'));
+    });
+
+    test('one an agent sleeps on while it runs in the background is asked about, '
+        'and taken over into that agent', () async {
+      final (:h, :model) = bare([row(live: true)]);
+      holds(h, 'blur/svc-lost', 'sleeping');
+      final seen = await check(model);
+      expect(seen.state, BringState.ready);
+      expect(seen.stops && seen.asks, isTrue);
+      expect(
+        await model.bringIn('blur', 'svc-main', 'reviewer', seen, stop: true),
+        (ws: 'blur', tab: 'svc-lost'),
+      );
+      expect(adopts(h).single, contains("--tab 'svc-lost'"));
+      expect(adopts(h).single, contains('--stop'));
+      expect(sessionsOf(h, 'svc'), ['s1', id]);
+    });
+
+    test('one a sleeping agent of a gone workspace holds, running elsewhere, is '
+        'taken over as any', () async {
+      final (:h, :model) = bare([row(live: true)]);
+      holds(h, 'gone/t', 'sleeping');
+      final seen = await check(model);
+      expect(seen.state, BringState.ready);
+      expect(seen.held, isNull);
+      expect(seen.stops, isTrue);
+    });
+
+    test('an agent that sleeps on another session keeps its id', () async {
+      final (:h, :model) = bare([row()]);
+      holds(h, 'blur/svc-reviewer', 'sleeping', 'another');
+      final seen = await check(model);
+      expect(
+        await model.bringIn('blur', 'svc-main', 'reviewer', seen),
+        (ws: 'blur', tab: 'svc-reviewer-2'),
+      );
+    });
+
+    test('Import keeps off the id of an agent that sleeps on another session', () async {
+      final (:h, :model) = bare([row()]);
+      holds(h, 'blur/svc-reviewer', 'sleeping', 'another');
+      final groups = await model.cli.importList();
+      final out = await model.importSessions(groups.single.sessions, wsId: 'blur');
+      expect(out.failures, isEmpty);
+      expect(adopts(h).single, contains("--tab 'svc-reviewer-2'"));
+    });
+
+    Future<ImportOutcome> imports(AgentWorkspaces model) async {
+      final groups = await model.cli.importList();
+      return model.importSessions(groups.single.sessions, wsId: 'blur');
+    }
+
+    test('Import takes a session an agent of a gone workspace runs', () async {
+      final (:h, :model) = bare([row(live: true, bg: '')]);
+      holds(h, 'gone/t', 'running');
+      final out = await imports(model);
+      expect(out.failures, isEmpty);
+      expect(out.keptRunning, 0);
+      expect(adopts(h), hasLength(1));
+      expect(h.host.states.containsKey('gone/t'), isFalse);
+      expect(sessionsOf(h, 'svc'), ['s1', id]);
+    });
+
+    test('Import says why where that agent is in a turn', () async {
+      final (:h, :model) = bare([row(live: true, bg: '')]);
+      holds(h, 'gone/t', 'running');
+      h.host.busy.add('gone/t');
+      final out = await imports(model);
+      expect(out.imported, 0);
+      expect(out.failures.single.reason, contains('workspace that is gone'));
+      expect(sessionsOf(h, 'svc'), ['s1']);
+    });
+
+    test('Import keeps one that also runs elsewhere as running', () async {
+      final (:h, :model) = bare([row(live: true)]);
+      holds(h, 'gone/t', 'sleeping');
+      final out = await imports(model);
+      expect(out.failures, isEmpty);
+      expect(out.keptRunning, 1);
+      expect(sessionsOf(h, 'svc'), ['s1', id]);
+    });
+
+    test('a write whose answer is lost, the list then unreadable, stops nothing', () async {
+      final (:h, :model) = bare([row()]);
+      final seen = await check(model);
+      h.host.losePutAnswer = true;
+      await expectLater(
+        model.bringIn('blur', 'svc-main', 'reviewer', seen),
+        throwsA(isA<AgentCliException>()),
+      );
+      expect(sessionsOf(h, 'svc'), ['s1', id]);
+      expect(stops(h), isEmpty);
+    });
+
+    for (final state in ['running', 'sleeping']) {
+      test('an agent no workspace lists is $state the moment it is added', () async {
+        final (:h, :model) = bare([row()]);
+        holds(h, 'blur/svc-lost', state);
+        final seen = await check(model);
+        await model.bringIn('blur', 'svc-main', 'reviewer', seen);
+        expect(model.stateOf('blur', 'svc-lost'), state);
+      });
+    }
+
+    test('two copies the host cannot tell apart are several', () async {
+      const fork = '22222222-2222-4222-8222-222222222222';
+      final (:h, :model) = bare([row(), row(session: fork, live: true)]);
+      h.host.peerCopies = true;
+      expect((await check(model)).state, BringState.several);
+      // One the host does tell is taken.
+      h.host.provenPeers = [id];
+      expect((await check(model)).session!.sessionId, id);
+    });
+
+    testWidgets('one Claude Code calls otherwise is named in a question', (
+      tester,
+    ) async {
+      final h = await start(tester, [row()..['name'] = 'Review the diff']);
+      h.host.provenPeers = [id];
+      await view(tester);
+      await press(tester, _k('peer-bring'));
+      expect(
+        dialog('Claude Code lists this session as "Review the diff".'),
+        findsOneWidget,
+      );
+      await press(tester, find.text('Cancel'));
+      expect(adopts(h), isEmpty);
       await _end(tester);
     });
   });
