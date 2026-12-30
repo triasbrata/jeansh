@@ -12,11 +12,12 @@ import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
 import 'package:sshbox/src/agent/agent_files.dart' show fileLinkScheme;
 import 'package:sshbox/src/agent/agent_focus.dart';
+import 'package:sshbox/src/agent/agent_import.dart';
 import 'package:sshbox/src/agent/agent_layout.dart';
 import 'package:sshbox/src/agent/message_time.dart';
 import 'package:sshbox/src/agent/sub_message.dart';
 import 'package:sshbox/src/agent/agent_workspaces.dart';
-import 'package:sshbox/src/agent/workspace.dart' show AgentTab;
+import 'package:sshbox/src/agent/workspace.dart' show AgentTab, Workspace;
 import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/git/git_diff.dart';
 import 'package:sshbox/src/models/host_profile.dart';
@@ -3334,7 +3335,8 @@ void main() {
         await press(tester, _k('peer-bring'));
         expect(dialog('It is stopped where it runs now'), findsOneWidget);
         expect(dialog('It goes into the project svc.'), findsOneWidget);
-        expect(dialog('cut off'), findsNothing);
+        expect(dialog('the work in progress'), findsNothing);
+        expect(dialog('A turn begun at this very moment'), findsOneWidget);
         // Nothing is stopped before the answer, and Enter gives the default.
         expect(adopts(h), isEmpty);
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -3487,7 +3489,7 @@ void main() {
         },
       ];
       final model = AgentWorkspaces(AgentCli(h.host.run));
-      final check = await model.checkBring('blur', 'svc', 'reviewer');
+      final check = await model.checkBring('blur', 'svc-main', 'reviewer');
       expect(check.asks, isFalse);
       expect(check.project, 'svc');
     });
@@ -3522,18 +3524,35 @@ void main() {
       expect(_k('peer-bring-why'), findsNothing);
       expect(find.text('Not in Wren'), findsNothing);
       expect(adopts(h), isEmpty);
-      await press(tester, _k('peer-back'));
-      // Nor one an agent's relay holds, listed in no workspace.
-      h.host.importGroups = [
-        {
-          'cwd': '/srv/svc',
-          'sessions': [row()],
-        },
-      ];
+      await _end(tester);
+    });
+
+    testWidgets('one an agent’s relay holds, listed in no workspace, is added: '
+        'nothing is stopped and nothing started', (tester) async {
+      // Its own claude is listed as a terminal would be.
+      final h = await start(tester, [row(), row(live: true, bg: '')]);
+      h.host.states['blur/svc-lost'] = 'sleeping';
+      h.host.agentSessions['blur/svc-lost'] = id;
+      await view(tester);
+      await press(tester, _k('peer-bring'));
+      expect(find.byType(TuiDialog), findsNothing);
+      expect(adopts(h), isEmpty);
+      expect(h.host.commands.where((c) => c.contains(' stop --ws')), isEmpty);
+      expect(sessionsOf(h, 'svc'), ['s1', id]);
+      expect(selected(tester), 'blur/svc-lost');
+      await _end(tester);
+    });
+
+    testWidgets('one held for a workspace that is gone says so', (tester) async {
+      final h = await start(tester, [row()]);
       h.host.states['other/tab'] = 'sleeping';
       h.host.agentSessions['other/tab'] = id;
       await view(tester);
       expect(_k('peer-bring'), findsNothing);
+      expect(
+        find.text('Wren holds it for a workspace that is gone.'),
+        findsOneWidget,
+      );
       await _end(tester);
     });
 
@@ -3572,6 +3591,211 @@ void main() {
       expect(_k('agent-details'), findsNothing);
       expect(selected(tester), 'blur/svc-reviewer');
       await _end(tester);
+    });
+
+    /// The model alone, over [rows] in [cwd].
+    ({_Harness h, AgentWorkspaces model}) bare(
+      List<Map<String, dynamic>> rows, {
+      String cwd = '/srv/svc',
+    }) {
+      final h = _Harness();
+      h.host.states['blur/svc-main'] = 'running';
+      h.host.importGroups = [
+        {'cwd': cwd, 'sessions': rows},
+      ];
+      return (h: h, model: AgentWorkspaces(AgentCli(h.host.run)));
+    }
+
+    Future<BringCheck> check(AgentWorkspaces model) =>
+        model.checkBring('blur', 'svc-main', 'reviewer');
+
+    Iterable<String> stops(_Harness h) =>
+        h.host.commands.where((c) => c.contains(' stop --ws'));
+
+    /// Another device writes before each of the two tries of a write.
+    void refuseWrites(_Harness h) {
+      var writes = 0;
+      void elsewhere() {
+        h.host.otherDeviceWrites('blur', (_) {});
+        if (++writes < 2) scheduleMicrotask(() => h.host.beforePut = elsewhere);
+      }
+
+      h.host.beforePut = elsewhere;
+    }
+
+    test('an agent another device made is not stopped when the write is lost', () async {
+      final (:h, :model) = bare([row()]);
+      final seen = await check(model);
+      // It takes the same session over between the look and the adopt.
+      h.host.beforeAdopt = () {
+        h.host.states['blur/svc-reviewer'] = 'running';
+        h.host.agentSessions['blur/svc-reviewer'] = id;
+      };
+      refuseWrites(h);
+      await expectLater(
+        model.bringIn('blur', 'svc-main', 'reviewer', seen),
+        throwsA(isA<AgentCliException>()),
+      );
+      expect(stops(h), isEmpty);
+    });
+
+    test('an agent that holds another session is neither taken nor stopped', () async {
+      final (:h, :model) = bare([row()]);
+      final seen = await check(model);
+      h.host.beforeAdopt = () {
+        h.host.states['blur/svc-reviewer'] = 'running';
+        h.host.agentSessions['blur/svc-reviewer'] = 'another';
+      };
+      await expectLater(
+        model.bringIn('blur', 'svc-main', 'reviewer', seen),
+        throwsA(isA<AgentCliException>()),
+      );
+      expect(stops(h), isEmpty);
+      expect((h.host.files['blur']!['projects'] as List).single['tabs'], hasLength(1));
+    });
+
+    test('one another device listed meanwhile is opened, with nothing stopped', () async {
+      final (:h, :model) = bare([row(live: true)]);
+      final seen = await check(model);
+      h.host.otherDeviceWrites('blur', (doc) {
+        ((doc['projects'] as List).first['tabs'] as List).add({
+          'id': 'svc-theirs',
+          'name': 'reviewer',
+          'session': id,
+        });
+      });
+      final agent = await model.bringIn(
+        'blur',
+        'svc-main',
+        'reviewer',
+        seen,
+        stop: true,
+      );
+      expect(agent, (ws: 'blur', tab: 'svc-theirs'));
+      expect(adopts(h), isEmpty);
+      expect(stops(h), isEmpty);
+    });
+
+    test('one an agent of another workspace holds is added there, and the question names it', () async {
+      final (:h, :model) = bare([row()]);
+      h.host.files['two'] = {..._ws(), 'id': 'two', 'name': 'second', 'projects': <dynamic>[]};
+      h.host.states['two/x'] = 'sleeping';
+      h.host.agentSessions['two/x'] = id;
+      final seen = await check(model);
+      expect(seen.state, BringState.unlisted);
+      expect(seen.asks, isTrue);
+      expect(seen.workspace, 'second');
+      expect(
+        await model.bringIn('blur', 'svc-main', 'reviewer', seen),
+        (ws: 'two', tab: 'x'),
+      );
+      expect(adopts(h), isEmpty);
+    });
+
+    testWidgets('an archived project is brought back, and the question says so', (
+      tester,
+    ) async {
+      final h = await start(tester, [row()], cwd: '/srv/old');
+      (h.host.files['blur']!['projects'] as List).add({
+        'id': 'old',
+        'name': 'old',
+        'path': '/srv/old',
+        'tabs': <dynamic>[],
+      });
+      h.host.prefs['archived'] = <String, dynamic>{
+        'blur': <dynamic>['old'],
+      };
+      await view(tester);
+      await press(tester, _k('peer-bring'));
+      expect(dialog('Brings back the archived project old.'), findsOneWidget);
+      await press(tester, find.text('Bring it in'));
+      expect((h.host.prefs['archived'] as Map)['blur'], isEmpty);
+      expect(sessionsOf(h, 'old'), [id]);
+      await _end(tester);
+    });
+
+    test('a project that is not archived goes before one that is', () {
+      final ws = Workspace.fromJson({
+        ..._ws(),
+        'projects': [
+          {'id': 'a', 'name': 'a', 'path': '/srv/x', 'tabs': <dynamic>[]},
+          {'id': 'b', 'name': 'b', 'path': '/srv/x', 'tabs': <dynamic>[]},
+        ],
+      })!;
+      final plan = planBring(
+        ws,
+        '',
+        const ImportSession(sessionId: id, cwd: '/srv/x'),
+        archived: {'a'},
+      );
+      expect(plan.project.id, 'b');
+    });
+
+    testWidgets('a session that waits for an answer: the question says it is '
+        'lost, and the button is the danger one', (tester) async {
+      final r = row(live: true)..['status'] = 'waiting';
+      await start(tester, [r]);
+      await view(tester);
+      await press(tester, _k('peer-bring'));
+      expect(dialog('A question it is waiting on is lost.'), findsOneWidget);
+      expect(dialog('A turn begun at this very moment'), findsOneWidget);
+      final yes = find.widgetWithText(TuiButton, 'Stop and bring in');
+      expect(tester.widget<TuiButton>(yes).variant, TuiButtonVariant.danger);
+      await press(tester, find.text('Cancel'));
+      await _end(tester);
+    });
+
+    test('the same folder by another path is the same project', () async {
+      final (:h, :model) = bare([row()], cwd: '/private/srv/svc');
+      h.host.realPaths = {'/srv/svc': '/private/srv/svc'};
+      final seen = await check(model);
+      expect(seen.project, 'svc');
+      expect(seen.addsProject, isFalse);
+      expect(
+        h.host.commands.singleWhere((c) => c.contains(' import list')),
+        contains("--folder '/srv/svc'"),
+      );
+    });
+
+    testWidgets('an older helper is asked to be updated, and nothing is read '
+        'or stopped', (tester) async {
+      final h = await start(tester, [row(live: true)]);
+      h.host.features = ['history', 'tail'];
+      await view(tester);
+      expect(_k('peer-bring'), findsNothing);
+      expect(
+        find.textContaining('helper on this host is older'),
+        findsOneWidget,
+      );
+      expect(h.host.commands.where((c) => c.contains(' import ')), isEmpty);
+      await _end(tester);
+    });
+
+    testWidgets('a name alone brings nothing in: a sub-agent can have it', (
+      tester,
+    ) async {
+      final h = await start(tester, [row()]);
+      h.host.provenPeers = [];
+      await view(tester);
+      expect(_k('peer-bring'), findsNothing);
+      expect(
+        find.textContaining('cannot tell which session this is'),
+        findsOneWidget,
+      );
+      expect(
+        h.host.commands.where((c) => c.contains(' import list')).last,
+        contains("--ws 'blur' --tab 'svc-main' --peer 'reviewer'"),
+      );
+      await _end(tester);
+    });
+
+    test('of two sessions of one name, the one the agent talked with', () async {
+      const other = '22222222-2222-4222-8222-222222222222';
+      final (:h, :model) = bare([row(), row(session: other)]);
+      h.host.provenPeers = [other];
+      final seen = await check(model);
+      expect(seen.state, BringState.ready);
+      expect(seen.session!.sessionId, other);
     });
   });
 

@@ -47,7 +47,7 @@ class ImportSession {
         );
 
   /// It waits on a question, which stopping it loses.
-  bool get blocked => state == 'blocked';
+  bool get blocked => state == 'blocked' || status == 'waiting';
 
   /// `busy`, `idle` or `done`, the three words the list shows.
   String get stateLabel => busy ? 'busy' : (live ? 'idle' : 'done');
@@ -179,16 +179,33 @@ enum BringState {
   /// No session of this host does.
   missing,
 
+  /// Some go by the name, and none is proven to be the one the agent talked
+  /// with: a sub-agent can have a session's name.
+  unsure,
+
   /// Wren runs it already, here or from another device.
   inWren,
+
+  /// An agent of Wren holds it that no workspace lists, one whose takeover
+  /// was not written down. It is added, with nothing stopped or started.
+  unlisted,
+
+  /// Such an agent of a workspace that is gone.
+  orphan,
+
+  /// The host's helper cannot take a session over.
+  oldHelper,
 }
 
-/// The one of [groups] another session calls [name]: the running one where
-/// only one of that name runs, else the only one. None of [wren]'s, the
-/// sessions Wren already runs. [prefer] is one picked before.
+/// The session of [groups] that the agent's peer [name] is: one of [proven],
+/// the sessions the host shows it exchanged messages with, never one that
+/// only has the name. The running one where only one of them runs, else the
+/// only one. None of [wren]'s, the sessions Wren already runs. [prefer] is one
+/// picked before.
 ({BringState state, ImportSession? session}) sessionToBring(
   String name,
   List<ImportGroup> groups, {
+  Set<String> proven = const {},
   Set<String> wren = const {},
   String? prefer,
 }) {
@@ -202,12 +219,28 @@ enum BringState {
 
   final asked = key(name);
   if (asked.isEmpty || name == peersUnnamed) return no(BringState.missing);
+  // A session listed twice (its old row beside a running one) is one.
+  final all = <String, ImportSession>{};
+  for (final g in groups) {
+    for (final s in g.sessions) {
+      final seen = all[s.sessionId];
+      if (seen == null || s.live && !seen.live) all[s.sessionId] = s;
+    }
+  }
   final named = [
-    for (final g in groups)
-      for (final s in g.sessions)
-        if (key(s.name) == asked) s,
+    for (final s in all.values)
+      if (proven.contains(s.sessionId)) s,
   ];
-  if (named.isEmpty) return no(BringState.missing);
+  if (named.isEmpty) {
+    final same = [
+      for (final s in all.values)
+        if (key(s.name) == asked) s.sessionId,
+    ];
+    if (same.isEmpty) return no(BringState.missing);
+    return no(
+      same.every(wren.contains) ? BringState.inWren : BringState.unsure,
+    );
+  }
   final free = [
     for (final s in named)
       if (!wren.contains(s.sessionId)) s,
@@ -234,23 +267,33 @@ enum BringState {
 
 /// Where [session] goes in [ws]: the project [from] when the session works in
 /// its folder, else the one of that folder, made where there is none, as
-/// Import does. [home] is what the "~" of a project's path stands for, and
-/// [tab] the id of an agent already started for it.
+/// Import does. [real] is what the host says a path really is, [home] what the
+/// "~" of one stands for otherwise, and [tab] the id of an agent already
+/// started for it. A project in [archived] is taken only where no other has
+/// the folder.
 ({Workspace draft, AgentProject project, String tab, bool added}) planBring(
   Workspace ws,
   String from,
   ImportSession session, {
   String home = '',
+  Map<String, String> real = const {},
+  Set<String> archived = const {},
   String? tab,
 }) {
   String full(String path) =>
-      home.isNotEmpty && (path == '~' || path.startsWith('~/'))
-      ? '$home${path.substring(1)}'
-      : path;
-  final same = [
+      real[path] ??
+      (home.isNotEmpty && (path == '~' || path.startsWith('~/'))
+          ? '$home${path.substring(1)}'
+          : path);
+  final there = [
     for (final p in ws.projects)
-      if (_samePath(full(p.path)) == _samePath(session.cwd)) p,
+      if (_samePath(full(p.path)) == _samePath(full(session.cwd))) p,
   ];
+  final open = [
+    for (final p in there)
+      if (!archived.contains(p.id)) p,
+  ];
+  final same = open.isEmpty ? there : open;
   final project =
       same.where((p) => p.id == from).firstOrNull ?? same.firstOrNull;
   if (project == null) {
@@ -293,9 +336,13 @@ class BringCheck {
     this.state, {
     this.session,
     this.home = '',
+    this.real = const {},
     this.project = '',
+    this.workspace = '',
     this.addsProject = false,
+    this.restores = false,
     this.elsewhere = false,
+    this.held,
   });
 
   final BringState state;
@@ -303,40 +350,63 @@ class BringCheck {
   /// The session; null where none was told apart.
   final ImportSession? session;
   final String home;
+  final Map<String, String> real;
 
-  /// The name of the project it goes into, and whether that one is made.
+  /// The name of the project it goes into, whether that one is made, and
+  /// whether it is brought back from the archive.
   final String project;
   final bool addsProject;
+  final bool restores;
+
+  /// The name of the workspace it goes into, where that is not the one asked
+  /// from.
+  final String workspace;
 
   /// It does not go into the project it is asked from.
   final bool elsewhere;
 
-  bool get ready => state == BringState.ready;
+  /// The agent no workspace lists that holds it already.
+  final ({String ws, String tab})? held;
+
+  bool get ready =>
+      state == BringState.ready || state == BringState.unlisted;
+
+  /// Taking it over stops it where it runs.
+  bool get stops => state == BringState.ready && session!.live;
 
   /// The person is asked before anything is done: where it runs, or goes
   /// somewhere other than where it was asked from.
-  bool get asks => session!.live || elsewhere;
+  bool get asks => stops || elsewhere || restores;
 
   /// Whether more is at stake now than when [asked] was put to the person.
   bool moreThan(BringCheck asked) {
     final now = session!, then = asked.session!;
-    return now.sessionId != then.sessionId ||
-        now.live && !then.live ||
-        now.busy && !then.busy ||
-        now.blocked && !then.blocked ||
+    return state != asked.state ||
+        now.sessionId != then.sessionId ||
+        stops && !asked.stops ||
+        stops && now.busy && !then.busy ||
+        stops && now.blocked && !then.blocked ||
         project != asked.project ||
-        addsProject != asked.addsProject;
+        workspace != asked.workspace ||
+        addsProject != asked.addsProject ||
+        restores != asked.restores;
   }
 
   /// Why it cannot be brought in, in one line; empty where nothing need be
   /// said.
   String get why => switch (state) {
-    BringState.ready || BringState.inWren => '',
+    BringState.ready || BringState.unlisted || BringState.inWren => '',
     BringState.terminal => 'It runs in a terminal. End it there first.',
     BringState.several =>
       'Several sessions here have this name. Pick one in Import Claude '
           'sessions.',
+    BringState.unsure =>
+      'Wren cannot tell which session this is. Pick it in Import Claude '
+          'sessions.',
     BringState.missing => 'Claude Code lists no session of this name here.',
+    BringState.orphan => 'Wren holds it for a workspace that is gone.',
+    BringState.oldHelper =>
+      'The Wren helper on this host is older. Reconnect to update it first.',
   };
 }
 

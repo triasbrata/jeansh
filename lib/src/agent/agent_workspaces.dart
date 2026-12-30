@@ -586,121 +586,237 @@ class AgentWorkspaces extends ChangeNotifier {
     );
   }
 
-  /// The sessions stopped to be brought in, by the name they were asked by:
-  /// where the agent did not come to be, the next look goes to the same one.
+  /// The sessions stopped to be brought in, by the agent and the name they
+  /// were asked by: where the new agent did not come to be, the next look goes
+  /// to the same one.
   final _takenOver = <String, String>{};
 
-  /// What bringing the session another one calls [name] into [wsId] would
-  /// take, asked from [projectId] and read from the host now (#1147).
-  Future<BringCheck> checkBring(
-    String wsId,
-    String projectId,
-    String name,
-  ) async {
+  /// What bringing the session that the agent [tabId] of [wsId] calls [name]
+  /// into Wren would take, read from the host now (#1147).
+  Future<BringCheck> checkBring(String wsId, String tabId, String name) async {
     await _reread();
     final ws = _workspaces.where((w) => w.id == wsId).firstOrNull;
     if (ws == null) throw const AgentCliException('The workspace is gone.');
-    final list = await cli.importSources();
-    final wren = <String>{
+    if (!await cli.canBring()) return const BringCheck(BringState.oldHelper);
+    final from = ws.projectOfTab(tabId)?.id ?? '';
+    final list = await cli.importSources(
+      folders: {
+        for (final w in _workspaces)
+          for (final p in w.projects) p.path,
+      },
+      peer: (ws: wsId, tab: tabId, name: name),
+    );
+    final listed = {
       for (final w in _workspaces)
         for (final t in w.allTabs) ?t.session,
-      // An agent whose relay is up, asleep too, listed in a workspace or not.
-      for (final a in await cli.agents())
-        if (a.state != 'exited') ?a.session,
     };
+    final tabs = {
+      for (final w in _workspaces)
+        for (final t in w.allTabs) '${w.id}/${t.id}',
+    };
+    // An agent whose relay holds a session, asleep too: listed in a workspace
+    // or, where the takeover was never written down, in none.
+    final wren = {...listed};
+    final unlisted = <String, AgentInfo>{};
+    for (final a in await cli.agents()) {
+      final session = a.session;
+      if (a.state == 'exited' || session == null) continue;
+      if (listed.contains(session) || tabs.contains('${a.ws}/${a.tab}')) {
+        wren.add(session);
+      } else {
+        unlisted[session] = a;
+      }
+    }
+    final before = _takenOver['$wsId/$tabId/$name'];
     final found = sessionToBring(
       name,
       list.groups,
+      proven: {...list.peer, ?before},
       wren: wren,
-      prefer: _takenOver[name],
+      prefer: before,
     );
     final session = found.session;
-    if (found.state != BringState.ready || session == null) {
+    final held = unlisted[session?.sessionId];
+    // The agent's own claude is listed as a terminal would be: no matter.
+    if (session == null || found.state != BringState.ready && held == null) {
       return BringCheck(found.state, session: session);
     }
-    final plan = planBring(ws, projectId, session, home: list.home);
+    final into = held == null
+        ? ws
+        : _workspaces.where((w) => w.id == held.ws).firstOrNull;
+    if (into == null) {
+      return BringCheck(BringState.orphan, session: session);
+    }
+    final archived = _prefs.archived[into.id] ?? const <String>{};
+    final plan = planBring(
+      into,
+      into.id == wsId ? from : '',
+      session,
+      home: list.home,
+      real: list.real,
+      archived: archived,
+      tab: held?.tab,
+    );
     return BringCheck(
-      found.state,
+      held == null ? BringState.ready : BringState.unlisted,
       session: session,
       home: list.home,
+      real: list.real,
       project: plan.project.name,
+      workspace: into.id == wsId ? '' : into.name,
       addsProject: plan.added,
-      elsewhere: plan.project.id != projectId,
+      restores: archived.contains(plan.project.id),
+      elsewhere: into.id != wsId || plan.project.id != from,
+      held: held == null ? null : (ws: held.ws, tab: held.tab),
     );
   }
 
-  /// Makes the session of [check] an agent of [wsId], stopping it where it
-  /// runs with [stop], a turn and all with [force], and picks it. The
-  /// workspace is written only once the agent runs, so nothing is left behind
-  /// by a takeover that fails. Gives the agent's tab; throws with the reason.
-  Future<String> bringIn(
+  /// Makes the session of [check] an agent of Wren, stopping it where it runs
+  /// with [stop], a turn and all with [force], and picks it. The workspace is
+  /// written only once the agent runs, so nothing is left behind by a takeover
+  /// that fails; one an agent holds already is only written down. Gives the
+  /// agent; throws with the reason.
+  Future<({String ws, String tab})> bringIn(
     String wsId,
-    String projectId,
+    String tabId,
     String name,
     BringCheck check, {
     bool stop = false,
     bool force = false,
   }) async {
     final session = check.session!;
+    final key = '$wsId/$tabId/$name';
     await _reread();
     final ws = _workspaces.where((w) => w.id == wsId).firstOrNull;
     if (ws == null) throw const AgentCliException('The workspace is gone.');
-    final tab = planBring(ws, projectId, session, home: check.home).tab;
-    if (stop) _takenOver[name] = session.sessionId;
-    try {
-      await cli.importAdopt(
-        session: session.sessionId,
-        ws: wsId,
-        tab: tab,
-        name: session.name,
-        stop: stop,
-        force: force,
-      );
-    } catch (_) {
-      // The answer may have been lost after the agent started.
-      if (!await _runsSession(wsId, tab, session.sessionId)) rethrow;
+    // Another device may have brought it in since: that agent is opened, and
+    // nothing is stopped for it.
+    final there = _listing(session.sessionId);
+    if (there != null) {
+      _takenOver.remove(key);
+      return _brought(there.ws, there.tab);
+    }
+    final from = ws.projectOfTab(tabId)?.id ?? '';
+    final into = check.held?.ws ?? wsId;
+    final target = _workspaces.where((w) => w.id == into).firstOrNull;
+    if (target == null) {
+      throw const AgentCliException('The workspace is gone.');
+    }
+    ({Workspace draft, AgentProject project, String tab, bool added}) plan(
+      Workspace w,
+      String? tab,
+    ) => planBring(
+      w,
+      into == wsId ? from : '',
+      session,
+      home: check.home,
+      real: check.real,
+      archived: _prefs.archived[into] ?? const {},
+      tab: tab,
+    );
+    final tab = check.held?.tab ?? plan(target, null).tab;
+    // Whether the agent is one this call made, and so may stop again.
+    var made = false;
+    if (check.held == null) {
+      if (stop) _takenOver[key] = session.sessionId;
+      try {
+        final said = await cli.importAdopt(
+          session: session.sessionId,
+          ws: into,
+          tab: tab,
+          name: session.name,
+          stop: stop,
+          force: force,
+        );
+        if (said.session != session.sessionId) {
+          throw const AgentCliException(
+            'That agent already runs another session.',
+          );
+        }
+        made = !said.wasRunning;
+      } catch (_) {
+        // The answer may have been lost after the agent started; who started
+        // it is then not known.
+        if (!await _runsSession(into, tab, session.sessionId)) rethrow;
+      }
     }
     try {
       var taken = false;
       Workspace add(Workspace w) {
         if (w.allTabs.any((t) => t.session == session.sessionId)) return w;
         taken = w.allTabs.any((t) => t.id == tab);
-        return taken
-            ? w
-            : planBring(
-                w,
-                projectId,
-                session,
-                home: check.home,
-                tab: tab,
-              ).draft;
+        return taken ? w : plan(w, tab).draft;
       }
 
       // Once more where another device wrote in between.
-      final stored = await _mutate(wsId, add) ?? await _mutate(wsId, add);
-      final project = stored?.projects
-          .where((p) => p.tabs.any((t) => t.session == session.sessionId))
-          .firstOrNull;
-      if (taken || project == null) {
+      final stored = await _mutate(into, add) ?? await _mutate(into, add);
+      final listed = _listing(session.sessionId);
+      if (stored == null || taken || listed == null) {
         throw const AgentCliException('The workspace could not be written.');
       }
-      final listed = project.tabs.firstWhere(
-        (t) => t.session == session.sessionId,
+      _takenOver.remove(key);
+      // The writes that lost the race said so; this one did not.
+      notice = null;
+      // Running for sure only where it was taken over just now.
+      return await _brought(
+        listed.ws,
+        listed.tab,
+        started: check.held == null,
       );
-      _takenOver.remove(name);
-      _selected = wsId;
-      _selectedProject = project.id;
-      _selectedTab = listed.id;
-      _states = {..._states, '$wsId/${listed.id}': 'running'};
-      _changed();
-      return listed.id;
     } catch (_) {
-      // Nothing lists it: it is let go again.
-      try {
-        await cli.stop(wsId, tab);
-      } catch (_) {}
+      // Nothing lists it: an agent made here is let go again.
+      if (made) await _letGo(into, tab, session.sessionId);
       rethrow;
     }
+  }
+
+  /// The agent a workspace lists [session] as.
+  ({String ws, String tab})? _listing(String session) {
+    for (final w in _workspaces) {
+      for (final t in w.allTabs) {
+        if (t.session == session) return (ws: w.id, tab: t.id);
+      }
+    }
+    return null;
+  }
+
+  /// Picks the agent brought in, its project back from the archive.
+  Future<({String ws, String tab})> _brought(
+    String wsId,
+    String tabId, {
+    bool started = false,
+  }) async {
+    final project = _workspaces
+        .firstWhere((w) => w.id == wsId)
+        .projectOfTab(tabId)!;
+    if (_prefs.archived[wsId]?.contains(project.id) ?? false) {
+      try {
+        _prefs = await cli.setPref(wsId, WorkspaceChange.restore, project.id);
+      } catch (_) {
+        notice =
+            'The project ${project.name} is still archived. Restore it to '
+            'see the agent.';
+      }
+    }
+    _selected = wsId;
+    _selectedProject = project.id;
+    _selectedTab = tabId;
+    if (started) _states = {..._states, '$wsId/$tabId': 'running'};
+    _changed();
+    return (ws: wsId, tab: tabId);
+  }
+
+  /// Stops the agent [tabId] where it still holds [session] and no workspace
+  /// came to list it.
+  Future<void> _letGo(String wsId, String tabId, String session) async {
+    try {
+      await _reread();
+      if (_listing(session) != null) return;
+      final holds = (await cli.agents()).any(
+        (a) => a.ws == wsId && a.tab == tabId && a.session == session,
+      );
+      if (holds) await cli.stop(wsId, tabId);
+    } catch (_) {}
   }
 
   Future<bool> _runsSession(String wsId, String tabId, String session) async {

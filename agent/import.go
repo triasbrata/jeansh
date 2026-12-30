@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -29,12 +30,15 @@ type claudeAgent struct {
 	Status    string `json:"status"`
 }
 
-// live: the session's process is still there (a pending ask would be lost by
-// stopping it); busy: it is mid-turn.
+// live: the session's process is still there; busy: it is mid-turn; waits: it
+// has a question open, which stopping it loses. `claude agents` says a status,
+// whichever it is ("waiting" for a terminal session at a permission), only
+// while the process is alive.
 func (a claudeAgent) live() bool {
-	return a.Status == "idle" || a.Status == "busy" || a.State == "blocked" || a.State == "working"
+	return a.Status != "" || a.State == "blocked" || a.State == "working"
 }
-func (a claudeAgent) busy() bool { return a.Status == "busy" || a.State == "working" }
+func (a claudeAgent) busy() bool  { return a.Status == "busy" || a.State == "working" }
+func (a claudeAgent) waits() bool { return a.Status == "waiting" || a.State == "blocked" }
 
 func listClaudeAgents(cwd string) ([]claudeAgent, error) {
 	claude, err := findClaude()
@@ -75,9 +79,22 @@ func cmdImport(args []string) int {
 	return fail(2, "import: unknown subcommand %q", args[0])
 }
 
+// repeated is a flag that may be given several times.
+type repeated []string
+
+func (r *repeated) String() string     { return strings.Join(*r, " ") }
+func (r *repeated) Set(v string) error { *r = append(*r, v); return nil }
+
 func importList(args []string) int {
 	fs := newFlags("import list")
 	cwd := fs.String("cwd", "", "")
+	// What bringing one session in asks besides: the folders of the app's
+	// projects, and the agent and the name it knows another session by.
+	var folders repeated
+	fs.Var(&folders, "folder", "")
+	ws := fs.String("ws", "", "")
+	tab := fs.String("tab", "", "")
+	peer := fs.String("peer", "", "")
 	if err := fs.Parse(args); err != nil {
 		return fail(2, "import list: %v", err)
 	}
@@ -132,8 +149,33 @@ func importList(args []string) int {
 		groups = append(groups, g)
 	}
 	sort.Slice(groups, func(i, j int) bool { return groups[i].Cwd < groups[j].Cwd })
+	// The same folder by another path (a symlink, /tmp on a Mac) is one.
+	real := map[string]string{}
+	resolve := func(p string) {
+		if r, err := filepath.EvalSymlinks(expandHome(p)); err == nil {
+			real[p] = r
+		}
+	}
+	for _, p := range folders {
+		resolve(p)
+	}
+	for _, g := range groups {
+		resolve(g.Cwd)
+	}
 	// home: a project's folder may be written "~/…", a session's never is.
-	return printJSON(map[string]any{"groups": groups, "home": home()})
+	out := map[string]any{"groups": groups, "home": home(), "real": real}
+	if *peer != "" && validID(*ws) && validID(*tab) {
+		var named []string // the listed sessions that go by the name
+		for _, g := range groups {
+			for _, s := range g.Sessions {
+				if peerKey(s.Name) == peerKey(*peer) {
+					named = append(named, s.SessionID)
+				}
+			}
+		}
+		out["peer"] = peerSessions(*ws, *tab, *peer, named)
+	}
+	return printJSON(out)
 }
 
 // importStatus says whether a Claude Code session is still alive: what the
@@ -213,6 +255,25 @@ func importAdopt(args []string) int {
 	if other := relayOn(*session, *ws, *tab); other != "" {
 		return fail(2, "import adopt: the agent %s already runs this session", other)
 	}
+	// The agent asked for may be there already. With another session a start
+	// would hand that one back, after this one was stopped for nothing. With
+	// this one (another device took it over) it is joined, and nothing more.
+	dir := agentDir(*ws, *tab)
+	m, merr := readMeta(dir)
+	held := false
+	if agentRunning(dir) {
+		if merr != nil || m.SessionID == "" {
+			return fail(2, "import adopt: the agent %s/%s is starting; nothing was stopped", *ws, *tab)
+		}
+		if !m.Exited {
+			if m.SessionID != *session {
+				return fail(2, "import adopt: the agent %s/%s already runs another session; nothing was stopped", *ws, *tab)
+			}
+			return startAgent([]string{"--ws", *ws, "--tab", *tab, "--cwd", m.Cwd, "--resume", *session}, true)
+		}
+	} else if merr == nil && !m.Exited && m.SessionID == *session {
+		held = true // its relay left while it slept
+	}
 	rows, err := listClaudeAgents("")
 	if err != nil {
 		return fail(1, "import adopt: %v", err)
@@ -235,7 +296,7 @@ func importAdopt(args []string) int {
 	if a.live() {
 		refuse := func(needs []string, why string) int {
 			printJSON(map[string]any{"error": why, "state": a.State, "status": a.Status, "live": true,
-				"busy": a.busy(), "needs": needs, "pending_ask_lost": a.State == "blocked"})
+				"busy": a.busy(), "needs": needs, "pending_ask_lost": a.waits()})
 			return exitLive
 		}
 		switch {
@@ -264,7 +325,7 @@ func importAdopt(args []string) int {
 	if n != "" {
 		sargs = append(sargs, "--name", n)
 	}
-	return cmdStart(sargs)
+	return startAgent(sargs, held)
 }
 
 // stopClaudeSession runs `claude stop <id>` and waits until the session's

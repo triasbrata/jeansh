@@ -15,8 +15,10 @@ import (
 const Protocol = 1
 
 // features names what a newer helper can do that an app has to ask about
-// first: `history` (its verbs) and `tail` (attach --tail).
-var features = []string{"history", "tail"}
+// first: `history` (its verbs), `tail` (attach --tail) and `bring` (`import
+// adopt` safe to take a running session over with, and what `import list`
+// says for it).
+var features = []string{"history", "tail", "bring"}
 
 // Version is stamped by tools/build_agent.sh with the release's X.Y.Z
 // (-ldflags -X main.Version=…), so an app of that release finds the same
@@ -126,7 +128,7 @@ func usage() int {
   list   [--ws W]
   stop   --ws W --tab T
   idle   --default V | --ws W --tab T [--set V]   (V: 5m, 1h, never; default for an agent follows the host)
-  import list [--cwd P] | status --session S | adopt --session S --ws W --tab T [--name N] [--stop] [--force]
+  import list [--cwd P] [--folder P]... [--ws W --tab T --peer NAME] | status --session S | adopt --session S --ws W --tab T [--name N] [--stop] [--force]
   transcript --session S [--max BYTES]
   history open --session S [--tail N] | page --session S --before ID|--after ID [--limit N]
           jump --session S --id ID [--around N] | prompts|changes --session S

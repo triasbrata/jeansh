@@ -40,6 +40,13 @@ class FakeAgentHost {
   void Function()? beforeAdopt;
   final Map<String, String> agentSessions = {};
 
+  /// What `version` names among its features; which of the listed sessions
+  /// `import list --peer` proves the agent talked with (null: every one of
+  /// that name); and what each folder really is.
+  List<String> features = ['bring'];
+  List<String>? provenPeers;
+  Map<String, String> realPaths = {};
+
   /// The row of [importGroups] that is [session].
   Map<String, dynamic>? importRow(String session) {
     for (final g in importGroups) {
@@ -199,8 +206,30 @@ class FakeAgentHost {
         return jsonEncode({'ok': true, 'installed': false, 'changed': true});
       }
     }
-    if (command.endsWith(' import list')) {
-      return jsonEncode({'groups': importGroups, 'home': home});
+    if (command.endsWith(' version')) {
+      return jsonEncode({
+        'version': '1.0.0',
+        'protocol': 1,
+        'features': features,
+      });
+    }
+    if (command.contains(' import list')) {
+      final peer = RegExp(r"--peer '([^']*)'$").firstMatch(command)?[1];
+      return jsonEncode({
+        'groups': importGroups,
+        'home': home,
+        'real': realPaths,
+        if (peer != null)
+          'peer':
+              provenPeers ??
+              [
+                for (final g in importGroups)
+                  for (final r in g['sessions'] as List)
+                    if ('${(r as Map)['name']}'.toLowerCase() ==
+                        peer.toLowerCase())
+                      r['sessionId'],
+              ],
+      });
     }
     final status = RegExp(r"import status --session '([^']+)'")
         .firstMatch(command);
@@ -237,7 +266,10 @@ class FakeAgentHost {
         return jsonEncode({'error': why});
       }
       if (row != null) {
-        agentSessions['${adopt.group(2)}/${adopt.group(3)}'] = adopt.group(1)!;
+        agentSessions.putIfAbsent(
+          '${adopt.group(2)}/${adopt.group(3)}',
+          () => adopt.group(1)!,
+        );
       }
       final refused = adoptRefusals[adopt.group(1)];
       if (refused != null) return jsonEncode({'error': refused});
@@ -249,8 +281,14 @@ class FakeAgentHost {
         known['live'] = false;
       }
       final key = '${adopt.group(2)}/${adopt.group(3)}';
+      // An agent that is there is handed back as it is, as the helper does.
+      final there = states.containsKey(key);
       states.putIfAbsent(key, () => 'running');
-      return jsonEncode({'session_id': adopt.group(1), 'agent': key});
+      return jsonEncode({
+        'session_id': agentSessions[key] ?? adopt.group(1),
+        'agent': key,
+        'was_running': there,
+      });
     }
     if (command.endsWith('ws list')) {
       return jsonEncode({'workspaces': files.values.toList(), 'prefs': prefs});

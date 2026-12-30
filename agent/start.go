@@ -20,7 +20,12 @@ func splitDashDash(args []string) (before, after []string) {
 	return args, nil
 }
 
-func cmdStart(args []string) int {
+func cmdStart(args []string) int { return startAgent(args, false) }
+
+// startAgent is cmdStart. The answer says `was_running` when the agent was
+// there before this call, existed saying so for one with no relay up: whoever
+// asked did not make it, and must not stop it as their own.
+func startAgent(args []string, existed bool) int {
 	args, extra := splitDashDash(args)
 	fs := newFlags("start")
 	ws := fs.String("ws", "", "")
@@ -122,7 +127,7 @@ func cmdStart(args []string) int {
 				if cmd != nil {
 					cmd.Process.Release()
 				}
-				return printJSON(map[string]any{"session_id": sid, "agent": agent})
+				return printJSON(map[string]any{"session_id": sid, "agent": agent, "was_running": existed})
 			}
 		case <-exited:
 			if b, err := os.ReadFile(filepath.Join(dir, "startup.err")); err == nil && len(b) > 0 {
@@ -182,7 +187,7 @@ func printRunning(dir, agent string) int {
 	for {
 		m, err := readMeta(dir)
 		if err == nil && m.SessionID != "" {
-			return printJSON(map[string]any{"session_id": m.SessionID, "agent": agent})
+			return printJSON(map[string]any{"session_id": m.SessionID, "agent": agent, "was_running": true})
 		}
 		if !agentRunning(dir) {
 			return fail(1, "start: the agent stopped before it wrote its meta")

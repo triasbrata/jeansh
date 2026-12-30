@@ -6,13 +6,14 @@ import '../tui.dart';
 
 /// Taking a plain Claude Code session over into Wren (#1147): asked first
 /// whenever it runs, read again right before it is stopped, and every refusal
-/// and failure said. Gives the new agent's tab in [wsId]; null where nothing
-/// was brought in.
-Future<String?> bringSession(
+/// and failure said. Gives the new agent; null where nothing was brought in.
+Future<({String ws, String tab})?> bringSession(
   BuildContext context,
   AgentWorkspaces model, {
+
+  /// The agent the session is known to, which asks.
   required String wsId,
-  required String projectId,
+  required String tabId,
 
   /// The name the other agent knows the session by.
   required String name,
@@ -24,7 +25,7 @@ Future<String?> bringSession(
 }) async {
   Future<BringCheck?> look() async {
     try {
-      return await model.checkBring(wsId, projectId, name);
+      return await model.checkBring(wsId, tabId, name);
     } catch (_) {
       return null;
     }
@@ -43,7 +44,7 @@ Future<String?> bringSession(
   const notIn = 'Not brought in';
   BringCheck seen;
   try {
-    seen = await model.checkBring(wsId, projectId, name);
+    seen = await model.checkBring(wsId, tabId, name);
   } catch (e) {
     await say(notIn, 'The host could not be asked. Nothing was stopped.', e);
     return null;
@@ -74,14 +75,14 @@ Future<String?> bringSession(
         continue;
       }
       check = now;
-      stop = now.session!.live;
-      force = now.session!.busy && seen.session!.busy;
+      stop = now.stops;
+      force = stop && now.session!.busy && seen.session!.busy;
     }
     try {
       onWorking?.call(true);
       return await model.bringIn(
         wsId,
-        projectId,
+        tabId,
         name,
         check,
         stop: stop,
@@ -93,7 +94,7 @@ Future<String?> bringSession(
       final live = after?.session?.live ?? false;
       // It changed between the last look and the stop: asked again.
       if (after != null &&
-          after.ready &&
+          after.state == BringState.ready &&
           live &&
           (!stop || after.session!.busy && !force)) {
         seen = after;
@@ -106,6 +107,9 @@ Future<String?> bringSession(
         null => 'Nothing was stopped.',
         BringCheck(state: BringState.inWren) =>
           'Wren runs "$name" already: look for it in the sidebar.',
+        BringCheck(state: BringState.unlisted) =>
+          '"$name" runs in Wren, but no workspace lists it. Choose Bring into '
+              'Wren again to add it.',
         _ when live => '"$name" still runs where it was.',
         _ when stop =>
           '"$name" was stopped where it ran, but is not in Wren. Its '
@@ -126,31 +130,42 @@ Future<bool> _ask(
   required String host,
 }) {
   final s = check.session!;
+  final busy = check.stops && s.busy, blocked = check.stops && s.blocked;
+  final where = check.workspace.isEmpty
+      ? ''
+      : ' of the workspace ${check.workspace}';
   return showTuiConfirmDialog(
     context,
     title: 'Bring into Wren',
     message: 'Bring "$name" into Wren?',
     detail: [
-      if (s.live)
+      if (check.state == BringState.unlisted)
+        'Wren runs it already, but no workspace lists it. Nothing is stopped.'
+      else if (s.live)
         'It is running on $host. It is stopped where it runs now, and goes '
             'on in Wren with the same conversation.'
       else
         'It goes on in Wren with the same conversation.',
-      if (s.busy)
+      if (busy)
         'It is in the middle of a turn: the work in progress is cut off.'
-      else if (s.blocked)
-        'A question it is waiting on is lost.',
+      else if (check.stops)
+        'A turn begun at this very moment is cut off too.',
+      if (blocked) 'A question it is waiting on is lost.',
       if (check.addsProject)
-        'Adds the project ${check.project}, for ${s.cwd}.'
+        'Adds the project ${check.project}$where, for ${s.cwd}.'
+      else if (check.restores)
+        'Brings back the archived project ${check.project}$where.'
       else
-        'It goes into the project ${check.project}.',
+        'It goes into the project ${check.project}$where.',
     ].join('\n'),
-    confirmLabel: s.busy
+    confirmLabel: busy
         ? 'Cut it off and bring it in'
-        : s.live
+        : check.stops
         ? 'Stop and bring in'
         : 'Bring it in',
-    confirmVariant: s.busy ? TuiButtonVariant.danger : TuiButtonVariant.primary,
+    confirmVariant: busy || blocked
+        ? TuiButtonVariant.danger
+        : TuiButtonVariant.primary,
     cancelDefault: true,
   );
 }

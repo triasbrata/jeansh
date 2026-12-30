@@ -900,8 +900,10 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       _namedAgents(),
       own: (ws: wsId, tab: tabId),
     ).isEmpty;
-    final project = _projectOf(wsId, tabId);
-    final brings = outside && project != null && peer.name != peersUnnamed;
+    final brings =
+        outside &&
+        _projectOf(wsId, tabId) != null &&
+        peer.name != peersUnnamed;
     return PeerView(
       key: ValueKey('peer-view-$wsId/$tabId/${peer.uuid}/${peer.name}'),
       chat: chat,
@@ -916,7 +918,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       onAgent: onAgent ?? onBack,
       outside: outside,
       onShow: onShow,
-      check: brings ? () => _ws.checkBring(wsId, project, peer.name) : null,
+      check: brings ? () => _ws.checkBring(wsId, tabId, peer.name) : null,
       onBring: brings
           ? (working) => _bringPeer(wsId, tabId, peer, onWorking: working)
           : null,
@@ -946,19 +948,18 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     VoidCallback? opened,
     ValueChanged<bool>? onWorking,
   }) async {
-    final project = _projectOf(wsId, tabId);
-    if (project == null || !_bringing.add(peer.name)) return;
+    if (_projectOf(wsId, tabId) == null || !_bringing.add(peer.name)) return;
     try {
-      final tab = await bringSession(
+      final agent = await bringSession(
         context,
         _ws,
         wsId: wsId,
-        projectId: project,
+        tabId: tabId,
         name: peer.name,
         host: widget.session.host.displayName,
         onWorking: onWorking,
       );
-      if (tab == null || !mounted) return;
+      if (agent == null || !mounted) return;
       _peerOpen.remove('$wsId/$tabId');
       if (!_inCard) {
         // Down to the agent's screen, past Details and the messages.
@@ -968,7 +969,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       } else {
         opened?.call();
       }
-      _openAgent((ws: wsId, tab: tab));
+      _openAgent(agent);
       setState(() {});
     } finally {
       _bringing.remove(peer.name);
