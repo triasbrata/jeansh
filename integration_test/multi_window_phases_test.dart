@@ -408,8 +408,8 @@ bool _isTabClose(Widget w) =>
 /// too, with a ✕ of its own, and would count twice.
 final _tabClose = byWidgetOutsideSidebar(_isTabClose);
 
-/// Every ✕, the sidebar's rows too: what holds the tabs when they are listed
-/// there alone, and what says a closed tab left no row behind.
+/// Every ✕ in sight. A sidebar row's shows only when pointed at: the rows are
+/// [sidebarTabRows].
 final _anyTabClose = find.byWidgetPredicate(_isTabClose);
 
 Finder _button(String label) => find.byWidgetPredicate(
@@ -2026,6 +2026,7 @@ Future<void> _mcChain(WidgetTester tester, String chord) async {
   await tester.pump(const Duration(seconds: 2));
   expect(await _windows(), hasLength(1), reason: '$chord closed the window');
   expect(_in(_anyTabClose, a), isEmpty, reason: 'a closed tab is still listed');
+  expect(_in(sidebarTabRows, a), isEmpty, reason: 'a closed tab has a row');
   expect(_in(find.text('Home'), a), isNotEmpty);
   _trace('mc: $chord closed the shell tab, window kept on Home');
 
@@ -2786,7 +2787,7 @@ Future<void> _mvNewWindow(WidgetTester tester) async {
   // The source is on Home with no tab.
   await _mvTabsAre(tester, a, 0, 'A to be left with no tab');
   expect(
-    _in(_anyTabClose, a),
+    [..._in(_anyTabClose, a), ..._in(sidebarTabRows, a)],
     isEmpty,
     reason: 'A\'s sidebar still lists the moved shell',
   );
@@ -3137,7 +3138,7 @@ Future<void> _mButtons(WidgetTester tester) async {
   final a = _views().single;
   // A shell tab, so the sidebar has a row of one to drag.
   await _click(tester, ids[0], a, await _cardIn(tester, a, 'the card'));
-  await _until(tester, () => _in(_anyTabClose, a).length == 1, 'a shell tab');
+  await _until(tester, () => _in(sidebarTabRows, a).length == 1, 'a shell tab');
   await tester.pump(const Duration(seconds: 2));
   final rect = await _rect(ids[0]);
   final frame = rect.split(' ').map(int.parse).toList();
@@ -3193,7 +3194,7 @@ Future<void> _mButtons(WidgetTester tester) async {
   expect(moved[2], frame[2], reason: 'the size changed');
 
   // A drag that starts on a tab's row moves no window.
-  final chip = await _first(tester, _anyTabClose, a, 'a tab');
+  final chip = await _first(tester, sidebarTabRows, a, 'a tab');
   final box = chip.renderObject! as RenderBox;
   final at = box.localToGlobal(box.size.center(Offset.zero));
   final now = (await _rect(ids[0])).split(' ').map(int.parse).toList();

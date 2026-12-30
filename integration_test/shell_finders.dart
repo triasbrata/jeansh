@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -21,6 +22,27 @@ Finder byWidgetOutsideSidebar(bool Function(Widget widget) test) =>
           test(e.widget) &&
           e.findAncestorWidgetOfExactType<SidebarRow>() == null,
     );
+
+/// The sidebar's rows with a ✕, a tab's among them. A desktop's shows it only
+/// once pointed at, so they are told by the row.
+final sidebarTabRows = find.byWidgetPredicate(
+  (w) => w is SidebarRow && w.close != null,
+);
+
+/// Points a mouse at the sidebar's [row] and taps the ✕ that then shows.
+Future<void> tapRowClose(WidgetTester tester, Finder row) async {
+  // A device of its own: a test's mouse taps leave the usual one as known,
+  // which cannot be added again.
+  final mouse = TestPointer(77, PointerDeviceKind.mouse, 77);
+  final at = tester.getCenter(row);
+  await tester.sendEventToBinding(mouse.addPointer(location: at));
+  await tester.sendEventToBinding(mouse.hover(at));
+  await tester.pump(const Duration(milliseconds: 300));
+  await tester.tap(
+    find.descendant(of: row, matching: find.byIcon(Icons.close)),
+  );
+  await tester.sendEventToBinding(mouse.removePointer());
+}
 
 /// Whether a fresh install's first screen is up: the setup.
 bool get firstRunShown => find.byType(SetupWizard).evaluate().isNotEmpty;
