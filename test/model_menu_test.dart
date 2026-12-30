@@ -1087,8 +1087,23 @@ void main() {
     tester.view.physicalSize = const Size(360, 800);
     await tester.pumpAndSettle();
     await _tap(tester, 'menu-back');
-    final back = _rows(tester);
+    var back = _rows(tester);
     _said.value = _info(alias: 'haiku');
+    await tester.pumpAndSettle();
+    expect(_rows(tester), back);
+
+    // The page closing by itself: the model picked takes no effort.
+    await tester.tapAt(const Offset(2, 2));
+    await tester.pumpAndSettle();
+    await _open(tester, _info(), size: const Size(390, 800), scale: 2);
+    await _tap(tester, 'menu-effort');
+    tester.view.physicalSize = const Size(360, 800);
+    await tester.pumpAndSettle();
+    _said.value = _info(alias: 'haiku');
+    await tester.pumpAndSettle();
+    back = _rows(tester);
+    expect(back.keys, contains(const ValueKey('choice-opus')));
+    _said.value = _info(alias: 'opus[1m]');
     await tester.pumpAndSettle();
     expect(_rows(tester), back);
   });
