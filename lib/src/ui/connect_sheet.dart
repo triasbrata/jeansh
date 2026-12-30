@@ -234,22 +234,41 @@ Future<bool> confirmHostKey(BuildContext context, HostKeyCheck check) async {
   return trusted ?? false;
 }
 
-/// The last question for a secret asked in each window: the next waits for
-/// it.
-final _asked = Expando<Future<void>>();
+/// A question for a secret that is up, or about to be.
+class _Asked {
+  _Asked(this.onTop);
 
-/// Waits until no other question for a secret is up in [context]'s window,
-/// and takes the turn: what ends it, or null where [gone] came first.
-Future<VoidCallback?> _turn(BuildContext context, Future<void>? gone) async {
+  /// Whether nothing has opened over it, so it can be answered.
+  final bool Function() onTop;
+  final done = Completer<void>();
+}
+
+/// Each window's questions for a secret, the latest one last.
+final _asked = Expando<List<_Asked>>();
+
+/// Waits while another question for a secret is up in [context]'s window, and
+/// takes the turn: what ends it, or null where [gone] came first. One under
+/// something else, as a connect sheet opened over it, is not waited for: it
+/// cannot be reached, so the wait would never end.
+Future<VoidCallback?> _turn(
+  BuildContext context,
+  Future<void>? gone,
+  bool Function() onTop,
+) async {
   final window = Navigator.of(context, rootNavigator: true);
-  final before = _asked[window] ?? Future<void>.value();
-  final mine = Completer<void>();
-  _asked[window] = before.then((_) => mine.future);
+  final asked = _asked[window] ??= [];
   var dropped = false;
-  await Future.any([before, ?gone?.then((_) => dropped = true)]);
-  if (!dropped) return mine.complete;
-  mine.complete();
-  return null;
+  final left = gone?.then((_) => dropped = true);
+  while (!dropped && asked.isNotEmpty && asked.last.onTop()) {
+    await Future.any([asked.last.done.future, ?left]);
+  }
+  if (dropped) return null;
+  final mine = _Asked(onTop);
+  asked.add(mine);
+  return () {
+    asked.remove(mine);
+    mine.done.complete();
+  };
 }
 
 /// Asks for a password or a key that is not saved in a sheet of its own: what
@@ -261,13 +280,15 @@ Future<SecretAnswer?> promptSecret(
   Future<void>? gone,
 }) async {
   if (!context.mounted) return null;
-  final done = await _turn(context, gone);
+  ModalRoute<Object?>? route;
+  // Before its route is there it counts as on top: it is about to be.
+  final done = await _turn(context, gone, () => route?.isCurrent ?? true);
   if (done == null) return null;
   try {
     if (!context.mounted) return null;
     return await _present<SecretAnswer>(
       context,
-      _SecretSheet(ask: ask, gone: gone),
+      _SecretSheet(ask: ask, gone: gone, onRoute: (r) => route = r),
     );
   } finally {
     done();
@@ -276,10 +297,11 @@ Future<SecretAnswer?> promptSecret(
 
 /// [promptSecret]'s question, which leaves the screen by itself.
 class _SecretSheet extends StatefulWidget {
-  const _SecretSheet({required this.ask, this.gone});
+  const _SecretSheet({required this.ask, required this.onRoute, this.gone});
 
   final SecretAsk ask;
   final Future<void>? gone;
+  final void Function(ModalRoute<Object?>? route) onRoute;
 
   @override
   State<_SecretSheet> createState() => _SecretSheetState();
@@ -300,10 +322,27 @@ class _SecretSheetState extends State<_SecretSheet> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    widget.onRoute(ModalRoute.of(context));
+  }
+
+  @override
   Widget build(BuildContext context) => SecretPrompt(
     ask: widget.ask,
-    onAnswer: (answer) => Navigator.of(context).pop(answer),
+    onAnswer: (answer) => _leaveRoute(context, answer),
   );
+}
+
+/// Takes [context]'s own route away, answered [result]: never whatever has
+/// opened over it since, and nothing where it is on its way out already.
+void _leaveRoute(BuildContext context, Object? result) {
+  final route = ModalRoute.of(context);
+  if (route == null || !route.isActive) return;
+  final navigator = Navigator.of(context);
+  route.isCurrent
+      ? navigator.pop(result)
+      : navigator.removeRoute(route, result);
 }
 
 /// Asks the questions of one keyboard-interactive round in a sheet of its
@@ -460,6 +499,9 @@ class _ConnectSheetState extends State<_ConnectSheet> {
   SecretAsk? _secret;
   Completer<SecretAnswer?>? _typed;
 
+  /// This sheet's own route: whether its question can be reached.
+  ModalRoute<Object?>? _route;
+
   /// What has been typed, kept from one try to the next while this sheet is
   /// up: Try again and a wake ask nothing twice.
   late final _secrets = TypedSecrets(widget.secrets);
@@ -515,6 +557,12 @@ class _ConnectSheetState extends State<_ConnectSheet> {
     // tabs, and a reconnecting tab's page — which must not hear of it while
     // this sheet is being built.
     WidgetsBinding.instance.addPostFrameCallback((_) => _connect());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _route = ModalRoute.of(context);
   }
 
   void _onSessionChanged() {
@@ -646,7 +694,11 @@ class _ConnectSheetState extends State<_ConnectSheet> {
 
   Future<SecretAnswer?> _askSecret(SecretAsk ask) async {
     if (!mounted) return null;
-    final done = await _turn(context, _closed.future);
+    final done = await _turn(
+      context,
+      _closed.future,
+      () => _route?.isCurrent ?? true,
+    );
     if (done == null) return null;
     try {
       if (!mounted) return null;
@@ -664,7 +716,7 @@ class _ConnectSheetState extends State<_ConnectSheet> {
     _typed?.complete(answer);
     _typed = null;
     if (answer == null) {
-      Navigator.of(context).pop(false);
+      _leaveRoute(context, false);
       return;
     }
     setState(() => _secret = null);

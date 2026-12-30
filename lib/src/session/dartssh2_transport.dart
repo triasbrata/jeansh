@@ -379,6 +379,10 @@ class _Dartssh2Session
   String? _failure;
   bool _disposed = false;
 
+  /// Set while an address of the host being signed in to is dialled: a failure
+  /// then never reached it, see [UnreachedException].
+  bool _dialling = false;
+
   /// Set when we reject the server's key, so the generic handshake failure
   /// that follows can be reported as the security event it actually is.
   String? _hostKeyRefused;
@@ -509,6 +513,7 @@ class _Dartssh2Session
           chain: chain.sublist(0, chain.indexOf(hop) + 1),
         );
       }
+      if (_dialling) throw UnreachedException(_failure!);
       throw SshSessionException(_failure!);
     }
   }
@@ -558,7 +563,10 @@ class _Dartssh2Session
     final isTailscale = host.authMethod == SshAuthMethod.tailscale;
 
     Future<_RoomyClient> signIn({required bool spare}) async {
+      // A spare's dial is after the connect, which this is not about.
+      if (!spare) _dialling = true;
       final answered = await dial();
+      if (!spare) _dialling = false;
       final AuthPromptHandler? prompts = !spare
           ? _onPrompt
           : _onPrompt == null

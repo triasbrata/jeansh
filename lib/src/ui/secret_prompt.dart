@@ -60,6 +60,12 @@ class _SecretPromptState extends State<SecretPrompt> {
   /// The key is being opened with what was typed.
   var _checking = false;
 
+  /// Answers once: a question cancelled, swiped or taken away is still drawn
+  /// while it slides off, and nothing is waiting for it then.
+  void _answer(SecretAnswer? answer) {
+    if (ModalRoute.of(context)?.isActive ?? true) widget.onAnswer(answer);
+  }
+
   SecretAsk get _ask => widget.ask;
 
   @override
@@ -92,9 +98,7 @@ class _SecretPromptState extends State<SecretPrompt> {
       });
       if (problem != null) return;
     }
-    widget.onAnswer(
-      SecretAnswer(value, passphrase: passphrase, save: _save),
-    );
+    _answer(SecretAnswer(value, passphrase: passphrase, save: _save));
   }
 
   Future<void> _choose() async {
@@ -131,7 +135,7 @@ class _SecretPromptState extends State<SecretPrompt> {
           label: 'Cancel',
           logName: 'Cancel',
           variant: TuiButtonVariant.secondary,
-          onPressed: () => widget.onAnswer(null),
+          onPressed: () => _answer(null),
         ),
         TuiButton(
           label: _checking ? 'Checking…' : 'Connect',

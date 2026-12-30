@@ -34,20 +34,22 @@ Future<void> connectShared(
   DbOpener open, {
   bool ask = true,
 }) async {
-  await links.connect(
-    db.id,
-    (onSignIn) => open(
+  await links.connect(db.id, (onSignIn) {
+    // This connect's, taken as it starts: given up while it dials, there is
+    // none to take by the time the question comes.
+    final gone = links.letGo(db.id);
+    return open(
       db,
       confirmHostKey: (check) async =>
           context.mounted && await confirmHostKey(context, check),
       onSignIn: onSignIn,
       askSecret: ask
           ? (question) async => context.mounted
-                ? promptSecret(context, question, gone: links.letGo(db.id))
+                ? promptSecret(context, question, gone: gone)
                 : null
           : null,
-    ),
-  );
+    );
+  });
   if (links.of(db.id).session case final session?) {
     // Taken: what was typed to open it is saved now.
     final unsaved = await keepSecrets(session);

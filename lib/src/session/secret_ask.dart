@@ -206,6 +206,14 @@ class TypedSecrets implements SecretStore, SecretPresence {
     _places.remove(id);
   }
 
+  /// Takes back everything typed: it was sent, or may have been, on a try
+  /// that failed, so the next one asks.
+  void forgetAll() {
+    _typed.clear();
+    _keep.clear();
+    _places.clear();
+  }
+
   /// Takes back what was typed for a machine that is no longer where it was
   /// asked about: it was edited, so it is asked about again.
   Future<void> dropMoved(Future<String> Function(String hostId) placeNow) async {
@@ -244,17 +252,22 @@ class TypedSecrets implements SecretStore, SecretPresence {
 /// Where [id] among [hosts] is, and each jump host on the way to it: what a
 /// question about it named.
 String placeOfChain(String id, List<HostProfile> hosts) {
-  final places = <Object>[];
+  final chain = <HostProfile>[];
   final seen = <String>{};
   var next = id;
   while (next.isNotEmpty && seen.add(next)) {
     final host = hosts.where((h) => h.id == next).firstOrNull;
     if (host == null) break;
-    places.add(placeOfHost(host));
+    chain.add(host);
     next = host.jumpHostId;
   }
-  return jsonEncode(places);
+  return _places(chain);
 }
+
+/// [chain] as [placeOfChain] writes it: the machine first, then each jump
+/// host behind it.
+String _places(Iterable<HostProfile> chain) =>
+    jsonEncode([for (final host in chain) placeOfHost(host)]);
 
 /// [ask]s [question], after settings sync's own where it moved the item: a
 /// secret typed goes to the new place as a saved one would.
@@ -279,6 +292,10 @@ Future<SecretAnswer?> askForSecret(
 ///
 /// [placeNow] says where a machine is now (see [placeOfChain]): what was
 /// typed for one that moved since it was asked about is not sent.
+///
+/// What was typed is good for another run of this only where the server was
+/// never reached ([UnreachedException]). After any other failure it is
+/// forgotten: a wrong one is not sent again.
 Future<T> connectAsking<T>(
   TypedSecrets secrets,
   AskSecret? ask,
@@ -292,13 +309,21 @@ Future<T> connectAsking<T>(
     } on SecretException catch (stopped) {
       final question = ask == null ? null : await secrets.question(stopped);
       if (question == null) rethrow;
-      // As asked: taken before the question is up, which can be a while.
-      final place = await placeNow(question.host!.id);
+      // As the question names it: where this try went, not where the machine
+      // is by now.
+      final place = _places(
+        stopped.chain.isEmpty ? [stopped.host] : stopped.chain.reversed,
+      );
       final answer = await askForSecret(secrets, question, ask!);
       if (answer == null) {
         throw const SshSessionException('Connection cancelled.');
       }
       secrets.put(question, answer, place: place);
+    } on UnreachedException {
+      rethrow;
+    } catch (_) {
+      secrets.forgetAll();
+      rethrow;
     }
   }
 }

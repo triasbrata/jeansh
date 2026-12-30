@@ -2265,7 +2265,8 @@ printf "sshbox\t%s\t%s\t%s\t%s\t%s\t1\n" "${p#/proc/}" "$t" "$(cat "$f/comm" 2>/
   /// still makes is let go when it comes. The tab, if it has one, is left
   /// ended, offering to reconnect.
   void abandon() {
-    if (!_connecting) return;
+    // Up already, with only the saving left: there is nothing to give up.
+    if (!_connecting || isConnected) return;
     _attempt++;
     _connecting = false;
     _dropInput();

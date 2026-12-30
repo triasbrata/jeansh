@@ -14,9 +14,11 @@ import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/db/wire.dart' show DbException;
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/net/wol.dart';
+import 'package:sshbox/src/session/isolate_transport.dart';
 import 'package:sshbox/src/session/secret_ask.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/telemetry/scrub.dart';
 import 'package:sshbox/src/ui/connect_sheet.dart';
 import 'package:sshbox/src/ui/db_browser_page.dart';
 import 'package:sshbox/src/ui/db_tab_pages.dart';
@@ -33,15 +35,22 @@ const _box = HostProfile(
 
 const _timedOut = 'Timed out reaching the host.';
 
-/// A host that signs in with `right`: after it, each connect fails with the
-/// next of [fail], and waits for [gate].
+/// A host that asks for its password, then fails each connect with the next
+/// of [fail], after waiting for [gate]. It refuses `wrong`, telling
+/// [onRefuse].
 class _Host implements SessionTransport, TerminalSession {
   _Host({this.fail = const []});
 
-  final List<String> fail;
+  final List<SshSessionException> fail;
   final sent = <String>[];
   var tries = 0;
+  var connects = 0;
   Completer<void>? gate;
+
+  /// Waited for before anything, the password included.
+  Completer<void>? slow;
+  SecretKind kind = SecretKind.password;
+  void Function()? onRefuse;
 
   @override
   Future<TerminalSession> connect({
@@ -53,18 +62,24 @@ class _Host implements SessionTransport, TerminalSession {
     Map<String, String> environment = const {},
     Future<Map<String, String>> Function(ForwardCapable host)? beforeShell,
   }) async {
+    connects++;
+    await slow?.future;
     final password = await secrets.read(SecretKeys.password(host.id));
     if (password == null) {
       throw SecretException(
         'Needs its password.',
         host: host,
-        kind: SecretKind.password,
+        kind: kind,
         chain: [host],
       );
     }
     sent.add('$password -> ${host.host}');
     await gate?.future;
-    if (tries < fail.length) throw SshSessionException(fail[tries++]);
+    if (password == 'wrong') {
+      onRefuse?.call();
+      throw SecretException('Rejected.', host: host, chain: [host]);
+    }
+    if (tries < fail.length) throw fail[tries++];
     return this;
   }
 
@@ -93,6 +108,17 @@ class _ReadOnlyStore extends InMemorySecretStore {
   @override
   Future<void> write(String key, String? value) async =>
       throw StateError('no: $value');
+}
+
+/// A keychain that takes its time, until [gate].
+class _SlowStore extends InMemorySecretStore {
+  final gate = Completer<void>();
+
+  @override
+  Future<void> write(String key, String? value) async {
+    await gate.future;
+    await super.write(key, value);
+  }
 }
 
 /// A machine a database goes through, to the server on [port].
@@ -246,7 +272,10 @@ void main() {
     });
 
     testWidgets('Try again asks nothing twice', (tester) async {
-      await sheet(tester, _Host(fail: ['Connection refused.']));
+      await sheet(
+        tester,
+        _Host(fail: const [UnreachedException('Connection refused.')]),
+      );
       await _type(tester, 'right');
       expect(await saved(), isNull);
 
@@ -259,7 +288,8 @@ void main() {
     });
 
     testWidgets('Wake and retry asks nothing twice', (tester) async {
-      await sheet(tester, _Host(fail: [_timedOut, _timedOut, _timedOut]));
+      const out = UnreachedException(_timedOut);
+      await sheet(tester, _Host(fail: const [out, out, out]));
       await _type(tester, 'right');
 
       await tester.tap(find.byKey(const ValueKey('wake-retry')));
@@ -300,6 +330,131 @@ void main() {
       await _type(tester, 'right');
       expect(host.sent, ['right -> new.example']);
       expect(session.isConnected, isTrue);
+    });
+  });
+
+  group('a try that failed', () {
+    testWidgets('where the server may have heard it, Try again asks', (
+      tester,
+    ) async {
+      await sheet(
+        tester,
+        _Host(
+          fail: const [
+            SshSessionException('Authentication was aborted by the server.'),
+          ],
+        ),
+      );
+      await _type(tester, 'right');
+
+      await tester.tap(find.bySemanticsLabel(RegExp('Retry|Try again')).first);
+      await _frames(tester);
+
+      expect(find.byType(SecretPrompt), findsOneWidget);
+      expect(host.sent, ['right -> old.example']);
+      expect(await saved(), isNull);
+    });
+
+    testWidgets('the sheet closed while the keychain is slow leaves a '
+        'connected tab as it is', (tester) async {
+      final store = _SlowStore();
+      final context = await sheet(tester, _Host(), store: store);
+      await _type(tester, 'right');
+      expect(session.isConnected, isTrue);
+
+      Navigator.of(context).pop();
+      await _frames(tester);
+      store.gate.complete();
+      await _frames(tester);
+
+      expect(session.isConnected, isTrue);
+      expect(session.error, isNull);
+      expect(await saved(), 'right');
+    });
+
+    testWidgets('edited meanwhile, the next question names where it went, and '
+        'nothing goes to the new place under that name', (tester) async {
+      final refusing = _Host();
+      await sheet(tester, refusing);
+      refusing.onRefuse = () =>
+          session.host = _box.copyWith(host: 'new.example');
+      await _type(tester, 'wrong');
+      expect(find.text('me@old.example:22'), findsOneWidget);
+      refusing.onRefuse = null;
+
+      await _type(tester, 'right');
+
+      expect(refusing.sent, ['wrong -> old.example']);
+      expect(find.text('me@new.example:22'), findsOneWidget);
+      await _type(tester, 'right');
+      expect(refusing.sent.last, 'right -> new.example');
+    });
+  });
+
+  test('a jump host on the way is part of the place asked about', () async {
+    const gate = HostProfile(id: 'gate', label: 'gate', host: 'g', username: 'u');
+    final behind = _box.copyWith(jumpHostId: 'gate');
+    final typed = TypedSecrets(InMemorySecretStore());
+    var asked = 0;
+
+    final got = await connectAsking(
+      typed,
+      (_) async => ++asked > 2 ? null : const SecretAnswer('right'),
+      () async =>
+          await typed.read(SecretKeys.password('box')) ??
+          (throw SecretException(
+            'Needs its password.',
+            host: behind,
+            kind: SecretKind.password,
+            chain: [gate, behind],
+          )),
+      placeNow: (id) async => placeOfChain(id, [gate, behind]),
+    );
+
+    expect(got, 'right');
+    expect(asked, 1);
+  });
+
+  group('the transport says whether the server was reached', () {
+    Future<Object> failure(SessionTransport transport, int port) async {
+      final secrets = InMemorySecretStore();
+      await secrets.write(SecretKeys.password('box'), 'made-up');
+      try {
+        await transport.connect(
+          host: _box.copyWith(host: '127.0.0.1', port: port),
+          secrets: secrets,
+          columns: 80,
+          rows: 24,
+        );
+      } catch (error) {
+        return error;
+      }
+      return 'connected';
+    }
+
+    test('not with nothing listening', () async {
+      final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final port = server.port;
+      await server.close();
+
+      expect(
+        await failure(IsolateTransport(), port),
+        isA<UnreachedException>(),
+      );
+      // Its text is as much the user's as any other connect's.
+      expect(droppedValues, contains('$UnreachedException'));
+      expect(ordinaryFailures, contains('$UnreachedException'));
+    });
+
+    test('yes by a server that hangs up', () async {
+      final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(server.close);
+      server.listen((client) => client.destroy());
+
+      final error = await failure(IsolateTransport(), server.port);
+
+      expect(error, isA<SshSessionException>());
+      expect(error, isNot(isA<UnreachedException>()));
     });
   });
 
@@ -376,9 +531,8 @@ void main() {
       expect(two.single!.value, 'second');
     });
 
-    testWidgets('the connect sheet waits behind a database\'s question', (
-      tester,
-    ) async {
+    testWidgets('a connect sheet opened over a database\'s question asks on '
+        'top of it', (tester) async {
       _wide(tester);
       final answers = <SecretAnswer?>[];
       await tester.pumpWidget(
@@ -395,17 +549,107 @@ void main() {
       await _frames(tester);
       final manager = SessionManager();
       addTearDown(manager.closeAll);
+      final box = manager.create(_box, transport: (_, _) => _Host());
       unawaited(
         connectInSheet(
           tester.element(find.byType(Scaffold).first),
-          manager.create(_box, transport: (_, _) => _Host()),
+          box,
           secrets: InMemorySecretStore(),
           inTab: (_) {},
         ),
       );
       await _frames(tester);
 
+      expect(find.text('Password for box'), findsOneWidget);
+      expect(find.byType(TextFormField).hitTestable(), findsOneWidget);
+      await tester.enterText(find.byType(TextFormField).hitTestable(), 'right');
+      await tester.tap(find.bySemanticsLabel('Connect').hitTestable());
+      await _frames(tester);
+
+      expect(box.isConnected, isTrue);
+      // The database's is there again, and can be answered.
+      expect(find.text('Password for one'), findsOneWidget);
+      await _type(tester, 'first');
+      expect(answers.single!.value, 'first');
+    });
+
+    testWidgets('the connect sheet waits behind a database\'s question', (
+      tester,
+    ) async {
+      _wide(tester);
+      final manager = SessionManager();
+      addTearDown(manager.closeAll);
+      final slow = _Host()..slow = Completer();
+      await tester.pumpWidget(
+        MaterialApp(home: const Scaffold(body: SizedBox())),
+      );
+      final context = tester.element(find.byType(Scaffold));
+      // The sheet first, still on its way to the server.
+      unawaited(
+        connectInSheet(
+          context,
+          manager.create(_box, transport: (_, _) => slow),
+          secrets: InMemorySecretStore(),
+          inTab: (_) {},
+        ),
+      );
+      await _frames(tester);
+      unawaited(
+        promptSecret(
+          context,
+          SecretAsk(SecretKind.databasePassword, db: _db('one')),
+        ),
+      );
+      await _frames(tester);
+      slow.slow!.complete();
+      await _frames(tester);
+
       expect(find.byType(SecretPrompt, skipOffstage: false), findsOneWidget);
+      expect(find.text('Password for one'), findsOneWidget);
+    });
+
+    testWidgets('a database disconnected while it dials asks nothing', (
+      tester,
+    ) async {
+      _wide(tester);
+      final answers = <SecretAnswer?>[];
+      final links = DbLinks();
+      addTearDown(links.dispose);
+      final dial = Completer<void>();
+      await tester.pumpWidget(
+        MaterialApp(home: const Scaffold(body: SizedBox())),
+      );
+      final asking = _asking(answers);
+      unawaited(
+        connectShared(
+          tester.element(find.byType(Scaffold)),
+          links,
+          _db('one'),
+          (
+            db, {
+            required confirmHostKey,
+            required onSignIn,
+            required askSecret,
+          }) async {
+            await dial.future;
+            return asking(
+              db,
+              confirmHostKey: confirmHostKey,
+              onSignIn: onSignIn,
+              askSecret: askSecret,
+            );
+          },
+        ),
+      );
+      await tester.pump();
+
+      links.disconnect('one');
+      await tester.pump();
+      dial.complete();
+      await _frames(tester);
+
+      expect(find.byType(SecretPrompt), findsNothing);
+      expect(answers, [null]);
     });
 
     testWidgets('a database disconnected takes its question away', (
@@ -614,6 +858,135 @@ void main() {
       addTearDown(opened.close);
 
       expect(asked.single.through, 'Gate');
+    });
+  });
+
+  group('a key still being checked', () {
+    late Completer<String?> checked;
+    var answers = <SecretAnswer?>[];
+
+    setUp(() {
+      final real = checkKey;
+      addTearDown(() => checkKey = real);
+      checkKey = (_, _) => checked.future;
+      answers = [];
+    });
+
+    Future<BuildContext> app(WidgetTester tester) async {
+      _wide(tester);
+      // Made here, not in setUp: its listeners must run on the test's clock.
+      checked = Completer();
+      await tester.pumpWidget(
+        MaterialApp(home: const Scaffold(body: Text('THE APP'))),
+      );
+      return tester.element(find.byType(Scaffold));
+    }
+
+    /// The question, with Connect pressed and the key not opened yet.
+    Future<BuildContext> checking(WidgetTester tester) async {
+      final context = await app(tester);
+      unawaited(
+        promptSecret(
+          context,
+          const SecretAsk(SecretKind.passphrase, host: _box, pem: 'k'),
+        ).then(answers.add),
+      );
+      await _frames(tester);
+      await tester.enterText(find.byType(TextFormField), 'pw');
+      await tester.tap(find.bySemanticsLabel('Connect'));
+      await tester.pump(const Duration(milliseconds: 50));
+      return context;
+    }
+
+    testWidgets('Cancel closes the question and nothing under it', (
+      tester,
+    ) async {
+      await checking(tester);
+      await tester.tap(find.bySemanticsLabel('Cancel'));
+      await tester.pump(const Duration(milliseconds: 20));
+      checked.complete(null);
+      await _frames(tester);
+
+      expect(find.text('THE APP'), findsOneWidget);
+      expect(answers, [null]);
+    });
+
+    testWidgets('taken away without an answer, the key\'s check closes '
+        'nothing under it', (tester) async {
+      final context = await checking(tester);
+      // As the system's back, or a swipe.
+      Navigator.of(context).pop();
+      await tester.pump(const Duration(milliseconds: 20));
+      checked.complete(null);
+      await _frames(tester);
+
+      expect(find.text('THE APP'), findsOneWidget);
+      expect(answers, [null]);
+    });
+
+    testWidgets('its answer takes the question away, not what opened over it', (
+      tester,
+    ) async {
+      final context = await checking(tester);
+      unawaited(
+        showDialog<void>(
+          context: context,
+          builder: (_) => const Dialog(child: Text('OVER IT')),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+      checked.complete(null);
+      await _frames(tester);
+
+      expect(find.text('OVER IT'), findsOneWidget);
+      expect(find.byType(SecretPrompt, skipOffstage: false), findsNothing);
+      expect(answers.single!.value, 'pw');
+    });
+
+    /// The connect sheet on a machine that lacks its key, with Connect
+    /// pressed and the key not opened yet.
+    Future<_Host> sheetChecking(WidgetTester tester) async {
+      final context = await app(tester);
+      final manager = SessionManager();
+      addTearDown(manager.closeAll);
+      final host = _Host()..kind = SecretKind.privateKey;
+      final box = manager.create(_box, transport: (_, _) => host);
+      unawaited(
+        connectInSheet(
+          context,
+          box,
+          secrets: InMemorySecretStore(),
+          inTab: (_) {},
+        ),
+      );
+      await _frames(tester);
+      await tester.enterText(find.byType(TextFormField).first, 'a key');
+      await tester.tap(find.bySemanticsLabel('Connect'));
+      await tester.pump(const Duration(milliseconds: 50));
+      return host;
+    }
+
+    testWidgets('Cancel in the connect sheet leaves the app', (tester) async {
+      await sheetChecking(tester);
+      await tester.tap(find.bySemanticsLabel('Cancel'));
+      await tester.pump(const Duration(milliseconds: 20));
+      checked.complete(null);
+      await _frames(tester);
+
+      expect(find.text('THE APP'), findsOneWidget);
+      expect(find.byType(SecretPrompt, skipOffstage: false), findsNothing);
+    });
+
+    testWidgets('a connect sheet swiped away sends nothing once the key is '
+        'open', (tester) async {
+      final host = await sheetChecking(tester);
+      Navigator.of(tester.element(find.text('THE APP'))).pop();
+      await tester.pump(const Duration(milliseconds: 20));
+      checked.complete(null);
+      await _frames(tester);
+
+      expect(host.connects, 1);
+      expect(find.text('THE APP'), findsOneWidget);
     });
   });
 
