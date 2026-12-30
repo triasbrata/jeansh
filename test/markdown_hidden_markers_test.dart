@@ -64,6 +64,7 @@ Future<MarkdownEditingController> _pump(
   UndoHistoryController? undo,
   int? maxLines,
   double? width,
+  double tracking = 0,
 }) async {
   final c = controller ?? _controller();
   c.value = TextEditingValue(
@@ -87,10 +88,10 @@ Future<MarkdownEditingController> _pump(
                   undoController: undo,
                   maxLines: maxLines,
                   autofocus: true,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 14,
                     height: 1.3,
-                    letterSpacing: 0,
+                    letterSpacing: tracking,
                   ),
                 ),
               ),
@@ -590,6 +591,20 @@ void main() {
       }
     }
 
+    // Put inside one by an input method, or by a move from another line.
+    for (final (from, to) in hidden) {
+      for (var inside = from + 1; inside < to; inside++) {
+        c.selection = const TextSelection.collapsed(offset: typed.length);
+        c.selection = TextSelection.collapsed(offset: inside);
+        expect(
+          c.selection.baseOffset,
+          inside - from <= to - inside ? from : to,
+          reason: 'put at $inside of $from..$to',
+        );
+      }
+    }
+    await tester.pump();
+
     // Right of the link's words, typing goes on in its words.
     c.selection = const TextSelection.collapsed(offset: typed.length);
     await tester.pump();
@@ -673,6 +688,30 @@ void main() {
       'end',
     );
   });
+
+  testWidgets(
+    'a hidden marker takes no room in a font that spaces its letters',
+    (tester) async {
+      Future<double> at(
+        String typed,
+        String word, {
+        required bool hides,
+      }) async {
+        final c = _controller(hides: hides);
+        await _pump(tester, typed, controller: c, tracking: 2);
+        final x = _editable(tester)
+            .getLocalRectForCaret(TextPosition(offset: typed.indexOf(word)))
+            .left;
+        await tester.pumpWidget(const SizedBox());
+        return x;
+      }
+
+      expect(
+        await at('[a](https://x.dev/a) z\nend', ' z', hides: true),
+        moreOrLessEquals(await at('a z\nend', ' z', hides: false)),
+      );
+    },
+  );
 
   testWidgets('a screen reader is given the words as typed, no character they '
       'did not type', (tester) async {

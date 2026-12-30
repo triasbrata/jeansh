@@ -447,7 +447,7 @@ class MarkdownEditingController extends TextEditingController {
               ? TextSpan(
                   text: '\u200B' * typed.length,
                   semanticsLabel: typed,
-                  style: style,
+                  style: style?.merge(tuiUnspaced) ?? tuiUnspaced,
                 )
               : TextSpan(
                   text: typed,
