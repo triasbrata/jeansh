@@ -5208,14 +5208,17 @@ touch '${done.path}'
   }
 
   /// The launcher's composer, for what is typed: already there where nothing
-  /// matched it, else from the "New agent" row.
+  /// matched it, else by Ctrl+Enter, whatever row is picked (#1148).
   Future<void> adeWrite(WidgetTester tester) async {
     final send = find.byKey(const ValueKey('launcher-send'));
     if (send.evaluate().isEmpty) {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     }
     await adeWait(tester, send, 'the new agent\'s composer');
-    await tester.pump(const Duration(milliseconds: 300));
+    // Past the half second in which one that opened by itself takes no Enter.
+    await tester.pump(const Duration(milliseconds: 600));
   }
 
   /// The sidebar's New Tab, New agent: the launcher, [text] typed, "New agent"
@@ -7605,7 +7608,7 @@ touch '${done.path}'
         () => find.text('Switch to agent').evaluate().isNotEmpty,
         'the agent in the list',
       );
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      // The first match is the one picked.
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await _until(
         tester,

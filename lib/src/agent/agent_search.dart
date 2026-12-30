@@ -107,11 +107,15 @@ class AgentSearch extends ChangeNotifier {
     this._open, {
     this.debounce = const Duration(milliseconds: 200),
     this.limit = 50,
+    this.timeout = const Duration(seconds: 30),
   });
 
   final AgentSearchOpen _open;
   final Duration debounce;
   final int limit;
+
+  /// How long a run may take before it counts as failed.
+  final Duration timeout;
 
   AgentSearchState _state = const AgentSearchState();
   AgentSearchState get state => _state;
@@ -147,6 +151,17 @@ class AgentSearch extends ChangeNotifier {
   Future<void> _start(String q) async {
     final run = ++_run;
     final hits = <AgentHit>[];
+    _timer = Timer(timeout, () {
+      if (run != _run) return;
+      _cancelRun();
+      _set(
+        AgentSearchState(
+          query: q,
+          hits: List.of(hits),
+          error: 'Search timed out.',
+        ),
+      );
+    });
     try {
       final channel = await _open(AgentCommands.search(q, limit: limit));
       if (_disposed || run != _run) {
@@ -166,6 +181,7 @@ class AgentSearch extends ChangeNotifier {
               try {
                 final v = jsonDecode(t);
                 if (v is Map && v['done'] == true) {
+                  _timer?.cancel();
                   truncated = v['truncated'] == true;
                   _set(
                     AgentSearchState(
@@ -177,7 +193,15 @@ class AgentSearch extends ChangeNotifier {
                   return;
                 }
                 if (v is Map && v['error'] is String) {
-                  _set(AgentSearchState(query: q, error: v['error'] as String));
+                  _timer?.cancel();
+                  // What was found stays, as after a timeout.
+                  _set(
+                    AgentSearchState(
+                      query: q,
+                      hits: List.of(hits),
+                      error: v['error'] as String,
+                    ),
+                  );
                   return;
                 }
                 final hit = AgentHit.fromJson(v);
@@ -197,12 +221,14 @@ class AgentSearch extends ChangeNotifier {
             },
             onDone: () {
               if (run == _run && _state.searching) {
+                _timer?.cancel();
                 _set(AgentSearchState(query: q, hits: List.of(hits)));
               }
             },
           );
     } catch (e) {
       if (run == _run) {
+        _timer?.cancel();
         _set(AgentSearchState(query: q, error: 'Search failed: $e'));
       }
     }
