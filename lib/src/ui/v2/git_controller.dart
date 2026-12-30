@@ -42,7 +42,8 @@ class GitReadGate {
 /// does to it. It outlives the mode, so a message typed and not committed is
 /// still there when the mode shows again.
 class GitModeController extends ChangeNotifier {
-  GitModeController({required this.run, required this.folder, this.gate});
+  GitModeController({required this.run, required this.folder, this.gate})
+    : _followed = folder;
 
   /// What the reads of one connection's repositories wait their turn at.
   final GitReadGate? gate;
@@ -176,11 +177,54 @@ class GitModeController extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
+  /// The folder last followed, the project's own where none is: one picked
+  /// with [lookIn] stands until the terminal moves from it.
+  String _followed;
+
+  /// Looking from a folder the person picked rather than its own.
+  bool get picked => folder != _followed;
+
   /// Looks from [to] instead, where a followed terminal has gone. The message
   /// typed and the sections shut stay.
   void moveTo(String to) {
-    if (to == folder) return;
+    if (to == _followed) return;
+    _followed = to;
+    if (to != folder) return _lookFrom(to);
+    // The folder picked is where the terminal has come to.
+    _tell();
+  }
+
+  /// Looks from [to], a folder the person picked.
+  void lookIn(String to) {
+    // Its own folder picked, written whole where the project has a `~`.
+    if (to == folder || (!picked && to == _start)) {
+      unawaited(refresh(fetch: true));
+    } else {
+      _lookFrom(to);
+    }
+  }
+
+  /// Back to the folder this looked from before one was picked.
+  void lookBack() => lookIn(_followed);
+
+  /// The search for repositories was cut short.
+  bool get cut => _repos?.cut ?? false;
+
+  /// The search stayed out of the folders macOS guards.
+  bool get skipped => _repos?.skipped ?? false;
+
+  /// Ends a search under way once nothing shows this.
+  void release() {
+    if (hasListeners || !(_repos?.loading ?? false)) return;
+    _generation++;
+    _repos!.stop();
+    _finding = null;
+    reading = false;
+  }
+
+  void _lookFrom(String to) {
     folder = to;
+    _repos?.stop();
     // The refresh below outdates a read under way. The repositories are let
     // go, not disposed: a search under way still tells them.
     _start = null;

@@ -6097,8 +6097,18 @@ touch '${done.path}'
         () => _label('Allowed for this agent').evaluate().isNotEmpty,
         'the retry card, allowed for this agent',
       );
-      // The same call again: the rule lets it through, with no card. Sent at
-      // once: claude forgets a rule for this agent when the agent sleeps.
+      // The same call again, once the agent has slept again: the claude
+      // started for it is given the rule, and no card comes (#1205).
+      await _until(
+        tester,
+        () => adeStatus('Sleeping. A message wakes it.').evaluate().isEmpty,
+        'the agent to be awake after the retry',
+      );
+      await adeWait(
+        tester,
+        adeStatus('Sleeping. A message wakes it.'),
+        'the agent to sleep before the second call',
+      );
       await adeSend(tester, 'RUN $cmd');
       await _until(
         tester,

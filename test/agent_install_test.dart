@@ -716,6 +716,8 @@ void main() {
         await installer(remote).install(target);
         Directory('$home/.local/state/jeansh/agents/w1/t1')
             .createSync(recursive: true);
+        File('$home/.local/state/jeansh/search/words.db')
+            .createSync(recursive: true);
         Directory('$home/.local/share/jeansh/workspaces').createSync();
         File('$home/.local/share/jeansh/workspaces/a.json')
             .writeAsStringSync('{}');
@@ -728,6 +730,11 @@ void main() {
         expect(File(binary()).existsSync(), isFalse);
         expect(
           Directory('$home/.local/state/jeansh/agents').existsSync(),
+          isFalse,
+        );
+        // The words of the conversations go with it.
+        expect(
+          Directory('$home/.local/state/jeansh/search').existsSync(),
           isFalse,
         );
         expect(
@@ -1025,8 +1032,13 @@ void main() {
         find.textContaining('even when Wren is closed', findRichText: true),
         findsOneWidget,
       );
+      // Both folders: the helper's, and the search index beside its state.
       expect(
-        find.textContaining('delete that folder', findRichText: true),
+        find.textContaining(
+          'delete ~/.local/share/jeansh/ and the search index in '
+          '~/.local/state/jeansh/search',
+          findRichText: true,
+        ),
         findsOneWidget,
       );
       // No server wording, no host-settings remove.

@@ -148,8 +148,12 @@ List<Map<String, dynamic>> allowSuggestions(Object? raw) {
   return out;
 }
 
+/// Whether [rule] may be offered. A content of `*` alone allows nothing in a
+/// running Claude and, read again from text (`Bash(*)`), the whole tool.
+bool _offered(PermissionRule rule) => rule.content != '*';
+
 /// The rules the suggestions in [suggestions] hold, or [fallback] alone when
-/// there are none.
+/// there are none; none at all where no rule may be offered.
 List<PermissionRule> rulesOf(
   List<Map<String, dynamic>> suggestions,
   PermissionRule fallback,
@@ -162,17 +166,18 @@ List<PermissionRule> rulesOf(
           r['ruleContent'] as String?,
         ),
   ];
-  return rules.isEmpty ? [fallback] : rules;
+  final offered = rules.where(_offered).toList();
+  return offered.isEmpty ? [fallback].where(_offered).toList() : offered;
 }
 
 /// The `updatedPermissions` that add [rules] as allow rules in [scope], or
-/// null for [AllowScope.once].
+/// null for [AllowScope.once] and for no rules.
 List<Map<String, Object?>>? updatesFor(
   List<PermissionRule> rules,
   AllowScope scope,
 ) {
   final dest = scope.destination;
-  if (dest == null) return null;
+  if (dest == null || rules.isEmpty) return null;
   return [
     {
       'type': 'addRules',

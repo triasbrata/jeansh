@@ -98,7 +98,13 @@ class SidebarRow extends StatelessWidget {
     this.chevronAtEnd = false,
     this.byAgent = false,
     this.focusNode,
+    this.iconOnly = false,
   });
+
+  /// Only the [icon], or [leading], in the middle of the row, for a column too
+  /// narrow for names: [label] is read aloud, not drawn, and nothing else of
+  /// the row shows.
+  final bool iconOnly;
 
   /// Where a list moves the keyboard from row to row itself.
   final FocusNode? focusNode;
@@ -471,10 +477,31 @@ class SidebarRow extends StatelessWidget {
             onTap!();
           };
 
+    final glyph = icon == null
+        ? null
+        : Icon(
+            icon,
+            size: 15,
+            color:
+                iconColor ??
+                switch (colour) {
+                  final picked? => tuiProjectInk(context, picked),
+                  null => null,
+                } ??
+                switch (tree) {
+                  SidebarTree.folder => p.accent,
+                  SidebarTree.file => p.muted,
+                  null =>
+                    gitInk ??
+                        (!selected ? p.dim : (neutral ? p.text : p.accent)),
+                },
+          );
+
     return Semantics(
       container: true,
       button: onTap != null,
       selected: selected,
+      label: iconOnly ? label : null,
       child: Material(
         color: selected ? p.selection : Colors.transparent,
         borderRadius: BorderRadius.circular(6),
@@ -491,67 +518,54 @@ class SidebarRow extends StatelessWidget {
                   ? minHeight
                   : treeHeight,
             ),
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                // A chevron to tap takes the left edge into its own room.
-                (onChevron == null || chevronAtEnd ? 4 : 0) +
-                    (tree == null ? indent : treeIndent) * depth,
-                subtitle == null ? 0 : 4,
-                8,
-                subtitle == null ? 0 : 4,
-              ),
-              child: Row(
-                crossAxisAlignment: subtitle == null
-                    ? CrossAxisAlignment.center
-                    : CrossAxisAlignment.start,
-                children: [
-                  if (lead != null && onChevron != null && !chevronAtEnd)
-                    toggle!
-                  else if (lead != null && !chevronAtEnd) ...[
-                    lead,
-                    const SizedBox(width: 4),
-                  ],
-                  if (leading != null) ...[leading!, const SizedBox(width: 7)],
-                  if (icon != null) ...[
-                    Padding(
-                      padding: EdgeInsets.only(top: subtitle == null ? 0 : 2),
-                      child: Icon(
-                        icon,
-                        size: 15,
-                        color:
-                            iconColor ??
-                            switch (colour) {
-                              final picked? => tuiProjectInk(context, picked),
-                              null => null,
-                            } ??
-                            switch (tree) {
-                              SidebarTree.folder => p.accent,
-                              SidebarTree.file => p.muted,
-                              null =>
-                                gitInk ??
-                                    (!selected
-                                        ? p.dim
-                                        : neutral
-                                        ? p.text
-                                        : p.accent),
-                            },
-                      ),
+            child: iconOnly
+                ? Center(heightFactor: 1, child: leading ?? glyph)
+                : Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      // A chevron to tap takes the left edge into its own room.
+                      (onChevron == null || chevronAtEnd ? 4 : 0) +
+                          (tree == null ? indent : treeIndent) * depth,
+                      subtitle == null ? 0 : 4,
+                      8,
+                      subtitle == null ? 0 : 4,
                     ),
-                    const SizedBox(width: 7),
-                  ],
-                  Expanded(child: body),
-                  if (beforeMark != null) ...[
-                    const SizedBox(width: 6),
-                    beforeMark!,
-                  ],
-                  if (active && hoverActions != null) ...[
-                    const SizedBox(width: 6),
-                    hoverActions!,
-                  ],
-                  ...end,
-                ],
-              ),
-            ),
+                    child: Row(
+                      crossAxisAlignment: subtitle == null
+                          ? CrossAxisAlignment.center
+                          : CrossAxisAlignment.start,
+                      children: [
+                        if (lead != null && onChevron != null && !chevronAtEnd)
+                          toggle!
+                        else if (lead != null && !chevronAtEnd) ...[
+                          lead,
+                          const SizedBox(width: 4),
+                        ],
+                        if (leading != null) ...[
+                          leading!,
+                          const SizedBox(width: 7),
+                        ],
+                        if (glyph != null) ...[
+                          Padding(
+                            padding: EdgeInsets.only(
+                              top: subtitle == null ? 0 : 2,
+                            ),
+                            child: glyph,
+                          ),
+                          const SizedBox(width: 7),
+                        ],
+                        Expanded(child: body),
+                        if (beforeMark != null) ...[
+                          const SizedBox(width: 6),
+                          beforeMark!,
+                        ],
+                        if (active && hoverActions != null) ...[
+                          const SizedBox(width: 6),
+                          hoverActions!,
+                        ],
+                        ...end,
+                      ],
+                    ),
+                  ),
           ),
         ),
       ),

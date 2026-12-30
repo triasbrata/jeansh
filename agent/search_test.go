@@ -50,6 +50,7 @@ type sHit struct {
 	Match       [][2]int `json:"match"`
 	Done        bool     `json:"done"`
 	Scanned     int      `json:"scanned"`
+	Indexed     int      `json:"indexed"`
 	Truncated   bool     `json:"truncated"`
 }
 

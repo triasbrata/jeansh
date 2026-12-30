@@ -4492,12 +4492,16 @@ class FolderPicker extends StatefulWidget {
     required this.browser,
     required this.recent,
     required this.home,
+    this.title = 'Start the chat in',
   });
 
   final String start;
   final FileBrowser? browser;
   final List<String> recent;
   final String? home;
+
+  /// What the folder is picked for.
+  final String title;
 
   /// Remembered across openings: whether dot-folders are listed.
   static const hiddenKey = 'sshbox.folderpicker.hidden';
@@ -4772,7 +4776,7 @@ class _FolderPickerState extends State<FolderPicker> {
     // Short enough for a short window, with the buttons below it.
     final height = math.min(340.0, MediaQuery.sizeOf(context).height * 0.5);
     return TuiDialog(
-      title: 'Start the chat in',
+      title: widget.title,
       maxWidth: 440,
       actions: [
         TuiButton(
@@ -4887,6 +4891,7 @@ class _RailButton extends StatelessWidget {
     return TuiTooltip(
       message: label,
       excludeFromSemantics: true,
+      beside: true,
       child: Semantics(
         container: true,
         button: true,

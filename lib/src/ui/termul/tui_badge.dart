@@ -3,10 +3,13 @@
 // LICENSE beside this file.
 //
 // Changed for Jeansh: a TuiBadge can have an icon before its word, and has
-// round ends.
+// round ends; a TuiCountBadge can be quiet, in the ink of what holds it (ink,
+// on).
 
 import 'package:flutter/material.dart';
 
+import '../tui.dart' show tuiContrasted;
+import 'termul_palette.dart';
 import 'termul_theme.dart';
 import 'tui_text.dart';
 
@@ -112,6 +115,8 @@ class TuiCountBadge extends StatelessWidget {
     this.max = 99,
     this.pill = false,
     this.suffix = '',
+    this.ink,
+    this.on = Colors.transparent,
   });
 
   final int count;
@@ -123,19 +128,34 @@ class TuiCountBadge extends StatelessWidget {
   /// Jeansh: what stands after the number, such as `↑`.
   final String suffix;
 
+  /// Jeansh: the text colour of what holds the count, a tab's: the number is
+  /// in it on a faint wash of it, not on a fill of the accent. It moves from
+  /// [ink] only as far as 4.5:1 asks.
+  final Color? ink;
+
+  /// Jeansh: what [ink] is written on, such as a picked tab's wash, over the
+  /// page or a panel.
+  final Color on;
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     if (count <= 0) return const SizedBox.shrink();
     final text = '${count > max ? '$max+' : '$count'}$suffix';
+    final ink = this.ink;
+    final wash = ink?.withValues(alpha: .1);
     return Semantics(
       label: '$count items',
       child: Container(
         constraints: const BoxConstraints(minWidth: 18),
-        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+        // A quiet one is never taller than the words beside it.
+        padding: EdgeInsets.symmetric(
+          horizontal: 5,
+          vertical: ink == null ? 2 : 1,
+        ),
         decoration: BoxDecoration(
-          color: p.accent,
-          border: Border.all(color: p.accent),
+          color: wash ?? p.accent,
+          border: ink == null ? Border.all(color: p.accent) : null,
           borderRadius: pill
               ? const BorderRadius.all(Radius.circular(9))
               : null,
@@ -150,12 +170,27 @@ class TuiCountBadge extends StatelessWidget {
               fontFamily: TermulFonts.ui,
               fontSize: 10,
               fontWeight: FontWeight.w500,
-              color: p.isLight ? p.panel : p.bg,
+              color: ink == null
+                  ? (p.isLight ? p.panel : p.bg)
+                  : _readable(p, ink, wash!),
               height: 1.2,
             ),
           ),
         ),
       ),
     );
+  }
+
+  Color _readable(TermulPalette p, Color ink, Color wash) {
+    var colour = ink;
+    // A count's holder can lie on the page, a panel or a bar.
+    for (final page in [p.bg, p.panel, p.sidebar]) {
+      colour = tuiContrasted(
+        colour,
+        Color.alphaBlend(wash, Color.alphaBlend(on, page)),
+        4.5,
+      );
+    }
+    return colour;
   }
 }

@@ -608,7 +608,8 @@ else
 fi
 
 # The helpers, from a stand-in for tools/build_agent.sh.
-rm -rf "$work/agent"; mkdir -p "$work/agent/tools"
+rm -rf "$work/agent"; mkdir -p "$work/agent/tools" "$work/agent/agent"
+echo "the licences" > "$work/agent/agent/THIRD_PARTY_NOTICES.md"
 cat > "$work/agent/tools/build_agent.sh" <<'SH'
 #!/bin/bash
 for t in linux-amd64 linux-arm64 darwin-arm64 darwin-amd64 windows-amd64 windows-arm64; do
@@ -620,10 +621,11 @@ chmod +x "$work/agent/tools/build_agent.sh"
 log=$(cd "$work/agent" && JEANSH_AGENT_VERSION=2.0.0-rc.1 $step_shell "$work/rc_agent.sh" 2>&1); code=$?
 if [ $code -eq 0 ] && [ "$(wc -l < "$work/agent/dist/agent/jeansh-agent.SHA256SUMS" | tr -d ' ')" = 6 ] &&
    grep -q '2.0.0-rc.1' "$work/agent/dist/agent/jeansh-agent-windows-arm64.exe" &&
+   cmp -s "$work/agent/agent/THIRD_PARTY_NOTICES.md" "$work/agent/dist/agent/THIRD_PARTY_NOTICES.md" &&
    (cd "$work/agent/dist/agent" && sha256sum -c jeansh-agent.SHA256SUMS) > /dev/null 2>&1; then
-  pass "six helpers with the version stamped, and their sums"
+  pass "six helpers with the version stamped, their sums and their licences"
 else
-  fail "six helpers with the version stamped, and their sums" "exit $code: $(tail -n 2 <<< "$log")"
+  fail "six helpers with the version stamped, their sums and their licences" "exit $code: $(tail -n 2 <<< "$log")"
 fi
 
 # gh, as far as publishing uses it: the release is a folder.
@@ -660,10 +662,11 @@ case $made in
   "gh release create v2.0.0-rc.1 --repo o/r --target abc --prerelease --latest=false "*) ok=1 ;;
   *) ok= ;;
 esac
-if [ $code -eq 0 ] && [ -n "$ok" ] && [ "$(ls "$work/release" | wc -l | tr -d ' ')" = 7 ]; then
-  pass "the tag gets a prerelease that is never latest, with the helpers and their sums"
+if [ $code -eq 0 ] && [ -n "$ok" ] && [ "$(ls "$work/release" | wc -l | tr -d ' ')" = 8 ] &&
+   [ -f "$work/release/THIRD_PARTY_NOTICES.md" ]; then
+  pass "the tag gets a prerelease that is never latest, with the helpers, their sums and licences"
 else
-  fail "the tag gets a prerelease that is never latest, with the helpers and their sums" "exit $code: $made $(tail -n 2 <<< "$log")"
+  fail "the tag gets a prerelease that is never latest, with the helpers, their sums and licences" "exit $code: $made $(tail -n 2 <<< "$log")"
 fi
 rc_publish
 if [ $code -eq 0 ] && ! grep -q '^gh release create' "$work/rc.log"; then

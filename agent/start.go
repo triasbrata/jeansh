@@ -325,6 +325,9 @@ func cmdStop(args []string) int {
 	}
 	dir := agentDir(*ws, *tab)
 	if !agentRunning(dir) {
+		if !*reload {
+			forgetRules(dir)
+		}
 		stopAgentJobs(dir)
 		return printJSON(map[string]any{"stopped": true, "was_alive": false})
 	}
@@ -357,9 +360,13 @@ func cmdStop(args []string) int {
 
 // endAgent stops the agent's relay for good, with what it kept and ran.
 func endAgent(dir string) (killed bool, err error) {
+	// Before the stop too: one cut short must not leave them.
+	forgetRules(dir)
 	if killed, err = stopDaemon(dir); err != nil {
 		return killed, err
 	}
+	// And after: an answer on its way may have been kept since.
+	forgetRules(dir)
 	os.Remove(filepath.Join(dir, restoreFile))
 	stopAgentJobs(dir)
 	return killed, nil

@@ -8831,6 +8831,13 @@ void main() {
       await tester.longPress(find.byTooltip('old one, Finished'));
       await _frames(tester);
       expect(find.text('old one, Finished'), findsWidgets);
+      // Beside the rail, not over the icons under it.
+      expect(
+        tester.getRect(find.text('old one, Finished').last).left,
+        greaterThan(
+          tester.getRect(find.byTooltip('old one, Finished')).right,
+        ),
+      );
       await tester.tap(find.byTooltip('old one, Finished'));
       await _settlePickUp(tester);
       expect(

@@ -10,14 +10,19 @@ import 'package:flutter/material.dart';
 import '../../telemetry/tap_log.dart';
 
 import 'termul_theme.dart';
-import 'tui_badge.dart';
 import 'tui_button.dart';
 import 'tui_text.dart';
 import 'tui_tooltip.dart';
 
 /// One of a panel's tabs: its name, the icon it wears while it is showing, and
-/// a count beside it, none shown at nothing.
-typedef TuiPanelTab = ({String label, IconData icon, int count});
+/// a count in it, none shown at nothing. [counted] is what a screen reader is
+/// told the number counts, as in "Processes, 5 running".
+typedef TuiPanelTab = ({
+  String label,
+  IconData icon,
+  int count,
+  String counted,
+});
 
 /// The tabs at the head of a panel: the one showing is a soft button with its
 /// icon, the others bare.
@@ -60,6 +65,10 @@ class TuiPanelTabs extends StatelessWidget {
             TuiButton(
               key: keys?[i],
               label: tab.label,
+              count: tab.count,
+              spoken: tab.count > 0
+                  ? '${tab.label}, ${tab.count} ${tab.counted}'
+                  : null,
               size: size,
               compact: compact,
               logName: 'Panel tab ${tab.label}',
@@ -74,17 +83,19 @@ class TuiPanelTabs extends StatelessWidget {
               onPressed: () => onChanged(i),
             ),
           ),
-          if (tab.count > 0) ...[
-            SizedBox(width: iconsOnly ? 2 : 6),
-            TuiCountBadge(count: tab.count, pill: true),
-          ],
         ],
       ],
     );
   }
 
-  Widget _named(TuiPanelTab tab, Widget button) =>
-      iconsOnly ? TuiTooltip(message: tab.label, child: button) : button;
+  // The button says its own word: the tooltip would say it a second time.
+  Widget _named(TuiPanelTab tab, Widget button) => iconsOnly
+      ? TuiTooltip(
+          message: tab.label,
+          excludeFromSemantics: true,
+          child: button,
+        )
+      : button;
 }
 
 class TuiTabs extends StatelessWidget {

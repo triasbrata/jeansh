@@ -2,10 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../../files/file_browser.dart';
 import '../../git/git_diff.dart';
 import '../../git/git_repo.dart';
 import '../../models/host_profile.dart';
 import '../../session/session_manager.dart';
+import '../chat_page.dart' show FolderPicker;
 import 'followed_shell.dart';
 import 'files_controller.dart';
 import 'git_mode.dart';
@@ -196,6 +198,32 @@ class GitModeBody extends SidebarModeBody {
     },
   );
 
+  /// Asks for a folder of the host and has [git] look from it.
+  Future<void> _pickFolder(
+    BuildContext context,
+    GitModeController git,
+    FileBrowser? browser,
+  ) async {
+    String? home;
+    try {
+      home = await browser?.resolveHome();
+    } on Object {
+      // The picker asks for it itself.
+    }
+    if (!context.mounted) return;
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (_) => FolderPicker(
+        title: 'Look for repositories in',
+        start: git.folder,
+        browser: browser,
+        recent: const [],
+        home: home,
+      ),
+    );
+    if (picked != null) git.lookIn(picked);
+  }
+
   /// [GitMode] on every project of [workspace], [picked] the one the sidebar
   /// is on.
   Widget _mode(
@@ -236,6 +264,8 @@ class GitModeBody extends SidebarModeBody {
       onPanel: ShellScope.phone(context) ? panel?.call() : null,
       activeKey: _shownDiff(host),
       edited: editedByAgent?.call(host.id) ?? const {},
+      onPickFolder: (git) =>
+          unawaited(_pickFolder(context, git, store.linkTo(host.id)?.browser)),
     );
   }
 
@@ -272,6 +302,13 @@ class GitModeBody extends SidebarModeBody {
         activeKey: _shownDiff(host),
         onPanel: ShellScope.phone(context) ? panel?.call() : null,
         edited: editedByAgent?.call(host.id) ?? const {},
+        onPickFolder: (git) => unawaited(
+          _pickFolder(
+            context,
+            git,
+            shell.canBrowseFiles ? shell.fileBrowser : null,
+          ),
+        ),
       ),
     );
   }

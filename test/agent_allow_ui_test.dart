@@ -323,6 +323,28 @@ void main() {
       expect(find.text('Tell Claude…'), findsNothing);
     });
 
+    testWidgets('a call with no rule to add offers Allow once alone, on its '
+        'card and on its refused row', (tester) async {
+      await _show(
+        tester,
+        PermissionCard(
+          request: _request('*'),
+          onAllow: () {},
+          onDeny: () {},
+          onAllowScope: (_) {},
+        ),
+      );
+      expect(find.text('Allow'), findsOneWidget);
+      expect(_arrow, findsNothing);
+
+      await _show(
+        tester,
+        RefusedRow(run: _run(denied: true), rules: const [], onRetry: (_) {}),
+      );
+      expect(find.text('Allow once & retry'), findsOneWidget);
+      expect(find.text('Allow always…'), findsNothing);
+    });
+
     testWidgets('a long command says how much is hidden, and a click on Allow '
         'opens it before anything is allowed', (tester) async {
       final command = [
@@ -535,7 +557,10 @@ void main() {
           find.text('Until it stops · 25 rules'),
           200,
           scrollable: find
-              .ancestor(of: find.text('Allow once'), matching: find.byType(Scrollable))
+              .ancestor(
+                of: find.text('Allow once'),
+                matching: find.byType(Scrollable),
+              )
               .first,
         );
         await tester.pumpAndSettle();
@@ -785,7 +810,10 @@ void main() {
                 valueListenable: top,
                 builder: (_, at, child) => Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [SizedBox(height: at), child!],
+                  children: [
+                    SizedBox(height: at),
+                    child!,
+                  ],
                 ),
                 child: subject,
               ),
@@ -793,9 +821,7 @@ void main() {
           ),
         );
         // No mouse, whatever an earlier test left behind.
-        final mouse = await tester.createGesture(
-          kind: PointerDeviceKind.mouse,
-        );
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
         await mouse.addPointer(location: Offset.zero);
         await mouse.removePointer();
         if (rest) await _rest(tester);
