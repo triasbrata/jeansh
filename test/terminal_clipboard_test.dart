@@ -16,6 +16,8 @@ import 'package:sshbox/src/ui/termul/tui_dialog.dart';
 import 'package:sshbox/src/ui/toast.dart';
 import 'package:xterm2/xterm.dart';
 
+import 'support/timed_click.dart';
+
 /// A shell that is up the moment it is asked for, and keeps what the
 /// terminal sends the host.
 class _Shell implements SessionTransport, TerminalSession {
@@ -78,8 +80,7 @@ Finder _button(String label) => find.byWidgetPredicate(
 Finder _toast(String message) => find.ancestor(
   of: find.text(message),
   matching: find.byWidgetPredicate(
-    (widget) =>
-        widget is TuiToastCard && widget.type == TuiToastType.success,
+    (widget) => widget is TuiToastCard && widget.type == TuiToastType.success,
   ),
 );
 
@@ -358,6 +359,21 @@ void main() {
       await settle(tester);
 
       expect(shell.sent, isNot(contains('\t')));
+      expect(copied, ['origin']);
+      await tester.pumpAndSettle();
+    }, variant: _desktop);
+
+    testWidgets('copies a word double-clicked 310 ms apart', (tester) async {
+      await pumpPage(tester);
+      session.terminal.write(line);
+      await tester.pump();
+
+      await clickAt(tester, cellAt(tester, 10), 1000);
+      await tester.pump(const Duration(milliseconds: 310));
+      await clickAt(tester, cellAt(tester, 10), 1310);
+      await tester.pump(kDoubleTapTimeout);
+      await settle(tester);
+
       expect(copied, ['origin']);
       await tester.pumpAndSettle();
     }, variant: _desktop);

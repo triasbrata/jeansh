@@ -10,6 +10,8 @@ import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/tmux_stuck.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 
+import 'support/test_tmux.dart';
+
 /// Whether this machine can say which client is connected to which server.
 final _skip = Platform.isWindows
     ? 'needs tmux'
@@ -22,15 +24,12 @@ final _skip = Platform.isWindows
     : null;
 
 class _Server {
-  _Server(this.dir) {
-    env = {
-      'HOME': dir.path,
-      'PATH': '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
-      'SHELL': '/bin/sh',
-      // The socket is in here, and nowhere else.
-      'TMUX_TMPDIR': dir.path,
-    };
-  }
+  // tmux's own `default` socket, which the look under test names: in here,
+  // and nowhere else.
+  _Server(this.dir) : _tmux = TestTmux(dir, socket: null);
+
+  final TestTmux _tmux;
+  Map<String, String> get env => _tmux.env;
 
   static Future<_Server> make() async {
     final temp = await Directory.systemTemp.createTemp('stuck');
@@ -40,16 +39,13 @@ class _Server {
   }
 
   final Directory dir;
-  late final Map<String, String> env;
   final _pids = <int>[];
   var _clients = 0;
 
-  Future<ProcessResult> tmux(List<String> args) => Process.run(
-    'tmux',
-    args,
-    environment: env,
-    includeParentEnvironment: false,
-  );
+  Future<ProcessResult> tmux(List<String> args) => _tmux.run(args);
+
+  /// A tmux that stays, its command line as the app's own.
+  Future<Process> client(List<String> args) => _tmux.start(args);
 
   Future<String> run(String command) async {
     final r = await Process.run(
@@ -125,7 +121,7 @@ class _Server {
   /// Tells the server to end, which it cannot, and waits until it says so to
   /// every new client.
   Future<void> stick() async {
-    await tmux(['kill-server']);
+    await _tmux.killServer();
     final until = DateTime.now().add(const Duration(seconds: 10));
     while (!await refuses()) {
       expect(DateTime.now().isBefore(until), isTrue, reason: 'not stuck');
@@ -137,7 +133,7 @@ class _Server {
     for (final pid in _pids) {
       Process.killPid(pid, ProcessSignal.sigkill);
     }
-    await tmux(['kill-server']);
+    await _tmux.killServer();
     await dir.delete(recursive: true);
   }
 }
@@ -228,12 +224,14 @@ void main() {
     final server = await _Server.make();
     await server.start();
     // This test process is its parent, and reads nothing it writes.
-    final client = await Process.start(
-      'tmux',
-      ['-u', '-C', 'new-session', '-A', '-s', 'sshbox-t1085b'],
-      environment: server.env,
-      includeParentEnvironment: false,
-    );
+    final client = await server.client([
+      '-u',
+      '-C',
+      'new-session',
+      '-A',
+      '-s',
+      'sshbox-t1085b',
+    ]);
     addTearDown(() => client.kill(ProcessSignal.sigkill));
     client.stdin.writeln('send-keys -t sshbox-t1085b "seq 100000" Enter');
     await Future<void>.delayed(const Duration(seconds: 1));

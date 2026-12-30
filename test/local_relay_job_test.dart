@@ -9,6 +9,7 @@ import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/telemetry/app_log.dart';
 
 import 'coalition.dart';
+import 'support/test_tmux.dart';
 
 /// A Mac's jeansh-agent relay started outside the app (#1048): with a helper,
 /// a launchctl and a tmux of the test's own everywhere, and on a Mac with the
@@ -70,17 +71,6 @@ final _start = _startVia();
 
 /// The tmux server a Mac test starts a relay beside.
 enum _Server { none, outsideTheApp, inTheApp, leftByAnEarlierRun }
-
-String? _realTmux() {
-  for (final path in [
-    '/opt/homebrew/bin/tmux',
-    '/usr/local/bin/tmux',
-    '/opt/local/bin/tmux',
-  ]) {
-    if (File(path).existsSync()) return path;
-  }
-  return null;
-}
 
 void main() {
   test('every command that can start a relay is known as one', () {
@@ -327,20 +317,20 @@ fi''';
         }
         await Directory('$d/state').create();
         await Directory('$d/bin').create();
-        // `-L` as well as a TMUX_TMPDIR of its own, so that nothing here can
-        // reach a server of the person running it. With none to run, the
-        // helper still finds this one first and no other.
-        final tmux = await _script(
-          '$d/bin/tmux',
-          'exec ${_realTmux() ?? 'false'} -L jeansh-1048 "\$@"',
+        // With none to run, the helper still finds this one and no other.
+        if (realTmux == null) await _script('$d/bin/tmux', 'exec false');
+        final beside = TestTmux(
+          dir,
+          socket: 'jeansh-1048',
+          path: '$d/bin:$d/fake:/usr/bin:/bin',
         );
+        final tmux = beside.env['SSHBOX_TMUX'] ?? '$d/bin/tmux';
         final env = {
+          ...beside.env,
           'HOME': d,
-          'PATH': '$d/bin:$d/fake:/usr/bin:/bin',
           // No login shell: nothing of this machine's is read, and the fake
           // claude is the only one found.
           'SHELL': '/nonexistent',
-          'TMUX_TMPDIR': d,
           'SSHBOX_TMUX': tmux,
           'FAKE_CLAUDE_STATE': '$d/state',
           'APP_TOKEN': _token,
@@ -354,7 +344,7 @@ fi''';
               environment: env,
               includeParentEnvironment: false,
             )).stdout.toString().trim();
-        addTearDown(() => run(tmux, ['kill-server']));
+        addTearDown(beside.killServer);
         addTearDown(
           () => run('$d/.local/share/jeansh/jeansh-agent', [
             'stop',
@@ -481,7 +471,7 @@ fi''';
           ? 'coalitions are a Mac thing'
           : !hasGo()
           ? 'no go here'
-          : server != _Server.none && _realTmux() == null
+          : server != _Server.none && realTmux == null
           ? 'no tmux here'
           : false,
     );

@@ -19,6 +19,8 @@ import 'package:sshbox/src/ui/terminal_paste.dart'
     show isShellCommand, pastePath;
 import 'package:xterm2/xterm.dart';
 
+import 'support/test_tmux.dart';
+
 /// Where tmux may live: Homebrew on Apple silicon puts it in /opt/homebrew/bin,
 /// which a bare environment's PATH would otherwise miss.
 const _path = '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin';
@@ -47,10 +49,7 @@ Future<(Process, CommandChannel)> _start(
     '/bin/sh',
     ['-c', 'exec ${TmuxSession.command(name)}'],
     environment: {
-      'HOME': dir.path,
-      'PATH': path,
-      'SHELL': '/bin/sh',
-      'TMUX_TMPDIR': dir.path,
+      ...TestTmux(dir, path: path).env,
       ...environment,
     },
     includeParentEnvironment: false,
@@ -65,15 +64,9 @@ Future<(Process, CommandChannel)> _start(
   return (process, channel);
 }
 
-/// Runs tmux against the test's own server, and only that one. Never with
-/// the parent's environment: inside tmux, `$TMUX` would point this at the
-/// server the tests are running in.
-Future<ProcessResult> _tmux(Directory dir, List<String> args) => Process.run(
-  'tmux',
-  args,
-  environment: {'PATH': _path, 'TMUX_TMPDIR': dir.path},
-  includeParentEnvironment: false,
-);
+/// Runs tmux against the test's own server, and only that one.
+Future<ProcessResult> _tmux(Directory dir, List<String> args) =>
+    TestTmux(dir).run(args);
 
 /// Waits for [condition], and on giving up says what [state] was then.
 Future<void> _until(
@@ -122,7 +115,7 @@ void main() {
 
   setUp(() async => dir = await Directory.systemTemp.createTemp('sshbox-tmux'));
   tearDown(() async {
-    if (hasTmux) await _tmux(dir, ['kill-server']);
+    await TestTmux(dir).killServer();
     // A pane's shell may still be writing as it goes: bash, which is macOS's
     // sh, saves its history into HOME on the hangup, and kill-server has
     // returned by then.
@@ -947,7 +940,7 @@ void main() {
             'no <$values> on the focused pane, which shows:\n'
                     '${_text(tmux.focused!).trimRight()}\n'
                     'where tmux has:\n'
-                    '${Process.runSync('tmux', ['capture-pane', '-p', '-t', '%${tmux.focused!.id}'], environment: {'PATH': _path, 'TMUX_TMPDIR': dir.path}, includeParentEnvironment: false).stdout}'
+                    '${TestTmux(dir).runSync(['capture-pane', '-p', '-t', '%${tmux.focused!.id}']).stdout}'
                 .trimRight(),
       );
     }
@@ -1061,8 +1054,7 @@ void main() {
     Future<String> tmuxSays(List<String> args) async =>
         '${(await _tmux(dir, args)).stdout}'.trim();
     String tmuxNow(List<String> args) =>
-        '${Process.runSync('tmux', args, environment: {'PATH': _path, 'TMUX_TMPDIR': dir.path}, includeParentEnvironment: false).stdout}'
-            .trim();
+        '${TestTmux(dir).runSync(args).stdout}'.trim();
 
     test(
       'keeps what clear wiped, what came with nothing attached, and a pane '
@@ -1218,6 +1210,8 @@ void main() {
         return {
           'HOME': dir.path,
           'PATH': bin.path,
+          // Not the test's own tmux: the finder under test looks for one.
+          'SSHBOX_TMUX': '',
           'SHELL': await _script(
             '${dir.path}/login-shell',
             'echo Last login: today\necho $loginFinds',
@@ -1376,12 +1370,7 @@ void main() {
     final process = await Process.start(
       '/bin/sh',
       ['-c', 'exec ${TmuxSession.attachExisting(name)}'],
-      environment: {
-        'HOME': dir.path,
-        'PATH': _path,
-        'SHELL': '/bin/sh',
-        'TMUX_TMPDIR': dir.path,
-      },
+      environment: TestTmux(dir).env,
       includeParentEnvironment: false,
     );
     unawaited(process.stdin.done.catchError((Object _) {}));
@@ -1415,13 +1404,7 @@ void main() {
     );
 
     bool alive(String name) =>
-        Process.runSync(
-          'tmux',
-          ['has-session', '-t', '=$name'],
-          environment: {'PATH': _path, 'TMUX_TMPDIR': dir.path},
-          includeParentEnvironment: false,
-        ).exitCode ==
-        0;
+        TestTmux(dir).runSync(['has-session', '-t', '=$name']).exitCode == 0;
 
     /// A tab on this machine, added to [manager] as the connect sheet adds
     /// one. With [pick], it is Attach's: once connected it is handed every
@@ -1710,12 +1693,7 @@ class _Here
   /// Every channel opened, each a tmux client.
   final started = <Process>[];
 
-  Map<String, String> get _environment => {
-    'HOME': dir.path,
-    'PATH': _path,
-    'SHELL': '/bin/sh',
-    'TMUX_TMPDIR': dir.path,
-  };
+  Map<String, String> get _environment => TestTmux(dir).env;
 
   @override
   Future<TerminalSession> connect({

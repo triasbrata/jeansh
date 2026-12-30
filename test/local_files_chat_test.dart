@@ -23,6 +23,8 @@ import 'package:sshbox/src/ui/file_browser_page.dart';
 import 'package:sshbox/src/ui/file_editor_page.dart';
 import 'package:sshbox/src/ui/terminal_page.dart';
 
+import 'support/test_tmux.dart';
+
 /// A pty that is up and never says a word, keeping what it was started with.
 class _Pty implements Pty {
   _Pty(this.executable, this.arguments, this.workingDirectory, this.env);
@@ -502,16 +504,9 @@ void main() {
         Process.runSync('sh', ['-c', 'command -v tmux']).exitCode == 0;
     const sid = 'e2e00004-0000-4000-8000-000000000004';
     late Map<String, String> env;
+    late TestTmux server;
 
-    Future<String> tmux(List<String> args) async {
-      final result = await Process.run(
-        'tmux',
-        args,
-        environment: env,
-        includeParentEnvironment: false,
-      );
-      return '${result.stdout}'.trim();
-    }
+    Future<String> tmux(List<String> args) => server.out(args);
 
     setUp(() {
       final bin = Directory('${temp.path}/bin')..createSync();
@@ -523,22 +518,16 @@ void main() {
           '  *) exec cat >/dev/null ;;\nesac\n',
         );
       Process.runSync('chmod', ['755', claude.path]);
-      // The same tmux for this test and the app, wherever it is installed: a
-      // Mac's Homebrew one is not on the PATH below.
-      if (hasTmux) {
-        final found = Process.runSync('sh', ['-c', 'command -v tmux']).stdout;
-        Link('${bin.path}/tmux').createSync((found as String).trim());
-      }
-      env = {
-        'HOME': home.path,
-        'SHELL': '/bin/sh',
-        'PATH': '${bin.path}:/usr/bin:/bin',
-        'TMUX_TMPDIR': temp.path,
-        'LANG': 'C.UTF-8',
-      };
+      // The same tmux for this test and the app, wherever it is installed.
+      server = TestTmux(
+        temp,
+        path: '${bin.path}:/usr/bin:/bin',
+        env: {'HOME': home.path, 'LANG': 'C.UTF-8'},
+      );
+      env = server.env;
     });
     tearDown(() async {
-      if (hasTmux) await tmux(['kill-server']);
+      await server.killServer();
     });
 
     test(

@@ -772,7 +772,7 @@ void main() {
       await click('aa', 1000);
       expect(find.text('Rename'), findsNothing);
       // Two clicks a long while apart are two single clicks.
-      await click('aa', 1400);
+      await click('aa', 1450);
       expect(find.text('Rename'), findsNothing);
       // Two clicks on different chips are not a double-click.
       await click('aa', 2000);
@@ -809,6 +809,20 @@ void main() {
       expect(find.text('Rename'), findsOneWidget);
       await tester.runAsync(m.closeAll);
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('a double-click with 310 ms between its presses asks for '
+        'Rename tab… on a Mac', (tester) async {
+      final m = SessionManager();
+      final a = await tester.runAsync(() => _open(m, 'aa'));
+      await tester.pumpWidget(_Harness(tabs: [_tab(a!)], log: []));
+      final at = tester.getCenter(find.text('aa'));
+      await clickAt(tester, at, 1000);
+      await tester.pumpAndSettle();
+      await clickAt(tester, at, 1310);
+      await tester.pumpAndSettle();
+      expect(find.text('Rename'), findsOneWidget);
+      await tester.runAsync(m.closeAll);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
     testWidgets('a ✕, a right-click and a drag are no part of a double-click', (
       tester,

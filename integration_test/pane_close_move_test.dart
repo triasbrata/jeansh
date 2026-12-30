@@ -37,6 +37,7 @@ import 'package:xterm2/xterm.dart';
 
 import 'mac_desk.dart';
 import 'shell_finders.dart';
+import '../test/support/test_tmux.dart';
 
 const _phase = String.fromEnvironment('JEANSH_E2E_PANE');
 
@@ -146,7 +147,7 @@ Future<void> _environment() async {
     'ls -laR $dir 2>&1 | grep -iE "tmux|default" | head -8',
   ]);
   _trace('TMUX_TMPDIR $dir: ${'${ls.stdout}'.trim().replaceAll('\n', ' | ')}');
-  final version = await Process.run('tmux', ['-V']);
+  final version = await runTmux(['-V']);
   _trace('tmux ${'${version.stdout}'.trim()} ${version.stderr}');
   final lines = appLog.current
       .split('\n')
@@ -284,7 +285,7 @@ class _Pane {
 
 /// The panes of the sshbox- sessions, top to bottom, then left to right.
 Future<List<_Pane>> _panes() async {
-  final listed = await Process.run('tmux', [
+  final listed = await runTmux([
     'list-panes',
     '-a',
     '-F',
@@ -314,7 +315,7 @@ Future<List<_Pane>> _panes() async {
 }
 
 Future<bool> _sessionAlive() async {
-  final listed = await Process.run('tmux', [
+  final listed = await runTmux([
     'list-sessions',
     '-F',
     '#{session_name}',
@@ -950,7 +951,7 @@ Future<void> _m2(WidgetTester tester) async {
 // ---- #393: Resume session… on the Local shell's row.
 
 Future<List<String>> _sessionNames() async {
-  final listed = await Process.run('tmux', [
+  final listed = await runTmux([
     'list-sessions',
     '-F',
     '#{session_name}',
@@ -963,7 +964,7 @@ Future<List<String>> _sessionNames() async {
 }
 
 Future<int> _clientsOn(String session) async {
-  final listed = await Process.run('tmux', [
+  final listed = await runTmux([
     'list-clients',
     '-t',
     session,
@@ -981,7 +982,7 @@ Future<int> _clientsOn(String session) async {
 /// A session of the user's own, on the machine's default tmux server, with a
 /// marker on its screen.
 Future<void> _makeMine() async {
-  final made = await Process.run('tmux', [
+  final made = await runTmux([
     'new-session',
     '-d',
     '-s',
