@@ -11122,10 +11122,7 @@ touch '${done.path}'
       await _until(
         tester,
         () => find
-            .descendant(
-              of: find.byKey(const ValueKey('attach-ade-notes.txt')),
-              matching: find.textContaining('uploading', findRichText: true),
-            )
+            .byTooltip('Cancel upload of ade-notes.txt')
             .evaluate()
             .isEmpty,
         'the file to be uploaded',
