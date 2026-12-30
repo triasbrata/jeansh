@@ -58,6 +58,7 @@ import '../../agent/agent_import.dart';
 import 'agent_import.dart';
 import 'agent_launcher.dart';
 import 'agent_palette.dart';
+import 'bring_session.dart';
 import 'peer_view.dart';
 import 'process_view.dart';
 import 'schedules_view.dart';
@@ -461,6 +462,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         close();
         _showPeer(wsId, tabId, peer);
       },
+      onBringPeer: (peer) =>
+          unawaited(_bringPeer(wsId, tabId, peer, opened: close)),
       onDiff: (file) {
         under();
         _openEdits(key, agent, project, file.path);
@@ -910,26 +913,87 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     required VoidCallback onBack,
     VoidCallback? onAgent,
     required void Function(String uuid) onShow,
-  }) => PeerView(
-    key: ValueKey('peer-view-$wsId/$tabId/${peer.uuid}/${peer.name}'),
-    chat: chat,
-    name: peer.name,
-    load: () =>
-        _ws.cli.peerMessages(wsId, tabId, of: peer.uuid ?? '', name: peer.name),
-    onBack: onBack,
-    onAgent: onAgent ?? onBack,
-    outside: agentsNamed(
+  }) {
+    final outside = agentsNamed(
       peer.name,
       _namedAgents(),
       own: (ws: wsId, tab: tabId),
-    ).isEmpty,
-    onShow: onShow,
-    onTapLink: (text, href, title) {
-      final file = parseFileLink(href);
-      if (file == null) return _subLink(text, href, title);
-      unawaited(_openFrom(wsId, tabId, file.path, line: file.line));
-    },
-  );
+    ).isEmpty;
+    final brings =
+        outside &&
+        _projectOf(wsId, tabId) != null &&
+        peer.name != peersUnnamed;
+    return PeerView(
+      key: ValueKey('peer-view-$wsId/$tabId/${peer.uuid}/${peer.name}'),
+      chat: chat,
+      name: peer.name,
+      load: () => _ws.cli.peerMessages(
+        wsId,
+        tabId,
+        of: peer.uuid ?? '',
+        name: peer.name,
+      ),
+      onBack: onBack,
+      onAgent: onAgent ?? onBack,
+      outside: outside,
+      onShow: onShow,
+      check: brings ? () => _ws.checkBring(wsId, tabId, peer.name) : null,
+      onBring: brings
+          ? (working) => _bringPeer(wsId, tabId, peer, onWorking: working)
+          : null,
+      onTapLink: (text, href, title) {
+        final file = parseFileLink(href);
+        if (file == null) return _subLink(text, href, title);
+        unawaited(_openFrom(wsId, tabId, file.path, line: file.line));
+      },
+    );
+  }
+
+  String? _projectOf(String wsId, String tabId) => _ws.workspaces
+      .where((w) => w.id == wsId)
+      .firstOrNull
+      ?.projectOfTab(tabId)
+      ?.id;
+
+  /// The sessions being brought in, so that one is not taken twice.
+  final _bringing = <String>{};
+
+  /// Brings the session [peer] into Wren as an agent beside [tabId] and opens
+  /// it (#1147). [opened] shuts what lies over the conversation.
+  Future<void> _bringPeer(
+    String wsId,
+    String tabId,
+    AgentPeer peer, {
+    VoidCallback? opened,
+    ValueChanged<bool>? onWorking,
+  }) async {
+    if (_projectOf(wsId, tabId) == null || !_bringing.add(peer.name)) return;
+    try {
+      final agent = await bringSession(
+        context,
+        _ws,
+        wsId: wsId,
+        tabId: tabId,
+        name: peer.name,
+        host: widget.session.host.displayName,
+        onWorking: onWorking,
+      );
+      if (agent == null || !mounted) return;
+      _peerOpen.remove('$wsId/$tabId');
+      if (!_inCard) {
+        // Down to the agent's screen, past Details and the messages.
+        final own = ModalRoute.of(context);
+        Navigator.of(context).popUntil((r) => r == own);
+        _phoneTerminal = false;
+      } else {
+        opened?.call();
+      }
+      _openAgent(agent);
+      setState(() {});
+    } finally {
+      _bringing.remove(peer.name);
+    }
+  }
 
   /// The messages with [peer] in the place of the agent's conversation, in its
   /// own tab. The conversation stays as it is under them.
