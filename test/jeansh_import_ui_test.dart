@@ -99,8 +99,11 @@ Future<void> _importInSetup(WidgetTester tester) async {
 }
 
 /// A colour that is neither the new install's nor Jeansh's.
-Future<void> _pickColour(WidgetTester tester) =>
-    _press(tester, find.byType(TuiSwatch).at(4));
+Future<void> _pickColour(WidgetTester tester) async {
+  final swatch = find.byType(TuiSwatch).at(4);
+  await _press(tester, swatch);
+  expect(tester.widget<TuiSwatch>(swatch).selected, isTrue);
+}
 
 Future<void> _finishSetup(WidgetTester tester) async {
   for (var i = 0; i < 3; i++) {
@@ -337,8 +340,9 @@ void main() {
     tester,
   ) async {
     await _setup(tester);
-    await tester.enterText(find.byType(EditableText).first, 'Typed');
+    // The colour first: a focused field scrolls itself back over a swatch.
     await _pickColour(tester);
+    await tester.enterText(find.byType(EditableText).first, 'Typed');
     await _importInSetup(tester);
     await _press(tester, find.widgetWithText(TuiButton, 'Skip setup'));
 
