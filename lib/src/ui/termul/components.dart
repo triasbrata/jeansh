@@ -56,4 +56,5 @@ export 'tui_text.dart';
 export 'tui_toast.dart';
 export 'tui_tooltip.dart';
 export 'tui_transfer_row.dart';
+export 'tui_unseen.dart';
 export 'tui_view_bar.dart';
