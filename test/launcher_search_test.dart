@@ -916,6 +916,8 @@ void main() {
         'Esc', (tester) async {
       await open(tester);
       await type(tester, 'qqq');
+      // Its word asked: no pause is left running to ask the next.
+      await paused(tester);
       await held(
         tester,
         LogicalKeyboardKey.controlLeft,
