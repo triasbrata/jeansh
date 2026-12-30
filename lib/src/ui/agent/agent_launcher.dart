@@ -31,6 +31,7 @@ import '../composer_chips.dart'
         showComposerMenu;
 import '../dictation_ui.dart';
 import '../model_menu.dart';
+import '../owned_routes.dart';
 import '../slash_command_menu.dart';
 import '../terminal_paste.dart' show clipboardImage;
 import '../termul/tui_on_colour.dart';
@@ -144,7 +145,8 @@ class LauncherAgent {
 /// not the row picked to begin with. [loadCommands] and [loadFiles] read a
 /// folder's slash commands and files on the host, for `/` and `@` in the new
 /// agent's box; null, and the box has neither. [files] is where a file
-/// attached to the first message goes up to, and [run] runs a command there.
+/// attached to the first message goes up to, [run] runs a command there, and
+/// [connected] says whether the host can be reached now.
 Future<LauncherChoice?> showAgentLauncher(
   BuildContext context, {
   required List<AgentProject> projects,
@@ -164,12 +166,11 @@ Future<LauncherChoice?> showAgentLauncher(
   Future<bool> Function(String word, String folder)? isCommand,
   FileBrowser? Function()? files,
   Future<String> Function(String command)? run,
+  bool Function()? connected,
   @visibleForTesting
   Future<({String path, String name})?> Function()? clipboardPicture,
 }) => showDialog<LauncherChoice>(
   context: context,
-  barrierColor: TermulThemeData.of(context).palette.text
-      .withValues(alpha: 0.25),
   builder: (ctx) => AgentLauncher(
     projects: projects,
     colours: colours,
@@ -188,6 +189,7 @@ Future<LauncherChoice?> showAgentLauncher(
     isCommand: isCommand,
     files: files,
     run: run,
+    connected: connected,
     clipboardPicture: clipboardPicture,
   ),
 );
@@ -213,6 +215,7 @@ Future<LauncherChoice?> showHostLauncher(
   String host = '',
   (String ws, String tab)? current,
   FileBrowser? Function()? files,
+  bool Function()? connected,
 }) async {
   final used = [for (final r in await recent.load()) '${r.ws}/${r.tab}'];
   int rank(LauncherAgent a) {
@@ -260,6 +263,7 @@ Future<LauncherChoice?> showHostLauncher(
       current: current,
       files: files,
       run: run,
+      connected: connected,
       loadSessions: () async => [
         for (final g in await cli.importList())
           for (final s in g.sessions)
@@ -314,12 +318,16 @@ class AgentLauncher extends StatefulWidget {
     this.isCommand,
     this.files,
     this.run,
+    this.connected,
     this.clipboardPicture,
   });
 
   /// The host's files as they are when asked: a reconnect makes them anew.
   final FileBrowser? Function()? files;
   final Future<String> Function(String command)? run;
+
+  /// Whether the host can be reached now; null where it always can.
+  final bool Function()? connected;
 
   /// Where a paste looks for a picture; the system's clipboard where null.
   final Future<({String path, String name})?> Function()? clipboardPicture;
@@ -385,6 +393,10 @@ class _AgentLauncherState extends State<AgentLauncher>
   /// not answer, not asked again. See [_checkKey].
   final _checks = <(String, String), bool?>{};
   final _unanswered = <(String, String)>{};
+
+  /// Those of [_unanswered] that never reached the host: asked again once it
+  /// is back.
+  final _offline = <(String, String)>{};
   Timer? _checkTimer;
   bool _asking = false;
   static const _pause = Duration(milliseconds: 600);
@@ -455,6 +467,8 @@ class _AgentLauncherState extends State<AgentLauncher>
 
   @override
   Future<String> Function(String command)? get attachRun => widget.run;
+  @override
+  bool get attachConnected => widget.connected?.call() ?? true;
   @override
   String get attachHost => widget.machine;
   @override
@@ -656,6 +670,10 @@ class _AgentLauncherState extends State<AgentLauncher>
   /// Asks the host about the first word once the typing pauses.
   void _wantCheck() {
     _checkTimer?.cancel();
+    if (attachConnected) {
+      _unanswered.removeAll(_offline);
+      _offline.clear();
+    }
     if (_command == null) return;
     _checkTimer = Timer(_pause, _askHost);
   }
@@ -677,6 +695,8 @@ class _AgentLauncherState extends State<AgentLauncher>
       said = await widget.isCommand!(key.$1, _terminalFolder()).timeout(
         _answerIn,
       );
+    } on SshSessionException {
+      _offline.add(key);
     } catch (_) {
       // No answer: no row, and no error.
     }
@@ -1107,19 +1127,21 @@ class _AgentLauncherState extends State<AgentLauncher>
     Navigator.pop(context, c);
   }
 
-  /// Answers with [choice] and closes the panel, with whatever is open over
-  /// it: a send that waited must not pop a menu or a picture instead. Nothing
-  /// where the panel is closing already.
+  /// Answers with [choice] and closes the panel, its own menus and previews
+  /// with it: a send that waited must not pop one of those instead. Anything
+  /// else over it, such as Settings, stays as it is. Nothing where the panel is
+  /// closing already.
   void _close([LauncherChoice? choice]) {
     final route = ModalRoute.of(context);
     if (route == null || !route.isActive) return;
-    Navigator.of(context)
-      ..popUntil((r) => r == route)
-      ..pop(choice);
+    removeOwnedRoutes(route);
+    final navigator = Navigator.of(context);
+    if (route.isCurrent) {
+      navigator.pop(choice);
+    } else {
+      navigator.removeRoute(route, choice);
+    }
   }
-
-  /// The answer to "Drop the attachments?" while it is asked.
-  Future<bool>? _dropAsk;
 
   /// Something is attached, or on its way in.
   bool get _holds => attached.isNotEmpty || attachGate.busy;
@@ -1128,7 +1150,7 @@ class _AgentLauncherState extends State<AgentLauncher>
   /// attached is dropped with it.
   Future<void> _leave() async {
     if (!_holds) return Navigator.pop(context);
-    final ask = _dropAsk = showTuiConfirmDialog(
+    final drop = await showTuiConfirmDialog(
       context,
       title: 'Drop the attachments?',
       message:
@@ -1136,8 +1158,6 @@ class _AgentLauncherState extends State<AgentLauncher>
       confirmLabel: 'Drop',
       cancelDefault: true,
     );
-    final drop = await ask;
-    _dropAsk = null;
     if (drop && mounted) _close();
   }
 
@@ -1237,7 +1257,11 @@ class _AgentLauncherState extends State<AgentLauncher>
     if (_dictation.busy) return;
     // What is still being read or uploaded goes in this message too.
     if (attachGate.busy) {
-      unawaited(attachGate.sendAfter(() => unawaited(_sendOnceAnswered())));
+      unawaited(
+        attachGate.sendAfter(() {
+          if (mounted) _send();
+        }),
+      );
       return;
     }
     if (attached.any((a) => a.error != null)) {
@@ -1276,25 +1300,19 @@ class _AgentLauncherState extends State<AgentLauncher>
     );
   }
 
-  /// A send that waited: with "Drop the attachments?" open it goes only once
-  /// that is answered by keeping them.
-  Future<void> _sendOnceAnswered() async {
-    if (await _dropAsk ?? false) return;
-    if (mounted) _send();
-  }
-
   AgentProject get _chosen =>
       widget.projects.firstWhere((p) => p.id == _projectId);
 
   String get _cwd => _chosen.path;
 
-  /// Asks the host for [key]'s [load] once, keeping what it answered.
+  /// Asks the host for [key]'s [load], keeping what it answered.
   void _ask<T>(
     Map<String, AsyncSnapshot<T>> into,
     String key,
     Future<T> Function(String cwd) load,
   ) {
-    if (into.containsKey(key)) return;
+    // One that failed is asked again: the host may be back.
+    if (into[key] case final had? when !had.hasError) return;
     into[key] = AsyncSnapshot<T>.waiting();
     unawaited(
       load(key).then(
@@ -1439,18 +1457,13 @@ class _AgentLauncherState extends State<AgentLauncher>
         child: SafeArea(child: guarded),
       );
     }
-    return Dialog(
+    return TuiDialogFrame(
       alignment: Alignment.topCenter,
       insetPadding: const EdgeInsets.fromLTRB(16, 72, 16, 16),
-      backgroundColor: p.panel,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: p.border),
-      ),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 800, maxHeight: 560),
-        child: guarded,
-      ),
+      maxWidth: 800,
+      maxHeight: 560,
+      padding: EdgeInsets.zero,
+      child: guarded,
     );
   }
 

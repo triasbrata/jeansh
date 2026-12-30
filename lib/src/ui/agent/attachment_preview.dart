@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import '../../agent/agent_attach.dart';
 import '../../files/file_browser.dart';
 import '../code_languages.dart';
+import '../owned_routes.dart';
 import '../file_editor_page.dart'
     show PictureView, pictureDialogFrom, showPicture;
 import '../tui.dart';
@@ -97,7 +98,7 @@ Future<void> showAttachmentPreview(
   final wide = MediaQuery.sizeOf(context).width >= 700;
   final body = _FilePreview(source: source);
   if (!wide) {
-    return Navigator.of(context).push(
+    final shown = Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (context) => Scaffold(
           appBar: AppBar(
@@ -113,8 +114,9 @@ Future<void> showAttachmentPreview(
         ),
       ),
     );
+    return ownedRoute(context, shown);
   }
-  return showDialog<void>(
+  final shown = showDialog<void>(
     context: context,
     builder: (context) {
       final size = MediaQuery.sizeOf(context);
@@ -159,6 +161,7 @@ Future<void> showAttachmentPreview(
       );
     },
   );
+  return ownedRoute(context, shown);
 }
 
 /// The type a name says: its extension, or "file".
