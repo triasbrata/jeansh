@@ -4,6 +4,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -110,5 +111,26 @@ func TestWindowsDoesNotLoadClaudeEnv(t *testing.T) {
 	}
 	if claudeEnvSupported {
 		t.Error("claudeEnvSupported is true on Windows")
+	}
+}
+
+// Go does not follow a junction, so a folder reached through one has no rules:
+// pointed elsewhere, it would take them along.
+func TestWindowsAJunctionIsNoFolderToKeepRulesFor(t *testing.T) {
+	d := t.TempDir()
+	target, link := filepath.Join(d, "relA"), filepath.Join(d, "current")
+	if err := os.MkdirAll(filepath.Join(target, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+		t.Fatalf("mklink: %v %s", err, out)
+	}
+	if folderOf(filepath.Join(target, "sub")) == "" {
+		t.Error("a plain folder is not told")
+	}
+	for _, p := range []string{link, filepath.Join(link, "sub")} {
+		if got := folderOf(p); got != "" {
+			t.Errorf("folderOf(%q) = %q", p, got)
+		}
 	}
 }

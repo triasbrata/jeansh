@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"runtime"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -107,6 +108,8 @@ type server struct {
 	// is taken by starting it again, after that its turn has begun.
 	childPerm string
 	handed    bool
+	// The folderOf that claude, taken as it started (rules.go).
+	folder string
 	// The version of the claude last started for this agent, so a newer one is
 	// said once (noteStarted); and the idle clock kept over a restart that
 	// takes a newer one up (claude_reload.go).
@@ -540,6 +543,8 @@ func (s *server) startChild(resume bool) error {
 	s.mu.Lock()
 	perm := m.PermMode
 	s.childPerm = perm
+	folder := folderOf(m.Cwd)
+	s.folder = folder
 	// Read before the start: a sign-in that lands while claude comes up is not
 	// taken as read by it.
 	s.childSignIn = signInStamp()
@@ -570,7 +575,7 @@ func (s *server) startChild(resume bool) error {
 			cargs = append(cargs, "--mcp-config", f, "--allowedTools", "mcp__"+dbServerName)
 		}
 	}
-	cargs = append(cargs, s.settingsArgs(m.SessionID, m.Cwd)...)
+	cargs = append(cargs, s.settingsArgs(m.SessionID, folder)...)
 	cargs = append(cargs, s.extra...)
 
 	var errFrom int64
@@ -579,6 +584,12 @@ func (s *server) startChild(resume bool) error {
 	}
 	cmd := exec.Command(s.claude, cargs...)
 	cmd.Dir = m.Cwd
+	// Into the folder the rules were compared with, whatever a link says by
+	// now. Not on Windows, where a folder keeps the spelling it was given and
+	// claude files a session by it.
+	if folder != "" && runtime.GOOS != "windows" {
+		cmd.Dir = folder
+	}
 	// A long-lived sign-in the person saved for this host (claude setup-token):
 	// read afresh at each start, so a retry after saving picks it up.
 	cmd.Env = s.jobsEnv(append(childEnv(), claudeEnv()...))
@@ -880,8 +891,8 @@ func (s *server) onClaudeLine(line []byte) {
 	if mismatch {
 		old := s.meta.SessionID
 		s.meta.SessionID = p.SessionID
-		if rules := loadRules(s.dir, old, s.meta.Cwd); len(rules) > 0 {
-			saveRules(s.dir, p.SessionID, s.meta.Cwd, rules) // the same agent's
+		if rules := loadRules(s.dir, old, s.folder); len(rules) > 0 {
+			saveRules(s.dir, p.SessionID, s.folder, rules) // the same agent's
 		}
 		writeMeta(s.dir, s.meta)
 		s.emitRelayLocked(map[string]any{"relay": "session_changed", "expected": old, "actual": p.SessionID})

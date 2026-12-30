@@ -216,12 +216,17 @@ held. So:
   object, `toolUseID` a text or left out). A `ruleContent` of `null` refuses the whole answer.
 - Never a content of `*`: live it allows nothing, read again from text (`Bash(*)`) it is the
   whole tool. A tool's name begins with a letter.
-- `rules.json` holds the session and the folder; another of either gives none, and so does a
-  file that cannot be read whole.
-- At most 100 rules and 6 KiB of their text (some go on the command line); past that the newest
-  are not kept, and Claude asks again.
-- `stop` forgets them, before it ends the relay (so a stop cut short does too) and after;
-  `stop --reload` keeps them.
+- `rules.json` holds the session and the folder Claude ran in; another of either gives none,
+  and so does a file that cannot be read whole.
+- The folder is taken as Claude starts, links followed (not as the answer arrives, when a link
+  may have moved under it), so a project reached through a link that was pointed elsewhere
+  starts with no rules. A folder that cannot be followed gives none and keeps none. That is
+  every folder reached through a Windows junction, which Go does not follow. Not seen: a
+  drive letter (`subst`, a mapped share) or a mount that now holds something else.
+- At most 100 rules and 6 KiB of their text (some go on the command line), for what is kept
+  and for what is read; past that the newest are not kept, and Claude asks again.
+- `stop` forgets them, `claude-settings.json` too, before it ends the relay (so a stop cut
+  short does too) and after; `stop --reload` keeps them.
 
 They go in the `permissions.allow` of the agent's own `claude-settings.json` (with the hooks),
 except a path from the project's root (`/src/**`), which only `--allowedTools` reads as the

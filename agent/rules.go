@@ -7,8 +7,8 @@ package main
 // stop by the person forgets them.
 //
 // Never a wider rule after a wake than the live process held: they are kept
-// only from an answer claude takes, and only for the folder they were allowed
-// in, where their words mean what they meant.
+// only from an answer claude takes, and only for the folder claude ran in,
+// links followed as it started, where their words mean what they meant.
 //
 // Measured on Claude Code 2.1.358 (#1205): `--settings`' permissions.allow
 // means what the session rule did, deny rules and the permission mode over it
@@ -39,8 +39,23 @@ type keptRule struct {
 
 type keptRules struct {
 	Session string     `json:"session"`
-	Cwd     string     `json:"cwd"`
+	Cwd     string     `json:"cwd"` // the folderOf claude's, as it started
 	Rules   []keptRule `json:"rules"`
+}
+
+// folderOf is the folder a claude started in cwd runs in, links followed; ""
+// when that cannot be told, and then no rules are kept or given.
+func folderOf(cwd string) string {
+	real, err := filepath.EvalSymlinks(cwd)
+	if err != nil {
+		return ""
+	}
+	// Go does not follow a Windows junction. One left at the end could point
+	// anywhere by the next start.
+	if st, err := os.Lstat(real); err != nil || !st.IsDir() {
+		return ""
+	}
+	return real
 }
 
 // The rules kept are bounded: some go on claude's command line, and cmd.exe
@@ -72,20 +87,20 @@ func (r keptRule) String() string {
 	return r.ToolName + "(" + strings.NewReplacer(`\`, `\\`, "(", `\(`, ")", `\)`).Replace(*r.RuleContent) + ")"
 }
 
-// loadRules are the rules kept for session in the folder cwd. A file that
-// cannot be read whole gives none.
-func loadRules(dir, session, cwd string) []keptRule {
+// loadRules are the rules kept for session in folder, as far as the bounds go.
+// A file that cannot be read whole gives none.
+func loadRules(dir, session, folder string) []keptRule {
 	var f keptRules
 	b, err := readFileRetry(filepath.Join(dir, rulesFile))
-	if err != nil || json.Unmarshal(b, &f) != nil || f.Session != session || f.Cwd != cwd ||
+	if folder == "" || err != nil || json.Unmarshal(b, &f) != nil || f.Session != session || f.Cwd != folder ||
 		slices.ContainsFunc(f.Rules, func(r keptRule) bool { return !r.sound() }) {
 		return nil
 	}
-	return f.Rules
+	return addKept(nil, f.Rules)
 }
 
-func saveRules(dir, session, cwd string, rules []keptRule) {
-	b, _ := json.Marshal(keptRules{Session: session, Cwd: cwd, Rules: rules})
+func saveRules(dir, session, folder string, rules []keptRule) {
+	b, _ := json.Marshal(keptRules{Session: session, Cwd: folder, Rules: rules})
 	if err := writeFileAtomic(filepath.Join(dir, rulesFile), b); err != nil {
 		// The rule holds until claude next starts, and is then asked again.
 		os.Stderr.WriteString("jeansh-agent: cannot keep the allowed rules: " + err.Error() + "\n")
@@ -157,8 +172,13 @@ func (s *server) keepRules(line []byte) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rules := loadRules(s.dir, s.meta.SessionID, s.meta.Cwd)
-	saveRules(s.dir, s.meta.SessionID, s.meta.Cwd, addKept(rules, add))
+	// The folder is the one claude started in: a link moved under it since must
+	// not be saved for a rule that meant the old place.
+	if s.folder == "" {
+		return
+	}
+	rules := loadRules(s.dir, s.meta.SessionID, s.folder)
+	saveRules(s.dir, s.meta.SessionID, s.folder, addKept(rules, add))
 }
 
 // forgetRules is the person's stop: the rules go with the agent.
@@ -206,8 +226,8 @@ func ruleLists(rules []keptRule) (settings, allowed []string) {
 
 // settingsArgs are claude's flags for the settings of an agent: the hooks, and
 // the rules kept for its session and folder.
-func (s *server) settingsArgs(session, cwd string) (args []string) {
-	settings, allowed := ruleLists(loadRules(s.dir, session, cwd))
+func (s *server) settingsArgs(session, folder string) (args []string) {
+	settings, allowed := ruleLists(loadRules(s.dir, session, folder))
 	if len(allowed) > 0 {
 		args = append([]string{"--allowedTools"}, allowed...)
 	}

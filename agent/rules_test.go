@@ -343,12 +343,114 @@ func TestRulesStayInTheFolderTheyWereAllowedIn(t *testing.T) {
 	isAsked(t, r.attach("B", "--from", "999999"), "make x")
 }
 
+// releases makes the folders relA and relB and the link current to relA; point
+// moves the link.
+func (r *rig) releases() (current string, point func(rel string)) {
+	r.t.Helper()
+	current = filepath.Join(r.home, "current")
+	point = func(rel string) {
+		r.t.Helper()
+		dir := filepath.Join(r.home, rel)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			r.t.Fatal(err)
+		}
+		os.Remove(current)
+		if err := os.Symlink(dir, current); err != nil {
+			r.t.Skip("no symlinks here:", err)
+		}
+	}
+	point("relB")
+	point("relA")
+	return current, point
+}
+
+// A link moved while the agent slept is another folder: the same words would
+// mean other files there.
+func TestRulesDoNotFollowALinkMovedWhileTheAgentSlept(t *testing.T) {
+	r := newRig(t)
+	current, point := r.releases()
+	r.start("w", "t", "--idle", "0", "--cwd", current)
+	a := r.attach("A")
+	grant(a, "make x", forAgent("make x"))
+	r.sleepNow(a)
+	point("relB")
+	isAsked(t, a, "make x")
+}
+
+// The rules were allowed where claude runs, not where its link points by the
+// time the answer comes.
+func TestARuleIsForTheFolderClaudeRunsInNotWhereTheLinkWent(t *testing.T) {
+	r := newRig(t)
+	current, point := r.releases()
+	r.start("w", "t", "--idle", "0", "--cwd", current)
+	a := r.attach("A")
+	point("relB")
+	grant(a, "make x", forAgent("make x"))
+	r.sleepNow(a)
+	isAsked(t, a, "make x")
+}
+
+// One folder by two paths, as /tmp and /private/tmp on a Mac, is one folder.
+func TestRulesOfOneFolderByTwoPathsAreKept(t *testing.T) {
+	r := newRig(t)
+	current, _ := r.releases()
+	sid := r.start("w", "t", "--cwd", current)
+	a := r.attach("A")
+	grant(a, "make x", forAgent("make x"))
+	if out, code := r.run(nil, "stop", "--ws", "w", "--tab", "t", "--reload"); code != 0 {
+		t.Fatalf("stop: %s", out)
+	}
+	r.start("w", "t", "--resume", sid, "--cwd", filepath.Join(r.home, "relA"))
+	r.runsUnasked(r.attach("B", "--from", "999999"), "make x")
+}
+
+// A rules file holding more than the relay keeps, as a hand or another version
+// may write one, gives no more than the bounds. A folder that cannot be told
+// gives nothing, whatever the file says.
+func TestTheBoundsHoldForAFileReadToo(t *testing.T) {
+	dir := t.TempDir()
+	var many, long []keptRule
+	for i := range 3 * maxKeptRules {
+		c := fmt.Sprint("make ", i)
+		many = append(many, keptRule{"Bash", &c})
+	}
+	for i := range 8 {
+		c := fmt.Sprint(i, strings.Repeat("x", 1500))
+		long = append(long, keptRule{"Bash", &c})
+	}
+	saveRules(dir, "s", "/p", many)
+	if got := loadRules(dir, "s", "/p"); len(got) != maxKeptRules {
+		t.Errorf("%d rules read", len(got))
+	}
+	saveRules(dir, "s", "/p", long)
+	got := loadRules(dir, "s", "/p")
+	size := 0
+	for _, k := range got {
+		size += len(k.String())
+	}
+	if size > maxKeptBytes || len(got) == 0 {
+		t.Errorf("%d rules of %d bytes read", len(got), size)
+	}
+	gone := folderOf(filepath.Join(dir, "gone"))
+	saveRules(dir, "s", gone, many)
+	if got := loadRules(dir, "s", gone); gone != "" || got != nil {
+		t.Errorf("folder %q gives %d rules", gone, len(got))
+	}
+}
+
 // A stop that never gets to its end has forgotten the rules already.
 func TestAStopCutShortHasForgottenTheRules(t *testing.T) {
 	r := newRig(t)
-	r.start("w", "t")
+	r.start("w", "t", "--idle", "0")
 	a := r.attach("A")
 	grant(a, "make x", forAgent("make x"))
+	// A wake writes them into the agent's settings file too.
+	r.sleepNow(a)
+	r.runsUnasked(a, "make x")
+	settings := filepath.Join(r.agentsRoot(), "w", "t", settingsFile)
+	if _, err := os.Stat(settings); err != nil {
+		t.Fatal(err)
+	}
 	waitFor(t, "the turn's end", 30*time.Second, func() bool {
 		m, err := readMetaFor(r, "w", "t")
 		return err == nil && m.Turn != nil && !*m.Turn
@@ -366,8 +468,10 @@ func TestAStopCutShortHasForgottenTheRules(t *testing.T) {
 	if out, code := r.run(nil, "stop", "--ws", "w", "--tab", "t"); code == 0 {
 		t.Fatalf("the stop was not cut short: %s", out)
 	}
-	if b, err := os.ReadFile(r.rulesPath()); err == nil {
-		t.Errorf("rules were left: %s", b)
+	for _, f := range []string{r.rulesPath(), settings} {
+		if b, err := os.ReadFile(f); err == nil {
+			t.Errorf("rules were left: %s", b)
+		}
 	}
 }
 

@@ -340,7 +340,7 @@ func cmdStop(args []string) int {
 	}
 	if !*reload {
 		// Before the stop too: one cut short must not leave them.
-		os.Remove(filepath.Join(dir, rulesFile))
+		forgetRules(dir)
 	}
 	killed, err := stopDaemon(dir)
 	if err != nil {
