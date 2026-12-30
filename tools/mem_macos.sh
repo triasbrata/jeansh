@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# What the Mac app holds in memory, at a fixed window size with a fixed load
+# (#1293). It runs in a test profile with its own bundle id, built and started
+# by tools/conformance/: its own home, no hosts, a mocked keychain, never the
+# user's app, sessions or settings. It opens a window: keep it in sight, or
+# nothing is drawn and the numbers are too low.
+#
+#   mem_macos.sh             build, open one shell tab with 500 lines, wait, print, remove the profile
+#   mem_macos.sh --wide      the same with the engine's wide colour, to compare with
+#   mem_macos.sh --pid <pid> the table of a process that already runs
+#   mem_macos.sh --dry-run   print what would be run, and do nothing
+# SIZE is the window in points (1680x960), SETTLE the seconds at rest (20).
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+size="${SIZE:-1680x960}"
+settle="${SETTLE:-20}"
+
+# A window-size block is one at least half the size of the window's own buffer,
+# the largest IOSurface.
+table() {
+  python3 -I - <(footprint "$1") <(vmmap "$1" 2>/dev/null) <<'PY'
+import re, sys
+
+UNIT = {'B': 1 / 2**20, 'K': 1 / 1024, 'KB': 1 / 1024, 'M': 1, 'MB': 1, 'G': 1024, 'GB': 1024}
+MB = lambda number, unit: float(number) * UNIT[unit]
+print_, map_ = (open(f, errors='replace').read() for f in sys.argv[1:])
+
+# footprint's first size of a line is the dirty one, what counts to the total.
+kinds = {}
+for line in print_.splitlines():
+    m = re.match(r'\s*([\d.]+) ([KMG]?B)\s+[\d.]+ [KMG]?B\s+[\d.]+ [KMG]?B\s+\d+\s+(.+)', line)
+    if m:
+        kinds[m[3].strip()] = kinds.get(m[3].strip(), 0) + MB(m[1], m[2])
+
+blocks = []
+for line in map_.splitlines():
+    m = re.match(r'(IOSurface|IOAccelerator|owned)(.*?)\s+(?:[0-9a-f]+-[0-9a-f]+|unmapped-unmapped)\s+\[\s*([\d.]+)([KMG])', line)
+    if m:
+        blocks.append((m[1], MB(m[3], m[4])))
+surfaces = [mb for name, mb in blocks if name == 'IOSurface']
+floor = max(surfaces, default=0) / 2
+big = [mb for name, mb in blocks if name != 'IOSurface' and floor and mb >= floor]
+buffers = [mb for mb in surfaces if mb >= floor > 0]
+
+total = re.search(r'phys_footprint: ([\d.]+) ([KMG]B)', print_)
+peak = re.search(r'phys_footprint_peak: ([\d.]+) ([KMG]B)', print_)
+if not total or not peak or not kinds:
+    raise SystemExit('could not read what footprint printed')
+total, peak = MB(*total.groups()), MB(*peak.groups())
+of = lambda word: sum(mb for name, mb in kinds.items() if word in name)
+graphics, iosurface, malloc, untagged = of('(graphics)'), of('IOSurface'), of('Malloc'), of('Untagged')
+
+rows = [
+    (f'{len(big)} window-size textures', sum(big)),
+    (f'{len(buffers)} window buffers (IOSurface)', sum(buffers)),
+    ('other graphics', graphics + iosurface - sum(big) - sum(buffers)),
+    ('malloc', malloc),
+    ('untagged', untagged),
+    ('else', total - graphics - iosurface - malloc - untagged),
+    ('footprint', total),
+    ('peak', peak),
+]
+print('| | MB |\n|---|---|')
+for name, mb in rows:
+    print(f'| {name} | {mb:.0f} |')
+PY
+}
+
+if [ "${1:-}" = --pid ]; then
+  table "${2:?the pid}"
+  exit
+fi
+case "${1:-}" in '' | --wide | --dry-run) ;; *) echo "usage: mem_macos.sh [--wide|--dry-run|--pid <pid>]" >&2; exit 2 ;; esac
+
+export CONFORMANCE_BUNDLE_ID=dev.triasbrata.sshbox.conformance.memory
+export CONFORMANCE_CONTAINERS=""
+export CONFORMANCE_WINDOW="20 40 ${size%x*} ${size#*x} 0 0 ${size%x*} ${size#*x} "
+. "$here/conformance/common.sh"
+
+if [ "${1:-}" = --dry-run ]; then
+  "$here/conformance/run.sh" --dry-run
+  echo "window: $CONFORMANCE_WINDOW"
+  echo "settle: ${settle}s"
+  exit
+fi
+
+# Another run's state is not this one's to remove.
+[ ! -e "$STATE" ] || { echo "$STATE exists: tools/conformance/down.sh first" >&2; exit 1; }
+trap '"$here/conformance/down.sh" >/dev/null' EXIT
+mkdir -p "$STATE/home"
+echo '{"hosts":[],"databases":[]}' >"$STATE/seed.json"
+"$here/conformance/run.sh" --no-launch
+if [ "${1:-}" = --wide ]; then
+  /usr/libexec/PlistBuddy -c "Set :FLTEnableWideGamut true" "$APP/Contents/Info.plist"
+  codesign --force --sign - --entitlements "$ROOT/macos/Runner/Release.entitlements" "$APP"
+fi
+"$here/conformance/run.sh" --start
+pid="$(cat "$STATE/app.pid")"
+
+drive() { "$here/conformance/drive.sh" "$@"; }
+# The load: a shell of this machine, with 500 lines in it.
+deadline=$((SECONDS + 90))
+until drive term 'seq 1 500\n' >/dev/null 2>&1; do
+  if [ $SECONDS -ge $deadline ] || ! kill -0 "$pid" 2>/dev/null; then
+    echo "no shell came up; on screen:" >&2
+    drive list >&2 || true
+    exit 1
+  fi
+  drive tap 'Not now' >/dev/null 2>&1 || drive tap 'This machine' >/dev/null 2>&1 || true
+  sleep 1
+done
+sleep "$settle" # at rest: what stays is what is measured
+echo "Window $size, one shell tab with 500 lines, ${settle}s at rest$([ "${1:-}" != --wide ] || echo ', wide colour')"
+table "$pid"

@@ -13,7 +13,8 @@ OUT="$ROOT/build/conformance"
 STATE="$OUT/state" # passwords, ports, the built app: down.sh removes it
 SHOTS="$OUT/shots" # the screenshots: kept
 APP="$STATE/Jeansh Conformance.app"
-CONTAINERS="jeansh-conf-shell jeansh-conf-agent jeansh-conf-db"
+# Set but empty (mem_macos.sh, which starts none): down.sh leaves containers be.
+CONTAINERS="${CONFORMANCE_CONTAINERS-jeansh-conf-shell jeansh-conf-agent jeansh-conf-db}"
 
 # down.sh deletes all of $ID's data, so only an id of the test profile passes.
 # Compared without case, as the Mac's disk is, and with no path in it.
