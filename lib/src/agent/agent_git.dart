@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../git/git_repo.dart' show ownDiff, ownGit;
 import 'agent_cli.dart' show AgentCommands, agentQuote;
 
 /// One changed path of a work tree, as `git status` says it.
@@ -231,11 +232,12 @@ String gitProbeCommand(String folder) =>
     "sh -c '$_cdFolder"
     r'cd "$d" 2>/dev/null || { echo NOGIT; exit 0; }; '
     r'command -v git >/dev/null 2>&1 || { echo NOGIT; exit 0; }; '
-    r'[ "$(git rev-parse --is-inside-work-tree 2>/dev/null)" = true ] || '
+    '[ "\$($ownGit rev-parse --is-inside-work-tree 2>/dev/null)" = true ] || '
     r'{ echo NOGIT; exit 0; }; '
-    r'echo GITSTATUS; git -c core.quotePath=false status --porcelain=v2 -b '
+    'echo GITSTATUS; $ownGit -c core.quotePath=false status --porcelain=v2 -b '
     r'2>/dev/null; echo GITNUMSTAT; '
-    r'git -c core.quotePath=false diff --numstat HEAD 2>/dev/null; echo GITEND'
+    '$ownGit $ownDiff -c core.quotePath=false diff --numstat HEAD 2>/dev/null; '
+    r'echo GITEND'
     "' sh ${agentQuote(folder)}";
 
 /// The answer of [gitProbeCommand]: null when the folder is in no work tree.
@@ -257,7 +259,8 @@ GitStatus? parseGitProbe(String out) {
 String gitDiffCommand(String folder, String file) =>
     "sh -c '$_cdFolder"
     r'cd "$d" 2>/dev/null || exit 1; '
-    r'git -c core.quotePath=false diff --no-color --no-ext-diff --no-textconv '
+    '$ownGit $ownDiff -c core.quotePath=false diff --no-color --no-ext-diff '
+    r'--no-textconv '
     r'--src-prefix=a/ --dst-prefix=b/ HEAD -- "$2" 2>&1 | head -c 400000'
     "' sh ${agentQuote(folder)} ${agentQuote(file)}";
 
@@ -266,7 +269,7 @@ String gitDiffCommand(String folder, String file) =>
 String gitListCommand(String folder, String dir) =>
     "sh -c '$_cdFolder"
     r'cd "$d" 2>/dev/null || exit 1; '
-    r'git -c core.quotePath=false status --porcelain -uall -- "$2" '
+    '$ownGit -c core.quotePath=false status --porcelain -uall -- "\$2" '
     r'2>/dev/null | head -n 1000'
     "' sh ${agentQuote(folder)} ${agentQuote(dir)}";
 
