@@ -6071,6 +6071,13 @@ touch '${done.path}'
       expect(await log(), isNot(contains('ran ')), reason: 'nothing ran yet');
       expect(_label('Denied by you'), findsOneWidget);
       expect(_label('Allow once & retry'), findsOneWidget);
+      // Retried only once the agent sleeps, as a person who took a while: the
+      // ask then comes from a claude started again, and must still show (#1199).
+      await adeWait(
+        tester,
+        adeStatus('Sleeping. A message wakes it.'),
+        'the agent to sleep before the retry',
+      );
       await _askSettles(tester);
       await tester.tap(_label('Allow always…'));
       await _askSettles(tester);
@@ -6084,18 +6091,13 @@ touch '${done.path}'
         'the retried call to run',
         timeout: const Duration(seconds: 40),
       );
-      expect(await log(), contains('session Bash($cmd)'));
-      expect(
-        await adeSh('grep -c updatedPermissions $adeState/responses.log'),
-        '1',
-        reason: 'the rule rode on the retry answer, not on the deny',
-      );
       await _until(
         tester,
         () => _label('Allowed for this agent').evaluate().isNotEmpty,
         'the retry card, allowed for this agent',
       );
-      // The same call again: the rule lets it through, with no card.
+      // The same call again: the rule lets it through, with no card. Sent at
+      // once: claude forgets a rule for this agent when the agent sleeps.
       await adeSend(tester, 'RUN $cmd');
       await _until(
         tester,
@@ -6104,6 +6106,12 @@ touch '${done.path}'
         timeout: const Duration(seconds: 40),
       );
       expect(find.byType(TuiAskCard), findsNothing);
+      expect(await log(), contains('session Bash($cmd)'));
+      expect(
+        await adeSh('grep -c updatedPermissions $adeState/responses.log'),
+        '1',
+        reason: 'the rule rode on the retry answer, not on the deny',
+      );
       expect(
         await adeSh('grep -c . $adeState/responses.log'),
         '2',
