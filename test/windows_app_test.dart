@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Platform, Process;
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
@@ -18,6 +19,7 @@ import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/telemetry/app_log.dart';
+import 'package:sshbox/src/session/local_transport.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent_window.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
@@ -984,6 +986,61 @@ void main() {
       );
       await tester.pump(const Duration(seconds: 3));
     }, variant: linux);
+
+    // A tmux control client the app leaves behind holds its server once that
+    // ends (#1156).
+    testWidgets(
+      "quitting ends this machine's tmux control clients, and a "
+      'quit refused ends none',
+      (tester) async {
+        await start(tester);
+        await edit(tester, 'notes.txt', big);
+        late int client;
+        Future<bool> running() async =>
+            '${(await Process.run('ps', ['-o', 'stat=', '-p', '$client'])).stdout}'
+                .trim()
+                .startsWith(RegExp('[^Z]'));
+        await tester.runAsync(() async {
+          final shell =
+              await LocalTransport(
+                windows: false,
+                environment: const {'PATH': '/usr/bin:/bin'},
+              ).connect(
+                host: _host,
+                secrets: InMemorySecretStore(),
+                columns: 80,
+                rows: 24,
+                shell: false,
+              );
+          addTearDown(shell.dispose);
+          // Its command line is what says it is a control client.
+          final channel = await (shell as ChannelCapable).open(
+            r'echo $$; exec sleep 30 # exec "$t" -u -C',
+          );
+          client = int.parse(utf8.decode(await channel.output.first).trim());
+        });
+
+        var quit = tester.binding.handleRequestAppExit();
+        await _settle(tester);
+        await answer(tester, 'Keep editing');
+        expect(await quit, AppExitResponse.cancel);
+        await tester.runAsync(() async => expect(await running(), isTrue));
+
+        quit = tester.binding.handleRequestAppExit();
+        await _settle(tester);
+        await answer(tester, 'Discard');
+        expect(await quit, AppExitResponse.exit);
+        await tester.runAsync(() async {
+          final until = DateTime.now().add(const Duration(seconds: 5));
+          while (await running()) {
+            expect(DateTime.now().isBefore(until), isTrue, reason: 'it lives');
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+          }
+        });
+      },
+      variant: linux,
+      skip: Platform.isWindows,
+    );
 
     testWidgets('Restart to update asks as a quit does', (tester) async {
       await start(tester);
