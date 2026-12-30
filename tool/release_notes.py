@@ -8,7 +8,7 @@ release.yml runs it after a release: changes.txt holds the commit messages
 since the previous tag that came in no pull request, prs.jsonl the pull
 requests merged since then, a JSON object a line with title, body and
 feature (whether a commit in it carries `Release: feature`), releases.json is
-site/releases.json from the R2 bucket, which jeansh.brata.cloud/releases
+site/releases.json from the R2 bucket, which wren.brata.cloud/releases
 reads, newest first, and body.md, when asked for, is written with the same
 notes for the tag's GitHub release. The notes are
 written by a model through OpenRouter's OpenAI-compatible chat completions
@@ -181,7 +181,7 @@ def ask(key, model, changes):
     request = urllib.request.Request(API, data=body, method="POST", headers={
         "Authorization": f"Bearer {key}",
         "Content-Type": "application/json",
-        "HTTP-Referer": "https://jeansh.brata.cloud",
+        "HTTP-Referer": "https://wren.brata.cloud",
         "X-Title": "Jeansh release notes",
     })
     try:

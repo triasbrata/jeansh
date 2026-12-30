@@ -12,9 +12,9 @@
 </p>
 
 <p align="center">
-  <a href="https://jeansh.brata.cloud">Website</a> ·
-  <a href="https://jeansh.brata.cloud/#beta">Join the beta</a> ·
-  <a href="https://jeansh.brata.cloud/releases">Releases</a> ·
+  <a href="https://wren.brata.cloud">Website</a> ·
+  <a href="https://wren.brata.cloud/#beta">Join the beta</a> ·
+  <a href="https://wren.brata.cloud/releases">Releases</a> ·
   <a href="https://discord.gg/dHs5mbYnXm">Discord</a> ·
   <a href="docs/DEVELOPMENT.md">Developer guide</a>
 </p>
@@ -106,8 +106,8 @@ the whole loop.
 
 | Platform | How |
 | --- | --- |
-| **Android** | Google Play closed testing: [join the beta](https://jeansh.brata.cloud/#beta) |
-| **macOS, Windows, Linux** | Downloads on the [website](https://jeansh.brata.cloud) and the [Releases](https://jeansh.brata.cloud/releases) page |
+| **Android** | Google Play closed testing: [join the beta](https://wren.brata.cloud/#beta) |
+| **macOS, Windows, Linux** | Downloads on the [website](https://wren.brata.cloud) and the [Releases](https://wren.brata.cloud/releases) page |
 | **iOS** | Build it yourself from this repository (see the [developer guide](docs/DEVELOPMENT.md)) |
 
 Desktop builds check for updates themselves. Questions and bug reports are
