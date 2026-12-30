@@ -522,7 +522,7 @@ void main() {
       findsOneWidget,
     );
     // Beside each other on one line, not across the card.
-    expect(tester.getSize(_button('Allow')).width, 96);
+    expect(tester.getSize(_button('Allow')).width, lessThan(120));
     await tester.tap(_button('Allow'));
     await tester.tap(_button('Deny'));
     expect((allowed, denied), (1, 1));

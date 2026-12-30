@@ -713,25 +713,19 @@ class DbAskCard extends StatelessWidget {
               '${impact[0].toLowerCase()}${impact.substring(1)}',
           ].join(' · ')
         : impact;
-    Widget deny(double height) => SizedBox(
-      height: height,
-      child: TuiButton(
-        label: 'Deny',
-        logName: 'Database deny',
-        variant: TuiButtonVariant.secondary,
-        centered: true,
-        onPressed: onDeny,
-      ),
+    final deny = TuiButton(
+      label: 'Deny',
+      logName: 'Database deny',
+      variant: TuiButtonVariant.secondary,
+      centered: !wide,
+      onPressed: onDeny,
     );
-    Widget yes(double height) => SizedBox(
-      height: height,
-      child: TuiButton(
-        label: 'Allow',
-        logName: 'Database allow',
-        variant: allow,
-        centered: true,
-        onPressed: blocked.isEmpty ? onAllow : null,
-      ),
+    final yes = TuiButton(
+      label: 'Allow',
+      logName: 'Database allow',
+      variant: allow,
+      centered: !wide,
+      onPressed: blocked.isEmpty ? onAllow : null,
     );
     return [
       if (!read && title.isNotEmpty)
@@ -766,9 +760,10 @@ class DbAskCard extends StatelessWidget {
         Row(
           children: [
             Expanded(child: Text(question, style: muted)),
-            SizedBox(width: 96, child: deny(34)),
             const SizedBox(width: 8),
-            SizedBox(width: 96, child: yes(34)),
+            deny,
+            const SizedBox(width: 8),
+            yes,
           ],
         )
       else ...[
@@ -776,9 +771,9 @@ class DbAskCard extends StatelessWidget {
         const SizedBox(height: 8),
         Row(
           children: [
-            Expanded(child: deny(48)),
+            Expanded(child: deny),
             const SizedBox(width: 8),
-            Expanded(child: yes(48)),
+            Expanded(child: yes),
           ],
         ),
       ],

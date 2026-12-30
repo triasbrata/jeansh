@@ -35,7 +35,6 @@ import 'agent_working_line.dart';
 import '../../session/terminal_session.dart' show CommandChannel;
 import '../../agent/agent_login.dart';
 import '../../agent/agent_sign_in.dart';
-import '../../agent/agent_permission_rules.dart';
 import '../anchored_scroll_view.dart';
 import '../chat_ask_card.dart';
 import '../composer_chips.dart';
@@ -57,12 +56,15 @@ import 'quote_reply.dart';
 import 'agent_dialogs.dart' show confirmStop;
 import 'prompt_pin.dart';
 import 'sub_agent_view.dart' show shortSpan;
-import 'allow_scope_menu.dart';
+import 'permission_card.dart';
 import 'restore_card.dart';
 import 'sign_in_flow.dart';
 import 'attachment_preview.dart';
 import '../toast.dart';
 import '../tui.dart';
+
+export 'permission_card.dart'
+    show AskGate, EnterFor, PermissionCard, RefusedRow;
 
 /// The most lines the message box grows to; past it the text scrolls inside.
 const composerMaxLines = 10;
@@ -304,6 +306,7 @@ class _AgentTabViewState extends State<AgentTabView> {
     HardwareKeyboard.instance.addHandler(_onTypeKey);
     HardwareKeyboard.instance.addHandler(_onJumpKey);
     HardwareKeyboard.instance.addHandler(_onStopKey);
+    FocusManager.instance.addEarlyKeyEventHandler(_onAskKey);
     _stopRefused = _chat?.stopUnsupported ?? 0;
     _maybeReveal();
     _scroll.addListener(_onScroll);
@@ -852,6 +855,7 @@ class _AgentTabViewState extends State<AgentTabView> {
     HardwareKeyboard.instance.removeHandler(_onJumpKey);
     _pin.dispose();
     HardwareKeyboard.instance.removeHandler(_onStopKey);
+    FocusManager.instance.removeEarlyKeyEventHandler(_onAskKey);
     _chat?.removeListener(_onChat);
     _flashTimer?.cancel();
     _saveTimer?.cancel();
@@ -899,6 +903,10 @@ class _AgentTabViewState extends State<AgentTabView> {
     final focus = FocusManager.instance.primaryFocus;
     final at = focus?.context;
     if (focus == _focus) return false;
+    // Space on a card's button is that button's.
+    if (ch == ' ' && at?.findAncestorStateOfType<AskGate>() != null) {
+      return false;
+    }
     if (at != null &&
         (at.widget is EditableText ||
             at.findAncestorWidgetOfExactType<EditableText>() != null ||
@@ -950,6 +958,8 @@ class _AgentTabViewState extends State<AgentTabView> {
         ModalRoute.of(context)?.isCurrent == false) {
       return false;
     }
+    // A card waiting where the keys are: its Esc denies, and the turn goes on.
+    if (_askTarget()?.gate.onScreen ?? false) return false;
     final focus = FocusManager.instance.primaryFocus;
     final at = focus?.context;
     if (focus == _focus) {
@@ -975,6 +985,236 @@ class _AgentTabViewState extends State<AgentTabView> {
       unawaited(_stop());
     }
     return true;
+  }
+
+  // --- The keys of a permission card ------------------------------------------
+
+  /// The key being held since it answered or pressed a card, and the event
+  /// that did, so one press answers one card, in one of two views side by side.
+  static LogicalKeyboardKey? _askHeld;
+  static KeyEvent? _askEvent;
+
+  /// The cards with "Tell Claude…" open: the person is writing their answer.
+  final _telling = <String>{};
+
+  /// Each card's gate, by its request.
+  final _cards = <String, AskGate>{};
+
+  /// This view is in front and nothing is written in its box.
+  bool get _askable {
+    if (!mounted ||
+        !TickerMode.getValuesNotifier(context).value.enabled ||
+        !Visibility.of(context) ||
+        !WindowKey.of(context) ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return false;
+    }
+    final drawers = Scaffold.maybeOf(context);
+    if (drawers != null && (drawers.isDrawerOpen || drawers.isEndDrawerOpen)) {
+      return false;
+    }
+    return _composerEmpty && !_dictation.busy;
+  }
+
+  bool _isAbove(BuildContext other) {
+    var above = false;
+    context.visitAncestorElements((e) {
+      above = identical(e, other);
+      return !above;
+    });
+    return above;
+  }
+
+  /// The focus is the conversation's: on nothing, on what this view sits in,
+  /// or on text selected in it. A control, a field, the box or a terminal
+  /// keeps its own keys.
+  bool _pageFocus(FocusNode? focus) {
+    final at = focus?.context;
+    if (focus == null || at == null) return true;
+    if (_isAbove(at)) return true;
+    if (focus == _focus ||
+        focus is FocusScopeNode ||
+        at.findAncestorStateOfType<_AgentTabViewState>() != this ||
+        at.findAncestorWidgetOfExactType<AgentTerminalView>() != null) {
+      return false;
+    }
+    final field = at.widget is EditableText
+        ? at.widget as EditableText
+        : at.findAncestorWidgetOfExactType<EditableText>();
+    if (field != null) return field.readOnly;
+    // Text selected in an answer: the focus is the selection's own, not that of
+    // a control inside it.
+    var selection = false;
+    at.visitAncestorElements((e) {
+      if (e.widget is Focus) return false;
+      selection = e is StatefulElement && e.state is SelectableRegionState;
+      return !selection;
+    });
+    return selection;
+  }
+
+  ChatPermissionRequest? get _oldestAsk => _chat?.entries
+      .whereType<ChatPermissionRequest>()
+      .where((r) => r.pending)
+      .firstOrNull;
+
+  /// The requests waiting and whether dictation runs, as [AskGate.asks]
+  /// compares them.
+  String _asks() => [
+    if (_dictation.busy) 'dictating',
+    for (final r in _chat?.entries ?? const [])
+      if (r is ChatPermissionRequest && r.pending) r.requestId,
+  ].join(' ');
+
+  /// A command was opened to be read from its start: the end is not followed
+  /// meanwhile, unless that is where the view still is once it has opened.
+  void _readFromStart() {
+    if (!_pinned) return;
+    setState(() => _pinned = false);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _onScroll();
+    });
+  }
+
+  /// Whom Enter answers, for the hint of [r]'s card.
+  EnterFor _keysFor(ChatPermissionRequest r) {
+    if (_dictation.busy) return EnterFor.dictating;
+    final focus = FocusManager.instance.primaryFocus;
+    final at = focus?.context;
+    final card = at?.findAncestorWidgetOfExactType<PermissionCard>();
+    if (card != null) {
+      if (card.request != r) return EnterFor.other;
+      final gate = _cards[r.requestId];
+      final field = at!.findAncestorWidgetOfExactType<EditableText>();
+      if (field?.readOnly == false) return EnterFor.button;
+      if (field == null && !(gate?.allows(focus!) ?? false)) {
+        return EnterFor.button;
+      }
+    } else if (!_pageFocus(focus)) {
+      return EnterFor.away;
+    } else if (_oldestAsk != r) {
+      return EnterFor.other;
+    }
+    return _composerEmpty ? EnterFor.here : EnterFor.words;
+  }
+
+  /// The gate whose Allow, or its arrow, has the focus in this view.
+  AskGate? _gateAt(FocusNode? focus) {
+    final at = focus?.context;
+    final gate = at?.findAncestorStateOfType<AskGate>();
+    return gate != null &&
+            gate.allows(focus!) &&
+            at!.findAncestorStateOfType<_AgentTabViewState>() == this
+        ? gate
+        : null;
+  }
+
+  /// The card Enter and Esc answer from where the focus is, or null: the one
+  /// holding it, else, with the focus on the conversation, the oldest one.
+  ({ChatPermissionRequest request, AskGate gate, bool onButton})? _askTarget() {
+    if (!_askable) return null;
+    final focus = FocusManager.instance.primaryFocus;
+    final at = focus?.context;
+    final card = at?.findAncestorWidgetOfExactType<PermissionCard>();
+    final ChatPermissionRequest? request;
+    var onButton = false;
+    if (card != null) {
+      final text = at!.findAncestorWidgetOfExactType<EditableText>();
+      if (at.findAncestorStateOfType<_AgentTabViewState>() != this ||
+          text?.readOnly == false) {
+        return null;
+      }
+      request = card.request;
+      onButton = text == null;
+    } else {
+      if (!_pageFocus(focus)) return null;
+      request = _oldestAsk;
+      if (_telling.contains(request?.requestId)) return null;
+    }
+    final gate = _cards[request?.requestId];
+    return request != null && request.pending && (gate?.mounted ?? false)
+        ? (request: request, gate: gate!, onButton: onButton)
+        : null;
+  }
+
+  /// Heard before the focused widget, so that no key allows but through here:
+  /// Enter allows and Esc denies the waiting card, and a key that would press
+  /// a focused Allow presses it only when the card's gate is open.
+  KeyEventResult _onAskKey(KeyEvent event) {
+    final key = event.logicalKey;
+    final enter =
+        key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter;
+    // What presses a focused button.
+    final press =
+        enter ||
+        key == LogicalKeyboardKey.space ||
+        key == LogicalKeyboardKey.select ||
+        key == LogicalKeyboardKey.gameButtonA;
+    final esc = key == LogicalKeyboardKey.escape;
+    if (!press && !esc || !mounted) return KeyEventResult.ignored;
+    if (event is KeyUpEvent) {
+      if (_askHeld == key) _askHeld = null;
+      return KeyEventResult.ignored;
+    }
+    final gate = _gateAt(FocusManager.instance.primaryFocus);
+    if (event is KeyRepeatEvent) {
+      return _askHeld == key || gate != null
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+    }
+    if (identical(event, _askEvent)) return KeyEventResult.ignored;
+    final keys = HardwareKeyboard.instance;
+    final modified =
+        keys.isShiftPressed ||
+        keys.isControlPressed ||
+        keys.isMetaPressed ||
+        keys.isAltPressed;
+    if (gate != null && press) {
+      _askHeld = key;
+      _askEvent = event;
+      // The button presses itself, or the key goes nowhere.
+      return !modified && _askable && gate.keyReady()
+          ? KeyEventResult.ignored
+          : KeyEventResult.handled;
+    }
+    if (!enter && !esc || modified) return KeyEventResult.ignored;
+    final target = _askTarget();
+    if (target == null) return KeyEventResult.ignored;
+    if (esc && !target.gate.onScreen) return KeyEventResult.ignored;
+    _askHeld = key;
+    _askEvent = event;
+    // A card's Deny and "Tell Claude…" do their own pressing.
+    if (enter && target.onButton) return KeyEventResult.ignored;
+    if (esc) {
+      _answerAsk(target.request, () => _chat!.deny(target.request));
+    } else if (target.gate.keyReady()) {
+      target.gate.allow();
+    }
+    // An Enter that may not allow yet goes nowhere.
+    return KeyEventResult.handled;
+  }
+
+  /// Answers [r]. A focused button of its card goes with it, and the focus
+  /// stays on the conversation rather than going back to where it was before.
+  bool _answerAsk(ChatPermissionRequest r, bool Function() answer) {
+    final focus = FocusManager.instance.primaryFocus;
+    final held =
+        focus?.context
+            ?.findAncestorWidgetOfExactType<PermissionCard>()
+            ?.request ==
+        r;
+    final sent = answer();
+    if (!sent) {
+      showToast(
+        context,
+        'Not sent: not attached to the agent yet.',
+        type: TuiToastType.warning,
+      );
+    } else if (held) {
+      focus!.unfocus();
+    }
+    return sent;
   }
 
   /// Stops the turn, asking first when that would also end sub-agents working
@@ -2528,14 +2768,35 @@ class _AgentTabViewState extends State<AgentTabView> {
                     onAnswer: (ask, answers) => chat.answerAsk(ask, answers),
                     onDecline: chat.declineAsk,
                   ),
-                  permission: (r) => PermissionCard(
-                    key: ObjectKey(r),
-                    request: r,
-                    rules: chat.rulesForRequest(r),
-                    onAllow: () => chat.allow(r),
-                    onAllowScope: (scope) => chat.allow(r, scope: scope),
-                    onDeny: () => chat.deny(r),
-                  ),
+                  // Refused here, the call's own row says so.
+                  permission: (r) =>
+                      r.state == PermissionState.denied &&
+                          (chat.toolRun(r.toolUseId ?? '')?.denied ?? false)
+                      ? const SizedBox.shrink()
+                      : PermissionCard(
+                          key: ObjectKey(r),
+                          request: r,
+                          project: t.project.name,
+                          rules: chat.rulesForRequest(r),
+                          asks: _asks,
+                          keys: () => _keysFor(r),
+                          onGate: (gate) => _cards[r.requestId] = gate,
+                          onOpening: _readFromStart,
+                          onTelling: (open) => open
+                              ? _telling.add(r.requestId)
+                              : _telling.remove(r.requestId),
+                          onAllow: () => _answerAsk(r, () => chat.allow(r)),
+                          onAllowScope: (scope) =>
+                              _answerAsk(r, () => chat.allow(r, scope: scope)),
+                          onDeny: () => _answerAsk(r, () => chat.deny(r)),
+                          onTell: (words) => _answerAsk(
+                            r,
+                            () => chat.deny(
+                              r,
+                              message: 'The user denied this and says: $words',
+                            ),
+                          ),
+                        ),
                   database: (d) => AdeDbCard(
                     key: ObjectKey(d),
                     entry: d,
@@ -2571,10 +2832,14 @@ class _AgentTabViewState extends State<AgentTabView> {
                     restore: r,
                     onCancel: chat.cancelRestore,
                   ),
-                  refused: (run) => AllowRetryButton(
+                  refused: (run) => RefusedRow(
                     key: ValueKey('allow-retry-${run.id}'),
+                    run: run,
+                    project: t.project.name,
                     rules: chat.rulesForRun(run),
-                    onPick: (scope) => chat.retryDenied(run, scope),
+                    asks: _asks,
+                    onOpening: _readFromStart,
+                    onRetry: (scope) => chat.retryDenied(run, scope),
                   ),
                 ),
               ),
@@ -3575,163 +3840,6 @@ class _StatusLine extends StatelessWidget {
     padding: const EdgeInsets.only(top: 4),
     child: child,
   );
-}
-
-/// Claude asks to use a tool: Allow or Deny, and nothing else, answered from
-/// any device. Once answered, here or elsewhere, it says what became of it.
-class PermissionCard extends StatelessWidget {
-  const PermissionCard({
-    super.key,
-    required this.request,
-    required this.onAllow,
-    required this.onDeny,
-    this.onAllowScope,
-    this.rules = const [],
-  });
-
-  final ChatPermissionRequest request;
-  final VoidCallback onAllow;
-  final VoidCallback onDeny;
-
-  /// Allow with a scope beyond this call: "This agent" or "Always in this
-  /// project". Null leaves the card with plain Allow and Deny.
-  final void Function(AllowScope scope)? onAllowScope;
-
-  /// What those two would add, shown in the menu.
-  final List<PermissionRule> rules;
-
-  String get _summary {
-    final s = ChatToolRun(
-      id: '',
-      name: request.tool,
-      input: request.input,
-    ).summary;
-    return s.length > 400 ? '${s.substring(0, 400)}…' : s;
-  }
-
-  String get _details {
-    try {
-      final j = const JsonEncoder.withIndent('  ').convert(request.input);
-      return j.length > 1200 ? '${j.substring(0, 1200)}…' : j;
-    } catch (_) {
-      return '';
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    final pending = request.pending;
-    final (word, tone) = switch (request.state) {
-      PermissionState.pending => ('Permission needed', TuiTextTone.yellow),
-      PermissionState.allowed => (
-        request.scopeNote == null
-            ? 'Allowed'
-            : 'Allowed · ${request.scopeNote}',
-        TuiTextTone.green,
-      ),
-      PermissionState.denied => ('Denied', TuiTextTone.red),
-      PermissionState.answeredElsewhere => (
-        'Answered on ${request.answeredBy ?? 'another device'}',
-        TuiTextTone.muted,
-      ),
-      PermissionState.withdrawn => ('No longer needed', TuiTextTone.muted),
-    };
-    return Container(
-      key: ValueKey('permission-${request.requestId}'),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: p.sidebar,
-        border: Border.all(color: pending ? p.yellow : p.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(children: [TuiText(word, tone: tone, bold: true)]),
-          const SizedBox(height: 8),
-          Text.rich(
-            TextSpan(
-              children: [
-                const TextSpan(text: 'Claude wants to run '),
-                TextSpan(
-                  text: request.tool,
-                  style: TextStyle(color: p.muted),
-                ),
-                if (_summary.isNotEmpty) ...[
-                  const TextSpan(text: ': '),
-                  TextSpan(
-                    text: _summary,
-                    style: TextStyle(
-                      fontFamily: TermulFonts.mono,
-                      backgroundColor: p.selection,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          if (pending) ...[
-            if (_details.isNotEmpty && _details != '{}')
-              ExpansionTile(
-                tilePadding: EdgeInsets.zero,
-                dense: true,
-                title: const TuiText(
-                  'Details',
-                  tone: TuiTextTone.muted,
-                  size: 11,
-                ),
-                children: [
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: SelectableText(
-                      _details,
-                      style: TextStyle(
-                        fontFamily: TermulFonts.mono,
-                        fontSize: 11,
-                        color: p.muted,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                TuiButton(
-                  label: 'Allow',
-                  logName: 'Agent allow',
-                  onPressed: onAllow,
-                ),
-                if (onAllowScope case final onScope?)
-                  Builder(
-                    builder: (context) => TuiButton(
-                      key: ValueKey('allow-menu-${request.requestId}'),
-                      label: '▾',
-                      logName: 'Agent allow menu',
-                      onPressed: () async {
-                        final scope = await pickAllowScope(
-                          context,
-                          rules: rules,
-                          withOnce: false,
-                        );
-                        if (scope != null) onScope(scope);
-                      },
-                    ),
-                  ),
-                const SizedBox(width: 8),
-                TuiButton(
-                  label: 'Deny',
-                  variant: TuiButtonVariant.danger,
-                  logName: 'Agent deny',
-                  onPressed: onDeny,
-                ),
-              ],
-            ),
-          ],
-        ],
-      ),
-    );
-  }
 }
 
 /// Paste in the box: a picture on the clipboard is attached, and the field's
