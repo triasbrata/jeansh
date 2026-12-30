@@ -19,7 +19,9 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/db_browser_page.dart';
+import 'package:sshbox/src/ui/db_safety_ui.dart';
 import 'package:sshbox/src/ui/db_tab_pages.dart';
+import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/sql/sql_workspace.dart';
 import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
@@ -228,13 +230,15 @@ Future<void> _settle(WidgetTester tester) async {
 }
 
 /// The v2 window with one host and [databases], on what lists them: Home's
-/// sidebar, or a phone's Database screen.
+/// sidebar, or a phone's Database screen; without [mode] a phone stays on
+/// the Home page.
 Future<_Rig> _open(
   WidgetTester tester, {
   List<DbConnection> databases = const [orders],
   List<HostProfile> hosts = const [box],
   List<(String, String)> saved = const [],
   Size size = const Size(1300, 900),
+  bool mode = true,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -284,7 +288,7 @@ Future<_Rig> _open(
     ),
   );
   await _settle(tester);
-  if (size.width < V2Shell.narrowBelow) {
+  if (mode && size.width < V2Shell.narrowBelow) {
     await _tap(tester, find.bySemanticsLabel('Database mode'));
   }
   return rig;
@@ -2506,5 +2510,74 @@ void main() {
     await _settle(tester);
     expect(rig.sessions.activeDb!.draft, 'DELETE FROM orders');
     expect(rig.server.engine.runs, hasLength(1));
+  });
+
+  // #1160: the Home page opened v1's full-page editor, not v2's.
+  group('the editor from the Home page', () {
+    Finder onHome(Finder f) =>
+        find.descendant(of: find.byType(HostsPage), matching: f);
+    final card = find.byWidgetPredicate(
+      (w) => w is HomeRow && w.title == 'orders',
+    );
+
+    Future<void> tapOnHome(WidgetTester tester, Finder f) async {
+      await Scrollable.ensureVisible(tester.element(onHome(f)), alignment: .5);
+      await _settle(tester);
+      await _tap(tester, onHome(f));
+    }
+
+    Future<void> addFromHome(WidgetTester tester) =>
+        tapOnHome(tester, find.bySemanticsLabel('Add database'));
+
+    Future<void> editFromHome(WidgetTester tester) async {
+      await tapOnHome(
+        tester,
+        find.descendant(
+          of: card,
+          matching: find.byType(TuiMenuButton<VoidCallback>),
+        ),
+      );
+      await _tap(tester, find.text('Edit'));
+    }
+
+    testWidgets("in a window its tile and a card's Edit open the dialog, "
+        'with all the page had', (tester) async {
+      await _open(tester);
+      await addFromHome(tester);
+      expect(inDialog(find.text('Add database')), findsOneWidget);
+      expect(inDialog(find.text('Delete')), findsNothing);
+      await _tap(tester, inDialog(find.text('Cancel')));
+
+      await editFromHome(tester);
+      expect(inDialog(find.text('Edit database')), findsOneWidget);
+      expect(inDialog(find.text('Import URI')), findsOneWidget);
+      expect(inDialog(find.text('SAFETY')), findsOneWidget);
+      expect(inDialog(find.byType(DbAiAccessForm)), findsOneWidget);
+      await _tap(tester, inDialog(find.text('Delete')));
+      await _tap(tester, find.text('Delete').last);
+      expect(await loadDatabases(), isEmpty);
+      expect(find.byType(Dialog), findsNothing);
+      expect(card, findsNothing);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('under the phone width they open the phone page', (
+      tester,
+    ) async {
+      await _open(tester, size: const Size(390, 780), mode: false);
+      await addFromHome(tester);
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.byTooltip('Back'), findsOneWidget);
+      expect(find.text('Add database'), findsOneWidget);
+      await _tap(tester, find.byTooltip('Back'));
+
+      await editFromHome(tester);
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.byTooltip('Back'), findsOneWidget);
+      expect(find.text('Edit database'), findsOneWidget);
+      expect(find.text('Import URI'), findsOneWidget);
+      expect(find.text('SAFETY'), findsOneWidget);
+      expect(find.byType(DbAiAccessForm), findsOneWidget);
+      expect(find.text('Delete'), findsOneWidget);
+    });
   });
 }
