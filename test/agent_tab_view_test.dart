@@ -8801,8 +8801,8 @@ void main() {
       await close(tester, chat);
     }, variant: linux);
 
-    testWidgets('a call Claude Code\'s safety check refused offers no rule '
-        '(#1259)', (tester) async {
+    testWidgets('a call Claude Code\'s safety check refused has nothing to '
+        'press (#1259)', (tester) async {
       _big(tester);
       final (chat, wire) = await _chat();
       await tester.pumpWidget(_view(chat));
@@ -8816,9 +8816,10 @@ void main() {
       );
       await rest(tester);
       expect(find.text('Blocked by a safety check'), findsOneWidget);
-      expect(find.textContaining('A rule does not lift it.'), findsOneWidget);
+      expect(find.textContaining('in a simpler form'), findsOneWidget);
+      expect(find.text('Why?'), findsOneWidget);
+      expect(find.text('Allow once'), findsNothing);
       expect(find.text('Allow always…'), findsNothing);
-      expect(find.text('Allow once'), findsOneWidget);
       await close(tester, chat);
     }, variant: linux);
 

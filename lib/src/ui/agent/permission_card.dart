@@ -15,7 +15,8 @@ import 'allow_scope_menu.dart';
 
 const _unsandboxed = 'Runs outside the sandbox (dangerouslyDisableSandbox)';
 const _safety =
-    'Claude Code\'s own safety check refused this. A rule does not lift it.';
+    'Claude Code\'s own safety check refused this, which allowing does not '
+    'change: the agent can send it again in a simpler form.';
 
 /// Whom Enter answers, for a card's hint: see [TuiAskCard.hint].
 enum EnterFor {
@@ -819,6 +820,9 @@ class _RefusedRowState extends State<RefusedRow> with AskGate<RefusedRow> {
     final tool = visibleLine(run.title);
     final all = [asked.runs, asked.notes].where((s) => s.isNotEmpty).join('\n');
     final retried = widget.retried;
+    // Nothing to press: an Allow does not lift Claude Code's own check.
+    final safety = safetyRefused(run.rawResult ?? run.result ?? '');
+    final offer = retried == null && !safety;
     if (widget.allowedLater) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
@@ -837,7 +841,7 @@ class _RefusedRowState extends State<RefusedRow> with AskGate<RefusedRow> {
           command: all.isEmpty ? tool : '$tool: $all',
           warning: [
             if (asked.unsandboxed) _unsandboxed,
-            if (safetyRefused(run.rawResult ?? run.result ?? '')) _safety,
+            if (safety) _safety,
           ].join('\n'),
           note: retried == null ? told : '',
           answer: retried == null
@@ -854,7 +858,7 @@ class _RefusedRowState extends State<RefusedRow> with AskGate<RefusedRow> {
           onSeen: () => seen = true,
           onRead: () => read = true,
           actions: [
-            if (retried == null)
+            if (offer)
               TuiButton(
                 label: 'Allow once',
                 unready: early,
@@ -865,7 +869,7 @@ class _RefusedRowState extends State<RefusedRow> with AskGate<RefusedRow> {
                 focusNode: allowFocus,
                 onPressed: allow,
               ),
-            if (retried == null && widget.rules.isNotEmpty)
+            if (offer && widget.rules.isNotEmpty)
               Builder(
                 builder: (anchor) => TuiButton(
                   label: 'Allow always…',
