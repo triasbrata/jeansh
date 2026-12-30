@@ -486,10 +486,6 @@ Future<void> _end(WidgetTester tester) async {
 
 Finder _k(String key) => find.byKey(ValueKey(key));
 
-/// Whether the header's button takes no press.
-bool _off(WidgetTester tester, String key) =>
-    tester.widget<TuiIconButton>(_k(key)).onPressed == null;
-
 /// The dock's tab of the processes, and the number on it.
 Finder get _processes => _k('terminal-kind-processes');
 
@@ -2420,8 +2416,15 @@ void main() {
   group('the processes of an agent', () {
     String outcome(WidgetTester tester) =>
         tester.widget<TuiText>(_k('process-outcome')).data;
-    Color dot(WidgetTester tester, String id) =>
-        tester.widget<TuiDot>(_k('process-dot-$id')).color;
+    /// The colour of a process's mark.
+    Color dot(WidgetTester tester, String id) => tester
+        .widget<Icon>(
+          find.descendant(
+            of: _k('process-mark-$id'),
+            matching: find.byType(Icon),
+          ),
+        )
+        .color!;
     Finder inside(String key, String text) =>
         find.descendant(of: _k(key), matching: find.textContaining(text));
 
@@ -2445,7 +2448,7 @@ void main() {
       expect(inside('process-row-bg1', 'npm run dev'), findsOneWidget);
       expect(_k('process-row-fg1'), findsNothing);
       expect(dot(tester, 'bg1'), TermulPalette.paper.green);
-      expect(_off(tester, 'process-close'), isTrue);
+      expect(_k('process-close'), findsNothing);
       // Nothing ends in the row of a command that still runs.
       expect(_k('outcome-b1'), findsNothing);
       expect(inside('process-output', 'ready on :3000'), findsOneWidget);
@@ -2464,7 +2467,7 @@ void main() {
       h.wire.updated('bg1', 'killed');
       await _frames(tester);
       expect(outcome(tester), startsWith('stopped by you'));
-      expect(_off(tester, 'process-stop'), isTrue);
+      expect(_k('process-stop'), findsNothing);
       expect(dot(tester, 'bg1'), TermulPalette.paper.muted);
       expect(inside('outcome-b1', 'stopped by you'), findsOneWidget);
       // It keeps its last output, until its ×.
@@ -2498,7 +2501,9 @@ void main() {
       // The one on show stays to be read; the other has gone by itself.
       expect(_k('process-row-bg2'), findsNothing);
       expect(inside('process-output', 'It printed nothing.'), findsOneWidget);
-      await tester.tap(_k('terminal-add'));
+      // There is nothing to add to processes: a terminal is its own tab.
+      expect(_k('terminal-add'), findsNothing);
+      await tester.tap(_k('terminal-kind-terminal'));
       await _frames(tester);
       expect(_k('process-row-bg1'), findsNothing);
       expect(_processes, findsNothing);
@@ -4198,6 +4203,13 @@ void main() {
       await _frames(tester);
       await details(tester);
       expect(find.text('BACKGROUND'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: _k('details-process-bg1'),
+          matching: find.byIcon(Icons.bolt),
+        ),
+        findsOneWidget,
+      );
       await _pick(tester, _k('details-process-bg1'));
       expect(_k('agent-details').hitTestable(), findsNothing);
       expect(find.textContaining('ready on :3000'), findsOneWidget);

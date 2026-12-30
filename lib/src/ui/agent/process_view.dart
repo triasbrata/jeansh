@@ -44,6 +44,30 @@ Color processDot(TermulPalette p, BgStatus status) => switch (status) {
   _ => p.muted,
 };
 
+/// A state in a word, for a tooltip and a screen reader.
+String processState(BgStatus status) => switch (status) {
+  BgStatus.running => 'Running',
+  BgStatus.completed => 'Done',
+  BgStatus.failed => 'Failed',
+  BgStatus.stopped => 'Stopped',
+  BgStatus.ended => 'Ended',
+};
+
+/// A process's mark wherever it is listed: a bolt in its state's colour,
+/// filled while it runs and outlined once it ended.
+class ProcessMark extends StatelessWidget {
+  const ProcessMark(this.status, {super.key});
+  final BgStatus status;
+
+  @override
+  Widget build(BuildContext context) => Icon(
+    status == BgStatus.running ? Icons.bolt : Icons.bolt_outlined,
+    size: 15,
+    color: processDot(TermulThemeData.of(context).palette, status),
+    semanticLabel: processState(status),
+  );
+}
+
 /// `running · 41s`, ticking while it runs, with [after] behind it.
 class ProcessOutcome extends StatefulWidget {
   const ProcessOutcome(this.process, {super.key, this.after = ''});
@@ -115,6 +139,7 @@ class _ProcessOutputState extends State<ProcessOutput> {
   /// How the last read went: null before the first.
   bool? _readWell;
   late List<String> _lines = widget.processes.cached(widget.process.id);
+  final _scroll = _FollowsEnd();
 
   @override
   void initState() {
@@ -133,6 +158,7 @@ class _ProcessOutputState extends State<ProcessOutput> {
   @override
   void dispose() {
     _poll?.cancel();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -167,45 +193,88 @@ class _ProcessOutputState extends State<ProcessOutput> {
   Widget build(BuildContext context) {
     return CopyOnSelect(
       child: SelectionArea(
-        child: ListView(
+        // From the top, as a terminal does; [_FollowsEnd] keeps the end in
+        // sight once there is more than the view holds.
+        child: SingleChildScrollView(
           key: const ValueKey('process-output'),
-          // Its end is what is read, and stays in view as it grows.
-          reverse: true,
+          controller: _scroll,
           padding: const EdgeInsets.all(10),
-          children: [
-            if (_lines.isEmpty)
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
               TuiText(
-                _readWell == null
-                    ? 'Reading its output…'
-                    : _readWell == false
-                    ? 'Its output could not be read.'
-                    : widget.process.running
-                    ? 'Nothing printed yet. Some commands print only when '
-                          'they end.'
-                    : 'It printed nothing.',
+                '\$ ${widget.process.command}',
+                key: const ValueKey('process-command'),
                 size: 11,
-                tone: TuiTextTone.dim,
-              )
-            else
-              Text(
-                _lines.join('\n'),
-                style: TextStyle(
-                  fontFamily: terminalSettings.value.fontFamily,
-                  fontFamilyFallback: terminalSettings.value.fontFamilyFallback,
-                  fontSize: 12,
-                  color: TermulThemeData.of(context).palette.text,
-                ),
+                tone: TuiTextTone.muted,
               ),
-            const SizedBox(height: 8),
-            TuiText(
-              '\$ ${widget.process.command}',
-              key: const ValueKey('process-command'),
-              size: 11,
-              tone: TuiTextTone.muted,
-            ),
-          ],
+              const SizedBox(height: 8),
+              if (_lines.isEmpty)
+                TuiText(
+                  _readWell == null
+                      ? 'Reading its output…'
+                      : _readWell == false
+                      ? 'Its output could not be read.'
+                      : widget.process.running
+                      ? 'Nothing printed yet. Some commands print only when '
+                            'they end.'
+                      : 'It printed nothing.',
+                  size: 11,
+                  tone: TuiTextTone.dim,
+                )
+              else
+                Text(
+                  _lines.join('\n'),
+                  style: TextStyle(
+                    fontFamily: terminalSettings.value.fontFamily,
+                    fontFamilyFallback:
+                        terminalSettings.value.fontFamilyFallback,
+                    fontSize: 12,
+                    color: TermulThemeData.of(context).palette.text,
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
+  }
+}
+
+/// A view that is at its end stays there as its content or its height
+/// changes; one scrolled up stays where it is. Content shorter than the view
+/// is at its end already, so it starts at the top.
+class _FollowsEnd extends ScrollController {
+  @override
+  ScrollPosition createScrollPosition(
+    ScrollPhysics physics,
+    ScrollContext context,
+    ScrollPosition? oldPosition,
+  ) => _EndPosition(
+    physics: physics,
+    context: context,
+    oldPosition: oldPosition,
+  );
+}
+
+class _EndPosition extends ScrollPositionWithSingleContext {
+  _EndPosition({
+    required super.physics,
+    required super.context,
+    super.oldPosition,
+  });
+
+  @override
+  bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
+    // Told before the new sizes are taken: was the view at its end?
+    final atEnd = !hasContentDimensions || pixels >= this.maxScrollExtent - .5;
+    final settled = super.applyContentDimensions(
+      minScrollExtent,
+      maxScrollExtent,
+    );
+    if (!atEnd || pixels == maxScrollExtent) return settled;
+    // Moved while the view is laid out, so no frame shows the old place.
+    correctPixels(maxScrollExtent);
+    return false;
   }
 }
