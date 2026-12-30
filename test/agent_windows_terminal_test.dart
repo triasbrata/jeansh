@@ -263,8 +263,8 @@ void main() {
         await tester.pump(const Duration(milliseconds: 60));
       }
       expect(opened.last, r'jeansh-shell gitbash C:\proj');
-      expect(find.byKey(const ValueKey('terminal-tab-2')), findsOneWidget);
-      await tester.longPress(find.byKey(const ValueKey('terminal-tab-2')));
+      expect(find.byKey(const ValueKey('terminal-row-2')), findsOneWidget);
+      await tester.longPress(find.byKey(const ValueKey('terminal-row-2')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Close…'));
       await tester.pumpAndSettle();
@@ -274,7 +274,7 @@ void main() {
       );
       await tester.tap(find.bySemanticsLabel('Close'));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('terminal-tab-2')), findsNothing);
+      expect(find.byKey(const ValueKey('terminal-row-2')), findsNothing);
       await tester.pumpWidget(const SizedBox());
     });
   });

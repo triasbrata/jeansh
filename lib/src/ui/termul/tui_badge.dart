@@ -120,15 +120,19 @@ class TuiCountBadge extends StatelessWidget {
               ? const BorderRadius.all(Radius.circular(9))
               : null,
         ),
-        alignment: Alignment.center,
-        child: Text(
-          text,
-          style: TextStyle(
-            fontFamily: TermulFonts.ui,
-            fontSize: 10,
-            fontWeight: FontWeight.w500,
-            color: p.isLight ? p.panel : p.bg,
-            height: 1.2,
+        // As tall as its number in a taller row, not as tall as the row.
+        child: Center(
+          widthFactor: 1,
+          heightFactor: 1,
+          child: Text(
+            text,
+            style: TextStyle(
+              fontFamily: TermulFonts.ui,
+              fontSize: 10,
+              fontWeight: FontWeight.w500,
+              color: p.isLight ? p.panel : p.bg,
+              height: 1.2,
+            ),
           ),
         ),
       ),
