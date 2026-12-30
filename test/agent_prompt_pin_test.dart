@@ -58,7 +58,10 @@ class _Wire {
       'content': [
         {
           'type': 'text',
-          'text': [name, for (var i = 0; i < lines; i++) 'line $i'].join('\n\n'),
+          'text': [
+            name,
+            for (var i = 0; i < lines; i++) 'line $i',
+          ].join('\n\n'),
         },
       ],
     },
@@ -80,7 +83,7 @@ Future<(AgentChat, _Wire)> _chat() async {
   return (chat, wire);
 }
 
-Widget _view(AgentChat chat) {
+Widget _view(AgentChat chat, {String? reveal}) {
   final session = SessionManager().create(_host);
   const tab = AgentTab(id: 'p-main', name: 'main');
   const project = AgentProject(
@@ -99,6 +102,7 @@ Widget _view(AgentChat chat) {
           project: project,
           tab: tab,
           chat: chat,
+          revealUuid: reveal,
         ),
       ),
     ),
@@ -141,8 +145,9 @@ Future<(AgentChat, _Wire)> _three(
   return (chat, wire);
 }
 
-ScrollController _scroll(WidgetTester tester) =>
-    tester.widget<CustomScrollView>(find.byType(AnchoredScrollView)).controller!;
+ScrollController _scroll(WidgetTester tester) => tester
+    .widget<CustomScrollView>(find.byType(AnchoredScrollView))
+    .controller!;
 
 double _listTop(WidgetTester tester) =>
     tester.getTopLeft(find.byType(AnchoredScrollView)).dy;
@@ -158,8 +163,7 @@ Finder _row(String text) => find
     .ancestor(
       of: _inList(text),
       matching: find.byWidgetPredicate(
-        (w) =>
-            w is Container && w.padding == const EdgeInsets.only(bottom: 10),
+        (w) => w is Container && w.padding == const EdgeInsets.only(bottom: 10),
       ),
     )
     .first;
@@ -237,6 +241,98 @@ Future<void> _alt(WidgetTester tester, LogicalKeyboardKey key) async {
   await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
   await tester.sendKeyEvent(key);
   await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+  await _settle(tester);
+}
+
+/// The row of [entry]: two prompts may say the very same.
+Finder _of(ChatEntry entry) => find.byKey(ObjectKey(entry));
+
+double _topOf(WidgetTester tester, ChatEntry entry) =>
+    tester.getTopLeft(_of(entry)).dy - _listTop(tester);
+
+/// Too long to be drawn as Markdown: shown whole at a tap, and its row is then
+/// kept alive wherever the list goes.
+final _long = 'x' * 9000;
+
+/// A conversation of rows of very different heights, [prompts] in it: what
+/// [say] puts on the wire, seen at its end.
+Future<(AgentChat, _Wire, List<ChatEntry>)> _uneven(
+  WidgetTester tester,
+  void Function(_Wire wire) say,
+) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = const Size(1200, 700);
+  addTearDown(tester.view.reset);
+  final (chat, wire) = await _chat();
+  await tester.pumpWidget(_view(chat));
+  say(wire);
+  await _settle(tester);
+  addTearDown(() async {
+    await tester.pumpWidget(const SizedBox());
+    chat.dispose();
+  });
+  return (
+    chat,
+    wire,
+    [
+      for (final e in chat.drawn)
+        if (promptOf(e) != null) e,
+    ],
+  );
+}
+
+void _answers(_Wire wire, String name, int count, {int lines = 0}) {
+  for (var i = 0; i < count; i++) {
+    wire.answer('$name $i', lines: lines);
+  }
+}
+
+/// A long answer above two prompts sent one right after the other, and a turn
+/// of short rows after them.
+void Function(_Wire) _twins(String first, String second) => (wire) {
+  wire.say('first prompt');
+  wire.answer(_long, lines: 0);
+  _answers(wire, 'before', 40);
+  wire.say(first);
+  wire.say(second);
+  _answers(wire, 'after', 10);
+  wire.answer('tall', lines: 60);
+  _answers(wire, 'later', 50);
+};
+
+/// Shows the long message whole and goes back to the end: its row, [entry],
+/// is now kept alive off the list.
+Future<void> _keepAlive(WidgetTester tester, ChatEntry entry) async {
+  await _toTop(tester);
+  await _settle(tester);
+  final button = find.byKey(const ValueKey('show-all'));
+  final scroll = _scroll(tester);
+  while (button.evaluate().isEmpty &&
+      scroll.offset < scroll.position.maxScrollExtent) {
+    scroll.jumpTo(
+      (scroll.offset + 300).clamp(
+        scroll.position.minScrollExtent,
+        scroll.position.maxScrollExtent,
+      ),
+    );
+    await tester.pump();
+  }
+  await Scrollable.ensureVisible(tester.element(button), alignment: .5);
+  await _settle(tester);
+  await tester.tap(button);
+  await _settle(tester);
+  await tester.tap(find.byKey(const ValueKey('jump-latest')));
+  await _settle(tester);
+  expect(find.byKey(ObjectKey(entry)), findsNothing, reason: 'off the view');
+  expect(
+    find.byKey(ObjectKey(entry), skipOffstage: false),
+    findsOneWidget,
+    reason: 'and still built',
+  );
+}
+
+Future<void> _walked(WidgetTester tester) async {
+  await _settle(tester);
   await _settle(tester);
 }
 
@@ -508,5 +604,132 @@ void main() {
     }
     await _press(tester, 'Previous prompt');
     expect(_rowTop(tester, 'second prompt'), moreOrLessEquals(0, epsilon: 1));
+  });
+
+  for (final (what, second) in [
+    ('the very same text', 'check the log'),
+    ('nearly the same text', 'check the logs'),
+  ]) {
+    testWidgets('↑ and ↓ stop at each of two prompts with $what, past a row '
+        'kept alive above them', (tester) async {
+      final (chat, _, prompts) = await _uneven(
+        tester,
+        _twins('check the log', second),
+      );
+      final [first, one, two] = prompts;
+      await _keepAlive(tester, chat.drawn[1]);
+      expect(_pinned(tester), second);
+
+      // The one before the pinned one: far up.
+      await _press(tester, 'Previous prompt');
+      await _walked(tester);
+      expect(_topOf(tester, one), moreOrLessEquals(0, epsilon: 1));
+      await _press(tester, 'Previous prompt');
+      await _walked(tester);
+      expect(_topOf(tester, first), moreOrLessEquals(0, epsilon: 1));
+      await _press(tester, 'Next prompt');
+      await _walked(tester);
+      expect(_topOf(tester, one), moreOrLessEquals(0, epsilon: 1));
+      await _press(tester, 'Next prompt');
+      await _walked(tester);
+      expect(_topOf(tester, two), moreOrLessEquals(0, epsilon: 1));
+    });
+  }
+
+  testWidgets('a prompt kept alive far up is gone to, by ↑ and by a search '
+      'match', (tester) async {
+    final (chat, _, prompts) = await _uneven(tester, (wire) {
+      wire.say('first prompt');
+      _answers(wire, 'before', 30);
+      wire.say(_long);
+      _answers(wire, 'after', 60);
+    });
+    final long = prompts.last;
+    await _keepAlive(tester, long);
+
+    await tester.tap(_arrow('Previous prompt'));
+    await _walked(tester);
+    // It is the one pinned: ↑ is the one before, ⌥↓ comes back to it.
+    expect(_topOf(tester, prompts.first), moreOrLessEquals(0, epsilon: 1));
+    await _alt(tester, LogicalKeyboardKey.arrowDown);
+    await _walked(tester);
+    expect(_topOf(tester, long), moreOrLessEquals(0, epsilon: 1));
+
+    await tester.tap(find.byKey(const ValueKey('jump-latest')));
+    await _walked(tester);
+    expect(_of(long), findsNothing);
+    await tester.pumpWidget(_view(chat, reveal: chat.idOf(long)));
+    await _walked(tester);
+    // It is brought into view; taller than the view, it may start above it.
+    expect(_of(long), findsOneWidget);
+  });
+
+  testWidgets('a search match is found past a row kept alive above it', (
+    tester,
+  ) async {
+    final (chat, _, prompts) = await _uneven(
+      tester,
+      _twins('check the log', 'check the log'),
+    );
+    await _keepAlive(tester, chat.drawn[1]);
+    await tester.pumpWidget(_view(chat, reveal: chat.idOf(prompts[1])));
+    await _walked(tester);
+    expect(_of(prompts[1]), findsOneWidget);
+    expect(_topOf(tester, prompts[1]), inInclusiveRange(0, 300));
+  });
+
+  testWidgets('↓ walks the right way when the rows above are much taller than '
+      'those on the way', (tester) async {
+    final (_, _, prompts) = await _uneven(tester, (wire) {
+      wire.say('first prompt');
+      _answers(wire, 'tall', 2, lines: 60);
+      _answers(wire, 'short', 60);
+      wire.say('second prompt');
+      _answers(wire, 'after', 60);
+      wire.say('third prompt');
+      _answers(wire, 'last', 30);
+    });
+    await _toTop(tester);
+    await _settle(tester);
+    await _put(tester, 'first prompt', -5);
+    await _press(tester, 'Next prompt');
+    await _walked(tester);
+    expect(_topOf(tester, prompts[1]), moreOrLessEquals(0, epsilon: 1));
+  });
+
+  testWidgets('rows arriving while it walks do not stop it', (tester) async {
+    final (chat, wire, prompts) = await _uneven(
+      tester,
+      _twins('check the log', 'check the log'),
+    );
+    await _keepAlive(tester, chat.drawn[1]);
+    await tester.tap(_arrow('Previous prompt'));
+    for (var i = 0; i < 6; i++) {
+      wire.answer('arriving $i', lines: i.isEven ? 0 : 20);
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await _walked(tester);
+    expect(_topOf(tester, prompts[1]), moreOrLessEquals(0, epsilon: 1));
+  });
+
+  testWidgets('the place inside a tall message is kept with a row kept alive '
+      'far above it', (tester) async {
+    final (chat, _, _) = await _uneven(tester, (wire) {
+      wire.say('first prompt');
+      wire.answer(_long, lines: 0);
+      _answers(wire, 'before', 40);
+      wire.answer('tall', lines: 80);
+      _answers(wire, 'later', 30);
+    });
+    await _keepAlive(tester, chat.drawn[1]);
+    final tall = chat.drawn[42];
+    await _put(tester, 'tall', -600);
+    expect(_topOf(tester, tall), moreOrLessEquals(-600, epsilon: 2));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
+
+    await tester.pumpWidget(_view(chat));
+    await _walked(tester);
+    expect(_topOf(tester, tall), moreOrLessEquals(-600, epsilon: 2));
   });
 }
