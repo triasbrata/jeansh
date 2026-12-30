@@ -708,7 +708,11 @@ void main() {
 
       expect(
         await at('[a](https://x.dev/a) z\nend', ' z', hides: true),
-        moreOrLessEquals(await at('a z\nend', ' z', hides: false)),
+        // Half a letter's spacing is Skia's, at the run's end.
+        moreOrLessEquals(
+          await at('a z\nend', ' z', hides: false),
+          epsilon: 1.5,
+        ),
       );
     },
   );
