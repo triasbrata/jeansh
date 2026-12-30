@@ -3349,9 +3349,11 @@ class SessionManager extends ChangeNotifier {
     } else {
       own.chain = tab.chain;
     }
-    if (show) select(null, agent: own);
-    // Selecting the tab already showing tells no one what it shows now.
-    notifyListeners();
+    if (show) {
+      select(null, agent: own);
+    } else {
+      notifyListeners();
+    }
   }
 
   /// Hands an edited profile to every session open on its host, so their
