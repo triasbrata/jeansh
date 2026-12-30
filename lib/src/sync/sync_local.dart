@@ -329,7 +329,14 @@ final Map<String, _Check> _settings = {
 
 /// The fields of the item [id] of [kind] that are acceptable, from [raw], or
 /// null when the item is not: the one gate for what is sent and what arrives.
-SyncValues? checkItem(SyncKind kind, String id, SyncValues raw) {
+/// [localFiles] is for what stays on this Mac, Import from Jeansh: sync never
+/// sets it.
+SyncValues? checkItem(
+  SyncKind kind,
+  String id,
+  SyncValues raw, {
+  bool localFiles = false,
+}) {
   switch (kind) {
     case SyncKind.machines:
       return _isId(id)
@@ -357,7 +364,9 @@ SyncValues? checkItem(SyncKind kind, String id, SyncValues raw) {
           'address',
           'port',
         ]);
-        return db == null || _localFile(db['kind'], db['hostId']) ? null : db;
+        return db == null || !localFiles && _localFile(db['kind'], db['hostId'])
+            ? null
+            : db;
       }
       final parts = _queryId(id);
       if (parts == null) return null;
@@ -420,16 +429,20 @@ bool untouched(SyncKind kind, String id, SyncValues values) =>
     id == defaultProfileId &&
     canonical(values) == canonical(_profileFields(Profile.personal));
 
-/// What [kind] holds here, item id to fields. A null is an item that is here
-/// and is not synced: it is neither sent, nor taken as deleted, nor written
-/// over. Throws when a stored list cannot be read, so that an unreadable one
-/// is never taken for an emptied one.
-Map<String, SyncValues?> readLocal(SyncKind kind, SyncPrefs prefs) {
+/// What [kind] holds here, item id to fields, checked as [checkItem] does. A
+/// null is an item that is here and is not synced: it is neither sent, nor
+/// taken as deleted, nor written over. Throws when a stored list cannot be
+/// read, so that an unreadable one is never taken for an emptied one.
+Map<String, SyncValues?> readLocal(
+  SyncKind kind,
+  SyncPrefs prefs, {
+  bool localFiles = false,
+}) {
   final out = <String, SyncValues?>{};
   // One field that would be refused holds the whole item back: sending the
   // rest would have the older value written over it here.
   void add(String id, SyncValues fields) {
-    final checked = checkItem(kind, id, fields);
+    final checked = checkItem(kind, id, fields, localFiles: localFiles);
     out[id] = checked?.length == fields.length ? checked : null;
   }
 
@@ -577,6 +590,12 @@ Map<String, SyncValues?> readLocal(SyncKind kind, SyncPrefs prefs) {
   );
 }
 
+/// Where each id is in [list], the first one where two are alike: looked up
+/// once per item, not searched for.
+Map<Object?, int> _placesById(List<dynamic> list) => {
+  for (var i = list.length - 1; i >= 0; i--) (list[i] as Map)['id']: i,
+};
+
 /// A list of records under [key]. A record is rewritten only when a synced
 /// field differs, and keeps every field sync does not carry.
 void _writeRecords(
@@ -596,14 +615,20 @@ void _writeRecords(
   final list = _list(prefs, key);
   var changed = list.any((m) => dead.contains(m['id']));
   list.removeWhere((m) => dead.contains(m['id']));
+  final places = _placesById(list);
   for (final MapEntry(key: id, value: values) in alive.entries) {
-    final at = list.indexWhere((m) => m['id'] == id);
-    final old = at < 0 ? null : list[at];
+    final at = places[id];
+    final old = at == null ? null : list[at];
     final next = build(id, old, values);
     if (old != null && canonical(fields(old)) == canonical(fields(next))) {
       continue;
     }
-    at < 0 ? list.add(next) : list[at] = next;
+    if (at == null) {
+      places[id] = list.length;
+      list.add(next);
+    } else {
+      list[at] = next;
+    }
     changed = true;
   }
   if (changed) put(key, list);
@@ -661,14 +686,21 @@ void _writeQueries(
     list.removeWhere((f) => (f as Map)['id'] == parts.$2);
     changed |= list.length != before;
   }
+  final placesOf = <String, Map<Object?, int>>{};
   for (final MapEntry(key: id, value: values) in alive.entries) {
     final parts = id.startsWith(prefix) ? _queryId(id) : null;
     if (parts == null) continue;
     final list = listOf(parts.$1);
-    final at = list.indexWhere((f) => (f as Map)['id'] == parts.$2);
+    final places = placesOf.putIfAbsent(parts.$1, () => _placesById(list));
+    final at = places[parts.$2];
     final next = <String, dynamic>{'at': '', ...values, 'id': parts.$2};
-    if (at >= 0 && canonical(list[at]) == canonical(next)) continue;
-    at < 0 ? list.add(next) : list[at] = next;
+    if (at != null && canonical(list[at]) == canonical(next)) continue;
+    if (at == null) {
+      places[parts.$2] = list.length;
+      list.add(next);
+    } else {
+      list[at] = next;
+    }
     changed = true;
   }
   if (changed) put(key, all);

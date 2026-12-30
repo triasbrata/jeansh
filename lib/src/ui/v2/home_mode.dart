@@ -21,6 +21,7 @@ import '../termul/tui_chrome.dart';
 import '../termul/tui_dialog.dart';
 import '../termul/tui_menu.dart';
 import '../termul/tui_on_colour.dart';
+import '../termul/tui_row_close.dart';
 import '../toast.dart';
 import 'database_body.dart';
 import 'followed_shell.dart';
@@ -288,12 +289,7 @@ class HomeMode extends StatelessWidget {
             _held(
               context,
               tab,
-              list!.tabRow(
-                tab,
-                said: said(tab),
-                trailing: list.actions(tab),
-                colour: colourFor(id),
-              ),
+              list!.tabRow(tab, said: said(tab), colour: colourFor(id)),
             )
         else if (others.isNotEmpty)
           list!.rows(others, said: said, colour: colourFor(id)),
@@ -395,8 +391,10 @@ class HomeMode extends StatelessWidget {
   Widget _held(BuildContext context, ShellTab tab, Widget row) {
     final phone = !isDesktop && ShellScope.phone(context);
     void open(Offset at) {
-      final menu = _tabMenu(context, tab);
+      var menu = _tabMenu(context, tab);
       if (!phone) {
+        // A desktop's row shows its ✕ only when pointed at.
+        if (isDesktop) menu = SidebarTabs.withClose(tabs, tab, menu);
         unawaited(showActionsAt(context, at, tabMenuEntries(menu)));
         return;
       }
@@ -756,14 +754,12 @@ class HomeMode extends StatelessWidget {
     );
     // The ✕ closes the agent, open as a tab or not: the tab's own would close
     // the view alone and leave the row.
-    final close = SidebarAction(
-      icon: Icons.close,
+    final close = SidebarAction.close(
       tooltip: 'Close ${tab.name}',
       logName: 'Close agent',
       onPressed: shut,
       singleClick: true,
     );
-    final actions = held == null ? close : list!.actions(held, close: close);
     final showing = sessions.activeAgent;
     return GestureDetector(
       onSecondaryTapUp: (d) => menu(d.globalPosition),
@@ -776,9 +772,8 @@ class HomeMode extends StatelessWidget {
             showing?.hostId == host.id &&
             showing?.workspaceId == ws.id &&
             showing?.agentTabId == tab.id,
-        // A finger cannot point at a row, so its ✕ stays.
-        hoverActions: isDesktop ? actions : null,
-        trailing: isDesktop ? null : actions,
+        trailing: held == null ? null : list!.reconnect(held),
+        close: close,
         subtitle: SidebarStatus(
           every ? '${status.label} · ${project.name}' : status.label,
           dot: colour,
@@ -853,8 +848,7 @@ class HomeMode extends StatelessWidget {
     final shown = attached.firstOrNull;
     // The ✕ ends the terminal, open as a tab or not: the tab's own would
     // close the tab alone and leave the row.
-    final close = SidebarAction(
-      icon: Icons.close,
+    final close = SidebarAction.close(
       tooltip: 'Close ${terminal.label}',
       logName: 'Close terminal',
       onPressed: () =>
@@ -862,7 +856,6 @@ class HomeMode extends StatelessWidget {
       // An agent closed above it brings this ✕ under the pointer.
       singleClick: true,
     );
-    final actions = held == null ? close : list!.actions(held, close: close);
     void menu(Offset at) =>
         _terminalMenu(context, at, project, terminal, attached);
     // Listed here, it is in no panel: a tab of its own.
@@ -896,8 +889,8 @@ class HomeMode extends StatelessWidget {
         logName: 'Terminal',
         touch: phone,
         selected: attached.any((tab) => tab.active),
-        hoverActions: isDesktop ? actions : null,
-        trailing: isDesktop ? null : actions,
+        trailing: held == null ? null : list!.reconnect(held),
+        close: close,
         onTap: open,
       ),
     );
@@ -1445,7 +1438,8 @@ class SidebarStatus extends StatelessWidget {
           child: Text(
             text,
             maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+            softWrap: false,
+            overflow: TuiFadeOut.overflowOf(context),
             // The full ink on the picked row, whose wash the muted one does
             // not read on.
             style: Theme.of(context).textTheme.bodySmall!.copyWith(
@@ -1631,10 +1625,10 @@ class _ShellRowState extends State<_ShellRow> {
         final said? => SidebarStatus(said),
         null => null,
       },
-      trailing:
-          widget.open?.actions(tab) ??
-          SidebarAction(
-            icon: Icons.close,
+      trailing: widget.open?.reconnect(tab),
+      close:
+          widget.open?.close(tab) ??
+          SidebarAction.close(
             tooltip: 'Close ${tab.label}',
             logName: 'Close tab',
             onPressed: widget.onClose,

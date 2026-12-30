@@ -132,8 +132,7 @@ Future<void> _launch(WidgetTester tester) async {
   await app.main();
   await _until(
     tester,
-    () =>
-        firstRunShown || shellShown,
+    () => firstRunShown || shellShown,
     'Home, or the first-run screens',
   );
   await passFirstRun(tester);
@@ -521,11 +520,7 @@ Future<void> _settings(WidgetTester tester, String section) async {
   // Settings is on Home, which the Home chip shows.
   if (!shellShown) {
     await tester.tap(find.byTooltip('Home').first);
-    await _until(
-      tester,
-      () => shellShown,
-      'Home',
-    );
+    await _until(tester, () => shellShown, 'Home');
   }
   await tapSidebarGear(tester);
   await _until(
@@ -538,8 +533,17 @@ Future<void> _settings(WidgetTester tester, String section) async {
 
 Future<void> _backHome(WidgetTester tester) async {
   // A Settings tab has no Back of its own: its ✕ closes it.
+  // Listed in the sidebar alone, its row shows the ✕ once pointed at.
+  final row = find.byWidgetPredicate(
+    (w) => w is SidebarRow && w.label == 'Settings' && w.close != null,
+  );
   final close = find.byTooltip('Close Settings');
   final material = find.byTooltip('Back');
+  if (close.evaluate().isEmpty && row.evaluate().isNotEmpty) {
+    await tapRowClose(tester, row);
+    await tester.pump(const Duration(milliseconds: 600));
+    return;
+  }
   await tester.tap(
     close.evaluate().isNotEmpty
         ? close.last
@@ -562,18 +566,10 @@ Future<void> _choose(WidgetTester tester, String layout) async {
 }
 
 /// The sidebar's rows that are tabs, top to bottom: each has a ✕.
-List<Rect> _rows(WidgetTester tester) {
-  final rows = find.ancestor(
-    of: find.byWidgetPredicate(
-      (w) => w is Tooltip && (w.message ?? '').startsWith('Close '),
-    ),
-    matching: find.byType(SidebarRow),
-  );
-  return [
-    for (final row in rows.evaluate())
-      tester.getRect(find.byWidget(row.widget)),
-  ]..sort((a, b) => a.top.compareTo(b.top));
-}
+List<Rect> _rows(WidgetTester tester) => [
+  for (final row in sidebarTabRows.evaluate())
+    tester.getRect(find.byWidget(row.widget)),
+]..sort((a, b) => a.top.compareTo(b.top));
 
 /// The sidebar lists the [count] tabs and the strip none.
 Future<void> _inSidebar(WidgetTester tester, int count) => _until(

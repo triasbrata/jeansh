@@ -3739,8 +3739,6 @@ Widget _block(
         icon: const Icon(Icons.content_copy, size: 18),
         color: Theme.of(context).colorScheme.onSurfaceVariant,
         visualDensity: VisualDensity.compact,
-        padding: EdgeInsets.zero,
-        constraints: const BoxConstraints.tightFor(width: 32, height: 32),
       ),
     ],
   ),

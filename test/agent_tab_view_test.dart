@@ -24,6 +24,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/ui/anchored_scroll_view.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
+import 'package:sshbox/src/agent/agent_permission_rules.dart';
 import 'package:sshbox/src/agent/agent_cli.dart' show AgentCliException;
 import 'package:sshbox/src/agent/agent_program.dart' show agentProgramToken;
 import 'package:sshbox/src/agent/message_time.dart';
@@ -49,6 +50,7 @@ import 'package:sshbox/src/session/terminal_session.dart' show CommandChannel;
 import 'package:sshbox/src/ui/slash_command_menu.dart' show slashIcon;
 import 'package:sshbox/src/ui/chat_ask_card.dart' show ChatAskCard;
 import 'package:sshbox/src/ui/tui.dart';
+import 'package:sshbox/src/ui/title_bar.dart';
 import 'package:sshbox/src/db/ai/ade_databases.dart';
 import 'package:sshbox/src/db/ai/db_bridge.dart';
 import 'package:sshbox/src/db/ai/db_result.dart' show DbAskState;
@@ -4164,6 +4166,377 @@ void main() {
       expect(text(tester), 'first prompt');
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
+    });
+  });
+
+  group('the prompt history card', () {
+    void said(_Wire w, String text) => w.logged('user', {
+      'by': 'mac',
+      'message': {
+        'type': 'user',
+        'message': {'role': 'user', 'content': text},
+      },
+    });
+
+    final card = find.byKey(const ValueKey('history-list'));
+    Finder row(int i) => find.byKey(ValueKey('history-$i'));
+    final title = find.text('PROMPT HISTORY');
+    final below = find.byKey(const ValueKey('pick-card-fade-bottom'));
+    final above = find.byKey(const ValueKey('pick-card-fade-top'));
+
+    Rect box(WidgetTester tester) => tester.getRect(
+      find
+          .ancestor(
+            of: find.byType(EditableText).first,
+            matching: find.byWidgetPredicate(
+              (w) => w is ListenableBuilder && w.key is GlobalKey,
+            ),
+          )
+          .first,
+    );
+
+    Future<(AgentChat, _Wire)> open(
+      WidgetTester tester, {
+      required List<String> prompts,
+      Size size = const Size(420, 900),
+      double status = 0,
+      double keyboard = 0,
+      List<String>? earlier,
+      bool show = true,
+    }) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      tester.view.padding = FakeViewPadding(top: status);
+      tester.view.viewPadding = FakeViewPadding(top: status);
+      tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+      addTearDown(tester.view.reset);
+      final (chat, wire) = await _chat(
+        prompts: earlier == null ? null : (_, _) async => earlier,
+      );
+      await tester.pumpWidget(_view(chat));
+      for (final p in prompts) {
+        said(wire, p);
+      }
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(find.byType(EditableText).first);
+      await tester.pump();
+      if (show) {
+        await tester.tap(find.byKey(const ValueKey('history-button')));
+        await tester.pumpAndSettle();
+      }
+      return (chat, wire);
+    }
+
+    Future<void> done(WidgetTester tester, AgentChat chat) async {
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    }
+
+    List<String> many(int n) => [for (var i = 1; i <= n; i++) 'prompt $i'];
+
+    /// Rows that are whole inside the card.
+    int whole(WidgetTester tester) {
+      final r = tester.getRect(card).inflate(.5);
+      var n = 0;
+      for (var i = 0; i < 30 && row(i).evaluate().isNotEmpty; i++) {
+        final one = tester.getRect(row(i));
+        if (r.contains(one.topLeft) && r.contains(one.bottomRight)) n++;
+      }
+      return n;
+    }
+
+    testWidgets('one prompt is a short card over the box, in its width', (
+      tester,
+    ) async {
+      final (chat, _) = await open(tester, prompts: many(1));
+      final r = tester.getRect(card);
+      final field = box(tester);
+      expect(r.left, moreOrLessEquals(field.left, epsilon: .5));
+      expect(r.right, moreOrLessEquals(field.right, epsilon: .5));
+      expect(r.bottom, moreOrLessEquals(field.top - 8, epsilon: .5));
+      expect(r.height, lessThan(120));
+      expect(above, findsNothing);
+      expect(below, findsNothing);
+      // The page is dimmed, but only lightly.
+      final dim = tester
+          .widgetList<ModalBarrier>(find.byType(ModalBarrier))
+          .last
+          .color!;
+      expect(dim.a, greaterThan(0));
+      expect(dim.a, lessThan(.4));
+      await done(tester, chat);
+    });
+
+    testWidgets('thirty prompts take 60 % of the window and scroll under the '
+        'title, the edge with more beyond it fading', (tester) async {
+      final (chat, _) = await open(tester, prompts: many(30));
+      final r = tester.getRect(card);
+      expect(r.height, moreOrLessEquals(540, epsilon: .5));
+      final head = tester.getTopLeft(title);
+      expect(above, findsNothing);
+      expect(below, findsOneWidget);
+      await tester.drag(row(3), const Offset(0, -3000));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(title), head, reason: 'the title stays');
+      expect(tester.getRect(card), r);
+      expect(above, findsOneWidget);
+      expect(below, findsNothing);
+      expect(tester.getRect(row(29)).bottom, lessThanOrEqualTo(r.bottom + .5));
+      await done(tester, chat);
+    });
+
+    testWidgets('a short window gives three rows, and the card stays under '
+        'the status bar', (tester) async {
+      for (final height in const [420.0, 300.0]) {
+        final (chat, _) = await open(
+          tester,
+          prompts: many(30),
+          size: Size(420, height),
+          status: 40,
+        );
+        final r = tester.getRect(card);
+        expect(r.top, greaterThanOrEqualTo(48 - .5), reason: '$height');
+        expect(r.bottom, lessThanOrEqualTo(height), reason: '$height');
+        expect(whole(tester), greaterThanOrEqualTo(3), reason: '$height');
+        await done(tester, chat);
+      }
+    });
+
+    testWidgets('with the keyboard up it takes 60 % of what is left, three '
+        'rows at least, and the keyboard stays', (tester) async {
+      for (final (keyboard, height) in const [(300.0, 360.0), (500.0, null)]) {
+        final (chat, _) = await open(
+          tester,
+          prompts: many(30),
+          size: const Size(420, 900),
+          status: 40,
+          keyboard: keyboard,
+        );
+        final r = tester.getRect(card);
+        if (height != null) {
+          expect(r.height, moreOrLessEquals(height, epsilon: .5));
+        }
+        expect(whole(tester), greaterThanOrEqualTo(3), reason: '$keyboard');
+        expect(r.top, greaterThanOrEqualTo(48 - .5));
+        expect(r.bottom, lessThanOrEqualTo(900 - keyboard));
+        final field = tester.widget<EditableText>(
+          find.byType(EditableText).first,
+        );
+        expect(field.focusNode.hasFocus, isTrue, reason: 'the keyboard');
+
+        // The keyboard going away leaves the card over the box.
+        tester.view.viewInsets = FakeViewPadding.zero;
+        await tester.pumpAndSettle();
+        expect(
+          tester.getRect(card).bottom,
+          moreOrLessEquals(box(tester).top - 8, epsilon: .5),
+        );
+        await done(tester, chat);
+      }
+    });
+
+    testWidgets(
+      'it never covers the title bar',
+      (tester) async {
+        addTearDown(() => titleBar.value = (inset: 0, height: 0));
+        for (final bar in const [28.0, 52.0]) {
+          titleBar.value = (inset: 78, height: bar);
+          final (chat, _) = await open(
+            tester,
+            prompts: many(30),
+            size: const Size(420, 320),
+          );
+          expect(
+            tester.getRect(card).top,
+            greaterThanOrEqualTo(math.max(windowButtonsHeight, bar)),
+          );
+          await done(tester, chat);
+        }
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.macOS,
+        TargetPlatform.linux,
+      }),
+    );
+
+    testWidgets(
+      '↑ ↓ pick a row and keep it in sight, Enter takes it, Esc keeps the '
+      'draft',
+      (tester) async {
+        final (chat, _) = await open(
+          tester,
+          prompts: many(30),
+          size: const Size(420, 700),
+          show: false,
+        );
+        tester.testTextInput.updateEditingValue(
+          const TextEditingValue(
+            text: 'half written',
+            selection: TextSelection.collapsed(offset: 12),
+          ),
+        );
+        await tester.pump();
+        String text() => tester
+            .widget<EditableText>(find.byType(EditableText).first)
+            .controller
+            .text;
+        Future<void> show() async {
+          await tester.tap(find.byKey(const ValueKey('history-button')));
+          await tester.pumpAndSettle();
+        }
+
+        Future<void> key(LogicalKeyboardKey k, [int times = 1]) async {
+          for (var i = 0; i < times; i++) {
+            await tester.sendKeyEvent(k);
+            await tester.pumpAndSettle();
+          }
+        }
+
+        await show();
+        await key(LogicalKeyboardKey.escape);
+        expect(card, findsNothing);
+        expect(text(), 'half written');
+
+        await show();
+        await tester.tapAt(const Offset(5, 5));
+        await tester.pumpAndSettle();
+        expect(card, findsNothing);
+        expect(text(), 'half written');
+
+        await show();
+        // The draft row, then 30 … 1: twenty down is history-19.
+        await key(LogicalKeyboardKey.arrowDown, 20);
+        final r = tester.getRect(card).inflate(.5);
+        expect(r.contains(tester.getRect(row(19)).bottomRight), isTrue);
+        expect(r.contains(tester.getRect(row(19)).topLeft), isTrue);
+        await key(LogicalKeyboardKey.arrowUp, 17);
+        expect(r.contains(tester.getRect(row(2)).topLeft), isTrue);
+        // Round the top to the last row.
+        await key(LogicalKeyboardKey.arrowUp, 4);
+        expect(r.contains(tester.getRect(row(29)).bottomRight), isTrue);
+        await key(LogicalKeyboardKey.enter);
+        expect(card, findsNothing);
+        expect(text(), 'prompt 1');
+        await done(tester, chat);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+
+    testWidgets('the picked row is rounded, in from both edges, and the '
+        'pointer picks', (tester) async {
+      final (chat, _) = await open(tester, prompts: many(3));
+      final picked = TermulPalette.paper.selection;
+      Finder ink(int i) =>
+          find.descendant(of: row(i), matching: find.byType(InkWell));
+      BoxDecoration ground(int i) =>
+          tester
+                  .widget<DecoratedBox>(
+                    find.descendant(
+                      of: row(i),
+                      matching: find.byType(DecoratedBox),
+                    ),
+                  )
+                  .decoration
+              as BoxDecoration;
+      expect(ground(0).color, picked);
+      expect(ground(0).borderRadius, isNot(BorderRadius.zero));
+      final r = tester.getRect(card);
+      expect(tester.getRect(ink(0)).left, greaterThanOrEqualTo(r.left + 6));
+      expect(tester.getRect(ink(0)).right, lessThanOrEqualTo(r.right - 6));
+      final mouse = await mouseAt(tester, Offset.zero);
+      await mouse.moveTo(tester.getCenter(row(2)));
+      await tester.pump();
+      expect(ground(2).color, picked);
+      expect(ground(0).color, isNull);
+      await done(tester, chat);
+    });
+
+    testWidgets("a button's words are not history, here or in an earlier "
+        'session', (tester) async {
+      final (chat, _) = await open(
+        tester,
+        earlier: [
+          'long ago',
+          retryMessage('SendMessage(a)', AllowScope.once),
+          retryMessage('Bash(x)\n`y`', AllowScope.project),
+        ],
+        prompts: [
+          'mine',
+          retryMessage('Bash(make x)', AllowScope.session),
+          'The user now allows `this` — is what I read somewhere',
+        ],
+        show: false,
+      );
+      String text() => tester
+          .widget<EditableText>(find.byType(EditableText).first)
+          .controller
+          .text;
+      final walked = <String>[];
+      for (var i = 0; i < 5; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.pump();
+        walked.add(text());
+        tester.testTextInput.updateEditingValue(
+          TextEditingValue(
+            text: text(),
+            selection: const TextSelection.collapsed(offset: 0),
+          ),
+        );
+        await tester.pump();
+      }
+      expect(walked.toSet(), {
+        'The user now allows `this` — is what I read somewhere',
+        'mine',
+        'long ago',
+      });
+      await tester.tap(find.byKey(const ValueKey('history-button')));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: card,
+          matching: find.textContaining('please retry it'),
+        ),
+        findsNothing,
+      );
+      expect(row(2), findsOneWidget);
+      expect(row(3), findsNothing);
+      await done(tester, chat);
+    });
+
+    testWidgets('a picture is said as Picture, after the words', (
+      tester,
+    ) async {
+      final (chat, _) = await open(
+        tester,
+        prompts: [
+          '[image1]',
+          '[Image #1] [Image #2]',
+          '[image1] what is this',
+          'compare [image1] with\nthe board',
+          'plain',
+        ],
+      );
+      String said(int i) => tester
+          .widget<Text>(
+            find.descendant(of: row(i), matching: find.byType(Text)),
+          )
+          .data!;
+      expect(said(0), 'plain');
+      expect(said(1), 'compare with\nthe board · Picture');
+      expect(said(2), 'what is this · Picture');
+      expect(said(3), 'Picture');
+      expect(said(4), 'Picture');
+      // What is taken back is what was sent.
+      await tester.tap(row(2));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<EditableText>(find.byType(EditableText).first)
+            .controller
+            .text,
+        '[image1] what is this',
+      );
+      await done(tester, chat);
     });
   });
 

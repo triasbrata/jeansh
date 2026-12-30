@@ -632,10 +632,15 @@ class DbBrowserPageState extends State<DbBrowserPage>
               isDense: true,
               hintText: view.hint,
               prefixIcon: const Icon(Icons.search),
-              suffixIcon: IconButton(
-                tooltip: 'Refresh',
-                onPressed: _loadObjects,
-                icon: const Icon(Icons.refresh),
+              // Its own size, not stretched to the box's height.
+              suffixIcon: Center(
+                widthFactor: 1,
+                heightFactor: 1,
+                child: IconButton(
+                  tooltip: 'Refresh',
+                  onPressed: _loadObjects,
+                  icon: const Icon(Icons.refresh),
+                ),
               ),
             ),
             autocorrect: false,
