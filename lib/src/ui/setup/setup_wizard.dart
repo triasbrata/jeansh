@@ -113,6 +113,7 @@ class _SetupWizardState extends State<SetupWizard> {
   late final _name = TextEditingController(text: _was)
     // All of it selected, so typing a name replaces the one there.
     ..selection = TextSelection(baseOffset: 0, extentOffset: _was.length);
+
   /// A first start begins from what is stored too: an import's, say, where
   /// the setup was left before its end.
   late ProfileLook _lookWas = widget.reopened || profileStore.saved
@@ -178,15 +179,21 @@ class _SetupWizardState extends State<SetupWizard> {
   }
 
   /// After an import, an answer left as it was takes what is stored, so that
-  /// finishing keeps it. A name or colour the person chose stays; tabs and
-  /// theme the import replaced are its.
+  /// finishing keeps it. A name or colour the person chose stays, but what
+  /// Skip setup goes back to is what is stored now; tabs and theme the import
+  /// replaced are its.
   Future<void> _import(BuildContext context) async {
     final keys = await showJeanshImport(context);
     if (keys == null || !mounted) return;
     setState(() {
-      if (_name.text == _was) _name.text = _was = profileStore.active.name;
-      if (identical(_look, _lookWas) && profileStore.saved) {
-        _look = _lookWas = profileStore.active.look;
+      // Told apart before what was there is replaced.
+      final ownName = _name.text != _was;
+      _was = profileStore.active.name;
+      if (!ownName) _name.text = _was;
+      if (profileStore.saved) {
+        final ownLook = !identical(_look, _lookWas);
+        _lookWas = profileStore.active.look;
+        if (!ownLook) _look = _lookWas;
       }
       if (_tabs == _tabsWas || keys.contains('sshbox.tabs.position')) {
         _tabs = _tabsWas = tabLayout.value;
