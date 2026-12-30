@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sshbox/src/agent/agent_chat.dart' show Retried;
 import 'package:sshbox/src/agent/agent_permission_rules.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/ui/agent/permission_card.dart';
@@ -220,6 +221,226 @@ void main() {
       await _show(tester, row(_run(), []));
       expect(find.byType(TuiDeniedRow), findsNothing);
       expect(find.text('Allow once'), findsNothing);
+    });
+  });
+
+  group('a refused call allowed (#1259)', () {
+    const narrow = PermissionRule('Bash', 'go test ./...');
+    final long = List.generate(30, (i) => 'echo $i').join('\n');
+
+    ChatToolRun refused([String command = 'go test ./...']) =>
+        ChatToolRun(id: 'c1', name: 'Bash', input: {'command': command})
+          ..result = 'Auto mode blocked it.'
+          ..failed = true
+          ..denied = true;
+
+    for (final (screen, size) in const [('phone', _phone), ('wide', _wide)]) {
+      for (final label in const ['Allow once', 'Allow always…']) {
+        testWidgets('$screen: $label on a call not read yet says so on the '
+            'card and opens it, and then counts', (tester) async {
+          final picked = <AllowScope>[];
+          await _show(
+            tester,
+            RefusedRow(
+              run: refused(long),
+              rules: const [narrow],
+              onRetry: picked.add,
+            ),
+            size: size,
+          );
+          const words = 'Read the whole call, then press again.';
+          expect(find.text(words), findsNothing);
+          expect(find.text('Show all'), findsOneWidget);
+          await tester.tap(find.text(label));
+          await tester.pumpAndSettle();
+          expect(find.text(words), findsOneWidget);
+          expect(find.text('Show all'), findsNothing);
+          expect(find.text('For this agent'), findsNothing);
+          expect(picked, isEmpty);
+          await tester.ensureVisible(find.text(label));
+          await _menu(tester, find.text(label));
+          expect(find.text(words), findsNothing);
+          if (label == 'Allow once') {
+            expect(picked, [AllowScope.once]);
+          } else {
+            await tester.tap(find.text('For this agent'));
+            await tester.pumpAndSettle();
+            expect(picked, [AllowScope.session]);
+          }
+        });
+      }
+
+      testWidgets('$screen: each pick is answered on the row, which then has '
+          'nothing left to press', (tester) async {
+        for (final (scope, said) in const [
+          (AllowScope.once, 'Allowed once, trying again'),
+          (AllowScope.session, 'Allowed for this agent, trying again'),
+          (AllowScope.project, 'Always allowed in svc, trying again'),
+        ]) {
+          Retried? retried;
+          await _show(
+            tester,
+            StatefulBuilder(
+              builder: (_, setState) => RefusedRow(
+                run: refused(),
+                project: 'svc',
+                rules: const [narrow],
+                auto: true,
+                retried: retried,
+                onRetry: (s) => setState(() => retried = Retried(s)),
+              ),
+            ),
+            size: size,
+          );
+          if (scope == AllowScope.once) {
+            await tester.tap(find.text('Allow once'));
+          } else {
+            await _menu(tester, find.text('Allow always…'));
+            await tester.tap(find.text(scope.label));
+          }
+          await tester.pumpAndSettle();
+          expect(find.text(said), findsOneWidget);
+          expect(find.text('Allow once'), findsNothing);
+          expect(find.text('Allow always…'), findsNothing);
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox());
+        }
+      });
+    }
+
+    testWidgets('Auto mode: a rule it drops is not promised as always', (
+      tester,
+    ) async {
+      const wide = PermissionRule('Bash', 'python3 -c:*');
+      Future<void> row(PermissionRule rule, AllowScope scope, bool auto) =>
+          _show(
+            tester,
+            RefusedRow(
+              run: refused(),
+              project: 'svc',
+              rules: [rule],
+              auto: auto,
+              retried: Retried(scope),
+              onRetry: (_) {},
+            ),
+          );
+      const checked =
+          'Allowed, trying again. Auto mode still checks this kind of call '
+          'and may block it again.';
+      for (final scope in const [AllowScope.session, AllowScope.project]) {
+        await row(wide, scope, true);
+        expect(find.text(checked), findsOneWidget);
+      }
+      await row(wide, AllowScope.project, false);
+      expect(find.text('Always allowed in svc, trying again'), findsOneWidget);
+      await row(wide, AllowScope.once, true);
+      expect(find.text('Allowed once, trying again'), findsOneWidget);
+    });
+
+    test('the rules Auto mode drops, as Claude Code 2.1.358 did', () {
+      bool checks(String tool, [String? content]) =>
+          autoModeChecks(PermissionRule(tool, content));
+      for (final dropped in const [
+        null, 'python3:*', 'python3 *', 'python3*', 'python3 -c:*', //
+        'bash -c:*', 'node -e:*', 'sudo ls:*', 'npm run:*', 'npx:*', 'ssh:*',
+      ]) {
+        expect(checks('Bash', dropped), isTrue, reason: '$dropped');
+      }
+      for (final kept in const [
+        'python3 -c "print(1)"', 'python3 zz.py:*', 'python3 zz*', 'npm:*', //
+        'npm run build:*', 'npx tsc:*', 'git:*', 'git push origin:*', 'go *:*',
+        'uv run:*', 'curl:*',
+      ]) {
+        expect(checks('Bash', kept), isFalse, reason: kept);
+      }
+      expect(checks('Agent'), isTrue);
+      expect(checks('Task'), isTrue);
+      expect(checks('Edit', '//repo/.claude/settings.json'), isTrue);
+      expect(checks('Edit', '//repo/a.txt'), isFalse);
+      expect(checks('SendMessage'), isFalse);
+      expect(checks('WebFetch', 'domain:example.com'), isFalse);
+    });
+
+    testWidgets('a rule that was not saved says why', (tester) async {
+      await _show(
+        tester,
+        RefusedRow(
+          run: refused(),
+          rules: const [narrow],
+          retried: Retried(AllowScope.project)..unsaved = 'it is a link',
+          onRetry: (_) {},
+        ),
+      );
+      expect(
+        find.text(
+          'Allowed, trying again. The rule was not saved: it is a link',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Always allowed'), findsNothing);
+    });
+
+    testWidgets('a pick that could not be sent says so', (tester) async {
+      await _show(
+        tester,
+        RefusedRow(
+          run: refused(),
+          rules: const [narrow],
+          onRetry: (_) => false,
+        ),
+      );
+      await tester.tap(find.text('Allow once'));
+      await tester.pump();
+      expect(
+        find.text('Not sent: the agent is not connected. Press again.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('once the same call went through, the row is quiet', (
+      tester,
+    ) async {
+      await _show(
+        tester,
+        RefusedRow(
+          run: refused(),
+          rules: const [narrow],
+          allowedLater: true,
+          onRetry: (_) {},
+        ),
+        size: _phone,
+      );
+      expect(find.text('Blocked, then allowed'), findsOneWidget);
+      expect(find.text('Blocked by Auto mode'), findsNothing);
+      expect(find.byType(TuiButton), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('a pick from a row the list let go of while its menu was open '
+        'is still sent', (tester) async {
+      final picked = <AllowScope>[];
+      final there = ValueNotifier(true);
+      addTearDown(there.dispose);
+      await _show(
+        tester,
+        ValueListenableBuilder(
+          valueListenable: there,
+          builder: (_, shown, _) => shown
+              ? RefusedRow(
+                  run: refused(),
+                  rules: const [narrow],
+                  onRetry: picked.add,
+                )
+              : const SizedBox(),
+        ),
+      );
+      await _menu(tester, find.text('Allow always…'));
+      there.value = false;
+      await tester.pump();
+      await tester.tap(find.text('For this agent'));
+      await tester.pumpAndSettle();
+      expect(picked, [AllowScope.session]);
+      expect(tester.takeException(), isNull);
     });
   });
 

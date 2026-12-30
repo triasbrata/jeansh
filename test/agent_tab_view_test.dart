@@ -8583,10 +8583,12 @@ void main() {
         await rest(tester);
         final inner = tester
             .state<ScrollableState>(
-              find.descendant(
-                of: find.byType(TuiCommand),
-                matching: find.byType(Scrollable),
-              ).first,
+              find
+                  .descendant(
+                    of: find.byType(TuiCommand),
+                    matching: find.byType(Scrollable),
+                  )
+                  .first,
             )
             .position;
         inner.jumpTo(inner.maxScrollExtent);
@@ -8708,6 +8710,122 @@ void main() {
         wire.written.single['response']['response']['message'],
         'The user denied this and says: use make push',
       );
+      await close(tester, chat);
+    }, variant: linux);
+
+    /// A Bash call [id] and what came back of it.
+    void ran(_Wire wire, String id, String command, {String? refused}) {
+      wire.ev({
+        'type': 'assistant',
+        'message': {
+          'content': [
+            {
+              'type': 'tool_use',
+              'id': id,
+              'name': 'Bash',
+              'input': {'command': command},
+            },
+          ],
+        },
+      });
+      wire.ev({
+        'type': 'user',
+        'message': {
+          'content': [
+            {
+              'type': 'tool_result',
+              'tool_use_id': id,
+              'content': refused ?? 'done',
+              'is_error': refused != null,
+            },
+          ],
+        },
+      });
+    }
+
+    testWidgets('Allow always saves the rule before it asks for the retry, '
+        'says when it could not, and the row is quiet once the call went '
+        'through (#1259)', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      ran(wire, 'c1', 'git push origin feature', refused: 'The user denied.');
+      await rest(tester);
+      await tester.tap(find.text('Allow always…'));
+      await rest(tester);
+      await tester.tap(find.text('For this agent'));
+      await rest(tester);
+      final save = wire.written[wire.written.length - 2];
+      expect(save['type'], 'control_request');
+      expect(save['request'], {
+        'subtype': 'jeansh_allow_rules',
+        'updatedPermissions': [
+          {
+            'type': 'addRules',
+            'behavior': 'allow',
+            'destination': 'session',
+            'rules': [
+              {'toolName': 'Bash', 'ruleContent': 'git push origin feature'},
+            ],
+          },
+        ],
+      });
+      expect('${wire.written.last}', contains('please retry it'));
+      expect(find.text('Allowed for this agent, trying again'), findsOneWidget);
+
+      // A jeansh-agent from before this.
+      wire.ev({
+        'relay': 'rejected',
+        'request_id': save['request_id'],
+        'reason': 'this control request is not forwarded',
+      });
+      await rest(tester);
+      expect(
+        find.text(
+          'Allowed, trying again. The rule was not saved: '
+          "this host's jeansh-agent is too old",
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('not forwarded'), findsNothing);
+
+      // Another command, and the same one refused again, change nothing.
+      ran(wire, 'c2', 'git status');
+      await rest(tester);
+      expect(find.text('Blocked, then allowed'), findsNothing);
+      ran(wire, 'c3', 'git push origin feature');
+      await rest(tester);
+      expect(find.text('Blocked, then allowed'), findsOneWidget);
+      expect(find.text('Allow once'), findsNothing);
+      expect(find.text('Allow always…'), findsNothing);
+      await close(tester, chat);
+    }, variant: linux);
+
+    testWidgets('in Auto mode a wide rule is not promised as always, and '
+        'Allow once saves none (#1259)', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      wire.ev({'relay': 'settings_changed', 'permission_mode': 'auto'});
+      const auto = 'Permission denied by the auto mode classifier.';
+      ran(wire, 'c1', 'python3 -c\nprint(1)', refused: auto);
+      await rest(tester);
+      await tester.tap(find.text('Allow always…'));
+      await rest(tester);
+      await tester.tap(find.text('Always for this project'));
+      await rest(tester);
+      expect(
+        find.textContaining('Auto mode still checks this kind of call'),
+        findsOneWidget,
+      );
+
+      ran(wire, 'c2', 'ls', refused: auto);
+      await rest(tester);
+      final before = wire.written.length;
+      await tester.tap(find.text('Allow once'));
+      await rest(tester);
+      expect(wire.written, hasLength(before + 1));
+      expect('${wire.written.last}', contains('please retry it'));
       await close(tester, chat);
     }, variant: linux);
 
