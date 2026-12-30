@@ -1841,6 +1841,12 @@ void main() {
 
     Finder button(String label) =>
         find.byWidgetPredicate((w) => w is TuiButton && w.label == label);
+    // An icon button's ground is the theme's square; a finger's reach round
+    // it is the whole button.
+    Finder finger(String tip) => find.ancestor(
+      of: find.byTooltip(tip),
+      matching: find.byType(IconButton),
+    );
 
     testWidgets('every row and button is tall enough for a finger', (
       tester,
@@ -1923,10 +1929,7 @@ void main() {
       expect(find.byType(TuiDataGrid), findsOneWidget);
       expect(find.byKey(const ValueKey('row-cards')), findsNothing);
       expect(tester.takeException(), isNull);
-      expect(
-        height(tester, find.byTooltip('Refresh')),
-        greaterThanOrEqualTo(44),
-      );
+      expect(height(tester, finger('Refresh')), greaterThanOrEqualTo(44));
 
       await back(tester);
       expect(find.byType(DbTablePage), findsNothing);
@@ -2053,10 +2056,7 @@ void main() {
       rig.server.engine.hold!.complete();
       await _settle(tester);
       expect(find.byKey(const ValueKey('sql-note')), findsOneWidget);
-      expect(
-        height(tester, find.byTooltip('Run again')),
-        greaterThanOrEqualTo(44),
-      );
+      expect(height(tester, finger('Run again')), greaterThanOrEqualTo(44));
       expect(height(tester, button('Save')), greaterThanOrEqualTo(44));
 
       await _type(tester, 'SELECT created_at FROM orders');

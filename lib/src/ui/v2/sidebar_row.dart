@@ -1,11 +1,13 @@
 import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/material.dart';
 
+import '../../platform.dart';
 import '../../telemetry/tap_log.dart';
 import '../double_click.dart';
 import '../termul/tui_on_colour.dart';
 import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
+import '../termul/tui_row_close.dart';
 
 /// What stands in front of a [SidebarRow]'s icon.
 enum SidebarChevron {
@@ -84,7 +86,7 @@ class SidebarRow extends StatelessWidget {
     this.beforeMark,
     this.hoverActions,
     this.trailing,
-    this.touchActions,
+    this.close,
     this.subtitle,
     this.selected = false,
     this.bold = false,
@@ -175,14 +177,18 @@ class SidebarRow extends StatelessWidget {
   /// is on the row, and always to a screen reader.
   final Widget? hoverActions;
 
-  /// A control at the right end, such as a ✕ that closes what the row names.
-  /// A tap on it is its own and does not run [onTap]. The caller keeps it
-  /// within [minHeight], or the row grows.
+  /// What stands at the right end all the time: a control, such as Reconnect,
+  /// or a state. A tap on it is its own and does not run [onTap]. The caller
+  /// keeps it within [minHeight], or the row grows.
   final Widget? trailing;
 
-  /// The controls a finger's row keeps after [trailing], where that says a
-  /// state.
-  final Widget? touchActions;
+  /// The ✕ of a tab's row, ending it. A desktop's row shows it only while the
+  /// pointer or the keyboard's focus is on the row, and to a screen reader; a
+  /// finger cannot point, so elsewhere it stays. Every tab row gives its ✕
+  /// here, so that none can differ. With one, the label and the second line
+  /// fade out where too long, the ✕ over their end; with something standing
+  /// at the right end, that stands left of the ✕ and the ✕ keeps its room.
+  final Widget? close;
 
   /// A second line, under the label.
   final Widget? subtitle;
@@ -260,8 +266,14 @@ class SidebarRow extends StatelessWidget {
     return TextSpan(children: spans);
   }
 
+  /// How far in from the row's content a fade ends with the ✕ over it, and
+  /// without: 41 and 14 from the row's right edge.
+  static const double _clearOfClose = 33;
+  static const double _clearAtRest = 6;
+
   @override
-  Widget build(BuildContext context) => hoverActions == null
+  Widget build(BuildContext context) =>
+      hoverActions == null && (close == null || !isDesktop)
       ? _row(context, active: false)
       : _Pointed(builder: (active) => _row(context, active: active));
 
@@ -269,6 +281,10 @@ class SidebarRow extends StatelessWidget {
     final p = TermulThemeData.of(context).palette;
     final gitInk = git?.ink(p);
     final letter = mark ?? git?.letter;
+    final closes = close != null && !iconOnly;
+    final shownClose = closes && (active || !isDesktop) ? close : null;
+    // A name that fades is cut bare, the fade being its end.
+    final cut = closes ? TextOverflow.clip : TextOverflow.ellipsis;
     // In the tree the name says it; elsewhere the icon does.
     final nameInk = tree == null ? null : gitInk;
     final struck = tree != null && git == SidebarGit.deleted;
@@ -366,7 +382,7 @@ class SidebarRow extends StatelessWidget {
             semanticsLabel: label,
             maxLines: 1,
             softWrap: false,
-            overflow: TextOverflow.ellipsis,
+            overflow: cut,
             style: base.copyWith(fontSize: 11),
           )
         : Text.rich(
@@ -375,7 +391,7 @@ class SidebarRow extends StatelessWidget {
             ),
             maxLines: 1,
             softWrap: false,
-            overflow: TextOverflow.ellipsis,
+            overflow: cut,
             style: base,
           );
     // The name is laid out first, so the path has only what it leaves.
@@ -407,6 +423,47 @@ class SidebarRow extends StatelessWidget {
       ),
     );
 
+    // What stands at the right end all the time.
+    final standing = <Widget>[
+      if (byAgent) ...[
+        const SizedBox(width: 6),
+        Tooltip(
+          message: byAgentTip,
+          child: Icon(byAgentIcon, size: 12, color: p.accent),
+        ),
+      ],
+      if (letter != null) ...[
+        const SizedBox(width: 6),
+        Text(
+          letter,
+          semanticsLabel: markLabel,
+          style: mono.copyWith(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            color: markColor ?? gitInk,
+          ),
+        ),
+      ],
+      if (trailing != null) ...[const SizedBox(width: 6), trailing!],
+    ];
+    // With nothing at the right end the ✕ lies over the name; otherwise it has
+    // a room of its own there, last but for a chevron.
+    final slot = closes ? TuiRowCloseSlot(child: shownClose) : null;
+    final inline =
+        closes && (beforeMark != null || standing.isNotEmpty || chevronAtEnd);
+    final clearAt = inline
+        ? 0.0
+        : shownClose != null
+        ? _clearOfClose
+        : _clearAtRest;
+    Widget faded(Widget line) =>
+        closes ? TuiFadeOut(clearAt: clearAt, child: line) : line;
+    final end = <Widget>[
+      ...standing,
+      if (inline) ...[const SizedBox(width: 6), slot!],
+      if (chevronAtEnd && toggle != null) ...[const SizedBox(width: 6), toggle],
+    ];
+
     final body = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -415,6 +472,8 @@ class SidebarRow extends StatelessWidget {
           children: [
             if (detailYields)
               Expanded(child: yielding)
+            else if (closes)
+              Expanded(child: faded(title ?? name))
             else
               Flexible(child: title ?? name),
             if (detail != null && !detailYields) ...[
@@ -446,35 +505,10 @@ class SidebarRow extends StatelessWidget {
             ],
           ],
         ),
-        if (subtitle != null) SidebarPicked(picked: selected, child: subtitle!),
+        if (subtitle != null)
+          faded(SidebarPicked(picked: selected, child: subtitle!)),
       ],
     );
-
-    // What ends the row.
-    final end = <Widget>[
-      if (byAgent) ...[
-        const SizedBox(width: 6),
-        Tooltip(
-          message: byAgentTip,
-          child: Icon(byAgentIcon, size: 12, color: p.accent),
-        ),
-      ],
-      if (letter != null) ...[
-        const SizedBox(width: 6),
-        Text(
-          letter,
-          semanticsLabel: markLabel,
-          style: mono.copyWith(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            color: markColor ?? gitInk,
-          ),
-        ),
-      ],
-      if (trailing != null) ...[const SizedBox(width: 6), trailing!],
-      ?touchActions,
-      if (chevronAtEnd && toggle != null) ...[const SizedBox(width: 6), toggle],
-    ];
 
     final handler = onTap == null
         ? null
@@ -503,6 +537,45 @@ class SidebarRow extends StatelessWidget {
                 },
           );
 
+    final content = Padding(
+      padding: EdgeInsets.fromLTRB(
+        // A chevron to tap takes the left edge into its own room.
+        (onChevron == null || chevronAtEnd ? 4 : 0) +
+            (tree == null ? indent : treeIndent) * depth,
+        subtitle == null ? 0 : 4,
+        8,
+        subtitle == null ? 0 : 4,
+      ),
+      child: Row(
+        crossAxisAlignment: subtitle == null
+            ? CrossAxisAlignment.center
+            : CrossAxisAlignment.start,
+        children: [
+          if (lead != null && onChevron != null && !chevronAtEnd)
+            toggle!
+          else if (lead != null && !chevronAtEnd) ...[
+            lead,
+            const SizedBox(width: 4),
+          ],
+          if (leading != null) ...[leading!, const SizedBox(width: 7)],
+          if (glyph != null) ...[
+            Padding(
+              padding: EdgeInsets.only(top: subtitle == null ? 0 : 2),
+              child: glyph,
+            ),
+            const SizedBox(width: 7),
+          ],
+          Expanded(child: body),
+          if (beforeMark != null) ...[const SizedBox(width: 6), beforeMark!],
+          if (active && hoverActions != null) ...[
+            const SizedBox(width: 6),
+            hoverActions!,
+          ],
+          ...end,
+        ],
+      ),
+    );
+
     final said = Semantics(
       container: true,
       button: onTap != null,
@@ -526,51 +599,19 @@ class SidebarRow extends StatelessWidget {
             ),
             child: iconOnly
                 ? Center(heightFactor: 1, child: leading ?? glyph)
-                : Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      // A chevron to tap takes the left edge into its own room.
-                      (onChevron == null || chevronAtEnd ? 4 : 0) +
-                          (tree == null ? indent : treeIndent) * depth,
-                      subtitle == null ? 0 : 4,
-                      8,
-                      subtitle == null ? 0 : 4,
-                    ),
-                    child: Row(
-                      crossAxisAlignment: subtitle == null
-                          ? CrossAxisAlignment.center
-                          : CrossAxisAlignment.start,
-                      children: [
-                        if (lead != null && onChevron != null && !chevronAtEnd)
-                          toggle!
-                        else if (lead != null && !chevronAtEnd) ...[
-                          lead,
-                          const SizedBox(width: 4),
-                        ],
-                        if (leading != null) ...[
-                          leading!,
-                          const SizedBox(width: 7),
-                        ],
-                        if (glyph != null) ...[
-                          Padding(
-                            padding: EdgeInsets.only(
-                              top: subtitle == null ? 0 : 2,
-                            ),
-                            child: glyph,
-                          ),
-                          const SizedBox(width: 7),
-                        ],
-                        Expanded(child: body),
-                        if (beforeMark != null) ...[
-                          const SizedBox(width: 6),
-                          beforeMark!,
-                        ],
-                        if (active && hoverActions != null) ...[
-                          const SizedBox(width: 6),
-                          hoverActions!,
-                        ],
-                        ...end,
-                      ],
-                    ),
+                : slot == null || inline
+                ? content
+                : Stack(
+                    fit: StackFit.passthrough,
+                    children: [
+                      content,
+                      Positioned(
+                        top: 0,
+                        bottom: 0,
+                        right: 8,
+                        child: Center(child: slot),
+                      ),
+                    ],
                   ),
           ),
         ),
@@ -723,8 +764,20 @@ class SidebarAction extends StatelessWidget {
     required this.onPressed,
     this.touch = false,
     this.singleClick = false,
-  });
+  }) : closesRow = false;
 
+  /// The ✕ of a tab's row, for [SidebarRow.close]: a [TuiRowClose].
+  const SidebarAction.close({
+    super.key,
+    required this.tooltip,
+    required this.logName,
+    required this.onPressed,
+    this.singleClick = false,
+  }) : icon = Icons.close,
+       touch = false,
+       closesRow = true;
+
+  final bool closesRow;
   final IconData icon;
   final String tooltip;
   final String logName;
@@ -747,6 +800,15 @@ class SidebarAction extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final onPressed = this.onPressed;
+    final tap = onPressed == null
+        ? null
+        : () {
+            final second = singleClick && _second;
+            _second = false;
+            if (second) return;
+            logTap(context, logName, 'button');
+            onPressed();
+          };
     final button = Semantics(
       container: true,
       button: true,
@@ -755,32 +817,28 @@ class SidebarAction extends StatelessWidget {
       child: Tooltip(
         message: tooltip,
         excludeFromSemantics: true,
-        child: InkResponse(
-          radius: touch ? 22 : 14,
-          onTap: onPressed == null
-              ? null
-              : () {
-                  final second = singleClick && _second;
-                  _second = false;
-                  if (second) return;
-                  logTap(context, logName, 'button');
-                  onPressed();
-                },
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              minWidth: touch ? SidebarRow.touchHeight : 0,
-              minHeight: touch ? SidebarRow.touchHeight : 0,
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(5),
-              child: Icon(
-                icon,
-                size: touch ? 18 : 14,
-                color: onPressed == null ? p.dim.withValues(alpha: 0.4) : p.dim,
+        child: closesRow
+            ? TuiRowClose(onTap: tap)
+            : InkResponse(
+                radius: touch ? 22 : 14,
+                onTap: tap,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minWidth: touch ? SidebarRow.touchHeight : 0,
+                    minHeight: touch ? SidebarRow.touchHeight : 0,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(5),
+                    child: Icon(
+                      icon,
+                      size: touch ? 18 : 14,
+                      color: onPressed == null
+                          ? p.dim.withValues(alpha: 0.4)
+                          : p.dim,
+                    ),
+                  ),
+                ),
               ),
-            ),
-          ),
-        ),
       ),
     );
     if (!singleClick) return button;

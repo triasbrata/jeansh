@@ -10,6 +10,7 @@ import 'src/security/app_lock.dart';
 import 'src/session/port_forwards.dart';
 import 'src/session/session_log.dart';
 import 'src/session/tmux_stuck.dart';
+import 'src/sync/jeansh_import.dart';
 import 'src/telemetry/crash_reporting.dart';
 import 'src/telemetry/telemetry.dart';
 import 'src/ui/agent/agent_defaults.dart';
@@ -27,7 +28,11 @@ import 'src/platform.dart';
 import 'src/windows/windows.dart';
 import 'src/telemetry/app_log.dart';
 
-Future<void> main() => startApp();
+Future<void> main() {
+  // Here alone: a test or the conformance harness never reads Jeansh's.
+  jeanshSource = const MacJeanshSource();
+  return startApp();
+}
 
 /// [seed] runs before anything reads what is saved: the conformance harness's
 /// entry point (tools/conformance/app.dart) fills its test profile there.

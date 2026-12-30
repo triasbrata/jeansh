@@ -291,6 +291,9 @@ abstract final class TermulInputs {
   static const rowRadius = BorderRadius.all(Radius.circular(6));
   static const menuWidth = 240.0;
 
+  /// A checkbox's corners.
+  static const checkRadius = BorderRadius.all(Radius.circular(4));
+
   /// A badge's corners: round ends, whatever its height.
   static const badgeRadius = BorderRadius.all(Radius.circular(999));
 
