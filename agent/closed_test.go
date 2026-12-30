@@ -75,3 +75,28 @@ func TestClosedAgentIsListedAndAdoptedAgain(t *testing.T) {
 		t.Errorf("a session with no conversation was adopted: %d %s", code, out)
 	}
 }
+
+// The workspace is saved by the time closed.json is written: one that cannot be
+// is no failure of the close.
+func TestWsPutSucceedsWhenClosedCannotBeWritten(t *testing.T) {
+	r := newRig(t)
+	doc := func(tabs string) []byte {
+		return []byte(wsV2JSON("w", `{"id":"p","name":"p","path":"/srv/p","tabs":[`+tabs+`]}`))
+	}
+	if out, code := r.run(doc(`{"id":"a","name":"a","session":"77777777-7777-4777-8777-777777777777"}`), "ws", "put", "w"); code != 0 {
+		t.Fatalf("put: %d %s", code, out)
+	}
+	// A folder where the file goes: it cannot be replaced.
+	stored, _ := r.run(nil, "ws", "list")
+	if err := os.MkdirAll(filepath.Join(r.home, ".local", "share", "jeansh", "closed.json", "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out, code := r.run(doc(""), "ws", "put", "w")
+	if code != 0 || strings.Contains(out, `"error"`) {
+		t.Fatalf("put: %d %s", code, out)
+	}
+	after, _ := r.run(nil, "ws", "list")
+	if stored == after || strings.Contains(after, `"id":"a"`) {
+		t.Errorf("the close was not saved: %s", after)
+	}
+}

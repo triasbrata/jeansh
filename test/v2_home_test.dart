@@ -228,7 +228,13 @@ class _Box extends ChangeNotifier {
     );
   }
 
+  /// Set to hold the question how the agents stand, as a slow host does.
+  Completer<void>? listGate;
+
   Future<String> run(String command) async {
+    if (command.endsWith(' list') && !command.endsWith('ws list')) {
+      await listGate?.future;
+    }
     if (command.contains('list-sessions')) {
       return [
         for (final line in tmux)
@@ -2483,6 +2489,258 @@ void main() {
         await rig.end(tester);
       }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
     }
+
+    Iterable<String> stops(_Rig rig) =>
+        rig.box.agent.commands.where((c) => c.contains(' stop '));
+
+    testWidgets('every state but sleeping and stopped has a claude: a turn or '
+        'a wake is asked about', (tester) async {
+      final rig = await shop(
+        tester,
+        before: (rig) {
+          rig.box.agent.states.addAll({
+            'shop/api-idle': 'waking',
+            'shop/api-old': 'starting',
+          });
+          rig.box.agent.holds['shop/api-idle'] = {'turn': false};
+        },
+      );
+      for (final (name, says) in const [
+        ('idle', 'It is waking up for a message.'),
+        ('old', 'It may be in the middle of a turn.'),
+      ]) {
+        await _x(tester, name);
+        expect(find.textContaining(says), findsOneWidget, reason: name);
+        await _tap(tester, find.text('Keep it'));
+      }
+      expect(stops(rig), isEmpty);
+      await rig.end(tester);
+    });
+
+    testWidgets('a turn begun since it was looked at: the host refuses the '
+        'stop, and it is asked about', (tester) async {
+      final rig = await shop(
+        tester,
+        before: (rig) => rig.box.agent.busy.add('shop/api-idle'),
+      );
+      shownToasts.clear();
+      await _x(tester, 'idle');
+      expect(find.text('Close idle?'), findsOneWidget);
+      expect(find.textContaining('It has started working.'), findsOneWidget);
+      expect(stops(rig).single, endsWith(' --if-idle'));
+      await _tap(tester, find.text('Keep it'));
+      expect(_row('idle'), findsOneWidget);
+      expect(kept(rig), contains('api-idle'));
+      expect(shownToasts, isEmpty);
+
+      await _x(tester, 'idle');
+      await _tap(tester, find.text('Close'));
+      expect(kept(rig), isNot(contains('api-idle')));
+      expect(stops(rig).last, isNot(contains('--if-idle')));
+      // Said yes to what it would cut off: nothing to undo.
+      expect(shownToasts, isEmpty);
+      await rig.end(tester);
+    });
+
+    testWidgets('a helper with no --if-idle stops it as before', (
+      tester,
+    ) async {
+      final rig = await shop(
+        tester,
+        before: (rig) => rig.box.agent.noIfIdle = true,
+      );
+      shownToasts.clear();
+      await _x(tester, 'idle');
+      expect(kept(rig), isNot(contains('api-idle')));
+      expect(stops(rig).last, isNot(contains('--if-idle')));
+      expect(shownToasts, ['Closed idle']);
+      await tester.pump(const Duration(seconds: 7));
+      await rig.end(tester);
+    });
+
+    testWidgets('one that does not stop keeps its row, and that is said', (
+      tester,
+    ) async {
+      final rig = await shop(
+        tester,
+        before: (rig) => rig.box.agent.unstoppable.add('shop/api-idle'),
+      );
+      view(rig, 'idle');
+      await _settle(tester);
+      shownToasts.clear();
+      await _x(tester, 'idle');
+      expect(shownToasts, [
+        'idle could not be stopped, so it was not closed.',
+      ]);
+      expect(_row('idle'), findsOneWidget);
+      expect(kept(rig), contains('api-idle'));
+      expect(rig.sessions.agentTabs, hasLength(1));
+      await tester.pump(const Duration(seconds: 7));
+      await rig.end(tester);
+    });
+
+    testWidgets('a second ✕ while the host still answers does nothing', (
+      tester,
+    ) async {
+      final rig = await shop(tester);
+      final gate = rig.box.listGate = Completer<void>();
+      shownToasts.clear();
+      await _x(tester, 'idle');
+      await _x(tester, 'idle');
+      rig.box.listGate = null;
+      gate.complete();
+      await _settle(tester);
+      expect(stops(rig), hasLength(1));
+      expect(shownToasts, ['Closed idle']);
+      await tester.pump(const Duration(seconds: 7));
+      await rig.end(tester);
+    });
+
+    testWidgets('a double-click closes one agent: the row that slides under '
+        'the pointer is left alone', (tester) async {
+      final rig = await shop(
+        tester,
+        // Nothing to ask about the one that slides under the pointer.
+        before: (rig) => rig.box.agent.holds['shop/api-old'] = {'turn': false},
+      );
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(tester.getCenter(_row('idle')));
+      await tester.pump();
+      final at = tester.getCenter(
+        find.descendant(
+          of: find.byType(HomeMode),
+          matching: find.byTooltip('Close idle'),
+        ),
+      );
+      var time = const Duration(seconds: 10);
+      Future<void> click(Duration after) async {
+        time += after;
+        await mouse.down(at, timeStamp: time);
+        await mouse.up(timeStamp: time);
+        await _settle(tester);
+      }
+
+      await mouse.moveTo(at);
+      await tester.pump();
+      await click(Duration.zero);
+      expect(_row('idle'), findsNothing);
+      // The next row is under the pointer now, its ✕ with it.
+      expect(
+        tester.getCenter(
+          find.descendant(
+            of: find.byType(HomeMode),
+            matching: find.byTooltip('Close old'),
+          ),
+        ),
+        at,
+      );
+      await click(const Duration(milliseconds: 150));
+      await click(const Duration(milliseconds: 150));
+      expect(_row('old'), findsOneWidget);
+      expect(kept(rig), contains('api-old'));
+      // A click of its own, later, is taken.
+      await click(const Duration(seconds: 1));
+      expect(kept(rig), isNot(contains('api-old')));
+      await mouse.removePointer();
+      await tester.pump(const Duration(seconds: 7));
+      await rig.end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('two of one name closed one after the other each have their '
+        'Undo', (tester) async {
+      final rig = await shop(
+        tester,
+        before: (rig) =>
+            rig.box.agent.files['shop']!['projects'][0]['tabs'][4]['name'] =
+                'idle',
+      );
+      final all = kept(rig);
+      for (var i = 0; i < 2; i++) {
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: Offset.zero);
+        await mouse.moveTo(tester.getCenter(_row('idle').first));
+        await tester.pump();
+        await _tap(
+          tester,
+          find.descendant(
+            of: _row('idle').first,
+            matching: find.byTooltip('Close idle'),
+          ),
+        );
+        await mouse.removePointer();
+        await tester.pump();
+      }
+      expect(kept(rig), hasLength(all.length - 2));
+      expect(find.text('Undo'), findsNWidgets(2));
+      await _tap(tester, find.text('Undo').first);
+      await _tap(tester, find.text('Undo'));
+      expect(kept(rig), all);
+      await tester.pump(const Duration(seconds: 7));
+      await rig.end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('Undo gives the database grants back', (tester) async {
+      final grant = {
+        'fp': 'f1',
+        'name': 'orders',
+        'engine': 'postgres',
+        'env': 'staging',
+      };
+      final rig = await shop(
+        tester,
+        before: (rig) => rig.box.agent.grants['shop/api-idle'] = [grant],
+      );
+      await _x(tester, 'idle');
+      expect(rig.box.agent.grants, isEmpty);
+      await _tap(tester, find.text('Undo'));
+      final back = rig.box.agent.grants['shop/api-idle']!.single;
+      expect([back['fp'], back['name']], ['f1', 'orders']);
+      await tester.pump(const Duration(seconds: 7));
+      await rig.end(tester);
+    });
+
+    testWidgets('Undo does not put a second agent on one conversation, or on '
+        'an id taken since', (tester) async {
+      final rig = await shop(
+        tester,
+        before: (rig) => rig.box.agent.holds['shop/api-old'] = {'turn': false},
+      );
+      rig.box.agent.files['shop']!['projects'][0]['tabs'][2]['session'] = 's1';
+      List<Map<String, dynamic>> web() => (rig
+          .box
+          .agent
+          .files['shop']!['projects'][1]['tabs'] as List)
+          .cast<Map<String, dynamic>>();
+      shownToasts.clear();
+      await _x(tester, 'idle');
+      // Opened again meanwhile, in another project.
+      rig.box.agent.otherDeviceWrites('shop', (doc) {
+        doc['projects'][1]['tabs'] = [
+          {'id': 'web-again', 'name': 'again', 'session': 's1'},
+        ];
+      });
+      await _tap(tester, find.text('Undo'));
+      expect(kept(rig), isNot(contains('api-idle')));
+      expect(web(), hasLength(1));
+      expect(
+        shownToasts.last,
+        'idle was not put back: its conversation is open already.',
+      );
+      await tester.pump(const Duration(seconds: 7));
+
+      await _x(tester, 'old');
+      rig.box.agent.otherDeviceWrites('shop', (doc) {
+        doc['projects'][1]['tabs'] = [
+          {'id': 'api-old', 'name': 'taken'},
+        ];
+      });
+      await _tap(tester, find.text('Undo'));
+      expect(kept(rig), isNot(contains('api-old')));
+      expect(shownToasts.last, 'old could not be put back.');
+      await tester.pump(const Duration(seconds: 7));
+      await rig.end(tester);
+    });
   });
 
   group('what the host keeps for every device', () {

@@ -1,6 +1,8 @@
+import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/material.dart';
 
 import '../../telemetry/tap_log.dart';
+import '../double_click.dart';
 import '../termul/tui_on_colour.dart';
 import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
@@ -692,12 +694,23 @@ class SidebarAction extends StatelessWidget {
     required this.logName,
     required this.onPressed,
     this.touch = false,
+    this.singleClick = false,
   });
 
   final IconData icon;
   final String tooltip;
   final String logName;
   final VoidCallback? onPressed;
+
+  /// For one whose row goes as it is pressed, as a ✕: the next row slides
+  /// under the pointer, so the second press of a double-click is not taken,
+  /// whichever of these it falls on.
+  final bool singleClick;
+
+  /// The last press of a [singleClick] one, and whether it was the second
+  /// half of a double-click.
+  static PointerDownEvent? _press;
+  static bool _second = false;
 
   /// Sized for a finger, as on a phone.
   final bool touch;
@@ -706,7 +719,7 @@ class SidebarAction extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final onPressed = this.onPressed;
-    return Semantics(
+    final button = Semantics(
       container: true,
       button: true,
       enabled: onPressed != null,
@@ -719,6 +732,9 @@ class SidebarAction extends StatelessWidget {
           onTap: onPressed == null
               ? null
               : () {
+                  final second = singleClick && _second;
+                  _second = false;
+                  if (second) return;
                   logTap(context, logName, 'button');
                   onPressed();
                 },
@@ -738,6 +754,17 @@ class SidebarAction extends StatelessWidget {
           ),
         ),
       ),
+    );
+    if (!singleClick) return button;
+    return Listener(
+      onPointerDown: (press) {
+        final first = _press;
+        // A shorter way than a double-click's own: past it is another row.
+        _second =
+            first != null && isDoubleClick(first, press, slop: kTouchSlop);
+        _press = press;
+      },
+      child: button,
     );
   }
 }

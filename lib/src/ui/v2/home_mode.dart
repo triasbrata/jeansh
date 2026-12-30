@@ -733,6 +733,7 @@ class HomeMode extends StatelessWidget {
       tooltip: 'Close ${tab.name}',
       logName: 'Close agent',
       onPressed: shut,
+      singleClick: true,
     );
     final actions = held == null ? close : list!.actions(held, close: close);
     final showing = sessions.activeAgent;
@@ -835,6 +836,8 @@ class HomeMode extends StatelessWidget {
       logName: 'Close terminal',
       onPressed: () =>
           unawaited(_closeTerminal(context, project, terminal, attached)),
+      // An agent closed above it brings this ✕ under the pointer.
+      singleClick: true,
     );
     final actions = held == null ? close : list!.actions(held, close: close);
     void menu(Offset at) =>

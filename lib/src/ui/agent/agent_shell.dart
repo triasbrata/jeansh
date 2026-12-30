@@ -2529,7 +2529,6 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       workspace: w.id,
       tab: t,
       running: _runningOf(w.id, t.id),
-      closing: () => _dropChat(w.id, t.id),
       undone: () {
         if (mounted) unawaited(_ws.load());
       },
@@ -2540,7 +2539,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     if (left.isNotEmpty) _ws.selectTab(left[math.min(at, left.length - 1)].id);
   }
 
-  /// An agent closed from the sidebar leaves this window too.
+  /// An agent closed here or from the sidebar leaves this window: its chat,
+  /// and its row in what was read.
   void _closedElsewhere() {
     final gone = closedAgent.value;
     if (gone == null || gone.hostId != widget.session.host.id) return;

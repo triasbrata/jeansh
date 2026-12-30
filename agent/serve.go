@@ -1109,7 +1109,7 @@ func (s *server) handleConn(conn net.Conn) {
 		conn.Close()
 		return
 	}
-	if s.asOld && (h.Cmd == "idle" || h.Cmd == "taskrunning") {
+	if s.asOld && (h.Cmd == "idle" || h.Cmd == "taskrunning" || h.Cmd == "stopidle") {
 		h.Cmd = "" // taken for a device attaching, as such a relay did
 	}
 	if h.Cmd == "stop" {
@@ -1117,6 +1117,12 @@ func (s *server) handleConn(conn net.Conn) {
 			go s.stopFn()
 		}
 		conn.Write([]byte("{\"ok\":true}\n"))
+		conn.Close()
+		return
+	}
+	if h.Cmd == "stopidle" {
+		b, _ := json.Marshal(s.stopIfIdle())
+		conn.Write(append(b, '\n'))
 		conn.Close()
 		return
 	}
@@ -1818,6 +1824,43 @@ func (s *server) trySleep() map[string]any {
 	}
 	s.beginSleepLocked()
 	return map[string]any{"ok": true, "state": "sleeping"}
+}
+
+// busyLocked says what a stop would cut off now, "" for nothing: `sleepable`'s
+// reasons, and what a sleeping agent keeps that a stop ends.
+func (s *server) busyLocked() string {
+	switch {
+	case s.jobsRunningLocked() > 0 || s.bgRunning > 0:
+		return "background tasks are running"
+	case s.state == "exited":
+		return ""
+	case s.state == "waking" || s.wakeAfter || len(s.queue) > 0:
+		return "a message is waiting for claude"
+	case len(s.pending) > 0 || len(s.dbAsks) > 0:
+		return "a permission ask is pending"
+	case s.turnActive:
+		return "a turn is in progress"
+	case s.restore.pending():
+		return "what the reload stopped is being started again"
+	case s.sched.active(time.Now()) > 0 || s.sched.nextRun() > 0 || s.held != nil:
+		return "scheduled jobs are active"
+	}
+	return ""
+}
+
+// stopIfIdle serves `jeansh-agent stop --if-idle`: the stop is taken where it
+// cuts nothing off, and no message is taken from then on.
+func (s *server) stopIfIdle() map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if why := s.busyLocked(); why != "" {
+		return map[string]any{"ok": false, "code": codeBusy, "error": why}
+	}
+	if s.stopFn != nil {
+		s.stopping.Store(true)
+		go s.stopFn() // it takes s.mu, let go on return
+	}
+	return map[string]any{"ok": true}
 }
 
 // reloadDueLocked says nothing is lost by replacing this relay now: no job
