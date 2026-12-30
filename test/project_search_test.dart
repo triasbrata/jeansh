@@ -326,9 +326,13 @@ void main() {
       });
 
       test('cancelling on a Local shell ends the searcher', () async {
+        // Apart from the folder searched: a search of a home, or of what
+        // holds one, is `find`'s.
+        final home = Directory.systemTemp.createTempSync('j-home');
+        addTearDown(() => home.deleteSync(recursive: true));
         final transport = LocalTransport(
           windows: false,
-          environment: {'PATH': path, 'HOME': root.path},
+          environment: {'PATH': path, 'HOME': home.path},
         );
         final session = await transport.connect(
           host: localHost(),

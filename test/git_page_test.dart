@@ -94,6 +94,12 @@ class _Shell
   /// for the repository just picked.
   Completer<void>? holdAgent;
 
+  /// The search for repositories is ended short of its end.
+  bool cut = false;
+
+  /// While set, the search says nothing and does not end.
+  StreamController<String>? stuck;
+
   @override
   Stream<String> run(String command, {bool pty = false}) {
     ran.add(command);
@@ -104,6 +110,7 @@ class _Shell
     }
 
     if (command.contains('--show-toplevel')) {
+      if (stuck case final stuck?) return stuck.stream;
       // What the search prints: the repository it found, then git's own
       // listing of that repository's worktrees.
       return Stream.fromIterable([
@@ -121,6 +128,7 @@ class _Shell
         'HEAD 4444444',
         'branch refs/heads/hostile',
         '',
+        if (cut) 'JCUT',
       ]);
     }
     if (command.startsWith('sh -c ')) return Stream.value(probe);
@@ -183,8 +191,12 @@ void main() {
   late _Shell shell;
   late List<GitDiff> opened;
 
-  Future<void> pumpPanel(WidgetTester tester) async {
+  Future<void> pumpPanel(
+    WidgetTester tester, [
+    void Function(_Shell shell)? before,
+  ]) async {
     shell = _Shell();
+    before?.call(shell);
     opened = [];
     final session = LiveSession(
       host: const HostProfile(
@@ -204,6 +216,43 @@ void main() {
     await session.connect(secrets: _NoSecrets());
     await _settle(tester);
   }
+
+  testWidgets('a search cut short says so, keeps what it found, and another '
+      'folder can be picked', (tester) async {
+    await pumpPanel(tester, (shell) => shell.cut = true);
+
+    expect(find.text('The search for repositories was cut short.'), findsOne);
+    expect(find.text('lib/main.dart'), findsOne);
+
+    shell.cut = false;
+    await tester.tap(find.bySemanticsLabel('Pick a folder'));
+    await _settle(tester);
+    await tester.tap(find.bySemanticsLabel('Use this folder'));
+    await _settle(tester);
+
+    expect(
+      shell.ran.where((command) => command.contains('--show-toplevel')),
+      hasLength(2),
+    );
+    expect(
+      find.text('The search for repositories was cut short.'),
+      findsNothing,
+    );
+  });
+
+  testWidgets('a search under way is ended as the panel goes', (tester) async {
+    var hungUp = false;
+    await pumpPanel(
+      tester,
+      (shell) => shell.stuck = StreamController(onCancel: () => hungUp = true),
+    );
+    expect(hungUp, isFalse);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+
+    expect(hungUp, isTrue);
+  });
 
   testWidgets('a worktree is in the picker, and picking it shows its own '
       'branch and changes', (tester) async {

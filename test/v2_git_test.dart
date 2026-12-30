@@ -1208,6 +1208,40 @@ void main() {
     await _end(tester, rig);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
+  testWidgets('a search cut short says so, and another folder can be picked '
+      'to look from', (tester) async {
+    final rig = await _open(
+      tester,
+      before: (host) {
+        host.repository('mono/one');
+        host.repository('mono/two');
+        host.git('mono/two', ['switch', '--quiet', '-c', 'side']);
+        // A find that stands still in the one folder, after one repository.
+        host.write(
+          'bin/find',
+          '#!/bin/sh\n'
+              'case \$1 in */mono) echo "\$1/one"; exec sleep 60 ;; esac\n'
+              'exec /usr/bin/find "\$@"\n',
+        );
+        Process.runSync('chmod', ['+x', host.path('bin/find')]);
+        host.env['PATH'] =
+            '${host.path('bin')}:${Platform.environment['PATH']}';
+        host.workspace(folder: host.path('mono'));
+      },
+    );
+    expect(_in('The search for repositories was cut short.'), findsOneWidget);
+    expect(_named('Branch main'), findsOneWidget);
+
+    await _tap(tester, _named('Pick a folder'));
+    await _tap(tester, find.text('two'));
+    await _tap(tester, find.bySemanticsLabel('Use this folder'));
+    await _settle(tester);
+
+    expect(_in('The search for repositories was cut short.'), findsNothing);
+    expect(_named('Branch side'), findsOneWidget);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   testWidgets('a folder holding several repositories picks between them', (
     tester,
   ) async {
@@ -3888,9 +3922,10 @@ void main() {
       expect(_row('limiter.go'), findsOneWidget);
       expect(numbers(), findsNothing);
       expect(
-        tester.widget<TuiPanelTabs>(find.byType(TuiPanelTabs)).tabs.map(
-          (tab) => tab.label,
-        ),
+        tester
+            .widget<TuiPanelTabs>(find.byType(TuiPanelTabs))
+            .tabs
+            .map((tab) => tab.label),
         ['Files', 'Git'],
       );
       await _tap(tester, _panelTab('Files'));

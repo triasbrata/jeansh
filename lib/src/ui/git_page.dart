@@ -6,6 +6,7 @@ import '../files/file_browser.dart' show RemotePath;
 import '../git/git_diff.dart';
 import '../git/git_repo.dart';
 import '../session/session_manager.dart';
+import 'chat_page.dart' show FolderPicker;
 import 'toast.dart';
 import 'tui.dart';
 
@@ -71,6 +72,8 @@ class _GitPageState extends State<GitPage> {
   @override
   void dispose() {
     _repos.removeListener(_onRepos);
+    // A search nothing shows any more is ended.
+    _repos.release();
     widget.session.removeListener(_onSession);
     _message.dispose();
     super.dispose();
@@ -113,6 +116,43 @@ class _GitPageState extends State<GitPage> {
     if (!widget.session.isConnected) return;
     await _repos.discover();
   }
+
+  /// Asks for a folder to look for repositories from instead.
+  Future<void> _pickFolder() async {
+    final session = widget.session;
+    final browser = session.canBrowseFiles ? session.fileBrowser : null;
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (_) => FolderPicker(
+        start: _repos.start == GitRepos.loginHome ? '~' : _repos.start,
+        browser: browser,
+        recent: const [],
+        home: null,
+      ),
+    );
+    if (picked != null && mounted && !_repos.disposed) {
+      await _repos.lookIn(picked);
+    }
+  }
+
+  /// Says the search did not finish, above what it did find.
+  Widget _cutNotice(ThemeData theme) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(GitRepos.cutShort, style: theme.textTheme.bodySmall),
+        ),
+        const SizedBox(width: 8),
+        TuiButton(
+          label: 'Pick a folder',
+          logName: 'Pick a folder',
+          variant: TuiButtonVariant.secondary,
+          onPressed: () => unawaited(_pickFolder()),
+        ),
+      ],
+    ),
+  );
 
   /// Reads the status, the branch and the history of the repository now
   /// picked. One place, so every action that changes the repository ends by
@@ -314,6 +354,7 @@ class _GitPageState extends State<GitPage> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _header(theme, repo),
+            if (_repos.cut) _cutNotice(theme),
             // termul's tabs; both kept built, as a tab bar's pages are.
             TuiTabs(
               tabs: const ['Changes', 'History'],

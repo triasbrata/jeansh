@@ -87,6 +87,7 @@ class GitMode extends StatefulWidget {
     this.onPanel,
     this.canInit = true,
     this.edited = const {},
+    this.onPickFolder,
   });
 
   /// One or more. With one there is nothing to fold.
@@ -107,6 +108,10 @@ class GitMode extends StatefulWidget {
 
   /// Whether a folder under no repository is offered one.
   final bool canInit;
+
+  /// Asks for another folder to look from, where the search was cut short;
+  /// null leaves the button out.
+  final void Function(GitModeController git)? onPickFolder;
 
   /// The files the agent on screen changed, their rows marked.
   final Set<String> edited;
@@ -134,6 +139,10 @@ class _GitModeState extends State<GitMode> {
   @override
   void dispose() {
     _scroll.dispose();
+    // Its listener is gone by now, with the widgets under this one.
+    for (final project in widget.projects) {
+      project.controller.release();
+    }
     super.dispose();
   }
 
@@ -271,7 +280,7 @@ class _GitModeState extends State<GitMode> {
     final wrong = git.readError != null
         ? 'Could not read'
         : git.notRepository
-        ? 'Not a repository'
+        ? (git.cut ? 'Search cut short' : 'Not a repository')
         : null;
     return [
       TuiRepoHeader(
@@ -517,7 +526,20 @@ class _GitModeState extends State<GitMode> {
         ),
       ];
     }
+    final cut = git.cut
+        ? _Card(
+            phone: widget.phone,
+            icon: Icons.warning_amber_rounded,
+            title: GitRepos.cutShort,
+            detail: git.notRepository
+                ? 'No repository was found in the time it had.'
+                : 'Repositories further down may be missing.',
+            action: widget.onPickFolder == null ? null : 'Pick a folder',
+            onPressed: () => widget.onPickFolder?.call(git),
+          )
+        : null;
     if (git.notRepository) {
+      if (cut != null) return [cut];
       return [
         _Card(
           phone: widget.phone,
@@ -534,6 +556,7 @@ class _GitModeState extends State<GitMode> {
     final staged = git.staged;
     final unstaged = git.unstaged;
     return [
+      ?cut,
       if (git.naming)
         _newBranch(git)
       else if (!indented)
