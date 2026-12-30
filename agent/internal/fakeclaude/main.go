@@ -515,6 +515,7 @@ func main() {
 						// answer to it adds no rule.
 						emit(map[string]any{"type": "control_request", "request_id": uniqueID("hook-"),
 							"request": map[string]any{"subtype": "hook_callback", "callback_id": "h", "input": map[string]any{}}})
+						result("asked the hook")
 						continue
 					}
 					if text == "NEWSID" {
