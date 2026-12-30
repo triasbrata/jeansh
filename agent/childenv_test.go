@@ -77,6 +77,19 @@ func TestChildGetsUserFromTheSystemNotTheChannel(t *testing.T) {
 	}
 }
 
+// The relay may live in a tmux pane, as on a Mac: neither claude nor anything
+// it starts carries that server's name (#1156).
+func TestChildDoesNotCarryTheRelaysTmux(t *testing.T) {
+	r := newRig(t, "TMUX=/nonexistent/default,1,0", "TMUX_PANE=%1")
+	r.start("w", "t")
+	a := r.attach("A")
+	a.user("TMUXENV")
+	res := a.mustWait("claude's tmux variables", resultText("tmux="))
+	if got := fmt.Sprint(res.Ev["result"]); got != "tmux= pane=" {
+		t.Errorf("claude was handed %q", got)
+	}
+}
+
 // The claude the agent starts is the one a login shell finds, not the first on
 // the channel's bare PATH.
 func TestClaudeResolvedAsTheLoginShellDoes(t *testing.T) {

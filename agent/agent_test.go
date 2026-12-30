@@ -28,6 +28,11 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
+	// TMUX wins over TMUX_TMPDIR, and a test run from a pane has it: without
+	// this a tmux run by a test would be the runner's own server (#1156).
+	os.Unsetenv("TMUX")
+	os.Unsetenv("TMUX_PANE")
+	os.Setenv("TMUX_TMPDIR", tmp)
 	agentBin = filepath.Join(tmp, "jeansh-agent"+exeExt)
 	fakeDir = filepath.Join(tmp, "fakebin")
 	os.MkdirAll(fakeDir, 0o755)

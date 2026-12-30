@@ -9,9 +9,10 @@ import 'package:sshbox/src/session/tmux.dart';
 import 'package:sshbox/src/ui/ctrl_click.dart';
 import 'package:xterm2/xterm.dart';
 
+import 'support/test_tmux.dart';
+
 /// #395: a path a shell escapes, in a tmux pane, on a private tmux server —
 /// both as live %output and as the pane's replay after a reattach.
-const _path = '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin';
 const _real = r'/Users/x/Downloads/message\ \(48\).txt';
 const _name = '/Users/x/Downloads/message (48).txt';
 
@@ -19,12 +20,7 @@ Future<(Process, CommandChannel)> _start(String name, Directory dir) async {
   final process = await Process.start(
     '/bin/sh',
     ['-c', 'exec ${TmuxSession.command(name)}'],
-    environment: {
-      'HOME': dir.path,
-      'PATH': _path,
-      'SHELL': '/bin/sh',
-      'TMUX_TMPDIR': dir.path,
-    },
+    environment: TestTmux(dir).env,
     includeParentEnvironment: false,
   );
   unawaited(process.stdin.done.catchError((Object _) {}));
@@ -71,14 +67,7 @@ void main() {
   late Directory dir;
   setUp(() async => dir = await Directory.systemTemp.createTemp('sshbox-pl'));
   tearDown(() async {
-    if (hasTmux) {
-      await Process.run(
-        'tmux',
-        ['kill-server'],
-        environment: {'PATH': _path, 'TMUX_TMPDIR': dir.path},
-        includeParentEnvironment: false,
-      );
-    }
+    await TestTmux(dir).killServer();
     await Future<void>.delayed(const Duration(milliseconds: 100));
     try {
       await dir.delete(recursive: true);
