@@ -1,4 +1,4 @@
-/// The allow rules behind "Allow once & retry" and "Allow always" in Agent mode:
+/// The allow rules behind "Allow once" and "Allow always" in Agent mode:
 /// which scope a rule is added to, which rule a call gets, and how a refused
 /// call is told from one that merely failed.
 library;
@@ -56,6 +56,42 @@ class PermissionRule {
   @override
   int get hashCode => Object.hash(toolName, content);
 }
+
+/// Whether Auto mode checks a call although [rule] allows it: Claude drops an
+/// allow rule that wide before Auto mode reads it (measured on 2.1.358).
+bool autoModeChecks(PermissionRule rule) {
+  final content = rule.content;
+  switch (rule.toolName) {
+    case 'Agent' || 'Task':
+      return true;
+    case 'Edit' || 'Write':
+      return content?.contains('/.claude/') ?? false;
+    case 'Bash':
+      if (content == null) return true;
+      if (!content.contains('*')) return false;
+      final words = content
+          .substring(0, content.indexOf('*'))
+          .replaceFirst(RegExp(r':$'), '')
+          .trim()
+          .split(RegExp(r'\s+'));
+      if (words.first.isEmpty || words.first == 'sudo') return true;
+      if (words.length == 2 &&
+          words.last == 'run' &&
+          const {'npm', 'bun', 'yarn', 'pnpm'}.contains(words.first)) {
+        return true;
+      }
+      // An interpreter with nothing named to run but its flags.
+      return _runners.contains(words.first) &&
+          words.skip(1).every((w) => w.startsWith('-'));
+  }
+  return false;
+}
+
+const _runners = {
+  'python', 'python3', 'node', 'ruby', 'perl', 'php', 'sh', 'bash', 'zsh', //
+  'deno', 'bun', 'ssh', 'env', 'xargs', 'eval', 'exec', 'npx', 'bunx', 'lua',
+  'tsx', 'osascript', 'nohup', 'time', 'timeout',
+};
 
 String? _str(Map<String, dynamic> input, String key) {
   final v = input[key];

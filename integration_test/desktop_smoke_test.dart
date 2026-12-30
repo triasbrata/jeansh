@@ -6071,7 +6071,7 @@ touch '${done.path}'
       );
       expect(await log(), isNot(contains('ran ')), reason: 'nothing ran yet');
       expect(_label('Denied by you'), findsOneWidget);
-      expect(_label('Allow once & retry'), findsOneWidget);
+      expect(_label('Allow once'), findsOneWidget);
       // Retried only once the agent sleeps, as a person who took a while: the
       // ask then comes from a claude started again, and must still show (#1199).
       await adeWait(
@@ -12671,7 +12671,7 @@ touch '${done.path}'
         // Selectable, so find.text; the note follows the result that ends the
         // turn.
         await adeWait(tester, find.text('Interrupted'), 'the note');
-        expect(_label('Allow once & retry'), findsNothing);
+        expect(_label('Allow once'), findsNothing);
       }
 
       // The button.

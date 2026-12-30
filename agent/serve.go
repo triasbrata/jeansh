@@ -1504,6 +1504,8 @@ func (s *server) handleInput(c *client, line []byte) {
 			// Send now of one queued message, with an interrupt.
 			SendNow     bool   `json:"send_now"`
 			MessageUUID string `json:"message_uuid"`
+			// The rules of jeansh_allow_rules, see allow.go.
+			Updates json.RawMessage `json:"updatedPermissions"`
 		} `json:"request"`
 	}
 	var top map[string]json.RawMessage
@@ -1552,6 +1554,10 @@ func (s *server) handleInput(c *client, line []byte) {
 		}
 		if p.Request.Subtype == "interrupt" {
 			s.interrupt(c, p.RequestID, p.Request.SendNow, p.Request.MessageUUID)
+			return
+		}
+		if p.Request.Subtype == allowRulesSubtype && !s.asOld {
+			s.allowRules(c, p.RequestID, p.Request.Updates)
 			return
 		}
 		s.settingInput(c, p.RequestID, p.Request.Subtype, p.Request.Mode, p.Request.Model, p.Request.Settings, p.Request.TaskID)

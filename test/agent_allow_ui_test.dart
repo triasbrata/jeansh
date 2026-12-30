@@ -136,7 +136,7 @@ void main() {
           if (b.label.startsWith('Allow')) b.unready,
       ];
       expect(unready(), [false, false]);
-      await tester.tap(find.text('Allow once & retry'));
+      await tester.tap(find.text('Allow once'));
       await tester.pump();
       expect(unready(), [true, true]);
       expect(picked, isEmpty);
@@ -148,12 +148,13 @@ void main() {
         'would add', (tester) async {
       final picked = <AllowScope>[];
       await _show(tester, row(_run(denied: true), picked));
-      await tester.tap(find.text('Allow once & retry'));
+      await tester.tap(find.text('Allow once'));
       expect(picked, [AllowScope.once]);
 
       for (final label in ['Always for this project', 'For this agent']) {
         await _menu(tester, find.text('Allow always…'));
-        expect(find.text('Allow once'), findsNothing);
+        // The row's button alone: the menu does not offer it again.
+        expect(find.text('Allow once'), findsOneWidget);
         expect(find.text('svc\nBash(go test ./...)'), findsOneWidget);
         expect(
           find.text('Until it stops\nBash(go test ./...)'),
@@ -185,7 +186,7 @@ void main() {
         ),
       );
       await tester.pump();
-      await tester.tap(find.text('Allow once & retry'));
+      await tester.tap(find.text('Allow once'));
       await tester.tap(find.text('Allow always…'));
       await tester.pumpAndSettle();
       expect(picked, isEmpty);
@@ -193,13 +194,13 @@ void main() {
       await _rest(tester);
       // Cut: the first click opens it.
       expect(find.text('Show all'), findsOneWidget);
-      await tester.tap(find.text('Allow once & retry'));
+      await tester.tap(find.text('Allow once'));
       await tester.pump();
       expect(find.text('Show all'), findsNothing);
       expect(picked, isEmpty);
-      await tester.ensureVisible(find.text('Allow once & retry'));
+      await tester.ensureVisible(find.text('Allow once'));
       await _rest(tester);
-      await tester.tap(find.text('Allow once & retry'));
+      await tester.tap(find.text('Allow once'));
       expect(picked, [AllowScope.once]);
     });
 
@@ -218,7 +219,7 @@ void main() {
     ) async {
       await _show(tester, row(_run(), []));
       expect(find.byType(TuiDeniedRow), findsNothing);
-      expect(find.text('Allow once & retry'), findsNothing);
+      expect(find.text('Allow once'), findsNothing);
     });
   });
 
@@ -341,7 +342,7 @@ void main() {
         tester,
         RefusedRow(run: _run(denied: true), rules: const [], onRetry: (_) {}),
       );
-      expect(find.text('Allow once & retry'), findsOneWidget);
+      expect(find.text('Allow once'), findsOneWidget);
       expect(find.text('Allow always…'), findsNothing);
     });
 
@@ -778,7 +779,7 @@ void main() {
   // Both widgets hand a press to the same gate.
   for (final (name, label, beside) in const [
     ('the card', 'Allow', 'Deny'),
-    ('the refused row', 'Allow once & retry', 'Denied by you'),
+    ('the refused row', 'Allow once', 'Denied by you'),
   ]) {
     group('a press on $name', () {
       final android = TargetPlatformVariant.only(TargetPlatform.android);

@@ -295,6 +295,18 @@ the relay stores the mode, logs `settings_changed`, and the Claude coming up run
 it is given any message). Once a queued message has been handed to it, a new mode is
 refused like any other during a turn.
 
+Rules picked for a refused call. A device may send `{"type":"control_request","request_id":R,
+"request":{"subtype":"jeansh_allow_rules","updatedPermissions":[…]}}`, shaped and vetted as an
+Allow's `updatedPermissions`; Claude never sees this request, and a rule that would mean more
+read back from a file (a content of `*`) refuses the whole line. It adds the rules at the pick,
+since Auto mode may never ask again. `session` ones are kept as above. `localSettings` ones
+are written into the project's `.claude/settings.local.json`, where Claude keeps it: the main
+git checkout's root (not when that is the home folder), else the agent's folder; the rest of
+the file is kept, and a file that is not JSON, or a link, is left alone. A running Claude is
+also given them with `apply_flag_settings` (`permissions.allow`), so they hold at once; a
+sleeping one gets them as it starts. Refused with `rejected` and the reason; a relay from
+before this rejects it as a request it does not forward (measured on Claude Code 2.1.358).
+
 A model, effort or Ultracode picked while the agent sleeps, or wakes and has not been handed
 a queued message, is kept: the relay stores it in meta, logs `settings_changed` and a
 `claude_applied` with what is now to be expected, and wakes nothing. The next Claude is given

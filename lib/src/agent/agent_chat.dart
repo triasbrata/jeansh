@@ -74,6 +74,16 @@ typedef AgentSubAgentLines = Future<List<String>> Function(
   String file,
 );
 
+/// What was allowed for a refused call, as its row says it.
+class Retried {
+  Retried(this.scope);
+
+  final AllowScope scope;
+
+  /// Why the rule picked with it was not saved, empty when it was.
+  String unsaved = '';
+}
+
 /// A retry that was asked for: the refused call's id, the [callKey] of what
 /// was allowed, and how far the message that asks has got.
 class _Retry {
@@ -1255,7 +1265,10 @@ class AgentChat extends ChangeNotifier {
   static const _grantLife = Duration(minutes: 10);
 
   /// The refused calls a retry was asked for, by the call's id.
-  final _retried = <String>{};
+  final _retried = <String, Retried>{};
+
+  /// The rules asked to be saved, the call's id by the request's.
+  final _ruleAsks = <String, String>{};
 
   /// The retries that may yet come to nothing, by the uuid of the message
   /// that asks.
@@ -1282,7 +1295,29 @@ class AgentChat extends ChangeNotifier {
   }
 
   /// [run] was asked to be retried: a second ask would send the message twice.
-  bool retried(ChatToolRun run) => _retried.contains(run.id);
+  bool retried(ChatToolRun run) => _retried.containsKey(run.id);
+
+  Retried? retryOf(ChatToolRun run) => _retried[run.id];
+
+  /// The same call, the same tool and input, went through further down: its
+  /// refusal is over.
+  bool allowedLater(ChatToolRun run) {
+    final at = _entries.indexOf(run);
+    if (at < 0) return false;
+    String? key;
+    return _entries
+        .skip(at + 1)
+        .any(
+          (e) =>
+              e is ChatToolRun &&
+              e.name == run.name &&
+              e.done &&
+              !e.failed &&
+              !e.skipped &&
+              callKey(e.name, e.input) ==
+                  (key ??= callKey(run.name, run.input)),
+        );
+  }
 
   /// The card that asked for [run]'s call in this tab, whose suggestions
   /// Claude made, if it still is in memory.
@@ -1301,11 +1336,13 @@ class AgentChat extends ChangeNotifier {
   );
 
   /// Allow after all: tells the agent the user now allows [run]'s call and
-  /// to try it again, and answers that retry's permission request with Allow
-  /// when it arrives, with the rule added for [scope]. False when the call
-  /// was not refused or there is no live attach.
+  /// to try it again. The rule of [scope] is saved first, since Claude may
+  /// never ask again; if it does, the request is answered with Allow and the
+  /// rule. False when the call was not refused or there is no live attach.
   bool retryDenied(ChatToolRun run, AllowScope scope) {
-    if (!run.denied || retried(run)) return false;
+    if (!run.denied) return false;
+    // Nothing more to send, and nothing for the row to say.
+    if (retried(run)) return true;
     final key = callKey(run.name, run.input);
     final before = _grants[key];
     _grants[key] = _Grant(scope, DateTime.now(), rulesForRun(run));
@@ -1316,6 +1353,19 @@ class AgentChat extends ChangeNotifier {
       AllowScope.project => 'always in this project',
     };
     final uuid = _newUuid();
+    final updates = updatesFor(rulesForRun(run), scope);
+    String? save;
+    if (updates != null) {
+      save = 'jeansh-$device-allow-${++_changeCount}';
+      _write({
+        'type': 'control_request',
+        'request_id': save,
+        'request': {
+          'subtype': 'jeansh_allow_rules',
+          'updatedPermissions': updates,
+        },
+      });
+    }
     if (!_write({
       'type': 'user',
       'uuid': uuid,
@@ -1331,7 +1381,8 @@ class AgentChat extends ChangeNotifier {
       }
       return false;
     }
-    _retried.add(run.id);
+    _retried[run.id] = Retried(scope);
+    if (save != null) _ruleAsks[save] = run.id;
     _retries[uuid] = _Retry(run.id, key);
     notifyListeners();
     appLog.add('agent chat $tab: allow and retry, ${scope.name}');
@@ -1756,6 +1807,15 @@ class AgentChat extends ChangeNotifier {
         _exits.add(exit);
         if (ev['reason'] == 'running_in_background') _bgRefused = true;
       case 'rejected':
+        final call = _ruleAsks.remove(ev['request_id']);
+        if (call != null) {
+          // Said on the call's own row.
+          final why = '${ev['reason'] ?? 'refused'}';
+          _retried[call]?.unsaved = why.contains('not forwarded')
+              ? "this host's jeansh-agent is too old"
+              : why;
+          break;
+        }
         // Only a relay from before Stop refuses one this way.
         if (_stopAsk != null && ev['request_id'] == _stopAsk) {
           _stopAsk = null;

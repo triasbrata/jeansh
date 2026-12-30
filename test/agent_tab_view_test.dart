@@ -8170,15 +8170,14 @@ void main() {
         },
       });
       await rest(tester);
-      final once = find.text('Allow once & retry');
-      // Twice in one frame, then on the row as it then is.
+      final once = find.text('Allow once');
+      // Twice in one frame: the row then has nothing left to press.
       await tester.tap(once);
       await tester.tap(once);
       await rest(tester);
-      await tester.tap(once);
-      await tester.tap(find.text('Allow always…'), warnIfMissed: false);
-      await rest(tester);
-      expect(find.text('Always for this project'), findsNothing);
+      expect(once, findsNothing);
+      expect(find.text('Allow always…'), findsNothing);
+      expect(find.text('Allowed once, trying again'), findsOneWidget);
       expect(
         wire.written.where((l) => '$l'.contains('please retry it')),
         hasLength(1),
@@ -8378,10 +8377,10 @@ void main() {
       });
       await frames(tester);
       expect(find.text('Denied by you'), findsOneWidget);
-      expect(find.text('Allow once & retry'), findsOneWidget);
+      expect(find.text('Allow once'), findsOneWidget);
       expect(find.text('Allow always…'), findsOneWidget);
       // Its button, as it appears, takes no key; after a moment it does.
-      Focus.of(tester.element(find.text('Allow once & retry'))).requestFocus();
+      Focus.of(tester.element(find.text('Allow once'))).requestFocus();
       await tester.pump();
       final before = wire.written.length;
       await press(tester, LogicalKeyboardKey.enter);
