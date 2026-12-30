@@ -314,6 +314,20 @@ Finder inDialog(Finder f) =>
 Finder _sidebarSaid(String label) =>
     find.descendant(of: _sidebar, matching: find.bySemanticsLabel(label));
 
+/// The entries of the menu a right-click on [row] opens, none of them twice.
+Future<List<String>> _menuLabels(WidgetTester tester, Finder row) async {
+  await _rightClick(tester, row);
+  final labels = [
+    for (final entry in tester.widgetList<TuiMenuRow>(find.byType(TuiMenuRow)))
+      entry.label,
+  ];
+  await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+  await _settle(tester);
+  expect(find.byType(TuiMenuRow), findsNothing);
+  expect(labels.toSet(), hasLength(labels.length), reason: '$labels');
+  return labels;
+}
+
 Future<void> _rightClick(WidgetTester tester, Finder finder) async {
   await tester.tap(finder, buttons: kSecondaryMouseButton);
   await _settle(tester);
@@ -581,6 +595,34 @@ void main() {
     await _tap(tester, closes('orders'));
     expect(rig.sessions.dbTabs, hasLength(1));
     expect(closes('orders'), findsNothing);
+  });
+
+  testWidgets('a row\'s menu offers Open only where no tab is on it, and no '
+      'entry twice', (tester) async {
+    addTearDown(() => tabLayout.value = TabLayout.horizontal);
+    final rig = await _open(tester, saved: const [('top', 'select 1')]);
+    await _tap(tester, _row('orders · postgres'));
+    expect(await _menuLabels(tester, _row('orders')), ['Open', 'Copy name']);
+    expect(await _menuLabels(tester, _row('top')), ['Open', 'Remove…']);
+
+    await _tap(tester, _row('orders'));
+    await _tap(tester, _row('top'));
+    expect(rig.sessions.dbTabs, hasLength(2));
+    expect(await _menuLabels(tester, _row('orders')), ['Copy name']);
+    expect(await _menuLabels(tester, _row('top')), ['Remove…']);
+    // Tab layout Vertical, where the rows carry their tab's entries too.
+    tabLayout.value = TabLayout.vertical;
+    await _settle(tester);
+    for (final row in ['orders', 'top']) {
+      final labels = await _menuLabels(tester, _row(row));
+      expect(labels, isNot(contains('Open')), reason: row);
+      expect(labels, contains('Close tab'), reason: row);
+    }
+    // A new query is always to be had on an SQL connection.
+    expect(
+      await _menuLabels(tester, _row('orders · postgres')),
+      contains('New query'),
+    );
   });
 
   testWidgets('Vertical: a connection\'s row with a query open goes to it, '
@@ -1275,8 +1317,12 @@ void main() {
     };
     await _tap(tester, _row('redis'));
     expect(_said('The first 1 keys. Open one to search.'), findsOneWidget);
+    // Its browser has a tab now, so there is nothing to open.
     await tester.tap(_row('session:1'));
     expect(rig.sessions.dbTabs.single.show.value?.name, 'session:1');
+    expect(await _menuLabels(tester, _row('redis')), isNot(contains('Open')));
+    rig.sessions.closeDb(rig.sessions.dbTabs.single);
+    await _settle(tester);
     await _rightClick(tester, _row('redis'));
     await _tap(tester, find.text('Open').last);
     expect(rig.sessions.dbTabs, hasLength(1));

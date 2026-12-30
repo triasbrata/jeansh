@@ -49,6 +49,7 @@ class HomeMode extends StatelessWidget {
     this.onNewTab,
     this.onNewTerminal,
     this.onOpenSession,
+    this.onAgentWindow,
     this.phone = false,
     this.listsTabs = false,
     this.databases,
@@ -87,6 +88,10 @@ class HomeMode extends StatelessWidget {
 
   /// A tab on the host's tmux session of that name, a terminal of no project.
   final void Function(HostProfile host, String session)? onOpenSession;
+
+  /// An agent with no tab, opened in a window of its own; null where there can
+  /// be no second window.
+  final void Function(HostProfile host, AgentFocus focus)? onAgentWindow;
 
   @override
   Widget build(BuildContext context) {
@@ -234,10 +239,7 @@ class HomeMode extends StatelessWidget {
             for (final (tab, _) in shells)
               if (!stood.contains(tab.id)) tab,
           ]
-        : [
-            for (final tab in list.unclaimed)
-              if (!phone || tab.listed) tab,
-          ];
+        : list.unclaimed;
     final groups = <List<Widget>>[];
     for (final id in own.keys) {
       final project = shown.where((p) => p.id == id).firstOrNull;
@@ -677,11 +679,10 @@ class HomeMode extends StatelessWidget {
     List<(String, VoidCallback)> order,
   ) {
     final p = TermulThemeData.of(context).palette;
-    final views = _views(host, ws, tab);
-    // The agent's own tab; a sub-agent's view has no row.
-    final mine = views.where((view) => !view.isSubAgent).firstOrNull;
+    final mine = _view(host, ws, tab);
     final held = mine == null ? null : list?.row(agentTabId(mine));
     final status = store.statusOf(tab);
+    final window = onAgentWindow;
     final colour = switch (status) {
       HomeAgentStatus.working || HomeAgentStatus.running => p.green,
       HomeAgentStatus.needsYou => p.yellow,
@@ -702,7 +703,9 @@ class HomeMode extends StatelessWidget {
     void shut() => unawaited(_closeAgent(context, host, ws, tab, order));
     void menu(Offset at) => unawaited(
       showActionsAt(context, at, [
-        TuiMenuItem(value: open, label: 'Open', logName: 'Open agent'),
+        // A tab open for it is there to be picked, not opened.
+        if (mine == null)
+          TuiMenuItem(value: open, label: 'Open', logName: 'Open agent'),
         TuiMenuItem(
           value: () => ask(AgentMenuAction.renameAgent),
           label: 'Rename…',
@@ -724,7 +727,23 @@ class HomeMode extends StatelessWidget {
             label: 'Reload agent…',
             logName: 'Reload agent',
           ),
-        if (held != null) ...[const TuiMenuDivider(), ...list!.menu(held)],
+        // The open tab's own entries, but its Rename: the agent is renamed as
+        // itself, above.
+        if (held != null)
+          for (final entry in list!.menu(held))
+            if (entry is! TuiMenuItem<VoidCallback> ||
+                entry.label != 'Rename tab…')
+              entry,
+        // With a tab, Move to window is its way to a window of its own.
+        if (mine == null && window != null && !phone)
+          TuiMenuItem(
+            value: () => window(
+              host,
+              AgentFocus(workspace: ws.id, project: project.id, tab: tab.id),
+            ),
+            label: 'Open in new window',
+            logName: 'Open agent in new window',
+          ),
         const TuiMenuDivider(),
         TuiMenuItem(
           value: shut,
@@ -770,7 +789,7 @@ class HomeMode extends StatelessWidget {
     );
   }
 
-  /// Closes the agent [tab] and its views; where it was on show, the next row
+  /// Closes the agent [tab] and its view; where it was on show, the next row
   /// of [order] takes its place, else the one before.
   Future<void> _closeAgent(
     BuildContext context,
@@ -779,7 +798,7 @@ class HomeMode extends StatelessWidget {
     AgentTab tab,
     List<(String, VoidCallback)> order,
   ) async {
-    // Read before the close: the row and its views are gone after it.
+    // Read before the close: the row and its view are gone after it.
     final shown = sessions.activeAgent;
     final showing =
         shown?.hostId == host.id &&
@@ -792,26 +811,21 @@ class HomeMode extends StatelessWidget {
         ? order[at - 1]
         : null;
     if (!await store.closeAgent(context, tab)) return;
-    // The one on show last: closing it lands on another tab, never on one of
-    // these, which the window would read as the closed agent asked for.
-    final views = _views(host, ws, tab);
-    for (final view in [
-      ...views.where((v) => v != sessions.activeAgent),
-      ...views.where((v) => v == sessions.activeAgent),
-    ]) {
-      sessions.closeAgent(view);
-    }
+    final view = _view(host, ws, tab);
+    if (view != null) sessions.closeAgent(view);
     if (showing) next?.$2();
   }
 
-  /// The open tabs of the agent [tab], sub-agents' too.
-  List<OpenAgentTab> _views(HostProfile host, Workspace? ws, AgentTab tab) => [
-    for (final open in sessions.agentTabs)
-      if (open.hostId == host.id &&
-          open.workspaceId == ws?.id &&
-          open.agentTabId == tab.id)
-        open,
-  ];
+  /// The open tab of the agent [tab]: one at most.
+  OpenAgentTab? _view(HostProfile host, Workspace ws, AgentTab tab) => sessions
+      .agentTabs
+      .where(
+        (open) =>
+            open.hostId == host.id &&
+            open.workspaceId == ws.id &&
+            open.agentTabId == tab.id,
+      )
+      .firstOrNull;
 
   /// A terminal of [project], or of none; open as a tab where a shell of
   /// [shells] is attached to its tmux session, and then its row, which [stood]
