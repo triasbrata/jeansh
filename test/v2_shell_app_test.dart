@@ -2487,9 +2487,12 @@ void main() {
         kind: PointerDeviceKind.mouse,
       );
       await _settle(tester);
-      await tester.tap(find.text('Remove agent…'));
+      await tester.tap(find.text('Close agent'));
       await _settle(tester);
-      await tester.tap(find.bySemanticsLabel('Remove'));
+      // This helper does not say whether it is mid-turn, so it is asked.
+      expect(find.text('Close one?'), findsOneWidget);
+      // The dialog's own ×, too, is labelled Close.
+      await tester.tap(find.text('Close'));
       await _settle(tester);
 
       expect(
@@ -2712,14 +2715,13 @@ void main() {
         [for (final t in shellTabs(_sessions(tester))) t.label],
         ['one', 'Explore'],
       );
-      // The sidebar has no rows of open tabs: its agent is marked open.
+      // The sidebar has no rows of open tabs.
       expect(
         find.byWidgetPredicate(
           (w) => w is SidebarRow && w.logName == 'Open tab',
         ),
         findsNothing,
       );
-      expect(tester.widget<SidebarRow>(_agentRow('one')).openMark, isTrue);
       final menu = tester
           .widget<TabsShell>(find.byType(TabsShell))
           .controller!

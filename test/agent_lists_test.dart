@@ -2478,7 +2478,7 @@ void main() {
     });
 
     testWidgets('they belong to their agent: another shows none of them, and '
-        'Remove says they stop', (tester) async {
+        'Close agent says they run', (tester) async {
       final h = _Harness();
       h.host.files['blur'] = _ws()
         ..['projects'][0]['tabs'] = [
@@ -2515,14 +2515,22 @@ void main() {
       await tester.tap(_processes);
       await _frames(tester);
       expect(_k('process-row-bg1'), findsOneWidget);
-      await ask('svc-main', action: AgentMenuAction.removeAgent);
-      expect(
-        find.text(
-          'Its conversation leaves this list. 3 running jobs will stop.',
+      _size(tester, const Size(400, 800));
+      await _frames(tester, 8);
+      await tester.tap(_k('agent-header-more'));
+      await _frames(tester, 8);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.text('Close agent'),
         ),
+      );
+      await _frames(tester, 8);
+      expect(
+        find.textContaining('has 3 jobs running. Closing stops it.'),
         findsOneWidget,
       );
-      await tester.tap(find.bySemanticsLabel('Cancel'));
+      await tester.tap(find.text('Keep it'));
       await _frames(tester, 8);
       await _end(tester);
     });

@@ -52,6 +52,7 @@ import 'agent_defaults.dart';
 import 'agent_details.dart';
 import 'agent_composer.dart' show agentColumnWidth;
 import 'agent_dialogs.dart';
+import 'close_agent.dart';
 import 'agent_git_changes.dart';
 import '../../agent/agent_import.dart';
 import 'agent_import.dart';
@@ -1166,6 +1167,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     widget.session.addListener(_changed);
     agentLayout.addListener(_changed);
     widget.focus?.addListener(_focusAsked);
+    closedAgent.addListener(_closedElsewhere);
     unawaited(agentLayout.load());
     unawaited(_loadRail());
     unawaited(
@@ -1207,6 +1209,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     _poll?.cancel();
     agentDefaults.idle.removeListener(_pushIdleDefault);
     widget.focus?.removeListener(_focusAsked);
+    closedAgent.removeListener(_closedElsewhere);
     agentNotices.unwatch(this);
     _ws.onStates = null;
     _ws.removeListener(_changed);
@@ -1440,8 +1443,6 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         if (tab != null) await _idleDialog((project: project!, tab: tab));
       case AgentMenuAction.reloadAgent:
         if (tab != null) await _reloadDialog(w.id, tab.id);
-      case AgentMenuAction.removeAgent:
-        if (tab != null) await _removeTab(w, tab);
     }
   }
 
@@ -2701,22 +2702,35 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
   }
 
+  /// Close agent, from a phone's ⋮; the sidebar's ✕ goes the same way.
   Future<void> _removeTab(Workspace w, AgentTab t) async {
-    final running = _runningOf(w.id, t.id);
-    final ok = await showTuiConfirmDialog(
+    final shown = _ws.selectedTabId == t.id;
+    final project = w.projectOfTab(t.id);
+    final at = project?.tabs.indexWhere((x) => x.id == t.id) ?? 0;
+    final closed = await closeAgent(
       context,
-      title: 'Remove agent',
-      message: 'Remove ${t.name}?',
-      detail: running == 0
-          ? 'The agent is stopped and leaves the workspace on every device.'
-          : 'Its conversation leaves this list. $running running '
-                '${running == 1 ? 'job' : 'jobs'} will stop.',
-      confirmLabel: 'Remove',
-      cancelLabel: running == 0 || _phone(context) ? 'Keep it' : 'Cancel',
+      _ws,
+      hostId: widget.session.host.id,
+      workspace: w.id,
+      tab: t,
+      running: _runningOf(w.id, t.id),
+      undone: () {
+        if (mounted) unawaited(_ws.load());
+      },
     );
-    if (!ok || !mounted) return;
-    _dropChat(w.id, t.id);
-    await _guard(() => _ws.removeTab(w.id, t.id));
+    if (!closed || !shown || !mounted) return;
+    // The next in the list takes its place.
+    final left = _ws.selected?.project(project?.id ?? '')?.tabs ?? const [];
+    if (left.isNotEmpty) _ws.selectTab(left[math.min(at, left.length - 1)].id);
+  }
+
+  /// An agent closed here or from the sidebar leaves this window: its chat,
+  /// and its row in what was read.
+  void _closedElsewhere() {
+    final gone = closedAgent.value;
+    if (gone == null || gone.hostId != widget.session.host.id) return;
+    _dropChat(gone.workspace, gone.tab);
+    _ws.forget(gone.workspace, gone.tab);
   }
 
   void _dropChat(String wsId, String tabId) {
@@ -3018,7 +3032,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         if (_ws.infoOf(ws.id, sel.tab.id)?.needsReload ?? false)
           item('Reload agent…', () => _reloadDialog(ws.id, sel.tab.id)),
         item(
-          'Remove agent…',
+          'Close agent',
           () => unawaited(_removeTab(ws, sel.tab)),
           destructive: true,
         ),

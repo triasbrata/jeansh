@@ -3840,7 +3840,7 @@ class _TabStripState extends State<TabStrip> {
         // Nor a sub-agent: the window would open on its agent.
         if (window != null && tab.agentTabId.isNotEmpty && !tab.isSubAgent)
           ('Open in new window', () => window(tab)),
-        if (lost) ('Close tab', close),
+        if (lost) ('Close view', close),
         ..._tagMenu(id, tab.title),
         if (tab.agentTabId.isNotEmpty && !tab.isSubAgent) ..._moveMenu(id),
       ];

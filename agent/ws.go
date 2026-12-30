@@ -353,6 +353,13 @@ func wsPut(id, ifUpdated string, ifSet bool) int {
 	if err := removeDBAgents(id, gone); err != nil {
 		return fail(1, "ws put: %v", err)
 	}
+	if had {
+		// The workspace is saved, so the close has happened: only its
+		// conversation will not be offered again.
+		if err := noteClosed(old, d); err != nil {
+			fmt.Fprintln(os.Stderr, "jeansh-agent: ws put: closed.json:", err)
+		}
+	}
 	os.Stdout.Write(b)
 	fmt.Println()
 	return 0

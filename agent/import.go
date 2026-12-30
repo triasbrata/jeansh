@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"slices"
 	"sort"
 	"time"
 )
@@ -110,6 +111,19 @@ func importList(args []string) int {
 		g.Sessions = append(g.Sessions, session{r.ID, r.SessionID, r.Name, r.Kind, r.StartedAt,
 			r.State, r.Status, r.live(), r.busy()})
 	}
+	// Closed agents' conversations, which claude no longer lists.
+	for _, c := range readClosed() {
+		if slices.ContainsFunc(rows, func(r claudeAgent) bool { return r.SessionID == c.Session }) ||
+			(*cwd != "" && expandHome(c.Cwd) != expandHome(*cwd)) || !c.hasTranscript() {
+			continue
+		}
+		g := by[c.Cwd]
+		if g == nil {
+			g = &group{Cwd: c.Cwd, Sessions: []session{}}
+			by[c.Cwd] = g
+		}
+		g.Sessions = append(g.Sessions, session{SessionID: c.Session, Name: c.Name, StartedAt: c.At, State: "done"})
+	}
 	groups := make([]*group, 0, len(by))
 	for _, g := range by {
 		sort.Slice(g.Sessions, func(i, j int) bool { return g.Sessions[i].StartedAt > g.Sessions[j].StartedAt })
@@ -173,7 +187,11 @@ func importAdopt(args []string) int {
 		}
 	}
 	if a == nil {
-		return fail(2, "import adopt: no session %s in claude agents", *session)
+		c := findClosed(*session)
+		if c == nil {
+			return fail(2, "import adopt: no session %s in claude agents", *session)
+		}
+		a = &claudeAgent{SessionID: c.Session, Cwd: c.Cwd, Name: c.Name}
 	}
 
 	if a.live() {

@@ -43,13 +43,14 @@ class SidebarTabs {
   }
 
   /// The strip's own menu of [tab], and Close tab for a row that shows no ✕
-  /// until pointed at.
+  /// until pointed at. An agent's is Close view: its row closes the agent.
   List<TuiMenuEntry<VoidCallback>> menu(ShellTab tab) {
     final items = controller.menuOf(tab.id);
+    final close = tab.agent == null ? 'Close tab' : 'Close view';
     return tabMenuEntries([
       ...items,
-      if (!items.any((item) => item.$1 == 'Close tab'))
-        ('Close tab', () => controller.close(tab.id)),
+      if (!items.any((item) => item.$1 == close))
+        (close, () => controller.close(tab.id)),
     ]);
   }
 

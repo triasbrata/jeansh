@@ -1026,9 +1026,7 @@ void main() {
   });
 
   testWidgets('beside the strip there is no Open tabs: a shell is under '
-      'Terminals with its open mark, and Transfers is the strip\'s alone', (
-    tester,
-  ) async {
+      'Terminals, and Transfers is the strip\'s alone', (tester) async {
     final rig = await _open(tester);
     await rig.shell(mine);
     rig.sessions.showTransfers();
@@ -1039,7 +1037,6 @@ void main() {
       of: _inSidebar('my box'),
       matching: find.byType(SidebarRow),
     );
-    expect(tester.widget<SidebarRow>(shell).openMark, isTrue);
     // Transfers joins the strip without taking the screen.
     expect(tester.widget<SidebarRow>(shell).selected, isTrue);
     expect(rig.crumbs(tester), 'my box');

@@ -190,7 +190,40 @@ class AgentTabContext {
 }
 
 /// What the box holds: its words and what is attached to them.
-typedef _Held = ({String text, List<ComposerAttachment> attached});
+typedef AgentDraft = ({String text, List<ComposerAttachment> attached});
+typedef _Held = AgentDraft;
+
+/// The boxes on screen, for a close to ask what was not sent.
+final _onScreen = <_AgentTabViewState>{};
+
+/// Drafts an Undo of a close gives back, by host, workspace and agent: each
+/// taken by the next box of its agent.
+final _givenBack = <(String, String, String), AgentDraft>{};
+
+/// What is written to the agent [tab] and not sent, in a box on screen; null
+/// with nothing.
+AgentDraft? unsentDraft(String hostId, String workspace, String tab) {
+  for (final box in _onScreen) {
+    if (box._agent != (hostId, workspace, tab)) continue;
+    if (box._unsent case final draft?) return draft;
+  }
+  return null;
+}
+
+/// Puts [draft] back into the agent's next box, but for what was still going
+/// up: its upload ended with the box that began it.
+void giveBackDraft(
+  String hostId,
+  String workspace,
+  String tab,
+  AgentDraft draft,
+) => _givenBack[(hostId, workspace, tab)] = (
+  text: draft.text,
+  attached: [
+    for (final a in draft.attached)
+      if (!a.uploading) a,
+  ],
+);
 
 /// The conversation of one agent, its composer and, below, its terminal.
 class AgentTabView extends StatefulWidget {
@@ -312,6 +345,10 @@ class _AgentTabViewState extends State<AgentTabView> {
     HardwareKeyboard.instance.addHandler(_onJumpKey);
     HardwareKeyboard.instance.addHandler(_onStopKey);
     FocusManager.instance.addEarlyKeyEventHandler(_onAskKey);
+    _onScreen.add(this);
+    if (_givenBack.remove(_agent) case final draft?) {
+      _put(draft, atEnd: true);
+    }
     _stopRefused = _chat?.stopUnsupported ?? 0;
     _maybeReveal();
     _scroll.addListener(_onScroll);
@@ -856,6 +893,7 @@ class _AgentTabViewState extends State<AgentTabView> {
 
   @override
   void dispose() {
+    _onScreen.remove(this);
     HardwareKeyboard.instance.removeHandler(_onTypeKey);
     HardwareKeyboard.instance.removeHandler(_onJumpKey);
     _pin.dispose();
@@ -1780,6 +1818,27 @@ class _AgentTabViewState extends State<AgentTabView> {
     final caret = box.getLocalRectForCaret(selection.extent);
     final other = box.getLocalRectForCaret(TextPosition(offset: offset));
     return (caret.top - other.top).abs() < caret.height / 2;
+  }
+
+  (String, String, String) get _agent => (
+    widget.tabContext.session.host.id,
+    widget.tabContext.workspace.id,
+    widget.tabContext.tab.id,
+  );
+
+  /// What is written here and not sent; null with nothing. While an earlier
+  /// prompt is recalled, that is what was being written before it, else the
+  /// recalled one as edited.
+  _Held? get _unsent {
+    bool holds(_Held h) =>
+        h.text.trim().isNotEmpty || h.attached.any((a) => a.error == null);
+    final here = (text: _text.text, attached: [..._attached]);
+    final at = _recall;
+    if (at == null) return holds(here) ? here : null;
+    if (_draft case final draft? when holds(draft)) return draft;
+    final all = _prompts;
+    final edited = at >= all.length || here.text != all[at];
+    return edited && holds(here) ? here : null;
   }
 
   /// Puts prompt [to] in the box, or for null the draft, keeping what is

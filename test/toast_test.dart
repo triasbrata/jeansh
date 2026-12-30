@@ -101,6 +101,27 @@ void main() {
     expect(find.text('second'), findsNothing);
   });
 
+  testWidgets('one with a button is never dropped as a double: each has its '
+      'own to press', (tester) async {
+    await pumpApp(tester);
+    final pressed = <int>[];
+    for (final i in [1, 2]) {
+      showToast(
+        context,
+        'Closed main',
+        duration: const Duration(seconds: 6),
+        action: (label: 'Undo', onPressed: () => pressed.add(i)),
+      );
+    }
+    await slideIn(tester);
+    expect(find.text('Closed main'), findsNWidgets(2));
+    await tester.tap(find.text('Undo').first);
+    await slideIn(tester);
+    await tester.tap(find.text('Undo'));
+    await slideIn(tester);
+    expect(pressed, [2, 1]);
+  });
+
   testWidgets('an error stays five seconds', (tester) async {
     await pumpApp(tester);
     showToast(context, 'broken', type: TuiToastType.error);

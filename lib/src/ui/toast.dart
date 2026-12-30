@@ -137,8 +137,8 @@ final List<String> shownToasts = [];
 /// A touch holds it, and a swipe or its × sends it away sooner.
 ///
 /// Every message the app shows goes through here. Toasts stack rather than
-/// queue, three at most, newest on top; one that says the same as a toast
-/// still up adds nothing.
+/// queue, three at most, newest on top; one with no [action] that says the
+/// same as a toast still up adds nothing.
 ///
 /// [action] puts a button on it, and pressing it closes the toast.
 ///

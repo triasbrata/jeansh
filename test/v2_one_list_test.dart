@@ -345,9 +345,6 @@ void main() {
     }
     expect(rows.indexOf('my box | ~'), greaterThan(rows.indexOf(file)));
     expect(rows.where((r) => r.contains('· api')), isEmpty, reason: '$rows');
-    // Closed is told from open by the mark.
-    expect(tester.widget<SidebarRow>(_row('backend')).openMark, isTrue);
-    expect(tester.widget<SidebarRow>(_row('closed')).openMark, isFalse);
 
     await _tap(tester, _row('All projects'));
     expect(rig.home.allProjects, isTrue);
@@ -370,9 +367,6 @@ void main() {
       rows.indexOf('front | Not started · web'),
       lessThan(rows.indexOf('$hosts | File · outside projects')),
     );
-    // Open is told from closed here too.
-    expect(tester.widget<SidebarRow>(_row('backend')).openMark, isTrue);
-    expect(tester.widget<SidebarRow>(_row('closed')).openMark, isFalse);
     // Every tab has one row, three shells going by the one name.
     // The two shells a terminal's row stands for have its ✕, named for it.
     final labels = [for (final tab in shellTabs(rig.sessions)) tab.label]
@@ -484,7 +478,6 @@ void main() {
       'front | Not started · web',
       'Terminal 1 | Terminal · web',
     ]);
-    expect(tester.widget<SidebarRow>(_row('front')).openMark, isFalse);
 
     await _tap(tester, _row('front'));
     expect(rig.opened.last.project, 'web');
@@ -608,7 +601,6 @@ void main() {
     );
     SidebarRow row() => tester.widget<SidebarRow>(_row('stats · redis'));
     expect(rows(), findsOneWidget);
-    expect(row().openMark, isTrue);
     expect(row().selected, isFalse);
 
     // Its row is its tab: a tap shows it.

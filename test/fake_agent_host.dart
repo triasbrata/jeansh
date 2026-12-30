@@ -79,6 +79,17 @@ class FakeAgentHost {
   /// in between.
   void Function()? beforePut;
 
+  /// Database grants by `ws/tab`, as `db grants|grant` keep them; a `ws put`
+  /// that takes an agent off drops its own, as the real helper does.
+  final Map<String, List<Map<String, dynamic>>> grants = {};
+
+  /// Agents a `stop --if-idle` finds working, and agents no stop gets to end.
+  final Set<String> busy = {};
+  final Set<String> unstoppable = {};
+
+  /// A helper from before `stop --if-idle`.
+  bool noIfIdle = false;
+
   /// An agent from before project colours: it refuses a workspace with one.
   bool oldColours = false;
 
@@ -124,7 +135,33 @@ class FakeAgentHost {
       }
       doc['updated'] = 'u${++_stamp}';
       files[id] = doc;
+      final kept = {
+        for (final p in doc['projects'] as List)
+          for (final t in (p as Map)['tabs'] as List? ?? const [])
+            '$id/${(t as Map)['id']}',
+      };
+      grants.removeWhere((k, _) => k.startsWith('$id/') && !kept.contains(k));
       return jsonEncode(doc);
+    }
+    final listGrants = RegExp(r"db grants --ws '([^']+)'$").firstMatch(command);
+    if (listGrants != null) {
+      final ws = '${listGrants[1]}/';
+      return jsonEncode({
+        'agents': {
+          for (final e in grants.entries)
+            if (e.key.startsWith(ws)) e.key.substring(ws.length): e.value,
+        },
+      });
+    }
+    final grant = RegExp(
+      r"^printf %s '(.*)' \| \S+ db grant --ws '([^']+)' --tab '([^']+)'$",
+      dotAll: true,
+    ).firstMatch(command);
+    if (grant != null) {
+      (grants['${grant[2]}/${grant[3]}'] ??= []).add(
+        jsonDecode(_unquote(grant[1]!)) as Map<String, dynamic>,
+      );
+      return jsonEncode({'ok': true});
     }
     if (hooksInstalled != null && command.contains(' hook ')) {
       if (command.endsWith(' hook status')) {
@@ -227,7 +264,24 @@ class FakeAgentHost {
     final stop = RegExp(r"stop --ws '([^']+)' --tab '([^']+)'")
         .firstMatch(command);
     if (stop != null) {
-      states.remove('${stop.group(1)}/${stop.group(2)}');
+      final key = '${stop.group(1)}/${stop.group(2)}';
+      if (command.endsWith(' --if-idle')) {
+        if (noIfIdle) {
+          return jsonEncode({
+            'error': 'stop: flag provided but not defined: -if-idle',
+          });
+        }
+        if (busy.contains(key)) {
+          return jsonEncode({
+            'error': 'a turn is in progress',
+            'code': 'agent_busy',
+          });
+        }
+      }
+      if (unstoppable.contains(key)) {
+        return jsonEncode({'error': 'stop: the agent did not stop'});
+      }
+      states.remove(key);
       oldRelays.remove('${stop.group(1)}/${stop.group(2)}');
       return jsonEncode({'ok': true});
     }
