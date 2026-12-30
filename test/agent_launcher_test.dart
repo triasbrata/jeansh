@@ -1806,6 +1806,23 @@ void main() {
       expect((got! as LaunchNew).text, startsWith('zz @.jeansh/uploads/'));
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
+    testWidgets('with a failed upload and no words, no row but New agent can '
+        'be run', (tester) async {
+      uploads.failWith = 'Permission denied';
+      await launcher(tester);
+      await drop(tester, [notes]);
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      await key(tester, LogicalKeyboardKey.escape);
+      expect(_key('attach-notes.txt'), findsOneWidget);
+      expect(written(tester), '');
+      // Nothing written matches every agent: none may be listed.
+      expect(match, findsNothing);
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(closed, isFalse);
+      expect(composer, findsOneWidget);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
     testWidgets('another project takes the files into its own folder, under '
         'the same name', (tester) async {
       await launcher(tester);
