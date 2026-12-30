@@ -2886,7 +2886,7 @@ void main() {
     });
   });
 
-  group('the ⌘P palette over a workspace', () {
+  group('the ⌘K palette over a workspace', () {
     Finder inPalette(String text) =>
         find.descendant(of: find.byKey(paletteKey), matching: find.text(text));
     String crumbs(WidgetTester tester) => tester

@@ -21,7 +21,7 @@ typedef PaletteGroup = ({String title, Iterable<PaletteEntry> entries});
 /// Marks the palette's panel, for tests.
 const paletteKey = ValueKey('palette');
 
-/// The ⌘P palette: type to narrow, arrows to move, Enter or a tap to go.
+/// The ⌘K palette: type to narrow, arrows to move, Enter or a tap to go.
 ///
 /// [groups] is asked again on every keystroke and whenever [changes] fires, so
 /// what is still being read shows up as it arrives, and is told whether

@@ -1793,7 +1793,10 @@ class ClaudeChat extends ChangeNotifier {
       _fork = true;
       _busy = false;
       _ended = false;
+      final shown = _shown;
       await start();
+      // Another session was picked while the fork started.
+      if (_shown != shown) return null;
       if (!_ready) {
         // Not a fork that is running: nothing to say it went back, and a
         // later start must not fork by surprise.
@@ -2095,6 +2098,10 @@ class ClaudeChat extends ChangeNotifier {
   bool get composing => _composing;
 
   bool _starting = false;
+
+  /// Goes up in [_stop]: a [start] still waiting for the host is void then,
+  /// and ends the Claude it opened.
+  int _starts = 0;
   bool _ready = false;
   bool _busy = false;
   bool _ended = false;
@@ -2825,6 +2832,7 @@ class ClaudeChat extends ChangeNotifier {
     _starting = true;
     _ended = false;
     notifyListeners();
+    final mine = ++_starts;
     try {
       final channel = await open(
         command(
@@ -2837,8 +2845,9 @@ class ClaudeChat extends ChangeNotifier {
           fork: _fork,
         ),
       );
-      // The tab closed while the host answered: nothing is left to hold it.
-      if (_disposed) {
+      // The tab closed, or the chat moved on, while the host answered:
+      // nothing is left to hold it.
+      if (mine != _starts) {
         channel.close();
         return;
       }
@@ -2854,11 +2863,15 @@ class ClaudeChat extends ChangeNotifier {
           });
       _askAtStart();
     } catch (error) {
+      if (mine != _starts) return;
       _say(ChatNotice('$error', failed: true));
       _ended = true;
     } finally {
-      _starting = false;
-      notifyListeners();
+      // Voided, the flag is no longer this start's to clear.
+      if (mine == _starts) {
+        _starting = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -3994,7 +4007,8 @@ class ClaudeChat extends ChangeNotifier {
       wait: waitForTranscript,
     );
     _trace('continue: history from=${read?.from} carry=${read?.carry.length}');
-    if (_disposed) return;
+    // Another session was picked while the history was read.
+    if (_disposed || _pickedFrom != agent.sessionId) return;
     // The task list, from the session's own store, whatever the history said.
     unawaited(_readTasks());
     if (held) {
@@ -4023,8 +4037,10 @@ class ClaudeChat extends ChangeNotifier {
         return;
       }
       final pane = agent.interactive ? await _findPane(agent, pid) : null;
-      if (_disposed) return;
-      _retarget();
+      if (_disposed || _pickedFrom != agent.sessionId) return;
+      // A Restart or a reconnect while the session was read may have started
+      // a claude -p: it ends here.
+      unawaited(_stop());
       _watching = agent;
       _waitingFor = agent.waitingFor;
       _say(
@@ -6974,6 +6990,8 @@ class ClaudeChat extends ChangeNotifier {
 
   Future<void> _stop() async {
     _retarget();
+    _starts++;
+    _starting = false;
     await _stopFollowing();
     final lines = _lines;
     final channel = _channel;
