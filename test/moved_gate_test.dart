@@ -17,6 +17,7 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/dartssh2_transport.dart';
 import 'package:sshbox/src/session/isolate_transport.dart';
 import 'package:sshbox/src/session/port_forwards.dart';
+import 'package:sshbox/src/session/secret_ask.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/sync/moved_gate.dart';
@@ -293,6 +294,61 @@ void main() {
     expect(asked.single, startsWith('Gate was changed on another Mac.'));
     expect(said, contains('Gate'));
     expect(secrets.reads, isEmpty);
+  });
+
+  test('with nothing saved, the question comes before a password is typed, '
+      'and Cancel puts no other', () async {
+    final port = await _closedPort();
+    final host = await moved(port);
+    final typed = <SecretKind>[];
+    final empty = TypedSecrets(InMemorySecretStore());
+    Future<String> connect() => failure(
+      () => connectAsking(
+        empty,
+        (ask) async {
+          typed.add(ask.kind);
+          return null;
+        },
+        placeNow: (_) async => '',
+        () => Dartssh2Transport().connect(
+          host: host,
+          secrets: empty,
+          columns: 80,
+          rows: 24,
+        ),
+      ),
+    );
+
+    expect(await connect(), contains('changed on another Mac'));
+    expect(asked.single, endsWith('Connect there?'));
+    expect(typed, isEmpty);
+
+    asked.clear();
+    answer = true;
+    expect(await connect(), 'Connection cancelled.');
+    expect(asked, hasLength(1));
+    expect(typed, [SecretKind.password]);
+  });
+
+  test('a moved jump host is asked about before the machine behind it gets a '
+      'typed password', () async {
+    final port = await _closedPort();
+    final jump = _host(id: 'j', label: 'Gate', address: '10.0.0.9', port: port);
+    final behind = _host(jump: 'j');
+    await _save([jump, behind]);
+    final now = jump.copyWith(host: '127.0.0.1');
+    await _sync([now, behind]);
+
+    final said = await failure(
+      () => askForSecret(
+        InMemorySecretStore(),
+        SecretAsk(SecretKind.password, host: behind, chain: [now, behind]),
+        (ask) async => null,
+      ),
+    );
+
+    expect(asked.single, startsWith('Gate was changed on another Mac.'));
+    expect(said, contains('Gate'));
   });
 
   test('a direct database asks before its password is read', () async {

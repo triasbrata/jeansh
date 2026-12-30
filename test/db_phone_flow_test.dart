@@ -135,8 +135,12 @@ void main() {
                 port: 5432,
               ),
               title: 'Shop',
-              open: (_, {required confirmHostKey, required onSignIn}) async =>
-                  _Session(_Engine(total: 5)),
+              open: (
+                _, {
+                required confirmHostKey,
+                required onSignIn,
+                required askSecret,
+              }) async => _Session(_Engine(total: 5)),
             ),
           ),
         ),

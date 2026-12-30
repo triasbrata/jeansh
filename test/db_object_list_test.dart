@@ -82,8 +82,12 @@ Future<void> _show(WidgetTester tester, _Listed session) async {
       home: DbBrowserPage(
         db: DbConnection(id: 'db', kind: session.kind, hostId: 'box', port: 1),
         title: 'db',
-        open: (db, {required confirmHostKey, required onSignIn}) async =>
-            session,
+        open: (
+          db, {
+          required confirmHostKey,
+          required onSignIn,
+          required askSecret,
+        }) async => session,
       ),
     ),
   );

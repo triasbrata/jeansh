@@ -18,6 +18,13 @@ class SshSessionException implements Exception {
   String toString() => message;
 }
 
+/// A connect that failed before the server was reached: timed out, refused,
+/// no route. Nothing was said to it, so what was typed for the connect is
+/// still good for another try.
+class UnreachedException extends SshSessionException {
+  const UnreachedException(super.message);
+}
+
 /// A live interactive shell, described without mentioning SSH anywhere.
 ///
 /// This is the seam that keeps mosh reachable later. The terminal UI talks

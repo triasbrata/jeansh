@@ -9955,7 +9955,7 @@ void main() {
         ..typedAnswer = 'sshbox:no draft\n';
       final chat = make(host);
       await chat.continueFrom(_interactive);
-      chat.send('zebra-passphrase-4471');
+      chat.send('zebra-passphrase-quokka');
       await until(
         () =>
             chat.entries.whereType<ChatSaid>().singleOrNull?.delivery ==
@@ -9964,7 +9964,7 @@ void main() {
       host.typedAnswer = 'sshbox:pasted\nsshbox:typed %3\n';
       chat.retry(chat.entries.whereType<ChatSaid>().single);
       await until(() => host.paneTyping.length >= 2);
-      host.adds(userLine('u-5', 'zebra-passphrase-4471'));
+      host.adds(userLine('u-5', 'zebra-passphrase-quokka'));
       await until(
         () => appLog.current
             .split('\n')
@@ -9977,8 +9977,9 @@ void main() {
       expect(written, contains('outbox: queued'));
       expect(written, contains('outbox: failed'));
       expect(written, contains('outbox: delivered'));
+      // Letters only: each line begins with a time, which can hold any digits.
       expect(written, isNot(contains('zebra')));
-      expect(written, isNot(contains('4471')));
+      expect(written, isNot(contains('quokka')));
     });
 
     test('Remove takes a failed message out of the outbox too, so it does '

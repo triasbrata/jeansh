@@ -203,7 +203,7 @@ Future<_Rig> _open(
           secrets: rig.secrets,
           sessions: rig.sessions,
           onOpenHost: (id) async => rig.opened.add(id),
-          openDatabase: (db, {required confirmHostKey, required onSignIn}) =>
+          openDatabase: (db, {required confirmHostKey, required onSignIn, required askSecret}) =>
               Completer<DbSession>().future,
         ),
       ),

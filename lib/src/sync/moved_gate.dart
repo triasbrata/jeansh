@@ -167,12 +167,14 @@ class MovedGate {
   /// is read. With [quiet], for a connect nobody opened, nothing is asked.
   ///
   /// A moved item is asked about only where this connect would read a secret
-  /// saved here for it, or for what is reached through it.
+  /// saved here for it, or for what is reached through it — or, with
+  /// [asking], where one is about to be typed for it.
   Future<void> check(
     SecretStore secrets, {
     List<HostProfile> chain = const [],
     DbConnection? db,
     bool quiet = false,
+    bool asking = false,
   }) async {
     final prefs = await _noted();
     if (prefs == null) return;
@@ -185,6 +187,7 @@ class MovedGate {
         hosts: chain.sublist(i),
         db: db,
         quiet: quiet,
+        asking: asking,
       );
     }
     if (db != null) {
@@ -196,6 +199,7 @@ class MovedGate {
         hosts: const [],
         db: db,
         quiet: quiet,
+        asking: asking,
       );
     }
   }
@@ -257,6 +261,7 @@ class MovedGate {
     required List<HostProfile> hosts,
     required DbConnection? db,
     required bool quiet,
+    required bool asking,
   }) async {
     final note = _notes(prefs)[id] as Map<String, dynamic>?;
     if (note == null) return;
@@ -270,7 +275,7 @@ class MovedGate {
       return;
     }
     if (old is! Map || _same(to, old)) return;
-    if (!await _holds(secrets, hosts, db)) return;
+    if (!asking && !await _holds(secrets, hosts, db)) return;
 
     final name = '${note['name']}';
     final was = old.cast<String, Object?>();
@@ -279,7 +284,8 @@ class MovedGate {
           '$id ${jsonEncode(to)}',
           '$name was changed on another Mac. It used to connect to '
               '${_describe(was, to, places)}, now to '
-              '${_describe(to, was, places)}. Use the saved password there?',
+              '${_describe(to, was, places)}. '
+              '${asking ? 'Connect there?' : 'Use the saved password there?'}',
         )) {
       throw MovedException(
         'Not connected: $name was changed on another Mac. Open it to choose '

@@ -142,6 +142,7 @@ String scrubStackLine(String line) =>
 /// quote a path or a native message.
 const droppedValues = {
   'SshSessionException',
+  'UnreachedException',
   'FileBrowserException',
   'DbException',
   'GitException',
@@ -193,6 +194,7 @@ const droppedValues = {
 /// noticed from a report; the user's own bug report is the way those arrive.
 const ordinaryFailures = {
   'SshSessionException',
+  'UnreachedException',
   'FileBrowserException',
   'DbException',
   'GitException',

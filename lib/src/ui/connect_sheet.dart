@@ -9,9 +9,11 @@ import '../models/host_profile.dart';
 import '../net/wol.dart';
 import '../session/auth_prompt.dart';
 import '../session/local_transport.dart';
+import '../session/secret_ask.dart';
 import '../session/session_manager.dart';
 import '../session/tmux.dart';
 import '../platform.dart';
+import 'secret_prompt.dart';
 import 'terminal_page.dart' show ConnectionError, openUrl;
 import 'toast.dart';
 import 'tui.dart';
@@ -173,6 +175,10 @@ Future<void> Function(BuildContext context, HostProfile host)? editSavedHost;
 ///
 /// [taken] are the tmux sessions not to offer, when the session asks which
 /// to join: see [openInSheet].
+///
+/// With [ask] off, for a connect nobody opened, a password or a key that is
+/// not saved is not asked for: the sheet closes, and the tab says which one
+/// it needs.
 Future<bool> connectInSheet(
   BuildContext context,
   LiveSession session, {
@@ -180,13 +186,20 @@ Future<bool> connectInSheet(
   required void Function(Uri url) inTab,
   Set<String> taken = const {},
   WakeHooks wake = const WakeHooks(),
+  bool ask = true,
 }) async {
   // Outlives [context], which a page that closes on a failed connect takes
   // with it: what the editor is opened over.
   final navigator = Navigator.of(context);
   final kept = await _present<Object>(
     context,
-    _ConnectSheet(session: session, secrets: secrets, taken: taken, wake: wake),
+    _ConnectSheet(
+      session: session,
+      secrets: secrets,
+      taken: taken,
+      wake: wake,
+      ask: ask,
+    ),
   );
   if (kept != true) {
     session.abandon();
@@ -219,6 +232,117 @@ Future<bool> confirmHostKey(BuildContext context, HostKeyCheck check) async {
     ),
   );
   return trusted ?? false;
+}
+
+/// A question for a secret that is up, or about to be.
+class _Asked {
+  _Asked(this.onTop);
+
+  /// Whether nothing has opened over it, so it can be answered.
+  final bool Function() onTop;
+  final done = Completer<void>();
+}
+
+/// Each window's questions for a secret, the latest one last.
+final _asked = Expando<List<_Asked>>();
+
+/// Waits while another question for a secret is up in [context]'s window, and
+/// takes the turn: what ends it, or null where [gone] came first. One under
+/// something else, as a connect sheet opened over it, is not waited for: it
+/// cannot be reached, so the wait would never end.
+Future<VoidCallback?> _turn(
+  BuildContext context,
+  Future<void>? gone,
+  bool Function() onTop,
+) async {
+  final window = Navigator.of(context, rootNavigator: true);
+  final asked = _asked[window] ??= [];
+  var dropped = false;
+  final left = gone?.then((_) => dropped = true);
+  while (!dropped && asked.isNotEmpty && asked.last.onTop()) {
+    await Future.any([asked.last.done.future, ?left]);
+  }
+  if (dropped) return null;
+  final mine = _Asked(onTop);
+  asked.add(mine);
+  return () {
+    asked.remove(mine);
+    mine.done.complete();
+  };
+}
+
+/// Asks for a password or a key that is not saved in a sheet of its own: what
+/// a database's tab asks through. Null on Cancel, and when [gone] takes the
+/// question away, as a database disconnected or closed does.
+Future<SecretAnswer?> promptSecret(
+  BuildContext context,
+  SecretAsk ask, {
+  Future<void>? gone,
+}) async {
+  if (!context.mounted) return null;
+  ModalRoute<Object?>? route;
+  // Before its route is there it counts as on top: it is about to be.
+  final done = await _turn(context, gone, () => route?.isCurrent ?? true);
+  if (done == null) return null;
+  try {
+    if (!context.mounted) return null;
+    return await _present<SecretAnswer>(
+      context,
+      _SecretSheet(ask: ask, gone: gone, onRoute: (r) => route = r),
+    );
+  } finally {
+    done();
+  }
+}
+
+/// [promptSecret]'s question, which leaves the screen by itself.
+class _SecretSheet extends StatefulWidget {
+  const _SecretSheet({required this.ask, required this.onRoute, this.gone});
+
+  final SecretAsk ask;
+  final Future<void>? gone;
+  final void Function(ModalRoute<Object?>? route) onRoute;
+
+  @override
+  State<_SecretSheet> createState() => _SecretSheetState();
+}
+
+class _SecretSheetState extends State<_SecretSheet> {
+  @override
+  void initState() {
+    super.initState();
+    unawaited(widget.gone?.then((_) => _leave()));
+  }
+
+  void _leave() {
+    if (!mounted) return;
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isActive) return;
+    Navigator.of(context).removeRoute(route);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    widget.onRoute(ModalRoute.of(context));
+  }
+
+  @override
+  Widget build(BuildContext context) => SecretPrompt(
+    ask: widget.ask,
+    onAnswer: (answer) => _leaveRoute(context, answer),
+  );
+}
+
+/// Takes [context]'s own route away, answered [result]: never whatever has
+/// opened over it since, and nothing where it is on its way out already.
+void _leaveRoute(BuildContext context, Object? result) {
+  final route = ModalRoute.of(context);
+  if (route == null || !route.isActive) return;
+  final navigator = Navigator.of(context);
+  route.isCurrent
+      ? navigator.pop(result)
+      : navigator.removeRoute(route, result);
 }
 
 /// Asks the questions of one keyboard-interactive round in a sheet of its
@@ -342,7 +466,11 @@ class _ConnectSheet extends StatefulWidget {
     required this.taken,
     required this.wake,
     this.keep,
+    this.ask = true,
   });
+
+  /// Whether to ask for a secret that is not saved.
+  final bool ask;
 
   final LiveSession session;
   final SecretStore secrets;
@@ -367,6 +495,20 @@ class _ConnectSheetState extends State<_ConnectSheet> {
   List<TmuxSessionInfo>? _found;
   Completer<String?>? _picked;
 
+  /// The password or key being asked for, the same way.
+  SecretAsk? _secret;
+  Completer<SecretAnswer?>? _typed;
+
+  /// This sheet's own route: whether its question can be reached.
+  ModalRoute<Object?>? _route;
+
+  /// What has been typed, kept from one try to the next while this sheet is
+  /// up: Try again and a wake ask nothing twice.
+  late final _secrets = TypedSecrets(widget.secrets);
+
+  /// Done when this sheet is gone, and with it a question waiting its turn.
+  final _closed = Completer<void>();
+
   /// Wake-on-LAN: whether this device is on a local network (asked once, for
   /// a host that can be woken), whether a wake is under way and how many
   /// connects it has tried, and a Cancel pressed.
@@ -379,6 +521,9 @@ class _ConnectSheetState extends State<_ConnectSheet> {
 
   /// A host just added that is saved by now.
   bool _kept = false;
+
+  /// Cancel was pressed on this try's question for a secret.
+  bool _left = false;
 
   Future<void> _keep() async {
     if (_kept) return;
@@ -417,6 +562,12 @@ class _ConnectSheetState extends State<_ConnectSheet> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _connect());
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _route = ModalRoute.of(context);
+  }
+
   void _onSessionChanged() {
     if (!mounted) return;
     setState(() {});
@@ -438,6 +589,8 @@ class _ConnectSheetState extends State<_ConnectSheet> {
     // Closed with a question open: that is a no.
     _answer?.complete(false);
     _picked?.complete(null);
+    _typed?.complete(null);
+    _closed.complete();
     super.dispose();
   }
 
@@ -445,16 +598,22 @@ class _ConnectSheetState extends State<_ConnectSheet> {
   /// go of, and Try again starts over.
   Future<void> _connect() async {
     if (!mounted) return;
+    _left = false;
     await _session.reconnect(
       secrets: widget.secrets,
+      askSecret: widget.ask ? _askSecret : null,
+      typed: _secrets,
       confirmHostKey: _ask,
       pickTmux: _pick,
     );
     if (!mounted) return;
     if (_session.isDisposed) return _close();
+    // Nobody opened this connect: the tab says what it needs, not this sheet.
+    if (!widget.ask && _session.needsSecret != null) return _close();
     // A host whose key was trusted before this connect asked nothing: it
-    // counts as trusted, and a failure does not unsave it.
-    if (widget.keep != null && !_kept && !_session.isConnected) {
+    // counts as trusted, and a failure does not unsave it. A question left
+    // unanswered is not such a failure: the person says what is kept.
+    if (widget.keep != null && !_kept && !_left && !_session.isConnected) {
       final host = _session.host;
       final pins = KnownHostStore(host.profile);
       for (final address in host.addresses) {
@@ -509,6 +668,8 @@ class _ConnectSheetState extends State<_ConnectSheet> {
       setState(() => _wakeAttempt++);
       await _session.reconnect(
         secrets: widget.secrets,
+        askSecret: widget.ask ? _askSecret : null,
+        typed: _secrets,
         confirmHostKey: _ask,
         pickTmux: _pick,
       );
@@ -534,6 +695,40 @@ class _ConnectSheetState extends State<_ConnectSheet> {
     final answer = _answer = Completer<bool>();
     setState(() => _check = check);
     return answer.future;
+  }
+
+  Future<SecretAnswer?> _askSecret(SecretAsk ask) async {
+    if (!mounted) return null;
+    final done = await _turn(
+      context,
+      _closed.future,
+      () => _route?.isCurrent ?? true,
+    );
+    if (done == null) return null;
+    try {
+      if (!mounted) return null;
+      final typed = _typed = Completer<SecretAnswer?>();
+      setState(() => _secret = ask);
+      return await typed.future;
+    } finally {
+      done();
+    }
+  }
+
+  /// Connect carries on with it. Cancel closes the sheet, which gives the
+  /// connect up — but over a host just added and not saved yet it stays, the
+  /// connect failed, so the host can still be saved without connecting.
+  void _type(SecretAnswer? answer) {
+    _typed?.complete(answer);
+    _typed = null;
+    if (answer == null) {
+      if (widget.keep == null || _kept) {
+        _leaveRoute(context, false);
+        return;
+      }
+      _left = true;
+    }
+    setState(() => _secret = null);
   }
 
   Future<String?> _pick(List<TmuxSessionInfo> found) {
@@ -641,6 +836,10 @@ class _ConnectSheetState extends State<_ConnectSheet> {
           ),
         ),
       );
+    }
+
+    if (_secret case final ask?) {
+      return SecretPrompt(key: ObjectKey(ask), ask: ask, onAnswer: _type);
     }
 
     // The question is the whole of what shows: it has a title of its own.

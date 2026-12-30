@@ -42,7 +42,12 @@ Future<_Session> _open(WidgetTester tester, DbSafety safety) async {
           safety: safety,
         ),
         title: 'A file',
-        open: (_, {required confirmHostKey, required onSignIn}) async => s,
+        open: (
+          _, {
+          required confirmHostKey,
+          required onSignIn,
+          required askSecret,
+        }) async => s,
       ),
     ),
   );

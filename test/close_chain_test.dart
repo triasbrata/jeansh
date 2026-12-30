@@ -625,8 +625,12 @@ void main() {
     testWidgets('a database tab closes alone', (tester) async {
       await pump(
         tester,
-        openDatabase: (db, {required confirmHostKey, required onSignIn}) =>
-            Future.error(StateError('no database here')),
+        openDatabase: (
+          db, {
+          required confirmHostKey,
+          required onSignIn,
+          required askSecret,
+        }) => Future.error(StateError('no database here')),
       );
       manager.openDb(
         const DbConnection(
