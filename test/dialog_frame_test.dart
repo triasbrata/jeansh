@@ -18,9 +18,6 @@ import 'package:sshbox/src/ui/host_edit_page.dart';
 import 'package:sshbox/src/ui/key_tools.dart';
 import 'package:sshbox/src/ui/mongo/mongo_doc_editor.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
-import 'package:sshbox/src/ui/termul/termul_palette.dart';
-import 'package:sshbox/src/ui/termul/termul_theme.dart';
-import 'package:sshbox/src/ui/termul/tui_code_editor.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/palette.dart';
 
@@ -96,7 +93,11 @@ final _dialogs =
           secrets: InMemorySecretStore(),
           style: DbEditorStyle.dialog,
         ),
-        stays: () => [find.text('Add database'), _label('Cancel'), _label('Save')],
+        stays: () => [
+          find.text('Add database'),
+          _label('Cancel'),
+          _label('Save'),
+        ],
         short: 480,
       ),
       (
@@ -131,7 +132,11 @@ final _dialogs =
           doc: {for (var i = 0; i < 8; i++) 'field$i': i},
           isNew: false,
         ),
-        stays: () => [find.text('EDIT DOCUMENT'), _label('Cancel'), _label('Apply')],
+        stays: () => [
+          find.text('EDIT DOCUMENT'),
+          _label('Cancel'),
+          _label('Apply'),
+        ],
         short: 420,
       ),
       (
@@ -195,11 +200,7 @@ void main() {
 
     testWidgets('a custom key, $theme: the card on the scrim, and a short '
         'window scrolls all but its title and buttons', (tester) async {
-      await _page(
-        tester,
-        palette,
-        home: const KeyBarSettingsPage(),
-      );
+      await _page(tester, palette, home: const KeyBarSettingsPage());
       await tester.ensureVisible(_label('Add key'));
       await tester.pumpAndSettle();
       await tester.tap(_label('Add key'));

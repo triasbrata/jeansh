@@ -992,7 +992,7 @@ class _HostKeyPrompt extends StatelessWidget {
                     'pinned to a different key. Two addresses of one machine show '
                     'the same key, so this is either a different machine or '
                     'something sitting on $where.',
-                    style: TextStyle(color: error),
+                    style: theme.textTheme.bodyMedium!.copyWith(color: error),
                   ),
                   const SizedBox(height: 8),
                   boxed('Pinned for ${other.address}', other.fingerprint),

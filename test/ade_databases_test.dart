@@ -893,10 +893,7 @@ void main() {
         },
       });
       await tester.pumpWidget(
-        MaterialApp(
-          theme: jeanshTheme(palette),
-          home: const Scaffold(),
-        ),
+        MaterialApp(theme: jeanshTheme(palette), home: const Scaffold()),
       );
       unawaited(
         showDbAccess(
