@@ -171,7 +171,10 @@ clients=$(printf "%s\n" "$l" | awk -v p="$server" '$1 == "C" && $2 == p && $3 !=
 # A tab or an agent's terminal, made by name, or one the Attach picker joined,
 # whatever its session is called.
 made="new-session -A -s (sshbox-[0-9a-z]+|ade_[0-9A-Za-z-]+_[0-9A-Za-z-]*_[0-9]+)( -c .*)?( ; set-option window-size latest)?"
-own="^([^ ]*/)?tmux -u -C (set -ga update-environment [ A-Z0-9_]*; )?($made|attach-session -t =.+)$"
+# The one that listens for program names (`terminalWatchCommand`).
+an="=ade_[0-9A-Za-z-]+_[0-9A-Za-z-]*_[0-9]+"
+hear="if-shell -F -t $an: [^ ]+ attach-session -E -f ignore-size,no-output -t $an display-message -p jeansh-names-busy"
+own="^([^ ]*/)?tmux -u -C ((set -ga update-environment [ A-Z0-9_]*; )?($made|attach-session -t =.+)|$hear)$"
 left() {
   set -- "$1" $(ps -o uid= -o ppid= -p "$1" 2>/dev/null)
   [ "$2" = "$u" ] && [ "$3" = 1 ] &&

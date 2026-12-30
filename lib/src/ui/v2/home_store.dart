@@ -11,6 +11,7 @@ import '../../agent/agent_install.dart';
 import '../../agent/agent_search.dart' show AgentSearchOpen;
 import '../../agent/agent_wake_hooks.dart';
 import '../../agent/agent_terminals.dart';
+import '../../agent/terminal_names.dart';
 import '../../agent/agent_workspaces.dart';
 import '../../agent/workspace.dart';
 import '../../data/secret_store.dart';
@@ -872,9 +873,17 @@ class HomeStore extends ChangeNotifier {
     final ws = workspace;
     if (live == null || ws == null || !live.link.tmux) return null;
     return live.terminals.putIfAbsent('${ws.id}/$project', () {
-      final made = AgentTerminals(live.link.run, ws.id, project, folder)
-        ..onMoved = ((moved) => live.moved[ws.id] = moved)
-        ..addListener(_tell);
+      final made =
+          AgentTerminals(
+              live.link.run,
+              ws.id,
+              project,
+              folder,
+              names: TerminalNames.of(live.host.id),
+              open: live.link.open,
+            )
+            ..onMoved = ((moved) => live.moved[ws.id] = moved)
+            ..addListener(_tell);
       if (project.isEmpty) {
         made.known = () => _memos[live.host.id]?.cache
             ?.where((w) => w.id == ws.id)
@@ -1522,7 +1531,7 @@ class HomeStore extends ChangeNotifier {
     final title = await askText(
       context,
       title: 'Rename terminal',
-      label: 'Name (blank: Terminal ${terminal.number})',
+      label: terminal.renameLabel,
       initial: terminal.title,
     );
     if (title == null) return;
