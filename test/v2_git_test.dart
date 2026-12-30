@@ -3544,7 +3544,16 @@ void main() {
       // Closed from its row, there is nothing left to follow.
       rig.shell.showPlace();
       await _settle(tester);
-      await _tap(tester, closes.first);
+      // Pointed at, the row shows its ✕.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      await mouse.moveTo(tester.getCenter(closes.first));
+      await _settle(tester);
+      await tester.tap(
+        find.descendant(of: closes.first, matching: find.byIcon(Icons.close)),
+      );
+      await mouse.removePointer();
+      await _settle(tester);
       expect(closes, findsNothing);
       // The last tab gone, the panel goes with it (#1138).
       expect(find.byKey(RightPanel.panelKey), findsNothing);
