@@ -13,6 +13,7 @@ import 'termul_theme.dart';
 import 'tui_badge.dart';
 import 'tui_button.dart';
 import 'tui_text.dart';
+import 'tui_tooltip.dart';
 
 /// One of a panel's tabs: its name, the icon it wears while it is showing, and
 /// a count beside it, none shown at nothing.
@@ -26,11 +27,26 @@ class TuiPanelTabs extends StatelessWidget {
     required this.tabs,
     required this.index,
     required this.onChanged,
+    this.size = TuiButtonSize.medium,
+    this.compact = false,
+    this.keys,
+    this.iconsOnly = false,
   });
 
   final List<TuiPanelTab> tabs;
   final int index;
   final ValueChanged<int> onChanged;
+
+  /// See [TuiButton.size] and [TuiButton.compact], for a panel's low head.
+  final TuiButtonSize size;
+  final bool compact;
+
+  /// The tabs' own keys, one each, where something has to find them.
+  final List<Key>? keys;
+
+  /// Every tab its icon alone, the word in a tooltip: a panel too narrow for
+  /// the words.
+  final bool iconsOnly;
 
   @override
   Widget build(BuildContext context) {
@@ -38,27 +54,37 @@ class TuiPanelTabs extends StatelessWidget {
     return Row(
       children: [
         for (final (i, tab) in tabs.indexed) ...[
-          if (i > 0) const SizedBox(width: 8),
-          TuiButton(
-            label: tab.label,
-            logName: 'Panel tab ${tab.label}',
-            variant: i == index
-                ? TuiButtonVariant.soft
-                : TuiButtonVariant.ghost,
-            selected: i == index,
-            leading: i == index
-                ? Icon(tab.icon, size: TermulButtons.icon, color: p.accent)
-                : null,
-            onPressed: () => onChanged(i),
+          if (i > 0) SizedBox(width: iconsOnly ? 2 : 8),
+          _named(
+            tab,
+            TuiButton(
+              key: keys?[i],
+              label: tab.label,
+              size: size,
+              compact: compact,
+              logName: 'Panel tab ${tab.label}',
+              variant: i == index
+                  ? TuiButtonVariant.soft
+                  : TuiButtonVariant.ghost,
+              selected: i == index,
+              icon: iconsOnly ? tab.icon : null,
+              leading: i == index && !iconsOnly
+                  ? Icon(tab.icon, size: TermulButtons.icon, color: p.accent)
+                  : null,
+              onPressed: () => onChanged(i),
+            ),
           ),
           if (tab.count > 0) ...[
-            const SizedBox(width: 6),
+            SizedBox(width: iconsOnly ? 2 : 6),
             TuiCountBadge(count: tab.count, pill: true),
           ],
         ],
       ],
     );
   }
+
+  Widget _named(TuiPanelTab tab, Widget button) =>
+      iconsOnly ? TuiTooltip(message: tab.label, child: button) : button;
 }
 
 class TuiTabs extends StatelessWidget {

@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/agent/agent_terminals.dart';
 
+import 'support/test_tmux.dart';
+
 void main() {
   group('the list', () {
     test('keeps this project\'s sessions by number, with their titles, and '
@@ -125,30 +127,25 @@ ade_other__1/
   }, testOn: '!windows');
 
   group('against a real tmux on a private server', () {
-    final tmux = Process.runSync('which', ['tmux']).exitCode == 0;
+    final tmux = realTmux != null;
     late Directory dir;
-    late Map<String, String> env;
+    late TestTmux server;
     setUp(() {
       dir = Directory.systemTemp.createTempSync('agent-tmux');
       Directory('${dir.path}/home/proj').createSync(recursive: true);
       Directory('${dir.path}/sock').createSync();
-      // Its own server: TMUX_TMPDIR names the folder the socket is in.
-      env = {
-        'TMUX_TMPDIR': '${dir.path}/sock',
-        'HOME': '${dir.path}/home',
-        'PATH': Platform.environment['PATH']!,
-        'SHELL': '/bin/sh',
-      };
+      server = TestTmux(
+        Directory('${dir.path}/sock'),
+        env: {'HOME': '${dir.path}/home'},
+      );
     });
-    tearDown(() {
-      if (tmux) {
-        Process.runSync('tmux', ['kill-server'], environment: env);
-      }
+    tearDown(() async {
+      await server.killServer();
       dir.deleteSync(recursive: true);
     });
 
     Future<String> run(String command) async {
-      final r = await Process.run('sh', ['-c', command], environment: env);
+      final r = await server.shell(command);
       return '${r.stdout}${r.stderr}';
     }
 
