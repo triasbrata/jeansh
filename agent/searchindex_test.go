@@ -259,7 +259,13 @@ func TestIndexAtOnce(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 3 {
 		wg.Add(2)
-		go func() { defer wg.Done(); r.run(nil, "_index") }()
+		go func() {
+			defer wg.Done()
+			// One writes, the others leave it to that one.
+			if out, code := r.run(nil, "_index"); code != 0 {
+				t.Errorf("_index beside another: %d %s", code, out)
+			}
+		}()
 		go func() {
 			defer wg.Done()
 			for range 5 {
