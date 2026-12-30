@@ -15,6 +15,8 @@ import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/title_bar.dart';
 
+import 'support/timed_click.dart';
+
 /// Never asked for anything: the strip reads only a session's name and
 /// status, and nothing here connects.
 class _Unused implements SessionTransport {
@@ -55,7 +57,12 @@ List<String> _answerAsAMac(WidgetTester tester) {
 TabRef _shell(String id, String label) {
   final session = LiveSession(
     // One machine for them all, so no tab wears a tag that would name it twice.
-    host: HostProfile(id: 'box', label: label, host: '10.0.2.2', username: 'me'),
+    host: HostProfile(
+      id: 'box',
+      label: label,
+      host: '10.0.2.2',
+      username: 'me',
+    ),
     transport: (_, _) => _Unused(),
   );
   addTearDown(session.dispose);
@@ -323,6 +330,18 @@ void main() {
       isNot(anyOf(contains('titleDoubleClick'), contains('maximize'))),
     );
     expect(_drags(asked), 0);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('on a Mac the strip\'s empty space hears a double-click with '
+      '310 ms between its presses', (tester) async {
+    final asked = _answerAsAMac(tester);
+    await watchTitleBar();
+    await _pumpStrip(tester);
+
+    await clickAt(tester, const Offset(700, 20), 1000);
+    await clickAt(tester, const Offset(700, 20), 1310);
+    await tester.pump();
+    expect(_windowCalls(asked), ['drag', 'titleDoubleClick']);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('a page over the tabs keeps the window buttons, and its band '
