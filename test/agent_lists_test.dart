@@ -2619,7 +2619,7 @@ void main() {
     testWidgets('both rows work by keyboard and are buttons to a screen '
         'reader', (tester) async {
       final semantics = tester.ensureSemantics();
-      final h = await start(tester);
+      await start(tester);
       expect(
         tester.getSemantics(
           find.descendant(
