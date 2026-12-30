@@ -556,6 +556,121 @@ void main() {
     });
   });
 
+  group('a column of icons', () {
+    _Rig rig() => _Rig()
+      ..tmux.make(1)
+      ..tmux.make(2, title: 'build')
+      ..processes.value = [_process('a'), _process('b')];
+
+    Future<void> icons(WidgetTester tester) async {
+      agentLayout.dragTerminalColumn(0);
+      await _frames(tester);
+    }
+
+    /// The icon, or a process's dot, in the middle of its row, and the row in
+    /// the middle of the column.
+    void centred(WidgetTester tester, String key, Type mark) {
+      final row = tester.getRect(_k(key));
+      final icon = tester.getRect(
+        find.descendant(of: _k(key), matching: find.byType(mark)),
+      );
+      expect((icon.center.dx - row.center.dx).abs(), lessThanOrEqualTo(.5));
+      expect((icon.center.dy - row.center.dy).abs(), lessThanOrEqualTo(.5));
+      final column = tester.getRect(_k('terminal-column'));
+      // The column's last pixel is its line.
+      expect(row.left - column.left, column.right - 1 - row.right);
+    }
+
+    testWidgets('the icon is in the middle of its row, picked or not, and the '
+        'row keeps its name', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await _pump(tester, rig());
+      await icons(tester);
+      centred(tester, 'terminal-row-1', Icon);
+      centred(tester, 'terminal-row-2', Icon);
+      expect(
+        tester.getSemantics(_k('terminal-row-2')),
+        isSemantics(label: 'build', isButton: true, isSelected: false),
+      );
+      await _tap(tester, 'terminal-row-2');
+      centred(tester, 'terminal-row-1', Icon);
+      centred(tester, 'terminal-row-2', Icon);
+      expect(
+        tester.getSemantics(_k('terminal-row-2')),
+        isSemantics(label: 'build', isSelected: true),
+      );
+
+      await _tap(tester, 'terminal-kind-processes');
+      centred(tester, 'process-row-a', TuiDot);
+      centred(tester, 'process-row-b', TuiDot);
+      expect(
+        tester.getSemantics(_k('process-row-b')),
+        // Its dot's state is read after the name.
+        isSemantics(label: 'Process b\nrunning', isSelected: false),
+      );
+      semantics.dispose();
+    });
+
+    for (final (kind, rows) in [
+      ('terminal', {'terminal-row-1': 'Terminal 1', 'terminal-row-2': 'build'}),
+      (
+        'processes',
+        {'process-row-a': 'Process a', 'process-row-b': 'Process b'},
+      ),
+    ]) {
+      testWidgets('the tooltip of a row of $kind opens beside the column, one '
+          'at a time', (tester) async {
+        await _pump(tester, rig());
+        await icons(tester);
+        if (kind == 'processes') {
+          await _tap(tester, 'terminal-kind-processes');
+        }
+        final [first, second] = rows.entries.toList();
+        Rect card(String message) => tester.getRect(
+          find
+              .ancestor(
+                of: find.text(message).last,
+                matching: find.byType(DecoratedBox),
+              )
+              .first,
+        );
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: const Offset(900, 20));
+        addTearDown(mouse.removePointer);
+        await mouse.moveTo(tester.getCenter(_k(first.key)));
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.pump(const Duration(milliseconds: 300));
+        final row = tester.getRect(_k(first.key));
+        final at = card(first.value);
+        expect(
+          at.left,
+          greaterThan(tester.getRect(_k('terminal-column')).right),
+        );
+        expect((at.center.dy - row.center.dy).abs(), lessThanOrEqualTo(.5));
+        for (final other in rows.keys) {
+          expect(at.overlaps(tester.getRect(_k(other))), isFalse);
+        }
+
+        // The next one comes without the first wait, and alone.
+        await mouse.moveTo(tester.getCenter(_k(second.key)));
+        await tester.pump(const Duration(milliseconds: 1));
+        await tester.pump(const Duration(milliseconds: 300));
+        final next = card(second.value);
+        expect(
+          (next.center.dy - tester.getRect(_k(second.key)).center.dy).abs(),
+          lessThanOrEqualTo(.5),
+        );
+        expect(
+          find.ancestor(
+            of: find.text(first.value),
+            matching: find.byType(FadeTransition),
+          ),
+          findsNothing,
+        );
+      }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+    }
+  });
+
   group('too narrow for a column', () {
     for (final platform in [TargetPlatform.linux, TargetPlatform.android]) {
       testWidgets('the picked name opens the list', (tester) async {
