@@ -212,7 +212,7 @@ class _ProcessScreenState extends State<ProcessScreen> {
   );
 }
 
-/// A sub-agent's conversation, full screen and with no composer:
+/// A sub-agent's conversation, full screen:
 /// `backend › Explore`.
 class SubAgentScreen extends StatelessWidget {
   const SubAgentScreen({

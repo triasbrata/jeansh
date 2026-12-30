@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../platform.dart';
+import 'double_click.dart';
 import 'settings_page.dart' show copyOnSelect;
 import 'toast.dart';
 
@@ -39,7 +40,7 @@ class _CopyOnSelectState extends State<CopyOnSelect> {
     // third a paragraph, and with Shift a press selects from the last one.
     final again =
         _lastAt != null &&
-        event.timeStamp - _lastDown < kDoubleTapTimeout &&
+        event.timeStamp - _lastDown < mouseDoubleClickTime &&
         (event.position - _lastAt!).distance < kDoubleTapSlop;
     _selecting = again || HardwareKeyboard.instance.isShiftPressed;
     _down = _lastAt = event.position;

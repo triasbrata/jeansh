@@ -8,28 +8,22 @@ import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/ui/termul/tui_look.dart';
 import 'package:sshbox/src/ui/tui.dart' show tuiContrast;
 
-/// What each small dot is to the main one: its angle from it, round the
-/// field's centre, and how much further out.
-List<(double, double)> _harmony(ProfileLook look) {
-  const centre = Offset(.5, .5);
-  final main = look.dots.first - centre;
-  return [
-    for (final dot in look.dots.skip(1))
-      (
-        ((dot - centre).direction - main.direction) % (2 * math.pi),
-        (dot - centre).distance - main.distance,
-      ),
-  ];
-}
+const _centre = Offset(.5, .5);
 
-void _expectHarmony(ProfileLook look, ProfileLook like) {
-  final a = _harmony(look), b = _harmony(like);
-  expect(a, hasLength(b.length));
-  for (var i = 0; i < a.length; i++) {
-    expect(a[i].$1, closeTo(b[i].$1, 1e-9), reason: 'angle of dot ${i + 1}');
-    expect(a[i].$2, closeTo(b[i].$2, 1e-9), reason: 'radius of dot ${i + 1}');
-  }
-}
+/// Each small dot's angle from the main one round the field's centre, in
+/// degrees, half a turn either way.
+List<double> _angles(ProfileLook look) => [
+  for (final dot in look.dots.skip(1))
+    ((dot - _centre).direction - (look.dots.first - _centre).direction) *
+        180 /
+        math.pi %
+        360,
+].map((a) => a > 180 ? a - 360 : a).toList();
+
+double _out(Offset dot) => (dot - _centre).distance;
+
+Offset _dotAt(double degrees, double out) =>
+    _centre + Offset.fromDirection(degrees * math.pi / 180, out);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -113,13 +107,6 @@ void main() {
     expect(read.preset, ProfileColour.green);
     expect(read.main, look.main);
     expect((read.strength, read.grain), (.9, 0));
-
-    // A colour from the profile menu is one dot again.
-    await profileStore.setColour(work.id, ProfileColour.pink);
-    final picked = profileStore.active.look;
-    expect(picked.dots, hasLength(1));
-    expect(picked.main, ProfileColour.pink);
-    expect((picked.strength, picked.grain), (.9, 0));
   });
 
   group('the dots', () {
@@ -143,35 +130,91 @@ void main() {
       expect(Color(moved.main.argb), fieldColour(const Offset(.2, .5)));
     });
 
-    test('stay in harmony while the main one moves', () {
+    test('turn round with the main one, on one circle', () {
       final three = look.add().add();
+      expect(_angles(three)[0], closeTo(40, 1e-6));
+      expect(_angles(three)[1], closeTo(-40, 1e-6));
       var moved = three;
-      for (final to in const [
-        Offset(.5, .2),
-        Offset(.75, .6),
-        Offset(.3, .75),
-        Offset(.2, .4),
+      for (final to in [
+        _dotAt(-90, .3),
+        _dotAt(20, .22),
+        _dotAt(130, .3),
+        _dotAt(200, .16),
       ]) {
         moved = moved.move(0, to);
-        expect(moved.dots.first, to);
-        _expectHarmony(moved, three);
+        expect((moved.dots.first - to).distance, lessThan(1e-9));
+        expect(_angles(moved)[0], closeTo(40, 1e-6));
+        expect(_angles(moved)[1], closeTo(-40, 1e-6));
+        for (final dot in moved.dots.skip(1)) {
+          expect(_out(dot), closeTo(_out(to), 1e-9));
+        }
       }
-      // The small dots' own move changes it, and that is kept from then on.
-      final apart = three.move(2, const Offset(.5, .8));
-      expect(apart.dots.take(2), three.dots.take(2));
-      _expectHarmony(apart.move(0, const Offset(.6, .25)), apart);
+      // Past the circle it stops there; near the centre the small ones stay
+      // out, where their hue still shows.
+      for (final dot in three.move(0, const Offset(1, 1)).dots) {
+        expect(_out(dot), closeTo(.3, 1e-9));
+      }
+      final inside = three.move(0, _dotAt(0, .05));
+      expect(_out(inside.dots.first), closeTo(.05, 1e-9));
+      expect(_out(inside.dots[1]), closeTo(.15, 1e-9));
+      expect(_out(inside.dots[2]), closeTo(.15, 1e-9));
       // Picking a preset moves the main one the same way.
       final picked = three.pick(ProfileColour.coral);
       expect(picked.main, ProfileColour.coral);
-      expect(_harmony(picked)[0].$1, closeTo(_harmony(three)[0].$1, 1e-9));
+      expect(_angles(picked)[0], closeTo(40, 1e-6));
+    });
+
+    test('a small one is mirrored by the other, the main one staying', () {
+      final three = look.move(0, _dotAt(146, .3)).add().add();
+      for (final index in const [1, 2]) {
+        for (final (turn, out) in const [
+          (62.0, .2),
+          (120.0, .5),
+          (-100.0, .3),
+        ]) {
+          final moved = three.move(index, _dotAt(146 + turn, out));
+          expect(moved.dots.first, three.dots.first);
+          expect(_angles(moved)[index - 1], closeTo(turn, 1e-6));
+          expect(_angles(moved)[2 - index], closeTo(-turn, 1e-6));
+          expect(_out(moved.dots[1]), closeTo(.3, 1e-9));
+          expect(_out(moved.dots[2]), closeTo(.3, 1e-9));
+          expect(moved.main, three.main);
+          expect(moved.mix, isNot(three.mix));
+        }
+      }
+      // Neither hides under the main one, nor under the other.
+      expect(
+        _angles(three.move(1, three.dots.first))[0].abs(),
+        closeTo(15, 1e-6),
+      );
+      expect(
+        _angles(three.move(1, _dotAt(146 + 179, .3)))[0].abs(),
+        closeTo(165, 1e-6),
+      );
+      // Alone it may stand opposite, and a third is put clear of it.
+      final two = look.add().move(1, _centre - (look.dots.first - _centre));
+      expect(_angles(two)[0].abs(), closeTo(180, 1e-6));
+      final apart = _angles(two.add());
+      expect(apart[0].abs(), closeTo(165, 1e-6));
+      expect(apart[1], closeTo(-apart[0], 1e-6));
+    });
+
+    test('mix into one colour, the main one while it is alone', () {
+      expect(look.mix, Color(look.main.argb));
+      final two = look.add();
+      expect(
+        two.mix.r,
+        closeTo((two.colours[0].r + two.colours[1].r) / 2, .01),
+      );
     });
 
     test('never leave the field', () {
       final three = look.add().add();
-      for (final to in const [Offset(-2, -2), Offset(3, 3), Offset(.5, .5)]) {
-        for (final dot in three.move(0, to).dots) {
-          expect(dot.dx, inInclusiveRange(0, 1));
-          expect(dot.dy, inInclusiveRange(0, 1));
+      for (var i = 0; i < 3; i++) {
+        for (final to in const [Offset(-2, -2), Offset(3, 3), _centre]) {
+          for (final dot in three.move(i, to).dots) {
+            expect(_out(dot), lessThanOrEqualTo(.3 + 1e-9));
+          }
         }
       }
     });
