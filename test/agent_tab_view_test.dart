@@ -5851,6 +5851,33 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
+    testWidgets('a drop on a dialog over the box is not the box\'s', (
+      tester,
+    ) async {
+      _big(tester);
+      final (chat, _) = await _chat();
+      final notes = await blob(tester, 'notes.txt', 10);
+      final browser = _Browser();
+      await tester.pumpWidget(
+        _view(chat, files: browser, run: (_) async => ''),
+      );
+      unawaited(
+        showDialog<void>(
+          context: tester.element(find.byType(AgentTabView)),
+          builder: (_) => const Dialog.fullscreen(child: SizedBox()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.runAsync(
+        () =>
+            dropOnTerminal(tester, [notes.path], on: find.byType(Dialog).first),
+      );
+      await realIo(tester);
+      expect(browser.uploaded, isEmpty);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
     testWidgets('a file taken out while it goes up is not named after all', (
       tester,
     ) async {

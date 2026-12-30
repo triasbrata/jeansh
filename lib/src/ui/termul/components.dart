@@ -23,6 +23,7 @@ export 'tui_data_grid.dart';
 export 'tui_connection_card.dart';
 export 'tui_dialog.dart';
 export 'tui_diff_view.dart';
+export 'tui_drop_highlight.dart';
 export 'tui_dropdown.dart';
 export 'tui_engine_tile.dart';
 export 'tui_field.dart';
