@@ -89,7 +89,6 @@ String privateKeyFromFile(List<int> bytes) {
 /// window, a sheet on a narrow one. The host it saved, or null when it was
 /// closed without one. Esc closes either, as Cancel does.
 Future<HostProfile?> showHostEditor(BuildContext context, HostEditPage editor) {
-  final p = TermulThemeData.of(context).palette;
   final size = MediaQuery.sizeOf(context);
   if (size.width < V2Shell.narrowBelow) {
     return showTuiSheet<HostProfile>(
@@ -102,7 +101,6 @@ Future<HostProfile?> showHostEditor(BuildContext context, HostEditPage editor) {
     context: context,
     // A tap beside it must not throw away what was typed.
     barrierDismissible: false,
-    barrierColor: p.text.withValues(alpha: 0.35),
     // The route answers Esc only where a tap beside it closes too.
     builder: (context) => Actions(
       actions: {
@@ -113,14 +111,13 @@ Future<HostProfile?> showHostEditor(BuildContext context, HostEditPage editor) {
       // Holds the keys while no field does, for Esc to be heard.
       child: FocusScope(
         autofocus: true,
-        child: Dialog(
-          backgroundColor: p.panel,
-          shape: const RoundedRectangleBorder(),
-          insetPadding: const EdgeInsets.all(24),
+        child: TuiDialogFrame(
+          maxWidth: 560,
           // One height whichever tab shows, so the tabs do not jump about.
           child: SizedBox(
-            width: 560,
-            height: math.min(600, MediaQuery.sizeOf(context).height - 48),
+            height:
+                math.min(600, MediaQuery.sizeOf(context).height - 48) -
+                TermulCards.dialogPadding.vertical,
             child: editor,
           ),
         ),
@@ -885,47 +882,44 @@ class _HostEditPageState extends State<HostEditPage> {
 
   Widget _dialogLayout(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 20, 24, 20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _heading(context),
-          const SizedBox(height: 8),
-          _Tabs(selected: _panel, onSelected: _show),
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.only(top: 16, bottom: 8),
-              child: _panels(context, sheet: false),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _heading(context),
+        const SizedBox(height: 8),
+        _Tabs(selected: _panel, onSelected: _show),
+        Expanded(
+          child: TuiDialogScroll(
+            padding: const EdgeInsets.only(top: 16, bottom: 8),
+            child: _panels(context, sheet: false),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            if (widget.onDelete != null)
+              TermulTextAction(
+                label: 'Delete host…',
+                text: 'Delete host…',
+                color: p.red,
+                onTap: _delete,
+              ),
+            const Spacer(),
+            TuiButton(
+              label: 'Cancel',
+              logName: 'Cancel',
+              variant: TuiButtonVariant.secondary,
+              onPressed: () => Navigator.of(context).pop(),
             ),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              if (widget.onDelete != null)
-                TermulTextAction(
-                  label: 'Delete host…',
-                  text: 'Delete host…',
-                  color: p.red,
-                  onTap: _delete,
-                ),
-              const Spacer(),
-              TuiButton(
-                label: 'Cancel',
-                logName: 'Cancel',
-                variant: TuiButtonVariant.secondary,
-                onPressed: () => Navigator.of(context).pop(),
-              ),
-              const SizedBox(width: 8),
-              TuiButton(
-                label: _primary,
-                logName: _primary,
-                onPressed: _saving ? null : _save,
-              ),
-            ],
-          ),
-        ],
-      ),
+            const SizedBox(width: 8),
+            TuiButton(
+              label: _primary,
+              logName: _primary,
+              onPressed: _saving ? null : _save,
+            ),
+          ],
+        ),
+      ],
     );
   }
 

@@ -1344,6 +1344,83 @@ void main() {
       for (final n in chat.entries.whereType<ChatNotice>()) n.text,
     ];
 
+    test('a pick on a sleeping agent is what the chat holds, and a refused '
+        'one goes back', () async {
+      final (chat, a, _) = await _open();
+      addTearDown(chat.dispose);
+      a.logged('claude_applied', applied());
+      a.logged('sleeping');
+      await a.flush();
+      // The relay keeps each pick and says what is now to be expected.
+      expect(chat.setModel('haiku'), isTrue);
+      a.logged('settings_changed', {'by': 'mac', 'model': 'haiku'});
+      expect(chat.setEffort('high'), isTrue);
+      a.logged('settings_changed', {'by': 'mac', 'effort': 'high'});
+      expect(chat.setUltracode(true), isTrue);
+      a.logged('settings_changed', {'by': 'mac', 'ultracode': true});
+      a.logged('claude_applied', {
+        'effort': 'high',
+        'ultracode': true,
+        'ultracode_available': true,
+      });
+      await a.flush();
+      expect(chat.pickedModel, 'haiku');
+      expect(chat.effort, 'high');
+      expect(chat.appliedEffort, 'high');
+      expect(chat.recommendedEffort, isNull);
+      expect(chat.ultracode, isTrue);
+      expect(notices(chat), isEmpty);
+      // The wake: Claude takes the effort and refuses the model.
+      a.logged('waking');
+      a.logged('started', {'pid': 2});
+      a.logged('rejected', {'reason': 'The model was not changed: no'});
+      a.logged('settings_changed', {'by': 'jeansh', 'model': 'default'});
+      a.logged('claude_applied', applied());
+      await a.flush();
+      expect(chat.pickedModel, isNull);
+      expect(chat.effort, 'high');
+      expect(chat.ultracode, isFalse);
+      expect(notices(chat), ['The model was not changed: no']);
+    });
+
+    test('a helper too old to keep a pick is answered plainly', () async {
+      final (chat, a, _) = await _open();
+      addTearDown(chat.dispose);
+      a.logged('claude_applied', applied());
+      await a.flush();
+      for (final (pick, state, what) in [
+        (() => chat.setModel('haiku'), 'sleeping', 'model'),
+        (() => chat.setEffort('high'), 'sleeping', 'effort'),
+        (() => chat.setUltracode(true), 'waking', 'Ultracode setting'),
+      ]) {
+        expect(pick(), isTrue);
+        a.relay('rejected', {
+          'request_id': a.written.last['request_id'],
+          'reason': 'claude is $state: change it once it is running',
+        });
+        await a.flush();
+        final word = state == 'sleeping' ? 'asleep' : 'waking up';
+        expect(
+          notices(chat).last,
+          'The $what was not changed: the agent is $word. '
+          'It can be changed once the agent runs.',
+        );
+      }
+      // The Ultracode ask is over: a later read-back does not fail it again.
+      final ask = a.written.last['request_id'] as String;
+      a.logged('claude_applied', applied(requestId: ask));
+      await a.flush();
+      expect(notices(chat), hasLength(3));
+      // Any other refusal is said as it came.
+      expect(chat.setModel('haiku'), isTrue);
+      a.relay('rejected', {
+        'request_id': a.written.last['request_id'],
+        'reason': 'unknown model',
+      });
+      await a.flush();
+      expect(notices(chat).last, 'unknown model');
+    });
+
     test('what the relay says is what the chat offers', () async {
       forgetModelCatalogs();
       final (chat, a, _) = await _open(hostKey: 'box');

@@ -40,7 +40,8 @@
 // Control requests on stdin are answered as Claude Code 2.1.346 does:
 // set_permission_mode (bypassPermissions only when started with it, else an
 // error bypass_not_launched; a success is followed by a system/status event),
-// set_model, apply_flag_settings and get_settings. Each is recorded, one JSON
+// set_model (the model "no-such-model" is refused, after 300 ms),
+// apply_flag_settings and get_settings. Each is recorded, one JSON
 // per line, in $FAKE_CLAUDE_STATE/controls.log (those of the relay's own, with
 // a jeansh-relay- id, in relay.log), and init carries the permissionMode the
 // process runs in.
@@ -273,6 +274,16 @@ func main() {
 			ok(map[string]any{"mode": mode})
 			emit(map[string]any{"type": "system", "subtype": "status", "status": nil, "permissionMode": mode})
 		case "set_model":
+			// An unknown model is refused, as the CLI's own check does, and late:
+			// it asks the API first.
+			if c.Request.Model == "no-such-model" {
+				go func() {
+					time.Sleep(300 * time.Millisecond)
+					emit(map[string]any{"type": "control_response", "response": map[string]any{
+						"subtype": "error", "request_id": c.RequestID, "error": "There is no such model · model not changed"}})
+				}()
+				return
+			}
 			applied = "claude-" + c.Request.Model + "-fake"
 			ok(map[string]any{"model": applied})
 		case "apply_flag_settings":

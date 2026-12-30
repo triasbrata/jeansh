@@ -141,6 +141,11 @@ type server struct {
 	info      claudeInfo
 	asks      int
 	readBacks map[string]string
+	// Kept picks this claude was asked for (picks.go): by request id, the value
+	// last sent of each, and the read-back that is to find Ultracode in effect.
+	picks     map[string]pickAsk
+	pickSent  map[string]string
+	ultraPick string
 	// Claude's last line was not whole: what follows may be the rest of it.
 	// Only the goroutine that reads claude touches it.
 	lineBroken bool
@@ -333,8 +338,18 @@ func cmdServe(args []string) int {
 	s.lastClaude = s.meta.ClaudeVersion
 	if kept == nil && *resume {
 		// The relay before this one ran the session on the version it noted.
-		if old, err := readMeta(dir); err == nil && old.ClaudeVersion != "" {
-			s.lastClaude = old.ClaudeVersion
+		if old, err := readMeta(dir); err == nil {
+			if old.ClaudeVersion != "" {
+				s.lastClaude = old.ClaudeVersion
+			}
+			// What was picked for this session stands, whatever it is started
+			// with: the app passes what the agent was launched on (#1212).
+			if !s.asOld && (old.SessionID == *session || slices.Contains(old.Past, *session)) {
+				if old.Model != "" {
+					s.meta.Model = old.Model
+				}
+				s.meta.Effort, s.meta.Ultracode, s.meta.PickedFrom = old.Effort, old.Ultracode, old.PickedFrom
+			}
 		}
 	}
 	s.spoken = *resume || mode == "awake"
@@ -370,7 +385,12 @@ func cmdServe(args []string) int {
 			return startupFail("cannot start Claude Code: " + err.Error())
 		}
 		s.mu.Lock()
-		s.setStateLocked("running")
+		if len(s.meta.PickedFrom) > 0 { // made while it slept, with no wake since
+			s.setStateLocked("waking") // a message waits for them
+			go s.handOver()
+		} else {
+			s.setStateLocked("running")
+		}
 		s.mu.Unlock()
 	}
 
@@ -543,6 +563,11 @@ func (s *server) startChild(resume bool) error {
 	s.mu.Lock()
 	perm := m.PermMode
 	s.childPerm = perm
+	model, effort := m.Model, m.Effort
+	// A model claude has not taken yet is asked for once it is up (picks.go).
+	if from, kept := m.PickedFrom["model"]; kept {
+		model = from
+	}
 	folder := folderOf(m.Cwd)
 	s.folder = folder
 	// Read before the start: a sign-in that lands while claude comes up is not
@@ -559,14 +584,14 @@ func (s *server) startChild(resume bool) error {
 			cargs = append(cargs, "--name", m.Name)
 		}
 	}
-	if m.Model != "" {
-		cargs = append(cargs, "--model", m.Model)
+	if model != "" {
+		cargs = append(cargs, "--model", model)
 	}
 	if perm != "" {
 		cargs = append(cargs, "--permission-mode", perm)
 	}
-	if m.Effort != "" {
-		cargs = append(cargs, "--effort", m.Effort)
+	if effort != "" {
+		cargs = append(cargs, "--effort", effort)
 	}
 	// The databases the app holds, as tools (#548). Allowed up front: the app
 	// asks for what needs asking, on the device.
@@ -621,6 +646,7 @@ func (s *server) startChild(resume bool) error {
 	s.mu.Lock()
 	s.pending = map[string]bool{}
 	s.reqs = map[string]settingReq{}
+	s.picks, s.pickSent, s.ultraPick = map[string]pickAsk{}, map[string]string{}, ""
 	s.bgRunning, s.bgRaw, s.bgShells = 0, nil, nil
 	s.sched.reset()
 	// What the transcript holds already is not a scheduled run of this process.
@@ -776,9 +802,17 @@ func (s *server) onClaudeLine(line []byte) {
 	s.lineBroken = false
 	if p.Type == "control_response" {
 		if id := p.Response.RequestID; strings.HasPrefix(id, relayAskPrefix) {
+			var read []byte
 			s.mu.Lock()
-			s.relayAnswerLocked(id, p.Response.Response)
+			if strings.HasPrefix(id, relayAskPrefix+"pick-") {
+				read = s.pickAnsweredLocked(id, p.Response.Subtype, p.Response.Error)
+			} else {
+				s.relayAnswerLocked(id, p.Response.Response)
+			}
 			s.mu.Unlock()
+			if read != nil {
+				go s.writeClaude(read) // this goroutine reads claude
+			}
 			return
 		}
 		if privateAnswer(p.Response.Response) {
@@ -839,23 +873,11 @@ func (s *server) onClaudeLine(line []byte) {
 		if req, ok := s.reqs[p.Response.RequestID]; ok {
 			delete(s.reqs, p.Response.RequestID)
 			if p.Response.Subtype == "success" {
-				ev := map[string]any{"relay": "settings_changed", "by": req.by}
-				switch req.kind {
-				case "permission_mode":
-					s.meta.PermMode = req.value
-					ev["permission_mode"] = req.value
-				case "model":
-					s.meta.Model = req.value
-					ev["model"] = req.value
-				case "effort":
-					s.meta.Effort = req.value
-					ev["effort"] = req.value
-					// Another level turns Ultracode off: a wake or a restart
-					// before the read-back must not turn it on again.
-					s.meta.Ultracode = false
-				case "ultracode":
-					s.meta.Ultracode = req.value == "true"
-					ev["ultracode"] = s.meta.Ultracode
+				ev := s.takeSettingLocked(req.kind, req.value)
+				ev["by"] = req.by
+				delete(s.meta.PickedFrom, req.kind) // claude has this one
+				if req.kind == "effort" {
+					delete(s.meta.PickedFrom, "ultracode")
 				}
 				writeMeta(s.dir, s.meta)
 				s.emitLocked(line)
@@ -1679,6 +1701,14 @@ func (s *server) settingInput(c *client, rid, sub, mode, model string, settings 
 		s.mu.Unlock()
 		return
 	}
+	// No claude to tell: a model, effort or Ultracode picked now is kept for
+	// the next one (picks.go).
+	if req.kind != "" && req.kind != "permission_mode" && !s.asOld &&
+		(s.state == "sleeping" || s.state == "waking" && !s.handed) {
+		s.keepPickLocked(req)
+		s.mu.Unlock()
+		return
+	}
 	if s.state != "running" {
 		st := s.state
 		s.mu.Unlock()
@@ -2049,14 +2079,31 @@ func (s *server) wake() {
 		s.mu.Unlock()
 		return
 	}
+	s.handOver()
+}
+
+// handOver gives a claude that is coming up what was picked for it and the
+// messages that waited, and then it runs.
+func (s *server) handOver() {
 	for {
 		s.mu.Lock()
+		if s.state == "exited" { // claude went while it was being asked
+			s.queue, s.handed = nil, false
+			s.mu.Unlock()
+			return
+		}
 		// A mode picked after this claude got its arguments: start it again
 		// before it is given anything, so no turn runs under the old one.
 		if s.childAlive && s.meta.PermMode != s.childPerm {
 			s.applyRestartLocked("", s.restartBy)
 			s.mu.Unlock()
 			return
+		}
+		// What was picked for it while it could not be told, before any message.
+		if line, answered := s.nextPickLocked(); line != nil {
+			s.mu.Unlock()
+			s.askPick(line, answered)
+			continue
 		}
 		if len(s.queue) == 0 {
 			s.handed = false

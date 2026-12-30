@@ -6496,8 +6496,25 @@ touch '${done.path}'
         matches(RegExp(r'^ade_alpha_[a-z0-9-]+_1:', multiLine: true)),
         reason: 'the session is the project\'s first terminal',
       );
-      // Named at the top right: one terminal alone has no column.
-      expect(find.text('Terminal 1'), findsOneWidget);
+      // Named at the top right (one terminal alone has no column) after what
+      // runs in it: the shell, a program while it is in front, the shell again.
+      final shell = (await adeSh(
+        "$tmux display-message -p -t \"\$($tmux ls -F '#{session_name}' | "
+        "grep ^ade_ | head -1)\" '#{pane_current_command}'",
+      )).trim();
+      final named = find.byKey(const ValueKey('terminal-name'));
+      Future<void> calledAfter(String program) => _until(
+        tester,
+        () =>
+            named.evaluate().isNotEmpty &&
+            tester.widget<TuiText>(named).data == program,
+        'the terminal to be called $program',
+        timeout: const Duration(seconds: 20),
+      );
+      await calledAfter(shell);
+      _run(view, 'sleep 8');
+      await calledAfter('sleep');
+      await calledAfter(shell);
       // A second agent of the same project: the same terminal, its content
       // still there, and no second tmux session.
       await adeNewAgent(tester);
@@ -6654,7 +6671,11 @@ touch '${done.path}'
       expect(find.byKey(const ValueKey('conversation-bar')), findsNothing);
       // A new terminal is a new row and a second session.
       await tester.tap(find.byKey(const ValueKey('terminal-add')));
-      await adeWait(tester, find.text('Terminal 2'), 'the second terminal');
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('terminal-row-2')),
+        'the second terminal',
+      );
       for (var i = 0; i < 40; i++) {
         if (await adeSh('$tmux ls | grep -c ^ade_') == '2') break;
         await tester.pump(const Duration(milliseconds: 500));
@@ -10985,11 +11006,15 @@ touch '${done.path}'
       await tester.tap(find.byKey(const ValueKey('launcher-attach')));
       await adeWait(
         tester,
-        find.byKey(const ValueKey('attach-photo')),
+        find.byKey(const ValueKey('attach-file')),
         'the + menu',
       );
-      await tester.tap(find.byKey(const ValueKey('attach-photo')));
-      await adeWait(tester, find.text('ade-shot.png'), 'the photo card');
+      await tester.tap(find.byKey(const ValueKey('attach-file')));
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('attach-image1')),
+        'the photo card',
+      );
       await tester.tap(find.byKey(const ValueKey('launcher-attach')));
       await adeWait(
         tester,
@@ -11007,7 +11032,7 @@ touch '${done.path}'
             )
             .controller
             .text,
-        '@ade-notes.txt ',
+        '[image1] @ade-notes.txt ',
       );
       await tester.tap(send);
       await adeAnswer(tester, '[image image/png ${_onePixelPng.length} bytes]');

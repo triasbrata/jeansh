@@ -54,6 +54,14 @@ class _Host {
   /// tmux's end of control mode: what it was told to say and then gone, or a
   /// session with one pane.
   Future<CommandChannel> open(String command) async {
+    // The client that only listens for program names (#1226) is no terminal's.
+    if (command.contains('ignore-size')) {
+      return (
+        output: const Stream<Uint8List>.empty(),
+        write: (Uint8List _) {},
+        close: () {},
+      );
+    }
     attached++;
     final output = StreamController<Uint8List>();
     void say(String line) =>

@@ -22,6 +22,9 @@ import 'package:sshbox/src/agent/workspace.dart';
 import 'package:sshbox/src/chat/claude_chat.dart' show ChatEffort;
 import 'package:sshbox/src/chat/claude_models.dart';
 import 'package:sshbox/src/chat/slash_commands.dart';
+import 'package:sshbox/src/data/secret_store.dart';
+import 'package:sshbox/src/files/file_browser.dart';
+import 'package:sshbox/src/files/transfers.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
@@ -35,6 +38,7 @@ import 'package:sshbox/src/ui/termul/tui_on_colour.dart';
 import 'package:sshbox/src/ui/tui.dart';
 
 import 'fake_agent_host.dart';
+import 'fake_drop.dart';
 import 'fake_file_picker.dart';
 import 'support/pointer.dart';
 
@@ -67,9 +71,21 @@ final _sessions = [
   ),
 ];
 
+/// What the host was asked to find, in order.
+final _asked = <String>[];
+
+/// The host knows one conversation that says "zebra", and nothing else.
 AgentSearch _search() => AgentSearch((command) async {
   final out = StreamController<Uint8List>();
+  _asked.add(command);
   scheduleMicrotask(() {
+    if (command.endsWith("-- 'zebra'")) {
+      out.add(
+        utf8.encode(
+          '${jsonEncode({'ws': 'w', 'tab': 'zoo', 'tab_name': 'stripes', 'role': 'user', 'snippet': 'a zebra'})}\n',
+        ),
+      );
+    }
     out.add(utf8.encode('${jsonEncode({'done': true})}\n'));
     out.close();
   });
@@ -85,10 +101,16 @@ const _png =
 
 void main() {
   late AgentDefaults defaults;
+
+  /// False while the host's connection is not up.
+  var reachable = true;
+
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     defaults = AgentDefaults();
     forgetModelCatalogs();
+    _asked.clear();
+    reachable = true;
   });
 
   /// What the panel returned, once it has closed.
@@ -108,6 +130,9 @@ void main() {
     Map<String, Color> colours = const {},
     List<AgentProject> projects = _projects,
     String host = '',
+    FileBrowser? files,
+    Future<String> Function(String command)? run,
+    Future<({String path, String name})?> Function()? clipboardPicture,
   }) async {
     tester.view
       ..physicalSize = size
@@ -136,6 +161,13 @@ void main() {
                 current: current,
                 loadCommands: loadCommands,
                 loadFiles: loadFiles,
+                files: files == null
+                    ? null
+                    : () => reachable
+                          ? files
+                          : throw const SshSessionException('Not connected.'),
+                run: run,
+                clipboardPicture: clipboardPicture,
               );
               closed = true;
             },
@@ -1225,11 +1257,11 @@ void main() {
       await type(tester, text);
     }
 
-    /// + and Photo…, then the reading and shrinking, which is real work.
+    /// + and Photo or file…, then the reading and shrinking, which is real work.
     Future<void> photo(WidgetTester tester) async {
       await tester.tap(_key('launcher-attach'));
       await tester.pumpAndSettle();
-      await tester.tap(_key('attach-photo'));
+      await tester.tap(_key('attach-file'));
       for (var i = 0; i < 20; i++) {
         await tester.pump(const Duration(milliseconds: 50));
         await tester.runAsync(
@@ -1290,7 +1322,7 @@ void main() {
       useFakePicker().next = [PickedFile(shot)];
       await compose(tester, text: '');
       await photo(tester);
-      expect(find.text('system.png'), findsOneWidget);
+      expect(find.textContaining('system.png'), findsOneWidget);
     });
 
     testWidgets('a name nothing matches says so, and is sent as it is', (
@@ -1380,23 +1412,24 @@ void main() {
       await compose(tester, text: '');
       expect(sendable(tester), isFalse);
       await photo(tester);
-      expect(find.text('shot.png'), findsOneWidget);
+      expect(_key('attach-image1'), findsOneWidget);
+      expect(written(tester), '[image1] ');
       expect(
-        find.textContaining('Not a picture Claude can read: notes.txt'),
+        find.text('Files cannot be attached to this host.'),
         findsOneWidget,
       );
       expect(find.textContaining('gone.png could not be read'), findsOneWidget);
       await tester.pump(const Duration(seconds: 10));
       await tester.pumpAndSettle();
       // The card opens the picture.
-      await tester.tap(find.text('shot.png'));
+      await tester.tap(_key('attach-image1'));
       await tester.pumpAndSettle();
       expect(_key('picture-viewer'), findsOneWidget);
       await key(tester, LogicalKeyboardKey.escape);
       // Taken out again with its ✕.
-      await tester.tap(find.byTooltip('Remove shot.png'));
+      await tester.tap(find.byTooltip('Remove image1'));
       await tester.pumpAndSettle();
-      expect(find.text('shot.png'), findsNothing);
+      expect(_key('attach-image1'), findsNothing);
       expect(sendable(tester), isFalse);
       await photo(tester);
       await tester.pump(const Duration(seconds: 10));
@@ -1405,16 +1438,16 @@ void main() {
       await tester.tap(_key('launcher-send'));
       await tester.pumpAndSettle();
       final made = got! as LaunchNew;
-      expect(made.text, '');
+      expect(made.text, '[image1]');
       expect(made.images, hasLength(1));
     });
 
-    /// + and Photo…, leaving the picked file unread: reading it is real work,
+    /// + and Photo or file…, leaving the picked file unread: reading it is real work,
     /// which does not happen until [read].
     Future<void> pickUnread(WidgetTester tester) async {
       await tester.tap(_key('launcher-attach'));
       await tester.pumpAndSettle();
-      await tester.tap(_key('attach-photo'));
+      await tester.tap(_key('attach-file'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
     }
@@ -1495,8 +1528,8 @@ void main() {
       await read(tester);
       await tester.pumpAndSettle();
       final made = got! as LaunchNew;
-      expect(made.text, 'look');
-      expect(made.images, hasLength(2));
+      expect(made.text, 'look [image1]');
+      expect(made.images, hasLength(1));
     });
 
     testWidgets("+ Mention a file puts an @ in the box and offers the folder's "
@@ -1536,6 +1569,575 @@ void main() {
     });
   });
 
+  group('attached on either step', () {
+    late Directory dir;
+    late String shot;
+    late String notes;
+    late _Uploads uploads;
+    final ran = <String>[];
+
+    setUp(() {
+      dir = Directory.systemTemp.createTempSync('launcher-attach');
+      shot = (File(
+        '${dir.path}/shot.png',
+      )..writeAsBytesSync(base64Decode(_png))).path;
+      notes = (File(
+        '${dir.path}/notes.txt',
+      )..writeAsStringSync('no picture')).path;
+      uploads = _Uploads();
+      ran.clear();
+    });
+    tearDown(() {
+      dir.deleteSync(recursive: true);
+      transfers.clearFinished();
+    });
+
+    /// The reading of a file is real work.
+    Future<void> settle(WidgetTester tester) async {
+      for (var i = 0; i < 15; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    Future<void> launcher(
+      WidgetTester tester, {
+      bool browse = true,
+      bool sessionsOnly = false,
+      Size size = const Size(1000, 900),
+      Future<({String path, String name})?> Function()? clipboard,
+    }) => open(
+      tester,
+      size: size,
+      sessionsOnly: sessionsOnly,
+      files: browse ? uploads : null,
+      run: (command) async {
+        ran.add(command);
+        return '';
+      },
+      clipboardPicture: clipboard ?? () async => (path: shot, name: 'shot.png'),
+    );
+
+    Future<void> paste(WidgetTester tester) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await settle(tester);
+    }
+
+    Future<void> drop(WidgetTester tester, List<String> paths) async {
+      await tester.runAsync(
+        () => dropOnTerminal(tester, paths, on: _key('launcher-field')),
+      );
+      await settle(tester);
+    }
+
+    TextSelection caret(WidgetTester tester) => tester
+        .widget<EditableText>(find.byType(EditableText))
+        .controller
+        .selection;
+
+    final tile = _key('attach-image1');
+    final match = _key('launcher-agent-w-dev-ui');
+
+    testWidgets('a picture pasted on the list takes the words and the caret '
+        'to the composer; Enter there sends both', (tester) async {
+      await launcher(tester);
+      await type(tester, 'ui work');
+      await searched(tester);
+      expect(match, findsOneWidget);
+      tester.testTextInput.updateEditingValue(
+        const TextEditingValue(
+          text: 'ui work',
+          selection: TextSelection.collapsed(offset: 2),
+        ),
+      );
+      await tester.pump();
+      await paste(tester);
+      expect(composer, findsOneWidget);
+      expect(tile, findsOneWidget);
+      expect(written(tester), 'ui [image1]  work');
+      expect(caret(tester).extentOffset, 'ui [image1] '.length);
+      await key(tester, LogicalKeyboardKey.enter);
+      final made = got! as LaunchNew;
+      expect(made.text, 'ui [image1]  work');
+      expect(made.images.single.name, 'shot.png');
+    });
+
+    testWidgets('Esc keeps the words and the attachment, and no match can be '
+        'picked over them; a second Esc asks', (tester) async {
+      await launcher(tester);
+      await type(tester, 'ui');
+      await searched(tester);
+      await paste(tester);
+      await key(tester, LogicalKeyboardKey.escape);
+      expect(composer, findsNothing);
+      expect(tile, findsOneWidget, reason: 'the strip shows on the list too');
+      expect(written(tester), 'ui [image1] ');
+      expect(match, findsNothing);
+      expect(_key('launcher-searching'), findsNothing);
+      expect(find.text('Nothing found.'), findsNothing);
+      expect(_key('launcher-filter-sessions'), findsNothing);
+      // Changed words are still the message's: the list stays, and Enter
+      // goes on to the composer.
+      await type(tester, 'ui work [image1] ');
+      await searched(tester);
+      expect(match, findsNothing);
+      expect(composer, findsNothing);
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(composer, findsOneWidget);
+      expect(closed, isFalse);
+
+      await key(tester, LogicalKeyboardKey.escape);
+      await key(tester, LogicalKeyboardKey.escape);
+      expect(find.text('Drop the attachments?'), findsOneWidget);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(closed, isFalse);
+      expect(tile, findsOneWidget);
+      // A tap outside asks too.
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      expect(find.text('Drop the attachments?'), findsOneWidget);
+      await tester.tap(find.text('Drop'));
+      await tester.pumpAndSettle();
+      expect(closed, isTrue);
+      expect(got, isNull);
+    });
+
+    testWidgets('the last attachment taken out makes the text a search again', (
+      tester,
+    ) async {
+      await launcher(tester);
+      await type(tester, 'ui');
+      await searched(tester);
+      await paste(tester);
+      await key(tester, LogicalKeyboardKey.escape);
+      await tester.tap(find.byTooltip('Remove image1'));
+      await tester.pumpAndSettle();
+      await searched(tester);
+      expect(tile, findsNothing);
+      expect(composer, findsNothing);
+      expect(written(tester), 'ui ');
+      expect(match, findsOneWidget);
+      await key(tester, LogicalKeyboardKey.enter);
+      expect((got! as LaunchSwitch).tab, 'dev-ui');
+    });
+
+    for (final (what, picture) in [('a picture', true), ('a file', false)]) {
+      testWidgets('taking out $what searches the host for the words without '
+          'its name', (tester) async {
+        await launcher(tester);
+        await type(tester, 'zebra');
+        await searched(tester);
+        final hit = _key('launcher-agent-w-zoo');
+        expect(hit, findsOneWidget);
+        picture ? await paste(tester) : await drop(tester, [notes]);
+        await key(tester, LogicalKeyboardKey.escape);
+        expect(hit, findsNothing);
+        _asked.clear();
+        await tester.tap(
+          find.byTooltip('Remove ${picture ? 'image1' : 'notes.txt'}'),
+        );
+        await tester.pumpAndSettle();
+        await searched(tester);
+        expect(written(tester).trim(), 'zebra');
+        expect(_asked.last, endsWith("-- 'zebra'"));
+        expect(find.text('Nothing found.'), findsNothing);
+        expect(hit, findsOneWidget);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+    }
+
+    for (final (cover, open) in <(String, Future<void> Function(WidgetTester))>[
+      (
+        'the + menu',
+        (tester) => tester.tap(_key('launcher-attach')),
+      ),
+      (
+        'the project chip',
+        (tester) => tester.tap(_key('launcher-chip-project')),
+      ),
+      (
+        'the mode chip',
+        (tester) => tester.tap(_key('launcher-chip-permission')),
+      ),
+      ('a picture preview', (tester) => tester.tap(tile)),
+    ]) {
+      testWidgets('a send that waited starts the agent with $cover open', (
+        tester,
+      ) async {
+        await launcher(tester);
+        await type(tester, 'zz');
+        await searched(tester);
+        await drop(tester, [shot]);
+        uploads.hold = Completer<void>();
+        await drop(tester, [notes]);
+        await tester.tap(_key('launcher-send'));
+        await tester.pump();
+        expect(find.text('Attaching…'), findsOneWidget);
+        await open(tester);
+        await tester.pump(const Duration(milliseconds: 500));
+        final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+        var top = <Route<Object?>>[];
+        navigator.popUntil((r) {
+          top.add(r);
+          return true;
+        });
+        expect(top.single, isA<PopupRoute<Object?>>());
+        expect(
+          ModalRoute.of(tester.element(find.byType(AgentLauncher)))!.isCurrent,
+          isFalse,
+          reason: '$cover is over the panel',
+        );
+        uploads.hold!.complete();
+        await settle(tester);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(closed, isTrue);
+        expect((got! as LaunchNew).text, startsWith('zz [image1] @.jeansh/'));
+        expect(find.byType(AgentLauncher), findsNothing);
+        expect(navigator.canPop(), isFalse, reason: 'nothing left over it');
+      }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+    }
+
+    testWidgets('a file that lands under a picture preview does not take the '
+        'focus, and the box has it once that closes', (tester) async {
+      final clipboard = Completer<({String path, String name})?>();
+      var pasted = 0;
+      await launcher(
+        tester,
+        clipboard: () async => pasted++ == 0
+            ? (path: shot, name: 'shot.png')
+            : clipboard.future,
+      );
+      await paste(tester);
+      await key(tester, LogicalKeyboardKey.escape);
+      // A second paste is still being read as the first picture is opened.
+      await paste(tester);
+      await tester.tap(tile);
+      await tester.pumpAndSettle();
+      final over = FocusManager.instance.primaryFocus;
+      clipboard.complete((path: shot, name: 'shot.png'));
+      await settle(tester);
+      await tester.pumpAndSettle();
+      expect(composer, findsOneWidget, reason: 'it moved on beneath');
+      expect(FocusManager.instance.primaryFocus, same(over));
+      await key(tester, LogicalKeyboardKey.escape);
+      expect(composer, findsOneWidget, reason: 'the preview alone closed');
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).focusNode
+            .hasPrimaryFocus,
+        isTrue,
+      );
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    // Nothing to press reaches this: every way from the composer to the list
+    // calls the waiting send off. Send's own callback is called under it.
+    for (final (answer, keeps) in [('Cancel', true), ('Drop', false)]) {
+      testWidgets('a send that waited under "Drop the attachments?" answered '
+          '$answer ${keeps ? 'starts the agent' : 'starts none'}', (
+        tester,
+      ) async {
+        final clipboard = Completer<({String path, String name})?>();
+        var pasted = 0;
+        uploads.hold = Completer<void>();
+        await launcher(
+          tester,
+          clipboard: () async => pasted++ == 0
+              ? (path: shot, name: 'shot.png')
+              : clipboard.future,
+        );
+        await paste(tester);
+        await key(tester, LogicalKeyboardKey.escape);
+        await paste(tester);
+        await key(tester, LogicalKeyboardKey.escape);
+        // The paste lands under the question, and its file starts up.
+        clipboard.complete((path: notes, name: 'notes.txt'));
+        await settle(tester);
+        tester.widget<TuiButton>(_key('launcher-send')).onPressed!();
+        await tester.pump();
+        uploads.hold!.complete();
+        await settle(tester);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.text('Drop the attachments?'), findsOneWidget);
+        expect(closed, isFalse, reason: 'it waits for the answer');
+        await tester.tap(find.text(answer));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(closed, isTrue);
+        expect(got, keeps ? isA<LaunchNew>() : isNull);
+        expect(find.byType(AgentLauncher), findsNothing);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+    }
+
+    testWidgets('with the host out of reach, Try again says so and another '
+        'project keeps the file to try', (tester) async {
+      await launcher(tester);
+      await drop(tester, [notes]);
+      reachable = false;
+      await tester.tap(_key('launcher-chip-project'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ops').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Try again'), findsOneWidget);
+      await tester.tap(_key('launcher-send'));
+      await tester.pumpAndSettle();
+      expect(closed, isFalse, reason: 'the file is not in ops yet');
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Try again'));
+      // Not settled: a toast is gone by then.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(
+        find.text('notes.txt was not uploaded: the host is not connected.'),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      reachable = true;
+      await tester.tap(find.text('Try again'));
+      await settle(tester);
+      await tester.tap(_key('launcher-send'));
+      await tester.pumpAndSettle();
+      expect(uploads.sent.last.$2, startsWith('/srv/ops/'));
+      expect((got! as LaunchNew).projectId, 'ops');
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('Esc while a paste is still being read asks before closing', (
+      tester,
+    ) async {
+      final clipboard = Completer<({String path, String name})?>();
+      await launcher(tester, clipboard: () => clipboard.future);
+      await type(tester, 'ui');
+      await searched(tester);
+      await paste(tester);
+      await key(tester, LogicalKeyboardKey.escape);
+      expect(find.text('Drop the attachments?'), findsOneWidget);
+      expect(closed, isFalse);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      // A tap outside asks too.
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      expect(find.text('Drop the attachments?'), findsOneWidget);
+      await tester.tap(find.text('Drop'));
+      await tester.pumpAndSettle();
+      expect(closed, isTrue);
+      expect(got, isNull);
+      clipboard.complete(null);
+      await settle(tester);
+      expect(tester.takeException(), isNull);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('two files of one name go up under names of their own', (
+      tester,
+    ) async {
+      final other = Directory('${dir.path}/other')..createSync();
+      final twin = (File(
+        '${other.path}/notes.txt',
+      )..writeAsStringSync('no picture either')).path;
+      await launcher(tester);
+      await drop(tester, [notes, twin]);
+      final to = [for (final (_, path, _) in uploads.sent) path];
+      expect(to, hasLength(2));
+      expect(to.toSet(), hasLength(2));
+      expect(to, everyElement(endsWith('-notes.txt')));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('a row cannot be run while a paste is on its way', (
+      tester,
+    ) async {
+      final clipboard = Completer<({String path, String name})?>();
+      await launcher(tester, clipboard: () => clipboard.future);
+      await type(tester, 'ui');
+      await searched(tester);
+      await paste(tester);
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(closed, isFalse);
+      clipboard.complete((path: shot, name: 'shot.png'));
+      await settle(tester);
+      expect(composer, findsOneWidget);
+      expect(tile, findsOneWidget);
+    });
+
+    testWidgets('a file dropped on the list is on the host before the agent '
+        'starts, named by its path', (tester) async {
+      uploads.hold = Completer<void>();
+      await launcher(tester);
+      await drop(tester, [notes]);
+      expect(composer, findsOneWidget);
+      expect(_key('attach-notes.txt'), findsOneWidget);
+      await tester.tap(_key('launcher-send'));
+      await tester.pump();
+      expect(find.text('Attaching…'), findsOneWidget);
+      expect(closed, isFalse);
+      uploads.hold!.complete();
+      await settle(tester);
+      await tester.pumpAndSettle();
+      final made = got! as LaunchNew;
+      final (from, to, _) = uploads.sent.single;
+      expect(from, notes);
+      expect(to, startsWith('/srv/dev/.jeansh/uploads/'));
+      expect(made.text, '@${to.substring('/srv/dev/'.length)}');
+      expect(made.images, isEmpty);
+      expect(ran.single, contains('.jeansh/'));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('closing over a file on its way up stops it, under a bar '
+        'that watches the transfers', (tester) async {
+      uploads.hold = Completer<void>();
+      await launcher(tester);
+      // As the window's transfer bar does.
+      tester
+          .state<NavigatorState>(find.byType(Navigator))
+          .overlay!
+          .insert(
+            OverlayEntry(
+              builder: (_) => ListenableBuilder(
+                listenable: transfers,
+                builder: (_, _) => const SizedBox(),
+              ),
+            ),
+          );
+      await drop(tester, [notes]);
+      // The bar on the chip goes on while it does: nothing settles.
+      for (var i = 0; i < 2; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+      await tester.tap(find.text('Drop'));
+      await settle(tester);
+      await tester.pumpAndSettle();
+      expect(closed, isTrue);
+      expect(tester.takeException(), isNull);
+      expect(uploads.sent, isEmpty);
+      expect(uploads.cancelled, 1);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('a picture dropped on the composer is attached there', (
+      tester,
+    ) async {
+      await launcher(tester);
+      await type(tester, 'zz');
+      await searched(tester);
+      await drop(tester, [shot]);
+      expect(tile, findsOneWidget);
+      expect(written(tester), 'zz [image1] ');
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('a failed upload stays with Try again and holds the send, the '
+        'words kept', (tester) async {
+      uploads.failWith = 'Permission denied';
+      await launcher(tester);
+      await type(tester, 'zz');
+      await searched(tester);
+      await drop(tester, [notes]);
+      expect(find.text('Try again'), findsOneWidget);
+      await tester.tap(_key('launcher-send'));
+      await tester.pumpAndSettle();
+      expect(closed, isFalse);
+      expect(written(tester), 'zz');
+      uploads.failWith = null;
+      await tester.tap(find.text('Try again'));
+      await settle(tester);
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('launcher-send'));
+      await tester.pumpAndSettle();
+      expect((got! as LaunchNew).text, startsWith('zz @.jeansh/uploads/'));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('with a failed upload and no words, no row but New agent can '
+        'be run', (tester) async {
+      uploads.failWith = 'Permission denied';
+      await launcher(tester);
+      await drop(tester, [notes]);
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      await key(tester, LogicalKeyboardKey.escape);
+      expect(_key('attach-notes.txt'), findsOneWidget);
+      expect(written(tester), '');
+      // Nothing written matches every agent: none may be listed.
+      expect(match, findsNothing);
+      await key(tester, LogicalKeyboardKey.enter);
+      expect(closed, isFalse);
+      expect(composer, findsOneWidget);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('another project takes the files into its own folder, under '
+        'the same name', (tester) async {
+      await launcher(tester);
+      await drop(tester, [notes]);
+      expect(uploads.sent.single.$2, startsWith('/srv/dev/'));
+      final named = written(tester);
+      await tester.tap(_key('launcher-chip-project'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ops').last);
+      await settle(tester);
+      await tester.pumpAndSettle();
+      final (_, first, _) = uploads.sent.first;
+      final (_, second, replace) = uploads.sent.last;
+      expect(second, first.replaceFirst('/srv/dev/', '/srv/ops/'));
+      expect(replace, isTrue);
+      expect(written(tester), named, reason: 'named once, as before');
+      await tester.tap(_key('launcher-send'));
+      await tester.pumpAndSettle();
+      expect((got! as LaunchNew).projectId, 'ops');
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('a host whose files cannot be reached says why, and a session '
+        'list takes nothing', (tester) async {
+      await launcher(tester, browse: false);
+      await drop(tester, [notes]);
+      expect(
+        find.text('Files cannot be attached to this host.'),
+        findsOneWidget,
+      );
+      expect(composer, findsNothing);
+      await tester.pump(const Duration(seconds: 10));
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      expect(closed, isTrue);
+
+      await launcher(tester, sessionsOnly: true);
+      await drop(tester, [shot]);
+      expect(
+        find.textContaining('A session takes no attachments'),
+        findsOneWidget,
+      );
+      expect(tile, findsNothing);
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    for (final (name, size, keyboard) in [
+      ('a short window', Size(640, 400), 0.0),
+      ('a phone with its keyboard up', Size(390, 750), 330.0),
+    ]) {
+      testWidgets('on $name the list keeps the box, the tile and New agent', (
+        tester,
+      ) async {
+        tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+        await launcher(tester, size: size);
+        await paste(tester);
+        await key(tester, LogicalKeyboardKey.escape);
+        await tester.pump(const Duration(seconds: 10));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(tile.hitTestable(), findsOneWidget);
+        expect(_key('launcher-new').hitTestable(), findsOneWidget);
+        expect(
+          tester.getRect(_key('launcher-go')).bottom,
+          lessThanOrEqualTo(size.height - keyboard),
+        );
+      });
+    }
+  });
+
   group('in the window', () {
     testWidgets("/, @ and + in the new agent's box read the folder on the "
         'host, and a photo goes with the first message', (tester) async {
@@ -1570,7 +2172,7 @@ void main() {
       await tester.enterText(_key('launcher-field'), '');
       await tester.tap(_key('launcher-attach'));
       await tester.pumpAndSettle();
-      await tester.tap(_key('attach-photo'));
+      await tester.tap(_key('attach-file'));
       for (var i = 0; i < 20; i++) {
         await tester.pump(const Duration(milliseconds: 50));
         await tester.runAsync(
@@ -1587,6 +2189,94 @@ void main() {
       expect(h.writes.single, contains('"type":"image"'));
       await _end(tester);
     });
+
+    testWidgets('a file dropped on New Tab goes up over the host\'s files and '
+        'is named in the first message', (tester) async {
+      final dir = Directory.systemTemp.createTempSync('launcher');
+      addTearDown(() {
+        dir.deleteSync(recursive: true);
+        transfers.clearFinished();
+      });
+      final notes = File('${dir.path}/notes.txt')..writeAsStringSync('x');
+      final uploads = _Uploads();
+      final h = _Harness()..browser = uploads;
+      await _pump(tester, h);
+      await _newAgent(tester);
+      await tester.pumpAndSettle();
+      await tester.runAsync(
+        () => dropOnTerminal(tester, [notes.path], on: _key('launcher-field')),
+      );
+      for (var i = 0; i < 15; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await tester.pumpAndSettle();
+      await tester.tap(_key('launcher-send'));
+      await tester.pumpAndSettle();
+      h.attach.banner('attached');
+      h.attach.banner('live');
+      await tester.pump(const Duration(milliseconds: 50));
+      final (from, to, _) = uploads.sent.single;
+      expect(from, notes.path);
+      expect(to, startsWith('/srv/dev/.jeansh/uploads/'));
+      expect(h.writes.single, contains('@.jeansh/uploads/'));
+      await _end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('Try again after a reconnect goes up over the new connection, '
+        'the launcher still open', (tester) async {
+      final dir = Directory.systemTemp.createTempSync('launcher');
+      addTearDown(() {
+        dir.deleteSync(recursive: true);
+        transfers.clearFinished();
+      });
+      final notes = File('${dir.path}/notes.txt')..writeAsStringSync('x');
+      final shell = _Shell();
+      final h = _Harness(transport: (_, _) => shell);
+      await h.session.connect(secrets: InMemorySecretStore());
+      await _pump(tester, h);
+      await _newAgent(tester);
+      await tester.pumpAndSettle();
+      Future<void> settle() async {
+        for (var i = 0; i < 15; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+      }
+
+      // The chip's own: the view behind has one of its own too.
+      final again = find.descendant(
+        of: find.byType(AgentLauncher),
+        matching: find.text('Try again'),
+      );
+      // The connection goes as the file does.
+      shell.down = true;
+      await tester.runAsync(
+        () => dropOnTerminal(tester, [notes.path], on: _key('launcher-field')),
+      );
+      await settle();
+      expect(again, findsOneWidget);
+      unawaited(h.session.reconnect(secrets: InMemorySecretStore()));
+      shell.down = false;
+      await settle();
+      expect(shell.made.first.closed, isTrue);
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      await tester.tap(again);
+      await settle();
+      expect(again, findsNothing);
+      expect(shell.made.last.sent, hasLength(1));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Drop'));
+      await tester.pumpAndSettle();
+      await _end(tester);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
     testWidgets('a new agent is started with the first message, sent once its '
         'chat is live', (tester) async {
@@ -1765,7 +2455,7 @@ class _Harness {
   final attaches = <_Attach>[];
   _Attach get attach => attaches.last;
 
-  _Harness() {
+  _Harness({TransportMaker? transport}) {
     host.files['dev'] = {
       'v': 2,
       'id': 'dev',
@@ -1802,12 +2492,17 @@ class _Harness {
         username: 'me',
         agentMode: true,
       ),
+      transport: transport,
     );
   }
+
+  /// The host's files; none, unless a test gives them.
+  FileBrowser? browser;
 
   Widget app() => MaterialApp(
     theme: jeanshTheme(TermulPalette.paper),
     home: AgentWorkspaceView(
+      browser: browser,
       session: session,
       onClose: () {},
       workspaces: ws,
@@ -1861,4 +2556,87 @@ Future<void> _pump(WidgetTester tester, _Harness h) async {
 Future<void> _end(WidgetTester tester) async {
   await tester.pump(const Duration(milliseconds: 500));
   await tester.pumpWidget(const SizedBox());
+}
+
+/// A connection with files of its own: a new browser each time one is opened.
+class _Shell implements SessionTransport, TerminalSession, FileBrowseCapable {
+  final made = <_Uploads>[];
+  bool down = false;
+
+  @override
+  Future<TerminalSession> connect({
+    required HostProfile host,
+    required SecretStore secrets,
+    required int columns,
+    required int rows,
+    bool shell = true,
+    Map<String, String> environment = const {},
+    Future<Map<String, String>> Function(ForwardCapable host)? beforeShell,
+  }) async => this;
+
+  @override
+  final status = ValueNotifier(SessionStatus.connected);
+
+  // Its cancel is awaited by a reconnect: the future has to be the test's own.
+  @override
+  Stream<String> get output =>
+      StreamController<String>(onCancel: () async {}).stream;
+
+  @override
+  FileBrowser openFileBrowser() {
+    final files = _Uploads()..down = () => down;
+    made.add(files);
+    return files;
+  }
+
+  @override
+  Future<void> dispose() async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+/// A host's files: what goes up is recorded.
+class _Uploads implements FileBrowser {
+  final sent = <(String, String, bool)>[];
+  String? failWith;
+
+  /// While set, an upload waits for it, or for its cancel.
+  Completer<void>? hold;
+  int cancelled = 0;
+
+  /// A connection that is down, or one closed with it, takes nothing.
+  bool Function() down = () => false;
+  bool closed = false;
+
+  @override
+  Future<void> close() async => closed = true;
+
+  @override
+  Future<void> makeDirectory(String path) async {}
+
+  @override
+  Future<void> upload(
+    String localPath,
+    String path, {
+    bool replace = false,
+    void Function(int sent, int total)? onProgress,
+    Future<void>? cancel,
+  }) async {
+    if (hold case final held?) {
+      await Future.any([held.future, ?cancel]);
+      if (!held.isCompleted) {
+        cancelled++;
+        throw FileBrowserException.cancelled;
+      }
+    }
+    if (closed || down()) {
+      throw const FileBrowserException('Connection closed.');
+    }
+    if (failWith case final why?) throw FileBrowserException(why);
+    sent.add((localPath, path, replace));
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }

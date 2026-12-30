@@ -378,12 +378,11 @@ void main() {
       rows.indexOf('front | Not started · web'),
       lessThan(rows.indexOf('$hosts | File · outside projects')),
     );
-    // Every tab has one row, three shells going by the one name.
-    // The two shells a terminal's row stands for have its ✕, named for it.
-    final labels = [for (final tab in shellTabs(rig.sessions)) tab.label]
-      ..remove('my box')
-      ..remove('my box')
-      ..addAll(['Terminal 1', 'Terminal 1']);
+    // Every tab has one row. The two shells a terminal's row stands for go by
+    // the terminal's name (#1226), and their row's ✕ is named for it.
+    final labels = [for (final tab in shellTabs(rig.sessions)) tab.label];
+    expect(labels.where((l) => l == 'Terminal 1'), hasLength(2));
+    expect(labels.where((l) => l == 'my box'), hasLength(1));
     for (final label in {...labels}) {
       expect(
         find.descendant(of: _sidebar, matching: find.byTooltip('Close $label')),
