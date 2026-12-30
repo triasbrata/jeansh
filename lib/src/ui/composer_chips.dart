@@ -32,6 +32,8 @@ class ComposerInfo {
     this.effort,
     this.catalog = ModelCatalog.fallback,
     this.recommendedEffort,
+    this.appliedEffort,
+    this.effortUnknown = false,
     this.ultracode,
     this.contextTokens,
     this.contextWindow,
@@ -67,6 +69,8 @@ class ComposerInfo {
       effort: chat.effort,
       catalog: chat.catalog,
       recommendedEffort: chat.recommendedEffort,
+      appliedEffort: chat.appliedEffort,
+      effortUnknown: chat.effortUnknown,
       ultracode: chat.ultracode,
       contextTokens: context != null && !context.recounting
           ? context.tokens
@@ -108,6 +112,11 @@ class ComposerInfo {
   final ModelCatalog catalog;
   final String? recommendedEffort;
   final bool? ultracode;
+
+  /// The level Claude says it applies, and whether nothing has said what the
+  /// session is on. [effort] is what was picked; [effortInUse] is what to show.
+  final String? appliedEffort;
+  final bool effortUnknown;
   final int? contextTokens;
   final int? contextWindow;
   final bool contextRecounting;
@@ -145,10 +154,16 @@ class ComposerInfo {
     if (pick == ChatModel.defaultAlias) {
       return modelId != ChatModel.defaultAlias;
     }
-    if (ChatModel.known(pick) != null) return _family(modelId) == pick;
-    // A value of the list: an id, or a name with a window.
-    final row = catalog.of(pick);
-    return row == null || !pick.endsWith(']') && row.resolvedModel == modelId;
+    // A reported model id never says the window it was run with.
+    if (pick.endsWith(']')) return false;
+    final id = modelId;
+    // The CLI's list says which id the pick is; the built-in table only names
+    // families.
+    final resolved = catalog.reported ? catalog.of(pick)?.resolvedModel : null;
+    if (resolved == null && ChatModel.known(pick) != null) {
+      return _family(id) == pick;
+    }
+    return id != null && bareModelId(id) == bareModelId(resolved ?? pick);
   }
 
   static String? _family(String? id) {
@@ -159,7 +174,9 @@ class ComposerInfo {
   /// The model's name to show: the reported one, else the pick's own.
   String? get shownName => _ofPick
       ? modelName
-      : catalog.of(modelAlias)?.name ?? ChatModel.shortName(modelAlias);
+      : catalog.of(modelAlias)?.name ??
+            ChatModel.shortName(modelAlias) ??
+            modelAlias;
 
   /// The reported id, left out while it is another model's than the pick.
   String? get shownId => _ofPick ? modelId : null;
@@ -258,19 +275,21 @@ Future<T?> showComposerPopup<T>(
     transitionDuration: Duration.zero,
     pageBuilder: (ctx, _, _) {
       final p = TermulThemeData.of(ctx).palette;
-      final w = math.min(width, screen.width - 16);
+      // The window as it is now: one made narrower keeps the popup inside.
+      final across = MediaQuery.sizeOf(ctx).width;
+      final w = math.min(width, across - 16);
       return Stack(
         children: [
           Positioned(
             // Never off the left edge, as under a button near it.
             left: fromLeft
-                ? math.max(8, math.min(top.dx, screen.width - w - 8))
+                ? math.max(8, math.min(top.dx, across - w - 8))
                 : null,
             right: fromLeft
                 ? null
                 : math.max(
                     8,
-                    math.min(screen.width - right, screen.width - w - 8),
+                    math.min(screen.width - right, across - w - 8),
                   ),
             top: under ? foot + 6 : null,
             bottom: under ? null : screen.height - top.dy + 6,
@@ -532,9 +551,8 @@ class InfoChip extends StatelessWidget {
         : narrow || compact
         ? model.split(' ').first
         : model;
-    final effort = i.effort == null
-        ? null
-        : ComposerInfo.shortEffort(i.effort!);
+    final level = effortInUse(i);
+    final effort = level == null ? null : ComposerInfo.shortEffort(level);
     final fraction = i.fraction;
     final percent = fraction == null ? null : (fraction * 100).round();
     final limit = i.highestLimit;
@@ -628,14 +646,15 @@ class InfoChip extends StatelessWidget {
         ? p.red
         : p.yellow;
     final warn = fraction != null && fraction >= warnFraction;
+    final effort = effortInUse(i);
     final parts = [
       ?name,
-      if (i.effort != null) ComposerInfo.shortEffort(i.effort!),
+      if (effort != null) ComposerInfo.shortEffort(effort),
     ];
     // Said in full whatever the screen: the chip drops the version on a phone.
     final label = [
       ?model,
-      if (i.effort != null) ComposerInfo.shortEffort(i.effort!),
+      if (effort != null) ComposerInfo.shortEffort(effort),
       if (percent != null) 'context $percent%',
       if (i.contextRecounting) 'context compacted, counted at the next reply',
     ].join(', ');
@@ -647,7 +666,7 @@ class InfoChip extends StatelessWidget {
     final tooltip = [
       // The whole name, where the chip cuts it.
       ?i.shownId ?? model,
-      if (i.effort != null) 'effort ${i.effort}',
+      if (effort != null) 'effort $effort',
       if (percent != null) 'context $percent% used',
       if (limit != null) 'limit ${limit.round()}%',
     ].join(' · ');
@@ -865,10 +884,10 @@ class _Details extends StatelessWidget {
                 : null,
             onTap: i.canPickModel ? () => close('model') : null,
           ),
-        if (i.effort != null || i.canPickEffort)
+        if (effortInUse(i) != null || i.canPickEffort)
           row(
             'Effort',
-            TuiText(i.effort ?? 'Default', size: 12, bold: true),
+            TuiText(effortInUse(i) ?? 'Default', size: 12, bold: true),
             onTap: i.canPickEffort ? () => close('effort') : null,
           ),
         if (i.contextRecounting)

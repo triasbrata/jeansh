@@ -1492,6 +1492,12 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
     }
 
+    // With no pick, the chip says the level Claude reports it applies.
+    expect(find.text('med'), findsNothing);
+    wire.relay('claude_applied', {'effort': 'medium'});
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('med'), findsOneWidget);
+
     // The model from its chip, the effort from the card's row.
     Future<void> pick(String id, {bool effort = false}) async {
       if (effort) {

@@ -72,6 +72,7 @@ Map<String, dynamic> _canUse(
 Future<(AgentChat, _Attach, List<String>)> _open({
   AgentHistory? history,
   String? sessionId,
+  String? hostKey,
 }) async {
   final attach = _Attach();
   final commands = <String>[];
@@ -85,6 +86,7 @@ Future<(AgentChat, _Attach, List<String>)> _open({
     device: 'mac',
     history: history,
     sessionId: sessionId,
+    hostKey: hostKey,
     reconnectDelay: const Duration(milliseconds: 10),
   );
   await chat.connect();
@@ -1343,8 +1345,8 @@ void main() {
     ];
 
     test('what the relay says is what the chat offers', () async {
-      lastModelCatalog.value = ModelCatalog.fallback;
-      final (chat, a, _) = await _open();
+      forgetModelCatalogs();
+      final (chat, a, _) = await _open(hostKey: 'box');
       addTearDown(chat.dispose);
       // An older relay says neither.
       expect(chat.catalog, same(ModelCatalog.fallback));
@@ -1372,7 +1374,11 @@ void main() {
       expect(chat.catalog.models.map((m) => m.value), ['default', 'haiku']);
       expect(chat.catalog.of('haiku')!.effortLevels, isEmpty);
       expect(lastModelCatalog.value, same(chat.catalog));
+      // Under its host, and no other's.
+      expect(hostModelCatalog('box'), same(chat.catalog));
+      expect(hostModelCatalog('other'), same(ModelCatalog.fallback));
       expect(chat.recommendedEffort, 'medium');
+      expect(chat.appliedEffort, 'medium');
       expect(chat.effort, isNull);
       expect(chat.ultracode, isFalse);
       a.logged('settings_changed', {'by': 'tablet', 'model': 'haiku'});
@@ -1390,6 +1396,7 @@ void main() {
       await a.flush();
       expect(chat.ultracode, isNull);
       expect(chat.recommendedEffort, isNull);
+      expect(chat.appliedEffort, isNull);
     });
 
     test('Ultracode: asked, read back, refused or not in effect', () async {

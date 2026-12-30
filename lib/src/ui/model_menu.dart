@@ -23,11 +23,35 @@ String effortName(String level) => switch (level) {
   _ => '${level[0].toUpperCase()}${level.substring(1)}',
 };
 
-/// The name of a picked model, where no session has said what runs.
+/// The name of a picked model, where no session has said what runs: the
+/// account's default by its own name where the list says which it is.
 String modelLabel(ModelCatalog catalog, String value) =>
-    value == ChatModel.defaultAlias
-    ? 'Default'
-    : catalog.of(value)?.name ?? ChatModel.shortName(value) ?? value;
+    catalog.of(value)?.name ?? ChatModel.shortName(value) ?? value;
+
+/// The effort to show and to send: the picked level where the model in use
+/// takes it, else the one Claude says it applies; null where neither does.
+String? effortInUse(ComposerInfo info) {
+  final levels = _levels(
+    _inUse(info, info.catalog.defaultValue == null ? _none : null),
+  );
+  for (final level in [info.effort, info.appliedEffort]) {
+    if (level != null && levels.contains(level)) return level;
+  }
+  return null;
+}
+
+/// What a new agent on [model] is given of [effort]: none where the model
+/// does not take it.
+String? startEffort(ModelCatalog catalog, String model, String? effort) =>
+    effortInUse(
+      ComposerInfo(catalog: catalog, modelAlias: model, effort: effort),
+    );
+
+/// The row that takes a pick back where no default is known.
+const _none = ClaudeModel(value: ChatModel.defaultAlias, name: 'Default');
+
+List<String> _levels(ClaudeModel? model) =>
+    model?.effortLevels ?? ChatEffort.levels;
 
 /// Opens the menu over [anchor], or as a sheet on a phone. [listenable] redraws
 /// it while it is open with what [info] then says: a pick made elsewhere, the
@@ -51,6 +75,8 @@ Future<ModelPick?> showModelMenu(
   builder: (ctx, close) => ListenableBuilder(
     listenable: listenable,
     builder: (ctx, _) => TuiMenuList<ModelPick>(
+      // What is learned while it is open moves no row from under the pointer.
+      hold: true,
       entries: modelMenuEntries(
         info(),
         efforts: efforts,
@@ -72,11 +98,13 @@ List<TuiMenuEntry<ModelPick>> modelMenuEntries(
 }) {
   final catalog = info.catalog;
   // With no default known, a row of its own takes a pick back.
-  final none = catalog.defaultValue == null
-      ? const ClaudeModel(value: ChatModel.defaultAlias, name: 'Default')
-      : null;
+  final none = catalog.defaultValue == null ? _none : null;
   final used = _inUse(info, none);
   final (first, more) = _split(catalog);
+  // A pick the list does not have.
+  if (used != null && used != none && !catalog.models.contains(used)) {
+    first.add(used);
+  }
 
   TuiMenuItem<ModelPick> model(ClaudeModel m, int at) {
     final isDefault = m.value == catalog.defaultValue;
@@ -125,11 +153,13 @@ TuiMenuSubmenu<ModelPick> _effortRow(
   ClaudeModel? used,
   ValueChanged<bool>? onUltracode,
 ) {
-  final levels = used?.effortLevels ?? ChatEffort.levels;
+  final levels = _levels(used);
   final recommended = levels.contains(info.recommendedEffort)
       ? info.recommendedEffort
       : null;
-  final current = info.effort ?? recommended;
+  final current = effortInUse(info) ?? recommended;
+  // Nothing to tick where nothing says what the session is on.
+  final onDefault = current == null && !info.effortUnknown;
   final ultracode = info.ultracode;
 
   TuiMenuItem<ModelPick> level(String level) {
@@ -154,11 +184,11 @@ TuiMenuSubmenu<ModelPick> _effortRow(
   return TuiMenuSubmenu(
     key: const ValueKey('menu-effort'),
     label: 'Effort',
-    value: levels.isEmpty
-        ? null
-        : current == null
+    value: current != null
+        ? effortName(current)
+        : onDefault && levels.isNotEmpty
         ? ChatEffort.defaultLabel
-        : effortName(current),
+        : null,
     enabled: levels.isNotEmpty,
     line: levels.isEmpty ? '${used!.name} takes no effort setting' : null,
     width: 300,
@@ -170,7 +200,7 @@ TuiMenuSubmenu<ModelPick> _effortRow(
           key: const ValueKey('effort-default'),
           value: (effort: true, value: null),
           label: ChatEffort.defaultLabel,
-          checked: info.effort == null,
+          checked: onDefault,
         ),
       for (final l in levels) level(l),
       if (ultracode != null && onUltracode != null) ...[
@@ -188,7 +218,8 @@ TuiMenuSubmenu<ModelPick> _effortRow(
 }
 
 /// The row of the model in use: the pick, else what Claude reports, else the
-/// account's default, which is [none] where none is known.
+/// account's default, which is [none] where none is known. A pick the list
+/// does not have is a row of its own, never taken for another.
 ClaudeModel? _inUse(ComposerInfo info, ClaudeModel? none) {
   final catalog = info.catalog;
   ClaudeModel? find(String name) {
@@ -196,22 +227,31 @@ ClaudeModel? _inUse(ComposerInfo info, ClaudeModel? none) {
       if (m.value == name) return m;
     }
     for (final m in catalog.models) {
-      final id = m.resolvedModel;
-      if (id != null && _bare(id) == _bare(name)) return m;
+      if (m.resolvedModel == name) return m;
     }
-    // The built-in table names families alone.
-    return catalog.reported ? null : catalog.of(_family(name));
+    for (final m in catalog.models) {
+      final id = m.resolvedModel;
+      if (id != null && bareModelId(id) == bareModelId(name)) return m;
+    }
+    return null;
   }
 
   final defaults = none ?? catalog.of(ChatModel.defaultAlias);
   final pick = info.modelAlias;
   if (pick == ChatModel.defaultAlias && none != null) return none;
-  if (pick != null && pick != ChatModel.defaultAlias) return find(pick);
+  if (pick != null && pick != ChatModel.defaultAlias) {
+    // A window is part of what was picked.
+    return (pick.endsWith(']') ? catalog.of(pick) : find(pick)) ??
+        ClaudeModel(value: pick, name: ChatModel.shortName(pick) ?? pick);
+  }
   final id = info.modelId ?? info.modelName?.split(' ').first.toLowerCase();
   if (id == null || id == ChatModel.defaultAlias) return defaults;
   final resolved = defaults?.resolvedModel;
-  if (resolved != null && _bare(resolved) == _bare(id)) return defaults;
-  return find(id);
+  if (resolved != null && bareModelId(resolved) == bareModelId(id)) {
+    return defaults;
+  }
+  // The built-in table names families alone.
+  return find(id) ?? (catalog.reported ? null : catalog.of(_family(id)));
 }
 
 /// The first menu's models, one of each family and the account's default, and
@@ -236,12 +276,9 @@ ClaudeModel? _inUse(ComposerInfo info, ClaudeModel? none) {
   return (first, more);
 }
 
-/// An id without its date and window: `claude-haiku-5-5-20261001[1m]`.
-String _bare(String id) => id.replaceFirst(RegExp(r'(-\d{8})?(\[\w+\])?$'), '');
-
 /// `opus` for `claude-opus-5-6` or `opus[1m]`.
 String? _family(String? id) {
   if (id == null) return null;
   final m = RegExp(r'^claude-([a-z]+)-').firstMatch(id);
-  return ChatModel.known(m?.group(1) ?? _bare(id));
+  return ChatModel.known(m?.group(1) ?? bareModelId(id));
 }

@@ -16,7 +16,8 @@ import '../../agent/agent_search.dart';
 import '../../agent/command_check.dart';
 import '../../agent/workspace.dart';
 import '../../chat/claude_chat.dart' show ClaudeChat;
-import '../../chat/claude_models.dart' show lastModelCatalog;
+import '../../chat/claude_models.dart'
+    show hostModelCatalog, lastModelCatalog;
 import '../../chat/slash_commands.dart';
 import '../../session/duplicate_command.dart' show hasControl;
 import '../composer_chips.dart'
@@ -155,6 +156,7 @@ Future<LauncherChoice?> showAgentLauncher(
   bool sessionsOnly = false,
   bool openers = false,
   String machine = '',
+  String host = '',
   (String ws, String tab)? current,
   Future<List<SlashCommand>> Function(String cwd)? loadCommands,
   Future<ProjectFiles> Function(String cwd)? loadFiles,
@@ -174,6 +176,7 @@ Future<LauncherChoice?> showAgentLauncher(
     sessionsOnly: sessionsOnly,
     openers: openers,
     machine: machine,
+    host: host,
     current: current,
     loadCommands: loadCommands,
     loadFiles: loadFiles,
@@ -199,6 +202,7 @@ Future<LauncherChoice?> showHostLauncher(
   bool sessionsOnly = false,
   bool openers = false,
   String machine = '',
+  String host = '',
   (String ws, String tab)? current,
 }) async {
   final used = [for (final r in await recent.load()) '${r.ws}/${r.tab}'];
@@ -243,6 +247,7 @@ Future<LauncherChoice?> showHostLauncher(
       sessionsOnly: sessionsOnly,
       openers: openers,
       machine: machine,
+      host: host,
       current: current,
       loadSessions: () async => [
         for (final g in await cli.importList())
@@ -291,6 +296,7 @@ class AgentLauncher extends StatefulWidget {
     this.sessionsOnly = false,
     this.openers = false,
     this.machine = '',
+    this.host = '',
     this.current,
     this.loadCommands,
     this.loadFiles,
@@ -301,6 +307,9 @@ class AgentLauncher extends StatefulWidget {
   final Future<List<SlashCommand>> Function(String cwd)? loadCommands;
   final Future<ProjectFiles> Function(String cwd)? loadFiles;
   final String machine;
+
+  /// The window's host id: whose model list the chips offer.
+  final String host;
   final (String ws, String tab)? current;
   final List<AgentProject> projects;
 
@@ -1092,7 +1101,11 @@ class _AgentLauncherState extends State<AgentLauncher> {
         text: _typed,
         model: _modelAlias,
         permission: _permissionFlag,
-        effort: _effortLevel,
+        effort: startEffort(
+          hostModelCatalog(widget.host),
+          _modelAlias,
+          _effortLevel,
+        ),
         images: [for (final a in _images) a.image!],
       ),
     );
@@ -1703,11 +1716,10 @@ class _AgentLauncherState extends State<AgentLauncher> {
   );
 
   Widget _modelChip() {
-    final catalog = lastModelCatalog.value;
+    final catalog = hostModelCatalog(widget.host);
     final label = modelLabel(catalog, _modelAlias);
-    // Not said beside a model that takes none.
-    final takesNone = catalog.of(_modelAlias)?.effortLevels.isEmpty ?? false;
-    final effort = takesNone ? null : _effortLevel;
+    // Not said beside a model that does not take it.
+    final effort = startEffort(catalog, _modelAlias, _effortLevel);
     // The icon says what it is where there is no room for the word.
     final words = MediaQuery.sizeOf(context).width < 600
         ? label
@@ -1733,7 +1745,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
       info: () => ComposerInfo(
         modelAlias: _modelAlias,
         effort: _effortLevel,
-        catalog: lastModelCatalog.value,
+        catalog: hostModelCatalog(widget.host),
         canPickModel: true,
         canPickEffort: true,
       ),

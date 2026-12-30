@@ -3310,6 +3310,7 @@ class _AgentTabViewState extends State<AgentTabView> {
         effort: chat.effort,
         catalog: chat.catalog,
         recommendedEffort: chat.recommendedEffort,
+        appliedEffort: chat.appliedEffort,
         ultracode: chat.ultracode,
         contextTokens: chat.context?.recounting ?? false
             ? null

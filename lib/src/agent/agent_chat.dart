@@ -123,6 +123,7 @@ class AgentChat extends ChangeNotifier {
     this.subAgents,
     this.subAgentLines,
     this.sessionId,
+    this.hostKey,
     this.reconnectDelay = const Duration(seconds: 2),
     this.canReconnect,
     this.hold,
@@ -145,6 +146,9 @@ class AgentChat extends ChangeNotifier {
   final AgentOpen open;
   final String ws;
   final String tab;
+
+  /// The host's id, which the model list is kept under.
+  final String? hostKey;
 
   /// This device's name, the attach's `--label`: what other devices read in
   /// "answered on …".
@@ -1076,6 +1080,10 @@ class AgentChat extends ChangeNotifier {
   String? get pickedModel =>
       _modelAlias == ChatModel.defaultAlias ? null : _modelAlias;
 
+  /// The level Claude says it applies, picked or not; null when not known.
+  String? get appliedEffort => _appliedEffort;
+  String? _appliedEffort;
+
   /// The level Claude uses with no pick, null when not known.
   String? get recommendedEffort => _recommendedEffort;
   String? _recommendedEffort;
@@ -1643,7 +1651,8 @@ class AgentChat extends ChangeNotifier {
         // A new process: none of the old one's tasks run.
         _bg.endAll();
         // What the old one applied is read again for this one.
-        _recommendedEffort = _ultracode = _ultracodeAsk = null;
+        _appliedEffort = _recommendedEffort = null;
+        _ultracode = _ultracodeAsk = null;
         // The log begins with a session that was resumed: it was made
         // elsewhere (imported), so what was said before is in the transcript
         // and not here.
@@ -1766,7 +1775,7 @@ class AgentChat extends ChangeNotifier {
         final found = ModelCatalog.parse(ev['models']);
         if (found != null) {
           _catalog = found;
-          lastModelCatalog.value = found;
+          reportModelCatalog(found, host: hostKey);
         }
       case 'claude_applied':
         _onApplied(ev);
@@ -1790,6 +1799,8 @@ class AgentChat extends ChangeNotifier {
   }
 
   void _onApplied(Map<String, dynamic> ev) {
+    final applied = ev['effort'];
+    _appliedEffort = ChatEffort.known(applied is String ? applied : null);
     final level = ev['recommended'];
     _recommendedEffort = ChatEffort.known(level is String ? level : null);
     final on = ev['ultracode'] == true;
@@ -2340,7 +2351,8 @@ class AgentChat extends ChangeNotifier {
     _costUsd = null;
     _tokensIn = _tokensOut = null;
     _catalog = null;
-    _recommendedEffort = _ultracode = _ultracodeAsk = null;
+    _appliedEffort = _recommendedEffort = null;
+    _ultracode = _ultracodeAsk = null;
     _link = AgentLink.connecting;
     notifyListeners();
     unawaited(connect());

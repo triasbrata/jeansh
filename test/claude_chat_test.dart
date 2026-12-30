@@ -2931,6 +2931,9 @@ void main() {
       await chat.continueFrom(_live);
       expect(chat.canPickEffort, isTrue);
       expect(chat.effort, isNull);
+      // Nothing has said what it is on: not the same as the default.
+      expect(chat.effortUnknown, isTrue);
+      expect(chat.appliedEffort, isNull);
 
       // Only a level this app offers ever reaches the session.
       await chat.setEffort('high; rm -rf ~');
@@ -3009,6 +3012,7 @@ void main() {
       expect(host.terminals.last.typed, ['/effort auto', '\r']);
       await said('auto', 'Effort level set to auto (this session only)');
       expect(chat.effort, isNull);
+      expect(chat.effortUnknown, isFalse);
       expect(defaults(), hasLength(2));
     });
 

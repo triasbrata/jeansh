@@ -15,6 +15,7 @@ import '../../agent/agent_chat.dart';
 import '../../agent/agent_processes.dart';
 import '../../agent/agent_schedules.dart' show ScheduleRun;
 import '../../chat/claude_chat.dart' show ChatSaid;
+import '../../chat/claude_models.dart' show hostModelCatalog;
 import '../../agent/agent_cli.dart';
 import '../../db/ai/ade_databases.dart';
 import 'ade_db_access.dart';
@@ -44,6 +45,7 @@ import '../tui.dart';
 import '../../windows/windows.dart' show WindowKey;
 import '../title_bar.dart';
 import '../git_diff_page.dart';
+import '../model_menu.dart' show startEffort;
 import '../v2/agent_tab.dart';
 import '../v2/menu_sheet.dart';
 import '../v2/phone_tabs.dart';
@@ -1405,7 +1407,14 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     );
     _makingFirst.remove(key);
     if (tab is AgentTab) {
-      _giveEffort('$wsId/${tab.id}', agentDefaults.effort.value);
+      _giveEffort(
+        '$wsId/${tab.id}',
+        startEffort(
+          hostModelCatalog(widget.session.host.id),
+          agentDefaults.value.model,
+          agentDefaults.effort.value,
+        ),
+      );
     }
   }
 
@@ -1572,6 +1581,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             tab: tabId,
             device: agentDeviceName(),
             sessionId: session,
+            hostKey: widget.session.host.id,
             history: _ws.cli.transcript,
             pages: _ws.cli.pages,
             prompts: _ws.cli.prompts,
@@ -1643,6 +1653,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       tab: tabId,
       device: agentDeviceName(),
       sessionId: hold.session,
+      hostKey: widget.session.host.id,
       history: _ws.cli.transcript,
       prompts: _ws.cli.prompts,
       pictures: _ws.cli.picture,
@@ -1969,6 +1980,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         sessionsOnly: sessionsOnly,
         openers: widget.onLaunch != null,
         machine: widget.session.host.displayName,
+        host: widget.session.host.id,
         current: switch (_ws.selectedTabId) {
           final id? => (ws.id, id),
           null => null,

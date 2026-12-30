@@ -3601,7 +3601,11 @@ class _NewAgentsSection extends StatelessWidget {
           lastModelCatalog.value,
           agentDefaults.value.model,
         );
-        final effort = agentDefaults.effort.value;
+        final effort = startEffort(
+          lastModelCatalog.value,
+          agentDefaults.value.model,
+          agentDefaults.effort.value,
+        );
         return SelectBox(
           label: 'Default model',
           value: effort == null
