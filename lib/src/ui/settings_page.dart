@@ -22,6 +22,7 @@ import '../platform.dart';
 import '../session/open_command.dart';
 import '../system_fonts.dart';
 import '../terminal_prefs.dart';
+import '../update/updater.dart' show updater;
 import '../telemetry/app_log.dart';
 import '../telemetry/crash_reporting.dart';
 import '../telemetry/telemetry.dart';
@@ -4045,6 +4046,8 @@ class _AboutSection extends StatelessWidget {
               showLicensePage(context: context, applicationName: appName),
         ),
       ),
+      // With its rc, which the builds that bake no version cannot say.
+      if (updater.version.isNotEmpty) _Note('$appName ${updater.version}'),
     ],
   );
 }
