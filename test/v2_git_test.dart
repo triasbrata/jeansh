@@ -3004,9 +3004,7 @@ void main() {
       // A phone's tab has the screen to itself: Hosts has the bar of modes.
       tester.view.physicalSize = const Size(400, 800);
       await _settle(tester);
-      // The panel open in the wide window is a page now, on the same
-      // terminal's folder.
-      expect(_in('Git · web'), findsOneWidget);
+      // The panel open in the wide window is a page now.
       await _tap(tester, find.text('←'));
       await _tap(tester, find.byTooltip('Home'));
       await _tap(tester, _named('Git mode'));

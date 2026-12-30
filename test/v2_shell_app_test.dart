@@ -3192,6 +3192,27 @@ void main() {
       expect(pageTab('Agent'), findsNothing);
     }, variant: linux);
 
+    testWidgets('Files and Git on it are of the project of the tab under it', (
+      tester,
+    ) async {
+      final two = _shop();
+      (two['projects'] as List).add({
+        'id': 'web',
+        'name': 'web',
+        'path': '/srv/web',
+        'tabs': <Map<String, dynamic>>[],
+      });
+      await _startAgents(tester, as: _AgentFilesShell(), workspace: two);
+      await _openRow(tester, 'one');
+      final home = tester.widget<V2Shell>(find.byType(V2Shell)).home;
+      await resize(tester, 650);
+      home.pickAllProjects();
+      await _settle(tester);
+      expect([for (final p in home.panelProjects) p.id], ['api', 'web']);
+      await tap(tester, _button(RightPanelButton.open));
+      expect([for (final p in home.panelProjects) p.id], ['api']);
+    }, variant: linux);
+
     testWidgets('a session it talks to opens in the page’s place', (
       tester,
     ) async {
