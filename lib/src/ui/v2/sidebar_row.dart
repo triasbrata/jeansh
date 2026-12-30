@@ -515,9 +515,7 @@ class SidebarRow extends StatelessWidget {
           onTap: handler,
           focusNode: focusNode,
           borderRadius: BorderRadius.circular(6),
-          hoverColor: onPoint == null
-              ? p.selection.withValues(alpha: p.selection.a / 2)
-              : Colors.transparent,
+          hoverColor: onPoint == null ? TuiPickRow.wash(p) : Colors.transparent,
           child: ConstrainedBox(
             constraints: BoxConstraints(
               minHeight: touch
