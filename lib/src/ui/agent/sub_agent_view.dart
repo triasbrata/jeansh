@@ -585,33 +585,6 @@ Widget _backTo(BuildContext context, String agent, VoidCallback onAgent) =>
       onPressed: onAgent,
     );
 
-/// The one bar over a sub-agent's place: [child], and [end] at its end.
-class _SubBar extends StatelessWidget {
-  const _SubBar({required this.child, this.end});
-
-  final Widget child;
-  final Widget? end;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(22, 4, 8, 4),
-      constraints: const BoxConstraints(minHeight: 40),
-      decoration: BoxDecoration(
-        color: p.sidebar,
-        border: Border(bottom: BorderSide(color: p.border)),
-      ),
-      child: Row(
-        children: [
-          Expanded(child: child),
-          ?end,
-        ],
-      ),
-    );
-  }
-}
-
 /// A sub-agent's place while its agent has no conversation here: the way back,
 /// and [child], which says why.
 class SubAgentAwayView extends StatelessWidget {
@@ -632,7 +605,7 @@ class SubAgentAwayView extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _SubBar(
+        TuiViewBar(
           child: Align(
             alignment: Alignment.centerLeft,
             child: _backTo(context, agent, onAgent),
@@ -718,7 +691,7 @@ class SubAgentTabView extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _SubBar(
+          TuiViewBar(
             end: onStop == null ? null : _stop(),
             child: Wrap(
               spacing: 14,

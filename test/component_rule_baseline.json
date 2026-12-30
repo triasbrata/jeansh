@@ -18,7 +18,7 @@
   "lib/src/ui/agent/quote_reply.dart": 4,
   "lib/src/ui/agent/restore_card.dart": 6,
   "lib/src/ui/agent/schedules_view.dart": 1,
-  "lib/src/ui/agent/sub_agent_view.dart": 3,
+  "lib/src/ui/agent/sub_agent_view.dart": 2,
   "lib/src/ui/bug_report.dart": 4,
   "lib/src/ui/chat_ask_card.dart": 6,
   "lib/src/ui/chat_page.dart": 18,
