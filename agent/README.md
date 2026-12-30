@@ -39,7 +39,8 @@ Ids (`ws`, `tab`, workspace id) match `[a-z0-9-]{1,64}`.
 
 State is under `~/.local/state/jeansh/agents/<ws>/<tab>/` (0700): `sock` (unix,
 0600), `log` and `log.1` (event log), `pid` (`daemon claude`), `meta.json`,
-`lock` (the daemon's flock: held = running), `claude.err`, `agent.err`.
+`lock` (the daemon's flock: held = running), `claude.err`, `agent.err`, and once something
+was allowed for the agent `rules.json` and `claude-settings.json` (both 0600).
 Workspaces: `~/.local/share/jeansh/workspaces/<id>.json` (0600, dir 0700), written
 atomically (tmp + rename) under a lock. Schema v2: `{v:2,id,name,projects:[{id,name,path,tabs:[{id,name,session,model,permission?}],colour?}],updated,by}`.
 A project `path` is any absolute or `~`-relative folder (no shared parent needed); project ids
@@ -203,6 +204,16 @@ when every update is `{"type":"addRules","behavior":"allow","destination":"sessi
 "rules":[{"toolName":…,"ruleContent":…}]}` (at most 8 updates and 8 rules each, no control
 characters). A mode change, a folder, a deny or ask rule or another destination gets
 `rejected` with the `request_id`, and the ask stays open for another answer.
+
+Claude holds a `session` rule in its process alone, so the relay keeps those an Allow really
+gave it (`rules.json`, for the agent's session) and hands them over at every start: a wake, a
+reload, a new mode, a newer Claude Code, `start --resume`. `stop` forgets them; `stop --reload`
+keeps them; a `rules.json` that cannot be read whole gives none. They go in the
+`permissions.allow` of the agent's own `claude-settings.json` (with the hooks), except a path
+from the project's root (`/src/**`), which only `--allowedTools` reads as the session rule did.
+One of those with a space or a comma after a `)` would be cut apart there, into wider rules: it
+is not handed over, and Claude asks again. Deny rules and the permission mode stand over them
+as before (measured on Claude Code 2.1.358).
 
 Changing Claude live. A device may send these control requests, and only these
 (anything else, or a value that is not plain, gets `rejected`): `set_permission_mode`

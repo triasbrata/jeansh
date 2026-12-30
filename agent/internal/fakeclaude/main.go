@@ -16,7 +16,8 @@
 //	REFUSE f      a Write tool call for f that was refused: nothing is written
 //	SAY text      answer with text as it is
 //	RUN cmd       a Bash call for cmd: runs at once when an allow rule for
-//	              exactly Bash(cmd) was added (by an Allow's updatedPermissions),
+//	              exactly Bash(cmd) was added (by an Allow's updatedPermissions,
+//	              for this process alone) or given at the start (bashRules),
 //	              else asks can_use_tool with permission_suggestions, and a
 //	              deny comes back as a failed result. A command listed in
 //	              $FAKE_CLAUDE_DENY_ONCE (comma separated) is first refused by a
@@ -94,6 +95,40 @@ func emit(v any) {
 	outMu.Lock()
 	os.Stdout.Write(append(b, '\n'))
 	outMu.Unlock()
+}
+
+// bashRules are the commands allowed as claude starts: the exact Bash rules of
+// `--allowedTools` and of the `--settings` file's permissions.allow.
+func bashRules(args []string) map[string]bool {
+	var given []string
+	for i, a := range args {
+		switch {
+		case a == "--allowedTools":
+			for _, v := range args[i+1:] {
+				if strings.HasPrefix(v, "--") {
+					break
+				}
+				given = append(given, v)
+			}
+		case a == "--settings" && i+1 < len(args):
+			var f struct {
+				Permissions struct {
+					Allow []string `json:"allow"`
+				} `json:"permissions"`
+			}
+			b, _ := os.ReadFile(args[i+1])
+			json.Unmarshal(b, &f)
+			given = append(given, f.Permissions.Allow...)
+		}
+	}
+	rules := map[string]bool{}
+	plain := strings.NewReplacer(`\(`, "(", `\)`, ")", `\\`, `\`)
+	for _, r := range given {
+		if c, ok := strings.CutPrefix(r, "Bash("); ok {
+			rules[plain.Replace(strings.TrimSuffix(c, ")"))] = true
+		}
+	}
+	return rules
 }
 
 func main() {
@@ -326,7 +361,7 @@ func main() {
 		return id, ch
 	}
 	ups := map[string]any{}
-	rules := map[string]bool{}
+	rules := bashRules(args)
 	deniedOnce := map[string]bool{}
 	logLine := func(l string) {
 		if state == "" {

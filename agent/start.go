@@ -320,6 +320,9 @@ func cmdStop(args []string) int {
 	}
 	dir := agentDir(*ws, *tab)
 	if !agentRunning(dir) {
+		if !*reload {
+			forgetRules(dir)
+		}
 		stopAgentJobs(dir)
 		return printJSON(map[string]any{"stopped": true, "was_alive": false})
 	}
@@ -341,6 +344,7 @@ func cmdStop(args []string) int {
 	}
 	if !*reload {
 		os.Remove(filepath.Join(dir, restoreFile))
+		forgetRules(dir)
 		stopAgentJobs(dir)
 	}
 	r := map[string]any{"stopped": true, "was_alive": true}

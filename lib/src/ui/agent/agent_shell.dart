@@ -1776,7 +1776,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         return;
       }
       try {
-        await _ws.cli.stop(wsId, tabId);
+        // A restart, not the person's stop: what they allowed for this
+        // agent stays (#1205).
+        await _ws.cli.stop(wsId, tabId, reload: true);
       } catch (_) {
         // Not running any more: the start below begins it.
       }

@@ -241,6 +241,19 @@ func TestReloadKeepsTheAgentsSettings(t *testing.T) {
 	}
 }
 
+// A newer helper takes the agent over: claude is started again, and what was
+// allowed for this agent still is (#1205).
+func TestReloadKeepsTheRulesForThisAgent(t *testing.T) {
+	r := versionRig(t, "1.0.0")
+	r.start("w", "t")
+	a := r.attach("A")
+	grant(a, "make x", forAgent("make x"))
+	r.install("2.0.0")
+	waitFor(t, "the newer helper", 15*time.Second, func() bool { return r.meta().HelperVersion == "2.0.0" })
+	waitFor(t, "claude back", 15*time.Second, func() bool { return r.agentState("w", "t") == "running" })
+	r.runsUnasked(r.attach("B", "--from", "999999"), "make x")
+}
+
 // An agent nobody has spoken to yet has no session to resume: it comes back
 // with the same session id all the same.
 func TestReloadBeforeTheFirstMessage(t *testing.T) {

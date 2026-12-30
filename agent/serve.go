@@ -570,10 +570,7 @@ func (s *server) startChild(resume bool) error {
 			cargs = append(cargs, "--mcp-config", f, "--allowedTools", "mcp__"+dbServerName)
 		}
 	}
-	// The hooks that wake a sleeping agent for another session's message.
-	if f, err := agentHooksFile(); err == nil && !hasFlag(s.extra, "--settings") {
-		cargs = append(cargs, "--settings", f)
-	}
+	cargs = append(cargs, s.settingsArgs(m.SessionID)...)
 	cargs = append(cargs, s.extra...)
 
 	var errFrom int64
@@ -883,6 +880,9 @@ func (s *server) onClaudeLine(line []byte) {
 	if mismatch {
 		old := s.meta.SessionID
 		s.meta.SessionID = p.SessionID
+		if rules := loadRules(s.dir, old); len(rules) > 0 {
+			saveRules(s.dir, p.SessionID, rules) // the same agent's
+		}
 		writeMeta(s.dir, s.meta)
 		s.emitRelayLocked(map[string]any{"relay": "session_changed", "expected": old, "actual": p.SessionID})
 	}
@@ -1531,8 +1531,9 @@ func (s *server) handleInput(c *client, line []byte) {
 	s.mu.Lock()
 	running := s.state == "running"
 	s.mu.Unlock()
-	if running {
-		s.writeClaude(line)
+	// An answer's rules are kept only once claude has been given them.
+	if running && s.writeClaude(line) && p.Type == "control_response" {
+		s.keepRules(line)
 	}
 }
 
@@ -1559,17 +1560,6 @@ func checkUpdatedPermissions(raw json.RawMessage) string {
 	if json.Unmarshal(raw, &ups) != nil || len(ups) == 0 || len(ups) > 8 {
 		return only
 	}
-	plain := func(v string, max int) bool {
-		if len(v) > max {
-			return false
-		}
-		for _, r := range v {
-			if r < 0x20 || r == 0x7f {
-				return false
-			}
-		}
-		return true
-	}
 	for _, u := range ups {
 		if u.Type != "addRules" || u.Behavior != "allow" ||
 			(u.Destination != "session" && u.Destination != "localSettings") ||
@@ -1584,6 +1574,19 @@ func checkUpdatedPermissions(raw json.RawMessage) string {
 		}
 	}
 	return ""
+}
+
+// plain is a short text with no control character.
+func plain(v string, max int) bool {
+	if len(v) > max {
+		return false
+	}
+	for _, r := range v {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 // settingInput forwards the control requests a device may send: change the
@@ -2056,15 +2059,17 @@ func (s *server) wake() {
 	}
 }
 
-func (s *server) writeClaude(line []byte) {
+// writeClaude says whether claude's stdin took the line.
+func (s *server) writeClaude(line []byte) bool {
 	s.stdinMu.Lock()
 	defer s.stdinMu.Unlock()
 	if s.stdinClosed {
-		return
+		return false
 	}
 	buf := make([]byte, 0, len(line)+1)
 	buf = append(append(buf, line...), '\n')
-	s.stdin.Write(buf)
+	_, err := s.stdin.Write(buf)
+	return err == nil
 }
 
 func (s *server) closeStdin() {
