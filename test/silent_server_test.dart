@@ -82,7 +82,8 @@ String? _which(String name) {
   return null;
 }
 
-/// An sshd of the test's own, run as this user, with one key of its own.
+/// An sshd of the test's own, run as this user, with one key of its own, made
+/// as [keygen] says.
 class _Sshd {
   _Sshd(this.port, this.key, this.user);
 
@@ -90,7 +91,12 @@ class _Sshd {
   final String key;
   final String user;
 
-  static Future<_Sshd> start({String extra = ''}) async {
+  static Future<_Sshd> start({
+    String extra = '',
+    List<String> keygen = const ['-t', 'ed25519'],
+    String passphrase = '',
+    bool pam = false,
+  }) async {
     final base = Platform.environment['HOME'];
     final dir = base != null && Directory(base).existsSync()
         ? Directory(base).createTempSync('.jeansh-silent')
@@ -99,13 +105,15 @@ class _Sshd {
     final holder = await ServerSocket.bind('127.0.0.1', 0);
     final port = holder.port;
     await holder.close();
-    for (final name in ['hostkey', 'key']) {
+    for (final (name, kind, locked) in [
+      ('hostkey', const ['-t', 'ed25519'], ''),
+      ('key', keygen, passphrase),
+    ]) {
       final made = await Process.run(_which('ssh-keygen')!, [
         '-q',
-        '-t',
-        'ed25519',
+        ...kind,
         '-N',
-        '',
+        locked,
         '-f',
         '${dir.path}/$name',
       ]);
@@ -119,7 +127,7 @@ ListenAddress 127.0.0.1
 HostKey ${dir.path}/hostkey
 PidFile ${dir.path}/sshd.pid
 AuthorizedKeysFile ${dir.path}/authorized_keys
-UsePAM no
+UsePAM ${pam ? 'yes' : 'no'}
 StrictModes no
 $extra
 ''');
@@ -409,6 +417,90 @@ void main() {
         );
       }, timeout: _slow);
 
+      test('a one-time code takes as long as it takes', () async {
+        // The server offers its own questions and nothing else, over PAM.
+        final sshd = await _Sshd.start(
+          pam: true,
+          extra:
+              'KbdInteractiveAuthentication yes\n'
+              'PasswordAuthentication no\n'
+              'AuthenticationMethods keyboard-interactive\n',
+        );
+        final asked = Completer<void>();
+        final answer = Completer<List<String>?>();
+
+        var over = false;
+        final connect = _connect(
+          Dartssh2Transport(
+            signInLimit: _limit,
+            confirmHostKey: (_) async => true,
+            onPrompt: (_) {
+              if (!asked.isCompleted) asked.complete();
+              return answer.future;
+            },
+          ),
+          sshd.host,
+          await _secrets(sshd.key),
+        ).whenComplete(() => over = true);
+        final done = expectLater(
+          connect,
+          throwsA(
+            isA<SshSessionException>().having(
+              (e) => e.message,
+              'message',
+              'Sign-in cancelled.',
+            ),
+          ),
+        );
+
+        await asked.future.timeout(_limit);
+        await Future<void>.delayed(_past);
+        expect(over, isFalse);
+        // Declined rather than answered: a wrong answer would be a failed
+        // sign-in PAM counts against whoever runs this test.
+        answer.complete(null);
+        await done;
+      }, timeout: _slow);
+
+      for (final (name, keygen, passphrase) in [
+        ('Ed25519', ['-t', 'ed25519'], ''),
+        (
+          'Ed25519 with a passphrase and a comment',
+          ['-t', 'ed25519', '-C', 'me at my desk'],
+          'open sesame',
+        ),
+        ('RSA', ['-t', 'rsa', '-b', '3072'], ''),
+        ('RSA in PEM', ['-t', 'rsa', '-b', '3072', '-m', 'PEM'], ''),
+        ('ECDSA 256', ['-t', 'ecdsa', '-b', '256'], ''),
+        ('ECDSA 384', ['-t', 'ecdsa', '-b', '384'], ''),
+        ('ECDSA 521 in PEM', ['-t', 'ecdsa', '-b', '521', '-m', 'PEM'], ''),
+      ]) {
+        test('a key still signs in, heard signing: $name', () async {
+          final sshd = await _Sshd.start(
+            keygen: keygen,
+            passphrase: passphrase,
+            // What a current sshd takes: no SHA-1 `ssh-rsa`.
+            extra:
+                'PubkeyAcceptedAlgorithms ssh-ed25519,ecdsa-sha2-nistp256,'
+                'ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,'
+                'rsa-sha2-256,rsa-sha2-512\n',
+          );
+          final secrets = await _secrets(sshd.key);
+          if (passphrase.isNotEmpty) {
+            await secrets.write(SecretKeys.passphrase('box'), passphrase);
+          }
+
+          final session = await _connect(
+            Dartssh2Transport(confirmHostKey: (_) async => true),
+            sshd.host,
+            secrets,
+          );
+          addTearDown(session.dispose);
+
+          expect(session.status.value, SessionStatus.connected);
+        }, timeout: _slow);
+      }
+
       test('the host key question takes as long as it takes', () async {
         final sshd = await _Sshd.start();
 
@@ -428,7 +520,9 @@ void main() {
       for (final auth in [SshAuthMethod.privateKey, SshAuthMethod.password]) {
         test('once the ${auth.name} is sent, a slow answer is waited '
             'for', () async {
-          final sshd = await _Sshd.start();
+          // A server that does not offer passwords at all is still sent one
+          // first, so asking for it ends the limit there too.
+          final sshd = await _Sshd.start(extra: 'PasswordAuthentication no\n');
           final hold = await _Hold.start(sshd.port);
           final secrets = await _secrets(sshd.key);
           // Long enough to be told from the small packets before it.

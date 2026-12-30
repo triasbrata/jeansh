@@ -621,6 +621,7 @@ class _Dartssh2Session
               type: key.type,
               publicKey: key.toPublicKey(),
               comment: key.comment,
+              shouldProbe: key.shouldProbe,
               signer: (data) {
                 reached();
                 return key.sign(data);
@@ -641,6 +642,10 @@ class _Dartssh2Session
         onUserInfoRequest: answerer == null
             ? null
             : (request) async {
+                // A question of the server's own: a person may be typing a
+                // one-time code. The password or the key came before it, as
+                // dartssh2 orders things today.
+                reached();
                 try {
                   return await answerer.answerOrCancel(request);
                 } on SignInCancelled {
