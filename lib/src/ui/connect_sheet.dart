@@ -9,9 +9,11 @@ import '../models/host_profile.dart';
 import '../net/wol.dart';
 import '../session/auth_prompt.dart';
 import '../session/local_transport.dart';
+import '../session/secret_ask.dart';
 import '../session/session_manager.dart';
 import '../session/tmux.dart';
 import '../platform.dart';
+import 'secret_prompt.dart';
 import 'terminal_page.dart' show ConnectionError, openUrl;
 import 'toast.dart';
 import 'tui.dart';
@@ -178,6 +180,10 @@ Future<void> Function(BuildContext context, HostProfile host)? editSavedHost;
 ///
 /// [taken] are the tmux sessions not to offer, when the session asks which
 /// to join: see [openInSheet].
+///
+/// With [ask] off, for a connect nobody opened, a password or a key that is
+/// not saved is not asked for: the sheet closes, and the tab says which one
+/// it needs.
 Future<bool> connectInSheet(
   BuildContext context,
   LiveSession session, {
@@ -185,13 +191,20 @@ Future<bool> connectInSheet(
   required void Function(Uri url) inTab,
   Set<String> taken = const {},
   WakeHooks wake = const WakeHooks(),
+  bool ask = true,
 }) async {
   // Outlives [context], which a page that closes on a failed connect takes
   // with it: what the editor is opened over.
   final navigator = Navigator.of(context);
   final kept = await _present<Object>(
     context,
-    _ConnectSheet(session: session, secrets: secrets, taken: taken, wake: wake),
+    _ConnectSheet(
+      session: session,
+      secrets: secrets,
+      taken: taken,
+      wake: wake,
+      ask: ask,
+    ),
   );
   if (kept != true) {
     session.abandon();
@@ -226,6 +239,23 @@ Future<bool> confirmHostKey(BuildContext context, HostKeyCheck check) async {
     ),
   );
   return trusted ?? false;
+}
+
+/// Asks for a password or a key that is not saved in a sheet of its own: what
+/// a database's tab asks through. Null on Cancel.
+Future<SecretAnswer?> promptSecret(BuildContext context, SecretAsk ask) async {
+  if (!context.mounted) return null;
+  return _present<SecretAnswer>(
+    context,
+    Builder(
+      builder: (context) => SingleChildScrollView(
+        child: SecretPrompt(
+          ask: ask,
+          onAnswer: (answer) => Navigator.of(context).pop(answer),
+        ),
+      ),
+    ),
+  );
 }
 
 /// Asks the questions of one keyboard-interactive round in a sheet of its
@@ -346,7 +376,11 @@ class _ConnectSheet extends StatefulWidget {
     required this.taken,
     required this.wake,
     this.keep,
+    this.ask = true,
   });
+
+  /// Whether to ask for a secret that is not saved.
+  final bool ask;
 
   final LiveSession session;
   final SecretStore secrets;
@@ -370,6 +404,10 @@ class _ConnectSheetState extends State<_ConnectSheet> {
   /// the way a host key is, in this sheet, part way through the connect.
   List<TmuxSessionInfo>? _found;
   Completer<String?>? _picked;
+
+  /// The password or key being asked for, the same way.
+  SecretAsk? _secret;
+  Completer<SecretAnswer?>? _typed;
 
   /// Wake-on-LAN: whether this device is on a local network (asked once, for
   /// a host that can be woken), whether a wake is under way and how many
@@ -442,6 +480,7 @@ class _ConnectSheetState extends State<_ConnectSheet> {
     // Closed with a question open: that is a no.
     _answer?.complete(false);
     _picked?.complete(null);
+    _typed?.complete(null);
     super.dispose();
   }
 
@@ -451,11 +490,14 @@ class _ConnectSheetState extends State<_ConnectSheet> {
     if (!mounted) return;
     await _session.reconnect(
       secrets: widget.secrets,
+      askSecret: widget.ask ? _askSecret : null,
       confirmHostKey: _ask,
       pickTmux: _pick,
     );
     if (!mounted) return;
     if (_session.isDisposed) return _close();
+    // Nobody opened this connect: the tab says what it needs, not this sheet.
+    if (!widget.ask && _session.needsSecret != null) return _close();
     // A host whose key was trusted before this connect asked nothing: it
     // counts as trusted, and a failure does not unsave it.
     if (widget.keep != null && !_kept && !_session.isConnected) {
@@ -513,6 +555,7 @@ class _ConnectSheetState extends State<_ConnectSheet> {
       setState(() => _wakeAttempt++);
       await _session.reconnect(
         secrets: widget.secrets,
+        askSecret: widget.ask ? _askSecret : null,
         confirmHostKey: _ask,
         pickTmux: _pick,
       );
@@ -538,6 +581,25 @@ class _ConnectSheetState extends State<_ConnectSheet> {
     final answer = _answer = Completer<bool>();
     setState(() => _check = check);
     return answer.future;
+  }
+
+  Future<SecretAnswer?> _askSecret(SecretAsk ask) {
+    if (!mounted) return Future.value();
+    final typed = _typed = Completer<SecretAnswer?>();
+    setState(() => _secret = ask);
+    return typed.future;
+  }
+
+  /// Connect carries on with it; Cancel closes the sheet, which gives the
+  /// connect up.
+  void _type(SecretAnswer? answer) {
+    _typed?.complete(answer);
+    _typed = null;
+    if (answer == null) {
+      Navigator.of(context).pop(false);
+      return;
+    }
+    setState(() => _secret = null);
   }
 
   Future<String?> _pick(List<TmuxSessionInfo> found) {
@@ -644,6 +706,12 @@ class _ConnectSheetState extends State<_ConnectSheet> {
             onClose: () => Navigator.of(context).pop(false),
           ),
         ),
+      );
+    }
+
+    if (_secret case final ask?) {
+      return SingleChildScrollView(
+        child: SecretPrompt(key: ObjectKey(ask), ask: ask, onAnswer: _type),
       );
     }
 

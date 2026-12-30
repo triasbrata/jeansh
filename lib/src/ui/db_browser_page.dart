@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 import '../data/known_host_store.dart' show HostKeyCheck;
 import '../db/db_session.dart';
+import '../db/wire.dart' show DbNeedsSecret;
+import '../session/secret_ask.dart';
 import '../session/session_manager.dart' show DbShow;
 import 'connect_sheet.dart';
 import 'mongo/mongo_workspace.dart';
@@ -33,6 +35,7 @@ typedef DbOpener = Future<DbSession> Function(
   DbConnection db, {
   required Future<bool> Function(HostKeyCheck check) confirmHostKey,
   required void Function(Uri url) onSignIn,
+  required AskSecret? askSecret,
 });
 
 /// How each kind of database's side list reads: the SQL view's tables by
@@ -123,11 +126,16 @@ class DbBrowserPage extends StatefulWidget {
     required this.title,
     required this.open,
     this.show,
+    this.quiet = false,
   });
 
   final DbConnection db;
   final String title;
   final DbOpener open;
+
+  /// A tab nobody opened just now, brought back from an earlier run: its
+  /// first connect asks for no password.
+  final bool quiet;
 
   /// A collection or a key to show, as the sidebar asks; cleared once shown.
   final ValueNotifier<DbShow?>? show;
@@ -239,7 +247,7 @@ class DbBrowserPageState extends State<DbBrowserPage>
     super.initState();
     _gate.addListener(_syncReadOnly);
     widget.show?.addListener(_showAsked);
-    unawaited(_connect());
+    unawaited(_connect(ask: !widget.quiet));
   }
 
   /// Shows what was asked for, once the workspace that holds it is built.
@@ -280,7 +288,9 @@ class DbBrowserPageState extends State<DbBrowserPage>
     super.dispose();
   }
 
-  Future<void> _connect() async {
+  /// With [ask] off, for a tab nobody opened, a password that is not saved
+  /// is not asked for: the page says so, with the button that asks.
+  Future<void> _connect({bool ask = true}) async {
     if (!await mayDrop()) return;
     final attempt = ++_attempt;
     final old = _session;
@@ -301,6 +311,10 @@ class DbBrowserPageState extends State<DbBrowserPage>
         onSignIn: (url) {
           if (mounted && attempt == _attempt) setState(() => _signIn = url);
         },
+        askSecret: ask
+            ? (question) async =>
+                  mounted ? promptSecret(context, question) : null
+            : null,
       );
       if (!mounted || attempt != _attempt) {
         await session.close();
@@ -524,7 +538,11 @@ class DbBrowserPageState extends State<DbBrowserPage>
     final error = _error;
     final signIn = _signIn;
     if (error != null) {
-      return ConnectionError(message: '$error', onRetry: _connect);
+      return ConnectionError(
+        message: '$error',
+        retryLabel: error is DbNeedsSecret ? error.action : null,
+        onRetry: _connect,
+      );
     }
     if (signIn != null) {
       return Center(

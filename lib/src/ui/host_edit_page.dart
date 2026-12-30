@@ -252,6 +252,38 @@ class _TailscaleNotice extends StatelessWidget {
   }
 }
 
+/// The private key in a file the user picks, or null: none picked, or the
+/// file isn't one, which it says.
+Future<String?> pickPrivateKeyFile(BuildContext context) async {
+  // Any type: key files seldom have an extension.
+  final file = await FilePicker.pickFile();
+  if (file == null) return null;
+
+  try {
+    // Sized before it is read, so no large file lands in memory.
+    if (await file.length() > maxKeyFileBytes) {
+      throw const FormatException(_keyFileTooBig);
+    }
+    return privateKeyFromFile(await file.readAsBytes());
+  } on Exception catch (error) {
+    if (context.mounted) {
+      showToast(
+        context,
+        error is FormatException ? error.message : "Couldn't read that file",
+        type: TuiToastType.warning,
+        duration: const Duration(seconds: 6),
+      );
+    }
+    return null;
+  } finally {
+    // Android's picker hands over a copy in the app's cache
+    // (cache/file_picker/), and a private key must not stay there in plain
+    // text: this deletes every copy it made. Not a delete of file.path,
+    // which on a desktop is the user's own key file.
+    await FilePicker.clearTemporaryFiles();
+  }
+}
+
 /// A password field whose eye shows or masks what was typed. Shown or not, it
 /// stays out of the keyboard's suggestions and out of what it learns.
 class SecretField extends StatefulWidget {
@@ -681,38 +713,10 @@ class _HostEditPageState extends State<HostEditPage> {
     super.dispose();
   }
 
-  /// Reads the private key in a file the user picks into the key field, where
-  /// it is saved as a pasted key is, or says why the file isn't one.
+  /// Puts the key in a file the user picks into the key field.
   Future<void> _chooseKeyFile() async {
-    // Any type: key files seldom have an extension.
-    final file = await FilePicker.pickFile();
-    if (file == null) return;
-
-    final String key;
-    try {
-      // Sized before it is read, so no large file lands in memory.
-      if (await file.length() > maxKeyFileBytes) {
-        throw const FormatException(_keyFileTooBig);
-      }
-      key = privateKeyFromFile(await file.readAsBytes());
-    } on Exception catch (error) {
-      if (mounted) {
-        showToast(
-          context,
-          error is FormatException ? error.message : "Couldn't read that file",
-          type: TuiToastType.warning,
-          duration: const Duration(seconds: 6),
-        );
-      }
-      return;
-    } finally {
-      // Android's picker hands over a copy in the app's cache
-      // (cache/file_picker/), and a private key must not stay there in plain
-      // text: this deletes every copy it made. Not a delete of file.path,
-      // which on a desktop is the user's own key file.
-      await FilePicker.clearTemporaryFiles();
-    }
-    if (!mounted) return;
+    final key = await pickPrivateKeyFile(context);
+    if (key == null || !mounted) return;
     setState(() => _authMethod = SshAuthMethod.privateKey);
     _privateKey.text = key;
   }

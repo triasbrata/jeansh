@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/session/secret_ask.dart';
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/known_host_store.dart';
 import 'package:sshbox/src/data/profile_store.dart';
@@ -190,6 +191,7 @@ class _Server {
     DbConnection db, {
     required Future<bool> Function(HostKeyCheck check) confirmHostKey,
     required void Function(Uri) onSignIn,
+    required AskSecret? askSecret,
   }) async {
     if (signIn case final url?) {
       onSignIn(url);

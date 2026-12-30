@@ -21,7 +21,7 @@
 //                     the password entered again clears the note
 //   rollback-relaunch started again, it connects, no notice, the note gone
 //   none              a host with no note and no item: no notice, no toast,
-//                     the usual "No password saved" answer
+//                     the usual "Needs its password" answer
 
 import 'dart:io';
 
@@ -74,7 +74,7 @@ const _movedText =
 const _notMovedText =
     "A saved secret could not be moved to this build's keychain. The old "
     'copy is kept and used, and moving it is tried again next run.';
-const _missing = 'No password saved for this host';
+const _missing = 'Needs its password';
 
 Future<void> _until(
   WidgetTester tester,

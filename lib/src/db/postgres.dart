@@ -75,7 +75,13 @@ class PostgresClient {
     Scram? scram;
     while (true) {
       final (type, data) = await _message();
-      if (type == 'E') throw DbException(_error(data));
+      if (type == 'E') {
+        // 28P01: invalid_password, an empty one too.
+        final refused = latin1.decode(data).split('\x00').contains('C28P01');
+        throw refused
+            ? DbSignInException(_error(data))
+            : DbException(_error(data));
+      }
       if (type == 'Z') return;
       if (type == 'K' && data.length >= 8) {
         final view = ByteData.sublistView(data);

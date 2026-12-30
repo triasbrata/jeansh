@@ -178,7 +178,11 @@ class MysqlClient {
         case 0x00:
           return;
         case 0xff:
-          throw DbException(_error(packet));
+          // 1045: access denied, with a password or without one.
+          final code = packet[1] | packet[2] << 8;
+          throw code == 1045
+              ? DbSignInException(_error(packet))
+              : DbException(_error(packet));
         case 0xfe:
           // The server wants another plugin.
           final s = _Reader(packet)..skip(1);

@@ -34,7 +34,12 @@ class MongoClient {
         hello = await client.command('admin', {'isMaster': 1, ...ask});
       }
       if (user.isNotEmpty) {
-        await client._signIn(hello, user, password, authSource);
+        try {
+          await client._signIn(hello, user, password, authSource);
+        } on DbException catch (error) {
+          if (!error.message.endsWith('(AuthenticationFailed)')) rethrow;
+          throw DbSignInException(error.message);
+        }
       }
       return client;
     } catch (_) {

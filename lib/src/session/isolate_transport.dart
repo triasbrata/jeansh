@@ -13,6 +13,7 @@ import '../sync/moved_gate.dart';
 import 'auth_prompt.dart';
 import 'dartssh2_transport.dart';
 import 'isolate_wire.dart';
+import 'secret_ask.dart';
 import 'terminal_session.dart';
 
 /// The SSH transport, run on an isolate of its own.
@@ -806,9 +807,15 @@ class _ProxySession
           keyType: args[3] as String? ?? KnownHostStore.legacyType,
         );
       case 'prompt':
-        return IsolateTransport.onPrompt?.call(
-          AuthPromptRequest.fromWire((args[0]! as List).cast<Object?>()),
+        final request = AuthPromptRequest.fromWire(
+          (args[0]! as List).cast<Object?>(),
         );
+        // Asked for a password after being given one typed just now.
+        final store = _secrets;
+        if (store is TypedSecrets && request.prompts.any(asksForPassword)) {
+          store.passwordDoubted = true;
+        }
+        return IsolateTransport.onPrompt?.call(request);
       case 'beforeShell':
         return _beforeShell!(this);
     }

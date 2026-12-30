@@ -43,6 +43,7 @@ import 'local_transport.dart';
 import 'open_command.dart';
 import 'open_request.dart';
 import 'tailnet_forwarder.dart';
+import 'secret_ask.dart';
 import 'terminal_session.dart';
 import 'tmux.dart';
 import 'tmux_stuck.dart';
@@ -471,6 +472,11 @@ class LiveSession extends ChangeNotifier {
   /// is wrong: [startNewTmux] makes a new one instead.
   bool _tmuxNone = false;
   bool get tmuxNone => _tmuxNone;
+
+  /// The last connect stopped for a secret that is not saved: nobody was
+  /// asked, or the question was cancelled. See [connect]'s `askSecret`.
+  SecretKind? _needsSecret;
+  SecretKind? get needsSecret => _needsSecret;
 
   /// Resume made this tab's host use tmux for this tab alone, the saved host
   /// having it off: saved with the tab, so it comes back attached to the same
@@ -1112,8 +1118,12 @@ class LiveSession extends ChangeNotifier {
   /// [pickTmux] is Attach's question, for a tab made to ask it: which of the
   /// tmux sessions on the host to join, given every one there is. Null from
   /// it, or no question to ask, and nothing is joined.
+  ///
+  /// [askSecret] asks for a password or a key that is not saved. Left out,
+  /// for a connect nobody opened, [needsSecret] says which was lacking.
   Future<void> connect({
     required SecretStore secrets,
+    AskSecret? askSecret,
     Future<bool> Function(HostKeyCheck check)? confirmHostKey,
     Future<String?> Function(List<TmuxSessionInfo> found)? pickTmux,
     (int columns, int rows)? size,
@@ -1135,6 +1145,7 @@ class LiveSession extends ChangeNotifier {
     );
     _error = null;
     _tmuxNone = false;
+    _needsSecret = null;
     _authBanner = null;
     _authUrl = null;
     _notify();
@@ -1227,17 +1238,29 @@ class LiveSession extends ChangeNotifier {
 
       // What the shell is opened at, to be put right once it is up.
       var opened = _size;
-      Future<TerminalSession> open({required bool shell}) {
-        opened = _size;
-        return transport.connect(
-          host: host,
-          secrets: secrets,
-          columns: _size.$1,
-          rows: _size.$2,
-          shell: shell,
-          beforeShell: environment,
-        );
-      }
+      // What is typed for this connect, kept for a second shell of it.
+      final typed = TypedSecrets(secrets);
+      // A question left unanswered keeps the tab saying what it needs.
+      final AskSecret? ask = askSecret == null
+          ? null
+          : (question) async {
+              _needsSecret = question.kind;
+              final answer = await askSecret(question);
+              if (answer != null) _needsSecret = null;
+              return answer;
+            };
+      Future<TerminalSession> open({required bool shell}) =>
+          connectAsking(typed, ask, () {
+            opened = _size;
+            return transport.connect(
+              host: host,
+              secrets: typed,
+              columns: _size.$1,
+              rows: _size.$2,
+              shell: shell,
+              beforeShell: environment,
+            );
+          });
 
       final useTmux = tmuxTab && !_staysPlain;
       var session = await open(shell: !useTmux && !filesOnly);
@@ -1336,7 +1359,10 @@ class LiveSession extends ChangeNotifier {
       }
     } on SshSessionException catch (error) {
       appLog.warn('connect: session $id failed ${error.runtimeType}');
-      if (current()) _error = error.message;
+      if (current()) {
+        _error = error.message;
+        if (error is SecretException) _needsSecret = error.kind;
+      }
     } catch (error) {
       appLog.warn('connect: session $id failed ${error.runtimeType}');
       if (current()) _error = error.toString();
@@ -2182,6 +2208,7 @@ printf "sshbox\t%s\t%s\t%s\t%s\t%s\t1\n" "${p#/proc/}" "$t" "$(cat "$f/comm" 2>/
 
   Future<void> reconnect({
     required SecretStore secrets,
+    AskSecret? askSecret,
     Future<bool> Function(HostKeyCheck check)? confirmHostKey,
     Future<String?> Function(List<TmuxSessionInfo> found)? pickTmux,
   }) async {
@@ -2190,6 +2217,7 @@ printf "sshbox\t%s\t%s\t%s\t%s\t%s\t1\n" "${p#/proc/}" "$t" "$(cat "$f/comm" 2>/
     _terminal.write('\x1b[2J\x1b[H');
     await connect(
       secrets: secrets,
+      askSecret: askSecret,
       confirmHostKey: confirmHostKey,
       pickTmux: pickTmux,
     );
@@ -2310,7 +2338,17 @@ typedef DbShow = ({String group, String name});
 /// shared one. It hangs off no session, and its tab comes after every
 /// session's.
 class DbTab {
-  DbTab._(this.db, this.title, {this.view, this.hostName = ''});
+  DbTab._(
+    this.db,
+    this.title, {
+    this.view,
+    this.hostName = '',
+    this.restored = false,
+  });
+
+  /// Brought back from an earlier run rather than opened: its first connect
+  /// puts no question over the other work.
+  final bool restored;
 
   /// Names the tab for as long as it is open.
   final int id = _nextId++;
@@ -3767,6 +3805,7 @@ class SessionManager extends ChangeNotifier {
             },
             view: view,
             hostName: db.hostName(host),
+            restored: true,
           ),
         );
       }
