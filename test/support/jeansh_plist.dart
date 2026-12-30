@@ -143,6 +143,21 @@ class MemoryPrefs implements SyncPrefs {
   ];
 }
 
+/// A store where writing [key] fails, at once or later.
+class FailingPrefs extends MemoryPrefs {
+  FailingPrefs(this.key, {this.atOnce = false});
+
+  final String key;
+  final bool atOnce;
+
+  @override
+  Future<void> set(String key, Object? value) {
+    if (key != this.key) return super.set(key, value);
+    if (atOnce) throw StateError('disk');
+    return Future.error(StateError('disk'));
+  }
+}
+
 /// Stands for the Mac: [bytes] as Jeansh's domain, [path] as the file picked.
 class FakeJeansh extends JeanshSource {
   const FakeJeansh({this.bytes, this.path});

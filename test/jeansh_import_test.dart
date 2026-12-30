@@ -5,11 +5,13 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/sync/jeansh_import.dart';
 import 'package:sshbox/src/sync/moved_gate.dart' show movedKey, placeOfHost;
 import 'package:sshbox/src/sync/sync_keys.dart';
 import 'package:sshbox/src/sync/sync_local.dart' show readLocal;
+import 'package:sshbox/src/ui/jeansh_import_dialog.dart' show jeanshSummary;
 
 import 'support/jeansh_plist.dart';
 
@@ -350,6 +352,200 @@ void main() {
       expect(readLocal(SyncKind.databases, here), {'c:notes': null});
     });
   });
+
+  test('more than 2,000 of one kind are refused', () async {
+    Map<String, Object> machines(int n) => {
+      'flutter.$_hosts': jsonEncode([
+        for (var i = 0; i < n; i++) machine('m$i'),
+      ]),
+    };
+
+    final from = await _read(machines(jeanshItemLimit));
+    expect(from.count(ImportKind.machines), 2000);
+    expect(
+      await refusal(_read(machines(jeanshItemLimit + 1))),
+      contains('more than 2,000'),
+    );
+    // Refused ones count too: each costs as much to read.
+    expect(
+      await refusal(
+        _read({
+          'flutter.$_hosts': jsonEncode([
+            for (var i = 0; i <= jeanshItemLimit; i++)
+              machine('m$i', host: i == 0 ? 'fine' : 'two words'),
+          ]),
+        }),
+      ),
+      contains('more than 2,000'),
+    );
+  });
+
+  test('a chain that leads nowhere is walked once', () async {
+    final here = MemoryPrefs();
+    final result = await _import(
+      here,
+      from: {
+        'flutter.$_hosts': jsonEncode([
+          for (var i = 0; i < jeanshItemLimit; i++)
+            machine('m$i', jump: 'm${i + 1}'),
+        ]),
+      },
+    );
+
+    expect(result.leftOut, jeanshItemLimit);
+    expect(result.steps, lessThan(3 * jeanshItemLimit));
+  });
+
+  test('a write that fails says so', () async {
+    for (final atOnce in [true, false]) {
+      final here = FailingPrefs(_databases, atOnce: atOnce);
+
+      await expectLater(
+        _import(here),
+        throwsA(isA<JeanshWriteFailure>()),
+        reason: 'at once: $atOnce',
+      );
+    }
+  });
+
+  group('what agents may do with a database', () {
+    Map<String, Object> values(Map<String, Object?> extra) => {
+      'flutter.$_hosts': jsonEncode([machine('box')]),
+      'flutter.$_databases': jsonEncode([
+        {...database('shop', 'box'), ...extra},
+      ]),
+    };
+
+    Future<DbConnection> stored(Map<String, Object?> extra, bool mac) async {
+      addTearDown(() => jeanshSource = const JeanshSource());
+      jeanshSource = FakeJeansh(bytes: plistBytes(values(extra)));
+      final from = mac
+          ? (await JeanshSettings.onThisMac())!
+          : await JeanshSettings.fromFile(file(plistBytes(values(extra))));
+      final here = MemoryPrefs();
+      await importJeansh(from, _all, here);
+      final list = jsonDecode(here.values[_databases] as String) as List;
+      return DbConnection.fromJson(list.single as Map<String, dynamic>);
+    }
+
+    test('comes over with it, from both sources', () async {
+      for (final mac in [true, false]) {
+        final db = await stored({
+          'ai': 'never',
+          'mask': ['ssn'],
+        }, mac);
+
+        expect(db.aiAccess, DbAiAccess.never, reason: 'this Mac: $mac');
+        expect(db.maskedColumns, ['ssn']);
+      }
+    });
+
+    test('left as it comes stays so, no mask at all too', () async {
+      final plain = await stored({}, false);
+      expect(plain.aiAccess, DbAiAccess.ask);
+      expect(plain.maskedColumns, defaultMaskedColumns);
+      final open = await stored({'ai': 'ask', 'mask': <String>[]}, false);
+      expect(open.aiAccess, DbAiAccess.ask);
+      expect(open.maskedColumns, isEmpty);
+    });
+
+    test('that is not valid is taken for never', () async {
+      final bad = <Map<String, Object?>>[
+        {'ai': 'sometimes'},
+        {'ai': true},
+        {'mask': 'ssn'},
+        {
+          'mask': [1],
+        },
+        {
+          'mask': ['two\nlines'],
+        },
+        {'mask': List.filled(201, 'x')},
+      ];
+      for (final extra in bad) {
+        final db = await stored(extra, false);
+
+        expect(db.aiAccess, DbAiAccess.never, reason: '$extra');
+        expect(db.maskedColumns, defaultMaskedColumns, reason: '$extra');
+      }
+    });
+  });
+
+  test('a machine deleted here before is said to be back', () async {
+    final here = MemoryPrefs({
+      'sshbox.sync.state': jsonEncode({
+        'joined': ['machines'],
+        'items': {
+          'machines/plain': {
+            'gone': [5, 0, 'a'],
+          },
+          'machines/elsewhere': {
+            'gone': [5, 0, 'a'],
+          },
+          // Deleted, then changed: alive again, and not deleted.
+          'machines/gate': {
+            'gone': [5, 0, 'a'],
+            'f': {
+              'host': [
+                [6, 0, 'a'],
+                'h',
+              ],
+            },
+          },
+        },
+      }),
+    });
+
+    final result = await _import(here);
+    expect(result.back, 1);
+    expect(jeanshSummary(result), contains('deleted before, so it is back'));
+    final clean = await _import(MemoryPrefs());
+    expect(jeanshSummary(clean), isNot(contains('deleted before')));
+  });
+
+  test('a pipe is refused, not read', () async {
+    final pipe = '${temp.path}/pipe.plist';
+    Process.runSync('mkfifo', [pipe]);
+    // Someone on the other end, so that reading it would not hang the test.
+    final writer = await Process.start('/bin/sh', [
+      '-c',
+      'cat "\$1" > "\$2"',
+      'sh',
+      file(plistBytes(jeanshValues())),
+      pipe,
+    ]);
+    addTearDown(writer.kill);
+
+    expect(
+      await refusal(JeanshSettings.fromFile(pipe)),
+      contains('not a settings file'),
+    );
+  }, testOn: '!windows');
+
+  test(
+    'settings on this Mac that are damaged are not taken for none',
+    () async {
+      addTearDown(() => jeanshSource = const JeanshSource());
+      jeanshSource = FakeJeansh(
+        bytes: plistBytes({'flutter.$_hosts': '[{"id":'}),
+      );
+      expect(await refusal(JeanshSettings.onThisMac()), contains('damaged'));
+
+      // Nothing there, or nothing but what every install has, is none.
+      for (final none in <Map<String, Object>>[
+        {},
+        {
+          'flutter.$_profiles': jsonEncode({
+            'active': 'personal',
+            'profiles': [profile('personal', 'Personal', 'blue')],
+          }),
+        },
+      ]) {
+        jeanshSource = FakeJeansh(bytes: plistBytes(none));
+        expect(await JeanshSettings.onThisMac(), isNull, reason: '$none');
+      }
+    },
+  );
 
   test('a broken, huge or wrong file is refused whole', () async {
     Future<String> of(List<int> bytes) =>

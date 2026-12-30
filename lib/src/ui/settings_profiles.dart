@@ -77,11 +77,14 @@ class ProfilesSection extends StatelessWidget {
             subtitle:
                 'Adds its machines, databases and settings. No passwords or '
                 'keys come over.',
-            control: TuiButton(
-              label: 'Import…',
-              logName: 'Import from Jeansh',
-              variant: TuiButtonVariant.secondary,
-              onPressed: () => showJeanshImport(context),
+            control: ValueListenableBuilder(
+              valueListenable: jeanshBusy,
+              builder: (context, busy, _) => TuiButton(
+                label: busy ? 'Working…' : 'Import…',
+                logName: 'Import from Jeansh',
+                variant: TuiButtonVariant.secondary,
+                onPressed: busy ? null : () => showJeanshImport(context),
+              ),
             ),
           ),
         ),

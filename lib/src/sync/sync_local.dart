@@ -590,6 +590,12 @@ Map<String, SyncValues?> readLocal(
   );
 }
 
+/// Where each id is in [list], the first one where two are alike: looked up
+/// once per item, not searched for.
+Map<Object?, int> _placesById(List<dynamic> list) => {
+  for (var i = list.length - 1; i >= 0; i--) (list[i] as Map)['id']: i,
+};
+
 /// A list of records under [key]. A record is rewritten only when a synced
 /// field differs, and keeps every field sync does not carry.
 void _writeRecords(
@@ -609,14 +615,20 @@ void _writeRecords(
   final list = _list(prefs, key);
   var changed = list.any((m) => dead.contains(m['id']));
   list.removeWhere((m) => dead.contains(m['id']));
+  final places = _placesById(list);
   for (final MapEntry(key: id, value: values) in alive.entries) {
-    final at = list.indexWhere((m) => m['id'] == id);
-    final old = at < 0 ? null : list[at];
+    final at = places[id];
+    final old = at == null ? null : list[at];
     final next = build(id, old, values);
     if (old != null && canonical(fields(old)) == canonical(fields(next))) {
       continue;
     }
-    at < 0 ? list.add(next) : list[at] = next;
+    if (at == null) {
+      places[id] = list.length;
+      list.add(next);
+    } else {
+      list[at] = next;
+    }
     changed = true;
   }
   if (changed) put(key, list);
@@ -674,14 +686,21 @@ void _writeQueries(
     list.removeWhere((f) => (f as Map)['id'] == parts.$2);
     changed |= list.length != before;
   }
+  final placesOf = <String, Map<Object?, int>>{};
   for (final MapEntry(key: id, value: values) in alive.entries) {
     final parts = id.startsWith(prefix) ? _queryId(id) : null;
     if (parts == null) continue;
     final list = listOf(parts.$1);
-    final at = list.indexWhere((f) => (f as Map)['id'] == parts.$2);
+    final places = placesOf.putIfAbsent(parts.$1, () => _placesById(list));
+    final at = places[parts.$2];
     final next = <String, dynamic>{'at': '', ...values, 'id': parts.$2};
-    if (at >= 0 && canonical(list[at]) == canonical(next)) continue;
-    at < 0 ? list.add(next) : list[at] = next;
+    if (at != null && canonical(list[at]) == canonical(next)) continue;
+    if (at == null) {
+      places[parts.$2] = list.length;
+      list.add(next);
+    } else {
+      list[at] = next;
+    }
     changed = true;
   }
   if (changed) put(key, all);

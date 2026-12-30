@@ -2,7 +2,6 @@
 // of the app as the answers will have it. Settings opens it again.
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -114,7 +113,9 @@ class _SetupWizardState extends State<SetupWizard> {
   late final _name = TextEditingController(text: _was)
     // All of it selected, so typing a name replaces the one there.
     ..selection = TextSelection(baseOffset: 0, extentOffset: _was.length);
-  late ProfileLook _lookWas = widget.reopened
+  /// A first start begins from what is stored too: an import's, say, where
+  /// the setup was left before its end.
+  late ProfileLook _lookWas = widget.reopened || profileStore.saved
       ? profileStore.active.look
       : const ProfileLook(preset: ProfileColour.cobalt);
   late ProfileLook _look = _lookWas;
@@ -122,7 +123,7 @@ class _SetupWizardState extends State<SetupWizard> {
   late TabLayout _tabs = _tabsWas;
 
   /// A new install starts on the system's.
-  late ThemeMode _modeWas = widget.reopened
+  late ThemeMode _modeWas = widget.reopened || appTheme.modeSaved
       ? appTheme.value.mode
       : ThemeMode.system;
   late ThemeMode _mode = _modeWas;
@@ -165,26 +166,33 @@ class _SetupWizardState extends State<SetupWizard> {
     }
   }
 
+  /// There but damaged counts: the import says so.
   Future<void> _lookForJeansh() async {
-    final found = await JeanshSettings.onThisMac() != null;
+    bool found;
+    try {
+      found = await JeanshSettings.onThisMac() != null;
+    } on JeanshRefusal {
+      found = true;
+    }
     if (found && mounted) setState(() => _jeansh = true);
   }
 
-  /// What the import brought becomes the answers, so finishing keeps it.
+  /// After an import, an answer left as it was takes what is stored, so that
+  /// finishing keeps it. A name or colour the person chose stays; tabs and
+  /// theme the import replaced are its.
   Future<void> _import(BuildContext context) async {
-    String showing() => jsonEncode(profileStore.active.toJson());
-    final before = showing();
     final keys = await showJeanshImport(context);
     if (keys == null || !mounted) return;
     setState(() {
-      if (showing() != before) {
-        _name.text = _was = profileStore.active.name;
+      if (_name.text == _was) _name.text = _was = profileStore.active.name;
+      if (identical(_look, _lookWas) && profileStore.saved) {
         _look = _lookWas = profileStore.active.look;
       }
-      if (keys.contains('sshbox.tabs.position')) {
+      if (_tabs == _tabsWas || keys.contains('sshbox.tabs.position')) {
         _tabs = _tabsWas = tabLayout.value;
       }
-      if (keys.contains('sshbox.theme.mode')) {
+      if (keys.contains('sshbox.theme.mode') ||
+          _mode == _modeWas && appTheme.modeSaved) {
         _mode = _modeWas = appTheme.value.mode;
       }
     });
@@ -565,11 +573,12 @@ class _SetupWizardState extends State<SetupWizard> {
       _own(
         4,
         // Its own context, so the dialogs take the colours picked here.
-        Builder(
-          builder: (context) => TuiOpenRow(
+        ValueListenableBuilder(
+          valueListenable: jeanshBusy,
+          builder: (context, busy, _) => TuiOpenRow(
             icon: Icons.file_download_outlined,
             title: 'Import from Jeansh',
-            detail: 'Bring its machines and settings',
+            detail: busy ? 'Working…' : 'Bring its machines and settings',
             logName: 'Setup import',
             onTap: () => _import(context),
           ),

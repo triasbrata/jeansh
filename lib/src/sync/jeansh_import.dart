@@ -9,6 +9,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart' show FilePicker, FileType;
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:xml/xml.dart';
 
@@ -16,6 +17,8 @@ import '../db/db_session.dart' show DbKind;
 import '../models/host_profile.dart';
 import '../models/profile.dart';
 import 'moved_gate.dart' show noteMoves, placesIn;
+import 'settings_sync.dart' show SettingsSync;
+import 'sync_doc.dart' show SyncItem;
 import 'sync_keys.dart';
 import 'sync_local.dart';
 
@@ -24,6 +27,9 @@ const jeanshDomain = 'dev.triasbrata.sshbox';
 
 /// The most a settings file, or what it converts to, may hold.
 const jeanshFileLimit = 8 * 1024 * 1024;
+
+/// The most of one kind it may hold.
+const jeanshItemLimit = 2000;
 
 /// Why nothing was imported, in one plain sentence.
 class JeanshRefusal implements Exception {
@@ -40,6 +46,16 @@ const _unreadable = JeanshRefusal(
 const _damaged = JeanshRefusal(
   'Part of those settings is damaged, so nothing was imported.',
 );
+const _tooMany = JeanshRefusal(
+  'That file holds more than 2,000 of one kind of item, so nothing was '
+  'imported.',
+);
+const _empty = JeanshRefusal('There are no Jeansh settings in that file.');
+
+/// A write that did not get through: some of the import may be stored.
+class JeanshWriteFailure implements Exception {
+  const JeanshWriteFailure();
+}
 
 /// What the import asks of the machine. This one reads nothing, so no test
 /// reaches a real preference by chance: `main` puts [MacJeanshSource] in.
@@ -100,12 +116,16 @@ class MacJeanshSource extends JeanshSource {
   }
 
   /// Never the running app's own domain, nor any while that cannot be told.
+  /// Throws where it is there and too large.
   @override
   Future<Uint8List?> domain() async {
     try {
       if (await bundleId() == jeanshDomain) return null;
       // Reads through the preferences daemon, so a running Jeansh is current.
       return await run('/usr/bin/defaults', ['export', jeanshDomain, '-']);
+    } on JeanshRefusal catch (refusal) {
+      if (identical(refusal, _tooLarge)) rethrow;
+      return null;
     } catch (_) {
       return null;
     }
@@ -148,7 +168,7 @@ class _Values implements SyncPrefs {
 /// What a Jeansh plist holds that can come over: for each kind, item id to
 /// checked fields, and how many items failed the check.
 class JeanshSettings {
-  JeanshSettings._(this.items, this.invalid, this.filesElsewhere);
+  JeanshSettings._(this.items, this.invalid, this.filesElsewhere, this.guards);
 
   final Map<ImportKind, Map<String, SyncValues>> items;
   final Map<ImportKind, int> invalid;
@@ -156,6 +176,10 @@ class JeanshSettings {
   /// Databases in a file that are files on the Mac it came from: they stay
   /// there. None from Jeansh on this Mac, where their paths hold.
   final int filesElsewhere;
+
+  /// By database id, what agents may not do with it and see of it: sync does
+  /// not carry that, an import does.
+  final Map<String, SyncValues> guards;
 
   int count(ImportKind kind) => items[kind]!.length;
 
@@ -179,15 +203,15 @@ class JeanshSettings {
       if (xml.length > jeanshFileLimit) throw _tooLarge;
     }
     final values = _readPlist(xml);
-    if (values.isEmpty) {
-      throw const JeanshRefusal('There are no Jeansh settings in that file.');
-    }
+    if (values.isEmpty) throw _empty;
     final items = {
       for (final kind in ImportKind.values) kind: <String, SyncValues>{},
     };
     final invalid = {for (final kind in ImportKind.values) kind: 0};
     var filesElsewhere = 0;
+    final Map<String, SyncValues> guards;
     try {
+      guards = _takeGuards(values);
       final source = _Values(values);
       for (final kind in SyncKind.values) {
         for (final MapEntry(key: id, value: fields) in readLocal(
@@ -218,13 +242,21 @@ class JeanshSettings {
     } catch (_) {
       throw _damaged;
     }
-    final settings = JeanshSettings._(items, invalid, filesElsewhere);
+    for (final kind in ImportKind.values) {
+      final held =
+          items[kind]!.length +
+          invalid[kind]! +
+          (kind == ImportKind.databases ? filesElsewhere : 0);
+      if (held > jeanshItemLimit) throw _tooMany;
+    }
+    final settings = JeanshSettings._(items, invalid, filesElsewhere, guards);
     if (settings.isEmpty) {
       if (filesElsewhere > 0) {
         throw const JeanshRefusal(
           'Its databases are files on the other Mac, so they stay there.',
         );
       }
+      if (invalid.values.every((n) => n == 0)) throw _empty;
       throw const JeanshRefusal('Nothing in that file can be imported.');
     }
     return settings;
@@ -233,6 +265,10 @@ class JeanshSettings {
   static Future<JeanshSettings> fromFile(String path) async {
     final Uint8List bytes;
     try {
+      // A pipe or a device would hang the read.
+      if (FileStat.statSync(path).type != FileSystemEntityType.file) {
+        throw _unreadable;
+      }
       final file = File(path);
       // Both at once: a dialog's own frames are all this holds up.
       if (file.lengthSync() > jeanshFileLimit) throw _tooLarge;
@@ -243,13 +279,15 @@ class JeanshSettings {
     return fromBytes(bytes);
   }
 
-  /// Jeansh's on this Mac, or null where it is not there to offer.
+  /// Jeansh's on this Mac, or null where it is not there to offer. Throws
+  /// [JeanshRefusal] where it is there and cannot be imported.
   static Future<JeanshSettings?> onThisMac() async {
     try {
       final bytes = await jeanshSource.domain();
       return bytes == null ? null : await fromBytes(bytes, thisMac: true);
-    } on JeanshRefusal {
-      return null;
+    } on JeanshRefusal catch (refusal) {
+      if (identical(refusal, _empty)) return null;
+      rethrow;
     }
   }
 }
@@ -262,6 +300,76 @@ ImportKind _kindOf(SyncKind kind, String id) => switch (kind) {
   SyncKind.appearance => ImportKind.appearance,
   SyncKind.shortcuts => ImportKind.shortcuts,
 };
+
+final _control = RegExp(r'[\x00-\x1f\x7f]');
+
+/// Takes each database's answer to agents and its masked columns out of
+/// [values], by id. One that is there and not valid is taken for the careful
+/// answer: never.
+Map<String, SyncValues> _takeGuards(Map<String, Object> values) {
+  final raw = values[databasesKey];
+  if (raw == null) return {};
+  final list = jsonDecode(raw as String) as List;
+  final out = <String, SyncValues>{};
+  for (final db in list.cast<Map<String, dynamic>>()) {
+    final ai = db.remove('ai');
+    final mask = db.remove('mask');
+    final masks =
+        mask is List &&
+        mask.length <= 200 &&
+        mask.every(
+          (c) => c is String && c.length <= 128 && !_control.hasMatch(c),
+        );
+    final guard = out.putIfAbsent(db['id'] as String, () => {});
+    if (ai != null && ai != 'ask' || mask != null && !masks) {
+      guard['ai'] = 'never';
+    }
+    if (masks) guard['mask'] = mask;
+  }
+  values[databasesKey] = jsonEncode(list);
+  return out;
+}
+
+/// Adds [guards] to the databases as they are written, in the one write: none
+/// is stored without them.
+class _Guarded implements SyncPrefs {
+  _Guarded(this.here, this.guards);
+
+  final SyncPrefs here;
+  final Map<String, SyncValues> guards;
+
+  @override
+  Object? get(String key) => here.get(key);
+
+  @override
+  Future<void> set(String key, Object? value) {
+    if (key != databasesKey || value is! String) return here.set(key, value);
+    return here.set(
+      key,
+      jsonEncode([
+        for (final db in jsonDecode(value) as List)
+          {...db as Map<String, dynamic>, ...?guards[db['id']]},
+      ]),
+    );
+  }
+}
+
+/// Machines settings sync saw deleted: an import brings such a one back.
+Set<String> _deletedMachines(SyncPrefs here) {
+  try {
+    final state = jsonDecode(here.get(SettingsSync.stateKey) as String) as Map;
+    const prefix = 'machines/';
+    return {
+      for (final MapEntry(:key, :value) in (state['items'] as Map).entries)
+        if ('$key'.startsWith(prefix))
+          if (SyncItem.fromJson(value) case final item
+              when item.gone != null && !item.alive)
+            '$key'.substring(prefix.length),
+    };
+  } catch (_) {
+    return {};
+  }
+}
 
 /// The values of the `flutter.` keys of an XML plist that sync has a kind for,
 /// as the app stores them. Every other key, a secret-looking one too, is never
@@ -320,6 +428,13 @@ class ImportResult {
   /// What needs its password or key entered again.
   var askMachines = 0;
   var askDatabases = 0;
+
+  /// Of the machines added, those sync saw deleted.
+  var back = 0;
+
+  /// How many times a machine was looked at, along jump hosts too.
+  @visibleForTesting
+  var steps = 0;
 
   /// The stored keys written, for `reloadSynced`.
   final keys = <String>{};
@@ -381,15 +496,24 @@ Future<ImportResult> importJeansh(
     return {...fields, 'profileId': other == defaultProfileId ? null : other};
   }
 
+  // Those found to hang from a machine that is nowhere, so that no chain is
+  // walked twice.
+  final nowhere = <String>{};
+
   /// Whether machine [id] is, or will be, here, with every jump host of it.
   bool machine(String id, Set<String> seen) {
+    result.steps++;
     if (isHere(ImportKind.machines, id)) return true;
     if (add[ImportKind.machines]!.containsKey(id)) return true;
+    if (nowhere.contains(id)) return false;
     final fields = from.items[ImportKind.machines]![id];
     if (fields == null) return false;
     if (!seen.add(id)) return true;
     final jump = fields['jumpHostId'] as String? ?? '';
-    if (jump.isNotEmpty && !machine(jump, seen)) return false;
+    if (jump.isNotEmpty && !machine(jump, seen)) {
+      nowhere.add(id);
+      return false;
+    }
     add[ImportKind.machines]![id] = inProfile(fields);
     return true;
   }
@@ -439,33 +563,47 @@ Future<ImportResult> importJeansh(
 
   final places = placesIn(here);
   final writes = <Future<void>>[];
+  final into = _Guarded(here, {
+    for (final key in add[ImportKind.databases]!.keys)
+      key.substring(2): ?from.guards[key.substring(2)],
+  });
   void write(SyncKind kind, Map<String, SyncValues> alive) {
-    final written = writeLocal(kind, here, alive, const {});
+    final written = writeLocal(kind, into, alive, const {});
     result.keys.addAll(written.keys);
     writes.add(written.done);
   }
 
-  write(SyncKind.profiles, add[ImportKind.profiles]!);
-  write(SyncKind.machines, add[ImportKind.machines]!);
-  write(SyncKind.databases, {
-    ...add[ImportKind.databases]!,
-    ...add[ImportKind.queries]!,
-  });
-  for (final (kind, of) in const [
-    (SyncKind.appearance, ImportKind.appearance),
-    (SyncKind.shortcuts, ImportKind.shortcuts),
-  ]) {
-    final before = readLocal(kind, here);
-    // Only what differs counts, so a second import changes nothing.
-    add[of]!.removeWhere(
-      (key, value) => jsonEncode(before[key]) == jsonEncode(value),
-    );
-    write(kind, add[of]!);
+  try {
+    try {
+      write(SyncKind.profiles, add[ImportKind.profiles]!);
+      write(SyncKind.machines, add[ImportKind.machines]!);
+      write(SyncKind.databases, {
+        ...add[ImportKind.databases]!,
+        ...add[ImportKind.queries]!,
+      });
+      for (final (kind, of) in const [
+        (SyncKind.appearance, ImportKind.appearance),
+        (SyncKind.shortcuts, ImportKind.shortcuts),
+      ]) {
+        final before = readLocal(kind, here);
+        // Only what differs counts, so a second import changes nothing.
+        add[of]!.removeWhere(
+          (key, value) => jsonEncode(before[key]) == jsonEncode(value),
+        );
+        write(kind, add[of]!);
+      }
+    } finally {
+      // A machine sync once removed may have left its password here: the gate
+      // asks before that goes anywhere else.
+      if (noteMoves(here, places) case final noted?) writes.add(noted);
+    }
+    await Future.wait(writes);
+  } catch (_) {
+    for (final write in writes) {
+      write.ignore();
+    }
+    throw const JeanshWriteFailure();
   }
-  // A machine sync once removed may have left its password here: the gate
-  // asks before that goes anywhere else.
-  if (noteMoves(here, places) case final noted?) writes.add(noted);
-  await Future.wait(writes);
 
   for (final kind in ImportKind.values) {
     result.added[kind] = add[kind]!.length;
@@ -477,5 +615,7 @@ Future<ImportResult> importJeansh(
   result.askDatabases = add[ImportKind.databases]!.values
       .where((db) => db['kind'] != DbKind.sqlite.name)
       .length;
+  final deleted = _deletedMachines(here);
+  result.back = add[ImportKind.machines]!.keys.where(deleted.contains).length;
   return result;
 }

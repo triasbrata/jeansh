@@ -8,6 +8,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+// The store behind the mock, to make a write fail.
+// ignore: depend_on_referenced_packages
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 import 'package:sshbox/src/data/profile_store.dart';
 import 'package:sshbox/src/sync/jeansh_import.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
@@ -61,6 +64,59 @@ Future<SharedPreferences> _start(
   );
   await _frames(tester);
   return SharedPreferences.getInstance();
+}
+
+/// The setup's first question, over what [_start] set up.
+Future<void> _wizard(WidgetTester tester, {void Function(bool)? done}) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: jeanshTheme(termulPaletteOf(null, Brightness.dark)),
+      home: SetupWizard(onDone: done ?? (_) {}),
+    ),
+  );
+  await _frames(tester);
+  await tester.tap(find.byType(SetupIntro));
+  await _frames(tester);
+}
+
+/// A first start on a Mac that has Jeansh.
+Future<SharedPreferences> _setup(WidgetTester tester) async {
+  final prefs = await _start(
+    tester,
+    const SizedBox(),
+    domain: plistBytes(jeanshValues()),
+  );
+  await _wizard(tester);
+  return prefs;
+}
+
+Future<void> _importInSetup(WidgetTester tester) async {
+  await _press(tester, find.text('Import from Jeansh'));
+  await _press(tester, _thisMac);
+  await _press(tester, _import);
+  await _press(tester, find.widgetWithText(TuiButton, 'OK'));
+}
+
+/// Takes a while to answer, as the preferences daemon may.
+class _Slow extends FakeJeansh {
+  const _Slow(Uint8List bytes) : super(bytes: bytes);
+
+  @override
+  Future<Uint8List?> domain() async {
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    return bytes;
+  }
+}
+
+/// Cannot store the hosts.
+class _FullDisk extends InMemorySharedPreferencesStore {
+  _FullDisk() : super.empty();
+
+  @override
+  Future<bool> setValue(String type, String key, Object value) {
+    if (key.endsWith('sshbox.hosts.v1')) throw StateError('disk');
+    return super.setValue(type, key, value);
+  }
 }
 
 Future<SharedPreferences> _settings(
@@ -214,6 +270,108 @@ void main() {
     expect(prefs.getString('sshbox.tabs.position'), 'vertical');
     expect(prefs.getString('sshbox.theme.mode'), 'dark');
     expect(jsonDecode(prefs.getString('sshbox.hosts.v1')!), hasLength(3));
+  }, variant: _mac);
+
+  testWidgets('a setup left after an import starts from what it brought', (
+    tester,
+  ) async {
+    final prefs = await _setup(tester);
+    await _importInSetup(tester);
+
+    // Quit, and started again.
+    await tester.pumpWidget(const SizedBox());
+    await profileStore.load();
+    await appTheme.load();
+    await tabLayout.load();
+    await _wizard(tester);
+    await _press(tester, find.widgetWithText(TuiButton, 'Skip setup'));
+
+    expect(profileStore.active.name, 'Mine');
+    expect(profileStore.active.colour, ProfileColour.rose);
+    expect(prefs.getString('sshbox.theme.mode'), 'dark');
+    expect(prefs.getString('sshbox.tabs.position'), 'vertical');
+  }, variant: _mac);
+
+  testWidgets('a name typed before the import stays', (tester) async {
+    await _setup(tester);
+    await tester.enterText(find.byType(EditableText).first, 'Typed');
+    await _importInSetup(tester);
+
+    for (var i = 0; i < 3; i++) {
+      await _press(tester, find.widgetWithText(TuiButton, 'Continue'));
+    }
+    await _press(tester, find.widgetWithText(TuiButton, 'Open Wren'));
+
+    expect(profileStore.active.name, 'Typed');
+    // The colour was left alone, so it is Jeansh's.
+    expect(profileStore.active.colour, ProfileColour.rose);
+  }, variant: _mac);
+
+  testWidgets('one import at a time, shown while Jeansh is looked for', (
+    tester,
+  ) async {
+    await _settings(tester);
+    jeanshSource = _Slow(plistBytes(jeanshValues()));
+    await tester.ensureVisible(_row);
+    await tester.pump();
+    await tester.tap(_row);
+    await tester.pump(const Duration(milliseconds: 100));
+
+    final working = find.widgetWithText(TuiButton, 'Working…');
+    expect(tester.widget<TuiButton>(working).onPressed, isNull);
+    await tester.tap(working, warnIfMissed: false);
+    await _frames(tester);
+    expect(find.byType(TuiDialog), findsOneWidget);
+  }, variant: _mac);
+
+  testWidgets('one import at a time in the setup too', (tester) async {
+    await _setup(tester);
+    jeanshSource = _Slow(plistBytes(jeanshValues()));
+    final row = find.text('Import from Jeansh');
+    await tester.tap(row);
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('Working…'), findsOneWidget);
+    await tester.tap(row);
+    await _frames(tester);
+    expect(find.byType(TuiDialog), findsOneWidget);
+  }, variant: _mac);
+
+  testWidgets('a write that fails is said, and what is stored is shown', (
+    tester,
+  ) async {
+    final prefs = await _settings(tester, domain: plistBytes(jeanshValues()));
+    SharedPreferencesStorePlatform.instance = _FullDisk();
+    await _press(tester, _row);
+    await _press(tester, _thisMac);
+    await _press(tester, _import);
+
+    expect(find.text('Import did not finish'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    // The cache holds what the store refused until it is read again.
+    expect(prefs.getString('sshbox.hosts.v1'), isNull);
+    // What did get stored is what the app shows.
+    expect(profileStore.profiles.map((p) => p.name), ['Mine', 'Work']);
+  }, variant: _mac);
+
+  testWidgets('damaged settings on this Mac are said, not hidden', (
+    tester,
+  ) async {
+    final damaged = plistBytes({'flutter.sshbox.hosts.v1': '[{"id":'});
+    await _settings(tester, domain: damaged);
+    await _press(tester, _row);
+
+    expect(
+      find.textContaining('its settings are damaged or too large'),
+      findsOneWidget,
+    );
+    expect(_thisMac, findsNothing);
+    expect(_aFile, findsOneWidget);
+    await _press(tester, find.widgetWithText(TuiButton, 'Cancel'));
+
+    await tester.pumpWidget(const SizedBox());
+    await _wizard(tester);
+    expect(find.text('Import from Jeansh'), findsOneWidget);
   }, variant: _mac);
 
   testWidgets('no row in the first start without Jeansh, or opened again', (
