@@ -2,6 +2,8 @@
 /// alone, the typed text and every offset in it unchanged.
 library;
 
+import 'dart:math' as math;
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -60,6 +62,8 @@ Future<MarkdownEditingController> _pump(
   int? caret,
   MarkdownEditingController? controller,
   UndoHistoryController? undo,
+  int? maxLines,
+  double? width,
 }) async {
   final c = controller ?? _controller();
   c.value = TextEditingValue(
@@ -71,15 +75,25 @@ Future<MarkdownEditingController> _pump(
       home: Scaffold(
         body: Padding(
           padding: const EdgeInsets.all(30),
-          child: QuoteBars(
-            controller: c,
-            color: _dim,
-            child: TextField(
-              controller: c,
-              undoController: undo,
-              maxLines: null,
-              autofocus: true,
-              style: const TextStyle(fontSize: 14, height: 1.3),
+          child: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: width,
+              child: QuoteBars(
+                controller: c,
+                color: _dim,
+                child: TextField(
+                  controller: c,
+                  undoController: undo,
+                  maxLines: maxLines,
+                  autofocus: true,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    height: 1.3,
+                    letterSpacing: 0,
+                  ),
+                ),
+              ),
             ),
           ),
         ),
@@ -434,4 +448,308 @@ void main() {
     await tester.pump();
     expect(_seen(tester), 'one\nsaid aloud');
   }, variant: _mac);
+
+  /// The line and column the selection's extent is at, as typed.
+  String column(MarkdownEditingController c) {
+    final lines = c.text.substring(0, c.selection.extentOffset).split('\n');
+    return '${lines.length - 1}:${lines.last.length}';
+  }
+
+  testWidgets('↑ ↓ and ⇧↓ keep their column over lines that show their markers '
+      'as the caret gets there', (tester) async {
+    final typed = [for (var i = 0; i < 5; i++) '> abcdefghijklmnop'].join('\n');
+    final c = await _pump(tester, typed, caret: 6);
+
+    final seen = <String>[];
+    for (var i = 0; i < 4; i++) {
+      await _key(tester, LogicalKeyboardKey.arrowDown);
+      seen.add(column(c));
+    }
+    for (var i = 0; i < 4; i++) {
+      await _key(tester, LogicalKeyboardKey.arrowUp);
+      seen.add(column(c));
+    }
+    expect(seen, ['1:6', '2:6', '3:6', '4:6', '3:6', '2:6', '1:6', '0:6']);
+
+    seen.clear();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    for (var i = 0; i < 4; i++) {
+      await _key(tester, LogicalKeyboardKey.arrowDown);
+      seen.add(column(c));
+    }
+    for (var i = 0; i < 2; i++) {
+      await _key(tester, LogicalKeyboardKey.arrowUp);
+      seen.add(column(c));
+    }
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    expect(seen, ['1:6', '2:6', '3:6', '4:6', '3:6', '2:6']);
+    expect(c.selection.baseOffset, 6);
+  }, variant: _mac);
+
+  testWidgets('the column set out from outlasts a short line, and a move or a '
+      'click of another kind sets a new one', (tester) async {
+    const long = 'abcdefghijklmnop';
+    const typed = '$long\n> ab\n**cd**\n$long\n$long';
+    final c = await _pump(tester, typed, caret: 10);
+
+    final seen = <String>[];
+    Future<void> press(LogicalKeyboardKey key, int times) async {
+      for (var i = 0; i < times; i++) {
+        await _key(tester, key);
+        seen.add(column(c));
+      }
+    }
+
+    await press(LogicalKeyboardKey.arrowDown, 4);
+    expect(seen, ['1:4', '2:6', '3:10', '4:10']);
+    seen.clear();
+    await press(LogicalKeyboardKey.arrowUp, 4);
+    expect(seen, ['3:10', '2:6', '1:4', '0:10']);
+    // ↓ past the last line goes to its end, and ↑ comes back to the column.
+    seen.clear();
+    await press(LogicalKeyboardKey.arrowDown, 5);
+    await press(LogicalKeyboardKey.arrowUp, 1);
+    expect(seen.sublist(3), ['4:10', '4:16', '3:10']);
+
+    seen.clear();
+    await press(LogicalKeyboardKey.arrowLeft, 1);
+    await press(LogicalKeyboardKey.arrowDown, 1);
+    expect(seen, ['3:9', '4:9']);
+  }, variant: _mac);
+
+  testWidgets('↑ from below comes to the last row of a line as it will wrap, '
+      'and goes up its rows', (tester) async {
+    final url = 'https://x.dev/${'a' * 120}';
+    final typed = 'see [docs]($url) z\nend of it';
+    final c = await _pump(tester, typed, caret: typed.length - 7);
+    final editable = _editable(tester);
+    double top(int offset) =>
+        editable.getLocalRectForCaret(TextPosition(offset: offset)).top;
+    // Hidden, the first line is one row.
+    expect(top(typed.indexOf(' z')), top(0));
+
+    await _key(tester, LogicalKeyboardKey.arrowUp);
+    final z = typed.indexOf(' z');
+    expect(top(z), greaterThan(top(0)));
+    expect(top(c.selection.baseOffset), top(z));
+    final row = editable.preferredLineHeight;
+    final last = top(z);
+    await _key(tester, LogicalKeyboardKey.arrowUp);
+    expect(top(c.selection.baseOffset), moreOrLessEquals(last - row));
+    await _key(tester, LogicalKeyboardKey.arrowDown);
+    expect(top(c.selection.baseOffset), moreOrLessEquals(last));
+  }, variant: _mac);
+
+  testWidgets('a click beside a hidden marker or a link puts the caret at the '
+      'marker\'s nearer end, never inside it or the address', (tester) async {
+    const typed =
+        'see [docs](https://x.dev/a) a **bold** b _it_ c `code` d\nend';
+    // What is hidden, from and to.
+    final hidden = [
+      for (final marker in [
+        '[',
+        '](https://x.dev/a)',
+        '**',
+        '** b',
+        '_it',
+        '_ c',
+        '`code',
+        '` d',
+      ])
+        (
+          typed.indexOf(marker),
+          typed.indexOf(marker) +
+              (marker.startsWith(']')
+                  ? marker.length
+                  : marker
+                        .split(' ')[0]
+                        .replaceAll(RegExp('[a-z]'), '')
+                        .length),
+        ),
+    ];
+    final c = await _pump(tester, typed);
+    for (final word in ['docs', 'bold', 'it', 'code']) {
+      for (final edge in [0, word.length]) {
+        for (final dx in [-2.0, 2.0]) {
+          c.selection = const TextSelection.collapsed(offset: typed.length);
+          await tester.pump();
+          await _click(
+            tester,
+            _at(tester, typed.indexOf(word) + edge) + Offset(dx, 0),
+          );
+          final at = c.selection.baseOffset;
+          for (final (from, to) in hidden) {
+            expect(
+              at > from && at < to,
+              isFalse,
+              reason: '$word+$edge $dx: $at is inside $from..$to',
+            );
+          }
+          await _rest(tester);
+        }
+      }
+    }
+
+    // Right of the link's words, typing goes on in its words.
+    c.selection = const TextSelection.collapsed(offset: typed.length);
+    await tester.pump();
+    await _click(
+      tester,
+      _at(tester, typed.indexOf('docs') + 4) + const Offset(2, 0),
+    );
+    expect(
+      c.selection.baseOffset,
+      anyOf(typed.indexOf(']('), typed.indexOf(' a **')),
+    );
+    await _rest(tester);
+  }, variant: _mac);
+
+  testWidgets('a caret the shown markers push out of the box is brought into '
+      'view as the hold ends, one scrolled away is left', (tester) async {
+    final url = 'https://e.dev/${'ab/' * 120}';
+    final typed = 'l0\nl1\nl2\nl3\n[x]($url) tail${'\nend' * 12}';
+    final c = await _pump(tester, typed, caret: 0, maxLines: 6);
+    final editable = _editable(tester);
+    Rect caret() => editable.getLocalRectForCaret(c.selection.extent);
+
+    ScrollPosition scroll() => tester
+        .state<ScrollableState>(
+          find.descendant(of: _field, matching: find.byType(Scrollable)),
+        )
+        .position;
+    Future<void> clickTail() async {
+      c.selection = const TextSelection.collapsed(offset: 0);
+      await tester.pumpAndSettle();
+      scroll().jumpTo(0);
+      await tester.pump();
+      await _click(tester, _at(tester, typed.indexOf('tail') + 2));
+      expect(c.selection.baseOffset, typed.indexOf('tail') + 2);
+    }
+
+    await clickTail();
+    await _rest(tester);
+    await tester.pumpAndSettle();
+    expect(caret().top, greaterThanOrEqualTo(-1));
+    expect(caret().bottom, lessThanOrEqualTo(editable.size.height + 1));
+
+    // Scrolled away by the wheel before the hold ends.
+    await clickTail();
+    // Past the field's own scroll to the click.
+    await tester.pump(const Duration(milliseconds: 150));
+    scroll().jumpTo(scroll().maxScrollExtent);
+    await tester.pump();
+    final at = scroll().pixels;
+    expect(caret().bottom, lessThan(0));
+    await _rest(tester);
+    await tester.pumpAndSettle();
+    expect(scroll().pixels, greaterThanOrEqualTo(at));
+  }, variant: _mac);
+
+  testWidgets('a hidden marker inside a word breaks no line there, one beside '
+      'a space still does', (tester) async {
+    // Every character of the test's font is 14 wide: 30 to a row.
+    const typed =
+        'aaaaaaaaaaaaaaaaaaaaaaa foo**bar**baz\n'
+        'aaaaaaaaaaaaaaaaaaaaaaaaaa **bold**\n'
+        'aaaaaaaaaaaaaaaaaaaaaaaaaa **bar**, x\n'
+        'end';
+    await _pump(tester, typed, width: 30 * 14 + 3);
+    final editable = _editable(tester);
+    double top(String word) => editable
+        .getLocalRectForCaret(TextPosition(offset: typed.indexOf(word) + 1))
+        .top;
+
+    expect(top('bar'), top('foo'));
+    expect(top('baz'), top('foo'));
+    expect(top('foo'), greaterThan(top('aaa')));
+    // The space before it is still a place to wrap, the comma after none.
+    expect(top('bold'), greaterThan(top('aaaaaaaaaaaaaaaaaaaaaaaaaa **bold')));
+    expect(top('bar**,'), top(', x'));
+    expect(
+      _seen(tester),
+      'aaaaaaaaaaaaaaaaaaaaaaa foobarbaz\n'
+      'aaaaaaaaaaaaaaaaaaaaaaaaaa bold\n'
+      'aaaaaaaaaaaaaaaaaaaaaaaaaa bar, x\n'
+      'end',
+    );
+  });
+
+  testWidgets('a screen reader is given the words as typed, no character they '
+      'did not type', (tester) async {
+    final handle = tester.ensureSemantics();
+    const typed = '> **one** a*b*c [d](https://x.dev/a)\nend';
+    await _pump(tester, typed);
+    expect(_seen(tester), 'one abc d\nend');
+    expect(tester.getSemantics(_field).value, typed);
+    handle.dispose();
+  });
+
+  testWidgets('⌘↑ in a message that starts with a quote goes before its >, '
+      '⇧⌘↑ selects from there', (tester) async {
+    const typed = '> quoted\nend';
+    final c = await _pump(tester, typed);
+    expect(_seen(tester), 'quoted\nend');
+
+    await _key(tester, LogicalKeyboardKey.arrowUp, meta: true);
+    expect(c.selection, const TextSelection.collapsed(offset: 0));
+    expect(_seen(tester), typed);
+
+    await _key(tester, LogicalKeyboardKey.arrowDown, meta: true);
+    expect(c.selection.baseOffset, typed.length);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await _key(tester, LogicalKeyboardKey.arrowUp, meta: true);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    expect(c.selection.textInside(c.text), typed);
+  }, variant: _mac);
+
+  testWidgets('a controller disposed while the pointer is down starts no timer '
+      'at the release', (tester) async {
+    final c = MarkdownEditingController(
+      mono: 'Mono',
+      dim: _dim,
+      accent: _dim,
+      panel: _dim,
+      hidesMarkers: true,
+    );
+    await _pump(tester, '> a\nend', controller: c);
+    final press = await tester.startGesture(
+      _at(tester, 5),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pumpWidget(const SizedBox());
+    c.dispose();
+    await press.up();
+    // A timer left running fails the test as it ends.
+  });
+
+  test('a long message dense with markers is not much slower to draw for '
+      'hiding them', () {
+    final line = '${'**a** _b_ ' * 100}\n';
+    final typed = line * 20;
+    int drawn(bool hides) {
+      final c = _controller(hides: hides);
+      final watch = Stopwatch();
+      var best = 1 << 62;
+      for (var i = 0; i < 12; i++) {
+        final text = '$typed${'q' * i}';
+        c.value = TextEditingValue(
+          text: text,
+          selection: TextSelection.collapsed(offset: text.length),
+        );
+        watch
+          ..reset()
+          ..start();
+        c.buildTextSpan(context: _Context(), withComposing: false);
+        watch.stop();
+        best = math.min(best, watch.elapsedMicroseconds);
+      }
+      return best;
+    }
+
+    final plain = drawn(false);
+    final hiding = drawn(true);
+    expect(hiding, lessThan(plain * 4), reason: '$plain µs with none hidden');
+  });
 }
+
+class _Context extends Fake implements BuildContext {}

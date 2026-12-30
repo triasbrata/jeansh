@@ -10,10 +10,18 @@ import 'package:markdown/markdown.dart' as md;
 import 'code_languages.dart';
 import 'markdown_live.dart';
 import 'termul/termul_theme.dart';
+import 'termul/tui_unseen.dart';
 
 /// A line's marker as drawn: from, to, and whether it opens the line, as a
 /// quote's `>` or a heading's `#` does.
 typedef _Marker = (int, int, bool);
+
+/// A piece of the text left unseen: from, to, and whether it opens its line.
+typedef _Unseen = (int, int, bool);
+
+/// How the caret is being moved: by ↑ ↓, or to the text's very start or end.
+/// Null is any other way, a click among them.
+enum _Move { upDown, exact }
 
 /// A text field's controller that draws its Markdown as it is typed, the way
 /// Discord's message box does: bold bold, code in the monospace on a panel,
@@ -97,8 +105,17 @@ class MarkdownEditingController extends TextEditingController {
   (int, int)? _held;
   Timer? _release;
 
+  /// Told as a hold ends, before the text is drawn anew.
+  VoidCallback? _ending;
+
+  _Move? _move;
+
+  /// The x that ↑ ↓ set out from, kept while nothing else moves the caret.
+  double? _goal;
+
   void hold() {
     if (!hidesMarkers || plain) return;
+    _goal = null;
     _release?.cancel();
     if (_holding) return;
     _held = _linesOn(value);
@@ -107,8 +124,9 @@ class MarkdownEditingController extends TextEditingController {
 
   /// The pointer is up: held a double tap's time more, so that the second
   /// press lands on the words the first one did.
-  void release() {
+  void release([VoidCallback? ending]) {
     if (!_holding) return;
+    _ending = ending;
     _release?.cancel();
     _release = Timer(kDoubleTapTimeout, _settle);
   }
@@ -121,6 +139,7 @@ class MarkdownEditingController extends TextEditingController {
   void _settle() {
     _release?.cancel();
     if (!_holding) return;
+    _ending?.call();
     _holding = false;
     notifyListeners();
   }
@@ -149,6 +168,12 @@ class MarkdownEditingController extends TextEditingController {
   @override
   set value(TextEditingValue next) {
     if (hidesMarkers) {
+      if (_move != _Move.upDown &&
+          (next.text != value.text ||
+              next.selection.baseOffset != value.selection.baseOffset ||
+              next.selection.extentOffset != value.selection.extentOffset)) {
+        _goal = null;
+      }
       if (next.text != value.text) {
         _release?.cancel();
         _holding = false;
@@ -159,12 +184,16 @@ class MarkdownEditingController extends TextEditingController {
     super.value = next;
   }
 
-  /// A caret put before the words of a line whose `>` or `#` is hidden, by a
-  /// click or ↑ ↓, goes to the words: left there, it would look the same and
-  /// the next ⌫ would take the line break.
+  /// A caret put by a click or ↑ ↓ before the words of a line whose `>` or
+  /// `#` is hidden goes to the words: left there, it would look the same and
+  /// the next ⌫ would take the line break. One put by a click inside another
+  /// hidden marker, or a link's address, goes to its nearer end, so that what
+  /// is typed next does not go in unseen. ⌘↑ and ⌘↓ go where they say, and ↑ ↓
+  /// read the line as it will be drawn (see [moveVertically]).
   TextEditingValue _intoWords(TextEditingValue next) {
     final selection = next.selection;
     if (plain ||
+        _move == _Move.exact ||
         !selection.isValid ||
         !selection.isCollapsed ||
         selection == value.selection ||
@@ -172,14 +201,122 @@ class MarkdownEditingController extends TextEditingController {
       return next;
     }
     final shown = _shown;
-    final at = selection.baseOffset;
+    var at = selection.baseOffset;
     for (final marker in _markersIn(next.text)) {
       final (start, end, opens) = marker;
-      if (opens && at >= start && at < end && _hidden(marker, shown)) {
-        return next.copyWith(selection: TextSelection.collapsed(offset: end));
+      if (opens && at >= start && at < end && _hidden(marker, shown)) at = end;
+    }
+    if (_move == null) {
+      final inline = _unseen(next.text, shown).where((piece) => !piece.$3);
+      for (final (from, to) in _joined(inline)) {
+        if (at > from && at < to) at = at - from <= to - at ? from : to;
       }
     }
-    return next;
+    return at == selection.baseOffset
+        ? next
+        : next.copyWith(selection: TextSelection.collapsed(offset: at));
+  }
+
+  /// [move] made with the caret going just where it is put.
+  void _moving(_Move move, VoidCallback make) {
+    _move = move;
+    try {
+      make();
+    } finally {
+      _move = null;
+    }
+  }
+
+  /// ↑ or ↓ in [field], with ⇧ where not [collapse]. The line gone to shows
+  /// its markers once the caret is on it, which moves its words; so it is
+  /// measured as it will be drawn, at the x the caret set out from, and not as
+  /// it is drawn now. False leaves the key to the field.
+  bool moveVertically(
+    EditableTextState field, {
+    required bool forward,
+    required bool collapse,
+  }) {
+    final selection = value.selection;
+    if (!hidesMarkers ||
+        plain ||
+        text.isEmpty ||
+        text.length > plainPast ||
+        !selection.isValid) {
+      return false;
+    }
+    final box = field.renderEditable;
+    // As RenderEditable lays it out: the caret and a pixel off the width.
+    final width = math.max(0.0, box.size.width - box.cursorWidth - 1);
+    TextPainter laidOut(TextSelection at) => TextPainter(
+      text: TextSpan(
+        style: box.text?.style,
+        children: _drawn(
+          markdownRuns(text, this),
+          _linesOn(value.copyWith(selection: at)),
+          null,
+        ),
+      ),
+      textAlign: box.textAlign,
+      textDirection: box.textDirection,
+      textScaler: box.textScaler,
+      strutStyle: box.strutStyle,
+      locale: box.locale,
+      textHeightBehavior: box.textHeightBehavior,
+      textWidthBasis: box.textWidthBasis,
+    )..layout(minWidth: width, maxWidth: width);
+    int rowOf(TextPainter painter, List<LineMetrics> rows, TextPosition at) {
+      final y = painter.getOffsetForCaret(at, Rect.zero).dy;
+      final row = rows.indexWhere((row) => row.baseline > y);
+      return row < 0 ? rows.length - 1 : row;
+    }
+
+    (int, int) lineOf(int offset) => _linesOn(
+      value.copyWith(selection: TextSelection.collapsed(offset: offset)),
+    )!;
+    TextSelection to(TextPosition position) => collapse
+        ? TextSelection.fromPosition(position)
+        : selection.extendTo(position);
+
+    // Makes `markdownRuns`'s markers the ones [_unseen] goes by.
+    _markersIn(text);
+    final now = laidOut(selection);
+    final rows = now.computeLineMetrics();
+    final x = _goal ?? now.getOffsetForCaret(selection.extent, Rect.zero).dx;
+    final (start, end) = lineOf(selection.extentOffset);
+    final row = rowOf(now, rows, selection.extent) + (forward ? 1 : -1);
+    final TextPosition position;
+    if (row >= rowOf(now, rows, TextPosition(offset: start)) &&
+        row <= rowOf(now, rows, TextPosition(offset: end))) {
+      position = now.getPositionForOffset(Offset(x, rows[row].baseline));
+    } else if (forward ? end == text.length : start == 0) {
+      position = TextPosition(offset: forward ? text.length : 0);
+    } else {
+      final next = forward ? end + 1 : start - 1;
+      final (from, until) = lineOf(next);
+      final after = laidOut(to(TextPosition(offset: next)));
+      final there = after.computeLineMetrics();
+      final into = rowOf(
+        after,
+        there,
+        TextPosition(offset: forward ? from : until),
+      );
+      position = after.getPositionForOffset(Offset(x, there[into].baseline));
+      after.dispose();
+    }
+    now.dispose();
+    _moving(
+      _Move.upDown,
+      () => field.userUpdateTextEditingValue(
+        value.copyWith(selection: to(position)),
+        SelectionChangedCause.keyboard,
+      ),
+    );
+    _goal = x;
+    // The field scrolled to it as the text was drawn before the move.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (field.mounted) field.bringIntoView(value.selection.extent);
+    });
+    return true;
   }
 
   List<_Marker> _markersIn(String text) {
@@ -192,36 +329,64 @@ class MarkdownEditingController extends TextEditingController {
     return _markers;
   }
 
-  /// What of [_markers] to leave unseen: those away from the shown lines.
+  /// What of [_markers] to leave unseen: those away from the [shown] lines.
   /// An inline one only as far as [MdLive] hides it too, so both readings
-  /// agree it is a marker and no typed character goes unseen.
-  Iterable<(int, int)> _unseen(String text) sync* {
-    final shown = _shown;
+  /// agree it is a marker and no typed character goes unseen. One pass: the
+  /// markers and a line's [_read] are both in order, and each line is read
+  /// once however many markers it has.
+  Iterable<_Unseen> _unseen(String text, (int, int)? shown) sync* {
+    // The line read last, without its indent, and what [MdLive] hides of it.
+    var base = 0;
+    var eol = -1;
+    var hides = const <MdRange>[];
+    var passed = 0;
     for (final marker in _markers) {
       if (!_hidden(marker, shown)) continue;
       final (start, end, opens) = marker;
       // A quote's is the bar's own reading: [MdLive] has a fence inside a
       // quote as one block.
       if (opens && text.substring(start, end).trimLeft().startsWith('>')) {
-        yield (start, end);
+        yield marker;
         continue;
       }
-      final from = start == 0 ? 0 : text.lastIndexOf('\n', start - 1) + 1;
-      final eol = text.indexOf('\n', from);
-      final line = text.substring(from, eol < 0 ? text.length : eol);
-      // Without its indent, which alone would read it as a code block.
-      final indent = line.length - line.trimLeft().length;
-      // More than a message of [plainPast] has lines with a marker.
-      if (_read.length > 4096) _read.clear();
-      final hides = _read[line] ??= _merged(
-        MdLive.parse(line.substring(indent)).hides,
-      );
-      for (final hide in hides) {
-        final a = math.max(start, from + indent + hide.start);
-        final b = math.min(end, from + indent + hide.end);
-        if (b > a) yield (a, b);
+      if (start > eol) {
+        final from = start == 0 ? 0 : text.lastIndexOf('\n', start - 1) + 1;
+        final next = text.indexOf('\n', from);
+        eol = next < 0 ? text.length : next;
+        final line = text.substring(from, eol);
+        // Without its indent, which alone would read it as a code block.
+        final indent = line.length - line.trimLeft().length;
+        base = from + indent;
+        // More than a message of [plainPast] has lines with a marker.
+        if (_read.length > 4096) _read.clear();
+        hides = _read[line] ??= _merged(
+          MdLive.parse(line.substring(indent)).hides,
+        );
+        passed = 0;
+      }
+      while (passed < hides.length && base + hides[passed].end <= start) {
+        passed++;
+      }
+      for (var i = passed; i < hides.length; i++) {
+        final a = math.max(start, base + hides[i].start);
+        if (a >= end) break;
+        final b = math.min(end, base + hides[i].end);
+        if (b > a) yield (a, b, opens);
       }
     }
+  }
+
+  /// [pieces], in order, those that touch as one.
+  static List<(int, int)> _joined(Iterable<_Unseen> pieces) {
+    final out = <(int, int)>[];
+    for (final (from, to, _) in pieces) {
+      if (out.isNotEmpty && from <= out.last.$2) {
+        out.last = (out.last.$1, math.max(out.last.$2, to));
+      } else {
+        out.add((from, to));
+      }
+    }
+    return out;
   }
 
   /// The ranges of [hides] in order, those that overlap as one: a line of
@@ -241,27 +406,65 @@ class MarkdownEditingController extends TextEditingController {
     return out;
   }
 
-  /// [text] with each character of [unseen], in order, drawn as a zero width
-  /// space: every offset stays where it was, and it takes no room. A font of
-  /// no size would too, and have the paragraph shaped half again as slowly.
-  static String _without(String text, Iterable<(int, int)> unseen) {
-    final out = StringBuffer();
-    var at = 0;
-    for (final (from, to) in unseen) {
-      if (to <= at) continue;
-      final start = math.max(at, from);
-      out
-        ..write(text.substring(at, start))
-        ..write('\u200B' * (to - start));
-      at = to;
+  /// The text as spans in the styles of [runs], what is unseen away from the
+  /// [shown] lines. Every offset stays where it was, and it takes no room: a
+  /// marker beside a space or a line's end is drawn as zero width spaces,
+  /// which a screen reader is given as the characters typed. Between two
+  /// words' characters such a space would let the word break there, so there
+  /// the marker's own characters are drawn in a font of next to no size; all
+  /// of them drawn that way would have a long message shaped half again as
+  /// slowly.
+  List<InlineSpan> _drawn(
+    List<(int, int, TextStyle?)> runs,
+    (int, int)? shown,
+    TextRange? composing,
+  ) {
+    final text = this.text;
+    final hidden = hidesMarkers
+        ? _joined(_unseen(text, shown))
+        : const <(int, int)>[];
+    bool space(int at) =>
+        at < 0 || at >= text.length || ' \t\n'.contains(text[at]);
+    final spans = <InlineSpan>[];
+    var next = 0;
+    for (final (start, end, style) in _split(runs, composing)) {
+      var at = start;
+      while (at < end) {
+        while (next < hidden.length && hidden[next].$2 <= at) {
+          next++;
+        }
+        final (from, to) = next < hidden.length ? hidden[next] : (end, end);
+        if (from > at) {
+          final until = math.min(from, end);
+          spans.add(TextSpan(text: text.substring(at, until), style: style));
+          at = until;
+          continue;
+        }
+        final until = math.min(to, end);
+        final typed = text.substring(at, until);
+        spans.add(
+          space(from - 1) || space(to)
+              ? TextSpan(
+                  text: '\u200B' * typed.length,
+                  semanticsLabel: typed,
+                  style: style,
+                )
+              : TextSpan(
+                  text: typed,
+                  style: style?.merge(tuiUnseen) ?? tuiUnseen,
+                ),
+        );
+        at = until;
+      }
     }
-    out.write(text.substring(at));
-    return out.toString();
+    return spans;
   }
 
   @override
   void dispose() {
     _release?.cancel();
+    // The pointer may still be down: its release then starts no timer.
+    _holding = false;
     super.dispose();
   }
 
@@ -280,22 +483,12 @@ class MarkdownEditingController extends TextEditingController {
     }
     final markers = <_Marker>[];
     final runs = markdownRuns(text, this, markers: markers);
-    var drawn = text;
-    if (hidesMarkers) {
-      _markersOf = text;
-      _markers = markers;
-      drawn = _without(text, _unseen(text));
-    }
+    _markersOf = text;
+    _markers = markers;
     final composing = withComposing && value.isComposingRangeValid
         ? value.composing
         : null;
-    return TextSpan(
-      style: style,
-      children: [
-        for (final (start, end, runStyle) in _split(runs, composing))
-          TextSpan(text: drawn.substring(start, end), style: runStyle),
-      ],
-    );
+    return TextSpan(style: style, children: _drawn(runs, _shown, composing));
   }
 
   /// [runs] cut at the composing region's two ends, the part inside it
@@ -574,6 +767,39 @@ class _QuoteBarsState extends State<QuoteBars> {
   /// Told when the field scrolls or changes size under the bars.
   final _moved = ValueNotifier(0);
 
+  late final _keys = <Type, Action<Intent>>{
+    ExtendSelectionVerticallyToAdjacentLineIntent: _UpDown(this),
+    ExtendSelectionToDocumentBoundaryIntent: _ToEnds(this),
+  };
+
+  /// A hold is ending, and markers shown again may wrap the lines anew: a
+  /// caret in the field's view is kept in it.
+  void _keepCaretSeen() {
+    if (!mounted) return;
+    EditableTextState? field;
+    void find(Element element) {
+      if (element case StatefulElement(:final EditableTextState state)) {
+        field = state;
+      } else if (field == null) {
+        element.visitChildren(find);
+      }
+    }
+
+    context.visitChildElements(find);
+    final shown = field;
+    final selection = widget.controller.selection;
+    if (shown == null || !selection.isValid) return;
+    final box = shown.renderEditable;
+    final caret = box.getLocalRectForCaret(selection.extent).center.dy;
+    // Scrolled away by hand, it is left there.
+    if (caret < 0 || caret > box.size.height) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && shown.mounted) {
+        shown.bringIntoView(widget.controller.selection.extent);
+      }
+    });
+  }
+
   @override
   void dispose() {
     _moved.dispose();
@@ -606,21 +832,74 @@ class _QuoteBarsState extends State<QuoteBars> {
     if (controller is! MarkdownEditingController || !controller.hidesMarkers) {
       return bars;
     }
-    return Focus(
-      canRequestFocus: false,
-      skipTraversal: true,
-      includeSemantics: false,
-      onKeyEvent: (_, event) {
-        if (event is! KeyUpEvent) controller.keyPressed();
-        return KeyEventResult.ignored;
-      },
-      child: Listener(
-        onPointerDown: (_) => controller.hold(),
-        onPointerUp: (_) => controller.release(),
-        onPointerCancel: (_) => controller.release(),
-        child: bars,
+    return Actions(
+      actions: _keys,
+      child: Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        includeSemantics: false,
+        onKeyEvent: (_, event) {
+          if (event is! KeyUpEvent) controller.keyPressed();
+          return KeyEventResult.ignored;
+        },
+        child: Listener(
+          onPointerDown: (_) => controller.hold(),
+          onPointerUp: (_) => controller.release(_keepCaretSeen),
+          onPointerCancel: (_) => controller.release(_keepCaretSeen),
+          child: bars,
+        ),
       ),
     );
+  }
+}
+
+/// ↑ ↓ and ⇧↑ ⇧↓ where lines hide their markers.
+///
+/// Of the field's own action's type, which [callingAction] is read as.
+class _UpDown extends ContextAction<DirectionalCaretMovementIntent> {
+  _UpDown(this.bars);
+
+  final _QuoteBarsState bars;
+
+  @override
+  bool get isActionEnabled => callingAction?.isActionEnabled ?? false;
+
+  @override
+  void invoke(DirectionalCaretMovementIntent intent, [BuildContext? context]) {
+    final field = context?.findAncestorStateOfType<EditableTextState>();
+    final controller = bars.widget.controller;
+    if (field == null ||
+        controller is! MarkdownEditingController ||
+        !controller.moveVertically(
+          field,
+          forward: intent.forward,
+          collapse: intent.collapseSelection,
+        )) {
+      callingAction?.invoke(intent);
+    }
+  }
+}
+
+/// ⌘↑ ⌘↓, which go to the text's very start and end, before a quote's `>`.
+class _ToEnds extends ContextAction<ExtendSelectionToDocumentBoundaryIntent> {
+  _ToEnds(this.bars);
+
+  final _QuoteBarsState bars;
+
+  @override
+  bool get isActionEnabled => callingAction?.isActionEnabled ?? false;
+
+  @override
+  void invoke(
+    ExtendSelectionToDocumentBoundaryIntent intent, [
+    BuildContext? context,
+  ]) {
+    void go() => callingAction?.invoke(intent);
+    if (bars.widget.controller case final MarkdownEditingController c) {
+      c._moving(_Move.exact, go);
+    } else {
+      go();
+    }
   }
 }
 
