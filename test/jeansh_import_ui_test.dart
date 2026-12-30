@@ -191,7 +191,10 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.textContaining('Enter them again for 2 machines and 2 databases'),
+      find.textContaining(
+        'come over for 2 machines and 2 databases. Each asks for its own on '
+        'its first connect.',
+      ),
       findsOneWidget,
     );
     expect(find.textContaining('live on each machine'), findsOneWidget);
