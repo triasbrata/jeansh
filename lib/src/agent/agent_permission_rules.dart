@@ -209,12 +209,14 @@ String refusedBy(String result) {
       : 'Blocked by a permission rule';
 }
 
-/// What would draw as nothing, or reorder what is around it: controls but tab
-/// and newline, zero-width and direction marks, and the invisible tags.
+/// What would draw as nothing or blank, or reorder what is around it, by
+/// Unicode's own properties: controls, format characters, line and paragraph
+/// separators, spaces, and what is ignored by default. Tab, newline, the plain
+/// space and the emoji selector U+FE0F stay. No property names the blank
+/// braille pattern U+2800, so it alone is named.
 final _unseen = RegExp(
-  r'[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160'
-  r'\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u2028-\u202E\u2060-\u206F\u3164'
-  r'\uFE00-\uFE0E\uFEFF\uFFA0\uFFF0-\uFFFB\u{E0000}-\u{E01EF}]',
+  r'(?![\t\n \uFE0F])'
+  r'[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Zs}\p{Default_Ignorable_Code_Point}\u2800]',
   unicode: true,
 );
 

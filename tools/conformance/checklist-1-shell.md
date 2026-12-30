@@ -9,7 +9,7 @@ compare with.
 |---|---|
 | S1 | Start the app: sidebar and Hosts. Open "Demo web" (trust the new key) for a tab beside it |
 | S7 | Bottom bar: profile dots and + |
-| S12 | ⌘P: the palette, then with a few letters typed |
+| S12 | ⌘K: the palette, then with a few letters typed |
 | S13 | Setup boards (workspace, project) as the sidebar offers them |
 | S14 | Right-click a tab, a sidebar row and a host card |
 | S15 | Hosts tab: cards, search with and without a match |

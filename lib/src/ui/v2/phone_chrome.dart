@@ -8,7 +8,7 @@ import 'phone_tabs.dart' show TabCount;
 import 'profile_bar.dart';
 import 'sidebar_mode.dart';
 
-/// The phone's header: the profile's avatar, the ⌘P field and the tab count.
+/// The phone's header: the profile's avatar, the ⌘K field and the tab count.
 class PhoneHeader extends StatelessWidget {
   const PhoneHeader({
     super.key,
