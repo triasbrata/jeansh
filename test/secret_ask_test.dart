@@ -407,6 +407,8 @@ void main() {
               },
       );
       addTearDown(session.close);
+      // As whoever takes it does.
+      await keepSecrets(session);
       return session;
     }
 
@@ -503,6 +505,25 @@ void main() {
       );
       await expectLater(
         mongo('HostUnreachable'),
+        throwsA(isNot(isA<DbSignInException>())),
+      );
+
+      // Atlas names every error of its own AtlasError; its words say which.
+      Future<void> atlas(String said) => MongoClient.connect(
+        _mongo([
+          {'ok': 1},
+          {'ok': 0, 'errmsg': said, 'code': 8000, 'codeName': 'AtlasError'},
+        ]),
+        user: 'u',
+      );
+      for (final said in [
+        'bad auth : authentication failed',
+        'bad auth : Authentication failed.',
+      ]) {
+        await expectLater(atlas(said), throwsA(isA<DbSignInException>()));
+      }
+      await expectLater(
+        atlas('you are over your space quota'),
         throwsA(isNot(isA<DbSignInException>())),
       );
     });

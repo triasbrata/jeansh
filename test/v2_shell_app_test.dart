@@ -27,6 +27,7 @@ import 'package:sshbox/src/files/transfers.dart';
 import 'package:sshbox/src/git/git_diff.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/local_transport.dart';
+import 'package:sshbox/src/session/secret_ask.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/chat_page.dart';
@@ -41,6 +42,7 @@ import 'package:sshbox/src/ui/markdown_rich_editor.dart';
 import 'package:sshbox/src/ui/git_diff_page.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/v2/git_body.dart';
+import 'package:sshbox/src/ui/secret_prompt.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
@@ -3565,4 +3567,98 @@ void main() {
       variant: linux,
     );
   });
+
+  for (final panel in ['files', 'git']) {
+    testWidgets('a tab brought back asks nothing through the $panel panel: it '
+        'says it needs its password, and its button asks (#1253)', (
+      tester,
+    ) async {
+      FlutterSecureStorage.setMockInitialValues({});
+      agentLayout.reset();
+      SharedPreferences.setMockInitialValues({
+        ..._prefs(active: work),
+        'sshbox.v2.panel.open': true,
+        'sshbox.v2.panel.tab': panel,
+        'sshbox.tabs.v1': jsonEncode({
+          'sessions': [
+            {'hostId': 'theirs', 'tmux': 'sshbox-abc'},
+          ],
+          'databases': <String>[],
+        }),
+        HomeStore.key: jsonEncode({
+          'picked': {work: 'theirs'},
+          'hosts': {
+            'theirs': {
+              'ws': 'shop',
+              'open': <String, String>{},
+              'cache': [_shop()],
+            },
+          },
+        }),
+      });
+      await _start(
+        tester,
+        _Locked(),
+        ensure: (_, _) async => const AgentInstall.installed(
+          path: '/h/jeansh-agent',
+          version: '1.0.1',
+        ),
+      );
+      _sessions(tester).select(_sessions(tester).sessions.single.id);
+      await _settle(tester);
+      await _settle(tester);
+
+      expect(find.byType(SecretPrompt, skipOffstage: false), findsNothing);
+      final inPanel = find.descendant(
+        of: find.byKey(const ValueKey('right-panel')),
+        matching: find.byType(NeedsSecretNote),
+      );
+      expect(inPanel, findsOneWidget);
+      expect(
+        find.descendant(
+          of: inPanel,
+          matching: find.text('Needs its password.'),
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.descendant(
+          of: inPanel,
+          matching: find.bySemanticsLabel('Enter password'),
+        ),
+      );
+      await _settle(tester);
+      expect(find.byType(SecretPrompt), findsOneWidget);
+
+      await tester.tap(find.bySemanticsLabel('Cancel').last);
+      await _settle(tester);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 5));
+    }, variant: const TargetPlatformVariant({TargetPlatform.macOS}));
+  }
+}
+
+/// A machine whose password is saved nowhere.
+class _Locked extends _AgentFilesShell {
+  @override
+  Future<TerminalSession> connect({
+    required HostProfile host,
+    required SecretStore secrets,
+    required int columns,
+    required int rows,
+    bool shell = true,
+    Map<String, String> environment = const {},
+    Future<Map<String, String>> Function(ForwardCapable host)? beforeShell,
+  }) async {
+    if (await secrets.read(SecretKeys.password(host.id)) == null) {
+      throw SecretException(
+        'Needs its password.',
+        host: host,
+        kind: SecretKind.password,
+        chain: [host],
+      );
+    }
+    return this;
+  }
 }

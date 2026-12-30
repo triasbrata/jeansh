@@ -377,6 +377,10 @@ void main() {
     final real = FilePickerPlatform.instance;
     FilePickerPlatform.instance = _Picker();
     addTearDown(() => FilePickerPlatform.instance = real);
+    // Opened here rather than on an isolate, whose answer a pump cannot wait
+    // for.
+    checkKey = (pem, passphrase) async => keyProblem(pem, passphrase);
+    addTearDown(() => checkKey = keyProblemAside);
     final answers = <SecretAnswer?>[];
     await tester.pumpWidget(
       MaterialApp(
