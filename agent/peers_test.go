@@ -181,7 +181,7 @@ func TestASendThatFailedDoesNotCount(t *testing.T) {
 		t.Errorf("only the good send counts: %+v", got)
 	}
 	if with, _ := readPeerMessages(p, "", "worker"); len(with) != 1 || with[0].Text != "arrived" {
-		t.Errorf("its messages: %+q", with)
+		t.Errorf("its messages: %#v", with)
 	}
 }
 
