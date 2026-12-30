@@ -13,7 +13,23 @@ final _oldName = RegExp(r'Jeansh|JEANSH(?!_)');
 /// so anything else on the same line still counts.
 const _allowed = <String, List<String>>{
   // Names inside the code, which no one reads.
-  '*': ['JeanshBinding', 'JeanshTitle', '__jeanshTitleWatch', 'JeanshPaste'],
+  '*': [
+    'JeanshBinding',
+    'JeanshTitle',
+    '__jeanshTitleWatch',
+    'JeanshPaste',
+    'JeanshSource',
+    'JeanshSettings',
+    'JeanshRefusal',
+    'showJeanshImport',
+    '_lookForJeansh',
+  ],
+  // The import reads the older app, and its words name that app.
+  'lib/src/sync/jeansh_import.dart': ['Jeansh'],
+  'lib/src/ui/jeansh_import_dialog.dart': ['Jeansh'],
+  'lib/src/ui/settings_index.dart': ['Import from Jeansh'],
+  'lib/src/ui/settings_profiles.dart': ['Import from Jeansh'],
+  'lib/src/ui/setup/setup_wizard.dart': ['Import from Jeansh'],
   // The marker a host's copy is known by: a new one would leave every copy
   // already installed looking like somebody else's file.
   'lib/src/session/open_command.dart': ['installed by Jeansh'],
