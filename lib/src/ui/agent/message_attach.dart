@@ -300,12 +300,9 @@ mixin MessageAttach<T extends StatefulWidget> on State<T> {
     // One the text already names goes up under that name, over what an
     // earlier way up may have left there.
     final again = item.mention != null;
-    final stamp = (DateTime.now().millisecondsSinceEpoch ~/ 1000).toRadixString(
-      36,
-    );
     final leaf = again
         ? item.remotePath!.split('/').last
-        : '$stamp-${uploadFileName(name)}';
+        : '${uploadStamp()}-${uploadFileName(name)}';
     final folder = uploadFolder(project);
     final relative = '.jeansh/uploads/$leaf';
     try {
@@ -390,9 +387,19 @@ mixin MessageAttach<T extends StatefulWidget> on State<T> {
     if (!again) insertAtCaret('@$relative ');
   }
 
+  static const _unreachable = 'The host is not connected.';
+
   void retryAttachment(ComposerAttachment item) {
     final files = attachFiles;
-    if (files == null) return;
+    if (files == null) {
+      showToast(
+        context,
+        '${item.name} was not uploaded: the host is not connected.',
+        type: TuiToastType.warning,
+        duration: const Duration(seconds: 5),
+      );
+      return;
+    }
     setState(() {
       item.error = null;
       item.uploading = true;
@@ -405,7 +412,6 @@ mixin MessageAttach<T extends StatefulWidget> on State<T> {
   /// named as it is, and a send waits for them.
   void reattachFiles() {
     final files = attachFiles;
-    if (files == null) return;
     for (final (i, old) in attached.indexed) {
       // One that failed goes to the new project with its Try again.
       if (old.isPicture || old.localPath == null || old.error != null) continue;
@@ -421,7 +427,14 @@ mixin MessageAttach<T extends StatefulWidget> on State<T> {
         localPath: old.localPath,
       )..remotePath = old.remotePath;
       attached[i] = item;
-      unawaited(attachGate.hold(() => _sendUp(item, files)));
+      if (files == null) {
+        // Not in the new project's folder: said, with Try again.
+        item
+          ..uploading = false
+          ..error = _unreachable;
+      } else {
+        unawaited(attachGate.hold(() => _sendUp(item, files)));
+      }
     }
     setState(() {});
     attachTick.poke();
@@ -464,7 +477,7 @@ mixin MessageAttach<T extends StatefulWidget> on State<T> {
       }
     }
     setState(() => attached.remove(item));
-    _listChanged();
+    // Its name in the words goes first: what is told of the change reads them.
     if (item.isPicture) {
       final text = attachText.text;
       final m = RegExp('\\[image${item.number}\\] ?').firstMatch(text);
@@ -475,10 +488,7 @@ mixin MessageAttach<T extends StatefulWidget> on State<T> {
         );
       }
       syncAttachTokens();
-      return;
-    }
-    final token = item.mention;
-    if (token != null) {
+    } else if (item.mention case final token?) {
       final text = attachText.text;
       final at = text.indexOf(token);
       if (at >= 0) {
@@ -490,6 +500,7 @@ mixin MessageAttach<T extends StatefulWidget> on State<T> {
         );
       }
     }
+    _listChanged();
   }
 
   /// The chips of what is attached, for an [AttachStrip].
