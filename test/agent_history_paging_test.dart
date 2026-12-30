@@ -5,9 +5,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/ui/anchored_scroll_view.dart';
@@ -22,6 +22,8 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart';
+import 'package:sshbox/src/ui/toast.dart';
+import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 import 'package:sshbox/src/ui/tui.dart';
 
 const _sid = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -69,6 +71,14 @@ class _Index implements AgentHistoryPages {
   final other = <int, String>{};
 
   int _at(String id) => int.parse(id.substring(1));
+
+  /// A message the user typed, at [i].
+  void prompt(int i, String text) => other[i] = jsonEncode({
+    'type': 'user',
+    'uuid': 'u$i',
+    'timestamp': _ts(i),
+    'message': {'role': 'user', 'content': text},
+  });
 
   Future<AgentHistoryPage> _page(String what, int from, int to) async {
     asked.add(what);
@@ -246,6 +256,26 @@ void main() {
       await _until(() => chat.moreBefore && !chat.loading);
       return (chat, wire, index);
     }
+
+    test('a page being read is waited for, not asked for twice', () async {
+      final (chat, _, index) = await opened(120);
+      index
+        ..hold = Completer<void>()
+        ..fails = true;
+      final first = chat.loadOlder();
+      final second = chat.loadOlder(asked: true);
+      expect(chat.loadingOlder, isTrue);
+      index.hold!.complete();
+      expect([await first, await second], [false, false]);
+      expect(index.asked, ['open', 'before u70']);
+      expect(chat.loadingOlder, isFalse);
+      // By itself not at once again; asked for, at once.
+      index.fails = false;
+      expect(await chat.loadOlder(), isFalse);
+      expect(await chat.loadOlder(asked: true), isTrue);
+      expect(index.asked, ['open', 'before u70', 'before u70']);
+      chat.dispose();
+    });
 
     test('opens with the last page and pages back to its start', () async {
       final (chat, _, index) = await opened(120);
@@ -845,6 +875,172 @@ void main() {
       expect(tester.getTopLeft(msg(250)).dy, closeTo(y, 1));
       // What came above is not news.
       expect(find.textContaining('50 new'), findsNothing);
+      await end(tester, chat);
+    });
+
+    Finder arrow(String name) => find.byWidgetPredicate(
+      (w) =>
+          w is SidebarAction &&
+          (w.tooltip.startsWith(name) || w.busy && name == 'Previous prompt'),
+    );
+
+    bool enabled(WidgetTester tester) {
+      final a = tester.widget<SidebarAction>(arrow('Previous prompt'));
+      return !a.busy && a.onPressed != null;
+    }
+
+    double fromTop(WidgetTester tester, String text) =>
+        tester
+            .getTopLeft(
+              find.descendant(
+                of: find.byType(AnchoredScrollView),
+                matching: find.textContaining(text, findRichText: true),
+              ),
+            )
+            .dy -
+        tester.getTopLeft(find.byType(AnchoredScrollView)).dy;
+
+    /// A conversation at its end, the one prompt of the loaded page at 260
+    /// and, unless not [early], another in the oldest page.
+    Future<(AgentChat, _Wire, _Index)> asked(
+      WidgetTester tester, {
+      bool early = true,
+    }) async {
+      big(tester);
+      final (chat, wire, index) = await _open(300);
+      if (early) index.prompt(10, 'the early ask');
+      index.prompt(260, 'the late ask');
+      await tester.pumpWidget(view(chat));
+      wire.tail(300);
+      await frames(tester, 20);
+      expect(index.asked, ['open']);
+      expect(enabled(tester), isTrue);
+      return (chat, wire, index);
+    }
+
+    testWidgets('↑ at the oldest loaded prompt reads older pages to the one '
+        'before, saying so', (tester) async {
+      final (chat, _, index) = await asked(tester);
+      index.hold = Completer<void>();
+      await tester.tap(arrow('Previous prompt'));
+      await frames(tester);
+      expect(index.asked, ['open', 'before u250']);
+      expect(enabled(tester), isFalse);
+      expect(find.byTooltip('Loading earlier messages'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: arrow('Previous prompt'),
+          matching: find.byType(TuiSpinner),
+        ),
+        findsOneWidget,
+      );
+
+      index.hold!.complete();
+      index.hold = null;
+      // A long walk: some fifty steps up to the oldest page.
+      await frames(tester, 80);
+      expect(index.asked.where((a) => a.startsWith('before')), hasLength(5));
+      expect(fromTop(tester, 'the early ask'), inInclusiveRange(-1, 40));
+      expect(find.byTooltip('Loading earlier messages'), findsNothing);
+      expect(enabled(tester), isFalse, reason: 'the first of them');
+      await end(tester, chat);
+    });
+
+    testWidgets('⌥↑ reads older pages too', (tester) async {
+      final (chat, _, _) = await asked(tester);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await frames(tester, 80);
+      expect(fromTop(tester, 'the early ask'), inInclusiveRange(-1, 40));
+      await end(tester, chat);
+    });
+
+    testWidgets('↑ is off once the start is read and holds no prompt before', (
+      tester,
+    ) async {
+      final (chat, _, index) = await asked(tester, early: false);
+      final at = list(tester).pixels;
+      await tester.tap(arrow('Previous prompt'));
+      await frames(tester, 30);
+      expect(chat.moreBefore, isFalse);
+      expect(index.asked.where((a) => a.startsWith('before')), hasLength(5));
+      expect(list(tester).pixels, closeTo(at, 1), reason: 'nowhere to go');
+      expect(enabled(tester), isFalse);
+      await end(tester, chat);
+    });
+
+    testWidgets('a page ↑ could not read is said, and ↑ tries again', (
+      tester,
+    ) async {
+      final (chat, _, index) = await asked(tester);
+      index.fails = true;
+      await tester.tap(arrow('Previous prompt'));
+      await frames(tester);
+      expect(
+        shownToasts,
+        contains('Earlier messages were not read. Try ↑ again.'),
+      );
+      expect(enabled(tester), isTrue);
+
+      // The toast goes, off the arrow it lies over here. The reading by
+      // itself still waits after the failure; ↑ does not.
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+      index.fails = false;
+      await tester.tap(arrow('Previous prompt'));
+      await frames(tester, 80);
+      expect(fromTop(tester, 'the early ask'), inInclusiveRange(-1, 40));
+      await end(tester, chat);
+    });
+
+    testWidgets('a reader who scrolls while ↑ reads is not taken away', (
+      tester,
+    ) async {
+      final (chat, _, index) = await asked(tester);
+      index.hold = Completer<void>();
+      await tester.tap(arrow('Previous prompt'));
+      await frames(tester);
+      await tester.drag(find.byType(AnchoredScrollView), const Offset(0, 100));
+      await frames(tester);
+      expect(find.byTooltip('Loading earlier messages'), findsNothing);
+      final at = list(tester).pixels;
+      index.hold!.complete();
+      index.hold = null;
+      await frames(tester, 30);
+      expect(index.asked, ['open', 'before u250']);
+      expect(list(tester).pixels, closeTo(at, 1));
+      await end(tester, chat);
+    });
+
+    testWidgets('a place kept on the second block of a message in an older '
+        'page is gone back to', (tester) async {
+      big(tester);
+      SharedPreferences.setMockInitialValues({
+        'sshbox.agent.scroll.b.w.p-main': jsonEncode({
+          'bottom': false,
+          'id': 'u:u100#1',
+          'offset': 40,
+          'said': 40,
+          'sid': _sid,
+        }),
+      });
+      final (chat, wire, index) = await _open(300);
+      index.other[100] = jsonEncode({
+        'type': 'assistant',
+        'uuid': 'u100',
+        'timestamp': _ts(100),
+        'message': {
+          'content': [
+            for (final name in ['first half', 'other half'])
+              {'type': 'text', 'text': '$name\n\nof a hundred'},
+          ],
+        },
+      });
+      await tester.pumpWidget(view(chat));
+      wire.tail(300);
+      await frames(tester, 20);
+      expect(fromTop(tester, 'other half'), closeTo(40, 12));
       await end(tester, chat);
     });
 
