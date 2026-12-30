@@ -202,8 +202,7 @@ Future<void> _body(WidgetTester tester) async {
       await app.main();
       await _until(
         tester,
-        () =>
-            firstRunShown || shellShown,
+        () => firstRunShown || shellShown,
         'Home, or the first-run screens',
       );
       await passFirstRun(tester);
@@ -289,7 +288,8 @@ Future<void> _body(WidgetTester tester) async {
       Future<void> asked() async {
         await _until(
           tester,
-          () => inPrompt(find.text('Password for $label')).evaluate().isNotEmpty,
+          () =>
+              inPrompt(find.text('Password for $label')).evaluate().isNotEmpty,
           'the question for the password',
         );
         await tester.pump(const Duration(milliseconds: 600));
@@ -366,9 +366,10 @@ Future<void> _body(WidgetTester tester) async {
           await asked();
           await answer('not-$_password');
           await past(
-            () => inPrompt(
-              find.textContaining(_refusedByServer),
-            ).evaluate().isNotEmpty,
+            () =>
+                inPrompt(find.textContaining(_refusedByServer))
+                    .evaluate()
+                    .isNotEmpty,
             'the question again, after a refused password',
           );
           await tester.pump(const Duration(milliseconds: 600));
