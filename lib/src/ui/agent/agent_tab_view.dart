@@ -307,6 +307,7 @@ class _AgentTabViewState extends State<AgentTabView> {
     HardwareKeyboard.instance.addHandler(_onJumpKey);
     HardwareKeyboard.instance.addHandler(_onStopKey);
     FocusManager.instance.addEarlyKeyEventHandler(_onAskKey);
+    FocusManager.instance.addEarlyKeyEventHandler(_onPageKey);
     _stopRefused = _chat?.stopUnsupported ?? 0;
     _maybeReveal();
     _scroll.addListener(_onScroll);
@@ -856,6 +857,7 @@ class _AgentTabViewState extends State<AgentTabView> {
     _pin.dispose();
     HardwareKeyboard.instance.removeHandler(_onStopKey);
     FocusManager.instance.removeEarlyKeyEventHandler(_onAskKey);
+    FocusManager.instance.removeEarlyKeyEventHandler(_onPageKey);
     _chat?.removeListener(_onChat);
     _flashTimer?.cancel();
     _saveTimer?.cancel();
@@ -1135,6 +1137,44 @@ class _AgentTabViewState extends State<AgentTabView> {
     return request != null && request.pending && (gate?.mounted ?? false)
         ? (request: request, gate: gate!, onButton: onButton)
         : null;
+  }
+
+  /// The page key the last view scrolled for: with two views side by side it
+  /// scrolls one.
+  static KeyEvent? _pageEvent;
+
+  /// Page Up and Page Down read the conversation with no mouse, and so a tall
+  /// card to its end: from the conversation itself, or from an empty box.
+  KeyEventResult _onPageKey(KeyEvent event) {
+    final key = event.logicalKey;
+    final down = key == LogicalKeyboardKey.pageDown;
+    if (!down && key != LogicalKeyboardKey.pageUp ||
+        event is KeyUpEvent ||
+        identical(event, _pageEvent) ||
+        !mounted ||
+        !_scroll.hasClients ||
+        !TickerMode.getValuesNotifier(context).value.enabled ||
+        !Visibility.of(context) ||
+        !WindowKey.of(context) ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return KeyEventResult.ignored;
+    }
+    final keys = HardwareKeyboard.instance;
+    if (keys.isShiftPressed ||
+        keys.isControlPressed ||
+        keys.isMetaPressed ||
+        keys.isAltPressed) {
+      return KeyEventResult.ignored;
+    }
+    final focus = FocusManager.instance.primaryFocus;
+    if (focus == _focus ? !_composerEmpty : !_pageFocus(focus)) {
+      return KeyEventResult.ignored;
+    }
+    _pageEvent = event;
+    final p = _scroll.position;
+    final page = p.viewportDimension * (down ? .8 : -.8);
+    p.jumpTo((p.pixels + page).clamp(p.minScrollExtent, p.maxScrollExtent));
+    return KeyEventResult.handled;
   }
 
   /// Heard before the focused widget, so that no key allows but through here:
@@ -2839,6 +2879,7 @@ class _AgentTabViewState extends State<AgentTabView> {
                     rules: chat.rulesForRun(run),
                     asks: _asks,
                     onOpening: _readFromStart,
+                    retried: chat.retried(run),
                     onRetry: (scope) => chat.retryDenied(run, scope),
                   ),
                 ),

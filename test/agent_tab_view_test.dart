@@ -7248,6 +7248,7 @@ void main() {
         FocusManager.instance.primaryFocus!.unfocus();
         await frames(tester);
         const unread = 'Read to the end to allow with ⏎ · esc deny';
+        const skipped = 'Read the skipped lines to allow with ⏎ · esc deny';
         expect(find.text(unread), findsOneWidget);
         expect(find.text('⏎ allow · esc deny'), findsNothing);
         await tester.tap(find.text('Show all'));
@@ -7269,7 +7270,8 @@ void main() {
         await rest(tester);
         FocusManager.instance.primaryFocus!.unfocus();
         await frames(tester);
-        expect(find.text(unread), findsOneWidget);
+        expect(find.text(unread), findsNothing);
+        expect(find.text(skipped), findsOneWidget);
         expect(find.text('⏎ allow · esc deny'), findsNothing);
         await press(tester, LogicalKeyboardKey.enter);
         expect(wire.written, isEmpty);
@@ -7328,8 +7330,9 @@ void main() {
       await rest(tester);
       await press(tester, LogicalKeyboardKey.enter);
       expect(wire.written, isEmpty);
+      // It was at the end: what is missing is what the jump went past.
       expect(
-        find.text('Read to the end to allow with ⏎ · esc deny'),
+        find.text('Read the skipped lines to allow with ⏎ · esc deny'),
         findsOneWidget,
       );
       for (var at = 0.0; at < inner.position.maxScrollExtent; at += 100) {
@@ -7538,6 +7541,198 @@ void main() {
       expect(answers(wire), {'r2': 'allow'});
       await close(tester, chat);
     }, variant: android);
+
+    testWidgets('a mouse used earlier does not take the finger\'s protection '
+        'off: rows push the other card under the tap', (tester) async {
+      final (chat, wire) = await twoOnAPhone(
+        tester,
+        first: 'ls',
+        second: 'rm -rf /srv',
+      );
+      // A trackpad was used, and its pointer rests out of the way.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(1, 1));
+      final aim = tester.getCenter(allow('r1'));
+      for (var i = 0; i < 4; i++) {
+        wire.ev({
+          'type': 'assistant',
+          'message': {
+            'content': [
+              {
+                'type': 'tool_use',
+                'id': 'read-$i',
+                'name': 'Read',
+                'input': {'file_path': '/srv/svc/file_$i.dart'},
+              },
+            ],
+          },
+        });
+        for (var f = 0; f < 4; f++) {
+          await tester.pump(const Duration(milliseconds: 15));
+        }
+      }
+      expect(
+        tester.getRect(allow('r2')).contains(aim),
+        isTrue,
+        reason: 'the other card is under the finger',
+      );
+      await tester.tapAt(aim);
+      await frames(tester);
+      expect(wire.written, isEmpty);
+      await rest(tester);
+      await tester.tapAt(aim);
+      await frames(tester);
+      expect(answers(wire), {'r2': 'allow'});
+      await mouse.removePointer();
+      await close(tester, chat);
+    }, variant: android);
+
+    for (final shift in const [36.0, 40.0, 44.0, 46.0]) {
+      for (final resting in const [false, true]) {
+        testWidgets('"Tell Claude…" that a shift of $shift px turns into Allow '
+            'under the finger allows nothing'
+            '${resting ? ', with a mouse left on the screen' : ''}', (
+          tester,
+        ) async {
+          tester.view
+            ..devicePixelRatio = 1
+            ..physicalSize = const Size(390, 844)
+            ..viewInsets = FakeViewPadding(bottom: shift);
+          addTearDown(tester.view.reset);
+          final (chat, wire) = await _chat();
+          await tester.pumpWidget(_view(chat));
+          for (var i = 0; i < 40; i++) {
+            say(wire, 'line number $i');
+          }
+          wire.ev(running('r1', 'rm -rf /srv'));
+          await rest(tester);
+          final mouse = await tester.createGesture(
+            kind: PointerDeviceKind.mouse,
+          );
+          await mouse.addPointer(location: const Offset(1, 1));
+          if (!resting) await mouse.removePointer();
+          final tell = tester.getRect(
+            find.descendant(
+              of: card('r1'),
+              matching: find.text('Tell Claude…'),
+            ),
+          );
+          // On the words of "Tell Claude…", above where Allow ends in x.
+          final aim = Offset(
+            math.min(tell.center.dx, tester.getRect(allow('r1')).right - 1),
+            tell.center.dy,
+          );
+          final button = find.ancestor(
+            of: allow('r1'),
+            matching: find.byType(TuiSplitButton),
+          );
+          // The strip over the keyboard closes: all of it moves down.
+          tester.view.viewInsets = FakeViewPadding.zero;
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 30));
+          expect(
+            tester.getRect(button).contains(aim),
+            isTrue,
+            reason: 'Allow is under the finger',
+          );
+          await tester.tapAt(aim);
+          await frames(tester);
+          expect(wire.written, isEmpty);
+          // Seen where it is now, it is the person's to allow.
+          await rest(tester);
+          await tester.tapAt(aim);
+          await frames(tester);
+          expect(answers(wire), {'r1': 'allow'});
+          if (resting) await mouse.removePointer();
+          await close(tester, chat);
+        }, variant: android);
+      }
+    }
+
+    testWidgets('a command too tall to fit is read to its end with Page Down, '
+        'with no mouse, and then allowed', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      for (var i = 0; i < 20; i++) {
+        say(wire, 'line number $i');
+      }
+      wire.ev(running('r1', steps(99)));
+      await rest(tester);
+      final showAll = find.text('Show all');
+      for (var i = 0; i < 40; i++) {
+        if (Focus.of(tester.element(showAll)).hasPrimaryFocus) break;
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+      }
+      await press(tester, LogicalKeyboardKey.enter);
+      await rest(tester);
+      expect(showAll, findsNothing);
+      final list = conversation(tester);
+      final start = list.pixels;
+      await press(tester, LogicalKeyboardKey.pageDown);
+      expect(list.pixels, greaterThan(start));
+      await press(tester, LogicalKeyboardKey.pageUp);
+      expect(list.pixels, closeTo(start, 1));
+      for (var i = 0; i < 20 && list.pixels < list.maxScrollExtent; i++) {
+        await press(tester, LogicalKeyboardKey.pageDown);
+      }
+      expect(list.pixels, closeTo(list.maxScrollExtent, 1));
+      await rest(tester);
+      await tabTo(tester, 'r1');
+      await rest(tester);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(answers(wire), {'r1': 'allow'});
+      await close(tester, chat);
+    }, variant: linux);
+
+    testWidgets('a refused call asked to be retried is asked once, however '
+        'often its button is pressed', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      wire.ev({
+        'type': 'assistant',
+        'message': {
+          'content': [
+            {
+              'type': 'tool_use',
+              'id': 'c-r1',
+              'name': 'Bash',
+              'input': {'command': 'git push origin feature/export'},
+            },
+          ],
+        },
+      });
+      wire.ev({
+        'type': 'user',
+        'message': {
+          'content': [
+            {
+              'type': 'tool_result',
+              'tool_use_id': 'c-r1',
+              'content': 'The user denied this.',
+              'is_error': true,
+            },
+          ],
+        },
+      });
+      await rest(tester);
+      final once = find.text('Allow once & retry');
+      // Twice in one frame, then on the row as it then is.
+      await tester.tap(once);
+      await tester.tap(once);
+      await rest(tester);
+      await tester.tap(once);
+      await tester.tap(find.text('Allow always…'), warnIfMissed: false);
+      await rest(tester);
+      expect(find.text('Always for this project'), findsNothing);
+      expect(
+        wire.written.where((l) => '$l'.contains('please retry it')),
+        hasLength(1),
+      );
+      await close(tester, chat);
+    }, variant: linux);
 
     testWidgets('a held key answers one card only', (tester) async {
       final (chat, wire) = await open(tester, asks: ['r1', 'r2', 'r3']);

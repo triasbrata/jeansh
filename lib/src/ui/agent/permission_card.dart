@@ -64,9 +64,13 @@ class _Life with WidgetsBindingObserver {
 /// row has been painted and uncovered, in an active window, with the same
 /// requests waiting, and nothing has brought Allow under the pointer; and a
 /// command that is cut has been opened or scrolled to its end. A key also wants
-/// every part of it to have been in view.
+/// every part of it to have been in view. A press that is not a mouse's also
+/// wants Allow to have been under its point for [aims], see [aimed].
 mixin AskGate<W extends StatefulWidget> on State<W> {
   static const settles = Duration(milliseconds: 500);
+
+  /// How long Allow has to have been under a finger before its tap counts.
+  static const aims = Duration(milliseconds: 250);
 
   /// Allow's node, and its arrow's: the keys that would press them come here
   /// first. Neither is ever focused but by the user.
@@ -83,10 +87,11 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
   /// A click came too soon: the buttons read as not ready.
   bool early = false;
 
-  /// Whom Enter answers, whether this card is read enough for it, and whether
-  /// it would answer now: false during the wait or with something over it, null
-  /// where no key reaches it.
-  (EnterFor, bool, bool?) hint = (EnterFor.here, true, false);
+  /// Whom Enter answers, whether this card is read enough for it, whether it
+  /// would answer now (false during the wait or with something over it, null
+  /// where no key reaches it), and whether what is unread was jumped over
+  /// rather than still to come.
+  (EnterFor, bool, bool?, bool) hint = (EnterFor.here, true, false, false);
 
   Object? _was;
   bool _settled = false;
@@ -97,6 +102,12 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
 
   /// Where Allow was before each move of the last [settles], and until when.
   final _trail = <(Duration, Rect)>[];
+
+  /// Where else Allow was in the last [aims], each until its timer is up.
+  final _lately = <Timer, Rect>{};
+
+  /// The last finger or pen went down where Allow had only just come.
+  bool _missed = false;
 
   /// What of the card has been in view, from its top, and the layout that
   /// holds for.
@@ -152,6 +163,9 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
     _settling?.cancel();
     _early?.cancel();
     _picking?.cancel();
+    for (final timer in _lately.keys) {
+      timer.cancel();
+    }
     allowFocus.dispose();
     moreFocus.dispose();
     super.dispose();
@@ -180,6 +194,7 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
       keys,
       seen && read && _readable,
       _shown && _answerable ? _settled && _clear : null,
+      _skipped,
     );
     if (now != hint) setState(() => hint = now);
   }
@@ -232,6 +247,9 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
     _trail
       ..removeWhere((p) => time - p.$1 >= settles)
       ..add((time, was));
+    late final Timer gone;
+    gone = Timer(aims, () => _lately.remove(gone));
+    _lately[gone] = was;
     final at = _Mouse.at;
     // A finger's button, so that a smaller one is not held back by less.
     final height = math.max(
@@ -243,6 +261,24 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
         : now.contains(at) && !was.contains(at);
     if (under) _was = null;
   }
+
+  /// Each press is judged by its own pointer, wherever a mouse was left: a
+  /// finger or a pen does not count on an Allow that was not under it [aims]
+  /// ago, such as one that just took the place of another card's, or of "Tell
+  /// Claude…". A mouse is seen on its way, so its rule is in [_moved].
+  Widget aimed(Widget child) => Listener(
+    onPointerDown: (e) {
+      if (e.kind == PointerDeviceKind.mouse) {
+        _missed = false;
+        return;
+      }
+      _moved();
+      _missed =
+          (_allow?.contains(e.position) ?? false) &&
+          !_lately.values.every((was) => was.contains(e.position));
+    },
+    child: child,
+  );
 
   void _see() {
     if (_place case (final box, final view)) {
@@ -332,6 +368,17 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
     return false;
   }
 
+  /// The end has been shown, and something before it never was.
+  bool get _skipped {
+    if (seen && !read) return true;
+    if (_place case (final box, final view)) {
+      return box.height > view.height &&
+          _covered.end(box.height) &&
+          !_covered.all(box.height);
+    }
+    return false;
+  }
+
   /// Some of it is in view.
   bool get onScreen {
     if (!_shown) return false;
@@ -356,12 +403,18 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
   }
 
   /// Whether a key may allow now.
-  bool keyReady() => settled() && seen && read && _shown && _readable && _clear;
+  bool keyReady() {
+    // A key is not the last press's.
+    _missed = false;
+    return settled() && seen && read && _shown && _readable && _clear;
+  }
 
   /// A click on Allow or its arrow: too soon, the buttons say so, and a
   /// command still cut is opened first.
   void allowing(VoidCallback go) {
-    if (!settled()) return _tooSoon();
+    final missed = _missed;
+    _missed = false;
+    if (!settled() || missed) return _tooSoon();
     if (!seen) {
       _say('The whole command is open. Allow again to allow it.');
       return openUp();
@@ -479,13 +532,16 @@ class _PermissionCardState extends State<PermissionCard>
 
   /// What the card says of the keys, so that it is never untrue.
   String get _hint => switch (hint) {
-    (_, _, null) => '',
-    (EnterFor.here, false, _) => 'Read to the end to allow with ⏎ · esc deny',
-    (EnterFor.here, true, true) => TuiAskCard.keysHint,
-    (EnterFor.here, true, false) => 'esc deny',
-    (EnterFor.away, _, _) => 'Click the conversation to use ⏎ and esc',
-    (EnterFor.words, _, _) => 'Clear the message box to use ⏎ and esc',
-    (EnterFor.other || EnterFor.button || EnterFor.dictating, _, _) => '',
+    (_, _, null, _) => '',
+    (EnterFor.here, false, _, true) =>
+      'Read the skipped lines to allow with ⏎ · esc deny',
+    (EnterFor.here, false, _, false) =>
+      'Read to the end to allow with ⏎ · esc deny',
+    (EnterFor.here, true, true, _) => TuiAskCard.keysHint,
+    (EnterFor.here, true, false, _) => 'esc deny',
+    (EnterFor.away, _, _, _) => 'Click the conversation to use ⏎ and esc',
+    (EnterFor.words, _, _, _) => 'Clear the message box to use ⏎ and esc',
+    (EnterFor.other || EnterFor.button || EnterFor.dictating, _, _, _) => '',
   };
 
   @override
@@ -540,7 +596,7 @@ class _PermissionCardState extends State<PermissionCard>
     final call = '$tool(${asked.runs.replaceAll('\n', ' ⏎ ')})';
     return KeyedSubtree(
       key: ValueKey('permission-${r.requestId}'),
-      child: switch (r.state) {
+      child: aimed(switch (r.state) {
         PermissionState.pending => TuiAskCard(
           tool: tool,
           command: asked.runs,
@@ -597,7 +653,7 @@ class _PermissionCardState extends State<PermissionCard>
           words: 'No longer needed',
           detail: call,
         ),
-      },
+      }),
     );
   }
 }
@@ -610,6 +666,7 @@ class RefusedRow extends StatefulWidget {
     required this.run,
     required this.rules,
     required this.onRetry,
+    this.retried = false,
     this.project = 'this project',
     this.asks,
     this.onOpening,
@@ -619,6 +676,9 @@ class RefusedRow extends StatefulWidget {
   final List<PermissionRule> rules;
   final void Function(AllowScope scope) onRetry;
   final String project;
+
+  /// The retry has been asked for: the row does not ask twice.
+  final bool retried;
 
   /// See [AskGate.asks].
   final String Function()? asks;
@@ -661,42 +721,46 @@ class _RefusedRowState extends State<RefusedRow> with AskGate<RefusedRow> {
     final all = [asked.runs, asked.notes].where((s) => s.isNotEmpty).join('\n');
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
-      child: TuiDeniedRow(
-        title: title,
-        command: all.isEmpty ? tool : '$tool: $all',
-        warning: asked.unsandboxed ? _unsandboxed : '',
-        reason: visibleText(run.result ?? ''),
-        whyLabel: title == 'Denied by you' ? 'Details' : 'Why?',
-        open: open,
-        onOpen: openUp,
-        onSeen: () => seen = true,
-        onRead: () => read = true,
-        actions: [
-          TuiButton(
-            label: 'Allow once & retry',
-            unready: early,
-            logName: 'Agent allow retry',
-            variant: TuiButtonVariant.secondary,
-            size: TuiButtonSize.small,
-            focusable: true,
-            focusNode: allowFocus,
-            onPressed: allow,
-          ),
-          Builder(
-            builder: (anchor) => TuiButton(
-              label: 'Allow always…',
-              logName: 'Agent allow always',
+      child: aimed(
+        TuiDeniedRow(
+          title: title,
+          command: all.isEmpty ? tool : '$tool: $all',
+          warning: asked.unsandboxed ? _unsandboxed : '',
+          reason: visibleText(run.result ?? ''),
+          whyLabel: title == 'Denied by you' ? 'Details' : 'Why?',
+          open: open,
+          onOpen: openUp,
+          onSeen: () => seen = true,
+          onRead: () => read = true,
+          actions: [
+            TuiButton(
+              label: 'Allow once & retry',
               unready: early,
-              variant: TermulCards.phone(anchor)
-                  ? TuiButtonVariant.link
-                  : TuiButtonVariant.ghost,
+              logName: 'Agent allow retry',
+              variant: TuiButtonVariant.secondary,
               size: TuiButtonSize.small,
               focusable: true,
-              focusNode: moreFocus,
-              onPressed: () => allowing(() => unawaited(_always(anchor))),
+              focusNode: allowFocus,
+              onPressed: widget.retried ? null : allow,
             ),
-          ),
-        ],
+            Builder(
+              builder: (anchor) => TuiButton(
+                label: 'Allow always…',
+                logName: 'Agent allow always',
+                unready: early,
+                variant: TermulCards.phone(anchor)
+                    ? TuiButtonVariant.link
+                    : TuiButtonVariant.ghost,
+                size: TuiButtonSize.small,
+                focusable: true,
+                focusNode: moreFocus,
+                onPressed: widget.retried
+                    ? null
+                    : () => allowing(() => unawaited(_always(anchor))),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

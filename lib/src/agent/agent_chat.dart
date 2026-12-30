@@ -1189,6 +1189,12 @@ class AgentChat extends ChangeNotifier {
   final Map<String, _Grant> _grants = {};
   static const _grantLife = Duration(minutes: 10);
 
+  /// The refused calls a retry was asked for, by the call's id.
+  final _retried = <String>{};
+
+  /// [run] was asked to be retried: a second ask would send the message twice.
+  bool retried(ChatToolRun run) => _retried.contains(run.id);
+
   /// The card that asked for [run]'s call in this tab, whose suggestions
   /// Claude made, if it still is in memory.
   ChatPermissionRequest? _cardOf(ChatToolRun run) {
@@ -1210,7 +1216,7 @@ class AgentChat extends ChangeNotifier {
   /// when it arrives, with the rule added for [scope]. False when the call
   /// was not refused or there is no live attach.
   bool retryDenied(ChatToolRun run, AllowScope scope) {
-    if (!run.denied) return false;
+    if (!run.denied || retried(run)) return false;
     final key = callKey(run.name, run.input);
     final before = _grants[key];
     _grants[key] = _Grant(scope, DateTime.now(), rulesForRun(run));
@@ -1228,6 +1234,8 @@ class AgentChat extends ChangeNotifier {
       }
       return false;
     }
+    _retried.add(run.id);
+    notifyListeners();
     appLog.add('agent chat $tab: allow and retry, ${scope.name}');
     return true;
   }
