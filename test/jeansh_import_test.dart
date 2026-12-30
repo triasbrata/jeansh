@@ -532,6 +532,29 @@ void main() {
       }
     });
 
+    test('by an answer of a type no setting has arrives closed', () async {
+      for (final odd in ['<data>YXNr</data>', '<dict></dict>']) {
+        for (final key in [general, hosts]) {
+          final xml = plistXml(values({})).replaceFirst(
+            '</dict></plist>',
+            '<key>$key</key>$odd</dict></plist>',
+          );
+          final here = MemoryPrefs();
+          await importJeansh(
+            await JeanshSettings.fromBytes(utf8.encode(xml)),
+            _all,
+            here,
+          );
+
+          expect(
+            here.values[_databases],
+            contains('"ai":"never"'),
+            reason: '$key $odd',
+          );
+        }
+      }
+    });
+
     test('left as it comes stays so, no mask at all too', () async {
       final plain = await stored({}, false);
       expect(plain.aiAccess, DbAiAccess.ask);
