@@ -93,6 +93,15 @@ class V2ShellController {
     return true;
   }
 
+  /// The right panel's key over its page, which the view under it does not
+  /// hear. False where no page shows.
+  bool closePanelPage() {
+    final state = _state;
+    if (state == null || !state._right.paged) return false;
+    state._right.close();
+    return true;
+  }
+
   /// ⌘B: hides or shows the sidebar. False where there is none.
   bool toggleSidebar() {
     final state = _state;

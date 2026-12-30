@@ -751,6 +751,12 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       return KeyEventResult.ignored;
     }
     final shell = _sidebarOf(window).shell;
+    // The panel's key shuts its page, over whatever tab.
+    if (bar && (panel || !mac) && shell.closePanelPage()) {
+      appLog.add('action panel key');
+      _sidebarKeysTaken.add(key);
+      return KeyEventResult.handled;
+    }
     // On an agent's tab ⌘K is the view's: the conversation search. So is ⌘T:
     // its own launcher.
     if ((key == LogicalKeyboardKey.keyK || launch) &&
