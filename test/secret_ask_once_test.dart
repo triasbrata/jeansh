@@ -21,7 +21,6 @@ import 'package:sshbox/src/ui/connect_sheet.dart';
 import 'package:sshbox/src/ui/db_browser_page.dart';
 import 'package:sshbox/src/ui/db_tab_pages.dart';
 import 'package:sshbox/src/ui/secret_prompt.dart';
-import 'package:sshbox/src/ui/tui.dart';
 
 const _box = HostProfile(
   id: 'box',
