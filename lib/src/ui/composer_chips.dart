@@ -157,13 +157,20 @@ class ComposerInfo {
     // A reported model id never says the window it was run with.
     if (pick.endsWith(']')) return false;
     final id = modelId;
+    return id != null && runs(catalog, pick, id);
+  }
+
+  /// Whether [id], as Claude reports it, can be the model [pick] names, in
+  /// whatever window: a reported id never says which.
+  static bool runs(ModelCatalog catalog, String pick, String id) {
     // The CLI's list says which id the pick is; the built-in table only names
     // families.
     final resolved = catalog.reported ? catalog.of(pick)?.resolvedModel : null;
-    if (resolved == null && ChatModel.known(pick) != null) {
-      return _family(id) == pick;
+    final bare = bareModelId(pick);
+    if (resolved == null && ChatModel.known(bare) != null) {
+      return _family(id) == bare;
     }
-    return id != null && bareModelId(id) == bareModelId(resolved ?? pick);
+    return bareModelId(id) == bareModelId(resolved ?? pick);
   }
 
   static String? _family(String? id) {
@@ -171,12 +178,21 @@ class ComposerInfo {
     return ChatModel.known(m?.group(1));
   }
 
-  /// The model's name to show: the reported one, else the pick's own.
-  String? get shownName => _ofPick
-      ? modelName
-      : catalog.of(modelAlias)?.name ??
-            ChatModel.shortName(modelAlias) ??
-            modelAlias;
+  /// The model's name to show: the pick's own until a turn runs on it, else
+  /// what Claude reports, else the account's default's where the list says
+  /// which it is. Null only while no name is known.
+  String? get shownName {
+    if (!_ofPick) {
+      return catalog.of(modelAlias)?.name ??
+          ChatModel.shortName(modelAlias) ??
+          modelAlias;
+    }
+    // `Default` is no pick, not a model's name.
+    final none = ChatModel.shortName(ChatModel.defaultAlias);
+    final said = modelName == none ? null : modelName;
+    final id = modelId == ChatModel.defaultAlias ? null : modelId;
+    return said ?? id ?? catalog.of(ChatModel.defaultAlias)?.name ?? modelName;
+  }
 
   /// The reported id, left out while it is another model's than the pick.
   String? get shownId => _ofPick ? modelId : null;
@@ -275,9 +291,14 @@ Future<T?> showComposerPopup<T>(
     transitionDuration: Duration.zero,
     pageBuilder: (ctx, _, _) {
       final p = TermulThemeData.of(ctx).palette;
-      // The window as it is now: one made narrower keeps the popup inside.
-      final across = MediaQuery.sizeOf(ctx).width;
+      // The window as it is now: one made narrower, or shorter, keeps the
+      // popup inside.
+      final Size(width: across, height: down) = MediaQuery.sizeOf(ctx);
       final w = math.min(width, across - 16);
+      final most = math.max(
+        math.min(80.0, tallest),
+        tallest - (screen.height - down),
+      );
       return Stack(
         children: [
           Positioned(
@@ -295,7 +316,7 @@ Future<T?> showComposerPopup<T>(
             bottom: under ? null : screen.height - top.dy + 6,
             width: w,
             child: ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: tallest),
+              constraints: BoxConstraints(maxHeight: most),
               child: menu
                   ? TuiRaised(
                       radius: TermulInputs.radius,
@@ -879,7 +900,10 @@ class _Details extends StatelessWidget {
               size: 12,
               bold: true,
             ),
-            trailing: i.shownName != null && i.shownId != null
+            trailing:
+                i.shownName != null &&
+                    i.shownId != null &&
+                    i.shownName != i.shownId
                 ? TuiText(i.shownId!, size: 11, tone: TuiTextTone.dim)
                 : null,
             onTap: i.canPickModel ? () => close('model') : null,

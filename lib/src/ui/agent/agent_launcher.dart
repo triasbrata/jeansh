@@ -1715,7 +1715,13 @@ class _AgentLauncherState extends State<AgentLauncher> {
     onPicked: (v) => _pickProject(v, terminal: false),
   );
 
-  Widget _modelChip() {
+  // Drawn again as a host's list arrives.
+  Widget _modelChip() => ValueListenableBuilder(
+    valueListenable: lastModelCatalog,
+    builder: (context, _, _) => _modelChipNow(),
+  );
+
+  Widget _modelChipNow() {
     final catalog = hostModelCatalog(widget.host);
     final label = modelLabel(catalog, _modelAlias);
     // Not said beside a model that does not take it.

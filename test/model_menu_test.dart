@@ -1,4 +1,6 @@
 // #1174: the model and effort menu, by mouse, keys and touch.
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -148,6 +150,19 @@ Future<void> _press(WidgetTester tester, LogicalKeyboardKey key) async {
 }
 
 void main() {
+  // Where rows wrap and grow is the app's own font's doing: the test font is
+  // far wider.
+  setUpAll(() async {
+    final inter = FontLoader('Inter');
+    for (final weight in const ['Regular', 'Medium', 'SemiBold', 'Bold']) {
+      final bytes = File('assets/fonts/inter/Inter-$weight.ttf');
+      inter.addFont(
+        Future.value(ByteData.sublistView(bytes.readAsBytesSync())),
+      );
+    }
+    await inter.load();
+  });
+
   testWidgets('one line a model, the default badged and ticked, the others '
       'with the digit that picks them; no Default row of its own', (
     tester,
@@ -385,9 +400,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    // Smaller text: the test font is wide enough to wrap a row the tick and
-    // the badge come to, which no real font does.
-    Future<void> open() => _open(tester, older, scale: 0.8);
+    Future<void> open() => _open(tester, older);
     await open();
     final aim = tester.getCenter(_key('choice-opus'));
     await arrives();

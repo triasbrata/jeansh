@@ -65,29 +65,90 @@ Future<ModelPick?> showModelMenu(
   ValueChanged<bool>? onUltracode,
   bool flip = false,
   bool fromLeft = false,
-}) => showComposerPopup<ModelPick>(
-  context,
-  anchor: anchor,
-  width: 264,
-  flip: flip,
-  fromLeft: fromLeft,
-  menu: true,
-  builder: (ctx, close) => ListenableBuilder(
-    listenable: listenable,
-    builder: (ctx, _) => TuiMenuList<ModelPick>(
-      // What is learned while it is open moves no row from under the pointer.
-      hold: true,
-      entries: modelMenuEntries(
-        info(),
-        efforts: efforts,
-        // A sheet has no keyboard to pick by.
-        digits: MediaQuery.sizeOf(ctx).width >= composerSheetBelow,
-        onUltracode: onUltracode,
-      ),
-      onPick: close,
+}) {
+  OpenedMenu? opened;
+  return showComposerPopup<ModelPick>(
+    context,
+    anchor: anchor,
+    width: 264,
+    flip: flip,
+    fromLeft: fromLeft,
+    menu: true,
+    builder: (ctx, close) => ListenableBuilder(
+      listenable: listenable,
+      builder: (ctx, _) {
+        final now = info();
+        final entries = modelMenuEntries(
+          now,
+          efforts: efforts,
+          // A sheet has no keyboard to pick by.
+          digits: MediaQuery.sizeOf(ctx).width >= composerSheetBelow,
+          onUltracode: onUltracode,
+          opened: opened,
+        );
+        opened ??= OpenedMenu._of(now, entries);
+        return TuiMenuList<ModelPick>(
+          // What is learned while it is open moves no row from under the
+          // pointer.
+          hold: true,
+          entries: entries,
+          onPick: close,
+        );
+      },
     ),
-  ),
-);
+  );
+}
+
+/// The model rows a menu opened with: what was in use, the row it was ticked
+/// on, and whether that row was under More models.
+class OpenedMenu {
+  OpenedMenu._(this._inUse, this._rows, this._ticked, this._more);
+
+  factory OpenedMenu._of(
+    ComposerInfo info,
+    List<TuiMenuEntry<ModelPick>> entries,
+  ) {
+    final rows = <String>{};
+    String? ticked;
+    var more = false;
+    void read(List<TuiMenuEntry<ModelPick>> list, {required bool under}) {
+      for (final entry in list.whereType<TuiMenuItem<ModelPick>>()) {
+        final row = (entry.key! as ValueKey<String>).value;
+        rows.add(row);
+        if (entry.checked == true) (ticked, more) = (row, under);
+      }
+    }
+
+    read(entries, under: false);
+    for (final sub in entries.whereType<TuiMenuSubmenu<ModelPick>>()) {
+      if (sub.key == const ValueKey('menu-more-models')) {
+        read(sub.entries, under: true);
+      }
+    }
+    return OpenedMenu._(_said(info), rows, ticked, more);
+  }
+
+  static (String?, String?, String?) _said(ComposerInfo info) =>
+      (info.modelAlias, info.modelId, info.modelName);
+
+  final (String?, String?, String?) _inUse;
+  final Set<String> _rows;
+  final String? _ticked;
+  final bool _more;
+
+  /// The row the model in use, [used], is to be drawn on, where that is no
+  /// longer its own: a list that arrives may name the model another way, or
+  /// not at all, and a new row only comes at the next opening. Null where
+  /// [used] has its own row, or what is in use has changed.
+  String? _rowFor(ComposerInfo info, String used) {
+    final row = _ticked;
+    if (row == null || _said(info) != _inUse) return null;
+    final own = 'choice-$used';
+    // The `Default` of nothing known gives its tick to the row now known.
+    final blank = row == 'choice-${ChatModel.defaultAlias}';
+    return own == row || blank && _rows.contains(own) ? null : row;
+  }
+}
 
 /// The menu's rows for what [info] says.
 List<TuiMenuEntry<ModelPick>> modelMenuEntries(
@@ -95,6 +156,7 @@ List<TuiMenuEntry<ModelPick>> modelMenuEntries(
   bool efforts = true,
   bool digits = true,
   ValueChanged<bool>? onUltracode,
+  OpenedMenu? opened,
 }) {
   final catalog = info.catalog;
   // With no default known, a row of its own takes a pick back.
@@ -106,7 +168,17 @@ List<TuiMenuEntry<ModelPick>> modelMenuEntries(
     first.add(used);
   }
 
-  TuiMenuItem<ModelPick> model(ClaudeModel m, int at) {
+  final kept = used == null ? null : opened?._rowFor(info, used.value);
+  final top = [?none, ...first].map((m) => ('choice-${m.value}', m)).toList();
+  final rest = more.map((m) => ('choice-${m.value}', m)).toList();
+  if (kept != null) {
+    top.removeWhere((r) => r.$1 == kept);
+    rest.removeWhere((r) => r.$1 == kept);
+    (opened!._more ? rest : top).add((kept, used!));
+  }
+
+  TuiMenuItem<ModelPick> model((String, ClaudeModel) row, int at) {
+    final (key, m) = row;
     final isDefault = m.value == catalog.defaultValue;
     // The built-in table has no versions: the one in use says its own.
     final shown = info.shownName;
@@ -116,14 +188,14 @@ List<TuiMenuEntry<ModelPick>> modelMenuEntries(
         shown != null &&
         shown.split(' ').first.toLowerCase() == m.value;
     return TuiMenuItem(
-      key: ValueKey('choice-${m.value}'),
+      key: ValueKey(key),
       value: (
         effort: false,
         value: isDefault ? ChatModel.defaultAlias : m.value,
       ),
       label: versioned ? shown : m.name,
       enabled: info.canPickModel,
-      checked: identical(m, used),
+      checked: kept == null ? identical(m, used) : key == kept,
       badge: isDefault ? 'Default' : null,
       badgeIcon: isDefault ? Icons.info_outline : null,
       digit: digits && at < 9 ? at + 1 : null,
@@ -131,18 +203,18 @@ List<TuiMenuEntry<ModelPick>> modelMenuEntries(
   }
 
   return [
-    for (final (i, m) in [?none, ...first].indexed) model(m, i),
+    for (final (i, row) in top.indexed) model(row, i),
     if (efforts && info.canPickEffort) ...[
       const TuiMenuDivider(),
       _effortRow(info, used, onUltracode),
     ],
-    if (more.isNotEmpty) ...[
+    if (rest.isNotEmpty) ...[
       const TuiMenuDivider(),
       TuiMenuSubmenu(
         key: const ValueKey('menu-more-models'),
         label: 'More models',
-        value: more.contains(used) ? used!.name : null,
-        entries: [for (final (i, m) in more.indexed) model(m, i)],
+        value: kept == null && more.contains(used) ? used!.name : null,
+        entries: [for (final (i, row) in rest.indexed) model(row, i)],
       ),
     ],
   ];
@@ -246,12 +318,20 @@ ClaudeModel? _inUse(ComposerInfo info, ClaudeModel? none) {
   }
   final id = info.modelId ?? info.modelName?.split(' ').first.toLowerCase();
   if (id == null || id == ChatModel.defaultAlias) return defaults;
+  // The id as reported, window and all, before the default's without it.
   final resolved = defaults?.resolvedModel;
+  if (resolved == id) return defaults;
+  if (catalog.of(id) case final exact?) return exact;
   if (resolved != null && bareModelId(resolved) == bareModelId(id)) {
     return defaults;
   }
   // The built-in table names families alone.
-  return find(id) ?? (catalog.reported ? null : catalog.of(_family(id)));
+  final found = find(id) ?? (catalog.reported ? null : catalog.of(_family(id)));
+  // A model the list does not have is a row of its own too.
+  return found ??
+      (ChatModel.sendable(id) == null
+          ? null
+          : ClaudeModel(value: id, name: ChatModel.shortName(id) ?? id));
 }
 
 /// The first menu's models, one of each family and the account's default, and
