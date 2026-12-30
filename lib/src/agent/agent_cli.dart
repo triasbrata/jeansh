@@ -252,6 +252,17 @@ class AgentCommands {
   static String peers(String ws, String tab) =>
       '$program peers --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}';
 
+  /// What an agent and one session said to each other, whole: the session the
+  /// line [of] is a message with, else the one called [name].
+  static String peerMessages(
+    String ws,
+    String tab, {
+    required String of,
+    required String name,
+  }) =>
+      '$program peermessages --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}'
+      ' --of ${agentQuote(of)} --name ${agentQuote(name)}';
+
   /// An agent's scheduled jobs and their runs, as its relay last wrote them.
   static String schedules(String ws, String tab) =>
       '$program schedules --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}';
@@ -550,6 +561,26 @@ class AgentCli {
       AgentPeer.parseList(
         _json(await _run(AgentCommands.peers(ws, tab)))['peers'],
       );
+
+  /// One session's messages with an agent. A helper that has no such command
+  /// says nothing: [AgentCliException.helperTooOld].
+  Future<PeerMessages> peerMessages(
+    String ws,
+    String tab, {
+    required String of,
+    required String name,
+  }) async {
+    final out = await _run(
+      AgentCommands.peerMessages(ws, tab, of: of, name: name),
+    );
+    if (out.trim().isEmpty) {
+      throw const AgentCliException(
+        'The helper on the host is older.',
+        code: AgentCliException.helperTooOld,
+      );
+    }
+    return PeerMessages.parse(_json(out));
+  }
 
   /// An agent's scheduled jobs, from the host (what its relay last wrote).
   Future<AgentSchedules> schedules(String ws, String tab) async =>

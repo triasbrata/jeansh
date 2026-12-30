@@ -526,7 +526,17 @@ newest first, at most 50, names compared without case. The relay says the same a
 a second and never holding its lock, when a turn begins and when one ends; a peer's message is
 written to the transcript when it is taken) and sends it as a banner to a device that attaches.
 A message claude holds or refuses (`crossSessionInbound`) is never in the transcript, so is never
-listed.
+listed. One that arrives while a turn runs is kept as a `queued_command` attachment with
+that origin, and counts like a user line.
+
+`peermessages --ws W --tab T [--of UUID] [--name N]` prints
+`{"messages":[{direction (in|out), at (unix ms), text (whole, its lines kept), show}],"more"}`,
+oldest first, for the one session that the line `--of` is a message with (else the one called
+`--name`). It reads the whole transcript, so it is for one session when its view opens, never
+with the list. `show` is the line the conversation shows the message at: a sent one's own, and
+for a received one, which the conversation does not draw, the first thing drawn after it (else
+the last before). At most the newest 500 and about 1 MiB of text; `more` says older ones were
+left out.
 
 **taskfollow.** `taskfollow --session S --task T [--ws W --tab A] [--lines N | --from BYTE]
 [--quiet D]` streams a background task's output file as `tasktail` finds it (by ids alone,

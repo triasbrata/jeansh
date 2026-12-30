@@ -45,6 +45,7 @@ void main() {
               onOpenSub: (_) {},
               onStop: (_) {},
               onOpenAgent: (_) {},
+              onOpenPeer: (_) {},
               onDiff: (_) {},
               onOpen: (_) {},
             ),
@@ -53,7 +54,7 @@ void main() {
       ),
     );
     expect(tester.takeException(), isNull);
-    expect(find.text('Sessions (2)'), findsOneWidget);
+    expect(find.text('Working with (2)'), findsOneWidget);
     expect(find.text('Unnamed session'), findsNWidgets(2));
   });
 
