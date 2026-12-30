@@ -142,10 +142,12 @@ type server struct {
 	limit      heldLimit
 	limitSaved string
 	limitSig   string
-	rate       rateInfo
-	turnRate   rateInfo
-	answered   bool
-	clock      func() time.Time
+	// When the limit was last looked at (unix ms): a long gap is a sleep.
+	limitLooked int64
+	rate        rateInfo
+	turnRate    rateInfo
+	answered    bool
+	clock       func() time.Time
 	// What claude said of its models and what it applies, cleaned; the count
 	// of the relay's own requests, and the change each read-back is for.
 	info      claudeInfo
@@ -1849,6 +1851,7 @@ func (s *server) userInput(c *client, line []byte) {
 		s.restartKeepingLocked()
 	}
 	s.spoken = true
+	s.limitUserLocked()
 	s.emitRelayLocked(ev)
 	s.lastActive = time.Now()
 	s.restoreHoldLocked() // here, not at the tick: a short turn can pass between two

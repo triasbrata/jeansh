@@ -368,6 +368,7 @@ func cmdStop(args []string) int {
 func endAgent(dir string) (killed bool, err error) {
 	// Before the stop too: one cut short must not leave them.
 	forgetRules(dir)
+	os.Remove(filepath.Join(dir, limitFile))
 	if killed, err = stopDaemon(dir); err != nil {
 		return killed, err
 	}

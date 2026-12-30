@@ -54,6 +54,21 @@ func hostConfigPath() string {
 // resets": absent is on.
 const limitSetting = "continue_after_limit"
 
+// limitSaysOff reads the host file for that switch. It never fails towards
+// "on": no file and no key are on, as true and "on" are, and everything else is
+// off, a file that cannot be read or parsed too.
+func limitSaysOff(b []byte, err error) bool {
+	if os.IsNotExist(err) {
+		return false
+	}
+	var f map[string]json.RawMessage
+	if err != nil || json.Unmarshal(b, &f) != nil || f == nil {
+		return true
+	}
+	v, ok := f[limitSetting]
+	return ok && string(v) != "true" && string(v) != `"on"`
+}
+
 var hostIdleCache struct {
 	sync.Mutex
 	at       time.Time
@@ -88,14 +103,15 @@ func hostIdle() time.Duration {
 			c.val = 0
 		}
 	}
-	var f struct {
-		Idle  string `json:"idle"`
-		Limit string `json:"continue_after_limit"`
-	}
 	b, err := readFileRetry(hostConfigPath())
-	read := err == nil && json.Unmarshal(b, &f) == nil
-	c.limitOff = read && f.Limit == "off"
-	if read && f.Idle != "" {
+	c.limitOff = limitSaysOff(b, err)
+	var f struct {
+		Idle string `json:"idle"`
+	}
+	if err == nil {
+		json.Unmarshal(b, &f) // a broken file fills nothing
+	}
+	if f.Idle != "" {
 		if d, never, def, err := parseIdleSetting(f.Idle); err == nil && !def {
 			c.val = d
 			if never {
@@ -190,16 +206,18 @@ func writeHostSetting(key, val string) error {
 	if err := os.MkdirAll(filepath.Dir(hostConfigPath()), 0o700); err != nil {
 		return err
 	}
-	f := map[string]string{}
-	if b, err := readFileRetry(hostConfigPath()); err == nil {
-		json.Unmarshal(b, &f)
+	f := map[string]any{}
+	b, err := readFileRetry(hostConfigPath())
+	// A file that cannot be read counts as off, and must still once written anew.
+	if !os.IsNotExist(err) && (err != nil || json.Unmarshal(b, &f) != nil || f == nil) {
+		f = map[string]any{limitSetting: "off"}
 	}
 	if val == "" {
 		delete(f, key)
 	} else {
 		f[key] = val
 	}
-	b, _ := json.MarshalIndent(f, "", " ")
+	b, _ = json.MarshalIndent(f, "", " ")
 	if err := writeFileAtomic(hostConfigPath(), append(b, '\n')); err != nil {
 		return err
 	}

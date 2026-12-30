@@ -511,23 +511,35 @@ with a wakeup pending go to sleep.
 relay keeps it (`limit.json`, apart from a held wakeup) and, once the limit has reset and
 a random part of a minute has passed (`JEANSH_AGENT_LIMIT_DELAY`), sends claude `[jeansh]
 the usage limit has reset. Go on where you stopped.` with the same suffix as above, logged
-with `by` `jeansh`, waking a sleeping agent. Not a prompt, not a search hit. It never goes
-into a running turn or past an unanswered question, and changes no permission mode, model or
-account. It is not sent after a turn that finished well or for a sub-agent's own refusal; a
-reset more than 24 hours away, or none given, waits for the user; after three tries in a row
-with no finished turn it stops. A message that gets an answer, a Stop, and `stop`
-(closing the agent) drop it. To turn it off: `jeansh-agent limit --default off` for the
-host (`continue_after_limit` in `~/.config/jeansh/agent.json`), or for one agent the input
-line below.
+with `by` `jeansh`. A sleeping agent is woken first and given the line once it runs. Not a
+prompt, not a search hit. It never goes into a running turn or past an unanswered question,
+and changes no permission mode, model or account. It is not sent after a turn that finished
+well or for a sub-agent's own refusal; a reset more than 24 hours away, or none given, waits
+for the user; after three tries in a row with no finished turn it stops.
+
+A message that gets an answer, a Stop, and `stop` (closing the agent) drop it. So do, while
+the line is due or claude is waking for it, a Stop (also one pressed just before the refusal
+arrived) and the user's own message, which goes in its place. A machine that slept past the
+reset, and a relay that takes up an overdue `limit.json`, wait a new random part first; one
+overdue by more than 24 hours when it is taken up waits for the user.
+
+To turn it off: `jeansh-agent limit --default off` for the host, or for one agent the input
+line below. In `~/.config/jeansh/agent.json` the key is `continue_after_limit`: no file, no
+key, `true` or `"on"` are on; anything else is off (`false`, `"off"`, another type), and so
+is a file that cannot be read or parsed.
 
 - `{"type":"jeansh_limit","action":"off"|"on"|"now"}` from a device: `off` for this agent;
   `on` for this agent, which also says "continue when it resets" for a reset further off or
-  one that passed while off; `now` sends the line at once.
+  one that passed while off; `now` sends the line at once, waking a sleeping agent first,
+  and is `rejected` while claude is waking or a turn runs.
 - `{"relay":"limit","state":"waiting","at":…,"reset":…,"window":"five_hour"}` (`at` and
-  `reset` unix ms) while it will go on by itself; `{"relay":"limit","state":"held",
-  "why":"off"|"passed"|"far"|"no_reset"|"tries","reset":…}` while it will not; and
+  `reset` unix ms) while it will go on by itself (`at` can move, and lies in the past while
+  claude wakes); `{"relay":"limit","state":"held",
+  "why":"off"|"passed"|"far"|"no_reset"|"tries","reset":…}` while it will not (`passed`: it
+  reset while off, or was due over 24 hours before this relay took it up); and
   `{"relay":"limit","state":"none","why":"continued"|"answered"|"stopped"|"session"}` when
-  nothing is cut off any more. Logged on change, and a banner on attach.
+  nothing is cut off any more (`answered`: also the user's own message getting there first).
+  Logged on change, and a banner on attach.
 - `attached` says `"limit":true`; a helper or relay without it promises nothing. `list`
   gives `limit` (`waiting`, or the `why` of `held`) and `limit_at`.
 

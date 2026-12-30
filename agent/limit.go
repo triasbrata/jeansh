@@ -21,6 +21,10 @@ import (
 // `result` with is_error and api_error "usage_limit_reached". `resetsAt` is in
 // seconds and can be missing. Under stream-json claude neither waits nor goes
 // on by itself, whatever `autoContinueAtUsageLimit` says.
+//
+// The line is never queued for a claude that is not running: a sleeping one is
+// woken first and given it once it runs, so a Stop, "off" or the user's own
+// message can still take it back while it wakes.
 
 const (
 	limitFile = "limit.json"
@@ -29,8 +33,11 @@ const (
 	limitDue = "[jeansh] the usage limit has reset. Go on where you stopped."
 	// limitTries is how often in a row it goes on with no turn finished.
 	limitTries = 3
-	// limitFar: a reset further off than this is not gone on with unasked.
+	// limitFar: a reset further off than this is not gone on with unasked,
+	// nor is one that was due longer ago than this when a relay takes it up.
 	limitFar = 24 * time.Hour
+	// limitAway between two looks is more than a tick: the machine slept.
+	limitAway = 10 * time.Second
 	// limitAgain is the wait after a reset time that is already past.
 	limitAgain = time.Minute
 )
@@ -67,7 +74,8 @@ type heldLimit struct {
 	Tries   int    `json:"tries,omitempty"`
 	Far     bool   `json:"far,omitempty"`       // the reset was over limitFar away
 	Asked   bool   `json:"confirmed,omitempty"` // a device asked for this reset
-	Passed  bool   `json:"passed,omitempty"`    // it reset while this was off
+	Passed  bool   `json:"passed,omitempty"`    // too old to go on unasked
+	ByHand  bool   `json:"-"`                   // "now", while claude wakes for it
 }
 
 func (s *server) timeNow() time.Time {
@@ -119,7 +127,7 @@ func (s *server) limitSeenLocked(line []byte, p *evProbe) {
 		// A claude from before `api_error`: a 429 of a turn whose limit event
 		// named the window. A busy server's 429 names none.
 		cut := e.IsError && (e.APIErr == "usage_limit_reached" ||
-			e.APIErr == "" && e.Status == 429 && s.rate.Status == "rejected" && s.rate.Window != "")
+			e.APIErr == "" && e.Status == 429 && s.rateStandsLocked() && s.rate.Window != "")
 		switch {
 		case cut:
 			s.limitHitLocked()
@@ -132,9 +140,20 @@ func (s *server) limitSeenLocked(line []byte, p *evProbe) {
 	}
 }
 
+// rateStandsLocked: claude's last limit event says "rejected", for a reset
+// that has not passed. A busy server's 429 after it is not that limit again.
+func (s *server) rateStandsLocked() bool {
+	return s.rate.Status == "rejected" &&
+		(s.rate.Resets <= 0 || int64(s.rate.Resets) > s.timeNow().Unix())
+}
+
 func (s *server) limitHitLocked() {
+	// A Stop was on its way when the turn was refused: it stands.
+	if s.intr != nil && !s.intr.sendNow {
+		return
+	}
 	info := s.turnRate
-	if info.Status == "" && s.rate.Status == "rejected" {
+	if info.Status == "" && s.rateStandsLocked() {
 		info = s.rate
 	}
 	now, was := s.timeNow().UnixMilli(), s.limit
@@ -243,7 +262,9 @@ func (s *server) dropLimitLocked(why string) {
 	s.limitSyncedLocked(why)
 }
 
-// loadLimit takes up what an earlier relay kept of this session.
+// loadLimit takes up what an earlier relay kept of this session. One that is
+// long overdue waits for the user; one overdue by less goes on after a new
+// random part, so that a user who started the agent to type can be first.
 func (s *server) loadLimit() {
 	var l heldLimit
 	b, err := readFileRetry(filepath.Join(s.dir, limitFile))
@@ -255,32 +276,62 @@ func (s *server) loadLimit() {
 		return
 	}
 	s.limit, s.limitSaved = l, string(b)
+	now := s.timeNow().UnixMilli()
+	s.limitLooked = now
+	switch late := now - l.Due; {
+	case !l.Waiting || l.Due == 0 || late < 0:
+	case late > limitFar.Milliseconds():
+		s.limit.Passed = true
+	default:
+		s.limit.Due = now + limitDelay().Milliseconds()
+	}
 }
 
 // limitTickLocked goes on when it is time. It returns what is to be written.
 func (s *server) limitTickLocked() (write []byte) {
-	if !s.limit.Waiting {
+	now := s.timeNow().UnixMilli()
+	looked := s.limitLooked
+	s.limitLooked = now
+	l := &s.limit
+	if !l.Waiting {
 		return nil
 	}
-	due := s.limit.Due > 0 && s.timeNow().UnixMilli() >= s.limit.Due
+	// Slept past the reset: every agent of the host is late at the same
+	// moment, so each takes a new random part.
+	if looked > 0 && now-looked > limitAway.Milliseconds() && l.Due > looked && l.Due <= now {
+		l.Due = now + limitDelay().Milliseconds()
+	}
+	due := l.Due > 0 && now >= l.Due
 	if due && s.limitOffLocked() {
-		s.limit.Passed = true
+		l.Passed = true
 	}
 	// Never into a turn that runs or past a question nobody has answered.
-	if due && s.limitStateLocked() == "waiting" && s.limitFreeLocked() {
-		return s.limitGoLocked(true)
+	if (l.ByHand || due && s.limitStateLocked() == "waiting") && s.limitFreeLocked() {
+		if s.state == "running" {
+			return s.limitGoLocked(!l.ByHand)
+		}
+		s.limitWakeLocked()
 	}
 	s.limitSyncedLocked("")
 	return nil
 }
 
+// limitFreeLocked: claude can be given the line now, or be woken for it.
 func (s *server) limitFreeLocked() bool {
-	return !s.stopping.Load() && s.state != "exited" && !(s.state == "sleeping" && s.childAlive) &&
+	asleep := s.state == "sleeping" && !s.childAlive && len(s.queue) == 0
+	return !s.stopping.Load() && (s.state == "running" || asleep) &&
 		!s.turnActive && len(s.pending) == 0 && len(s.dbAsks) == 0
 }
 
-// limitGoLocked gives claude the line, waking it if it sleeps. It changes no
-// mode, model or account: only a message goes.
+func (s *server) limitWakeLocked() {
+	s.lastActive = time.Now()
+	s.setStateLocked("waking")
+	s.emitRelayLocked(map[string]any{"relay": "waking", "by": "jeansh"})
+	go s.wake()
+}
+
+// limitGoLocked gives a running claude the line. It changes no mode, model or
+// account: only a message goes.
 func (s *server) limitGoLocked(auto bool) []byte {
 	tries := 0
 	if auto {
@@ -289,6 +340,14 @@ func (s *server) limitGoLocked(auto bool) []byte {
 	s.limit = heldLimit{Session: s.meta.SessionID, Tries: tries}
 	s.limitSyncedLocked("continued")
 	return s.injectLocked(limitDue + relayNote)
+}
+
+// limitUserLocked: the user's message goes first. A line that is due, or that
+// claude is being woken for, is not sent after it.
+func (s *server) limitUserLocked() {
+	if s.limit.ByHand || s.limitStateLocked() == "waiting" && s.timeNow().UnixMilli() >= s.limit.Due {
+		s.dropLimitLocked("answered")
+	}
 }
 
 // limitInput is a device's choice for this agent: "off", "on" (also "continue
@@ -302,6 +361,7 @@ func (s *server) limitInput(c *client, action string) {
 	switch action {
 	case "off":
 		s.meta.LimitContinue = "off"
+		s.limit.ByHand = false
 	case "on":
 		s.meta.LimitContinue = ""
 		if !hostLimitOn() {
@@ -316,7 +376,12 @@ func (s *server) limitInput(c *client, action string) {
 			reject("there is nothing to continue now")
 			return
 		}
-		write = s.limitGoLocked(false)
+		if s.state == "running" {
+			write = s.limitGoLocked(false)
+		} else {
+			s.limit.ByHand = true
+			s.limitWakeLocked()
+		}
 	default:
 		s.mu.Unlock()
 		reject("unknown limit choice")
