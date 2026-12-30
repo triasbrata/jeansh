@@ -3144,6 +3144,17 @@ void main() {
       expect(page, findsNothing);
       expect(tester.state(find.byType(AgentWorkspaceView)), same(view));
 
+      // The panel's key opens it, and shuts it again.
+      Future<void> key() async {
+        await _chord(tester, LogicalKeyboardKey.keyB, shift: true);
+        await _settle(tester);
+      }
+
+      await key();
+      expect(page, findsOneWidget);
+      await key();
+      expect(page, findsNothing);
+
       await tap(tester, _button(RightPanelButton.open));
       await tester.binding.handlePopRoute();
       await _settle(tester);

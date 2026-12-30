@@ -516,11 +516,13 @@ Future<void> _pumpCard(
   await _frames(tester);
 }
 
-/// Opens the Files page of a window with no right panel.
-Future<void> _files(WidgetTester tester) async {
-  await tester.tap(_k('agent-files-button'));
+const _phone = Size(400, 800);
+
+/// Opens a phone's Details, which has the lists where there is no right panel.
+Future<void> _details(WidgetTester tester) async {
+  await tester.tap(_k('agent-details-button'));
   await _frames(tester, 12);
-  expect(_k('agent-files-page'), findsOneWidget);
+  expect(_k('agent-details'), findsOneWidget);
 }
 
 /// Scrolls a list to [finder] and taps it.
@@ -720,49 +722,6 @@ void main() {
       expect(find.widgetWithText(AppBar, 'Files'), findsNothing);
       await _end(tester);
     });
-
-    for (final width in [650.0, 719.0]) {
-      testWidgets('at $width, with no right panel, it has one button, to the '
-          'lists as a page', (tester) async {
-        final h = _Harness()..gitRepo(status: '1 .M N... 1 1 1 a b src/a.go');
-        h.files.files['/srv/svc/a.go'] = 'a';
-        await _pumpCard(tester, h, size: Size(width, 720), panel: false);
-        h.wire
-          ..call('r1', 'Read', {'file_path': '/srv/svc/a.go'})
-          ..edit('e1', 'src/a.go', 'x', 'y')
-          ..subAgent('a1', 'Explore', 'Looking')
-          ..ev({
-            'relay': 'peers',
-            'peers': [
-              {'name': 'elsewhere', 'direction': 'out', 'count': 1},
-            ],
-          });
-        await _frames(tester);
-        expect(_k('agent-files-button'), findsOneWidget);
-        await _files(tester);
-        for (final title in [
-          'Used by this agent (1)',
-          'Sub-agents (1)',
-          'Working with (1)',
-          'Changed files (1)',
-          'Git changes (1)',
-        ]) {
-          expect(find.text(title), findsOneWidget, reason: title);
-        }
-        await tester.pageBack();
-        await _frames(tester, 12);
-
-        await _panelKey(tester);
-        expect(_k('agent-files-page'), findsOneWidget);
-        // A file leaves the page for its tab.
-        await _pick(tester, _k('used-/srv/svc/a.go'));
-        await _frames(tester, 12);
-        expect(_k('agent-files-page'), findsNothing);
-        expect(h.opened, ['/srv/svc/a.go:null']);
-        expect(tester.takeException(), isNull);
-        await _end(tester);
-      });
-    }
   });
 
   group('the Agent tab', () {
@@ -1300,13 +1259,14 @@ void main() {
     testWidgets('when the agent\'s turn ends, and by the button, not when '
         'nothing happened', (tester) async {
       final h = _Harness()..gitRepo(status: '1 .M N... 1 1 1 a b src/a.go');
-      await _pumpCard(tester, h, panel: false);
-      await _files(tester);
+      await _pumpCard(tester, h, size: _phone, panel: false);
+      await _details(tester);
       int probes() =>
           h.gitCommands.where((c) => c.contains('GITSTATUS')).length;
-      expect(probes(), 1);
+      // Read once for the header, and again as Details opens.
+      final read = probes();
       await _frames(tester);
-      expect(probes(), 1);
+      expect(probes(), read);
 
       // A turn: the user speaks, the agent works, the result comes.
       h.wire.ev({
@@ -1318,22 +1278,22 @@ void main() {
         },
       });
       await _frames(tester);
-      expect(probes(), 1);
+      expect(probes(), read);
       h.wire.ev({'type': 'result', 'subtype': 'success'});
       await _frames(tester);
-      expect(probes(), 2);
+      expect(probes(), read + 1);
 
       await tester.tap(_k('git-refresh'));
       await tester.pump(const Duration(milliseconds: 50));
       await tester.pump(const Duration(milliseconds: 50));
-      expect(probes(), 3);
+      expect(probes(), read + 2);
       await _end(tester);
     });
 
     testWidgets('when the window comes back', (tester) async {
       final h = _Harness()..gitRepo();
-      await _pumpCard(tester, h, panel: false);
-      await _files(tester);
+      await _pumpCard(tester, h, size: _phone, panel: false);
+      await _details(tester);
       final before = h.gitCommands.length;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
@@ -1343,18 +1303,21 @@ void main() {
     });
   });
 
-  group('Git changes on the lists page', () {
+  group('Git changes in a phone’s Details', () {
     Future<void> open(WidgetTester tester, _Harness h) async {
-      await _pumpCard(tester, h, panel: false);
-      await _files(tester);
+      await _pumpCard(tester, h, size: _phone, panel: false);
+      await _details(tester);
     }
 
     testWidgets('a folder that is no git work tree has none', (tester) async {
       final h = _Harness();
       await open(tester, h);
       expect(_k('section-git'), findsNothing);
-      expect(h.gitCommands, hasLength(1));
-      expect(h.gitCommands.single, contains('rev-parse --is-inside-work-tree'));
+      expect(
+        h.gitCommands,
+        everyElement(contains('rev-parse --is-inside-work-tree')),
+      );
+      expect(h.gitCommands, isNotEmpty);
       await _end(tester);
     });
 
@@ -1410,16 +1373,16 @@ void main() {
       await open(tester, h);
       await _pick(tester, _k('git-src/a.go'));
       await _frames(tester, 20);
-      expect(_k('agent-files-page'), findsNothing);
+      // Details stays under what a file opens.
+      expect(_k('agent-details'), findsOneWidget);
       final diff = h.diffs.single;
       expect(diff.title, 'a.go');
       expect(diff.subtitle, 'src/a.go');
       expect(await diff.read(), contains('+new'));
       final command = h.gitCommands.lastWhere((c) => c.contains('HEAD -- '));
       expect(command, contains("'src/a.go'"));
-      await _files(tester);
       await _pick(tester, _k('git-notes.md'));
-      expect(h.opened, ['/srv/svc/notes.md:null']);
+      expect(h.editors, ['/srv/svc/notes.md:null']);
       await _end(tester);
     });
 
@@ -1430,9 +1393,9 @@ void main() {
       expect(find.text('submodule'), findsOneWidget);
       await tester.tap(_k('git-libs/dep'));
       await _frames(tester);
-      expect(h.opened, isEmpty);
+      expect(h.editors, isEmpty);
       expect(h.diffs, isEmpty);
-      expect(_k('agent-files-page'), findsOneWidget);
+      expect(_k('agent-details'), findsOneWidget);
       await _end(tester);
     });
 
@@ -1449,7 +1412,7 @@ void main() {
         reason: 'a path with a space',
       );
       await _pick(tester, _k('git-.claude'));
-      expect(h.opened, isEmpty, reason: 'a folder is never opened');
+      expect(h.editors, isEmpty, reason: 'a folder is never opened');
       expect(_k('git-file-.claude/a.md'), findsOneWidget);
       expect(_k('git-file-.claude/sub/b.md'), findsOneWidget);
       expect(
@@ -1461,7 +1424,7 @@ void main() {
       await _pick(tester, _k('git-.claude'));
       await _pick(tester, _k('git-file-.claude/a.md'));
       await _frames(tester, 12);
-      expect(h.opened, ['/srv/svc/.claude/a.md:null']);
+      expect(h.editors, ['/srv/svc/.claude/a.md:null']);
       final prefs = await SharedPreferences.getInstance();
       expect(
         prefs.getStringList('sshbox.agent.files.recent.box.blur.svc-main'),
@@ -1492,7 +1455,7 @@ void main() {
       await _pick(tester, _k('git-open'));
       await _frames(tester, 12);
       expect(asked, ['blur svc null']);
-      expect(_k('agent-files-page'), findsNothing);
+      expect(_k('agent-details'), findsNothing);
       await _end(tester);
 
       final bare = _Harness()..gitRepo(status: '1 .M N... 1 1 1 a b src/a.go');

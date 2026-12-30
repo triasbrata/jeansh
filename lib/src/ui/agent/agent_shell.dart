@@ -836,10 +836,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             changed: pane.changed,
             shut: shut,
             touch: touch,
-            onDiff: (file) {
-              if (_inCard) close();
-              _openPhoneDiff(git, file);
-            },
+            // A screen over Details, and back to it.
+            onDiff: (file) => _openPhoneDiff(git, file),
             onOpen: pane.onOpen,
             onOpenInGit: widget.onOpenGit == null
                 ? null
