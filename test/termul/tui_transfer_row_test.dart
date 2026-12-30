@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/ui/termul/tui_transfer_row.dart';
 import 'package:sshbox/src/ui/tui.dart' show jeanshTheme, termulPaletteOf;
@@ -155,5 +156,29 @@ void main() {
     expect(running, greaterThan(44), reason: 'past the least height');
     expect(await height(TuiTransferStatus.done), running);
     expect(await height(TuiTransferStatus.failed), running);
+  });
+
+  testWidgets('a short name leaves the rest of its line to the phase', (
+    tester,
+  ) async {
+    await pumpHost(
+      tester,
+      under: const Center(
+        child: SizedBox(
+          width: 420,
+          child: TuiTransferRow.compact(
+            name: 'a',
+            direction: TuiTransferDirection.download,
+            status: TuiTransferStatus.running,
+            phase: 'Compressing on the host',
+            boxed: true,
+          ),
+        ),
+      ),
+    );
+    final phase = tester.renderObject<RenderParagraph>(
+      find.text('Compressing on the host'),
+    );
+    expect(phase.didExceedMaxLines, isFalse);
   });
 }

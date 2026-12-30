@@ -212,6 +212,12 @@ class TuiTransferRow extends StatelessWidget {
     final percent = _running && share != null ? (share * 100).floor() : null;
     final close = _running ? onCancel : onDismiss;
 
+    final title = Text(
+      name,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: words,
+    );
     final line = Row(
       children: [
         Text(
@@ -223,29 +229,31 @@ class TuiTransferRow extends StatelessWidget {
         ),
         const SizedBox(width: 6),
         Expanded(
-          child: Row(
-            children: [
-              Flexible(
-                child: Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: words,
-                ),
-              ),
-              if (_running && phase != null) ...[
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    phase!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: words.copyWith(color: p.muted),
+          child: _running && phase != null
+              // The name takes what it needs, up to most of the line, and
+              // the phase the rest.
+              ? LayoutBuilder(
+                  builder: (context, room) => Row(
+                    children: [
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: room.maxWidth * .6,
+                        ),
+                        child: title,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          phase!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: words.copyWith(color: p.muted),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-              ],
-            ],
-          ),
+                )
+              : title,
         ),
         if (percent != null) ...[
           const SizedBox(width: 6),
