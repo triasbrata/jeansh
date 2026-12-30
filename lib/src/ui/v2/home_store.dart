@@ -20,6 +20,7 @@ import '../../models/host_profile.dart';
 import '../../models/project_colour.dart';
 import '../../notifications/agent_notices.dart';
 import '../../session/local_transport.dart' show isLocalHostId, localHostId;
+import '../../session/secret_ask.dart';
 import '../../session/session_manager.dart';
 import '../agent/agent_dialogs.dart';
 import '../agent/close_agent.dart' as closing;
@@ -111,6 +112,38 @@ HomeConnect homeConnect(
   return (context, host) => connect(context, host, null);
 }
 
+/// [homeConnect] for a connect nobody asked for: a password or a key that is
+/// not saved is not asked for, and comes back as what it needs.
+typedef HomeConnectQuiet = Future<({HomeLink? link, SecretKind? needs})>
+    Function(BuildContext context, HostProfile host);
+
+HomeConnectQuiet homeConnectQuiet(
+  SessionManager Function() sessions,
+  SecretStore secrets, {
+  TransportMaker? transport,
+  TransportMaker? Function(HostProfile host)? transportFor,
+  Future<AgentInstall> Function(LiveSession session, BuildContext context)?
+  ensure,
+}) {
+  final connect = _connector(
+    sessions,
+    secrets,
+    transport: transport,
+    transportFor: transportFor,
+    ensure: ensure,
+  );
+  return (context, host) async {
+    SecretKind? needs;
+    final link = await connect(
+      context,
+      host,
+      null,
+      needs: (kind) => needs = kind,
+    );
+    return (link: link, needs: needs);
+  };
+}
+
 /// [homeConnect] for the workspace setup card.
 HomeConnectUi homeConnectUi(
   SessionManager Function() sessions,
@@ -127,7 +160,12 @@ HomeConnectUi homeConnectUi(
   ensure: ensure,
 );
 
-Future<HomeLink?> Function(BuildContext, HostProfile, AgentInstallUi?)
+Future<HomeLink?> Function(
+  BuildContext,
+  HostProfile,
+  AgentInstallUi?, {
+  void Function(SecretKind? needs)? needs,
+})
 _connector(
   SessionManager Function() sessions,
   SecretStore secrets, {
@@ -135,7 +173,7 @@ _connector(
   TransportMaker? Function(HostProfile host)? transportFor,
   Future<AgentInstall> Function(LiveSession session, BuildContext context)?
   ensure,
-}) => (context, host, ui) async {
+}) => (context, host, ui, {needs}) async {
   final session = sessions().create(
     host,
     transport: transport ?? transportFor?.call(host),
@@ -161,8 +199,11 @@ _connector(
       session,
       secrets: secrets,
       inTab: (_) {},
+      // With [needs], nobody pressed anything.
+      ask: needs == null,
     );
     if (!kept || !session.isConnected || !context.mounted) {
+      needs?.call(session.needsSecret);
       session.dispose();
       return null;
     }
@@ -336,7 +377,10 @@ class ShownHosts {
     if (store.connected || !store.connectsUnasked) return false;
     if (first) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (context.mounted) unawaited(store.ensureConnected(context));
+        // Nobody asked for this one: it puts no question for a password.
+        if (context.mounted) {
+          unawaited(store.ensureConnected(context, ask: false));
+        }
       });
       return !store.known;
     }
@@ -348,6 +392,7 @@ class HomeStore extends ChangeNotifier {
   HomeStore({
     required this.connect,
     this.connectUi,
+    this.connectQuietly,
     this.pollEvery = const Duration(seconds: 5),
     this.machine,
   });
@@ -364,7 +409,20 @@ class HomeStore extends ChangeNotifier {
   /// [connect] that shows an install on the setup card; null falls back to
   /// [connect], which asks in its own dialog.
   final HomeConnectUi? connectUi;
+
+  /// [connect] for a connect nobody asked for; null falls back to [connect].
+  final HomeConnectQuiet? connectQuietly;
   final Duration pollEvery;
+
+  /// The hosts whose last such connect stopped for a secret not saved.
+  final _needs = <String, SecretKind>{};
+
+  /// What the picked host's connect needs asking for, or null. A button that
+  /// says so asks: [ensureConnected].
+  SecretKind? get needsSecret {
+    final id = host?.id;
+    return id == null || isLive(id) ? null : _needs[id];
+  }
 
   String _profile = '';
   List<HostProfile> _hosts = const [];
@@ -1098,11 +1156,11 @@ class HomeStore extends ChangeNotifier {
     if (connectsUnasked) await ensureConnected(context);
   }
 
-  Future<bool> ensureConnected(BuildContext context) async {
+  Future<bool> ensureConnected(BuildContext context, {bool ask = true}) async {
     await load();
     final host = this.host;
     if (host == null || !context.mounted) return false;
-    return connectHost(context, host);
+    return connectHost(context, host, ask: ask);
   }
 
   /// Whether the sidebar holds a live connection to [hostId].
@@ -1134,14 +1192,24 @@ class HomeStore extends ChangeNotifier {
     BuildContext context,
     HostProfile host, {
     AgentInstallUi? ui,
+    bool ask = true,
   }) async {
     if (_live[host.id]?.link.isConnected() ?? false) return true;
     if (!_connecting.add(host.id)) return false;
+    _needs.remove(host.id);
     _tell();
     try {
-      final link = ui != null && connectUi != null
-          ? await connectUi!(context, host, ui)
-          : await connect(context, host);
+      final HomeLink? link;
+      final quietly = ask ? null : connectQuietly;
+      if (quietly != null) {
+        final made = await quietly(context, host);
+        link = made.link;
+        if (made.needs case final kind?) _needs[host.id] = kind;
+      } else {
+        link = ui != null && connectUi != null
+            ? await connectUi!(context, host, ui)
+            : await connect(context, host);
+      }
       if (link == null) return false;
       if (_disposed) {
         link.close();

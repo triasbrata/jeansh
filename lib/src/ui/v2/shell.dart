@@ -373,13 +373,18 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
             secrets: widget.secrets,
             open:
                 widget.openDatabase ??
-                (db, {required confirmHostKey, required onSignIn}) =>
-                    DbSession.open(
-                      db,
-                      secrets: widget.secrets,
-                      confirmHostKey: confirmHostKey,
-                      onSignIn: onSignIn,
-                    ),
+                (
+                  db, {
+                  required confirmHostKey,
+                  required onSignIn,
+                  required askSecret,
+                }) => DbSession.open(
+                  db,
+                  secrets: widget.secrets,
+                  confirmHostKey: confirmHostKey,
+                  onSignIn: onSignIn,
+                  askSecret: askSecret,
+                ),
             // This computer's header stands for no saved host here: a
             // connection to it is listed under its own heading.
             noHosts: () => _hosts?.isEmpty ?? false,

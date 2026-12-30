@@ -10,7 +10,7 @@ import '../db/history/last_used.dart';
 import '../db/history/query_history.dart';
 import '../db/safety/safety_gate.dart' hide SqlDialect;
 import '../db/sql_browse.dart' show SqlTotal;
-import '../db/wire.dart' show DbException;
+import '../db/wire.dart' show DbException, DbNeedsSecret;
 import '../session/session_manager.dart';
 import 'connect_sheet.dart';
 import 'db_browser_page.dart' show DbOpener, DbTabPageState;
@@ -25,22 +25,43 @@ import 'v2/home_mode.dart' show forFinger, showModeActions;
 import 'v2/shell_scope.dart';
 
 /// Connects [db] on the window's shared connections, asking about a host key
-/// over [context], and notes when it was last used.
+/// over [context], and notes when it was last used. With [ask] off, for a tab
+/// nobody opened, a password that is not saved is not asked for.
 Future<void> connectShared(
   BuildContext context,
   DbLinks links,
   DbConnection db,
-  DbOpener open,
-) async {
-  await links.connect(
-    db.id,
-    (onSignIn) => open(
+  DbOpener open, {
+  bool ask = true,
+}) async {
+  await links.connect(db.id, (onSignIn) {
+    // This connect's, taken as it starts: given up while it dials, there is
+    // none to take by the time the question comes.
+    final gone = links.letGo(db.id);
+    return open(
       db,
       confirmHostKey: (check) async =>
           context.mounted && await confirmHostKey(context, check),
       onSignIn: onSignIn,
-    ),
-  );
+      askSecret: ask
+          ? (question) async => context.mounted
+                ? promptSecret(context, question, gone: gone)
+                : null
+          : null,
+    );
+  });
+  if (links.of(db.id).session case final session?) {
+    // Taken: what was typed to open it is saved now.
+    final unsaved = await keepSecrets(session);
+    if (unsaved != null && context.mounted) {
+      showToast(
+        context,
+        unsaved,
+        type: TuiToastType.warning,
+        duration: const Duration(seconds: 5),
+      );
+    }
+  }
   if (links.of(db.id).state == DbLinkState.on) {
     unawaited(const DbLastUsed().stamp(db.id));
   }
@@ -56,12 +77,16 @@ class DbLinkGate extends StatefulWidget {
     required this.db,
     required this.open,
     required this.builder,
+    this.quiet = false,
   });
 
   final DbLinks links;
   final DbConnection db;
   final DbOpener open;
   final Widget Function(BuildContext context, DbSession session) builder;
+
+  /// As [DbBrowserPage.quiet], for the connect made on first showing.
+  final bool quiet;
 
   @override
   State<DbLinkGate> createState() => _DbLinkGateState();
@@ -78,7 +103,9 @@ class _DbLinkGateState extends State<DbLinkGate> {
     final state = widget.links.of(widget.db.id).state;
     _session = widget.links.of(widget.db.id).session;
     if (state == DbLinkState.off) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _connect());
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _connect(ask: !widget.quiet),
+      );
     }
   }
 
@@ -92,9 +119,11 @@ class _DbLinkGateState extends State<DbLinkGate> {
     if (mounted) setState(() {});
   }
 
-  void _connect() {
+  void _connect({bool ask = true}) {
     if (!mounted) return;
-    unawaited(connectShared(context, widget.links, widget.db, widget.open));
+    unawaited(
+      connectShared(context, widget.links, widget.db, widget.open, ask: ask),
+    );
   }
 
   @override
@@ -146,7 +175,12 @@ class _DbLinkGateState extends State<DbLinkGate> {
   Widget _waiting(BuildContext context, DbLink link, TermulPalette p) {
     final signIn = link.signIn;
     if (link.state == DbLinkState.failed) {
-      return ConnectionError(message: '${link.error}', onRetry: _connect);
+      final error = link.error;
+      return ConnectionError(
+        message: '$error',
+        retryLabel: error is DbNeedsSecret ? error.action : null,
+        onRetry: _connect,
+      );
     }
     if (signIn != null) {
       return Center(
@@ -413,6 +447,7 @@ class _DbTablePageState extends State<DbTablePage> implements DbTabPageState {
             links: widget.links,
             db: widget.tab.db,
             open: widget.open,
+            quiet: widget.tab.restored,
             builder: (context, session) {
               if (!identical(session, _session)) {
                 _session = session;
@@ -730,6 +765,7 @@ class _DbQueryPageState extends State<DbQueryPage> implements DbTabPageState {
                     links: widget.links,
                     db: db,
                     open: widget.open,
+                    quiet: widget.tab.restored,
                     builder: (context, session) {
                       if (!identical(session, _session)) {
                         _session = session;

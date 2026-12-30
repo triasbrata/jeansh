@@ -13,6 +13,7 @@ import '../files/sftp_file_browser.dart';
 import '../models/host_profile.dart';
 import '../sync/moved_gate.dart';
 import 'auth_prompt.dart';
+import 'secret_ask.dart';
 import 'terminal_session.dart';
 
 /// The SSH implementation of [SessionTransport].
@@ -378,6 +379,10 @@ class _Dartssh2Session
   String? _failure;
   bool _disposed = false;
 
+  /// Set while an address of the host being signed in to is dialled: a failure
+  /// then never reached it, see [UnreachedException].
+  bool _dialling = false;
+
   /// Set when we reject the server's key, so the generic handshake failure
   /// that follows can be reported as the security event it actually is.
   String? _hostKeyRefused;
@@ -405,8 +410,9 @@ class _Dartssh2Session
   }) async {
     // The host being signed in to, so a failure on a jump host says so.
     var hop = host;
+    var chain = [host];
     try {
-      final chain = [
+      chain = [
         if (host.jumpHostId.isNotEmpty)
           ...jumpChain(
             host,
@@ -492,6 +498,22 @@ class _Dartssh2Session
       _failure = hop == host ? problem : 'Through ${hop.displayName}: $problem';
       await _teardown();
       _status.value = SessionStatus.failed;
+      // Said apart, so that a sheet can ask: a secret not saved, or a sign-in
+      // the server refused.
+      final kind = error is SecretException ? error.kind : null;
+      if (kind != null ||
+          (error is SSHAuthFailError &&
+              _signInCancelled == null &&
+              _hostKeyRefused == null)) {
+        throw SecretException(
+          _failure!,
+          host: hop,
+          kind: kind,
+          via: hop == host ? '' : host.displayName,
+          chain: chain.sublist(0, chain.indexOf(hop) + 1),
+        );
+      }
+      if (_dialling) throw UnreachedException(_failure!);
       throw SshSessionException(_failure!);
     }
   }
@@ -541,7 +563,10 @@ class _Dartssh2Session
     final isTailscale = host.authMethod == SshAuthMethod.tailscale;
 
     Future<_RoomyClient> signIn({required bool spare}) async {
+      // A spare's dial is after the connect, which this is not about.
+      if (!spare) _dialling = true;
       final answered = await dial();
+      if (!spare) _dialling = false;
       final AuthPromptHandler? prompts = !spare
           ? _onPrompt
           : _onPrompt == null
@@ -678,8 +703,10 @@ class _Dartssh2Session
 
     final password = await secrets.read(SecretKeys.password(host.id));
     if (password == null || password.isEmpty) {
-      throw const SshSessionException(
-        'No password saved for this host. Edit it and enter one.',
+      throw SecretException(
+        'Needs its password.',
+        host: host,
+        kind: SecretKind.password,
       );
     }
     return password;
@@ -693,13 +720,32 @@ class _Dartssh2Session
 
     final pem = await secrets.read(SecretKeys.privateKey(host.id));
     if (pem == null || pem.trim().isEmpty) {
-      throw const SshSessionException(
-        'This host is set to key authentication but no private key is stored.',
+      throw SecretException(
+        'Needs its key.',
+        host: host,
+        kind: SecretKind.privateKey,
       );
     }
 
     final passphrase = await secrets.read(SecretKeys.passphrase(host.id));
+    if ((passphrase == null || passphrase.isEmpty) && _isLocked(pem)) {
+      throw SecretException(
+        'Needs its passphrase.',
+        host: host,
+        kind: SecretKind.passphrase,
+      );
+    }
     return SSHKeyPair.fromPem(pem, passphrase);
+  }
+
+  /// Whether [pem] is encrypted; false for one that cannot be read, which
+  /// reading it then says.
+  static bool _isLocked(String pem) {
+    try {
+      return SSHKeyPair.isEncryptedPem(pem);
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Starts a session channel with [_environment], or without it once the

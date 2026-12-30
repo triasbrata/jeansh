@@ -799,7 +799,9 @@ class _TerminalPageState extends State<TerminalPage> {
         message: error,
         // A tab brought back after its tmux session went: trying again finds
         // the same, so it offers a new one.
-        retryLabel: _session.tmuxGone ? 'Start a new session' : null,
+        retryLabel: _session.tmuxGone
+            ? 'Start a new session'
+            : _session.needsSecret?.action,
         onRetry: () {
           if (_session.tmuxGone) _session.startNewTmux();
           unawaited(
