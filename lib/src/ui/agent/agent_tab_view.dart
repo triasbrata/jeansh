@@ -348,6 +348,7 @@ class _AgentTabViewState extends State<AgentTabView>
           dim: Colors.grey,
           accent: Colors.grey,
           panel: Colors.transparent,
+          hidesMarkers: true,
         )
       : TextEditingController();
   final _focus = FocusNode();
@@ -3068,15 +3069,7 @@ class _AgentTabViewState extends State<AgentTabView>
     }
     final palette = TermulThemeData.of(context).palette;
     if (_text case final MarkdownEditingController markdown) {
-      markdown
-        ..mono = terminalSettings.value.fontFamily
-        ..dim = palette.dim
-        ..accent = palette.accent
-        // See-through, so a selection over code still shows.
-        ..panel = palette.text.withValues(alpha: 0.08)
-        ..quoteInk = palette.dim
-        ..languageInk = palette.green
-        ..codeBrightness = Theme.of(context).brightness;
+      markdown.wear(context, font: terminalSettings.value.fontFamily);
     }
     Widget quoted(Widget field) => _text is MarkdownEditingController
         ? QuoteBars(controller: _text, color: palette.dim, child: field)
