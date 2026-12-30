@@ -92,8 +92,8 @@ String agentDeviceName() {
   return clean.isEmpty ? defaultTargetPlatform.name : clean;
 }
 
-/// Shows the card's tab of the sub-agent at the end of [chain], named [title],
-/// or with an empty chain the agent's own.
+/// Shows the agent's tab, named [title], on the sub-agent at the end of
+/// [chain], or with an empty chain on its conversation.
 typedef OpenSubTab = void Function(
   String workspaceId,
   String tabId,
@@ -185,12 +185,12 @@ class AgentWorkspaceView extends StatefulWidget {
   /// An agent went with what a sidebar menu asked for.
   final void Function(String workspaceId, String tabId)? onAgentRemoved;
 
-  /// In the card: the host's sub-agent tabs, drawn here since the agents'
+  /// In the card: the host's sub-agent views, drawn here since the agents'
   /// conversations are read here.
   final AgentSubTabs? subTabs;
 
-  /// In the card a sub-agent and a file opened in full are tabs of the
-  /// window's own strip, this view having none.
+  /// In the card a sub-agent is shown in its agent's tab, and a file opened in
+  /// full is a tab of the window's strip, this view having none.
   final OpenSubTab? onOpenSubTab;
   final void Function(String path, int? line)? onOpenFile;
 
@@ -667,7 +667,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         host: widget.session.host.displayName,
       );
 
-  /// A sub-agent of an agent's: a tab of the card, or a screen on a phone.
+  /// A sub-agent of an agent's: in the agent's tab, or a screen on a phone.
   void _openSub(String wsId, String tabId, String id) {
     final chat = _chats['$wsId/$tabId'];
     if (_inCard) {
@@ -678,9 +678,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   }
 
   void _openSubTab(String wsId, String tabId, List<String> chain) {
-    final chat = _chats['$wsId/$tabId'];
-    final name = chat == null ? 'agent' : subNameOf(chat, chain.last);
-    widget.onOpenSubTab?.call(wsId, tabId, chain, name);
+    widget.onOpenSubTab?.call(wsId, tabId, chain, _agentName(wsId, tabId));
   }
 
   Future<void> _stopSubAgent(
@@ -709,14 +707,14 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
   }
 
-  /// The card shows a sub-agent's tab and an agent is wanted: its tab takes
-  /// the sub-agent's place.
+  /// The card shows a sub-agent and an agent is wanted: its conversation
+  /// takes the sub-agent's place.
   void _leaveSubTab(String wsId, String tabId) {
     if (widget.subTabs?.shown == null) return;
     widget.onOpenSubTab?.call(wsId, tabId, const [], _agentName(wsId, tabId));
   }
 
-  /// A sub-agent's tab in the card.
+  /// A sub-agent in its agent's tab.
   Widget _cardSubView(OpenAgentTab t) {
     final key = '${t.workspaceId}/${t.agentTabId}';
     final chat = _chats[key];
@@ -1112,7 +1110,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     final panel = key == LogicalKeyboardKey.keyB;
     final terminal = key == LogicalKeyboardKey.keyJ;
     if (!terminal && panel != keys.isShiftPressed) return false;
-    // A sub-agent's tab has neither.
+    // A sub-agent's view has neither.
     if ((panel || terminal) && widget.subTabs?.shown != null) return false;
     if (!mounted || !WindowKey.of(context)) return false;
     if (ModalRoute.of(context)?.isCurrent == false) return false;
@@ -1360,7 +1358,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
     _picked = asked;
     _openSelected();
-    // A project picked over a sub-agent's tab shows its agent.
+    // A project picked over a sub-agent's view shows its agent.
     if (tab == null && _ws.selectedTab != null) {
       final shown = _ws.selectedTab!.tab.id;
       setState(() => _peerOpen.remove('${asked.workspace}/$shown'));
@@ -3235,7 +3233,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     ),
   );
 
-  /// The picked agent, with the card's sub-agent tabs stacked over it: each
+  /// The picked agent, with the card's sub-agent views stacked over it: each
   /// keeps its place, and the hidden conversation takes no typing.
   Widget _main() {
     final body = _body();

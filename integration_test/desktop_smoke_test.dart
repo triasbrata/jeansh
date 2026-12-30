@@ -8542,10 +8542,10 @@ touch '${done.path}'
       expect(inAgentTab('reviewer'), findsOneWidget);
       expect(inAgentTab('general-purpose'), findsOneWidget);
       expect(inAgentTab('Sub-agents (1)'), findsOneWidget);
-      // Its row opens a tab of its own, with where it is.
+      // Its row shows it in the agent's tab, with where it is.
       await tester.tap(inAgentTab('reviewer'));
       final crumbs = find.byKey(const ValueKey('sub-crumbs'));
-      await adeWait(tester, crumbs, 'the sub-agent tab');
+      await adeWait(tester, crumbs, 'the sub-agent view');
       expect(
         find.descendant(of: crumbs, matching: find.text('Hello')),
         findsOneWidget,
@@ -8554,13 +8554,15 @@ touch '${done.path}'
         find.descendant(of: crumbs, matching: find.text('reviewer')),
         findsOneWidget,
       );
-      // Closed on the strip, which shows its agent again.
-      await tester.tap(
+      // No chip of its own, and the way back shows its agent again.
+      expect(
         find.descendant(
           of: find.byType(TabStrip),
           matching: find.byTooltip('Close reviewer'),
         ),
+        findsNothing,
       );
+      await tester.tap(find.byKey(const ValueKey('sub-crumb-agent')));
       await tester.pump(const Duration(milliseconds: 500));
       expect(crumbs, findsNothing);
       // Stop, in sight with no pointer, asks first; the ended one leaves the
@@ -11580,7 +11582,7 @@ touch '${done.path}'
   );
 
   _test(
-    'agent mode: a sub-agent opens as a tab in the card and follows live',
+    'agent mode: a sub-agent is shown in its agent’s tab and follows live',
     skip: adeSkip,
     (tester) async {
       await adeStart(tester);
@@ -11595,22 +11597,11 @@ touch '${done.path}'
       await adeWait(tester, inAgentTab('inner says hi'), 'the sub-agent row');
       await tester.tap(inAgentTab('general-purpose'));
       final crumbs = find.byKey(const ValueKey('sub-crumbs'));
-      await adeWait(tester, crumbs, 'the sub-agent tab');
+      await adeWait(tester, crumbs, 'the sub-agent view');
       final sessions = tester
           .widget<TabsShell>(find.byType(TabsShell))
           .sessions;
-      expect(sessions.agentTabs, hasLength(2));
-      expect(sessions.activeAgent!.isSubAgent, isTrue);
-
-      // The agent's tab is closed: the sub-agent's stays, and still follows.
-      await tester.tap(
-        find.descendant(
-          of: find.byType(TabStrip),
-          matching: find.byTooltip('Close ${sessions.agentTabs.first.title}'),
-        ),
-      );
-      await tester.pump(const Duration(milliseconds: 600));
-      expect(sessions.agentTabs.single.isSubAgent, isTrue);
+      expect(sessions.agentTabs.single.showsSubAgent, isTrue);
       bool stands(String word) => find
           .byKey(const ValueKey('sub-status'))
           .evaluate()

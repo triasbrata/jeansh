@@ -268,6 +268,34 @@ void main() {
       expect(manager.activeAgent, isNull);
     });
 
+    test('a sub-agent is shown in its agent’s tab, and a restart brings back '
+        'no view of one', () async {
+      SharedPreferences.setMockInitialValues({});
+      final manager = SessionManager();
+      await manager.restoreTabs(hosts: [_host], databases: []);
+      final tab = open(manager, 'backend');
+      OpenAgentTab sub(String id) => manager.openAgent(
+        _host,
+        workspaceId: 'w',
+        agentTabId: 'backend',
+        title: 'backend',
+        chain: [id],
+      );
+
+      expect(sub('a1'), same(tab));
+      expect(sub('a2'), same(tab));
+      expect(manager.agentTabs, [tab]);
+      expect(tab.chain, ['a2']);
+      await pumpEventQueue();
+      final restarted = SessionManager();
+      await restarted.restoreTabs(hosts: [_host], databases: []);
+      expect(restarted.agentTabs, isEmpty);
+
+      // Opened with no chain, it is the agent's conversation again.
+      expect(open(manager, 'backend'), same(tab));
+      expect(tab.showsSubAgent, isFalse);
+    });
+
     test('saved tabs hold no conversation text', () async {
       SharedPreferences.setMockInitialValues({});
       final manager = SessionManager();

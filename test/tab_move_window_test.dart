@@ -307,12 +307,12 @@ List<String> _agents(SessionManager sessions) => [
   for (final tab in sessions.agentTabs) tab.agentTabId,
 ];
 
+Finder _agentRowOf(String name) => find.byWidgetPredicate(
+  (w) => w is SidebarRow && w.logName == 'Agent' && w.label == name,
+);
+
 Future<void> _openRow(WidgetTester tester, String name) async {
-  await tester.tap(
-    find.byWidgetPredicate(
-      (w) => w is SidebarRow && w.logName == 'Agent' && w.label == name,
-    ),
-  );
+  await tester.tap(_agentRowOf(name));
   await _settle(tester);
 }
 
@@ -1150,31 +1150,21 @@ void main() {
       expect(shell.asked('start', 'two', from: ran), isEmpty);
     }, variant: linux);
 
-    testWidgets("a sub-agent's tab goes with its agent's, and not alone", (
-      tester,
-    ) async {
+    testWidgets("a sub-agent shown goes with its agent's tab", (tester) async {
       final runner = _Runner();
       await _startApp(tester, runner);
       await _openRow(tester, 'two');
       await _openRow(tester, 'one');
       final first = _tabsOf(tester, 0);
       final mine = first.activeAgent!;
-      final sub = first.openAgent(
+      first.openAgent(
         mine.host,
         workspaceId: mine.workspaceId,
         agentTabId: mine.agentTabId,
-        title: 'Explore',
+        title: mine.title,
         chain: ['s1'],
       );
       await _settle(tester);
-      first.select(null, agent: mine);
-      await _settle(tester);
-
-      final shell = tester.widget<TabsShell>(find.byType(TabsShell));
-      final entries = [
-        for (final e in shell.controller!.menuOf('agent:${sub.id}')) e.$1,
-      ];
-      expect(entries, isNot(contains('Move to new window')));
 
       await _chipMenu(tester, 'one', 'Move to new window');
       runner.say.add(const WindowOpened(1, 1));
@@ -1182,7 +1172,8 @@ void main() {
 
       expect(_agents(first), ['two']);
       final moved = _tabsOf(tester, 1);
-      expect(moved.agentTabs, [mine, sub]);
+      expect(moved.agentTabs, [mine]);
+      expect(mine.chain, ['s1']);
       expect(moved.activeAgent, same(mine));
     }, variant: linux);
 
@@ -1210,20 +1201,44 @@ void main() {
       expect(theirs.takeArrived(), isFalse);
     });
 
-    testWidgets('Open in new window gives a window like any other, with the '
-        "agent's tab in it", (tester) async {
+    testWidgets('Open in new window, on an agent with no tab, gives a window '
+        "like any other, with the agent's tab in it", (tester) async {
       final runner = _Runner();
       await _startApp(tester, runner);
-      await _openRow(tester, 'one');
-      await _chipMenu(tester, 'one', 'Open in new window');
+      await tester.tapAt(
+        tester.getCenter(_agentRowOf('one')),
+        buttons: kSecondaryButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await _settle(tester);
+      await tester.tap(find.text('Open in new window'));
+      await _settle(tester);
       runner.say.add(const WindowOpened(1, 1));
       await _settle(tester);
 
       expect(find.byType(V2Shell, skipOffstage: false), findsNWidgets(2));
       expect(_agents(_tabsOf(tester, 1)), ['one']);
       expect(_tabsOf(tester, 1).activeAgent?.agentTabId, 'one');
-      // Beside it, not moved out of the first.
-      expect(_agents(_tabsOf(tester, 0)), ['one']);
+      // No tab of it was opened in the first.
+      expect(_tabsOf(tester, 0).agentTabs, isEmpty);
+    }, variant: linux);
+
+    testWidgets("an open agent tab's chip offers Move to new window and no "
+        'second way to a window', (tester) async {
+      final runner = _Runner();
+      await _startApp(tester, runner);
+      await _openRow(tester, 'one');
+      final id = 'agent:${_tabsOf(tester, 0).agentTabs.single.id}';
+      final entries = [
+        for (final e
+            in tester
+                .widget<TabsShell>(find.byType(TabsShell))
+                .controller!
+                .menuOf(id))
+          e.$1,
+      ];
+      expect(entries, contains('Move to new window'));
+      expect(entries, isNot(contains('Open in new window')));
     }, variant: linux);
   });
 }

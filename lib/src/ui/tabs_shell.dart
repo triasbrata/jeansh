@@ -116,7 +116,6 @@ class TabsShell extends StatefulWidget {
     this.controller,
     this.agents,
     this.agentCard,
-    this.onAgentWindow,
   });
 
   /// The strip's +: true where it opened the launcher, else it goes to Home.
@@ -129,9 +128,6 @@ class TabsShell extends StatefulWidget {
   /// The page behind every agent tab of [host]: one workspace view for all of
   /// them. Null draws none, as on a phone, which has no agent tabs.
   final Widget Function(HostProfile host)? agentCard;
-
-  /// "Open in new window" in an agent tab's menu; null leaves it out.
-  final void Function(OpenAgentTab tab)? onAgentWindow;
 
   /// What the v2 sidebar closes a tab through, so it asks as the strip does.
   final TabsShellController? controller;
@@ -294,10 +290,7 @@ class _TabsShellState extends State<TabsShell> {
   void _onAgents() {
     for (final tab in widget.sessions.agentTabs) {
       final name = _agentOf(tab).name;
-      // A sub-agent's tab is named for the sub-agent.
-      if (name != null && !tab.isSubAgent) {
-        widget.sessions.renameAgent(tab, name);
-      }
+      if (name != null) widget.sessions.renameAgent(tab, name);
     }
     final now = widget.sessions.agentTabs.map(_agentOf).toList();
     if (mounted &&
@@ -473,31 +466,18 @@ class _TabsShellState extends State<TabsShell> {
 
   /// What moving the tab [id] takes along: the shell it hangs off with every
   /// tab of it, and every tab grouped with any of those, so a group moves as
-  /// one. An agent's tab takes its sub-agents' tabs with it, and none of
-  /// those moves on its own. The app's own tabs, Transfers and Settings,
-  /// stay.
+  /// one. The app's own tabs, Transfers and Settings, stay.
   TabMove? _moveOf(String id) {
     final tabs = _tabs();
     final databases = widget.sessions.dbTabs;
     final byId = {for (final tab in tabs) _idOf(tab): tab};
     final dbById = {for (final tab in databases) _dbIdOf(tab): tab};
-    final picked = _agentTabOf(id);
-    final agent = (picked?.isSubAgent ?? true) ? null : picked;
+    final agent = _agentTabOf(id);
     if (!byId.containsKey(id) && !dbById.containsKey(id) && agent == null) {
       return null;
     }
-    // The agent's own tab first, its sub-agents' after it.
-    final agents = [
-      ?agent,
-      if (agent != null)
-        for (final tab in widget.sessions.agentTabs)
-          if (tab.isSubAgent &&
-              tab.hostId == agent.hostId &&
-              tab.workspaceId == agent.workspaceId &&
-              tab.agentTabId == agent.agentTabId)
-            tab,
-    ];
-    final ids = <String>{id, for (final tab in agents) _agentIdOf(tab)};
+    final agents = [?agent];
+    final ids = <String>{id};
     var grew = true;
     while (grew) {
       grew = false;
@@ -1082,6 +1062,17 @@ class _TabsShellState extends State<TabsShell> {
     // A narrow window's mode screen is over the tabs: the one under it is not
     // closed unseen.
     if (id != null && !Visibility.of(context)) return;
+    // A sub-agent shown in its agent's tab is the smaller thing: back to the
+    // agent's conversation, the tab staying.
+    if (_agentTabOf(id ?? '') case final agent? when agent.showsSubAgent) {
+      widget.sessions.openAgent(
+        agent.host,
+        workspaceId: agent.workspaceId,
+        agentTabId: agent.agentTabId,
+        title: agent.title,
+      );
+      return;
+    }
     if (id == null) {
       // Home is a place to be, not a thing to close: with tabs still open
       // the chord brings back the one shown last, and the window goes only
@@ -1492,7 +1483,6 @@ class _TabsShellState extends State<TabsShell> {
       onCloseAgent: (tab) => unawaited(_askThenCloseId(_agentIdOf(tab))),
       onReconnectAgent: (tab) =>
           unawaited(widget.agents!.connectHost(context, tab.host)),
-      onAgentWindow: widget.onAgentWindow,
       appPages: appPages,
       onSelectPage: (page) => widget.sessions.showPage(page, select: true),
       onClosePage: (page) async {
@@ -1677,7 +1667,6 @@ class TabStrip extends StatefulWidget {
     this.onSelectAgent,
     this.onCloseAgent,
     this.onReconnectAgent,
-    this.onAgentWindow,
     this.appPages = const [],
     this.onSelectPage,
     this.onClosePage,
@@ -1738,7 +1727,6 @@ class TabStrip extends StatefulWidget {
 
   /// Connects the host of an agent's tab again.
   final void Function(OpenAgentTab tab)? onReconnectAgent;
-  final void Function(OpenAgentTab tab)? onAgentWindow;
 
   /// The app's own tabs on the strip, after all the others.
   final List<AppPage> appPages;
@@ -1854,9 +1842,6 @@ typedef ShellTab = ({
   bool database,
   bool settings,
 
-  /// Whether Open tabs lists it: a sub-agent's tab it does not.
-  bool listed,
-
   /// Its connection is gone and its chip offers Reconnect.
   bool lost,
 
@@ -1913,7 +1898,6 @@ List<ShellTab> shellTabs(SessionManager sessions) {
         terminal: tab.kind == TabKind.terminal,
         database: false,
         settings: false,
-        listed: true,
         lost: _lost(tab),
         hostId: tab.session.host.id,
         path: tab.kind == TabKind.file ? tab.path : null,
@@ -1961,7 +1945,6 @@ List<ShellTab> shellTabs(SessionManager sessions) {
         terminal: false,
         database: true,
         settings: false,
-        listed: true,
         lost: false,
         hostId: tab.db.direct ? null : tab.db.hostId,
         path: null,
@@ -1985,7 +1968,6 @@ List<ShellTab> shellTabs(SessionManager sessions) {
         terminal: false,
         database: false,
         settings: false,
-        listed: !tab.isSubAgent,
         lost: false,
         hostId: tab.hostId,
         path: null,
@@ -2006,7 +1988,6 @@ List<ShellTab> shellTabs(SessionManager sessions) {
         terminal: false,
         database: false,
         settings: page == AppPage.settings,
-        listed: true,
         lost: false,
         hostId: null,
         path: null,
@@ -3838,19 +3819,14 @@ class _TabStripState extends State<TabStrip> {
       final select = selects[id] = () => widget.onSelectAgent?.call(tab);
       final now = widget.agentOn?.call(tab);
       final lost = now?.lost ?? false;
-      // The state known is the agent's, not its sub-agent's.
-      final status = tab.isSubAgent ? null : now?.status;
+      final status = now?.status;
       void close() => widget.onCloseAgent?.call(tab);
       final reconnect = lost ? () => widget.onReconnectAgent?.call(tab) : null;
-      final window = widget.onAgentWindow;
       final menu = menus[id] = [
-        // A tab still waiting for its agent has none to show elsewhere.
-        // Nor a sub-agent: the window would open on its agent.
-        if (window != null && tab.agentTabId.isNotEmpty && !tab.isSubAgent)
-          ('Open in new window', () => window(tab)),
-        if (lost) ('Close view', close),
         ..._tagMenu(id, tab.title),
-        if (tab.agentTabId.isNotEmpty && !tab.isSubAgent) ..._moveMenu(id),
+        // A tab still waiting for its agent has none to show elsewhere.
+        if (tab.agentTabId.isNotEmpty) ..._moveMenu(id),
+        if (lost) ('Close view', close),
       ];
       chips[id] = _TabChip(
         key: _keys.putIfAbsent(id, GlobalKey.new),

@@ -615,6 +615,10 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     onNewTerminal: (host) => unawaited(_newLooseTerminal(window, host)),
     onOpenSession: (host, session) =>
         unawaited(_openLooseTerminal(window, host, session)),
+    // Only where the runner can open a second window.
+    onAgentWindow: _windowSet.multi
+        ? (host, focus) => unawaited(_openAgentInNewWindow(host, focus))
+        : null,
     onOpenFile: (host, path, {line, highlight}) => unawaited(
       _openSidebarFile(window, host, path, line: line, highlight: highlight),
     ),
@@ -1768,10 +1772,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       open(tab, _home.agentOn(host.id, asked.workspace, tab).name ?? 'Agent');
     } else if (mine.isNotEmpty) {
       if (sessions.activeAgent?.hostId != host.id) {
-        sessions.select(
-          null,
-          agent: mine.where((t) => !t.isSubAgent).lastOrNull ?? mine.last,
-        );
+        sessions.select(null, agent: mine.last);
       }
     } else {
       standIn = open('', 'New agent');
@@ -1804,16 +1805,11 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     );
   }
 
-  /// "Open in new window" in an agent tab's menu: a window like any other,
+  /// "Open in new window" on an agent with no tab: a window like any other,
   /// with that agent's tab in its card.
-  Future<void> _openAgentInNewWindow(OpenAgentTab tab) async {
+  Future<void> _openAgentInNewWindow(HostProfile host, AgentFocus focus) async {
     final window = await _windowSet.openNew();
-    if (window == null) return;
-    _openAgentTab(
-      window,
-      tab.host,
-      AgentFocus(workspace: tab.workspaceId, tab: tab.agentTabId),
-    );
+    if (window != null) _openAgentTab(window, host, focus);
   }
 
   /// A phone's agent screen, over the tabs.
@@ -2444,9 +2440,6 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
                       sessions: window.sessions,
                       agents: _home,
                       agentCard: (host) => _agentCard(window, host),
-                      onAgentWindow: _windowSet.multi
-                          ? (tab) => unawaited(_openAgentInNewWindow(tab))
-                          : null,
                       onCloseWindow: () => _windowSet.closeWindow(window),
                       onPlus: () => _plus(window),
                       groups: window.groups,

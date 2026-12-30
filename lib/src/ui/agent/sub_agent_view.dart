@@ -528,9 +528,10 @@ class _SubAgentViewState extends State<SubAgentView> {
   }
 }
 
-/// A sub-agent in a tab of its own: where it is under its agent, how it
-/// stands, and its conversation. A tab of the window's strip has no [onClose],
-/// its chip closing it: the board's one bar, with Stop while it can be.
+/// A sub-agent in its agent's place: where it is under its agent, how it
+/// stands, and its conversation. In a window's tab it has no [onClose], the
+/// agent's chip being the tab's: the board's one bar, with the way back to the
+/// agent and Stop while it can be.
 class SubAgentTabView extends StatelessWidget {
   const SubAgentTabView({
     super.key,
@@ -623,7 +624,22 @@ class SubAgentTabView extends StatelessWidget {
                           spacing: 6,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            crumb('sub-crumb-agent', agent, onAgent),
+                            // The way back to the agent, said as a button.
+                            TuiButton(
+                              key: const ValueKey('sub-crumb-agent'),
+                              label: agent,
+                              leading: Icon(
+                                Icons.arrow_back,
+                                size: TermulButtons.icon,
+                                color: p.text,
+                              ),
+                              variant: TuiButtonVariant.secondary,
+                              size: TuiButtonSize.small,
+                              compact: true,
+                              oneLine: true,
+                              logName: 'Agent back from sub-agent',
+                              onPressed: onAgent,
+                            ),
                             for (final (i, id) in chain.indexed) ...[
                               const TuiText('›', tone: TuiTextTone.dim),
                               crumb(

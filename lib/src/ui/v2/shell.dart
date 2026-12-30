@@ -134,6 +134,7 @@ class V2Shell extends StatefulWidget {
     this.onNewTab,
     this.onNewTerminal,
     this.onOpenSession,
+    this.onAgentWindow,
     this.fileActions,
     required this.child,
     this.controller,
@@ -169,6 +170,9 @@ class V2Shell extends StatefulWidget {
   final void Function(HostProfile host)? onNewTab;
   final void Function(HostProfile host)? onNewTerminal;
   final void Function(HostProfile host, String session)? onOpenSession;
+
+  /// An agent with no tab in a window of its own: see [HomeMode].
+  final void Function(HostProfile host, AgentFocus focus)? onAgentWindow;
 
   /// Opens a file of a host in a tab, from the sidebar's Files mode.
   final OpenSidebarFile onOpenFile;
@@ -1689,6 +1693,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         onNewTab: widget.onNewTab,
         onNewTerminal: widget.onNewTerminal,
         onOpenSession: widget.onOpenSession,
+        onAgentWindow: widget.onAgentWindow,
         noHosts: _noHosts(),
         onAddHost: _addHost,
         phone: phone,

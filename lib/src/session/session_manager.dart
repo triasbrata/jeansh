@@ -2370,10 +2370,11 @@ class DbTab {
   };
 }
 
-/// An agent of a host open in a tab of its own, or with a [chain] one of its
-/// sub-agents. It hangs off no session: the
-/// agent runs on the host, so closing the tab stops nothing. Not saved with
-/// the tabs, as the Agent window was never brought back after a restart.
+/// An agent of a host open in a tab of its own. Its view shows the agent's
+/// conversation, or with a [chain] one of its sub-agents, which has no tab of
+/// its own. It hangs off no session: the agent runs on the host, so closing
+/// the tab stops nothing. Not saved with the tabs, as the Agent window was
+/// never brought back after a restart.
 class OpenAgentTab {
   OpenAgentTab._(
     this.host,
@@ -2393,20 +2394,19 @@ class OpenAgentTab {
   /// The agent's id in the workspace, as the host keeps it.
   final String agentTabId;
 
-  /// The agent's name, as last known; a sub-agent's for a tab of one.
+  /// The agent's name, as last known.
   String title;
 
-  /// The sub-agents from the agent's own down to the one the tab shows; empty
-  /// for the agent's own tab.
+  /// The sub-agents from the agent's own down to the one the view shows; empty
+  /// while it shows the agent's conversation.
   List<String> chain;
 
-  bool get isSubAgent => chain.isNotEmpty;
+  bool get showsSubAgent => chain.isNotEmpty;
 
   String get hostId => host.id;
 
   /// What its order, tag and title are kept under.
-  String get stableKey =>
-      ['agent:$hostId/$workspaceId/$agentTabId', ?chain.lastOrNull].join('/');
+  String get stableKey => 'agent:$hostId/$workspaceId/$agentTabId';
 
   bool _arrived = false;
 
@@ -2419,8 +2419,8 @@ class OpenAgentTab {
   }
 }
 
-/// A host's sub-agent tabs, and the one the card shows: the one last picked,
-/// while the card is out of sight.
+/// A host's agent tabs whose view shows a sub-agent, and the one the card
+/// shows: the one last picked, while the card is out of sight.
 typedef AgentSubTabs = ({List<OpenAgentTab> open, OpenAgentTab? shown});
 
 /// A tab of the app's own, on no host and in every profile. After every other
@@ -2863,7 +2863,8 @@ class SessionManager extends ChangeNotifier {
 
   /// Opens the agent [agentTabId] of [host] in a tab, and shows it. One
   /// already open here just goes back to its tab, under the name given now.
-  /// With a [chain] the tab is its sub-agent's, beside the agent's own.
+  /// With a [chain] the tab's view shows that sub-agent, in place of the
+  /// conversation or of another sub-agent; with none, the conversation.
   OpenAgentTab openAgent(
     HostProfile host, {
     required String workspaceId,
@@ -2875,18 +2876,22 @@ class SessionManager extends ChangeNotifier {
     final of = isLocalHostId(host.id)
         ? host.copyWith(profileId: profileStore.activeId)
         : host;
-    bool ofAgent(OpenAgentTab tab) =>
-        tab.hostId == host.id &&
-        tab.workspaceId == workspaceId &&
-        tab.agentTabId == agentTabId;
     var tab = _agentTabs
-        .where((t) => ofAgent(t) && t.chain.lastOrNull == chain.lastOrNull)
+        .where(
+          (t) =>
+              t.hostId == host.id &&
+              t.workspaceId == workspaceId &&
+              t.agentTabId == agentTabId,
+        )
         .firstOrNull;
+    if (chain.isNotEmpty && chain.lastOrNull != tab?.chain.lastOrNull) {
+      appLog.add('tab: showed a sub-agent');
+    }
     if (tab == null) {
-      appLog.add('tab: opened ${chain.isEmpty ? 'agent' : 'sub-agent'} tab');
-      tab = OpenAgentTab._(of, workspaceId, agentTabId, title, chain);
-      final beside = chain.isEmpty ? -1 : _agentTabs.lastIndexWhere(ofAgent);
-      _agentTabs.insert(beside < 0 ? _agentTabs.length : beside + 1, tab);
+      appLog.add('tab: opened agent tab');
+      _agentTabs.add(
+        tab = OpenAgentTab._(of, workspaceId, agentTabId, title, chain),
+      );
     } else {
       tab
         ..host = of
@@ -2913,22 +2918,6 @@ class SessionManager extends ChangeNotifier {
     appLog.add('tab: closed agent tab');
     if (_activeAgent != tab) {
       notifyListeners();
-      return;
-    }
-    // A sub-agent's tab closes back to its agent's.
-    final parent = tab.isSubAgent
-        ? _agentTabs
-              .where(
-                (t) =>
-                    !t.isSubAgent &&
-                    t.hostId == tab.hostId &&
-                    t.workspaceId == tab.workspaceId &&
-                    t.agentTabId == tab.agentTabId,
-              )
-              .firstOrNull
-        : null;
-    if (parent != null) {
-      select(null, agent: parent);
     } else if (!_landOnRecent()) {
       select(null);
     }
