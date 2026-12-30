@@ -2,10 +2,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sshbox/src/ui/termul/tui_dialog.dart';
 import 'package:sshbox/src/ui/termul/tui_fill.dart';
 import 'package:sshbox/src/ui/termul/tui_on_colour.dart';
-import 'package:sshbox/src/ui/termul/tui_pick_card.dart';
 import 'package:sshbox/src/ui/tui.dart';
 
 /// What [paint] asks of a canvas: each call's name, and the paints it draws.

@@ -63,7 +63,8 @@ enum RunnerLog {
 /// Info.plist's FLTEnableWideGamut for this and macOS reads no key, so the
 /// engine's own getter is answered here: it is in no public header, and an
 /// engine that drops it never calls this and starts as before.
-/// integration_test's "the window is drawn in 32-bit sRGB" goes red then.
+/// tools/check_apple_srgb.sh goes red then, which CI's Mac runs: its screen is
+/// sRGB, so no window there would show the difference.
 final class SRGBProject: FlutterDartProject {
   @objc(enableWideGamut) func drawsWideGamut() -> Bool { false }
 
