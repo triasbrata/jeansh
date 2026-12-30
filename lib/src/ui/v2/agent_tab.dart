@@ -116,6 +116,12 @@ class AgentPanes extends ChangeNotifier {
   /// Shows or shuts the right panel, for the agent view's shortcut.
   VoidCallback? onToggle;
 
+  /// Whether the panel is a page over the views, as in a narrow window.
+  bool Function()? isPage;
+
+  /// Takes that page away.
+  VoidCallback? onLeave;
+
   bool _telling = false;
   bool _disposed = false;
 
@@ -137,6 +143,13 @@ class AgentPanes extends ChangeNotifier {
       _sources[hostId]?.agentPane(workspaceId, tabId);
 
   void toggle() => onToggle?.call();
+
+  bool get paged => isPage?.call() ?? false;
+
+  /// What a row opened lies under the page.
+  void leave() {
+    if (paged) onLeave?.call();
+  }
 
   /// After what is going on: a view comes and goes while the tree is built.
   void _changed() {

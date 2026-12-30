@@ -32,6 +32,7 @@ import '../termul/tui_button.dart';
 import '../termul/tui_look.dart';
 import '../termul/tui_menu.dart';
 import '../termul/tui_on_colour.dart';
+import '../termul/tui_side_panel.dart';
 import '../title_bar.dart';
 import '../toast.dart' show ToastLayer, showToast;
 import '../update_dialog.dart';
@@ -411,6 +412,9 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     _loadCollapsed();
     FocusManager.instance.addEarlyKeyEventHandler(_onEscape);
     _agents.onToggle = _right.toggle;
+    _agents.isPage = () => _right.paged;
+    _agents.onLeave = _right.close;
+    _right.addListener(_onPage);
     unawaited(_right.load());
     // Listening from the start, for an end nothing on screen showed.
     _transfers;
@@ -434,10 +438,28 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   void _offer() =>
       _right.offer(panelShowing(widget.sessions) != PanelOffer.none);
 
-  /// Tells Files and Git which tab they are beside; a phone's screens follow
-  /// none.
+  /// The panel showed as a page at the last look.
+  bool _paged = false;
+
+  /// The page covers the tab on screen: Files and Git go where that tab is.
+  void _onPage() {
+    if (_right.paged == _paged) return;
+    setState(() => _paged = _right.paged);
+    if (_paged) {
+      _followTab();
+      _followProject();
+    }
+    _tellPanel();
+    // The sidebar's connection is its own, and may not be up yet.
+    if (_paged && !widget.home.connected) {
+      unawaited(widget.home.ensureConnected(context));
+    }
+  }
+
+  /// Tells Files and Git which tab they are beside, or over; a phone's screens
+  /// follow none.
   void _tellPanel() {
-    final tab = _beside
+    final tab = _beside || _right.paged
         ? shellTabs(widget.sessions).where((tab) => tab.active).firstOrNull
         : null;
     final host = tab?.hostId;
@@ -644,6 +666,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   void _back(bool popped, Object? _) {
     if (popped) return;
     if (_over) return _closeOver();
+    if (_right.paged) return _right.close();
     // A page in an open drawer took this back: the drawer stays, and the tab.
     if (_drawerOpen(context)) return;
     // A mode screen a terminal opened goes back to it.
@@ -883,6 +906,8 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     String projectId,
     String? file,
   ) async {
+    // Read before the pick, which may take the page away.
+    final paged = _right.paged;
     final home = widget.home;
     await home.pickHost(context, hostId);
     if (!mounted || home.host?.id != hostId) return false;
@@ -890,7 +915,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
       ..pickWorkspace(workspaceId)
       ..openProject(projectId);
     // Git says for itself what it cannot read.
-    _show(SidebarMode.git);
+    paged ? _right.select(RightPanelTab.git) : _show(SidebarMode.git);
     final project = home.project;
     if (project?.id != projectId) return false;
     if (file != null && home.connected) {
@@ -1342,7 +1367,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                   ),
                   child: ClipRRect(
                     borderRadius: radius,
-                    child: _panel(context, beside),
+                    child: _underPage(beside, _panel(context, beside)),
                   ),
                 ),
               ),
@@ -1380,6 +1405,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
             // Hosts is where back leaves the app, as ever.
             canPop:
                 !_over &&
+                !_paged &&
                 (beside ||
                     (_tabsShown ? _activeTab().isEmpty : _from == null) ||
                     _drawerOpen(context)),
@@ -1502,10 +1528,10 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                       onMachine: beside && !_atHome,
                       openMachine: beside ? _openMachine : null,
                       besidePages: beside ? _besidePages : null,
-                      panelButton: beside
+                      panelButton: beside || isDesktop
                           ? RightPanelButton(controller: _right)
                           : null,
-                      agentPanes: beside ? _agents : null,
+                      agentPanes: beside || isDesktop ? _agents : null,
                       sidebarButton: _hasSidebar
                           ? Builder(builder: _toggle)
                           : null,
@@ -1718,34 +1744,74 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     return AgentUsedSection(pane: agent, shut: _agents.shut, touch: _tablet);
   }
 
-  /// The right panel beside the pages: [FilesModeBody] and [GitModeBody], the
-  /// sidebar's own, on its host, workspace and project.
+  /// The right panel beside the pages.
   Widget _besidePages(Widget pages) => RightPanelFrame(
     controller: _right,
     pages: pages,
-    panel: (context) => ListenableBuilder(
-      listenable: Listenable.merge([widget.sessions, _agents]),
-      builder: (context, _) {
-        final tab = widget.sessions.activeAgent;
-        final agent = tab == null
+    panel: (context) => _panelContent(),
+  );
+
+  /// [child], and in a desktop window too narrow for the sidebar the panel as a
+  /// page over it. Always the one frame, so that a resize builds nothing anew.
+  Widget _underPage(bool beside, Widget child) => LayoutBuilder(
+    builder: (context, box) {
+      final narrow = !beside && isDesktop;
+      if (narrow) _right.room(box.maxWidth, page: true);
+      return ListenableBuilder(
+        listenable: _right,
+        child: child,
+        builder: (context, child) => TuiSidePanelFrame(
+          width: box.maxWidth,
+          over: true,
+          full: true,
+          onDismiss: _right.close,
+          onResize: _right.resize,
+          onResizeEnd: () {},
+          panel: narrow && _right.shown
+              ? ListenableBuilder(
+                  listenable: widget.sessions,
+                  builder: (context, _) => RightPanelPage(
+                    title:
+                        shellTabs(widget.sessions)
+                            .where((tab) => tab.active)
+                            .firstOrNull
+                            ?.label ??
+                        '',
+                    onBack: _right.close,
+                    panel: _panelContent(),
+                  ),
+                )
+              : null,
+          child: child!,
+        ),
+      );
+    },
+  );
+
+  /// The panel's tabs and what they hold: [FilesModeBody] and [GitModeBody],
+  /// the sidebar's own, on its host, workspace and project, and the agent's.
+  Widget _panelContent() => ListenableBuilder(
+    listenable: Listenable.merge([widget.sessions, _agents]),
+    builder: (context, _) {
+      final tab = widget.sessions.activeAgent;
+      final agent = tab == null
+          ? null
+          : _agents.pane(tab.hostId, tab.workspaceId, tab.agentTabId);
+      return RightPanel(
+        tab: _right.tabFor(agent: agent != null),
+        onTab: _right.select,
+        files: _bodies[SidebarMode.files]!.build(context),
+        git: _bodies[SidebarMode.git]!.build(context),
+        agent: agent == null
             ? null
-            : _agents.pane(tab.hostId, tab.workspaceId, tab.agentTabId);
-        return RightPanel(
-          tab: _right.tabFor(agent: agent != null),
-          onTab: _right.select,
-          files: _bodies[SidebarMode.files]!.build(context),
-          git: _bodies[SidebarMode.git]!.build(context),
-          agent: agent == null
-              ? null
-              : AgentTabBody(
-                  key: ValueKey('${tab!.hostId}/${tab.agentTabId}'),
-                  pane: agent,
-                  shut: _agents.shut,
-                  touch: _tablet,
-                ),
-        );
-      },
-    ),
+            : AgentTabBody(
+                key: ValueKey('${tab!.hostId}/${tab.agentTabId}'),
+                pane: agent,
+                shut: _agents.shut,
+                touch: _tablet,
+              ),
+      );
+    },
   );
 
   /// The band beside the Mac's window buttons: it moves the window.

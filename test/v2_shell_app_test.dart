@@ -32,6 +32,7 @@ import 'package:sshbox/src/ui/agent/agent_import.dart';
 import 'package:sshbox/src/ui/agent/agent_launcher.dart';
 import 'package:sshbox/src/ui/agent/agent_palette.dart';
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
+import 'package:sshbox/src/ui/agent/agent_details.dart';
 import 'package:sshbox/src/ui/agent/sub_agent_view.dart';
 import 'package:sshbox/src/ui/agent_window.dart';
 import 'package:sshbox/src/ui/file_editor_page.dart';
@@ -42,10 +43,12 @@ import 'package:sshbox/src/ui/v2/git_body.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
+import 'package:sshbox/src/ui/title_bar.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/agent_tab.dart';
 import 'package:sshbox/src/ui/v2/right_panel.dart';
 import 'package:sshbox/src/ui/v2/files_body.dart';
+import 'package:sshbox/src/ui/v2/files_mode.dart';
 import 'package:sshbox/src/ui/v2/home_mode.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
 import 'package:sshbox/src/ui/v2/machine_picker.dart';
@@ -2945,6 +2948,190 @@ void main() {
         next.dispose();
       },
     );
+  });
+
+  group('the panel as a page in a narrow window (#1263)', () {
+    final linux = TargetPlatformVariant.only(TargetPlatform.linux);
+    final page = find.byKey(RightPanelPage.pageKey);
+    Finder onPage(Finder f) => find.descendant(of: page, matching: f);
+    Finder pageTab(String label) => onPage(
+      find.byWidgetPredicate((w) => w is TuiButton && w.label == label),
+    );
+    bool picked(WidgetTester tester, String label) =>
+        tester.widget<TuiButton>(pageTab(label)).selected ?? false;
+    final back = onPage(
+      find.byWidgetPredicate((w) => w is TermulTextAction && w.label == 'Back'),
+    );
+    Future<void> tap(WidgetTester tester, Finder finder) async {
+      await tester.tap(finder);
+      await _settle(tester);
+    }
+
+    Future<void> resize(WidgetTester tester, double width) async {
+      tester.view.physicalSize = Size(width, 800);
+      await _settle(tester);
+    }
+
+    /// The agent `one` on screen, which read a file and has a sub-agent, in a
+    /// window then made narrow.
+    Future<_AgentFilesShell> narrow(WidgetTester tester) async {
+      final shell = _AgentFilesShell();
+      await _startAgents(tester, as: shell);
+      await _openRow(tester, 'one');
+      var seq = 0;
+      void ev(Map<String, dynamic> e) => shell.attached.single.add(
+        utf8.encode('${jsonEncode({'seq': seq++, 'ev': e})}\n'),
+      );
+      ev({'relay': 'attached'});
+      ev({'relay': 'live'});
+      ev({
+        'type': 'assistant',
+        'message': {
+          'content': [
+            {
+              'type': 'tool_use',
+              'id': 'r1',
+              'name': 'Read',
+              'input': {'file_path': '/home/me/notes.txt'},
+            },
+            {
+              'type': 'tool_use',
+              'id': 'a1',
+              'name': 'Agent',
+              'input': {'subagent_type': 'Explore', 'prompt': 'look'},
+            },
+          ],
+        },
+      });
+      ev({
+        'type': 'user',
+        'message': {
+          'content': [
+            {'type': 'tool_result', 'tool_use_id': 'r1', 'content': 'ok'},
+          ],
+        },
+      });
+      await _settle(tester);
+      await resize(tester, 650);
+      return shell;
+    }
+
+    testWidgets('has the panel’s tabs and lists, sub-agents in Agent alone', (
+      tester,
+    ) async {
+      await narrow(tester);
+      expect(page, findsNothing);
+      expect(find.byKey(const ValueKey('agent-files-button')), findsNothing);
+      await tap(tester, _button(RightPanelButton.open));
+
+      for (final tab in ['Files', 'Git', 'Agent']) {
+        expect(pageTab(tab), findsOneWidget, reason: tab);
+      }
+      expect(picked(tester, 'Files'), isTrue);
+      expect(onPage(find.text('Used by this agent (1)')), findsOneWidget);
+      // The project's tree is under them.
+      expect(onPage(find.byType(FilesMode)), findsOneWidget);
+      expect(onPage(find.textContaining('Sub-agents')), findsNothing);
+      // The header takes the tab's name, not a section's.
+      expect(onPage(find.widgetWithText(TuiAppBar, 'one')), findsOneWidget);
+
+      await tap(tester, pageTab('Git'));
+      expect(onPage(find.textContaining('Sub-agents')), findsNothing);
+      await tap(tester, pageTab('Agent'));
+      expect(onPage(find.text('Sub-agents (1)')), findsOneWidget);
+      expect(onPage(find.textContaining('Changed files')), findsOneWidget);
+    }, variant: linux);
+
+    testWidgets('keeps the tab, as a page and as a panel, whichever way the '
+        'window is made', (tester) async {
+      await narrow(tester);
+      await tap(tester, _button(RightPanelButton.open));
+      await tap(tester, pageTab('Git'));
+      await tap(tester, back);
+      expect(page, findsNothing);
+      await tap(tester, _button(RightPanelButton.open));
+      expect(picked(tester, 'Git'), isTrue);
+
+      // Wide with the page open: the panel, on the same tab.
+      await resize(tester, 1400);
+      expect(page, findsNothing);
+      expect(find.byKey(RightPanel.panelKey), findsOneWidget);
+      expect(
+        tester.widget<RightPanel>(find.byType(RightPanel)).tab,
+        RightPanelTab.git,
+      );
+      // And the other way round.
+      await resize(tester, 650);
+      expect(picked(tester, 'Git'), isTrue);
+
+      // Beside the sidebar with no room beside the page: over it.
+      await resize(tester, 1000);
+      expect(page, findsNothing);
+      expect(find.byKey(RightPanel.panelKey), findsOneWidget);
+    }, variant: linux);
+
+    testWidgets('Esc and Back go back to the conversation, which was kept', (
+      tester,
+    ) async {
+      await narrow(tester);
+      final view = tester.state(find.byType(AgentWorkspaceView));
+      await tap(tester, _button(RightPanelButton.open));
+      // Covered, it is neither read out nor on screen.
+      expect(
+        TickerMode.valuesOf(tester.element(find.byType(AgentWorkspaceView)))
+            .enabled,
+        isFalse,
+      );
+      await _escape(tester);
+      expect(page, findsNothing);
+      expect(tester.state(find.byType(AgentWorkspaceView)), same(view));
+
+      await tap(tester, _button(RightPanelButton.open));
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(page, findsNothing);
+      expect(_sessions(tester).activeAgent?.agentTabId, 'one');
+    }, variant: linux);
+
+    testWidgets('a sub-agent opened from it comes back to it', (tester) async {
+      await narrow(tester);
+      await tap(tester, _button(RightPanelButton.open));
+      await tap(tester, pageTab('Agent'));
+      await tap(tester, onPage(find.byKey(const ValueKey('sub-a1'))));
+      expect(find.byType(SubAgentScreen), findsOneWidget);
+      expect(_sessions(tester).activeAgent!.showsSubAgent, isFalse);
+
+      await tap(tester, find.byTooltip('Back'));
+      expect(find.byType(SubAgentScreen), findsNothing);
+      expect(picked(tester, 'Agent'), isTrue);
+    }, variant: linux);
+
+    testWidgets('a file opened from it takes its place', (tester) async {
+      await narrow(tester);
+      await tap(tester, _button(RightPanelButton.open));
+      await tap(
+        tester,
+        onPage(find.byKey(const ValueKey('used-/home/me/notes.txt'))),
+      );
+      expect(_sessions(tester).activeKind, TabKind.file);
+      expect(page, findsNothing);
+      // A file's tab: the same page, with no agent in it.
+      await tap(tester, _button(RightPanelButton.open));
+      expect(pageTab('Files'), findsOneWidget);
+      expect(pageTab('Git'), findsOneWidget);
+      expect(pageTab('Agent'), findsNothing);
+    }, variant: linux);
+
+    testWidgets('its header keeps clear of a Mac’s window buttons', (
+      tester,
+    ) async {
+      addTearDown(() => titleBar.value = (inset: 0, height: 0));
+      await narrow(tester);
+      titleBar.value = (inset: 78, height: 28);
+      await _settle(tester);
+      await tap(tester, _button(RightPanelButton.open));
+      expect(tester.getRect(back).top, greaterThanOrEqualTo(28));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   });
 
   group('the launcher in the main window', () {
