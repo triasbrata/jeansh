@@ -3504,6 +3504,18 @@ void main() {
       expect(_k('peer-bring-why'), findsNothing);
       expect(find.text('Not in Wren'), findsNothing);
       expect(adopts(h), isEmpty);
+      await press(tester, _k('peer-back'));
+      // Nor one an agent's relay holds, listed in no workspace.
+      h.host.importGroups = [
+        {
+          'cwd': '/srv/svc',
+          'sessions': [row()],
+        },
+      ];
+      h.host.states['other/tab'] = 'sleeping';
+      h.host.agentSessions['other/tab'] = id;
+      await view(tester);
+      expect(_k('peer-bring'), findsNothing);
       await _end(tester);
     });
 
