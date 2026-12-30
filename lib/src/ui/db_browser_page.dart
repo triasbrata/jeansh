@@ -20,6 +20,7 @@ import 'db_editor_page.dart' show DbBadge;
 import 'db_safety_dialogs.dart';
 import 'db_safety_ui.dart';
 import 'terminal_page.dart' show ConnectionError, openUrl;
+import 'toast.dart';
 import 'tui.dart';
 
 /// A database tab's page, asked before its tab closes whether the changes not
@@ -171,6 +172,10 @@ class DbBrowserPageState extends State<DbBrowserPage>
   /// lets its session go.
   var _attempt = 0;
 
+  /// Done when the connect under way is given up, by another or by closing
+  /// the page: its question for a password goes then.
+  var _letGo = Completer<void>();
+
   /// The whole side list as last read, or null while it is read. The filter
   /// narrows it here, without asking the database again; only Refresh and
   /// Reconnect read it anew.
@@ -279,6 +284,7 @@ class DbBrowserPageState extends State<DbBrowserPage>
   @override
   void dispose() {
     _attempt++;
+    _letGo.complete();
     widget.show?.removeListener(_showAsked);
     _gate.removeListener(_syncReadOnly);
     _gate.dispose();
@@ -293,6 +299,8 @@ class DbBrowserPageState extends State<DbBrowserPage>
   Future<void> _connect({bool ask = true}) async {
     if (!await mayDrop()) return;
     final attempt = ++_attempt;
+    _letGo.complete();
+    final gone = (_letGo = Completer<void>()).future;
     final old = _session;
     setState(() {
       _session = null;
@@ -313,7 +321,7 @@ class DbBrowserPageState extends State<DbBrowserPage>
         },
         askSecret: ask
             ? (question) async =>
-                  mounted ? promptSecret(context, question) : null
+                  mounted ? promptSecret(context, question, gone: gone) : null
             : null,
       );
       if (!mounted || attempt != _attempt) {
@@ -321,6 +329,16 @@ class DbBrowserPageState extends State<DbBrowserPage>
         return;
       }
       setState(() => _session = session);
+      final unsaved = await keepSecrets(session);
+      if (!mounted || attempt != _attempt) return;
+      if (unsaved != null) {
+        showToast(
+          context,
+          unsaved,
+          type: TuiToastType.warning,
+          duration: const Duration(seconds: 5),
+        );
+      }
       unawaited(const DbLastUsed().stamp(widget.db.id));
       _syncReadOnly();
       _showAsked();

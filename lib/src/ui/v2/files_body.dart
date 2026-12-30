@@ -98,6 +98,24 @@ class FilesModeBody extends SidebarModeBody {
       final host = noHosts() ? null : store.host;
       final workspace = store.workspace;
       final waiting = _shown.connecting(context, host);
+      final touch = ShellScope.phone(context);
+      // Stopped for a password nobody was asked for, with no terminal up to
+      // read through: said, with the button that asks.
+      final needs = store.needsSecret;
+      if (host != null &&
+          needs != null &&
+          !waiting &&
+          followedShell(sessions, host) == null) {
+        return Column(
+          key: bodyKey,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 8),
+            HostHeader(store: store, quiet: true, touch: touch),
+            NeedsSecretNote(store: store, needs: needs, touch: touch),
+          ],
+        );
+      }
       // With no project, and so with no workspace either, Files is on the
       // open terminal's folder.
       final shell = waiting ? null : _shellFor(host);
@@ -115,7 +133,6 @@ class FilesModeBody extends SidebarModeBody {
       if (host != null && shell == null && !down) {
         _files['follow/${host.id}']?.connected = false;
       }
-      final touch = ShellScope.phone(context);
       return Column(
         key: bodyKey,
         crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -4,22 +4,28 @@
 /// used for that connect, and saved only once it has worked.
 library;
 
+import 'dart:convert';
+
 import '../data/secret_store.dart';
 import '../db/db_session.dart' show DbConnection;
 import '../models/host_profile.dart';
 import '../sync/moved_gate.dart';
+import '../telemetry/app_log.dart';
 import 'terminal_session.dart';
 
 enum SecretKind {
-  password('Enter password'),
-  privateKey('Add key'),
-  passphrase('Enter passphrase'),
-  databasePassword('Enter password');
+  password('Enter password', 'Needs its password.'),
+  privateKey('Add key', 'Needs its key.'),
+  passphrase('Enter passphrase', 'Needs its passphrase.'),
+  databasePassword('Enter password', 'Needs its password.');
 
-  const SecretKind(this.action);
+  const SecretKind(this.action, this.needs);
 
   /// The button that asks for it.
   final String action;
+
+  /// What is said of a connect that stopped for it.
+  final String needs;
 }
 
 /// A connect to [host] stopped for a secret: [kind] is not saved, or with no
@@ -54,6 +60,7 @@ class SecretAsk {
     this.chain = const [],
     this.wrong = false,
     this.pem = '',
+    this.through = '',
   });
 
   final SecretKind kind;
@@ -69,6 +76,9 @@ class SecretAsk {
 
   /// The saved key a [SecretKind.passphrase] must open.
   final String pem;
+
+  /// The machine [db] is reached through, empty for one reached directly.
+  final String through;
 }
 
 /// What was typed. [value] is the password, the key or the passphrase as
@@ -93,6 +103,9 @@ class TypedSecrets implements SecretStore, SecretPresence {
   final SecretStore _saved;
   final _typed = <String, String?>{};
   final _keep = <String>{};
+
+  /// Where each machine's typed secret was asked to go, by its id.
+  final _places = <String, String>{};
 
   /// Set when the server asked for a password as well as being given one, so
   /// the typed one cannot be known to be right: it is not saved.
@@ -127,6 +140,8 @@ class TypedSecrets implements SecretStore, SecretPresence {
             ? SecretKind.privateKey
             : null);
     if (kind == null) return null;
+    // A refused one is not tried again, by Try again or a wake.
+    if (stopped.kind == null) _forget(id);
     return SecretAsk(
       kind,
       host: stopped.host,
@@ -141,15 +156,26 @@ class TypedSecrets implements SecretStore, SecretPresence {
 
   /// What to ask after [db]'s server refused the sign-in, or null when its
   /// saved password was the one refused.
-  Future<SecretAsk?> databaseQuestion(DbConnection db) async {
+  Future<SecretAsk?> databaseQuestion(
+    DbConnection db, {
+    String through = '',
+  }) async {
     final key = DbConnection.passwordKey(db.id);
     final wrong = _typed.containsKey(key);
     if (!wrong && (await _saved.read(key) ?? '').isNotEmpty) return null;
-    return SecretAsk(SecretKind.databasePassword, db: db, wrong: wrong);
+    return SecretAsk(
+      SecretKind.databasePassword,
+      db: db,
+      wrong: wrong,
+      through: through,
+    );
   }
 
-  void put(SecretAsk ask, SecretAnswer answer) {
+  /// Takes [answer] to [ask]. [place] is where it was asked to go, for a
+  /// machine: see [dropMoved].
+  void put(SecretAsk ask, SecretAnswer answer, {String place = ''}) {
     final id = ask.host?.id ?? ask.db!.id;
+    if (ask.host != null && place.isNotEmpty) _places[id] = place;
     final values = switch (ask.kind) {
       SecretKind.password => {SecretKeys.password(id): answer.value},
       SecretKind.privateKey => {
@@ -168,13 +194,66 @@ class TypedSecrets implements SecretStore, SecretPresence {
     if (ask.kind == SecretKind.password) passwordDoubted = false;
   }
 
-  /// Keeps what was typed, once the connect it was typed for has worked.
-  Future<void> save() async {
-    for (final key in _keep) {
-      if (passwordDoubted && key.startsWith(SecretKeys.password(''))) continue;
-      await _saved.write(key, _typed[key]);
+  void _forget(String id) {
+    for (final key in [
+      SecretKeys.password(id),
+      SecretKeys.privateKey(id),
+      SecretKeys.passphrase(id),
+    ]) {
+      _typed.remove(key);
+      _keep.remove(key);
+    }
+    _places.remove(id);
+  }
+
+  /// Takes back what was typed for a machine that is no longer where it was
+  /// asked about: it was edited, so it is asked about again.
+  Future<void> dropMoved(Future<String> Function(String hostId) placeNow) async {
+    for (final id in _places.keys.toList()) {
+      if (await placeNow(id) != _places[id]) _forget(id);
     }
   }
+
+  /// Keeps what was typed, once the connect it was typed for has worked. A
+  /// store that cannot write costs the connection nothing: null, or the
+  /// sentence to say.
+  Future<String?> save() async {
+    final failed = <String>{};
+    for (final key in _keep.toList()) {
+      if (passwordDoubted && key.startsWith(SecretKeys.password(''))) continue;
+      try {
+        await _saved.write(key, _typed[key]);
+      } catch (error) {
+        // The type alone: a store's message can quote what it was given.
+        appLog.warn('connect: secret not saved ${error.runtimeType}');
+        failed.add(
+          key.startsWith(SecretKeys.privateKey(''))
+              ? 'key'
+              : key.startsWith(SecretKeys.passphrase(''))
+              ? 'passphrase'
+              : 'password',
+        );
+      }
+    }
+    if (failed.isEmpty) return null;
+    return 'Connected, but the ${failed.join(' and ')} could not be saved on '
+        'this device.';
+  }
+}
+
+/// Where [id] among [hosts] is, and each jump host on the way to it: what a
+/// question about it named.
+String placeOfChain(String id, List<HostProfile> hosts) {
+  final places = <Object>[];
+  final seen = <String>{};
+  var next = id;
+  while (next.isNotEmpty && seen.add(next)) {
+    final host = hosts.where((h) => h.id == next).firstOrNull;
+    if (host == null) break;
+    places.add(placeOfHost(host));
+    next = host.jumpHostId;
+  }
+  return jsonEncode(places);
 }
 
 /// [ask]s [question], after settings sync's own where it moved the item: a
@@ -194,26 +273,32 @@ Future<SecretAnswer?> askForSecret(
 }
 
 /// Runs [connect], which reads [secrets], asking through [ask] for what it
-/// lacks until it is through, then saves what was typed. With no [ask], for a
-/// connect nobody opened, it fails as it is.
+/// lacks until it is through. With no [ask], for a connect nobody opened, it
+/// fails as it is. Nothing is saved here: the caller does that with
+/// [TypedSecrets.save], and not at all for a connect that was given up.
+///
+/// [placeNow] says where a machine is now (see [placeOfChain]): what was
+/// typed for one that moved since it was asked about is not sent.
 Future<T> connectAsking<T>(
   TypedSecrets secrets,
   AskSecret? ask,
-  Future<T> Function() connect,
-) async {
+  Future<T> Function() connect, {
+  required Future<String> Function(String hostId) placeNow,
+}) async {
   while (true) {
+    await secrets.dropMoved(placeNow);
     try {
-      final result = await connect();
-      await secrets.save();
-      return result;
+      return await connect();
     } on SecretException catch (stopped) {
       final question = ask == null ? null : await secrets.question(stopped);
       if (question == null) rethrow;
+      // As asked: taken before the question is up, which can be a while.
+      final place = await placeNow(question.host!.id);
       final answer = await askForSecret(secrets, question, ask!);
       if (answer == null) {
         throw const SshSessionException('Connection cancelled.');
       }
-      secrets.put(question, answer);
+      secrets.put(question, answer, place: place);
     }
   }
 }

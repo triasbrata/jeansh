@@ -11,6 +11,7 @@ import '../../app_name.dart';
 import '../../models/host_profile.dart';
 import '../../platform.dart';
 import '../../session/local_transport.dart' show localHostId;
+import '../../session/secret_ask.dart';
 import '../../session/session_manager.dart';
 import '../right_click.dart';
 import '../tabs_shell.dart';
@@ -1558,6 +1559,29 @@ class SidebarEmpty extends StatelessWidget {
       ),
     );
   }
+}
+
+/// What a mode says of a host whose connect stopped for a secret that is not
+/// saved, with the button that asks for it.
+class NeedsSecretNote extends StatelessWidget {
+  const NeedsSecretNote({
+    super.key,
+    required this.store,
+    required this.needs,
+    this.touch = false,
+  });
+
+  final HomeStore store;
+  final SecretKind needs;
+  final bool touch;
+
+  @override
+  Widget build(BuildContext context) => SidebarEmpty(
+    touch: touch,
+    detail: needs.needs,
+    action: needs.action,
+    onPressed: () => unawaited(store.ensureConnected(context)),
+  );
 }
 
 /// An open shell in the sidebar, the folder it is in under it.

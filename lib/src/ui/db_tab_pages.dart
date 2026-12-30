@@ -49,11 +49,24 @@ Future<void> connectShared(
           context.mounted && await confirmHostKey(context, check),
       onSignIn: onSignIn,
       askSecret: ask
-          ? (question) async =>
-                context.mounted ? promptSecret(context, question) : null
+          ? (question) async => context.mounted
+                ? promptSecret(context, question, gone: links.letGo(db.id))
+                : null
           : null,
     ),
   );
+  if (links.of(db.id).session case final session?) {
+    // Taken: what was typed to open it is saved now.
+    final unsaved = await keepSecrets(session);
+    if (unsaved != null && context.mounted) {
+      showToast(
+        context,
+        unsaved,
+        type: TuiToastType.warning,
+        duration: const Duration(seconds: 5),
+      );
+    }
+  }
   if (links.of(db.id).state == DbLinkState.on) {
     unawaited(const DbLastUsed().stamp(db.id));
   }

@@ -234,20 +234,75 @@ Future<bool> confirmHostKey(BuildContext context, HostKeyCheck check) async {
   return trusted ?? false;
 }
 
+/// The last question for a secret asked in each window: the next waits for
+/// it.
+final _asked = Expando<Future<void>>();
+
+/// Waits until no other question for a secret is up in [context]'s window,
+/// and takes the turn: what ends it, or null where [gone] came first.
+Future<VoidCallback?> _turn(BuildContext context, Future<void>? gone) async {
+  final window = Navigator.of(context, rootNavigator: true);
+  final before = _asked[window] ?? Future<void>.value();
+  final mine = Completer<void>();
+  _asked[window] = before.then((_) => mine.future);
+  var dropped = false;
+  await Future.any([before, ?gone?.then((_) => dropped = true)]);
+  if (!dropped) return mine.complete;
+  mine.complete();
+  return null;
+}
+
 /// Asks for a password or a key that is not saved in a sheet of its own: what
-/// a database's tab asks through. Null on Cancel.
-Future<SecretAnswer?> promptSecret(BuildContext context, SecretAsk ask) async {
+/// a database's tab asks through. Null on Cancel, and when [gone] takes the
+/// question away, as a database disconnected or closed does.
+Future<SecretAnswer?> promptSecret(
+  BuildContext context,
+  SecretAsk ask, {
+  Future<void>? gone,
+}) async {
   if (!context.mounted) return null;
-  return _present<SecretAnswer>(
-    context,
-    Builder(
-      builder: (context) => SingleChildScrollView(
-        child: SecretPrompt(
-          ask: ask,
-          onAnswer: (answer) => Navigator.of(context).pop(answer),
-        ),
-      ),
-    ),
+  final done = await _turn(context, gone);
+  if (done == null) return null;
+  try {
+    if (!context.mounted) return null;
+    return await _present<SecretAnswer>(
+      context,
+      _SecretSheet(ask: ask, gone: gone),
+    );
+  } finally {
+    done();
+  }
+}
+
+/// [promptSecret]'s question, which leaves the screen by itself.
+class _SecretSheet extends StatefulWidget {
+  const _SecretSheet({required this.ask, this.gone});
+
+  final SecretAsk ask;
+  final Future<void>? gone;
+
+  @override
+  State<_SecretSheet> createState() => _SecretSheetState();
+}
+
+class _SecretSheetState extends State<_SecretSheet> {
+  @override
+  void initState() {
+    super.initState();
+    unawaited(widget.gone?.then((_) => _leave()));
+  }
+
+  void _leave() {
+    if (!mounted) return;
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isActive) return;
+    Navigator.of(context).removeRoute(route);
+  }
+
+  @override
+  Widget build(BuildContext context) => SecretPrompt(
+    ask: widget.ask,
+    onAnswer: (answer) => Navigator.of(context).pop(answer),
   );
 }
 
@@ -405,6 +460,13 @@ class _ConnectSheetState extends State<_ConnectSheet> {
   SecretAsk? _secret;
   Completer<SecretAnswer?>? _typed;
 
+  /// What has been typed, kept from one try to the next while this sheet is
+  /// up: Try again and a wake ask nothing twice.
+  late final _secrets = TypedSecrets(widget.secrets);
+
+  /// Done when this sheet is gone, and with it a question waiting its turn.
+  final _closed = Completer<void>();
+
   /// Wake-on-LAN: whether this device is on a local network (asked once, for
   /// a host that can be woken), whether a wake is under way and how many
   /// connects it has tried, and a Cancel pressed.
@@ -477,6 +539,7 @@ class _ConnectSheetState extends State<_ConnectSheet> {
     _answer?.complete(false);
     _picked?.complete(null);
     _typed?.complete(null);
+    _closed.complete();
     super.dispose();
   }
 
@@ -487,6 +550,7 @@ class _ConnectSheetState extends State<_ConnectSheet> {
     await _session.reconnect(
       secrets: widget.secrets,
       askSecret: widget.ask ? _askSecret : null,
+      typed: _secrets,
       confirmHostKey: _ask,
       pickTmux: _pick,
     );
@@ -552,6 +616,7 @@ class _ConnectSheetState extends State<_ConnectSheet> {
       await _session.reconnect(
         secrets: widget.secrets,
         askSecret: widget.ask ? _askSecret : null,
+        typed: _secrets,
         confirmHostKey: _ask,
         pickTmux: _pick,
       );
@@ -579,11 +644,18 @@ class _ConnectSheetState extends State<_ConnectSheet> {
     return answer.future;
   }
 
-  Future<SecretAnswer?> _askSecret(SecretAsk ask) {
-    if (!mounted) return Future.value();
-    final typed = _typed = Completer<SecretAnswer?>();
-    setState(() => _secret = ask);
-    return typed.future;
+  Future<SecretAnswer?> _askSecret(SecretAsk ask) async {
+    if (!mounted) return null;
+    final done = await _turn(context, _closed.future);
+    if (done == null) return null;
+    try {
+      if (!mounted) return null;
+      final typed = _typed = Completer<SecretAnswer?>();
+      setState(() => _secret = ask);
+      return await typed.future;
+    } finally {
+      done();
+    }
   }
 
   /// Connect carries on with it; Cancel closes the sheet, which gives the
@@ -706,9 +778,7 @@ class _ConnectSheetState extends State<_ConnectSheet> {
     }
 
     if (_secret case final ask?) {
-      return SingleChildScrollView(
-        child: SecretPrompt(key: ObjectKey(ask), ask: ask, onAnswer: _type),
-      );
+      return SecretPrompt(key: ObjectKey(ask), ask: ask, onAnswer: _type);
     }
 
     // The question is the whole of what shows: it has a title of its own.

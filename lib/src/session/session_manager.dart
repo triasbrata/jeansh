@@ -1143,9 +1143,12 @@ class LiveSession extends ChangeNotifier {
   ///
   /// [askSecret] asks for a password or a key that is not saved. Left out,
   /// for a connect nobody opened, [needsSecret] says which was lacking.
+  /// [typed], over [secrets], holds what was typed from one try to the next:
+  /// the connect sheet's, which lasts as long as it does.
   Future<void> connect({
     required SecretStore secrets,
     AskSecret? askSecret,
+    TypedSecrets? typed,
     Future<bool> Function(HostKeyCheck check)? confirmHostKey,
     Future<String?> Function(List<TmuxSessionInfo> found)? pickTmux,
     (int columns, int rows)? size,
@@ -1260,8 +1263,14 @@ class LiveSession extends ChangeNotifier {
 
       // What the shell is opened at, to be put right once it is up.
       var opened = _size;
-      // What is typed for this connect, kept for a second shell of it.
-      final typed = TypedSecrets(secrets);
+      // What is typed for this connect, kept for a second shell of it, and
+      // saved only once the connect has worked.
+      final entered = typed ?? TypedSecrets(secrets);
+      Future<String> placeNow(String hostId) async => placeOfChain(hostId, [
+        for (final saved in await HostRepository(secrets).load())
+          if (saved.id != host.id) saved,
+        host,
+      ]);
       // A question left unanswered keeps the tab saying what it needs.
       final AskSecret? ask = askSecret == null
           ? null
@@ -1272,11 +1281,11 @@ class LiveSession extends ChangeNotifier {
               return answer;
             };
       Future<TerminalSession> open({required bool shell}) =>
-          connectAsking(typed, ask, () {
+          connectAsking(entered, ask, placeNow: placeNow, () {
             opened = _size;
             return transport.connect(
               host: host,
-              secrets: typed,
+              secrets: entered,
               columns: _size.$1,
               rows: _size.$2,
               shell: shell,
@@ -1379,6 +1388,9 @@ class LiveSession extends ChangeNotifier {
       if (tmuxTab && session is CommandCapable) {
         unawaited(_remindIfMany(session as CommandCapable));
       }
+      // Up, and not given up: a connect that was has returned above.
+      final unsaved = await entered.save();
+      if (unsaved != null) _sayOpenProblem(unsaved);
     } on SshSessionException catch (error) {
       appLog.warn('connect: session $id failed ${error.runtimeType}');
       if (current()) {
@@ -2231,6 +2243,7 @@ printf "sshbox\t%s\t%s\t%s\t%s\t%s\t1\n" "${p#/proc/}" "$t" "$(cat "$f/comm" 2>/
   Future<void> reconnect({
     required SecretStore secrets,
     AskSecret? askSecret,
+    TypedSecrets? typed,
     Future<bool> Function(HostKeyCheck check)? confirmHostKey,
     Future<String?> Function(List<TmuxSessionInfo> found)? pickTmux,
   }) async {
@@ -2240,6 +2253,7 @@ printf "sshbox\t%s\t%s\t%s\t%s\t%s\t1\n" "${p#/proc/}" "$t" "$(cat "$f/comm" 2>/
     await connect(
       secrets: secrets,
       askSecret: askSecret,
+      typed: typed,
       confirmHostKey: confirmHostKey,
       pickTmux: pickTmux,
     );
@@ -2911,6 +2925,12 @@ class SessionManager extends ChangeNotifier {
     if (index < 0) return;
     appLog.add('tab: closed database tab');
     _dbTabs.removeAt(index);
+    // A connect still under way for no other tab goes too, and with it the
+    // password it may be asking for.
+    if (!_dbTabs.any((open) => open.db.id == tab.db.id) &&
+        dbLinks.of(tab.db.id).state == DbLinkState.connecting) {
+      dbLinks.disconnect(tab.db.id);
+    }
     if (_activeDb != tab) {
       notifyListeners();
     } else if (_landOnRecent()) {

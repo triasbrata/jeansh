@@ -309,6 +309,7 @@ void main() {
           typed.add(ask.kind);
           return null;
         },
+        placeNow: (_) async => '',
         () => Dartssh2Transport().connect(
           host: host,
           secrets: empty,

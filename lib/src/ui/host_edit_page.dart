@@ -291,10 +291,16 @@ class SecretField extends StatefulWidget {
     required this.what,
     this.helper,
     this.hint,
+    this.autofocus = false,
+    this.errorText,
+    this.onSubmitted,
   });
 
   final TextEditingController controller;
   final String label;
+  final bool autofocus;
+  final String? errorText;
+  final ValueChanged<String>? onSubmitted;
 
   /// What it holds, as the eye's tooltip names it: "password", "passphrase".
   final String what;
@@ -317,6 +323,10 @@ class SecretFieldState extends State<SecretField> {
       hint: widget.hint,
       helper: widget.helper,
       obscure: !_shown,
+      autofocus: widget.autofocus,
+      errorText: widget.errorText,
+      onSubmitted: widget.onSubmitted,
+      textInputAction: widget.onSubmitted == null ? null : TextInputAction.done,
       // Masked, the platform already keeps it from the keyboard; shown, only
       // these do.
       autocorrect: false,

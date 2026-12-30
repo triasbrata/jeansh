@@ -2,7 +2,10 @@
 /// `secret_ask.dart`. Drawn in the connect sheet, or in one of its own.
 library;
 
+import 'dart:async';
+
 import 'package:dartssh2/dartssh2.dart' show SSHKeyPair;
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 
 import '../session/secret_ask.dart';
@@ -26,6 +29,17 @@ String? keyProblem(String pem, String passphrase) {
   }
 }
 
+/// [keyProblem] on an isolate of its own: a key with many rounds takes
+/// seconds to open, which the interface's thread must not wait for. A test
+/// sets its own.
+Future<String?> Function(String pem, String passphrase) checkKey =
+    keyProblemAside;
+
+Future<String?> keyProblemAside(String pem, String passphrase) =>
+    compute(_keyProblemOf, (pem, passphrase));
+
+String? _keyProblemOf((String, String) key) => keyProblem(key.$1, key.$2);
+
 /// [onAnswer] gets what was typed, or null on Cancel.
 class SecretPrompt extends StatefulWidget {
   const SecretPrompt({super.key, required this.ask, required this.onAnswer});
@@ -43,6 +57,9 @@ class _SecretPromptState extends State<SecretPrompt> {
   var _save = true;
   String? _problem;
 
+  /// The key is being opened with what was typed.
+  var _checking = false;
+
   SecretAsk get _ask => widget.ask;
 
   @override
@@ -52,20 +69,31 @@ class _SecretPromptState extends State<SecretPrompt> {
     super.dispose();
   }
 
-  void _submit() {
+  Future<void> _submit() async {
     final value = _value.text;
-    if (value.trim().isEmpty) return;
-    final problem = switch (_ask.kind) {
-      SecretKind.privateKey => keyProblem(value, _passphrase.text),
-      SecretKind.passphrase => keyProblem(_ask.pem, value),
+    final passphrase = _passphrase.text;
+    if (value.trim().isEmpty || _checking) return;
+    final key = switch (_ask.kind) {
+      SecretKind.privateKey => (value, passphrase),
+      SecretKind.passphrase => (_ask.pem, value),
       _ => null,
     };
-    if (problem != null) {
-      setState(() => _problem = problem);
-      return;
+    if (key != null) {
+      setState(() {
+        _checking = true;
+        _problem = null;
+      });
+      final problem = await checkKey(key.$1, key.$2);
+      // Cancelled, or gone, while it was being opened.
+      if (!mounted) return;
+      setState(() {
+        _checking = false;
+        _problem = problem;
+      });
+      if (problem != null) return;
     }
     widget.onAnswer(
-      SecretAnswer(value, passphrase: _passphrase.text, save: _save),
+      SecretAnswer(value, passphrase: passphrase, save: _save),
     );
   }
 
@@ -84,14 +112,17 @@ class _SecretPromptState extends State<SecretPrompt> {
         : '${db!.user.isEmpty ? db.kind.user : db.user}@${db.address}:${db.port}';
     final key = _ask.kind == SecretKind.privateKey;
     return TuiSheet(
+      flexibleChild: true,
       title: switch (_ask.kind) {
         SecretKind.privateKey => 'Private key for $name',
         SecretKind.passphrase => 'Passphrase for the key of $name',
         _ => 'Password for $name',
       },
-      message: _ask.via.isEmpty
-          ? where
-          : '$where · jump host on the way to ${_ask.via}',
+      message: _ask.via.isNotEmpty
+          ? '$where · jump host on the way to ${_ask.via}'
+          : _ask.through.isNotEmpty
+          ? '$where · through ${_ask.through}'
+          : where,
       detail: _ask.wrong
           ? 'The server did not accept what was typed. Try again.'
           : null,
@@ -102,9 +133,22 @@ class _SecretPromptState extends State<SecretPrompt> {
           variant: TuiButtonVariant.secondary,
           onPressed: () => widget.onAnswer(null),
         ),
-        TuiButton(label: 'Connect', logName: 'Connect', onPressed: _submit),
+        TuiButton(
+          label: _checking ? 'Checking…' : 'Connect',
+          logName: 'Connect',
+          leading: _checking
+              ? const TuiSpinner(size: 14, tone: TuiProgressTone.accent)
+              : null,
+          onPressed: _checking ? null : () => unawaited(_submit()),
+        ),
       ],
-      child: Column(
+      child: TuiDialogScroll(
+        child: _fields(key),
+      ),
+    );
+  }
+
+  Widget _fields(bool key) => Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 12,
@@ -133,19 +177,17 @@ class _SecretPromptState extends State<SecretPrompt> {
               helper: 'Only when the key is encrypted.',
             ),
           ] else
-            TuiField(
+            SecretField(
+              controller: _value,
               label: _ask.kind == SecretKind.passphrase
                   ? 'Key passphrase'
                   : 'Password',
-              controller: _value,
-              obscure: true,
+              what: _ask.kind == SecretKind.passphrase
+                  ? 'passphrase'
+                  : 'password',
               autofocus: true,
-              autocorrect: false,
-              enableSuggestions: false,
-              enableIMEPersonalizedLearning: false,
               errorText: _problem,
-              textInputAction: TextInputAction.done,
-              onSubmitted: (_) => _submit(),
+              onSubmitted: (_) => unawaited(_submit()),
             ),
           TuiSwitch(
             label: 'Save on this device',
@@ -154,7 +196,5 @@ class _SecretPromptState extends State<SecretPrompt> {
             onChanged: (value) => setState(() => _save = value),
           ),
         ],
-      ),
-    );
-  }
+      );
 }

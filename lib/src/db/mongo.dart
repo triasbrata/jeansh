@@ -37,7 +37,7 @@ class MongoClient {
         try {
           await client._signIn(hello, user, password, authSource);
         } on DbException catch (error) {
-          if (!error.message.endsWith('(AuthenticationFailed)')) rethrow;
+          if (!_refused(error.message)) rethrow;
           throw DbSignInException(error.message);
         }
       }
@@ -121,6 +121,13 @@ class MongoClient {
   }
 
   Future<void> close() => _wire.close();
+
+  /// A server of one's own says AuthenticationFailed; Atlas says
+  /// `bad auth : authentication failed` as an AtlasError.
+  static bool _refused(String message) =>
+      message.endsWith('(AuthenticationFailed)') ||
+      (message.endsWith('(AtlasError)') &&
+          message.toLowerCase().startsWith('bad auth'));
 
   Future<Map<String, Object?>> _run(
     Map<String, Object?> document, {
