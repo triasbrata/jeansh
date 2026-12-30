@@ -517,9 +517,9 @@ class _DbPickerCardState extends State<DbPickerCard> {
           if (phone)
             Row(
               children: [
-                Expanded(child: SizedBox(height: 48, child: notNow)),
+                Expanded(child: notNow),
                 const SizedBox(width: 8),
-                Expanded(child: SizedBox(height: 48, child: allow)),
+                Expanded(child: allow),
               ],
             )
           else
@@ -693,7 +693,7 @@ class DbNoticeCard extends StatelessWidget {
             Text(text, style: TextStyle(color: p.muted, fontSize: 12)),
             for (final button in buttons) ...[
               const SizedBox(height: 8),
-              SizedBox(height: 48, child: button),
+              button,
             ],
           ],
         ],
@@ -834,9 +834,9 @@ class DbDiffersCard extends StatelessWidget {
             const SizedBox(height: 10),
             Row(
               children: [
-                Expanded(child: SizedBox(height: 48, child: notNow)),
+                Expanded(child: notNow),
                 const SizedBox(width: 8),
-                Expanded(child: SizedBox(height: 48, child: allow)),
+                Expanded(child: allow),
               ],
             ),
             const SizedBox(height: 10),

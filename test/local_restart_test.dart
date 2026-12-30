@@ -225,7 +225,7 @@ void main() {
     expect(machine.opened, hasLength(1));
     expect(
       machine.opened.single,
-      startsWith("cd -- '/work/api' 2>/dev/null; sh -c '"),
+      startsWith("cd -- '/work/api' 2>/dev/null; exec sh -c '"),
     );
     expect(machine.opened.single, endsWith("sh 'sshbox-abc'"));
     expect(machine.opened.single, contains('new-session -A'));

@@ -26,6 +26,19 @@ final _reaches = RegExp(
 
 final _processes = RegExp(r'Process\s*\.\s*(run|runSync|start)\b');
 
+/// The app's own look for left clients (#1156): a test names it its server, or
+/// stands in for the run.
+final _looks = RegExp(
+  r'\b(endLeftoverTmuxClients(Command)?|testTmuxEnvironment)\b',
+);
+
+/// The app started, which looks as it starts, and the binding that tells a
+/// test from the app.
+final _startsApp = RegExp(r'\b(app\.main|startApp)\(');
+final _testBinding = RegExp(
+  r'\btestWidgets\(|TestWidgetsFlutterBinding\.ensureInitialized\(',
+);
+
 /// What in [source], the file at [path], runs tmux beside the helper.
 List<String> besideTheHelper(String path, String source) {
   final code = source
@@ -33,13 +46,18 @@ List<String> besideTheHelper(String path, String source) {
       .where((line) => !line.trimLeft().startsWith('//'))
       .join('\n');
   final kills = 'kill-server'.allMatches(code).length;
+  final helped = code.contains("support/test_tmux.dart';");
   return [
     if (_started.hasMatch(code)) '$path starts tmux itself',
     if (kills != (_onCiOnly[path] ?? 0)) '$path says kill-server $kills times',
-    if (_processes.hasMatch(code) &&
-        _reaches.hasMatch(code) &&
-        !code.contains("support/test_tmux.dart';"))
+    if (_processes.hasMatch(code) && _reaches.hasMatch(code) && !helped)
       '$path runs tmux without support/test_tmux.dart',
+    if (_looks.hasMatch(code) && !helped)
+      '$path looks for left clients without support/test_tmux.dart',
+    if (code.contains('JeanshBinding.ensureInitialized'))
+      '$path makes the app\'s own binding, so that a test is taken for it',
+    if (_startsApp.hasMatch(code) && !_testBinding.hasMatch(code))
+      '$path starts the app with no test binding made first',
   ];
 }
 
@@ -72,6 +90,12 @@ void main() {
       "await tmux.run(['kill-server']);",
       "Process.run('sh', ['-c', 'tmux new-session -d']);",
       "Process.run('sh', ['-c', c], environment: {'TMUX_TMPDIR': d});",
+      'await endLeftoverTmuxClients(environment: env);',
+      "Process.run('sh', ['-c', endLeftoverTmuxClientsCommand]);",
+      'testTmuxEnvironment = Platform.environment;',
+      'JeanshBinding.ensureInitialized(ctrlOpensLinks: () => false);',
+      "test('x', () async => app.main());",
+      "test('x', () => startApp());",
     ]) {
       expect(besideTheHelper('test/x.dart', source), isNotEmpty, reason: source);
     }

@@ -584,6 +584,11 @@ class TmuxSession {
       "$tmuxCommand 2>&1' sh ${quoteArgument(name)}"
       "${folder == null ? '' : ' ${quoteArgument(folder)}'}";
 
+  /// Whether [command] is one that starts a control client, as [_attach]
+  /// writes it.
+  static bool isControlClient(String command) =>
+      command.contains(r'exec "$t" -u -C');
+
   /// What the host runs to say whether the session called [name] is still
   /// there, as its last line: `yes` or `no`. `=` makes the name exact, where
   /// tmux would otherwise take a session whose name only starts with it.
