@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 
 import '../../agent/agent_focus.dart';
 import '../../agent/agent_terminals.dart';
@@ -126,8 +127,15 @@ class HomeMode extends StatelessWidget {
       ],
       ..._tabList(context, host, list, all),
     ];
-    return ListView(padding: const EdgeInsets.only(top: 8), children: children);
+    return ListView(
+      padding: const EdgeInsets.only(top: 8),
+      // Every row built: the strip's name scrolls to the tab's own.
+      scrollCacheExtent: _everyRow,
+      children: children,
+    );
   }
+
+  static const _everyRow = ScrollCacheExtent.pixels(10000);
 
   /// The one list: each project shown in turn, its agents, terminals,
   /// databases and other tabs, then what is of no project. A project's rows
