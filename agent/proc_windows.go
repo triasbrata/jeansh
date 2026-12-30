@@ -29,6 +29,9 @@ const (
 	detachedProcess       = 0x00000008
 )
 
+// startedBy: pid is the claude started as leader.
+func startedBy(pid, leader int) bool { return pid > 0 && pid == leader }
+
 func childAttr() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{CreationFlags: createNewProcessGroup | createNoWindow, HideWindow: true}
 }
