@@ -4746,7 +4746,9 @@ void main() {
       await tester.pump();
       expect(onTile(find.text('50%')), findsOneWidget);
       expect(
-        tester.widget<TuiProgressBar>(onTile(find.byType(TuiProgressBar))).value,
+        tester
+            .widget<TuiProgressBar>(onTile(find.byType(TuiProgressBar)))
+            .value,
         .5,
       );
       expect(onTile(find.textContaining('uploading')), findsNothing);

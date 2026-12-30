@@ -467,9 +467,7 @@ class _Chip extends StatelessWidget {
                       else
                         TuiText(
                           item.subtitle,
-                          tone: item.failed
-                              ? TuiTextTone.red
-                              : TuiTextTone.dim,
+                          tone: item.failed ? TuiTextTone.red : TuiTextTone.dim,
                           size: 11,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -549,9 +547,7 @@ class _Tile extends StatelessWidget {
                       else
                         TuiText(
                           item.subtitle,
-                          tone: item.failed
-                              ? TuiTextTone.red
-                              : TuiTextTone.dim,
+                          tone: item.failed ? TuiTextTone.red : TuiTextTone.dim,
                           size: 10,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,

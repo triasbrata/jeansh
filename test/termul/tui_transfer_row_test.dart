@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/ui/termul/tui_transfer_row.dart';
+import 'package:sshbox/src/ui/tui.dart' show jeanshTheme, termulPaletteOf;
 import 'package:sshbox/src/ui/termul/termul_palette.dart';
 import 'package:sshbox/src/ui/termul/termul_theme.dart';
 
@@ -102,18 +103,23 @@ void main() {
     expect(retried, isTrue);
   });
 
-  testWidgets('the compact row that failed is red on a light page', (
-    tester,
-  ) async {
-    await pumpHost(
-      tester,
-      under: const TuiTransferRow.compact(
-        name: 'Upload failed: notes.md',
-        direction: TuiTransferDirection.upload,
-        status: TuiTransferStatus.failed,
+  testWidgets('the compact row that failed is red on a light page, not the '
+      'accent', (tester) async {
+    final palette = termulPaletteOf(null, Brightness.light);
+    expect(palette.deep, isNot(palette.red));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: jeanshTheme(palette),
+        home: const Scaffold(
+          body: TuiTransferRow.compact(
+            name: 'Upload failed: notes.md',
+            direction: TuiTransferDirection.upload,
+            status: TuiTransferStatus.failed,
+          ),
+        ),
       ),
     );
     final words = tester.widget<Text>(find.text('Upload failed: notes.md'));
-    expect(words.style!.color, TermulPalette.paper.red);
+    expect(words.style!.color, palette.red);
   });
 }
