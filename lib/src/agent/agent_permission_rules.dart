@@ -138,6 +138,27 @@ String? _oneFile(Object? path) {
   return path.startsWith('~/') ? path : null;
 }
 
+/// What the menu says of a file's rule, which allows more than the call that
+/// was asked about: the file's later changes, or reads, too. Null unless
+/// [rules] are one rule that names one file.
+String? fileRuleNote(List<PermissionRule> rules) {
+  if (rules.length != 1) return null;
+  final PermissionRule(:toolName, :content) = rules.single;
+  final later = switch (toolName) {
+    'Edit' => 'changes',
+    'Read' => 'reads',
+    _ => null,
+  };
+  if (later == null ||
+      content == null ||
+      content.contains(RegExp(r'[*?\[]')) ||
+      content.endsWith('/') ||
+      !content.startsWith(RegExp(r'/|~/|[A-Za-z]:[\\/]'))) {
+    return null;
+  }
+  return 'This also allows later $later of that one file.';
+}
+
 /// What makes two calls "the same call" when an Allow given for one is to
 /// let the next one through unasked: the tool and its whole input, less the
 /// description Claude writes anew for a command.

@@ -206,6 +206,33 @@ void main() {
       }
     });
 
+    test('only a rule naming one file is said to cover its later changes or '
+        'reads', () {
+      for (final content in ['//a/b.txt', '~/b.txt', '/src/b.txt', r'C:\b.txt']) {
+        expect(
+          fileRuleNote([PermissionRule('Edit', content)]),
+          'This also allows later changes of that one file.',
+          reason: content,
+        );
+      }
+      // A pattern, a folder, a name in every folder, the whole tool.
+      for (final content in ['//a/**', '//a/', '/a?.txt', 'b.txt', null]) {
+        expect(
+          fileRuleNote([PermissionRule('Read', content)]),
+          isNull,
+          reason: '$content',
+        );
+      }
+      expect(fileRuleNote([const PermissionRule('Bash', '/bin/ls')]), isNull);
+      expect(
+        fileRuleNote(const [
+          PermissionRule('Edit', '//a'),
+          PermissionRule('Edit', '//b'),
+        ]),
+        isNull,
+      );
+    });
+
     test('no other tool gets one: its rule is the whole tool or a whole '
         'site', () {
       expect(

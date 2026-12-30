@@ -485,16 +485,26 @@ func TestANewSettingsFileIsKeptOutOfGit(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
-	for name, named := range map[string]string{"by default": "", "core.excludesfile": "my ignore", "ignored already": ""} {
+	for name, named := range map[string]string{"by default": "", "core.excludesfile": "my ignore",
+		"ignored already": "", "HOME elsewhere": ""} {
 		t.Run(name, func(t *testing.T) {
+			if name == "HOME elsewhere" && runtime.GOOS != "windows" {
+				t.Skip("on Windows alone the profile folder is not HOME")
+			}
 			// The rig's own git config and nothing of this machine's.
 			r := newRig(t, "GIT_CONFIG_NOSYSTEM=1")
+			gitHome := r.home
+			if name == "HOME elsewhere" {
+				gitHome = filepath.Join(r.home, "elsewhere")
+				r.env = append(r.env, "HOME="+gitHome)
+			}
 			proj := filepath.Join(r.home, "proj")
 			os.MkdirAll(proj, 0o755)
 			git := func(args ...string) string {
 				c := exec.Command("git", args...)
 				c.Dir = proj
-				c.Env = append(os.Environ(), append(r.env, "XDG_CONFIG_HOME=")...)
+				// The relay's environment and nothing of the runner's.
+				c.Env = r.env
 				out, err := c.CombinedOutput()
 				if err != nil {
 					t.Fatalf("git %v: %s", args, out)
@@ -502,7 +512,7 @@ func TestANewSettingsFileIsKeptOutOfGit(t *testing.T) {
 				return string(out)
 			}
 			git("init", "-q")
-			ignore := filepath.Join(r.home, ".config", "git", "ignore")
+			ignore := filepath.Join(gitHome, ".config", "git", "ignore")
 			if named != "" {
 				ignore = filepath.Join(r.home, named)
 				git("config", "core.excludesfile", ignore)

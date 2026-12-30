@@ -893,6 +893,58 @@ void main() {
       expect(find.text('Until it stops · 1 rule'), findsOneWidget);
     });
 
+    for (final (where, size) in [('a computer', _wide), ('a phone', _phone)]) {
+      testWidgets('on $where, a file\'s rule is said to cover later changes or '
+          'reads of the file, under both entries; a command\'s is not', (
+        tester,
+      ) async {
+        for (final (tool, input, note) in const [
+          (
+            'Edit',
+            {'file_path': '/p/a.dart'},
+            'This also allows later changes of that one file.',
+          ),
+          (
+            'Read',
+            {'file_path': '/p/a.dart'},
+            'This also allows later reads of that one file.',
+          ),
+          ('Bash', {'command': 'go test ./...'}, null),
+        ]) {
+          await _show(
+            tester,
+            RefusedRow(
+              run: ChatToolRun(id: 'c1', name: tool, input: input)
+                ..result = 'no'
+                ..denied = true,
+              project: 'svc',
+              rules: [narrowestRule(tool, input)!],
+              onRetry: (_) {},
+            ),
+            size: size,
+          );
+          await _menu(tester, find.text('Allow always…'));
+          final said = find.textContaining('also allows later');
+          if (note == null) {
+            expect(said, findsNothing);
+          } else {
+            expect(find.text(note), findsOneWidget);
+            expect(said, findsOneWidget);
+            expect(
+              tester.getTopLeft(said).dy,
+              greaterThan(
+                tester.getBottomLeft(find.textContaining('Until it stops')).dy,
+              ),
+            );
+          }
+          // Shut, and the next case starts afresh.
+          await tester.tap(find.text('For this agent'));
+          await tester.pumpAndSettle();
+          await tester.pumpWidget(const SizedBox());
+        }
+      });
+    }
+
     testWidgets('what runs is what the card shows: an MCP tool\'s input with '
         'its description second, a plan\'s text', (tester) async {
       await _show(

@@ -446,11 +446,9 @@ func keepOutOfGit(root string) {
 	file := filepath.FromSlash(strings.TrimRight(string(out), "\r\n"))
 	switch {
 	case file == "":
-		config := os.Getenv("XDG_CONFIG_HOME")
-		if config == "" {
-			config = filepath.Join(home(), ".config")
+		if file = defaultIgnore(root); file == "" {
+			return
 		}
-		file = filepath.Join(config, "git", "ignore")
 	case !filepath.IsAbs(file):
 		file = filepath.Join(root, file)
 	}
@@ -471,4 +469,19 @@ func keepOutOfGit(root string) {
 	}
 	defer f.Close()
 	f.WriteString(line)
+}
+
+// defaultIgnore is the ignore file git reads when core.excludesfile names
+// none, or "" when git does not say. The home folder is asked of git: on
+// Windows its HOME can be another folder than the profile's.
+func defaultIgnore(root string) string {
+	if config := os.Getenv("XDG_CONFIG_HOME"); config != "" {
+		return filepath.Join(config, "git", "ignore")
+	}
+	out, err := timedGit(root, "-c", "jeansh.ignore=~/.config/git/ignore",
+		"config", "--path", "--get", "jeansh.ignore")
+	if err != nil {
+		return ""
+	}
+	return filepath.FromSlash(strings.TrimRight(string(out), "\r\n"))
 }
