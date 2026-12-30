@@ -535,6 +535,13 @@ class TermulTextAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
+    final words = Text(
+      text,
+      style: Theme.of(context).textTheme.labelSmall!.copyWith(
+        color: onTap == null ? p.dim : color ?? p.accent,
+        letterSpacing: 0.4,
+      ),
+    );
     return TuiTooltip(
       message: label,
       child: Semantics(
@@ -548,20 +555,19 @@ class TermulTextAction extends StatelessWidget {
           behavior: HitTestBehavior.opaque,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              spacing: 4,
-              children: [
-                Text(
-                  text,
-                  style: Theme.of(context).textTheme.labelSmall!.copyWith(
-                    color: onTap == null ? p.dim : color ?? p.accent,
-                    letterSpacing: 0.4,
-                  ),
-                ),
-                if (mark case final mark?) TuiDot(color: mark),
-              ],
-            ),
+            // Without a dot the words stand alone, so at a large text size
+            // they wrap; beside one they are Flexible, to wrap there too.
+            child: switch (mark) {
+              null => words,
+              final mark => Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 4,
+                children: [
+                  Flexible(child: words),
+                  TuiDot(color: mark),
+                ],
+              ),
+            },
           ),
         ),
       ),
