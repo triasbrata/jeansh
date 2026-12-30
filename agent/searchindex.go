@@ -5,8 +5,9 @@ package main
 //
 // ~/.local/state/jeansh/search/words.db (0600, on this host only) is an SQLite
 // FTS5 table that keeps no text of its own: a message's place in its
-// transcript is kept beside it, and the snippet is read back from there. It is
-// never the source of truth: old, damaged or missing, it is made again, and
+// transcript is kept beside it, and the snippet is read back from there. A
+// message's id begins with its time, so the newest are had without sorting.
+// It is never the source of truth: old, damaged or missing, it is made again, and
 // what it does not have yet a search reads from the transcripts. `_index` is
 // its only writer, a process of its own at low priority, one at a time a host.
 
@@ -15,12 +16,16 @@ import (
 	"database/sql"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"modernc.org/sqlite"
 )
@@ -31,21 +36,30 @@ const (
 	indexPause   = 20 * time.Millisecond
 	indexMinFree = 1 << 30 // nothing more is written with less disk left
 	humpMaxRunes = 64      // a longer "word" is a blob, its parts not kept
+	openMax      = 200     // transcripts a search holds open at once
 )
 
 const indexSchema = `
 CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE,
   dev INTEGER, ino INTEGER, covered INTEGER, hash BLOB);
 CREATE TABLE IF NOT EXISTS msgs(id INTEGER PRIMARY KEY, file INTEGER NOT NULL,
-  off INTEGER, len INTEGER, at TEXT);
+  off INTEGER, len INTEGER);
 CREATE INDEX IF NOT EXISTS msgs_file ON msgs(file);
-CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(body, content='',
+CREATE TABLE IF NOT EXISTS purge(x);
+CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(body, humps, content='',
   contentless_delete=1, tokenize="unicode61 remove_diacritics 2");
 `
+
+// candidates are the messages that may match, newest first: in the order of
+// their ids, so that FTS5 gives them one at a time and a common word costs no
+// more than the hits that are shown.
+const candidates = `SELECT m.file, m.off, m.len FROM words CROSS JOIN msgs m ON m.id = words.rowid
+	WHERE words MATCH ? ORDER BY words.rowid DESC`
 
 var (
 	errNoRoom       = errors.New("the disk is nearly full")
 	errOtherVersion = errors.New("an index of another version")
+	errNoPurge      = errors.New("no room to clear the words of what is gone")
 )
 
 func searchDir() string  { return filepath.Join(stateRoot(), "search") }
@@ -62,7 +76,7 @@ func openSearchDB(params string) (*sql.DB, error) {
 // damaged says the index itself is at fault and is to be made again: not a
 // busy database, a full disk or a disk that failed.
 func damaged(err error) bool {
-	if errors.Is(err, errOtherVersion) {
+	if errors.Is(err, errOtherVersion) || errors.Is(err, errNoPurge) {
 		return true
 	}
 	var e *sqlite.Error
@@ -143,6 +157,57 @@ func cmdIndex([]string) int {
 	return 0
 }
 
+// forgotten says that an indexed transcript is to leave the index: it is gone,
+// or every workspace file was read and no tab names it. One under another
+// Claude Code folder than this process's is left to whoever knows that folder.
+func forgotten(path string, named map[string]bool, allRead bool) bool {
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	return allRead && !named[strings.TrimSuffix(filepath.Base(path), ".jsonl")] &&
+		strings.HasPrefix(path, filepath.Join(claudeConfigDir(), "projects")+string(filepath.Separator))
+}
+
+func sessionsOf(tabs []searchTab) map[string]bool {
+	named := map[string]bool{}
+	for _, t := range tabs {
+		named[t.session] = true
+	}
+	return named
+}
+
+// haveRoom says that the disk has room to write the index.
+func haveRoom() bool {
+	min := uint64(indexMinFree)
+	if v, err := strconv.ParseUint(os.Getenv("JEANSH_AGENT_INDEX_MIN_FREE"), 10, 64); err == nil {
+		min = v // for tests
+	}
+	free, ok := freeBytes(searchDir())
+	return ok && free >= min
+}
+
+// purge leaves no byte of what was dropped. A delete only marks the words, so
+// the index is written anew, the old pages zeroed (secure_delete), and the WAL
+// emptied. With no room for that the whole index goes, to be made again.
+func purge(db *sql.DB) error {
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM purge`).Scan(&n); err != nil || n == 0 {
+		return err
+	}
+	if !haveRoom() {
+		return errNoPurge
+	}
+	if _, err := db.Exec(`INSERT INTO words(words) VALUES('optimize')`); err != nil {
+		return err
+	}
+	var busy, frames, done int
+	if err := db.QueryRow(`PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &frames, &done); err != nil || busy != 0 {
+		return err // still marked: the next run does it
+	}
+	_, err := db.Exec(`DELETE FROM purge`)
+	return err
+}
+
 // syncIndex brings the index to the transcripts of the agents there are now:
 // what was written since, and nothing of one that is gone.
 func syncIndex() error {
@@ -152,7 +217,7 @@ func syncIndex() error {
 		return err
 	}
 	made.Close()
-	db, err := openSearchDB("&_txlock=immediate&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)")
+	db, err := openSearchDB("&_txlock=immediate&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=secure_delete(1)")
 	if err != nil {
 		return err
 	}
@@ -173,21 +238,27 @@ func syncIndex() error {
 	if err != nil {
 		return err
 	}
-	paths := transcripts(searchTabs(""))
+	tabs, allRead := searchTabs("")
+	paths, named := transcripts(tabs), sessionsOf(tabs)
 	for path, f := range have {
-		if paths[path] == nil {
+		if paths[path] == nil && forgotten(path, named, allRead) {
 			if err := dropFile(db, f.id); err != nil {
 				return err
 			}
 		}
 	}
+	// Before the reading, which can take minutes, and after it: a transcript
+	// that was cut or rewritten is dropped there.
+	if err := purge(db); err != nil {
+		return err
+	}
 	for path := range paths {
 		f, known := have[path]
-		if err := indexTranscript(db, path, f, known); err != nil {
-			return err
+		if err = indexTranscript(db, path, f, known); err != nil {
+			break
 		}
 	}
-	return nil
+	return errors.Join(purge(db), err)
 }
 
 func dropFile(db *sql.DB, id int64) error {
@@ -200,6 +271,7 @@ func dropFile(db *sql.DB, id int64) error {
 		`DELETE FROM words WHERE rowid IN (SELECT id FROM msgs WHERE file = ?)`,
 		`DELETE FROM msgs WHERE file = ?`,
 		`DELETE FROM files WHERE id = ?`,
+		`INSERT INTO purge VALUES(?)`,
 	} {
 		if _, err := tx.Exec(q, id); err != nil {
 			return err
@@ -236,11 +308,7 @@ func indexTranscript(db *sql.DB, path string, have indexedFile, known bool) erro
 	have.dev, have.ino = fileID(st)
 	br := bufio.NewReaderSize(f, 1<<20)
 	for more := true; more; {
-		min := uint64(indexMinFree)
-		if v, err := strconv.ParseUint(os.Getenv("JEANSH_AGENT_INDEX_MIN_FREE"), 10, 64); err == nil {
-			min = v // for tests
-		}
-		if free, ok := freeBytes(searchDir()); !ok || free < min {
+		if !haveRoom() {
 			return errNoRoom
 		}
 		if more, err = indexStep(db, f, br, path, &have); err != nil {
@@ -267,24 +335,31 @@ func indexStep(db *sql.DB, f *os.File, br *bufio.Reader, path string, have *inde
 		have.id, _ = res.LastInsertId()
 	}
 	more = true
-	for read := 0; more && read < indexBatch; {
-		line, err := br.ReadBytes('\n')
+	var buf []byte
+	for read := int64(0); more && read < indexBatch; {
+		var line []byte
+		var n int64
+		line, buf, n, err = transcriptLine(br, buf)
 		if err != nil {
 			more = false
 			break
 		}
 		if l, text, ok := saidLine(line); ok {
-			res, err := tx.Exec(`INSERT INTO msgs(file, off, len, at) VALUES(?, ?, ?, ?)`, have.id, have.covered, len(line), l.Timestamp)
+			first := firstID(l.Timestamp)
+			res, err := tx.Exec(`INSERT INTO msgs(id, file, off, len) VALUES(
+				(SELECT coalesce(min(id) - 1, ?1 + ?2 - 1) FROM msgs WHERE id >= ?1 AND id < ?1 + ?2), ?3, ?4, ?5)`,
+				first, int64(1)<<idSeqBits, have.id, have.covered, n)
 			if err != nil {
 				return false, err
 			}
 			id, _ := res.LastInsertId()
-			if _, err := tx.Exec(`INSERT INTO words(rowid, body) VALUES(?, ?)`, id, text+humps([]rune(text))); err != nil {
+			rs := []rune(text)
+			if _, err := tx.Exec(`INSERT INTO words(rowid, body, humps) VALUES(?, ?, ?)`, id, spaced(rs), humps(rs)); err != nil {
 				return false, err
 			}
 		}
-		have.covered += int64(len(line))
-		read += len(line)
+		have.covered += n
+		read += n
 	}
 	if have.hash, err = tailHash(f, have.covered); err != nil {
 		return false, nil // cut while being read: the next run starts over
@@ -296,13 +371,46 @@ func indexStep(db *sql.DB, f *os.File, br *bufio.Reader, path string, have *inde
 	return more, tx.Commit()
 }
 
+// A message's id is its time in milliseconds, then what tells it from the
+// others of that millisecond, counting down: newest first then gives those in
+// the order they were written, as reading the transcript does.
+const idSeqBits = 20
+
+func firstID(timestamp string) int64 {
+	at, err := time.Parse(time.RFC3339Nano, timestamp)
+	if err != nil {
+		return 0
+	}
+	return min(max(at.UnixMilli(), 0), 1<<42) << idSeqBits
+}
+
+// spaced is rs as the index is to split it: each character of a script written
+// without spaces a word of its own.
+func spaced(rs []rune) string {
+	var b strings.Builder
+	for _, r := range rs {
+		if solo(r) {
+			b.WriteByte(' ')
+			b.WriteRune(r)
+			b.WriteByte(' ')
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// runRune: a character that makes a longer word with its neighbours.
+func runRune(r rune) bool { return wordRune(r) && !solo(r) }
+
 // humps are the later parts of the camelCase words of rs, each to the end of
-// its word, so that "pane" finds TerminalPaneView in the index too.
+// its word, so that "pane" finds TerminalPaneView in the index too. They have a
+// column of their own: the parts that follow one are not its neighbours there.
 func humps(rs []rune) string {
 	var b strings.Builder
 	for i := 0; i < len(rs); {
 		end := i + 1
-		for wordRune(rs[i]) && end < len(rs) && wordRune(rs[end]) {
+		for runRune(rs[i]) && end < len(rs) && runRune(rs[end]) {
 			end++
 		}
 		for j := i + 1; end-i <= humpMaxRunes && j < end; j++ {
@@ -335,29 +443,74 @@ func startIndexer() {
 
 // ---- reading -----------------------------------------------------------------
 
-// indexQuery asks the index for every message that may hold words: each run of
-// letters and digits as a beginning. "" when there is none, the index keeping
-// nothing else.
+// queryParts are the words the index holds of one word of a query. One with no
+// letter or digit (a lone mark) is none to the index.
+func queryParts(w string) []string {
+	var out []string
+	var b strings.Builder
+	token := false
+	end := func() {
+		if token {
+			out = append(out, b.String())
+		}
+		b.Reset()
+		token = false
+	}
+	for _, r := range w {
+		if !runRune(r) {
+			end()
+			if !solo(r) || !wordRune(r) {
+				continue
+			}
+		}
+		b.WriteRune(r)
+		token = token || unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.Is(unicode.Co, r)
+		if solo(r) {
+			end()
+		}
+	}
+	end()
+	return out
+}
+
+// indexQuery asks the index for every message that may hold words. A word of
+// several parts is one phrase, its last part alone a beginning, so that "a/b"
+// does not ask for every message with an a and a b. Its first part may also be
+// the later part of a camelCase word, which is in the other column. "" when
+// there is nothing to ask, the index keeping only letters and digits.
 func indexQuery(words []string) string {
 	var terms []string
 	for _, w := range words {
-		for _, t := range strings.FieldsFunc(w, func(r rune) bool { return !wordRune(r) }) {
-			terms = append(terms, `"`+t+`"*`)
+		parts := queryParts(w)
+		if len(parts) == 0 {
+			continue
 		}
+		// What ends in "." or "/" is a whole word before it.
+		star := "*"
+		if last, _ := utf8.DecodeLastRuneInString(w); !wordRune(last) {
+			star = ""
+		}
+		phrase := func(p []string) string { return `"` + strings.Join(p, " ") + `"` + star }
+		if len(parts) == 1 {
+			terms = append(terms, phrase(parts))
+			continue
+		}
+		terms = append(terms, `(body:`+phrase(parts)+` OR (humps:"`+parts[0]+`" AND body:`+phrase(parts[1:])+`))`)
 	}
-	return strings.Join(terms, " ")
+	return strings.Join(terms, " AND ")
 }
 
 // searchIndex adds the hits the index has for the transcripts of byPath to col
-// and says how far into each it answered for: the rest is to be read. Nil, and
-// nothing added, when the index is of no use.
-func searchIndex(byPath map[string][]searchTab, words []string, col *collector) map[string]int64 {
+// and says how far into each it answered for (the rest is to be read), and
+// every transcript the index lists. Nil, and nothing added, when the index is
+// of no use.
+func searchIndex(byPath map[string][]searchTab, words []string, col *collector) (map[string]int64, []string) {
 	query := indexQuery(words)
 	if _, err := os.Stat(searchPath()); query == "" || err != nil {
-		return nil
+		return nil, nil
 	}
 	found := &collector{limit: col.limit}
-	from, err := queryIndex(byPath, words, query, found)
+	from, listed, err := queryIndex(byPath, words, query, found)
 	if err != nil {
 		if damaged(err) {
 			if lock, ok := lockIndex(); ok { // never under the writer
@@ -365,40 +518,42 @@ func searchIndex(byPath map[string][]searchTab, words []string, col *collector) 
 				lock.Close()
 			}
 		}
-		return nil
+		return nil, nil
 	}
 	hits, truncated := found.result()
 	for _, h := range hits {
 		col.add(h)
 	}
 	col.truncated = col.truncated || truncated
-	return from
+	return from, listed
 }
 
-func queryIndex(byPath map[string][]searchTab, words []string, query string, col *collector) (map[string]int64, error) {
+func queryIndex(byPath map[string][]searchTab, words []string, query string, col *collector) (map[string]int64, []string, error) {
 	db, err := openSearchDB("")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer db.Close()
 	tx, err := db.Begin() // one view of what is covered and what matches
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer tx.Rollback()
 	var version int
 	if err := tx.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version == 0 {
-		return nil, err // 0: being made
+		return nil, nil, err // 0: being made
 	}
 	if version != indexVersion {
-		return nil, errOtherVersion
+		return nil, nil, errOtherVersion
 	}
 	files, err := indexedFiles(tx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	from, names := map[string]int64{}, map[int64]string{}
+	var listed []string
 	for path, file := range files {
+		listed = append(listed, path)
 		if byPath[path] == nil {
 			continue
 		}
@@ -409,35 +564,50 @@ func queryIndex(byPath map[string][]searchTab, words []string, query string, col
 			f.Close()
 		}
 	}
-	rows, err := tx.Query(`SELECT m.file, m.off, m.len FROM words JOIN msgs m ON m.id = words.rowid
-		WHERE words MATCH ? ORDER BY m.at DESC`, query)
+	rows, err := tx.Query(candidates, query)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
+	// A candidate costs a read of its line and, if the line has the letters, a
+	// look at what it says.
+	pre := makePrefilter(words)
+	open := map[string]*os.File{}
+	shut := func() {
+		for p, f := range open {
+			f.Close()
+			delete(open, p)
+		}
+	}
+	defer shut()
+	var line []byte
 	// Newest first, so one more than the limit is all there is to read.
 	for col.added <= col.limit && rows.Next() {
 		var id, off int64
 		var n int
 		if err := rows.Scan(&id, &off, &n); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		path, ok := names[id]
 		if !ok || n < 0 || n > searchMaxLine {
 			continue
 		}
-		f, err := os.Open(path)
-		if err != nil {
-			continue
+		f := open[path]
+		if f == nil {
+			if len(open) >= openMax {
+				shut()
+			}
+			if f, err = os.Open(path); err != nil {
+				continue
+			}
+			open[path] = f
 		}
-		line := make([]byte, n)
-		_, err = f.ReadAt(line, off)
-		f.Close()
-		if err == nil {
+		line = slices.Grow(line[:0], n)[:n]
+		if _, err := f.ReadAt(line, off); err == nil && pre(line) {
 			for _, t := range byPath[path] {
 				searchLine(line, t, words, col)
 			}
 		}
 	}
-	return from, rows.Err()
+	return from, listed, rows.Err()
 }

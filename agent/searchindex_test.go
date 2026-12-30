@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"database/sql"
 	"fmt"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -47,21 +50,43 @@ func TestSearchWordBeginnings(t *testing.T) {
 		tl("user", "code", at(1), "open lib/src/ui/terminal_pane.dart and TerminalPaneView, XMLParser too", ""),
 		tl("assistant", "indo", at(2), blocks(text("Sudah saya perbaiki pencariannya di Café, lihat Crème brûlée")), ""),
 		tl("user", "nfd", at(3), "a resume\u0301 written apart", ""),
+		tl("user", "camel", at(4), "see paneView.dart:12, getA/b and e.g. 1.2.3 of it", ""),
+		tl("user", "apart", at(5), "a quick brown bear, each great gift, 1 or 2 or 3", ""),
+		tl("user", "zh", at(6), "修复搜索索引bug在这里", ""),
+		tl("user", "ja", at(7), "検索が遅い。コーヒーを飲む", ""),
+		tl("user", "th", at(8), "หน้าต่างค้นหา ไม่ทำงาน", ""),
 	)
 	cases := map[string][]string{
-		"pane":                         {"code"}, // a part of camelCase and of a path
-		"view":                         {"code"},
-		"paneview":                     {"code"},
-		"parser":                       {"code"},
-		"term src":                     {"code"}, // beginnings, in any order
-		"terminal_pane.da":             {"code"},
-		"lib/src":                      {"code"},
-		"ane":                          nil, // not the middle of a word
-		"erminal":                      nil,
-		"cafe creme BRULEE":            {"indo"},
-		"CAFÉ":                         {"indo"},
-		"pencari perbaiki":             {"indo"},
-		"carian":                       nil,
+		"pane":              {"camel", "code"}, // a part of camelCase and of a path
+		"view":              {"camel", "code"},
+		"paneview":          {"camel", "code"},
+		"parser":            {"code"},
+		"term src":          {"code"}, // beginnings, in any order
+		"terminal_pane.da":  {"code"},
+		"lib/src":           {"code"},
+		"ane":               nil, // not the middle of a word
+		"erminal":           nil,
+		"cafe creme BRULEE": {"indo"},
+		"CAFÉ":              {"indo"},
+		"pencari perbaiki":  {"indo"},
+		"carian":            nil,
+		// A word of several parts, one of them the later part of camelCase.
+		"view.dart":   {"camel"},
+		"view.dart:1": {"camel"},
+		"a/b":         {"camel"},
+		"e.g.":        {"camel"},
+		"1.2.3":       {"camel"},
+		// Scripts written without spaces: from anywhere in a run.
+		"搜索":                           {"zh"},
+		"bug":                          {"zh"},
+		"这里":                           {"zh"},
+		"索引bug在":                       {"zh"},
+		"索搜":                           nil,
+		"遅い":                           {"ja"},
+		"ヒー":                           {"ja"},
+		"ー":                            {"ja"},
+		"ค้นหา":                        {"th"},
+		"ทำงาน":                        {"th"},
 		"resume apart":                 {"nfd"},
 		"résumé":                       {"nfd"},
 		"...":                          nil, // nothing the index keeps: read
@@ -154,7 +179,7 @@ func TestIndexSteps(t *testing.T) {
 	say := func(uuid, words string) string { return tl("user", uuid, at, words, "") }
 	r.transcript("-srv-billing", sidA, say("one", "alpha words"), say("two", "beta words"))
 	r.index()
-	const ids = `SELECT m.id || ' at ' || m.off FROM msgs m JOIN files f ON f.id = m.file WHERE f.path LIKE '%1111%' ORDER BY m.id`
+	const ids = `SELECT m.id || ' at ' || m.off FROM msgs m JOIN files f ON f.id = m.file WHERE f.path LIKE '%1111%' ORDER BY m.off`
 	before := r.rows(ids)
 
 	// Grown: the new part is read from the file until the index has it.
@@ -293,5 +318,306 @@ func TestSearchStartsTheIndexer(t *testing.T) {
 		if time.Now().After(end) {
 			t.Fatal("never indexed")
 		}
+	}
+}
+
+// A word of several parts is asked as one phrase, so that the candidates, each
+// of which is read, are not every message with an "a" and a "b".
+func TestIndexQuery(t *testing.T) {
+	for in, want := range map[string]string{
+		"pane":    `"pane"*`,
+		"view.":   `"view"`,
+		"a/b":     `(body:"a b"* OR (humps:"a" AND body:"b"*))`,
+		"1.2.3 x": `(body:"1 2 3"* OR (humps:"1" AND body:"2 3"*)) AND "x"*`,
+		"搜索":      `(body:"搜 索"* OR (humps:"搜" AND body:"索"*))`,
+		"->":      "",
+	} {
+		if got := indexQuery(strings.Fields(in)); got != want {
+			t.Errorf("%q: %s, want %s", in, got, want)
+		}
+	}
+	r := searchRig(t)
+	at := "2026-12-07T10:00:00.000Z"
+	var lines []string
+	for i := range 50 {
+		lines = append(lines, tl("user", fmt.Sprint("no", i), at, "a quick brown bear, 1 then 3 then 2", ""))
+	}
+	lines = append(lines, tl("user", "ab", at, "see a/b", ""), tl("user", "camel", at, "getA/b()", ""),
+		tl("user", "version", at, "version 1.2.3", ""))
+	r.transcript("-srv-billing", sidA, lines...)
+	r.index()
+	for q, want := range map[string]string{"a/b": "2", "1.2.3": "1"} {
+		if got := r.rows(`SELECT count(*) FROM words WHERE words MATCH '` + indexQuery([]string{q}) + `'`); got[0] != want {
+			t.Errorf("%q: %s candidates, want %s", q, got[0], want)
+		}
+	}
+}
+
+// Random text of every kind of letter: the index and the reading of the
+// transcripts give the same messages.
+func TestSearchIndexAgreesOnRandomText(t *testing.T) {
+	r := searchRig(t)
+	rnd := rand.New(rand.NewSource(1149))
+	al := []string{"a", "b", "A", "B", "View", "1", "2", "_", ".", " ", " ", " ", "-", "/", ":", "(", "é", "\u0301", "ç", "Z", "ñ",
+		"ı", "Σ", "ß", "修", "复", "々", "の", "ア", "ー", "ｱ", "ﾞ", "ก", "ิ", "้", "า", "เ", "ລ", "ក", "မ", "한", "글", "ह", "ि", "😀", "->"}
+	piece := func(n int) string {
+		var b strings.Builder
+		for range n {
+			b.WriteString(al[rnd.Intn(len(al))])
+		}
+		return b.String()
+	}
+	var lines, said, queries []string
+	for i := range 400 {
+		said = append(said, piece(4+rnd.Intn(20)))
+		lines = append(lines, tl("user", fmt.Sprintf("m%03d", i), "2026-12-07T10:00:00.000Z", said[i], ""))
+	}
+	r.transcript("-srv-billing", sidA, lines...)
+	for len(queries) < 200 {
+		q := piece(1 + rnd.Intn(4))
+		if len(queries)%2 == 0 { // a stretch of what was said, so that there are hits
+			rs := []rune(said[rnd.Intn(len(said))])
+			from := rnd.Intn(len(rs))
+			q = string(rs[from:min(len(rs), from+1+rnd.Intn(8))])
+		}
+		if len(strings.Fields(foldString(q))) > 0 {
+			queries = append(queries, q)
+		}
+	}
+	ask := func(q string) []string {
+		hits, _ := r.search("--limit", "1000", "--", q)
+		var out []string
+		for _, h := range hits {
+			if h.Role != "meta" {
+				out = append(out, h.UUID)
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+	read := map[string][]string{}
+	for _, q := range queries {
+		read[q] = ask(q)
+	}
+	r.index()
+	bad := 0
+	for _, q := range queries {
+		if got := ask(q); !slices.Equal(got, read[q]) {
+			if bad++; bad < 10 {
+				t.Errorf("%q (%s): read %v, index %v", q, indexQuery(strings.Fields(foldString(q))), read[q], got)
+			}
+		}
+	}
+	if bad > 0 {
+		t.Errorf("%d of %d queries differ", bad, len(queries))
+	}
+}
+
+// The candidates come newest first with no sorting, so a common word stops at
+// the hits that are shown.
+func TestIndexNewestFirst(t *testing.T) {
+	r := searchRig(t)
+	at := func(i int) string { return fmt.Sprintf("2026-12-07T10:%02d:00.000Z", i) }
+	r.transcript("-srv-billing", sidA, tl("user", "old", at(1), "word", ""), tl("user", "new", at(3), "word", ""))
+	r.transcript("-some-other-folder", sidB, tl("user", "mid", at(2), "word", ""), tl("user", "undated", "", "word", ""),
+		tl("user", "undated2", "", "word", ""), tl("user", "twin", at(2), "word", ""))
+	r.index()
+	db, err := sql.Open("sqlite", r.indexPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.Query("EXPLAIN QUERY PLAN "+candidates, `"word"*`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		rows.Scan(&id, &parent, &unused, &detail)
+		if strings.Contains(detail, "TEMP B-TREE") {
+			t.Errorf("the candidates are sorted first: %s", detail)
+		}
+	}
+	rows.Close()
+	rows, err = db.Query(candidates, `"word"*`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var offs []string
+	for rows.Next() {
+		var file, off, n int
+		rows.Scan(&file, &off, &n)
+		var path string
+		db.QueryRow(`SELECT path FROM files WHERE id = ?`, file).Scan(&path)
+		line := make([]byte, n)
+		f, _ := os.Open(path)
+		f.ReadAt(line, int64(off))
+		f.Close()
+		l, _, _ := saidLine(line)
+		offs = append(offs, l.UUID)
+	}
+	rows.Close()
+	// Two of the same time come as they were written, as reading gives them.
+	if want := []string{"new", "mid", "twin", "old"}; len(offs) != 6 || !slices.Equal(offs[:4], want) {
+		t.Errorf("order %v, want %v then the undated", offs, want)
+	}
+}
+
+// secretIndexed is a rig whose index holds, merged, a great deal of plain talk
+// and a little of a conversation to be deleted. Only a little: FTS5 writes a
+// segment anew by itself when a tenth of it is deleted.
+func secretIndexed(t *testing.T) (*rig, func() (words, path int)) {
+	r := searchRig(t)
+	at := "2026-12-07T10:00:00.000Z"
+	var secret, plain []string
+	for i := range 40 {
+		secret = append(secret, tl("user", fmt.Sprint("s", i), at, fmt.Sprintf("zqsecretword%d of mine", i), ""))
+	}
+	for i := range 3000 {
+		plain = append(plain, tl("user", fmt.Sprint("p", i), at, fmt.Sprintf("plain talk number %d", i), ""))
+	}
+	r.transcript("-srv-billing", sidA, secret...)
+	r.transcript("-some-other-folder", sidB, plain...)
+	r.index()
+	db, err := sql.Open("sqlite", r.indexPath()+"?_pragma=secure_delete(1)") // as the indexer writes
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO words(words) VALUES('optimize')`); err != nil { // as merging does in time
+		t.Fatal(err)
+	}
+	db.Close()
+	count := func() (words, path int) {
+		for _, end := range []string{"", "-wal"} {
+			b, _ := os.ReadFile(r.indexPath() + end)
+			words += bytes.Count(b, []byte("zqsecretword"))
+			path += bytes.Count(b, []byte(sidA))
+		}
+		return
+	}
+	if w, p := count(); w == 0 || p == 0 {
+		t.Fatalf("not in the index to begin with: %d %d", w, p)
+	}
+	return r, count
+}
+
+// A deleted conversation's words are not left in the index's files.
+func TestIndexDeletedLeavesNoBytes(t *testing.T) {
+	for _, room := range []bool{true, false} {
+		r, count := secretIndexed(t)
+		if !room {
+			r.env = append(r.env, "JEANSH_AGENT_INDEX_MIN_FREE=18000000000000000000")
+		}
+		os.Remove(filepath.Join(r.home, ".claude", "projects", "-srv-billing", sidA+".jsonl"))
+		// A reader that holds the files open: the WAL stays.
+		db, err := sql.Open("sqlite", r.indexPath())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var n int
+		db.QueryRow(`SELECT count(*) FROM files`).Scan(&n)
+		r.index()
+		if w, p := count(); w != 0 || p != 0 {
+			t.Errorf("room %v: %d words and %d paths of the deleted conversation are left", room, w, p)
+		}
+		db.Close()
+	}
+}
+
+// A search that finds a listed transcript gone starts the indexer, one that
+// looks in another workspace too.
+func TestSearchNoticesADeletedTranscript(t *testing.T) {
+	for _, args := range [][]string{{"invoice"}, {"--ws", "legacy", "invoice"}} {
+		r := searchRig(t)
+		r.index()
+		os.Remove(filepath.Join(r.home, ".claude", "projects", "-srv-billing", sidA+".jsonl"))
+		r.env = append(r.env, "JEANSH_AGENT_INDEXER=on")
+		r.search(args...)
+		listed := func() []string { return r.rows(`SELECT path FROM files WHERE path LIKE '%1111%'`) }
+		for end := time.Now().Add(20 * time.Second); listed() != nil; time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%v: still listed: %v", args, listed())
+			}
+		}
+	}
+}
+
+// An entry leaves only when its transcript is gone, or when every workspace
+// file was read and none names it.
+func TestIndexKeepsWhatItCannotJudge(t *testing.T) {
+	r := searchRig(t)
+	r.index()
+	listed := func() int { return len(r.rows(`SELECT path FROM files`)) }
+	if listed() != 2 {
+		t.Fatalf("listed: %d", listed())
+	}
+	other := *r
+	other.env = append(slices.Clone(r.env), "CLAUDE_CONFIG_DIR="+filepath.Join(r.home, "other"))
+	other.index()
+	if n := listed(); n != 2 {
+		t.Errorf("another Claude Code folder: %d listed", n)
+	}
+	alpha, legacy := filepath.Join(r.wsDir(), "alpha.json"), filepath.Join(r.wsDir(), "legacy.json")
+	whole, _ := os.ReadFile(alpha)
+	os.WriteFile(alpha, []byte("{"), 0o600)
+	os.Remove(legacy)
+	r.index()
+	if n := listed(); n != 2 {
+		t.Errorf("a workspace file that cannot be read: %d listed", n)
+	}
+	os.WriteFile(alpha, whole, 0o600)
+	r.index()
+	if got := r.rows(`SELECT path FROM files`); len(got) != 1 || !strings.Contains(got[0], sidA) {
+		t.Errorf("no workspace names the legacy one now: %v", got)
+	}
+}
+
+// A line too long to be a message is read through, not held: its bytes are
+// counted and what follows is indexed.
+func TestIndexLongLine(t *testing.T) {
+	defer func(n int) { searchMaxLine = n }(searchMaxLine)
+	searchMaxLine = 2 << 20
+	dir := t.TempDir()
+	path := filepath.Join(dir, "t.jsonl")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	at := "2026-12-07T10:00:00.000Z"
+	f.WriteString(tl("user", "before", at, "needle", "") + "\n" + `{"type":"user","x":"`)
+	f.Seek(200<<20, 1) // a hole: no disk, and no newline in it
+	f.WriteString(`"}` + "\n" + tl("user", "after", at, "needle", "") + "\n")
+	whole, _ := f.Seek(0, 1)
+	f.WriteString(`{"type":"user","x":"`)
+	f.Seek(200<<20, 1) // still being written
+	f.WriteString("x")
+	f.Seek(0, 0)
+	db, err := sql.Open("sqlite", filepath.Join(dir, "words.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(indexSchema); err != nil {
+		t.Fatal(err)
+	}
+	br := bufio.NewReaderSize(f, 1<<20)
+	var have indexedFile
+	var was, is runtime.MemStats
+	runtime.ReadMemStats(&was)
+	for more := true; more; {
+		if more, err = indexStep(db, f, br, path, &have); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runtime.ReadMemStats(&is)
+	if got := (is.TotalAlloc - was.TotalAlloc) >> 20; got > 100 {
+		t.Errorf("%d MB taken for two lines of 200 MB", got)
+	}
+	var n int
+	db.QueryRow(`SELECT count(*) FROM msgs`).Scan(&n)
+	if n != 2 || have.covered != whole {
+		t.Errorf("%d messages, %d of %d bytes covered", n, have.covered, whole)
 	}
 }

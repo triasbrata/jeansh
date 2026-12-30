@@ -4,11 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -19,9 +22,11 @@ import (
 const (
 	searchDefaultLimit = 50
 	searchSnippetRunes = 160
-	searchMaxLine      = 64 << 20 // a transcript line longer than this is skipped
 	searchMaxMatches   = 24
 )
+
+// A transcript line longer than this is skipped (a variable for tests).
+var searchMaxLine = 64 << 20
 
 // searchTab is one agent tab with a session, with the names a hit carries.
 type searchTab struct {
@@ -71,7 +76,7 @@ func cmdSearch(args []string) int {
 		return fail(exitUsage, "search: a query is required")
 	}
 
-	tabs := searchTabs(*wsFilter)
+	tabs, allRead := searchTabs(*wsFilter)
 	col := &collector{limit: *limit}
 	var scanned int
 	var smu sync.Mutex
@@ -83,9 +88,21 @@ func cmdSearch(args []string) int {
 		}
 	}
 	byPath := transcripts(tabs)
-	from := searchIndex(byPath, words, col)
+	from, listed := searchIndex(byPath, words, col)
 	var indexed int
+	// The index is behind when it lists what is to leave it, judged by every
+	// workspace and not the one searched.
 	behind := false
+	if len(listed) > 0 {
+		every := tabs
+		if *wsFilter != "" {
+			every, allRead = searchTabs("")
+		}
+		named := sessionsOf(every)
+		behind = slices.ContainsFunc(listed, func(p string) bool {
+			return byPath[p] == nil && forgotten(p, named, allRead)
+		})
+	}
 	jobs := make(chan string)
 	var wg sync.WaitGroup
 	for i := 0; i < runtime.NumCPU() && i < 8; i++ {
@@ -135,10 +152,11 @@ func cmdSearch(args []string) int {
 	return 0
 }
 
-// searchTabs lists every tab with a session in the workspace files.
-func searchTabs(only string) []searchTab {
-	var out []searchTab
-	entries, _ := os.ReadDir(wsRoot())
+// searchTabs lists every tab with a session in the workspace files, and says
+// whether all of those could be read: if not, more may be named than it lists.
+func searchTabs(only string) (out []searchTab, allRead bool) {
+	entries, err := os.ReadDir(wsRoot())
+	allRead = err == nil || errors.Is(err, fs.ErrNotExist)
 	for _, e := range entries {
 		n := e.Name()
 		if e.IsDir() || filepath.Ext(n) != ".json" || !validID(n[:len(n)-5]) {
@@ -149,14 +167,13 @@ func searchTabs(only string) []searchTab {
 		}
 		b, err := readFileRetry(filepath.Join(wsRoot(), n))
 		if err != nil {
-			continue
-		}
-		up, ok := upgradeStored(b)
-		if !ok {
+			allRead = allRead && errors.Is(err, fs.ErrNotExist) // removed just now
 			continue
 		}
 		var d wsDoc
-		if json.Unmarshal(up, &d) != nil {
+		up, ok := upgradeStored(b)
+		if !ok || json.Unmarshal(up, &d) != nil {
+			allRead = false
 			continue
 		}
 		for _, p := range d.Projects {
@@ -173,7 +190,7 @@ func searchTabs(only string) []searchTab {
 			}
 		}
 	}
-	return out
+	return out, allRead
 }
 
 func claudeConfigDir() string {
@@ -322,9 +339,21 @@ func wordRune(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r) || unicode.Is(unicode.Co, r)
 }
 
+// solo: a character of a script written without spaces (Chinese, Japanese,
+// Thai and their like), each taken as a word of its own, or a search would
+// find such text only from the start of a run.
+func solo(r rune) bool {
+	if r < 0x0e00 {
+		return false
+	}
+	// With the marks of long and voiced kana, which Unicode gives no script.
+	return r == 0x30fc || r == 0xff70 || r == 0xff9e || r == 0xff9f ||
+		unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar)
+}
+
 // wordStart: a word, or a part of a camelCase one, begins at rs[i].
 func wordStart(rs []rune, i int) bool {
-	if i == 0 || !wordRune(rs[i-1]) {
+	if i == 0 || !wordRune(rs[i-1]) || solo(rs[i-1]) || solo(rs[i]) {
 		return true
 	}
 	// paneView at V, XMLParser at P
@@ -562,23 +591,9 @@ func scanTranscript(path string, from int64, t searchTab, words []string, col *c
 	}
 	pre := makePrefilter(words)
 	br := bufio.NewReaderSize(f, 1<<20)
-	var acc []byte
+	var buf, line []byte
 	for {
-		part, err := br.ReadSlice('\n')
-		line := part
-		if err == bufio.ErrBufferFull {
-			acc = append(acc[:0], part...)
-			for err == bufio.ErrBufferFull {
-				part, err = br.ReadSlice('\n')
-				if len(acc) < searchMaxLine {
-					acc = append(acc, part...)
-				}
-			}
-			line = acc
-			if len(line) >= searchMaxLine {
-				line = nil
-			}
-		}
+		line, buf, _, err = transcriptLine(br, buf)
 		if len(line) > 0 && pre(line) {
 			searchLine(line, t, words, col)
 		}
@@ -586,6 +601,29 @@ func scanTranscript(path string, from int64, t searchTab, words []string, col *c
 			return true
 		}
 	}
+}
+
+// transcriptLine is br's next line with its newline, built in buf when it is longer
+// than br's own, and n its bytes; err is nil when the line is whole. A line
+// over searchMaxLine is read through and not kept: nil, n counting it all.
+func transcriptLine(br *bufio.Reader, buf []byte) (line, grown []byte, n int64, err error) {
+	line, err = br.ReadSlice('\n')
+	n = int64(len(line))
+	if err != bufio.ErrBufferFull {
+		return line, buf, n, err
+	}
+	buf = append(buf[:0], line...)
+	for err == bufio.ErrBufferFull {
+		line, err = br.ReadSlice('\n')
+		n += int64(len(line))
+		if len(buf) <= searchMaxLine {
+			buf = append(buf, line...)
+		}
+	}
+	if len(buf) > searchMaxLine {
+		return nil, buf, n, err
+	}
+	return buf, buf, n, err
 }
 
 // saidLine is a transcript line that holds something said, and what it says.
