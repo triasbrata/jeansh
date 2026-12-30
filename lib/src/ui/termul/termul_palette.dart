@@ -2,9 +2,13 @@
 // lib/theme/termul_palette.dart. MIT License, Copyright (c) 2026 TUI-Termul: see
 // LICENSE beside this file.
 //
-// As upstream but for one token added for Jeansh, [TermulPalette.onFill].
+// As upstream but for two tokens added for Jeansh, [TermulPalette.onFill] and
+// [TermulPalette.sunken].
 
 import 'package:flutter/material.dart';
+
+/// Jeansh: the Spaces design's light `surface.sunken`.
+const spacesLightSunken = Color(0xFFF4F3F8);
 
 /// Terminal-native color tokens.
 ///
@@ -30,6 +34,7 @@ class TermulPalette {
     required this.magenta,
     required this.selection,
     this.onFill,
+    this.sunkenFill,
   });
 
   final Color bg;
@@ -53,6 +58,19 @@ class TermulPalette {
   /// Jeansh: the ink of a label on a filled button, where a design names one;
   /// null takes the page's colour, or a light theme's panel.
   final Color? onFill;
+
+  /// Jeansh: the design's `surface.sunken`, where a design names one.
+  final Color? sunkenFill;
+
+  /// Jeansh: the ground of what is set into the page, a shade darker than it.
+  Color get sunken =>
+      sunkenFill ??
+      Color.alphaBlend(
+        isLight
+            ? text.withValues(alpha: .05)
+            : Colors.black.withValues(alpha: .28),
+        bg,
+      );
 
   bool get isLight => bg.computeLuminance() > 0.5;
 

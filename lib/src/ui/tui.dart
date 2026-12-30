@@ -113,13 +113,15 @@ const spacesDark = TermulPalette(
   selection: Color(0x299D90FF),
   // The window's colour, surface.window: the board's text.on-fill.
   onFill: spacesDarkWindow,
+  sunkenFill: spacesDarkWindow,
 );
 
 const spacesLight = TermulPalette(
   bg: Color(0xFFFFFFFF),
   panel: Color(0xFFFFFFFF),
   sidebar: Color(0xFFECEAF4),
-  surface: Color(0xFFF4F3F8),
+  surface: spacesLightSunken,
+  sunkenFill: spacesLightSunken,
   border: Color(0xFFE6E4EE),
   text: Color(0xFF1B1A22),
   muted: Color(0xFF55536A),
@@ -198,6 +200,7 @@ TermulPalette _readable(TermulPalette p) {
     p.panel,
     p.sidebar,
     p.surface,
+    p.sunken,
     Color.alphaBlend(p.selection, p.panel),
     Color.alphaBlend(p.selection, p.bg),
     // The sidebar's selected row: darker than either where the sidebar is not
@@ -232,6 +235,7 @@ TermulPalette _readable(TermulPalette p) {
     magenta: ink(p.magenta),
     selection: p.selection,
     onFill: p.onFill,
+    sunkenFill: p.sunkenFill,
   );
 }
 
