@@ -3177,20 +3177,22 @@ void main() {
       expect(page, findsNothing);
     }, variant: linux);
 
-    testWidgets('a panel over the card is over it again after a narrow window', (
-      tester,
-    ) async {
-      await narrow(tester);
-      // Beside the sidebar's rail with no room beside the page.
-      await resize(tester, 740);
-      await tap(tester, _button(RightPanelButton.open));
-      expect(panel, findsOneWidget);
-      await resize(tester, 650);
-      expect(page, findsNothing);
-      await resize(tester, 740);
-      expect(panel, findsOneWidget);
-      expect(find.byKey(TuiSidePanelFrame.scrimKey), findsOneWidget);
-    }, variant: linux);
+    testWidgets(
+      'a panel over the card is over it again after a narrow window',
+      (tester) async {
+        await narrow(tester);
+        // Beside the sidebar's rail with no room beside the page.
+        await resize(tester, 740);
+        await tap(tester, _button(RightPanelButton.open));
+        expect(panel, findsOneWidget);
+        await resize(tester, 650);
+        expect(page, findsNothing);
+        await resize(tester, 740);
+        expect(panel, findsOneWidget);
+        expect(find.byKey(TuiSidePanelFrame.scrimKey), findsOneWidget);
+      },
+      variant: linux,
+    );
 
     testWidgets('Esc and Back go back to the conversation, which was kept', (
       tester,

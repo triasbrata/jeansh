@@ -123,7 +123,6 @@ class AgentPanes extends ChangeNotifier {
   /// Whether the panel is a page over the views, as in a narrow window.
   bool Function()? isPage;
 
-
   bool _telling = false;
   bool _disposed = false;
 

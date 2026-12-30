@@ -311,7 +311,9 @@ class RightPanelPage extends StatelessWidget {
             leading: TermulTextAction(
               label: needsYou ? 'Back, needs you' : 'Back',
               text: '←',
-              mark: needsYou ? TermulThemeData.of(context).palette.yellow : null,
+              mark: needsYou
+                  ? TermulThemeData.of(context).palette.yellow
+                  : null,
               onTap: onBack,
             ),
           ),
