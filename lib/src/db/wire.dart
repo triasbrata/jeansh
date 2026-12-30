@@ -18,6 +18,19 @@ class DbException implements Exception {
   String toString() => message;
 }
 
+/// The server refused the sign-in for its password: none given, or a wrong one.
+class DbSignInException extends DbException {
+  const DbSignInException(super.message);
+}
+
+/// A connect stopped for a password or a key that is not saved, and nobody
+/// was asked: [action] is the button that asks.
+class DbNeedsSecret extends DbException {
+  const DbNeedsSecret(super.message, this.action);
+
+  final String action;
+}
+
 /// A database connection's bytes, read in the sizes its protocol asks for,
 /// one exchange at a time: what the PostgreSQL, MongoDB and Redis clients
 /// share. Over a [Tunnel] through the host, or a plain socket in a test.

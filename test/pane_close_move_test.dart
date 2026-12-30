@@ -407,8 +407,12 @@ void main() {
     ) async {
       await pump(
         tester,
-        openDatabase: (db, {required confirmHostKey, required onSignIn}) =>
-            Future.error(StateError('no database here')),
+        openDatabase: (
+          db, {
+          required confirmHostKey,
+          required onSignIn,
+          required askSecret,
+        }) => Future.error(StateError('no database here')),
       );
       const db = DbConnection(
         id: 'db',

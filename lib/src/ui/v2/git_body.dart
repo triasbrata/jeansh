@@ -130,6 +130,23 @@ class GitModeBody extends SidebarModeBody {
       final project = store.panelProject;
       final touch = ShellScope.phone(context);
       final waiting = _shown.connecting(context, host);
+      // Stopped for a password nobody was asked for, with no terminal up to
+      // read through: said, with the button that asks.
+      final needs = store.needsSecret;
+      if (host != null &&
+          needs != null &&
+          !waiting &&
+          followedShell(sessions, host) == null) {
+        return Column(
+          key: bodyKey,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 8),
+            HostHeader(store: store, quiet: true, touch: touch),
+            NeedsSecretNote(store: store, needs: needs, touch: touch),
+          ],
+        );
+      }
       // With no project, and so with no workspace either, the open terminal's
       // folder is what Git looks at.
       final shell = host == null || project != null || waiting

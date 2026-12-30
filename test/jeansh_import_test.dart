@@ -91,6 +91,29 @@ void main() {
     expect(_host(here, 'inner')['jumpHostId'], 'gate');
   });
 
+  test('a MongoDB with no user signs in to nothing, so it asks for '
+      'nothing', () async {
+    final here = MemoryPrefs();
+
+    final result = await importJeansh(
+      await JeanshSettings.fromBytes(
+        plistBytes({
+          'flutter.$_hosts': jsonEncode([machine('box')]),
+          'flutter.$_databases': jsonEncode([
+            {...database('open', 'box', kind: 'mongo'), 'user': ''},
+            database('locked', 'box', kind: 'mongo'),
+            {...database('cache', 'box', kind: 'redis'), 'user': ''},
+          ]),
+        }),
+      ),
+      _all,
+      here,
+    );
+
+    expect(result.added[ImportKind.databases], 3);
+    expect(result.askDatabases, 2);
+  });
+
   test('a second import changes nothing', () async {
     final here = MemoryPrefs();
     await _import(here);
