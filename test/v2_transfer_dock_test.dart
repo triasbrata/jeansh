@@ -133,7 +133,7 @@ void main() {
     await jobs[2].report(tester, 60, 200);
     expect(inDock(find.text('3 transfers')), findsOneWidget);
     expect(inDock(find.text('22%')), findsOneWidget);
-    expect(inDock(find.text('⇅')), findsOneWidget);
+    expect(inDock(find.text('↕')), findsOneWidget);
     expect(inDock(find.byType(TuiProgressBar)), findsOneWidget);
     expect(inDock(find.byTooltip('Cancel upload')), findsNothing);
     expect(inDock(find.byTooltip('Cancel download')), findsNothing);

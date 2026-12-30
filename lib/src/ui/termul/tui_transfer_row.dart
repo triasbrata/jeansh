@@ -10,7 +10,6 @@ import 'package:flutter/material.dart';
 
 import 'termul_theme.dart';
 import 'tui_button.dart';
-import 'tui_on_colour.dart';
 import 'tui_progress.dart';
 import 'tui_tooltip.dart';
 
@@ -204,13 +203,8 @@ class TuiTransferRow extends StatelessWidget {
     final p = TermulThemeData.of(context).palette;
     final theme = Theme.of(context);
     final failed = status == TuiTransferStatus.failed;
-    // On a profile's look `deep` is the ink itself, and its red is the one
-    // that reads there.
-    final danger = TuiOnColour.maybeOf(context) == null && p.isLight
-        ? p.deep
-        : p.red;
     final words = theme.textTheme.bodySmall!.copyWith(
-      color: failed ? danger : p.text,
+      color: failed ? p.red : p.text,
     );
     final share = progress;
     final percent = _running && share != null ? (share * 100).floor() : null;
@@ -223,10 +217,10 @@ class TuiTransferRow extends StatelessWidget {
         Row(
           children: [
             Text(
-              both ? '⇅' : direction.glyph,
+              both ? '↕' : direction.glyph,
               style: words.copyWith(
                 fontFamily: TermulFonts.ui,
-                color: failed ? danger : p.accent,
+                color: failed ? p.red : p.accent,
               ),
             ),
             const SizedBox(width: 6),
