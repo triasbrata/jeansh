@@ -263,6 +263,26 @@ void main() {
 
     test('jeansh-agent version is read from its JSON, and only that', () {
       expect(parseAgentVersion('{"protocol":1,"version":"0.3.1"}\n'), '0.3.1');
+      // A release candidate's helper gives its rc beside the version: an app
+      // from before 2.0 reads `version` alone and leaves the helper be.
+      expect(
+        parseAgentVersion('{"version":"2.0.0","pre":"rc.2","protocol":1}\n'),
+        '2.0.0-rc.2',
+      );
+      expect(
+        parseAgentVersion('{"version":"2.0.0","pre":"rc.x; rm -rf /"}'),
+        '2.0.0',
+      );
+      AgentAction rcAction(String installed, String wanted) => decideAgentAction(
+        installed: installed,
+        wanted: wanted,
+        consented: true,
+      );
+      expect(rcAction('2.0.0-rc.1', '1.0.178'), AgentAction.none);
+      expect(rcAction('2.0.0-rc.1', '2.0.0-rc.2'), AgentAction.update);
+      expect(rcAction('2.0.0-rc.2', '2.0.0-rc.1'), AgentAction.none);
+      expect(rcAction('2.0.0-rc.2', '2.0.0'), AgentAction.update);
+      expect(rcAction('2.0.0', '2.0.0-rc.2'), AgentAction.none);
       expect(parseAgentVersion('none\n'), isNull);
       expect(parseAgentVersion('{"version":"x; rm -rf /"}'), isNull);
       expect(parseAgentVersion(''), isNull);

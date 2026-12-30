@@ -469,6 +469,39 @@ func TestStartAttachBasicsAndPermissions(t *testing.T) {
 	a.mustWait("still alive", resultText("echo: still fine"))
 }
 
+// Claude gets only the line types the app sends. The others it sends are used
+// all over these tests: user, control_request, control_response,
+// jeansh_restart and jeansh_restore_cancel.
+func TestUnknownLineTypeIsRefused(t *testing.T) {
+	r := newRig(t)
+	r.start("w", "t")
+	a := r.attach("A")
+	a.mustWait("live", isType("relay:live"))
+	lines := []string{
+		`{"type":"keep_alive","request_id":"u1"}`,
+		`{"type":"update_environment_variables","request_id":"u2","variables":{"A":"b"}}`,
+		`{"type":"control_cancel_request","request_id":"u3"}`,
+		`{"type":"User","request_id":"u4"}`,
+		`{"type":"user","type":"keep_alive","request_id":"u5"}`,
+		`{"request_id":"u6"}`,
+	}
+	for i, l := range lines {
+		a.sendRaw(l)
+		id := "u" + strconv.Itoa(i+1)
+		a.mustWait("refused "+id, func(e env) bool {
+			return e.typ() == "relay:rejected" && e.Ev["request_id"] == id &&
+				e.Ev["reason"] == "this line type is not forwarded"
+		})
+	}
+	// Claude reads its input in order: once this is answered, anything passed
+	// on before it has been read.
+	a.user("still fine")
+	a.mustWait("still alive", resultText("echo: still fine"))
+	if b, _ := os.ReadFile(filepath.Join(r.state, "unknown.log")); len(b) != 0 {
+		t.Errorf("claude was given:\n%s", b)
+	}
+}
+
 func readMetaFor(r *rig, ws, tab string) (*meta, error) {
 	return readMeta(r.agentDir(ws, tab))
 }

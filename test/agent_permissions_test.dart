@@ -286,6 +286,35 @@ void main() {
     });
   });
 
+  group('characters that do not show', () {
+    test('are written out by what Unicode says of them', () {
+      for (final c in const [
+        0x2800, // braille pattern blank
+        0x1D173, // musical symbol begin beam
+        0x00A0, // no-break space
+        0x3000, // ideographic space
+        0x00AD, // soft hyphen
+        0x3164, // hangul filler
+        0x2028, // line separator
+        0xE0001, // language tag
+        0x0600, // arabic number sign, a format character
+        0x000B, // vertical tab
+      ]) {
+        final hex = c.toRadixString(16).toUpperCase();
+        expect(
+          visibleText('a${String.fromCharCode(c)}b'),
+          'a\\u{$hex}b',
+          reason: hex,
+        );
+      }
+    });
+
+    test('but what shows, and what keeps the layout, stays', () {
+      const text = 'a b\tc\nd ⠁ é e\u0301 𝄞 ❤\uFE0F 👍🏽';
+      expect(visibleText(text), text);
+    });
+  });
+
   group('Allow with a scope', () {
     test('this agent sends Claude\'s own rule to the session, and only that '
         'one', () async {

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/db/ai/db_result.dart';
 import 'package:sshbox/src/db/safety/safety_gate.dart';
 import 'package:sshbox/src/ui/agent/db_result_cards.dart';
+import 'package:sshbox/src/ui/agent/permission_card.dart' show AskGate;
 import 'package:sshbox/src/ui/tui.dart';
 
 const _sql = DbAiResult(
@@ -300,6 +301,7 @@ void main() {
     await show(DbAskState.asking);
     expect(find.text('About 1,204 rows in orders'), findsOneWidget);
     expect(find.text('Estimated; the real count can differ.'), findsOneWidget);
+    await tester.pump(AskGate.settles);
     await tester.tap(_button('Allow'));
     await tester.tap(_button('Deny'));
     expect((allowed, denied), (1, 1));
@@ -523,6 +525,7 @@ void main() {
     );
     // Beside each other on one line, not across the card.
     expect(tester.getSize(_button('Allow')).width, lessThan(120));
+    await tester.pump(AskGate.settles);
     await tester.tap(_button('Allow'));
     await tester.tap(_button('Deny'));
     expect((allowed, denied), (1, 1));

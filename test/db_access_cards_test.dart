@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/db/ai/db_identity.dart';
 import 'package:sshbox/src/db/safety/safety_gate.dart';
 import 'package:sshbox/src/ui/agent/db_access_cards.dart';
+import 'package:sshbox/src/ui/agent/permission_card.dart' show AskGate;
 import 'package:sshbox/src/ui/tui.dart';
 
 const _orders = DbCardChoice(
@@ -78,6 +79,8 @@ Future<void> _pump(
 Future<void> _tap(WidgetTester tester, Finder finder) async {
   await tester.ensureVisible(finder);
   await tester.pump();
+  // Past the wait before an Allow counts.
+  await tester.pump(AskGate.settles);
   await tester.tap(finder);
   await tester.pumpAndSettle();
 }
@@ -458,6 +461,7 @@ void main() {
     }
     expect(find.text('Port'), findsNothing);
     expect(find.textContaining('dev-box'), findsOneWidget);
+    await tester.pump(AskGate.settles);
     await tester.tap(find.bySemanticsLabel('Allow this one'));
     await tester.tap(find.bySemanticsLabel('Not now'));
     expect((allowed, later), (1, 1));
@@ -516,10 +520,12 @@ void main() {
     expect(find.textContaining('remembered on this device'), findsOneWidget);
     // The grant's scope is not this device's to change.
     expect(find.text('This agent'), findsNothing);
+    await tester.pump(AskGate.settles);
     await tester.tap(find.bySemanticsLabel('Allow'));
     await tester.tap(find.bySemanticsLabel('Not now'));
     await show(true);
     expect(find.text('Granted to: edot (workspace)'), findsOneWidget);
+    await tester.pump(AskGate.settles);
     await tester.tap(find.bySemanticsLabel('Allow'));
     expect(later, 1);
     expect(

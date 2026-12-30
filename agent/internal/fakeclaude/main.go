@@ -63,7 +63,7 @@
 // FAKE_CLAUDE_STATE (a folder) holds <session>.txt (memory),
 // responses.log (every control_response received, one JSON per line) and
 // rules.log (each allow rule added, "<destination> <Tool(content)>", and each
-// Bash command that ran, "ran <cmd>").
+// Bash command that ran, "ran <cmd>") and unknown.log (every line of another type).
 package main
 
 import (
@@ -457,6 +457,13 @@ func main() {
 						ups[m.Response.RequestID] = m.Response.Response["updatedPermissions"]
 						rmu.Unlock()
 						ch <- b
+					}
+				default:
+					// The relay passes no other type on: a test reads this.
+					if state != "" {
+						f, _ := os.OpenFile(state+"/unknown.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+						f.Write(line)
+						f.Close()
 					}
 				case "user":
 					text, _ := m.Message.Content.(string)

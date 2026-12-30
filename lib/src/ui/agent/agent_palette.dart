@@ -27,7 +27,7 @@ class PaletteRecent {
   final String status;
 }
 
-/// Cmd+P: a palette at the top of the window to find a message in any agent of
+/// Cmd+K: a palette at the top of the window to find a message in any agent of
 /// this host, or, with nothing typed, to switch to one opened lately. On a
 /// phone it is a [page] of its own, ‹ going back.
 Future<PaletteChoice?> showAgentPalette(
