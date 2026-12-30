@@ -3590,7 +3590,7 @@ class _ToolRow extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (run.input.isNotEmpty) ...[
-                _label(p, 'input'),
+                const TuiToolLabel('input'),
                 _ToolInput(
                   key: const PageStorageKey('input'),
                   run: run,
@@ -3599,7 +3599,7 @@ class _ToolRow extends StatelessWidget {
               ],
               if (result != null && result.isNotEmpty) ...[
                 const SizedBox(height: 8),
-                _label(p, 'result'),
+                const TuiToolLabel('result'),
                 if (_ToolRow._resultTree(run) case final tree?)
                   _ToolInput._tree(context, 'result', tree)
                 else
@@ -3619,17 +3619,6 @@ class _ToolRow extends StatelessWidget {
       },
     );
   }
-
-  /// termul's word over a block.
-  Widget _label(TermulPalette p, String text) => Text(
-    text.toUpperCase(),
-    style: TextStyle(
-      fontFamily: TermulFonts.mono,
-      fontSize: 10,
-      letterSpacing: 0.6,
-      color: p.dim,
-    ),
-  );
 }
 
 /// Under an Agent row: what the sub-agent is, whether it is running, how much

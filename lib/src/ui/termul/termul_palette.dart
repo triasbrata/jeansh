@@ -7,6 +7,9 @@
 
 import 'package:flutter/material.dart';
 
+/// Jeansh: the Spaces design's light `surface.sunken`.
+const spacesLightSunken = Color(0xFFF4F3F8);
+
 /// Terminal-native color tokens.
 ///
 /// Default [paper]: bone paper canvas + indigo accent.

@@ -215,6 +215,24 @@ IconData tuiToolIcon(String name) => switch (name) {
   _ => Icons.build_outlined,
 };
 
+/// The word over a block of what a tool was given or gave back.
+class TuiToolLabel extends StatelessWidget {
+  const TuiToolLabel(this.text, {super.key});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    text.toUpperCase(),
+    style: TextStyle(
+      fontFamily: TermulFonts.mono,
+      fontSize: 10,
+      letterSpacing: 0.6,
+      color: TermulThemeData.of(context).palette.dim,
+    ),
+  );
+}
+
 /// A tool call as one quiet line, "Tool · summary", which a tap opens to
 /// [body].
 class TuiToolRow extends StatefulWidget {

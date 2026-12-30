@@ -137,9 +137,6 @@ const spacesLight = TermulPalette(
   selection: Color(0x1F6C5CE7),
 );
 
-/// The design's light `surface.sunken`.
-const spacesLightSunken = Color(0xFFF4F3F8);
-
 /// The design's `surface.window`: the ink on the Spaces accent.
 const spacesDarkWindow = Color(0xFF16151C);
 
