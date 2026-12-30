@@ -11,7 +11,7 @@
 # build reads to find its update, on the tag's GitHub release — the one thing
 # this repository publishes, and it carries no build. Then `notes` has the
 # release notes written, in English and Indonesian, for
-# jeansh.brata.cloud/releases and the tag's GitHub release. The secrets live in the
+# wren.brata.cloud/releases and the tag's GitHub release. The secrets live in the
 # `release` environment, which only a workflow running on main can reach.
 # README.md, Releasing.
 name: Release
@@ -445,7 +445,7 @@ jobs:
           fetch-tags: true
 
       # From the pull requests merged since the previous tag, onto
-      # site/releases.json in R2, which jeansh.brata.cloud/releases reads (no
+      # site/releases.json in R2, which wren.brata.cloud/releases reads (no
       # deploy per release), and onto the tag's GitHub release.
       - name: Write the release notes onto the website
         env:
