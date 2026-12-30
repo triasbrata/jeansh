@@ -34,6 +34,7 @@ import 'package:sshbox/src/ui/agent/agent_import.dart';
 import 'package:sshbox/src/ui/agent/agent_launcher.dart';
 import 'package:sshbox/src/ui/agent/agent_palette.dart';
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
+import 'package:sshbox/src/ui/agent/peer_view.dart';
 import 'package:sshbox/src/ui/agent/agent_details.dart';
 import 'package:sshbox/src/ui/agent/sub_agent_view.dart';
 import 'package:sshbox/src/ui/agent_window.dart';
@@ -3189,6 +3190,36 @@ void main() {
       expect(pageTab('Files'), findsOneWidget);
       expect(pageTab('Git'), findsOneWidget);
       expect(pageTab('Agent'), findsNothing);
+    }, variant: linux);
+
+    testWidgets('a session it talks to opens in the page’s place', (
+      tester,
+    ) async {
+      final shell = await narrow(tester);
+      shell.host.peerMessages!['reviewer'] = {
+        'messages': [
+          {'direction': 'out', 'text': 'please review', 'at': 0},
+        ],
+      };
+      shell.attached.single.add(
+        utf8.encode(
+          '${jsonEncode({
+            'seq': 99,
+            'ev': {
+              'relay': 'peers',
+              'peers': [
+                {'name': 'reviewer', 'direction': 'out', 'count': 1},
+              ],
+            },
+          })}\n',
+        ),
+      );
+      await _settle(tester);
+      await tap(tester, _button(RightPanelButton.open));
+      await tap(tester, pageTab('Agent'));
+      await tap(tester, onPage(find.byKey(const ValueKey('peer-reviewer'))));
+      expect(find.byType(PeerView), findsOneWidget);
+      expect(page, findsNothing);
     }, variant: linux);
 
     testWidgets('its header keeps clear of a Mac’s window buttons', (
