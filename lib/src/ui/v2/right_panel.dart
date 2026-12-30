@@ -63,6 +63,9 @@ PanelOffer panelShowing(SessionManager sessions) => panelOffer(
 /// Where the card has no room for both, it opens over the card, and only when
 /// asked: one that was docked shuts to its button, and is docked again when
 /// there is room.
+///
+/// A window too narrow for the sidebar has it as a page of its own, opened only
+/// when asked and not kept: what is open beside is left as it is.
 class RightPanelController extends ChangeNotifier {
   static const openKey = 'sshbox.v2.panel.open';
   static const tabKey = 'sshbox.v2.panel.tab';
@@ -89,6 +92,7 @@ class RightPanelController extends ChangeNotifier {
 
   /// The window is too narrow for the sidebar: the panel is a page over it.
   bool _page = false;
+  bool _pageOpen = false;
   double _room = 0;
   double _width = firstWidth;
   bool _disposed = false;
@@ -115,9 +119,12 @@ class RightPanelController extends ChangeNotifier {
   }
 
   /// The panel stands over the card, not beside it.
-  bool get over => _offered && _fits == false && _over;
+  bool get over => _offered && !_page && _fits == false && _over;
 
-  bool get shown => _offered && (_fits == false ? _over : _docked);
+  bool get shown => _offered && (_page ? _pageOpen : _beside);
+
+  /// Open beside the page.
+  bool get _beside => _fits == false ? _over : _docked;
 
   /// The panel is showing as a page of its own.
   bool get paged => _page && shown;
@@ -144,19 +151,21 @@ class RightPanelController extends ChangeNotifier {
   /// it. Told while it is laid out, so those listening hear after.
   void room(double card, {bool page = false}) {
     _room = card;
-    final fits = !page && card >= minWidth + minPage;
-    if (fits == _fits && page == _page) return;
-    // Open stays open from a panel to a page and back; one docked but shut
-    // for want of room is open too.
-    final open = page != _page && _fits != null && (_over || (page && _docked));
-    // Over the card with room again: docked, as it is now open.
-    if (fits && _over) {
-      _docked = true;
-      unawaited(_save());
-    }
-    _over = open && !fits;
+    final fits = card >= minWidth + minPage;
+    if (page ? _page : !_page && fits == _fits) return;
+    // A page left open when the window gets wide is the panel.
+    final leftOpen = !page && _pageOpen;
     _page = page;
-    _fits = fits;
+    _pageOpen = false;
+    if (!page) {
+      // Over the card with room again: docked, as it is now open.
+      if (fits && (_over || leftOpen)) {
+        _docked = true;
+        unawaited(_save());
+      }
+      _over = !fits && (_over || leftOpen);
+      _fits = fits;
+    }
     scheduleMicrotask(() {
       if (!_disposed) notifyListeners();
     });
@@ -189,11 +198,13 @@ class RightPanelController extends ChangeNotifier {
   void dismissOver() {
     // Also one the tab just shown has no panel for, or it would be back with
     // the next tab that has.
-    if (_fits == false && _over) _setOpen(false);
+    if (_page ? _pageOpen : _fits == false && _over) _setOpen(false);
   }
 
   void _setOpen(bool open) {
-    if (_fits == false) {
+    if (_page) {
+      _pageOpen = open;
+    } else if (_fits == false) {
       _over = open;
     } else {
       _docked = open;

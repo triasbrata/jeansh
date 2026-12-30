@@ -3101,32 +3101,74 @@ void main() {
       expect(onPage(find.textContaining('Changed files')), findsOneWidget);
     }, variant: linux);
 
-    testWidgets('keeps the tab, as a page and as a panel, whichever way the '
-        'window is made', (tester) async {
+    final panel = find.byKey(RightPanel.panelKey);
+    Finder panelButton(String label) => find.descendant(
+      of: panel,
+      matching: find.byWidgetPredicate(
+        (w) => w is TuiButton && w.label == label,
+      ),
+    );
+    RightPanelTab panelTab(WidgetTester tester) =>
+        tester.widget<RightPanel>(find.byType(RightPanel)).tab;
+
+    testWidgets('a panel open in a wide window does not cover a window made '
+        'narrow, and is back when it is wide', (tester) async {
+      await narrow(tester);
+      await resize(tester, 1400);
+      await tap(tester, _button(RightPanelButton.open));
+      await tap(tester, panelButton('Git'));
+
+      await resize(tester, 650);
+      expect(page, findsNothing);
+      expect(panel, findsNothing);
+      expect(find.byType(AgentWorkspaceView).hitTestable(), findsOneWidget);
+      await resize(tester, 1400);
+      expect(panel, findsOneWidget);
+      expect(panelTab(tester), RightPanelTab.git);
+
+      // Nor is it shut by the page being opened and shut meanwhile.
+      await resize(tester, 650);
+      await tap(tester, _button(RightPanelButton.open));
+      expect(picked(tester, 'Git'), isTrue);
+      await tap(tester, back);
+      await resize(tester, 1400);
+      expect(panel, findsOneWidget);
+    }, variant: linux);
+
+    testWidgets('a page left open when the window gets wide is the panel, on '
+        'its tab', (tester) async {
       await narrow(tester);
       await tap(tester, _button(RightPanelButton.open));
       await tap(tester, pageTab('Git'));
       await tap(tester, back);
       expect(page, findsNothing);
+      await resize(tester, 1400);
+      expect(panel, findsNothing);
+      await resize(tester, 650);
       await tap(tester, _button(RightPanelButton.open));
       expect(picked(tester, 'Git'), isTrue);
 
-      // Wide with the page open: the panel, on the same tab.
       await resize(tester, 1400);
       expect(page, findsNothing);
-      expect(find.byKey(RightPanel.panelKey), findsOneWidget);
-      expect(
-        tester.widget<RightPanel>(find.byType(RightPanel)).tab,
-        RightPanelTab.git,
-      );
-      // And the other way round.
+      expect(panel, findsOneWidget);
+      expect(panelTab(tester), RightPanelTab.git);
       await resize(tester, 650);
-      expect(picked(tester, 'Git'), isTrue);
-
-      // Beside the sidebar with no room beside the page: over it.
-      await resize(tester, 1000);
       expect(page, findsNothing);
-      expect(find.byKey(RightPanel.panelKey), findsOneWidget);
+    }, variant: linux);
+
+    testWidgets('a panel over the card is over it again after a narrow window', (
+      tester,
+    ) async {
+      await narrow(tester);
+      // Beside the sidebar's rail with no room beside the page.
+      await resize(tester, 740);
+      await tap(tester, _button(RightPanelButton.open));
+      expect(panel, findsOneWidget);
+      await resize(tester, 650);
+      expect(page, findsNothing);
+      await resize(tester, 740);
+      expect(panel, findsOneWidget);
+      expect(find.byKey(TuiSidePanelFrame.scrimKey), findsOneWidget);
     }, variant: linux);
 
     testWidgets('Esc and Back go back to the conversation, which was kept', (

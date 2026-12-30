@@ -3004,8 +3004,6 @@ void main() {
       // A phone's tab has the screen to itself: Hosts has the bar of modes.
       tester.view.physicalSize = const Size(400, 800);
       await _settle(tester);
-      // The panel open in the wide window is a page now.
-      await _tap(tester, find.text('←'));
       await _tap(tester, find.byTooltip('Home'));
       await _tap(tester, _named('Git mode'));
       expect(_in('CHANGES (1)'), findsOneWidget);
@@ -3092,8 +3090,6 @@ void main() {
 
       tester.view.physicalSize = const Size(400, 800);
       await _settle(tester);
-      // The panel open in the wide window is a page now.
-      await _tap(tester, find.text('←'));
       await _tap(tester, find.byTooltip('Home'));
       await _tap(tester, _named('Git mode'));
       expect(_height(tester, _row('New project')), greaterThanOrEqualTo(44));
@@ -3467,8 +3463,6 @@ void main() {
       final (_, term) = await shell(tester, rig, 'api');
       tester.view.physicalSize = const Size(400, 800);
       await _settle(tester);
-      // The panel open in the wide window is a page now.
-      await _tap(tester, find.text('←'));
       await _tap(tester, find.byTooltip('Home'));
       await _tap(tester, _named('Files mode'));
       expect(selected(tester, 'api'), isTrue);
