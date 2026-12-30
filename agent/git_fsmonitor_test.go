@@ -109,6 +109,8 @@ func TestOwnGitLeavesIndexAlone(t *testing.T) {
 		}
 	}
 	git("init", "-q", "-b", "main")
+	// Windows would warn of line endings, in the diff itself.
+	git("config", "core.autocrlf", "false")
 	for _, name := range []string{"base.txt", "other.txt"} {
 		os.WriteFile(filepath.Join(repo, name), []byte("one\n"), 0o644)
 	}
