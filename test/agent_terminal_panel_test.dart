@@ -17,6 +17,7 @@ import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/agent_terminal.dart';
 import 'package:sshbox/src/ui/agent/process_view.dart';
 import 'package:sshbox/src/ui/agent/schedules_view.dart';
+import 'package:sshbox/src/ui/own_keys.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 
@@ -24,6 +25,10 @@ import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 class _Tmux {
   final sessions = <String, ({String title, String running})>{};
   final killed = <String>[];
+
+  /// The sessions' `@jeansh-project`, and whether the host refuses to set it.
+  final bound = <String, String>{};
+  bool refusesBind = false;
 
   /// A host that takes its time over what a close asks, until completed.
   Completer<void>? slow;
@@ -33,8 +38,10 @@ class _Tmux {
 
   Future<String> run(String command) async {
     if (command.contains('list-sessions')) {
-      return [for (final e in sessions.entries) '${e.key} ${e.value.title}']
-          .join('\n');
+      return [
+        for (final e in sessions.entries)
+          '${e.key}/${bound[e.key] ?? ''} ${e.value.title}',
+      ].join('\n');
     }
     final args = [
       for (final m in RegExp(
@@ -44,6 +51,11 @@ class _Tmux {
     ];
     if (command.contains('new-session -d')) {
       sessions[args[0]] = (title: '', running: 'zsh');
+      return 'ok';
+    }
+    if (command.contains('set-option') && command.contains('@jeansh-project')) {
+      if (refusesBind) return 'no server here';
+      bound[args[0]] = args[1];
       return 'ok';
     }
     if (command.contains('set-option')) {
@@ -89,6 +101,14 @@ class _Rig {
   final stopped = <String>[];
   final dismissed = <String>[];
   bool folderMissing = false;
+  bool windows = false;
+
+  /// What "Open as tab" asked to have opened.
+  final asTabs = <String>[];
+
+  /// What the window says is on show.
+  String? agentTab = 'a';
+  bool active = true;
 
   /// What was typed into the ptys.
   final typed = <String>[];
@@ -133,6 +153,10 @@ class _Rig {
           run: tmux.run,
           open: open,
           folderMissing: folderMissing,
+          windows: windows,
+          agentTab: agentTab,
+          active: active,
+          onOpenAsTab: asTabs.add,
           pollEvery: const Duration(days: 1),
           processes: _dock(list),
           schedules: schedules
@@ -900,6 +924,169 @@ void main() {
       await _frames(tester);
       expect(dock.testRowNodes(), ['pa']);
     }, variant: _linux);
+  });
+
+  group('a tab of its own', () {
+    testWidgets('+ makes the panel\'s own, which the sidebar does not list', (
+      tester,
+    ) async {
+      final rig = _Rig()..tmux.make(1);
+      await _pump(tester, rig);
+      await _tap(tester, 'terminal-add');
+      expect(_k('terminal-row-2'), findsOneWidget);
+      final side = AgentTerminals(rig.tmux.run, 'w', 'p', '/srv/svc');
+      addTearDown(side.dispose);
+      await side.refresh();
+      expect(side.tabs, hasLength(2));
+      expect(sidebarTerminals(side.tabs, hasPanel: true), isEmpty);
+    }, variant: _linux);
+
+    testWidgets('the panel does not list one that is a tab of its own', (
+      tester,
+    ) async {
+      final rig = _Rig()
+        ..tmux.make(1)
+        ..tmux.make(2)
+        ..tmux.bound['ade_w_p_2'] = 'p';
+      await _pump(tester, rig);
+      expect(find.text('Terminal 1'), findsOneWidget);
+      expect(find.text('Terminal 2'), findsNothing);
+      expect(rig.opened, ['ade_w_p_1']);
+    }, variant: _linux);
+
+    testWidgets('Open as tab in a row\'s menu binds it, leaves the panel and '
+        'opens it, ending nothing', (tester) async {
+      final rig = _Rig()
+        ..tmux.make(1)
+        ..tmux.make(2);
+      await _pump(tester, rig);
+      await _menu(tester, _k('terminal-row-2'));
+      await tester.tap(find.text('Open as tab'));
+      await tester.pumpAndSettle();
+      expect(rig.tmux.bound, {'ade_w_p_2': 'p'});
+      expect(rig.asTabs, ['ade_w_p_2']);
+      expect(find.text('Terminal 2'), findsNothing);
+      expect(rig.tmux.killed, isEmpty);
+      expect(rig.tmux.sessions.keys, ['ade_w_p_1', 'ade_w_p_2']);
+    }, variant: _linux);
+
+    testWidgets('Open as tab in ⋯ takes the last one, and makes no other', (
+      tester,
+    ) async {
+      final rig = _Rig()..tmux.make(1);
+      await _pump(tester, rig);
+      await _tap(tester, 'terminal-more');
+      await tester.tap(find.text('Open as tab'));
+      await tester.pumpAndSettle();
+      expect(rig.asTabs, ['ade_w_p_1']);
+      expect(_k('terminal-empty'), findsOneWidget);
+      expect(rig.tmux.sessions.keys, ['ade_w_p_1']);
+    }, variant: _linux);
+
+    testWidgets('a host that will not mark it keeps it, and says so', (
+      tester,
+    ) async {
+      final rig = _Rig()
+        ..tmux.make(1)
+        ..tmux.refusesBind = true;
+      await _pump(tester, rig);
+      await _tap(tester, 'terminal-more');
+      await tester.tap(find.text('Open as tab'));
+      await _frames(tester);
+      expect(rig.asTabs, isEmpty);
+      expect(
+        find.text('The terminal could not be opened as a tab.'),
+        findsOneWidget,
+      );
+      expect(find.text('Terminal 1'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 6));
+    }, variant: _linux);
+
+    testWidgets('a Windows shell has no tmux to open a tab on', (tester) async {
+      final rig = _Rig()..windows = true;
+      await _pump(tester, rig);
+      await _tap(tester, 'terminal-more');
+      expect(find.text('Rename…'), findsOneWidget);
+      expect(find.text('Open as tab'), findsNothing);
+    }, variant: _linux);
+  });
+
+  group('the keyboard let go of', () {
+    /// Whether what holds the keyboard keeps it from the composer.
+    bool kept() => OwnKeys.holds(FocusManager.instance.primaryFocus?.context);
+
+    testWidgets('folded, no row takes keys: Delete ends nothing', (
+      tester,
+    ) async {
+      final rig = _Rig()
+        ..tmux.make(1)
+        ..tmux.make(2);
+      await _pump(tester, rig);
+      await _keys(tester, 'terminal-row-1');
+      expect(kept(), isTrue);
+      await agentLayout.setTerminal(AgentTerminalSize.folded);
+      await _frames(tester);
+      expect(kept(), isFalse);
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await _frames(tester);
+      // Nor can one be given the keyboard while it is folded.
+      tester
+          .widget<SidebarRow>(
+            find.byKey(const ValueKey('terminal-row-1'), skipOffstage: false),
+          )
+          .focusNode!
+          .requestFocus();
+      await _frames(tester);
+      expect(kept(), isFalse);
+      await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+      await _frames(tester);
+      expect(rig.tmux.killed, isEmpty);
+    }, variant: _linux);
+
+    testWidgets(
+      'a row lets go at a press elsewhere, a click on Processes too',
+      (tester) async {
+        final rig = _Rig()
+          ..tmux.make(1)
+          ..tmux.make(2)
+          ..processes.value = [_process('a')];
+        await _pump(tester, rig);
+        await _keys(tester, 'terminal-row-1');
+        // Where nothing takes the keyboard: the column under its last row.
+        await tester.tapAt(
+          tester.getBottomLeft(_k('terminal-column')) + const Offset(20, -8),
+          kind: PointerDeviceKind.mouse,
+        );
+        await _frames(tester);
+        expect(kept(), isFalse);
+        await tester.sendKeyEvent(LogicalKeyboardKey.delete);
+        await _frames(tester);
+        expect(rig.tmux.killed, isEmpty);
+
+        await _keys(tester, 'terminal-row-1');
+        await tester.tap(
+          _k('terminal-kind-processes'),
+          kind: PointerDeviceKind.mouse,
+        );
+        await _frames(tester);
+        expect(kept(), isFalse);
+      },
+      variant: _linux,
+    );
+
+    for (final what in ['another agent', 'another project']) {
+      testWidgets('a row lets go when $what is shown', (tester) async {
+        final rig = _Rig()
+          ..tmux.make(1)
+          ..tmux.make(2);
+        await _pump(tester, rig);
+        await _keys(tester, 'terminal-row-1');
+        what == 'another agent' ? rig.agentTab = 'b' : rig.active = false;
+        await tester.pumpWidget(rig.app());
+        await _frames(tester);
+        expect(kept(), isFalse);
+      }, variant: _linux);
+    }
   });
 
   group('the column and the bar', () {
