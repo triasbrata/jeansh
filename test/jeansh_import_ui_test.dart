@@ -17,6 +17,7 @@ import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/setup/setup_intro.dart';
 import 'package:sshbox/src/ui/setup/setup_wizard.dart';
 import 'package:sshbox/src/ui/tab_order.dart';
+import 'package:sshbox/src/ui/termul/tui_swatch.dart';
 import 'package:sshbox/src/ui/tui.dart';
 
 import 'support/jeansh_plist.dart';
@@ -95,6 +96,17 @@ Future<void> _importInSetup(WidgetTester tester) async {
   await _press(tester, _thisMac);
   await _press(tester, _import);
   await _press(tester, find.widgetWithText(TuiButton, 'OK'));
+}
+
+/// A colour that is neither the new install's nor Jeansh's.
+Future<void> _pickColour(WidgetTester tester) =>
+    _press(tester, find.byType(TuiSwatch).at(4));
+
+Future<void> _finishSetup(WidgetTester tester) async {
+  for (var i = 0; i < 3; i++) {
+    await _press(tester, find.widgetWithText(TuiButton, 'Continue'));
+  }
+  await _press(tester, find.widgetWithText(TuiButton, 'Open Wren'));
 }
 
 /// Takes a while to answer, as the preferences daemon may.
@@ -300,14 +312,56 @@ void main() {
     await tester.enterText(find.byType(EditableText).first, 'Typed');
     await _importInSetup(tester);
 
-    for (var i = 0; i < 3; i++) {
-      await _press(tester, find.widgetWithText(TuiButton, 'Continue'));
-    }
-    await _press(tester, find.widgetWithText(TuiButton, 'Open Wren'));
+    await _finishSetup(tester);
 
     expect(profileStore.active.name, 'Typed');
     // The colour was left alone, so it is Jeansh's.
     expect(profileStore.active.colour, ProfileColour.rose);
+  }, variant: _mac);
+
+  testWidgets('a colour picked before the import stays', (tester) async {
+    await _setup(tester);
+    await _pickColour(tester);
+    await _importInSetup(tester);
+    await _finishSetup(tester);
+
+    expect(
+      profileStore.active.colour,
+      isNot(anyOf(ProfileColour.rose, ProfileColour.cobalt)),
+    );
+    // The name was left alone, so it is Jeansh's.
+    expect(profileStore.active.name, 'Mine');
+  }, variant: _mac);
+
+  testWidgets('Skip setup after an answer and an import keeps what came', (
+    tester,
+  ) async {
+    await _setup(tester);
+    await tester.enterText(find.byType(EditableText).first, 'Typed');
+    await _pickColour(tester);
+    await _importInSetup(tester);
+    await _press(tester, find.widgetWithText(TuiButton, 'Skip setup'));
+
+    expect(profileStore.active.name, 'Mine');
+    expect(profileStore.active.colour, ProfileColour.rose);
+  }, variant: _mac);
+
+  testWidgets('the kinds scroll with their edge fading in a short window', (
+    tester,
+  ) async {
+    await _settings(tester, domain: plistBytes(jeanshValues()));
+    await _press(tester, _row);
+    tester.view.physicalSize = const Size(1200, 360);
+    await _press(tester, _thisMac);
+
+    expect(
+      find.descendant(
+        of: find.byType(TuiDialog),
+        matching: find.byKey(const ValueKey('dialog-more-below')),
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
   }, variant: _mac);
 
   testWidgets('one import at a time, shown while Jeansh is looked for', (
