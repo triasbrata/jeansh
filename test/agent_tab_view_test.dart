@@ -7781,6 +7781,47 @@ void main() {
       }, variant: linux);
     }
 
+    testWidgets('under a panel laid over it, Enter is left to what is in '
+        'front, and uncovered it waits again', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      final view = _view(chat);
+      // What the view sits in holds the focus, as a page's own scope does.
+      final outer = FocusNode();
+      addTearDown(outer.dispose);
+      var heard = 0;
+      Widget laid(bool covered) => Focus(
+        focusNode: outer,
+        onKeyEvent: (_, event) {
+          if (event is KeyDownEvent &&
+              event.logicalKey == LogicalKeyboardKey.enter) {
+            heard++;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: TuiCovered(covered: covered, child: view),
+      );
+      await tester.pumpWidget(laid(false));
+      wire.ev(_ask('r1'));
+      await rest(tester);
+      await tester.pumpWidget(laid(true));
+      outer.requestFocus();
+      await rest(tester);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(heard, 1);
+      expect(answers(wire), isEmpty);
+
+      // Back in sight, it has not been seen long enough yet.
+      await tester.pumpWidget(laid(false));
+      await tester.pump();
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(answers(wire), isEmpty);
+      await rest(tester);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(answers(wire), {'r1': 'allow'});
+      await close(tester, chat);
+    }, variant: linux);
+
     testWidgets('never while part of the command is unseen; opened and seen '
         'whole, it may', (tester) async {
       _big(tester);

@@ -3642,7 +3642,11 @@ void main() {
       await _openRow(tester, 'one');
       final home = tester.widget<V2Shell>(find.byType(V2Shell)).home;
       await resize(tester, 650);
-      // The connection goes while the page is shut.
+      // Left on Git, which connects nothing by itself, and the connection
+      // goes while the page is shut.
+      await tap(tester, _button(RightPanelButton.open));
+      await tap(tester, pageTab('Git'));
+      await tap(tester, back);
       shell.state.value = SessionStatus.closed;
       await _settle(tester);
       expect(home.connected, isFalse);
