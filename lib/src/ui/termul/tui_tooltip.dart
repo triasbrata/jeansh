@@ -12,7 +12,10 @@
 // icon in a 32 square with rounded corners, washed under the pointer and held
 // down, faded when disabled; a phone keeps the 36 it had.
 // The tooltip is drawn as the v2 design draws it (TermulCards): the text's
-// ink as its fill, rounded, with no outline.
+// ink as its fill, rounded, with no outline. It opens below or above, or with
+// `beside` at its child's side, for a column of icons.
+
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -41,7 +44,14 @@ class TuiTooltip extends StatelessWidget {
     this.excludeFromSemantics = false,
     this.enabled = true,
     this.showOnTap = false,
+    this.beside = false,
   });
+
+  /// Jeansh: to the right of [child], level with its middle, for one in a
+  /// column of icons, where a tooltip below would lie over the ones under it;
+  /// to the left where the right has no room. Never outside the window: a long
+  /// message wraps.
+  final bool beside;
 
   /// A tap shows it too, for a [child] with nothing of its own to tap.
   final bool showOnTap;
@@ -65,11 +75,18 @@ class TuiTooltip extends StatelessWidget {
       waitDuration: waitDuration,
       showDuration: showDuration,
       preferBelow: preferBelow,
+      positionDelegate: beside ? _beside : null,
+      constraints: beside
+          ? BoxConstraints(
+              minHeight: isDesktop ? 24 : 32,
+              maxWidth: TermulCards.tooltipSideWidth,
+            )
+          : null,
       excludeFromSemantics: excludeFromSemantics,
       triggerMode: TooltipTriggerMode.longPress,
       padding: TermulCards.tooltipPadding,
       margin: const EdgeInsets.symmetric(horizontal: 8),
-      verticalOffset: 12,
+      verticalOffset: beside ? null : 12,
       decoration: TermulCards.tooltip(p),
       textStyle: TermulCards.tooltipText(p),
       child: showOnTap
@@ -86,6 +103,19 @@ class TuiTooltip extends StatelessWidget {
               ),
             )
           : child,
+    );
+  }
+
+  static Offset _beside(TooltipPositionContext c) {
+    // The box holds the card's own margin, which is part of the gap seen.
+    final reach = c.targetSize.width / 2 + TermulCards.tooltipSideGap;
+    final right = c.target.dx + reach;
+    final left = c.target.dx - reach - c.tooltipSize.width;
+    final across = math.max(0.0, c.overlaySize.width - c.tooltipSize.width);
+    final down = math.max(0.0, c.overlaySize.height - c.tooltipSize.height);
+    return Offset(
+      (right <= across || left < 0 ? right : left).clamp(0.0, across),
+      (c.target.dy - c.tooltipSize.height / 2).clamp(0.0, down),
     );
   }
 }
