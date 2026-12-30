@@ -12,7 +12,7 @@
 //       the sidebar; a drag in Open reorders
 //   s2  started again: Vertical and the order were kept
 //   s3  Horizontal keeps the tabs on top; with Vertical chosen, a window with
-//       no sidebar keeps them on top too
+//       no sidebar beside the page has none either, and names the one showing
 
 import 'dart:async';
 import 'dart:convert';
@@ -28,6 +28,7 @@ import 'package:sshbox/main.dart' as app;
 import 'package:sshbox/src/ui/settings_index.dart' show settingsSection;
 import 'package:sshbox/src/ui/settings_page.dart' show SettingsPage, localTmux;
 import 'package:sshbox/src/ui/tab_tags.dart' show tagColor;
+import 'package:sshbox/src/ui/termul/tui_button.dart' show TuiButton;
 import 'package:sshbox/src/ui/termul/tui_dialog.dart' show TuiDialog;
 import 'package:sshbox/src/ui/termul/termul_theme.dart' show TermulThemeData;
 import 'package:sshbox/src/ui/v2/sidebar_row.dart' show SidebarRow;
@@ -651,7 +652,8 @@ Future<void> _s2(WidgetTester tester) async {
   _trace('s2: restarted, Vertical and the order kept');
 }
 
-/// s3: Horizontal keeps the tabs on top; Vertical with no sidebar is the same.
+/// s3: Horizontal keeps the tabs on top; Vertical has none there, with no
+/// sidebar beside the page too (#1139).
 Future<void> _s3(WidgetTester tester) async {
   await _threeShells(tester);
   // Horizontal, the default: the chips side by side.
@@ -661,15 +663,18 @@ Future<void> _s3(WidgetTester tester) async {
   await _choose(tester, 'Vertical');
   await _inSidebar(tester, 3);
 
-  // Under 720 there is no sidebar; under 600 neither.
+  // Under 720 there is no sidebar beside the page; under 600 neither.
+  final name = find.byWidgetPredicate(
+    (w) => w is TuiButton && w.logName == 'Tab on screen',
+  );
   for (final width in [700, 500]) {
     await _resize(tester, width);
     await _until(
       tester,
-      () => _chips(tester).isNotEmpty && !_isVertical(tester),
-      'the tabs on top at $width',
+      () => _chips(tester).isEmpty && name.evaluate().length == 1,
+      'no tab on top, and the bar naming the one showing, at $width',
     );
-    _trace('s3: with Vertical chosen, $width wide keeps them on top');
+    _trace('s3: with Vertical chosen, $width wide has no tab on top');
   }
 
   // Wide again: the sidebar has them.

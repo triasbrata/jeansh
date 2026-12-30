@@ -1,16 +1,59 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../session/session_manager.dart';
 import '../../telemetry/tap_log.dart';
 import '../termul/tui_side_panel.dart';
 import '../termul/tui_tabs.dart';
 import '../termul/tui_tooltip.dart';
 
 enum RightPanelTab { files, git, agent }
+
+/// What the panel offers for a tab: Files, Git and Agent; Files and Git; or
+/// nothing, and then neither it nor its button is there.
+enum PanelOffer { agent, filesAndGit, none }
+
+/// The table (#1138), for one tab: the app's own [page], an [agent]'s, a
+/// [database]'s, else one of [kind]; none of them is Hosts. Every kind is
+/// named, so that a new one does not compile until it has chosen.
+PanelOffer panelOffer({
+  AppPage? page,
+  OpenAgentTab? agent,
+  DbTab? database,
+  TabKind? kind,
+  WebTab? web,
+}) {
+  if (page != null) {
+    return switch (page) {
+      AppPage.settings || AppPage.transfers => PanelOffer.none,
+    };
+  }
+  if (agent != null) return PanelOffer.agent;
+  if (database != null) return PanelOffer.none;
+  return switch (kind) {
+    null => PanelOffer.none,
+    TabKind.terminal ||
+    TabKind.chat ||
+    TabKind.git ||
+    TabKind.diff ||
+    TabKind.file => PanelOffer.filesAndGit,
+    // A page from a host's file has that file's host and folder.
+    TabKind.web =>
+      web?.htmlPath == null ? PanelOffer.none : PanelOffer.filesAndGit,
+  };
+}
+
+/// [panelOffer] for the tab [sessions] has on screen.
+PanelOffer panelShowing(SessionManager sessions) => panelOffer(
+  page: sessions.activePage,
+  agent: sessions.activeAgent,
+  database: sessions.activeDb,
+  kind: sessions.activeId == null ? null : sessions.activeKind,
+  web: sessions.activeWeb,
+);
 
 /// The window's panel of Files, Git and Agent: whether it is open, the tab showing
 /// and its width, all kept between runs.
@@ -37,6 +80,7 @@ class RightPanelController extends ChangeNotifier {
 
   bool _docked = false;
   bool _over = false;
+  bool _offered = true;
 
   /// Null until the card was laid out.
   bool? _fits;
@@ -55,10 +99,20 @@ class RightPanelController extends ChangeNotifier {
   RightPanelTab tabFor({required bool agent}) =>
       _tab == RightPanelTab.agent && !agent ? _last : _tab;
 
-  /// The panel stands over the card, not beside it.
-  bool get over => _fits == false && _over;
+  /// Whether the tab showing has the panel. Where it has none the panel and
+  /// its button are gone, and what the user chose is left as it was.
+  bool get offered => _offered;
 
-  bool get shown => _fits == false ? _over : _docked;
+  void offer(bool offered) {
+    if (offered == _offered) return;
+    _offered = offered;
+    notifyListeners();
+  }
+
+  /// The panel stands over the card, not beside it.
+  bool get over => _offered && _fits == false && _over;
+
+  bool get shown => _offered && (_fits == false ? _over : _docked);
 
   double get width => _width.clamp(minWidth, _widest);
 
@@ -113,13 +167,17 @@ class RightPanelController extends ChangeNotifier {
     unawaited(_save());
   }
 
-  void toggle() => _setOpen(!shown);
+  void toggle() {
+    if (_offered) _setOpen(!shown);
+  }
 
   void close() => _setOpen(false);
 
   /// Takes a panel that is over the card away; a docked one stays.
   void dismissOver() {
-    if (over) _setOpen(false);
+    // Also one the tab just shown has no panel for, or it would be back with
+    // the next tab that has.
+    if (_fits == false && _over) _setOpen(false);
   }
 
   void _setOpen(bool open) {
@@ -188,14 +246,12 @@ class RightPanelFrame extends StatelessWidget {
 }
 
 /// What the panel holds: its tabs, and under them Files, Git and, with an agent
-/// on screen, [agent]. Git is built
-/// from the start, to count its changes, and Files from when it first shows,
-/// so that it reads nothing unasked; neither loses its place to the other.
+/// on screen, [agent]. Files and Git are built from when each first shows, so
+/// that it reads nothing unasked; neither loses its place to the other.
 class RightPanel extends StatefulWidget {
   const RightPanel({
     super.key,
     required this.tab,
-    required this.changes,
     required this.onTab,
     required this.files,
     required this.git,
@@ -206,8 +262,6 @@ class RightPanel extends StatefulWidget {
 
   final RightPanelTab tab;
 
-  /// The files changed in the workspace, for Git's tab.
-  final ValueListenable<int> changes;
   final ValueChanged<RightPanelTab> onTab;
   final Widget files;
   final Widget git;
@@ -221,6 +275,7 @@ class RightPanel extends StatefulWidget {
 
 class _RightPanelState extends State<RightPanel> {
   bool _filesShown = false;
+  bool _gitShown = false;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -229,18 +284,15 @@ class _RightPanelState extends State<RightPanel> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ValueListenableBuilder(
-          valueListenable: widget.changes,
-          builder: (context, changed, _) => TuiPanelTabs(
-            tabs: [
-              (label: 'Files', icon: Icons.folder_outlined, count: 0),
-              (label: 'Git', icon: Icons.account_tree_outlined, count: changed),
-              if (widget.agent != null)
-                (label: 'Agent', icon: Icons.auto_awesome, count: 0),
-            ],
-            index: widget.tab.index,
-            onChanged: (i) => widget.onTab(RightPanelTab.values[i]),
-          ),
+        TuiPanelTabs(
+          tabs: [
+            (label: 'Files', icon: Icons.folder_outlined, count: 0),
+            (label: 'Git', icon: Icons.account_tree_outlined, count: 0),
+            if (widget.agent != null)
+              (label: 'Agent', icon: Icons.auto_awesome, count: 0),
+          ],
+          index: widget.tab.index,
+          onChanged: (i) => widget.onTab(RightPanelTab.values[i]),
         ),
         Expanded(
           child: Stack(
@@ -248,7 +300,8 @@ class _RightPanelState extends State<RightPanel> {
             children: [
               if (_filesShown |= widget.tab == RightPanelTab.files)
                 _page(RightPanelTab.files, widget.files),
-              _page(RightPanelTab.git, widget.git),
+              if (_gitShown |= widget.tab == RightPanelTab.git)
+                _page(RightPanelTab.git, widget.git),
               if (widget.agent case final agent?)
                 _page(RightPanelTab.agent, agent),
             ],
@@ -258,7 +311,7 @@ class _RightPanelState extends State<RightPanel> {
     ),
   );
 
-  // Keyed: Files coming in ahead of Git moves neither.
+  // Keyed: one coming in ahead of another moves neither.
   Widget _page(RightPanelTab of, Widget page) => Visibility(
     key: ValueKey(of),
     visible: widget.tab == of,
@@ -279,15 +332,17 @@ class RightPanelButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: controller,
-    builder: (context, _) => TuiIconButton(
-      icon: '·',
-      data: Icons.view_sidebar_outlined,
-      tooltip: controller.shown ? shut : open,
-      selected: controller.shown,
-      onPressed: () {
-        logTap(context, 'Files and Git', 'button');
-        controller.toggle();
-      },
-    ),
+    builder: (context, _) => !controller.offered
+        ? const SizedBox.shrink()
+        : TuiIconButton(
+            icon: '·',
+            data: Icons.view_sidebar_outlined,
+            tooltip: controller.shown ? shut : open,
+            selected: controller.shown,
+            onPressed: () {
+              logTap(context, 'Files and Git', 'button');
+              controller.toggle();
+            },
+          ),
   );
 }

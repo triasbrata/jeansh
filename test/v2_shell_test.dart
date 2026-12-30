@@ -48,6 +48,7 @@ import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 import 'package:sshbox/src/update/updater.dart';
 
 import 'fake_agent_host.dart';
+import 'support/panel_tab.dart';
 
 const work = 'work';
 
@@ -1371,6 +1372,8 @@ void main() {
 
   testWidgets('⌘⇧F opens Files with the sidebar hidden too', (tester) async {
     final rig = await _open(tester, prefs: {V2Shell.collapsedKey: true});
+    aTabBeside(rig.sessions, mine);
+    await _settle(tester);
     expect(rig.controller.searchFiles(), isTrue);
     await _settle(tester);
     expect(find.byKey(FilesModeBody.bodyKey), findsOneWidget);
@@ -1414,7 +1417,10 @@ void main() {
     expect(rig.opened, ['mine']);
     expect(find.byType(Dialog), findsNothing);
 
-    // Two modes match: the second down, and back up and round.
+    // Two modes match: the second down, and back up and round. Files is
+    // beside a tab alone.
+    aTabBeside(rig.sessions, mine);
+    await _settle(tester);
     await rig.palette(tester);
     await tester.enterText(find.byType(TextField), 'mode git');
     await tester.enterText(find.byType(TextField), 'mode');

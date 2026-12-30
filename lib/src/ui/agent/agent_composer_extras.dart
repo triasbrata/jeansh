@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../agent/agent_attach.dart';
+import '../../files/transfers.dart';
 import '../../agent/message_time.dart';
 import '../composer_chips.dart' show composerSheetBelow, showComposerPopup;
 import '../slash_command_menu.dart' show ListCard, ListCardHints;
@@ -52,6 +53,9 @@ class ComposerAttachment {
   String? mention;
   bool uploading;
 
+  /// Its latest way up, which its ✕ cancels while it runs.
+  Transfer? transfer;
+
   bool get isPicture => image != null;
 }
 
@@ -63,7 +67,9 @@ class AttachItem {
     required this.onOpen,
     this.thumb,
     this.onRemove,
+    this.onRetry,
     this.uploading = false,
+    this.transfer,
     this.loading = false,
     this.failed = false,
   });
@@ -77,7 +83,15 @@ class AttachItem {
 
   /// Null in a sent message, which cannot be taken back.
   final VoidCallback? onRemove;
+
+  /// Sends a file that failed up again; null where there is nothing to retry.
+  final VoidCallback? onRetry;
   final bool uploading;
+  final Transfer? transfer;
+
+  /// What its ✕ says: on the way up it cancels.
+  String get removeLabel =>
+      uploading ? 'Cancel upload of $name' : 'Remove $name';
 
   /// A sent picture on its way from the host.
   final bool loading;
@@ -338,20 +352,24 @@ class _AttachmentListState extends State<_AttachmentList> {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
-                            TuiText(
-                              rows[i].subtitle,
-                              size: 11,
-                              tone: rows[i].failed
-                                  ? TuiTextTone.red
-                                  : TuiTextTone.dim,
-                            ),
+                            if (rows[i].uploading)
+                              _Sending(rows[i].transfer, size: 11)
+                            else
+                              TuiText(
+                                rows[i].subtitle,
+                                size: 11,
+                                tone: rows[i].failed
+                                    ? TuiTextTone.red
+                                    : TuiTextTone.dim,
+                              ),
                           ],
                         ),
                       ),
+                      if (rows[i].onRetry != null) _Retry(rows[i]),
                       if (rows[i].onRemove != null)
                         IconButton(
                           key: ValueKey('attach-row-remove-${rows[i].name}'),
-                          tooltip: 'Remove ${rows[i].name}',
+                          tooltip: rows[i].removeLabel,
                           visualDensity: VisualDensity.compact,
                           iconSize: 16,
                           onPressed: rows[i].onRemove,
@@ -444,20 +462,24 @@ class _Chip extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      TuiText(
-                        item.uploading ? 'uploading…' : item.subtitle,
-                        tone: item.failed ? TuiTextTone.red : TuiTextTone.dim,
-                        size: 11,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                      if (item.uploading)
+                        _Sending(item.transfer, size: 11)
+                      else
+                        TuiText(
+                          item.subtitle,
+                          tone: item.failed ? TuiTextTone.red : TuiTextTone.dim,
+                          size: 11,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                     ],
                   ),
                 ),
               ),
+              if (item.onRetry != null) _Retry(item),
               if (item.onRemove != null)
                 IconButton(
-                  tooltip: 'Remove ${item.name}',
+                  tooltip: item.removeLabel,
                   visualDensity: VisualDensity.compact,
                   iconSize: 16,
                   onPressed: item.onRemove,
@@ -505,8 +527,14 @@ class _Tile extends StatelessWidget {
                   padding: const EdgeInsets.all(5),
                   child: Column(
                     children: [
+                      // One that failed has nothing to look at: Try again
+                      // stands there.
                       Expanded(
-                        child: Center(child: _Thumb(item: item, size: 36)),
+                        child: Center(
+                          child: item.onRetry != null
+                              ? _Retry(item)
+                              : _Thumb(item: item, size: 36),
+                        ),
                       ),
                       TuiText(
                         item.name,
@@ -514,13 +542,16 @@ class _Tile extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      TuiText(
-                        item.uploading ? 'uploading…' : item.subtitle,
-                        tone: item.failed ? TuiTextTone.red : TuiTextTone.dim,
-                        size: 10,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                      if (item.uploading)
+                        _Sending(item.transfer, size: 10)
+                      else
+                        TuiText(
+                          item.subtitle,
+                          tone: item.failed ? TuiTextTone.red : TuiTextTone.dim,
+                          size: 10,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                     ],
                   ),
                 ),
@@ -532,7 +563,7 @@ class _Tile extends StatelessWidget {
               top: 0,
               right: 0,
               child: IconButton(
-                tooltip: 'Remove ${item.name}',
+                tooltip: item.removeLabel,
                 padding: const EdgeInsets.all(2),
                 constraints: const BoxConstraints(),
                 style: IconButton.styleFrom(
@@ -548,6 +579,53 @@ class _Tile extends StatelessWidget {
       ),
     );
   }
+}
+
+/// How much of a file is up: the percent over a bar, redrawn by itself as the
+/// bytes go.
+class _Sending extends StatelessWidget {
+  const _Sending(this.transfer, {required this.size});
+
+  final Transfer? transfer;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: transfers,
+    builder: (context, _) {
+      // Null until the size is known: a bar with no percent. The percent's
+      // line is kept, so nothing grows when it comes.
+      final share = transfer?.fraction;
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TuiText(
+            share == null ? '' : '${(share * 100).floor()}%',
+            tone: TuiTextTone.dim,
+            size: size,
+          ),
+          SizedBox(width: 64, child: TuiProgressBar(value: share)),
+        ],
+      );
+    },
+  );
+}
+
+/// Try again, on a file that did not go up.
+class _Retry extends StatelessWidget {
+  const _Retry(this.item);
+
+  final AttachItem item;
+
+  @override
+  Widget build(BuildContext context) => TuiButton(
+    label: 'Try again',
+    variant: TuiButtonVariant.link,
+    size: TuiButtonSize.small,
+    compact: true,
+    oneLine: true,
+    onPressed: item.onRetry,
+  );
 }
 
 /// The files `@` offers, above the box: the highlighted row is the one Enter
