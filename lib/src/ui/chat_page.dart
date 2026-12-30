@@ -4990,7 +4990,7 @@ class _SessionRail extends StatelessWidget {
 /// The seconds tick here, once a second, with no round trip; the host is
 /// asked what the session is doing every [_look] while a watched turn is
 /// open. Both stop while the tab is hidden, the tab strip turning a hidden
-/// page's [TickerMode] off.
+/// page's [TickerMode] off; under the panel's page they go on.
 class _Progress extends StatefulWidget {
   const _Progress({required this.chat, required this.progress});
 
@@ -5016,7 +5016,13 @@ class _ProgressState extends State<_Progress> {
   }
 
   void _onTick() {
-    if (!mounted || !TickerMode.valuesOf(context).enabled) return;
+    if (!mounted) return;
+    // Under the panel's page it is still the tab on screen, and what its
+    // session waits for is said on the way back.
+    if (!TickerMode.valuesOf(context).enabled &&
+        !(TuiCovered.of(context) && Visibility.of(context))) {
+      return;
+    }
     final now = chatNow();
     final looked = _looked;
     if (looked == null || now.difference(looked) >= _look) {

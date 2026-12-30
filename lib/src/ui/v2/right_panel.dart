@@ -151,7 +151,8 @@ class RightPanelController extends ChangeNotifier {
   }
 
   /// The card is [card] wide, or the window where the panel is a [page] over
-  /// it. Told while it is laid out, so those listening hear after.
+  /// it, or has no place at all, as on a narrow tablet, which never opens it.
+  /// Told while it is laid out, so those listening hear after.
   void room(double card, {bool page = false}) {
     _room = card;
     final fits = card >= minWidth + minPage;
@@ -295,8 +296,8 @@ class RightPanelPage extends StatelessWidget {
   final VoidCallback onBack;
   final Widget panel;
 
-  /// The agent under the page waits for an answer: the way back is marked as
-  /// the sidebar marks it.
+  /// The agent or chat under the page waits for an answer: the way back is
+  /// marked as the sidebar marks it.
   final bool needsYou;
 
   @override

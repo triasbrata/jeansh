@@ -233,6 +233,40 @@ class _TmuxAgentShell extends _AgentShell {
   }
 }
 
+/// [_AgentShell] that a chat of its own reads and talks to.
+class _ChatShell extends _FilesShell implements ChannelCapable {
+  /// The one session `claude agents --json` lists.
+  final row = <String, Object?>{};
+
+  /// What follows the watched session's transcript, and the chat's own
+  /// `claude -p`.
+  StreamController<Uint8List>? transcript;
+  StreamController<Uint8List>? own;
+
+  static void say(StreamController<Uint8List>? to, Map<String, dynamic> e) =>
+      to!.add(utf8.encode('${jsonEncode(e)}\n'));
+
+  @override
+  Future<CommandChannel> open(String command) async {
+    Stream<Uint8List> once(String text) => Stream.value(utf8.encode(text));
+    final Stream<Uint8List> output;
+    if (command.contains('control_request')) {
+      output = once('');
+    } else if (command.contains('--resume')) {
+      output = (own = StreamController<Uint8List>()).stream;
+    } else if (command.contains('agents --json')) {
+      output = once(jsonEncode([if (row.isNotEmpty) row]));
+    } else if (command.contains(' -f ')) {
+      output = (transcript = StreamController<Uint8List>()).stream;
+    } else if (command.contains('.jsonl')) {
+      output = once('0\n');
+    } else {
+      output = once('');
+    }
+    return (output: output, write: (Uint8List _) {}, close: () {});
+  }
+}
+
 /// [_AgentShell] with files to read, so the card has its panel.
 class _AgentFilesShell extends _AgentShell implements FileBrowseCapable {
   final files = FakeFileBrowser();
@@ -3701,6 +3735,248 @@ void main() {
       await tap(tester, _button(RightPanelButton.open));
       expect(tester.getRect(back).top, greaterThanOrEqualTo(28));
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    /// A terminal's chat on screen, in a window then made narrow.
+    Future<(_ChatShell, ClaudeChat)> narrowChat(WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues(_prefs(active: work));
+      DraftStore.shared = DraftStore(InMemorySecretStore());
+      final shell = _ChatShell();
+      await _start(tester, shell);
+      await _openTerminal(tester);
+      final sessions = _sessions(tester);
+      sessions.openChat(sessions.activeId!);
+      await _settle(tester);
+      await resize(tester, 650);
+      return (shell, sessions.sessions.single.chat);
+    }
+
+    final asks = onPage(
+      find.byWidgetPredicate(
+        (w) => w is TermulTextAction && w.label == 'Back, needs you',
+      ),
+    );
+
+    testWidgets('a request in a terminal’s chat under it is marked on the way '
+        'back, the host still asked while it is covered (#1298)', (
+      tester,
+    ) async {
+      var now = DateTime(2026, 9, 1, 10);
+      chatNow = () => now;
+      addTearDown(() => chatNow = DateTime.now);
+      final (shell, chat) = await narrowChat(tester);
+      shell.row.addAll({
+        'pid': 4079548,
+        'id': '81badf4a',
+        'cwd': '/srv/app',
+        'kind': 'background',
+        'sessionId': '81badf4a-7e9f-4f01-b098-6968dbe5f070',
+        'name': 'the deploy',
+        'status': 'busy',
+        'state': 'working',
+      });
+      unawaited(
+        chat.continueFrom(
+          const ClaudeAgent(
+            sessionId: '81badf4a-7e9f-4f01-b098-6968dbe5f070',
+            id: '81badf4a',
+            name: 'the deploy',
+            cwd: '/srv/app',
+            kind: 'background',
+            status: 'busy',
+            state: 'working',
+            pid: 4079548,
+          ),
+        ),
+      );
+      await _settle(tester);
+      _ChatShell.say(shell.transcript, {
+        'type': 'user',
+        'message': {'role': 'user', 'content': 'deploy it'},
+      });
+      await _settle(tester);
+      expect(chat.progress, isNotNull);
+
+      await tap(tester, _button(RightPanelButton.open));
+      expect(asks, findsNothing);
+      expect(back, findsOneWidget);
+
+      Future<void> look() async {
+        now = now.add(const Duration(seconds: 6));
+        await tester.pump(const Duration(seconds: 1));
+        await _settle(tester);
+      }
+
+      shell.row['waitingFor'] = 'permission prompt';
+      await look();
+      expect(asks, findsOneWidget);
+
+      // Answered at its terminal.
+      shell.row.remove('waitingFor');
+      await look();
+      expect(asks, findsNothing);
+      expect(back, findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 6));
+    }, variant: linux);
+
+    testWidgets('so is a question Claude asks that chat itself (#1298)', (
+      tester,
+    ) async {
+      final (shell, chat) = await narrowChat(tester);
+      // Finished, so the chat goes on with it in a claude of its own.
+      unawaited(
+        chat.continueFrom(
+          const ClaudeAgent(
+            sessionId: '81badf4a-7e9f-4f01-b098-6968dbe5f070',
+            name: 'the deploy',
+            cwd: '/srv/app',
+            kind: 'background',
+          ),
+        ),
+      );
+      await _settle(tester);
+      await tap(tester, _button(RightPanelButton.open));
+      expect(asks, findsNothing);
+
+      const input = {
+        'questions': [
+          {
+            'question': 'Deploy now?',
+            'header': 'Deploy',
+            'multiSelect': false,
+            'options': [
+              {'label': 'Yes', 'description': 'Ship it.'},
+              {'label': 'No', 'description': 'Wait.'},
+            ],
+          },
+        ],
+      };
+      _ChatShell.say(shell.own, {
+        'type': 'control_request',
+        'request_id': 'req-1',
+        'request': {
+          'subtype': 'can_use_tool',
+          'tool_name': 'AskUserQuestion',
+          'tool_use_id': 'toolu_ask',
+          'input': input,
+        },
+      });
+      await _settle(tester);
+      expect(asks, findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 6));
+    }, variant: linux);
+
+    testWidgets('opening it asks for no password: its tabs say what they need, '
+        'with the button that asks (#1298)', (tester) async {
+      FlutterSecureStorage.setMockInitialValues({});
+      agentLayout.reset();
+      SharedPreferences.setMockInitialValues({
+        ..._prefs(active: work),
+        'sshbox.tabs.v1': jsonEncode({
+          'sessions': [
+            {'hostId': 'theirs', 'tmux': 'sshbox-abc'},
+          ],
+          'databases': <String>[],
+        }),
+        HomeStore.key: jsonEncode({
+          'picked': {work: 'theirs'},
+          'hosts': {
+            'theirs': {
+              'ws': 'shop',
+              'open': <String, String>{},
+              'cache': [_shop()],
+            },
+          },
+        }),
+      });
+      await _start(
+        tester,
+        _Locked(),
+        ensure: (_, _) async => const AgentInstall.installed(
+          path: '/h/jeansh-agent',
+          version: '1.0.1',
+        ),
+      );
+      await resize(tester, 650);
+      _sessions(tester).select(_sessions(tester).sessions.single.id);
+      await _settle(tester);
+      final prompt = find.byType(SecretPrompt, skipOffstage: false);
+      expect(prompt, findsNothing);
+
+      await tap(tester, _button(RightPanelButton.open));
+      await _settle(tester);
+      // Before anything is pressed: a press outside a question shuts it.
+      expect(prompt, findsNothing);
+      final note = onPage(find.byType(NeedsSecretNote));
+      for (final tab in ['Files', 'Git']) {
+        await tap(tester, pageTab(tab));
+        expect(prompt, findsNothing, reason: tab);
+        expect(note, findsOneWidget, reason: tab);
+      }
+
+      await tap(
+        tester,
+        find.descendant(
+          of: note,
+          matching: find.bySemanticsLabel('Enter password'),
+        ),
+      );
+      expect(find.byType(SecretPrompt), findsOneWidget);
+      await tap(tester, find.bySemanticsLabel('Cancel').last);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 6));
+    }, variant: linux);
+
+    testWidgets('on a tablet made narrow, a panel that was over the card is '
+        'over nothing: the pane chord moves again, and it is back when wide '
+        '(#1298)', (tester) async {
+      SharedPreferences.setMockInitialValues(_prefs(active: work));
+      await _start(tester, _FilesShell());
+      tester
+          .widget<V2Shell>(find.byType(V2Shell))
+          .fileActions!
+          .openTerminal(theirs, '/tmp');
+      await _settle(tester);
+      final sessions = _sessions(tester);
+      final first = sessions.sessions.single;
+      await sessions
+          .open(first.host, transport: (_, _) => _FilesShell())
+          .connect(secrets: InMemorySecretStore());
+      await _settle(tester);
+      await tester.longPress(
+        find
+            .descendant(
+              of: find.byType(TabStrip),
+              matching: find.textContaining(first.host.displayName),
+            )
+            .last,
+      );
+      await _settle(tester);
+      await tap(tester, find.text('Group with…'));
+      await tap(tester, find.textContaining(first.host.displayName).last);
+      expect(find.byType(TerminalView), findsNWidgets(2));
+      List<Rect> panes() => [
+        for (final e in find.byType(TerminalView).evaluate())
+          tester.getRect(find.byElementPredicate((x) => x == e)),
+      ];
+
+      await resize(tester, 1000);
+      await tap(tester, _button(RightPanelButton.open));
+      expect(find.byKey(TuiSidePanelFrame.scrimKey), findsOneWidget);
+      await resize(tester, 500);
+      expect(find.byKey(RightPanel.panelKey), findsNothing);
+      final side = panes();
+      expect(side.first.top, side.last.top);
+      await _chord(tester, LogicalKeyboardKey.arrowUp, shift: true);
+      expect(panes().first.top, isNot(panes().last.top));
+
+      await resize(tester, 1000);
+      expect(find.byKey(RightPanel.panelKey), findsOneWidget);
+      expect(find.byKey(TuiSidePanelFrame.scrimKey), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 6));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   });
 
   group('the launcher in the main window', () {

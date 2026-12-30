@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../agent/agent_focus.dart';
 import '../../agent/workspace.dart';
+import '../../chat/claude_chat.dart' show ClaudeChat;
 import '../../data/host_repository.dart';
 import '../../data/profile_store.dart';
 import '../../data/secret_store.dart';
@@ -454,9 +455,11 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
       _followProject();
     }
     _tellPanel();
-    // The sidebar's connection is its own, and may not be up yet.
+    // The sidebar's connection is its own, and may not be up yet. Nobody
+    // asked for this one: it puts no question for a password, and Files and
+    // Git say what they need.
     if (_paged && !widget.home.connected) {
-      unawaited(widget.home.ensureConnected(context));
+      unawaited(widget.home.ensureConnected(context, ask: false));
     }
   }
 
@@ -1763,7 +1766,9 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   Widget _underPage(bool beside, Widget child) => LayoutBuilder(
     builder: (context, box) {
       final narrow = !beside && isDesktop;
-      if (narrow) _right.room(box.maxWidth, page: true);
+      // A narrow tablet too: it has no page, and the card with a panel over
+      // it is gone, so nothing covers the tab there.
+      if (!beside) _right.room(box.maxWidth, page: true);
       return ListenableBuilder(
         listenable: _right,
         child: child,
@@ -1786,20 +1791,13 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
           onResizeEnd: () {},
           panel: narrow && _right.shown
               ? ListenableBuilder(
-                  listenable: Listenable.merge([widget.sessions, _agents]),
+                  listenable: Listenable.merge([
+                    widget.sessions,
+                    _agents,
+                    _shownChat(),
+                  ]),
                   builder: (context, _) => RightPanelPage(
-                    needsYou: switch (widget.sessions.activeAgent) {
-                      final tab? =>
-                        _agents
-                                .pane(
-                                  tab.hostId,
-                                  tab.workspaceId,
-                                  tab.agentTabId,
-                                )
-                                ?.needsYou ??
-                            false,
-                      null => false,
-                    },
+                    needsYou: _needsYou(),
                     title:
                         shellTabs(widget.sessions)
                             .where((tab) => tab.active)
@@ -1816,6 +1814,24 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
       );
     },
   );
+
+  /// The chat of a terminal, where its tab is the one on screen.
+  ClaudeChat? _shownChat() =>
+      widget.sessions.activeId != null &&
+          widget.sessions.activeKind == TabKind.chat
+      ? widget.sessions.active?.chat
+      : null;
+
+  /// Whether the tab on screen waits for the person: an agent's, or a
+  /// terminal's chat.
+  bool _needsYou() {
+    final agent = widget.sessions.activeAgent;
+    if (agent == null) return _shownChat()?.needsYou ?? false;
+    return _agents
+            .pane(agent.hostId, agent.workspaceId, agent.agentTabId)
+            ?.needsYou ??
+        false;
+  }
 
   /// The panel's tabs and what they hold: [FilesModeBody] and [GitModeBody],
   /// the sidebar's own, on its host, workspace and project, and the agent's.
