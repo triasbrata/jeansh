@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../app_name.dart';
 import '../data/profile_store.dart';
+import 'jeansh_import_dialog.dart';
 import 'settings_index.dart';
 import 'settings_page.dart' show appTheme;
 import 'settings_rows.dart';
@@ -67,6 +69,23 @@ class ProfilesSection extends StatelessWidget {
           ),
         ),
       );
+      final import = SettingAnchor(
+        id: 'profiles.import',
+        child: Builder(
+          builder: (context) => SettingRow(
+            title: 'Import from Jeansh',
+            subtitle:
+                'Adds its machines, databases and settings. No passwords or '
+                'keys come over.',
+            control: TuiButton(
+              label: 'Import…',
+              logName: 'Import from Jeansh',
+              variant: TuiButtonVariant.secondary,
+              onPressed: () => showJeanshImport(context),
+            ),
+          ),
+        ),
+      );
       final columns = Padding(
         padding: const EdgeInsets.symmetric(vertical: 14),
         child: LayoutBuilder(
@@ -96,7 +115,11 @@ class ProfilesSection extends StatelessWidget {
       );
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [columns, again],
+        children: [
+          columns,
+          again,
+          if (defaultTargetPlatform == TargetPlatform.macOS) import,
+        ],
       );
     },
   );

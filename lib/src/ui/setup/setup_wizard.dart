@@ -2,6 +2,7 @@
 // of the app as the answers will have it. Settings opens it again.
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -13,6 +14,8 @@ import '../../agent/machine_checks.dart';
 import '../../app_name.dart';
 import '../../data/profile_store.dart';
 import '../../platform.dart';
+import '../../sync/jeansh_import.dart';
+import '../jeansh_import_dialog.dart';
 import '../settings_page.dart' show appTheme, localTmux, reduceTransparency;
 import '../settings_rows.dart' show SegmentedChoice;
 import '../tab_order.dart';
@@ -107,19 +110,19 @@ class _SetupWizardState extends State<SetupWizard> {
   static const _between = 40.0;
 
   final String _id = profileStore.activeId;
-  late final String _was = profileStore.active.name;
+  late String _was = profileStore.active.name;
   late final _name = TextEditingController(text: _was)
     // All of it selected, so typing a name replaces the one there.
     ..selection = TextSelection(baseOffset: 0, extentOffset: _was.length);
-  late final ProfileLook _lookWas = widget.reopened
+  late ProfileLook _lookWas = widget.reopened
       ? profileStore.active.look
       : const ProfileLook(preset: ProfileColour.cobalt);
   late ProfileLook _look = _lookWas;
-  late final TabLayout _tabsWas = tabLayout.value;
+  late TabLayout _tabsWas = tabLayout.value;
   late TabLayout _tabs = _tabsWas;
 
   /// A new install starts on the system's.
-  late final ThemeMode _modeWas = widget.reopened
+  late ThemeMode _modeWas = widget.reopened
       ? appTheme.value.mode
       : ThemeMode.system;
   late ThemeMode _mode = _modeWas;
@@ -129,6 +132,9 @@ class _SetupWizardState extends State<SetupWizard> {
   late bool _addServer = _serverWas;
 
   late bool _intro = !widget.reopened;
+
+  /// Whether Jeansh's settings are on this Mac, on a first start.
+  bool _jeansh = false;
   int _step = 0;
   bool _going = false;
 
@@ -142,9 +148,9 @@ class _SetupWizardState extends State<SetupWizard> {
     (_) => FocusNode(debugLabel: 'Machine'),
   );
 
-  /// Cancel, Back, Skip setup and the checks' own controls: the keys on these
-  /// are theirs.
-  final _aside = List.generate(4, (_) => FocusNode(debugLabel: 'Aside'));
+  /// Cancel, Back, Skip setup, the checks' own controls and the import: the
+  /// keys on these are theirs.
+  final _aside = List.generate(5, (_) => FocusNode(debugLabel: 'Aside'));
 
   /// This machine's checks, from when where the person works is first shown.
   MachineCheckModel? _checks;
@@ -154,6 +160,34 @@ class _SetupWizardState extends State<SetupWizard> {
   void initState() {
     super.initState();
     _focusAfterFrame();
+    if (!widget.reopened && defaultTargetPlatform == TargetPlatform.macOS) {
+      unawaited(_lookForJeansh());
+    }
+  }
+
+  Future<void> _lookForJeansh() async {
+    final found = await JeanshSettings.onThisMac() != null;
+    if (found && mounted) setState(() => _jeansh = true);
+  }
+
+  /// What the import brought becomes the answers, so finishing keeps it.
+  Future<void> _import() async {
+    String showing() => jsonEncode(profileStore.active.toJson());
+    final before = showing();
+    final keys = await showJeanshImport(context);
+    if (keys == null || !mounted) return;
+    setState(() {
+      if (showing() != before) {
+        _name.text = _was = profileStore.active.name;
+        _look = _lookWas = profileStore.active.look;
+      }
+      if (keys.contains('sshbox.tabs.position')) {
+        _tabs = _tabsWas = tabLayout.value;
+      }
+      if (keys.contains('sshbox.theme.mode')) {
+        _mode = _modeWas = appTheme.value.mode;
+      }
+    });
   }
 
   @override
@@ -527,6 +561,19 @@ class _SetupWizardState extends State<SetupWizard> {
   void _show(ProfileLook look) => setState(() => _look = look);
 
   List<Widget> _profile() => [
+    if (_jeansh) ...[
+      _own(
+        4,
+        TuiOpenRow(
+          icon: Icons.file_download_outlined,
+          title: 'Import from Jeansh',
+          detail: 'It is on this Mac: bring its machines and settings',
+          logName: 'Setup import',
+          onTap: _import,
+        ),
+      ),
+      const SizedBox(height: 16),
+    ],
     TuiField(
       label: 'Profile name',
       helper: 'Shown in the profile switcher.',
