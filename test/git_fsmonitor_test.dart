@@ -153,6 +153,7 @@ void main() {
     expect(counts.keys, ['tracked.txt']);
     await panel.counts(staged: true);
     await panel.diff('tracked.txt', staged: false);
+    await panel.diff('other.txt', staged: false);
     await panel.log();
     await panel.sync();
     final probe = parseGitProbe(
