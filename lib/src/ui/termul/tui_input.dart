@@ -4,7 +4,7 @@
 //
 // Changed for Jeansh:
 // An empty prompt takes no room, a widget can stand in its place, and a
-// field can start taller than one line.
+// field can start taller than one line and say what is typed in it.
 // Drawn as the v2 design's search box (TermulInputs).
 
 import 'package:flutter/material.dart';
@@ -19,6 +19,7 @@ class TuiInput extends StatefulWidget {
     this.prompt = '❯',
     this.hint = '',
     this.onSubmitted,
+    this.onChanged,
     this.autofocus = false,
     this.focusNode,
     this.keyboardType,
@@ -37,6 +38,9 @@ class TuiInput extends StatefulWidget {
   final String prompt;
   final String hint;
   final ValueChanged<String>? onSubmitted;
+
+  /// Jeansh: each edit the user makes.
+  final ValueChanged<String>? onChanged;
   final bool autofocus;
   final FocusNode? focusNode;
   final TextInputType? keyboardType;
@@ -184,6 +188,7 @@ class _TuiInputState extends State<TuiInput> {
                   _focus.requestFocus();
                   widget.onTap?.call();
                 },
+                onChanged: widget.onChanged,
                 onSubmitted: widget.onSubmitted,
               ),
             ),

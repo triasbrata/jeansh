@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderEditable;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 
@@ -359,6 +360,10 @@ class _AgentLauncherState extends State<AgentLauncher> {
   /// The composer just opened by itself: an Enter meant for the list is not
   /// to send.
   Timer? _opened;
+
+  /// How many rows ↓ has gone down from a text of several lines: ↑ comes back
+  /// up them before it moves the caret.
+  int _down = 0;
 
   /// The host's sessions could not be listed.
   bool _noSessions = false;
@@ -902,6 +907,61 @@ class _AgentLauncherState extends State<AgentLauncher> {
     });
   }
 
+  /// The list's box as drawn; null before it is.
+  EditableTextState? get _box =>
+      _focus.context?.findAncestorStateOfType<EditableTextState>();
+
+  /// Whether [a] and [b] are on one line as drawn, a wrapped one counting as
+  /// its own.
+  bool _oneLine(RenderEditable box, int a, int b) {
+    final first = box.getLocalRectForCaret(TextPosition(offset: a));
+    final other = box.getLocalRectForCaret(TextPosition(offset: b));
+    return (first.top - other.top).abs() < first.height / 2;
+  }
+
+  /// Whether ↑ ↓ (by [by]) pick a row rather than move the caret: always over a
+  /// text of one line; over several, ↓ from the last one and on from there.
+  bool _arrowPicks(int by) {
+    final box = _box?.renderEditable;
+    final end = _text.text.length;
+    if (box == null || _down > 0 || _oneLine(box, 0, end)) return true;
+    final at = _text.selection;
+    return by > 0 &&
+        at.isCollapsed &&
+        _items().length > 1 &&
+        _oneLine(box, at.extentOffset, end);
+  }
+
+  void _arrow(int by) {
+    final box = _box?.renderEditable;
+    final rows = _items().length;
+    if (box != null && rows > 0 && !_oneLine(box, 0, _text.text.length)) {
+      // Round the rows and back at the text.
+      _down = (_down + by) % rows;
+    }
+    _move(by);
+  }
+
+  /// Shift+Enter: a line break in the list's box.
+  void _newLine() {
+    final box = _box;
+    if (box == null) return;
+    final sel = _text.selection.isValid
+        ? _text.selection
+        : TextSelection.collapsed(offset: _text.text.length);
+    // As typed: the box says so and keeps the caret in view.
+    box.userUpdateTextEditingValue(
+      TextEditingValue(
+        text: _text.text.replaceRange(sel.start, sel.end, '\n'),
+        selection: TextSelection.collapsed(offset: sel.start + 1),
+      ),
+      SelectionChangedCause.keyboard,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (box.mounted) box.bringIntoView(_text.selection.extent);
+    });
+  }
+
   /// Enter and Go. A moment after results moved the pick, still the row from
   /// before.
   void _enter() {
@@ -1078,6 +1138,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
 
   /// Follows the `@` being typed in the composer.
   void _onText() {
+    _down = 0;
     if (!_writing || widget.loadFiles == null) return;
     final sel = _text.selection;
     final at = sel.isValid && sel.isCollapsed
@@ -1264,6 +1325,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
       item == 'new' || item == 'terminal' || item == 'run';
 
   Widget _palette(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
     final items = _items();
     final narrow = MediaQuery.sizeOf(context).width < 600;
     final at = _at(items);
@@ -1276,8 +1338,11 @@ class _AgentLauncherState extends State<AgentLauncher> {
             setState(() => _pickByHand(picked));
             _nextProject(terminal: picked != 'new');
           },
-        const SingleActivator(LogicalKeyboardKey.arrowDown): () => _move(1),
-        const SingleActivator(LogicalKeyboardKey.arrowUp): () => _move(-1),
+        _RowArrow(() => _arrowPicks(1), LogicalKeyboardKey.arrowDown): () =>
+            _arrow(1),
+        _RowArrow(() => _arrowPicks(-1), LogicalKeyboardKey.arrowUp): () =>
+            _arrow(-1),
+        _Finished(() => _composing, shift: true): _newLine,
         _Finished(() => _composing): () {
           if (!_dictation.busy) _enter();
         },
@@ -1288,53 +1353,67 @@ class _AgentLauncherState extends State<AgentLauncher> {
       },
       child: LayoutBuilder(
         builder: (context, box) {
-          // In a window too short for them, the rows under the list scroll in
-          // it instead.
-          final pin = box.maxHeight >= _pinFrom;
+          // The box gives up lines before the list gives up two rows and the
+          // pinned ones; in a window too short even so, those scroll in it.
+          final scale = MediaQuery.textScalerOf(context);
+          final line = scale.scale(TermulInputs.text(p).fontSize!) * 1.3;
+          final rows = 2 + items.where(_pinned).length;
+          final spare =
+              box.maxHeight - _besides - rows * scale.scale(_rowHeight);
+          final pin = spare >= line;
+          // Never one line: a field of one line joins the lines of a paste into
+          // one, which a terminal would then run.
+          final lines = (spare / line).floor().clamp(2, _maxLines);
           return Column(
             mainAxisSize: narrow ? MainAxisSize.max : MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(14, 14, 14, 6),
-                child: TextField(
-                  key: const ValueKey('launcher-field'),
-                  controller: _text,
-                  focusNode: _focus,
-                  autofocus: true,
-                  // A field of one line joins the lines of a paste into one, which
-                  // a terminal would then run.
-                  minLines: 1,
-                  maxLines: 3,
-                  keyboardType: TextInputType.text,
-                  textInputAction: TextInputAction.done,
-                  style: Theme.of(context).textTheme.titleMedium,
-                  decoration: InputDecoration(
-                    hintText:
-                        _listeningHint ??
-                        'Start a new agent or find a session…',
-                    // The panel is its frame, whatever the theme draws round a
-                    // field.
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    filled: false,
-                    isDense: true,
-                    suffix: !narrow && _hasChoice(picked)
-                        ? const TuiText(
+                padding: const EdgeInsets.only(top: 2),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: TuiInput(
+                        key: const ValueKey('launcher-field'),
+                        framed: false,
+                        prompt: '',
+                        hint:
+                            _listeningHint ??
+                            'Start a new agent or find a session…',
+                        leading: Icon(
+                          _typed.isEmpty || _sessionsOnly
+                              ? Icons.search
+                              : Icons.add,
+                          size: 20,
+                        ),
+                        controller: _text,
+                        focusNode: _focus,
+                        autofocus: true,
+                        maxLines: lines,
+                        keyboardType: TextInputType.text,
+                        textInputAction: TextInputAction.done,
+                        onChanged: _onTyped,
+                      ),
+                    ),
+                    // Its own place, kept while the row picked has no choice:
+                    // the text neither runs under it nor moves.
+                    if (!narrow && !_sessionsOnly)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(0, 14, 14, 0),
+                        child: Visibility(
+                          visible: _hasChoice(picked),
+                          maintainSize: true,
+                          maintainAnimation: true,
+                          maintainState: true,
+                          child: const TuiText(
                             'Tab · project',
                             size: 11,
                             tone: TuiTextTone.muted,
-                          )
-                        : null,
-                    prefixIcon: Icon(
-                      _typed.isEmpty || _sessionsOnly
-                          ? Icons.search
-                          : Icons.add,
-                      size: 20,
-                    ),
-                  ),
-                  onChanged: _onTyped,
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
               // On a phone the bar stays at the foot, over the keyboard.
@@ -1361,8 +1440,13 @@ class _AgentLauncherState extends State<AgentLauncher> {
     );
   }
 
-  /// The least height the panel pins rows in.
-  static const _pinFrom = 360.0;
+  /// The most lines the list's box grows to before it scrolls inside.
+  static const _maxLines = 8;
+
+  /// A row of the list, and what the panel holds beside the rows and the lines:
+  /// the box's padding and the bar.
+  static const _rowHeight = 56.0;
+  static const _besides = 80.0;
 
   Widget _mentionList() {
     final read = _files[_cwd];
@@ -1827,7 +1911,7 @@ class _AgentLauncherState extends State<AgentLauncher> {
 /// Enter, left to the input method while [composing] says a word is being
 /// composed.
 class _Finished extends SingleActivator {
-  const _Finished(this.composing, {super.meta, super.control})
+  const _Finished(this.composing, {super.meta, super.control, super.shift})
     : super(LogicalKeyboardKey.enter);
 
   final bool Function() composing;
@@ -1835,6 +1919,18 @@ class _Finished extends SingleActivator {
   @override
   bool accepts(KeyEvent event, HardwareKeyboard state) =>
       super.accepts(event, state) && !composing();
+}
+
+/// An arrow that is the list's only where [picks] says so; elsewhere it is the
+/// field's, and moves the caret.
+class _RowArrow extends SingleActivator {
+  const _RowArrow(this.picks, super.trigger);
+
+  final bool Function() picks;
+
+  @override
+  bool accepts(KeyEvent event, HardwareKeyboard state) =>
+      super.accepts(event, state) && picks();
 }
 
 /// A chip of the palette: a choice with [options], a button with [onTap], or
