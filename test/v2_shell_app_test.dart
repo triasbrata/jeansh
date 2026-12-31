@@ -3461,7 +3461,7 @@ void main() {
     });
 
     const elsewhere = 'Files and Git are not on this agent’s machine.';
-    const otherWorkspace = 'Files and Git are not on this agent’s workspace.';
+    const otherWorkspace = 'Files and Git are not in this agent’s workspace.';
 
     HomeStore store(WidgetTester tester) => tester
         .widget<V2Shell>(find.byType(V2Shell, skipOffstage: false))

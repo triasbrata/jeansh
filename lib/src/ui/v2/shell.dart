@@ -2008,16 +2008,16 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
       final elsewhere = on == null
           ? null
           : widget.home.host?.id != on.host
-          ? 'machine'
+          ? 'on this agent’s machine'
           // No workspace picked is one not read yet, which the body says.
           : on.workspace.isNotEmpty &&
                 workspace != null &&
                 workspace != on.workspace
-          ? 'workspace'
+          ? 'in this agent’s workspace'
           : null;
       Widget body(SidebarMode mode) => elsewhere != null
           ? SidebarEmpty(
-              detail: 'Files and Git are not on this agent’s $elsewhere.',
+              detail: 'Files and Git are not $elsewhere.',
             )
           : _bodies[mode]!.build(context);
       return RightPanel(
