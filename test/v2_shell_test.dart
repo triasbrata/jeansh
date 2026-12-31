@@ -26,7 +26,8 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/models/project_colour.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
-import 'package:sshbox/src/ui/title_bar.dart' show titleBar;
+import 'package:sshbox/src/ui/title_bar.dart'
+    show lightsInBand, lightsInSidebar, titleBar;
 import 'package:sshbox/src/ui/host_edit_page.dart';
 import 'package:sshbox/src/ui/settings_index.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
@@ -391,6 +392,34 @@ List<int> _colourAt(WidgetTester tester, ByteData drawn, Offset at) {
   final byte = (device.dy.round() * width + device.dx.round()) * 4;
   return [for (var i = 0; i < 3; i++) drawn.getUint8(byte + i)];
 }
+
+/// Where the Mac's buttons stand in the strip of a page framed beside a
+/// hidden sidebar, and over that sidebar come in: the frame is 6 wide.
+const _inStrip = Offset(30, 26);
+const _overCard = Offset(30, 30);
+
+/// What the runner is asked of the buttons: shown or not, and where.
+List<(bool, Offset)> _lightsAsked(WidgetTester tester) {
+  final asked = <(bool, Offset)>[];
+  const window = MethodChannel('sshbox/window');
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(window, (call) async {
+    if (call.method == 'lights') {
+      final said = call.arguments as Map;
+      asked.add((
+        said['show'] as bool,
+        Offset(said['x'] as double, said['y'] as double),
+      ));
+    }
+    return null;
+  });
+  addTearDown(() => messenger.setMockMethodCallHandler(window, null));
+  return asked;
+}
+
+final _search = find.byWidgetPredicate(
+  (w) => w is TuiIconButton && w.tooltip == 'Search ⌘K',
+);
 
 /// The sidebar over the page, its card.
 final _floatingCard = find.descendant(
@@ -1565,45 +1594,43 @@ void main() {
     }
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
-  testWidgets('a Mac\'s window buttons go with the sidebar and come with it', (
-    tester,
-  ) async {
-    final asked = <bool>[];
-    const window = MethodChannel('sshbox/window');
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(window, (
-      call,
-    ) async {
-      if (call.method == 'lights') {
-        asked.add((call.arguments as Map)['show'] as bool);
-      }
-      return null;
-    });
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        window,
-        null,
-      ),
-    );
+  testWidgets('a Mac\'s window buttons go with the sidebar and come with it, '
+      'to where it has its top row', (tester) async {
+    final asked = _lightsAsked(tester);
     await _open(tester);
+    // Docked, where the window starts with them: the search and the sidebar's
+    // top row are on their line, the path field as far under it as before.
     expect(asked, isEmpty);
+    expect(tester.getCenter(_search).dy, lightsInSidebar.dy);
+    expect(
+      tester.getTopLeft(find.byType(PlaceField)).dy -
+          tester.getBottomLeft(_search).dy,
+      12,
+    );
+
     await _tap(tester, _named('Hide sidebar'));
-    expect(asked, [false]);
+    expect(asked, [(false, _inStrip)]);
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: const Offset(600, 400));
     addTearDown(mouse.removePointer);
     await mouse.moveTo(const Offset(2, 400));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 140));
-    expect(asked, [false], reason: 'still on its way in');
+    expect(asked, [(false, _inStrip)], reason: 'still on its way in');
     await _settle(tester);
-    expect(asked, [false, true]);
+    expect(asked, [(false, _inStrip), (true, _overCard)]);
+    // As far into the card as they are into the docked sidebar, and on the
+    // line of its top row.
+    expect(_overCard - tester.getTopLeft(_floatingCard), lightsInSidebar);
+    expect(tester.getCenter(_search).dy, _overCard.dy);
     await mouse.moveTo(const Offset(600, 400));
     await tester.pump();
     expect(find.byType(PlaceField), findsOneWidget, reason: 'still leaving');
-    expect(asked, [false, true, false]);
+    expect(asked.last, (false, _inStrip));
     await _settle(tester);
-    expect(asked, [false, true, false]);
-    // A page pushed over the shell has no sidebar to carry them: they show.
+    expect(asked, hasLength(3));
+    // A page pushed over the shell has no sidebar to carry them: they show,
+    // in the band it keeps clear of.
     final navigator = tester.state<NavigatorState>(
       find.byType(Navigator).first,
     );
@@ -1611,34 +1638,20 @@ void main() {
       navigator.push(MaterialPageRoute<void>(builder: (_) => const Scaffold())),
     );
     await tester.pumpAndSettle();
-    expect(asked, [false, true, false, true]);
+    expect(asked.last, (true, lightsInBand));
     navigator.pop();
     await tester.pumpAndSettle();
-    expect(asked, [false, true, false, true, false]);
+    expect(asked.last, (false, _inStrip));
     // A window going leaves them as it found them.
     await tester.pumpWidget(const SizedBox());
-    expect(asked, [false, true, false, true, false, true]);
+    expect(asked.last, (true, lightsInSidebar));
+    expect(asked, hasLength(6));
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('a Mac window too narrow for the sidebar keeps its buttons, '
-      'and the strip leaves them room', (tester) async {
-    final asked = <bool>[];
-    const window = MethodChannel('sshbox/window');
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(window, (
-      call,
-    ) async {
-      if (call.method == 'lights') {
-        asked.add((call.arguments as Map)['show'] as bool);
-      }
-      return null;
-    });
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        window,
-        null,
-      ),
-    );
-    titleBar.value = (inset: 78, height: 28);
+      'in the middle of the strip, which leaves them room', (tester) async {
+    final asked = _lightsAsked(tester);
+    titleBar.value = (inset: 94, height: 40);
     addTearDown(() => titleBar.value = (inset: 0, height: 0));
     await _open(tester, size: const Size(720, 450));
 
@@ -1652,29 +1665,51 @@ void main() {
 
     // Hidden for want of room, so nothing takes the buttons away.
     expect(find.byType(PlaceField), findsNothing);
-    expect(asked, isEmpty);
-    expect(first('Show sidebar'), greaterThanOrEqualTo(78));
+    expect(asked, [(true, _inStrip)]);
+    expect(tester.getCenter(_named('Show sidebar')).dy, _inStrip.dy);
+    expect(first('Show sidebar'), greaterThanOrEqualTo(94));
 
     await resize(1200);
-    expect(asked, isEmpty);
+    expect(asked.last, (true, lightsInSidebar));
     expect(first('Hide sidebar'), greaterThanOrEqualTo(V2Shell.width));
     await _tap(tester, _named('Hide sidebar'));
-    expect(asked, [false]);
-    expect(first('Show sidebar'), lessThan(78));
+    expect(asked.last, (false, _inStrip));
+    expect(first('Show sidebar'), lessThan(94));
 
     // Put away, then made narrow: the window needs its buttons back.
     await resize(720);
-    expect(asked, [false, true]);
-    expect(first('Show sidebar'), greaterThanOrEqualTo(78));
+    expect(asked.last, (true, _inStrip));
+    expect(first('Show sidebar'), greaterThanOrEqualTo(94));
     await resize(1200);
-    expect(asked, [false, true, false]);
-    expect(first('Show sidebar'), lessThan(78));
+    expect(asked.last, (false, _inStrip));
+    expect(first('Show sidebar'), lessThan(94));
 
     // Full screen has no buttons to leave room for.
     await resize(720);
     titleBar.value = (inset: 0, height: 0);
     await _settle(tester);
-    expect(first('Show sidebar'), lessThan(78));
+    expect(first('Show sidebar'), lessThan(94));
+    titleBar.value = (inset: 94, height: 40);
+
+    // With no frame round the page, they are in the middle of the band.
+    await resize(600);
+    expect(asked.last, (true, lightsInBand));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a narrow Mac window\'s sidebar over the page has its top row on '
+      'the buttons\' line, not under the band', (tester) async {
+    final asked = _lightsAsked(tester);
+    titleBar.value = (inset: 94, height: 40);
+    addTearDown(() => titleBar.value = (inset: 0, height: 0));
+    await tabLayout.choose(TabLayout.vertical);
+    addTearDown(() => tabLayout.choose(TabLayout.horizontal));
+    await _open(tester, size: const Size(600, 500));
+    // As the app gives every page the band as its top padding.
+    tester.view.padding = const FakeViewPadding(top: 40);
+    await _settle(tester);
+    await _tap(tester, _named('Show sidebar'));
+    expect(asked.last, (true, _overCard));
+    expect(tester.getCenter(_search).dy, _overCard.dy);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('a tablet\'s sidebar opens over the page: a tap beside it, '

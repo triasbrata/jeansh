@@ -307,9 +307,11 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   /// It has slid all the way in.
   bool _arrived = false;
 
-  /// The window's view, and whether its Mac buttons are showing.
+  /// The window's view, and its Mac buttons as last asked: shown or not, and
+  /// where. A window starts with them in a docked sidebar's row.
   int _view = 0;
-  bool _lights = true;
+  static const _lightsAtFirst = (shown: true, at: lightsInSidebar);
+  ({bool shown, Offset at}) _lights = _lightsAtFirst;
 
   /// The frame left round the card with the sidebar hidden.
   static const _frame = 6.0;
@@ -554,7 +556,9 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     tabLayout.removeListener(_onLayout);
     FocusManager.instance.removeEarlyKeyEventHandler(_onEscape);
     _covered?.removeStatusListener(_onCover);
-    if (!_lights) showWindowLights(true, _view);
+    if (_lights != _lightsAtFirst) {
+      placeWindowLights(_lightsAtFirst.shown, _lightsAtFirst.at, _view);
+    }
     widget.sessions.removeListener(_offer);
     widget.sessions.removeListener(_follow);
     widget.sessions.askedAgain.removeListener(_askedAgain);
@@ -859,13 +863,36 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     }
   }
 
-  /// A Mac's three window buttons go and come with its sidebar.
-  void _showLights(BuildContext context, bool shown) {
-    if (!drawsInTitleBar || drawsWindowButtons || shown == _lights) return;
-    _lights = shown;
+  /// The red button's middle over the hidden sidebar come in as a card.
+  static const _lightsOverCard = Offset(
+    _frame + lightsInset,
+    _frame + lightsInset,
+  );
+
+  /// Where the Mac's buttons stand: over the card once it is there, in a
+  /// docked sidebar's row, else in the middle of the strip's or the band's
+  /// height, inside the card's frame where the page has one. [covered] is a
+  /// page over the shell.
+  Offset _lightsAt(bool beside, {required bool covered}) {
+    if (covered) return lightsInBand;
+    if (_arrived) return _lightsOverCard;
+    if (!beside) return lightsInBand;
+    if (_hidden) return lightsInBand + const Offset(_frame, _frame);
+    return lightsInSidebar;
+  }
+
+  /// A Mac's three window buttons go and come with its sidebar, and stand
+  /// where it has them. They do not ride its slide: the runner hears of a
+  /// place a frame or more late and draws apart from Flutter, so they would
+  /// slip about on the card. They come once it has arrived and go as it
+  /// starts to leave.
+  void _showLights(BuildContext context, bool shown, Offset at) {
+    final lights = (shown: shown, at: at);
+    if (!hasWindowLights || lights == _lights) return;
+    _lights = lights;
     final view = _view = View.of(context).viewId;
     WidgetsBinding.instance.addPostFrameCallback(
-      (_) => showWindowLights(shown, view),
+      (_) => placeWindowLights(shown, at, view),
     );
   }
 
@@ -1382,9 +1409,11 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         if (!_over) _arrived = false;
         // A page over the shell has no sidebar, and keeps the Mac's buttons.
         // Over the page they come once the sidebar is under them.
+        final covered = !(_covered?.isDismissed ?? true);
         _showLights(
           context,
-          !beside || !_putAway || _arrived || !(_covered?.isDismissed ?? true),
+          !beside || !_putAway || _arrived || covered,
+          _lightsAt(beside, covered: covered),
         );
         // Windows and Linux draw the window's buttons over the strip's own
         // right end, so the panel stays flush there beside the sidebar.
@@ -1522,7 +1551,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
       inset: inset,
       onArrived: () {
         _arrived = true;
-        _showLights(context, true);
+        _showLights(context, true, _lightsOverCard);
       },
       scrim: _tablet
           ? Semantics(
@@ -1544,7 +1573,9 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
       ),
       child: KeyedSubtree(
         key: _floatingKey,
-        child: SafeArea(right: false, child: _inked()),
+        // A Mac's buttons stand in its top row, which so starts at its top
+        // even where a narrow window's pages keep clear of them.
+        child: SafeArea(top: !hasWindowLights, right: false, child: _inked()),
       ),
     );
   }
@@ -2064,10 +2095,14 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     },
   );
 
-  /// The band beside the Mac's window buttons: it moves the window.
+  /// The band beside the Mac's window buttons: it moves the window. On a Mac
+  /// its row is in the middle of it, on the buttons' line.
   Widget _band({required Widget child}) => SizedBox(
-    height: 40,
+    height: hasWindowLights ? 2 * lightsInset : windowButtonsHeight,
     child: Stack(
+      alignment: hasWindowLights
+          ? Alignment.center
+          : AlignmentDirectional.topStart,
       children: [
         if (drawsInTitleBar)
           const Positioned.fill(

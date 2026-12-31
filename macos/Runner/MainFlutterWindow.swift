@@ -240,11 +240,141 @@ enum WindowPlace {
   }
 }
 
+/// The window's three buttons where the app wants them (#1341): the red one's
+/// middle at [middle] from the window's top left, the others the system's own
+/// distance from it. A click or a hover reaches a button only inside the title
+/// bar, which is so made as tall as they need; the rest of it passes a click
+/// on to the app as it did.
+///
+/// AppKit puts them back whenever it lays the title bar out: a resize, a zoom,
+/// a title, the focus, waking. A resize, a live one too, is answered at once;
+/// the rest as the run loop's turn ends, before what it changed is drawn. It
+/// places them by the window, so moving the bar they sit in moves them only
+/// until then.
+///
+/// In full screen they are AppKit's own, and so where the title bar reads from
+/// the right, which the app's sidebar does not.
+final class WindowLights {
+  /// The red button's middle in a sidebar at the window's edge, until the app
+  /// says another place.
+  static let inSidebar = NSPoint(x: 24, y: 24)
+
+  private weak var window: NSWindow?
+  private var observers: [NSObjectProtocol] = []
+  private var turn: CFRunLoopObserver?
+  private(set) var middle = WindowLights.inSidebar
+  /// AppKit's own title bar and buttons, read before anything is moved.
+  private var own: (height: CGFloat, origins: [NSPoint])?
+  private var moving = false
+  private var entering = false
+  private var leaving = false
+
+  init(window: NSWindow) {
+    self.window = window
+    let center = NotificationCenter.default
+    func on(_ name: Notification.Name, _ heard: @escaping (WindowLights) -> Void) {
+      // No queue: heard inside the change itself.
+      observers.append(
+        center.addObserver(forName: name, object: window, queue: nil) { [weak self] _ in
+          if let self { heard(self) }
+        })
+    }
+    on(NSWindow.didResizeNotification) { $0.apply() }
+    on(NSWindow.willEnterFullScreenNotification) {
+      $0.entering = true
+      $0.giveBack()
+    }
+    on(NSWindow.didEnterFullScreenNotification) { $0.entering = false }
+    on(NSWindow.willExitFullScreenNotification) {
+      $0.entering = false
+      $0.leaving = true
+      $0.apply()
+    }
+    on(NSWindow.didExitFullScreenNotification) {
+      $0.leaving = false
+      $0.apply()
+    }
+    // Before Core Animation's own observer, of order 2000000, sends what this
+    // turn changed to the screen. It wakes nothing by itself.
+    turn = CFRunLoopObserverCreateWithHandler(
+      nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 1_999_000
+    ) { [weak self] _, _ in self?.apply() }
+    CFRunLoopAddObserver(CFRunLoopGetMain(), turn, .commonModes)
+    apply()
+  }
+
+  deinit {
+    for token in observers { NotificationCenter.default.removeObserver(token) }
+    if let turn { CFRunLoopObserverInvalidate(turn) }
+  }
+
+  func move(to middle: NSPoint) {
+    self.middle = middle
+    apply()
+  }
+
+  /// How far the middle of one button is from the next, or nil where they are
+  /// not at the left.
+  var step: CGFloat? {
+    guard let window, window.windowTitlebarLayoutDirection != .rightToLeft,
+      let origins = own?.origins
+    else { return nil }
+    return origins[1].x - origins[0].x
+  }
+
+  /// Close, minimise and zoom, while they are in this window.
+  private var buttons: [NSButton]? {
+    guard let window else { return nil }
+    let kinds: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+    let buttons = kinds.compactMap { window.standardWindowButton($0) }
+    return buttons.count == 3 && buttons[0].window === window ? buttons : nil
+  }
+
+  private func apply() {
+    guard !moving, !entering, let window,
+      leaving || !window.styleMask.contains(.fullScreen),
+      let buttons, let bar = buttons[0].superview
+    else { return }
+    // Not before AppKit has laid them out, one beside the other.
+    if own == nil, buttons[0].frame.minX != buttons[1].frame.minX {
+      own = (bar.frame.height, buttons.map { $0.frame.origin })
+    }
+    guard let step else { return }
+    place(height: middle.y * 2) { index, size, height in
+      NSPoint(
+        x: middle.x - size.width / 2 + CGFloat(index) * step,
+        y: height - middle.y - size.height / 2)
+    }
+  }
+
+  private func giveBack() {
+    guard let own, step != nil else { return }
+    place(height: own.height) { index, _, _ in own.origins[index] }
+  }
+
+  private func place(height: CGFloat, _ origin: (Int, NSSize, CGFloat) -> NSPoint) {
+    guard let window, let buttons, let bar = buttons[0].superview, let container = bar.superview
+    else { return }
+    // Setting these can have AppKit lay out, and so resize, inside the call.
+    moving = true
+    defer { moving = false }
+    var frame = container.frame
+    frame.origin.y = window.frame.height - height
+    frame.size.height = height
+    if container.frame != frame { container.frame = frame }
+    if bar.frame != container.bounds { bar.frame = container.bounds }
+    for (index, button) in buttons.enumerated() {
+      let wanted = origin(index, button.frame.size, height)
+      if button.frame.origin != wanted { button.setFrameOrigin(wanted) }
+    }
+  }
+}
+
 /// The window's title bar, which the Flutter view runs up under so the tab
 /// strip is drawn into it, as Chrome and VS Code draw theirs: one row, the
-/// window's buttons at the left of the tabs. The buttons stay AppKit's, and
-/// the title stays set, so Mission Control and the Window menu still read
-/// Wren; it is only not drawn.
+/// window's buttons at the left of the tabs. The buttons stay AppKit's, moved
+/// to the app's sidebar ([WindowLights]), and the title stays set, so Mission
+/// Control and the Window menu still read Wren; it is only not drawn.
 ///
 /// Nothing in the Flutter view moves the window by itself — FlutterView is
 /// opaque, and a mouse-down on an opaque view never moves its window — so the
@@ -273,7 +403,13 @@ final class TitleBar {
   /// The last measure taken outside full screen, sent again on the way out
   /// of it, before the buttons are back to be measured. AppKit's usual
   /// numbers until then, for a window that opens in full screen.
-  private var measured: [String: Double] = ["inset": 78, "height": 28]
+  private var measured: [String: Double] = ["inset": 94, "height": TitleBar.band]
+
+  /// The height of the app's tab strip and header, which the band a page keeps
+  /// clear of is as tall as.
+  private static let band: Double = 40
+
+  private let lights: WindowLights
 
   /// Answers the calls the tab strip makes on `sshbox/window`, each for the
   /// window whose view it names.
@@ -307,6 +443,8 @@ final class TitleBar {
     window.titlebarAppearsTransparent = true
     window.titlebarSeparatorStyle = .none
     window.styleMask.insert(.fullSizeContentView)
+    window.layoutIfNeeded()
+    lights = WindowLights(window: window)
 
     if Self.first == nil {
       Self.first = self
@@ -338,7 +476,12 @@ final class TitleBar {
   private func handle(_ method: String, _ arguments: Any?, _ result: FlutterResult) {
     switch method {
     case "lights":
-      wanted = (arguments as? [String: Any])?["show"] as? Bool ?? true
+      let said = arguments as? [String: Any]
+      wanted = said?["show"] as? Bool ?? true
+      // Placed while still hidden, so they are never seen on the way.
+      if let x = said?["x"] as? Double, let y = said?["y"] as? Double {
+        lights.move(to: NSPoint(x: x, y: y))
+      }
       showLights(wanted || window.styleMask.contains(.fullScreen))
       result(nil)
     case "titleBar":
@@ -367,17 +510,13 @@ final class TitleBar {
 
   /// Where the tabs may start, and how tall the band is that a page other
   /// than the tabs keeps clear of. The tabs start past the zoom button by as
-  /// much again as the close button stands off the window's edge, so the
-  /// three buttons have the same margin either side.
+  /// much again as the close button stands off the edge of what carries it, so
+  /// the three buttons have the same margin either side. Where the buttons are
+  /// at the right, the tabs need leave them nothing.
   private func measure() -> [String: Double] {
-    window.layoutIfNeeded()
-    guard
-      let close = window.standardWindowButton(.closeButton),
-      let zoom = window.standardWindowButton(.zoomButton)
-    else { return Self.hidden }
     measured = [
-      "inset": Double(zoom.frame.maxX + close.frame.minX),
-      "height": Double(window.frame.height - window.contentLayoutRect.height),
+      "inset": lights.step.map { Double(2 * (WindowLights.inSidebar.x + $0)) } ?? 0,
+      "height": Self.band,
     ]
     return measured
   }
