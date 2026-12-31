@@ -2045,6 +2045,7 @@ void main() {
     const project = AgentProject(id: 'p', name: 'svc', path: '/home/x/svc');
     final typed = <String>[];
     var retried = 0;
+    var terminals = 0;
     await tester.pumpWidget(
       MaterialApp(
         theme: jeanshTheme(TermulPalette.paper),
@@ -2065,6 +2066,7 @@ void main() {
                   'finds no claude)',
               onRetry: () => retried++,
               onTypeInTerminal: typed.add,
+              onOpenTerminal: () => terminals++,
             ),
           ),
         ),
@@ -2089,6 +2091,9 @@ void main() {
     expect(typed, ['curl -fsSL https://claude.ai/install.sh | bash\r']);
     await tester.tap(find.text('Retry'));
     expect(retried, 1);
+    // The plain terminal in one press, nothing more typed for it (#1339).
+    await tester.tap(find.text('Open terminal'));
+    expect((terminals, typed.length), (1, 1));
   });
 
   testWidgets('on a wide tab the answer and the user\'s bubble stay in the '

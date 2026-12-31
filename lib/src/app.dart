@@ -709,6 +709,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
 
   /// What the sidebar's Home shows, one for every window.
   late final _home = HomeStore(
+    openTerminal: (host) => unawaited(openHost(host.id, terminal: true)),
     connect: homeConnect(
       () => _window.sessions,
       _secrets,
