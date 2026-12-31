@@ -64,7 +64,14 @@ class GitModeController extends ChangeNotifier {
   /// Whether the history is listed, which the header's menu turns on.
   bool history = false;
 
-  final message = TextEditingController();
+  /// The commit message typed for each repository, by root, on this
+  /// controller's machine.
+  final _drafts = <String, TextEditingController>{};
+
+  /// The message of the repository at [root]: a box shows and commits its own
+  /// repository's, whatever is looked at since.
+  TextEditingController draft(String root) =>
+      _drafts.putIfAbsent(root, TextEditingController.new);
   final branchName = TextEditingController();
 
   GitRepos? _repos;
@@ -192,7 +199,9 @@ class GitModeController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _repos?.dispose();
-    message.dispose();
+    for (final draft in _drafts.values) {
+      draft.dispose();
+    }
     branchName.dispose();
     super.dispose();
   }
@@ -208,12 +217,19 @@ class GitModeController extends ChangeNotifier {
   /// Looking from a folder the person picked rather than its own.
   bool get picked => folder != _followed;
 
-  /// Looks from [to] instead, where a followed terminal has gone. The message
-  /// typed and the sections shut stay.
+  /// Looks from [to] instead, where a followed terminal has gone. The sections
+  /// shut stay, and each repository's message.
   void moveTo(String to) {
     if (to == _followed) return;
     _followed = to;
-    if (to != folder) return _lookFrom(to);
+    if (to != folder) {
+      // A cd asks no remote: the first read, a repository picked by hand and
+      // Refresh do.
+      final fetched = _fetched;
+      _lookFrom(to);
+      _fetched = fetched;
+      return;
+    }
     // The folder picked is where the terminal has come to.
     _tell();
   }
@@ -230,6 +246,12 @@ class GitModeController extends ChangeNotifier {
 
   /// Back to the folder this looked from before one was picked.
   void lookBack() => lookIn(_followed);
+
+  /// The folder followed: the project's, or where the terminal last was.
+  String get followed => _followed;
+
+  /// The folder looked from is not there, or may not be entered.
+  bool get gone => _repos?.gone ?? false;
 
   /// The search for repositories was cut short.
   bool get cut => _repos?.cut ?? false;
@@ -266,6 +288,8 @@ class GitModeController extends ChangeNotifier {
   /// Reads the repository again. The remote is asked what it has the first
   /// time, and with [fetch].
   Future<void> refresh({bool fetch = false}) async {
+    // Owed until done: by where this looks from by then, if it has moved.
+    if (fetch) _fetched = false;
     final generation = ++_generation;
     bool outdated() => _disposed || generation != _generation;
     reading = true;
@@ -505,15 +529,19 @@ class GitModeController extends ChangeNotifier {
     } catch (error) {
       why = '$error';
     }
-    // A refresh under way is out of date now: this read takes its place.
-    final generation = ++_generation;
-    try {
-      await _read(generation);
-      if (generation == _generation) readError = null;
-    } catch (error) {
-      readError = '$error';
+    // Moved to another repository meanwhile: the read of that one is under
+    // way, and is not to be outdated.
+    if (this.repo?.root == repo.root) {
+      // A refresh under way is out of date now: this read takes its place.
+      final generation = ++_generation;
+      try {
+        await _read(generation);
+        if (generation == _generation) readError = null;
+      } catch (error) {
+        readError = '$error';
+      }
+      if (generation == _generation) reading = false;
     }
-    if (generation == _generation) reading = false;
     acting = false;
     progress = null;
     _tell();
@@ -537,9 +565,14 @@ class GitModeController extends ChangeNotifier {
     _tell();
   }
 
-  Future<String?> stageAll() => _act((repo) => repo.stageAll());
-  Future<String?> stage(String path) => _act((repo) => repo.stage(path));
-  Future<String?> unstage(String path) => _act((repo) => repo.unstage(path));
+  // [root] is the repository the row or the button was drawn from: a press on
+  // one that has been left since changes nothing.
+  Future<String?> stageAll({required String root}) =>
+      _act(on: root, (repo) => repo.stageAll());
+  Future<String?> stage(String path, {required String root}) =>
+      _act(on: root, (repo) => repo.stage(path));
+  Future<String?> unstage(String path, {required String root}) =>
+      _act(on: root, (repo) => repo.unstage(path));
 
   Future<String?> discard(GitStatusEntry entry, {required String root}) => _act(
     on: root,
@@ -564,20 +597,23 @@ class GitModeController extends ChangeNotifier {
     return (now, why);
   }
 
-  /// The new commit's short sha, or null with [commitError] set.
-  Future<String?> commit() async {
+  /// Commits what is staged in the repository at [root] with its message, and
+  /// empties that one. The new commit's short sha; else, where [commitError]
+  /// cannot say it because [root] is no longer the repository here, why.
+  Future<(String?, String?)> commit(String root) async {
     String? sha;
     commitError = null;
-    final why = await _act((repo) async {
+    final why = await _act(on: root, (repo) async {
+      final message = draft(root);
       await repo.commit(message.text);
       message.clear();
       sha = committed = await repo.head();
     });
-    if (why != null) {
-      commitError = 'Commit failed: ${_reason(why)}';
-      _tell();
-    }
-    return sha;
+    if (why == null) return (sha, null);
+    if (repo?.root != root) return (null, why);
+    commitError = 'Commit failed: ${_reason(why)}';
+    _tell();
+    return (null, null);
   }
 
   /// Pulls, then pushes what the remote has not. A pull that stops, on a

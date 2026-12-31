@@ -18,9 +18,11 @@ import 'package:sshbox/src/ui/terminal_page.dart';
 import 'package:sshbox/src/ui/v2/files_body.dart';
 import 'package:sshbox/src/ui/v2/files_mode.dart';
 import 'package:sshbox/src/ui/v2/git_body.dart';
+import 'package:sshbox/src/ui/v2/git_mode.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
+import 'package:sshbox/src/ui/v2/terminal_git.dart';
 
 import 'fake_agent_host.dart';
 import 'fake_file_browser.dart';
@@ -48,6 +50,9 @@ class _Shell
   bool silent = false;
   int asked = 0;
 
+  /// The searches for repositories, over this terminal's own connection.
+  final searched = <String>[];
+
   @override
   final ValueNotifier<SessionStatus> status = ValueNotifier(
     SessionStatus.connected,
@@ -70,6 +75,11 @@ class _Shell
 
   @override
   Stream<String> run(String command, {bool pty = false}) {
+    // The search for repositories finds none.
+    if (command.contains('--show-toplevel')) {
+      searched.add(command);
+      return const Stream.empty();
+    }
     if (!command.startsWith('sh -c ')) return const Stream.empty();
     asked++;
     if (silent) return StreamController<String>().stream;
@@ -349,6 +359,17 @@ void main() {
     await _tap(tester, _git);
     expect(_gitMode, findsNothing);
     expect(rig.sessions.activeKind, TabKind.git);
+    // The shared list, on this terminal's machine and folder.
+    final list = tester.widget<GitMode>(
+      find.descendant(
+        of: find.byType(TerminalGit),
+        matching: find.byType(GitMode),
+      ),
+    );
+    expect(list.hostName, 'my box');
+    expect(list.projects.single.controller.folder, '/etc');
+    expect(rig.shell.searched.single, contains("w='\\''/etc'\\''"));
+    expect(find.text('Not a Git repository'), findsOneWidget);
     await _end(tester, rig);
   });
 

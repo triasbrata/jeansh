@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 
 import '../../db/history/mongo_query_history.dart';
 import '../../db/wire.dart' show DbException;
+import '../../platform.dart';
+import '../../telemetry/tap_log.dart';
 import '../redis/redis_support.dart' show askText;
 import '../termul/components.dart';
 import '../termul/termul_palette.dart';
@@ -263,17 +265,13 @@ class _MongoHistoryPanelState extends State<MongoHistoryPanel> {
     String? name,
   }) {
     final chosen = _selected == r.id;
-    return InkWell(
-      key: ValueKey('history-card-${r.id}'),
-      canRequestFocus: false,
-      onTap: () => _tap(r),
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 8),
-        padding: const EdgeInsets.fromLTRB(12, 8, 4, 10),
-        decoration: BoxDecoration(
-          color: chosen ? p.selection : null,
-          border: Border.all(color: chosen ? p.green : p.border),
-        ),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: TuiBlock(
+        key: ValueKey('history-card-${r.id}'),
+        color: chosen ? p.selection : null,
+        edge: chosen ? p.green : null,
+        onTap: () => _tap(r),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 6,
@@ -293,24 +291,30 @@ class _MongoHistoryPanelState extends State<MongoHistoryPanel> {
                 ...actions,
               ],
             ),
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: MongoQueryParts(r.query),
-            ),
+            MongoQueryParts(r.query),
           ],
         ),
       ),
     );
   }
 
-  Widget _icon(Key key, String label, String log, VoidCallback onTap) =>
-      TuiButton(
-        key: key,
-        label: label,
-        logName: log,
-        variant: TuiButtonVariant.secondary,
-        onPressed: onTap,
-      );
+  Widget _icon(
+    Key key,
+    IconData icon,
+    String tooltip,
+    String log,
+    VoidCallback onTap,
+  ) => TuiIconButton(
+    key: key,
+    icon: '',
+    data: icon,
+    size: isDesktop ? null : kMinInteractiveDimension,
+    tooltip: tooltip,
+    onPressed: () {
+      logTap(context, log, 'button');
+      onTap();
+    },
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -352,19 +356,22 @@ class _MongoHistoryPanelState extends State<MongoHistoryPanel> {
                     actions: [
                       _icon(
                         ValueKey('history-star-${r.id}'),
-                        '☆',
+                        Icons.star_outline,
+                        'Save as a favorite',
                         'Mongo history favorite',
                         () => _star(r),
                       ),
                       _icon(
                         ValueKey('history-copy-${r.id}'),
-                        'Copy',
+                        Icons.copy,
+                        'Copy query',
                         'Mongo history copy',
                         () => _copy(r.query),
                       ),
                       _icon(
                         ValueKey('history-delete-${r.id}'),
-                        '✕',
+                        Icons.close,
+                        'Delete query',
                         'Mongo history delete',
                         () async {
                           await widget.store.removeRecent(widget.scope, r.id);
@@ -396,19 +403,22 @@ class _MongoHistoryPanelState extends State<MongoHistoryPanel> {
                     actions: [
                       _icon(
                         ValueKey('favorite-rename-${f.id}'),
-                        'Rename',
+                        Icons.drive_file_rename_outline,
+                        'Rename favorite',
                         'Mongo favorite rename',
                         () => _rename(f),
                       ),
                       _icon(
                         ValueKey('favorite-copy-${f.id}'),
-                        'Copy',
+                        Icons.copy,
+                        'Copy query',
                         'Mongo favorite copy',
                         () => _copy(f.query),
                       ),
                       _icon(
                         ValueKey('favorite-delete-${f.id}'),
-                        '✕',
+                        Icons.close,
+                        'Delete favorite',
                         'Mongo favorite delete',
                         () async {
                           await widget.store.removeFavorite(widget.scope, f.id);

@@ -38,7 +38,10 @@ func TestMain(m *testing.M) {
 	agentBin = filepath.Join(tmp, "jeansh-agent"+exeExt)
 	fakeDir = filepath.Join(tmp, "fakebin")
 	os.MkdirAll(fakeDir, 0o755)
-	builds := [][]string{{"build", "-o", filepath.Join(fakeDir, "claude"+exeExt), "./internal/fakeclaude"}}
+	builds := [][]string{
+		{"build", "-o", filepath.Join(fakeDir, "claude"+exeExt), "./internal/fakeclaude"},
+		{"build", "-o", filepath.Join(fakeDir, "fakeacp"+exeExt), "./internal/fakeacp"},
+	}
 	if bin := os.Getenv("JEANSH_AGENT_BIN"); bin != "" { // test an already built binary (CI)
 		agentBin = bin
 	} else {

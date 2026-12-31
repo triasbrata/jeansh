@@ -484,6 +484,7 @@ class AgentWorkspaces extends ChangeNotifier {
     String? name,
     String? model,
     String? permissionMode,
+    String? backend,
     bool onlyIfShown = false,
     void Function()? onListed,
   }) async {
@@ -497,6 +498,9 @@ class AgentWorkspaces extends ChangeNotifier {
       final label = auto
           ? nextAgentName([for (final t in w.allTabs) t.name])
           : typed;
+      final effectiveBackend = AgentBackend.normalize(
+        backend ?? project.defaultBackend,
+      );
       tab = AgentTab(
         id: newAgentTabId(w, project, label),
         name: label,
@@ -505,6 +509,7 @@ class AgentWorkspaces extends ChangeNotifier {
         permission: permissionMode == null || permissionMode == 'default'
             ? null
             : permissionMode,
+        backend: effectiveBackend,
       );
       return w.withProject(project.copyWith(tabs: [...project.tabs, tab]));
     }, project: projectId);
@@ -946,6 +951,22 @@ class AgentWorkspaces extends ChangeNotifier {
     }
   }
 
+  /// Sets [projectId]'s default backend (`claude`, `agy`, or null for default).
+  Future<bool> setProjectDefaultBackend(
+    String wsId,
+    String projectId,
+    String? backend,
+  ) async {
+    final normalized = AgentBackend.maybeParse(backend);
+    final stored = await _mutate(wsId, (w) {
+      final project = w.project(projectId);
+      return project == null
+          ? w
+          : w.withProject(project.withDefaultBackend(normalized));
+    }, project: projectId);
+    return stored != null;
+  }
+
   /// Points a project at another folder of the host, for every device. Its
   /// agents start there from now on.
   Future<bool> setProjectPath(
@@ -1173,10 +1194,11 @@ class AgentWorkspaces extends ChangeNotifier {
       cwd: project.path,
       name: '${project.name} · ${tab.name}',
       model: tab.model,
-      permissionMode: _mode(permissionMode ?? tab.permission),
+      permissionMode: _wireMode(permissionMode ?? tab.permission, tab.backend),
       resume: tab.session,
       fork: fork,
       via: via,
+      backend: tab.backend,
     );
     // Already running or sleeping stays as it is: start is a no-op then.
     _states = {
@@ -1220,8 +1242,18 @@ class AgentWorkspaces extends ChangeNotifier {
     return stored != null;
   }
 
-  /// `default` is the absence of a flag.
-  static String? _mode(String? m) => m == null || m == 'default' ? null : m;
+  /// `default` is the absence of a flag; maps permission mode wire spellings
+  /// per backend (`acceptEdits` <-> `accept-edits`, drops `bypassPermissions`
+  /// on `agy`).
+  static String? _wireMode(String? m, String backend) {
+    if (m == null || m == 'default') return null;
+    if (backend == AgentBackend.agy) {
+      if (m == 'acceptEdits') return 'accept-edits';
+      if (m == 'bypassPermissions') return null;
+      return m;
+    }
+    return m == 'accept-edits' ? 'acceptEdits' : m;
+  }
 
   /// Agents of [projectId] by state: (running or working, sleeping).
   ({int agents, int sleeping}) counts(String wsId, AgentProject project) {

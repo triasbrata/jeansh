@@ -1,0 +1,703 @@
+// fakeacp is a standalone ACP (Agent Client Protocol) JSON-RPC 2.0 stdio
+// test server modeling Antigravity (`agy 1.6.7 acp --stdio --disable-telemetry`).
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+)
+
+type rpcEnvelope struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method,omitempty"`
+	Params  json.RawMessage `json:"params,omitempty"`
+	Result  json.RawMessage `json:"result,omitempty"`
+	Error   json.RawMessage `json:"error,omitempty"`
+}
+
+type savedTurn struct {
+	UserText  string `json:"user_text"`
+	AgentText string `json:"agent_text"`
+}
+
+type sessionState struct {
+	ID      string      `json:"id"`
+	Cwd     string      `json:"cwd"`
+	Model   string      `json:"model"`
+	Effort  string      `json:"effort"`
+	Mode    string      `json:"mode"`
+	Title   string      `json:"title,omitempty"`
+	History []savedTurn `json:"history,omitempty"`
+}
+
+var (
+	outMu      sync.Mutex
+	stateDir   string
+	serverReqN atomic.Int64
+
+	sessMu sync.Mutex
+	cur    *sessionState
+
+	respMu      sync.Mutex
+	permWaiters = map[string]chan json.RawMessage{}
+
+	cancelMu sync.Mutex
+	cancelCh chan struct{}
+)
+
+func main() {
+	for _, a := range os.Args[1:] {
+		if a == "--version" {
+			fmt.Println("agy 1.6.7")
+			return
+		}
+	}
+	stateDir = os.Getenv("FAKE_ACP_STATE")
+	if stateDir != "" {
+		_ = os.MkdirAll(filepath.Join(stateDir, "sessions"), 0o700)
+	}
+
+	br := bufio.NewReaderSize(os.Stdin, 1<<20)
+	for {
+		line, err := br.ReadBytes('\n')
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) > 0 && trimmed[0] == '{' {
+			handleLine(trimmed)
+		}
+		if err != nil {
+			cancelAll()
+			return
+		}
+	}
+}
+
+func writeJSON(v any) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v)
+	outMu.Lock()
+	_, _ = os.Stdout.Write(buf.Bytes())
+	outMu.Unlock()
+}
+
+func sendResult(id json.RawMessage, result any) {
+	writeJSON(struct {
+		JSONRPC string          `json:"jsonrpc"`
+		ID      json.RawMessage `json:"id"`
+		Result  any             `json:"result"`
+	}{JSONRPC: "2.0", ID: id, Result: result})
+}
+
+func sendError(id json.RawMessage, code int, msg string) {
+	writeJSON(struct {
+		JSONRPC string          `json:"jsonrpc"`
+		ID      json.RawMessage `json:"id"`
+		Error   map[string]any  `json:"error"`
+	}{JSONRPC: "2.0", ID: id, Error: map[string]any{"code": code, "message": msg}})
+}
+
+func sendNotify(method string, params any) {
+	writeJSON(struct {
+		JSONRPC string `json:"jsonrpc"`
+		Method  string `json:"method"`
+		Params  any    `json:"params"`
+	}{JSONRPC: "2.0", Method: method, Params: params})
+}
+
+func sendSessionUpdate(sid string, update map[string]any) {
+	sendNotify("session/update", map[string]any{
+		"sessionId": sid,
+		"update":    update,
+	})
+}
+
+func appendLog(name string, v any) {
+	if stateDir == "" {
+		return
+	}
+	b, _ := json.Marshal(v)
+	f, err := os.OpenFile(filepath.Join(stateDir, name), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		return
+	}
+	_, _ = f.Write(append(b, '\n'))
+	_ = f.Close()
+}
+
+func saveSession(st *sessionState) {
+	if stateDir == "" || st == nil || st.ID == "" {
+		return
+	}
+	b, _ := json.MarshalIndent(st, "", "  ")
+	_ = os.WriteFile(filepath.Join(stateDir, "sessions", st.ID+".json"), b, 0o600)
+}
+
+func loadSession(sid string) (*sessionState, error) {
+	if stateDir == "" {
+		return nil, os.ErrNotExist
+	}
+	b, err := os.ReadFile(filepath.Join(stateDir, "sessions", sid+".json"))
+	if err != nil {
+		return nil, err
+	}
+	var st sessionState
+	if err := json.Unmarshal(b, &st); err != nil {
+		return nil, err
+	}
+	return &st, nil
+}
+
+func configOptionsFor(st *sessionState) []map[string]any {
+	opts := []map[string]any{
+		{
+			"id":           "model",
+			"name":         "Model",
+			"category":     "model",
+			"type":         "select",
+			"currentValue": st.Model,
+			"options": []map[string]any{
+				{"value": "gemini-4-neon", "name": "Gemini 4 Neon"},
+				{"value": "Gemini Neon (High)", "name": "Gemini Neon (High)"},
+				{"value": "gemini-flash-lite", "name": "Gemini Flash Lite"},
+			},
+		},
+		{
+			"id":           "mode",
+			"name":         "Mode",
+			"category":     "mode",
+			"type":         "select",
+			"currentValue": st.Mode,
+			"options": []map[string]any{
+				{"value": "default", "name": "Default"},
+				{"value": "accept-edits", "name": "Accept Edits"},
+				{"value": "auto", "name": "Auto"},
+				{"value": "plan", "name": "Plan"},
+			},
+		},
+	}
+
+	switch st.Model {
+	case "gemini-flash-lite":
+		// No thought_level for flash-lite.
+	case "Gemini Neon (High)":
+		if st.Effort != "low" && st.Effort != "high" {
+			st.Effort = "high"
+		}
+		opts = append(opts, map[string]any{
+			"id":           "thought_level",
+			"name":         "Thought Level",
+			"category":     "thought_level",
+			"type":         "select",
+			"currentValue": st.Effort,
+			"options": []map[string]any{
+				{"value": "low", "name": "Low"},
+				{"value": "high", "name": "High"},
+			},
+		})
+	default:
+		if st.Effort == "" {
+			st.Effort = "high"
+		}
+		opts = append(opts, map[string]any{
+			"id":           "thought_level",
+			"name":         "Thought Level",
+			"category":     "thought_level",
+			"type":         "select",
+			"currentValue": st.Effort,
+			"options": []map[string]any{
+				{"value": "low", "name": "Low"},
+				{"value": "medium", "name": "Medium"},
+				{"value": "high", "name": "High"},
+				{"value": "xhigh", "name": "Extra High"},
+			},
+		})
+	}
+	return opts
+}
+
+func handleLine(line []byte) {
+	var env rpcEnvelope
+	if json.Unmarshal(line, &env) != nil {
+		return
+	}
+	hasID := len(bytes.TrimSpace(env.ID)) > 0 && !bytes.Equal(bytes.TrimSpace(env.ID), []byte("null"))
+
+	// Response from client to our server->client request (e.g. session/request_permission).
+	if env.Method == "" && hasID {
+		rawID := string(bytes.TrimSpace(env.ID))
+		appendLog("responses.log", map[string]any{
+			"raw_id": rawID,
+			"result": env.Result,
+			"error":  env.Error,
+		})
+		respMu.Lock()
+		ch, ok := permWaiters[rawID]
+		if ok {
+			delete(permWaiters, rawID)
+		}
+		respMu.Unlock()
+		if ok {
+			ch <- append(json.RawMessage(nil), env.Result...)
+		}
+		return
+	}
+
+	appendLog("rpc.log", map[string]any{
+		"method": env.Method,
+		"has_id": hasID,
+		"params": env.Params,
+	})
+
+	switch env.Method {
+	case "initialize":
+		if os.Getenv("FAKE_ACP_UNAUTH") == "initialize" {
+			sendError(env.ID, -32001, "Unauthenticated: please run agy login")
+			return
+		}
+		sendResult(env.ID, map[string]any{
+			"protocolVersion": 1,
+			"agentCapabilities": map[string]any{
+				"loadSession": true,
+			},
+			"agentInfo": map[string]any{
+				"name":    "antigravity",
+				"version": "1.6.7",
+			},
+		})
+
+	case "session/new":
+		if os.Getenv("FAKE_ACP_UNAUTH") == "session/new" {
+			sendError(env.ID, -32001, "Not authenticated: run agy login")
+			return
+		}
+		var p struct {
+			Cwd string `json:"cwd"`
+		}
+		_ = json.Unmarshal(env.Params, &p)
+		sid := os.Getenv("FAKE_ACP_SESSION_ID")
+		if sid == "" {
+			sid = nextSessionID()
+		}
+		st := &sessionState{
+			ID:     sid,
+			Cwd:    p.Cwd,
+			Model:  "gemini-4-neon",
+			Effort: "high",
+			Mode:   "default",
+		}
+		sessMu.Lock()
+		cur = st
+		saveSession(st)
+		sessMu.Unlock()
+
+		sendResult(env.ID, map[string]any{
+			"sessionId":     st.ID,
+			"configOptions": configOptionsFor(st),
+		})
+		sendSessionUpdate(st.ID, map[string]any{
+			"sessionUpdate": "available_commands_update",
+			"availableCommands": []map[string]any{
+				{"name": "plan", "description": "Switch to plan mode"},
+				{"name": "review", "description": "Review recent changes"},
+			},
+		})
+
+	case "session/load":
+		if os.Getenv("FAKE_ACP_UNAUTH") == "session/load" {
+			sendError(env.ID, -32001, "Unauthenticated: run agy login")
+			return
+		}
+		var p struct {
+			SessionID string `json:"sessionId"`
+			Cwd       string `json:"cwd"`
+		}
+		_ = json.Unmarshal(env.Params, &p)
+		st, err := loadSession(p.SessionID)
+		if err != nil {
+			sendError(env.ID, -32002, "session not found: "+p.SessionID)
+			return
+		}
+		if p.Cwd != "" {
+			st.Cwd = p.Cwd
+		}
+		sessMu.Lock()
+		cur = st
+		sessMu.Unlock()
+
+		// CRITICAL agy 1.6.7 QUIRK: replay all prior turns as session/update
+		// notifications BEFORE returning the session/load response!
+		for i, turn := range st.History {
+			sendSessionUpdate(st.ID, map[string]any{
+				"sessionUpdate": "user_message_chunk",
+				"content":       map[string]any{"type": "text", "text": turn.UserText},
+			})
+			sendSessionUpdate(st.ID, map[string]any{
+				"sessionUpdate": "tool_call",
+				"toolCallId":    fmt.Sprintf("replayed-call-%d", i+1),
+				"title":         "Replayed Read",
+				"kind":          "read",
+				"status":        "completed",
+				"rawInput":      map[string]any{"file_path": "replayed.txt"},
+			})
+			sendSessionUpdate(st.ID, map[string]any{
+				"sessionUpdate": "tool_call_update",
+				"toolCallId":    fmt.Sprintf("replayed-call-%d", i+1),
+				"status":        "completed",
+				"content": []map[string]any{
+					{"type": "content", "content": map[string]any{"type": "text", "text": "replayed output"}},
+				},
+			})
+			sendSessionUpdate(st.ID, map[string]any{
+				"sessionUpdate": "agent_message_chunk",
+				"content":       map[string]any{"type": "text", "text": turn.AgentText},
+			})
+		}
+		sendSessionUpdate(st.ID, map[string]any{
+			"sessionUpdate": "available_commands_update",
+			"availableCommands": []map[string]any{
+				{"name": "plan", "description": "Switch to plan mode"},
+				{"name": "review", "description": "Review recent changes"},
+			},
+		})
+		sendResult(env.ID, map[string]any{
+			"sessionId":     st.ID,
+			"configOptions": configOptionsFor(st),
+		})
+
+	case "session/set_config_option":
+		var p struct {
+			SessionID string `json:"sessionId"`
+			ConfigID  string `json:"configId"`
+			Value     string `json:"value"`
+		}
+		_ = json.Unmarshal(env.Params, &p)
+		sessMu.Lock()
+		st := cur
+		if st == nil {
+			sessMu.Unlock()
+			sendError(env.ID, -32002, "no active session")
+			return
+		}
+		switch p.ConfigID {
+		case "model":
+			if p.Value == "bad-model" {
+				sessMu.Unlock()
+				sendError(env.ID, -32602, "unknown model: "+p.Value)
+				return
+			}
+			st.Model = p.Value
+		case "thought_level":
+			st.Effort = p.Value
+		case "mode":
+			valid := map[string]bool{"default": true, "accept-edits": true, "auto": true, "plan": true}
+			if !valid[p.Value] {
+				sessMu.Unlock()
+				sendError(env.ID, -32602, "invalid mode: "+p.Value)
+				return
+			}
+			st.Mode = p.Value
+		default:
+			sessMu.Unlock()
+			sendError(env.ID, -32602, "unknown configId: "+p.ConfigID)
+			return
+		}
+		opts := configOptionsFor(st)
+		saveSession(st)
+		sessMu.Unlock()
+		sendResult(env.ID, map[string]any{"configOptions": opts})
+
+	case "session/cancel":
+		cancelAll()
+
+	case "session/close":
+		sendResult(env.ID, map[string]any{})
+
+	case "session/prompt":
+		// Run prompt in a goroutine so stdin keeps reading permission responses
+		// and session/cancel notifications while a turn is active!
+		idCopy := append(json.RawMessage(nil), env.ID...)
+		paramsCopy := append(json.RawMessage(nil), env.Params...)
+		go handlePrompt(idCopy, paramsCopy)
+
+	default:
+		if hasID {
+			sendError(env.ID, -32601, "method not found: "+env.Method)
+		}
+	}
+}
+
+func handlePrompt(id json.RawMessage, params json.RawMessage) {
+	if os.Getenv("FAKE_ACP_UNAUTH") == "session/prompt" {
+		sendError(id, 401, "Unauthenticated: run agy login")
+		return
+	}
+	var p struct {
+		SessionID string `json:"sessionId"`
+		Prompt    []struct {
+			Type     string `json:"type"`
+			Text     string `json:"text"`
+			Data     string `json:"data"`
+			MimeType string `json:"mimeType"`
+		} `json:"prompt"`
+	}
+	_ = json.Unmarshal(params, &p)
+
+	var textParts []string
+	var imgMime string
+	var imgLen int
+	for _, blk := range p.Prompt {
+		if blk.Type == "text" {
+			textParts = append(textParts, blk.Text)
+		} else if blk.Type == "image" {
+			imgMime = blk.MimeType
+			imgLen = len(blk.Data)
+		}
+	}
+	text := strings.TrimSpace(strings.Join(textParts, "\n"))
+
+	sessMu.Lock()
+	st := cur
+	sessMu.Unlock()
+	if st == nil {
+		sendError(id, -32002, "no active session")
+		return
+	}
+	sid := st.ID
+
+	cch := make(chan struct{})
+	cancelMu.Lock()
+	cancelCh = cch
+	cancelMu.Unlock()
+	defer func() {
+		cancelMu.Lock()
+		if cancelCh == cch {
+			cancelCh = nil
+		}
+		cancelMu.Unlock()
+	}()
+
+	switch {
+	case strings.Contains(text, "AUTH_ERR"):
+		sendError(id, 401, "Unauthenticated: token expired")
+		return
+
+	case strings.Contains(text, "HANG"):
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": "Working on long task..."},
+		})
+		<-cch
+		sendResult(id, map[string]any{"stopReason": "cancelled"})
+		return
+
+	case strings.Contains(text, "TOOL_DIFF"):
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": "Applying "},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": "the edit now."},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "call_edit_1",
+			"title":         "Edit main.go",
+			"kind":          "edit",
+			"status":        "pending",
+			"rawInput":      map[string]any{"file_path": "main.go"},
+			"locations":     []map[string]any{{"path": "main.go", "line": 2}},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call_update",
+			"toolCallId":    "call_edit_1",
+			"status":        "in_progress",
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call_update",
+			"toolCallId":    "call_edit_1",
+			"status":        "completed",
+			"content": []map[string]any{
+				{
+					"type":    "diff",
+					"path":    "main.go",
+					"oldText": "package main\nfunc old() {}\n",
+					"newText": "package main\nfunc updated() {}\n",
+				},
+			},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": "Edit complete."},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "usage_update",
+			"used":          1500,
+			"size":          1000000,
+			"inputTokens":   120,
+			"outputTokens":  45,
+			"cost":          map[string]any{"amount": 0.004, "currency": "USD"},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "session_info_update",
+			"title":         "Edit main.go",
+		})
+		recordTurn(st, text, "Edit complete.")
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
+	case strings.Contains(text, "ASK_PERM"):
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": "Need permission to run command."},
+		})
+		// agy 1.6.7 sends STRING IDs like "1" for server -> client requests!
+		reqNum := serverReqN.Add(1)
+		strID := strconv.FormatInt(reqNum, 10)
+		rawID := json.RawMessage(`"` + strID + `"`)
+		waitCh := make(chan json.RawMessage, 1)
+		respMu.Lock()
+		permWaiters[string(rawID)] = waitCh
+		respMu.Unlock()
+
+		writeJSON(struct {
+			JSONRPC string          `json:"jsonrpc"`
+			ID      json.RawMessage `json:"id"`
+			Method  string          `json:"method"`
+			Params  any             `json:"params"`
+		}{
+			JSONRPC: "2.0",
+			ID:      rawID,
+			Method:  "session/request_permission",
+			Params: map[string]any{
+				"sessionId": sid,
+				"toolCall": map[string]any{
+					"toolCallId": "call_perm_" + strID,
+					"title":      "Run echo hi",
+					"kind":       "execute",
+					"rawInput":   map[string]any{"command": "echo hi"},
+				},
+				"options": []map[string]any{
+					{"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"},
+					{"optionId": "allow_always", "name": "Allow always", "kind": "allow_always"},
+					{"optionId": "reject_once", "name": "Reject", "kind": "reject_once"},
+				},
+			},
+		})
+
+		select {
+		case resRaw := <-waitCh:
+			var res struct {
+				Outcome struct {
+					Outcome  string `json:"outcome"`
+					OptionID string `json:"optionId"`
+				} `json:"outcome"`
+			}
+			_ = json.Unmarshal(resRaw, &res)
+			if res.Outcome.Outcome == "cancelled" {
+				sendResult(id, map[string]any{"stopReason": "cancelled"})
+				return
+			}
+			reply := "Permission denied (" + res.Outcome.OptionID + ")"
+			if strings.HasPrefix(res.Outcome.OptionID, "allow") {
+				sendSessionUpdate(sid, map[string]any{
+					"sessionUpdate": "tool_call",
+					"toolCallId":    "call_perm_" + strID,
+					"title":         "Run echo hi",
+					"kind":          "execute",
+					"status":        "completed",
+					"rawInput":      map[string]any{"command": "echo hi"},
+					"rawOutput":     "hi\n",
+				})
+				reply = "Permission granted (" + res.Outcome.OptionID + ")"
+			}
+			sendSessionUpdate(sid, map[string]any{
+				"sessionUpdate": "agent_message_chunk",
+				"content":       map[string]any{"type": "text", "text": reply},
+			})
+			recordTurn(st, text, reply)
+			sendResult(id, map[string]any{"stopReason": "end_turn"})
+			return
+		case <-cch:
+			sendResult(id, map[string]any{"stopReason": "cancelled"})
+			return
+		}
+
+	case strings.Contains(text, "IMAGE_CHECK"):
+		reply := fmt.Sprintf("saw image mime=%s len=%d", imgMime, imgLen)
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": reply},
+		})
+		recordTurn(st, text, reply)
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
+	default:
+		reply := "Hello from agy: " + text
+		// Stream in two chunks to test coalescing.
+		mid := len(reply) / 2
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": reply[:mid]},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": reply[mid:]},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "usage_update",
+			"used":          512,
+			"size":          1000000,
+			"inputTokens":   50,
+			"outputTokens":  12,
+		})
+		recordTurn(st, text, reply)
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+	}
+}
+
+func recordTurn(st *sessionState, userText, agentText string) {
+	sessMu.Lock()
+	st.History = append(st.History, savedTurn{UserText: userText, AgentText: agentText})
+	saveSession(st)
+	sessMu.Unlock()
+}
+
+func cancelAll() {
+	cancelMu.Lock()
+	if cancelCh != nil {
+		select {
+		case <-cancelCh:
+		default:
+			close(cancelCh)
+		}
+	}
+	cancelMu.Unlock()
+}
+
+func nextSessionID() string {
+	// Deterministic monotonic opaque non-UUID session ID (tests non-UUID handling too!).
+	n := 1
+	if stateDir != "" {
+		seqPath := filepath.Join(stateDir, "session_seq")
+		if b, err := os.ReadFile(seqPath); err == nil {
+			if prev, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && prev > 0 {
+				n = prev + 1
+			}
+		}
+		_ = os.WriteFile(seqPath, []byte(strconv.Itoa(n)), 0o600)
+	}
+	return fmt.Sprintf("agy_sess_%03d", n)
+}

@@ -5,6 +5,9 @@ import 'package:flutter/services.dart';
 
 import '../../telemetry/tap_log.dart';
 import '../termul/termul_theme.dart';
+import '../termul/tui_button.dart';
+import '../termul/tui_chrome.dart';
+import '../termul/tui_search_box.dart';
 import 'sidebar_row.dart';
 
 /// Somewhere the palette can go, or something it can do.
@@ -57,6 +60,7 @@ class _Palette extends StatefulWidget {
 
 class _PaletteState extends State<_Palette> {
   final _query = TextEditingController();
+  final _focus = FocusNode();
   final _atRow = GlobalKey();
   int _at = 0;
   bool _typed = false;
@@ -71,6 +75,7 @@ class _PaletteState extends State<_Palette> {
   void dispose() {
     widget.changes?.removeListener(_redraw);
     _query.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
@@ -130,11 +135,6 @@ class _PaletteState extends State<_Palette> {
     final all = [for (final group in found) ...group.entries];
     final words = _words;
     var index = 0;
-    final caption = text.bodySmall!.copyWith(
-      color: p.muted,
-      fontSize: 11,
-      fontWeight: FontWeight.w700,
-    );
     return Dialog(
       key: paletteKey,
       alignment: Alignment.topCenter,
@@ -142,7 +142,7 @@ class _PaletteState extends State<_Palette> {
       backgroundColor: p.panel,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: TermulCards.dialogRadius,
         side: BorderSide(color: p.border),
       ),
       child: ConstrainedBox(
@@ -156,66 +156,35 @@ class _PaletteState extends State<_Palette> {
             mainAxisSize: MainAxisSize.min,
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
-                child: Row(
-                  children: [
-                    Icon(Icons.search, size: 18, color: p.accent),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextField(
-                        controller: _query,
-                        autofocus: true,
-                        autocorrect: false,
-                        cursorColor: p.accent,
-                        style: text.bodyMedium!.copyWith(
-                          color: p.text,
-                          fontSize: 15,
-                        ),
-                        decoration: InputDecoration(
-                          isDense: true,
-                          filled: false,
-                          border: InputBorder.none,
-                          enabledBorder: InputBorder.none,
-                          focusedBorder: InputBorder.none,
-                          hintText:
-                              'Jump to an agent, file, project, host or '
-                              'command',
-                          hintStyle: TextStyle(color: p.dim, fontSize: 15),
-                        ),
-                        textInputAction: TextInputAction.done,
-                        onChanged: _onChanged,
-                        onSubmitted: (_) {
-                          if (all.isNotEmpty) _go(all[_at % all.length]);
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Semantics(
+                padding: const EdgeInsets.all(8),
+                child: TuiSearchBox(
+                  controller: _query,
+                  focusNode: _focus,
+                  autofocus: true,
+                  autocorrect: false,
+                  large: true,
+                  hint: 'Jump to an agent, file, project, host or command',
+                  onChanged: _onChanged,
+                  onSubmitted: (_) {
+                    if (all.isNotEmpty) _go(all[_at % all.length]);
+                  },
+                  trailing: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: Semantics(
                       container: true,
                       button: true,
                       label: 'Close',
                       child: InkWell(
-                        borderRadius: BorderRadius.circular(5),
                         onTap: () {
                           logTap(context, 'Close palette', 'button');
                           Navigator.of(context).pop();
                         },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: p.surface,
-                            borderRadius: BorderRadius.circular(5),
-                          ),
-                          child: ExcludeSemantics(
-                            child: Text('esc', style: caption),
-                          ),
+                        child: const ExcludeSemantics(
+                          child: TuiKeyHint(keys: 'esc', label: 'close'),
                         ),
                       ),
                     ),
-                  ],
+                  ),
                 ),
               ),
               Divider(height: 1, color: p.border),
@@ -236,10 +205,7 @@ class _PaletteState extends State<_Palette> {
                             for (final group in found) ...[
                               Padding(
                                 padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
-                                child: Text(
-                                  group.title.toUpperCase(),
-                                  style: caption,
-                                ),
+                                child: TuiSectionLabel(group.title, caps: true),
                               ),
                               for (final entry in group.entries)
                                 _row(entry, index++, all.length, words),

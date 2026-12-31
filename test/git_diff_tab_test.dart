@@ -5,15 +5,17 @@ import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/git/git_diff.dart';
+import 'package:sshbox/src/git/git_repo.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/git_diff_page.dart';
-import 'package:sshbox/src/ui/git_page.dart';
+import 'package:sshbox/src/ui/v2/terminal_git.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 
 import 'fake_file_browser.dart';
+
 import 'package:sshbox/src/ui/tui.dart';
 
 class _NoSecrets implements SecretStore {
@@ -73,6 +75,9 @@ class _Shell
   /// host again rather than showing what it first read.
   String unstaged = '-was this\n+is this';
 
+  /// '1' where the shell is at its prompt, so that it may be moved.
+  String foreground = '0';
+
   /// Makes the next diff fail the way git does: a message and a status.
   bool fail = false;
 
@@ -120,8 +125,14 @@ class _Shell
         ),
       );
     }
-    // The page's own probe.
-    return Stream.value('sshbox\t42\t0\tbash\t/home/me');
+    // No remote. A fetch has an idle limit, under which a fake's stream does
+    // not end on the test's clock.
+    if (command.contains("'fetch'")) throw const GitException('No remote.');
+    // Where the shell is, running nothing in particular.
+    if (command.contains('SSH_CONNECTION')) {
+      return Stream.value('sshbox\t42\t$foreground\tbash\t/home/me');
+    }
+    return Stream.fromIterable(said([]));
   }
 
   /// A one-line change to lib/main.dart, as git prints it.
@@ -205,10 +216,10 @@ void main() {
       'own', (tester) async {
     await pumpTabs(tester);
     await openGit(tester);
-    expect(find.byType(GitPage), findsOneWidget);
+    expect(find.byType(TerminalGit), findsOneWidget);
     expect(find.byType(GitDiffPage), findsNothing);
 
-    await tester.tap(find.text('lib/main.dart').last);
+    await tester.tap(find.text('main.dart').last);
     await _settle(tester);
 
     // A tab of its own, named after the diff and marked as one on the strip.
@@ -228,7 +239,7 @@ void main() {
     expect(find.byTooltip('Save to host'), findsNothing);
     // The panel it came from is still open, one tab away — offstage now that
     // the diff is what is showing.
-    expect(find.byType(GitPage, skipOffstage: false), findsOneWidget);
+    expect(find.byType(TerminalGit, skipOffstage: false), findsOneWidget);
   });
 
   testWidgets('the staged diff and the unstaged one are tabs of their own, '
@@ -237,13 +248,13 @@ void main() {
     await openGit(tester);
 
     // The one file shows in both lists: staged above, unstaged below.
-    await tester.tap(find.text('lib/main.dart').first);
+    await tester.tap(find.text('main.dart').first);
     await _settle(tester);
     _shows('staged was', 'staged is');
 
     await tester.tap(find.byIcon(Icons.account_tree_outlined).first);
     await _settle(tester);
-    await tester.tap(find.text('lib/main.dart').last);
+    await tester.tap(find.text('main.dart').last);
     await _settle(tester);
 
     final diffs = manager.sessions.single.diffs;
@@ -254,17 +265,43 @@ void main() {
     // Asking for one already open goes back to it rather than stacking a copy.
     await tester.tap(find.byIcon(Icons.account_tree_outlined).first);
     await _settle(tester);
-    await tester.tap(find.text('lib/main.dart').last);
+    await tester.tap(find.text('main.dart').last);
     await _settle(tester);
     expect(manager.sessions.single.diffs.length, 2);
+  });
+
+  testWidgets('Open in terminal in the git tab shows its terminal', (
+    tester,
+  ) async {
+    shell.foreground = '1';
+    await pumpTabs(tester);
+    await openGit(tester);
+    expect(manager.activeKind, TabKind.git);
+
+    await tester.tap(find.byTooltip('Open in terminal'));
+    await _settle(tester);
+
+    expect(manager.activeKind, TabKind.terminal);
   });
 
   testWidgets('a commit tapped in History opens its diff too', (tester) async {
     await pumpTabs(tester);
     await openGit(tester);
 
+    await tester.tap(find.byTooltip('Git actions'));
+    await _settle(tester);
     await tester.tap(find.text('History'));
     await _settle(tester);
+    await tester.scrollUntilVisible(
+      find.text('The first commit'),
+      200,
+      scrollable: find
+          .descendant(
+            of: find.byType(TerminalGit),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
     await tester.tap(find.text('The first commit'));
     await _settle(tester);
 
@@ -280,7 +317,7 @@ void main() {
   ) async {
     await pumpTabs(tester);
     await openGit(tester);
-    await tester.tap(find.text('lib/main.dart').last);
+    await tester.tap(find.text('main.dart').last);
     await _settle(tester);
     _shows('was this', 'is this');
 
@@ -296,14 +333,14 @@ void main() {
     gitInDrawer.value = true;
     await pumpTabs(tester);
     await openGit(tester);
-    expect(find.byType(GitPage), findsOneWidget);
+    expect(find.byType(TerminalGit), findsOneWidget);
     expect(find.byType(Drawer), findsOneWidget);
 
-    await tester.tap(find.text('lib/main.dart').last);
+    await tester.tap(find.text('main.dart').last);
     await tester.pumpAndSettle();
     await _settle(tester);
 
-    expect(find.byType(GitPage), findsNothing);
+    expect(find.byType(TerminalGit), findsNothing);
     expect(find.byType(Drawer), findsNothing);
     _shows('was this', 'is this');
   });
@@ -315,7 +352,7 @@ void main() {
   ) async {
     await pumpTabs(tester);
     await openGit(tester);
-    await tester.tap(find.text('lib/main.dart').last);
+    await tester.tap(find.text('main.dart').last);
     await _settle(tester);
     expect(manager.activeKind, TabKind.diff);
 
@@ -327,17 +364,31 @@ void main() {
     expect(find.byType(GitDiffPage), findsNothing);
   });
 
+  testWidgets('closing the terminal ends the list its Git tab kept', (
+    tester,
+  ) async {
+    await pumpTabs(tester);
+    await openGit(tester);
+    final kept = manager.sessions.single.gitList!;
+
+    await manager.closeAll();
+    await tester.pumpAndSettle();
+
+    expect(find.byType(TerminalGit), findsNothing);
+    expect(() => kept.addListener(() {}), throwsFlutterError);
+  });
+
   testWidgets('a diff goes on working after the panel that opened it closes', (
     tester,
   ) async {
     await pumpTabs(tester);
     await openGit(tester);
-    await tester.tap(find.text('lib/main.dart').last);
+    await tester.tap(find.text('main.dart').last);
     await _settle(tester);
 
     manager.closeGit(manager.sessions.single.id);
     await _settle(tester);
-    expect(find.byType(GitPage), findsNothing);
+    expect(find.byType(TerminalGit), findsNothing);
 
     shell.unstaged = '-was this\n+is newer still';
     await tester.tap(find.byTooltip('Reload from host'));
@@ -352,7 +403,7 @@ void main() {
     await openGit(tester);
     shell.fail = true;
 
-    await tester.tap(find.text('lib/main.dart').last);
+    await tester.tap(find.text('main.dart').last);
     await _settle(tester);
 
     expect(find.byType(GitDiffPage), findsOneWidget);

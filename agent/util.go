@@ -191,16 +191,18 @@ func expandHome(p string) string {
 }
 
 type meta struct {
-	Ws        string `json:"ws"`
-	Tab       string `json:"tab"`
-	SessionID string `json:"session_id"`
-	Cwd       string `json:"cwd"`
-	Name      string `json:"name,omitempty"`
-	Model     string `json:"model,omitempty"`
-	PermMode  string `json:"permission_mode,omitempty"`
-	Effort    string `json:"effort,omitempty"`
-	Ultracode bool   `json:"ultracode,omitempty"`
-	Started   string `json:"started"`
+	Ws              string            `json:"ws"`
+	Tab             string            `json:"tab"`
+	Backend         string            `json:"backend,omitempty"`
+	SessionID       string            `json:"session_id"`
+	BackendSessions map[string]string `json:"backend_sessions,omitempty"`
+	Cwd             string            `json:"cwd"`
+	Name            string            `json:"name,omitempty"`
+	Model           string            `json:"model,omitempty"`
+	PermMode        string            `json:"permission_mode,omitempty"`
+	Effort          string            `json:"effort,omitempty"`
+	Ultracode       bool              `json:"ultracode,omitempty"`
+	Started         string            `json:"started"`
 	// The jeansh-agent the relay runs; none from a relay older than reloads.
 	HelperVersion string `json:"helper_version,omitempty"`
 	ClaudeVersion string `json:"claude_version,omitempty"`
@@ -265,6 +267,7 @@ func readMeta(dir string) (*meta, error) {
 	if err := json.Unmarshal(b, &m); err != nil {
 		return nil, err
 	}
+	m.Backend = normalizeBackend(m.Backend)
 	return &m, nil
 }
 
@@ -274,6 +277,37 @@ func writeMeta(dir string, m *meta) error {
 	}
 	b, _ := json.MarshalIndent(m, "", " ")
 	return writeFileAtomic(filepath.Join(dir, "meta.json"), append(b, '\n'))
+}
+
+// setBackendSession records sid as the session ID for backend and keeps the
+// top-level SessionID synced with the active backend for backwards compatibility.
+func (m *meta) setBackendSession(backend, sid string) {
+	backend = normalizeBackend(backend)
+	if sid == "" {
+		return
+	}
+	if m.BackendSessions == nil {
+		m.BackendSessions = map[string]string{}
+	}
+	m.BackendSessions[backend] = sid
+	if normalizeBackend(m.Backend) == backend {
+		m.SessionID = sid
+	}
+}
+
+// sessionForBackend returns the persisted session ID for backend, falling back
+// to top-level SessionID for legacy meta.json files without BackendSessions.
+func (m *meta) sessionForBackend(backend string) string {
+	backend = normalizeBackend(backend)
+	if m.BackendSessions != nil {
+		if sid := m.BackendSessions[backend]; sid != "" {
+			return sid
+		}
+	}
+	if normalizeBackend(m.Backend) == backend {
+		return m.SessionID
+	}
+	return ""
 }
 
 // sftpDrivePath: Windows OpenSSH's SFTP names a drive as /C:/Users/me, which

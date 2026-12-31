@@ -13,7 +13,9 @@ import '../right_click.dart';
 import '../termul/termul_theme.dart';
 import '../termul/tui_on_colour.dart';
 import '../termul/tui_button.dart';
+import '../termul/tui_field_part.dart';
 import '../termul/tui_menu.dart';
+import '../termul/tui_tooltip.dart';
 import 'home_store.dart';
 import 'sidebar_row.dart';
 
@@ -55,7 +57,7 @@ class PlaceField extends StatelessWidget {
 
   /// What the workspace keeps, with the mark before it, however long the
   /// machine's name is.
-  static const _kept = 48.0;
+  static const _kept = 52.0;
 
   @override
   Widget build(BuildContext context) {
@@ -71,40 +73,36 @@ class PlaceField extends StatelessWidget {
       overflow: TextOverflow.ellipsis,
       style: style,
     );
-    final mark = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 7),
-      child: Text('›', style: dim),
-    );
-    final home = Icon(Icons.home_outlined, size: 15, color: p.dim);
     final ws = workspace;
 
-    /// A part of the field that answers a tap, said as one button; with [menu]
-    /// a right-click on it opens the menu.
-    Widget part(
-      String label,
-      VoidCallback tap,
-      String log,
-      Widget child, {
-      bool menu = false,
-    }) => Semantics(
+    void home() {
+      logTap(context, 'Home', 'button');
+      onHome();
+    }
+
+    void pick() {
+      logTap(context, 'Machine field', 'button');
+      onTap();
+    }
+
+    /// What answers a tap, said as one button.
+    Widget said(String label, VoidCallback tap, Widget child) => Semantics(
       container: true,
       button: true,
       label: label,
       excludeSemantics: true,
       onTap: tap,
-      child: InkWell(
-        onTap: () {
-          logTap(context, log, 'button');
-          tap();
-        },
-        onSecondaryTapUp: menu ? (d) => onMenu(d.globalPosition) : null,
-        borderRadius: TermulInputs.radius,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 36),
-          child: child,
-        ),
-      ),
+      child: child,
     );
+
+    /// A name that opens the picker, or with a right-click the menu.
+    Widget words(Widget child, {Widget? lead}) => TuiFieldPart(
+      lead: lead,
+      onTap: pick,
+      onSecondaryTapUp: (d) => onMenu(d.globalPosition),
+      child: child,
+    );
+    final mark = Text('›', style: dim);
 
     return Material(
       // Glass, as the sidebar's wells are; on a look it is outlined too.
@@ -118,15 +116,21 @@ class PlaceField extends StatelessWidget {
             : BorderSide.none,
       ),
       child: atHome
-          ? part(
+          ? said(
               'Home',
               onHome,
-              'Home',
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
+              TuiFieldPart(
+                // The house stays where the button has it elsewhere.
+                inset: 8,
+                onTap: home,
                 child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    home,
+                    Icon(
+                      Icons.home_outlined,
+                      size: TermulButtons.icon,
+                      color: p.dim,
+                    ),
                     const SizedBox(width: 8),
                     Flexible(child: name('Home', strong)),
                   ],
@@ -135,50 +139,47 @@ class PlaceField extends StatelessWidget {
             )
           : Row(
               children: [
-                Tooltip(
-                  message: 'Go to Home',
-                  excludeFromSemantics: true,
-                  child: part(
-                    'Home',
-                    onHome,
-                    'Home',
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 10, 0, 10),
-                      child: home,
-                    ),
-                  ),
+                TuiIconButton(
+                  icon: '·',
+                  data: Icons.home_outlined,
+                  color: p.dim,
+                  size: TermulButtons.square,
+                  reach: const EdgeInsets.all(TuiFieldPart.room),
+                  tooltip: 'Go to Home',
+                  spoken: 'Home',
+                  onPressed: home,
                 ),
-                mark,
                 Expanded(
                   child: GestureDetector(
                     onLongPressStart: (d) => onMenu(d.globalPosition),
-                    child: part(
+                    child: said(
                       'Machine and workspace, ${[machine, ?ws].join(' › ')}',
                       onTap,
-                      'Machine field',
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: LayoutBuilder(
-                          builder: (context, room) => Row(
+                      LayoutBuilder(
+                        builder: (context, room) {
+                          final first = words(
+                            name(machine, ws == null ? strong : dim),
+                            lead: mark,
+                          );
+                          return Row(
                             children: [
-                              ConstrainedBox(
-                                constraints: BoxConstraints(
-                                  maxWidth: max(
-                                    0,
-                                    room.maxWidth - (ws == null ? 0 : _kept),
+                              if (ws == null)
+                                Expanded(child: first)
+                              else ...[
+                                ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxWidth: max(0, room.maxWidth - _kept),
                                   ),
+                                  child: first,
                                 ),
-                                child: name(machine, ws == null ? strong : dim),
-                              ),
-                              if (ws != null) ...[
-                                mark,
-                                Flexible(child: name(ws, strong)),
+                                Expanded(
+                                  child: words(name(ws, strong), lead: mark),
+                                ),
                               ],
                             ],
-                          ),
-                        ),
+                          );
+                        },
                       ),
-                      menu: true,
                     ),
                   ),
                 ),
