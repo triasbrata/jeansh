@@ -161,6 +161,9 @@ class GitRepo {
   /// stream itself. `--no-pager` because a host whose git is configured to
   /// page would otherwise sit waiting for a terminal that is not there.
   ///
+  /// Where [refuse] holds, looked at in the same command, git is not run and
+  /// [because] is what is said.
+  ///
   /// The status line starts with a newline of its own: output that does not
   /// end in one — `git log --pretty=format:`, which separates entries rather
   /// than ending them — would otherwise have the marker glued to its last
@@ -171,12 +174,16 @@ class GitRepo {
     List<String> arguments, {
     bool remote = false,
     Duration? idle,
+    String? refuse,
+    String because = '',
   }) async {
-    final command =
+    final git =
         '${remote ? _remoteEnv : ''}$ownGit '
         '${arguments.contains('diff') ? '$ownDiff ' : ''}'
         '--no-pager -C ${_quote(root)} '
-        '${arguments.map(_quote).join(' ')} 2>&1; '
+        '${arguments.map(_quote).join(' ')} 2>&1';
+    final command =
+        '${refuse == null ? git : 'if $refuse; then echo ${_quote(because)}; false; else $git; fi'}; '
         'printf "\\n$_status%s\\n" "\$?"';
     var said = run(command);
     if (idle != null) said = said.timeout(idle);
@@ -298,8 +305,8 @@ class GitRepo {
 
   /// Deletes the untracked files of [folder] if it holds what [told] said,
   /// looked at again in the same command; otherwise nothing is deleted, and
-  /// what it holds now is the answer. Without [told] it only looks. Null once
-  /// deleted.
+  /// what it holds now is the answer. Without [told] it only looks, with a
+  /// script that cannot delete. Null once deleted.
   Future<GitClean?> cleanFolder(String folder, {GitClean? told}) async {
     final said = <String>[];
     final kept = <String>[];
@@ -307,10 +314,21 @@ class GitRepo {
     final broken = <String>[];
     int? files;
     String? sum;
-    for (final line in await _script(_clean, [folder, told?.sum ?? ''])) {
+    var failed = false;
+    final List<String> lines;
+    try {
+      lines = await _script(told == null ? _look : _delete, [
+        folder,
+        ?told?.sum,
+      ]);
+    } on Object {
+      if (told == null) rethrow;
+      throw const GitException(_unknown);
+    }
+    for (final line in lines) {
       final at = line.indexOf(' ');
       final value = line.substring(at + 1);
-      switch (line.substring(0, at < 0 ? 0 : at)) {
+      switch (at < 0 ? line : line.substring(0, at)) {
         case 'files':
           files = int.tryParse(value);
         case 'keep':
@@ -323,16 +341,33 @@ class GitRepo {
           sum = value;
         case 'said':
           said.add(value);
+        case 'failed':
+          failed = true;
         case 'done':
           if (value == '0') return null;
           throw GitException(said.join('\n').trim());
       }
     }
+    if (failed) {
+      throw GitException(
+        [
+          'Nothing was discarded: the folder could not be looked at.',
+          ...said,
+        ].join('\n'),
+      );
+    }
     if (files == null || sum == null) {
-      throw const GitException('git could not list the folder.');
+      // Told to delete and not heard from: it may have.
+      throw GitException(
+        told == null ? 'git could not list the folder.' : _unknown,
+      );
     }
     return (files: files, kept: kept, bare: bare, broken: broken, sum: sum);
   }
+
+  static const _unknown =
+      'The connection was lost: it is not known whether the files were '
+      'deleted.';
 
   /// Runs [script] in `sh` at the root and hands back the lines it marked, so
   /// that nothing else the host's shell prints is taken for one of them.
@@ -374,43 +409,80 @@ cd "$1" || exit
 END { for (at in d) print "@@" (at in own ? "- -" : (files[at] + 0) " " (repos[at] + 0)) " " at }'
 ''');
 
-  /// $2 is the folder, $3 the sum of what was told. `git clean` deletes what
-  /// is listed, keeps what ends in a slash, and also takes a `.git` that git
-  /// cannot read, which is never listed: those are looked for.
-  static final _clean = _marked(r'''
+  /// `look` lists what `git clean` would delete in the folder $1: what is
+  /// listed, but for what ends in a slash, which it keeps. It also takes a
+  /// bare repository and a `.git` that git cannot read, which are looked for
+  /// by their raw names. `$sum` is of every listed name and of the report,
+  /// and empty with a non-zero status when any tool failed.
+  static const _looking = r'''
 cd "$1" || exit
+failed() {
+  printf '@@failed\n'
+  while IFS= read -r line; do printf '@@said %s\n' "$line"; done
+}
+t=$(mktemp -d) || { echo 'mktemp failed' | failed; exit; }
+trap 'rm -rf "$t"' EXIT
 look() {
-  list=$({ @git --literal-pathspecs ls-files -z --others --exclude-standard -- "$1" 2>/dev/null || printf '!\0'; } | LC_ALL=C tr '\n\0' '_\n' | LC_ALL=C awk '
-    $0 == "!" { failed = 1; next }
+  sum=
+  @git --literal-pathspecs ls-files -z --others --exclude-standard -- "$1" >"$t/z" || return 1
+  LC_ALL=C tr '\n\0' '_\n' <"$t/z" >"$t/names" || return 1
+  LC_ALL=C awk '
     /\/$/ { print "keep " $0; next }
     { files++ }
-    /\/HEAD$/ { print "head " substr($0, 1, length($0) - 4) }
-    END { if (!failed) print "files " files + 0 }')
-  kept=$(printf '%s\n' "$list" | sed -n 's/^keep //p')
-  printf '%s\n' "$list" | sed -n '/^keep /s/^/@@/p;/^files /s/^/@@/p'
-  printf '%s\n' "$list" | sed -n 's/^head //p' | while IFS= read -r d; do
-    [ -d "${d}objects" ] && [ -d "${d}refs" ] && printf '@@bare %s\n' "$d"
-  done
-  find "./${1%/}" -name .git -prune 2>/dev/null | while IFS= read -r g; do
-    p=${g#./}; p=${p%.git}; inside=
-    while IFS= read -r k; do
-      [ -n "$k" ] && case $p in "$k"*) inside=1 ;; esac
-    done <<EOF
-$kept
-EOF
-    [ -n "$inside" ] || @git check-ignore -q -- "$p" || printf '@@broken %s\n' "$p"
-  done
+    END { print "files " files + 0 }' <"$t/names" >"$t/list" || return 1
+  sed -n 's/^keep //p' <"$t/list" >"$t/kept" || return 1
+  sed 's/^/@@/' <"$t/list" >"$t/said" || return 1
+  KEPT="$t/kept" find "./${1%/}" \( -name .git -prune -o -name HEAD -type f \) -exec sh -c '
+    for g do
+      p=${g#./}
+      case $p in
+        */HEAD) p=${p%HEAD}; kind=bare; [ -d "${p}objects" ] && [ -d "${p}refs" ] || continue ;;
+        *) p=${p%.git}; kind=broken ;;
+      esac
+      m=$(printf %s "$p" | LC_ALL=C tr "\n" _) || exit 1
+      inside=
+      while IFS= read -r k; do
+        if [ -n "$k" ]; then case $m in "$k"*) inside=1 ;; esac; fi
+      done <"$KEPT"
+      [ -n "$inside" ] && continue
+      @git check-ignore -q -- "$p"
+      case $? in
+        0) ;;
+        1) printf "@@%s %s\n" "$kind" "$m" ;;
+        *) exit 1 ;;
+      esac
+    done' sh {} + >>"$t/said" || return 1
+  { cat "$t/z" && cat "$t/said"; } >"$t/all" || return 1
+  sum=$(@git hash-object --stdin <"$t/all") && [ -n "$sum" ]
 }
-now=$(look "$2")
-sum=$(printf '%s' "$now" | cksum)
-if [ "$sum" = "$3" ]; then
+report() {
+  cat "$t/said" && printf '@@sum %s\n' "$sum"
+}
+''';
+
+  /// What only looks: nothing in it deletes.
+  static final _look = _marked(
+    '$_looking'
+    r'''
+if look "$2" 2>"$t/err"; then report; else failed <"$t/err"; fi
+''',
+  );
+
+  /// Deletes if $3, the sum told, is what the folder gives now.
+  static final _delete = _marked(
+    '$_looking'
+    r'''
+if ! look "$2" 2>"$t/err"; then
+  failed <"$t/err"
+elif [ -n "$3" ] && [ -n "$sum" ] && [ "$sum" = "$3" ]; then
   said=$(@git --literal-pathspecs clean --force --quiet -- "$2" 2>&1); status=$?
-  printf '%s\n' "$said" | sed 's/^/@@said /'
+  printf '%s\n' "$said" | while IFS= read -r line; do printf '@@said %s\n' "$line"; done
   printf '@@done %s\n' "$status"
 else
-  printf '%s\n@@sum %s\n' "$now" "$sum"
+  report
 fi
-''');
+''',
+  );
 
   /// The untracked files under [folder], as [status] would list them one by
   /// one.
@@ -623,19 +695,33 @@ fi
   /// taken literally, so a name such as `[id].tsx` is that file alone.
   Future<void> discard(String path, {required bool untracked}) {
     appLog.add('action git discard');
-    return _git([
-      '--literal-pathspecs',
-      if (untracked) ...[
-        'clean',
-        '--force',
-        '--quiet',
-      ] else ...[
-        'restore',
-        '--worktree',
+    // A file listed that is a folder by now would take all that is in it. A
+    // submodule is a folder all along.
+    final there = _quote('$root/$path');
+    final folder = path.endsWith('/')
+        ? null
+        : '[ -d $there ] && [ ! -L $there ]'
+              '${untracked ? '' : ' && ! $ownGit --literal-pathspecs -C ${_quote(root)} '
+                        "ls-files -s -- ${_quote(path)} | grep -q '^160000 '"}';
+    return _git(
+      refuse: folder,
+      because:
+          '$path is a folder now: '
+          'nothing was discarded.',
+      [
+        '--literal-pathspecs',
+        if (untracked) ...[
+          'clean',
+          '--force',
+          '--quiet',
+        ] else ...[
+          'restore',
+          '--worktree',
+        ],
+        '--',
+        path,
       ],
-      '--',
-      path,
-    ]);
+    );
   }
 
   /// The diff of one path: what is staged for it, or what is not.

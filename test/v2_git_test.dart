@@ -3200,6 +3200,28 @@ void main() {
       },
     );
 
+    test('a discard whose answer is lost says so and reads the list '
+        'again', () async {
+      host.write('api/build/a', 'a');
+      final git = controller(
+        run: (command) async* {
+          final answer = await host.lines(command).toList();
+          if (!command.contains('clean --force')) {
+            yield* Stream.fromIterable(answer);
+          }
+        },
+      );
+      await git.refresh();
+      final root = git.repo!.root;
+      final (told, _) = await git.lookAtFolder(root, 'build/');
+
+      final (now, why) = await git.discardFolder(root, 'build/', told!);
+
+      expect(now, isNull);
+      expect(why, contains('not known whether the files were deleted'));
+      expect(git.folders, isEmpty);
+    });
+
     test('a switch git refuses says why, and an init that fails too', () async {
       var fail = false;
       final git = controller(

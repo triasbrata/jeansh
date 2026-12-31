@@ -571,6 +571,161 @@ void main() {
       expect(planted(), isEmpty);
     });
 
+    test(
+      'looking is a script of its own, with nothing in it that deletes',
+      () async {
+        final asked = <String>[];
+        final repo = GitRepo(
+          root: '${sandbox.path}/none',
+          run: (command) {
+            asked.add(command);
+            return const Stream.empty();
+          },
+        );
+        await expectLater(
+          repo.cleanFolder('out/'),
+          throwsA(isA<GitException>()),
+        );
+        expect(asked.single, isNot(contains(' clean ')));
+      },
+    );
+
+    test('a tool that fails or is missing deletes nothing, looking or '
+        'discarding', () async {
+      final root = await repository('${sandbox.path}/tools');
+      await File('$root/out/aa').create(recursive: true);
+      final repo = GitRepo(root: root, run: run);
+      final told = (await repo.cleanFolder('out/'))!;
+      final path = Platform.environment['PATH']!;
+      final real = (await Process.run('sh', [
+        '-c',
+        'command -v git',
+      ])).stdout.toString().trim();
+      // The sum's own tool is git: failing it, or saying nothing for it.
+      String summing(String then) =>
+          'for a; do [ "\$a" = hash-object ] && $then; done; exec $real "\$@"';
+      final broken = {
+        for (final tool in ['mktemp', 'tr', 'awk', 'sed', 'find', 'cat'])
+          tool: (tool, 'exit 1'),
+        'no checksum': ('git', summing('exit 127')),
+        'an empty checksum': ('git', summing('exit 0')),
+      };
+      for (final MapEntry(key: name, value: (tool, body)) in broken.entries) {
+        final bin = Directory('${sandbox.path}/bin $name')..createSync();
+        File('${bin.path}/$tool').writeAsStringSync('#!/bin/sh\n$body\n');
+        await Process.run('chmod', ['+x', '${bin.path}/$tool']);
+        env['PATH'] = '${bin.path}:$path';
+        for (final asked in [null, told]) {
+          await expectLater(
+            repo.cleanFolder('out/', told: asked),
+            throwsA(isA<GitException>()),
+            reason: name,
+          );
+          expect(File('$root/out/aa').existsSync(), isTrue, reason: name);
+        }
+        env['PATH'] = path;
+      }
+      expect(await repo.cleanFolder('out/', told: told), isNull);
+    }, testOn: '!windows');
+
+    test('a file swapped for another since asked keeps both', () async {
+      final root = await repository('${sandbox.path}/swap');
+      await File('$root/out/aa').create(recursive: true);
+      final repo = GitRepo(root: root, run: run);
+      final told = (await repo.cleanFolder('out/'))!;
+      await File('$root/out/aa').rename('$root/kept');
+      await File('$root/out/precious').writeAsString('p');
+
+      final now = (await repo.cleanFolder('out/', told: told))!;
+
+      expect(now.files, told.files);
+      expect(File('$root/out/precious').existsSync(), isTrue);
+    });
+
+    test(
+      'a discard whose answer is lost says the result is not known',
+      () async {
+        final root = await repository('${sandbox.path}/lost');
+        await File('$root/out/aa').create(recursive: true);
+        final told = (await GitRepo(root: root, run: run).cleanFolder('out/'))!;
+        final notKnown = throwsA(
+          isA<GitException>().having(
+            (e) => e.message,
+            'message',
+            contains('not known whether the files were deleted'),
+          ),
+        );
+        for (final lost in <GitRunner>[
+          (command) async* {
+            await run(command).drain<void>();
+          },
+          (command) async* {
+            await run(command).drain<void>();
+            throw StateError('the channel closed');
+          },
+        ]) {
+          await expectLater(
+            GitRepo(root: root, run: lost).cleanFolder('out/', told: told),
+            notKnown,
+          );
+        }
+      },
+    );
+
+    test('a file that has become a folder is not discarded, a submodule '
+        'still is', () async {
+      final root = await repository('${sandbox.path}/turned');
+      final other = await repository('${sandbox.path}/other');
+      await File('$root/tracked').writeAsString('t');
+      await git(root, ['add', 'tracked']);
+      await git(root, [
+        '-c',
+        'protocol.file.allow=always',
+        'submodule',
+        'add',
+        '--quiet',
+        other,
+        'sub',
+      ]);
+      await git(root, ['commit', '--quiet', '-m', 'two']);
+      await File('$root/tracked').delete();
+      for (final file in ['loose/inside', 'tracked/inside']) {
+        await File('$root/$file').create(recursive: true);
+      }
+      final repo = GitRepo(root: root, run: run);
+
+      for (final (path, untracked) in [('loose', true), ('tracked', false)]) {
+        await expectLater(
+          repo.discard(path, untracked: untracked),
+          throwsA(
+            isA<GitException>().having(
+              (e) => e.message,
+              'message',
+              '$path is a folder now: nothing was discarded.',
+            ),
+          ),
+        );
+        expect(File('$root/$path/inside').existsSync(), isTrue);
+      }
+      await repo.discard('sub', untracked: false);
+    });
+
+    test('folders with a newline in the name are told apart as any', () async {
+      final root = await repository('${sandbox.path}/newline');
+      await File('$root/out/nl\nx/f').create(recursive: true);
+      await repository('$root/out/nl\nx/rep');
+      await File('$root/out/nl\nx/gone/.git').create(recursive: true);
+      await File('$root/out/nl\nx/gone/.git')
+          .writeAsString('gitdir: /gone/x\n');
+      await git('$root/out/nl\nx', ['init', '--quiet', '--bare', 'mirror.git']);
+
+      final told = (await GitRepo(root: root, run: run).cleanFolder('out/'))!;
+
+      expect(told.kept, ['out/nl_x/rep/']);
+      expect(told.broken, ['out/nl_x/gone/']);
+      expect(told.bare, ['out/nl_x/mirror.git/']);
+    }, testOn: '!windows');
+
     test('a discard git cannot finish says why', () async {
       final root = await repository('${sandbox.path}/shut');
       await File('$root/out/shut/a').create(recursive: true);
