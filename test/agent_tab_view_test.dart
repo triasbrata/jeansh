@@ -25,6 +25,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/ui/anchored_scroll_view.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/agent_history.dart';
+import 'package:sshbox/src/agent/picture_cache.dart';
 import 'package:sshbox/src/agent/agent_permission_rules.dart';
 import 'package:sshbox/src/agent/agent_cli.dart' show AgentCliException;
 import 'package:sshbox/src/agent/agent_program.dart' show agentProgramToken;
@@ -1178,6 +1179,9 @@ void main() {
   });
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
+  // Tests name their pictures alike, and a decoded one is drawn without a
+  // read.
+  tearDown(() => PaintingBinding.instance.imageCache.clear());
 
   testWidgets('an agent that starts after its tab is open still follows the '
       'end', (tester) async {
@@ -9433,6 +9437,557 @@ void main() {
       final (chat, wire) = await pumped(tester, knows: false);
       await say(tester, wire, {'state': 'waiting', 'at': ms(Duration.zero)});
       expect(find.byType(LimitLine), findsNothing);
+      await _close(tester, chat);
+    });
+  });
+
+  group('pictures kept once for all chats (#1328)', () {
+    const mb = 1024 * 1024;
+
+    // A picture that decodes, [size] MB of it: what follows a PNG's end is
+    // not read.
+    Uint8List heavy(int size) =>
+        Uint8List(size * mb)..setAll(0, base64Decode(_px));
+
+    void sent(_Wire wire, List<String> refs) => wire.logged('user', {
+      'by': 'mac',
+      'message': {
+        'type': 'user',
+        'message': {
+          'role': 'user',
+          'content': [
+            for (final ref in refs)
+              {
+                'type': 'image',
+                'source': {'data': '', 'omitted': true, 'ref': ref},
+              },
+            {'type': 'text', 'text': 'look at ${refs.join(' ')}'},
+          ],
+        },
+      },
+    });
+
+    // Lets reads arrive and pictures decode, which fake time alone does not.
+    Future<void> arrive(WidgetTester tester) async {
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 30)),
+        );
+      }
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    AgentChat bare(
+      Future<Uint8List> Function(String ref) pictures, {
+      String? host,
+    }) => AgentChat(
+      open: (_) async => throw StateError('not attached'),
+      ws: 'w',
+      tab: 'p-main',
+      device: 'mac',
+      hostKey: host,
+      pictures: pictures,
+    );
+
+    // What a chat with no host keeps [ref] under.
+    PictureKey key(String ref) => (host: null, ref: ref);
+
+    // The chip's own picture of [name], in [of].
+    Finder pictured(Finder of, [String? name]) => find.descendant(
+      of: name == null
+          ? of
+          : find.descendant(of: of, matching: find.byKey(ValueKey(name))),
+      matching: find.byType(Image),
+    );
+
+    Finder spinning(Finder of) =>
+        find.descendant(of: of, matching: find.byType(TuiSpinner));
+
+    test(
+      '15 chats that each read 12 MB of pictures hold 24 MB in all',
+      () async {
+        final chats = [
+          for (var i = 0; i < 15; i++) bare((_) async => heavy(3)),
+        ];
+        for (final (i, chat) in chats.indexed) {
+          for (var p = 0; p < 4; p++) {
+            expect(await chat.retryPicture('$i-$p'), hasLength(3 * mb));
+          }
+        }
+        expect({for (final c in chats) c.pictureCache}, hasLength(1));
+        final cache = chats.first.pictureCache;
+        expect(cache.bytes, 24 * mb);
+        // The oldest went first: the last two chats' are left.
+        expect(cache.of(key('13-0')), isNotNull);
+        expect(cache.of(key('12-3')), isNull);
+        for (final chat in chats) {
+          chat.dispose();
+        }
+        await pumpEventQueue();
+        expect(cache.of(key('14-3')), isNull, reason: 'their chats are gone');
+      },
+    );
+
+    test('a picture is read once for two chats, and goes with the last one '
+        'that uses it', () async {
+      final asked = <String>[];
+      Future<Uint8List> read(String ref) async {
+        asked.add(ref);
+        return heavy(1);
+      }
+
+      final a = bare(read), b = bare(read);
+      await a.retryPicture('both');
+      await a.retryPicture('mine');
+      expect(await b.retryPicture('both'), isNotNull);
+      expect(asked, ['both', 'mine']);
+      a.dispose();
+      await pumpEventQueue();
+      expect(b.pictureCache.of(key('both')), isNotNull);
+      expect(b.pictureCache.of(key('mine')), isNull);
+      b.dispose();
+      await pumpEventQueue();
+      expect(b.pictureCache.of(key('both')), isNull);
+    });
+
+    test("one host's picture never stands for another's, and tabs of one "
+        'host share', () async {
+      final asked = <String>[];
+      AgentChat on(String host, int size) => bare((ref) async {
+        asked.add('$host $ref');
+        return heavy(size);
+      }, host: host);
+      final a = on('a', 1), b = on('b', 2), again = on('a', 3);
+      expect(await b.retryPicture('same'), hasLength(2 * mb));
+      expect(await a.retryPicture('same'), hasLength(mb));
+      expect(await again.retryPicture('same'), hasLength(mb));
+      expect(asked, ['b same', 'a same']);
+      expect(a.pictureOf('same').bytes, hasLength(mb));
+      expect(
+        a.pictureCache.thumbnail(a.pictureKey('same'), 88),
+        isNot(b.pictureCache.thumbnail(b.pictureKey('same'), 88)),
+      );
+      expect(
+        HostPicture(a.pictureKey('same'), a.pictureCache),
+        isNot(HostPicture(b.pictureKey('same'), b.pictureCache)),
+      );
+      for (final chat in [a, b, again]) {
+        chat.dispose();
+      }
+      await pumpEventQueue();
+    });
+
+    test('the picture used longest ago is dropped first, not the one that '
+        'came first', () async {
+      final cache = PictureCache(limit: 10);
+      void put(String ref) => cache.put(key(ref), Uint8List(4), 'chat');
+      put('a');
+      put('b');
+      cache
+        ..hold(key('a'))
+        ..release(key('a'));
+      await pumpEventQueue();
+      put('c');
+      expect(
+        [
+          for (final r in ['a', 'b', 'c']) cache.of(key(r)) != null,
+        ],
+        [true, false, true],
+      );
+    });
+
+    testWidgets('a picture dropped with its tab hidden leaves none of its '
+        'bytes in the image cache: its thumbnail shows again with no read, and '
+        'opening it reads it', (tester) async {
+      _big(tester);
+      addTearDown(imageCache.clear);
+      final asked = <String>[];
+      final chats = <AgentChat>[];
+      for (final refs in [
+        ['a1', 'a2'],
+        ['b1', 'b2'],
+        ['c1', 'c2'],
+      ]) {
+        final (chat, wire) = await _chat(
+          pictures: (ref) async {
+            asked.add(ref);
+            return heavy(6);
+          },
+        );
+        chats.add(chat);
+        // The first tab's in two messages: one picture opens by itself.
+        if (refs.first == 'a1') {
+          for (final ref in refs) {
+            sent(wire, [ref]);
+          }
+        } else {
+          sent(wire, refs);
+        }
+      }
+      final shown = ValueNotifier(0);
+      addTearDown(shown.dispose);
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: ValueListenableBuilder(
+            valueListenable: shown,
+            builder: (context, at, _) => IndexedStack(
+              index: at,
+              children: [for (final chat in chats) _view(chat)],
+            ),
+          ),
+        ),
+      );
+      final cache = chats.first.pictureCache;
+      Future<bool> inImageCache(ImageProvider image) async =>
+          !(await image.obtainCacheStatus(
+            configuration: ImageConfiguration.empty,
+          ))!.untracked;
+      // Built from the host and ref alone: found, so no bytes are in the key.
+      ImageProvider chip(String ref) =>
+          ResizeImage(HostPicture(key(ref), cache), width: 88);
+      // As the viewer draws it: twice the screen's longer side at most.
+      ImageProvider full(String ref) => ResizeImage(
+        HostPicture(key(ref), cache),
+        width: 2400,
+        height: 2400,
+        policy: ResizeImagePolicy.fit,
+      );
+      final viewer = find.byType(PictureView);
+      final tiles = find.byKey(const ValueKey('attach-image1'));
+      Future<void> openAndClose(Finder tile, String ref) async {
+        await tester.tap(tile);
+        await arrive(tester);
+        expect(
+          tester.widget<PictureView>(viewer).image,
+          HostPicture(key(ref), cache),
+        );
+        expect(pictured(viewer), findsOneWidget, reason: 'its size was read');
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await arrive(tester);
+        expect(viewer, findsNothing);
+      }
+
+      Future<void> show(int at) async {
+        shown.value = at;
+        await arrive(tester);
+      }
+
+      await arrive(tester);
+      expect(asked, ['a1', 'a2'], reason: 'a hidden tab asks for nothing');
+      await openAndClose(tiles.first, 'a1');
+      expect(await inImageCache(chip('a1')), isTrue);
+      expect(await inImageCache(full('a1')), isTrue);
+
+      await show(1);
+      await show(2);
+      expect(asked, ['a1', 'a2', 'b1', 'b2', 'c1', 'c2']);
+      expect(cache.bytes, 24 * mb);
+      expect([cache.of(key('a1')), cache.of(key('a2'))], [null, null]);
+      expect(await inImageCache(full('a1')), isFalse);
+      expect(await inImageCache(chip('a1')), isTrue);
+
+      // A gallery turns to a picture and holds it.
+      await tester.tap(tiles);
+      await arrive(tester);
+      expect(
+        tester.widget<PictureView>(viewer).image,
+        HostPicture(key('c1'), cache),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await arrive(tester);
+      expect(
+        tester.widget<PictureView>(viewer).image,
+        HostPicture(key('c2'), cache),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await arrive(tester);
+
+      await show(0);
+      expect(asked, hasLength(6), reason: 'the thumbnails are enough');
+      expect(pictured(tiles), findsNWidgets(2));
+      expect(find.text('6.0 MB'), findsNWidgets(2));
+
+      // Whole, it is read again.
+      await openAndClose(tiles.last, 'a2');
+      expect(asked.skip(6), ['a2']);
+
+      // The image cache let go of the thumbnails too: they come back.
+      await show(1);
+      imageCache.clear();
+      await show(0);
+      expect(asked.skip(7), ['a1'], reason: 'a2 is still kept');
+      expect(pictured(tiles), findsNWidgets(2));
+
+      for (final chat in chats) {
+        chat.dispose();
+      }
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 6));
+      for (final ref in ['a1', 'a2', 'b1', 'b2', 'c1', 'c2']) {
+        expect(cache.of(key(ref)), isNull, reason: ref);
+        expect(await inImageCache(full(ref)), isFalse, reason: ref);
+      }
+    });
+
+    testWidgets('a picture that could not be read while the connection was '
+        'away is read once it is back', (tester) async {
+      _big(tester);
+      addTearDown(imageCache.clear);
+      var asked = 0, up = false;
+      final (chat, wire) = await _chat(
+        reconnectDelay: const Duration(milliseconds: 1),
+        pictures: (ref) async {
+          asked++;
+          if (!up) throw StateError('closed');
+          return heavy(1);
+        },
+      );
+      await tester.pumpWidget(_view(chat));
+      sent(wire, ['away']);
+      await arrive(tester);
+      await arrive(tester);
+      expect(asked, 3);
+      expect(find.text('tap to load again'), findsOneWidget);
+      up = true;
+      wire.relay('live');
+      await arrive(tester);
+      expect(asked, 4);
+      expect(find.text('tap to load again'), findsNothing);
+      expect(
+        pictured(find.byKey(const ValueKey('attach-image1'))),
+        findsOneWidget,
+      );
+      await _close(tester, chat);
+    });
+
+    testWidgets('a read the connection came back in the middle of is not held '
+        'against its picture', (tester) async {
+      _big(tester);
+      addTearDown(imageCache.clear);
+      var asked = 0;
+      final first = Completer<void>();
+      final (chat, wire) = await _chat(
+        reconnectDelay: const Duration(milliseconds: 1),
+        pictures: (ref) async {
+          if (++asked == 1) await first.future;
+          if (asked <= 3) throw StateError('closed');
+          return heavy(1);
+        },
+      );
+      await tester.pumpWidget(_view(chat));
+      sent(wire, ['mid']);
+      await arrive(tester);
+      wire.relay('live');
+      await arrive(tester);
+      first.complete();
+      await arrive(tester);
+      await arrive(tester);
+      expect(asked, 4);
+      expect(
+        pictured(find.byKey(const ValueKey('attach-image1'))),
+        findsOneWidget,
+      );
+      await _close(tester, chat);
+    });
+
+    testWidgets('a picture still being read shows that it is loading, behind '
+        '"+N more" and in the gallery', (tester) async {
+      _big(tester);
+      addTearDown(imageCache.clear);
+      final slow = {'4': Completer<Uint8List>(), '5': Completer<Uint8List>()};
+      final (chat, wire) = await _chat(
+        pictures: (ref) => slow[ref]?.future ?? Future.value(heavy(1)),
+      );
+      await tester.pumpWidget(_view(chat));
+      // The message low in the view, for the list to have room above it.
+      wire.ev({
+        'type': 'assistant',
+        'message': {
+          'role': 'assistant',
+          'content': [
+            {'type': 'text', 'text': List.filled(12, 'line').join('\n\n')},
+          ],
+        },
+      });
+      sent(wire, ['1', '2', '3', '4', '5']);
+      await arrive(tester);
+      await tester.tap(find.byKey(const ValueKey('attach-more')));
+      await arrive(tester);
+      final row = find.byKey(const ValueKey('attach-row-image4'));
+      expect(spinning(row), findsOneWidget);
+      await tester.tap(row);
+      await arrive(tester);
+      final viewer = find.byKey(const ValueKey('gallery-picture'));
+      expect(find.text('image4 · 4 of 5'), findsOneWidget);
+      expect(spinning(viewer), findsOneWidget);
+      expect(find.text('Picture not available.'), findsNothing);
+      slow['4']!.complete(heavy(1));
+      await arrive(tester);
+      expect(find.byType(PictureView), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await arrive(tester);
+      expect(spinning(viewer), findsOneWidget);
+      expect(find.text('Picture not available.'), findsNothing);
+      slow['5']!.complete(heavy(1));
+      await arrive(tester);
+      expect(find.byType(PictureView), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await arrive(tester);
+      await _close(tester, chat);
+    });
+
+    testWidgets('a tap on a picture still being read opens it once when it is '
+        'there, and not over another tab', (tester) async {
+      _big(tester);
+      addTearDown(imageCache.clear);
+      final slow = {
+        'one': Completer<Uint8List>(),
+        'two': Completer<Uint8List>(),
+      };
+      final (chat, wire) = await _chat(pictures: (ref) => slow[ref]!.future);
+      final (other, _) = await _chat();
+      final shown = ValueNotifier(0);
+      addTearDown(shown.dispose);
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: ValueListenableBuilder(
+            valueListenable: shown,
+            builder: (context, at, _) =>
+                IndexedStack(index: at, children: [_view(chat), _view(other)]),
+          ),
+        ),
+      );
+      sent(wire, ['one']);
+      sent(wire, ['two']);
+      await arrive(tester);
+      final tiles = find.byKey(const ValueKey('attach-image1'));
+      final viewers = find.byType(PictureView, skipOffstage: false);
+      await tester.tap(tiles.first);
+      await tester.tap(tiles.first);
+      await arrive(tester);
+      expect(viewers, findsNothing);
+      slow['one']!.complete(heavy(1));
+      await arrive(tester);
+      expect(viewers, findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await arrive(tester);
+      expect(viewers, findsNothing, reason: 'two taps, one viewer');
+
+      await tester.tap(tiles.last);
+      shown.value = 1;
+      await arrive(tester);
+      slow['two']!.complete(heavy(1));
+      await arrive(tester);
+      expect(viewers, findsNothing);
+      for (final c in [chat, other]) {
+        c.dispose();
+      }
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets('more than 24 MB of pictures on screen are each asked of the '
+        'host once', (tester) async {
+      _big(tester);
+      addTearDown(imageCache.clear);
+      final asked = <String>[];
+      final (chat, wire) = await _chat(
+        pictures: (ref) async {
+          asked.add(ref);
+          return heavy(20);
+        },
+      );
+      await tester.pumpWidget(_view(chat));
+      sent(wire, ['x', 'y', 'z']);
+      for (var i = 0; i < 4; i++) {
+        await arrive(tester);
+      }
+      expect(asked, ['x', 'y', 'z']);
+      expect(chat.pictureCache.bytes, 60 * mb);
+      for (final name in ['image1', 'image2', 'image3']) {
+        expect(
+          find.descendant(
+            of: find.byKey(ValueKey('attach-$name')),
+            matching: find.byType(Image),
+          ),
+          findsOneWidget,
+        );
+      }
+      await _close(tester, chat);
+    });
+
+    testWidgets('a viewer holds its picture after its chip has gone, and '
+        'lets go of it even when nobody closed it', (tester) async {
+      _big(tester);
+      addTearDown(imageCache.clear);
+      final (chat, wire) = await _chat(pictures: (_) async => heavy(1));
+      final (other, _) = await _chat(pictures: (_) async => heavy(10));
+      await tester.pumpWidget(_view(chat));
+      sent(wire, ['held']);
+      await arrive(tester);
+      await tester.tap(find.byKey(const ValueKey('attach-image1')));
+      await arrive(tester);
+      // Another chat takes the view under the viewer, and its pictures fill
+      // the limit.
+      await tester.pumpWidget(_view(other));
+      await arrive(tester);
+      expect(find.byKey(const ValueKey('attach-image1')), findsNothing);
+      for (final ref in ['big1', 'big2', 'big3']) {
+        await tester.runAsync(() => other.retryPicture(ref));
+      }
+      await arrive(tester);
+      final cache = chat.pictureCache;
+      expect(find.byType(PictureView), findsOneWidget);
+      expect(cache.of(key('held')), isNotNull);
+      chat.dispose();
+      await arrive(tester);
+      expect(cache.of(key('held')), isNotNull, reason: 'still on screen');
+      // Not popped: the whole app goes.
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 6));
+      expect(cache.of(key('held')), isNull);
+      other.dispose();
+      await tester.pump(const Duration(seconds: 6));
+    });
+
+    testWidgets('a picture behind "+N more" is asked for when the list shows '
+        'it, and opens in full', (tester) async {
+      _big(tester);
+      addTearDown(imageCache.clear);
+      final asked = <String>[];
+      final (chat, wire) = await _chat(
+        pictures: (ref) async {
+          asked.add(ref);
+          return heavy(1);
+        },
+      );
+      await tester.pumpWidget(_view(chat));
+      sent(wire, ['1', '2', '3', '4']);
+      await arrive(tester);
+      expect(asked, ['1', '2', '3']);
+      await tester.tap(find.byKey(const ValueKey('attach-more')));
+      await arrive(tester);
+      expect(asked, ['1', '2', '3', '4']);
+      final row = find.byKey(const ValueKey('attach-row-image4'));
+      expect(
+        find.descendant(of: row, matching: find.byType(Image)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: row, matching: find.text('1.0 MB')),
+        findsOneWidget,
+      );
+      await tester.tap(row);
+      await arrive(tester);
+      expect(
+        tester.widget<PictureView>(find.byType(PictureView)).image,
+        HostPicture(key('4'), chat.pictureCache),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await arrive(tester);
       await _close(tester, chat);
     });
   });
