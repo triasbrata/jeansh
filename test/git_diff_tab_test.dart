@@ -74,6 +74,9 @@ class _Shell
   /// host again rather than showing what it first read.
   String unstaged = '-was this\n+is this';
 
+  /// '1' where the shell is at its prompt, so that it may be moved.
+  String foreground = '0';
+
   /// Makes the next diff fail the way git does: a message and a status.
   bool fail = false;
 
@@ -126,7 +129,7 @@ class _Shell
     if (command.contains("'fetch'")) throw const GitException('No remote.');
     // Where the shell is, running nothing in particular.
     if (command.contains('SSH_CONNECTION')) {
-      return Stream.value('sshbox\t42\t0\tbash\t/home/me');
+      return Stream.value('sshbox\t42\t$foreground\tbash\t/home/me');
     }
     return Stream.fromIterable(said([]));
   }
@@ -264,6 +267,20 @@ void main() {
     await tester.tap(find.text('main.dart').last);
     await _settle(tester);
     expect(manager.sessions.single.diffs.length, 2);
+  });
+
+  testWidgets('Open in terminal in the git tab shows its terminal', (
+    tester,
+  ) async {
+    shell.foreground = '1';
+    await pumpTabs(tester);
+    await openGit(tester);
+    expect(manager.activeKind, TabKind.git);
+
+    await tester.tap(find.byTooltip('Open in terminal'));
+    await _settle(tester);
+
+    expect(manager.activeKind, TabKind.terminal);
   });
 
   testWidgets('a commit tapped in History opens its diff too', (tester) async {

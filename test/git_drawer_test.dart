@@ -55,8 +55,11 @@ class _Shell
   @override
   String? get failure => null;
 
+  /// What was typed into the shell, by any of these.
+  static final sent = <String>[];
+
   @override
-  void send(String data) {}
+  void send(String data) => sent.add(data);
 
   @override
   void resize(int columns, int rows, int pixelWidth, int pixelHeight) {}
@@ -101,7 +104,7 @@ class _Shell
     if (command.contains("'fetch'")) throw const GitException('No remote.');
     // Where the shell is, running nothing in particular.
     if (command.contains('SSH_CONNECTION')) {
-      return Stream.value('sshbox\t42\t0\tbash\t/home/me');
+      return Stream.value('sshbox\t42\t1\tbash\t/home/me');
     }
     return Stream.fromIterable(said([]));
   }
@@ -202,6 +205,21 @@ void main() {
     // here goes to a file tab and shuts the drawer: git_diff_tab_test.)
     await tester.tap(find.byTooltip('Close'));
     await tester.pumpAndSettle();
+    expect(find.byType(TerminalGit), findsNothing);
+  });
+
+  testWidgets('Open in terminal from the drawer moves the shell and shuts the '
+      'drawer', (tester) async {
+    await _phone(tester);
+    await gitInDrawer.choose(true);
+    await _pumpTerminal(tester);
+    _Shell.sent.clear();
+    await _tapBar(tester, 'Git');
+
+    await tester.tap(find.byTooltip('Open in terminal'));
+    await tester.pumpAndSettle();
+
+    expect(_Shell.sent, ['cd /home/me/dev\n']);
     expect(find.byType(TerminalGit), findsNothing);
   });
 
