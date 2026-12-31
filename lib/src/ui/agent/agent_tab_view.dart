@@ -2697,19 +2697,15 @@ class _AgentTabViewState extends State<AgentTabView>
     ),
   );
 
-  /// The pictures a tap is waiting for, to open when they are here.
-  final _opening = <String>{};
-
   /// A tap on a single picture, or one that could not be read: asked of the
   /// host where it is not kept, and opened when it is there.
   Future<void> _loadAndOpen(String name, String ref) async {
     final chat = widget.tabContext.chat;
-    if (chat == null || !_opening.add(ref)) return;
+    if (chat == null) return;
     final key = chat.pictureKey(ref);
     // Held from before it comes, so that it is not dropped on arrival.
     final cache = chat.pictureCache..hold(key);
     final bytes = await chat.retryPicture(ref);
-    _opening.remove(ref);
     if (!mounted) {
       cache.release(key);
       return;
