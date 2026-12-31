@@ -3284,6 +3284,69 @@ void main() {
       expect(find.byType(AgentWorkspaceView).hitTestable(), findsOneWidget);
     });
 
+    testWidgets('Files and Git on it are of the agent’s own project, whatever '
+        'the sidebar showed', (tester) async {
+      final two = _shop();
+      (two['projects'] as List).add({
+        'id': 'web',
+        'name': 'web',
+        'path': '/srv/web',
+        'tabs': <Map<String, dynamic>>[],
+      });
+      final shell = _AgentFilesShell();
+      shell.host.files['blog'] = {
+        ...two,
+        'id': 'blog',
+        'name': 'blog',
+        'projects': <Map<String, dynamic>>[],
+      };
+      await _startAgents(tester, as: shell, workspace: two);
+      tester.view.physicalSize = const Size(400, 800);
+      await _settle(tester);
+      tester
+          .widget<V2Shell>(find.byType(V2Shell, skipOffstage: false))
+          .onOpenAgent(
+            theirs,
+            AgentFocus(workspace: 'shop', project: 'api', tab: 'one'),
+          );
+      await _settle(tester);
+      await tester.pump(const Duration(seconds: 6));
+      final home = tester
+          .widget<V2Shell>(find.byType(V2Shell, skipOffstage: false))
+          .home;
+      home.follow(theirs.id, 'blog');
+      home.pickAllProjects();
+      await _settle(tester);
+      expect(home.workspace!.id, 'blog');
+      await tap(tester, button);
+      expect(home.workspace!.id, 'shop');
+      expect([for (final p in home.panelProjects) p.id], ['api']);
+    });
+
+    testWidgets('it has the tree when the screen under it is the Files mode', (
+      tester,
+    ) async {
+      final shell = _AgentFilesShell();
+      await _startAgents(tester, as: shell);
+      tester.view.physicalSize = const Size(400, 800);
+      await _settle(tester);
+      await tester.tap(find.bySemanticsLabel('Files mode'));
+      await _settle(tester);
+      tester
+          .widget<V2Shell>(find.byType(V2Shell, skipOffstage: false))
+          .onOpenAgent(
+            theirs,
+            AgentFocus(workspace: 'shop', project: 'api', tab: 'one'),
+          );
+      await _settle(tester);
+      await tester.pump(const Duration(seconds: 6));
+      await tap(tester, button);
+      await tap(tester, pageTab('Files'));
+      expect(onPage(find.byType(FilesMode)), findsOneWidget);
+      await tap(tester, back);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('a terminal asked for on it opens in a tab, the agent’s '
         'screen left', (tester) async {
       await phone(tester);
