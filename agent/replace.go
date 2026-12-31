@@ -62,16 +62,13 @@ func replaceOldRelay(ws, tab string) {
 		sargs = append(sargs, "--permission-mode", m.PermMode)
 	}
 	// A failure leaves a sleeping agent with no relay, which `start` brings back.
-	exited, cmd, err := spawnRelay(dir, ws, tab, self, sargs, "")
+	exited, err := spawnRelay(dir, ws, tab, self, sargs, "")
 	if err != nil {
 		return
 	}
 	deadline := time.After(20 * time.Second)
 	for {
 		if _, err := os.Stat(filepath.Join(dir, "ready")); err == nil {
-			if cmd != nil {
-				cmd.Process.Release()
-			}
 			return
 		}
 		select {
