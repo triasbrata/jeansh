@@ -8,7 +8,7 @@ cd "$(dirname "$0")/.."
 script=${1:-tools/e2e_desktop.sh}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-for fn in quit_by_itself last_verdict phase_verdict; do
+for fn in last_launch crash_count quit_by_itself last_verdict phase_verdict; do
   sed -n "/^$fn() {/,/^}/p" "$script"
 done >"$tmp/fn.sh"
 # shellcheck disable=SC1091
@@ -60,6 +60,13 @@ asked" "$start
 $quit"
 last "still running" "1 the last window was closed and the process did not end" "ready
 windows left 1" "$start"
+
+printf '%s\n' "$start" "fatal signal: SIGTRAP" "$start" "$closed" >"$tmp/log"
+check "only the last launch is shown" "$start
+$closed" "$(last_launch "$tmp/log")"
+check "a crash is counted" 1 "$(crash_count "$tmp/log")"
+printf '%s\n' "$start" "$quit" >"$tmp/log"
+check "a quit is not a crash" 0 "$(crash_count "$tmp/log")"
 
 phase() { # NAME WANT TRACE DONE_BEFORE FAILED_BEFORE
   printf '%s\n' "$3" >"$tmp/trace"

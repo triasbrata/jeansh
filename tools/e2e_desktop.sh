@@ -159,6 +159,19 @@ quit_by_itself() {
     END { exit !(quit && !died) }' "$1" 2>/dev/null
 }
 
+# last_launch RUNNER_LOG: what the runner wrote since its last start.
+last_launch() {
+  awk '/---- start/ { n = 0 } { line[n++] = $0 }
+    END { for (i = 0; i < n; i++) print line[i] }' "$1" 2>/dev/null
+}
+
+# crash_count RUNNER_LOG: how many launches in it ended by a fatal signal. The
+# app's stderr does not reach flutter test's output, so this is where a crash
+# is counted (#779).
+crash_count() {
+  grep -c 'fatal signal:' "$1" 2>/dev/null || true
+}
+
 # last_verdict NOTE RUNNER_LOG: the phase whose end is the app's end. Nothing
 # and 0 when that end is the wanted one, otherwise what went wrong instead.
 last_verdict() {
@@ -195,8 +208,8 @@ phase_verdict() {
 # How the app of a phase ended: the runner's own log, and the kernel's word on
 # a crash that left no line there (#779).
 app_end() { # RUNNER_LOG
-  echo "--- the end of runner.log:"
-  tail -n 30 "$1" 2>/dev/null
+  echo "--- the last launch in runner.log:"
+  last_launch "$1" | head -n 120
   echo "--- the kernel on a crash, if it saw one:"
   sudo -n dmesg 2>/dev/null |
     grep -iE 'segfault|general protection|traps:' | tail -n 5
@@ -253,8 +266,7 @@ mw_phases() {
       fi
       rm -f "$data/jeansh-e2e-mw-trace.txt"
     elif [ "$phase" = churn ]; then
-      # The app's stderr is in flutter test's output, kept to be read for a
-      # crash line. A repeated churn phase (E2E_MW_PHASES="churn churn …")
+      # A repeated churn phase (E2E_MW_PHASES="churn churn …")
       # starts from an empty trace, so each run counts its own rounds. A data
       # folder of its own: it starts from one window, and the phases before it
       # leave two saved.
@@ -262,15 +274,16 @@ mw_phases() {
       home=$(mktemp -d)
       JEANSH_E2E_MW_DIR=$data XDG_DATA_HOME=$home timeout 400 flutter test \
         integration_test/multi_window_phases_test.dart -d linux \
-        --dart-define=JEANSH_E2E_MWINDOW=$phase 2>&1 | tee "$data/churn.log" || true
+        --dart-define=JEANSH_E2E_MWINDOW=$phase || true
       rounds=$(grep -c 'churn round' "$data/jeansh-e2e-mw-trace.txt" 2>/dev/null)
       echo "churn run result: $rounds of 10 rounds"
       grep -a 'win:' "$data/jeansh-e2e-mw-trace.txt" 2>/dev/null | tail -n 12 | sed 's/^/last win line: /'
-      crashes=$(grep -ciE 'segmentation|signal 11|core dumped|CRITICAL|Lost connection' "$data/churn.log")
+      crashes=$(crash_count "$home/cloud.brata.terminal/runner.log")
+      crashes=${crashes:-0}
       if [ "$rounds" = 10 ] && [ "$crashes" = 0 ]; then
-        echo "✅ multi-window: 10 of 10 A+B+C rounds, no quit, no crash line in stderr"
+        echo "✅ multi-window: 10 of 10 A+B+C rounds, no crash"
       else
-        echo "❌ multi-window: $rounds of 10 A+B+C rounds, $crashes crash lines"
+        echo "❌ multi-window: $rounds of 10 A+B+C rounds, $crashes crashes"
         echo "trace: $(cat "$data/jeansh-e2e-mw-trace.txt" 2>/dev/null | tr '\n' ' ' | tail -c 6000)"
         app_end "$home/cloud.brata.terminal/runner.log"
         rc=1
