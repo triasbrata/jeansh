@@ -20,6 +20,7 @@ import '../../files/file_browser.dart';
 import '../../models/host_profile.dart';
 import '../../models/project_colour.dart';
 import '../../notifications/agent_notices.dart';
+import '../../screen_poll.dart';
 import '../../session/local_transport.dart' show isLocalHostId, localHostId;
 import '../../session/secret_ask.dart';
 import '../../session/session_manager.dart';
@@ -443,7 +444,7 @@ class HomeStore extends ChangeNotifier {
   final Map<String, _Memo> _memos = {};
   final Map<String, _Live> _live = {};
   final Set<String> _connecting = {};
-  Timer? _poll;
+  ScreenPoll? _poll;
   bool _polling = false;
   bool _disposed = false;
   Future<void>? _loading;
@@ -1250,7 +1251,13 @@ class HomeStore extends ChangeNotifier {
           changes: link.changes,
         ),
       );
-      _poll ??= Timer.periodic(pollEvery, (_) => unawaited(refresh()));
+      // What the agents say feeds the notifications too, so that part goes on
+      // behind a hidden window while anyone is to be told.
+      _poll ??= ScreenPoll(
+        pollEvery,
+        () => unawaited(refresh()),
+        whileHidden: () => agentNotices.listening,
+      );
       await live.model.load();
       return true;
     } finally {
@@ -1286,9 +1293,12 @@ class HomeStore extends ChangeNotifier {
     _polling = true;
     try {
       for (final live in [..._live.values]) {
-        if (live.link.isConnected()) await live.model.load();
+        if (!live.link.isConnected()) continue;
+        await live.model.load();
+        // A folder that could not be asked about is asked about again.
+        if (!_disposed) _probeFolders(live);
       }
-      if (!_disposed && connected) {
+      if (!_disposed && connected && ScreenPoll.shown) {
         await _loose?.refresh();
         for (final p in shownProjects) {
           await _terminalsFor(p)?.refresh();

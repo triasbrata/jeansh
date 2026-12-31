@@ -3733,15 +3733,19 @@ void main() {
 
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      shell.where = '/c';
       await tester.pump(ShellFolder.every);
       expect(read, hasLength(2));
+      // Back, it is asked for at once.
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      expect(read, ['/a', '/b', '/c']);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
 
       // Off screen, nothing asks.
       await tester.pumpWidget(const SizedBox());
       await tester.pump(ShellFolder.every);
-      expect(shell.asked, 2);
+      expect(shell.asked, 3);
     });
 
     testWidgets('in tmux is asked for alone, its program left be', (

@@ -82,9 +82,22 @@ class AgentInfo {
     this.nextRun = 0,
     this.limit = '',
     this.limitAt = 0,
+    this.row = '',
   });
   final String ws;
   final String tab;
+
+  /// The host's own row of the list: two readings say the same when it is, a
+  /// field added later included.
+  final String row;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AgentInfo && row.isNotEmpty && row == other.row);
+
+  @override
+  int get hashCode => row.isEmpty ? identityHashCode(this) : row.hashCode;
 
   /// `running`, `sleeping` or `exited`.
   final String state;
@@ -734,6 +747,7 @@ class AgentCli {
                   : '',
               turn: a['turn'] is bool ? a['turn'] as bool : null,
               asking: a['asking'] is int ? a['asking'] as int : 0,
+              row: jsonEncode(a),
             ),
     ];
   }
