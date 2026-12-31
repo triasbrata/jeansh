@@ -9,6 +9,7 @@ import '../../telemetry/tap_log.dart';
 import 'termul_palette.dart';
 import 'termul_theme.dart';
 import 'tui_button.dart';
+import 'tui_fill.dart';
 import 'tui_menu.dart';
 import 'tui_tooltip.dart';
 
@@ -160,7 +161,7 @@ class _TuiMachineCardState extends State<TuiMachineCard> {
 
     final band = Container(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
-      decoration: BoxDecoration(
+      decoration: TuiFillDecoration(
         gradient: LinearGradient(
           colors: [widget.band, Color.lerp(widget.band, p.panel, 0.55)!],
         ),

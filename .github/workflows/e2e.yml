@@ -1631,6 +1631,16 @@ jobs:
           if [ "$status" -eq 0 ]; then echo "✅ native crash scrub: all verdicts"; else echo "❌ native crash scrub failed ($status)"; fi
           exit $status
 
+      # The runner's WideColour (#1293): that the engine still has the getter it
+      # replaces and still asks. This runner's screen is sRGB, so a look at the
+      # window's surface could not go red here.
+      - name: Check the runner's sRGB window
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        run: |
+          [ -d build/macos/Build/Products/Debug/FlutterMacOS.framework ] || flutter build macos --debug
+          tools/check_apple_srgb.sh
+
   # macOS, the phases that drive real mouse and key events from a small tool
   # compiled here (tools/mw_mac_tool.swift), in ONE job as separate steps, one
   # step each, beside the smoke tests' job: a release starts two macOS jobs and

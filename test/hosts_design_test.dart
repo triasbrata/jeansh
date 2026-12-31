@@ -26,6 +26,7 @@ import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/profile_bar.dart' show ProfileColourLook;
 import 'package:sshbox/src/ui/v2/shell_scope.dart';
+import 'package:sshbox/src/ui/termul/tui_fill.dart';
 
 import 'tui_finders.dart';
 
@@ -160,8 +161,8 @@ Color _headerColour(WidgetTester tester, String name) {
         find.descendant(of: _card(name), matching: find.byType(Container)),
       )
       .map((c) => c.decoration)
-      .whereType<BoxDecoration>()
-      .firstWhere((d) => d.gradient != null);
+      .whereType<TuiFillDecoration>()
+      .first;
   return header.gradient!.colors.first;
 }
 
