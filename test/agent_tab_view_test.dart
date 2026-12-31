@@ -9728,6 +9728,35 @@ void main() {
       await _close(tester, chat);
     });
 
+    testWidgets('an exit ends the wait, but not one read again from the log '
+        'before the answer', (tester) async {
+      final (chat, wire) = await able(tester);
+      _queue(chat, wire, 'waits');
+      await _settle(tester);
+      await up(tester);
+      // A log read again from further back holds an earlier exit.
+      wire.relay('attached', {'send_now': true, 'take_back': true});
+      wire.logged('exited', {'code': 0});
+      wire.logged('started');
+      answer(wire, asked(wire).single, true);
+      wire.relay('live');
+      await _settle(tester);
+      expect(box(tester).text, 'waits');
+
+      _turn(wire);
+      await _settle(tester);
+      await tester.enterText(find.byType(EditableText), '');
+      _queue(chat, wire, 'never answered');
+      await _settle(tester);
+      await up(tester);
+      expect(chat.takingBack, isTrue);
+      wire.logged('exited', {'code': 1});
+      await _settle(tester);
+      expect(chat.takingBack, isFalse);
+      expect(find.text('Taking back…'), findsNothing);
+      await _close(tester, chat);
+    });
+
     testWidgets('its pictures and files come back attached, numbered beside '
         'those already there', (tester) async {
       final (chat, wire) = await able(tester);

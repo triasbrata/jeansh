@@ -2045,7 +2045,6 @@ class AgentChat extends ChangeNotifier {
         _sleep = null;
         _working = false;
         _stopAsk = null;
-        _asked = null;
       case 'interrupted':
         _endTurn();
         _working = false;
@@ -2087,7 +2086,9 @@ class AgentChat extends ChangeNotifier {
         _entries.add(_relayRow(kind, ev)!);
       case 'exited':
         _dead = true;
-        _asked = null;
+        // Nobody answers it now. One read again from the log is older than
+        // the answer that may follow it.
+        if (!_replaying) _asked = null;
         _endTurn();
         for (final id in _queued.keys.toList()) {
           _release(id, lost: 'The agent stopped before it read this.');
