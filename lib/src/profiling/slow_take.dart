@@ -11,7 +11,7 @@ class SlowTake {
     this.window = const Duration(seconds: 60),
     this.rest = const Duration(seconds: 3),
     this.apart = const Duration(minutes: 5),
-    this.missedFrames = 20,
+    this.heavyFrames = 20,
     this.now = DateTime.now,
   });
 
@@ -24,11 +24,11 @@ class SlowTake {
   final Duration window;
   final Duration rest, apart;
 
-  /// This many missed frames within [window] count as slow.
-  final int missedFrames;
+  /// This many heavy frames within [window] count as slow.
+  final int heavyFrames;
 
   DateTime? _slow, _busy, _taken;
-  final _missed = <DateTime>[];
+  final _heavy = <DateTime>[];
   Timer? _waiting;
   bool _taking = false;
 
@@ -45,18 +45,19 @@ class SlowTake {
     _busy = now();
   }
 
-  /// Every frame the app drew: it is not rest. [missed] is one that took more
-  /// than the screen gives a frame, [slow] one with a line of its own.
-  void frame({bool missed = false, bool slow = false}) {
+  /// Every frame the app drew. [heavy] took more than two of the screen's
+  /// frame times, [slow] has a line of its own: either is the app at work. Any
+  /// other, such as a blinking caret's, is rest.
+  void frame({bool heavy = false, bool slow = false}) {
+    if (!heavy && !slow) return;
     input();
     if (_taking) return;
     if (slow) return sawSlow();
-    if (!missed) return;
     final at = now();
-    _missed
+    _heavy
       ..add(at)
       ..removeWhere((t) => at.difference(t) > window);
-    if (_missed.length >= missedFrames) sawSlow();
+    if (_heavy.length >= heavyFrames) sawSlow();
   }
 
   /// Asked for by hand: at once, whatever the rules say.
@@ -95,7 +96,7 @@ class SlowTake {
 
   void _drop() {
     _slow = null;
-    _missed.clear();
+    _heavy.clear();
     _waiting?.cancel();
     _waiting = null;
   }

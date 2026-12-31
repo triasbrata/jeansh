@@ -137,8 +137,8 @@ Pprof? perfettoToPprof(
         5,
         (ProtoWriter()
               ..number(1, frame)
-              ..number(2, str(names[name] ?? '?'))
-              ..number(4, str(path))
+              ..number(2, str(_shortName(names[name] ?? '?')))
+              ..number(4, str(shortPath(path)))
               ..number(5, line == null ? 0 : int.parse(line[1]!)))
             .take(),
       );
@@ -154,6 +154,36 @@ Pprof? perfettoToPprof(
   }
   return Pprof(out.take(), samples: total, fromMicros: from);
 }
+
+/// A source's path without where it sits on this machine, which names its
+/// user: a file's starts at its package, at `lib/` for the app's own, and
+/// outside any `lib` is its name alone. `package:` and `dart:` ones say
+/// nothing of the machine.
+String shortPath(String path) {
+  if (!path.startsWith('file:') && !path.startsWith('/')) return path;
+  final parts = [
+    for (final part in path.split('/'))
+      if (part.isNotEmpty && part != 'file:') part,
+  ];
+  final lib = parts.lastIndexOf('lib');
+  if (lib < 1) return parts.isEmpty ? '' : parts.last;
+  final rest = parts.sublist(lib).join('/');
+  final package = parts[lib - 1];
+  final under = lib < 2 ? '' : parts[lib - 2];
+  if (under == 'packages') return 'flutter/packages/$package/$rest';
+  if (under == 'third_party' ||
+      under == 'pkg' ||
+      parts.contains('.pub-cache')) {
+    return '$package/$rest';
+  }
+  return rest;
+}
+
+/// A native frame is named for its library's whole path: the file alone.
+String _shortName(String name) =>
+    name.startsWith('[Native] ') && name.contains('/')
+    ? '[Native] ${name.substring(name.lastIndexOf('/') + 1)}'
+    : name;
 
 /// The fields of one protobuf message: an int for a varint, the bytes for a
 /// length-delimited one; fixed-width fields are passed over.

@@ -131,10 +131,14 @@ app: this is why no released build is a profile build.
 
 - **By hand:** ⌘⌥S, or "Save the last minute" under the performance overlay.
   The app stops for about half a second and then says whether it was saved.
-- **By itself:** after a frame over 50 ms, or 20 missed frames within a minute,
-  once nothing was typed, clicked or drawn for 3 seconds. At most once in 5
-  minutes. If you do not leave it alone soon enough, the slow moment drops out
-  of the VM's minute and nothing is taken.
+  With no Pyroscope running it says so and does not stop.
+- **By itself:** after a frame over 50 ms, or 20 frames within a minute that
+  each took more than two of the screen's frame times, once nothing was typed
+  or clicked and no such frame was drawn for 3 seconds. A blinking caret or a
+  terminal that prints does not put it off, so it may stop such a picture for
+  the half second. At most once in 5 minutes. If the app is not left at rest
+  soon enough, the slow moment drops out of the VM's minute and nothing is
+  taken.
 
 The overlay's log gets a `profile` line for each, and the frames that met the
 stop are in neither its counts nor its `slow` lines.
@@ -143,7 +147,8 @@ stop are in neither its counts nor its `slow` lines.
 
 Service `wren`, profile type `process_cpu`, with the labels `version`, `screen`
 (the kind of screen, as in the log) and `asked` (`hand` or `slow`). No host,
-file or session name is a label. Each save is one profile, placed where its
+file or session name is a label, and source paths start at their package or at
+`lib/`, without your home folder. Each save is one profile, placed where its
 minute began.
 
 It holds what ran on the UI isolate: the app's and Flutter's Dart functions,

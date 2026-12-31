@@ -4,6 +4,9 @@
 /// answers null in a build with nowhere to push.
 library;
 
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
@@ -74,6 +77,7 @@ class Profiling {
 
   // The frames the last take's stall touched.
   int? _from, _until;
+  Timer? _ending;
 
   /// The number of the frame in the making, or of the last one made.
   final int Function() _frame;
@@ -82,17 +86,23 @@ class Profiling {
       SchedulerBinding.instance.platformDispatcher.frameData.frameNumber;
 
   /// Whether a frame met the stall of taking a profile. By its number: the one
-  /// in the making when the VM was asked, to the first after it answered.
+  /// in the making when the VM was asked, to the first after it answered, if
+  /// that is drawn within a second.
   bool stalled(int frame) {
     final from = _from, until = _until;
     return from != null && frame >= from && (until == null || frame <= until);
   }
 
   /// The key and the overlay's button.
-  Future<void> saveLastMinute() => _policy.byHand();
+  Future<void> saveLastMinute() {
+    if (!_policy.taking) return _policy.byHand();
+    _taken(const Take(error: 'a save is already running'), Asked.hand);
+    return Future.value();
+  }
 
   Future<void> _take(Asked asked) async {
     final screen = _monitor.app().screen.name;
+    _ending?.cancel();
     _from = _frame();
     _until = null;
     final take = await _takeProfile(
@@ -100,9 +110,18 @@ class Profiling {
       version: buildVersion,
       screen: screen,
       asked: asked,
-      fetched: () => _until = _frame() + 1,
+      fetched: () {
+        final until = _until = _frame() + 1;
+        // Frames are numbered as they are drawn: at rest the next one may be
+        // minutes away, and is the app's own.
+        _ending = Timer(
+          const Duration(seconds: 1),
+          () => _until = math.min(until, _frame()),
+        );
+      },
     );
-    _until ??= _frame() + 1;
+    // Never fetched: nothing stalled the app.
+    if (_until == null) _from = null;
     _monitor.note('profile', {
       'screen': screen,
       'asked': asked.name,
@@ -122,6 +141,7 @@ class Profiling {
   void dispose() {
     GestureBinding.instance.pointerRouter.removeGlobalRoute(_pointer);
     HardwareKeyboard.instance.removeHandler(_key);
+    _ending?.cancel();
     _monitor
       ..leftOut = null
       ..counted = null;

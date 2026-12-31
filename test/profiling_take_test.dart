@@ -1,5 +1,6 @@
 // The last minute's profile (#1307): only 127.0.0.1, off unless built for it,
 // and what arrives is a pprof with nothing but three labels.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -25,10 +26,13 @@ Uint8List _trace({int times = 3, int startNanos = 5000000000}) {
   );
   final interned = _msg((w) {
     w
-      ..bytes(5, named(1, 'main'))
+      ..bytes(
+        5,
+        named(1, '[Native] /Users/x/Apps/Wren.app/Contents/MacOS/Jeansh+0x1f'),
+      )
       ..bytes(5, named(2, 'Widget.build'))
       ..bytes(5, named(3, 'Box.paint'))
-      ..bytes(17, named(1, 'package:app/box.dart:12:3'))
+      ..bytes(17, named(1, 'file:///Users/x/dev/app/lib/src/box.dart:12:3'))
       ..bytes(
         19,
         _msg(
@@ -168,11 +172,12 @@ void main() {
     // The first sample was one second before "now".
     expect(profile.fromMicros, 1700000000000000 - 1000000);
     expect(_stacks(profile.bytes), {
-      'Box.paint<Widget.build<main': [3, 12000000],
+      'Box.paint<Widget.build<[Native] Jeansh+0x1f': [3, 12000000],
     });
     final text = utf8.decode(profile.bytes, allowMalformed: true);
-    expect(text, contains('package:app/box.dart'));
+    expect(text, contains('lib/src/box.dart'));
     expect(text, isNot(contains('box.dart:12')));
+    expect(text, isNot(contains('Users')));
 
     expect(
       perfettoToPprof(
@@ -182,6 +187,135 @@ void main() {
         wallNowMicros: 0,
       ),
       isNull,
+    );
+  });
+
+  test('a source path starts at its package, not at the home folder', () {
+    const home = 'file:///Users/x';
+    for (final (path, short) in [
+      (
+        '$home/fvm/versions/3.47.2/packages/flutter/lib/src/a.dart',
+        'flutter/packages/flutter/lib/src/a.dart',
+      ),
+      (
+        '$home/.pub-cache/hosted/pub.dev/xterm-4.0.0/lib/b.dart',
+        'xterm-4.0.0/lib/b.dart',
+      ),
+      ('$home/dev/app/third_party/xterm2/lib/c.dart', 'xterm2/lib/c.dart'),
+      (
+        '$home/fvm/bin/cache/pkg/sky_engine/lib/ui/d.dart',
+        'sky_engine/lib/ui/d.dart',
+      ),
+      ('$home/dev/app/lib/src/e.dart', 'lib/src/e.dart'),
+      ('$home/scratch/f.dart', 'f.dart'),
+      ('/Users/x/Apps/Wren.app/Contents/MacOS/Jeansh', 'Jeansh'),
+      ('package:flutter/a.dart', 'package:flutter/a.dart'),
+      (
+        'org-dartlang-sdk:///flutter/lib/ui/key.dart',
+        'org-dartlang-sdk:///flutter/lib/ui/key.dart',
+      ),
+      ('', ''),
+    ]) {
+      expect(shortPath(path), short, reason: path);
+    }
+  });
+
+  test('no Pyroscope, and the VM is not asked', () async {
+    final gone = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final port = gone.port;
+    await gone.close();
+    var asked = 0, fetched = 0;
+    final take = await takeProfile(
+      target: Uri.parse('http://127.0.0.1:$port'),
+      version: '1',
+      screen: 'home',
+      asked: Asked.hand,
+      fetched: () => fetched++,
+      vm: () async {
+        asked++;
+        return null;
+      },
+    );
+    expect(take.error, 'Pyroscope is not running');
+    expect((asked, fetched), (0, 0));
+  });
+
+  test(
+    'a take asks a VM, then pushes, and dates the minute at the asking',
+    () async {
+      final vm = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => vm.close(force: true));
+      var samplesAskedAt = 0;
+      vm.listen((request) async {
+        final ws = await WebSocketTransformer.upgrade(request);
+        ws.listen((data) async {
+          final call = jsonDecode(data as String) as Map;
+          final time = call['method'] == 'getVMTimelineMicros';
+          if (!time) {
+            samplesAskedAt = DateTime.now().microsecondsSinceEpoch;
+            await Future<void>.delayed(const Duration(milliseconds: 300));
+          }
+          ws.add(
+            jsonEncode({
+              'id': call['id'],
+              'result': time
+                  ? {'timestamp': 6000000}
+                  : {'samples': base64Encode(_trace()), 'samplePeriod': 4000},
+            }),
+          );
+        });
+      });
+      final pyroscope = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => pyroscope.close(force: true));
+      final pushed = <Uri>[];
+      pyroscope.listen((request) async {
+        await request.drain<void>();
+        pushed.add(request.uri);
+        await request.response.close();
+      });
+      var fetched = 0;
+      final take = await takeProfile(
+        target: Uri.parse('http://127.0.0.1:${pyroscope.port}'),
+        version: '1',
+        screen: 'home',
+        asked: Asked.hand,
+        fetched: () => fetched++,
+        vm: () async => Uri.parse('http://127.0.0.1:${vm.port}/token=/'),
+      );
+      expect((take.error, take.samples, fetched), (null, 3, 1));
+      // The window ends when the VM's clock was read, not after the samples.
+      final until = int.parse(pushed.single.queryParameters['until']!);
+      expect(until, lessThanOrEqualTo(samplesAskedAt ~/ 1000000));
+      final reply = await fetchSamples(
+        Uri.parse('http://127.0.0.1:${vm.port}/token=/'),
+        'isolates/1',
+        1,
+      );
+      expect(reply['wallMicros'], lessThanOrEqualTo(samplesAskedAt));
+    },
+  );
+
+  test('a Pyroscope that never ends its answer is given up on', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((request) async {
+      await request.drain<void>();
+      request.response
+        ..contentLength = 10
+        ..write('half');
+      await request.response.flush();
+    });
+    await expectLater(
+      pushSamples(
+        Uri.parse('http://127.0.0.1:${server.port}'),
+        _reply(_trace()),
+        {},
+        wait: const Duration(milliseconds: 500),
+      ).timeout(
+        const Duration(seconds: 5),
+        onTimeout: () => const Take(error: 'still waiting'),
+      ),
+      throwsA(isA<TimeoutException>()),
     );
   });
 

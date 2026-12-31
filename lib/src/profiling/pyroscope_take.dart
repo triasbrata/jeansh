@@ -59,9 +59,14 @@ Future<Take> takeProfile({
   required Asked asked,
   Duration window = const Duration(seconds: 60),
   VoidCallback? fetched,
+  @visibleForTesting Future<Uri?> Function() vm = _serviceUri,
 }) async {
   try {
-    final service = (await Service.getInfo()).serverUri;
+    // Asking the VM stops the app: not for a Pyroscope that is not there.
+    if (!await _listening(target)) {
+      return const Take(error: 'Pyroscope is not running');
+    }
+    final service = await vm();
     final isolate = Service.getIsolateId(Isolate.current);
     if (service == null || isolate == null) {
       return const Take(error: 'no VM service in this build');
@@ -81,6 +86,22 @@ Future<Take> takeProfile({
   } catch (e) {
     // The service's address holds its token: the error's type alone.
     return Take(error: '${e.runtimeType}');
+  }
+}
+
+Future<Uri?> _serviceUri() async => (await Service.getInfo()).serverUri;
+
+Future<bool> _listening(Uri target) async {
+  try {
+    final socket = await Socket.connect(
+      target.host,
+      target.port,
+      timeout: const Duration(seconds: 2),
+    );
+    socket.destroy();
+    return true;
+  } on SocketException {
+    return false;
   }
 }
 
@@ -132,12 +153,13 @@ Future<Map<String, Object?>> fetchSamples(
     }
 
     final now = (await call('getVMTimelineMicros'))['timestamp']! as int;
+    // The same moment on the wall: reading the samples takes a while.
+    final wall = DateTime.now().microsecondsSinceEpoch;
     final reply = await call('getPerfettoCpuSamples', {
       'isolateId': isolate,
       'timeOriginMicros': now - micros,
       'timeExtentMicros': micros,
     });
-    final wall = DateTime.now().microsecondsSinceEpoch;
     return {...reply, 'vmMicros': now, 'wallMicros': wall};
   } finally {
     await ws.close();
@@ -150,8 +172,9 @@ Future<Map<String, Object?>> fetchSamples(
 Future<Take> pushSamples(
   Uri target,
   Map<String, Object?> reply,
-  Map<String, String> labels,
-) async {
+  Map<String, String> labels, {
+  Duration wait = const Duration(seconds: 10),
+}) async {
   final profile = perfettoToPprof(
     base64Decode(reply['samples']! as String),
     periodMicros: reply['samplePeriod']! as int,
@@ -172,7 +195,9 @@ Future<Take> pushSamples(
       'spyName': 'dartspy',
     },
   );
-  final http = HttpClient()..findProxy = (_) => 'DIRECT';
+  final http = HttpClient()
+    ..findProxy = ((_) => 'DIRECT')
+    ..connectionTimeout = wait;
   try {
     // No `format` in the query: with format=pprof the server reads the whole
     // body as the profile and never looks for the part.
@@ -193,8 +218,8 @@ Future<Take> pushSamples(
     );
     request.add(profile.bytes);
     request.add(utf8.encode('\r\n--$bound--\r\n'));
-    final response = await request.close().timeout(const Duration(seconds: 10));
-    await response.drain<void>();
+    final response = await request.close().timeout(wait);
+    await response.drain<void>().timeout(wait);
     return Take(
       samples: profile.samples,
       error: response.statusCode == 200

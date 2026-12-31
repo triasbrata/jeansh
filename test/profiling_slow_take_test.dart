@@ -56,20 +56,29 @@ void main() {
   });
 
   testWidgets('one slow frame is enough', (tester) async {
-    make(tester).frame(missed: true, slow: true);
+    make(tester).frame(heavy: true, slow: true);
     await seconds(tester, 4);
     expect(takes, 1);
   });
 
-  testWidgets('input or a frame makes it wait', (tester) async {
+  testWidgets('input or a heavy frame makes it wait', (tester) async {
     make(tester).sawSlow();
     await seconds(tester, 20, busy: true);
-    for (var i = 0; i < 20; i++) {
-      policy.frame();
+    for (var i = 0; i < 10; i++) {
+      policy.frame(heavy: true);
       await seconds(tester, 1);
     }
     expect(takes, 0);
     await seconds(tester, 4);
+    expect(takes, 1);
+  });
+
+  testWidgets('light frames, a caret say, are rest', (tester) async {
+    make(tester).sawSlow();
+    for (var i = 0; i < 8; i++) {
+      policy.frame();
+      await seconds(tester, 1);
+    }
     expect(takes, 1);
   });
 
@@ -95,27 +104,27 @@ void main() {
     expect(takes, 2);
   });
 
-  testWidgets('twenty missed frames in a minute are slow', (tester) async {
+  testWidgets('twenty heavy frames in a minute are slow', (tester) async {
     make(tester);
     for (var i = 0; i < 19; i++) {
-      policy.frame(missed: true);
+      policy.frame(heavy: true);
     }
     await seconds(tester, 10);
     expect(takes, 0);
-    policy.frame(missed: true);
+    policy.frame(heavy: true);
     await seconds(tester, 4);
     expect(takes, 1);
   });
 
-  testWidgets('missed frames of more than a minute ago do not count', (
+  testWidgets('heavy frames of more than a minute ago do not count', (
     tester,
   ) async {
     make(tester);
     for (var i = 0; i < 19; i++) {
-      policy.frame(missed: true);
+      policy.frame(heavy: true);
     }
     await seconds(tester, 61);
-    policy.frame(missed: true);
+    policy.frame(heavy: true);
     await seconds(tester, 10);
     expect(takes, 0);
   });
@@ -129,7 +138,7 @@ void main() {
     unawaited(policy.byHand());
     expect(takes, 1, reason: 'one at a time');
     for (var i = 0; i < 40; i++) {
-      policy.frame(missed: true);
+      policy.frame(heavy: true);
     }
     policy.sawSlow();
     holding!.complete();

@@ -13,7 +13,9 @@ import 'package:sshbox/src/perf/perf.dart';
 import 'package:sshbox/src/perf/perf_log.dart';
 import 'package:sshbox/src/perf/perf_monitor.dart';
 import 'package:sshbox/src/profiling/profiling.dart';
+import 'package:sshbox/src/ui/agent/agent_composer.dart';
 import 'package:sshbox/src/ui/perf_overlay.dart';
+import 'package:sshbox/src/ui/tui.dart';
 
 final _target = Uri.parse('http://127.0.0.1:4040');
 
@@ -22,6 +24,9 @@ class _Takes {
   final asked = <(Asked, String)>[];
   Completer<void>? hold;
   Take answer = const Take(samples: 7);
+
+  /// Off for a take that never got as far as the VM.
+  bool fetches = true;
 
   TakeProfile get take =>
       ({
@@ -33,7 +38,7 @@ class _Takes {
       }) async {
         this.asked.add((asked, screen));
         await hold?.future;
-        fetched?.call();
+        if (fetches) fetched?.call();
         return answer;
       };
 }
@@ -120,10 +125,20 @@ void main() {
     expect(find.text('Saved the last minute'), findsOneWidget);
     await tester.pump(const Duration(seconds: 8));
 
+    takes.hold = Completer<void>();
+    await _saveKey(tester);
+    await _saveKey(tester);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Not saved: a save is already running'), findsOneWidget);
+    expect(takes.asked, hasLength(2));
+    takes.hold!.complete();
+    takes.hold = null;
+    await tester.pump(const Duration(seconds: 8));
+
     takes.answer = const Take(error: 'SocketException');
     await _saveKey(tester);
     await tester.pump(const Duration(milliseconds: 500));
-    expect(takes.asked, hasLength(2));
+    expect(takes.asked, hasLength(3));
     expect(find.text('Not saved: SocketException'), findsOneWidget);
     await _end(tester);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
@@ -197,6 +212,144 @@ void main() {
     expect(saved['samples'], 7);
     expect(saved['ok'], isTrue);
     // The last slow frame waits for rest: its timer goes with the app.
+    profiling.dispose();
+    monitor.dispose();
+  });
+
+  testWidgets('a focused message box, its caret blinking, is rest', (
+    tester,
+  ) async {
+    final takes = _Takes();
+    final monitor = PerfMonitor(
+      app: () => const PerfApp(screen: PerfKind.agent),
+      log: _Lines(),
+      refreshRate: () => 60,
+    );
+    final profiling = Profiling(
+      monitor,
+      _target,
+      (_, _) {},
+      take: takes.take,
+      now: tester.binding.clock.now,
+    );
+    final focus = FocusNode();
+    addTearDown(focus.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: jeanshTheme(termulPaletteOf(null, Brightness.dark)),
+        home: Scaffold(
+          body: AgentComposer.text(
+            focus: focus,
+            field: TuiInput(focusNode: focus, framed: false, prompt: ''),
+            end: const [],
+          ),
+        ),
+      ),
+    );
+    focus.requestFocus();
+    await tester.pump();
+    // Every frame drawn from here, as the engine would report it.
+    var drawn = 0;
+    tester.binding.addPersistentFrameCallback((_) {
+      if (focus.hasFocus) monitor.addTimings([_frame(1000 + drawn++, 5)]);
+    });
+    monitor.addTimings([_frame(999, 80)]);
+    for (var i = 0; i < 60; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(drawn, greaterThan(6), reason: 'the caret drew');
+    expect(takes.asked, [(Asked.slow, 'agent')]);
+    profiling.dispose();
+    monitor.dispose();
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a frame long after a save is the app\'s own', (tester) async {
+    final log = _Lines();
+    var number = 10;
+    final monitor = PerfMonitor(
+      app: () => const PerfApp(),
+      log: log,
+      refreshRate: () => 60,
+    );
+    final profiling = Profiling(
+      monitor,
+      _target,
+      (_, _) {},
+      take: _Takes().take,
+      now: tester.binding.clock.now,
+      frameNumber: () => number,
+    );
+    // Saved with nothing drawing, and nothing drawn after it.
+    await profiling.saveLastMinute();
+    await tester.pump(const Duration(seconds: 2));
+    number = 11;
+    monitor.addTimings([_frame(11, 80)]);
+    expect(
+      [
+        for (final line in log.lines.where((l) => l['event'] == 'slow'))
+          line['total_ms'],
+      ],
+      [80],
+    );
+    profiling.dispose();
+    monitor.dispose();
+  });
+
+  testWidgets('a save that never reached the VM leaves no frame out', (
+    tester,
+  ) async {
+    final log = _Lines();
+    final monitor = PerfMonitor(
+      app: () => const PerfApp(),
+      log: log,
+      refreshRate: () => 60,
+    );
+    final profiling = Profiling(
+      monitor,
+      _target,
+      (_, _) {},
+      take: (_Takes()..fetches = false).take,
+      now: tester.binding.clock.now,
+      frameNumber: () => 10,
+    );
+    await profiling.saveLastMinute();
+    monitor.addTimings([_frame(10, 80)]);
+    expect(log.lines.where((l) => l['event'] == 'slow'), hasLength(1));
+    profiling.dispose();
+    monitor.dispose();
+  });
+
+  testWidgets('at 120 Hz a frame over one frame time is not heavy', (
+    tester,
+  ) async {
+    final takes = _Takes();
+    final monitor = PerfMonitor(
+      app: () => const PerfApp(),
+      log: _Lines(),
+      refreshRate: () => 120,
+    );
+    final profiling = Profiling(
+      monitor,
+      _target,
+      (_, _) {},
+      take: takes.take,
+      now: tester.binding.clock.now,
+      frameNumber: () => 1,
+    );
+    Future<void> frames(int ms) async {
+      for (var i = 0; i < 25; i++) {
+        monitor.addTimings([_frame(100 + i, ms)]);
+      }
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(seconds: 1));
+      }
+    }
+
+    await frames(10);
+    expect(takes.asked, isEmpty);
+    await frames(20);
+    expect(takes.asked, [(Asked.slow, 'home')]);
     profiling.dispose();
     monitor.dispose();
   });

@@ -219,8 +219,9 @@ class PerfMonitor extends ValueNotifier<PerfSnapshot?> {
   /// taking a profile (#1307): it is neither counted nor logged.
   bool Function(int frame)? leftOut;
 
-  /// Told of each frame counted.
-  void Function({required bool missed, required bool slow})? counted;
+  /// Told of each frame counted: [heavy] took over two of the screen's frame
+  /// times to build or raster.
+  void Function({required bool heavy, required bool slow})? counted;
 
   /// A line of the log that is not a reading's: numbers and fixed words only.
   void note(String event, Map<String, Object?> fields) => _line(event, fields);
@@ -311,7 +312,10 @@ class PerfMonitor extends ValueNotifier<PerfSnapshot?> {
         raster: raster,
         missed: missed,
       ));
-      counted?.call(missed: missed, slow: total > slow);
+      counted?.call(
+        heavy: build > 2 * budget || raster > 2 * budget,
+        slow: total > slow,
+      );
       if (total > slow) {
         _line('slow', {
           'screen': app().screen.name,
