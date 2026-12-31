@@ -560,11 +560,11 @@ void main() {
         }, timeout: _slow);
       }
 
-      // macOS's sshd does this: asked for its keyboard questions after a
-      // wrong password, it says nothing until its own two minutes are up.
-      test('a password turned down and then silence is a refusal', () async {
+      // macOS's sshd does this: after a wrong password it says nothing more
+      // and drops the connection once its own time for a sign-in is up.
+      test('a password turned down and then dropped is a refusal', () async {
         final sshd = await _Sshd.start(
-          extra: 'Ciphers aes128-gcm@openssh.com\n',
+          extra: 'Ciphers aes128-gcm@openssh.com\nLoginGraceTime 10\n',
         );
         final hold = await _Hold.start(sshd.port);
         final secrets = await _secrets();
@@ -574,7 +574,6 @@ void main() {
         await expectLater(
           _connect(
             Dartssh2Transport(
-              signInLimit: _limit,
               confirmHostKey: (_) async {
                 // Its refusal is let through, and nothing after it.
                 hold.atSignIn = true;

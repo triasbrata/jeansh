@@ -394,9 +394,10 @@ class _Dartssh2Session
   /// then never reached it, see [UnreachedException].
   bool _dialling = false;
 
-  /// Set from a server turning the password down until it asks for anything
-  /// more. Some never do: macOS's sshd, asked for its keyboard questions
-  /// after a wrong password, says nothing until its own two minutes are up.
+  /// Set from a server turning the password down until it asks for something
+  /// that was not just turned down. macOS's sshd never does: given the same
+  /// password over keyboard-interactive, it says nothing until its own two
+  /// minutes are up and then drops the connection, which is the refusal.
   bool _turnedDown = false;
 
   /// Set when a server ran out of [_signInLimit]: the same, as nothing secret
@@ -598,9 +599,19 @@ class _Dartssh2Session
           : _onPrompt == null
           ? null
           : (_) async => null;
+      /// It asks for something new, so what it turned down is not the end.
+      void more() {
+        if (!spare) _turnedDown = false;
+      }
       final answerer = prompts == null || isTailscale
           ? null
-          : KeyboardInteractiveAnswerer(savedPassword: password, ask: prompts);
+          : KeyboardInteractiveAnswerer(
+              savedPassword: password,
+              ask: (request) {
+                more();
+                return prompts(request);
+              },
+            );
       // A server that takes the connection and then says nothing, or stops
       // part way, is given up on: dartssh2 would wait for it for ever. Its own
       // `handshakeTimeout` would count the host key question too.
@@ -609,17 +620,13 @@ class _Dartssh2Session
       var asked = false;
       // The password is with the server, and its answer not in.
       var unanswered = false;
-      void giveUp() {
-        client.close().ignore();
-        // Through a jump host a close only says goodbye and waits for one.
-        answered.socket.destroy();
-      }
-
       void count() {
         if (asked) return;
         limit = Timer(_signInLimit, () {
           if (!spare) _silent = true;
-          giveUp();
+          client.close().ignore();
+          // Through a jump host a close only says goodbye and waits for one.
+          answered.socket.destroy();
         });
       }
 
@@ -627,12 +634,6 @@ class _Dartssh2Session
       void reached() {
         asked = true;
         limit?.cancel();
-      }
-
-      /// It asks for something more, so what it turned down is not the end.
-      void more() {
-        reached();
-        if (!spare) _turnedDown = false;
       }
 
       count();
@@ -670,7 +671,10 @@ class _Dartssh2Session
                 // A question of the server's own: a person may be typing a
                 // one-time code. The password or the key came before it, as
                 // dartssh2 orders things today.
-                more();
+                reached();
+                // A round with nothing to answer is the server saying
+                // something, such as that it sent a push.
+                if (request.prompts.isEmpty) more();
                 try {
                   return await answerer.answerOrCancel(request);
                 } on SignInCancelled {
@@ -716,14 +720,11 @@ class _Dartssh2Session
             count();
           }
         },
-        // dartssh2 says only here that the server turned something down. What
-        // it asks for next comes at once: one that goes quiet instead has
-        // refused the password, and is not waited out.
+        // dartssh2 says only here that the server turned something down.
         printDebug: (line) {
           if (line == 'SSHClient._handleUserauthFailure' && unanswered) {
             unanswered = false;
             if (!spare) _turnedDown = true;
-            limit = Timer(_signInLimit, giveUp);
           } else if (line?.startsWith('Authentication partially') ?? false) {
             // Taken, not refused: a second factor may take a person's time.
             more();

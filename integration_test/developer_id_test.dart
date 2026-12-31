@@ -320,14 +320,19 @@ Future<void> _body(WidgetTester tester) async {
           KeystoreSecretStore.forPlatform(group: '', macOS: true).has(key);
 
       // Waits for [done], trusting the host's key where it is asked about.
-      Future<void> past(bool Function() done, String what) async {
+      Future<void> past(
+        bool Function() done,
+        String what, {
+        Duration timeout = const Duration(seconds: 40),
+      }) async {
         await _until(
           tester,
           () => trust.evaluate().isNotEmpty || done(),
           'the host key prompt, or $what',
+          timeout: timeout,
         );
         if (trust.evaluate().isNotEmpty) await tester.tap(trust.first);
-        await _until(tester, done, what);
+        await _until(tester, done, what, timeout: timeout);
       }
 
       // Cancel on the question: nothing is written where the keychain had
@@ -378,6 +383,9 @@ Future<void> _body(WidgetTester tester) async {
                     .evaluate()
                     .isNotEmpty,
             'the question again, after a refused password',
+            // macOS's sshd takes its whole LoginGraceTime, two minutes, to
+            // drop a sign-in with a wrong password.
+            timeout: const Duration(minutes: 3),
           );
           await tester.pump(const Duration(milliseconds: 600));
           await cancel([key]);
