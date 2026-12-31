@@ -59,6 +59,7 @@ import 'package:sshbox/src/ui/title_bar.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/agent_tab.dart';
 import 'package:sshbox/src/ui/v2/right_panel.dart';
+import 'package:sshbox/src/ui/v2/terminal_bars.dart';
 import 'package:sshbox/src/ui/v2/files_body.dart';
 import 'package:sshbox/src/ui/v2/files_mode.dart';
 import 'package:sshbox/src/ui/v2/home_mode.dart';
@@ -4848,9 +4849,17 @@ void main() {
         host.program = 'vim$i';
       }
       sessions.select(ids.first);
-      await _settle(tester);
-      expect(find.textContaining('/srv/tab0'), findsWidgets);
-      expect(find.textContaining('vim0'), findsWidgets);
+      // No time passes, so no round does: the showing alone asks.
+      for (var i = 0; i < 5; i++) {
+        await tester.pump();
+      }
+      Finder said(Type where, String text) => find.descendant(
+        of: find.byType(where),
+        matching: find.textContaining(text),
+      );
+      expect(said(TerminalHeader, 'vim0'), findsOneWidget);
+      expect(said(TerminalHeader, '/srv/tab0'), findsOneWidget);
+      expect(said(SidebarRow, '/srv/tab0'), findsOneWidget);
 
       // One round answers each tab with its own pane.
       hosts[0].folder = '/srv/again';
