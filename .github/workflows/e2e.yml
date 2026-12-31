@@ -1464,12 +1464,12 @@ jobs:
 
   # macOS: the Cocoa embedder in the runner's own login session -- a window
   # nobody looks at, which is as headless as a Mac gets. Report-only, as the
-  # Linux job is, and on every release: tag.yml waits on it, but at about ten
-  # minutes it is done well inside the emulator's half hour.
+  # Linux job is, and on every release: tag.yml waits on it.
   desktop-macos:
     if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'macos-desktop' }}
     runs-on: macos-latest
-    timeout-minutes: 40
+    # The drive's 45 and about 10 for the rest (#1376).
+    timeout-minutes: 60
     continue-on-error: true
     steps:
       - uses: actions/checkout@v7
@@ -1494,7 +1494,7 @@ jobs:
       # The same feed as Linux, so the updater and the Jeansh menu's Check for
       # Updates… have a newer release to find.
       - name: Drive the desktop build
-        timeout-minutes: 30
+        timeout-minutes: 45
         env:
           # The several-windows phases are the job below.
           E2E_NO_MW: "1"
