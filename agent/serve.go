@@ -2357,7 +2357,10 @@ func withoutResultPictures(line []byte) ([]byte, bool) {
 		return nil, false
 	}
 	var m map[string]any
-	if json.Unmarshal(line, &m) != nil {
+	// Numbers as they were written: a float would round one above 2^53.
+	dec := json.NewDecoder(bytes.NewReader(line))
+	dec.UseNumber()
+	if dec.Decode(&m) != nil {
 		return nil, false
 	}
 	msg, _ := m["message"].(map[string]any)

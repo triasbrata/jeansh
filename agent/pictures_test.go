@@ -76,6 +76,9 @@ func TestThePicturesFolderStaysWithinItsCap(t *testing.T) {
 // carry its name, never its bytes, nor Claude Code's second copy of them.
 func TestAToolsPictureIsNamedNotSent(t *testing.T) {
 	r := newRig(t)
+	// This test also saves pictures itself: in a home folder of its own.
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 	data := base64.StdEncoding.EncodeToString([]byte("a picture"))
 	line := `{"type":"user","uuid":"u1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"shot"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` + data + `"}}]}]},"tool_use_result":{"type":"image","file":{"base64":"` + data + `"}},"toolUseResult":{"file":{"base64":"` + data + `"}}}`
 	check := func(name, out string) {
@@ -124,6 +127,16 @@ func TestAToolsPictureIsNamedNotSent(t *testing.T) {
 }
 
 // Claude's own line, on its way to the devices and into the relay's log.
+func TestAPictureLineKeepsItsNumbers(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
+	line := `{"type":"user","n":9007199254740993,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAAA"}}]}]}}`
+	lean, ok := withoutResultPictures([]byte(line))
+	if !ok || !strings.Contains(string(lean), `"n":9007199254740993`) {
+		t.Errorf("the number changed: %s", lean)
+	}
+}
+
 func TestALiveToolPictureIsNamedNotSent(t *testing.T) {
 	r := newRig(t)
 	r.start("w", "t")

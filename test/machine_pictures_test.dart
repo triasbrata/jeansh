@@ -6,6 +6,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -45,8 +46,7 @@ Uint8List _png(int width, int height, {int? says}) {
     return c ^ 0xffffffff;
   }
 
-  Uint8List word(int n) =>
-      (ByteData(4)..setUint32(0, n)).buffer.asUint8List();
+  Uint8List word(int n) => (ByteData(4)..setUint32(0, n)).buffer.asUint8List();
   List<int> chunk(String name, List<int> data) {
     final body = [...ascii.encode(name), ...data];
     return [...word(data.length), ...body, ...word(crc(body))];
@@ -67,7 +67,7 @@ Uint8List _png(int width, int height, {int? says}) {
 }
 
 /// A machine's disk: what was asked of it, and what was read.
-class _Disk implements FileBrowser {
+class _Disk implements FileBrowser, StampCapable {
   _Disk([Map<String, Uint8List>? files]) : files = files ?? {};
 
   final Map<String, Uint8List> files;
@@ -78,8 +78,33 @@ class _Disk implements FileBrowser {
   final claimed = <String, int>{};
   bool away = false;
 
+  /// What a read fails with, where the file is there.
+  FileBrowserException? fault;
+
+  /// Reads that do not end before these do.
+  final gates = <String, Completer<void>>{};
+  var reading = 0;
+  var most = 0;
+
+  /// A megabyte at a time, so many of them, under the size claimed.
+  var endless = 0;
+  var sent = 0;
+
+  /// When each file was last changed, where it was.
+  final changed = <String, int>{};
+
   @override
   Future<String> resolveHome() async => '/home/me';
+
+  @override
+  Future<FileStamp?> fileStamp(String path) async {
+    final file = files[path];
+    if (away || file == null) return null;
+    return (
+      modified: DateTime.fromMillisecondsSinceEpoch(changed[path] ?? 0),
+      size: file.length,
+    );
+  }
 
   @override
   Future<RemoteEntryKind?> stat(String path) async {
@@ -107,7 +132,17 @@ class _Disk implements FileBrowser {
     onProgress?.call(1, claimed[path] ?? files[path]!.length);
     await Future<void>.value();
     if (stopped) throw FileBrowserException.cancelled;
+    for (var i = 0; i < endless; i++) {
+      sent += 1 << 20;
+      onProgress?.call(sent, claimed[path] ?? 0);
+      await Future<void>.value();
+      if (stopped) throw FileBrowserException.cancelled;
+    }
+    if (fault != null) throw fault!;
     read.add(path);
+    most = max(most, ++reading);
+    await gates[path]?.future;
+    reading--;
     File(localPath).writeAsBytesSync(files[path]!);
   }
 
@@ -208,6 +243,44 @@ Future<(AgentChat, _Wire)> _chat(
 
 var _hosts = 0;
 
+/// A real PNG with [mb] megabytes behind it, which decoding passes over.
+Uint8List _heavy(int mb) =>
+    Uint8List.fromList([..._png(40, 200), ...Uint8List(mb << 20)]);
+
+/// A GIF of two frames that go round without end.
+Uint8List _gif() {
+  const frame = [
+    0x21, 0xF9, 4, 0, 10, 0, 0, 0, //
+    0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0,
+    2, 2, 0x44, 1, 0,
+  ];
+  return Uint8List.fromList([
+    ...ascii.encode('GIF89a'), 1, 0, 1, 0, 0x80, 0, 0, //
+    0, 0, 0, 255, 255, 255,
+    0x21, 0xFF, 11, ...ascii.encode('NETSCAPE2.0'), 3, 1, 0, 0, 0,
+    ...frame, ...frame, 0x3B,
+  ]);
+}
+
+ScrollController _scroll(WidgetTester tester) => tester
+    .widget<AnchoredScrollView>(find.byKey(const ValueKey('conversation')))
+    .controller!;
+
+/// As [_show], with the wire and no wait on the pictures' cache.
+Future<(AgentChat, _Wire)> _open(
+  WidgetTester tester,
+  _Disk disk,
+  void Function(_Wire wire) conversation,
+) async {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = const Size(1200, 900);
+  addTearDown(tester.view.reset);
+  final (chat, wire) = await _chat(conversation);
+  await tester.pumpWidget(_view(chat, disk));
+  await _arrive(tester);
+  return (chat, wire);
+}
+
 Widget _view(
   AgentChat chat,
   _Disk disk, {
@@ -257,7 +330,7 @@ Future<AgentChat> _show(
 
 /// Lets files be read and pictures decode, which fake time alone does not.
 Future<void> _arrive(WidgetTester tester) async {
-  for (var i = 0; i < 6; i++) {
+  for (var i = 0; i < 16; i++) {
     await tester.pump(const Duration(milliseconds: 100));
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 20)),
@@ -315,7 +388,9 @@ void main() {
     // The app's one cache holds them.
     expect(
       chat.pictureCache.bytes,
-      greaterThanOrEqualTo(disk.files.values.fold<int>(0, (n, b) => n + b.length)),
+      greaterThanOrEqualTo(
+        disk.files.values.fold<int>(0, (n, b) => n + b.length),
+      ),
     );
     await tester.tap(_pictures.at(0));
     await _arrive(tester);
@@ -344,15 +419,7 @@ void main() {
     });
     expect(disk.asked, isEmpty);
     expect(_thumbnails, findsNothing);
-    for (final alt in [
-      'one',
-      'two',
-      'three',
-      'four',
-      'five',
-      'six',
-      'seven',
-    ]) {
+    for (final alt in ['one', 'two', 'three', 'four', 'five', 'six', 'seven']) {
       expect(find.text(alt, findRichText: true), findsOneWidget, reason: alt);
     }
     await _close(tester, chat);
@@ -395,17 +462,212 @@ void main() {
     await _close(tester, chat);
   });
 
-  testWidgets('a path named again is read again, as the file may have changed', (
-    tester,
-  ) async {
+  testWidgets('rows that name one file share its bytes; a row that comes '
+      'after a change shows the newer file', (tester) async {
     final disk = _Disk({'/srv/svc/a.png': _png(40, 30)});
-    final chat = await _show(tester, disk, (wire) {
-      wire.says('before ![a](a.png)');
-      wire.says('after ![a](a.png)');
+    final (chat, wire) = await _open(tester, disk, (wire) {
+      for (var i = 0; i < 5; i++) {
+        wire.says('n$i ![a](a.png)');
+      }
     });
-    expect(disk.read, ['/srv/svc/a.png', '/srv/svc/a.png']);
+    expect(_pictures, findsNWidgets(5));
+    expect(disk.read, ['/srv/svc/a.png']);
+    disk
+      ..files['/srv/svc/a.png'] = _png(60, 30)
+      ..changed['/srv/svc/a.png'] = 5000;
+    wire.says('after ![a](a.png)');
+    await _arrive(tester);
+    expect(disk.read, hasLength(2));
+    expect(tester.getSize(_pictures.last), const Size(60, 30));
     await _close(tester, chat);
   });
+
+  testWidgets('one long reply: only the pictures near the window are read, '
+      'three at a time, and none is held once it is drawn', (tester) async {
+    final names = [for (var i = 0; i < 40; i++) '/srv/svc/$i.png'];
+    final disk = _Disk({for (final name in names) name: _heavy(2)});
+    for (final name in names) {
+      disk.gates[name] = Completer<void>();
+    }
+    final (chat, _) = await _open(tester, disk, (wire) {
+      wire.says([for (var i = 0; i < 40; i++) '![p$i]($i.png)'].join('\n\n'));
+    });
+    expect(disk.most, 3);
+    expect(disk.read, hasLength(3));
+    for (final gate in disk.gates.values) {
+      gate.complete();
+    }
+    for (var i = 0; i < 4; i++) {
+      await _arrive(tester);
+    }
+    expect(disk.most, 3);
+    // Those in sight and just past it, not the forty.
+    expect(disk.read.length, inExclusiveRange(3, 20));
+    final held = [
+      for (final name in names)
+        if (chat.pictureCache.held((
+          host: chat.hostKey,
+          ref: 'file:$name:${disk.files[name]!.length}:0',
+        )))
+          name,
+    ];
+    expect(held, isEmpty);
+    expect(chat.pictureCache.bytes, lessThanOrEqualTo(chat.pictureCache.limit));
+    await _close(tester, chat);
+  });
+
+  testWidgets('a picture scrolled away while it waited its turn is not read', (
+    tester,
+  ) async {
+    final names = [for (var i = 0; i < 8; i++) '/srv/svc/$i.png'];
+    final disk = _Disk({for (final name in names) name: _png(40, 30)});
+    for (final name in names) {
+      disk.gates[name] = Completer<void>();
+    }
+    final (chat, _) = await _open(tester, disk, (wire) {
+      for (var i = 0; i < 60; i++) {
+        wire.says('line $i\n\nand more\n\nand more');
+      }
+      wire.says([for (var i = 0; i < 8; i++) '![p$i]($i.png)'].join(' '));
+    });
+    expect(disk.read, hasLength(3));
+    _scroll(tester).jumpTo(_scroll(tester).offset - 3000);
+    await _arrive(tester);
+    for (final gate in disk.gates.values) {
+      gate.complete();
+    }
+    await _arrive(tester);
+    expect(disk.read, hasLength(3));
+    await _close(tester, chat);
+  });
+
+  testWidgets('a picture that moves is still in the conversation', (
+    tester,
+  ) async {
+    final disk = _Disk({'/srv/svc/a.gif': _gif()});
+    final (chat, _) = await _open(
+      tester,
+      disk,
+      (wire) => wire.says('![a](a.gif)'),
+    );
+    expect(_pictures, findsOneWidget);
+    var frames = 0;
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      if (tester.binding.hasScheduledFrame) frames++;
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(frames, 0);
+    await _close(tester, chat);
+  });
+
+  for (final claimed in [0, 1000]) {
+    testWidgets('a file that sends more than the $claimed bytes claimed is '
+        'stopped at the cap', (tester) async {
+      final disk = _Disk({'/srv/svc/a.png': _png(4, 4)})
+        ..endless = 200
+        ..claimed['/srv/svc/a.png'] = claimed;
+      final (chat, _) = await _open(
+        tester,
+        disk,
+        (wire) => wire.says('![a](a.png)'),
+      );
+      expect(
+        _said(tester, _problem),
+        'Picture too large to show: /srv/svc/a.png',
+      );
+      expect(disk.sent, lessThan(pictureByteLimit + (4 << 20)));
+      await _close(tester, chat);
+    });
+  }
+
+  testWidgets('a path with a control character is never sent to the machine', (
+    tester,
+  ) async {
+    final opened = <String>[];
+    final disk = _Disk();
+    final chat = await _show(tester, disk, (wire) {
+      wire.says('![a](a.png%00.png)\n\n![b](b%0Ab.png)');
+      wire.tool('t1', 'Read', {'file_path': '/srv/svc/a\u0000.png'}, 'done');
+    }, onOpenPath: (path, _) => opened.add(path));
+    await tester.tap(find.text('Read'));
+    await _arrive(tester);
+    expect(disk.asked, isEmpty);
+    expect(_thumbnails, findsNothing);
+    expect(parseFileLink('jeansh-file:a%00.png'), isNull);
+    expect(parseFileLink('jeansh-file:a.png#L3'), (path: 'a.png', line: 3));
+    await _close(tester, chat);
+  });
+
+  for (final (what, fault) in [
+    ('missing', null),
+    (
+      'refused',
+      const FileBrowserException(
+        'No channel.',
+        fault: FileBrowserFault.unknown,
+      ),
+    ),
+  ]) {
+    testWidgets('a $what picture can be tried again, and is read again on a '
+        'reconnect', (tester) async {
+      final disk = _Disk({if (fault != null) '/srv/svc/a.png': _png(40, 30)})
+        ..fault = fault;
+      final (chat, wire) = await _open(
+        tester,
+        disk,
+        (wire) => wire.says('![a](a.png)'),
+      );
+      expect(
+        _said(tester, _problem),
+        fault == null
+            ? 'Picture not found: /srv/svc/a.png'
+            : 'Picture not read (No channel.): /srv/svc/a.png',
+      );
+      final before = disk.asked.length;
+      await tester.tap(find.text('Try again'));
+      await _arrive(tester);
+      expect(disk.asked.length, before + 1);
+      disk
+        ..fault = null
+        ..files['/srv/svc/a.png'] = _png(40, 30);
+      wire.relay('live');
+      await _arrive(tester);
+      expect(_pictures, findsOneWidget);
+      await _close(tester, chat);
+    });
+  }
+
+  for (final liveFirst in [true, false]) {
+    testWidgets('after a reconnect the new connection is asked, when '
+        '${liveFirst ? 'the conversation' : 'the files'} came back first', (
+      tester,
+    ) async {
+      final old = _Disk({'/srv/svc/a.png': _png(40, 30)})..away = true;
+      final (chat, wire) = await _open(
+        tester,
+        old,
+        (wire) => wire.says('![a](a.png)'),
+      );
+      expect(find.text('Try again'), findsOneWidget);
+      final now = _Disk({'/srv/svc/a.png': _png(40, 30)});
+      if (liveFirst) {
+        wire.relay('live');
+        await _arrive(tester);
+        await tester.pumpWidget(_view(chat, now));
+      } else {
+        await tester.pumpWidget(_view(chat, now));
+        await _arrive(tester);
+        wire.relay('live');
+      }
+      await _arrive(tester);
+      expect(now.read, ['/srv/svc/a.png']);
+      expect(_pictures, findsOneWidget);
+      await _close(tester, chat);
+    });
+  }
 
   testWidgets('a missing, too large and broken picture each say so in one line '
       'with the path', (tester) async {
@@ -433,7 +695,8 @@ void main() {
       ]),
     );
     expect(disk.read, isNot(contains('/srv/svc/big.png')), reason: 'stopped');
-    expect(find.text('Try again'), findsNothing);
+    // Only the one that may turn up later.
+    expect(find.text('Try again'), findsOneWidget);
     await _close(tester, chat);
   });
 
@@ -442,10 +705,7 @@ void main() {
   ) async {
     final disk = _Disk({'/srv/svc/a.png': _png(40, 30)})..away = true;
     final chat = await _show(tester, disk, (wire) => wire.says('![a](a.png)'));
-    expect(
-      _said(tester, _problem),
-      'Picture not loaded: /srv/svc/a.png',
-    );
+    expect(_said(tester, _problem), 'Picture not loaded: /srv/svc/a.png');
     disk.away = false;
     await tester.tap(find.text('Try again'));
     await _arrive(tester);
@@ -501,12 +761,17 @@ void main() {
     });
     final chat = await _show(tester, disk, (wire) {
       // As an older helper sends a picture read: its bytes in the line.
-      wire.tool('t1', 'Read', {'file_path': '/srv/svc/a.png'}, [
-        {
-          'type': 'image',
-          'source': {'data': base64Encode(_png(2, 2))},
-        },
-      ]);
+      wire.tool(
+        't1',
+        'Read',
+        {'file_path': '/srv/svc/a.png'},
+        [
+          {
+            'type': 'image',
+            'source': {'data': base64Encode(_png(2, 2))},
+          },
+        ],
+      );
       wire.tool(
         't2',
         'Write',
@@ -549,9 +814,25 @@ void main() {
       '![a](shots/a.png)',
       '[shot]: shots/a.png',
       'https://x.example/a.png',
+      'https://x.example/Screen%20Shot.png',
+      'https://x.example/i?u=foo.png',
+      'https://x.example/a+b.png',
+      'https://x.example/a(b.png',
+      'https://x.example/a,b.png',
+      'https://x.example/%E2%9C%93.png',
+      'see www.x.example/a,b.png',
+      '![alt [x]](a.png)',
+      '![a](a(1).png)',
+      '![a]( a.png )',
+      '[![b](a.png)](https://x.example)',
+      '![a][b.png]',
     ]) {
       expect(linkifyPaths(kept), kept);
     }
+    expect(
+      linkifyPaths('https://x.example/a.png and out/b.png'),
+      'https://x.example/a.png and [out/b.png](jeansh-file:out%2Fb.png)',
+    );
   });
 
   test('a picture of the app cache is one host\'s alone', () {

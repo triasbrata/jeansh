@@ -2598,12 +2598,7 @@ class _AgentTabViewState extends State<AgentTabView>
   }
 
   /// A message the user sent, the files it names as chips above its bubble.
-  Widget _withSent(ChatEntry e, Widget bubble) => PictureRow(
-    id: widget.tabContext.chat?.idOf(e) ?? '${identityHashCode(e)}',
-    child: _underSent(e, bubble),
-  );
-
-  Widget _underSent(ChatEntry e, Widget bubble) {
+  Widget _withSent(ChatEntry e, Widget bubble) {
     if (e is! ChatSaid || !e.mine) return bubble;
     final items = _sentItems(e);
     if (items.isEmpty) return bubble;

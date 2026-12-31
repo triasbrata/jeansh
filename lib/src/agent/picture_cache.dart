@@ -49,6 +49,9 @@ class PictureCache extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Whether [key] is held.
+  bool held(PictureKey key) => _onScreen.containsKey(key);
+
   /// [key] is on screen until it is released as often as it was held.
   void hold(PictureKey key) {
     _onScreen[key] = (_onScreen[key] ?? 0) + 1;
@@ -76,16 +79,19 @@ class PictureCache extends ChangeNotifier {
   }
 
   /// [key] drawn [width] pixels wide, or with [height] no wider nor taller
-  /// than the two. What draws it holds no bytes.
-  ImageProvider thumbnail(PictureKey key, int width, [int? height]) =>
-      ResizeImage(
-        HostPicture(key, this),
-        width: width,
-        height: height,
-        policy: height == null
-            ? ResizeImagePolicy.exact
-            : ResizeImagePolicy.fit,
-      );
+  /// than the two, with [still] its first frame alone. What draws it holds no
+  /// bytes.
+  ImageProvider thumbnail(
+    PictureKey key,
+    int width, [
+    int? height,
+    bool still = false,
+  ]) => ResizeImage(
+    HostPicture(key, this, still: still),
+    width: width,
+    height: height,
+    policy: height == null ? ResizeImagePolicy.exact : ResizeImagePolicy.fit,
+  );
 
   /// Whether the image cache has [image] decoded, to be drawn with no bytes.
   bool decoded(ImageProvider image) {
@@ -157,10 +163,13 @@ ImageProvider wholePicture(ImageProvider image, int most) {
 /// A picture of [cache]. Named by its host and ref alone, so that neither
 /// what draws it nor the image cache keeps its bytes.
 class HostPicture extends ImageProvider<HostPicture> {
-  const HostPicture(this.picture, this.cache);
+  const HostPicture(this.picture, this.cache, {this.still = false});
 
   final PictureKey picture;
   final PictureCache cache;
+
+  /// The first frame of one that moves, so that it does not move.
+  final bool still;
 
   Uint8List? get bytes => cache.of(picture);
 
@@ -172,7 +181,18 @@ class HostPicture extends ImageProvider<HostPicture> {
   ImageStreamCompleter loadImage(
     HostPicture key,
     ImageDecoderCallback decode,
-  ) => MultiFrameImageStreamCompleter(codec: _load(decode), scale: 1);
+  ) => still
+      ? OneFrameImageStreamCompleter(_first(decode))
+      : MultiFrameImageStreamCompleter(codec: _load(decode), scale: 1);
+
+  Future<ImageInfo> _first(ImageDecoderCallback decode) async {
+    final codec = await _load(decode);
+    try {
+      return ImageInfo(image: (await codec.getNextFrame()).image);
+    } finally {
+      codec.dispose();
+    }
+  }
 
   Future<ui.Codec> _load(ImageDecoderCallback decode) async {
     final kept = bytes;
@@ -182,8 +202,11 @@ class HostPicture extends ImageProvider<HostPicture> {
 
   @override
   bool operator ==(Object other) =>
-      other is HostPicture && other.picture == picture && other.cache == cache;
+      other is HostPicture &&
+      other.picture == picture &&
+      other.cache == cache &&
+      other.still == still;
 
   @override
-  int get hashCode => Object.hash(picture, cache);
+  int get hashCode => Object.hash(picture, cache, still);
 }

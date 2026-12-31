@@ -79,6 +79,14 @@ class SearchHit {
 /// same size inside the same second looks unchanged. A daemon can send a hash.
 typedef FileStamp = ({DateTime? modified, int? size});
 
+/// A browser that can say how a file is now, to tell a changed one from the
+/// one it was.
+abstract class StampCapable {
+  /// The size and time of change of the file at [path], links followed; null
+  /// where there is none.
+  Future<FileStamp?> fileStamp(String path);
+}
+
 /// A file's text together with the stamp it had when it was read.
 typedef RemoteText = ({String text, FileStamp stamp});
 

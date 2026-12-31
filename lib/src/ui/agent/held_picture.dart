@@ -19,6 +19,8 @@ class HeldPicture extends StatefulWidget {
     this.width,
     this.height,
     this.from,
+    this.source,
+    this.lets = false,
     required this.builder,
   });
 
@@ -31,6 +33,14 @@ class HeldPicture extends StatefulWidget {
 
   /// What reads it, where it is not the host's kept pictures.
   final AgentPictures? from;
+
+  /// What [from] reads through: see [AgentChat.pictureOf].
+  final Object? source;
+
+  /// With [width], whether the thumbnail is one frame that does not move and
+  /// the bytes are let go of once it is drawn, so that the cache's limit holds
+  /// them.
+  final bool lets;
 
   /// With no [image] yet, [loading] tells one still being read from one that
   /// cannot be had.
@@ -48,6 +58,7 @@ class HeldPicture extends StatefulWidget {
 class _HeldPictureState extends State<HeldPicture> {
   ({PictureCache cache, PictureKey key})? _held;
   bool _shown = false;
+  ({ImageStream stream, ImageStreamListener listener})? _drawing;
 
   @override
   void didChangeDependencies() {
@@ -59,7 +70,10 @@ class _HeldPictureState extends State<HeldPicture> {
   @override
   void didUpdateWidget(HeldPicture old) {
     super.didUpdateWidget(old);
-    if (_held?.key != widget.chat.pictureKey(widget.ref)) _release();
+    if (_held?.key != widget.chat.pictureKey(widget.ref)) {
+      _stopDrawing();
+      _release();
+    }
   }
 
   void _hold(PictureCache cache, PictureKey key) {
@@ -67,6 +81,38 @@ class _HeldPictureState extends State<HeldPicture> {
     _release();
     cache.hold(key);
     _held = (cache: cache, key: key);
+  }
+
+  void _stopDrawing() {
+    final drawing = _drawing;
+    drawing?.stream.removeListener(drawing.listener);
+    _drawing = null;
+  }
+
+  /// Once [image] is decoded, or cannot be, its bytes are not held here.
+  void _letGoWhenDrawn(BuildContext context, ImageProvider image) {
+    if (_drawing != null) return;
+    final chat = widget.chat;
+    final ref = widget.ref;
+    // After the frame, by when what draws it listens for itself.
+    void done([String? why]) {
+      WidgetsBinding.instance
+        ..addPostFrameCallback((_) {
+          if (!mounted || widget.ref != ref) return;
+          if (why != null) chat.pictureBroken(ref, why);
+          _stopDrawing();
+          _release();
+        })
+        ..ensureVisualUpdate();
+    }
+
+    final stream = image.resolve(createLocalImageConfiguration(context));
+    final listener = ImageStreamListener((info, _) {
+      info.dispose();
+      done();
+    }, onError: (_, _) => done('Not a picture this app can open'));
+    _drawing = (stream: stream, listener: listener);
+    stream.addListener(listener);
   }
 
   void _release() {
@@ -77,6 +123,7 @@ class _HeldPictureState extends State<HeldPicture> {
 
   @override
   void dispose() {
+    _stopDrawing();
     _release();
     super.dispose();
   }
@@ -88,12 +135,19 @@ class _HeldPictureState extends State<HeldPicture> {
     final width = widget.width;
     final image = width == null
         ? HostPicture(key, cache)
-        : cache.thumbnail(key, width, widget.height);
+        : cache.thumbnail(key, width, widget.height, widget.lets);
     if (width != null && _held == null && cache.decoded(image)) {
       return widget.builder(context, image, false);
     }
     _hold(cache, key);
-    final there = chat.pictureOf(widget.ref, from: widget.from);
+    final there = chat.pictureOf(
+      widget.ref,
+      from: widget.from,
+      source: widget.source,
+    );
+    if (widget.lets && width != null && there.bytes != null) {
+      _letGoWhenDrawn(context, image);
+    }
     return widget.builder(
       context,
       there.bytes == null ? null : image,
@@ -118,11 +172,12 @@ Future<void> openHeldPicture(
   String ref,
   String name, {
   AgentPictures? from,
+  Object? source,
 }) async {
   final key = chat.pictureKey(ref);
   // Held from before it comes, so that it is not dropped on arrival.
   final cache = chat.pictureCache..hold(key);
-  final bytes = await chat.retryPicture(ref, from: from);
+  final bytes = await chat.retryPicture(ref, from: from, source: source);
   if (!context.mounted) {
     cache.release(key);
     return;

@@ -4,12 +4,14 @@
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
 import '../../agent/agent_chat.dart';
-import '../../agent/agent_files.dart' show resolveAgentPath;
+import '../../agent/agent_files.dart'
+    show hasControlCharacter, resolveAgentPath;
 import '../../chat/claude_chat.dart' show ChatToolRun;
 import '../../files/file_browser.dart';
 import '../file_editor_page.dart'
@@ -22,7 +24,9 @@ import 'held_picture.dart';
 /// Whether [path] can be a picture's file on the agent's machine: not one of
 /// another computer's share (`//server/…`), which reading would go and ask.
 bool isMachinePicture(String path) =>
-    isImageFile(path) && !path.replaceAll(r'\', '/').startsWith('//');
+    isImageFile(path) &&
+    !hasControlCharacter(path) &&
+    !path.replaceAll(r'\', '/').startsWith('//');
 
 /// The file a Markdown picture's address names on the agent's machine; null
 /// for a web address and for anything else.
@@ -75,27 +79,32 @@ Future<Uint8List> readMachinePicture(FileBrowser files, String path) async {
       case RemoteEntryKind.file:
         break;
       case null:
-        throw const PictureRefused('Picture not found');
+        throw const PictureRefused('Picture not found', again: true);
       default:
-        throw const PictureRefused('Picture is not a file');
+        throw const PictureRefused('Picture is not a file', again: true);
     }
     await files.download(
       at,
       '${temp.path}/picture',
       onProgress: (received, total) {
-        // Known with the first piece: the rest is not brought down.
-        if (total > pictureByteLimit && !stop.isCompleted) stop.complete();
+        // The size the host claims is not trusted: what came counts too.
+        if (max(received, total) > pictureByteLimit && !stop.isCompleted) {
+          stop.complete();
+        }
       },
       cancel: stop.future,
     );
-    if (stop.isCompleted) throw tooLarge;
-    final bytes = await File('${temp.path}/picture').readAsBytes();
+    final got = File('${temp.path}/picture');
+    if (stop.isCompleted || await got.length() > pictureByteLimit) {
+      throw tooLarge;
+    }
+    final bytes = await got.readAsBytes();
     await checkPicture(bytes);
     return bytes;
   } on FileBrowserException catch (e) {
     if (stop.isCompleted) throw tooLarge;
     if (e.fault == FileBrowserFault.disconnected) rethrow;
-    throw PictureRefused('Picture not read (${e.message})');
+    throw PictureRefused('Picture not read (${e.message})', again: true);
   } finally {
     try {
       temp.deleteSync(recursive: true);
@@ -137,20 +146,6 @@ class ConversationPictures extends InheritedWidget {
       chat != old.chat || files != old.files || folder != old.folder;
 }
 
-/// Which row of the conversation the pictures under it are in. A path named
-/// again further down is read again, as the file may have changed since.
-class PictureRow extends InheritedWidget {
-  const PictureRow({super.key, required this.id, required super.child});
-
-  final String id;
-
-  static String of(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<PictureRow>()?.id ?? '';
-
-  @override
-  bool updateShouldNotify(PictureRow old) => id != old.id;
-}
-
 /// `![…](path)` in a reply: the file's thumbnail, or [otherwise] where the
 /// conversation cannot read files.
 class ReplyPicture extends StatelessWidget {
@@ -165,26 +160,159 @@ class ReplyPicture extends StatelessWidget {
     final chat = from?.chat;
     final files = from?.files;
     if (from == null || chat == null || files == null) return otherwise;
-    return _fileThumbnail(
-      chat,
-      files,
-      resolveAgentPath(path, from.folder),
-      PictureRow.of(context),
+    return _FileThumbnail(
+      chat: chat,
+      files: files,
+      path: resolveAgentPath(path, from.folder),
     );
   }
 }
 
-Widget _fileThumbnail(
-  AgentChat chat,
-  FileBrowser files,
-  String path,
-  String row,
-) => _Thumbnail(
-  chat: chat,
-  ref: 'file:$row:$path',
-  label: path,
-  from: (_) => readMachinePicture(files, path),
-);
+/// The thumbnail of the file at [path]. Its bytes are kept under its size and
+/// time of change too, so that rows naming one file share them and a row that
+/// comes after a change shows the newer file.
+class _FileThumbnail extends StatefulWidget {
+  const _FileThumbnail({
+    required this.chat,
+    required this.files,
+    required this.path,
+  });
+
+  final AgentChat chat;
+  final FileBrowser files;
+  final String path;
+
+  @override
+  State<_FileThumbnail> createState() => _FileThumbnailState();
+}
+
+class _FileThumbnailState extends State<_FileThumbnail> {
+  String? _ref;
+  bool _asked = false;
+
+  @override
+  void didUpdateWidget(_FileThumbnail old) {
+    super.didUpdateWidget(old);
+    if (old.path != widget.path) {
+      _ref = null;
+      _asked = false;
+    }
+  }
+
+  Future<void> _ask(StampCapable files) async {
+    final path = widget.path;
+    FileStamp? stamp;
+    try {
+      stamp = await files.fileStamp(
+        path.startsWith('~')
+            ? RemotePath.resolve(path, await widget.files.resolveHome())
+            : path,
+      );
+    } catch (_) {
+      // The read says what is wrong.
+    }
+    if (!mounted || path != widget.path) return;
+    setState(
+      () => _ref = stamp == null
+          ? 'file:$path'
+          : 'file:$path:${stamp.size}:${stamp.modified?.millisecondsSinceEpoch}',
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => _Near(
+    builder: (context) {
+      final Object files = widget.files;
+      final ref = files is StampCapable ? _ref : 'file:${widget.path}';
+      if (ref != null) {
+        return _Thumbnail(
+          chat: widget.chat,
+          ref: ref,
+          label: widget.path,
+          source: widget.files,
+          from: (_) => readMachinePicture(widget.files, widget.path),
+        );
+      }
+      if (!_asked && files is StampCapable) {
+        _asked = true;
+        unawaited(_ask(files));
+      }
+      return const TuiThumbnail();
+    },
+  );
+}
+
+/// [builder]'s widget while this is on screen or close to it, else only the
+/// room it took: what is far off is neither read nor held.
+class _Near extends StatefulWidget {
+  const _Near({required this.builder});
+
+  final WidgetBuilder builder;
+
+  /// How far above and below the list's window still counts.
+  static const margin = 200.0;
+
+  @override
+  State<_Near> createState() => _NearState();
+}
+
+class _NearState extends State<_Near> {
+  bool _near = false;
+  bool _shown = true;
+  Size _size = const Size(96, 80);
+  ScrollableState? _list;
+
+  @override
+  void initState() {
+    super.initState();
+    _watch();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _shown = Visibility.of(context);
+    _list = Scrollable.maybeOf(context, axis: Axis.vertical);
+  }
+
+  // After every frame there is, and it asks for none: the list moves this by
+  // scrolling and by what grows above, neither of which rebuilds it.
+  void _watch() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!mounted) return;
+    _look();
+    _watch();
+  });
+
+  void _look() {
+    final box = context.findRenderObject();
+    if (!_shown || box is! RenderBox || !box.attached || !box.hasSize) return;
+    final window = _list?.context.findRenderObject();
+    var near = true;
+    if (window is RenderBox) {
+      final top = box.localToGlobal(Offset.zero, ancestor: window);
+      final foot = box.localToGlobal(
+        box.size.bottomRight(Offset.zero),
+        ancestor: window,
+      );
+      // A row kept but not laid out in the list is nowhere: both ends at once.
+      near =
+          top != foot &&
+          foot.dy >= -_Near.margin &&
+          top.dy <= window.size.height + _Near.margin;
+    }
+    if (near == _near) return;
+    setState(() {
+      if (!near) _size = box.size;
+      _near = near;
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  @override
+  Widget build(BuildContext context) => _near
+      ? widget.builder(context)
+      : SizedBox(width: _size.width, height: _size.height);
+}
 
 /// The pictures in an opened tool row: those its result holds, else the file
 /// its call names, once that has worked.
@@ -214,17 +342,19 @@ class ToolPictures extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           for (final ref in run.pictures)
-            _Thumbnail(
-              chat: chat,
-              ref: ref,
-              label: path ?? run.title,
-              from: read == null
-                  ? null
-                  : (ref) async {
-                      final bytes = await read(ref);
-                      await checkPicture(bytes);
-                      return bytes;
-                    },
+            _Near(
+              builder: (context) => _Thumbnail(
+                chat: chat,
+                ref: ref,
+                label: path ?? run.title,
+                from: read == null
+                    ? null
+                    : (ref) async {
+                        final bytes = await read(ref);
+                        await checkPicture(bytes);
+                        return bytes;
+                      },
+              ),
             ),
         ],
       );
@@ -233,7 +363,7 @@ class ToolPictures extends StatelessWidget {
     if (path == null || files == null || !run.done || run.failed) {
       return const SizedBox.shrink();
     }
-    return _fileThumbnail(chat, files, path, run.id);
+    return _FileThumbnail(chat: chat, files: files, path: path);
   }
 }
 
@@ -245,6 +375,7 @@ class _Thumbnail extends StatelessWidget {
     required this.ref,
     required this.label,
     required this.from,
+    this.source,
   });
 
   final AgentChat chat;
@@ -253,6 +384,7 @@ class _Thumbnail extends StatelessWidget {
   final String ref;
   final String label;
   final AgentPictures? from;
+  final Object? source;
 
   Widget _line(String why) => TuiText(
     '$why: $label',
@@ -273,12 +405,29 @@ class _Thumbnail extends StatelessWidget {
       width: (TuiThumbnail.maxWidth * ratio).round(),
       height: (TuiThumbnail.maxHeight * ratio).round(),
       from: from,
+      source: source,
+      lets: true,
       builder: (context, image, loading) {
+        final there = chat.pictureOf(
+          ref,
+          ask: false,
+          from: from,
+          source: source,
+        );
+        final why = chat.pictureProblem(ref);
+        if (!loading && !there.unread && why != null) return _line(why);
         if (image != null) {
           return TuiThumbnail(
             label: 'Open picture $name',
             onPressed: () => unawaited(
-              openHeldPicture(context, chat, ref, name, from: from),
+              openHeldPicture(
+                context,
+                chat,
+                ref,
+                name,
+                from: from,
+                source: source,
+              ),
             ),
             child: Image(
               image: image,
@@ -292,8 +441,6 @@ class _Thumbnail extends StatelessWidget {
           );
         }
         if (loading) return const TuiThumbnail();
-        if (chat.pictureProblem(ref) case final why?) return _line(why);
-        final there = chat.pictureOf(ref, ask: false, from: from);
         if (there.tooOld) return _line('Picture needs a newer jeansh-agent');
         if (!there.unread) {
           return _line('Picture no longer kept on the host');
@@ -302,12 +449,13 @@ class _Thumbnail extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _line('Picture not loaded'),
+            _line(why ?? 'Picture not loaded'),
             TuiButton(
               label: 'Try again',
               variant: TuiButtonVariant.link,
               logName: 'Agent picture try again',
-              onPressed: () => unawaited(chat.retryPicture(ref, from: from)),
+              onPressed: () =>
+                  unawaited(chat.retryPicture(ref, from: from, source: source)),
             ),
           ],
         );

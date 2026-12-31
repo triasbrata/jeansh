@@ -114,6 +114,12 @@ void main() {
     expect(listed.first.kind, RemoteEntryKind.directory);
     expect(listed.last.size, 12);
     expect(listed.last.modified, DateTime.utc(2026, 9, 16));
+    final stamps = browser as StampCapable;
+    expect(await stamps.fileStamp('/home/notes.txt'), (
+      modified: DateTime.utc(2026, 9, 16),
+      size: 12,
+    ));
+    expect(await stamps.fileStamp('/missing'), isNull);
 
     // A failure crosses as itself, so `on FileBrowserException` and its
     // fault still work on this side.
@@ -581,7 +587,13 @@ class _Upper implements StreamSink<List<int>> {
   Future<void> get done => _done.future;
 }
 
-class _FakeBrowser implements FileBrowser, FolderArchiveCapable {
+class _FakeBrowser
+    implements FileBrowser, FolderArchiveCapable, StampCapable {
+  @override
+  Future<FileStamp?> fileStamp(String path) async => path == '/missing'
+      ? null
+      : (modified: DateTime.utc(2026, 9, 16), size: 12);
+
   /// What removeArchive was asked for, over there, which a test reads back
   /// through archiveFolder('/removed').
   static final _removed = <String>[];

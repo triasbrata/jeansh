@@ -439,6 +439,10 @@ class _Server {
         return browser.list(a[0]! as String);
       case 'stat':
         return browser.stat(a[0]! as String);
+      case 'fileStamp':
+        return browser is StampCapable
+            ? (browser as StampCapable).fileStamp(a[0]! as String)
+            : null;
       case 'readText':
         return browser.readText(a[0]! as String, maxBytes: a[1]! as int);
       case 'writeText':
@@ -1068,6 +1072,7 @@ class _ChannelSink implements StreamSink<List<int>> {
 class _ProxyBrowser
     implements
         FileBrowser,
+        StampCapable,
         FileSearchCapable,
         SudoCapable,
         FolderArchiveCapable {
@@ -1133,6 +1138,10 @@ class _ProxyBrowser
   @override
   Future<RemoteEntryKind?> stat(String path) async =>
       await _call('stat', [path]) as RemoteEntryKind?;
+
+  @override
+  Future<FileStamp?> fileStamp(String path) async =>
+      await _call('fileStamp', [path]) as FileStamp?;
 
   @override
   Future<RemoteText> readText(
