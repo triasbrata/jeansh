@@ -382,12 +382,73 @@ void main() {
       );
     });
 
-    testWidgets('on a phone the dialog is a full screen', (tester) async {
+    testWidgets('on a phone the dialog is a full screen, its buttons at the '
+        'foot', (tester) async {
       await open(tester, size: const Size(400, 800));
       expect(find.byType(Dialog), findsOneWidget);
       final box = tester.getSize(find.byType(Dialog));
       expect(box.width, 400);
       expect(box.height, 800);
+      final next = tester.getRect(find.byKey(const ValueKey('import-next')));
+      expect(next.bottom, 800 - TermulCards.dialogPadding.bottom);
+    });
+
+    testWidgets('it is the shared card: its title as written, the search box, '
+        'a check row a session, a radio row a workspace and a field with its '
+        'name', (tester) async {
+      final semantics = tester.ensureSemantics();
+      host.importGroups = [
+        {
+          'cwd': '/x',
+          'sessions': [_session(_a, 'a long name ' * 40)],
+        },
+      ];
+      await ws.create(name: 'Blur', path: '/srv/other');
+      await open(tester);
+      expect(find.byType(TuiDialog), findsOneWidget);
+      expect(
+        find.text('Import Claude sessions · 1 of 2 · Pick sessions'),
+        findsOneWidget,
+      );
+      expect(find.byType(TuiSearchBox), findsOneWidget);
+      final row = find.byKey(const ValueKey('import-session-$_a'));
+      expect(tester.widget(row), isA<TuiCheckboxRow>());
+      // The name takes two lines at most.
+      expect(
+        tester
+            .widget<Text>(
+              find.descendant(
+                of: row,
+                matching: find.textContaining('a long name'),
+              ),
+            )
+            .maxLines,
+        2,
+      );
+      expect(
+        tester.getSemantics(row),
+        isSemantics(
+          hasCheckedState: true,
+          isChecked: false,
+          hasTapAction: true,
+        ),
+      );
+      expect(tester.getSemantics(row).label, contains('done'));
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(tester.getSemantics(row), isSemantics(isChecked: true));
+      await tester.tap(find.byKey(const ValueKey('import-next')));
+      await tester.pumpAndSettle();
+      expect(find.byType(TuiRadioRow), findsNWidgets(2));
+      await tester.tap(find.byKey(const ValueKey('import-target-new')));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<TuiField>(find.byKey(const ValueKey('import-new-name')))
+            .label,
+        'Workspace name',
+      );
+      semantics.dispose();
     });
 
     testWidgets('a host Claude Code has no sessions on says so', (

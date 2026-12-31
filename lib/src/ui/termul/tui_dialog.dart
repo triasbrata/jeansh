@@ -7,6 +7,7 @@
 // first go to a line of their own rather than overflow a phone's width, and
 // the message and detail scroll rather than overflow a short window, as a
 // large UI text size makes them.
+// A dialog of several steps can take the whole screen, as on a phone.
 // Drawn as the v2 design draws it (TermulCards): a rounded raised card, the
 // title as written, the buttons at the right. TuiDialogFrame is that card for a
 // dialog with a layout of its own, TuiDialogScroll a body too tall for it.
@@ -90,7 +91,12 @@ class TuiDialog extends StatelessWidget {
     this.child,
     this.actions = const [],
     this.maxWidth = TermulCards.dialogWidth,
+    this.fullscreen = false,
   });
+
+  /// Jeansh: the whole screen, as a dialog of several steps is on a phone:
+  /// [child] takes what there is and [actions] stay at the foot.
+  final bool fullscreen;
 
   final String title;
   final String? message;
@@ -105,8 +111,9 @@ class TuiDialog extends StatelessWidget {
     final body = TermulCards.body(p);
     return TuiDialogFrame(
       maxWidth: maxWidth,
+      fullscreen: fullscreen,
       child: Column(
-        mainAxisSize: MainAxisSize.min,
+        mainAxisSize: fullscreen ? MainAxisSize.max : MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Semantics(
@@ -140,7 +147,7 @@ class TuiDialog extends StatelessWidget {
           // list's 420 — gives way rather than overflowing the dialog.
           if (child != null) ...[
             const SizedBox(height: 12),
-            Flexible(child: child!),
+            fullscreen ? Expanded(child: child!) : Flexible(child: child!),
           ],
           if (actions.isNotEmpty) ...[
             const SizedBox(height: TermulCards.actionsGap),
@@ -181,8 +188,12 @@ class TuiDialogFrame extends StatelessWidget {
     this.padding = TermulCards.dialogPadding,
     this.insetPadding = TermulCards.dialogInset,
     this.alignment,
+    this.fullscreen = false,
     required this.child,
   });
+
+  /// The whole screen rather than a card over it.
+  final bool fullscreen;
 
   /// Where in the window; the middle where null.
   final Alignment? alignment;
@@ -197,7 +208,14 @@ class TuiDialogFrame extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => Dialog(
+  Widget build(BuildContext context) => fullscreen
+      ? Dialog.fullscreen(
+          backgroundColor: TermulThemeData.of(context).palette.panel,
+          child: Padding(padding: padding, child: child),
+        )
+      : _card();
+
+  Widget _card() => Dialog(
     // The card draws its own fill, corner and shadow.
     backgroundColor: Colors.transparent,
     elevation: 0,

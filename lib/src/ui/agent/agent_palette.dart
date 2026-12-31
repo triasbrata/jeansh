@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../agent/agent_search.dart';
+import '../../platform.dart';
 import '../tui.dart';
+import '../v2/sidebar_row.dart';
 
 /// Where choosing a row goes: an agent, and the message in it to scroll to.
 typedef PaletteChoice = ({String ws, String tab, String? uuid});
@@ -43,12 +45,7 @@ Future<PaletteChoice?> showAgentPalette(
     return Navigator.of(context)
         .push<PaletteChoice>(MaterialPageRoute(builder: palette));
   }
-  return showDialog<PaletteChoice>(
-    context: context,
-    barrierColor: TermulThemeData.of(context).palette.text
-        .withValues(alpha: 0.25),
-    builder: palette,
-  );
+  return showDialog<PaletteChoice>(context: context, builder: palette);
 }
 
 class AgentPalette extends StatefulWidget {
@@ -155,18 +152,13 @@ class _AgentPaletteState extends State<AgentPalette> {
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final state = widget.search.state;
-    final field = TextField(
-      key: const ValueKey('palette-field'),
+    final field = TuiSearchBox(
+      fieldKey: const ValueKey('palette-field'),
       controller: _text,
       focusNode: _focus,
       autofocus: true,
-      style: Theme.of(context).textTheme.bodyMedium,
-      decoration: const InputDecoration(
-        hintText: 'Search the agents of this host…',
-        border: InputBorder.none,
-        isDense: true,
-        prefixIcon: Icon(Icons.search, size: 18),
-      ),
+      touch: TermulCards.phone(context),
+      hint: 'Search the agents of this host…',
       onChanged: (v) {
         widget.search.query(v);
         setState(() => _index = 0);
@@ -191,27 +183,31 @@ class _AgentPaletteState extends State<AgentPalette> {
             child: widget.page
                 ? Row(
                     children: [
-                      IconButton(
+                      TuiIconButton(
+                        icon: '‹',
+                        data: Icons.arrow_back,
                         tooltip: 'Back',
-                        icon: const Icon(Icons.arrow_back, size: 18),
+                        size: isDesktop ? null : kMinInteractiveDimension,
                         onPressed: () => Navigator.pop(context),
                       ),
+                      const SizedBox(width: 4),
                       Expanded(child: field),
                     ],
                   )
                 : field,
           ),
-          Divider(height: 1, color: p.border),
+          const TuiDivider(),
           if (_importRow)
-            _Row(
-              key: const ValueKey('palette-import'),
-              selected: _index == 0,
-              onPoint: () => _point(0),
-              onTap: () => _choose(0),
-              icon: Icons.download_outlined,
-              title: const Text('Import Claude sessions…'),
-              subtitle:
-                  'Bring sessions Claude Code already has into a workspace',
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 4, 8, 0),
+              child: _row(
+                0,
+                key: const ValueKey('palette-import'),
+                logName: 'Search import sessions',
+                icon: Icons.download_outlined,
+                label: 'Import Claude sessions…',
+                line: 'Bring sessions Claude Code already has into a workspace',
+              ),
             ),
           if (widget.page)
             Expanded(
@@ -231,17 +227,55 @@ class _AgentPaletteState extends State<AgentPalette> {
         body: SafeArea(child: body),
       );
     }
-    return Dialog(
+    return TuiDialogFrame(
       alignment: Alignment.topCenter,
       insetPadding: const EdgeInsets.fromLTRB(16, 56, 16, 16),
-      backgroundColor: p.panel,
-      shape: RoundedRectangleBorder(side: BorderSide(color: p.border)),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 680, maxHeight: 520),
-        child: body,
-      ),
+      padding: EdgeInsets.zero,
+      maxWidth: 680,
+      maxHeight: 520,
+      child: body,
     );
   }
+
+  /// The row [i] of the list: a look of its own is [SidebarRow]'s to have.
+  Widget _row(
+    int i, {
+    required Key key,
+    required String logName,
+    required IconData icon,
+    required String label,
+    String line = '',
+    String? heading,
+    List<(int, int)> marks = const [],
+  }) => SidebarRow(
+    key: key,
+    selected: i == _index,
+    onPoint: () => _point(i),
+    onTap: () => _choose(i),
+    logName: logName,
+    touch: TermulCards.phone(context),
+    icon: icon,
+    heading: heading,
+    label: label,
+    marks: marks,
+    lines: 2,
+    subtitle: line.isEmpty
+        ? null
+        : TuiText(
+            line,
+            tone: TuiTextTone.muted,
+            size: 11,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+  );
+
+  Widget _heading(String title) => Padding(
+    padding: const EdgeInsets.fromLTRB(4, 8, 4, 4),
+    child: TuiSectionLabel(title, caps: true),
+  );
+
+  static const _listPadding = EdgeInsets.fromLTRB(8, 4, 8, 8);
 
   Widget _list(BuildContext context, AgentSearchState state) {
     final off = _importRow ? 1 : 0;
@@ -254,20 +288,17 @@ class _AgentPaletteState extends State<AgentPalette> {
       }
       return ListView(
         shrinkWrap: true,
+        padding: _listPadding,
         children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(14, 10, 14, 4),
-            child: TuiText('RECENT', tone: TuiTextTone.muted, size: 11),
-          ),
+          _heading('Recent'),
           for (final (i, r) in widget.recent.indexed)
-            _Row(
+            _row(
+              i + off,
               key: ValueKey('palette-row-$i'),
-              selected: i + off == _index,
-              onPoint: () => _point(i + off),
-              onTap: () => _choose(i + off),
+              logName: 'Search recent agent',
               icon: Icons.history,
-              title: Text(r.where),
-              subtitle: r.status,
+              label: r.where,
+              line: r.status,
             ),
         ],
       );
@@ -291,22 +322,15 @@ class _AgentPaletteState extends State<AgentPalette> {
     final mine = widget.first == null ? 0 : hits.where(_isFirst).length;
     return ListView(
       shrinkWrap: true,
+      padding: _listPadding,
       children: [
         for (final (i, h) in hits.indexed) ...[
           if (widget.first != null && (i == 0 || i == mine))
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
-              child: TuiText(
-                i < mine ? 'THIS AGENT' : 'OTHER AGENTS',
-                tone: TuiTextTone.muted,
-                size: 11,
-              ),
-            ),
-          _Row(
+            _heading(i < mine ? 'This agent' : 'Other agents'),
+          _row(
+            i + off,
             key: ValueKey('palette-row-$i'),
-            selected: i + off == _index,
-            onPoint: () => _point(i + off),
-            onTap: () => _choose(i + off),
+            logName: 'Search result',
             icon: switch (h.role) {
               'user' => Icons.person_outline,
               'assistant' => Icons.auto_awesome_outlined,
@@ -314,20 +338,10 @@ class _AgentPaletteState extends State<AgentPalette> {
             },
             // On a phone the agent's name comes first, where a long
             // workspace name cannot cut it off.
-            title: widget.page
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      TuiText(
-                        h.tabName,
-                        bold: true,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      _Highlighted(h.snippet, h.match),
-                    ],
-                  )
-                : _Highlighted(h.snippet, h.match),
-            subtitle: [
+            heading: widget.page ? h.tabName : null,
+            label: h.snippet,
+            marks: h.match,
+            line: [
               widget.page ? '${h.wsName} › ${h.projectName}' : h.where,
               if (h.time != null) agentAgo(h.time),
             ].join(' · '),
@@ -335,7 +349,7 @@ class _AgentPaletteState extends State<AgentPalette> {
         ],
         if (state.truncated)
           const Padding(
-            padding: EdgeInsets.all(10),
+            padding: EdgeInsets.all(4),
             child: TuiText(
               'Showing the newest matches only. Type more to narrow it.',
               tone: TuiTextTone.muted,
@@ -343,99 +357,6 @@ class _AgentPaletteState extends State<AgentPalette> {
             ),
           ),
       ],
-    );
-  }
-}
-
-class _Row extends StatelessWidget {
-  const _Row({
-    super.key,
-    required this.selected,
-    required this.onPoint,
-    required this.onTap,
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-  });
-
-  final bool selected;
-  final VoidCallback onPoint;
-  final VoidCallback onTap;
-  final IconData icon;
-  final Widget title;
-  final String subtitle;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    return TuiPickRow(
-      onPoint: onPoint,
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        color: selected ? p.selection : null,
-        child: Row(
-          children: [
-            Icon(icon, size: 16, color: p.muted),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  DefaultTextStyle.merge(
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    child: title,
-                  ),
-                  if (subtitle.isNotEmpty)
-                    TuiText(
-                      subtitle,
-                      tone: TuiTextTone.muted,
-                      size: 11,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// [text] with the [ranges] set in the accent colour and bold.
-class _Highlighted extends StatelessWidget {
-  const _Highlighted(this.text, this.ranges);
-  final String text;
-  final List<(int, int)> ranges;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    final spans = <TextSpan>[];
-    var at = 0;
-    for (final (a, b) in [...ranges]..sort((x, y) => x.$1.compareTo(y.$1))) {
-      if (a < at) continue;
-      if (a > at) spans.add(TextSpan(text: text.substring(at, a)));
-      spans.add(
-        TextSpan(
-          text: text.substring(a, b),
-          style: TextStyle(
-            color: p.accent,
-            fontWeight: FontWeight.w700,
-            backgroundColor: p.selection,
-          ),
-        ),
-      );
-      at = b;
-    }
-    if (at < text.length) spans.add(TextSpan(text: text.substring(at)));
-    return Text.rich(
-      TextSpan(children: spans),
-      style: Theme.of(context).textTheme.bodyMedium,
-      maxLines: 2,
-      overflow: TextOverflow.ellipsis,
     );
   }
 }
