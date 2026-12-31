@@ -58,7 +58,8 @@ String folderFromHome(String folder, HostProfile host) {
 /// Builds on the folder [shell] is in, or the host's root where it cannot say.
 /// Nothing tells of a `cd`, so the folder is read when this is first shown,
 /// when another shell is followed or another [tab] shown, when [builder]'s
-/// `reread` is called, and every [every] where the read is free.
+/// `reread` is called, and every [every] where the read is free; rarely (see
+/// [ScreenPoll.rarely]) while not [onScreen] or not drawn.
 class ShellFolder extends StatefulWidget {
   const ShellFolder({
     super.key,
@@ -66,10 +67,14 @@ class ShellFolder extends StatefulWidget {
     required this.onFolder,
     required this.builder,
     this.tab,
+    this.onScreen,
   });
 
   /// The tab showing.
   final int? tab;
+
+  /// Whether what is built on the folder is of a tab on screen; null: it is.
+  final bool Function()? onScreen;
 
   static const every = Duration(seconds: 5);
 
@@ -91,16 +96,34 @@ class _ShellFolderState extends State<ShellFolder> {
   /// The last read asked for: an earlier one answering late is dropped.
   int _asked = 0;
 
-  /// Lives as long as this, which is only while its mode is on screen.
+  /// Lives as long as this does.
   ScreenPoll? _poll;
+
+  /// Whether this is drawn, and not kept behind something else.
+  bool _drawn = true;
+
+  /// What [ShellFolder.onScreen] said at the last build.
+  late bool _wasOnScreen;
+
+  bool get _onScreen => widget.onScreen?.call() ?? true;
 
   @override
   void initState() {
     super.initState();
+    _wasOnScreen = _onScreen;
     unawaited(_reread());
     _poll = ScreenPoll(ShellFolder.every, () {
       if (widget.shell.folderReadsFree) unawaited(_reread());
-    });
+    }, onScreen: () => _drawn && _onScreen);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final drawn = Visibility.of(context);
+    // The first build's read is [initState]'s.
+    if (drawn && !_drawn && _onScreen) unawaited(_reread());
+    _drawn = drawn;
   }
 
   @override
@@ -112,9 +135,13 @@ class _ShellFolderState extends State<ShellFolder> {
   @override
   void didUpdateWidget(ShellFolder old) {
     super.didUpdateWidget(old);
-    if (!identical(old.shell, widget.shell) || old.tab != widget.tab) {
+    final onScreen = _onScreen;
+    if (!identical(old.shell, widget.shell) ||
+        old.tab != widget.tab ||
+        (onScreen && !_wasOnScreen)) {
       unawaited(_reread());
     }
+    _wasOnScreen = onScreen;
   }
 
   Future<void> _reread() async {

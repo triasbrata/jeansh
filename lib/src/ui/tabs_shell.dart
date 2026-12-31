@@ -1819,6 +1819,10 @@ class TabsShellController {
   List<(String, VoidCallback)> menuOf(String id) =>
       _state?._stripKey.currentState?.menus[id] ?? const [];
 
+  /// Whether the tab [id] is a pane beside the tab [other], in one split.
+  bool beside(String id, String other) =>
+      _state?._groups.of(other)?.ids.contains(id) ?? false;
+
   /// Connects the lost tab [id] again, as its chip's Reconnect does.
   void reconnect(String id) {
     final tab = _state?._tabs().where((tab) => _idOf(tab) == id).firstOrNull;

@@ -32,6 +32,7 @@ import '../models/host_profile.dart';
 import '../models/os_info.dart';
 import '../notifications/direct_notify.dart';
 import '../notifications/notify_key.dart';
+import '../poll_round.dart';
 import '../sync/moved_gate.dart';
 import '../git/git_diff.dart';
 import '../git/git_repo.dart';
@@ -336,7 +337,7 @@ class LiveSession extends ChangeNotifier {
   /// session starts when the one it had is gone after a restart. Saved with
   /// the tab, the last one only.
   String? _folder;
-  Timer? _folderPoll;
+  void Function()? _folderPoll;
 
   /// How often [_folder] is read: a `cd` tells nobody.
   @visibleForTesting
@@ -1519,17 +1520,16 @@ class LiveSession extends ChangeNotifier {
   /// Keeps [_folder] up with this machine's tmux tab, for as long as the
   /// connection is up.
   void _watchFolder() {
-    _folderPoll?.cancel();
+    _folderPoll?.call();
     _folderPoll = null;
     if (!isLocalHostId(host.id) || !ownTmux || _tmux == null) return;
     unawaited(_readFolder());
-    _folderPoll = Timer.periodic(folderEvery, (_) => unawaited(_readFolder()));
+    _folderPoll = PollRound.every(folderEvery, (_) => unawaited(_readFolder()));
   }
 
   Future<void> _readFolder() async {
-    final tmux = _tmux;
-    if (tmux == null || !isConnected) return;
-    final cwd = (await tmux.foreground())?.cwd;
+    if (_tmux == null || !isConnected) return;
+    final cwd = (await foreground())?.cwd;
     if (_disposed || cwd == null || cwd.isEmpty || cwd == _folder) return;
     _folder = cwd;
     _notify();
@@ -1767,14 +1767,31 @@ class LiveSession extends ChangeNotifier {
   /// looking at, and its cwd is where a relative path it printed starts from:
   /// Claude Code's project, not wherever the shell was when it started it.
   ///
-  /// In tmux mode, tmux answers instead, for the focused pane.
+  /// In tmux mode, tmux answers instead, for the focused pane; asked by a
+  /// poll, one command answers every tab of the host (see [PollRound]).
   ///
   /// ponytail: the shell's own terminal only. Inside a tmux or screen started
   /// by hand the pane is on a terminal of its own, and this reports the
   /// multiplexer's client.
   Future<Foreground?> foreground() async {
     final tmux = _tmux;
-    if (tmux != null) return isConnected ? tmux.foreground() : null;
+    if (tmux != null) {
+      if (!isConnected) return null;
+      final pane = tmux.focused;
+      if (PollRound.current == null || pane == null) return tmux.foreground();
+      try {
+        final all = await PollRound.shared(
+          host.id,
+          'tmux panes',
+          tmux.everyForeground,
+          over: tmux,
+        );
+        // Not among them on another server, or renamed on the host.
+        return all[(tmux.name, pane.id)] ?? await tmux.foreground(pane);
+      } on TmuxException {
+        return null;
+      }
+    }
     final read = await _runForegroundScript(_shellPid);
     if (read == null) return null;
     _shellPid = read.pid;
@@ -2217,7 +2234,7 @@ printf "sshbox\t%s\t%s\t%s\t%s\t%s\t1\n" "${p#/proc/}" "$t" "$(cat "$f/comm" 2>/
   /// it running, to come back to.
   Future<void> _teardown({bool kill = false}) async {
     forwarder.stop();
-    _folderPoll?.cancel();
+    _folderPoll?.call();
     _folderPoll = null;
     final tmux = _tmux;
     _tmux = null;

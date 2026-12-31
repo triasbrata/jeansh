@@ -16,6 +16,33 @@ void main() {
     ws = AgentWorkspaces(AgentCli(host.run, device: 'mac'));
   });
 
+  // On a slow host a question can be answered after one asked later (#1315).
+  test('an older answer landing after a newer one changes nothing', () async {
+    Completer<void>? gate;
+    final slow = AgentWorkspaces(
+      AgentCli((command) async {
+        // Answered as the host is now, and held back.
+        final out = host.run(command);
+        if (command.endsWith('" list')) await gate?.future;
+        return out;
+      }),
+    );
+    final told = <int>[];
+    slow.onStates = told.add;
+    await slow.create(name: 'Shop', path: '/srv/shop');
+    host.states['shop/main'] = 'running';
+    final held = gate = Completer<void>();
+    final older = slow.refreshStates();
+    gate = null;
+    host.states['shop/main'] = 'sleeping';
+    expect(await slow.refreshStates(), isTrue);
+    expect(slow.stateOf('shop', 'main'), 'sleeping');
+    held.complete();
+    expect(await older, isFalse);
+    expect(slow.stateOf('shop', 'main'), 'sleeping');
+    expect(told, hasLength(1));
+  });
+
   test('a v1 file, one folder and its tabs, reads as one project named after '
       'the folder', () {
     final w = Workspace.fromJson({

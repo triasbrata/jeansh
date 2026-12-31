@@ -16,7 +16,8 @@ typedef ShellNowRead = ({String? program, String? folder});
 /// Builds on [session]'s program and folder, for the terminal tab's header
 /// and status bar. Nothing tells of a `cd`, so they are read when this is
 /// first shown, when the connection comes back and, where the read is free,
-/// every [ShellFolder.every]. Reads nothing while not [active].
+/// every [ShellFolder.every], rarely while its tab is not on screen (see
+/// [ScreenPoll.rarely]). Reads nothing while not [active].
 class ShellNow extends StatefulWidget {
   const ShellNow({
     super.key,
@@ -45,11 +46,23 @@ class _ShellNowState extends State<ShellNow> {
   int _asked = 0;
   ScreenPoll? _poll;
 
+  /// Whether this tab is the one on screen, or a pane of it.
+  bool _seen = true;
+
   @override
   void initState() {
     super.initState();
     widget.session.addListener(_changed);
     _start();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final seen = Visibility.of(context);
+    // Asked rarely while it was not: read at once on showing.
+    if (seen && !_seen && widget.active && _connected) unawaited(_read());
+    _seen = seen;
   }
 
   @override
@@ -90,7 +103,7 @@ class _ShellNowState extends State<ShellNow> {
     unawaited(_read());
     _poll = ScreenPoll(ShellFolder.every, () {
       if (widget.session.folderReadsFree) unawaited(_read());
-    });
+    }, onScreen: () => _seen);
   }
 
   Future<void> _read() async {

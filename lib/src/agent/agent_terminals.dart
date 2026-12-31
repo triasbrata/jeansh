@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../poll_round.dart';
 import '../session/duplicate_command.dart' show hasControl;
 import '../session/tmux.dart' show TmuxSession;
 import '../session/tmux_stuck.dart';
@@ -361,6 +362,7 @@ class AgentTerminals extends ChangeNotifier {
     this.panel = false,
     this.names,
     this.open,
+    this.host,
   }) : memory = false {
     names?.addListener(_tell);
   }
@@ -374,6 +376,7 @@ class AgentTerminals extends ChangeNotifier {
       panel = true,
       names = null,
       open = null,
+      host = null,
       loaded = true;
 
   static Future<String> _noHost(String command) async => '';
@@ -387,6 +390,10 @@ class AgentTerminals extends ChangeNotifier {
   /// over [open]; null leaves them `Terminal N`.
   final TerminalNames? names;
   final TerminalOpen? open;
+
+  /// The id of the host listed, so that polls of one round list it once; null
+  /// shares with none.
+  final String? host;
 
   final TerminalRun _run;
   final String ws;
@@ -461,7 +468,13 @@ class AgentTerminals extends ChangeNotifier {
   Future<void> refresh() async {
     if (memory) return;
     try {
-      final out = await _run(terminalListCommand());
+      final command = terminalListCommand();
+      final out = await PollRound.shared(
+        host,
+        command,
+        () => _run(command),
+        over: this,
+      );
       if (_disposed) return;
       names?.listed(this, out, open);
       _tabs = _withPlain([
