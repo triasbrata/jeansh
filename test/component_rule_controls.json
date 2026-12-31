@@ -18,7 +18,6 @@
   "lib/src/ui/file_editor_page.dart": 8,
   "lib/src/ui/file_search_page.dart": 2,
   "lib/src/ui/git_diff_page.dart": 7,
-  "lib/src/ui/git_page.dart": 8,
   "lib/src/ui/host_edit_page.dart": 1,
   "lib/src/ui/key_bar.dart": 3,
   "lib/src/ui/known_hosts_page.dart": 3,

@@ -1046,7 +1046,7 @@ class GitRepos extends ChangeNotifier {
     required this.run,
     required this.start,
     this.seconds = searchSeconds,
-  }) : own = start;
+  });
 
   /// The most the search below [start] takes: see [cut].
   static const searchSeconds = 5;
@@ -1063,23 +1063,11 @@ class GitRepos extends ChangeNotifier {
   /// How a command reaches the host these repositories are on.
   final GitRunner run;
 
-  /// Where the search begins: the host's file tree root, else [loginHome], or
-  /// the folder [lookIn] was last given.
-  String start;
+  /// The folder the search begins in.
+  final String start;
 
-  /// Where it began, to go back to from a folder picked.
-  final String own;
-
-  bool get picked => start != own;
-
-  /// The login home, for a host with no file tree root of its own.
-  ///
-  /// It stays a shell word rather than a path because only the host knows
-  /// where its home is. [_roots] is what keeps it one: quoting it the way a
-  /// path is quoted would send `cd '$HOME'`, which is a folder with a dollar
-  /// in its name, and the search would find nothing on every host that has
-  /// no root set.
-  static const loginHome = r'$HOME';
+  /// What the search says of a [start] it cannot enter.
+  static const _goneMark = 'JGONE';
 
   List<GitRepo> _repos = const [];
   List<GitRepo> get repos => _repos;
@@ -1114,6 +1102,10 @@ class GitRepos extends ChangeNotifier {
   bool _skipped = false;
   bool get skipped => _skipped;
 
+  /// [start] was not there to the last search, or may not be entered.
+  bool _gone = false;
+  bool get gone => _gone;
+
   /// The search under way, what its waiter waits on, and what ends the wait
   /// for a host gone silent.
   (StreamSubscription<String>, Completer<void>, Timer)? _search;
@@ -1121,16 +1113,9 @@ class GitRepos extends ChangeNotifier {
   /// Counts the searches, so that one stopped says nothing.
   int _generation = 0;
 
-  /// Closing the git tab disposes this while the page that draws it is still
-  /// listening: the session notifies as the tab goes, the page hears it and
-  /// asks for another search, and a [ChangeNotifier] used after disposal
-  /// throws. Every way in checks this rather than the page having to know how
-  /// it was torn down.
+  /// Every way in checks this: a [ChangeNotifier] used after disposal
+  /// throws, and a search asked for late must not.
   bool _disposed = false;
-
-  /// Whether the session has let these go: a page still listening checks it
-  /// before asking for anything.
-  bool get disposed => _disposed;
 
   @override
   void dispose() {
@@ -1151,23 +1136,6 @@ class GitRepos extends ChangeNotifier {
     unawaited(search.$1.cancel());
     // Done already, where the answer is in and not yet listed.
     if (!search.$2.isCompleted) search.$2.complete();
-  }
-
-  /// [stop], where no page shows these any more.
-  void release() {
-    if (!hasListeners) stop();
-  }
-
-  /// Looks from [folder] instead: one the person picked.
-  Future<void> lookIn(String folder) {
-    stop();
-    start = folder;
-    _repos = const [];
-    _selected = null;
-    _checkout = null;
-    _cut = false;
-    _skipped = false;
-    return discover();
   }
 
   void select(GitRepo repo) {
@@ -1197,12 +1165,9 @@ class GitRepos extends ChangeNotifier {
           _enclosing() ??
           _repos.firstOrNull;
       if (_repos.isEmpty) {
-        final where = start == loginHome ? 'your home folder' : start;
         final said = _cut
-            ? 'The search under $where was cut short before it found a '
+            ? 'The search under $start was cut short before it found a '
                   'repository.'
-            : start == loginHome
-            ? 'No git repository in your home folder on this host.'
             : 'No git repository under $start.';
         _problem = _skipped ? '$said $skippedNote' : said;
       }
@@ -1240,9 +1205,7 @@ class GitRepos extends ChangeNotifier {
   /// browsed altogether. So each repository found is asked for its own
   /// worktrees, which names them wherever they are.
   Future<List<GitRepo>> _find() async {
-    // Double quotes for the home, which the shell must expand and which may
-    // still hold a space; single quotes for a path, which it must not touch.
-    final quoted = start == loginHome ? '"$loginHome"' : GitRepo._quote(start);
+    final quoted = GitRepo._quote(start);
     // A root read back from find reaches git only as "$root", a variable
     // inside double quotes, which the shell never looks into.
     //
@@ -1254,6 +1217,7 @@ class GitRepos extends ChangeNotifier {
     final script =
         'exec 3<&0; w=$quoted; '
         '[ ! -L "\$w" ] || w=\$(cd "\$w" 2>/dev/null && env pwd -P); '
+        '(cd "\$w") 2>/dev/null || echo $_goneMark; '
         'printf "top %s\\n" "\$(cd "\$w" 2>/dev/null && '
         '$ownGit rev-parse --show-toplevel 2>/dev/null)"; '
         '${homePrune(r'"$w"')}'
@@ -1295,8 +1259,11 @@ class GitRepos extends ChangeNotifier {
     String? checkout;
     var cut = false;
     var skipped = false;
+    var gone = false;
     void read(String line) {
-      if (line == walkCut) {
+      if (line == _goneMark) {
+        gone = true;
+      } else if (line == walkCut) {
         cut = true;
       } else if (line == walkSkipped) {
         skipped = true;
@@ -1350,6 +1317,7 @@ class GitRepos extends ChangeNotifier {
     _checkout = checkout;
     _cut = cut;
     _skipped = skipped;
+    _gone = gone;
 
     final sorted = roots.keys.toList()..sort();
     return [
@@ -1360,11 +1328,8 @@ class GitRepos extends ChangeNotifier {
 
   /// The repository the search started in, which is the one to look at
   /// first. Its main checkout sorts ahead of a worktree the session is
-  /// standing in, so the first in the list is not always it. Unknowable for
-  /// the login home, which only the host can expand, but a home that is
-  /// itself a worktree is not a case worth a round trip.
+  /// standing in, so the first in the list is not always it.
   GitRepo? _enclosing() {
-    if (start == loginHome) return null;
     GitRepo? best;
     for (final repo in _repos) {
       final inside = start == repo.root || start.startsWith('${repo.root}/');
