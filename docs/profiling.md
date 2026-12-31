@@ -139,4 +139,6 @@ On an M1, with a relay of its own and `agent/internal/fakeclaude` as claude:
 - 8000 messages through one relay, five runs each: 4.0 s of CPU with the
   released helper, 4.3 s profiling (medians). Runs of the same thing differed by
   more than that (3.2 to 5.4 s). The pusher was 0.4% of the sampled CPU.
-- Memory: 5 to 7 MB more resident while pushing.
+- An idle relay over 5 minutes: 0.6 s of CPU released, 1.1 s profiling (0.2% and
+  0.4% of one core).
+- Memory: 5 to 9 MB more resident while pushing.
