@@ -93,6 +93,13 @@ class GitModeBody extends SidebarModeBody {
   static String _key(HostProfile host, String workspace, String path) =>
       '${host.id}/$workspace/$path';
 
+  /// Reads again what is shown of [workspace] on [host].
+  void reread(String host, String workspace) {
+    for (final MapEntry(:key, :value) in _controllers.entries) {
+      if (key.startsWith('$host/$workspace/')) unawaited(value.refresh());
+    }
+  }
+
   /// Opens the diff of [file], as git names it, in the project's repository,
   /// once that has been read. A file with nothing left to show opens none.
   Future<void> reveal(

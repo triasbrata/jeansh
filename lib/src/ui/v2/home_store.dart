@@ -231,18 +231,23 @@ _connector(
     }
     return null;
   }
-  return HomeLink(
-    run: LiveAgentRemote(session).exec,
-    changes: session,
-    isConnected: () => session.isConnected,
-    close: session.dispose,
-    device: agentDeviceName(),
-    tmux: !session.agentOnWindows,
-    browser: session.canBrowseFiles ? session.fileBrowser : null,
-    commands: session.commands,
-    open: session.openChannel,
-  );
+  return homeLinkOf(session, close: session.dispose);
 };
+
+/// What the sidebar reads a host over, on [session], a connection that is up
+/// and has jeansh-agent there; [close] is what giving it up does.
+HomeLink homeLinkOf(LiveSession session, {required VoidCallback close}) =>
+    HomeLink(
+      run: LiveAgentRemote(session).exec,
+      changes: session,
+      isConnected: () => session.isConnected,
+      close: close,
+      device: agentDeviceName(),
+      tmux: !session.agentOnWindows,
+      browser: session.canBrowseFiles ? session.fileBrowser : null,
+      commands: session.commands,
+      open: session.openChannel,
+    );
 
 /// What the sidebar says an agent is doing.
 enum HomeAgentStatus {
@@ -439,6 +444,13 @@ class HomeStore extends ChangeNotifier {
       if (!_hosts.any((s) => s.id == h.id)) h,
   ];
 
+  /// The saved hosts of every profile, by which a tab or an agent of another
+  /// profile's host is followed to it.
+  List<HostProfile> _saved = const [];
+
+  /// Such a host, while the sidebar is on it: it is no profile's pick.
+  HostProfile? _visit;
+
   /// The host picked, by profile.
   final Map<String, String> _picked = {};
   final Map<String, _Memo> _memos = {};
@@ -483,12 +495,30 @@ class HomeStore extends ChangeNotifier {
     await (await SharedPreferences.getInstance()).setString(key, next);
   }
 
-  /// The profile showing and its hosts.
-  void show(String profile, List<HostProfile> hosts) {
+  /// The profile showing, its hosts, and the [saved] ones of every profile.
+  void show(
+    String profile,
+    List<HostProfile> hosts, [
+    List<HostProfile> saved = const [],
+  ]) {
+    final switched = profile != _profile;
     _profile = profile;
     _hosts = hosts;
+    _saved = saved;
     for (final host in hosts) {
       _live[host.id]?.host = host;
+    }
+    if (_visit case final visit?) {
+      if (hosts.any((h) => h.id == visit.id)) {
+        // Its profile came with the tab: it is that profile's pick now.
+        _picked[profile] = visit.id;
+        _visit = null;
+        unawaited(_save());
+      } else {
+        _visit = switched
+            ? null
+            : saved.where((h) => h.id == visit.id).firstOrNull;
+      }
     }
     unawaited(load());
     _tell();
@@ -519,6 +549,7 @@ class HomeStore extends ChangeNotifier {
   /// The host whose workspaces show: the one picked, else the first with
   /// Agent mode on, else the first.
   HostProfile? get host {
+    if (_visit case final visit?) return visit;
     final picked = _picked[_profile];
     return _all.where((h) => h.id == picked).firstOrNull ??
         (picked != null && isLocalHostId(picked)
@@ -595,16 +626,50 @@ class HomeStore extends ChangeNotifier {
     _changed();
   }
 
+  /// Whether the profile showing has [id], or this computer does.
+  bool _own(String id) =>
+      _all.any((h) => h.id == id) ||
+      (isLocalHostId(id) && machine?.call(id) != null);
+
+  /// Whether the sidebar can be put on [id]: a saved host of any profile.
+  bool _follows(String id) => _own(id) || _saved.any((h) => h.id == id);
+
+  /// Puts the sidebar on [id]: the profile's pick, or, for a host saved in
+  /// another profile, a visit.
+  void _go(String id) {
+    _visit = _own(id) ? null : _saved.where((h) => h.id == id).firstOrNull;
+    if (_visit == null) _picked[_profile] = id;
+  }
+
+  String? get _goneTo => _visit?.id ?? _picked[_profile];
+
+  /// Ends a visit to [id], back to the profile's own pick. False where the
+  /// sidebar was not visiting it.
+  bool leaveVisit(String id) {
+    if (_visit?.id != id) return false;
+    _visit = null;
+    _tell();
+    return true;
+  }
+
   /// The sidebar is where the tab showing is: on its machine, and on its
-  /// workspace where the tab says which. Nothing is connected.
-  void follow(String hostId, [String? workspaceId]) {
-    if (!machines.any((h) => h.id == hostId)) return;
+  /// workspace where the tab says which. Nothing is connected. [anyProfile]
+  /// is an agent's: it takes the sidebar to a machine another profile saved,
+  /// where anything else stays.
+  void follow(String hostId, [String? workspaceId, bool anyProfile = false]) {
+    if (!(anyProfile ? _follows(hostId) : _own(hostId))) return;
     final memo = workspaceId == null
         ? null
         : _memos.putIfAbsent(hostId, _Memo.new);
-    if (_picked[_profile] == hostId && memo?.workspace == workspaceId) return;
+    // A pick may name a host that does not show, one moved to another
+    // profile since: that one is gone to again.
+    if (_goneTo == hostId &&
+        host?.id == hostId &&
+        memo?.workspace == workspaceId) {
+      return;
+    }
     if (host?.id != hostId) _followed = hostId;
-    _picked[_profile] = hostId;
+    _go(hostId);
     memo?.workspace = workspaceId;
     _changed();
   }
@@ -617,8 +682,8 @@ class HomeStore extends ChangeNotifier {
   void opened(String id) {
     if (id == _followed) _followed = null;
     if (!isLocalHostId(id) && !onMachine) return;
-    if (_picked[_profile] == id) return;
-    _picked[_profile] = id;
+    if (_goneTo == id) return;
+    _go(id);
     _changed();
   }
 
@@ -760,7 +825,7 @@ class HomeStore extends ChangeNotifier {
   /// Shows [hostId], on the project at [place], without connecting.
   void showPlace(String hostId, [({String workspace, String project})? place]) {
     _followed = null;
-    _picked[_profile] = hostId;
+    _go(hostId);
     if (place != null) {
       final memo = _memos[hostId]!;
       memo.workspace = place.workspace;
@@ -1163,14 +1228,14 @@ class HomeStore extends ChangeNotifier {
   /// Picks another host, connecting nothing.
   void reveal(String id) {
     _followed = null;
-    _picked[_profile] = id;
+    _go(id);
     _changed();
   }
 
   /// Picks another host and connects it.
   Future<void> pickHost(BuildContext context, String id) async {
     _followed = null;
-    _picked[_profile] = id;
+    _go(id);
     _changed();
     if (connectsUnasked) await ensureConnected(context);
   }
@@ -1234,36 +1299,59 @@ class HomeStore extends ChangeNotifier {
         link.close();
         return false;
       }
-      if (!_hosts.any((h) => h.id == host.id)) _extra[host.id] = host;
-      _live.remove(host.id)?.dispose();
-      final live = _Live(host, link);
-      live.listener = () => _linkChanged(live);
-      link.changes.addListener(live.listener);
-      live.model.addListener(() => _read(live));
-      live.model.onStates = (reading) =>
-          agentNotices.read(live.host, live.model, reading);
-      _live[host.id] = live;
-      live.dropHookLink = AgentWakeHooks.register(
-        AgentHookLink(
-          host: host,
-          cli: live.model.cli,
-          isConnected: link.isConnected,
-          changes: link.changes,
-        ),
-      );
-      // What the agents say feeds the notifications too, so that part goes on
-      // behind a hidden window while anyone is to be told.
-      _poll ??= ScreenPoll(
-        pollEvery,
-        () => unawaited(refresh()),
-        whileHidden: () => agentNotices.listening,
-      );
-      await live.model.load();
+      // Another profile's saved host is not one more of this one's.
+      if (!_hosts.any((h) => h.id == host.id) &&
+          !_saved.any((h) => h.id == host.id)) {
+        _extra[host.id] = host;
+      }
+      await _hold(host, link).model.load();
       return true;
     } finally {
       _connecting.remove(host.id);
       _tell();
     }
+  }
+
+  /// Reads [host] over [link], a connection somebody else made and has up,
+  /// which the store does not close. The call answered gives it back.
+  VoidCallback lend(HostProfile host, HomeLink link) {
+    _needs.remove(host.id);
+    final live = _hold(host, link);
+    unawaited(live.model.load());
+    _tell();
+    return () {
+      if (_disposed || _live[host.id] != live) return;
+      _live.remove(host.id)!.dispose();
+      _tell();
+    };
+  }
+
+  /// Takes [link] as the connection to [host], in the place of the last.
+  _Live _hold(HostProfile host, HomeLink link) {
+    _live.remove(host.id)?.dispose();
+    final live = _Live(host, link);
+    live.listener = () => _linkChanged(live);
+    link.changes.addListener(live.listener);
+    live.model.addListener(() => _read(live));
+    live.model.onStates = (reading) =>
+        agentNotices.read(live.host, live.model, reading);
+    _live[host.id] = live;
+    live.dropHookLink = AgentWakeHooks.register(
+      AgentHookLink(
+        host: host,
+        cli: live.model.cli,
+        isConnected: link.isConnected,
+        changes: link.changes,
+      ),
+    );
+    // What the agents say feeds the notifications too, so that part goes on
+    // behind a hidden window while anyone is to be told.
+    _poll ??= ScreenPoll(
+      pollEvery,
+      () => unawaited(refresh()),
+      whileHidden: () => agentNotices.listening,
+    );
+    return live;
   }
 
   void _linkChanged(_Live live) {
@@ -1412,7 +1500,7 @@ class HomeStore extends ChangeNotifier {
       ),
     );
     if (ws == null) return null;
-    _picked[_profile] = host.id;
+    _go(host.id);
     _memos.putIfAbsent(host.id, _Memo.new).workspace = ws.id;
     final project = ws.projects.first;
     if (!context.mounted) return ws;

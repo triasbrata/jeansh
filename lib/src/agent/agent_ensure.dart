@@ -33,13 +33,17 @@ class LiveAgentRemote implements AgentRemote, RemoteFiles {
   }) async {
     final channel = await session.openChannel(command);
     final output = StringBuffer();
+    // One decoder for the whole answer: a letter of more than one byte may be
+    // cut between two pieces.
+    final decoder = const Utf8Decoder(allowMalformed: true)
+        .startChunkedConversion(StringConversionSink.fromStringSink(output));
     final done = Completer<void>();
     void finish([Object? _]) {
       if (!done.isCompleted) done.complete();
     }
 
     final sub = channel.output.listen(
-      (bytes) => output.write(utf8.decode(bytes, allowMalformed: true)),
+      decoder.add,
       onDone: finish,
       onError: finish,
     );
@@ -54,6 +58,8 @@ class LiveAgentRemote implements AgentRemote, RemoteFiles {
       unawaited(sub.cancel());
       channel.close();
     }
+    // What a letter cut off at the very end leaves.
+    decoder.close();
     return output.toString();
   }
 

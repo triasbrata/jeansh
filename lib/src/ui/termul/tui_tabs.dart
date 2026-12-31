@@ -36,6 +36,7 @@ class TuiPanelTabs extends StatelessWidget {
     this.compact = false,
     this.keys,
     this.iconsOnly = false,
+    this.fit = false,
   });
 
   final List<TuiPanelTab> tabs;
@@ -53,8 +54,32 @@ class TuiPanelTabs extends StatelessWidget {
   /// the words.
   final bool iconsOnly;
 
+  /// [iconsOnly] wherever the words are wider than the room, as large text on a
+  /// narrow phone makes them. Counts are not measured.
+  final bool fit;
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => fit && !iconsOnly
+      ? LayoutBuilder(
+          builder: (context, box) =>
+              _row(context, _width(context) > box.maxWidth),
+        )
+      : _row(context, iconsOnly);
+
+  /// The row with every word in it, the picked tab's icon before its own.
+  double _width(BuildContext context) => [
+    for (final (i, tab) in tabs.indexed)
+      (i > 0 ? 8.0 : 0.0) +
+          TuiButton.widthOf(
+            context,
+            tab.label,
+            size: size,
+            compact: compact,
+            leading: i == index,
+          ),
+  ].fold(0, (sum, width) => sum + width);
+
+  Widget _row(BuildContext context, bool iconsOnly) {
     final p = TermulThemeData.of(context).palette;
     return Row(
       children: [
@@ -62,6 +87,7 @@ class TuiPanelTabs extends StatelessWidget {
           if (i > 0) SizedBox(width: iconsOnly ? 2 : 8),
           _named(
             tab,
+            iconsOnly,
             TuiButton(
               key: keys?[i],
               label: tab.label,
@@ -89,7 +115,7 @@ class TuiPanelTabs extends StatelessWidget {
   }
 
   // The button says its own word: the tooltip would say it a second time.
-  Widget _named(TuiPanelTab tab, Widget button) => iconsOnly
+  Widget _named(TuiPanelTab tab, bool iconsOnly, Widget button) => iconsOnly
       ? TuiTooltip(
           message: tab.label,
           excludeFromSemantics: true,
