@@ -87,6 +87,17 @@ List<TerminalTab> sidebarTerminals(
     if (!hasPanel || !t.panel) t,
 ];
 
+/// [name]'s workspace, project and number where it is exactly one of the app's
+/// terminals, `ade_<ws>_<project>_<n>`; null for any other name, `ade_notes`
+/// among them.
+({String ws, String project, int number})? terminalSession(String name) {
+  final parts = name.split('_');
+  if (parts.length != 4 || parts[0] != 'ade') return null;
+  final n = int.tryParse(parts[3]);
+  if (n == null || n < 1 || '$n' != parts[3]) return null;
+  return (ws: parts[1], project: parts[2], number: n);
+}
+
 /// The terminals of [ws] in [out], the answer of [terminalListCommand]:
 /// sessions named `ade_<ws>_<project>_<n>`, each listed under [at], the
 /// project it is named for unless it was moved (see [terminalMoveCommand]),
@@ -112,13 +123,12 @@ _terminals(String out, String? ws) sync* {
     final slash = first.lastIndexOf('/');
     final name = slash < 0 ? first : first.substring(0, slash);
     final option = slash < 0 ? '' : first.substring(slash + 1);
-    final parts = name.split('_');
-    if (parts.length != 4 || parts[0] != 'ade') continue;
-    if (ws != null && parts[1] != ws) continue;
-    final n = int.tryParse(parts[3]);
-    if (n == null || n < 1 || '$n' != parts[3]) continue;
+    final named = terminalSession(name);
+    if (named == null) continue;
+    if (ws != null && named.ws != ws) continue;
+    final n = named.number;
     final at = switch (option) {
-      '' => parts[2],
+      '' => named.project,
       _none => '',
       _ => option,
     };
@@ -128,8 +138,8 @@ _terminals(String out, String? ws) sync* {
     yield (
       session: name,
       number: n,
-      moved: at != parts[2],
-      panel: option.isEmpty && parts[2].isNotEmpty,
+      moved: at != named.project,
+      panel: option.isEmpty && named.project.isNotEmpty,
       at: at,
       title: title,
     );

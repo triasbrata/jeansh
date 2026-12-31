@@ -205,7 +205,8 @@ gap, live, rejected, dropped_answer, dropped) carry `seq` 0.
 
 With `--tail BYTES`, when nothing has been read (`--from 0`), the log is
 longer than BYTES and the session's history index is there (one that is not
-is made first, for at most 3 seconds), `attached` has
+is made first, for at most 3 seconds; a relay that stops or reloads meanwhile
+sends the tail at once), `attached` has
 `"tail": true`, no `gap` is sent, and the replay holds only the log's last
 BYTES, after one `state` banner saying what still holds of the part left out:
 `working`, `not_signed_in`, `bg_refused`, `sleep`, `model` (the last Claude

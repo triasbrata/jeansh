@@ -7,11 +7,15 @@ import 'package:flutter/services.dart';
 import '../../db/redis.dart' show redisPattern;
 import '../../db/redis_ops.dart';
 import '../../db/safety/safety_gate.dart' hide SqlDialect;
+import '../../platform.dart';
 import '../toast.dart';
 import '../tui.dart';
 import 'redis_model.dart';
 import 'redis_stream_view.dart';
 import 'redis_support.dart';
+
+/// An icon button's side: 48 dp where a finger presses it.
+double? get _reach => isDesktop ? null : kMinInteractiveDimension;
 
 /// What a key shows on the right of the browser: the header (name, type,
 /// time to live, size, length; rename and delete) and the editor for its
@@ -176,7 +180,7 @@ class _RedisKeyPanelState extends State<RedisKeyPanel> {
         child: Text('$_error', style: TextStyle(color: p.red)),
       );
     }
-    if (info == null) return const Center(child: CircularProgressIndicator());
+    if (info == null) return const Center(child: TuiSpinner());
     if (info.type == 'none') {
       return Center(
         child: Text(
@@ -218,23 +222,16 @@ class _RedisKeyPanelState extends State<RedisKeyPanel> {
               Row(
                 children: [
                   if (widget.onBack != null)
-                    IconButton(
+                    TuiIconButton(
+                      icon: '',
+                      data: Icons.arrow_back,
+                      size: _reach,
                       tooltip: 'Back to keys',
                       onPressed: widget.onBack,
-                      icon: const Icon(Icons.arrow_back),
                     ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      border: Border.all(color: p.border),
-                    ),
-                    child: Text(
-                      info.type.toUpperCase(),
-                      style: mono.copyWith(color: p.accent),
-                    ),
+                  TuiBadge(
+                    label: info.type.toUpperCase(),
+                    tone: TuiTextTone.accent,
                   ),
                   const SizedBox(width: 8),
                   Expanded(
@@ -246,7 +243,10 @@ class _RedisKeyPanelState extends State<RedisKeyPanel> {
                       ),
                     ),
                   ),
-                  IconButton(
+                  TuiIconButton(
+                    icon: '',
+                    data: Icons.copy,
+                    size: _reach,
                     tooltip: 'Copy name',
                     onPressed: () {
                       Clipboard.setData(ClipboardData(text: widget.keyName));
@@ -256,9 +256,11 @@ class _RedisKeyPanelState extends State<RedisKeyPanel> {
                         type: TuiToastType.success,
                       );
                     },
-                    icon: const Icon(Icons.copy, size: 18),
                   ),
-                  IconButton(
+                  TuiIconButton(
+                    icon: '',
+                    data: Icons.refresh,
+                    size: _reach,
                     tooltip: 'Refresh',
                     onPressed: () async {
                       if (widget.dirty.value &&
@@ -272,17 +274,21 @@ class _RedisKeyPanelState extends State<RedisKeyPanel> {
                       }
                       unawaited(_load());
                     },
-                    icon: const Icon(Icons.refresh, size: 18),
                   ),
-                  IconButton(
+                  TuiIconButton(
+                    icon: '',
+                    data: Icons.drive_file_rename_outline,
+                    size: _reach,
                     tooltip: 'Rename',
                     onPressed: _rename,
-                    icon: const Icon(Icons.drive_file_rename_outline, size: 18),
                   ),
-                  IconButton(
+                  TuiIconButton(
+                    icon: '',
+                    data: Icons.delete_outline,
+                    color: p.red,
+                    size: _reach,
                     tooltip: 'Delete key',
                     onPressed: _delete,
-                    icon: Icon(Icons.delete_outline, size: 18, color: p.red),
                   ),
                 ],
               ),
@@ -455,7 +461,7 @@ class _StringEditorState extends State<StringEditor> {
   @override
   Widget build(BuildContext context) {
     if (_original == null) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(child: TuiSpinner());
     }
     final dirty = widget.dirty.value;
     return Column(
@@ -472,13 +478,15 @@ class _StringEditorState extends State<StringEditor> {
                   onChanged: _pick,
                 ),
               ),
-              IconButton(
+              TuiIconButton(
+                icon: '',
+                data: Icons.copy,
+                size: _reach,
                 tooltip: 'Copy value',
                 onPressed: () {
                   Clipboard.setData(ClipboardData(text: _text.text));
                   showToast(context, 'Copied', type: TuiToastType.success);
                 },
-                icon: const Icon(Icons.copy, size: 18),
               ),
               if (dirty)
                 TuiButton(label: 'Save now', onPressed: _busy ? null : _save),
@@ -954,11 +962,7 @@ class _TableEditorState extends State<TableEditor> {
             padding: const EdgeInsets.all(6),
             child: Center(
               child: _loading
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
+                  ? const TuiSpinner()
                   : TuiButton(
                       label: 'Load more',
                       variant: TuiButtonVariant.secondary,

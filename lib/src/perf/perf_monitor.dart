@@ -117,7 +117,13 @@ PerfTimes _times(List<double> values) {
   return (p50: at(0.5), p99: at(0.99), worst: sorted.last);
 }
 
-typedef _Frame = ({Duration at, double build, double raster, bool missed});
+typedef _Frame = ({
+  Duration at,
+  double build,
+  double raster,
+  bool missed,
+  bool own,
+});
 
 /// The frames, memory and processor of one reading: what the overlay shows and
 /// a line of the log holds.
@@ -194,7 +200,8 @@ double _round(double value) => (value * 10).round() / 10;
 /// **At rest it draws nothing.** It changes its value only while the app has
 /// drawn frames of its own, once more to say there are none, and when memory
 /// moved by [moved]: a frame scheduled by nothing but the overlay is left out
-/// of the count (see [drawn]), unless it was slow.
+/// of the count (see [drawn]), unless it was slow. A slow one of its own is
+/// logged and counted beside the app's, and is never a reason to draw again.
 class PerfMonitor extends ValueNotifier<PerfSnapshot?> {
   PerfMonitor({
     required this.app,
@@ -319,7 +326,8 @@ class PerfMonitor extends ValueNotifier<PerfSnapshot?> {
       final total = timing.totalSpan;
       // The overlay's own frame is not the app's. A slow one is kept: the app
       // had its part in it.
-      if (_own.remove(timing.frameNumber) && total <= slow) continue;
+      final own = _own.remove(timing.frameNumber);
+      if (own && total <= slow) continue;
       if (leftOut?.call(timing.frameNumber) ?? false) continue;
       final build = timing.buildDuration.inMicroseconds / 1000;
       final raster = timing.rasterDuration.inMicroseconds / 1000;
@@ -330,6 +338,7 @@ class PerfMonitor extends ValueNotifier<PerfSnapshot?> {
         build: build,
         raster: raster,
         missed: missed,
+        own: own,
       ));
       counted?.call(
         heavy: build > 2 * budget || raster > 2 * budget,
@@ -379,6 +388,10 @@ class PerfMonitor extends ValueNotifier<PerfSnapshot?> {
       for (final f in _frames)
         if (now - f.at < window) f,
     ];
+    // Where only its own late frames are left, the app has drawn nothing: a
+    // drawing for them would be the next frame, late as they were, and cause
+    // another (#1391).
+    if (recent.every((f) => f.own)) recent.clear();
     // At rest, and already saying so: drawn again only for memory that moved.
     final shown = value;
     if (recent.isEmpty &&

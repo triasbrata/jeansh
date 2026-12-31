@@ -79,11 +79,9 @@ const _fieldsToDo = {
   'lib/src/ui/git_diff_page.dart': 1,
   'lib/src/ui/sql/sql_editor.dart': 2,
   'lib/src/ui/sql/sql_export_dialog.dart': 1,
-  'lib/src/ui/sql/sql_workspace.dart': 2,
   'lib/src/ui/sql/structure_dialogs.dart': 1,
   'lib/src/ui/v2/files_rows.dart': 1,
   'lib/src/ui/v2/machine_picker.dart': 1,
-  'lib/src/ui/v2/palette.dart': 1,
 };
 
 /// A Material control a shared component stands for. Its theme helper,

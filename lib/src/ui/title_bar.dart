@@ -36,6 +36,21 @@ bool get drawsWindowButtons => switch (defaultTargetPlatform) {
 /// The height of the band the window buttons sit in: the tab strip's.
 const windowButtonsHeight = 40.0;
 
+/// Whether the window buttons are a Mac's own three, which the runner places
+/// where the app says (`MainFlutterWindow.swift`).
+bool get hasWindowLights => drawsInTitleBar && !drawsWindowButtons;
+
+/// How far the middle of a Mac's red button stands from the left and from the
+/// top of the sidebar that carries the three (#1341). The sidebar's top row
+/// has its middle on the same line.
+const lightsInset = 24.0;
+
+/// The red button's middle, from the window's top left: in a docked sidebar,
+/// where a window starts with it, and in the strip, header or band where no
+/// sidebar is under it, in the middle of their height.
+const lightsInSidebar = Offset(lightsInset, lightsInset);
+const lightsInBand = Offset(lightsInset, windowButtonsHeight / 2);
+
 /// Whether the window is maximized, as the runner last said.
 final windowMaximized = ValueNotifier(false);
 
@@ -54,10 +69,10 @@ ValueNotifier<bool> windowMaximizedOf(int viewId) => viewId == 0
 /// there.
 final _maximizeHover = ValueNotifier(false);
 
-/// The Mac's title bar as the window last measured it. [inset] is where the
-/// window's buttons end, from its left edge, so the tabs start after them;
-/// [height] is the band at the top that a page other than the tabs keeps
-/// clear of. Both are 0 in full screen, which hides the buttons, and
+/// The Mac's title bar as the window last measured it. [inset] is the room the
+/// window's buttons take at the left of what carries them, so the tabs start
+/// after them; [height] is the band at the top that a page other than the tabs
+/// keeps clear of. Both are 0 in full screen, which hides the buttons, and
 /// everywhere but a Mac.
 final titleBar = ValueNotifier<({double inset, double height})>((
   inset: 0,
@@ -111,9 +126,10 @@ Future<void> watchTitleBar() async {
 }
 
 /// Shows or hides the Mac's three window buttons over the window drawing in
-/// view [viewId], as they go with a hidden sidebar.
-void showWindowLights(bool shown, int viewId) =>
-    _ask('lights', {'show': shown}, viewId);
+/// view [viewId], as they go with a hidden sidebar, and says where the red
+/// one's middle stands, from the window's top left.
+void placeWindowLights(bool shown, Offset middle, int viewId) =>
+    _ask('lights', {'show': shown, 'x': middle.dx, 'y': middle.dy}, viewId);
 
 /// What the runner of the window that draws in view [viewId] is sent. The
 /// first window's runner gets the arguments as it always did; another is

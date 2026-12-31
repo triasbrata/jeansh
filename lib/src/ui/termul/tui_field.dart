@@ -7,7 +7,8 @@
 // Takes what Jeansh's forms need: a validator with its error drawn under
 // the box in termul's error ink, helper text, several lines, a suffix
 // (a secret's eye), a focus node, the keyboard's learning switches, an
-// error found outside a form, and a switch to turn it off.
+// error found outside a form, a switch to turn it off, and the terminal's
+// font for code typed into it.
 // The caption is left out of accessibility; the field is named by its
 // label.
 
@@ -41,6 +42,7 @@ class TuiField extends StatelessWidget {
     this.enableIMEPersonalizedLearning = true,
     this.errorText,
     this.enabled = true,
+    this.mono = false,
   });
 
   final String label;
@@ -73,6 +75,10 @@ class TuiField extends StatelessWidget {
   final String? errorText;
   final bool enabled;
 
+  /// Jeansh: the text and its hint in the terminal's font, as for a value or
+  /// a piece of code.
+  final bool mono;
+
   // The app's own field borders would win over this one's, which is the only
   // one that knows the pointer is on the box.
   @override
@@ -91,6 +97,9 @@ class TuiField extends StatelessWidget {
     final p = TermulThemeData.of(context).palette;
     final phone = TermulCards.phone(context);
     final height = phone ? TermulInputs.phoneHeight : TermulInputs.height;
+    final text = mono
+        ? TermulInputs.text(p).copyWith(fontFamily: TermulFonts.mono)
+        : TermulInputs.text(p);
     return Semantics(
       textField: true,
       label: label,
@@ -118,7 +127,7 @@ class TuiField extends StatelessWidget {
             onChanged: onChanged,
             enabled: enabled,
             cursorColor: p.accent,
-            style: TermulInputs.text(p),
+            style: text,
             decoration: InputDecoration(
               isDense: true,
               filled: true,
@@ -131,7 +140,7 @@ class TuiField extends StatelessWidget {
               ),
               border: TermulInputs.field(p, TermulInputs.fieldRadius(context)),
               hintText: hint,
-              hintStyle: TermulInputs.text(p).copyWith(color: p.dim),
+              hintStyle: text.copyWith(color: p.dim),
               helperText: helper,
               helperMaxLines: 6,
               helperStyle: TermulInputs.note(p),
@@ -142,7 +151,16 @@ class TuiField extends StatelessWidget {
               // box's height.
               suffixIcon: suffix == null
                   ? null
-                  : Center(widthFactor: 1, heightFactor: 1, child: suffix),
+                  : Center(
+                      widthFactor: 1,
+                      heightFactor: 1,
+                      // Jeansh: an icon button here is as anywhere else, not
+                      // the field's own 24.
+                      child: IconButtonTheme(
+                        data: IconButtonTheme.of(context),
+                        child: suffix!,
+                      ),
+                    ),
               // As tall as the box, which an eye's own 48 would stretch.
               suffixIconConstraints: BoxConstraints(
                 minWidth: height,

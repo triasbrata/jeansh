@@ -2,8 +2,9 @@
 // gone and started again — on the real desktop embedder, moved by the OS.
 //
 // A relaunch is a second run of the app, so this file runs once per phase,
-// each started by tools/e2e_desktop.sh with --dart-define=JEANSH_E2E_WINDOW,
-// in order, on the same data folder:
+// each started by tools/e2e_desktop.sh, in order, on the same data folder. The
+// phase is --dart-define=JEANSH_E2E_WINDOW, a build a phase; a Mac builds once
+// with that set to `env` and names each run's phase in the environment:
 //
 //   fresh      a Mac only, nothing saved: the window opens 1280 by 800, or as
 //              much of it as the screen has, in the middle (#1091)
@@ -32,7 +33,10 @@ import 'package:sshbox/main.dart' as app;
 
 import 'shell_finders.dart';
 
-const _phase = String.fromEnvironment('JEANSH_E2E_WINDOW');
+const _built = String.fromEnvironment('JEANSH_E2E_WINDOW');
+final _phase = _built == 'env'
+    ? Platform.environment['JEANSH_E2E_WINDOW'] ?? 'unset'
+    : _built;
 
 /// Where one run tells the next what it left.
 final _noted = File('${Directory.systemTemp.path}/jeansh-e2e-window.txt');
@@ -120,6 +124,9 @@ void main() {
         default:
           fail('No phase $_phase');
       }
+      // A Mac's script wants this besides the exit code.
+      final done = Platform.environment['JEANSH_E2E_WINDOW_DONE'];
+      if (done != null) File(done).writeAsStringSync(_phase);
     },
   );
 }

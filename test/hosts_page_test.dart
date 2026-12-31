@@ -569,6 +569,8 @@ void main() {
     expect(copy.label, 'wsl windows (copy)');
     // The original is untouched.
     expect(hosts.first.toJson(), original.toJson());
+    // A new connection starts in Agent mode; a copy keeps the choice (#1339).
+    expect(copy.agentMode, isFalse);
     // Everything else comes along. Compared whole, so a field added to
     // HostProfile and not carried over fails here rather than going missing.
     expect(

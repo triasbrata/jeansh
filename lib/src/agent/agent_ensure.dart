@@ -30,6 +30,8 @@ class LiveAgentRemote implements AgentRemote, RemoteFiles {
     String command, {
     String stdin = '',
     Duration timeout = const Duration(seconds: 150),
+    // Closes the channel of a command nobody waits for any more.
+    Future<void>? end,
   }) async {
     final channel = await session.openChannel(command);
     final output = StringBuffer();
@@ -51,7 +53,7 @@ class LiveAgentRemote implements AgentRemote, RemoteFiles {
       if (stdin.isNotEmpty) {
         channel.write(Uint8List.fromList(utf8.encode(stdin)));
       }
-      await done.future.timeout(timeout);
+      await Future.any([done.future, ?end]).timeout(timeout);
     } on TimeoutException {
       throw const AgentInstallException('The host did not answer in time.');
     } finally {

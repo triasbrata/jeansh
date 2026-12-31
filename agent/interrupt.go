@@ -69,15 +69,9 @@ func (s *server) interrupt(c *client, rid string, sendNow bool, uuid string) {
 		s.intr = in
 		in.timer = time.AfterFunc(interruptWait(), func() { s.interruptLate(in) })
 		s.mu.Unlock()
-		req := map[string]any{"subtype": "interrupt"}
-		if sendNow {
-			req["send_now"] = true
-			if uuid != "" && len(uuid) <= messageUUIDLimit {
-				req["message_uuid"] = uuid
-			}
+		if s.backend != nil {
+			s.backend.Interrupt(rid, sendNow, uuid)
 		}
-		line, _ := json.Marshal(map[string]any{"type": "control_request", "request_id": rid, "request": req})
-		s.writeClaude(line)
 		return
 	}
 	s.mu.Unlock()

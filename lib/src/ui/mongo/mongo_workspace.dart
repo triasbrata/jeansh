@@ -12,6 +12,7 @@ import '../../db/mongo_json.dart';
 import '../../db/mongo_pending.dart';
 import '../../db/safety/safety_gate.dart';
 import '../../db/wire.dart' show DbException;
+import '../../platform.dart';
 import '../termul/components.dart';
 import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
@@ -28,6 +29,9 @@ enum MongoView { list, json, table }
 enum _Tab { documents, aggregate, schema, indexes, command }
 
 const mongoPageSizes = [10, 25, 50, 100];
+
+/// An icon button's side: 48 dp where a finger presses it.
+double? get _reach => isDesktop ? null : kMinInteractiveDimension;
 
 /// The MongoDB browser: a database and collection tree with counts, and for
 /// the collection open its documents a page at a time under a query bar, as
@@ -74,6 +78,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
   final _counts = <String, int?>{};
   final _folded = <String>{};
   final _find = TextEditingController();
+  final _findFocus = FocusNode();
 
   String? _db;
   String? _coll;
@@ -125,6 +130,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
   void dispose() {
     _attempt++;
     _filterFocus.dispose();
+    _findFocus.dispose();
     for (final c in [_find, _filter, _project, _sort, _skip]) {
       c.dispose();
     }
@@ -711,21 +717,24 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
           child: Row(
             children: [
               Expanded(
-                child: TuiInput(
+                child: TuiSearchBox(
                   controller: _find,
-                  prompt: '/',
+                  focusNode: _findFocus,
                   hint: 'filter db.collection',
-                  textInputAction: TextInputAction.search,
+                  touch: TermulCards.phone(context),
+                  onClear: _find.clear,
                 ),
               ),
-              IconButton(
+              TuiIconButton(
                 key: const ValueKey('mongo-refresh-tree'),
+                icon: '',
+                data: Icons.refresh,
+                size: _reach,
                 tooltip: 'Refresh',
                 onPressed: () async {
                   _counts.clear();
                   await _loadTree();
                 },
-                icon: const Icon(Icons.refresh),
               ),
             ],
           ),

@@ -185,6 +185,34 @@ void main() {
     expect(ours.activity, DateTime.fromMillisecondsSinceEpoch(1789000100000));
   });
 
+  test('list-sessions says what runs in each session and where, the home as '
+      'a tilde, and nothing hidden in it', () {
+    final [claude, away, odd] = TmuxSession.parseList([
+      '@home /home/me',
+      '0 1 1789000000 1789000300 claude|/home/me/dev/app|sshbox-abc',
+      // Claude Code on a Mac is named by its version.
+      '0 1 1789000000 1789000200 2.1.300|/home/meadow|a|b',
+      '0 1 1789000000 1789000100 |/srv/\u{202e}txt\x1b|x y',
+    ]);
+    expect((claude.name, claude.running), ('sshbox-abc', 'claude · ~/dev/app'));
+    // Not the home, though it starts like it.
+    expect((away.name, away.running), ('a|b', 'claude · /home/meadow'));
+    expect((odd.name, odd.running), ('x y', '/srv/txt'));
+  });
+
+  test('the home said before the rows is not a complaint, so a host with no '
+      'session is one with none', () {
+    expect(TmuxSession.listSaid('@home /home/me'), isFalse);
+    expect(TmuxSession.listSaid(''), isFalse);
+    expect(TmuxSession.listSaid('no server running'), isTrue);
+    expect(TmuxSession.parseList(['@home /home/me']), isEmpty);
+  });
+
+  test('the list command holds no line break, which a csh login shell cannot '
+      'quote', () {
+    expect(TmuxSession.list, isNot(contains('\n')));
+  });
+
   test('%output unescapes to the bytes the pane wrote', () {
     final written = <int>[];
     final client = TmuxClient(

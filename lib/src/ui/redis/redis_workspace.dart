@@ -6,6 +6,7 @@ import '../../db/history/query_history.dart';
 import '../../db/redis.dart' show redisPattern;
 import '../../db/redis_ops.dart';
 import '../../db/safety/safety_gate.dart' hide SqlDialect;
+import '../../platform.dart';
 import '../toast.dart';
 import '../tui.dart';
 import 'redis_cli.dart';
@@ -14,6 +15,9 @@ import 'redis_model.dart';
 import 'redis_support.dart';
 
 const redisTypes = ['string', 'hash', 'list', 'set', 'zset'];
+
+/// An icon button's side: 48 dp where a finger presses it.
+double? get _reach => isDesktop ? null : kMinInteractiveDimension;
 
 /// The Redis browser: keys by SCAN as a tree (default) or a list, a key's
 /// header and editor, a CLI, a new-key dialog and delete by pattern. Writes
@@ -404,11 +408,12 @@ class RedisWorkspaceState extends State<RedisWorkspace> {
                         folderShare(child.count, _keys.length),
                         style: mono.copyWith(color: p.muted, fontSize: 11),
                       ),
-                      IconButton(
+                      TuiIconButton(
+                        icon: '',
+                        data: Icons.delete_outline,
+                        color: p.red,
+                        size: _reach,
                         tooltip: 'Delete everything under ${child.path}',
-                        visualDensity: VisualDensity.compact,
-                        iconSize: 16,
-                        icon: Icon(Icons.delete_outline, color: p.red),
                         onPressed: () => _deleteMatching(
                           '${_escape(child.path)}*',
                           type: _type.isEmpty ? null : _type,
@@ -492,31 +497,27 @@ class RedisWorkspaceState extends State<RedisWorkspace> {
                     ),
                   ],
                   const Spacer(),
-                  PopupMenuButton<String>(
+                  MenuButton<VoidCallback>(
                     tooltip: 'More',
-                    onSelected: (v) {
-                      if (v == 'new') _newKey();
-                      if (v == 'bulk') {
-                        _deleteMatching(
+                    entries: [
+                      menuAction('New key…', _newKey),
+                      menuAction('Open CLI', () => setState(() => _cli = true)),
+                      menuAction(
+                        'Delete keys matching…',
+                        () => _deleteMatching(
                           redisPattern(_filter.text),
                           type: _type.isEmpty ? null : _type,
-                        );
-                      }
-                      if (v == 'cli') setState(() => _cli = true);
-                    },
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(value: 'new', child: Text('New key…')),
-                      PopupMenuItem(value: 'cli', child: Text('Open CLI')),
-                      PopupMenuItem(
-                        value: 'bulk',
-                        child: Text('Delete keys matching…'),
+                        ),
                       ),
                     ],
+                    onSelected: (run) => run(),
                   ),
-                  IconButton(
+                  TuiIconButton(
+                    icon: '',
+                    data: Icons.add,
+                    size: _reach,
                     tooltip: 'New key',
                     onPressed: _newKey,
-                    icon: const Icon(Icons.add),
                   ),
                 ],
               ),
@@ -544,11 +545,7 @@ class RedisWorkspaceState extends State<RedisWorkspace> {
                 ),
               ),
               if (_scanning)
-                const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
+                const TuiSpinner()
               else if (_cursor != '0')
                 TuiButton(
                   label: 'Load more',

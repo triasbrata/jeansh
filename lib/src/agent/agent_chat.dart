@@ -2511,6 +2511,14 @@ class AgentChat extends ChangeNotifier {
     ];
     final older = base.sublist(0, b);
     final olderKeys = {for (final e in older) ?_keyOf(e)};
+    // A question that waits and that the page has from before that place
+    // stands where the page has it, not below what was said after it.
+    final waiting = {
+      for (final e in log)
+        if (e is ChatQuestion && e.ask.open && olderKeys.contains(_keyOf(e)))
+          _keyOf(e)!: e,
+    };
+    log.removeWhere(waiting.containsValue);
     bool held(ChatEntry e) => _stateEntries.contains(e) && e is ChatSaid;
     final logKeys = {
       for (final e in log)
@@ -2527,7 +2535,10 @@ class AgentChat extends ChangeNotifier {
     }
     final next = <ChatEntry>[
       for (final e in older)
-        if (!logKeys.contains(_keyOf(e))) e,
+        if (waiting[_keyOf(e)] case final asked?)
+          asked
+        else if (!logKeys.contains(_keyOf(e)))
+          e,
       for (final e in log)
         if (!held(e) || !olderKeys.contains(_keyOf(e))) e,
       for (final e in base.skip(last + 1))

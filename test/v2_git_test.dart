@@ -23,7 +23,7 @@ import 'package:sshbox/src/session/local_transport.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/session/tmux.dart';
-import 'package:sshbox/src/ui/git_page.dart';
+import 'package:sshbox/src/ui/v2/terminal_git.dart';
 import 'package:sshbox/src/ui/host_edit_page.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
@@ -269,6 +269,9 @@ class _Term implements SessionTransport, TerminalSession, CommandCapable {
 
   final _Host host;
 
+  /// What was run over this terminal's own connection.
+  final ran = <String>[];
+
   @override
   final status = ValueNotifier(SessionStatus.connected);
 
@@ -288,6 +291,7 @@ class _Term implements SessionTransport, TerminalSession, CommandCapable {
 
   @override
   Stream<String> run(String command, {bool pty = false}) async* {
+    ran.add(command);
     // The script asking a shell where it is, which wants a /proc.
     if (command.contains('SSH_CONNECTION')) {
       await host.holdCwd?.future;
@@ -857,8 +861,244 @@ void main() {
     expect(await ask('api', 'gone.go'), isTrue);
     expect(await ask('api', null), isTrue);
     expect(rig.opened, hasLength(2));
+    // A new folder, which the agent's list names, is opened.
+    rig.host.write('api/fresh/inside.go', 'new\n');
+    expect(await ask('api', 'fresh'), isTrue);
+    expect(_row('inside.go'), findsOneWidget);
+    // And a file in one, which a host listing every file names itself.
+    rig.host.write('api/newer/deep/made.go', 'new\n');
+    expect(await ask('api', 'newer/deep/made.go'), isTrue);
+    expect(_change('deep/made.go'), findsOneWidget);
+    expect(rig.opened.last.title, 'made.go · diff');
     // A project this host's workspace no longer has.
     expect(await ask('other', 'limiter.go'), isFalse);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('an untracked folder is one row with its number of files, whose '
+      'files are asked for when it is opened', (tester) async {
+    final rig = await _open(
+      tester,
+      before: (host) {
+        host.repository('api');
+        host.write('api/my deps/a.js', 'a\n');
+        host.write('api/my deps/lib/b.js', 'b\n');
+        host.write('api/new.go', 'new\n');
+        host.workspace();
+      },
+    );
+    // The command that lists a folder's files, as against counting them.
+    bool listed() => rig.host.asked.any((c) => c.contains("'ls-files' '-z'"));
+    int badge() => tester
+        .widget<TuiCountBadge>(
+          find.descendant(
+            of: _row('my deps/'),
+            matching: find.byType(TuiCountBadge),
+          ),
+        )
+        .count;
+
+    expect(badge(), 2);
+    expect(_row('Changes (3)'), findsOneWidget);
+    expect(_row('a.js'), findsNothing);
+    expect(listed(), isFalse);
+
+    await _tap(tester, _row('my deps/'));
+    expect(listed(), isTrue);
+    expect(_row('a.js'), findsOneWidget);
+    expect(_change('lib/b.js'), findsOneWidget);
+    // A file in it is a change like any other.
+    await _tap(tester, _row('a.js'));
+    expect(rig.opened.single.title, 'a.js · diff');
+
+    // A refresh asks again, and the folder is still open.
+    rig.host.write('api/my deps/c.js', 'c\n');
+    await _tap(tester, _action('Git actions'));
+    await _tap(tester, find.text('Refresh'));
+    expect(badge(), 3);
+    expect(_row('c.js'), findsOneWidget);
+    expect(_row('Changes (4)'), findsOneWidget);
+
+    // So is it when the mode has been away.
+    await _side(tester, 'Files');
+    await _side(tester, 'Git');
+    expect(_row('c.js'), findsOneWidget);
+
+    await _tap(tester, _row('my deps/'));
+    expect(_row('c.js'), findsNothing);
+    expect(badge(), 3);
+
+    // The question names the folder and how much is in it.
+    await _rightClick(tester, _row('my deps/'));
+    await _tap(tester, find.text('Discard my deps/ (3 files)…'));
+    expect(find.text('Discard my deps/ (3 files)?'), findsOneWidget);
+    await _tap(tester, _named('Cancel'));
+    expect(File(rig.host.path('api/my deps/a.js')).existsSync(), isTrue);
+
+    await _rightClick(tester, _row('my deps/'));
+    await _tap(tester, find.text('Stage my deps/ (3 files)'));
+    expect(_row('Staged Changes (3)'), findsOneWidget);
+    expect(_row('my deps/'), findsNothing);
+    expect(
+      rig.host.git('api', ['diff', '--staged', '--name-only']).split('\n'),
+      hasLength(3),
+    );
+
+    // Another folder, thrown away whole.
+    rig.host.write('api/tmp/x', 'x');
+    await _tap(tester, _action('Git actions'));
+    await _tap(tester, find.text('Refresh'));
+    await _rightClick(tester, _row('tmp/'));
+    await _tap(tester, find.text('Discard tmp/ (1 file)…'));
+    await _tap(tester, _named('Discard'));
+    expect(_row('tmp/'), findsNothing);
+    expect(Directory(rig.host.path('api/tmp')).existsSync(), isFalse);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a name of one letter is listed, changed, staged, new or in an '
+      'opened folder', (tester) async {
+    final rig = await _open(
+      tester,
+      before: (host) {
+        host.repository('api');
+        host.commit('api', 't', 't\n');
+        host.commit('api', 's', 's\n');
+        host.write('api/t', 'edited\n');
+        host.write('api/s', 'edited\n');
+        host.git('api', ['add', 's']);
+        host.write('api/x', 'x\n');
+        host.write('api/d/y', 'y\n');
+        host.workspace();
+      },
+    );
+    await _tap(tester, _row('d/'));
+    for (final name in ['t', 's', 'x', 'y']) {
+      expect(_row(name), findsOneWidget, reason: name);
+    }
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a folder is counted as the question is asked, again as it is '
+      'answered, and as it is opened', (tester) async {
+    final rig = await _open(
+      tester,
+      before: (host) {
+        host.repository('api');
+        host.write('api/out/aa', 'a');
+        host.workspace();
+      },
+    );
+    Future<void> ask() async {
+      await _rightClick(tester, _row('out/'));
+      await _tap(tester, find.textContaining('Discard out/ ('));
+    }
+
+    rig.host.write('api/out/later', 'precious');
+    await ask();
+    expect(find.text('Discard out/ (2 files)?'), findsOneWidget);
+    rig.host.write('api/out/while-asked', 'precious');
+    await _tap(tester, _named('Discard'));
+    // Nothing went, and it is asked again.
+    expect(find.text('Discard out/ (3 files)?'), findsOneWidget);
+    expect(find.textContaining('has changed since'), findsOneWidget);
+    expect(File(rig.host.path('api/out/aa')).existsSync(), isTrue);
+    await _tap(tester, _named('Cancel'));
+    expect(_row('Changes (3)'), findsOneWidget);
+
+    rig.host.write('api/out/more', 'm');
+    await _tap(tester, _row('out/'));
+    expect(_row('Changes (4)'), findsOneWidget);
+
+    await ask();
+    await _tap(tester, _named('Discard'));
+    expect(Directory(rig.host.path('api/out')).existsSync(), isFalse);
+    expect(_row('out/'), findsNothing);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a discard says which repositories it keeps, and names those it '
+      'deletes', (tester) async {
+    final rig = await _open(
+      tester,
+      before: (host) {
+        host.repository('api');
+        host.write('api/out/aa', 'a');
+        host.repository('api/out/inner');
+        host.git('api/out', ['init', '--quiet', '--bare', 'mirror.git']);
+        host.write('api/out/wt/.git', 'gitdir: /gone/x\n');
+        host.repository('api/only/inner');
+        host.workspace();
+      },
+    );
+    shownToasts.clear();
+    await _rightClick(tester, _row('only/'));
+    await _tap(tester, find.text('Discard only/ (1 repository)…'));
+    expect(
+      shownToasts.single,
+      'Nothing to discard in only/. Kept, as repositories of their own: '
+      'only/inner/.',
+    );
+    expect(_named('Discard'), findsNothing);
+
+    await _rightClick(tester, _row('out/'));
+    await _tap(tester, find.textContaining('Discard out/ ('));
+    for (final said in [
+      'Kept, as repositories of their own: out/inner/.',
+      'a bare repository: out/mirror.git/.',
+      'git cannot read: out/wt/.',
+    ]) {
+      expect(find.textContaining(said), findsOneWidget, reason: said);
+    }
+    await _tap(tester, _named('Discard'));
+    expect(File(rig.host.path('api/out/aa')).existsSync(), isFalse);
+    expect(
+      Directory(rig.host.path('api/out/mirror.git')).existsSync(),
+      isFalse,
+    );
+    expect(Directory(rig.host.path('api/out/inner')).existsSync(), isTrue);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a discard confirmed after Git has moved to another repository '
+      'does nothing', (tester) async {
+    final rig = await _open(
+      tester,
+      before: (host) {
+        host.repository('api');
+        host.repository('web');
+        for (final repo in ['api', 'web']) {
+          host.write('$repo/loose', 'l');
+          host.write('$repo/out/aa', 'a');
+        }
+        host.workspace();
+      },
+    );
+    final git = tester
+        .widget<GitMode>(find.byType(GitMode))
+        .projects
+        .first
+        .controller;
+    bool all() => [
+      for (final file in ['api/loose', 'api/out/aa', 'web/loose', 'web/out/aa'])
+        File(rig.host.path(file)).existsSync(),
+    ].every((there) => there);
+
+    for (final (row, item) in [
+      ('loose', 'Discard changes…'),
+      ('out/', 'Discard out/ (1 file)…'),
+    ]) {
+      shownToasts.clear();
+      await _rightClick(tester, _row(row));
+      await _tap(tester, find.text(item));
+      git.moveTo(rig.host.path('web'));
+      await _settle(tester);
+      await _tap(tester, _named('Discard'));
+      expect(shownToasts, [GitModeController.moved], reason: row);
+      expect(all(), isTrue, reason: row);
+      git.moveTo(rig.host.path('api'));
+      await _settle(tester);
+    }
     await _end(tester, rig);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
@@ -990,6 +1230,8 @@ void main() {
       tester,
       before: (host) {
         host.repository('api');
+        host.commit('api', 'a/kept', 'k\n');
+        host.commit('api', 'b/kept', 'k\n');
         host.write('api/limiter.go', 'edited\n');
         host.write('api/a/note.txt', 'new\n');
         host.write('api/b/note.txt', 'new\n');
@@ -1796,7 +2038,11 @@ void main() {
       username: 'me',
     );
 
-    /// The window with a terminal of [on] showing and the sidebar on Home.
+    /// The last terminal [terminal] opened.
+    late _Term term;
+
+    /// The window with a terminal of [on] showing and the sidebar on Home, its
+    /// shell in `web`, a repository no project is at.
     Future<_Rig> terminal(
       WidgetTester tester, {
       HostProfile on = mine,
@@ -1807,18 +2053,33 @@ void main() {
         tester,
         before: (host) {
           host.repository('api');
+          host.repository('web');
           host.workspace(project: project);
         },
         connect: connect,
       );
       await _tap(tester, _named(RightPanelButton.shut));
-      final session = rig.sessions.open(
-        on,
-        transport: (_, _) => _Term(rig.host),
-      );
+      term = _Term(rig.host);
+      rig.host.cwd[term] = rig.host.path('web');
+      final session = rig.sessions.open(on, transport: (_, _) => term);
       await tester.runAsync(() => session.connect(secrets: rig.secrets));
       await _settle(tester);
       return rig;
+    }
+
+    /// The shared list is up for the terminal's own machine and folder, read
+    /// over that terminal's connection.
+    void onTerminal(WidgetTester tester, _Rig rig, String machine) {
+      final list = find.descendant(
+        of: find.byType(TerminalGit),
+        matching: find.byType(GitMode),
+      );
+      expect(tester.widget<GitMode>(list).hostName, machine);
+      expect(find.text('Git · web'), findsOneWidget);
+      expect(
+        term.ran.where((c) => c.contains('--show-toplevel')).single,
+        contains("w='\\''${rig.host.path('web')}'\\''"),
+      );
     }
 
     // Beside the sidebar a desktop's Git button is under the header's ⋮.
@@ -1844,7 +2105,7 @@ void main() {
 
       expect(find.byKey(GitModeBody.bodyKey), findsOneWidget);
       expect(_named('Branch main'), findsOneWidget);
-      expect(find.byType(GitPage), findsNothing);
+      expect(find.byType(TerminalGit), findsNothing);
       await _end(tester, rig);
     }, variant: mac);
 
@@ -1858,7 +2119,7 @@ void main() {
       await press(tester);
 
       expect(find.byKey(GitModeBody.bodyKey), findsOneWidget);
-      expect(find.byType(GitPage), findsNothing);
+      expect(find.byType(TerminalGit), findsNothing);
       await _end(tester, rig);
     }, variant: mac);
 
@@ -1880,25 +2141,27 @@ void main() {
       await _end(tester, rig);
     }, variant: mac);
 
-    testWidgets('opens the panel as before for another host, and does not '
-        'switch the sidebar to it', (tester) async {
+    testWidgets('opens the shared list on the terminal’s machine and folder '
+        'for another host, and does not switch the sidebar to it', (
+      tester,
+    ) async {
       final rig = await terminal(tester, on: other);
 
       await press(tester);
 
-      expect(find.byType(GitPage), findsOneWidget);
+      onTerminal(tester, rig, 'work box');
       expect(find.byKey(GitModeBody.bodyKey), findsNothing);
       expect(rig.home.host!.id, mine.id);
       await _end(tester, rig);
     }, variant: mac);
 
-    testWidgets('opens the panel as before with no project picked, in the '
-        'tab Settings asks for', (tester) async {
+    testWidgets('opens the shared list on the terminal’s folder with no '
+        'project picked, in the tab Settings asks for', (tester) async {
       final rig = await terminal(tester, project: false);
 
       await press(tester);
 
-      expect(find.byType(GitPage), findsOneWidget);
+      onTerminal(tester, rig, 'my box');
       expect(find.byType(Drawer), findsNothing);
       expect(rig.sessions.activeKind, TabKind.git);
       expect(find.byKey(GitModeBody.bodyKey), findsNothing);
@@ -1916,17 +2179,19 @@ void main() {
       expect(
         find.descendant(
           of: find.byType(Drawer),
-          matching: find.byType(GitPage),
+          matching: find.byType(TerminalGit),
         ),
         findsOneWidget,
       );
+      onTerminal(tester, rig, 'my box');
       expect(rig.sessions.activeKind, TabKind.terminal);
       expect(find.byKey(GitModeBody.bodyKey), findsNothing);
       await _end(tester, rig);
     }, variant: mac);
 
     testWidgets(
-      'opens the panel as before in a window with no sidebar beside',
+      'opens the shared list on the terminal’s folder in a window with no '
+      'sidebar beside',
       (tester) async {
         final rig = await terminal(tester);
         tester.view.physicalSize = const Size(500, 900);
@@ -1934,7 +2199,7 @@ void main() {
 
         await press(tester);
 
-        expect(find.byType(GitPage), findsOneWidget);
+        onTerminal(tester, rig, 'my box');
         await _end(tester, rig);
       },
       variant: mac,
@@ -2279,6 +2544,8 @@ void main() {
       tester,
       before: (host) {
         host.repository('api');
+        // Something tracked beside it, so that it is not a new folder's.
+        host.commit('api', '$deep/kept', 'k\n');
         host.write('api/limiter.go', 'edited\n');
         host.write('api/$deep/bucket.go', 'b\n');
         host.workspace();
@@ -2713,7 +2980,7 @@ void main() {
       host.write('api/limiter.go', 'edited\n');
 
       final reading = git.refresh();
-      await git.stage('limiter.go');
+      await git.stage('limiter.go', root: git.repo!.root);
       await reading;
 
       expect(git.reading, isFalse);
@@ -2768,18 +3035,21 @@ void main() {
 
       failing = "'commit'";
       thrown = const GitException('*** Please tell me who you are.');
-      git.message.text = 'Try';
-      expect(await git.commit(), isNull);
+      git.draft(git.repo!.root).text = 'Try';
+      expect(await git.commit(git.repo!.root), (null, null));
       expect(git.commitError, 'Commit failed: user.name is not set');
 
       // Whatever else a transport throws is said too.
       failing = "'add'";
       thrown = StateError('the channel closed');
-      expect(await git.stage('limiter.go'), contains('the channel closed'));
+      expect(
+        await git.stage('limiter.go', root: git.repo!.root),
+        contains('the channel closed'),
+      );
 
       // A read that fails after a change is the card's to say.
       failing = "'status'";
-      await git.stage('limiter.go');
+      await git.stage('limiter.go', root: git.repo!.root);
       expect(git.readError, contains('the channel closed'));
       failing = null;
       await git.refresh();
@@ -2926,6 +3196,62 @@ void main() {
       });
     });
 
+    test(
+      'what was asked about one repository is not done to another',
+      () async {
+        host.repository('other');
+        for (final repo in ['api', 'other']) {
+          host.git(repo, ['branch', 'side']);
+          host.write('$repo/loose', 'l');
+          host.write('$repo/build/out', 'o');
+        }
+        final git = controller();
+        await git.refresh();
+        final root = git.repo!.root;
+        final loose = git.status.singleWhere((e) => e.path == 'loose');
+        final side = git.branches.firstWhere((b) => b.name == 'side');
+        final (told, _) = await git.lookAtFolder(root, 'build/');
+
+        git.moveTo(host.path('other'));
+        while (git.reading || git.repo?.name != 'other') {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        const moved = GitModeController.moved;
+        expect(await git.discard(loose, root: root), moved);
+        expect(await git.discardFolder(root, 'build/', told!), (null, moved));
+        expect(await git.lookAtFolder(root, 'build/'), (null, moved));
+        expect(await git.switchTo(side, root: root), isFalse);
+        expect(git.branchError, 'Cannot switch: $moved');
+        for (final file in ['loose', 'build/out']) {
+          expect(File(host.path('other/$file')).existsSync(), isTrue);
+          expect(File(host.path('api/$file')).existsSync(), isTrue);
+        }
+        expect(host.git('other', ['branch', '--show-current']).trim(), 'main');
+      },
+    );
+
+    test('a discard whose answer is lost says so and reads the list '
+        'again', () async {
+      host.write('api/build/a', 'a');
+      final git = controller(
+        run: (command) async* {
+          final answer = await host.lines(command).toList();
+          if (!command.contains('clean --force')) {
+            yield* Stream.fromIterable(answer);
+          }
+        },
+      );
+      await git.refresh();
+      final root = git.repo!.root;
+      final (told, _) = await git.lookAtFolder(root, 'build/');
+
+      final (now, why) = await git.discardFolder(root, 'build/', told!);
+
+      expect(now, isNull);
+      expect(why, contains('not known whether the files were deleted'));
+      expect(git.folders, isEmpty);
+    });
+
     test('a switch git refuses says why, and an init that fails too', () async {
       var fail = false;
       final git = controller(
@@ -2944,7 +3270,7 @@ void main() {
       final other = git.branches.firstWhere((b) => b.name == 'other');
       fail = true;
 
-      await git.switchTo(other);
+      await git.switchTo(other, root: git.repo!.root);
       expect(git.branchError, 'Cannot switch: a merge is in progress');
       await git.init();
       expect(git.readError, 'read-only file system');
@@ -3000,7 +3326,13 @@ void main() {
       expect(_in('Git · api'), findsOneWidget);
       await _menu(tester, 'Refresh');
       expect(_in('Git · web'), findsOneWidget);
+      // The message is the repository's it was typed for.
+      expect(find.text('half a message'), findsNothing);
+      rig.host.cwd[term] = rig.host.path('api');
+      await _menu(tester, 'Refresh');
       expect(find.text('half a message'), findsOneWidget);
+      rig.host.cwd[term] = rig.host.path('web');
+      await _menu(tester, 'Refresh');
       await _tap(tester, _action('Open in terminal'));
       expect(rig.terminals.last, ('mine', rig.host.path('web'), 7));
 
@@ -3950,13 +4282,16 @@ void main() {
       await _phone(tester);
       expect(_change('libs/dep'), findsOneWidget);
       await _tap(tester, _change('libs/dep'));
-      expect(await tester.runAsync(rig.opened.single.read), contains(
-        'Subproject commit',
-      ));
+      expect(
+        await tester.runAsync(rig.opened.single.read),
+        contains('Subproject commit'),
+      );
       await _end(tester, rig);
     });
 
-    testWidgets('an untracked folder is shown by its files', (tester) async {
+    testWidgets('an untracked folder is one row that opens to its files', (
+      tester,
+    ) async {
       final rig = await _open(
         tester,
         before: (host) {
@@ -3967,8 +4302,18 @@ void main() {
         },
       );
       await _phone(tester);
-      expect(_change('new folder/a.md'), findsOneWidget);
-      expect(_change('new folder/sub/b.md'), findsOneWidget);
+      // A finger's row has its button showing, which says what it takes.
+      expect(_action('Stage new folder/ (2 files)'), findsOneWidget);
+      expect(_row('a.md'), findsNothing);
+      await _tap(tester, _row('new folder/'));
+      expect(_row('a.md'), findsOneWidget);
+      expect(_change('sub/b.md'), findsOneWidget);
+      // The same question, in a phone's sheet.
+      await tester.longPress(_row('new folder/'));
+      await _settle(tester, 15);
+      await _tap(tester, _inSheet('Discard new folder/ (2 files)…'));
+      expect(_inSheet('Discard new folder/ (2 files)?'), findsOneWidget);
+      await _tap(tester, _named('Cancel'));
       await _end(tester, rig);
     });
 

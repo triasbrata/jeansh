@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,6 +23,7 @@ import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/terminal_page.dart';
+import 'package:sshbox/src/ui/toast.dart';
 import 'package:sshbox/src/ui/web_page.dart';
 import 'package:url_launcher_platform_interface/link.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
@@ -803,10 +805,13 @@ void main() {
       pickTmux: true,
     );
     await tester.pumpAndSettle();
-    expect(find.byTooltip('End session'), findsNWidgets(2));
+    expect(
+      find.byTooltip(RegExp('^End session on the host')),
+      findsNWidgets(2),
+    );
 
     // Kept: nothing is sent.
-    await tester.tap(find.byTooltip('End session').last);
+    await tester.tap(find.byTooltip(RegExp('^End session on the host')).last);
     await tester.pumpAndSettle();
     expect(find.textContaining('End the tmux session'), findsOneWidget);
     await tester.tap(find.bySemanticsLabel('Keep it'));
@@ -816,10 +821,10 @@ void main() {
 
     // Ended: that name alone, quoted as one argument, and the list is read
     // again.
-    final ending = find.byTooltip('End session');
+    final ending = find.byTooltip(RegExp('^End session on the host'));
     final workRow = find.ancestor(
       of: find.text('work'),
-      matching: find.byType(ListTile),
+      matching: find.byType(TuiSheetOption),
     );
     await tester.tap(find.descendant(of: workRow, matching: ending));
     await tester.pumpAndSettle();
@@ -840,7 +845,7 @@ void main() {
     expect(find.text('sshbox-abc'), findsOneWidget);
 
     // The last one ended leaves nothing to resume: the sheet closes.
-    await tester.tap(find.byTooltip('End session'));
+    await tester.tap(find.byTooltip(RegExp('^End session on the host')));
     await tester.pumpAndSettle();
     await tester.tap(
       find.descendant(
@@ -851,6 +856,368 @@ void main() {
     await tester.pumpAndSettle();
     expect(await resuming, isNull);
     expect(manager.sessions, isEmpty);
+  });
+
+  group('Open all in the Resume list', () {
+    const tmuxBox = HostProfile(
+      id: 'host-1',
+      label: 'box',
+      host: '10.0.2.2',
+      username: 'me',
+      useTmux: true,
+    );
+    setUp(shownToasts.clear);
+
+    /// What was said, but for the stand-in refusing each tmux client.
+    List<String> said() => [
+      for (final toast in shownToasts)
+        if (!toast.startsWith('Not using tmux')) toast,
+    ];
+
+    /// A row as the host's list prints it, the last written [wrote] seconds on.
+    String row(
+      String name, {
+      int wrote = 0,
+      int attached = 0,
+      String program = 'zsh',
+      String folder = '/home/me',
+    }) => '$attached 1 1789000000 ${1789000100 + wrote} $program|$folder|$name';
+
+    Future<Future<LiveSession?>> resume(
+      WidgetTester tester,
+      _TmuxHost host,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TabsShell(
+            repository: HostRepository(_NoSecrets()),
+            secrets: _NoSecrets(),
+            sessions: manager,
+            onOpenHost: (_) async {},
+          ),
+        ),
+      );
+      final opening = openInSheet(
+        tester.element(find.byType(TabsShell)),
+        manager,
+        tmuxBox,
+        secrets: _NoSecrets(),
+        transport: (_, _) => host,
+        pickTmux: true,
+      );
+      await tester.pumpAndSettle();
+      return opening;
+    }
+
+    /// Which session each tmux client asked for would have joined.
+    List<String> joined(_TmuxHost host) => [
+      for (final command in host.opened)
+        RegExp(r"sh '([^']*)'$").firstMatch(command)![1]!,
+    ];
+
+    testWidgets('counts the ones not open here and gives each a tab in the '
+        'order listed, attaching only the one shown', (tester) async {
+      // A tab already on one of them.
+      manager.add(
+        manager.create(
+          tmuxBox,
+          tmuxName: 'sshbox-open',
+          transport: (_, _) => _Host(),
+        ),
+      );
+      final host = _TmuxHost([
+        '@home /home/me',
+        row('work é', wrote: 50, program: 'vim', folder: '/srv/two words'),
+        row(
+          'sshbox-abc',
+          wrote: 40,
+          program: 'claude',
+          folder: '/home/me/dev/app',
+        ),
+        row('sshbox-def', wrote: 30, attached: 1),
+        row('sshbox-open', wrote: 20),
+        // tmux cannot be asked for it by name: listed, never opened.
+        row(r'$1', wrote: 10),
+      ]);
+      final opening = await resume(tester, host);
+      expect(find.text('claude · ~/dev/app'), findsOneWidget);
+      expect(find.text('vim · /srv/two words'), findsOneWidget);
+      // The name, small and last, on the line of the facts.
+      expect(find.textContaining(RegExp(r'^1 window .* · work é$')), findsOne);
+      expect(find.textContaining('attached elsewhere'), findsOneWidget);
+      expect(findTuiButton('Open all (3)'), findsOneWidget);
+
+      await tester.tap(findTuiButton('Open all (3)'));
+      await tester.pumpAndSettle();
+      final first = (await opening)!;
+      expect(manager.sessions.map((s) => s.tmuxName), [
+        'sshbox-open',
+        'sshbox-abc',
+        'sshbox-def',
+        'work é',
+      ]);
+      expect(manager.active, first);
+      expect(joined(host), ['sshbox-abc']);
+      // Until it attaches, a tab is called by what runs in it.
+      final waiting = manager.sessions.elementAt(2);
+      expect(waiting.title, 'zsh · ~');
+      expect(manager.sessions.last.title, 'vim · /srv/two words');
+
+      // Shown, it joins its own session and makes none.
+      manager.select(waiting.id);
+      await tester.pumpAndSettle();
+      expect(joined(host), ['sshbox-abc', 'sshbox-def']);
+      expect(host.opened.last, isNot(contains('new-session')));
+      expect(waiting.error, isNull);
+      expect(said(), isEmpty);
+    });
+
+    testWidgets('the tabs come back after a restart, saved as joined', (
+      tester,
+    ) async {
+      await manager.restoreTabs(hosts: [tmuxBox], databases: []);
+      final host = _TmuxHost([row('one', wrote: 2), row('two', wrote: 1)]);
+      final opening = await resume(tester, host);
+      await tester.tap(findTuiButton('Open all (2)'));
+      await tester.pumpAndSettle();
+      await opening;
+
+      final prefs = await SharedPreferences.getInstance();
+      final saved = jsonDecode(prefs.getString('sshbox.tabs.v1')!) as Map;
+      expect(
+        [
+          for (final tab in saved['sessions'] as List)
+            ((tab as Map)['tmux'], tab['joined']),
+        ],
+        [('one', true), ('two', true)],
+      );
+      final restarted = SessionManager();
+      addTearDown(restarted.dispose);
+      await restarted.restoreTabs(hosts: [tmuxBox], databases: []);
+      expect(restarted.sessions.map((s) => s.tmuxName), ['one', 'two']);
+      // The one never shown is still called by what runs in it.
+      expect(restarted.sessions.last.title, 'zsh · /home/me');
+      expect(restarted.sessions.last.openedByResume, isFalse);
+    });
+
+    testWidgets('one that ended meanwhile gets no tab and is named, and the '
+        'others open', (tester) async {
+      final host = _TmuxHost([
+        row('one', wrote: 3),
+        row('gone one', wrote: 2),
+        row('three', wrote: 1),
+      ]);
+      final opening = await resume(tester, host);
+      host.sessions.removeAt(1);
+      await tester.tap(findTuiButton('Open all (3)'));
+      await tester.pumpAndSettle();
+      await opening;
+      expect(manager.sessions.map((s) => s.tmuxName), ['one', 'three']);
+      expect(said(), ['Not opened, ended meanwhile: gone one.']);
+      await tester.pump(const Duration(seconds: 10));
+    });
+
+    testWidgets('all of them ended meanwhile closes the sheet with no tab', (
+      tester,
+    ) async {
+      final host = _TmuxHost([row('one', wrote: 2), row('two', wrote: 1)]);
+      final opening = await resume(tester, host);
+      host.sessions.clear();
+      await tester.tap(findTuiButton('Open all (2)'));
+      await tester.pumpAndSettle();
+      expect(await opening, isNull);
+      expect(manager.sessions, isEmpty);
+      expect(shownToasts, ['Not opened, ended meanwhile: one, two.']);
+      await tester.pump(const Duration(seconds: 10));
+    });
+
+    testWidgets("the app's own relays and Agent terminals are neither listed "
+        'nor opened', (tester) async {
+      final host = _TmuxHost([
+        row('jeansh-relay-w-t', wrote: 4),
+        row('ade_shop_web_1', wrote: 3),
+        // The user's own, whatever it starts with.
+        row('ade_notes', wrote: 5),
+        row('one', wrote: 2),
+        row('two', wrote: 1),
+      ]);
+      final opening = await resume(tester, host);
+      expect(find.textContaining('jeansh-relay-'), findsNothing);
+      expect(find.textContaining('ade_shop_web_1'), findsNothing);
+      expect(find.textContaining('ade_notes'), findsOne);
+      await tester.tap(findTuiButton('Open all (3)'));
+      await tester.pumpAndSettle();
+      await opening;
+      expect(manager.sessions.map((s) => s.tmuxName), [
+        'ade_notes',
+        'one',
+        'two',
+      ]);
+    });
+
+    testWidgets('a host with only those has no session to resume', (
+      tester,
+    ) async {
+      final opening = await resume(
+        tester,
+        _TmuxHost([row('jeansh-relay-w-t'), row('ade_w_p_1')]),
+      );
+      expect(find.text('Resume a tmux session'), findsNothing);
+      expect(
+        find.textContaining('No tmux sessions are running on box.'),
+        findsOneWidget,
+      );
+      expect(findTuiButton('New session'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel(RegExp('^(Close|Cancel)\$')));
+      await tester.pumpAndSettle();
+      expect(await opening, isNull);
+    });
+
+    testWidgets('the End question names what runs and where, and who else is '
+        'on it, and each ✕ says which', (tester) async {
+      final host = _TmuxHost([
+        row('one', attached: 1, program: 'claude', folder: '/home/me/app'),
+        row('two'),
+      ]);
+      final opening = await resume(tester, host);
+      final one = find.byTooltip(
+        'End session on the host: claude · /home/me/app, one',
+      );
+      expect(one, findsOneWidget);
+      expect(
+        find.byTooltip('End session on the host: zsh · /home/me, two'),
+        findsOneWidget,
+      );
+      await tester.tap(one);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('End claude · /home/me/app, the tmux session one?'),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          'Everything running in it stops. Another device is attached to it.',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.bySemanticsLabel('Keep it'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('Cancel'));
+      await tester.pumpAndSettle();
+      expect(await opening, isNull);
+    });
+
+    for (final width in const [375.0, 1100.0]) {
+      testWidgets('at $width wide rows stand in line with their heading, and '
+          'a long name is cut, not the facts before it', (tester) async {
+        tester.view.physicalSize = Size(width, 760);
+        tester.view.devicePixelRatio = 1;
+        // The test font's letters are squares, twice as wide as the app's.
+        tester.platformDispatcher.textScaleFactorTestValue = width > 600
+            ? .5
+            : 1;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final long = 'a-very-long-session-name-' * 9;
+        final opening = await resume(
+          tester,
+          _TmuxHost([row(long, attached: 1), row('two')]),
+        );
+        expect(
+          tester.getTopLeft(find.text('zsh · /home/me').first).dx,
+          tester.getTopLeft(find.text('Resume a tmux session')).dx,
+        );
+        final line = find.textContaining('attached elsewhere');
+        final said = tester.widget<Text>(line).data!;
+        expect(said, endsWith('attached elsewhere · $long'));
+        // Laid out whole up to the name, which is what is cut.
+        final drawn = tester.renderObject<RenderParagraph>(
+          find.descendant(of: line, matching: find.byType(RichText)),
+        );
+        bool shown(int at) => drawn
+            .getBoxesForSelection(
+              TextSelection(baseOffset: at, extentOffset: at + 1),
+            )
+            .isNotEmpty;
+        expect(shown(said.indexOf(long) - 4), isTrue);
+        expect(shown(said.length - 1), isFalse);
+        // One line wherever the facts fit on one, with a short name too.
+        final short = tester.widget<Text>(
+          find.textContaining(RegExp(r' · two$')),
+        );
+        final wide = width > 600;
+        expect(short.maxLines, wide ? 1 : greaterThan(1));
+        await tester.tap(find.bySemanticsLabel('Cancel'));
+        await tester.pumpAndSettle();
+        expect(await opening, isNull);
+      });
+    }
+
+    for (final window in const [Size(740, 360), Size(320, 480)]) {
+      testWidgets('at text size 2 in a ${window.width.toInt()} by '
+          '${window.height.toInt()} window, Open all can still be reached', (
+        tester,
+      ) async {
+        tester.view.physicalSize = window;
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final host = _TmuxHost([row('one', wrote: 2), row('two', wrote: 1)]);
+        final opening = await resume(tester, host);
+        final button = findTuiButton('Open all (2)');
+        await tester.ensureVisible(button);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(button.hitTestable(), findsOneWidget);
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        await opening;
+        expect(manager.sessions, hasLength(2));
+      });
+    }
+
+    testWidgets('one session to open offers no Open all', (tester) async {
+      final host = _TmuxHost([row('only')]);
+      final opening = await resume(tester, host);
+      expect(find.text('Resume a tmux session'), findsOneWidget);
+      expect(find.textContaining('Open all'), findsNothing);
+      await tester.tap(find.bySemanticsLabel('Cancel'));
+      await tester.pumpAndSettle();
+      expect(await opening, isNull);
+    });
+
+    testWidgets('30 sessions scroll under a title and buttons that stay, and '
+        'all 30 open with one attach', (tester) async {
+      final host = _TmuxHost([
+        for (var i = 0; i < 30; i++) row('s$i', wrote: 30 - i),
+      ]);
+      final opening = await resume(tester, host);
+      final title = find.text('Resume a tmux session');
+      final button = findTuiButton('Open all (30)');
+      final at = (tester.getTopLeft(title), tester.getTopLeft(button));
+      expect(
+        find.textContaining(RegExp(r' · s29$')).hitTestable(),
+        findsNothing,
+      );
+      await tester.ensureVisible(find.textContaining(RegExp(r' · s29$')));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining(RegExp(r' · s29$')).hitTestable(),
+        findsOneWidget,
+      );
+      expect((tester.getTopLeft(title), tester.getTopLeft(button)), at);
+      expect(button.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      await opening;
+      expect(manager.sessions.map((s) => s.tmuxName), [
+        for (var i = 0; i < 30; i++) 's$i',
+      ]);
+      expect(joined(host), ['s0']);
+    });
   });
 
   group('the reminder for many tmux sessions', () {

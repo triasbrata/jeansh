@@ -391,6 +391,13 @@ class AgentCommands {
 /// Runs [command] on the host and gives its stdout.
 typedef AgentRun = Future<String> Function(String command);
 
+/// An [AgentRun] that can end a command: its channel is closed once [end]
+/// completes, whether or not it has answered.
+typedef AgentEndingRun = Future<String> Function(
+  String command, {
+  Future<void>? end,
+});
+
 /// What `ws pref` changes about a project.
 enum WorkspaceChange {
   /// The project, and with it its workspace, is the default.
@@ -862,9 +869,10 @@ class _CliPages implements AgentHistoryPages {
 
   /// A page is small, but the first of a long conversation waits for its
   /// index to be built; the question of what the helper can do does not, and
-  /// an attach waits on it. That question is asked twice before one that had
-  /// no answer in time is taken for an older helper's, which would have the
-  /// attach send the whole log.
+  /// an attach waits on it. Where it has no answer in time it is asked once
+  /// more, and either answer will do; only with neither in as long again is
+  /// the helper taken for an older one, which would have the attach send the
+  /// whole log.
   static const _patience = Duration(seconds: 60);
   static const _asking = Duration(seconds: 15);
 
@@ -878,8 +886,7 @@ class _CliPages implements AgentHistoryPages {
   Future<bool> supported() async {
     if (_supported) return true;
     try {
-      Future<String> ask() => _exec(AgentCommands.version, _asking);
-      final out = await ask().onError<TimeoutException>((_, _) => ask());
+      final out = await _askVersion();
       final v = jsonDecode(
         const LineSplitter().convert(out).lastWhere((l) => l.startsWith('{')),
       );
@@ -890,6 +897,50 @@ class _CliPages implements AgentHistoryPages {
           (v['features'] as List).contains('tail');
     } catch (_) {
       return false;
+    }
+  }
+
+  /// What `version` answers, asked a second time past [_asking] without
+  /// giving the first up; while the other runs, only an answer with its JSON
+  /// line counts. Whatever still runs when this ends is ended.
+  Future<String> _askVersion() async {
+    final end = Completer<void>();
+    final answer = Completer<String>();
+    var asked = 0, ended = 0;
+    void ask() {
+      asked++;
+      final run = _run;
+      (run is AgentEndingRun
+              ? run(AgentCommands.version, end: end.future)
+              : run(AgentCommands.version))
+          .then(
+            (out) {
+              final json = const LineSplitter()
+                  .convert(out)
+                  .any((l) => l.startsWith('{'));
+              if ((++ended == asked || json) && !answer.isCompleted) {
+                answer.complete(out);
+              }
+            },
+            onError: (Object e, StackTrace s) {
+              if (++ended == asked && !answer.isCompleted) {
+                answer.completeError(e, s);
+              }
+            },
+          );
+    }
+
+    try {
+      ask();
+      return await answer.future.timeout(
+        _asking,
+        onTimeout: () {
+          ask();
+          return answer.future.timeout(_asking);
+        },
+      );
+    } finally {
+      end.complete();
     }
   }
 

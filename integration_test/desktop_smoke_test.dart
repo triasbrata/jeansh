@@ -29,11 +29,9 @@ import 'package:flutter/material.dart'
     show
         BottomSheet,
         Dialog,
-        DropdownButton,
         IconButton,
         Icons,
         InkWell,
-        ListTile,
         PopupMenuItem,
         TextField,
         ThemeMode,
@@ -69,7 +67,9 @@ import 'package:sshbox/src/files/file_browser.dart'
 import 'package:sshbox/src/files/local_file_browser.dart';
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
 import 'package:sshbox/src/ui/file_browser_page.dart' show FileBrowserPage;
-import 'package:sshbox/src/ui/git_page.dart' show GitPage;
+import 'package:sshbox/src/ui/v2/terminal_git.dart' show TerminalGit;
+import 'package:sshbox/src/ui/v2/git_mode.dart' show GitMode, GitModeController;
+import 'package:sshbox/src/ui/termul/tui_git.dart' show TuiBranchChip;
 import 'package:sshbox/src/ui/pane_chrome.dart' show PaneChrome;
 import 'package:sshbox/src/files/html_site.dart' show HtmlSite;
 import 'package:sshbox/src/ui/v2/agent_tab.dart' show AgentTabBody;
@@ -580,6 +580,23 @@ Future<void> _addHostEditor(
     await tester.pump(const Duration(milliseconds: 400));
     await tester.enterText(_hostField('Password'), password);
   }
+}
+
+/// In the editor [_addHostEditor] left open: a new host has Agent mode on
+/// (#1339), turned off for a test whose host is to open in a terminal tab.
+Future<void> _agentModeOff(WidgetTester tester) async {
+  final agentMode = find.byWidgetPredicate(
+    (w) => w is TuiSwitch && w.label == 'Agent mode',
+  );
+  await tester.tap(_label('Session'));
+  await tester.pump(const Duration(milliseconds: 400));
+  await _until(
+    tester,
+    () => agentMode.evaluate().isNotEmpty,
+    'the Agent mode switch',
+  );
+  await _tapSwitch(tester, agentMode);
+  expect(tester.widget<TuiSwitch>(agentMode).value, isFalse);
 }
 
 /// The field at the top of v2's sidebar, naming [machine] and [workspace]:
@@ -1258,10 +1275,16 @@ Finder get _signInField => find.descendant(
 
 bool get _signInHasTerminal => find.byType(TerminalView).evaluate().isNotEmpty;
 
+/// The list of a terminal's Git tab.
+final _terminalGit = find.descendant(
+  of: find.byType(TerminalGit),
+  matching: find.byType(GitMode),
+);
+
 /// Opens the Git panel from a Local shell and picks [repo] in it.
 Future<void> _gitPanelOn(WidgetTester tester, Directory repo) async {
   // The key bar's own Git button. A Local shell has no host in the sidebar, so
-  // it opens the Git panel as a tab, as it did.
+  // it opens the Git panel as a tab, on the folder the shell is in: its home.
   await tapShellAction(tester, 'Git');
   await _pickRepo(tester, repo);
 }
@@ -1274,36 +1297,29 @@ Future<void> _gitPanelOn(WidgetTester tester, Directory repo) async {
 Future<void> _pickRepo(WidgetTester tester, Directory repo) async {
   final name = repo.path.split('/').last;
   bool ours(String? root) => root != null && root.endsWith('/$name');
-  // Material's DropdownButton on main, the redesign's TuiDropdown: both
-  // hold a value, an onChanged and choices that each have a value.
-  final picker = _kind('DropdownButton<String>', 'TuiDropdown<String>');
-  dynamic shown() => tester.widget(picker.first);
-  Iterable<String?> choices() => [
-    for (final dynamic item
-        in shown() is DropdownButton
-            ? shown().items as List
-            : shown().options as List)
-      item.value as String?,
-  ];
+  GitModeController git() =>
+      tester.widget<GitMode>(_terminalGit).projects.single.controller;
   await _until(
     tester,
-    () => picker.evaluate().isNotEmpty && choices().any(ours),
+    () =>
+        _terminalGit.evaluate().isNotEmpty &&
+        git().repos.any((r) => ours(r.root)),
     "the Git panel to find this test's repository",
   );
-  if (!ours(shown().value as String?)) {
+  if (!ours(git().repo?.root)) {
     debugPrint(
-      'Git panel picked ${shown().value} first, of ${choices().join(', ')}',
+      'Git panel picked ${git().repo?.root} first, of '
+      '${git().repos.map((r) => r.root).join(', ')}',
     );
-    // Picked through the picker's own onChanged, which is what choosing it
-    // from the list calls: a long list in a small menu is its own fight.
-    final root = choices().firstWhere(ours);
-    shown().onChanged!(root);
-    await _until(
-      tester,
-      () => ours(shown().value as String?),
-      "this test's repository to be picked",
-    );
+    // Picked through the controller, which is what choosing it from the list
+    // calls: a long list in a small menu is its own fight.
+    git().pick(git().repos.firstWhere((r) => ours(r.root)).root);
   }
+  await _until(
+    tester,
+    () => ours(git().repo?.root) && git().loaded,
+    "this test's repository to be read",
+  );
 }
 
 /// testWidgets, with a skip that says why in the log: flutter test prints only
@@ -9021,7 +9037,7 @@ touch '${done.path}'
       final panel = find.byTooltip('Open Git panel');
       await adeWait(tester, panel, 'the way to the v1 panel');
       await tester.tap(panel);
-      await adeWait(tester, find.byType(GitPage), 'the v1 Git tab');
+      await adeWait(tester, find.byType(TerminalGit), 'the v1 Git tab');
       expect(git, findsNothing);
     },
   );
@@ -14770,6 +14786,7 @@ touch '${done.path}'
         address: '$user@$address',
         password: password,
       );
+      await _agentModeOff(tester);
       await tester.tap(_label('Add & connect'));
       await _until(
         tester,
@@ -15189,9 +15206,13 @@ touch '${done.path}'
         "the decoy's branch in the header",
       );
       await _pickRepo(tester, repo);
+      final branch = find.descendant(
+        of: _terminalGit,
+        matching: find.byType(TuiBranchChip),
+      );
       await _until(
         tester,
-        () => find.byTooltip('Switch branch').evaluate().isNotEmpty,
+        () => branch.evaluate().isNotEmpty,
         'the branch in the header',
       );
       expect(find.text(first), findsWidgets);
@@ -15207,9 +15228,9 @@ touch '${done.path}'
         () => find.byType(TuiToastCard).evaluate().isEmpty,
         'the toasts to go',
       );
-      await tester.tap(find.byTooltip('Switch branch'));
+      await tester.tap(branch);
       // Waited out, as every menu here is: a tap while it slides in is lost.
-      await _pick(tester, 'Switch to e2e-other');
+      await _pick(tester, 'e2e-other');
       await _until(
         tester,
         () =>
@@ -18650,7 +18671,7 @@ touch '${done.path}'
       report(
         failures,
         '1',
-        _label(kept).evaluate().isNotEmpty,
+        _textHas(kept).evaluate().isNotEmpty,
         'Resume session… lists it',
       );
       await _escape(tester);
@@ -18865,14 +18886,14 @@ touch '${done.path}'
       report(
         failures,
         '4',
-        find.byType(ListTile).evaluate().length == 3,
-        'the list has 3 rows (${find.byType(ListTile).evaluate().length})',
+        find.byType(TuiSheetOption).evaluate().length == 3,
+        'the list has 3 rows (${find.byType(TuiSheetOption).evaluate().length})',
       );
       report(
         failures,
         '4',
-        _label('pre-a').evaluate().isNotEmpty &&
-            _label('pre-b').evaluate().isNotEmpty,
+        _textHas('pre-a').evaluate().isNotEmpty &&
+            _textHas('pre-b').evaluate().isNotEmpty,
         'naming pre-a and pre-b',
       );
       await _escape(tester);
@@ -18918,8 +18939,11 @@ touch '${done.path}'
       await _tmuxMake(['pre-a', 'pre-b', 'pre-c']);
       await openResume(tester);
       Finder endOf(String name) => find.descendant(
-        of: find.ancestor(of: _label(name), matching: find.byType(ListTile)),
-        matching: find.byTooltip('End session'),
+        of: find.ancestor(
+          of: _textHas(name),
+          matching: find.byType(TuiSheetOption),
+        ),
+        matching: find.byTooltip(RegExp('^End session on the host')),
       );
       final button = find.byWidgetPredicate(
         (w) => w is TuiButton && w.label.toLowerCase() == 'end session',
@@ -18927,11 +18951,19 @@ touch '${done.path}'
       report(
         failures,
         '6',
-        find.byType(ListTile).evaluate().length == 3,
+        find.byType(TuiSheetOption).evaluate().length == 3,
         'three rows, each with ✕ (${endOf('pre-b').evaluate().length} on pre-b)',
       );
 
-      // ✕ then Keep it.
+      // ✕ then Keep it. The dialog says what runs there before the name.
+      final shown = await runTmux([
+        'display',
+        '-p',
+        '-t',
+        '=pre-b:',
+        '#{pane_current_command}',
+      ]);
+      final program = '${shown.stdout}'.trim();
       await tester.tap(endOf('pre-b'));
       await _until(
         tester,
@@ -18941,8 +18973,10 @@ touch '${done.path}'
       report(
         failures,
         '6',
-        _textHas('End the tmux session pre-b?').evaluate().isNotEmpty,
-        'the dialog names pre-b',
+        program.isNotEmpty &&
+            _textHas('End $program · ').evaluate().isNotEmpty &&
+            _textHas(', the tmux session pre-b?').evaluate().isNotEmpty,
+        'the dialog names pre-b and the $program in it',
       );
       await tester.tap(_label('Keep it'));
       await tester.pump(const Duration(milliseconds: 600));
@@ -18987,14 +19021,14 @@ touch '${done.path}'
       );
       await _until(
         tester,
-        () => _label('pre-b').evaluate().isEmpty,
+        () => _textHas('pre-b').evaluate().isEmpty,
         'pre-b to leave the list',
       );
       report(
         failures,
         '6b',
-        _label('pre-a').evaluate().isNotEmpty &&
-            _label('pre-c').evaluate().isNotEmpty,
+        _textHas('pre-a').evaluate().isNotEmpty &&
+            _textHas('pre-c').evaluate().isNotEmpty,
         'the list shows the other two',
       );
       await _escape(tester);
@@ -19921,6 +19955,7 @@ touch '${done.path}'
           await _tapSwitch(tester, recordSwitch);
           expect(tester.widget<TuiSwitch>(recordSwitch).value, isTrue);
         }
+        await _agentModeOff(tester);
         await tester.tap(_label('Add & connect'));
         await _until(
           tester,

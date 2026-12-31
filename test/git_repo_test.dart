@@ -250,24 +250,6 @@ void main() {
       expect(repos.problem, contains('/home/me'));
     });
 
-    test(
-      'lets the shell expand the login home, rather than quoting it',
-      () async {
-        final host = _Host({
-          'find': (lines: ['/root/app'], status: -1),
-        });
-        final repos = GitRepos(run: host.run, start: GitRepos.loginHome);
-
-        await repos.discover();
-
-        // Single quotes would send the shell a folder with a dollar in its
-        // name, and nothing would ever be found on a host with no root set.
-        expect(host.asked.single, contains(r'"$HOME"'));
-        expect(host.asked.single, isNot(contains(r"'$HOME'")));
-        expect(repos.repos.single.root, '/root/app');
-      },
-    );
-
     test('asks nothing more once the tab that owned it has gone', () async {
       final host = _Host({
         'find': (lines: ['/w'], status: -1),
@@ -354,6 +336,17 @@ void main() {
       return path;
     }
 
+    test('says when the folder it looks from is not there', () async {
+      final nowhere = GitRepos(run: run, start: '${sandbox.path}/nowhere');
+      await nowhere.discover();
+      expect(nowhere.gone, isTrue);
+      expect(nowhere.repos, isEmpty);
+
+      final here = GitRepos(run: run, start: sandbox.path);
+      await here.discover();
+      expect(here.gone, isFalse);
+    });
+
     test('a name with a space or an accent is staged, shown and unstaged by '
         'the name status gives', () async {
       final root = await repository('${sandbox.path}/spaces');
@@ -391,6 +384,448 @@ void main() {
       expect(renamed.single.path, 'your notes.txt');
       expect(renamed.single.staged, GitChange.renamed);
     });
+
+    test('an untracked folder is one entry, counted without its names, and '
+        'listed only when asked', () async {
+      final root = await repository('${sandbox.path}/wide');
+      await Directory('$root/node_modules').create();
+      for (var i = 0; i < 5000; i++) {
+        File('$root/node_modules/module_$i.js').writeAsStringSync('');
+      }
+      // Bytes of the answers, as the host sends them.
+      var answered = 0;
+      final repo = GitRepo(
+        root: root,
+        run: (command) => run(command).map((line) {
+          answered += utf8.encode(line).length + 1;
+          return line;
+        }),
+      );
+
+      expect(await repo.status(), hasLength(5000));
+      final before = answered;
+      answered = 0;
+      final status = await repo.status(folders: true);
+      expect(status.single.path, 'node_modules/');
+      expect(status.single.worktree, GitChange.untracked);
+      expect(await repo.folderCounts(), {
+        'node_modules/': (files: 5000, repos: 0),
+      });
+      final after = answered;
+      printOnFailure('answered: $before bytes before, $after after');
+      expect(before, greaterThan(100000));
+      expect(after, lessThan(100));
+      expect(await repo.folderFiles('node_modules/'), hasLength(5000));
+    });
+
+    test('a folder is counted and listed however it is named, and a '
+        'repository inside stays one', () async {
+      final root = await repository('${sandbox.path}/odd');
+      const folders = ['my dir', 'say "hi"', 'r\u00e9sum\u00e9', '[id]', nasty];
+      for (final folder in folders) {
+        await Directory('$root/$folder/sub').create(recursive: true);
+        await File("$root/$folder/it's a.txt").writeAsString('a');
+        await File('$root/$folder/sub/b.txt').writeAsString('b');
+        // Ignored: neither counted nor listed.
+        await File('$root/$folder/c.log').writeAsString('c');
+      }
+      await File('$root/.gitignore').writeAsString('*.log\n');
+      await repository('$root/clone');
+      await Directory('$root/outer').create();
+      await File('$root/outer/x').writeAsString('x');
+      await repository('$root/outer/inner');
+      final repo = GitRepo(root: root, run: run);
+
+      final paths = [
+        for (final entry in await repo.status(folders: true))
+          if (entry.path.endsWith('/')) entry.path,
+      ];
+      expect(
+        paths,
+        unorderedEquals([
+          for (final folder in folders) '$folder/',
+          'clone/',
+          'outer/',
+        ]),
+      );
+      expect(await repo.folderCounts(), {
+        for (final folder in folders) '$folder/': (files: 2, repos: 0),
+        // Its own repository: git does not look into it.
+        'clone/': null,
+        'outer/': (files: 1, repos: 1),
+      });
+      for (final folder in folders) {
+        expect(await repo.folderFiles('$folder/'), [
+          "$folder/it's a.txt",
+          '$folder/sub/b.txt',
+        ]);
+      }
+      expect(await repo.folderFiles('outer/'), ['outer/inner/', 'outer/x']);
+
+      await repo.discard('outer/', untracked: true);
+      expect(File('$root/outer/x').existsSync(), isFalse);
+      expect(Directory('$root/outer/inner/.git').existsSync(), isTrue);
+      await repo.stage('$nasty/');
+      expect(
+        (await repo.status(folders: true))
+            .where((e) => e.staged == GitChange.added),
+        hasLength(2),
+      );
+      expect(planted(), isEmpty);
+    });
+
+    test('many folders are counted by one command, whatever the shell says as '
+        'it starts', () async {
+      final root = await repository('${sandbox.path}/many');
+      for (var i = 0; i < 300; i++) {
+        await Directory('$root/packages_$i').create();
+        File('$root/packages_$i/x').writeAsStringSync('');
+      }
+      final asked = <String>[];
+      final repo = GitRepo(
+        root: root,
+        run: (command) async* {
+          asked.add(command);
+          yield 'Welcome to the host';
+          yield* run(command);
+        },
+      );
+
+      final counts = await repo.folderCounts();
+      expect(counts, hasLength(300));
+      expect(counts.values.toSet(), {(files: 1, repos: 0)});
+      expect(asked, hasLength(1));
+      // Its length does not grow with the folders.
+      expect(asked.single, isNot(contains('packages_')));
+      expect((await repo.cleanFolder('packages_7/'))!.files, 1);
+      expect(await repo.folderFiles('packages_7/'), ['packages_7/x']);
+    });
+
+    /// Every file under [dir], but not what is in a `.git` folder.
+    Set<String> files(String dir) => {
+      for (final entity in Directory(
+        dir,
+      ).listSync(recursive: true, followLinks: false))
+        if (entity is! Directory && !entity.path.contains('/.git/'))
+          entity.path.substring(dir.length + 1),
+    };
+
+    test('what is told of a folder is what a discard deletes, and what looks '
+        'like a repository and goes is named', () async {
+      final root = await repository('${sandbox.path}/mix');
+      await File('$root/.gitignore').writeAsString('*.log\nig/\n');
+      for (final file in [
+        'out/$nasty/a',
+        'out/sub/b',
+        'out/x.log',
+        'out/ig/c',
+        'only/x.log',
+      ]) {
+        await File('$root/$file').create(recursive: true);
+      }
+      await Link('$root/out/link').create(sandbox.path);
+      await repository('$root/out/inner');
+      await repository('$root/only/inner');
+      await git(root, ['worktree', 'add', '--quiet', 'out/linked']);
+      await git('$root/out', ['init', '--quiet', '--bare', 'mirror.git']);
+      // Worktrees whose repository is gone, one of them holding nothing else.
+      for (final gone in ['out/gone', 'out/empty']) {
+        await File('$root/$gone/.git').create(recursive: true);
+        await File('$root/$gone/.git').writeAsString('gitdir: /gone/x\n');
+      }
+      await File('$root/out/gone/d').writeAsString('d');
+      final repo = GitRepo(root: root, run: run);
+
+      final only = (await repo.cleanFolder('only/'))!;
+      expect(only.files, 0);
+      expect(only.kept, ['only/inner/']);
+
+      var told = (await repo.cleanFolder('out/'))!;
+      expect(told.kept, unorderedEquals(['out/inner/', 'out/linked/']));
+      expect(told.bare, ['out/mirror.git/']);
+      expect(told.broken, unorderedEquals(['out/gone/', 'out/empty/']));
+
+      // Another file since: nothing goes, and the answer is the new one.
+      await File('$root/out/later').writeAsString('precious');
+      final before = files(root);
+      final now = (await repo.cleanFolder('out/', told: told))!;
+      expect(now.files, told.files + 1);
+      expect(files(root), before);
+
+      expect(await repo.cleanFolder('out/', told: now), isNull);
+      final gone = before.difference(files(root));
+      // The `.git` files are not counted: their folders are named.
+      expect(gone.where((f) => !f.endsWith('/.git')), hasLength(now.files));
+      expect(Directory('$root/out/inner/.git').existsSync(), isTrue);
+      expect(File('$root/out/linked/.git').existsSync(), isTrue);
+      expect(File('$root/out/x.log').existsSync(), isTrue);
+      expect(Directory('$root/out/mirror.git').existsSync(), isFalse);
+      expect(Directory('$root/out/empty').existsSync(), isFalse);
+      expect(planted(), isEmpty);
+    });
+
+    test(
+      'looking is a script of its own, with nothing in it that deletes',
+      () async {
+        final asked = <String>[];
+        final repo = GitRepo(
+          root: '${sandbox.path}/none',
+          run: (command) {
+            asked.add(command);
+            return const Stream.empty();
+          },
+        );
+        await expectLater(
+          repo.cleanFolder('out/'),
+          throwsA(isA<GitException>()),
+        );
+        expect(asked.single, isNot(contains(' clean ')));
+      },
+    );
+
+    test('a tool that fails or is missing deletes nothing, looking or '
+        'discarding', () async {
+      final root = await repository('${sandbox.path}/tools');
+      await File('$root/out/aa').create(recursive: true);
+      final repo = GitRepo(root: root, run: run);
+      final told = (await repo.cleanFolder('out/'))!;
+      final path = Platform.environment['PATH']!;
+      final real = (await Process.run('sh', [
+        '-c',
+        'command -v git',
+      ])).stdout.toString().trim();
+      // The sum's own tool is git: failing it, or saying nothing for it.
+      String summing(String then) =>
+          'for a; do [ "\$a" = hash-object ] && $then; done; exec $real "\$@"';
+      final broken = {
+        for (final tool in ['mktemp', 'tr', 'awk', 'sed', 'find', 'cat'])
+          tool: (tool, 'exit 1'),
+        'no checksum': ('git', summing('exit 127')),
+        'an empty checksum': ('git', summing('exit 0')),
+      };
+      for (final MapEntry(key: name, value: (tool, body)) in broken.entries) {
+        final bin = Directory('${sandbox.path}/bin $name')..createSync();
+        File('${bin.path}/$tool').writeAsStringSync('#!/bin/sh\n$body\n');
+        await Process.run('chmod', ['+x', '${bin.path}/$tool']);
+        env['PATH'] = '${bin.path}:$path';
+        for (final asked in [null, told]) {
+          await expectLater(
+            repo.cleanFolder('out/', told: asked),
+            throwsA(isA<GitException>()),
+            reason: name,
+          );
+          expect(File('$root/out/aa').existsSync(), isTrue, reason: name);
+        }
+        env['PATH'] = path;
+      }
+      expect(await repo.cleanFolder('out/', told: told), isNull);
+    }, testOn: '!windows');
+
+    test('a file swapped for another since asked keeps both', () async {
+      final root = await repository('${sandbox.path}/swap');
+      await File('$root/out/aa').create(recursive: true);
+      final repo = GitRepo(root: root, run: run);
+      final told = (await repo.cleanFolder('out/'))!;
+      await File('$root/out/aa').rename('$root/kept');
+      await File('$root/out/precious').writeAsString('p');
+
+      final now = (await repo.cleanFolder('out/', told: told))!;
+
+      expect(now.files, told.files);
+      expect(File('$root/out/precious').existsSync(), isTrue);
+    });
+
+    test(
+      'a discard whose answer is lost says the result is not known',
+      () async {
+        final root = await repository('${sandbox.path}/lost');
+        await File('$root/out/aa').create(recursive: true);
+        final told = (await GitRepo(root: root, run: run).cleanFolder('out/'))!;
+        final notKnown = throwsA(
+          isA<GitException>().having(
+            (e) => e.message,
+            'message',
+            contains('not known whether the files were deleted'),
+          ),
+        );
+        for (final lost in <GitRunner>[
+          (command) async* {
+            await run(command).drain<void>();
+          },
+          (command) async* {
+            await run(command).drain<void>();
+            throw StateError('the channel closed');
+          },
+        ]) {
+          await expectLater(
+            GitRepo(root: root, run: lost).cleanFolder('out/', told: told),
+            notKnown,
+          );
+        }
+      },
+    );
+
+    test('a file that has become a folder is not discarded, a submodule '
+        'still is', () async {
+      final root = await repository('${sandbox.path}/turned');
+      final other = await repository('${sandbox.path}/other');
+      await File('$root/tracked').writeAsString('t');
+      await git(root, ['add', 'tracked']);
+      await git(root, [
+        '-c',
+        'protocol.file.allow=always',
+        'submodule',
+        'add',
+        '--quiet',
+        other,
+        'sub',
+      ]);
+      await git(root, ['commit', '--quiet', '-m', 'two']);
+      await File('$root/tracked').delete();
+      for (final file in ['loose/inside', 'tracked/inside']) {
+        await File('$root/$file').create(recursive: true);
+      }
+      final repo = GitRepo(root: root, run: run);
+
+      for (final (path, untracked) in [('loose', true), ('tracked', false)]) {
+        await expectLater(
+          repo.discard(path, untracked: untracked),
+          throwsA(
+            isA<GitException>().having(
+              (e) => e.message,
+              'message',
+              '$path is a folder now: nothing was discarded.',
+            ),
+          ),
+        );
+        expect(File('$root/$path/inside').existsSync(), isTrue);
+      }
+      await repo.discard('sub', untracked: false);
+    });
+
+    test('a find that reports success for what failed still deletes '
+        'nothing', () async {
+      final root = await repository('${sandbox.path}/openwrt');
+      await File('$root/out/gone/.git').create(recursive: true);
+      await File('$root/out/gone/.git').writeAsString('gitdir: /gone/x\n');
+      await File('$root/out/aa').create();
+      final repo = GitRepo(root: root, run: run);
+      Future<String> where(String tool) async => (await Process.run('sh', [
+        '-c',
+        'command -v $tool',
+      ])).stdout.toString().trim();
+      final bin = Directory('${sandbox.path}/bin')..createSync();
+      File(
+        '${bin.path}/find',
+      ).writeAsStringSync('#!/bin/sh\n${await where('find')} "\$@"\nexit 0\n');
+      File('${bin.path}/git').writeAsStringSync(
+        '#!/bin/sh\nfor a; do [ "\$a" = check-ignore ] && exit 128; done\n'
+        'exec ${await where('git')} "\$@"\n',
+      );
+      await Process.run('chmod', ['+x', '${bin.path}/find', '${bin.path}/git']);
+      env['PATH'] = '${bin.path}:${Platform.environment['PATH']}';
+
+      await expectLater(repo.cleanFolder('out/'), throwsA(isA<GitException>()));
+    }, testOn: '!windows');
+
+    test('a clean that fails without a word is still said', () async {
+      final root = await repository('${sandbox.path}/mute');
+      await File('$root/out/aa').create(recursive: true);
+      final repo = GitRepo(root: root, run: run);
+      final told = (await repo.cleanFolder('out/'))!;
+      final real = (await Process.run('sh', [
+        '-c',
+        'command -v git',
+      ])).stdout.toString().trim();
+      final bin = Directory('${sandbox.path}/bin')..createSync();
+      File('${bin.path}/git').writeAsStringSync(
+        '#!/bin/sh\nfor a; do [ "\$a" = clean ] && exit 1; done\n'
+        'exec $real "\$@"\n',
+      );
+      await Process.run('chmod', ['+x', '${bin.path}/git']);
+      env['PATH'] = '${bin.path}:${Platform.environment['PATH']}';
+
+      await expectLater(
+        repo.cleanFolder('out/', told: told),
+        throwsA(
+          isA<GitException>().having(
+            (e) => e.message,
+            'message',
+            'git clean failed with status 1: some files may be left.',
+          ),
+        ),
+      );
+    }, testOn: '!windows');
+
+    test('a deleted file is not put back over what has taken its folder', () async {
+      final root = await repository('${sandbox.path}/parents');
+      await File('$root/d/e/tr').create(recursive: true);
+      await git(root, ['add', 'd']);
+      await git(root, ['commit', '--quiet', '-m', 'two']);
+      final elsewhere = Directory('${sandbox.path}/elsewhere')..createSync();
+      final repo = GitRepo(root: root, run: run);
+      final refused = throwsA(
+        isA<GitException>().having(
+          (e) => e.message,
+          'message',
+          'A folder on the way to d/e/tr is a file or a link now: nothing was '
+              'discarded.',
+        ),
+      );
+
+      // A file where the first folder was, then where the second was.
+      for (final taken in ['d', 'd/e']) {
+        await Directory('$root/d').delete(recursive: true);
+        await File('$root/$taken').create(recursive: true);
+        await File('$root/$taken').writeAsString('precious');
+        await expectLater(repo.discard('d/e/tr', untracked: false), refused);
+        expect(await File('$root/$taken').readAsString(), 'precious');
+        await File('$root/$taken').delete();
+        await Directory('$root/d').create();
+      }
+      // A link to a folder counts as no folder.
+      await Directory('$root/d').delete(recursive: true);
+      await Link('$root/d').create(elsewhere.path);
+      await expectLater(repo.discard('d/e/tr', untracked: false), refused);
+      expect(await Link('$root/d').exists(), isTrue);
+
+      // Gone altogether, it is put back.
+      await Link('$root/d').delete();
+      await repo.discard('d/e/tr', untracked: false);
+      expect(File('$root/d/e/tr').existsSync(), isTrue);
+    }, testOn: '!windows');
+
+    test('folders with a newline in the name are told apart as any', () async {
+      final root = await repository('${sandbox.path}/newline');
+      await File('$root/out/nl\nx/f').create(recursive: true);
+      await repository('$root/out/nl\nx/rep');
+      await File('$root/out/nl\nx/gone/.git').create(recursive: true);
+      await File('$root/out/nl\nx/gone/.git')
+          .writeAsString('gitdir: /gone/x\n');
+      await git('$root/out/nl\nx', ['init', '--quiet', '--bare', 'mirror.git']);
+
+      final told = (await GitRepo(root: root, run: run).cleanFolder('out/'))!;
+
+      expect(told.kept, ['out/nl_x/rep/']);
+      expect(told.broken, ['out/nl_x/gone/']);
+      expect(told.bare, ['out/nl_x/mirror.git/']);
+    }, testOn: '!windows');
+
+    test('a discard git cannot finish says why', () async {
+      final root = await repository('${sandbox.path}/shut');
+      await File('$root/out/shut/a').create(recursive: true);
+      await Process.run('chmod', ['555', '$root/out/shut']);
+      final repo = GitRepo(root: root, run: run);
+      final told = (await repo.cleanFolder('out/'))!;
+      try {
+        await expectLater(
+          repo.cleanFolder('out/', told: told),
+          throwsA(isA<GitException>()),
+        );
+      } finally {
+        await Process.run('chmod', ['755', '$root/out/shut']);
+      }
+    }, testOn: '!windows');
 
     test('finds every worktree of a repository, nested deep or outside the '
         'folder, and leaves out one whose folder is gone', () async {

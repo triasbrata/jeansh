@@ -34,10 +34,15 @@ func startAgent(args []string, existed bool) int {
 	name := fs.String("name", "", "")
 	model := fs.String("model", "", "")
 	perm := fs.String("permission-mode", "", "")
+	backend := fs.String("backend", "", "")
 	resume := fs.String("resume", "", "")
 	idle := fs.String("idle", "", "")
 	via := fs.String("via", "", "")
 	if err := fs.Parse(args); err != nil {
+		return fail(2, "start: %v", err)
+	}
+	backendID, err := parseBackend(*backend)
+	if err != nil {
 		return fail(2, "start: %v", err)
 	}
 	if !validID(*ws) || !validID(*tab) {
@@ -79,6 +84,9 @@ func startAgent(args []string, existed bool) int {
 		// A relay that left while its agent slept comes back from meta.
 		if m, err := readMeta(dir); err == nil && m.State == "sleeping" && m.SessionID != "" {
 			sid, *resume = m.SessionID, m.SessionID
+			if *backend == "" && m.Backend != "" {
+				backendID = normalizeBackend(m.Backend)
+			}
 		} else {
 			sid = uuidV4()
 		}
@@ -89,7 +97,7 @@ func startAgent(args []string, existed bool) int {
 	if err != nil {
 		return fail(1, "start: %v", err)
 	}
-	sargs := []string{"_serve", "--ws", *ws, "--tab", *tab, "--cwd", abs, "--session", sid}
+	sargs := []string{"_serve", "--ws", *ws, "--tab", *tab, "--cwd", abs, "--session", sid, "--backend", backendID}
 	if *resume != "" {
 		sargs = append(sargs, "--resume")
 	}
@@ -230,6 +238,7 @@ func cmdList(args []string) int {
 	type row struct {
 		Ws        string `json:"ws"`
 		Tab       string `json:"tab"`
+		Backend   string `json:"backend"`
 		Session   string `json:"session"`
 		Pid       int    `json:"pid"`
 		ClaudePid int    `json:"claude_pid"`
@@ -281,7 +290,7 @@ func cmdList(args []string) int {
 				continue
 			}
 			alive := agentRunning(dir)
-			r := row{Ws: w.Name(), Tab: t.Name(), Session: m.SessionID, Alive: alive,
+			r := row{Ws: w.Name(), Tab: t.Name(), Backend: normalizeBackend(m.Backend), Session: m.SessionID, Alive: alive,
 				Cwd: m.Cwd, Name: m.Name, Started: m.Started, Exited: m.Exited, ExitCode: m.ExitCode}
 			r.State, r.ClaudeInstalled = m.State, m.ClaudeInstalled
 			for _, row := range jobRows(dir) {

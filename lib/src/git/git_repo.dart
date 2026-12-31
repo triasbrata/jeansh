@@ -98,6 +98,22 @@ class GitConflicts extends GitException {
   final int files;
 }
 
+/// What an untracked folder holds: the [files] a discard deletes, and the
+/// repositories of their own inside it, which it keeps.
+typedef GitFolder = ({int files, int repos});
+
+/// What discarding an untracked folder would do now. [files] are deleted and
+/// the repositories in [kept] are not. [bare] and [broken] look like
+/// repositories, but git does not take them for one and they are deleted too.
+/// [sum] is all of it in brief, to hold the folder to.
+typedef GitClean = ({
+  int files,
+  List<String> kept,
+  List<String> bare,
+  List<String> broken,
+  String sum,
+});
+
 /// One commit, as the History tab lists it.
 typedef GitCommitEntry = ({
   String sha,
@@ -145,6 +161,9 @@ class GitRepo {
   /// stream itself. `--no-pager` because a host whose git is configured to
   /// page would otherwise sit waiting for a terminal that is not there.
   ///
+  /// Where a condition of [refuse] holds, looked at in the same command, git
+  /// is not run and what stands beside it is what is said.
+  ///
   /// The status line starts with a newline of its own: output that does not
   /// end in one — `git log --pretty=format:`, which separates entries rather
   /// than ending them — would otherwise have the marker glued to its last
@@ -155,12 +174,15 @@ class GitRepo {
     List<String> arguments, {
     bool remote = false,
     Duration? idle,
+    List<(String, String)> refuse = const [],
   }) async {
-    final command =
+    final git =
         '${remote ? _remoteEnv : ''}$ownGit '
         '${arguments.contains('diff') ? '$ownDiff ' : ''}'
         '--no-pager -C ${_quote(root)} '
-        '${arguments.map(_quote).join(' ')} 2>&1; '
+        '${arguments.map(_quote).join(' ')} 2>&1';
+    final command =
+        '${refuse.isEmpty ? git : '${[for (final (holds, why) in refuse) 'if $holds; then echo ${_quote(why)}; false; '].join('el')}else $git; fi'}; '
         'printf "\\n$_status%s\\n" "\$?"';
     var said = run(command);
     if (idle != null) said = said.timeout(idle);
@@ -224,12 +246,16 @@ class GitRepo {
   /// `-z`, because without it git writes a name with a space or a byte
   /// outside ASCII in quotes and escapes, which is not the file's name and
   /// which no other command takes back.
-  Future<List<GitStatusEntry>> status() async {
+  ///
+  /// With [folders], a folder with nothing tracked in it is one entry, its
+  /// path ending in a slash, and its files are not sent: [folderCounts] says
+  /// how many there are and [folderFiles] which.
+  Future<List<GitStatusEntry>> status({bool folders = false}) async {
     final text = await _git([
       'status',
       '--porcelain=v1',
       '-z',
-      '--untracked-files',
+      '--untracked-files=${folders ? 'normal' : 'all'}',
     ]);
     final entries = <GitStatusEntry>[];
     final records = text.split('\u0000');
@@ -257,6 +283,243 @@ class GitRepo {
     }
     entries.sort((a, b) => a.path.compareTo(b.path));
     return entries;
+  }
+
+  /// What each untracked folder of the repository holds, by its path as
+  /// [status] gives it, in one round trip and without the names of its files.
+  /// Null for one that is a repository of its own, which git does not look
+  /// into. A newline in a path comes back as `_`.
+  Future<Map<String, GitFolder?>> folderCounts() async {
+    final result = <String, GitFolder?>{};
+    for (final line in await _script(_counted, const [])) {
+      final match = _holds.firstMatch(line);
+      if (match == null) continue;
+      final files = match.group(1);
+      result[match.group(3)!] = files == null
+          ? null
+          : (files: int.parse(files), repos: int.parse(match.group(2)!));
+    }
+    return result;
+  }
+
+  /// Deletes the untracked files of [folder] if it holds what [told] said,
+  /// looked at again in the same command; otherwise nothing is deleted, and
+  /// what it holds now is the answer. Without [told] it only looks, with a
+  /// script that cannot delete. Null once deleted.
+  Future<GitClean?> cleanFolder(String folder, {GitClean? told}) async {
+    final said = <String>[];
+    final kept = <String>[];
+    final bare = <String>[];
+    final broken = <String>[];
+    int? files;
+    String? sum;
+    var failed = false;
+    final List<String> lines;
+    try {
+      lines = await _script(told == null ? _look : _delete, [
+        folder,
+        ?told?.sum,
+      ]);
+    } on Object {
+      if (told == null) rethrow;
+      throw const GitException(_unknown);
+    }
+    for (final line in lines) {
+      final at = line.indexOf(' ');
+      final value = line.substring(at + 1);
+      switch (at < 0 ? line : line.substring(0, at)) {
+        case 'files':
+          files = int.tryParse(value);
+        case 'keep':
+          kept.add(value);
+        case 'bare':
+          bare.add(value);
+        case 'broken':
+          broken.add(value);
+        case 'sum':
+          sum = value;
+        case 'said':
+          said.add(value);
+        case 'failed':
+          failed = true;
+        case 'done':
+          if (value == '0') return null;
+          final words = said.join('\n').trim();
+          throw GitException(
+            words.isNotEmpty
+                ? words
+                : 'git clean failed with status $value: some files may be left.',
+          );
+      }
+    }
+    if (failed) {
+      throw GitException(
+        [
+          'Nothing was discarded: the folder could not be looked at.',
+          ...said,
+        ].join('\n'),
+      );
+    }
+    if (files == null || sum == null) {
+      // Told to delete and not heard from: it may have.
+      throw GitException(
+        told == null ? 'git could not list the folder.' : _unknown,
+      );
+    }
+    return (files: files, kept: kept, bare: bare, broken: broken, sum: sum);
+  }
+
+  static const _unknown =
+      'The connection was lost: it is not known whether the files were '
+      'deleted.';
+
+  /// Runs [script] in `sh` at the root and hands back the lines it marked, so
+  /// that nothing else the host's shell prints is taken for one of them.
+  Future<List<String>> _script(String script, List<String> arguments) async => [
+    for (final line in await run(
+      'sh -c ${_quote(script)} sh ${[root, ...arguments].map(_quote).join(' ')}',
+    ).toList())
+      if (line.indexOf(_mark) case final at when at >= 0)
+        line.substring(at + _mark.length),
+  ];
+
+  static const _mark = '__jeansh_git:';
+
+  static final _holds = RegExp(r'^(?:- -|(\d+) (\d+)) (.*)$');
+
+  static String _marked(String script) =>
+      script.replaceAll('@git', ownGit).replaceAll('@@', _mark);
+
+  /// One listing for the whole repository, counted by folder on the host.
+  static final _counted = _marked(r'''
+cd "$1" || exit
+{
+  @git ls-files -z --others --exclude-standard --directory --no-empty-directory 2>/dev/null | LC_ALL=C tr '\n\0' '_\n' | sed 's/^/D /'
+  @git ls-files -z --others --exclude-standard 2>/dev/null | LC_ALL=C tr '\n\0' '_\n' | sed 's/^/F /'
+} | LC_ALL=C awk '
+/^D .*\/$/ { d[substr($0, 3)] = 1 }
+/^F / {
+  p = substr($0, 3); n = split(p, part, "/"); at = ""
+  for (i = 1; i <= n; i++) {
+    at = at part[i] (i < n ? "/" : "")
+    if (at in d) {
+      if (p !~ /\/$/) files[at]++
+      else if (at == p) own[at] = 1
+      else repos[at]++
+      break
+    }
+  }
+}
+END { for (at in d) print "@@" (at in own ? "- -" : (files[at] + 0) " " (repos[at] + 0)) " " at }'
+''');
+
+  /// `look` lists what `git clean` would delete in the folder $1: what is
+  /// listed, but for what ends in a slash, which it keeps. It also takes a
+  /// bare repository and a `.git` that git cannot read, which are looked for
+  /// by their raw names. `$sum` is of every listed name and of the report,
+  /// and empty with a non-zero status when any tool failed.
+  static const _looking = r'''
+cd "$1" || exit
+failed() {
+  printf '@@failed\n'
+  while IFS= read -r line; do printf '@@said %s\n' "$line"; done
+}
+t=$(mktemp -d) || { echo 'mktemp failed' | failed; exit; }
+trap 'rm -rf "$t"' EXIT
+look() {
+  sum=
+  @git --literal-pathspecs ls-files -z --others --exclude-standard -- "$1" >"$t/z" || return 1
+  LC_ALL=C tr '\n\0' '_\n' <"$t/z" >"$t/names" || return 1
+  LC_ALL=C awk '
+    /\/$/ { print "keep " $0; next }
+    { files++ }
+    END { print "files " files + 0 }' <"$t/names" >"$t/list" || return 1
+  sed -n 's/^keep //p' <"$t/list" >"$t/kept" || return 1
+  sed 's/^/@@/' <"$t/list" >"$t/said" || return 1
+  find "./${1%/}" \( -name .git -prune -o -name HEAD -type f \) -print >"$t/any" || return 1
+  if [ -s "$t/any" ]; then
+  KEPT="$t/kept" find "./${1%/}" \( -name .git -prune -o -name HEAD -type f \) -exec sh -c '
+    echo in
+    for g do
+      p=${g#./}
+      case $p in
+        */HEAD) p=${p%HEAD}; kind=bare; [ -d "${p}objects" ] && [ -d "${p}refs" ] || continue ;;
+        *) p=${p%.git}; kind=broken ;;
+      esac
+      m=$(printf %s "$p" | LC_ALL=C tr "\n" _) || exit 1
+      inside=
+      while IFS= read -r k; do
+        if [ -n "$k" ]; then case $m in "$k"*) inside=1 ;; esac; fi
+      done <"$KEPT"
+      [ -n "$inside" ] && continue
+      @git check-ignore -q -- "$p"
+      case $? in
+        0) ;;
+        1) printf "@@%s %s\n" "$kind" "$m" ;;
+        *) exit 1 ;;
+      esac
+    done
+    echo ok' sh {} + >"$t/found" || return 1
+  # Some finds exit 0 whatever the command did, so each run of it says both.
+  LC_ALL=C awk '
+    $0 == "in" { begun++; next }
+    $0 == "ok" { done++; next }
+    { print }
+    END { exit !(begun && begun == done) }' <"$t/found" >>"$t/said" || return 1
+  fi
+  { cat "$t/z" && cat "$t/said"; } >"$t/all" || return 1
+  sum=$(@git hash-object --stdin <"$t/all") && [ -n "$sum" ]
+}
+report() {
+  cat "$t/said" && printf '@@sum %s\n' "$sum"
+}
+''';
+
+  /// What only looks: nothing in it deletes.
+  static final _look = _marked(
+    '$_looking'
+    r'''
+if look "$2" 2>"$t/err"; then report; else failed <"$t/err"; fi
+''',
+  );
+
+  /// Deletes if $3, the sum told, is what the folder gives now.
+  static final _delete = _marked(
+    '$_looking'
+    r'''
+if ! look "$2" 2>"$t/err"; then
+  failed <"$t/err"
+elif [ -n "$3" ] && [ -n "$sum" ] && [ "$sum" = "$3" ]; then
+  said=$(@git --literal-pathspecs clean --force --quiet -- "$2" 2>&1); status=$?
+  printf '%s\n' "$said" | while IFS= read -r line; do printf '@@said %s\n' "$line"; done
+  printf '@@done %s\n' "$status"
+else
+  report
+fi
+''',
+  );
+
+  /// The untracked files under [folder], as [status] would list them one by
+  /// one.
+  Future<List<String>> folderFiles(String folder) async {
+    final text = await _git([
+      '--literal-pathspecs',
+      'ls-files',
+      '-z',
+      '--others',
+      '--exclude-standard',
+      '--',
+      folder,
+    ]);
+    final files = <String>[];
+    for (var record in text.split('\u0000')) {
+      // What git says on stderr lands ahead of a name, on lines of its own.
+      while (!record.startsWith(folder) && record.contains('\n')) {
+        record = record.substring(record.indexOf('\n') + 1);
+      }
+      if (record.startsWith(folder)) files.add(record);
+    }
+    return files..sort();
   }
 
   /// The two status letters and the space a record of [status] starts with.
@@ -447,7 +710,34 @@ class GitRepo {
   /// taken literally, so a name such as `[id].tsx` is that file alone.
   Future<void> discard(String path, {required bool untracked}) {
     appLog.add('action git discard');
-    return _git([
+    // What is at the path may have changed since it was listed, and git would
+    // take whatever stands there.
+    final refuse = <(String, String)>[];
+    if (!path.endsWith('/')) {
+      // A file that is a folder by now would take all that is in it. A
+      // submodule is a folder all along.
+      final there = _quote('$root/$path');
+      refuse.add((
+        '[ -d $there ] && [ ! -L $there ]'
+            '${untracked ? '' : ' && ! $ownGit --literal-pathspecs -C ${_quote(root)} '
+                      "ls-files -s -- ${_quote(path)} | grep -q '^160000 '"}',
+        '$path is a folder now: nothing was discarded.',
+      ));
+    }
+    if (!untracked) {
+      // Putting a file back puts its folders back, over whatever has taken
+      // the place of one: a file, or a link.
+      final names = path.split('/');
+      for (var i = 1; i < names.length; i++) {
+        final parent = _quote('$root/${names.take(i).join('/')}');
+        refuse.add((
+          '[ -L $parent ] || { [ -e $parent ] && [ ! -d $parent ]; }',
+          'A folder on the way to $path is a file or a link now: nothing was '
+              'discarded.',
+        ));
+      }
+    }
+    return _git(refuse: refuse, [
       '--literal-pathspecs',
       if (untracked) ...[
         'clean',
@@ -756,7 +1046,7 @@ class GitRepos extends ChangeNotifier {
     required this.run,
     required this.start,
     this.seconds = searchSeconds,
-  }) : own = start;
+  });
 
   /// The most the search below [start] takes: see [cut].
   static const searchSeconds = 5;
@@ -773,23 +1063,11 @@ class GitRepos extends ChangeNotifier {
   /// How a command reaches the host these repositories are on.
   final GitRunner run;
 
-  /// Where the search begins: the host's file tree root, else [loginHome], or
-  /// the folder [lookIn] was last given.
-  String start;
+  /// The folder the search begins in.
+  final String start;
 
-  /// Where it began, to go back to from a folder picked.
-  final String own;
-
-  bool get picked => start != own;
-
-  /// The login home, for a host with no file tree root of its own.
-  ///
-  /// It stays a shell word rather than a path because only the host knows
-  /// where its home is. [_roots] is what keeps it one: quoting it the way a
-  /// path is quoted would send `cd '$HOME'`, which is a folder with a dollar
-  /// in its name, and the search would find nothing on every host that has
-  /// no root set.
-  static const loginHome = r'$HOME';
+  /// What the search says of a [start] it cannot enter.
+  static const _goneMark = 'JGONE';
 
   List<GitRepo> _repos = const [];
   List<GitRepo> get repos => _repos;
@@ -824,6 +1102,10 @@ class GitRepos extends ChangeNotifier {
   bool _skipped = false;
   bool get skipped => _skipped;
 
+  /// [start] was not there to the last search, or may not be entered.
+  bool _gone = false;
+  bool get gone => _gone;
+
   /// The search under way, what its waiter waits on, and what ends the wait
   /// for a host gone silent.
   (StreamSubscription<String>, Completer<void>, Timer)? _search;
@@ -831,16 +1113,9 @@ class GitRepos extends ChangeNotifier {
   /// Counts the searches, so that one stopped says nothing.
   int _generation = 0;
 
-  /// Closing the git tab disposes this while the page that draws it is still
-  /// listening: the session notifies as the tab goes, the page hears it and
-  /// asks for another search, and a [ChangeNotifier] used after disposal
-  /// throws. Every way in checks this rather than the page having to know how
-  /// it was torn down.
+  /// Every way in checks this: a [ChangeNotifier] used after disposal
+  /// throws, and a search asked for late must not.
   bool _disposed = false;
-
-  /// Whether the session has let these go: a page still listening checks it
-  /// before asking for anything.
-  bool get disposed => _disposed;
 
   @override
   void dispose() {
@@ -861,23 +1136,6 @@ class GitRepos extends ChangeNotifier {
     unawaited(search.$1.cancel());
     // Done already, where the answer is in and not yet listed.
     if (!search.$2.isCompleted) search.$2.complete();
-  }
-
-  /// [stop], where no page shows these any more.
-  void release() {
-    if (!hasListeners) stop();
-  }
-
-  /// Looks from [folder] instead: one the person picked.
-  Future<void> lookIn(String folder) {
-    stop();
-    start = folder;
-    _repos = const [];
-    _selected = null;
-    _checkout = null;
-    _cut = false;
-    _skipped = false;
-    return discover();
   }
 
   void select(GitRepo repo) {
@@ -907,12 +1165,9 @@ class GitRepos extends ChangeNotifier {
           _enclosing() ??
           _repos.firstOrNull;
       if (_repos.isEmpty) {
-        final where = start == loginHome ? 'your home folder' : start;
         final said = _cut
-            ? 'The search under $where was cut short before it found a '
+            ? 'The search under $start was cut short before it found a '
                   'repository.'
-            : start == loginHome
-            ? 'No git repository in your home folder on this host.'
             : 'No git repository under $start.';
         _problem = _skipped ? '$said $skippedNote' : said;
       }
@@ -950,9 +1205,7 @@ class GitRepos extends ChangeNotifier {
   /// browsed altogether. So each repository found is asked for its own
   /// worktrees, which names them wherever they are.
   Future<List<GitRepo>> _find() async {
-    // Double quotes for the home, which the shell must expand and which may
-    // still hold a space; single quotes for a path, which it must not touch.
-    final quoted = start == loginHome ? '"$loginHome"' : GitRepo._quote(start);
+    final quoted = GitRepo._quote(start);
     // A root read back from find reaches git only as "$root", a variable
     // inside double quotes, which the shell never looks into.
     //
@@ -964,6 +1217,7 @@ class GitRepos extends ChangeNotifier {
     final script =
         'exec 3<&0; w=$quoted; '
         '[ ! -L "\$w" ] || w=\$(cd "\$w" 2>/dev/null && env pwd -P); '
+        '(cd "\$w") 2>/dev/null || echo $_goneMark; '
         'printf "top %s\\n" "\$(cd "\$w" 2>/dev/null && '
         '$ownGit rev-parse --show-toplevel 2>/dev/null)"; '
         '${homePrune(r'"$w"')}'
@@ -1005,8 +1259,11 @@ class GitRepos extends ChangeNotifier {
     String? checkout;
     var cut = false;
     var skipped = false;
+    var gone = false;
     void read(String line) {
-      if (line == walkCut) {
+      if (line == _goneMark) {
+        gone = true;
+      } else if (line == walkCut) {
         cut = true;
       } else if (line == walkSkipped) {
         skipped = true;
@@ -1060,6 +1317,7 @@ class GitRepos extends ChangeNotifier {
     _checkout = checkout;
     _cut = cut;
     _skipped = skipped;
+    _gone = gone;
 
     final sorted = roots.keys.toList()..sort();
     return [
@@ -1070,11 +1328,8 @@ class GitRepos extends ChangeNotifier {
 
   /// The repository the search started in, which is the one to look at
   /// first. Its main checkout sorts ahead of a worktree the session is
-  /// standing in, so the first in the list is not always it. Unknowable for
-  /// the login home, which only the host can expand, but a home that is
-  /// itself a worktree is not a case worth a round trip.
+  /// standing in, so the first in the list is not always it.
   GitRepo? _enclosing() {
-    if (start == loginHome) return null;
     GitRepo? best;
     for (final repo in _repos) {
       final inside = start == repo.root || start.startsWith('${repo.root}/');

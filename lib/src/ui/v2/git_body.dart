@@ -29,6 +29,32 @@ typedef OpenGitTerminal = Future<int?> Function(
   int? tab,
 );
 
+/// Asks for a folder of the host and has [git] look from it.
+Future<void> pickGitFolder(
+  BuildContext context,
+  GitModeController git,
+  FileBrowser? browser,
+) async {
+  String? home;
+  try {
+    home = await browser?.resolveHome();
+  } on Object {
+    // The picker asks for it itself.
+  }
+  if (!context.mounted) return;
+  final picked = await showDialog<String>(
+    context: context,
+    builder: (_) => FolderPicker(
+      title: 'Look for repositories in',
+      start: git.folder,
+      browser: browser,
+      recent: const [],
+      home: home,
+    ),
+  );
+  if (picked != null) git.lookIn(picked);
+}
+
 /// The sidebar's Git mode on the host and workspace Home picks: the header,
 /// then [GitMode] on the workspace's projects, with a controller for each, kept
 /// while the window is.
@@ -120,11 +146,19 @@ class GitModeBody extends SidebarModeBody {
     // Asked for by name, so its section is not left folded.
     _view('${host.id}/$workspace').setOpen(git.checkout ?? git, true);
     final repo = git.repo;
+    // A new folder is one row: the folder named, or a file in it, opens it.
+    final folder = git.folders.keys
+        .where((f) => f == '$file/' || file.startsWith(f))
+        .firstOrNull;
+    if (folder != null && !git.openFolders.contains(folder)) {
+      await git.toggleFolder(folder);
+    }
+    final inside = git.folderFiles[folder]?.contains(file) ?? false;
     final entry = git.status.where((e) => e.path == file).firstOrNull;
-    if (repo == null || entry == null) return;
+    if (repo == null || (entry == null && !inside)) return;
     onOpenDiff(
       host,
-      git.fileDiff(repo, entry.path, staged: entry.worktree == null),
+      git.fileDiff(repo, file, staged: entry != null && entry.worktree == null),
     );
   }
 
@@ -222,32 +256,6 @@ class GitModeBody extends SidebarModeBody {
     },
   );
 
-  /// Asks for a folder of the host and has [git] look from it.
-  Future<void> _pickFolder(
-    BuildContext context,
-    GitModeController git,
-    FileBrowser? browser,
-  ) async {
-    String? home;
-    try {
-      home = await browser?.resolveHome();
-    } on Object {
-      // The picker asks for it itself.
-    }
-    if (!context.mounted) return;
-    final picked = await showDialog<String>(
-      context: context,
-      builder: (_) => FolderPicker(
-        title: 'Look for repositories in',
-        start: git.folder,
-        browser: browser,
-        recent: const [],
-        home: home,
-      ),
-    );
-    if (picked != null) git.lookIn(picked);
-  }
-
   /// [GitMode] on every project of [workspace], [picked] the one the sidebar
   /// is on.
   Widget _mode(
@@ -288,8 +296,9 @@ class GitModeBody extends SidebarModeBody {
       onPanel: ShellScope.phone(context) ? panel?.call() : null,
       activeKey: _shownDiff(host),
       edited: editedByAgent?.call(host.id) ?? const {},
-      onPickFolder: (git) =>
-          unawaited(_pickFolder(context, git, store.linkTo(host.id)?.browser)),
+      onPickFolder: (git) => unawaited(
+        pickGitFolder(context, git, store.linkTo(host.id)?.browser),
+      ),
     );
   }
 
@@ -327,7 +336,7 @@ class GitModeBody extends SidebarModeBody {
         onPanel: ShellScope.phone(context) ? panel?.call() : null,
         edited: editedByAgent?.call(host.id) ?? const {},
         onPickFolder: (git) => unawaited(
-          _pickFolder(
+          pickGitFolder(
             context,
             git,
             shell.canBrowseFiles ? shell.fileBrowser : null,

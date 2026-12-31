@@ -403,6 +403,7 @@ class HomeStore extends ChangeNotifier {
     required this.connect,
     this.connectUi,
     this.connectQuietly,
+    this.openTerminal,
     this.pollEvery = const Duration(seconds: 5),
     this.machine,
   });
@@ -422,6 +423,10 @@ class HomeStore extends ChangeNotifier {
 
   /// [connect] for a connect nobody asked for; null falls back to [connect].
   final HomeConnectQuiet? connectQuietly;
+
+  /// Opens [host]'s plain terminal, which the setup card offers in place of
+  /// Agent mode; null where there is nowhere to open one.
+  final void Function(HostProfile host)? openTerminal;
   final Duration pollEvery;
 
   /// The hosts whose last such connect stopped for a secret not saved.

@@ -185,6 +185,43 @@ void main() {
     expect(_text(tester, 'Host'), 'nas');
   });
 
+  TuiSwitch agentSwitch(WidgetTester tester) =>
+      tester.widget<TuiSwitch>(findTuiSwitch('Agent mode'));
+
+  for (final off in [false, true]) {
+    testWidgets('a new host has Agent mode ticked, and saves '
+        '${off ? 'off once turned off' : 'on'}', (tester) async {
+      final rig = await _open(tester);
+      await openHostTab(tester, 'Session');
+      expect(agentSwitch(tester).value, isTrue);
+      if (off) {
+        await _tap(tester, findTuiSwitchTrack('Agent mode'));
+        expect(agentSwitch(tester).value, isFalse);
+      }
+      await openHostTab(tester, 'General');
+      await tester.enterText(findTuiField('Host'), 'me@nas');
+      await _press(tester, 'Save host');
+
+      expect((await rig.only).agentMode, !off);
+    });
+  }
+
+  testWidgets('a new host on a phone says Agent mode on', (tester) async {
+    await _open(tester, narrow: true);
+    await _tap(tester, find.text('Host options'));
+    expect(find.text('tmux off · Agent mode on'), findsOneWidget);
+  });
+
+  testWidgets('a saved host with Agent mode off shows it off, and a save '
+      'keeps it off', (tester) async {
+    final rig = await _open(tester, existing: _box);
+    await openHostTab(tester, 'Session');
+    expect(agentSwitch(tester).value, isFalse);
+    await _press(tester, 'Save');
+
+    expect((await rig.only).agentMode, isFalse);
+  });
+
   testWidgets('a save with a field missing shows the tab that has it', (
     tester,
   ) async {

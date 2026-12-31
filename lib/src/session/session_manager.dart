@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xterm2/xterm.dart';
 
 import '../terminal_prefs.dart';
+import '../agent/agent_terminals.dart' show terminalSession;
 import '../agent/terminal_names.dart';
 import '../agent/agent_program.dart'
     show
@@ -35,7 +36,6 @@ import '../notifications/notify_key.dart';
 import '../poll_round.dart';
 import '../sync/moved_gate.dart';
 import '../git/git_diff.dart';
-import '../git/git_repo.dart';
 import 'authorize_key.dart' as authorize;
 import 'clipboard_terminal.dart';
 import 'duplicate_command.dart';
@@ -116,18 +116,22 @@ class LiveSession extends ChangeNotifier {
     bool pickTmux = false,
     this.agentWindow = false,
     this.filesOnly = false,
+    String? waitingAs,
   }) : _openRing = openRing ?? OpenSecretRing(),
        _tmuxName = tmuxName ?? _newTmuxName(),
-       _autoConnect = restored,
+       _autoConnect = restored || waitingAs != null,
        _restored = restored,
        _pickTmux = pickTmux,
+       _waitingAs = waitingAs,
+       _joined = pickTmux || waitingAs != null,
        // A name the app did not make is only ever joined, however the tab
        // came by it — Attach, or a tab brought back that Attach once opened —
        // so nothing ever makes a session under somebody else's name.
        _attachTmuxOnly =
            pickTmux ||
+           waitingAs != null ||
            (tmuxName != null && !tmuxNamePattern.hasMatch(tmuxName)),
-       _checkTmux = restored {
+       _checkTmux = restored || waitingAs != null {
     forwarder = TailnetForwarder(
       onChanged: _notify,
       forwardedElsewhere: forwardedElsewhere,
@@ -376,6 +380,33 @@ class LiveSession extends ChangeNotifier {
   /// start a new session rather than quietly doing it.
   bool _attachTmuxOnly;
 
+  /// Whether this tab joined a session that was already there, by Resume:
+  /// its close leaves one another device is attached to. Saved with the tab.
+  bool _joined;
+
+  /// What a tab opened by "Open all" is called until it attaches, which it
+  /// does the first time it shows; null for any other tab.
+  final String? _waitingAs;
+  bool get openedByResume => _waitingAs != null && !_restored;
+
+  /// Whether this tab joined its session by Resume: see [_joined].
+  bool get joinedTmux => _joined;
+
+  final _keptForOthers = Completer<void>();
+
+  /// Completes where closing the tab left its session running because another
+  /// device is attached to it, which is only known once tmux has been asked.
+  /// Never completes otherwise.
+  Future<void> get keptForOthers => _keptForOthers.future;
+
+  /// Whether closing this tab ends what runs in it: not where its tmux
+  /// session stays on the host.
+  Future<bool> endsShellOnClose() async {
+    final tmux = _tmux;
+    if (tmux == null) return true;
+    return _killsTmux && !(_joined && await tmux.othersAttached());
+  }
+
   /// Whether the next connect asks which of the host's tmux sessions to
   /// join, rather than knowing: Attach, from a tab or from a host's card. The
   /// question is [connect]'s `pickTmux`, asked once the connection is up.
@@ -423,15 +454,20 @@ class LiveSession extends ChangeNotifier {
   }
 
   /// The tmux sessions that count toward the "many sessions" reminder: the
-  /// user's own, not the Agent mode window's terminals (`ade_`) or its relays
-  /// (`jeansh-relay-`), which a Resume list could not use.
+  /// user's own, not the Agent mode window's terminals ([terminalSession]) or
+  /// its relays (`jeansh-relay-`), which a Resume list could not use.
   @visibleForTesting
-  static int countableTmux(Iterable<TmuxSessionInfo> all) => all
-      .where(
-        (s) =>
-            !s.name.startsWith('ade_') && !s.name.startsWith('jeansh-relay-'),
-      )
-      .length;
+  static int countableTmux(Iterable<TmuxSessionInfo> all) =>
+      resumableTmux(all).length;
+
+  /// Those of [all] that Resume lists: typing into a relay would reach the
+  /// agent behind it.
+  static List<TmuxSessionInfo> resumableTmux(Iterable<TmuxSessionInfo> all) => [
+    for (final s in all)
+      if (terminalSession(s.name) == null &&
+          !s.name.startsWith('jeansh-relay-'))
+        s,
+  ];
 
   /// How many tmux sessions a host may have before [onManyTmuxSessions] is
   /// told; 0 is never. Pointed at Settings by the app.
@@ -474,10 +510,22 @@ class LiveSession extends ChangeNotifier {
     if (session is! CommandCapable || !tmuxNameAllowed(name)) return null;
     try {
       await (session as CommandCapable).run(TmuxSession.end(name)).toList();
+      return await listTmuxSessions();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// The Resume list, read again, or null when this tab is not asking or the
+  /// host would not say.
+  Future<List<TmuxSessionInfo>?> listTmuxSessions() async {
+    final session = _pickSession;
+    if (session is! CommandCapable) return null;
+    try {
       final lines = await (session as CommandCapable)
           .run(TmuxSession.list)
           .toList();
-      return TmuxSession.parseList(lines);
+      return resumableTmux(TmuxSession.parseList(lines));
     } catch (_) {
       return null;
     }
@@ -523,6 +571,7 @@ class LiveSession extends ChangeNotifier {
     if (!ownTmux) _tmuxName = _newTmuxName();
     _checkTmux = false;
     _attachTmuxOnly = false;
+    _joined = false;
     _pickTmux = false;
     _tmuxGone = false;
     _tmuxNone = false;
@@ -628,7 +677,7 @@ class LiveSession extends ChangeNotifier {
   /// the focused pane's, the shell's own terminal being idle.
   String get title =>
       terminalName ??
-      (_tmux != null ? _tmux!.title : _remoteTitle) ??
+      (_tmux != null ? _tmux!.title : _remoteTitle ?? _waitingAs) ??
       host.displayName;
 
   /// True only while a shell is actually attached — what the host list uses to
@@ -786,6 +835,10 @@ class LiveSession extends ChangeNotifier {
     );
   }
 
+  /// The git tab's and the drawer's list, kept here: the drawer is gone once
+  /// it shuts, and comes back on what was picked.
+  ChangeNotifier? gitList;
+
   ClaudeChat? _chat;
 
   /// The conversation the chat tab shows, made the first time it is asked
@@ -915,25 +968,6 @@ class LiveSession extends ChangeNotifier {
   /// only a terminal cannot, and the key bar's button is dead there.
   bool get canGit => _session is CommandCapable;
 
-  GitRepos? _repos;
-
-  /// The repositories the git tab shows, found the first time it is asked for
-  /// and kept until the tab closes. Rooted at the host's file tree root when
-  /// it has one, so a host that opens in `~/projects` looks for repositories
-  /// there rather than across the whole home.
-  GitRepos get repos => _repos ??= GitRepos(
-    run: (command) {
-      final session = _session;
-      if (session is! CommandCapable || !isConnected) {
-        throw const SshSessionException('Not connected.');
-      }
-      return (session as CommandCapable).run(command);
-    },
-    start: host.fileRoot.trim().isEmpty
-        ? GitRepos.loginHome
-        : host.fileRoot.trim(),
-  );
-
   void openGit() {
     if (_gitOpen) return;
     _gitOpen = true;
@@ -943,8 +977,6 @@ class LiveSession extends ChangeNotifier {
   void closeGit() {
     if (!_gitOpen) return;
     _gitOpen = false;
-    _repos?.dispose();
-    _repos = null;
     _notify();
   }
 
@@ -1347,7 +1379,7 @@ class LiveSession extends ChangeNotifier {
         // tab that has closed takes its tmux session with it, as closing a
         // tab always does — one the app made, and not after Detach; one
         // still open keeps it for its next reconnect.
-        if (_disposed && _killsTmux) await tmux?.kill();
+        if (_disposed && _killsTmux) await tmux?.kill(onlyAlone: _joined);
         tmux?.dispose();
         await session.dispose();
         return;
@@ -1581,17 +1613,20 @@ class LiveSession extends ChangeNotifier {
       if (current()) _error = '$error';
       return null;
     }
-    final found = TmuxSession.parseList(lines);
+    final all = TmuxSession.parseList(lines);
+    final found = resumableTmux(all);
     if (!current()) return null;
     if (found.isEmpty || ask == null) {
       // Nothing printed at all is a host with tmux and no sessions; any text
       // is the host saying something else is wrong, which a new session
       // would meet too.
-      _tmuxNone = lines.every((line) => line.trim().isEmpty);
-      _error = lines.lastWhere(
-        (line) => line.trim().isNotEmpty,
-        orElse: () => 'No tmux sessions are running on ${host.displayName}.',
-      );
+      // Rows of the app's own alone are no sessions to resume.
+      final onlyInternal = found.isEmpty && all.isNotEmpty;
+      _tmuxNone = onlyInternal || !lines.any(TmuxSession.listSaid);
+      final none = 'No tmux sessions are running on ${host.displayName}.';
+      _error = onlyInternal
+          ? none
+          : lines.lastWhere(TmuxSession.listSaid, orElse: () => none);
       return null;
     }
     try {
@@ -2238,7 +2273,11 @@ printf "sshbox\t%s\t%s\t%s\t%s\t%s\t1\n" "${p#/proc/}" "$t" "$(cat "$f/comm" 2>/
     _folderPoll = null;
     final tmux = _tmux;
     _tmux = null;
-    if (kill) await tmux?.kill();
+    if (kill && tmux != null) {
+      final others = _joined && await tmux.othersAttached();
+      await tmux.kill(onlyAlone: _joined);
+      if (others && !_keptForOthers.isCompleted) _keptForOthers.complete();
+    }
     tmux?.dispose();
     final session = _session;
     _session = null;
@@ -2303,10 +2342,7 @@ printf "sshbox\t%s\t%s\t%s\t%s\t%s\t1\n" "${p#/proc/}" "$t" "$(cat "$f/comm" 2>/
     unawaited(_teardown(kill: _killsTmux));
     _chat?.dispose();
     _chat = null;
-    // Not only the git tab's: the panel also opens in the terminal's drawer,
-    // which never closes them.
-    _repos?.dispose();
-    _repos = null;
+    gitList?.dispose();
     openRequests.dispose();
     _terminal.dispose();
     super.dispose();
@@ -3247,6 +3283,7 @@ class SessionManager extends ChangeNotifier {
     bool pickTmux = false,
     bool agentWindow = false,
     bool filesOnly = false,
+    String? waitingAs,
   }) {
     late final LiveSession created;
     created = LiveSession(
@@ -3264,6 +3301,7 @@ class SessionManager extends ChangeNotifier {
       pickTmux: pickTmux,
       agentWindow: agentWindow,
       filesOnly: filesOnly,
+      waitingAs: waitingAs,
     );
     // A `jeansh <file>` typed in this session opens as the files drawer's
     // pick does. The session may have closed since: openFile checks.
@@ -3274,12 +3312,13 @@ class SessionManager extends ChangeNotifier {
     return created;
   }
 
-  /// Gives [session] its tab, at the end of the strip, and shows it.
-  void add(LiveSession session) {
+  /// Gives [session] its tab, at the end of the strip, and shows it unless
+  /// [show] is off.
+  void add(LiveSession session, {bool show = true}) {
     session.addListener(_onSessionChanged);
     _sessions[session.id] = session;
     // A files-only one is shown by what is opened from it next.
-    if (!session.filesOnly) {
+    if (show && !session.filesOnly) {
       _active = session;
       _activeId = session.id;
       _activeKind = TabKind.terminal;
@@ -3692,6 +3731,9 @@ class SessionManager extends ChangeNotifier {
             if (isLocalHostId(session.host.id)) 'profile': session.host.profile,
             if (session._ranPlain && !session._hadTmux) 'plain': true,
             if (session.tmuxForced) 'tmuxForced': true,
+            if (session._joined) 'joined': true,
+            // What an "Open all" tab is called until it attaches.
+            if (session._tmux == null) 'waiting': ?session._waitingAs,
             'folder': ?session._folder,
             // Whether the chat tab was on the strip, never what was said in
             // it: the conversation lives in the Claude the host ran, and that
@@ -3788,8 +3830,13 @@ class SessionManager extends ChangeNotifier {
               : null,
           restored: true,
           filesOnly: tab['filesOnly'] == true,
+          waitingAs: switch (tab['waiting']) {
+            final String name => name,
+            _ => null,
+          },
         );
         session.tmuxForced = forced;
+        session._joined = tab['joined'] == true;
         final folder = tab['folder'];
         if (local != null && folder is String) session._folder = folder;
         // A tab that only ran plain has no session to miss: it starts one.
