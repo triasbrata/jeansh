@@ -130,6 +130,7 @@ class PerfSnapshot {
     required this.footprint,
     required this.peak,
     required this.dartHeap,
+    required this.parts,
     required this.images,
     required this.cpu,
     required this.app,
@@ -147,6 +148,7 @@ class PerfSnapshot {
   final int footprint;
   final int peak;
   final int? dartHeap;
+  final MemoryParts? parts;
   final int images;
 
   /// Percent of one core, over the time since the reading before.
@@ -162,6 +164,7 @@ class PerfSnapshot {
     'footprint_mb': _mb(footprint),
     'peak_mb': _mb(peak),
     'dart_mb': dartHeap == null ? null : _mb(dartHeap!),
+    ..._partsJson(parts),
     'images_mb': _mb(images),
     'cpu_pct': cpu == null ? null : _round(cpu!),
     'tabs': app.tabCount,
@@ -172,6 +175,17 @@ class PerfSnapshot {
 }
 
 int _mb(int bytes) => (bytes / (1024 * 1024)).round();
+
+/// What kind the memory is, in a tick's line and a jump's.
+Map<String, Object?> _partsJson(MemoryParts? parts) {
+  final graphics = parts?.graphics;
+  return {
+    'iosurface_mb': parts == null ? null : _mb(parts.surfaces),
+    'graphics_mb': graphics == null ? null : _mb(graphics),
+    'malloc_mb': parts == null ? null : _mb(parts.malloc),
+  };
+}
+
 double _round(double value) => (value * 10).round() / 10;
 
 /// Reads the app once a second, writes a line every [lineEvery] readings, one
@@ -230,6 +244,10 @@ class PerfMonitor extends ValueNotifier<PerfSnapshot?> {
   static const jump = 100 * 1024 * 1024;
   static const _jumpReadings = 10;
 
+  /// The peak since the start growing this much between two readings does too,
+  /// though the memory may be back down (#1327).
+  static const peakJump = 50 * 1024 * 1024;
+
   /// Memory this far from what the overlay shows has it drawn again at rest.
   static const moved = 10 * 1024 * 1024;
 
@@ -244,6 +262,7 @@ class PerfMonitor extends ValueNotifier<PerfSnapshot?> {
   var _readings = 0;
   var _peak = 0;
   int? _heap;
+  MemoryParts? _parts;
   Map<PerfKind, int>? _tabs;
   ({Duration? cpu, Duration at})? _lastReading;
   ({Duration? cpu, Duration at})? _lastLine;
@@ -336,6 +355,7 @@ class PerfMonitor extends ValueNotifier<PerfSnapshot?> {
     _readings++;
     final usage = _read(heap: ofLine);
     _heap = usage.dartHeap ?? _heap;
+    _parts = usage.parts ?? _parts;
     _watchMemory(open, usage);
     _frames.removeWhere((f) => now - f.at > const Duration(seconds: lineEvery));
     if (ofLine) {
@@ -385,6 +405,7 @@ class PerfMonitor extends ValueNotifier<PerfSnapshot?> {
     footprint: usage.footprint,
     peak: usage.peak,
     dartHeap: _heap,
+    parts: _parts,
     images: PaintingBinding.instance.imageCache.currentSizeBytes,
     cpu: cpu,
     app: open,
@@ -403,12 +424,14 @@ class PerfMonitor extends ValueNotifier<PerfSnapshot?> {
   }
 
   /// A line at once where memory grew by more than [jump] within the last
-  /// readings, naming the kinds of tab opened meanwhile.
+  /// readings, or the peak by [peakJump] since the last one, naming the kinds of
+  /// tab opened meanwhile and what kind of memory is held now.
   void _watchMemory(PerfApp open, ProcessUsage usage) {
     final before = _tabs ?? open.tabs;
     _tabs = open.tabs;
     // A spike between two readings shows in the kernel's peak alone.
-    final high = _peak > 0 && usage.peak > _peak ? usage.peak : usage.footprint;
+    final risen = _peak > 0 && usage.peak > _peak ? usage.peak - _peak : 0;
+    final high = risen > 0 ? usage.peak : usage.footprint;
     _peak = usage.peak;
     _recent.add((
       footprint: usage.footprint,
@@ -419,7 +442,9 @@ class PerfMonitor extends ValueNotifier<PerfSnapshot?> {
     ));
     if (_recent.length > _jumpReadings + 1) _recent.removeAt(0);
     final low = _recent.map((r) => r.footprint).reduce((a, b) => a < b ? a : b);
-    if (high - low <= jump) return;
+    if (high - low <= jump && risen < peakJump) return;
+    // Not every reading walks the regions: this one is walked for its line.
+    final parts = usage.parts ?? _read(heap: true).parts;
     _line('memory', {
       'screen': open.screen.name,
       'grew_mb': _mb(high - low),
@@ -427,6 +452,7 @@ class PerfMonitor extends ValueNotifier<PerfSnapshot?> {
           .toList(),
       'footprint_mb': _mb(usage.footprint),
       'peak_mb': _mb(usage.peak),
+      ..._partsJson(parts),
       'tabs': open.tabCount,
     });
     // Counted once: what follows is measured from here.
