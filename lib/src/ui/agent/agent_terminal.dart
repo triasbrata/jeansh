@@ -758,6 +758,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
           panel: true,
           names: TerminalNames.of(widget.hostId),
           open: widget.openCommand,
+          host: widget.hostId,
         );
   final Set<int> _visited = {};
   ScreenPoll? _poll;

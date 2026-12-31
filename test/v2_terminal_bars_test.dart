@@ -287,6 +287,51 @@ void main() {
     expect(find.text('ESC'), findsOneWidget);
   }, variant: _android);
 
+  // What Files and Git follow a shell by (#1315): another connection to the
+  // same server that hangs must not send them to the host's root.
+  testWidgets('a followed folder stays where another connection hangs', (
+    tester,
+  ) async {
+    final server = <TmuxPaneHost>[];
+    final hosts = [TmuxPaneHost(server), TmuxPaneHost(server)];
+    final shells = [for (final host in hosts) _session(host, tmux: true)];
+    for (final shell in shells) {
+      unawaited(shell.connect(secrets: _NoSecrets()));
+    }
+    await _settle(tester);
+    final followed = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Column(
+          children: [
+            // The first asks for both, and its connection has hung.
+            for (final (i, shell) in shells.indexed)
+              Expanded(
+                child: ShellFolder(
+                  shell: shell,
+                  onFolder: (folder) {
+                    if (i == 1) followed.add(folder);
+                  },
+                  builder: (context, _) => const SizedBox(),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+    await _settle(tester);
+    hosts[0].hung = true;
+    hosts[1].folder = '/srv/on';
+    for (var i = 0; i < 300; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(followed.toSet(), {'/srv', '/srv/on'});
+    expect(followed.last, '/srv/on');
+    await tester.pumpWidget(const SizedBox());
+    // The hung connection's own wait ends.
+    await tester.pump(const Duration(seconds: 5));
+  }, variant: _desktop);
+
   testWidgets('a tmux tab names its session, and reads the focused pane', (
     tester,
   ) async {
