@@ -184,11 +184,20 @@ Future<void> _fill(WidgetTester tester, {String host = 'me@10.0.0.9'}) async {
   await _tap(tester, 'Add & connect');
 }
 
+/// A new host has Agent mode on (#1339): off, for a test whose host is to open
+/// in a terminal tab.
+Future<void> _agentModeOff(WidgetTester tester) async {
+  await openHostTab(tester, 'Session');
+  await tester.tap(findTuiSwitchTrack('Agent mode'));
+  await openHostTab(tester, 'General');
+}
+
 void main() {
   testWidgets('trusting the key saves the host and its password while the '
       'connect goes on, and the tab opens once it is up', (tester) async {
     final sshd = _Sshd()..hold = Completer();
     final rig = await _add(tester, sshd);
+    await _agentModeOff(tester);
     await _fill(tester);
 
     expect(find.byType(Dialog), findsOneWidget);
@@ -348,6 +357,7 @@ void main() {
       'with what was typed, and connects the new address', (tester) async {
     final sshd = _Sshd(refuse: true, asks: false);
     final rig = await _add(tester, sshd);
+    await _agentModeOff(tester);
     await _fill(tester);
 
     await _tap(tester, 'Edit host');
@@ -366,6 +376,8 @@ void main() {
     expect(sshd.hosts.last.id, sshd.hosts.first.id);
     final host = (await rig.saved).single;
     expect(host.host, '10.0.0.10');
+    // Turned off before the failed connect, and off still (#1339).
+    expect(host.agentMode, isFalse);
     expect(await rig.password(host.id), 'hunter2');
     expect(rig.sessions.sessions, hasLength(1));
   });
@@ -412,14 +424,10 @@ void main() {
     expect(rig.done, isTrue);
   });
 
-  testWidgets('an Agent mode host is opened in its own way once up', (
-    tester,
-  ) async {
+  testWidgets('an Agent mode host, as a new one is, is opened in its own way '
+      'once up', (tester) async {
     final sshd = _Sshd();
     final rig = await _add(tester, sshd);
-    await openHostTab(tester, 'Session');
-    await tester.tap(findTuiSwitchTrack('Agent mode'));
-    await openHostTab(tester, 'General');
     await _fill(tester);
     await _tap(tester, 'Trust & connect');
 

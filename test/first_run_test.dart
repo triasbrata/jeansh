@@ -667,6 +667,12 @@ void main() {
     await _press(tester, _open);
     // Picked from the start.
     expect(find.byType(HostEditPage), findsOneWidget);
+    // The setup's first machine is in Agent mode unless unticked (#1339).
+    final agentMode = find.byWidgetPredicate(
+      (widget) => widget is TuiSwitch && widget.label == 'Agent mode',
+      skipOffstage: false,
+    );
+    expect(tester.widget<TuiSwitch>(agentMode).value, isTrue);
     await _end(tester);
   });
 

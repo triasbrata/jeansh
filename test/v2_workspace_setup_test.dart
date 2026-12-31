@@ -96,6 +96,12 @@ class _Rig {
   bool asked = false;
   bool installed = false;
 
+  /// The hosts whose plain terminal was asked for.
+  final terminals = <String>[];
+
+  /// What opening a terminal does to the screen, as the app's sheet would.
+  void Function()? onTerminal;
+
   HomeLink _link(HostProfile host) {
     final agent = agents[host.id]!;
     return HomeLink(
@@ -109,6 +115,10 @@ class _Rig {
   }
 
   late final store = HomeStore(
+    openTerminal: (host) {
+      terminals.add(host.id);
+      onTerminal?.call();
+    },
     connect: (context, host) async {
       connects.add(host.id);
       return _link(host);
@@ -254,6 +264,55 @@ void main() {
     expect(rig.connects, isEmpty);
     expect(rig.uiConnects, isEmpty);
     expect(rig.agents['box']!.files, isEmpty);
+  });
+
+  // #1339: Agent mode is on for a new host, so the card must not be a wall
+  // between the user and a shell.
+  for (final wide in [true, false]) {
+    _test('the first card opens the plain terminal in one press, on a '
+        '${wide ? 'desktop' : 'phone'}, with nothing connected or installed', (
+      tester,
+    ) async {
+      final rig = await _open(tester, wide: wide);
+      await _tap(tester, _button('Open terminal'));
+      expect(_text('Set up dev-box'), findsNothing);
+      expect(rig.terminals, ['box']);
+      expect(rig.uiConnects, isEmpty);
+      expect(rig.connects, isEmpty);
+      expect(rig.installed, isFalse);
+    });
+  }
+
+  _test('Open terminal on the install question answers it no, and what the '
+      'terminal opens stays up', (tester) async {
+    final rig = await _open(tester);
+    await _tap(tester, _button('Set up'));
+    rig.onTerminal = () => unawaited(
+      showDialog<void>(
+        context: tester.element(find.byType(Scaffold).first),
+        builder: (_) => const Text('the connect sheet'),
+      ),
+    );
+    await _tap(tester, _button('Open terminal'));
+    await _settle(tester);
+    expect(rig.terminals, ['box']);
+    expect(_text('Install jeansh-agent'), findsNothing);
+    expect(_text('the connect sheet'), findsOneWidget);
+    expect(rig.asked, isTrue);
+    expect(rig.installed, isFalse);
+    expect(rig.agents['box']!.files, isEmpty);
+    expect(rig.agents['box']!.hooksInstalled, isFalse);
+  });
+
+  _test('a failed install offers the plain terminal', (tester) async {
+    final rig = await _open(tester, how: _Install.fails);
+    await _tap(tester, _button('Set up'));
+    await _tap(tester, _button('Install'));
+    expect(_text("Couldn't install jeansh-agent"), findsOneWidget);
+    await _tap(tester, _button('Open terminal'));
+    expect(_text("Couldn't install"), findsNothing);
+    expect(rig.terminals, ['box']);
+    expect(rig.installed, isFalse);
   });
 
   // #1161: the setup is the shared card on the theme's scrim.

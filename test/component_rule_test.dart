@@ -76,7 +76,6 @@ const _fieldsAllowed = {
 const _fieldsToDo = {
   'lib/src/ui/agent/agent_import.dart': 2,
   'lib/src/ui/agent/agent_palette.dart': 1,
-  'lib/src/ui/agent/db_access_cards.dart': 1,
   'lib/src/ui/agent/db_add_connection.dart': 1,
   'lib/src/ui/chat_ask_card.dart': 1,
   'lib/src/ui/db_browser_page.dart': 1,

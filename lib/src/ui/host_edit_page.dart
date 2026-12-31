@@ -421,7 +421,9 @@ class _HostEditPageState extends State<HostEditPage> {
     _authMethod = existing?.authMethod ?? SshAuthMethod.password;
     _forwardPorts = existing?.forwardPorts ?? false;
     _useTmux = existing?.useTmux ?? false;
-    _agentMode = existing?.agentMode ?? false;
+    // On for a new host (#1339); a saved one keeps what it has, and one saved
+    // before the field reads as off.
+    _agentMode = existing?.agentMode ?? true;
     _recordPanes = existing?.recordPanes ?? false;
     _installOpenCommand =
         existing?.installOpenCommand ?? installOpenCommandDefault;

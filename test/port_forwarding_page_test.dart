@@ -330,6 +330,7 @@ void main() {
 
     final created = (await repository.load()).last;
     expect(created.host, 'pg.example');
+    expect(created.agentMode, isTrue, reason: 'a new connection (#1339)');
     expect(forwards.runs.single.setting.hostId, created.id);
     expect(find.text('me@pg.example'), findsOneWidget);
     expect(find.text('Tablet 15432 → Remote 15432'), findsOneWidget);
