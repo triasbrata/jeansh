@@ -206,6 +206,7 @@ class _RoomyClient extends SSHClient {
     super.authTimeout,
     super.onVerifyHostKey,
     super.algorithms,
+    super.printDebug,
   }) {
     done.catchError((Object _) {}).whenComplete(_closeSpares);
   }
@@ -393,6 +394,11 @@ class _Dartssh2Session
   /// then never reached it, see [UnreachedException].
   bool _dialling = false;
 
+  /// Set from a server turning the password down until it asks for anything
+  /// more. Some never do: macOS's sshd, asked for its keyboard questions
+  /// after a wrong password, says nothing until its own two minutes are up.
+  bool _turnedDown = false;
+
   /// Set when a server ran out of [_signInLimit]: the same, as nothing secret
   /// had been asked of us yet.
   bool _silent = false;
@@ -508,7 +514,10 @@ class _Dartssh2Session
 
       _status.value = SessionStatus.connected;
     } catch (error) {
-      final problem = _describe(error);
+      final refused = _turnedDown && error is SSHAuthError;
+      final problem = _describe(
+        refused ? SSHAuthFailError('All authentication methods failed') : error,
+      );
       _failure = hop == host ? problem : 'Through ${hop.displayName}: $problem';
       await _teardown();
       _status.value = SessionStatus.failed;
@@ -516,7 +525,7 @@ class _Dartssh2Session
       // the server refused.
       final kind = error is SecretException ? error.kind : null;
       if (kind != null ||
-          (error is SSHAuthFailError &&
+          ((error is SSHAuthFailError || refused) &&
               _signInCancelled == null &&
               _hostKeyRefused == null)) {
         throw SecretException(
@@ -578,7 +587,10 @@ class _Dartssh2Session
 
     Future<_RoomyClient> signIn({required bool spare}) async {
       // A spare's dial is after the connect, which this is not about.
-      if (!spare) _dialling = true;
+      if (!spare) {
+        _dialling = true;
+        _turnedDown = false;
+      }
       final answered = await dial();
       if (!spare) _dialling = false;
       final AuthPromptHandler? prompts = !spare
@@ -595,13 +607,19 @@ class _Dartssh2Session
       late final _RoomyClient client;
       Timer? limit;
       var asked = false;
+      // The password is with the server, and its answer not in.
+      var unanswered = false;
+      void giveUp() {
+        client.close().ignore();
+        // Through a jump host a close only says goodbye and waits for one.
+        answered.socket.destroy();
+      }
+
       void count() {
         if (asked) return;
         limit = Timer(_signInLimit, () {
           if (!spare) _silent = true;
-          client.close().ignore();
-          // Through a jump host a close only says goodbye and waits for one.
-          answered.socket.destroy();
+          giveUp();
         });
       }
 
@@ -609,6 +627,12 @@ class _Dartssh2Session
       void reached() {
         asked = true;
         limit?.cancel();
+      }
+
+      /// It asks for something more, so what it turned down is not the end.
+      void more() {
+        reached();
+        if (!spare) _turnedDown = false;
       }
 
       count();
@@ -636,6 +660,7 @@ class _Dartssh2Session
             ? null
             : () {
                 reached();
+                unanswered = true;
                 return password;
               },
         // Never offered for Tailscale SSH, whose check is the banner below.
@@ -645,7 +670,7 @@ class _Dartssh2Session
                 // A question of the server's own: a person may be typing a
                 // one-time code. The password or the key came before it, as
                 // dartssh2 orders things today.
-                reached();
+                more();
                 try {
                   return await answerer.answerOrCancel(request);
                 } on SignInCancelled {
@@ -689,6 +714,19 @@ class _Dartssh2Session
                   ));
           } finally {
             count();
+          }
+        },
+        // dartssh2 says only here that the server turned something down. What
+        // it asks for next comes at once: one that goes quiet instead has
+        // refused the password, and is not waited out.
+        printDebug: (line) {
+          if (line == 'SSHClient._handleUserauthFailure' && unanswered) {
+            unanswered = false;
+            if (!spare) _turnedDown = true;
+            limit = Timer(_signInLimit, giveUp);
+          } else if (line?.startsWith('Authentication partially') ?? false) {
+            // Taken, not refused: a second factor may take a person's time.
+            more();
           }
         },
         // OpenSSH's own order. dartssh2 puts AES-GCM first, and pointycastle's

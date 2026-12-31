@@ -11,6 +11,7 @@ import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/net/wol.dart';
 import 'package:sshbox/src/session/dartssh2_transport.dart';
+import 'package:sshbox/src/session/secret_ask.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 
 const _noAnswer = 'The server did not answer as an SSH server.';
@@ -182,6 +183,9 @@ class _Hold {
   /// Needs a cipher that leaves the length readable, which AES-GCM does.
   int? afterPacketOver;
 
+  /// This many of the server's packets still pass while holding.
+  int letThrough = 0;
+
   bool holding = false;
   final _held = <int>[];
   Socket? _toClient;
@@ -209,7 +213,7 @@ class _Hold {
       server.listen(
         (data) {
           for (final (bytes, length) in packets.split(data)) {
-            if (hold.holding) {
+            if (hold.holding && hold.letThrough-- <= 0) {
               hold._held.addAll(bytes);
               continue;
             }
@@ -555,6 +559,48 @@ void main() {
           await done;
         }, timeout: _slow);
       }
+
+      // macOS's sshd does this: asked for its keyboard questions after a
+      // wrong password, it says nothing until its own two minutes are up.
+      test('a password turned down and then silence is a refusal', () async {
+        final sshd = await _Sshd.start(
+          extra: 'Ciphers aes128-gcm@openssh.com\n',
+        );
+        final hold = await _Hold.start(sshd.port);
+        final secrets = await _secrets();
+        // Long enough to be told from the small packets before it.
+        await secrets.write(SecretKeys.password('box'), 'made-up' * 30);
+
+        await expectLater(
+          _connect(
+            Dartssh2Transport(
+              signInLimit: _limit,
+              confirmHostKey: (_) async {
+                // Its refusal is let through, and nothing after it.
+                hold.atSignIn = true;
+                hold.letThrough = 1;
+                return true;
+              },
+              onPrompt: (_) async => null,
+            ),
+            sshd.host.copyWith(
+              port: hold.port,
+              authMethod: SshAuthMethod.password,
+            ),
+            secrets,
+          ),
+          throwsA(
+            isA<SecretException>()
+                .having((e) => e.kind, 'kind', isNull)
+                .having(
+                  (e) => e.message,
+                  'message',
+                  'Authentication rejected. Check the username and '
+                      'credentials.',
+                ),
+          ),
+        );
+      }, timeout: _slow);
 
       test('a Tailscale check, told by its banner, is waited for', () async {
         final banner = File(
