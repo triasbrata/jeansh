@@ -65,12 +65,25 @@ export JEANSH_E2E_PHASES=$phases
 # saved (fresh), then the window is moved, comes back,
 # maximized comes back, and a rectangle saved off every screen comes back on
 # the one there is — that last one written here, between runs, where the app
-# keeps it. Nothing of a Jeansh used on this machine is touched: Linux runs in
+# keeps it. A Mac builds that app once and starts it for each phase with
+# flutter drive: flutter test builds it anew for every run, 70 to 100 s each
+# (#1376). Nothing of a Jeansh used on this machine is touched: Linux runs in
 # the run's own data folder (below), Windows in a throwaway %APPDATA%, and on
 # a Mac the two keys the window keeps are put back as they were. The
 # arguments given to this script are the smoke tests' alone.
 window_phases() {
-  local target=$1 rc=0 data=""
+  local target=$1 rc=0 data="" marker=""
+  local app=build/macos/Build/Products/Debug/Wren.app
+  if [ "$target" = macos ]; then
+    # 'env': which phase a run is, the run's environment says.
+    flutter build macos --debug -t integration_test/window_place_test.dart \
+      --dart-define=JEANSH_E2E_WINDOW=env || {
+      echo "❌ window place: the app did not build"
+      return 1
+    }
+    data=$(mktemp -d)
+    marker=$data/done
+  fi
   if [ "$target" = windows ]; then
     data=$(mktemp -d)
     mkdir -p "$data/cloud.brata/Jeansh"
@@ -123,6 +136,22 @@ window_phases() {
       APPDATA=$(cygpath -w "$data") flutter test \
         integration_test/window_place_test.dart -d windows \
         --dart-define=JEANSH_E2E_WINDOW=$phase || { rc=1; break; }
+    elif [ "$target" = macos ]; then
+      # The test writes its phase there after its checks: a run that skipped
+      # it ends "All tests passed" too.
+      rm -f "$marker"
+      if JEANSH_E2E_WINDOW=$phase JEANSH_E2E_WINDOW_DONE=$marker \
+        flutter drive --no-pub -d macos \
+        --driver=test_driver/integration_test.dart \
+        --target=integration_test/window_place_test.dart \
+        --use-application-binary="$app" &&
+        [ "$(cat "$marker" 2>/dev/null)" = "$phase" ]; then
+        echo "✅ window place: $phase passed"
+      else
+        echo "❌ window place: $phase failed"
+        rc=1
+        break
+      fi
     else
       flutter test integration_test/window_place_test.dart -d "$target" \
         --dart-define=JEANSH_E2E_WINDOW=$phase || { rc=1; break; }
