@@ -56,10 +56,23 @@ Finder _button(String label) =>
     find.byWidgetPredicate((w) => w is TuiButton && w.label == label);
 bool _enabled(WidgetTester tester, String label) =>
     tester.widget<TuiButton>(_button(label)).onPressed != null;
-bool _ticked(WidgetTester tester, String fp) => find
-    .descendant(of: _choice(fp), matching: find.byIcon(Icons.check_box))
-    .evaluate()
-    .isNotEmpty;
+bool _ticked(WidgetTester tester, String fp) =>
+    tester.widget<TuiCheckboxRow>(_choice(fp)).value!;
+
+/// The list's rows are whole: each in view ends in view, and the last one ends
+/// where the list does.
+void _wholeRows(WidgetTester tester, int rows) {
+  final list = tester.getRect(find.byType(ListView));
+  final shown = [
+    for (final row in find.byType(TuiCheckboxRow).evaluate())
+      tester.getRect(find.byWidget(row.widget)),
+  ].where((r) => r.top < list.bottom - 0.5).toList();
+  expect(shown, hasLength(rows));
+  for (final row in shown) {
+    expect(row.height, shown.first.height);
+  }
+  expect(shown.last.bottom, moreOrLessEquals(list.bottom));
+}
 
 Future<void> _pump(
   WidgetTester tester,
@@ -200,6 +213,51 @@ void main() {
     expect(find.textContaining('more — scroll'), findsNothing);
   });
 
+  for (final (where, phone, size, rows, scale) in [
+    ('a computer', false, const Size(900, 1400), 5, 1.0),
+    ('a phone', true, const Size(390, 900), 4, 1.0),
+    ('large text', false, const Size(900, 1400), 5, 1.3),
+  ]) {
+    testWidgets('on $where the list ends on a whole row', (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await _pump(
+        tester,
+        picker(_many, wanted: {'o'}, phone: phone),
+        size: size,
+      );
+      _wholeRows(tester, rows);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('the picker is the card of a question, drawn with the shared '
+      'search box, rows, badges and block', (tester) async {
+    await _pump(tester, picker(_many, wanted: {'p'}));
+    final frame = tester.widget<TuiAskFrame>(find.byType(TuiAskFrame));
+    expect(frame.waiting, isTrue);
+    expect(find.byType(TuiSearchBox), findsOneWidget);
+    expect(find.byType(TuiRadioRow), findsNWidgets(2));
+    expect(
+      [
+        for (final badge in tester.widgetList<TuiBadge>(find.byType(TuiBadge)))
+          (badge.label, badge.tone),
+      ],
+      [
+        ('PRODUCTION', TuiTextTone.red),
+        ('STAGING', TuiTextTone.yellow),
+        ('DEV', TuiTextTone.green),
+      ],
+    );
+    expect(
+      find.ancestor(
+        of: find.textContaining('is production'),
+        matching: find.byType(TuiBlock),
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('on a phone: four rows, short words, two wide buttons', (
     tester,
   ) async {
@@ -269,6 +327,13 @@ void main() {
     );
     expect(find.text('Wren is not connected'), findsOneWidget);
     expect(find.byType(TuiButton), findsOneWidget);
+    // Neither waits for an answer: a quiet card, not a question's.
+    expect(
+      tester
+          .widgetList<TuiAskFrame>(find.byType(TuiAskFrame))
+          .map((f) => f.waiting),
+      [false, false],
+    );
     await _tap(tester, _button('Choose databases…'));
     expect(chosen, 1);
   });
@@ -315,6 +380,7 @@ void main() {
       await _pump(tester, list(grants));
       expect(find.text('Nothing allowed for every agent.'), findsOneWidget);
       expect(find.text('ONLY ONE AGENT'), findsOneWidget);
+      expect(find.byType(TuiSectionLabel), findsNWidgets(2));
       expect(find.text('backend'), findsNWidgets(2));
       expect(find.text('via bastion-staging'), findsOneWidget);
       // Not on this device: the address the grant holds.
@@ -370,6 +436,11 @@ void main() {
       expect(_choice('a'), findsNothing);
       expect(find.text('prod-api'), findsOneWidget);
       expect(_button('Allow for workspace'), findsOneWidget);
+      // The list's own wide button is a button like the others, not 48 high.
+      expect(
+        tester.getSize(_button('Allow for workspace')),
+        const Size(390, 44),
+      );
       await _tap(tester, _button('Revoke'));
       expect(revoked, [('a', null)]);
     });
@@ -562,6 +633,10 @@ void main() {
     );
     expect(find.text('Not available'), findsOneWidget);
     expect(
+      tester.widget<TuiAskFrame>(find.byType(TuiAskFrame)).waiting,
+      isTrue,
+    );
+    expect(
       find.text(
         "This database's settings aren't on this device. orders · postgres on "
         'bastion-staging:5432 as app.',
@@ -570,9 +645,9 @@ void main() {
     );
     final setUp = tester.getRect(_button('Set up now'));
     final notNow = tester.getRect(_button('Not now'));
-    // Each the card's width, 14 in from its edges, one under the other.
-    expect((setUp.width, setUp.height), (360, 44));
-    expect((notNow.width, notNow.height), (360, 44));
+    // Each the card's width, inside its edge and padding, one under the other.
+    expect((setUp.width, setUp.height), (356, 44));
+    expect((notNow.width, notNow.height), (356, 44));
     expect(notNow.top, setUp.bottom + 8);
     await _tap(tester, _button('Set up now'));
     await _tap(tester, _button('Not now'));

@@ -1,7 +1,8 @@
 // Jeansh's own, not termul's: what asks in a conversation, as "Spaces ·
 // Components", Permission card, draws it. The card that waits (with its split
-// Allow button), the one line it shrinks to once answered, and the red row of
-// a refused call. Every colour, corner and size is from the theme.
+// Allow button), its frame for other questions, the one line it shrinks to once
+// answered, and the red row of a refused call. Every colour, corner and size is
+// from the theme.
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -203,6 +204,30 @@ class _TuiSplitButtonState extends State<TuiSplitButton> {
   }
 }
 
+/// The card of what asks in a conversation, around whatever it asks: tinted and
+/// edged in the warning colour while it waits for an answer, a quiet card for a
+/// note of the same kind ([waiting] false).
+class TuiAskFrame extends StatelessWidget {
+  const TuiAskFrame({super.key, required this.child, this.waiting = true});
+
+  final Widget child;
+  final bool waiting;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return Container(
+      padding: TermulAsk.padding,
+      decoration: BoxDecoration(
+        color: waiting ? TermulAsk.waiting(p) : p.panel,
+        border: Border.all(color: waiting ? p.yellow : p.border),
+        borderRadius: TermulAsk.radius,
+      ),
+      child: child,
+    );
+  }
+}
+
 /// A call that waits for an answer: the tool, what it would do, and Allow
 /// (with the arrow's other answers), Deny and, where [onTell] is given, "Tell
 /// Claude…", which opens a one-line field whose words deny it.
@@ -347,13 +372,7 @@ class _TuiAskCardState extends State<TuiAskCard> {
             onPressed: widget.onTellToggle,
           );
 
-    return Container(
-      padding: TermulAsk.padding,
-      decoration: BoxDecoration(
-        color: TermulAsk.waiting(p),
-        border: Border.all(color: p.yellow),
-        borderRadius: TermulAsk.radius,
-      ),
+    return TuiAskFrame(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
