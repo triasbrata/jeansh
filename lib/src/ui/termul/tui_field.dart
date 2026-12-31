@@ -142,7 +142,16 @@ class TuiField extends StatelessWidget {
               // box's height.
               suffixIcon: suffix == null
                   ? null
-                  : Center(widthFactor: 1, heightFactor: 1, child: suffix),
+                  : Center(
+                      widthFactor: 1,
+                      heightFactor: 1,
+                      // Jeansh: an icon button here is as anywhere else, not
+                      // the field's own 24.
+                      child: IconButtonTheme(
+                        data: IconButtonTheme.of(context),
+                        child: suffix!,
+                      ),
+                    ),
               // As tall as the box, which an eye's own 48 would stretch.
               suffixIconConstraints: BoxConstraints(
                 minWidth: height,

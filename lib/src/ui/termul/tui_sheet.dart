@@ -200,6 +200,10 @@ class TuiSheetOption extends StatelessWidget {
     this.inset = 4,
     this.mark = '✓',
     this.destructive = false,
+    this.trailing,
+    this.maxLines,
+    this.tail,
+    this.flush = false,
   });
 
   final String label;
@@ -224,6 +228,21 @@ class TuiSheetOption extends StatelessWidget {
   /// Jeansh: a row that removes something, in danger ink.
   final bool destructive;
 
+  /// Jeansh: at the row's end, such as a button that acts on it alone.
+  final Widget? trailing;
+
+  /// Jeansh: the most lines [label] takes, cut with "…"; all it needs where
+  /// null.
+  final int? maxLines;
+
+  /// Jeansh: said last on [meta]'s line and what is cut there, however long:
+  /// [meta] stays whole, on a second line where one cannot hold it.
+  final String? tail;
+
+  /// Jeansh: the words stand at the sheet's own edge, in one line with its
+  /// headings, rather than [inset] and 8 further in.
+  final bool flush;
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
@@ -232,6 +251,12 @@ class TuiSheetOption extends StatelessWidget {
         : destructive
         ? p.red
         : p.text;
+    final small = TextStyle(
+      fontFamily: TermulFonts.ui,
+      fontSize: 11,
+      color: p.dim,
+      height: 1.3,
+    );
 
     return Material(
       color: Colors.transparent,
@@ -240,14 +265,14 @@ class TuiSheetOption extends StatelessWidget {
         hoverColor: p.selection,
         child: Container(
           constraints: BoxConstraints(minHeight: minHeight),
-          margin: EdgeInsets.symmetric(horizontal: inset),
+          margin: EdgeInsets.symmetric(horizontal: flush ? 0 : inset),
           decoration: selected
               ? BoxDecoration(
                   color: TermulInputs.lit(p),
                   borderRadius: TermulCards.optionRadius,
                 )
               : null,
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          padding: EdgeInsets.symmetric(horizontal: flush ? 0 : 8, vertical: 8),
           child: Row(
             children: [
               if (leading != null) ...[
@@ -271,6 +296,8 @@ class TuiSheetOption extends StatelessWidget {
                   children: [
                     Text(
                       label,
+                      maxLines: maxLines,
+                      overflow: maxLines == null ? null : TextOverflow.ellipsis,
                       style: TextStyle(
                         fontFamily: TermulFonts.ui,
                         fontSize: 16,
@@ -281,19 +308,12 @@ class TuiSheetOption extends StatelessWidget {
                     ),
                     if (meta != null) ...[
                       const SizedBox(height: 2),
-                      Text(
-                        meta!,
-                        style: TextStyle(
-                          fontFamily: TermulFonts.ui,
-                          fontSize: 11,
-                          color: p.dim,
-                          height: 1.3,
-                        ),
-                      ),
+                      tail == null ? Text(meta!, style: small) : _tailed(small),
                     ],
                   ],
                 ),
               ),
+              ?trailing,
               if (selected)
                 Text(
                   mark,
@@ -309,6 +329,28 @@ class TuiSheetOption extends StatelessWidget {
       ),
     );
   }
+
+  /// [meta] and [tail] in as many lines as [meta] alone asks for.
+  Widget _tailed(TextStyle style) => LayoutBuilder(
+    builder: (context, box) {
+      final facts = TextPainter(
+        text: TextSpan(
+          text: '$meta · …',
+          style: DefaultTextStyle.of(context).style.merge(style),
+        ),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout(maxWidth: box.maxWidth);
+      final lines = facts.computeLineMetrics().length;
+      facts.dispose();
+      return Text(
+        '$meta · $tail',
+        maxLines: lines,
+        overflow: TextOverflow.ellipsis,
+        style: style,
+      );
+    },
+  );
 }
 
 /// Confirm / prompt sheet with cancel + primary (or destructive) action.

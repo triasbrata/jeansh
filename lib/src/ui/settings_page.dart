@@ -3264,7 +3264,8 @@ class _TmuxClosingSectionState extends State<_TmuxClosingSection> {
                 'is closed, by ✕, Close tab, the keyboard or the window, and '
                 'Resume session… brings it back. A tab on a session you '
                 'started yourself in a terminal is never ended by closing '
-                'it.',
+                'it. Neither is one you resumed, while another device is '
+                'attached to it or before its tab has attached.',
               ),
             ],
           ),
