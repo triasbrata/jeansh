@@ -104,7 +104,7 @@ class TuiDialog extends StatelessWidget {
 
   /// What a dialog with a [bodyHeight] is laid out in at the least, at text
   /// size one: under it, the title and the buttons would leave no body.
-  static const _lowest = 360.0;
+  static const _lowest = 260.0;
 
   /// Jeansh: the whole screen, as a dialog of several steps is on a phone:
   /// [child] takes what there is and [actions] stay at the foot.
@@ -192,17 +192,20 @@ class TuiDialog extends StatelessWidget {
           // One tree whatever the height, so a field keeps the keyboard that
           // lowers the window.
           : LayoutBuilder(
-              builder: (context, box) => TuiDialogScroll(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: math.max(
-                      box.maxHeight,
-                      MediaQuery.textScalerOf(context).scale(_lowest),
+              builder: (context, box) {
+                // Larger text makes the lines taller, and more of them, so
+                // what is needed grows faster than the text.
+                final scale = MediaQuery.textScalerOf(context).scale(1);
+                final least = _lowest * math.max(1, 1.5 * scale - .5);
+                return TuiDialogScroll(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: math.max(box.maxHeight, least),
                     ),
+                    child: column,
                   ),
-                  child: column,
-                ),
-              ),
+                );
+              },
             ),
     );
   }

@@ -414,6 +414,21 @@ void main() {
       expect(tester.widget<EditableText>(field).focusNode.hasFocus, isTrue);
     });
 
+    testWidgets('large text on a small phone scrolls rather than overflowing', (
+      tester,
+    ) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      // An overflow would fail the test.
+      await open(tester, size: const Size(320, 480));
+      final next = find.byKey(const ValueKey('import-next'));
+      await tester.ensureVisible(next);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('import-cancel')));
+      await tester.pumpAndSettle();
+      expect(find.byType(ImportSessionsDialog), findsNothing);
+    });
+
     testWidgets('it is the shared card: its title as written, the search box, '
         'a check row a session, a radio row a workspace and a field with its '
         'name', (tester) async {
