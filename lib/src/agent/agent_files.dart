@@ -177,7 +177,8 @@ class PathMention {
 const _extensions =
     'dart|go|rs|ts|tsx|js|jsx|mjs|cjs|py|rb|java|kt|kts|swift|c|h|cc|cpp|hpp|cs|'
     'php|sh|bash|zsh|md|mdx|json|yaml|yml|toml|xml|html|css|scss|sql|txt|lock|'
-    'mod|sum|gradle|proto|vue|svelte|ini|conf|env|cfg|ex|exs|erl|lua|zig|nix|tf';
+    'mod|sum|gradle|proto|vue|svelte|ini|conf|env|cfg|ex|exs|erl|lua|zig|nix|tf|'
+    'png|jpg|jpeg|gif|webp|bmp|PNG|JPG|JPEG';
 
 final _pathPattern = RegExp(
   r'(?<![\w/.~@:\-])@?((?:~/|\.{1,2}/|/)?(?:[\w.\-]+/)*[\w\-]+(?:\.[\w\-]+)*\.(?:'
@@ -222,9 +223,11 @@ String linkifyPaths(String text) {
 }
 
 String _linkifyLine(String line) {
-  // Split on inline code spans and existing links; only the prose between
-  // them is looked at.
-  final skip = RegExp(r'`[^`]*`|\[[^\]]*\]\([^)]*\)|<[^>]*>');
+  // Split on inline code spans, existing links and a link's definition (as
+  // `[shot]: a.png`); only the prose between them is looked at.
+  final skip = RegExp(
+    r'`[^`]*`|\[[^\]]*\]\([^)]*\)|<[^>]*>|^\s{0,3}\[[^\]]+\]:.*$',
+  );
   final out = StringBuffer();
   var at = 0;
   for (final m in skip.allMatches(line)) {

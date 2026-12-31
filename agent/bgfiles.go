@@ -357,6 +357,9 @@ func cmdSubAgent(args []string) int {
 	defer w.Flush()
 	for _, line := range bytes.Split(b, []byte("\n")) {
 		line = bytes.TrimRight(line, "\r")
+		if lean, ok := withoutResultPictures(line); ok {
+			line = lean
+		}
 		if len(line) == 0 || len(line) > transcriptMaxLine {
 			continue
 		}

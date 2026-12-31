@@ -147,7 +147,7 @@ bool isHtmlFile(String path) => _htmlNames.hasMatch(path);
 /// that, and the file is only half the cost — to draw it, Flutter decodes it
 /// to width × height × 4 bytes of pixels, which no cap on the file can bound
 /// tightly. Raise it when somebody has a real image bigger than this.
-const _imageLimit = 20 * 1024 * 1024;
+const pictureByteLimit = 20 * 1024 * 1024;
 
 /// ponytail: 256 KB. The clipboard crosses to Android over the same ~1 MB
 /// Binder transaction as everything else, as UTF-16, so the whole of a 1 MiB
@@ -1789,7 +1789,7 @@ class _ImageFileTabState extends State<_ImageFileTab> {
   FileBrowserFault? _fault;
   bool _loading = true;
 
-  /// Stops the copy part way: the tab closed, or the file is past [_imageLimit].
+  /// Stops the copy part way: the tab closed, or the file is past [pictureByteLimit].
   final _stop = Completer<void>();
   bool _tooLarge = false;
 
@@ -1842,7 +1842,7 @@ class _ImageFileTabState extends State<_ImageFileTab> {
           _bytes = total;
           // The size lands with the first chunk, so a file past the cap is
           // stopped there rather than pulled down in full to be turned away.
-          if (total > _imageLimit && !_stop.isCompleted) {
+          if (total > pictureByteLimit && !_stop.isCompleted) {
             _tooLarge = true;
             _stop.complete();
           }
@@ -1851,7 +1851,7 @@ class _ImageFileTabState extends State<_ImageFileTab> {
       );
       if (!mounted) return;
       // Checked again for a transport that finishes rather than stopping.
-      if (_tooLarge || _bytes > _imageLimit) return _refuse();
+      if (_tooLarge || _bytes > pictureByteLimit) return _refuse();
 
       final image = FileImage(File(copy));
       final size = await pictureSize(image);
@@ -1924,7 +1924,7 @@ class _ImageFileTabState extends State<_ImageFileTab> {
   /// editor.
   ///
   /// The app's own copy is what goes, the same file the viewer draws, so
-  /// nothing comes down twice. No cap of its own beyond [_imageLimit], which is
+  /// nothing comes down twice. No cap of its own beyond [pictureByteLimit], which is
   /// all the tab would show anyway: only a URI crosses to the pasting app,
   /// never the bytes.
   Future<void> _copyImage() {
@@ -2492,7 +2492,7 @@ class _PreviewImages {
   /// from, as every other Markdown renderer takes it.
   final String directory;
 
-  /// ponytail: 64 MB over the document, on top of [_imageLimit] for any one
+  /// ponytail: 64 MB over the document, on top of [pictureByteLimit] for any one
   /// picture. The preview's list builds its children as they scroll into view,
   /// so a long article only fetches what is read; this is the ceiling on what
   /// one tab can leave in the app's cache. Count pictures instead, or drop the
@@ -2550,7 +2550,7 @@ class _PreviewImages {
           if (refused.isNotEmpty) return;
           // The size lands with the first chunk, so one past a ceiling is
           // stopped there rather than pulled down in full to be turned away.
-          if (total > _imageLimit) {
+          if (total > pictureByteLimit) {
             refused = '${formatBytes(total)} is too large to show here';
           } else if (_spent + total > _budget) {
             refused =

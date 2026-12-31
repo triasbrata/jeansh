@@ -75,9 +75,17 @@ class PictureCache extends ChangeNotifier {
     _trimSoon();
   }
 
-  /// [key] drawn [width] pixels wide. What draws it holds no bytes.
-  ImageProvider thumbnail(PictureKey key, int width) =>
-      ResizeImage(HostPicture(key, this), width: width);
+  /// [key] drawn [width] pixels wide, or with [height] no wider nor taller
+  /// than the two. What draws it holds no bytes.
+  ImageProvider thumbnail(PictureKey key, int width, [int? height]) =>
+      ResizeImage(
+        HostPicture(key, this),
+        width: width,
+        height: height,
+        policy: height == null
+            ? ResizeImagePolicy.exact
+            : ResizeImagePolicy.fit,
+      );
 
   /// Whether the image cache has [image] decoded, to be drawn with no bytes.
   bool decoded(ImageProvider image) {

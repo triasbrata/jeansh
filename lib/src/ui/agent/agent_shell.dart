@@ -53,6 +53,7 @@ import '../v2/phone_tabs.dart';
 import '../v2/shell_scope.dart';
 import 'agent_defaults.dart';
 import 'agent_details.dart';
+import 'machine_pictures.dart';
 import 'agent_dialogs.dart';
 import 'close_agent.dart';
 import '../../agent/agent_import.dart';
@@ -474,7 +475,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       onOpenSub: (sub) {
         // Over the panel's page, so that the way back is to the page.
         if (chat != null && (_panes?.paged ?? false)) {
-          _openSubScreen(chat, agent, sub.id);
+          _openSubScreen(wsId, tabId, chat, agent, sub.id);
           return;
         }
         _openSub(wsId, tabId, sub.id);
@@ -746,7 +747,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     if (_inCard) {
       _openSubTab(wsId, tabId, [id]);
     } else if (chat != null) {
-      _openSubScreen(chat, _agentName(wsId, tabId), id);
+      _openSubScreen(wsId, tabId, chat, _agentName(wsId, tabId), id);
     }
   }
 
@@ -815,21 +816,26 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
     void open(List<String> chain) =>
         _openSubTab(t.workspaceId, t.agentTabId, chain);
-    return SubAgentTabView(
-      chat: chat,
-      agent: agent,
-      chain: t.chain,
-      onAgent: () => _leaveSubTab(t.workspaceId, t.agentTabId),
-      onLevel: (i) => open(t.chain.sublist(0, i + 1)),
-      onStop: (sub) => unawaited(_stopSubAgent(chat, agent, sub)),
-      onTapLink: (text, href, title) {
-        final file = parseFileLink(href);
-        if (file == null) return _subLink(text, href, title);
-        unawaited(
-          _openFrom(t.workspaceId, t.agentTabId, file.path, line: file.line),
-        );
-      },
-      onOpenSub: (id) => open([...t.chain, id]),
+    return _pictured(
+      t.workspaceId,
+      t.agentTabId,
+      chat,
+      SubAgentTabView(
+        chat: chat,
+        agent: agent,
+        chain: t.chain,
+        onAgent: () => _leaveSubTab(t.workspaceId, t.agentTabId),
+        onLevel: (i) => open(t.chain.sublist(0, i + 1)),
+        onStop: (sub) => unawaited(_stopSubAgent(chat, agent, sub)),
+        onTapLink: (text, href, title) {
+          final file = parseFileLink(href);
+          if (file == null) return _subLink(text, href, title);
+          unawaited(
+            _openFrom(t.workspaceId, t.agentTabId, file.path, line: file.line),
+          );
+        },
+        onOpenSub: (id) => open([...t.chain, id]),
+      ),
     );
   }
 
@@ -3237,18 +3243,40 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     unawaited(gone.whenComplete(() => _pages--));
   }
 
-  void _openSubScreen(AgentChat chat, String agent, String id) => unawaited(
+  void _openSubScreen(
+    String wsId,
+    String tabId,
+    AgentChat chat,
+    String agent,
+    String id,
+  ) => unawaited(
     Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => SubAgentScreen(
-          agent: agent,
-          chat: chat,
-          id: id,
-          onTapLink: _subLink,
+        builder: (_) => _pictured(
+          wsId,
+          tabId,
+          chat,
+          SubAgentScreen(agent: agent, chat: chat, id: id, onTapLink: _subLink),
         ),
       ),
     ),
   );
+
+  /// [child] with the pictures of that agent's conversation: its machine's,
+  /// from its project's folder.
+  Widget _pictured(String wsId, String tabId, AgentChat chat, Widget child) {
+    final folder = _ws.workspaces
+        .where((w) => w.id == wsId)
+        .firstOrNull
+        ?.projectOfTab(tabId)
+        ?.path;
+    return ConversationPictures(
+      chat: chat,
+      files: folder == null ? null : _browser,
+      folder: folder ?? '',
+      child: child,
+    );
+  }
 
   // ---- drawing --------------------------------------------------------------
 

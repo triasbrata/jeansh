@@ -1,7 +1,11 @@
-import 'package:flutter/widgets.dart';
+import 'dart:async';
+
+import 'package:flutter/material.dart';
 
 import '../../agent/agent_chat.dart';
 import '../../agent/picture_cache.dart';
+import '../file_editor_page.dart' show showPicture;
+import '../toast.dart';
 
 /// A host's picture [ref] on screen: whole, or with [width] a thumbnail. Its
 /// bytes are held in [chat]'s cache, so not dropped, and asked of the host
@@ -13,12 +17,20 @@ class HeldPicture extends StatefulWidget {
     required this.chat,
     required this.ref,
     this.width,
+    this.height,
+    this.from,
     required this.builder,
   });
 
   final AgentChat chat;
   final String ref;
   final int? width;
+
+  /// With [width], the most pixels tall the thumbnail is.
+  final int? height;
+
+  /// What reads it, where it is not the host's kept pictures.
+  final AgentPictures? from;
 
   /// With no [image] yet, [loading] tells one still being read from one that
   /// cannot be had.
@@ -76,12 +88,12 @@ class _HeldPictureState extends State<HeldPicture> {
     final width = widget.width;
     final image = width == null
         ? HostPicture(key, cache)
-        : cache.thumbnail(key, width);
+        : cache.thumbnail(key, width, widget.height);
     if (width != null && _held == null && cache.decoded(image)) {
       return widget.builder(context, image, false);
     }
     _hold(cache, key);
-    final there = chat.pictureOf(widget.ref);
+    final there = chat.pictureOf(widget.ref, from: widget.from);
     return widget.builder(
       context,
       there.bytes == null ? null : image,
@@ -96,4 +108,43 @@ class _HeldPictureState extends State<HeldPicture> {
           listenable: Listenable.merge([widget.chat, widget.chat.pictureCache]),
           builder: (context, _) => _picture(context),
         );
+}
+
+/// Opens the host's picture [ref], called [name], in the viewer: asked of the
+/// host where it is not kept, and opened when it is there.
+Future<void> openHeldPicture(
+  BuildContext context,
+  AgentChat chat,
+  String ref,
+  String name, {
+  AgentPictures? from,
+}) async {
+  final key = chat.pictureKey(ref);
+  // Held from before it comes, so that it is not dropped on arrival.
+  final cache = chat.pictureCache..hold(key);
+  final bytes = await chat.retryPicture(ref, from: from);
+  if (!context.mounted) {
+    cache.release(key);
+    return;
+  }
+  // Not over another tab, or over what was opened while it was read.
+  final here =
+      Visibility.of(context) && (ModalRoute.of(context)?.isCurrent ?? true);
+  if (here && bytes != null) {
+    unawaited(showPicture(context, HostPicture(key, cache), name));
+    // The viewer holds it itself from the frame that builds it.
+    WidgetsBinding.instance.addPostFrameCallback((_) => cache.release(key));
+    return;
+  }
+  cache.release(key);
+  if (here) {
+    showToast(
+      context,
+      chat.pictureProblem(ref) == null
+          ? 'Picture not loaded from the host. Tap it to try again.'
+          : '${chat.pictureProblem(ref)}.',
+      type: TuiToastType.warning,
+      duration: const Duration(seconds: 5),
+    );
+  }
 }

@@ -310,7 +310,7 @@ void main() {
     expect(
       _text(
         'A small program that keeps Claude Code agents alive on the '
-        'server and stores your workspaces and search index.',
+        'server and stores your workspaces, search index and pictures.',
       ),
       findsOneWidget,
     );

@@ -831,6 +831,11 @@ func (s *server) onClaudeLine(line []byte) {
 		return
 	}
 	s.lineBroken = false
+	if p.Type == "user" { // before the lock: it writes files
+		if lean, ok := withoutResultPictures(line); ok {
+			line = lean
+		}
+	}
 	if p.Type == "control_response" {
 		if id := p.Response.RequestID; strings.HasPrefix(id, relayAskPrefix) {
 			var read []byte
@@ -2301,18 +2306,62 @@ func withoutImageData(line []byte) ([]byte, bool) {
 	found := false
 	for _, b := range blocks {
 		blk, _ := b.(map[string]any)
-		if blk["type"] != "image" {
+		if omitPicture(blk) {
+			found = true
+		}
+	}
+	if !found {
+		return nil, false
+	}
+	out, err := json.Marshal(m)
+	return out, err == nil
+}
+
+// omitPicture keeps the picture of the block [blk] and leaves its name where
+// its bytes were. False when it is no image block.
+func omitPicture(blk map[string]any) bool {
+	if blk["type"] != "image" {
+		return false
+	}
+	src, _ := blk["source"].(map[string]any)
+	data, has := src["data"]
+	if !has {
+		return false
+	}
+	if text, _ := data.(string); text != "" {
+		if ref, ok := savePicture(text); ok {
+			src["ref"] = ref
+		}
+	}
+	src["data"] = ""
+	src["omitted"] = true
+	return true
+}
+
+// withoutResultPictures is the line with the bytes of every picture a tool
+// answered with taken out, as withoutImageData does for a message: a device
+// asks for one (`picture`) when it shows it. The copy Claude Code keeps beside
+// the result, which holds the bytes again, goes too. False when no tool's
+// result on the line holds a picture.
+func withoutResultPictures(line []byte) ([]byte, bool) {
+	if !bytes.Contains(line, []byte(`"tool_result"`)) || !bytes.Contains(line, []byte(`"image"`)) {
+		return nil, false
+	}
+	var m map[string]any
+	if json.Unmarshal(line, &m) != nil {
+		return nil, false
+	}
+	msg, _ := m["message"].(map[string]any)
+	blocks, _ := msg["content"].([]any)
+	found := false
+	for _, b := range blocks {
+		blk, _ := b.(map[string]any)
+		if blk["type"] != "tool_result" {
 			continue
 		}
-		if src, ok := blk["source"].(map[string]any); ok {
-			if data, has := src["data"]; has {
-				if text, _ := data.(string); text != "" {
-					if ref, ok := savePicture(text); ok {
-						src["ref"] = ref
-					}
-				}
-				src["data"] = ""
-				src["omitted"] = true
+		inner, _ := blk["content"].([]any)
+		for _, c := range inner {
+			if pic, ok := c.(map[string]any); ok && omitPicture(pic) {
 				found = true
 			}
 		}
@@ -2320,6 +2369,8 @@ func withoutImageData(line []byte) ([]byte, bool) {
 	if !found {
 		return nil, false
 	}
+	delete(m, "tool_use_result")
+	delete(m, "toolUseResult")
 	out, err := json.Marshal(m)
 	return out, err == nil
 }

@@ -588,7 +588,7 @@ class _SetupCardState extends State<SetupCard> implements AgentInstallUi {
           Text(
             'A small program that keeps Claude Code agents alive on '
             '${_local ? 'this computer' : 'the server'} and stores your '
-            'workspaces and search index.',
+            'workspaces, search index and pictures.',
             style: text.bodyMedium!.copyWith(color: p.text),
           ),
           const SizedBox(height: 12),

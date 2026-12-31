@@ -106,6 +106,16 @@ typedef AgentHistory = Future<List<String>> Function(String sessionId);
 /// A picture's bytes by the name the host keeps it under.
 typedef AgentPictures = Future<Uint8List> Function(String ref);
 
+/// Why a picture cannot be shown, where reading it again would say the same.
+class PictureRefused implements Exception {
+  const PictureRefused(this.why);
+
+  final String why;
+
+  @override
+  String toString() => why;
+}
+
 /// The last lines of a background task's output, by session and task id.
 typedef AgentTaskTail = Future<String> Function(String session, String task);
 
@@ -281,6 +291,10 @@ class AgentChat extends ChangeNotifier {
   final Map<String, Future<Uint8List?>> _pictureFetches = {};
   final Map<String, bool> _picturesGone = {};
   final Set<String> _picturesUnread = {};
+  final Map<String, String> _pictureWhy = {};
+
+  /// Why [ref] is gone, where its reader said.
+  String? pictureProblem(String ref) => _pictureWhy[ref];
 
   /// How often the relay has become live: a read begun before the last time
   /// is not held against its picture.
@@ -290,17 +304,19 @@ class AgentChat extends ChangeNotifier {
   PictureKey pictureKey(String ref) => (host: hostKey, ref: ref);
 
   /// What there is of the picture [ref], and with [ask] the host asked for
-  /// it where it is not kept: its bytes, or gone (the host does not keep
+  /// it (or [from], for one that is read some other way) where it is not
+  /// kept: its bytes, or gone (the host does not keep
   /// it), or unread (it was not got from there), or neither while it is not
   /// here yet.
   ({Uint8List? bytes, bool gone, bool tooOld, bool unread}) pictureOf(
     String ref, {
     bool ask = true,
+    AgentPictures? from,
   }) {
     final bytes = pictureCache.of(pictureKey(ref), _disposed ? null : this);
     final tooOld = _picturesGone[ref];
     final unread = _picturesUnread.contains(ref);
-    final read = pictures;
+    final read = from ?? pictures;
     if (ask && bytes == null && tooOld == null && !unread && read != null) {
       _pictureFetches[ref] ??= _fetchPicture(ref, read);
     }
@@ -314,10 +330,11 @@ class AgentChat extends ChangeNotifier {
 
   /// Asks again for one that could not be had, and waits: its bytes, else
   /// null.
-  Future<Uint8List?> retryPicture(String ref) async {
+  Future<Uint8List?> retryPicture(String ref, {AgentPictures? from}) async {
     final again =
         _picturesUnread.remove(ref) | (_picturesGone.remove(ref) != null);
-    final kept = pictureOf(ref).bytes;
+    _pictureWhy.remove(ref);
+    final kept = pictureOf(ref, from: from).bytes;
     final fetch = _pictureFetches[ref];
     if (again && !_disposed) notifyListeners();
     // The read's own bytes: the cache may have let go of them already.
@@ -334,6 +351,10 @@ class AgentChat extends ChangeNotifier {
       try {
         got = await read(ref);
         if (!_disposed) pictureCache.put(pictureKey(ref), got, this);
+        break;
+      } on PictureRefused catch (e) {
+        _pictureWhy[ref] = e.why;
+        _picturesGone[ref] = false;
         break;
       } catch (e) {
         final tooOld =
@@ -3598,6 +3619,7 @@ class AgentChat extends ChangeNotifier {
             run
               ..rawResult = result
               ..result = outcome.text
+              ..pictures = toolResultPictures(block['content'])
               ..skipped = outcome.skipped;
             run.failed = outcome.failed;
             run.denied =

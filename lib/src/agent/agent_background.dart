@@ -244,6 +244,19 @@ List<ChatEntry> mergeSubHistory(List<ChatEntry> read, List<ChatEntry> live) {
   return out;
 }
 
+/// The pictures of a tool result's content, by the names jeansh-agent keeps
+/// them under (it takes their bytes out of what it sends); '' for one it could
+/// not keep. One sent with its bytes, by an older helper, is not held.
+List<String> toolResultPictures(Object? content) => [
+  if (content is List)
+    for (final block in content)
+      if (block case {'type': 'image', 'source': final Map source})
+        if (source['ref'] case final String ref)
+          ref
+        else if (source['omitted'] == true)
+          '',
+];
+
 /// The text of a tool result's content, which is a string or a list of
 /// blocks, cut at 4000 characters.
 String toolResultText(Object? content) {
@@ -617,6 +630,7 @@ class SubAgentRun {
         final run = id is String ? tools[id] : null;
         if (run == null) continue;
         run.result = toolResultText(block['content']);
+        run.pictures = toolResultPictures(block['content']);
         run.failed = block['is_error'] == true;
         changed = true;
       }
