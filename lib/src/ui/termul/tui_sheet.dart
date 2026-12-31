@@ -202,7 +202,7 @@ class TuiSheetOption extends StatelessWidget {
     this.destructive = false,
     this.trailing,
     this.maxLines,
-    this.sub,
+    this.tail,
     this.flush = false,
   });
 
@@ -235,9 +235,9 @@ class TuiSheetOption extends StatelessWidget {
   /// null.
   final int? maxLines;
 
-  /// Jeansh: a small line under [label], cut to one, so that a long one takes
-  /// nothing from [meta].
-  final String? sub;
+  /// Jeansh: said last on [meta]'s line and what is cut there, however long:
+  /// [meta] stays whole, on a second line where one cannot hold it.
+  final String? tail;
 
   /// Jeansh: the words stand at the sheet's own edge, in one line with its
   /// headings, rather than [inset] and 8 further in.
@@ -251,6 +251,12 @@ class TuiSheetOption extends StatelessWidget {
         : destructive
         ? p.red
         : p.text;
+    final small = TextStyle(
+      fontFamily: TermulFonts.ui,
+      fontSize: 11,
+      color: p.dim,
+      height: 1.3,
+    );
 
     return Material(
       color: Colors.transparent,
@@ -300,21 +306,10 @@ class TuiSheetOption extends StatelessWidget {
                         height: 1.3,
                       ),
                     ),
-                    for (final line in [sub, meta])
-                      if (line != null) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          line,
-                          maxLines: line == sub ? 1 : null,
-                          overflow: line == sub ? TextOverflow.ellipsis : null,
-                          style: TextStyle(
-                            fontFamily: TermulFonts.ui,
-                            fontSize: 11,
-                            color: p.dim,
-                            height: 1.3,
-                          ),
-                        ),
-                      ],
+                    if (meta != null) ...[
+                      const SizedBox(height: 2),
+                      tail == null ? Text(meta!, style: small) : _tailed(small),
+                    ],
                   ],
                 ),
               ),
@@ -334,6 +329,28 @@ class TuiSheetOption extends StatelessWidget {
       ),
     );
   }
+
+  /// [meta] and [tail] in as many lines as [meta] alone asks for.
+  Widget _tailed(TextStyle style) => LayoutBuilder(
+    builder: (context, box) {
+      final facts = TextPainter(
+        text: TextSpan(
+          text: '$meta · …',
+          style: DefaultTextStyle.of(context).style.merge(style),
+        ),
+        textDirection: Directionality.of(context),
+        textScaler: MediaQuery.textScalerOf(context),
+      )..layout(maxWidth: box.maxWidth);
+      final lines = facts.computeLineMetrics().length;
+      facts.dispose();
+      return Text(
+        '$meta · $tail',
+        maxLines: lines,
+        overflow: TextOverflow.ellipsis,
+        style: style,
+      );
+    },
+  );
 }
 
 /// Confirm / prompt sheet with cancel + primary (or destructive) action.

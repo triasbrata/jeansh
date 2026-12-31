@@ -1541,9 +1541,9 @@ class _TmuxRow extends StatelessWidget {
     final running = session.running;
     return TuiSheetOption(
       // What runs there and where; its name, which may tell nothing, small
-      // under it.
+      // and last.
       label: running ?? session.name,
-      sub: running == null ? null : session.name,
+      tail: running == null ? null : session.name,
       meta: [
         windows,
         'started ${_ago(session.created)}',

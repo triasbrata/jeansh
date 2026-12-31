@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -941,8 +942,8 @@ void main() {
       final opening = await resume(tester, host);
       expect(find.text('claude · ~/dev/app'), findsOneWidget);
       expect(find.text('vim · /srv/two words'), findsOneWidget);
-      // The name, small under what runs there.
-      expect(find.text('work é'), findsOneWidget);
+      // The name, small and last, on the line of the facts.
+      expect(find.textContaining(RegExp(r'^1 window .* · work é$')), findsOne);
       expect(find.textContaining('attached elsewhere'), findsOneWidget);
       expect(findTuiButton('Open all (3)'), findsOneWidget);
 
@@ -1099,28 +1100,51 @@ void main() {
       expect(await opening, isNull);
     });
 
-    testWidgets('rows stand in line with their heading, and a long name is '
-        'cut without the facts after it', (tester) async {
-      tester.view.physicalSize = const Size(375, 740);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final long = 'a-very-long-session-name-' * 9;
-      final opening = await resume(tester, _TmuxHost([row(long, attached: 1)]));
-      expect(
-        tester.getTopLeft(find.text('zsh · /home/me')).dx,
-        tester.getTopLeft(find.text('Resume a tmux session')).dx,
-      );
-      final name = tester.widget<Text>(find.text(long));
-      expect((name.maxLines, name.overflow), (1, TextOverflow.ellipsis));
-      final facts = tester.widget<Text>(
-        find.textContaining('attached elsewhere'),
-      );
-      expect(facts.data, isNot(contains('a-very-long')));
-      expect(facts.maxLines, isNull);
-      await tester.tap(find.bySemanticsLabel('Cancel'));
-      await tester.pumpAndSettle();
-      expect(await opening, isNull);
-    });
+    for (final width in const [375.0, 1100.0]) {
+      testWidgets('at $width wide rows stand in line with their heading, and '
+          'a long name is cut, not the facts before it', (tester) async {
+        tester.view.physicalSize = Size(width, 760);
+        tester.view.devicePixelRatio = 1;
+        // The test font's letters are squares, twice as wide as the app's.
+        tester.platformDispatcher.textScaleFactorTestValue = width > 600
+            ? .5
+            : 1;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final long = 'a-very-long-session-name-' * 9;
+        final opening = await resume(
+          tester,
+          _TmuxHost([row(long, attached: 1), row('two')]),
+        );
+        expect(
+          tester.getTopLeft(find.text('zsh · /home/me').first).dx,
+          tester.getTopLeft(find.text('Resume a tmux session')).dx,
+        );
+        final line = find.textContaining('attached elsewhere');
+        final said = tester.widget<Text>(line).data!;
+        expect(said, endsWith('attached elsewhere · $long'));
+        // Laid out whole up to the name, which is what is cut.
+        final drawn = tester.renderObject<RenderParagraph>(
+          find.descendant(of: line, matching: find.byType(RichText)),
+        );
+        bool shown(int at) => drawn
+            .getBoxesForSelection(
+              TextSelection(baseOffset: at, extentOffset: at + 1),
+            )
+            .isNotEmpty;
+        expect(shown(said.indexOf(long) - 4), isTrue);
+        expect(shown(said.length - 1), isFalse);
+        // One line wherever the facts fit on one, with a short name too.
+        final short = tester.widget<Text>(
+          find.textContaining(RegExp(r' · two$')),
+        );
+        final wide = width > 600;
+        expect(short.maxLines, wide ? 1 : greaterThan(1));
+        await tester.tap(find.bySemanticsLabel('Cancel'));
+        await tester.pumpAndSettle();
+        expect(await opening, isNull);
+      });
+    }
 
     for (final window in const [Size(740, 360), Size(320, 480)]) {
       testWidgets('at text size 2 in a ${window.width.toInt()} by '
@@ -1165,10 +1189,16 @@ void main() {
       final title = find.text('Resume a tmux session');
       final button = findTuiButton('Open all (30)');
       final at = (tester.getTopLeft(title), tester.getTopLeft(button));
-      expect(find.text('s29').hitTestable(), findsNothing);
-      await tester.ensureVisible(find.text('s29'));
+      expect(
+        find.textContaining(RegExp(r' · s29$')).hitTestable(),
+        findsNothing,
+      );
+      await tester.ensureVisible(find.textContaining(RegExp(r' · s29$')));
       await tester.pumpAndSettle();
-      expect(find.text('s29').hitTestable(), findsOneWidget);
+      expect(
+        find.textContaining(RegExp(r' · s29$')).hitTestable(),
+        findsOneWidget,
+      );
       expect((tester.getTopLeft(title), tester.getTopLeft(button)), at);
       expect(button.hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
