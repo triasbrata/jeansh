@@ -646,7 +646,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     if (tab == null) return;
     final agent = widget.sessions.activeAgent;
     if (agent != null) {
-      return widget.home.follow(agent.hostId, agent.workspaceId);
+      return widget.home.follow(agent.hostId, agent.workspaceId, true);
     }
     final db = widget.sessions.activeDb;
     if (db != null) return widget.home.follow(db.db.hostId);
@@ -1876,7 +1876,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     }
     _loan?.call();
     _loan = null;
-    home.follow(ask.hostId, ask.workspaceId);
+    home.follow(ask.hostId, ask.workspaceId, true);
     setState(() => _agentPanel = ask);
     _tellPanel();
     // Without a connection of the sidebar's own, Files and Git read over the

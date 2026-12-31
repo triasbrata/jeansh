@@ -4319,6 +4319,34 @@ void main() {
       await _end(tester, rig);
     }, variant: mac);
 
+    testWidgets('an agent of a host that is not saved shows no other '
+        'machine’s Files or Git', (tester) async {
+      final rig = await _open(tester, before: _changes);
+      expect(find.byType(GitMode), findsOneWidget);
+      rig.sessions.openAgent(
+        const HostProfile(
+          id: 'gone',
+          label: 'gone box',
+          host: '127.0.0.9',
+          port: 1,
+          username: 'me',
+        ),
+        workspaceId: 'shop',
+        agentTabId: 'a',
+        title: 'a',
+      );
+      await _settle(tester);
+      expect(
+        find.descendant(
+          of: panel,
+          matching: find.text('Files and Git are not on this agent’s machine.'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(GitMode), findsNothing);
+      await _end(tester, rig);
+    }, variant: mac);
+
     testWidgets('the sidebar has Home and Database alone; a phone keeps Files '
         'and Git as screens', (tester) async {
       final rig = await _open(tester, before: _changes);

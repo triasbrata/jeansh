@@ -650,11 +650,12 @@ class HomeStore extends ChangeNotifier {
     return true;
   }
 
-  /// The sidebar is where the tab showing is: on its machine, whichever
-  /// profile saved it, and on its workspace where the tab says which. Nothing
-  /// is connected.
-  void follow(String hostId, [String? workspaceId]) {
-    if (!follows(hostId)) return;
+  /// The sidebar is where the tab showing is: on its machine, and on its
+  /// workspace where the tab says which. Nothing is connected. [anyProfile]
+  /// is an agent's: it takes the sidebar to a machine another profile saved,
+  /// where anything else stays.
+  void follow(String hostId, [String? workspaceId, bool anyProfile = false]) {
+    if (!(anyProfile ? follows(hostId) : _own(hostId))) return;
     final memo = workspaceId == null
         ? null
         : _memos.putIfAbsent(hostId, _Memo.new);

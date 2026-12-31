@@ -3547,16 +3547,16 @@ void main() {
     Future<_Locked> locked(WidgetTester tester) async {
       final shell = _Locked();
       await _startAgents(tester, as: shell, connect: false);
-      await const FlutterSecureStorage().write(
-        key: SecretKeys.password(theirs.id),
-        value: 'pw',
-      );
+      // Through the app's one store, which keeps what it read for later tests
+      // once a macOS one has made it.
+      final secrets = KeystoreSecretStore();
+      await secrets.write(SecretKeys.password(theirs.id), 'pw');
       tester.view.physicalSize = const Size(400, 800);
       await _settle(tester);
       await openAgent(tester);
       await _readAndDelegate(tester, shell);
       await tester.pump(const Duration(seconds: 6));
-      await const FlutterSecureStorage().deleteAll();
+      await secrets.write(SecretKeys.password(theirs.id), null);
       return shell;
     }
 
@@ -3707,6 +3707,87 @@ void main() {
       await _settle(tester);
       expect(find.byType(SubAgentScreen), findsOneWidget);
       expect(find.byType(RightPanelPage, skipOffstage: false), findsNothing);
+    });
+
+    testWidgets('one page at a time: a second agent’s takes the first’s '
+        'with it', (tester) async {
+      await _startAgents(tester, also: [other]);
+      tester.view.physicalSize = const Size(400, 800);
+      await _settle(tester);
+      await openAgent(tester);
+      await tester.pump(const Duration(seconds: 6));
+      await tap(tester, button);
+      // A notification's agent on another machine, over the page.
+      tester
+          .widget<V2Shell>(find.byType(V2Shell, skipOffstage: false))
+          .onOpenAgent(
+            other,
+            AgentFocus(workspace: 'shop', project: 'api', tab: 'one'),
+          );
+      await _settle(tester);
+      await tester.pump(const Duration(seconds: 6));
+      await tap(tester, button);
+      expect(
+        find.byType(RightPanelPage, skipOffstage: false),
+        findsOneWidget,
+      );
+      expect(store(tester).host!.id, other.id);
+      await tap(tester, back);
+    });
+
+    testWidgets('a visit to another profile’s machine is nobody’s pick, and '
+        'the switch to its profile makes it that one’s', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      late BuildContext context;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (c) {
+              context = c;
+              return const SizedBox();
+            },
+          ),
+        ),
+      );
+      final store = HomeStore(
+        connect: (_, _) async => HomeLink(
+          run: FakeAgentHost().run,
+          changes: ValueNotifier(0),
+          isConnected: () => true,
+          close: () {},
+          device: 'here',
+        ),
+      );
+      const all = [mine, other, theirs];
+      store.show(defaultProfileId, [mine], all);
+      // Only an agent takes the sidebar out of the profile.
+      store.follow(theirs.id);
+      expect(store.host!.id, mine.id);
+      store.follow(theirs.id, null, true);
+      expect(store.host!.id, theirs.id);
+      await store.ensureConnected(context);
+      expect(store.leaveVisit(theirs.id), isTrue);
+      expect(store.host!.id, mine.id);
+      // Connecting it did not make it one of this profile's.
+      expect([for (final h in store.machines) h.id], [mine.id]);
+
+      // Its profile comes: theirs is that one's pick, and stays it.
+      store.follow(theirs.id, null, true);
+      store.show(work, [other, theirs], all);
+      expect(store.host!.id, theirs.id);
+      store.show(defaultProfileId, [mine], all);
+      expect(store.host!.id, mine.id);
+      store.show(work, [other, theirs], all);
+      expect(store.host!.id, theirs.id);
+
+      // A visit ends with a switch to a profile without it.
+      store.show(defaultProfileId, [mine], all);
+      store.follow(theirs.id, null, true);
+      store.show('third', const [], all);
+      expect(store.host?.id, isNot(theirs.id));
+      await tester.pumpWidget(const SizedBox());
+      store.dispose();
+      await tester.pump(const Duration(seconds: 6));
     });
 
     testWidgets('Git reads again when the agent’s turn ends', (tester) async {
