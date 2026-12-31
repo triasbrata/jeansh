@@ -457,15 +457,18 @@ void main() {
 
   test('a Mac says its footprint, its peak and its Dart heap', () {
     final before = readProcessUsage();
-    final keep = [for (var i = 0; i < 60000; i++) List<int>.filled(100, i)];
+    // Large enough to need pages of its own, whatever the heap had free.
+    final keep = [
+      for (var i = 0; i < 200; i++) Uint8List(_mb)..fillRange(0, _mb, 1),
+    ];
     final after = readProcessUsage();
     expect(before.footprint, greaterThan(20 * _mb));
     expect(after.peak, greaterThanOrEqualTo(after.footprint));
-    // Some 47 MB of lists, in the untagged memory the Dart heap is.
-    expect(after.dartHeap! - before.dartHeap!, greaterThan(30 * _mb));
-    expect(after.footprint - before.footprint, greaterThan(30 * _mb));
+    // 200 MB of lists, in the untagged memory the Dart heap is.
+    expect(after.dartHeap! - before.dartHeap!, greaterThan(100 * _mb));
+    expect(after.footprint - before.footprint, greaterThan(100 * _mb));
     expect(after.cpu!, greaterThan(before.cpu!));
     expect(readProcessUsage(heap: false).dartHeap, isNull);
-    expect(keep.length, 60000);
+    expect(keep.length, 200);
   }, skip: !Platform.isMacOS);
 }
