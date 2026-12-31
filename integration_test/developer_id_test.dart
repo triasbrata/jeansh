@@ -238,7 +238,7 @@ Future<void> _body(WidgetTester tester) async {
         }),
       );
       final trust = find.byWidgetPredicate(
-        (w) => w is Text && (w.data ?? '').toLowerCase() == 'trust',
+        (w) => w is Text && w.data == 'Trust & connect',
       );
       final reconnect = find.byWidgetPredicate(
         (w) => w is Tooltip && w.message == 'Reconnect',
