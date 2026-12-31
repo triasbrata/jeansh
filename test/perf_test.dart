@@ -2,8 +2,10 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi' hide Size;
 import 'dart:io';
 
+import 'package:ffi/ffi.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -33,9 +35,13 @@ class _Rig {
       log: PerfLog(folder),
       read: ({bool heap = true}) => (
         footprint: footprint,
-        peak: peak < footprint ? footprint : peak,
+        // As the kernel's, it never goes down.
+        peak: peak = peak < footprint ? footprint : peak,
         dartHeap: heap ? 50 * _mb : null,
         cpu: cpu,
+        parts: heap
+            ? (surfaces: 75 * _mb, graphics: 30 * _mb, malloc: 20 * _mb)
+            : null,
       ),
       clock: () => now,
       elapsed: () => ran,
@@ -132,6 +138,88 @@ Future<void> _toggleKey(WidgetTester tester) async {
   await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
   await tester.pump();
 }
+
+/// Makes an IOSurface of 3360 x 1920, as a window's buffer, writes all of it,
+/// and gives back what releases it.
+void Function() _surface() => using((arena) {
+  final surfaces = DynamicLibrary.open(
+    '/System/Library/Frameworks/IOSurface.framework/IOSurface',
+  );
+  final core = DynamicLibrary.open(
+    '/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation',
+  );
+  final number = core
+      .lookupFunction<
+        Pointer<Void> Function(Pointer<Void>, IntPtr, Pointer<Int32>),
+        Pointer<Void> Function(Pointer<Void>, int, Pointer<Int32>)
+      >('CFNumberCreate');
+  final dictionary = core
+      .lookupFunction<
+        Pointer<Void> Function(
+          Pointer<Void>,
+          Pointer<Pointer<Void>>,
+          Pointer<Pointer<Void>>,
+          IntPtr,
+          Pointer<Void>,
+          Pointer<Void>,
+        ),
+        Pointer<Void> Function(
+          Pointer<Void>,
+          Pointer<Pointer<Void>>,
+          Pointer<Pointer<Void>>,
+          int,
+          Pointer<Void>,
+          Pointer<Void>,
+        )
+      >('CFDictionaryCreate');
+  final release = core
+      .lookupFunction<
+        Void Function(Pointer<Void>),
+        void Function(Pointer<Void>)
+      >('CFRelease');
+  const sizes = {'Width': 3360, 'Height': 1920, 'BytesPerElement': 4};
+  final keys = arena<Pointer<Void>>(sizes.length);
+  final values = arena<Pointer<Void>>(sizes.length);
+  var at = 0;
+  for (final MapEntry(:key, :value) in sizes.entries) {
+    keys[at] = surfaces.lookup<Pointer<Void>>('kIOSurface$key').value;
+    // kCFNumberSInt32Type.
+    values[at] = number(nullptr, 3, arena<Int32>()..value = value);
+    at++;
+  }
+  final asked = dictionary(
+    nullptr,
+    keys,
+    values,
+    at,
+    core.lookup<Void>('kCFTypeDictionaryKeyCallBacks'),
+    core.lookup<Void>('kCFTypeDictionaryValueCallBacks'),
+  );
+  final surface = surfaces
+      .lookupFunction<
+        Pointer<Void> Function(Pointer<Void>),
+        Pointer<Void> Function(Pointer<Void>)
+      >('IOSurfaceCreate')(asked);
+  int Function(Pointer<Void>, int, Pointer<Uint32>) locking(String name) =>
+      surfaces.lookupFunction<
+        Int32 Function(Pointer<Void>, Uint32, Pointer<Uint32>),
+        int Function(Pointer<Void>, int, Pointer<Uint32>)
+      >(name);
+  locking('IOSurfaceLock')(surface, 0, nullptr);
+  surfaces
+      .lookupFunction<
+        Pointer<Uint8> Function(Pointer<Void>),
+        Pointer<Uint8> Function(Pointer<Void>)
+      >('IOSurfaceGetBaseAddress')(surface)
+      .asTypedList(3360 * 1920 * 4)
+      .fillRange(0, 3360 * 1920 * 4, 1);
+  locking('IOSurfaceUnlock')(surface, 0, nullptr);
+  for (var i = 0; i < at; i++) {
+    release(values[i]);
+  }
+  release(asked);
+  return () => release(surface);
+});
 
 Future<void> _end(WidgetTester tester) async {
   await tester.pumpWidget(const SizedBox());
@@ -367,6 +455,10 @@ void main() {
     expect(tick['cpu_pct'], 25);
     expect(tick['footprint_mb'], 200);
     expect(tick['dart_mb'], 50);
+    expect(
+      (tick['iosurface_mb'], tick['graphics_mb'], tick['malloc_mb']),
+      (75, 30, 20),
+    );
 
     expect(await rig.lines('slow'), isEmpty);
     rig.monitor.addTimings([_frame(total: 50)]);
@@ -382,10 +474,13 @@ void main() {
 
     test('over 100 MB in 10 seconds names what was opened', () async {
       final rig = _Rig()..sample();
-      rig
-        ..app = const PerfApp(tabs: {PerfKind.terminal: 1})
-        ..footprint = 260 * _mb
-        ..sample();
+      rig.app = const PerfApp(tabs: {PerfKind.terminal: 1});
+      // Under 50 MB a reading, so the peak alone says nothing.
+      for (final footprint in [240, 280]) {
+        rig
+          ..footprint = footprint * _mb
+          ..sample();
+      }
       expect(await rig.lines('memory'), isEmpty);
       rig
         ..footprint = 320 * _mb
@@ -406,6 +501,27 @@ void main() {
       final jump = (await rig.lines('memory')).single;
       expect(jump['opened'], ['web']);
       expect(jump['grew_mb'], 393);
+    });
+
+    test('a peak 50 MB up that came and went gives a line', () async {
+      final rig = _Rig()..sample();
+      rig
+        ..peak = 249 * _mb
+        ..sample();
+      expect(await rig.lines('memory'), isEmpty);
+      rig
+        ..peak = 299 * _mb
+        ..sample()
+        ..sample();
+      final jump = (await rig.lines('memory')).single;
+      expect(jump['peak_mb'], 299);
+      expect(jump['footprint_mb'], 200);
+      expect(jump['grew_mb'], 99);
+      // Read for this line: a reading between two ticks does not walk.
+      expect(
+        (jump['iosurface_mb'], jump['graphics_mb'], jump['malloc_mb']),
+        (75, 30, 20),
+      );
     });
 
     test('slow growth is not one', () async {
@@ -536,5 +652,22 @@ void main() {
     expect(after.cpu!, greaterThan(before.cpu!));
     expect(readProcessUsage(heap: false).dartHeap, isNull);
     expect(keep.length, 200);
+  }, skip: !Platform.isMacOS);
+
+  test('a Mac says what kind its memory is', () {
+    final before = readProcessUsage().parts!;
+    final block = calloc<Uint8>(100 * _mb);
+    addTearDown(() => calloc.free(block));
+    block.asTypedList(100 * _mb).fillRange(0, 100 * _mb, 1);
+    final native = readProcessUsage().parts!;
+    expect((native.malloc - before.malloc) / _mb, closeTo(100, 10));
+    expect((native.surfaces - before.surfaces) / _mb, closeTo(0, 2));
+
+    // 25 MB, as one of a window's buffers.
+    addTearDown(_surface());
+    final drawn = readProcessUsage().parts!;
+    expect((drawn.surfaces - native.surfaces) / _mb, closeTo(24.6, 2.5));
+    expect(drawn.graphics, isNotNull);
+    expect(readProcessUsage(heap: false).parts, isNull);
   }, skip: !Platform.isMacOS);
 }
