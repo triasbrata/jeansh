@@ -1516,13 +1516,14 @@ void main() {
       ),
     ]);
     final row = find.widgetWithText(TuiMenuRow, 'orders · redis');
+    // Held from before the sidebar, whose Home is first to ask for the list.
+    final read = rig.repository.hold = Completer<void>();
     final mouse = await _mouse(tester);
     await mouse.moveTo(const Offset(2, 400));
     await _settle(tester);
     await mouse.moveTo(const Offset(600, 400));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 60));
-    final read = rig.repository.hold = Completer<void>();
     rig.controller.pickDatabase();
     await _settle(tester);
     expect(tester.getTopLeft(find.byType(PlaceField)).dx, 16);
