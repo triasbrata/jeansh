@@ -2361,8 +2361,10 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     FocusManager.instance.removeEarlyKeyEventHandler(_onCloseKey);
     FocusManager.instance.removeEarlyKeyEventHandler(_onSidebarKey);
     FocusManager.instance.removeEarlyKeyEventHandler(_onQuitKey);
-    FocusManager.instance.removeEarlyKeyEventHandler(_onPerfKey);
-    _perf?.dispose();
+    if (perfBuild) {
+      FocusManager.instance.removeEarlyKeyEventHandler(_onPerfKey);
+      _perf?.dispose();
+    }
     mayRestart = null;
     WidgetsBinding.instance.removeObserver(this);
     FocusManager.instance.removeEarlyKeyEventHandler(_zoomKeys.handle);
@@ -2419,7 +2421,9 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
 
   Widget _withPerf(Widget child) {
     final perf = _perf;
-    return perf == null ? child : PerfLayer(monitor: perf, child: child);
+    return perfBuild && perf != null
+        ? PerfLayer(monitor: perf, child: child)
+        : child;
   }
 
   /// One window's app: its navigator, its tabs.
