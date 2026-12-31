@@ -561,8 +561,8 @@ tab-groups-two-tabs-or-more-shown-as:
 
 git-panel-the-key-bar-s-new-git:
   guard: unit
-  by: test/git_page_test.dart, test/git_diff_tab_test.dart, test/git_drawer_test.dart, test/git_repo_test.dart
-  why: "git_repo_test runs a real git, which is where History once broke on a missing trailing newline; the page, diff tab and drawer tests build the panel around it"
+  by: test/terminal_git_test.dart, test/git_diff_tab_test.dart, test/git_drawer_test.dart, test/git_repo_test.dart
+  why: "git_repo_test runs a real git, which is where History once broke on a missing trailing newline; the terminal list, diff tab and drawer tests build the panel around it"
 
 # --------------------------------- passed through the GitHub UAT issues, round 1
 # Eight features the user passed on the tablet through issues #12-#23. Each was
@@ -572,8 +572,8 @@ git-panel-the-key-bar-s-new-git:
 
 the-git-panel-reaches-every-worktree-and-shows:
   guard: unit
-  by: test/git_page_test.dart, test/git_repo_test.dart
-  why: "git_repo_test runs a real git over worktrees and another branch's history; git_page_test builds the panel that lists them"
+  by: test/terminal_git_test.dart, test/git_repo_test.dart
+  why: "git_repo_test runs a real git over worktrees and another branch's history; terminal_git_test builds the panel that lists them"
 
 links-in-chat-mode-open-when-tapped-claude:
   guard: unit
@@ -840,8 +840,8 @@ text-size-settings-for-the-ui-and-for:
 
 the-git-panel-switches-branch-and-worktree-not:
   guard: unit
-  by: test/git_repo_test.dart, test/git_page_test.dart
-  why: "covered on the user's word of 2026-11-27: desktop_smoke_test :: 'the Git panel switches branch from its header, and the header follows'; test/git_repo_test.dart test/git_repo_test.dart / git_page_test.dart test/git_repo_test.dart (real git) test/git_page_test.dart / git_drawer_test.dart widget tests f; per docs/uat-sweep-2026-11-27.md"
+  by: test/git_repo_test.dart, test/terminal_git_test.dart
+  why: "covered on the user's word of 2026-11-27: desktop_smoke_test :: 'the Git panel switches branch from its header, and the header follows'; test/git_repo_test.dart test/git_repo_test.dart / terminal_git_test.dart test/git_repo_test.dart (real git) test/terminal_git_test.dart / git_drawer_test.dart widget tests f; per docs/uat-sweep-2026-11-27.md"
 
 right-click-on-a-desktop-reaches-the-menus:
   guard: unit

@@ -3,11 +3,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/files/file_browser.dart';
+import 'package:sshbox/src/git/git_repo.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/file_browser_page.dart';
-import 'package:sshbox/src/ui/git_page.dart';
+import 'package:sshbox/src/ui/v2/terminal_git.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/terminal_page.dart';
 
@@ -95,8 +96,14 @@ class _Shell
     if (command.contains("'diff'")) {
       return Stream.fromIterable(said(['-was this', '+is this']));
     }
-    // What the page's own probe reads: a shell running nothing in particular.
-    return Stream.value('sshbox\t42\t0\tbash\t/home/me');
+    // No remote. A fetch has an idle limit, under which a fake's stream does
+    // not end on the test's clock.
+    if (command.contains("'fetch'")) throw const GitException('No remote.');
+    // Where the shell is, running nothing in particular.
+    if (command.contains('SSH_CONNECTION')) {
+      return Stream.value('sshbox\t42\t0\tbash\t/home/me');
+    }
+    return Stream.fromIterable(said([]));
   }
 }
 
@@ -164,7 +171,7 @@ void main() {
     await _tapBar(tester, 'Git');
 
     expect(opened, [1]);
-    expect(find.byType(GitPage), findsNothing);
+    expect(find.byType(TerminalGit), findsNothing);
     expect(find.byType(Drawer), findsNothing);
   });
 
@@ -178,22 +185,24 @@ void main() {
 
     expect(opened, isEmpty);
     expect(
-      find.descendant(of: find.byType(Drawer), matching: find.byType(GitPage)),
+      find.descendant(
+        of: find.byType(Drawer),
+        matching: find.byType(TerminalGit),
+      ),
       findsOneWidget,
     );
-    // The panel itself, drawn as it is in a tab: the picker, both tabs, the
-    // branch, and the repository's own rows.
-    expect(find.text('Changes'), findsOneWidget);
-    expect(find.text('History'), findsOneWidget);
-    expect(find.text(_Shell.branch), findsOneWidget);
-    expect(find.text('dev'), findsOneWidget);
-    expect(find.text('lib/main.dart'), findsOneWidget);
+    // The list itself, as it is in a tab: the repository, the branch and its
+    // changes.
+    expect(find.text('Git · dev'), findsOneWidget);
+    expect(find.bySemanticsLabel('Branch ${_Shell.branch}'), findsOneWidget);
+    expect(find.text('Changes (1)'), findsOneWidget);
+    expect(find.text('main.dart'), findsOneWidget);
 
     // It closes from inside, there being no tab ✕ to do it. (A diff tapped
     // here goes to a file tab and shuts the drawer: git_diff_tab_test.)
     await tester.tap(find.byTooltip('Close'));
     await tester.pumpAndSettle();
-    expect(find.byType(GitPage), findsNothing);
+    expect(find.byType(TerminalGit), findsNothing);
   });
 
   testWidgets('the files tree and the git panel share the one drawer', (
@@ -205,21 +214,21 @@ void main() {
 
     await _tapBar(tester, 'Browse files');
     expect(find.byType(FileBrowserPage), findsOneWidget);
-    expect(find.byType(GitPage), findsNothing);
+    expect(find.byType(TerminalGit), findsNothing);
 
     // The drawer's scrim covers the key bar, so the other button is reached
     // the way a user reaches it: shut this one first.
     await tester.tapAt(const Offset(10, 300));
     await tester.pumpAndSettle();
     await _tapBar(tester, 'Git');
-    expect(find.byType(GitPage), findsOneWidget);
+    expect(find.byType(TerminalGit), findsOneWidget);
     expect(find.byType(FileBrowserPage), findsNothing);
 
     await tester.tapAt(const Offset(10, 300));
     await tester.pumpAndSettle();
     await _tapBar(tester, 'Browse files');
     expect(find.byType(FileBrowserPage), findsOneWidget);
-    expect(find.byType(GitPage), findsNothing);
+    expect(find.byType(TerminalGit), findsNothing);
   });
 
   testWidgets('Settings saves the choice, and the next start reads it back', (
@@ -228,7 +237,9 @@ void main() {
     // Tall enough that the whole page is built: the row sits below the fonts.
     await tester.binding.setSurfaceSize(const Size(800, 3200));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(const MaterialApp(home: SettingsPage(initialSection: 'git')));
+    await tester.pumpWidget(
+      const MaterialApp(home: SettingsPage(initialSection: 'git')),
+    );
     expect(find.bySemanticsLabel('Open the git panel as'), findsOneWidget);
     expect(
       find.text(
@@ -263,7 +274,7 @@ void main() {
     await _tapBar(tester, 'Git');
 
     expect(opened, isEmpty);
-    expect(find.byType(GitPage), findsOneWidget);
+    expect(find.byType(TerminalGit), findsOneWidget);
   });
 
   /// A row of the files tree, rather than any text of that name.

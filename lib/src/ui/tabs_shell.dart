@@ -36,7 +36,6 @@ import 'db_tab_pages.dart';
 import 'double_click.dart';
 import 'file_editor_page.dart';
 import 'git_diff_page.dart';
-import 'git_page.dart';
 import 'host_actions.dart';
 import 'host_edit_page.dart';
 import 'html_outside.dart';
@@ -54,6 +53,7 @@ import 'v2/open_tabs.dart' show colourOfTab;
 import 'v2/phone_tabs.dart';
 import 'v2/right_panel.dart' show PanelOffer, panelOffer;
 import 'v2/shell_scope.dart';
+import 'v2/terminal_git.dart';
 import 'tab_tags.dart';
 import 'terminal_page.dart';
 import 'title_bar.dart';
@@ -931,10 +931,13 @@ class _TabsShellState extends State<TabsShell> {
     // Like the chat: a git tab brought back from an earlier run asks the host
     // what it has the first time it shows, not as the app starts.
     TabKind.git when !_shown.contains(_idOf(tab)) => const SizedBox.shrink(),
-    TabKind.git => GitPage(
+    TabKind.git => TerminalGit(
       key: _pageKeys.putIfAbsent(_idOf(tab), GlobalKey.new),
       session: tab.session,
+      secrets: widget.secrets,
       onOpenDiff: (diff) => widget.sessions.openDiff(tab.session.id, diff),
+      onOpenWeb: (url) => widget.sessions.openWeb(tab.session.id, url),
+      onShowTerminal: () => widget.sessions.select(tab.session.id),
     ),
     // What git printed, drawn side by side: see [GitDiffPage]. It is built as
     // soon as the tab is, because the command is the session's own and costs

@@ -35,7 +35,6 @@ import '../notifications/notify_key.dart';
 import '../poll_round.dart';
 import '../sync/moved_gate.dart';
 import '../git/git_diff.dart';
-import '../git/git_repo.dart';
 import 'authorize_key.dart' as authorize;
 import 'clipboard_terminal.dart';
 import 'duplicate_command.dart';
@@ -915,25 +914,6 @@ class LiveSession extends ChangeNotifier {
   /// only a terminal cannot, and the key bar's button is dead there.
   bool get canGit => _session is CommandCapable;
 
-  GitRepos? _repos;
-
-  /// The repositories the git tab shows, found the first time it is asked for
-  /// and kept until the tab closes. Rooted at the host's file tree root when
-  /// it has one, so a host that opens in `~/projects` looks for repositories
-  /// there rather than across the whole home.
-  GitRepos get repos => _repos ??= GitRepos(
-    run: (command) {
-      final session = _session;
-      if (session is! CommandCapable || !isConnected) {
-        throw const SshSessionException('Not connected.');
-      }
-      return (session as CommandCapable).run(command);
-    },
-    start: host.fileRoot.trim().isEmpty
-        ? GitRepos.loginHome
-        : host.fileRoot.trim(),
-  );
-
   void openGit() {
     if (_gitOpen) return;
     _gitOpen = true;
@@ -943,8 +923,6 @@ class LiveSession extends ChangeNotifier {
   void closeGit() {
     if (!_gitOpen) return;
     _gitOpen = false;
-    _repos?.dispose();
-    _repos = null;
     _notify();
   }
 
@@ -2305,8 +2283,6 @@ printf "sshbox\t%s\t%s\t%s\t%s\t%s\t1\n" "${p#/proc/}" "$t" "$(cat "$f/comm" 2>/
     _chat = null;
     // Not only the git tab's: the panel also opens in the terminal's drawer,
     // which never closes them.
-    _repos?.dispose();
-    _repos = null;
     openRequests.dispose();
     _terminal.dispose();
     super.dispose();

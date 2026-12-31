@@ -5,15 +5,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/files/file_browser.dart';
-import 'package:sshbox/src/files/home_walk.dart';
 import 'package:sshbox/src/git/git_diff.dart';
+import 'package:sshbox/src/git/git_repo.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/file_browser_page.dart';
-import 'package:sshbox/src/ui/git_page.dart';
+import 'package:sshbox/src/ui/v2/terminal_git.dart';
 import 'package:sshbox/src/ui/terminal_link.dart';
-import 'package:sshbox/src/ui/tui.dart';
 
 import 'fake_file_browser.dart';
 
@@ -53,7 +52,10 @@ class _Shell
     bool shell = true,
     Map<String, String> environment = const {},
     Future<Map<String, String>> Function(ForwardCapable host)? beforeShell,
-  }) async => this;
+  }) async {
+    (status as ValueNotifier<SessionStatus>).value = SessionStatus.connected;
+    return this;
+  }
 
   @override
   final status = ValueNotifier(SessionStatus.connected);
@@ -98,6 +100,9 @@ class _Shell
   /// The search for repositories is ended short of its end.
   bool cut = false;
 
+  /// The search fails outright.
+  bool broken = false;
+
   /// While set, the search says nothing and does not end.
   StreamController<String>? stuck;
 
@@ -114,6 +119,7 @@ class _Shell
     }
 
     if (command.contains('--show-toplevel')) {
+      if (broken) return Stream.error(StateError('the disk is gone'));
       if (stuck case final stuck?) return stuck.stream;
       if (nothing) return Stream.fromIterable(['JSKIP']);
       // What the search prints: the repository it found, then git's own
@@ -137,6 +143,10 @@ class _Shell
       ]);
     }
     if (command.startsWith('sh -c ')) return Stream.value(probe);
+    if (command.contains("'ls-files'")) return said([]);
+    // No remote. A fetch has an idle limit, under which a fake's stream does
+    // not end on the test's clock.
+    if (command.contains("'fetch'")) throw const GitException('No remote.');
     // Nothing half done: no merge, rebase or cherry-pick.
     if (command.contains('--git-path')) return const Stream.empty();
     final agent = command.contains("-C '$_agent'");
@@ -173,9 +183,12 @@ class _Shell
           '1111111\tme\t2 hours ago\tThe first commit',
       ]);
     }
-    return const Stream.empty();
+    return said([]);
   }
 }
+
+/// How a search names the folder it looks from, inside its `sh -c`.
+String _from(String folder) => "w='\\''$folder'\\''";
 
 /// Lets the git commands finish. Not pumpAndSettle: the progress bar runs
 /// while they do.
@@ -185,25 +198,22 @@ Future<void> _settle(WidgetTester tester) async {
   }
 }
 
-/// A button of the dialog on screen, by the label it was given: termul draws
-/// it in capitals.
-Finder _dialogButton(String label) => find.descendant(
-  of: find.byType(TuiDialog),
-  matching: find.bySemanticsLabel(label),
-);
-
 void main() {
   late _Shell shell;
+  late LiveSession session;
   late List<GitDiff> opened;
+  late int shown;
 
-  Future<void> pumpPanel(
-    WidgetTester tester, [
+  Future<void> pumpList(
+    WidgetTester tester, {
     void Function(_Shell shell)? before,
-  ]) async {
+    VoidCallback? onClose,
+  }) async {
     shell = _Shell();
     before?.call(shell);
     opened = [];
-    final session = LiveSession(
+    shown = 0;
+    session = LiveSession(
       host: const HostProfile(
         id: 'host-1',
         label: 'box',
@@ -213,80 +223,130 @@ void main() {
       transport: (_, _) => shell,
     );
     addTearDown(session.dispose);
+    await session.connect(secrets: _NoSecrets());
     await tester.pumpWidget(
       MaterialApp(
-        home: GitPage(session: session, onOpenDiff: opened.add),
+        home: TerminalGit(
+          session: session,
+          secrets: _NoSecrets(),
+          onOpenDiff: opened.add,
+          onOpenWeb: (_) {},
+          onShowTerminal: () => shown++,
+          onClose: onClose,
+        ),
       ),
     );
-    await session.connect(secrets: _NoSecrets());
     await _settle(tester);
   }
 
-  testWidgets('a search cut short says so, keeps what it found, and another '
-      'folder can be picked', (tester) async {
-    await pumpPanel(tester, (shell) => shell.cut = true);
+  /// The searches for repositories, each naming the folder it looked from.
+  List<String> searches() => [
+    for (final command in shell.ran)
+      if (command.contains('--show-toplevel')) command,
+  ];
 
+  Future<void> tap(WidgetTester tester, Finder finder) async {
+    await tester.tap(finder);
+    await _settle(tester);
+  }
+
+  Future<void> pickRepo(WidgetTester tester, String name) async {
+    await tap(tester, find.text('Git · dev'));
+    await tap(tester, find.textContaining(name).last);
+  }
+
+  testWidgets(
+    'the list is of the folder the terminal is in, and moves with it',
+    (tester) async {
+      await pumpList(tester);
+      expect(searches().single, contains(_from('/home/me')));
+      expect(find.text('Git · dev'), findsOneWidget);
+      expect(find.text('main.dart'), findsOneWidget);
+      expect(find.byTooltip('Close'), findsNothing);
+
+      shell.probe = 'sshbox\t42\t1\tbash\t/srv/web';
+      await tap(tester, find.byTooltip('Git actions'));
+      await tap(tester, find.text('Refresh'));
+      expect(searches().last, contains(_from('/srv/web')));
+    },
+  );
+
+  testWidgets('a change tapped asks for its diff', (tester) async {
+    await pumpList(tester);
+    await tap(tester, find.text('main.dart'));
+    expect(opened.single.title, 'main.dart · diff');
+  });
+
+  testWidgets('a dropped shell says so, and once it is back the folder is read '
+      'again', (tester) async {
+    await pumpList(tester);
+    (shell.status as ValueNotifier<SessionStatus>).value = SessionStatus.failed;
+    await _settle(tester);
+    expect(find.text('Could not read Git status'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+    expect(find.text('main.dart'), findsNothing);
+
+    shell.probe = 'sshbox\t42\t1\tbash\t/srv/web';
+    await tap(tester, find.text('Retry'));
+    // The sheet lets the old connection go first, which ends on the real
+    // event loop.
+    for (var i = 0; i < 5; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await _settle(tester);
+    }
+    expect(session.isConnected, isTrue);
+    expect(searches().last, contains(_from('/srv/web')));
+    expect(find.text('main.dart'), findsOneWidget);
+  });
+
+  testWidgets('in a drawer the header has a button that shuts it', (
+    tester,
+  ) async {
+    var closed = 0;
+    await pumpList(tester, onClose: () => closed++);
+    await tap(tester, find.byTooltip('Close'));
+    expect(closed, 1);
+  });
+
+  testWidgets('a search cut short says so, keeps what it found, and another '
+      'folder can be picked, with the way back', (tester) async {
+    await pumpList(tester, before: (shell) => shell.cut = true);
     expect(find.text('The search for repositories was cut short.'), findsOne);
-    expect(find.text('lib/main.dart'), findsOne);
+    expect(find.text('main.dart'), findsOne);
 
     shell.cut = false;
-    await tester.tap(find.bySemanticsLabel('Pick a folder'));
-    await _settle(tester);
-    await tester.tap(find.bySemanticsLabel('Use this folder'));
-    await _settle(tester);
-
-    expect(
-      shell.ran.where((command) => command.contains('--show-toplevel')),
-      hasLength(2),
-    );
+    await tap(tester, find.text('Pick a folder'));
+    await tap(tester, find.text('▸ dev'));
+    await tap(tester, find.bySemanticsLabel('Use this folder'));
+    expect(searches(), hasLength(2));
+    expect(searches().last, contains(_from('/home/me/dev')));
     expect(
       find.text('The search for repositories was cut short.'),
       findsNothing,
     );
-  });
-
-  testWidgets('a folder picked with nothing in it offers another and the '
-      'way back', (tester) async {
-    await pumpPanel(tester, (shell) => shell.cut = true);
-    shell.cut = false;
-    shell.nothing = true;
-    await tester.tap(find.bySemanticsLabel('Pick a folder'));
-    await _settle(tester);
-    await tester.tap(find.bySemanticsLabel('Use this folder'));
-    await _settle(tester);
-
-    expect(find.textContaining(skippedNote), findsOne);
-    expect(find.textContaining('No git repository under '), findsOne);
-    expect(find.bySemanticsLabel('Pick a folder'), findsOne);
-
-    shell.nothing = false;
-    await tester.tap(find.bySemanticsLabel('Back to home folder'));
-    await _settle(tester);
-
-    expect(find.text('lib/main.dart'), findsOne);
-    expect(find.bySemanticsLabel('Back to home folder'), findsNothing);
-  });
-
-  testWidgets('a repository found in a folder picked says where it is looking, '
-      'with the way back', (tester) async {
-    await pumpPanel(tester, (shell) => shell.cut = true);
-    shell.cut = false;
-    await tester.tap(find.bySemanticsLabel('Pick a folder'));
-    await _settle(tester);
-    await tester.tap(find.bySemanticsLabel('Use this folder'));
-    await _settle(tester);
 
     expect(find.textContaining('Looking in '), findsOne);
-    await tester.tap(find.bySemanticsLabel('Back to home folder'));
-    await _settle(tester);
+    await tap(tester, find.text('Back to the terminal\'s folder'));
     expect(find.textContaining('Looking in '), findsNothing);
+    expect(searches().last, contains(_from('/home/me')));
   });
 
-  testWidgets('a search under way is ended as the panel goes', (tester) async {
+  testWidgets('a search that fails outright offers another folder', (
+    tester,
+  ) async {
+    await pumpList(tester, before: (shell) => shell.broken = true);
+    expect(find.textContaining('the disk is gone'), findsOne);
+    expect(find.text('Pick a folder'), findsOne);
+  });
+
+  testWidgets('a search under way is ended as the list goes', (tester) async {
     var hungUp = false;
-    await pumpPanel(
+    await pumpList(
       tester,
-      (shell) => shell.stuck = StreamController(onCancel: () => hungUp = true),
+      before: (shell) =>
+          shell.stuck = StreamController(onCancel: () => hungUp = true),
     );
     expect(hungUp, isFalse);
 
@@ -296,211 +356,54 @@ void main() {
     expect(hungUp, isTrue);
   });
 
-  testWidgets('a worktree is in the picker, and picking it shows its own '
-      'branch and changes', (tester) async {
-    await pumpPanel(tester);
-    expect(find.text('main'), findsOneWidget);
-    expect(find.text('lib/main.dart'), findsOneWidget);
-
-    await tester.tap(find.text('dev'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('agent-x').last);
-    await _settle(tester);
-
-    expect(find.text('agent'), findsOneWidget);
-    expect(find.text('lib/agent.dart'), findsOneWidget);
-    expect(find.text('lib/main.dart'), findsNothing);
-    expect(shell.ran.last, contains("-C '$_agent'"));
-  });
-
-  testWidgets('a repository picked shows none of the last one\'s branch or '
-      'changes while its own are read', (tester) async {
-    await pumpPanel(tester);
-    expect(find.text('main'), findsOneWidget);
-    expect(find.byTooltip('Switch branch'), findsOneWidget);
-    expect(find.text('lib/main.dart'), findsOneWidget);
+  testWidgets('a worktree is among the repositories, and picking it shows none '
+      'of the last one\'s branch or changes', (tester) async {
+    await pumpList(tester);
+    expect(find.bySemanticsLabel('Branch main'), findsOneWidget);
 
     shell.holdAgent = Completer<void>();
-    await tester.tap(find.text('dev'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('agent-x').last);
-    await _settle(tester);
-
-    // Still reading: the header names no branch, so there is none to switch
-    // from, and the list is not the last repository's.
-    expect(find.text('main'), findsNothing);
-    expect(find.byTooltip('Switch branch'), findsNothing);
-    expect(find.text('lib/main.dart'), findsNothing);
+    await pickRepo(tester, 'agent-x (worktree of dev)');
+    expect(find.bySemanticsLabel('Branch main'), findsNothing);
+    expect(find.text('main.dart'), findsNothing);
 
     shell.holdAgent!.complete();
     await _settle(tester);
-    expect(find.text('agent'), findsOneWidget);
-    expect(find.byTooltip('Switch branch'), findsOneWidget);
-    expect(find.text('lib/agent.dart'), findsOneWidget);
+    expect(find.bySemanticsLabel('Branch agent'), findsOneWidget);
+    expect(find.text('agent.dart'), findsOneWidget);
+    expect(shell.ran.last, contains("-C '$_agent'"));
   });
 
-  testWidgets('History shows another branch\'s commits without checking it '
-      'out, and comes back to the checkout\'s', (tester) async {
-    await pumpPanel(tester);
-    await tester.tap(find.text('History'));
-    await tester.pumpAndSettle();
-    expect(find.text('main (checked out)'), findsOneWidget);
-    expect(find.text('The first commit'), findsOneWidget);
-
-    await tester.tap(find.text('main (checked out)'));
-    await tester.pumpAndSettle();
-    // A remote's HEAD only points at one of its branches, listed already.
-    expect(find.text('origin/main'), findsWidgets);
-    expect(find.text('origin/HEAD'), findsNothing);
-    await tester.tap(find.text('feature').last);
-    await _settle(tester);
-
-    expect(find.text('Feature work'), findsOneWidget);
-    expect(find.text('The first commit'), findsNothing);
-    // The header goes on naming the checkout, which Changes and the commit
-    // box still act on.
-    expect(find.text('main'), findsOneWidget);
-    expect(
-      shell.ran.where((command) => command.contains("'log'")).last,
-      contains("'refs/heads/feature' '--'"),
-    );
-    expect(
-      shell.ran.where(
-        (command) =>
-            command.contains("'checkout'") || command.contains("'switch'"),
-      ),
-      isEmpty,
-    );
-
-    await tester.tap(find.text('Changes on feature'));
-    await tester.pump();
-    expect(opened.single.title, 'feature · diff');
-    expect(opened.single.key, '$_main:HEAD...refs/heads/feature');
-
-    await tester.tap(find.text('feature'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('main (checked out)').last);
-    await _settle(tester);
-    expect(find.text('The first commit'), findsOneWidget);
-    expect(find.text('Changes on feature'), findsNothing);
-  });
-
-  /// The commands that would change the checkout.
-  Iterable<String> switches() =>
-      shell.ran.where((command) => command.contains("'switch'"));
-
-  /// Looks at feature in History and taps Switch to feature.
-  Future<void> askToSwitch(WidgetTester tester) async {
-    await tester.tap(find.text('History'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('main (checked out)'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('feature').last);
-    await _settle(tester);
-    await tester.tap(find.text('Switch to feature'));
-    await tester.pumpAndSettle();
-  }
-
-  testWidgets('History switches to the branch looked at once the dialog '
-      'naming both is confirmed, and the header follows', (tester) async {
-    await pumpPanel(tester);
-    shell.dirty = false;
-    await askToSwitch(tester);
-
-    expect(find.text('Switch from main to feature?'), findsOneWidget);
-    await tester.tap(_dialogButton('Switch'));
-    await _settle(tester);
-
-    expect(switches().single, contains("'switch' '--quiet' '--' 'feature'"));
-    expect(find.text('feature'), findsOneWidget);
-    expect(find.text('Feature work'), findsOneWidget);
-    // Checked out now, so nothing is left to look at apart from it.
-    expect(find.text('Changes on feature'), findsNothing);
-  });
-
-  testWidgets('a switch not confirmed changes nothing', (tester) async {
-    await pumpPanel(tester);
-    shell.dirty = false;
-    await askToSwitch(tester);
-    await tester.tap(_dialogButton('Cancel'));
-    await _settle(tester);
-
-    expect(switches(), isEmpty);
-    expect(find.text('main'), findsOneWidget);
-  });
-
-  testWidgets('a switch with changes uncommitted is refused with a toast, '
-      'and never reaches git', (tester) async {
-    await pumpPanel(tester);
-    await askToSwitch(tester);
-    await tester.tap(_dialogButton('Switch'));
-    await _settle(tester);
-
-    expect(
-      find.text(
-        '1 uncommitted change — commit or discard it before switching '
-        'branches.',
-      ),
-      findsOneWidget,
-    );
-    expect(switches(), isEmpty);
-    expect(find.text('main'), findsOneWidget);
-    await tester.pump(const Duration(seconds: 6));
-  });
-
-  testWidgets('the header\'s branch offers every other branch to switch '
-      'to', (tester) async {
-    await pumpPanel(tester);
-    shell.dirty = false;
-    await tester.tap(find.byTooltip('Switch branch'));
-    await tester.pumpAndSettle();
-    expect(find.text('Switch to main'), findsNothing);
-    expect(find.text('Switch to origin/main'), findsOneWidget);
-    await tester.tap(find.text('Switch to feature'));
-    await tester.pumpAndSettle();
-    await tester.tap(_dialogButton('Switch'));
-    await _settle(tester);
-
-    expect(switches().single, contains("'--' 'feature'"));
-    expect(find.text('feature'), findsOneWidget);
-  });
-
-  testWidgets('Open in terminal takes the shell to the worktree picked, and '
-      'is refused while a program holds the shell', (tester) async {
-    await pumpPanel(tester);
-    await tester.tap(find.text('dev'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('agent-x').last);
-    await _settle(tester);
+  testWidgets('Open in terminal takes the shell to the worktree picked and '
+      'shows it, and is refused while a program holds the shell', (
+    tester,
+  ) async {
+    await pumpList(tester);
+    await pickRepo(tester, 'agent-x');
 
     shell.probe = 'sshbox\t42\t0\tclaude\t/home/me';
-    await tester.tap(find.byTooltip('Open in terminal'));
-    await _settle(tester);
+    await tap(tester, find.byTooltip('Open in terminal'));
     expect(find.text('claude is running — not moving the shell'), findsOne);
     expect(shell.sent, isEmpty);
+    expect(shown, 0);
     // The toast sits over the header until it goes.
     await tester.pump(const Duration(seconds: 6));
     await tester.pumpAndSettle();
 
     shell.probe = 'sshbox\t42\t1\tbash\t/home/me';
-    await tester.tap(find.byTooltip('Open in terminal'));
-    await _settle(tester);
+    await tap(tester, find.byTooltip('Open in terminal'));
     expect(shell.sent, ['cd $_agent\n']);
-    await tester.pump(const Duration(seconds: 6));
+    expect(shown, 1);
   });
 
   testWidgets('Open in terminal types nothing for a worktree whose name holds '
       'a control character', (tester) async {
-    await pumpPanel(tester);
-    await tester.tap(find.text('dev'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('x\u0015touch pwned #').last);
-    await _settle(tester);
+    await pumpList(tester);
+    await pickRepo(tester, 'touch pwned');
 
-    await tester.tap(find.byTooltip('Open in terminal'));
-    await _settle(tester);
+    await tap(tester, find.byTooltip('Open in terminal'));
     expect(find.text(LiveSession.controlRefusal), findsOneWidget);
     expect(shell.sent, isEmpty);
+    expect(shown, 0);
     await tester.pump(const Duration(seconds: 6));
   });
 

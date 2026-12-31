@@ -103,6 +103,7 @@ class GitMode extends StatefulWidget {
     this.canInit = true,
     this.edited = const {},
     this.onPickFolder,
+    this.onClose,
   });
 
   /// One or more. With one there is nothing to fold.
@@ -140,6 +141,10 @@ class GitMode extends StatefulWidget {
 
   /// Opens the terminal's own Git panel; null leaves the button out.
   final VoidCallback? onPanel;
+
+  /// Shuts the drawer the list is in; null leaves the button out. With one
+  /// project only, whose header it is in.
+  final VoidCallback? onClose;
 
   @override
   State<GitMode> createState() => _GitModeState();
@@ -418,6 +423,14 @@ class _GitModeState extends State<GitMode> {
                   ),
           ),
           ..._actions(section),
+          if (widget.onClose case final close?)
+            SidebarAction(
+              icon: Icons.close,
+              tooltip: 'Close',
+              logName: 'Close',
+              touch: widget.phone,
+              onPressed: close,
+            ),
         ],
       ),
     );
@@ -571,7 +584,8 @@ class _GitModeState extends State<GitMode> {
           action: 'Retry',
           alarm: true,
           onPressed: () => unawaited(git.refresh(fetch: true)),
-          more: back,
+          // With no repository to show, another folder is a way out too.
+          more: [if (git.repo == null) ...pick, ...back],
         ),
       ];
     }
