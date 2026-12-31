@@ -3289,9 +3289,9 @@ void main() {
       await phone(tester);
       await tap(tester, button);
       await tap(tester, pageTab('Files'));
-      tester
-          .widget<FilesMode>(onPage(find.byType(FilesMode)))
-          .onOpenTerminal!('/srv/api');
+      tester.widget<FilesMode>(onPage(find.byType(FilesMode))).onOpenTerminal!(
+        '/srv/api',
+      );
       await _settle(tester);
       await tester.pump(const Duration(seconds: 6));
       expect(page, findsNothing);
