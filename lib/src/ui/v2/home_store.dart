@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../agent/agent_cli.dart';
 import '../../agent/agent_ensure.dart';
+import '../../agent/agent_idle.dart';
 import '../../agent/agent_install.dart';
 import '../../agent/agent_search.dart' show AgentSearchOpen;
 import '../../agent/agent_wake_hooks.dart';
@@ -1000,6 +1001,23 @@ class HomeStore extends ChangeNotifier {
   HomeAgentStatus statusOf(AgentTab tab) {
     final ws = workspace?.id;
     return _statusOf(ws == null ? null : _here?.model.infoOf(ws, tab.id));
+  }
+
+  /// [statusOf] in words, or the wait for the plan's usage limit where an
+  /// agent that would else read as done or asleep waits for it.
+  String statusWords(AgentTab tab) {
+    final ws = workspace?.id;
+    final status = statusOf(tab);
+    final quiet = switch (status) {
+      HomeAgentStatus.done ||
+      HomeAgentStatus.running ||
+      HomeAgentStatus.sleeping => true,
+      _ => false,
+    };
+    final wait = ws == null || !quiet
+        ? null
+        : agentLimitNote(_here?.model.infoOf(ws, tab.id));
+    return wait ?? status.label;
   }
 
   /// What an agent's tab shows of the agent [tabId] in [workspaceId] of

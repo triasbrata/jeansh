@@ -44,6 +44,9 @@ class FakeAgentHost {
   /// `import list --peer` proves the agent talked with (null: every one of
   /// that name); and what each folder really is.
   List<String> features = ['bring'];
+
+  /// What `limit` says, for a helper with `limit` among its [features].
+  bool limitOn = true;
   List<String>? provenPeers;
   Map<String, String> realPaths = {};
 
@@ -428,6 +431,11 @@ class FakeAgentHost {
         idleSet[key] = idleOne.group(3)!;
       }
       return jsonEncode({'ok': true});
+    }
+    final limit = RegExp(r" limit( --default (on|off))?$").firstMatch(command);
+    if (limit != null) {
+      if (limit[2] != null) limitOn = limit[2] == 'on';
+      return jsonEncode({'on': limitOn});
     }
     if (command.endsWith(' idle')) {
       return jsonEncode({

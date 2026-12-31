@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/chat/claude_chat.dart' show chatNow;
 import 'package:sshbox/src/agent/agent_cli.dart';
 import 'package:sshbox/src/agent/agent_ensure.dart';
 import 'package:sshbox/src/agent/agent_focus.dart';
@@ -900,6 +901,38 @@ void main() {
     await _tap(tester, find.text('Set up'));
     expect(find.text('Name your workspace'), findsNothing);
     expect(_at('my box › shop'), findsOneWidget);
+    await rig.end(tester);
+  });
+
+  testWidgets('an agent waiting for the usage limit says so in its row', (
+    tester,
+  ) async {
+    chatNow = () => DateTime(2026, 6, 10, 20);
+    addTearDown(() => chatNow = DateTime.now);
+    final wait = {
+      'limit': 'waiting',
+      'limit_at': DateTime(2026, 6, 10, 23, 10).millisecondsSinceEpoch,
+    };
+    final rig = await _open(tester, prefs: _cached(), before: _shop);
+    rig.box.agent.holds.addAll({
+      'shop/api-idle': {'turn': false, ...wait},
+      'shop/api-asleep': {...wait},
+      // At work, and asking: said before any wait.
+      'shop/api-busy': {'turn': true, ...wait},
+      'shop/api-asks': {'turn': true, 'asking': 1, ...wait},
+      // Held, not waiting: the line in the agent says why.
+      'shop/api-old': {'limit': 'off'},
+    });
+    await _tap(tester, _in('Reconnect'));
+    for (final (agent, words) in const [
+      ('idle', 'Waiting for limit · 23:10'),
+      ('asleep', 'Waiting for limit · 23:10'),
+      ('busy', 'Working'),
+      ('asks', 'Needs you'),
+      ('old', 'Running'),
+    ]) {
+      expect(_under(agent, words), findsOneWidget, reason: agent);
+    }
     await rig.end(tester);
   });
 

@@ -892,6 +892,28 @@ void main() {
     await _end(tester);
   });
 
+  testWidgets('the agent lists say an agent waits for the usage limit', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    chatNow = () => DateTime(2026, 6, 10, 20);
+    addTearDown(() => chatNow = DateTime.now);
+    final h = _Harness();
+    h.host.holds['blur/media-ui'] = {
+      'limit': 'waiting',
+      'limit_at': DateTime(2026, 6, 10, 23, 10).millisecondsSinceEpoch,
+    };
+    await _pump(tester, h);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Waiting for limit · 23:10'), findsWidgets);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await _end(tester);
+  });
+
   testWidgets('a workspace is an accordion: its name toggles it once picked, '
       'the chevron always does, another one picks and opens, several stay '
       'open, and the state is kept per host', (tester) async {

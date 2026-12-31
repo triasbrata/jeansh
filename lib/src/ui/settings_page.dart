@@ -41,6 +41,7 @@ import 'composer_chips.dart'
 import 'key_bar.dart';
 import 'model_menu.dart';
 import 'settings_hooks.dart';
+import 'settings_limit.dart';
 import 'settings_index.dart';
 import 'settings_profiles.dart';
 import 'settings_rows.dart';
@@ -3732,6 +3733,7 @@ class _NewAgentsSection extends StatelessWidget {
               ),
             ),
           ),
+          const SettingAnchor(id: 'agents.limit', child: LimitPerHost()),
           const SettingAnchor(id: 'agents.notify', child: _NotifyNeedsYouRow()),
           const SettingAnchor(id: 'agents.hooks', child: HooksPerHost()),
         ],

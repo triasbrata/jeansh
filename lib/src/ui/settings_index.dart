@@ -504,6 +504,13 @@ final List<SettingEntry> settingsIndex = [
     keywords: ['sleep', 'idle', 'never', 'timeout', 'agent', 'wake'],
   ),
   const SettingEntry(
+    'agents.limit',
+    'Continue when the usage limit resets',
+    'agents',
+    help: 'on each host, agents go on by themselves after the plan\'s limit',
+    keywords: ['limit', 'usage', 'reset', 'continue', 'quota', 'agent'],
+  ),
+  const SettingEntry(
     'agents.notify',
     'Notify when an agent needs you',
     'agents',

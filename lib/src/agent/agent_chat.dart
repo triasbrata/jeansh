@@ -14,6 +14,7 @@ import 'agent_attach.dart';
 import 'agent_background.dart';
 import 'sub_message.dart';
 import 'agent_jobs.dart';
+import 'agent_limit.dart';
 import 'agent_peers.dart';
 import 'agent_schedules.dart';
 import 'agent_cli.dart';
@@ -450,6 +451,27 @@ class AgentChat extends ChangeNotifier {
       },
     });
   }
+
+  /// What the plan's usage limit has cut off, as the relay says it; null with
+  /// nothing, or under a relay from before it went on by itself.
+  AgentLimit? get limit => _limit;
+  AgentLimit? _limit;
+
+  /// Whether this relay knows the limit and takes `jeansh_limit`: one outlives
+  /// the helper on disk.
+  bool _limitRelay = false;
+
+  /// A message took the place of the line that was due: the next event is it.
+  bool _limitTaken = false;
+
+  /// The Stop that already held the line back, which the relay still says it
+  /// could not do while claude wakes.
+  String? _limitStopped;
+
+  /// `off`, `on` or `now` for this agent's going on after the limit. False
+  /// when it cannot be sent.
+  bool chooseLimit(String action) =>
+      _limitRelay && _write({'type': 'jeansh_limit', 'action': action});
 
   /// `sleeping` or `waking` while the relay says so, else null.
   String? get sleep => _sleep;
@@ -1776,8 +1798,25 @@ class AgentChat extends ChangeNotifier {
   void _relay(String kind, Map<String, dynamic> ev) {
     // Only the kind: what a device said is never logged.
     appLog.add('agent chat $tab: relay $kind');
+    final limitTaken = _limitTaken;
+    _limitTaken = false;
     switch (kind) {
+      case 'limit':
+        if (!_limitRelay) break;
+        final was = _limit;
+        _limit = AgentLimit.parse(ev);
+        if (_limit != null) break;
+        final due = was?.at;
+        if (ev['why'] == 'stopped') _limitStopped = _stopAsk;
+        // By the host's clock, which both are.
+        if (ev['why'] == 'answered' &&
+            due != null &&
+            !(parseStamp(ev['ts']) ?? chatNow()).isBefore(due)) {
+          _limitTaken = true;
+        }
       case 'attached':
+        _limitRelay = ev['limit'] == true;
+        _limit = null;
         _link = AgentLink.live;
         _replaying = true;
         _quiet = true;
@@ -1831,6 +1870,11 @@ class AgentChat extends ChangeNotifier {
           fromRelay: true,
         );
         _working = true;
+        if (limitTaken && ev['by'] != 'jeansh') {
+          _entries.add(
+            ChatNotice('Your message was sent instead of continuing by itself'),
+          );
+        }
       case 'peers':
         _peers = AgentPeer.parseList(ev['peers']);
       case 'schedules':
@@ -1888,6 +1932,7 @@ class AgentChat extends ChangeNotifier {
         _entries.add(ChatNotice(_interrupted));
       case 'interrupt_failed':
         _stopAsk = null;
+        if (_limitStopped != null && ev['request_id'] == _limitStopped) break;
         _entries.add(_relayRow(kind, ev)!);
       case 'interrupt_idle':
         _endTurn();
@@ -2559,6 +2604,8 @@ class AgentChat extends ChangeNotifier {
     _quietFrom = 0;
     _tail = _gapped = _paged = _working = _notSignedIn = false;
     _sleep = _restartWaiting = _lastSent = null;
+    _limit = _limitStopped = null;
+    _limitRelay = _limitTaken = false;
     _historyDone = true;
     _historyEntries = null;
     _historyPage = null;

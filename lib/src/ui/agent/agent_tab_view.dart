@@ -58,6 +58,7 @@ import 'permission_card.dart';
 import 'restore_card.dart';
 import 'sign_in_flow.dart';
 import 'attachment_preview.dart';
+import 'limit_line.dart';
 import 'message_attach.dart';
 import '../toast.dart';
 import '../tui.dart';
@@ -2915,6 +2916,14 @@ class _AgentTabViewState extends State<AgentTabView>
                 truncated: _projectFiles?.truncated ?? false,
                 loading: _filesLoading && _projectFiles == null,
                 failed: _projectFiles == null ? _filesError : null,
+              ),
+            ),
+          if (chat.limit case final limit?)
+            _column(
+              LimitLine(
+                limit: limit,
+                waking: chat.sleep == 'waking',
+                onChoose: chat.canChange ? chat.chooseLimit : null,
               ),
             ),
           _column(_composer(context, chat)),

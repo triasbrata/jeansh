@@ -22,6 +22,25 @@ import 'tui.dart';
 const _title = 'Hooks per host';
 const _lost = 'The connection was lost.';
 
+/// The hosts Agent mode is on for: the saved ones, and this computer once it
+/// was used there. No secret is read and no connection made.
+Future<List<HostProfile>> agentModeHosts() async {
+  // Only what a list needs, which the secret store has no part in.
+  final saved = await HostRepository(InMemorySecretStore()).load();
+  final hosts = {
+    for (final h in saved)
+      if (h.agentMode) h.id: h,
+  };
+  // This computer is saved nowhere: listed once Agent mode was on it.
+  if (await AgentWakeHooks.lastKnown(localHostId) != null) {
+    hosts[localHostId] = localAgentHost();
+  }
+  for (final h in AgentWakeHooks.linked) {
+    if (isLocalHostId(h.id)) hosts[h.id] = h;
+  }
+  return hosts.values.toList();
+}
+
 /// The part of Settings › Agents: the hosts themselves on a wide page, and on
 /// a narrow one a row that opens them as a page of their own.
 class HooksPerHost extends StatelessWidget {
@@ -126,30 +145,18 @@ class _HooksState extends State<_Hooks> {
 
   Future<void> _read() async {
     final reading = ++_reading;
-    // Only what the list needs, which the secret store has no part in.
-    final saved = await HostRepository(InMemorySecretStore()).load();
-    final hosts = {
-      for (final h in saved)
-        if (h.agentMode) h.id: h,
-    };
-    // This computer is saved nowhere: listed once Agent mode was on it.
-    if (await AgentWakeHooks.lastKnown(localHostId) != null) {
-      hosts[localHostId] = localAgentHost();
-    }
-    for (final h in AgentWakeHooks.linked) {
-      if (isLocalHostId(h.id)) hosts[h.id] = h;
-    }
+    final hosts = await agentModeHosts();
     final installed = {
-      for (final id in hosts.keys) id: await AgentWakeHooks.lastKnown(id),
+      for (final h in hosts) h.id: await AgentWakeHooks.lastKnown(h.id),
     };
     if (!mounted || reading != _reading) return;
     setState(() {
-      _hosts = hosts.values.toList();
+      _hosts = hosts;
       _installed
         ..clear()
         ..addAll(installed);
     });
-    for (final host in hosts.values) {
+    for (final host in hosts) {
       final cli = AgentWakeHooks.cliFor(host.id);
       if (cli == null) {
         // Asked again when it is back.
