@@ -262,6 +262,7 @@ class HomeMode extends StatelessWidget {
             : null;
       }
 
+      final focused = all.where((tab) => tab.active).firstOrNull?.id;
       final shellRows = [
         for (final (tab, session) in shells)
           if (mine.contains(tab))
@@ -276,6 +277,10 @@ class HomeMode extends StatelessWidget {
                 said: project == null ? null : said(tab),
                 colour: colourFor(id),
                 onClose: () => tabs.close(tab.id),
+                // Every pane drawn, not the focused one alone.
+                onScreen: () =>
+                    tab.active ||
+                    (focused != null && tabs.beside(tab.id, focused)),
               ),
             ),
       ];
@@ -1590,6 +1595,7 @@ class _ShellRow extends StatefulWidget {
     required this.tab,
     required this.shell,
     required this.onClose,
+    required this.onScreen,
     this.open,
     this.said,
     this.colour,
@@ -1597,6 +1603,9 @@ class _ShellRow extends StatefulWidget {
 
   /// The project's colour the icon wears.
   final Color? colour;
+
+  /// Whether the tab is on screen: see [ShellFolder.onScreen].
+  final bool Function() onScreen;
 
   final ShellTab tab;
   final LiveSession shell;
@@ -1642,6 +1651,7 @@ class _ShellRowState extends State<_ShellRow> {
     if (!widget.shell.isConnected) return row();
     return ShellFolder(
       shell: widget.shell,
+      onScreen: widget.onScreen,
       onFolder: (folder) => _folder = folderFromHome(folder, widget.shell.host),
       builder: (context, _) => row(),
     );

@@ -292,6 +292,8 @@ func main() {
 		switch c.Request.Subtype {
 		case "interrupt":
 			interrupt(c.RequestID, c.Request.SendNow, c.Request.MessageUUID)
+		case "cancel_async_message":
+			cancelQueued(c.RequestID, c.Request.MessageUUID)
 		case "set_permission_mode":
 			if c.Request.Mode == "bypassPermissions" && !launchedBypass {
 				emit(map[string]any{"type": "control_response", "response": map[string]any{
@@ -602,14 +604,14 @@ func main() {
 						emit(map[string]any{"type": "system", "subtype": "init", "session_id": initSID, "model": "fake", "permissionMode": mode,
 							"slash_commands": []string{"compact", "clear", "login", "model", "deploy-check", "release-notes"},
 							"skills":         []string{"deploy-check", "release-notes"},
-							"capabilities":   []string{"interrupt_send_now_v1"}})
+							"capabilities":   []string{"interrupt_send_now_v1", "msg_lifecycle_v1"}})
 						cmu.Unlock()
 					}
 					remember(text)
 					take := memory
 					// As Claude Code 2.1.357: a message with a uuid that arrives
 					// while a turn hangs waits, and is taken up once a Stop ends it.
-					if !queueBehind(m.UUID, func() { handle(text, take, askFor, result, runCmd) }) {
+					if !queueBehind(m.UUID, text, func() { handle(text, take, askFor, result, runCmd) }) {
 						go handle(text, take, askFor, result, runCmd)
 					}
 				}

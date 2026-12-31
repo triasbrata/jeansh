@@ -20,6 +20,7 @@ import '../../files/file_browser.dart';
 import '../../models/host_profile.dart';
 import '../../models/project_colour.dart';
 import '../../notifications/agent_notices.dart';
+import '../../poll_round.dart';
 import '../../screen_poll.dart';
 import '../../session/local_transport.dart' show isLocalHostId, localHostId;
 import '../../session/secret_ask.dart';
@@ -331,7 +332,9 @@ class _Memo {
 /// A host the sidebar is connected to.
 class _Live {
   _Live(this.host, this.link)
-    : model = AgentWorkspaces(AgentCli(link.run, device: link.device));
+    : model = AgentWorkspaces(
+        AgentCli(link.run, device: link.device, host: host.id),
+      );
 
   HostProfile host;
   final HomeLink link;
@@ -1006,6 +1009,7 @@ class HomeStore extends ChangeNotifier {
               folder,
               names: TerminalNames.of(live.host.id),
               open: live.link.open,
+              host: live.host.id,
             )
             ..onMoved = ((moved) => live.moved[ws.id] = moved)
             ..addListener(_tell);
@@ -1350,6 +1354,7 @@ class HomeStore extends ChangeNotifier {
       pollEvery,
       () => unawaited(refresh()),
       whileHidden: () => agentNotices.listening,
+      ahead: true,
     );
     return live;
   }
@@ -1380,6 +1385,14 @@ class HomeStore extends ChangeNotifier {
     if (_polling) return;
     _polling = true;
     try {
+      // In a round the agents are asked for at the tick itself, ahead of the
+      // views: a view's connection that stopped answering is then never waited
+      // for, so "needs you" is told as soon as ever. [load] takes the answer.
+      if (PollRound.current != null) {
+        for (final live in _live.values) {
+          if (live.link.isConnected()) live.model.cli.agents().ignore();
+        }
+      }
       for (final live in [..._live.values]) {
         if (!live.link.isConnected()) continue;
         await live.model.load();

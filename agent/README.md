@@ -374,6 +374,14 @@ says nothing, being from before Send now, which makes it a plain Stop) does the 
 for the turn's end and log `interrupted`. A relay that passes the two fields says
 `"send_now":true` in `attached`; an older one drops them, making a Send now a Stop.
 
+Take back. `{"subtype":"cancel_async_message","message_uuid":U}` asks Claude to drop a
+queued message. It is passed on as asked, and Claude's answer reaches every device and the
+log: `cancelled` true means the message was still queued and never runs (a
+`command_lifecycle` of `cancelled` comes first), so its row goes everywhere; false means
+Claude has it already. With claude not running the sender alone gets `rejected`. A relay
+that passes it says `"take_back":true` in `attached`, and Claude needs the capability
+`msg_lifecycle_v1`.
+
 Background work (#574). Claude prints `system` events for what it runs in the background
 (`task_started`, `task_progress`, `task_updated`, `task_notification`, and
 `background_tasks_changed` with the whole list of what still runs); a sub-agent's own

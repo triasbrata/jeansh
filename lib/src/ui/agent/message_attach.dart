@@ -152,6 +152,10 @@ mixin MessageAttach<T extends StatefulWidget> on State<T> {
     } finally {
       _syncing = false;
     }
+    // A picture still being read has nothing left to wait for.
+    for (final a in gone) {
+      a.drop();
+    }
     setState(() => attached.removeWhere(gone.contains));
     _listChanged();
   }
@@ -486,6 +490,8 @@ mixin MessageAttach<T extends StatefulWidget> on State<T> {
         transfers.cancel(transfer);
       }
     }
+    if (item.loading) attachGate.fail();
+    item.drop();
     setState(() => attached.remove(item));
     // Its name in the words goes first: what is told of the change reads them.
     if (item.isPicture) {
@@ -520,9 +526,15 @@ mixin MessageAttach<T extends StatefulWidget> on State<T> {
         name: a.isPicture ? 'image${a.number}' : a.name,
         subtitle:
             a.error ??
-            (a.isPicture
-                ? '${a.name} · ${humanSize(a.size)}'
-                : '${humanSize(a.size)} · ${fileTypeOf(a.name)}'),
+            (a.loading
+                ? 'Loading…'
+                : a.isPicture
+                ? [a.name, if (a.size case final s?) humanSize(s)].join(' · ')
+                : [
+                    if (a.size case final s?) humanSize(s),
+                    fileTypeOf(a.name),
+                  ].join(' · ')),
+        loading: a.loading,
         failed: a.error != null,
         thumb: a.image?.bytes,
         uploading: a.uploading,
@@ -537,7 +549,7 @@ mixin MessageAttach<T extends StatefulWidget> on State<T> {
 
   /// A chip's preview: the picture, the file's text, or what it is.
   void _preview(ComposerAttachment item) {
-    if (item.uploading || item.error != null) return;
+    if (item.uploading || item.loading || item.error != null) return;
     final image = item.image;
     unawaited(
       showAttachmentPreview(
