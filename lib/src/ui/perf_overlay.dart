@@ -3,15 +3,24 @@ import 'package:flutter/material.dart';
 import '../perf/perf.dart';
 import '../perf/perf_monitor.dart';
 import 'termul/tui_box.dart';
+import 'termul/tui_button.dart';
 import 'termul/tui_text.dart';
 
 /// [child] with the dev build's performance overlay in its top right corner,
-/// under the bar (#1306). It takes no click: what is under it does.
+/// under the bar (#1306). Its numbers take no click: what is under them does.
 class PerfLayer extends StatelessWidget {
-  const PerfLayer({super.key, required this.monitor, required this.child});
+  const PerfLayer({
+    super.key,
+    required this.monitor,
+    required this.child,
+    this.onSave,
+  });
 
   final PerfMonitor monitor;
   final Widget child;
+
+  /// "Save the last minute", in a build that can take a profile (#1307).
+  final VoidCallback? onSave;
 
   @override
   Widget build(BuildContext context) => Stack(
@@ -24,14 +33,34 @@ class PerfLayer extends StatelessWidget {
         // where the message box's Send and the terminal dock are.
         top: MediaQuery.paddingOf(context).top + 88,
         width: 250,
-        child: IgnorePointer(
-          child: ValueListenableBuilder(
-            valueListenable: perfOverlay,
-            builder: (context, shown, _) => shown
-                // Its own layer, so its numbers changing repaints it alone.
-                ? RepaintBoundary(child: PerfPanel(monitor: monitor))
-                : const SizedBox.shrink(),
-          ),
+        child: ValueListenableBuilder(
+          valueListenable: perfOverlay,
+          builder: (context, shown, _) => shown
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    IgnorePointer(
+                      // Its own layer, so its numbers changing repaints it
+                      // alone.
+                      child: RepaintBoundary(
+                        child: PerfPanel(monitor: monitor),
+                      ),
+                    ),
+                    if (onSave != null)
+                      Material(
+                        type: MaterialType.transparency,
+                        child: TuiButton(
+                          label: 'Save the last minute',
+                          logName: 'perf.save',
+                          size: TuiButtonSize.small,
+                          variant: TuiButtonVariant.secondary,
+                          onPressed: onSave,
+                        ),
+                      ),
+                  ],
+                )
+              : const SizedBox.shrink(),
         ),
       ),
     ],
