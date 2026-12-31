@@ -6,6 +6,7 @@ import 'dart:typed_data';
 
 import 'package:xterm2/xterm.dart';
 
+import '../agent/terminal_names.dart' show terminalProgramName;
 import '../telemetry/app_log.dart';
 import 'clipboard_terminal.dart';
 import 'pane_record.dart';
@@ -416,6 +417,8 @@ class TmuxSessionInfo {
     required this.attached,
     required this.created,
     required this.activity,
+    this.program,
+    this.folder,
   });
 
   /// What tmux calls it, which is what attaching asks for. The host's own
@@ -435,6 +438,17 @@ class TmuxSessionInfo {
   /// windows are not asked about: that would be a command per session, and
   /// this one comes free with the listing.
   final DateTime activity;
+
+  /// The program in front in its current window's active pane, and the folder
+  /// that is in, its home written `~`. Null where the host did not say.
+  final String? program;
+  final String? folder;
+
+  /// What runs there and where, as the sidebar says it (`claude · ~/dev/app`);
+  /// null where the host said neither.
+  String? get running => program == null && folder == null
+      ? null
+      : [?program, ?folder].join(' · ');
 
   bool get inUse => attached > 0;
 }
@@ -645,7 +659,13 @@ class TmuxSession {
   ///
   /// Fields apart by spaces, the name last: everything before it is a
   /// number, so a name full of spaces cannot pass for another field, and
-  /// [parseList] splits at the first four spaces only.
+  /// [parseList] splits at the first four spaces only. Between the numbers
+  /// and the name, each ended by `|`: the program in front in the session's
+  /// active pane, cut at its first character a program's name does not have,
+  /// and that pane's folder with `|` and line breaks taken out, so neither can
+  /// pass for what follows. One `list-sessions` for the whole list: in it a
+  /// `pane_` format reads the session's current window. A line before the
+  /// rows says the home, for [parseList] to write as `~`.
   ///
   /// `-u`, as the attach itself has, and not for looks: an exec channel
   /// seldom carries a UTF-8 locale, and a tmux client without one has what
@@ -659,9 +679,24 @@ class TmuxSession {
   /// activity time it was made with while its window's went up.
   static const list =
       "sh -c '$_findTmux"
+      r'printf "%s\n" "@home $HOME"; '
+      // A line break, made on the host: one in the command itself cannot be
+      // quoted for a csh login shell, which refuses the whole line.
+      r'n=$(printf "\n_"); n=${n%_}; '
       r'exec "$t" -u list-sessions -F '
       '"#{session_attached} #{session_windows} #{session_created} '
-      '#{window_activity} #{session_name}" 2>/dev/null\'';
+      '#{window_activity} '
+      r'#{s/[^a-zA-Z0-9._+-].*//:pane_current_command}|'
+      r'#{s/[|$n]/_/:pane_current_path}|'
+      '#{session_name}" 2>/dev/null\'';
+
+  /// What starts [list]'s line saying the home.
+  static const _home = '@home ';
+
+  /// Whether a line [list] printed is a row or a complaint, rather than the
+  /// home it says first.
+  static bool listSaid(String line) =>
+      line.trim().isNotEmpty && !line.startsWith(_home);
 
   /// [value] as one argument to `sh`: in single quotes, with any single quote
   /// of its own closed, escaped and opened again.
@@ -682,7 +717,12 @@ class TmuxSession {
   /// name can carry a row break.
   static List<TmuxSessionInfo> parseList(Iterable<String> lines) {
     final sessions = <TmuxSessionInfo>[];
+    var home = '';
     for (final line in lines) {
+      if (line.startsWith(_home)) {
+        home = line.substring(_home.length).trimRight();
+        continue;
+      }
       final fields = <String>[];
       var rest = line;
       while (fields.length < 4) {
@@ -696,7 +736,14 @@ class TmuxSession {
       final windows = int.tryParse(fields[1]);
       final created = int.tryParse(fields[2]);
       final activity = int.tryParse(fields[3]);
-      final name = rest;
+      var name = rest;
+      String? program;
+      String? folder;
+      if (rest.split('|') case [final said, final at, _, ...]) {
+        program = terminalProgramName(said);
+        folder = _fromHome(at, home);
+        name = rest.substring(said.length + at.length + 2);
+      }
       if (attached == null ||
           windows == null ||
           created == null ||
@@ -712,12 +759,27 @@ class TmuxSession {
           attached: attached,
           created: DateTime.fromMillisecondsSinceEpoch(created * 1000),
           activity: DateTime.fromMillisecondsSinceEpoch(activity * 1000),
+          program: program,
+          folder: folder,
         ),
       );
     }
     sessions.sort((a, b) => b.activity.compareTo(a.activity));
     return sessions;
   }
+
+  /// [path], the host's text, as it is shown: nothing that moves or hides the
+  /// letters beside it, and [home] written `~`. Null for none.
+  static String? _fromHome(String path, String home) {
+    final at = path.replaceAll(_unseen, '');
+    if (at.isEmpty) return null;
+    if (home.length < 2 || (at != home && !at.startsWith('$home/'))) return at;
+    return '~${at.substring(home.length)}';
+  }
+
+  static final _unseen = RegExp(
+    r'[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]',
+  );
 
   /// Finds tmux as [command] says, into `$t`, or says it is not installed and
   /// stops.
@@ -1361,14 +1423,36 @@ class TmuxSession {
   }
 
   /// Ends the tmux session and everything running in it — closing the tab,
-  /// as opposed to losing the connection.
-  Future<void> kill() async {
+  /// as opposed to losing the connection. With [onlyAlone], only where no
+  /// other client is attached: asked by the server in the same command, so a
+  /// device attaching meanwhile cannot fall between.
+  Future<void> kill({bool onlyAlone = false}) async {
     if (!_attached.isCompleted || _disposed) return;
     try {
-      await _client.command('kill-session').timeout(const Duration(seconds: 2));
+      await _client
+          .command(
+            onlyAlone
+                ? 'if-shell -F "#{==:#{session_attached},1}" kill-session'
+                : 'kill-session',
+          )
+          .timeout(const Duration(seconds: 2));
     } catch (_) {
       // Gone already, or the connection is: either way there is nothing
       // left to wait for.
+    }
+  }
+
+  /// Whether another client is attached to the session besides this one.
+  /// False where tmux does not say.
+  Future<bool> othersAttached() async {
+    if (!_attached.isCompleted || _disposed) return false;
+    try {
+      final lines = await _client
+          .command("display-message -p '#{session_attached}'")
+          .timeout(const Duration(seconds: 2));
+      return (int.tryParse(lines.join().trim()) ?? 1) > 1;
+    } catch (_) {
+      return false;
     }
   }
 
