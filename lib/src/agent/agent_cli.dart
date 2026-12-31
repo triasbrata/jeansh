@@ -543,9 +543,7 @@ class AgentCli {
           for (final e in real.entries)
             if (e.value case final String path) '${e.key}': path,
       },
-      peer: {
-        if (v['peer'] case final List ids) ...ids.whereType<String>(),
-      },
+      peer: {if (v['peer'] case final List ids) ...ids.whereType<String>()},
       peerCopies: v['peerCopies'] == true,
     );
   }
