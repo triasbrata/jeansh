@@ -174,6 +174,33 @@ void main() {
     }
   });
 
+  testWidgets('who comes later in a round does not wait for one found quiet', (
+    tester,
+  ) async {
+    final a = <String>[], b = <String>[], c = <String>[];
+    final ends = [
+      poll(a),
+      poll(b),
+      // Asks further on in its tick, as after a read of its own.
+      PollRound.every(every, (_) async {
+        await Future<void>.delayed(const Duration(seconds: 2));
+        c.add(await PollRound.shared('h', 'list', ask, over: c));
+      }),
+    ];
+    await tester.pump(every);
+    await tester.pump(const Duration(seconds: 1));
+    expect(asked, hasLength(2));
+    await tester.pump(const Duration(seconds: 1));
+    expect(asked, hasLength(3));
+    for (final end in ends) {
+      end();
+    }
+    for (final one in asked) {
+      one.complete('late');
+    }
+    await tester.pump();
+  });
+
   testWidgets('the same connection asked twice in a round asks once, however '
       'long it takes', (tester) async {
     final got = <String>[];

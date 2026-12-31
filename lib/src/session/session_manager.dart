@@ -1524,12 +1524,7 @@ class LiveSession extends ChangeNotifier {
     _folderPoll = null;
     if (!isLocalHostId(host.id) || !ownTmux || _tmux == null) return;
     unawaited(_readFolder());
-    _folderPoll = PollRound.every(
-      folderEvery,
-      (_) => unawaited(_readFolder()),
-      // Nothing drawn waits for it: it asks after what is on screen.
-      onScreen: () => false,
-    );
+    _folderPoll = PollRound.every(folderEvery, (_) => unawaited(_readFolder()));
   }
 
   Future<void> _readFolder() async {

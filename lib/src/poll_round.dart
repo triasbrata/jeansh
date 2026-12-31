@@ -19,8 +19,8 @@ class PollRound {
   /// caller waits, so there is time left to ask over its own.
   static const _patience = Duration(seconds: 1);
 
-  /// The connections that did not answer for another in time. None of them
-  /// asks for the others until it answers again.
+  /// The connections that did not answer for another in time. None of them is
+  /// waited for until it answers again.
   static final _quiet = Expando<bool>();
 
   /// The round of the tick that is asking; null elsewhere, and once the next
@@ -53,8 +53,8 @@ class PollRound {
   /// [ask]'s answer to [what] of [host], asked [over] one connection. In a
   /// round, the one another poll of it got or is getting. Outside one it is
   /// asked anew, and the answer is what the round's later polls get too.
-  /// A connection that did not answer asks for itself alone until it does.
-  /// A null [host] is shared with none.
+  /// A connection that did not answer is not waited for until it does: whoever
+  /// comes after it asks for itself. A null [host] is shared with none.
   static Future<T> shared<T>(
     String? host,
     String what,
@@ -65,20 +65,16 @@ class PollRound {
     final key = (host, what);
     Future<T> own() {
       final answer = ask();
-      // Any answer, however late, and it may ask for the others again.
+      // Any answer, however late, and it is waited for again.
       answer.then((_) => _quiet[over] = null).ignore();
       return answer;
-    }
-
-    void offer(PollRound round, Future<T> answer) {
-      if (_quiet[over] != true) round._answers[key] = _Answer(answer, over);
     }
 
     final round = current;
     if (round == null) {
       final answer = own();
       for (final beat in _beats.values) {
-        if (beat.now case final now?) offer(now, answer);
+        beat.now?._answers[key] = _Answer(answer, over);
       }
       return answer;
     }
@@ -90,7 +86,7 @@ class PollRound {
       if (_quiet[had.over] != true) return _join(answer, had.over, own);
     }
     final answer = own();
-    offer(round, answer);
+    round._answers[key] = _Answer(answer, over);
     return answer;
   }
 

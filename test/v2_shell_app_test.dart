@@ -24,6 +24,7 @@ import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/files/transfers.dart';
+import 'package:sshbox/src/poll_round.dart';
 import 'package:sshbox/src/screen_poll.dart';
 import 'package:sshbox/src/git/git_diff.dart';
 import 'package:sshbox/src/models/host_profile.dart';
@@ -5010,37 +5011,61 @@ void main() {
       expect(find.textContaining('Terminal 7'), findsWidgets);
     }, variant: mac);
 
-    testWidgets('an agent view whose connection hangs: needs you is told as '
-        'soon as before', (tester) async {
-      final shell = _HangShell();
-      await _startAgents(tester, as: shell);
-      await _openRow(tester, 'one');
-      await tester.pump(const Duration(seconds: 6));
-      await _settle(tester);
-      final home = store(tester);
-      final one = home.projects.single.tabs.first;
-      for (var turn = 0; turn < 2; turn++) {
-        shell.host.states['shop/one'] = 'running';
-        shell.host.holds['shop/one'] = {'asking': 0, 'turn': true};
-        await tester.pump(const Duration(seconds: 10));
-        expect(home.statusOf(one), isNot(HomeAgentStatus.needsYou));
-        // Right after a tick, the longest there is to wait: the hang starts
-        // and the agent asks at once.
-        final before = shell.lists;
-        while (shell.lists == before) {
+    // [older] is a view whose poll was there before the sidebar's, as an agent
+    // tab brought back after a restart may be.
+    for (final older in [false, true]) {
+      testWidgets('an agent view whose connection hangs, '
+          '${older ? 'polling before the sidebar' : 'opened from it'}: needs '
+          'you is told as soon as before', (tester) async {
+        final shell = _HangShell();
+        var hung = false;
+        final view = Object();
+        final end = older
+            ? PollRound.every(const Duration(seconds: 5), (_) {
+                if (!hung) return;
+                unawaited(
+                  PollRound.shared(
+                    theirs.id,
+                    AgentCommands.list(null),
+                    () => Completer<String>().future,
+                    over: view,
+                  ),
+                );
+              })
+            : null;
+        await _startAgents(tester, as: shell);
+        await _openRow(tester, 'one');
+        await tester.pump(const Duration(seconds: 6));
+        await _settle(tester);
+        final home = store(tester);
+        final one = home.projects.single.tabs.first;
+        for (var turn = 0; turn < 2; turn++) {
+          shell.host.states['shop/one'] = 'running';
+          shell.host.holds['shop/one'] = {'asking': 0, 'turn': true};
+          await tester.pump(const Duration(seconds: 10));
+          expect(home.statusOf(one), isNot(HomeAgentStatus.needsYou));
+          // Right after a tick, the longest there is to wait: the hang starts
+          // and the agent asks at once.
+          final before = shell.lists;
+          while (shell.lists == before) {
+            await tester.pump(const Duration(milliseconds: 100));
+          }
           await tester.pump(const Duration(milliseconds: 100));
+          older ? hung = true : shell.hung = true;
+          shell.host.holds['shop/one'] = {'asking': 1, 'turn': true};
+          var waited = 0;
+          while (home.statusOf(one) != HomeAgentStatus.needsYou &&
+              waited < 300) {
+            await tester.pump(const Duration(milliseconds: 100));
+            waited++;
+          }
+          expect(waited, lessThanOrEqualTo(50), reason: 'turn $turn');
         }
-        await tester.pump(const Duration(milliseconds: 100));
-        shell.hung = true;
-        shell.host.holds['shop/one'] = {'asking': 1, 'turn': true};
-        var waited = 0;
-        while (home.statusOf(one) != HomeAgentStatus.needsYou && waited < 300) {
-          await tester.pump(const Duration(milliseconds: 100));
-          waited++;
-        }
-        expect(waited, lessThanOrEqualTo(50), reason: 'turn $turn');
-      }
-    }, variant: mac);
+        end?.call();
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 5));
+      }, variant: mac);
+    }
 
     testWidgets('a hidden window asks for the screen alone no more, and once '
         'when it is back', (tester) async {
