@@ -2021,9 +2021,13 @@ func acpDefaultArgs() []string {
 
 func agyCandidates(h string) []string {
 	if runtime.GOOS == "windows" {
+		localApp := os.Getenv("LOCALAPPDATA")
+		if localApp == "" {
+			localApp = filepath.Join(h, "AppData", "Local")
+		}
 		out := []string{
 			filepath.Join(h, ".local", "bin", "agy.exe"),
-			filepath.Join(h, "AppData", "Local", "Programs", "agy", "agy.exe"),
+			filepath.Join(localApp, "Programs", "agy", "agy.exe"),
 		}
 		if a := os.Getenv("APPDATA"); a != "" {
 			out = append(out, filepath.Join(a, "npm", "agy.cmd"))

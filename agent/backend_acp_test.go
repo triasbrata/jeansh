@@ -988,7 +988,7 @@ func TestAgyAuditRegressions(t *testing.T) {
 
 	t.Run("findAgySource_env_and_fixed_path", func(t *testing.T) {
 		tmp := t.TempDir()
-		bin := filepath.Join(tmp, "my-agy")
+		bin := filepath.Join(tmp, "my-agy"+exeExt)
 		if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -996,6 +996,22 @@ func TestAgyAuditRegressions(t *testing.T) {
 		got, src, err := findAgySource()
 		if err != nil || got != bin || src != "env" {
 			t.Fatalf("findAgySource(env) = (%q, %q, %v); want (%q, env, nil)", got, src, err, bin)
+		}
+
+		// Verify fixed-path candidate includes ~/.local/bin/agy (or agy.exe on Windows)
+		// and passes platform isExec.
+		fixed := filepath.Join(tmp, ".local", "bin", "agy"+exeExt)
+		if err := os.MkdirAll(filepath.Dir(fixed), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(fixed, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(agyCandidates(tmp), fixed) {
+			t.Errorf("agyCandidates(%q) = %v; want %q included", tmp, agyCandidates(tmp), fixed)
+		}
+		if !isExec(fixed) {
+			t.Errorf("isExec(%q) = false; want true", fixed)
 		}
 	})
 }
