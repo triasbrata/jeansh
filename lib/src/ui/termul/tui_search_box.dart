@@ -1,7 +1,7 @@
 // Not from upstream: termul's TuiInput is a prompt. This is the v2 design's
 // search box with its switch ("Spaces · Flow SB", the Files toolbar): a glass,
 // the words, a ✕ once there are some, and at its end a choice of what is
-// searched.
+// searched. [TuiSearchBox.large] is the ⌘K palette's.
 
 import 'package:flutter/material.dart';
 
@@ -22,17 +22,27 @@ class TuiSearchBox extends StatelessWidget {
     required this.controller,
     required this.focusNode,
     required this.hint,
+    this.large = false,
+    this.autofocus = false,
     this.fieldKey,
     this.onChanged,
     this.onSubmitted,
     this.onClear,
     this.trailing,
     this.touch = false,
+    this.autocorrect = true,
   });
 
   final TextEditingController controller;
   final FocusNode focusNode;
   final String hint;
+
+  /// Words a size up, the hint the same size, in a box as tall as [touch]'s:
+  /// where the box is what a window is for.
+  final bool large;
+
+  /// Takes the keyboard when first shown.
+  final bool autofocus;
 
   /// A new one starts the field over, as where the switch changes what the
   /// words are for.
@@ -50,6 +60,9 @@ class TuiSearchBox extends StatelessWidget {
   /// Tall enough for a finger, as on a phone.
   final bool touch;
 
+  /// False where the words are names, which a keyboard must leave as typed.
+  final bool autocorrect;
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([controller, focusNode]),
@@ -57,12 +70,12 @@ class TuiSearchBox extends StatelessWidget {
       final p = TermulThemeData.of(context).palette;
       final focused = focusNode.hasFocus;
       final words = Theme.of(context).textTheme.bodyMedium!
-          .copyWith(fontSize: 13, height: 1.35, color: p.text);
+          .copyWith(fontSize: large ? 15 : 13, height: 1.35, color: p.text);
       return Container(
         constraints: BoxConstraints(
-          minHeight: touch ? _touchSide : TermulInputs.height,
+          minHeight: touch || large ? _touchSide : TermulInputs.height,
         ),
-        padding: const EdgeInsets.only(left: 10, right: 4),
+        padding: EdgeInsets.only(left: large ? 12 : 10, right: 4),
         decoration: BoxDecoration(
           color: p.bg,
           borderRadius: TermulInputs.radius,
@@ -70,13 +83,19 @@ class TuiSearchBox extends StatelessWidget {
         ),
         child: Row(
           children: [
-            Icon(Icons.search, size: 15, color: focused ? p.accent : p.dim),
-            const SizedBox(width: 7),
+            Icon(
+              Icons.search,
+              size: large ? 18 : 15,
+              color: focused ? p.accent : p.dim,
+            ),
+            SizedBox(width: large ? 10 : 7),
             Expanded(
               child: TextField(
                 key: fieldKey,
+                autofocus: autofocus,
                 controller: controller,
                 focusNode: focusNode,
+                autocorrect: autocorrect,
                 style: words,
                 cursorColor: p.accent,
                 onChanged: onChanged,
@@ -91,7 +110,10 @@ class TuiSearchBox extends StatelessWidget {
                   hintText: hint,
                   hintMaxLines: 1,
                   // A size under the typed text, to fit beside the switch.
-                  hintStyle: words.copyWith(fontSize: 12, color: p.dim),
+                  hintStyle: words.copyWith(
+                    fontSize: large ? null : 12,
+                    color: p.dim,
+                  ),
                 ),
               ),
             ),

@@ -186,15 +186,87 @@ void main() {
       );
     });
 
-    testWidgets('the command palette, $theme: dims with the scrim', (
-      tester,
-    ) async {
+    testWidgets('the command palette, $theme: the shared corners, search box, '
+        'key cap and headings on the scrim (#1365)', (tester) async {
       final page = await _page(tester, palette);
-      showPalette(page, groups: (_) => const []);
+      var went = 0;
+      showPalette(
+        page,
+        groups: (_) => [
+          (
+            title: 'Commands',
+            entries: [
+              (
+                label: 'Settings',
+                detail: '',
+                icon: Icons.settings,
+                run: () => went++,
+              ),
+            ],
+          ),
+        ],
+      );
       await tester.pumpAndSettle();
       expect(
         tester.widget<ModalBarrier>(find.byType(ModalBarrier).last).color,
         TermulCards.scrim(palette),
+      );
+      final shape =
+          tester.widget<Dialog>(find.byKey(paletteKey)).shape!
+              as RoundedRectangleBorder;
+      expect(shape.borderRadius, TermulCards.dialogRadius);
+
+      // The large search box, which has the keyboard.
+      final box = tester.widget<TuiSearchBox>(find.byType(TuiSearchBox));
+      expect(box.large, isTrue);
+      final field = tester.widget<TextField>(find.byType(TextField));
+      expect(field.style!.fontSize, 15);
+      expect(field.decoration!.hintStyle!.fontSize, 15);
+      expect(field.autocorrect, isFalse);
+      expect(box.focusNode.hasFocus, isTrue);
+
+      expect(
+        find.descendant(of: _label('Close'), matching: find.byType(TuiKeyHint)),
+        findsOneWidget,
+      );
+      final heading = tester.widget<TuiSectionLabel>(
+        find.byType(TuiSectionLabel),
+      );
+      expect((heading.title, heading.caps), ('Commands', true));
+
+      // Enter in the box goes where the lit line says.
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(went, 1);
+      expect(find.byKey(paletteKey), findsNothing);
+    });
+
+    testWidgets('a search box that is not large, $theme: 13 px words and a '
+        '12 px hint, and no keyboard of its own (#1365)', (tester) async {
+      final controller = TextEditingController();
+      final focus = FocusNode();
+      addTearDown(controller.dispose);
+      addTearDown(focus.dispose);
+      await _page(
+        tester,
+        palette,
+        home: Scaffold(
+          body: TuiSearchBox(
+            controller: controller,
+            focusNode: focus,
+            hint: 'Search files',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final field = tester.widget<TextField>(find.byType(TextField));
+      expect(field.style!.fontSize, 13);
+      expect(field.decoration!.hintStyle!.fontSize, 12);
+      expect(field.autocorrect, isTrue);
+      expect(focus.hasFocus, isFalse);
+      expect(
+        tester.getSize(find.byType(TuiSearchBox)).height,
+        TermulInputs.height,
       );
     });
 
