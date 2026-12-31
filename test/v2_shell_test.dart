@@ -280,6 +280,7 @@ Future<_Rig> _open(
   bool toasts = false,
   ThemeData? theme,
   bool atHome = false,
+  Completer<void>? hold,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -312,6 +313,7 @@ Future<_Rig> _open(
   for (final host in hosts) {
     await rig.repository.upsert(host);
   }
+  rig.repository.hold = hold;
   await tester.pumpWidget(
     MaterialApp(
       theme: theme,
@@ -1505,19 +1507,25 @@ void main() {
 
   testWidgets('a list of databases read after the slide still opens its menu '
       'under the field', (tester) async {
-    final rig = await _open(tester, prefs: {V2Shell.collapsedKey: true});
-    await saveDatabases(const [
-      DbConnection(
-        id: 'orders',
-        kind: DbKind.redis,
-        hostId: 'mine',
-        port: 6379,
-        name: 'orders',
-      ),
-    ]);
+    // The first read of the list, held from before the sidebar asks for it.
+    final read = Completer<void>();
+    final rig = await _open(
+      tester,
+      hold: read,
+      prefs: {
+        V2Shell.collapsedKey: true,
+        'sshbox.databases.v1': jsonEncode([
+          const DbConnection(
+            id: 'orders',
+            kind: DbKind.redis,
+            hostId: 'mine',
+            port: 6379,
+            name: 'orders',
+          ).toJson(),
+        ]),
+      },
+    );
     final row = find.widgetWithText(TuiMenuRow, 'orders · redis');
-    // Held from before the sidebar, whose Home is first to ask for the list.
-    final read = rig.repository.hold = Completer<void>();
     final mouse = await _mouse(tester);
     await mouse.moveTo(const Offset(2, 400));
     await _settle(tester);
