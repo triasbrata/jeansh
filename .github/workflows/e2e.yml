@@ -1660,7 +1660,7 @@ jobs:
   #   - closing and moving panes (#385), the cmd variants, with tmux from Homebrew.
   # `only: macos-desktop` runs all three; `only: macos-close` the close chain.
   desktop-macos-phases:
-    if: ${{ !inputs.only || inputs.only == 'all' || inputs.only == 'macos-desktop' || inputs.only == 'macos-close' }}
+    if: ${{ false }} # probe: spare the Mac runners
     runs-on: macos-latest
     timeout-minutes: 110
     continue-on-error: true

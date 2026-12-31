@@ -76,6 +76,7 @@ void main() {
           _note(rect);
           await _persisted(tester, rect);
         case 'restore':
+          fail('probe: a drive that fails on purpose (#1376)');
           expect(
             await _rect(),
             _read(),
