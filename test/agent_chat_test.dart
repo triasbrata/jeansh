@@ -1810,26 +1810,31 @@ void main() {
       chat.dispose();
     });
 
-    test('a second Continue is not sent while the first is on its way', () async {
-      final (chat, attach) = await open();
-      int sent() => [
-        for (final l in attach.written)
-          if (l['action'] == 'now') l,
-      ].length;
-      expect(chat.chooseLimit('now'), isTrue);
-      expect(chat.chooseLimit('now'), isTrue);
-      expect(sent(), 1);
-      // Once the relay has answered, either way, it can be asked again.
-      attach.relay('limit', {'state': 'held', 'why': 'tries'});
-      await attach.flush();
-      chat.chooseLimit('now');
-      expect(sent(), 2);
-      attach.relay('rejected', {'reason': 'there is nothing to continue now'});
-      await attach.flush();
-      chat.chooseLimit('now');
-      expect(sent(), 3);
-      chat.dispose();
-    });
+    test(
+      'a second Continue is not sent while the first is on its way',
+      () async {
+        final (chat, attach) = await open();
+        int sent() => [
+          for (final l in attach.written)
+            if (l['action'] == 'now') l,
+        ].length;
+        expect(chat.chooseLimit('now'), isTrue);
+        expect(chat.chooseLimit('now'), isTrue);
+        expect(sent(), 1);
+        // Once the relay has answered, either way, it can be asked again.
+        attach.relay('limit', {'state': 'held', 'why': 'tries'});
+        await attach.flush();
+        chat.chooseLimit('now');
+        expect(sent(), 2);
+        attach.relay('rejected', {
+          'reason': 'there is nothing to continue now',
+        });
+        await attach.flush();
+        chat.chooseLimit('now');
+        expect(sent(), 3);
+        chat.dispose();
+      },
+    );
 
     test('Continue pressed by hand is not said to be by itself', () async {
       final (chat, attach) = await open();
