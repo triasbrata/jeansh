@@ -1,12 +1,17 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/git/git_diff.dart';
+import 'package:sshbox/src/ui/file_editor_page.dart' show PictureView;
 import 'package:sshbox/src/ui/git_diff_page.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/shell_scope.dart';
+
+import 'support/picture_samples.dart';
 
 /// Old line 11 replaced by three, between a line kept above and one below.
 const _diff = '''
@@ -407,5 +412,160 @@ Binary files a/icon.png and b/icon.png differ''',
   testWidgets('no changes at all says so', (tester) async {
     await pump(tester, width: 1400, diff: '');
     expect(find.text('No changes'), findsOneWidget);
+  });
+
+  group('pictures', () {
+    final old = '1' * 40;
+    final now = '2' * 40;
+    final none = '0' * 40;
+    String binary(String path, String from, String to, {String head = ''}) =>
+        'diff --git a/$path b/$path\n${head}index $from..$to\n'
+        'Binary files a/$path and b/$path differ';
+
+    Future<List<String>> show(
+      WidgetTester tester,
+      String diff, {
+      double width = 1400,
+      Map<String, List<int>>? versions,
+      bool repo = true,
+    }) async {
+      final read = <String>[];
+      await tester.binding.setSurfaceSize(Size(width, 1000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: GitDiffPage(
+            diff: GitDiff(
+              key: 'repo:pic',
+              title: 'pic · diff',
+              subtitle: 'repo',
+              read: () async => diff,
+              picture: repo
+                  ? (id, path) async {
+                      read.add('$id $path');
+                      return Uint8List.fromList(
+                        (versions ?? {old: redPng, now: greenPng})[id]!,
+                      );
+                    }
+                  : null,
+            ),
+          ),
+        ),
+      );
+      // The sizes are read by the engine, outside the test's clock.
+      for (var i = 0; i < 20; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      return read;
+    }
+
+    final before = find.byKey(const ValueKey('picture-before'));
+    final after = find.byKey(const ValueKey('picture-after'));
+
+    testWidgets('a changed one shows before and after, each with its size, '
+        'and a press opens it', (tester) async {
+      final read = await show(tester, binary('art/logo.png', old, now));
+
+      expect(read, ['$old art/logo.png', '$now art/logo.png']);
+      expect(find.text('Binary file, not shown.'), findsNothing);
+      expect(find.text('60 × 40 pixels · ${redPng.length} B'), findsOneWidget);
+      expect(
+        find.text('80 × 48 pixels · ${greenPng.length} B'),
+        findsOneWidget,
+      );
+      expect(tester.getTopLeft(after).dy, tester.getTopLeft(before).dy);
+      expect(
+        tester.getTopLeft(after).dx,
+        greaterThan(tester.getTopRight(before).dx),
+      );
+
+      await tester.tap(after);
+      await tester.pumpAndSettle();
+      expect(find.byType(PictureView), findsOneWidget);
+      expect(find.text('logo.png · After'), findsOneWidget);
+    });
+
+    testWidgets('where it is narrow they are under each other', (tester) async {
+      await show(tester, binary('logo.png', old, now), width: 390);
+
+      expect(tester.getTopLeft(after).dx, tester.getTopLeft(before).dx);
+      expect(
+        tester.getTopLeft(after).dy,
+        greaterThan(tester.getBottomLeft(before).dy),
+      );
+    });
+
+    testWidgets('a new one shows only the after, a deleted one only the '
+        'before', (tester) async {
+      await show(
+        tester,
+        binary('logo.png', none, now, head: 'new file mode 100644\n'),
+      );
+      expect(before, findsNothing);
+      expect(after, findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox());
+      await show(
+        tester,
+        binary('logo.png', old, none, head: 'deleted file mode 100644\n'),
+      );
+      expect(before, findsOneWidget);
+      expect(after, findsNothing);
+    });
+
+    testWidgets('past the pixel cap, or no picture at all, is said and not '
+        'drawn', (tester) async {
+      /// 68 bytes of PNG that say they are 30000 × 30000.
+      final huge = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAdTAAAHUwCAYAAABmJ/i6AAAAC0lEQVR4nGNgQAUAABAA'
+        'ATm9j2UAAAAASUVORK5CYII=',
+      );
+      await show(
+        tester,
+        binary('logo.png', old, now),
+        versions: {old: huge, now: utf8.encode('not a picture')},
+      );
+
+      expect(find.byType(Image), findsNothing);
+      expect(find.text('This picture is too large to show.'), findsOneWidget);
+      expect(
+        find.text('Wren cannot show this kind of picture.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('an SVG shows the two above its lines', (tester) async {
+      const red =
+          '<svg xmlns="http://www.w3.org/2000/svg" width="10" '
+          'height="10"><rect width="10" height="10" fill="red"/></svg>';
+      final blue = red.replaceFirst('red', 'blue');
+      await show(
+        tester,
+        'diff --git a/a.svg b/a.svg\nindex $old..$now 100644\n'
+        '--- a/a.svg\n+++ b/a.svg\n@@ -1 +1 @@\n-$red\n+$blue',
+        versions: {old: utf8.encode(red), now: utf8.encode(blue)},
+      );
+
+      expect(before, findsOneWidget);
+      expect(after, findsOneWidget);
+      expect(find.textContaining('10 × 10 pixels'), findsNWidgets(2));
+      expect(_code(red), findsOneWidget);
+      expect(
+        tester.getTopLeft(_code(red)).dy,
+        greaterThan(tester.getBottomLeft(before).dy),
+      );
+    });
+
+    testWidgets('with no repository to ask it stays a binary file', (
+      tester,
+    ) async {
+      await show(tester, binary('logo.png', old, now), repo: false);
+
+      expect(find.text('Binary file, not shown.'), findsOneWidget);
+      expect(before, findsNothing);
+    });
   });
 }

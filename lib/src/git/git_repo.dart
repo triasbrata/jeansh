@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../files/file_browser.dart' show formatBytes, pictureByteLimit;
 import '../files/home_walk.dart';
 import '../telemetry/app_log.dart';
 
@@ -175,15 +177,25 @@ class GitRepo {
     bool remote = false,
     Duration? idle,
     List<(String, String)> refuse = const [],
-  }) async {
+    String? into,
+  }) {
     final git =
         '${remote ? _remoteEnv : ''}$ownGit '
         '${arguments.contains('diff') ? '$ownDiff ' : ''}'
         '--no-pager -C ${_quote(root)} '
-        '${arguments.map(_quote).join(' ')} 2>&1';
-    final command =
-        '${refuse.isEmpty ? git : '${[for (final (holds, why) in refuse) 'if $holds; then echo ${_quote(why)}; false; '].join('el')}else $git; fi'}; '
-        'printf "\\n$_status%s\\n" "\$?"';
+        '${arguments.map(_quote).join(' ')} '
+        '${into == null ? '2>&1' : '2>/dev/null | $into'}';
+    return _said(
+      refuse.isEmpty
+          ? git
+          : '${[for (final (holds, why) in refuse) 'if $holds; then echo ${_quote(why)}; false; '].join('el')}else $git; fi',
+      idle: idle,
+    );
+  }
+
+  /// Runs [script] on the host and reads it as [_git] does.
+  Future<String> _said(String script, {Duration? idle}) async {
+    final command = '$script; printf "\\n$_status%s\\n" "\$?"';
     var said = run(command);
     if (idle != null) said = said.timeout(idle);
     final List<String> lines;
@@ -819,6 +831,60 @@ fi
       );
     }
     return _git(['cat-file', 'blob', id]);
+  }
+
+  /// One version of a picture a diff names, as bytes: the blob [id] from its
+  /// `index` line where the repository has it, else the file at [path] as it
+  /// is now, which is what the new side of an unstaged or untracked change
+  /// is. That file is taken only while it still hashes to [id], so what is
+  /// shown is the version the diff speaks of. Past [pictureByteLimit] nothing
+  /// is sent. It comes as base64, git's output being read line by line.
+  Future<Uint8List> version(String id, String path) async {
+    if (!RegExp(r'^[0-9a-f]{4,64}$').hasMatch(id)) {
+      throw GitException('Not a git object id: $id');
+    }
+    int held(String said) {
+      final size = int.tryParse(said.trim());
+      if (size == null || size > pictureByteLimit) {
+        throw GitException(
+          size == null
+              ? 'Could not read this version.'
+              : '${formatBytes(size)} is too large to show here.',
+        );
+      }
+      return size;
+    }
+
+    String? stored;
+    try {
+      stored = await _git(['cat-file', '-s', id]);
+    } on GitException {
+      // Not an object here: the file as it stands in the checkout.
+    }
+    final int size;
+    final String encoded;
+    if (stored != null) {
+      size = held(stored);
+      encoded = await _git(['cat-file', 'blob', id], into: 'base64');
+    } else {
+      final file = _quote('$root/$path');
+      size = held(
+        await _said('[ -f $file ] && [ ! -L $file ] && wc -c < $file'),
+      );
+      if ((await _git(['hash-object', '--', path])).trim() != id) {
+        throw const GitException(
+          'The file has changed since this diff. Reload to see it.',
+        );
+      }
+      encoded = await _said('base64 < $file');
+    }
+    final bytes = base64.decode(encoded.replaceAll(RegExp(r'\s'), ''));
+    if (bytes.length != size) {
+      throw const GitException(
+        'The picture did not arrive whole. Reload to try again.',
+      );
+    }
+    return bytes;
   }
 
   Future<bool> _tracked(String path) async {

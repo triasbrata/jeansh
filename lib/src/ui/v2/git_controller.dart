@@ -713,6 +713,7 @@ class GitModeController extends ChangeNotifier {
     subtitle: 'since it parted from $branch',
     read: () => repo.compare(other.ref),
     blob: repo.blob,
+    picture: repo.version,
     folder: repo.root,
   );
 
@@ -725,6 +726,7 @@ class GitModeController extends ChangeNotifier {
         subtitle: '$path · ${RemotePath.basename(repo.root)}',
         read: () => repo.diff(path, staged: staged),
         blob: repo.blob,
+        picture: repo.version,
         folder: '${repo.root}/$path',
       );
 
@@ -752,6 +754,7 @@ class GitModeController extends ChangeNotifier {
       subtitle: '${commit.subject}$size',
       read: () => repo.show(commit.sha),
       blob: repo.blob,
+      picture: repo.version,
       folder: repo.root,
     );
   }

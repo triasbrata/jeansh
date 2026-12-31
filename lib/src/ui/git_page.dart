@@ -351,6 +351,7 @@ class _GitPageState extends State<GitPage> {
       subtitle: subtitle,
       read: read,
       blob: repo.blob,
+      picture: repo.version,
     ),
   );
 

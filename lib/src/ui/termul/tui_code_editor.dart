@@ -29,7 +29,7 @@ import 'tui_dialog.dart';
 import 'tui_select.dart';
 import 'tui_text.dart';
 
-/// Source, or Markdown edited as it reads.
+/// Source, or Markdown edited as it reads and an SVG as its picture.
 enum TuiCodeViewMode { source, richText }
 
 /// One display line in [TuiCodeEditor] source mode.
@@ -292,14 +292,17 @@ class TuiFindBar extends StatelessWidget {
   static const _radius = BorderRadius.all(Radius.circular(8));
 }
 
-/// Source or Rich text for a Markdown file; null [onChanged] disables it.
+/// Source or Rich text for a Markdown file, or Source or [richLabel] for
+/// another with two views; null [onChanged] disables it.
 class TuiCodeModeToggle extends StatelessWidget {
   const TuiCodeModeToggle({
     super.key,
     required this.mode,
     required this.onChanged,
+    this.richLabel = 'Rich text',
   });
 
+  final String richLabel;
   final TuiCodeViewMode mode;
   final ValueChanged<TuiCodeViewMode>? onChanged;
 
@@ -307,9 +310,9 @@ class TuiCodeModeToggle extends StatelessWidget {
   Widget build(BuildContext context) => TuiSelect<TuiCodeViewMode>(
     value: mode,
     onChanged: onChanged,
-    options: const [
+    options: [
       (TuiCodeViewMode.source, 'Source'),
-      (TuiCodeViewMode.richText, 'Rich text'),
+      (TuiCodeViewMode.richText, richLabel),
     ],
   );
 }
@@ -397,6 +400,7 @@ class TuiCodeEditor extends StatelessWidget {
     this.binary = false,
     this.errorMessage,
     this.mode = TuiCodeViewMode.source,
+    this.richLabel = 'Rich text',
     this.onModeChanged,
     this.showModeToggle = false,
     this.lines,
@@ -425,6 +429,7 @@ class TuiCodeEditor extends StatelessWidget {
   final String? errorMessage;
 
   final TuiCodeViewMode mode;
+  final String richLabel;
   final ValueChanged<TuiCodeViewMode>? onModeChanged;
   final bool showModeToggle;
 
@@ -505,6 +510,7 @@ class TuiCodeEditor extends StatelessWidget {
                   if (showModeToggle)
                     TuiCodeModeToggle(
                       mode: mode,
+                      richLabel: richLabel,
                       onChanged: loading || binary || errorMessage != null
                           ? null
                           : onModeChanged,

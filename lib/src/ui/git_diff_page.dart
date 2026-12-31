@@ -12,7 +12,14 @@ import '../git/git_diff.dart';
 import '../git/git_repo.dart' show GitException;
 import 'code_languages.dart';
 import 'file_editor_page.dart'
-    show copyAndSay, copyLimit, editorFontSizeKey, tooLargeToCopy;
+    show
+        copyAndSay,
+        copyLimit,
+        editorFontSizeKey,
+        isImageFile,
+        isSvgFile,
+        tooLargeToCopy;
+import 'git_pictures.dart';
 import 'settings_page.dart' show terminalSettings;
 import 'toast.dart';
 import 'tui.dart';
@@ -80,6 +87,11 @@ class _FileView {
   /// The lines made for the gaps, by old line number, made once so a line
   /// stays one object and keeps its colours and its find matches.
   final lines = <int, DiffLine>{};
+
+  /// The two versions of a changed picture, read once the card is first
+  /// built.
+  Future<PictureVersion>? before;
+  Future<PictureVersion>? after;
 }
 
 /// One gap between hunks: its old lines [start] to [end], [end] null while
@@ -98,6 +110,11 @@ class _PreambleItem extends _Item {
 
 class _FileItem extends _Item {
   const _FileItem(this.file);
+  final int file;
+}
+
+class _PictureItem extends _Item {
+  const _PictureItem(this.file);
   final int file;
 }
 
@@ -373,8 +390,17 @@ class _GitDiffPageState extends State<GitDiffPage> {
         items.add(_NoticeItem(file.raw, raw: true));
         continue;
       }
+      // A picture is shown as one, before and after. An SVG is text too, so
+      // its lines follow the two.
+      final pictured =
+          widget.diff.picture != null &&
+          (file.oldBlob != null || file.newBlob != null) &&
+          (isSvgFile(file.path) || (file.binary && isImageFile(file.path)));
+      if (pictured) items.add(_PictureItem(f));
       if (file.binary) {
-        items.add(const _NoticeItem('Binary file, not shown.'));
+        if (!pictured) {
+          items.add(const _NoticeItem('Binary file, not shown.'));
+        }
         continue;
       }
       if (file.hunks.isEmpty) {
@@ -399,6 +425,23 @@ class _GitDiffPageState extends State<GitDiffPage> {
       }
     }
     return items;
+  }
+
+  /// The card of the changed picture file [f] is, reading its versions from
+  /// git the first time.
+  Widget _pictures(int f) {
+    final file = _parsed!.files[f];
+    final view = _views[f];
+    final picture = widget.diff.picture!;
+    Future<PictureVersion>? version(String? id, String? path) =>
+        id == null || path == null || id.replaceAll('0', '').isEmpty
+        ? null
+        : readPictureVersion(() => picture(id, path), path);
+    return GitPictures(
+      name: file.path.split('/').last,
+      before: view.before ??= version(file.oldBlob, file.oldPath),
+      after: view.after ??= version(file.newBlob, file.newPath),
+    );
   }
 
   static String _nothingShown(DiffFile file) {
@@ -966,6 +1009,7 @@ class _GitDiffPageState extends State<GitDiffPage> {
       child: Text(text, style: look.code),
     ),
     _FileItem(:final file) => _fileHeader(context, file, look),
+    _PictureItem(:final file) => _pictures(file),
     _NoticeItem(:final text, :final raw) => Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       child: Text(

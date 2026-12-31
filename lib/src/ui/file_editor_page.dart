@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -22,6 +23,7 @@ import 'key_bar.dart';
 import 'mermaid_view.dart';
 import 'owned_routes.dart';
 import 'save_chord.dart';
+import 'svg_picture.dart';
 import 'markdown_rich_editor.dart';
 import 'settings_page.dart' show terminalSettings;
 import '../windows/windows.dart' show WindowKey;
@@ -123,31 +125,35 @@ class BackCloses extends StatelessWidget {
   }
 }
 
-/// The images Flutter decodes on its own.
-///
-/// Deliberately not the files drawer's image icon list, which also marks svg
-/// and ico: dart:ui draws neither without a package, and heic and tiff go the
-/// same way. Those stay editor files and say "This looks like a binary file",
-/// which already offers Download — better than a viewer that can only fail.
+/// The pictures that open as pictures. The first line Flutter decodes on its
+/// own everywhere; the second is left to the system (ImageIO on a Mac, and
+/// Android's decoder), and where it cannot, the tab says so.
 final _imageNames = RegExp(
-  r'\.(png|jpe?g|gif|webp|bmp|wbmp)$',
+  r'\.(png|jpe?g|gif|webp|bmp|wbmp|ico'
+  r'|heic|heif|tiff?|avif)$',
+  caseSensitive: false,
+);
+
+/// The types of [_imageNames] a system may have no decoder for.
+final _systemImageNames = RegExp(
+  r'\.(ico|heic|heif|tiff?|avif)$',
   caseSensitive: false,
 );
 
 bool isImageFile(String path) => _imageNames.hasMatch(path);
 
+final _svgNames = RegExp(r'\.svg$', caseSensitive: false);
+
+/// A picture that is text too, so it opens in the editor with a switch
+/// between the two: see [SvgImage].
+bool isSvgFile(String path) => _svgNames.hasMatch(path);
+
+/// What is said of a picture no decoder here can draw.
+const cannotShowPicture = 'Wren cannot show this kind of picture.';
+
 final _htmlNames = RegExp(r'\.html?$', caseSensitive: false);
 
 bool isHtmlFile(String path) => _htmlNames.hasMatch(path);
-
-/// The most of any one picture the app will bring down and decode, whether it
-/// is a tab of its own or one image in a Markdown preview.
-///
-/// ponytail: 20 MB. Every screenshot and camera photo is a small fraction of
-/// that, and the file is only half the cost — to draw it, Flutter decodes it
-/// to width × height × 4 bytes of pixels, which no cap on the file can bound
-/// tightly. Raise it when somebody has a real image bigger than this.
-const _imageLimit = 20 * 1024 * 1024;
 
 /// ponytail: 256 KB. The clipboard crosses to Android over the same ~1 MB
 /// Binder transaction as everything else, as UTF-16, so the whole of a 1 MiB
@@ -582,9 +588,28 @@ class _TextFileTabState extends State<_TextFileTab> {
     caseSensitive: false,
   ).hasMatch(widget.path);
 
-  /// Whether the file is edited as it reads rather than as written. A
-  /// Markdown file opens that way, unless it was opened at a line.
-  late bool _rich = _markdown && widget.line == null;
+  late final _svg = isSvgFile(widget.path);
+
+  /// Whether the file has a second view beside its source.
+  bool get _twoViews => _markdown || _svg;
+
+  /// Whether the file shows as it reads rather than as written: Markdown as
+  /// rich text, edited there, and an SVG as its picture. Either opens that
+  /// way, unless it was opened at a line.
+  late bool _rich = _twoViews && widget.line == null;
+
+  /// The picture of the SVG text, made again only when the text changes.
+  String? _drawnText;
+  SvgImage? _drawn;
+
+  SvgImage _picture() {
+    final text = _controller.text;
+    if (text != _drawnText) {
+      _drawnText = text;
+      _drawn = SvgImage(utf8.encode(text));
+    }
+    return _drawn!;
+  }
 
   /// How far down the rich text was scrolled, kept here because it is thrown
   /// away and built again by a reload, which shows a spinner in its place,
@@ -852,6 +877,7 @@ class _TextFileTabState extends State<_TextFileTab> {
   /// Rich text lays the whole file out on every key; past its limit it says
   /// so and the file stays in Source.
   bool get _tooBigForRich {
+    if (!_markdown) return false;
     if (_controller.text.length <= MarkdownRichEditor.limit) return false;
     showToast(
       context,
@@ -1484,9 +1510,10 @@ class _TextFileTabState extends State<_TextFileTab> {
                   crumb: _crumb,
                   dirty: _dirty,
                   onSave: canSave ? _save : null,
-                  mode: _markdown
+                  mode: _twoViews
                       ? TuiCodeModeToggle(
                           mode: _viewMode,
+                          richLabel: _richLabel,
                           onChanged: loaded ? _onModeChanged : null,
                         )
                       : null,
@@ -1497,7 +1524,7 @@ class _TextFileTabState extends State<_TextFileTab> {
               Expanded(child: _editorChrome(card)),
             ],
           ),
-          bottomNavigationBar: _loading || _error != null
+          bottomNavigationBar: _loading || _error != null || (_rich && _svg)
               ? null
               : _rich && MarkdownRichEditor.floatingBar
               // On a desktop the formatting floats over a selection.
@@ -1524,6 +1551,8 @@ class _TextFileTabState extends State<_TextFileTab> {
   TuiCodeViewMode get _viewMode =>
       _rich ? TuiCodeViewMode.richText : TuiCodeViewMode.source;
 
+  String get _richLabel => _svg ? 'Picture' : 'Rich text';
+
   void _onModeChanged(TuiCodeViewMode mode) =>
       _setRich(mode == TuiCodeViewMode.richText);
 
@@ -1542,8 +1571,9 @@ class _TextFileTabState extends State<_TextFileTab> {
       subtitle: card ? null : _crumb,
       dirty: _dirty,
       loading: _loading,
-      showModeToggle: !card && _markdown,
+      showModeToggle: !card && _twoViews,
       mode: _viewMode,
+      richLabel: _richLabel,
       onModeChanged: _error != null ? null : _onModeChanged,
       banner: _draft == null ? null : _draftBanner(),
       sourceChild: body,
@@ -1660,7 +1690,16 @@ class _TextFileTabState extends State<_TextFileTab> {
                   ),
                 ),
               ),
-              if (_rich)
+              if (_rich && _svg)
+                ListenableBuilder(
+                  // An undo changes the text without this page rebuilding.
+                  listenable: _controller,
+                  builder: (context, _) {
+                    final picture = _picture();
+                    return PictureView(key: ObjectKey(picture), image: picture);
+                  },
+                )
+              else if (_rich)
                 ValueListenableBuilder(
                   // Code in the terminal's font, following Settings.
                   valueListenable: terminalSettings,
@@ -1789,7 +1828,7 @@ class _ImageFileTabState extends State<_ImageFileTab> {
   FileBrowserFault? _fault;
   bool _loading = true;
 
-  /// Stops the copy part way: the tab closed, or the file is past [_imageLimit].
+  /// Stops the copy part way: the tab closed, or the file is past [pictureByteLimit].
   final _stop = Completer<void>();
   bool _tooLarge = false;
 
@@ -1842,7 +1881,7 @@ class _ImageFileTabState extends State<_ImageFileTab> {
           _bytes = total;
           // The size lands with the first chunk, so a file past the cap is
           // stopped there rather than pulled down in full to be turned away.
-          if (total > _imageLimit && !_stop.isCompleted) {
+          if (total > pictureByteLimit && !_stop.isCompleted) {
             _tooLarge = true;
             _stop.complete();
           }
@@ -1851,7 +1890,7 @@ class _ImageFileTabState extends State<_ImageFileTab> {
       );
       if (!mounted) return;
       // Checked again for a transport that finishes rather than stopping.
-      if (_tooLarge || _bytes > _imageLimit) return _refuse();
+      if (_tooLarge || _bytes > pictureByteLimit) return _refuse();
 
       final image = FileImage(File(copy));
       final size = await pictureSize(image);
@@ -1875,9 +1914,11 @@ class _ImageFileTabState extends State<_ImageFileTab> {
       // an image we can draw. Its own words are for a log, not for a page.
       if (!mounted) return;
       setState(() {
-        _error =
-            'Could not show ${RemotePath.basename(widget.path)}: it is not an '
-            'image this app can open. Download it to open it on the phone.';
+        _error = _systemImageNames.hasMatch(widget.path)
+            ? cannotShowPicture
+            : 'Could not show ${RemotePath.basename(widget.path)}: it is not '
+                  'an image this app can open. Download it to open it on the '
+                  'phone.';
         _loading = false;
       });
     } finally {
@@ -1924,7 +1965,7 @@ class _ImageFileTabState extends State<_ImageFileTab> {
   /// editor.
   ///
   /// The app's own copy is what goes, the same file the viewer draws, so
-  /// nothing comes down twice. No cap of its own beyond [_imageLimit], which is
+  /// nothing comes down twice. No cap of its own beyond [pictureByteLimit], which is
   /// all the tab would show anyway: only a URI crosses to the pasting app,
   /// never the bytes.
   Future<void> _copyImage() {
@@ -2010,7 +2051,17 @@ class _ImageFileTabState extends State<_ImageFileTab> {
     if (_loading) return const Center(child: TuiSpinner());
 
     final error = _error;
-    if (error != null) return _EditorError(message: error, fault: _fault);
+    if (error != null) {
+      return _EditorError(
+        message: error,
+        fault: _fault,
+        // Under the words where the type itself is the trouble; anything
+        // else keeps Download in the menu alone.
+        onDownload: error == cannotShowPicture && _transfer == null
+            ? _download
+            : null,
+      );
+    }
 
     return PictureView(image: _image!, width: _width, height: _height);
   }
@@ -2173,8 +2224,10 @@ class _PictureViewState extends State<PictureView> {
     if (zoomed != _zoomed) widget.onZoom?.call(_zoomed = zoomed);
   }
 
-  /// Set when its size could not be read: no picture to draw.
+  /// Set when its size could not be read: no picture to draw. [_why] is what
+  /// is said of it.
   bool _unreadable = false;
+  String? _why;
 
   /// A host's picture, held while it is viewed so that it is not dropped.
   HostPicture? _held;
@@ -2197,8 +2250,16 @@ class _PictureViewState extends State<PictureView> {
             _height = size.height.round();
           });
         },
-        onError: (Object _) {
-          if (mounted) setState(() => _unreadable = true);
+        onError: (Object error) {
+          if (!mounted) return;
+          setState(() {
+            _unreadable = true;
+            _why = switch (error) {
+              PictureRefused(:final message) => message,
+              _ when widget.image is SvgImage => cannotShowPicture,
+              _ => null,
+            };
+          });
         },
       );
     }
@@ -2247,9 +2308,19 @@ class _PictureViewState extends State<PictureView> {
     final height = _height;
     if (width == null || height == null) {
       return Center(
-        child: _unreadable
-            ? const Icon(Icons.broken_image_outlined, size: 40)
-            : const TuiSpinner(),
+        child: !_unreadable
+            ? const TuiSpinner()
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.broken_image_outlined, size: 40),
+                  if (_why case final why?)
+                    Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(why, textAlign: TextAlign.center),
+                    ),
+                ],
+              ),
       );
     }
     // Its size is what it says of itself, and a picture of a few KB can say
@@ -2275,7 +2346,7 @@ class _PictureViewState extends State<PictureView> {
     // white as black, and this is the one ground neither disappears into,
     // light theme or dark.
     return ColoredBox(
-      color: const Color(0xFF6E6E6E),
+      color: TuiPictureTile.ground,
       child: LayoutBuilder(
         builder: (context, box) => GestureDetector(
           onDoubleTapDown: (details) => _tapped = details.localPosition,
@@ -2391,6 +2462,7 @@ const pictureMaxPixels = 50 * 1000 * 1000;
 /// decoding it: a picture may claim a size that would not fit in memory.
 /// Throws when it is no picture this app can read.
 Future<Size> pictureSize(ImageProvider provider) async {
+  if (provider is SvgImage) return (await provider.compiled).size;
   final Uint8List bytes = switch (provider) {
     FileImage(:final file) => await file.readAsBytes(),
     MemoryImage(:final bytes) => bytes,
@@ -2412,7 +2484,14 @@ Future<Size> pictureSize(ImageProvider provider) async {
 }
 
 class _EditorError extends StatelessWidget {
-  const _EditorError({required this.message, this.fault, this.onSudo});
+  const _EditorError({
+    required this.message,
+    this.fault,
+    this.onSudo,
+    this.onDownload,
+  });
+
+  final VoidCallback? onDownload;
 
   final String message;
   final FileBrowserFault? fault;
@@ -2450,6 +2529,14 @@ class _EditorError extends StatelessWidget {
                 logName: 'Open with sudo',
                 prefix: '#',
                 onPressed: onSudo,
+              ),
+            ],
+            if (onDownload != null) ...[
+              const SizedBox(height: 16),
+              TuiButton(
+                label: 'Download',
+                logName: 'Download',
+                onPressed: onDownload,
               ),
             ],
           ],
@@ -2492,7 +2579,7 @@ class _PreviewImages {
   /// from, as every other Markdown renderer takes it.
   final String directory;
 
-  /// ponytail: 64 MB over the document, on top of [_imageLimit] for any one
+  /// ponytail: 64 MB over the document, on top of [pictureByteLimit] for any one
   /// picture. The preview's list builds its children as they scroll into view,
   /// so a long article only fetches what is read; this is the ceiling on what
   /// one tab can leave in the app's cache. Count pictures instead, or drop the
@@ -2550,7 +2637,7 @@ class _PreviewImages {
           if (refused.isNotEmpty) return;
           // The size lands with the first chunk, so one past a ceiling is
           // stopped there rather than pulled down in full to be turned away.
-          if (total > _imageLimit) {
+          if (total > pictureByteLimit) {
             refused = '${formatBytes(total)} is too large to show here';
           } else if (_spent + total > _budget) {
             refused =
