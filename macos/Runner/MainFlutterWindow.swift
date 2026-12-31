@@ -57,22 +57,27 @@ enum RunnerLog {
   }
 }
 
-/// The engine's project with wide colour off (#1293). On a P3 screen the
-/// engine draws in wide colour, 8 bytes a pixel where sRGB takes 4, in every
-/// buffer the size of the window; the app's colours are all sRGB. iOS has
-/// Info.plist's FLTEnableWideGamut for this and macOS reads no key, so the
-/// engine's own getter is answered here: it is in no public header, and an
-/// engine that drops it never calls this and starts as before.
-/// integration_test's "the window is drawn in 32-bit sRGB" goes red then.
-final class SRGBProject: FlutterDartProject {
-  @objc(enableWideGamut) func drawsWideGamut() -> Bool { false }
-
-  /// nil, the engine's own project, where Info.plist asks for wide colour:
-  /// tools/mem_macos.sh --wide sets it, to measure against.
-  static func chosen() -> FlutterDartProject? {
-    Bundle.main.object(forInfoDictionaryKey: "FLTEnableWideGamut") as? Bool == true
-      ? nil : SRGBProject()
-  }
+/// Wide colour off (#1293). On a P3 screen the engine draws in wide colour,
+/// 8 bytes a pixel where sRGB takes 4, in every buffer the size of the window;
+/// the app's colours are all sRGB. iOS has Info.plist's FLTEnableWideGamut for
+/// this and macOS reads no key, so the engine's own getter is replaced: it is
+/// in no public header, and an engine that drops it starts as before.
+/// tools/check_apple_srgb.sh goes red then.
+///
+/// Never a subclass of FlutterDartProject: the engine looks for its ICU data
+/// beside the project's class, finds none beside the app's, and every
+/// paragraph loses its line breaks and text boxes.
+enum WideColour {
+  /// Once a run, before an engine starts. Info.plist's FLTEnableWideGamut true
+  /// leaves the engine as it is: tools/mem_macos.sh --wide measures that.
+  static let off: Void = {
+    guard Bundle.main.object(forInfoDictionaryKey: "FLTEnableWideGamut") as? Bool != true,
+      let getter = class_getInstanceMethod(
+        FlutterDartProject.self, NSSelectorFromString("enableWideGamut"))
+    else { return }
+    let no: @convention(block) (AnyObject) -> Bool = { _ in false }
+    method_setImplementation(getter, imp_implementationWithBlock(no))
+  }()
 }
 
 class MainFlutterWindow: NSWindow {
@@ -86,9 +91,10 @@ class MainFlutterWindow: NSWindow {
     // always did, and the app has the one window.
     RunnerLog.start()
     let engine = Windows.makeEngine()
+    _ = WideColour.off
     let flutterViewController =
       engine.map { FlutterViewController(engine: $0, nibName: nil, bundle: nil) }
-      ?? FlutterViewController(project: SRGBProject.chosen())
+      ?? FlutterViewController()
     // The window can be closed while others stay up, and is then let go.
     isReleasedWhenClosed = false
     let windowFrame = self.frame
@@ -479,8 +485,8 @@ final class Windows {
   /// The engine, running, with its views on, or nil where this Flutter
   /// cannot: then the view controller makes its own engine.
   static func makeEngine() -> FlutterEngine? {
-    let engine = FlutterEngine(
-      name: "io.flutter", project: SRGBProject.chosen(), allowHeadlessExecution: true)
+    _ = WideColour.off
+    let engine = FlutterEngine(name: "io.flutter", project: nil, allowHeadlessExecution: true)
     guard responds(engine, to: enableMultiView) else { return nil }
     _ = engine.perform(enableMultiView)
     // The first window is the engine's implicit view, number 0, as on Linux
