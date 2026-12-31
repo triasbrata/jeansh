@@ -185,6 +185,7 @@ type attached struct {
 	in   io.WriteCloser
 	mu   sync.Mutex
 	seen []env
+	size int // bytes received
 	done chan struct{}
 }
 
@@ -216,11 +217,12 @@ func (r *rig) attachArgs(args []string) *attached {
 				} else if json.Unmarshal(line, &e) != nil {
 					e = env{}
 				}
+				a.mu.Lock()
+				a.size += len(line)
 				if e.Ev != nil {
-					a.mu.Lock()
 					a.seen = append(a.seen, e)
-					a.mu.Unlock()
 				}
+				a.mu.Unlock()
 			}
 			if err != nil {
 				close(a.done)

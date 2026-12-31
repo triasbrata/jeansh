@@ -204,7 +204,8 @@ gap, live, rejected, dropped_answer, dropped) carry `seq` 0.
 4. `live` (upto), then live events.
 
 With `--tail BYTES`, when nothing has been read (`--from 0`), the log is
-longer than BYTES and the session's history index is there, `attached` has
+longer than BYTES and the session's history index is there (one that is not
+is made first, for at most 3 seconds), `attached` has
 `"tail": true`, no `gap` is sent, and the replay holds only the log's last
 BYTES, after one `state` banner saying what still holds of the part left out:
 `working`, `not_signed_in`, `bg_refused`, `sleep`, `model` (the last Claude
@@ -218,7 +219,8 @@ how each ended, the ends of background tasks, the relay's notes), each `{"ts","e
 with the events that make it, at most 512 KiB with the oldest left out and a
 card's strings cut at 16 KiB; the app puts each where it happened once the
 conversation around it is loaded. The conversation of that part is read
-with `history`. Without an index the whole log is replayed, and the index is
+with `history`. Where the index cannot be had in that time (no transcript, an
+error, or it takes longer) the whole log is replayed, and the index is still
 built beside it for next time.
 
 Relay events in the log: `started` (pid, session_id, resumed — clients clear

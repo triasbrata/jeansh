@@ -741,6 +741,55 @@ void main() {
       expect(await cli('not found').pages.supported(), isFalse);
     });
 
+    /// What an attach runs on a host whose `version` answers only from try
+    /// [from] on.
+    Future<(List<String>, String)> attachAfter(
+      WidgetTester tester,
+      int from,
+    ) async {
+      final ran = <String>[];
+      final output = StreamController<Uint8List>();
+      var attached = '';
+      final chat = AgentChat(
+        open: (c) async {
+          attached = c;
+          return (output: output.stream, write: (Uint8List _) {}, close: () {});
+        },
+        ws: 'w',
+        tab: 'p-main',
+        device: 'mac',
+        pages: AgentCli((c) {
+          ran.add(c);
+          return ran.length < from
+              ? Completer<String>().future
+              : Future.value(
+                  '{"version":"9","protocol":1,'
+                  '"features":["history","tail"]}\n',
+                );
+        }).pages,
+      );
+      unawaited(chat.connect());
+      await tester.pump(const Duration(seconds: 15));
+      await tester.pump(const Duration(seconds: 15));
+      chat.dispose();
+      unawaited(output.close());
+      return (ran, attached);
+    }
+
+    testWidgets('again where it did not answer in time', (tester) async {
+      final (ran, attached) = await attachAfter(tester, 2);
+      expect(ran, hasLength(2));
+      expect(attached, contains(' attach '));
+      expect(attached, contains('--tail $agentTailBytes'));
+    });
+
+    testWidgets('but not a third time', (tester) async {
+      final (ran, attached) = await attachAfter(tester, 3);
+      expect(ran, hasLength(2));
+      expect(attached, contains(' attach '));
+      expect(attached, isNot(contains('--tail')));
+    });
+
     test('and its pages are read', () async {
       final ran = <String>[];
       final out =
