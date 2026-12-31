@@ -17,7 +17,8 @@ class ComposerAttachment {
     : name = image.name,
       size = image.bytes.length,
       mention = null,
-      uploading = false;
+      uploading = false,
+      _picture = true;
 
   ComposerAttachment.file({
     required this.name,
@@ -25,22 +26,67 @@ class ComposerAttachment {
     this.mention,
     this.uploading = false,
     this.localPath,
-  }) : image = null;
+  }) : image = null,
+       _picture = false;
 
   /// One a waiting send could not take: it holds the send until removed.
   ComposerAttachment.failed(this.name, String this.error)
     : size = 0,
       image = null,
-      uploading = false;
+      uploading = false,
+      _picture = false;
+
+  /// A picture still being read from the host: it holds its number and its
+  /// `[image1]` from the start, and [fill] completes it.
+  ComposerAttachment.loading(this.name)
+    : mention = null,
+      uploading = false,
+      loading = true,
+      _picture = true,
+      _settled = Completer<void>();
+
+  /// True until the picture's bytes come, or are given up on.
+  bool loading = false;
+  Completer<void>? _settled;
+  final bool _picture;
+
+  /// Done once a [loading] picture is filled, failed or taken out.
+  Future<void> get settled => _settled?.future ?? Future.value();
+
+  /// The read ended, with null for a picture that cannot be had. One taken
+  /// out of the box meanwhile is left alone.
+  void fill(Uint8List? bytes) {
+    if (!loading) return;
+    if (bytes == null) {
+      error =
+          '${name[0].toUpperCase()}${name.substring(1)} of this message is '
+          'missing: it could not be read back from the host.';
+    } else {
+      image = AttachedImage(
+        name: name,
+        mediaType: imageMediaType(bytes) ?? 'image/png',
+        bytes: bytes,
+      );
+      size = bytes.length;
+    }
+    drop();
+  }
+
+  /// Nothing waits for it any more.
+  void drop() {
+    if (!loading) return;
+    loading = false;
+    _settled!.complete();
+  }
 
   /// Why it could not be attached.
   String? error;
 
-  final AttachedImage? image;
+  AttachedImage? image;
   final String name;
 
   /// Null for a file taken back from a sent message, which does not say.
-  final int? size;
+  int? size;
 
   /// The file on this device, for a preview of its text; and where it was put
   /// on the host, relative to the project, once it is there.
@@ -58,7 +104,7 @@ class ComposerAttachment {
   /// Its latest way up, which its ✕ cancels while it runs.
   Transfer? transfer;
 
-  bool get isPicture => image != null;
+  bool get isPicture => _picture;
 }
 
 /// One chip in a strip: a composer attachment, or one in a sent message.

@@ -442,6 +442,8 @@ class _AgentTabViewState extends State<AgentTabView>
     _onScreen.add(this);
     if (_givenBack.remove(_agent) case final draft?) {
       _put(draft, atEnd: true);
+      // A picture still being read: a send from this box waits for it too.
+      draft.attached.where((a) => a.loading).forEach(_awaitPicture);
     }
     _stopRefused = _chat?.stopUnsupported ?? 0;
     // Answered while no view was up.
@@ -1572,66 +1574,51 @@ class _AgentTabViewState extends State<AgentTabView>
       if (answer.refused case final why?) {
         showToast(context, why, type: TuiToastType.warning);
       } else {
-        // A send waits for it, as for a paste.
-        final taken = answer;
-        unawaited(attachGate.hold(() => _putBack(chat, taken)));
+        _putBack(chat, answer);
       }
     }
   }
 
-  /// Puts a message taken back in the box, above what is there with an empty
-  /// line between, its pictures and files attached again.
-  Future<void> _putBack(AgentChat chat, TakeBack taken) async {
-    final pictures = <Uint8List?>[];
+  /// Puts a message taken back in the box at once, above what is there with an
+  /// empty line between, its pictures and files attached again. A picture the
+  /// echo left out is a chip still loading.
+  void _putBack(AgentChat chat, TakeBack taken) {
+    final back = <ComposerAttachment>[];
+    var count = 0;
     for (final message in taken.said) {
       for (final p in message.pictures) {
-        var bytes = p.bytes;
-        if (bytes == null && p.ref != null) {
-          // A host that never answers is a picture that cannot be read: the
-          // words must not wait for it for good.
-          bytes = await chat
-              .retryPicture(p.ref!)
-              .timeout(_pictureWait, onTimeout: () => null);
+        final name = 'picture ${++count}';
+        final bytes = p.bytes;
+        if (bytes != null) {
+          final image = AttachedImage(
+            name: name,
+            mediaType: imageMediaType(bytes) ?? 'image/png',
+            bytes: bytes,
+          );
+          back.add(ComposerAttachment.picture(image)..number = count);
+          continue;
         }
-        pictures.add(bytes);
+        final chip = ComposerAttachment.loading(name)..number = count;
+        back.add(chip);
+        if (p.ref case final ref?) {
+          unawaited(
+            chat
+                .retryPicture(ref)
+                .timeout(_pictureWait, onTimeout: () => null)
+                .then(chip.fill),
+          );
+          _awaitPicture(chip);
+        } else {
+          chip.fill(null);
+        }
       }
-    }
-    if (!mounted) return chat.keepTakeBack(taken);
-    final back = <ComposerAttachment>[];
-    // Each picture's number in the box; null for one whose bytes are lost.
-    final numbers = <int?>[];
-    var count = 0;
-    for (final (i, bytes) in pictures.indexed) {
-      if (bytes == null) {
-        numbers.add(null);
-        back.add(
-          ComposerAttachment.failed(
-            'picture ${i + 1}',
-            'Picture ${i + 1} of this message is missing: it could not be '
-                'read back from the host.',
-          ),
-        );
-        continue;
-      }
-      final image = AttachedImage(
-        name: 'picture ${i + 1}',
-        mediaType: imageMediaType(bytes) ?? 'image/png',
-        bytes: bytes,
-      );
-      numbers.add(++count);
-      back.add(ComposerAttachment.picture(image)..number = count);
     }
     final token = RegExp(r'\[image(\d+)\]');
     var words = taken.said.map((m) => m.text).join('\n');
     final unnamed = [
-      for (final (i, n) in numbers.indexed)
-        if (n != null && !words.contains('[image${i + 1}]')) '[image$n] ',
+      for (var n = 1; n <= count; n++)
+        if (!words.contains('[image$n]')) '[image$n] ',
     ];
-    words = words.replaceAllMapped(token, (m) {
-      final i = int.parse(m[1]!) - 1;
-      if (i < 0 || i >= numbers.length) return m[0]!;
-      return numbers[i] == null ? '' : '[image${numbers[i]}]';
-    });
     words = '${unnamed.join()}$words';
     for (final path in uploadMentions(words)) {
       if (attached.any((a) => a.mention == '@$path')) continue;
@@ -1661,12 +1648,22 @@ class _AgentTabViewState extends State<AgentTabView>
       text: rest.trim().isEmpty ? words : '$words\n\n$rest',
       attached: [...back, ...attached],
     ), atEnd: true);
-    chat.takenBack();
     setState(() {});
-    _focus.requestFocus();
   }
 
   static const _pictureWait = Duration(seconds: 20);
+
+  /// A send waits for a picture still being read, as for a paste, and does not
+  /// go without it.
+  void _awaitPicture(ComposerAttachment chip) => unawaited(
+    attachGate.hold(() async {
+      await chip.settled;
+      if (!mounted) return;
+      if (chip.error != null && attached.contains(chip)) attachGate.fail();
+      setState(() {});
+      attachTick.poke();
+    }),
+  );
 
   List<String> _helperNames(AgentChat chat) => [
     for (final t in chat.runningHelpers)
