@@ -22,6 +22,7 @@ import 'agent_history.dart';
 import 'agent_login.dart';
 import 'agent_permission_rules.dart';
 import 'message_time.dart';
+import 'picture_cache.dart';
 
 /// How far an allowed retry reaches, as its message says it.
 const _retryReach = {
@@ -194,7 +195,9 @@ class AgentChat extends ChangeNotifier {
     this.hold,
     this.holdPoll = const Duration(seconds: 5),
     int lastSeq = 0,
-  }) : _lastSeq = lastSeq;
+    PictureCache? pictureCache,
+  }) : _lastSeq = lastSeq,
+       pictureCache = pictureCache ?? hostPictures;
 
   /// Set when the session runs in the background elsewhere: no attach is
   /// opened, the transcript is read, and re-read as it grows.
@@ -270,27 +273,28 @@ class AgentChat extends ChangeNotifier {
     }
   }
 
-  /// The pictures fetched, at most [_pictureCacheLimit] bytes of them, the
-  /// oldest dropped; those on their way; those the host does not hand out,
-  /// true where the helper is too old to; and those whose read did not go
-  /// through, which may yet.
-  static const _pictureCacheLimit = 48 * 1024 * 1024;
-  final Map<String, Uint8List> _pictureCache = {};
-  final Map<String, Future<void>> _pictureFetches = {};
+  /// Where the pictures fetched are kept: one place for all chats. Then
+  /// those on their way; those the host does not hand out, true where the
+  /// helper is too old to; and those whose read did not go through, which
+  /// may yet.
+  final PictureCache pictureCache;
+  final Map<String, Future<Uint8List?>> _pictureFetches = {};
   final Map<String, bool> _picturesGone = {};
   final Set<String> _picturesUnread = {};
 
-  /// What there is of the picture [ref], asking the host for it on first
-  /// use: its bytes, or gone (the host does not keep it), or unread (it was
-  /// not got from there), or neither while it is on the way.
+  /// What there is of the picture [ref], and with [ask] the host asked for
+  /// it where it is not kept: its bytes, or gone (the host does not keep
+  /// it), or unread (it was not got from there), or neither while it is not
+  /// here yet.
   ({Uint8List? bytes, bool gone, bool tooOld, bool unread}) pictureOf(
-    String ref,
-  ) {
-    final bytes = _pictureCache[ref];
+    String ref, {
+    bool ask = true,
+  }) {
+    final bytes = pictureCache.of(ref, _disposed ? null : this);
     final tooOld = _picturesGone[ref];
     final unread = _picturesUnread.contains(ref);
     final read = pictures;
-    if (bytes == null && tooOld == null && !unread && read != null) {
+    if (ask && bytes == null && tooOld == null && !unread && read != null) {
       _pictureFetches[ref] ??= _fetchPicture(ref, read);
     }
     return (
@@ -306,24 +310,22 @@ class AgentChat extends ChangeNotifier {
   Future<Uint8List?> retryPicture(String ref) async {
     final again =
         _picturesUnread.remove(ref) | (_picturesGone.remove(ref) != null);
-    pictureOf(ref);
+    final kept = pictureOf(ref).bytes;
+    final fetch = _pictureFetches[ref];
     if (again && !_disposed) notifyListeners();
-    await _pictureFetches[ref];
-    return _pictureCache[ref];
+    // The read's own bytes: the cache may have let go of them already.
+    return kept ?? await fetch;
   }
 
-  Future<void> _fetchPicture(String ref, AgentPictures read) async {
+  Future<Uint8List?> _fetchPicture(String ref, AgentPictures read) async {
+    Uint8List? got;
     // A connection with many channels open refuses one more for a moment.
     for (var i = 0; i < 3; i++) {
       if (i > 0) await Future<void>.delayed(reconnectDelay);
       if (_disposed) break;
       try {
-        final bytes = await read(ref);
-        _pictureCache[ref] = bytes;
-        var held = _pictureCache.values.fold(0, (n, b) => n + b.length);
-        while (held > _pictureCacheLimit && _pictureCache.length > 1) {
-          held -= _pictureCache.remove(_pictureCache.keys.first)!.length;
-        }
+        got = await read(ref);
+        if (!_disposed) pictureCache.put(ref, got, this);
         break;
       } catch (e) {
         final tooOld =
@@ -341,6 +343,7 @@ class AgentChat extends ChangeNotifier {
     }
     _pictureFetches.remove(ref);
     if (!_disposed) notifyListeners();
+    return got;
   }
 
   /// What reads, from the host, what the event stream does not carry: a
@@ -1264,6 +1267,7 @@ class AgentChat extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    pictureCache.forget(this);
     _holdTimer?.cancel();
     _retry?.cancel();
     unawaited(_lines?.cancel());

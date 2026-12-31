@@ -4,11 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../agent/agent_attach.dart';
+import '../../agent/agent_chat.dart';
 import '../../files/transfers.dart';
 import '../../agent/message_time.dart';
 import '../composer_chips.dart' show composerSheetBelow, showComposerPopup;
 import '../slash_command_menu.dart' show ListCard, ListCardHints;
 import '../tui.dart';
+import 'held_picture.dart';
 
 /// One thing attached to the message being written: a picture that goes as an
 /// image block, or a file already uploaded to the host and named in the text.
@@ -123,6 +125,7 @@ class AttachItem {
     required this.subtitle,
     required this.onOpen,
     this.thumb,
+    this.host,
     this.onRemove,
     this.onRetry,
     this.uploading = false,
@@ -136,6 +139,10 @@ class AttachItem {
   /// `1.5 KB`, or `1.5 KB · txt file` in the list.
   final String subtitle;
   final Uint8List? thumb;
+
+  /// In [thumb]'s place for a picture read from the host: named by its ref,
+  /// so that no chip holds its bytes.
+  final ({AgentChat chat, String ref})? host;
   final VoidCallback onOpen;
 
   /// Null in a sent message, which cannot be taken back.
@@ -454,22 +461,20 @@ class _Thumb extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    if (item.thumb != null) {
-      return Image.memory(
-        item.thumb!,
+    final width = (size * 2).round();
+    Widget picture(ImageProvider image) => Image(
+      image: image,
+      width: size,
+      height: size,
+      fit: BoxFit.cover,
+      gaplessPlayback: true,
+      errorBuilder: (_, _, _) => SizedBox(
         width: size,
         height: size,
-        fit: BoxFit.cover,
-        cacheWidth: (size * 2).round(),
-        gaplessPlayback: true,
-        errorBuilder: (_, _, _) => SizedBox(
-          width: size,
-          height: size,
-          child: Icon(Icons.broken_image_outlined, color: p.dim),
-        ),
-      );
-    }
-    return SizedBox(
+        child: Icon(Icons.broken_image_outlined, color: p.dim),
+      ),
+    );
+    Widget none() => SizedBox(
       width: size,
       height: size,
       child: item.uploading || item.loading
@@ -478,6 +483,22 @@ class _Thumb extends StatelessWidget {
             )
           : Icon(Icons.insert_drive_file_outlined, color: p.dim),
     );
+    if (item.host case (:final chat, :final ref)) {
+      return SizedBox(
+        width: size,
+        height: size,
+        child: HeldPicture(
+          chat: chat,
+          ref: ref,
+          builder: (context, kept) =>
+              kept ? picture(chat.pictureCache.thumbnail(ref, width)) : none(),
+        ),
+      );
+    }
+    if (item.thumb case final bytes?) {
+      return picture(ResizeImage(MemoryImage(bytes), width: width));
+    }
+    return none();
   }
 }
 
