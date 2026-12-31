@@ -161,8 +161,8 @@ class GitRepo {
   /// stream itself. `--no-pager` because a host whose git is configured to
   /// page would otherwise sit waiting for a terminal that is not there.
   ///
-  /// Where [refuse] holds, looked at in the same command, git is not run and
-  /// [because] is what is said.
+  /// Where a condition of [refuse] holds, looked at in the same command, git
+  /// is not run and what stands beside it is what is said.
   ///
   /// The status line starts with a newline of its own: output that does not
   /// end in one — `git log --pretty=format:`, which separates entries rather
@@ -174,8 +174,7 @@ class GitRepo {
     List<String> arguments, {
     bool remote = false,
     Duration? idle,
-    String? refuse,
-    String because = '',
+    List<(String, String)> refuse = const [],
   }) async {
     final git =
         '${remote ? _remoteEnv : ''}$ownGit '
@@ -183,7 +182,7 @@ class GitRepo {
         '--no-pager -C ${_quote(root)} '
         '${arguments.map(_quote).join(' ')} 2>&1';
     final command =
-        '${refuse == null ? git : 'if $refuse; then echo ${_quote(because)}; false; else $git; fi'}; '
+        '${refuse.isEmpty ? git : '${[for (final (holds, why) in refuse) 'if $holds; then echo ${_quote(why)}; false; '].join('el')}else $git; fi'}; '
         'printf "\\n$_status%s\\n" "\$?"';
     var said = run(command);
     if (idle != null) said = said.timeout(idle);
@@ -345,7 +344,12 @@ class GitRepo {
           failed = true;
         case 'done':
           if (value == '0') return null;
-          throw GitException(said.join('\n').trim());
+          final words = said.join('\n').trim();
+          throw GitException(
+            words.isNotEmpty
+                ? words
+                : 'git clean failed with status $value: some files may be left.',
+          );
       }
     }
     if (failed) {
@@ -432,7 +436,10 @@ look() {
     END { print "files " files + 0 }' <"$t/names" >"$t/list" || return 1
   sed -n 's/^keep //p' <"$t/list" >"$t/kept" || return 1
   sed 's/^/@@/' <"$t/list" >"$t/said" || return 1
+  find "./${1%/}" \( -name .git -prune -o -name HEAD -type f \) -print >"$t/any" || return 1
+  if [ -s "$t/any" ]; then
   KEPT="$t/kept" find "./${1%/}" \( -name .git -prune -o -name HEAD -type f \) -exec sh -c '
+    echo in
     for g do
       p=${g#./}
       case $p in
@@ -451,7 +458,15 @@ look() {
         1) printf "@@%s %s\n" "$kind" "$m" ;;
         *) exit 1 ;;
       esac
-    done' sh {} + >>"$t/said" || return 1
+    done
+    echo ok' sh {} + >"$t/found" || return 1
+  # Some finds exit 0 whatever the command did, so each run of it says both.
+  LC_ALL=C awk '
+    $0 == "in" { begun++; next }
+    $0 == "ok" { done++; next }
+    { print }
+    END { exit !(begun && begun == done) }' <"$t/found" >>"$t/said" || return 1
+  fi
   { cat "$t/z" && cat "$t/said"; } >"$t/all" || return 1
   sum=$(@git hash-object --stdin <"$t/all") && [ -n "$sum" ]
 }
@@ -695,33 +710,46 @@ fi
   /// taken literally, so a name such as `[id].tsx` is that file alone.
   Future<void> discard(String path, {required bool untracked}) {
     appLog.add('action git discard');
-    // A file listed that is a folder by now would take all that is in it. A
-    // submodule is a folder all along.
-    final there = _quote('$root/$path');
-    final folder = path.endsWith('/')
-        ? null
-        : '[ -d $there ] && [ ! -L $there ]'
-              '${untracked ? '' : ' && ! $ownGit --literal-pathspecs -C ${_quote(root)} '
-                        "ls-files -s -- ${_quote(path)} | grep -q '^160000 '"}';
-    return _git(
-      refuse: folder,
-      because:
-          '$path is a folder now: '
-          'nothing was discarded.',
-      [
-        '--literal-pathspecs',
-        if (untracked) ...[
-          'clean',
-          '--force',
-          '--quiet',
-        ] else ...[
-          'restore',
-          '--worktree',
-        ],
-        '--',
-        path,
+    // What is at the path may have changed since it was listed, and git would
+    // take whatever stands there.
+    final refuse = <(String, String)>[];
+    if (!path.endsWith('/')) {
+      // A file that is a folder by now would take all that is in it. A
+      // submodule is a folder all along.
+      final there = _quote('$root/$path');
+      refuse.add((
+        '[ -d $there ] && [ ! -L $there ]'
+            '${untracked ? '' : ' && ! $ownGit --literal-pathspecs -C ${_quote(root)} '
+                      "ls-files -s -- ${_quote(path)} | grep -q '^160000 '"}',
+        '$path is a folder now: nothing was discarded.',
+      ));
+    }
+    if (!untracked) {
+      // Putting a file back puts its folders back, over whatever has taken
+      // the place of one: a file, or a link.
+      final names = path.split('/');
+      for (var i = 1; i < names.length; i++) {
+        final parent = _quote('$root/${names.take(i).join('/')}');
+        refuse.add((
+          '[ -L $parent ] || { [ -e $parent ] && [ ! -d $parent ]; }',
+          'A folder on the way to $path is a file or a link now: nothing was '
+              'discarded.',
+        ));
+      }
+    }
+    return _git(refuse: refuse, [
+      '--literal-pathspecs',
+      if (untracked) ...[
+        'clean',
+        '--force',
+        '--quiet',
+      ] else ...[
+        'restore',
+        '--worktree',
       ],
-    );
+      '--',
+      path,
+    ]);
   }
 
   /// The diff of one path: what is staged for it, or what is not.

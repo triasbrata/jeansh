@@ -710,6 +710,98 @@ void main() {
       await repo.discard('sub', untracked: false);
     });
 
+    test('a find that reports success for what failed still deletes '
+        'nothing', () async {
+      final root = await repository('${sandbox.path}/openwrt');
+      await File('$root/out/gone/.git').create(recursive: true);
+      await File('$root/out/gone/.git').writeAsString('gitdir: /gone/x\n');
+      await File('$root/out/aa').create();
+      final repo = GitRepo(root: root, run: run);
+      Future<String> where(String tool) async => (await Process.run('sh', [
+        '-c',
+        'command -v $tool',
+      ])).stdout.toString().trim();
+      final bin = Directory('${sandbox.path}/bin')..createSync();
+      File(
+        '${bin.path}/find',
+      ).writeAsStringSync('#!/bin/sh\n${await where('find')} "\$@"\nexit 0\n');
+      File('${bin.path}/git').writeAsStringSync(
+        '#!/bin/sh\nfor a; do [ "\$a" = check-ignore ] && exit 128; done\n'
+        'exec ${await where('git')} "\$@"\n',
+      );
+      await Process.run('chmod', ['+x', '${bin.path}/find', '${bin.path}/git']);
+      env['PATH'] = '${bin.path}:${Platform.environment['PATH']}';
+
+      await expectLater(repo.cleanFolder('out/'), throwsA(isA<GitException>()));
+    }, testOn: '!windows');
+
+    test('a clean that fails without a word is still said', () async {
+      final root = await repository('${sandbox.path}/mute');
+      await File('$root/out/aa').create(recursive: true);
+      final repo = GitRepo(root: root, run: run);
+      final told = (await repo.cleanFolder('out/'))!;
+      final real = (await Process.run('sh', [
+        '-c',
+        'command -v git',
+      ])).stdout.toString().trim();
+      final bin = Directory('${sandbox.path}/bin')..createSync();
+      File('${bin.path}/git').writeAsStringSync(
+        '#!/bin/sh\nfor a; do [ "\$a" = clean ] && exit 1; done\n'
+        'exec $real "\$@"\n',
+      );
+      await Process.run('chmod', ['+x', '${bin.path}/git']);
+      env['PATH'] = '${bin.path}:${Platform.environment['PATH']}';
+
+      await expectLater(
+        repo.cleanFolder('out/', told: told),
+        throwsA(
+          isA<GitException>().having(
+            (e) => e.message,
+            'message',
+            'git clean failed with status 1: some files may be left.',
+          ),
+        ),
+      );
+    }, testOn: '!windows');
+
+    test('a deleted file is not put back over what has taken its folder', () async {
+      final root = await repository('${sandbox.path}/parents');
+      await File('$root/d/e/tr').create(recursive: true);
+      await git(root, ['add', 'd']);
+      await git(root, ['commit', '--quiet', '-m', 'two']);
+      final elsewhere = Directory('${sandbox.path}/elsewhere')..createSync();
+      final repo = GitRepo(root: root, run: run);
+      final refused = throwsA(
+        isA<GitException>().having(
+          (e) => e.message,
+          'message',
+          'A folder on the way to d/e/tr is a file or a link now: nothing was '
+              'discarded.',
+        ),
+      );
+
+      // A file where the first folder was, then where the second was.
+      for (final taken in ['d', 'd/e']) {
+        await Directory('$root/d').delete(recursive: true);
+        await File('$root/$taken').create(recursive: true);
+        await File('$root/$taken').writeAsString('precious');
+        await expectLater(repo.discard('d/e/tr', untracked: false), refused);
+        expect(await File('$root/$taken').readAsString(), 'precious');
+        await File('$root/$taken').delete();
+        await Directory('$root/d').create();
+      }
+      // A link to a folder counts as no folder.
+      await Directory('$root/d').delete(recursive: true);
+      await Link('$root/d').create(elsewhere.path);
+      await expectLater(repo.discard('d/e/tr', untracked: false), refused);
+      expect(await Link('$root/d').exists(), isTrue);
+
+      // Gone altogether, it is put back.
+      await Link('$root/d').delete();
+      await repo.discard('d/e/tr', untracked: false);
+      expect(File('$root/d/e/tr').existsSync(), isTrue);
+    }, testOn: '!windows');
+
     test('folders with a newline in the name are told apart as any', () async {
       final root = await repository('${sandbox.path}/newline');
       await File('$root/out/nl\nx/f').create(recursive: true);
