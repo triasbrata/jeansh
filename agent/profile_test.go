@@ -206,26 +206,26 @@ func (p *pyroscope) uploads() []ingest {
 	return slices.Clone(p.got)
 }
 
-// kinds are the profile types uploaded under name, told apart by the types of
-// their values.
-func (p *pyroscope) kinds(t *testing.T, name string) map[string]bool {
+// kinds counts the uploads under name of each profile type, told apart by the
+// types of their values.
+func (p *pyroscope) kinds(t *testing.T, name string) map[string]int {
 	t.Helper()
-	out := map[string]bool{}
+	out := map[string]int{}
 	for _, in := range p.uploads() {
 		if in.name != name {
 			continue
 		}
 		switch {
 		case strings.Contains(in.types, "mutex_duration"):
-			out["mutex"] = true
+			out["mutex"]++
 		case strings.Contains(in.types, "block_duration"):
-			out["block"] = true
+			out["block"]++
 		case strings.Contains(in.types, "inuse_space"):
-			out["memory"] = true
+			out["memory"]++
 		case strings.Contains(in.types, "goroutines"):
-			out["goroutines"] = true
+			out["goroutines"]++
 		case in.types == "" && slices.Contains(profileStrings(t, in.profile), "cpu"):
-			out["cpu"] = true
+			out["cpu"]++
 		}
 	}
 	return out
@@ -311,8 +311,10 @@ func TestProfilingARelay(t *testing.T) {
 
 	all := func(name string) {
 		t.Helper()
-		waitFor(t, "all five kinds from "+name, 30*time.Second, func() bool {
-			return len(server.kinds(t, name)) == 5
+		// The CPU profiler is started again after each push.
+		waitFor(t, "all five kinds from "+name+", the CPU twice", 30*time.Second, func() bool {
+			got := server.kinds(t, name)
+			return len(got) == 5 && got["cpu"] >= 2
 		})
 	}
 	all("jeansh-agent{kind=relay,version=1.0.0}")
