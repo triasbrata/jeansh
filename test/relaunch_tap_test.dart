@@ -6,16 +6,21 @@ import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/agent/agent_install.dart';
 import 'package:sshbox/src/telemetry/app_log.dart';
 import 'package:sshbox/src/app.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
+import 'package:sshbox/src/ui/agent_window.dart' show AgentEnsure;
 import 'package:sshbox/src/ui/host_edit_page.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/v2/phone_tabs.dart';
+import 'package:sshbox/src/ui/v2/workspace_setup.dart';
+import 'package:sshbox/src/ui/termul/tui_switch.dart';
+import 'package:xterm2/xterm.dart';
 import 'package:sshbox/src/ui/termul/tui_button.dart';
 import 'package:sshbox/src/ui/termul/tui_dialog.dart';
 
@@ -76,6 +81,9 @@ class _Box
   /// The hosts connected to, by id, in the order asked.
   final connected = <String>[];
 
+  /// What was typed into the shell.
+  final sent = <String>[];
+
   /// The quoted name a tmux command for one tab ends with.
   static final _name = RegExp(r"sh '(sshbox-[0-9a-z]+)'$");
 
@@ -120,7 +128,7 @@ class _Box
   String? get failure => null;
 
   @override
-  void send(String data) {}
+  void send(String data) => sent.add(data);
 
   @override
   void resize(int columns, int rows, int pixelWidth, int pixelHeight) {}
@@ -183,10 +191,15 @@ void _quietPlatform(
 /// Starts the app as Android does after its process died, over whatever
 /// was saved when it went. A new key is a new app: the one before is let go
 /// as a killed one would be, saving nothing on its way out.
-Future<void> _start(WidgetTester tester, {_Box? over}) async {
+Future<void> _start(
+  WidgetTester tester, {
+  _Box? over,
+  AgentEnsure? ensure,
+}) async {
   await tester.pumpWidget(
     SshboxApp(
       key: UniqueKey(),
+      agentEnsure: ensure,
       transport: over == null ? null : (_, _) => over,
     ),
   );
@@ -595,11 +608,46 @@ void main() {
     await tester.pump(const Duration(seconds: 10));
   });
 
-  testWidgets('Add host on Home: the editor adds and connects, on a '
-      'phone', (tester) async {
+  /// The one saved host named [name] has Agent mode on.
+  Future<void> expectNewInAgentMode(String name) async {
+    final saved = jsonDecode(
+      (await SharedPreferences.getInstance()).getString('sshbox.hosts.v1')!,
+    ) as List;
+    final added = saved.cast<Map<String, dynamic>>().singleWhere(
+      (host) => host['host'] == name,
+    );
+    expect(added['agentMode'], isTrue);
+  }
+
+  /// The shell is there and takes what is typed.
+  Future<void> expectUsableTerminal(WidgetTester tester, _Box box) async {
+    expect(find.byType(TerminalView), findsOneWidget);
+    tester
+        .widget<TerminalView>(find.byType(TerminalView))
+        .terminal
+        .textInput('ls');
+    await tester.pump();
+    expect(box.sent.join(), contains('ls'));
+  }
+
+  testWidgets('Add host on Home, on a phone: the new host opens in Agent mode, '
+      'and after Not now the terminal is one press away', (tester) async {
     _savedHost();
     _quietPlatform(tester);
-    await _start(tester, over: _Box());
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final box = _Box();
+    var asked = 0;
+    await _start(
+      tester,
+      over: box,
+      // A host with no jeansh-agent, and the question answered no.
+      ensure: (_, _) async {
+        asked++;
+        return const AgentInstall.declined();
+      },
+    );
 
     await tester.ensureVisible(find.text('Add host'));
     await _settle(tester);
@@ -609,15 +657,58 @@ void main() {
     await tester.tap(find.bySemanticsLabel('Add & connect'));
     await _settle(tester);
 
-    // Up, so kept, and in its tab.
-    expect(find.text('me@nas'), findsWidgets);
-    final saved = (await SharedPreferences.getInstance()).getString(
-      'sshbox.hosts.v1',
-    );
-    expect(saved, contains('"host":"nas"'));
+    await expectNewInAgentMode('nas');
+    expect(find.textContaining('Nothing was installed'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Open terminal'));
+    await _settle(tester);
+    expect(find.textContaining('Nothing was installed'), findsNothing);
+    await expectUsableTerminal(tester, box);
+    expect(asked, 1);
   });
 
-  testWidgets('Add host in the sidebar adds and connects too', (tester) async {
+  testWidgets(
+    'on a desktop, a new connection to a host with no jeansh-agent, Claude '
+    'Code or tmux ends in a usable terminal in one press, nothing installed',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({'sshbox.telemetry.notice': true});
+      _quietPlatform(tester);
+      tester.view.physicalSize = const Size(1280, 800);
+      final box = _Box();
+      var installs = 0;
+      await _start(
+        tester,
+        over: box,
+        ensure: (_, _) async {
+          installs++;
+          return const AgentInstall.declined();
+        },
+      );
+
+      await tester.tap(find.text('Add host').first);
+      await _settle(tester);
+      await tester.enterText(findTuiField('Host'), 'me@nas');
+      await tester.tap(find.bySemanticsLabel('Add & connect'));
+      await _settle(tester);
+
+      await expectNewInAgentMode('nas');
+      expect(find.byType(SetupCard), findsOneWidget);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(SetupCard),
+          matching: find.bySemanticsLabel('Open terminal'),
+        ),
+      );
+      await _settle(tester);
+
+      expect(find.byType(SetupCard), findsNothing);
+      await expectUsableTerminal(tester, box);
+      expect(installs, 0, reason: 'nothing was asked to be installed');
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets('Add host in the sidebar adds and connects too, Agent mode '
+      'ticked', (tester) async {
     SharedPreferences.setMockInitialValues({'sshbox.telemetry.notice': true});
     _quietPlatform(tester);
     tester.view.physicalSize = const Size(1280, 800);
@@ -627,6 +718,9 @@ void main() {
     await _settle(tester);
     expect(find.byType(HostEditPage), findsOneWidget);
     expect(find.bySemanticsLabel('Add & connect'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Session tab'));
+    await _settle(tester);
+    expect(tester.widget<TuiSwitch>(findTuiSwitch('Agent mode')).value, isTrue);
   });
 
   testWidgets('in the whole app, the chat button\'s refusal is on screen, and '

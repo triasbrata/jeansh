@@ -1634,6 +1634,27 @@ void main() {
       await _end(tester);
     });
 
+    testWidgets('the tab is handed the host\'s terminal, for its card about '
+        'a missing Claude Code', (tester) async {
+      var ssh = 0;
+      AgentTabContext? seen;
+      final h = _Harness()
+        ..view = (_, t) {
+          seen = t;
+          return const SizedBox();
+        };
+      h.host.states['blur/media-ui'] = 'running';
+      await tester.pumpWidget(h.app(onOpenTerminal: () => ssh++));
+      await tester.pumpAndSettle();
+      h.ws
+        ..selectProject('blur', 'media')
+        ..selectTab('media-ui');
+      await tester.pumpAndSettle();
+      seen!.onOpenTerminal!();
+      expect(ssh, 1);
+      await _end(tester);
+    });
+
     testWidgets('a phone’s ⋯ is a sheet headed by the agent, its items in '
         'order, Reload only for an old helper and Remove asking first', (
       tester,

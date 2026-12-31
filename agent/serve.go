@@ -45,6 +45,8 @@ type client struct {
 	dropped atomic.Bool
 	done    chan struct{} // closed when the client is gone
 	once    sync.Once
+	leave   chan struct{} // closed when the relay closes its devices
+	left    sync.Once
 }
 
 func (c *client) finish() { c.once.Do(func() { close(c.done) }) }
@@ -1172,6 +1174,12 @@ func (s *server) closeClients() {
 	cs := make([]*client, 0, len(s.clients))
 	for c := range s.clients {
 		cs = append(cs, c)
+		// A writer still waiting for an index sends what it has.
+		c.left.Do(func() {
+			if c.leave != nil {
+				close(c.leave)
+			}
+		})
 		select {
 		case c.q <- nil:
 		default:
@@ -1317,7 +1325,8 @@ func (s *server) handleConn(conn net.Conn) {
 		return
 	}
 	label := clientLabel(h.Label)
-	c := &client{label: label, conn: conn, q: make(chan []byte, queueLines), done: make(chan struct{})}
+	c := &client{label: label, conn: conn, q: make(chan []byte, queueLines), done: make(chan struct{}),
+		leave: make(chan struct{})}
 
 	// Register and snapshot atomically: everything up to snap is replayed
 	// from the files opened here, everything after arrives through the queue.
@@ -1377,7 +1386,7 @@ func (s *server) writer(c *client, files []*os.File, from uint64, tail int64, sn
 				total += st.Size()
 			}
 		}
-		if total > tail && indexWithin(sid, envDuration("JEANSH_AGENT_INDEX_WAIT", indexWait)) {
+		if total > tail && indexWithin(sid, envDuration("JEANSH_AGENT_INDEX_WAIT", indexWait), c.leave) {
 			cut = total - tail
 		}
 	}

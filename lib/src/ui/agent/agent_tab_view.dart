@@ -113,6 +113,7 @@ class AgentTabContext {
     this.holdWaiting = false,
     this.signInRetrying = false,
     this.onTypeInTerminal,
+    this.onOpenTerminal,
     this.openChannel,
     this.files,
     this.run,
@@ -190,6 +191,9 @@ class AgentTabContext {
   /// Types [text] into the project's terminal without Enter: what the sign-in
   /// card offers, so a password is only ever typed there.
   final void Function(String text)? onTypeInTerminal;
+
+  /// Opens the host's plain terminal, offered where Claude Code is missing.
+  final VoidCallback? onOpenTerminal;
 }
 
 /// What stands where the conversation would of an agent that has none here:
@@ -232,6 +236,7 @@ Widget? agentNotStarted(AgentTabContext t) {
             windows: t.session.agentOnWindows,
             onType: t.onTypeInTerminal,
             onRetry: t.onRetry,
+            onTerminal: t.onOpenTerminal,
           ),
         ),
       ),
@@ -3846,12 +3851,16 @@ class _InstallCard extends StatelessWidget {
     required this.windows,
     required this.onType,
     required this.onRetry,
+    this.onTerminal,
   });
 
   final String host;
   final bool windows;
   final void Function(String text)? onType;
   final VoidCallback? onRetry;
+
+  /// The host's plain terminal, where one can be opened.
+  final VoidCallback? onTerminal;
 
   Future<void> _install(BuildContext context) async {
     final ok = await confirmClaudeInstall(
@@ -3893,6 +3902,13 @@ class _InstallCard extends StatelessWidget {
               logName: 'Agent retry install',
               onPressed: onRetry,
             ),
+            if (onTerminal != null)
+              TuiButton(
+                label: 'Open terminal',
+                variant: TuiButtonVariant.secondary,
+                logName: 'Agent install terminal',
+                onPressed: onTerminal,
+              ),
           ],
         ),
       ],
