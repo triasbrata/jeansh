@@ -25,6 +25,9 @@ class TmuxPaneHost
   /// A connection gone quiet: it takes commands and answers none.
   var hung = false;
 
+  /// How long the host takes to answer: slow, and healthy.
+  Duration delay = Duration.zero;
+
   /// The tmux session this connection is on, once it has opened one.
   String? session;
 
@@ -58,25 +61,29 @@ class TmuxPaneHost
         for (final command in utf8.decode(data).trim().split('\n')) {
           commands.add(command);
           if (hung) continue;
-          final number = ++_number;
-          _say('%begin 1789000000 $number 1');
-          if (command.startsWith('display -p "#{window_id}')) {
-            _say('@1\tb25d,80x24,0,0,1\t%1');
-          }
-          if (command.startsWith('list-panes -a')) {
-            final mark = RegExp(r'-F "(.*?)#\{session_name\}')
-                .firstMatch(command)!
-                .group(1)!;
-            for (final host in server) {
-              _say(
-                '$mark${host.session}\t%1\t/bin/zsh\t'
-                '${host.program}\t${host.folder}',
-              );
+          void answer() {
+            final number = ++_number;
+            _say('%begin 1789000000 $number 1');
+            if (command.startsWith('display -p "#{window_id}')) {
+              _say('@1\tb25d,80x24,0,0,1\t%1');
             }
-          } else if (command.contains('#{default-shell}')) {
-            _say('/bin/zsh\t$program\t$folder');
+            if (command.startsWith('list-panes -a')) {
+              final mark = RegExp(r'-F "(.*?)#\{session_name\}')
+                  .firstMatch(command)!
+                  .group(1)!;
+              for (final host in server) {
+                _say(
+                  '$mark${host.session}\t%1\t/bin/zsh\t'
+                  '${host.program}\t${host.folder}',
+                );
+              }
+            } else if (command.contains('#{default-shell}')) {
+              _say('/bin/zsh\t$program\t$folder');
+            }
+            _say('%end 1789000000 $number 1');
           }
-          _say('%end 1789000000 $number 1');
+
+          delay == Duration.zero ? answer() : Timer(delay, answer);
         }
       },
       close: () {},

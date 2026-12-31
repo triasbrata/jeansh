@@ -4949,6 +4949,60 @@ void main() {
       }, variant: mac);
     }
 
+    /// What [hosts] were asked in the minute, each shell's program and
+    /// folder looked for all along: [split] ones in headers of their own.
+    Future<int> askedOnSlow(
+      WidgetTester tester,
+      List<TmuxPaneHost> hosts, {
+      required bool split,
+      // The sidebar's rows that showed their folder: the list builds those
+      // that fit.
+      required int rows,
+    }) async {
+      int all() => hosts.fold(0, (n, host) => n + host.commands.length);
+      final before = all();
+      await throughout(tester, 60, () {
+        for (var i = split ? 0 : hosts.length - 1; i < hosts.length; i++) {
+          expect(said(TerminalHeader, 'prog$i'), findsOneWidget);
+          expect(said(TerminalHeader, '/srv/t$i'), findsOneWidget);
+        }
+        expect(said(SidebarRow, '/srv/t'), findsNWidgets(rows));
+      });
+      return all() - before;
+    }
+
+    for (final (count, side) in [(2, true), (15, false)]) {
+      for (final ms in [500, 1500, 2000, 2900]) {
+        testWidgets('a healthy host that takes $ms ms: ${side ? 'a split of '
+                      'two' : '$count shell tabs'} show all they did, at twice '
+            'the commands of one at most', (tester) async {
+          final hosts = await named(tester, count);
+          if (side) await split(tester);
+          final rows = said(SidebarRow, '/srv/t').evaluate().length;
+          expect(rows, side ? count : greaterThan(10));
+          for (final host in hosts) {
+            host.delay = Duration(milliseconds: ms);
+          }
+          // Those not on screen have been asked over it too.
+          await tester.pump(ShellFolder.every * ScreenPoll.rarely);
+          await tester.pump(const Duration(seconds: 4));
+          final asked = await askedOnSlow(
+            tester,
+            hosts,
+            split: side,
+            rows: rows,
+          );
+          debugPrint(
+            '$ms ms, ${side ? 'a split of two' : '$count shells'}: $asked '
+            'commands a minute',
+          );
+          expect(asked, lessThanOrEqualTo(24));
+          await tester.pumpWidget(const SizedBox());
+          await tester.pump(const Duration(seconds: 10));
+        }, variant: mac);
+      }
+    }
+
     testWidgets('both panes of a split are followed in the sidebar as often', (
       tester,
     ) async {

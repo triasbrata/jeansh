@@ -15,8 +15,8 @@ class PollRound {
 
   static final _beats = <Duration, _Beat>{};
 
-  /// How long another connection's answer is waited for: well inside what a
-  /// caller waits, so there is time left to ask over its own.
+  /// How long another connection's answer is waited for alone: well inside
+  /// what a caller waits, so there is time left to ask over its own.
   static const _patience = Duration(seconds: 1);
 
   /// The connections that did not answer for another in time. None of them is
@@ -53,8 +53,12 @@ class PollRound {
   /// [ask]'s answer to [what] of [host], asked [over] one connection. In a
   /// round, the one another poll of it got or is getting. Outside one it is
   /// asked anew, and the answer is what the round's later polls get too.
-  /// A connection that did not answer is not waited for until it does: whoever
-  /// comes after it asks for itself. A null [host] is shared with none.
+  ///
+  /// Another connection's answer that is not there in [_patience] is asked
+  /// again over this one, and whichever answers first is taken, by this poll
+  /// and the round's others: a host that is only slow still answers as soon as
+  /// it would have. A connection that did not answer is not waited for alone
+  /// until it does. A null [host] is shared with none.
   static Future<T> shared<T>(
     String? host,
     String what,
@@ -78,31 +82,51 @@ class PollRound {
       }
       return answer;
     }
-    final had = round._answers[key];
-    if (had != null) {
-      final answer = had.answer as Future<T>;
+    Future<T> after(_Answer had) async {
+      final theirs = had.answer as Future<T>;
       // Asking the same connection again would be no help.
-      if (had.over == over) return answer;
-      if (_quiet[had.over] != true) return _join(answer, had.over, own);
+      if (had.over == over) return theirs;
+      if (_quiet[had.over] != true) {
+        try {
+          return await theirs.timeout(_patience);
+        } catch (_) {
+          // It fails or hangs, as one gone quiet or merely slow does.
+          _quiet[had.over] = true;
+        }
+      }
+      // Another has asked again meanwhile: that is the round's question now.
+      final now = round._answers[key]!;
+      if (!identical(now, had)) return after(now);
+      final again = _sooner(theirs, own());
+      round._answers[key] = _Answer(again, over);
+      return again;
     }
+
+    final had = round._answers[key];
+    if (had != null) return after(had);
     final answer = own();
     round._answers[key] = _Answer(answer, over);
     return answer;
   }
 
-  /// [had], asked over another connection, unless it fails or hangs, as on
-  /// one gone quiet: that is the other's trouble, so this one asks for itself.
-  static Future<T> _join<T>(
-    Future<T> had,
-    Object theirs,
-    Future<T> Function() own,
-  ) async {
-    try {
-      return await had.timeout(_patience);
-    } catch (_) {
-      _quiet[theirs] = true;
-      return own();
+  /// The first answer of the two. [theirs] failing leaves it to [own], whose
+  /// failure is told, as if it had been asked alone.
+  static Future<T> _sooner<T>(Future<T> theirs, Future<T> own) {
+    final got = Completer<T>();
+    void take(T answer) {
+      if (!got.isCompleted) got.complete(answer);
     }
+
+    theirs.then(take, onError: (_) {}).ignore();
+    own
+        .then(
+          take,
+          onError: (Object error, StackTrace stack) {
+            if (!got.isCompleted) got.completeError(error, stack);
+          },
+        )
+        .ignore();
+    return got.future;
   }
 }
 
