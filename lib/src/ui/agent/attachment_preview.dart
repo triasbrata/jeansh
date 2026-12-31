@@ -10,8 +10,7 @@ import '../../agent/agent_attach.dart';
 import '../../files/file_browser.dart';
 import '../code_languages.dart';
 import '../owned_routes.dart';
-import '../file_editor_page.dart'
-    show PictureView, pictureDialogFrom, showPicture;
+import '../file_editor_page.dart' show pictureDialogFrom, showPicture;
 import '../tui.dart';
 
 /// The lines of a text file a preview shows.
@@ -298,15 +297,13 @@ class _Row extends StatelessWidget {
 
 /// A sent message's pictures, opened at [first] of [count]: "name · 1 of 2",
 /// ← → through them (the keys, and buttons dead at the ends), × or Esc to
-/// close. [bytes] is null while a picture is on its way or gone, and is asked
-/// again on each of [changes].
+/// close. [picture] draws the one at [i], telling [onZoom] when it is zoomed.
 Future<void> showPictureGallery(
   BuildContext context, {
   required int count,
   required int first,
   required String Function(int i) name,
-  required Uint8List? Function(int i) bytes,
-  required Listenable changes,
+  required Widget Function(int i, ValueChanged<bool> onZoom) picture,
 }) {
   final wide = MediaQuery.sizeOf(context).width >= pictureDialogFrom;
   Widget gallery(BuildContext context) => _Gallery(
@@ -314,8 +311,7 @@ Future<void> showPictureGallery(
     count: count,
     first: first,
     name: name,
-    bytes: bytes,
-    changes: changes,
+    picture: picture,
   );
   if (!wide) {
     return Navigator.of(context).push(
@@ -348,16 +344,14 @@ class _Gallery extends StatefulWidget {
     required this.count,
     required this.first,
     required this.name,
-    required this.bytes,
-    required this.changes,
+    required this.picture,
   });
 
   final bool wide;
   final int count;
   final int first;
   final String Function(int i) name;
-  final Uint8List? Function(int i) bytes;
-  final Listenable changes;
+  final Widget Function(int i, ValueChanged<bool> onZoom) picture;
 
   @override
   State<_Gallery> createState() => _GalleryState();
@@ -450,19 +444,7 @@ class _GalleryState extends State<_Gallery> {
               onPointerDown: _pointerDown,
               onPointerUp: _pointerUp,
               onPointerCancel: _pointerUp,
-              child: ListenableBuilder(
-                listenable: widget.changes,
-                builder: (context, _) {
-                  final bytes = widget.bytes(_at);
-                  return bytes == null
-                      ? const Center(child: Text('Picture not available.'))
-                      : PictureView(
-                          key: ValueKey(_at),
-                          image: MemoryImage(bytes),
-                          onZoom: (zoomed) => _zoomed = zoomed,
-                        );
-                },
-              ),
+              child: widget.picture(_at, (zoomed) => _zoomed = zoomed),
             ),
           ),
         ],
