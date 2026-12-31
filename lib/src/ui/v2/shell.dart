@@ -1112,7 +1112,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
       _database.pickDatabase(
         _field.currentContext ?? context,
         sheet: !_beside,
-        slid: _slid,
+        slid: () => _slid,
       ),
     );
   }

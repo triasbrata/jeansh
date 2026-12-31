@@ -202,9 +202,22 @@ class _Box extends ChangeNotifier {
   }
 }
 
+/// Its list is read only once [hold] is done.
+class _HeldRepository extends HostRepository {
+  _HeldRepository(super.secrets);
+
+  Completer<void>? hold;
+
+  @override
+  Future<List<HostProfile>> load() async {
+    await hold?.future;
+    return super.load();
+  }
+}
+
 class _Rig {
   final secrets = InMemorySecretStore();
-  late final repository = HostRepository(secrets);
+  late final repository = _HeldRepository(secrets);
   final sessions = SessionManager();
   final tabs = TabsShellController();
   final controller = V2ShellController();
@@ -1488,6 +1501,41 @@ void main() {
     // The field the menu hangs from is still there for its rows.
     await _tap(tester, find.text('Add connection…'));
     expect(find.byType(Dialog), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a list of databases read after the slide still opens its menu '
+      'under the field', (tester) async {
+    final rig = await _open(tester, prefs: {V2Shell.collapsedKey: true});
+    await saveDatabases(const [
+      DbConnection(
+        id: 'orders',
+        kind: DbKind.redis,
+        hostId: 'mine',
+        port: 6379,
+        name: 'orders',
+      ),
+    ]);
+    final row = find.widgetWithText(TuiMenuRow, 'orders · redis');
+    final mouse = await _mouse(tester);
+    await mouse.moveTo(const Offset(2, 400));
+    await _settle(tester);
+    await mouse.moveTo(const Offset(600, 400));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    final read = rig.repository.hold = Completer<void>();
+    rig.controller.pickDatabase();
+    await _settle(tester);
+    expect(tester.getTopLeft(find.byType(PlaceField)).dx, 16);
+    expect(row, findsNothing);
+    read.complete();
+    await _settle(tester);
+    final late = tester.getTopLeft(row);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await _settle(tester);
+    rig.controller.pickDatabase();
+    await _settle(tester);
+    expect(late, tester.getTopLeft(row));
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('a sidebar turned round half-way goes on from where it is', (
