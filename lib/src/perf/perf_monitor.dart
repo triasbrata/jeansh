@@ -117,7 +117,7 @@ PerfTimes _times(List<double> values) {
   return (p50: at(0.5), p99: at(0.99), worst: sorted.last);
 }
 
-typedef _Frame = ({DateTime at, double build, double raster, bool missed});
+typedef _Frame = ({Duration at, double build, double raster, bool missed});
 
 /// The frames, memory and processor of one reading: what the overlay shows and
 /// a line of the log holds.
@@ -178,25 +178,38 @@ double _round(double value) => (value * 10).round() / 10;
 /// at once for a slow frame or a jump in memory, and tells the overlay.
 ///
 /// **At rest it draws nothing.** It changes its value only while the app has
-/// drawn frames of its own, and once more to say there are none: a frame
-/// scheduled by nothing but the overlay is left out of the count (see
-/// [drawn]).
+/// drawn frames of its own, once more to say there are none, and when memory
+/// moved by [moved]: a frame scheduled by nothing but the overlay is left out
+/// of the count (see [drawn]), unless it was slow.
 class PerfMonitor extends ValueNotifier<PerfSnapshot?> {
   PerfMonitor({
     required this.app,
     this.log,
     ProcessUsage Function({bool heap})? read,
     DateTime Function()? clock,
+    Duration Function()? elapsed,
     double Function()? refreshRate,
   }) : _read = read ?? readProcessUsage,
        _clock = clock ?? DateTime.now,
+       _elapsed = elapsed ?? _monotonic(),
        _refreshRate = refreshRate ?? _screenRate,
        super(null);
 
   final PerfApp Function() app;
   PerfLog? log;
   final ProcessUsage Function({bool heap}) _read;
+
+  /// The time of day, for a line's stamp only: it can be set back.
   final DateTime Function() _clock;
+
+  /// The time that only goes forward, which spans are measured by.
+  final Duration Function() _elapsed;
+
+  static Duration Function() _monotonic() {
+    final watch = Stopwatch()..start();
+    return () => watch.elapsed;
+  }
+
   final double Function() _refreshRate;
 
   /// A frame this long, from its start to on screen, gets a line of its own.
@@ -205,6 +218,9 @@ class PerfMonitor extends ValueNotifier<PerfSnapshot?> {
   /// Memory growing this much within [_jumpReadings] seconds gets one too.
   static const jump = 100 * 1024 * 1024;
   static const _jumpReadings = 10;
+
+  /// Memory this far from what the overlay shows has it drawn again at rest.
+  static const moved = 10 * 1024 * 1024;
 
   /// What the overlay's numbers are over, and what a line's are.
   static const window = Duration(seconds: 5);
@@ -218,8 +234,8 @@ class PerfMonitor extends ValueNotifier<PerfSnapshot?> {
   var _peak = 0;
   int? _heap;
   Map<PerfKind, int>? _tabs;
-  ({Duration? cpu, DateTime at})? _lastReading;
-  ({Duration? cpu, DateTime at})? _lastLine;
+  ({Duration? cpu, Duration at})? _lastReading;
+  ({Duration? cpu, Duration at})? _lastLine;
   Timer? _timer;
   var _disposed = false;
 
@@ -270,19 +286,23 @@ class PerfMonitor extends ValueNotifier<PerfSnapshot?> {
     if (_disposed) return;
     final budget = 1000 / _refreshRate();
     for (final timing in timings) {
-      if (_own.remove(timing.frameNumber)) continue;
+      final total = timing.totalSpan;
+      // The overlay's own frame is not the app's. A slow one is kept: the app
+      // had its part in it.
+      if (_own.remove(timing.frameNumber) && total <= slow) continue;
       final build = timing.buildDuration.inMicroseconds / 1000;
       final raster = timing.rasterDuration.inMicroseconds / 1000;
       _frames.add((
-        at: _clock(),
+        at: _elapsed(),
         build: build,
         raster: raster,
-        missed: build > budget || raster > budget,
+        // A slow one was late however short its build and raster were.
+        missed: build > budget || raster > budget || total > slow,
       ));
-      if (timing.totalSpan > slow) {
+      if (total > slow) {
         _line('slow', {
           'screen': app().screen.name,
-          'total_ms': _round(timing.totalSpan.inMicroseconds / 1000),
+          'total_ms': _round(total.inMicroseconds / 1000),
           'build_ms': _round(build),
           'raster_ms': _round(raster),
         });
@@ -293,16 +313,14 @@ class PerfMonitor extends ValueNotifier<PerfSnapshot?> {
   /// One reading, as the timer takes each second.
   void sample() {
     if (_disposed) return;
-    final now = _clock();
+    final now = _elapsed();
     final open = app();
     final ofLine = _readings % lineEvery == 0;
     _readings++;
     final usage = _read(heap: ofLine);
     _heap = usage.dartHeap ?? _heap;
     _watchMemory(open, usage);
-    _frames.removeWhere(
-      (f) => now.difference(f.at) > const Duration(seconds: lineEvery),
-    );
+    _frames.removeWhere((f) => now - f.at > const Duration(seconds: lineEvery));
     if (ofLine) {
       // The first reading only starts the clock of the first line.
       if (_lastLine != null) {
@@ -322,10 +340,17 @@ class PerfMonitor extends ValueNotifier<PerfSnapshot?> {
     _lastReading = (cpu: usage.cpu, at: now);
     final recent = [
       for (final f in _frames)
-        if (now.difference(f.at) < window) f,
+        if (now - f.at < window) f,
     ];
-    // At rest, and already saying so: drawing again would only say it again.
-    if (recent.isEmpty && value != null && value!.frames == 0) return;
+    // At rest, and already saying so: drawn again only for memory that moved.
+    final shown = value;
+    if (recent.isEmpty &&
+        shown != null &&
+        shown.frames == 0 &&
+        (usage.footprint - shown.footprint).abs() < moved &&
+        usage.peak - shown.peak < moved) {
+      return;
+    }
     _causing = hasListeners && !SchedulerBinding.instance.hasScheduledFrame;
     value = _snapshot(recent, open, usage, cpu);
   }
@@ -349,14 +374,14 @@ class PerfMonitor extends ValueNotifier<PerfSnapshot?> {
   );
 
   static double? _cpu(
-    ({Duration? cpu, DateTime at})? before,
+    ({Duration? cpu, Duration at})? before,
     ProcessUsage usage,
-    DateTime now,
+    Duration now,
   ) {
     final from = before?.cpu;
     final to = usage.cpu;
     if (from == null || to == null) return null;
-    final wall = now.difference(before!.at).inMicroseconds;
+    final wall = (now - before!.at).inMicroseconds;
     return wall <= 0 ? null : 100 * (to - from).inMicroseconds / wall;
   }
 

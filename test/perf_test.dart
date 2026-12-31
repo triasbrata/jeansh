@@ -3,9 +3,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' show FrameTiming;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -38,6 +38,7 @@ class _Rig {
         cpu: cpu,
       ),
       clock: () => now,
+      elapsed: () => ran,
       refreshRate: () => 60,
     );
     addTearDown(() {
@@ -53,10 +54,12 @@ class _Rig {
   var peak = 0;
   var cpu = Duration.zero;
   var now = DateTime.utc(2030);
+  var ran = Duration.zero;
 
   /// One reading, a second after the one before.
   void sample() {
     now = now.add(const Duration(seconds: 1));
+    ran += const Duration(seconds: 1);
     cpu += const Duration(milliseconds: 250);
     monitor.sample();
   }
@@ -222,10 +225,9 @@ void main() {
     await _end(tester);
   });
 
-  testWidgets('it takes a click only on itself', (tester) async {
+  testWidgets('it takes no click: what is under it does', (tester) async {
     final rig = _Rig();
-    var far = 0;
-    var under = 0;
+    var taps = 0;
     await tester.pumpWidget(
       MaterialApp(
         home: PerfLayer(
@@ -234,18 +236,10 @@ void main() {
             body: Stack(
               children: [
                 Positioned(
-                  left: 0,
-                  top: 0,
-                  child: TextButton(
-                    onPressed: () => far++,
-                    child: const Text('far'),
-                  ),
-                ),
-                Positioned(
                   right: 8,
-                  bottom: 8,
+                  top: 100,
                   child: TextButton(
-                    onPressed: () => under++,
+                    onPressed: () => taps++,
                     child: const Text('under'),
                   ),
                 ),
@@ -257,9 +251,69 @@ void main() {
     );
     rig.sample();
     await tester.pump();
-    await tester.tap(find.text('far'));
+    final panel = tester.getRect(find.byType(PerfPanel));
+    // The top right, under the bar: never over the message box at the foot.
+    expect((panel.top, panel.right), (88, 800 - 8));
+    expect(panel.contains(tester.getCenter(find.text('under'))), isTrue);
     await tester.tap(find.text('under'), warnIfMissed: false);
-    expect((far, under), (1, 0));
+    expect(taps, 1);
+  });
+
+  testWidgets('at rest memory that moved 10 MB is drawn', (tester) async {
+    final rig = _Rig();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PerfLayer(monitor: rig.monitor, child: const Scaffold()),
+      ),
+    );
+    rig.sample();
+    await tester.pump();
+    rig.footprint += 9 * _mb;
+    rig.sample();
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    rig.footprint = 3000 * _mb;
+    rig.sample();
+    await tester.pump();
+    expect(find.textContaining('memory 3000 MB'), findsOneWidget);
+    rig.footprint = 200 * _mb;
+    rig.sample();
+    await tester.pump();
+    expect(find.textContaining('memory 200 MB'), findsOneWidget);
+  });
+
+  test('a slow frame shared with the overlay\'s own is kept', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final rig = _Rig()..sample();
+    // The overlay says it was built in this frame, and so was the app's work.
+    rig.monitor.addListener(() {});
+    rig.sample();
+    rig.monitor.drawn();
+    final own =
+        SchedulerBinding.instance.platformDispatcher.frameData.frameNumber;
+    rig.monitor.addTimings([_frame(build: 300, number: own)]);
+    rig.sample();
+    expect(await rig.lines('slow'), hasLength(1));
+    expect(rig.monitor.value!.frames, 1);
+  });
+
+  test('a frame late as a whole is missed, however short its parts', () {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final rig = _Rig();
+    rig.monitor.addTimings([_frame(total: 300), _frame()]);
+    rig.sample();
+    expect((rig.monitor.value!.frames, rig.monitor.value!.missed), (2, 1));
+  });
+
+  test('the clock set back an hour keeps no old frame', () {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final rig = _Rig();
+    rig.monitor.addTimings([_frame()]);
+    rig.sample();
+    rig.now = rig.now.subtract(const Duration(hours: 1));
+    for (var i = 0; i < 6; i++) {
+      rig.sample();
+    }
+    expect(rig.monitor.value!.frames, 0);
   });
 
   testWidgets('at rest it says 0 frames and draws none of its own', (
@@ -430,6 +484,17 @@ void main() {
       expect(file.lengthSync(), lessThanOrEqualTo(100), reason: file.path);
     }
     expect(File('${folder.path}/perf.log').readAsStringSync(), contains('60'));
+  });
+
+  test('a line cut short does not take the next one with it', () async {
+    final folder = Directory.systemTemp.createTempSync('perf');
+    addTearDown(() => folder.deleteSync(recursive: true));
+    final file = File('${folder.path}/perf.log')
+      ..writeAsStringSync('{"event":"ti');
+    final log = PerfLog(folder);
+    await log.add({'i': 1});
+    await log.add({'i': 2});
+    expect(file.readAsStringSync(), '{"event":"ti\n{"i":1}\n{"i":2}\n');
   });
 
   test('tools/perf_report.sh reads the log into its tables', () async {

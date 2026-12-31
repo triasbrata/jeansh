@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 /// The performance log: a JSON object a line, in `perf.log` and the files it
 /// is turned over into, `perf.log.1` the newest of those. What may be written
@@ -12,7 +13,6 @@ class PerfLog {
   final int maxFiles;
 
   Future<void> _writing = Future.value();
-  int? _size;
 
   File _file([int old = 0]) =>
       File('${folder.path}/perf.log${old == 0 ? '' : '.$old'}');
@@ -24,12 +24,10 @@ class PerfLog {
       });
 
   Future<void> _write(Map<String, Object?> line) async {
-    final bytes = utf8.encode('${jsonEncode(line)}\n');
-    var size = _size;
-    if (size == null) {
-      await folder.create(recursive: true);
-      size = await _file().exists() ? await _file().length() : 0;
-    }
+    var bytes = utf8.encode('${jsonEncode(line)}\n');
+    await folder.create(recursive: true);
+    // Read each time: another window of the app may write here too.
+    var size = await _file().exists() ? await _file().length() : 0;
     if (size > 0 && size + bytes.length > maxBytes) {
       for (var old = maxFiles - 1; old >= 0; old--) {
         final file = _file(old);
@@ -42,7 +40,20 @@ class PerfLog {
       }
       size = 0;
     }
+    // A line cut short, by a full disk or a crash, is left by itself.
+    if (size > 0 && await _byteAt(size - 1) != 0x0A) {
+      bytes = Uint8List.fromList([0x0A, ...bytes]);
+    }
     await _file().writeAsBytes(bytes, mode: FileMode.append);
-    _size = size + bytes.length;
+  }
+
+  Future<int> _byteAt(int position) async {
+    final file = await _file().open();
+    try {
+      await file.setPosition(position);
+      return await file.readByte();
+    } finally {
+      await file.close();
+    }
   }
 }

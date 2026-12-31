@@ -3922,12 +3922,6 @@ class _LocalShellSectionState extends State<_LocalShellSection> {
   }
 }
 
-/// What leaves this device, and the one switch that stops it.
-///
-/// Called Privacy rather than Telemetry because that is the question the
-/// section answers — what Jeansh sends about you — and because Report a bug
-/// belongs beside the switch: they are the two ways anything goes out, and a
-/// user looking for either is looking for the same thing.
 /// Only in a dev build (#1306): see [perfBuild].
 class _DeveloperSection extends StatelessWidget {
   const _DeveloperSection();
@@ -3956,6 +3950,12 @@ class _DeveloperSection extends StatelessWidget {
   );
 }
 
+/// What leaves this device, and the one switch that stops it.
+///
+/// Called Privacy rather than Telemetry because that is the question the
+/// section answers — what Jeansh sends about you — and because Report a bug
+/// belongs beside the switch: they are the two ways anything goes out, and a
+/// user looking for either is looking for the same thing.
 /// App lock, and what goes with it: see [AppLock].
 class _SecuritySection extends StatelessWidget {
   const _SecuritySection();

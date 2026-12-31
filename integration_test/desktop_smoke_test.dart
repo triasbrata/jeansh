@@ -26322,7 +26322,8 @@ sequenceDiagram
       '${on.cpu.toStringAsFixed(2)}% cpu; hidden ${off.frames} frames, '
       '${off.cpu.toStringAsFixed(2)}% cpu',
     );
-    expect(on.frames, lessThanOrEqualTo(off.frames + 1));
+    // Memory that moved 10 MB draws it once: a loop would be one a second.
+    expect(on.frames, lessThanOrEqualTo(off.frames + 3));
   }, skip: Platform.isMacOS ? null : 'the footprint is macOS\'s');
 }
 

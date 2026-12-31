@@ -5,8 +5,8 @@ import '../perf/perf_monitor.dart';
 import 'termul/tui_box.dart';
 import 'termul/tui_text.dart';
 
-/// [child] with the dev build's performance overlay in its bottom right
-/// corner (#1306). Only the overlay's own box takes a click.
+/// [child] with the dev build's performance overlay in its top right corner,
+/// under the bar (#1306). It takes no click: what is under it does.
 class PerfLayer extends StatelessWidget {
   const PerfLayer({super.key, required this.monitor, required this.child});
 
@@ -20,14 +20,18 @@ class PerfLayer extends StatelessWidget {
       child,
       Positioned(
         right: 8,
-        bottom: 8,
+        // Clear of the tab strip and a page's own head row. The bottom is
+        // where the message box's Send and the terminal dock are.
+        top: MediaQuery.paddingOf(context).top + 88,
         width: 250,
-        child: ValueListenableBuilder(
-          valueListenable: perfOverlay,
-          builder: (context, shown, _) => shown
-              // Its own layer, so its numbers changing repaints it alone.
-              ? RepaintBoundary(child: PerfPanel(monitor: monitor))
-              : const SizedBox.shrink(),
+        child: IgnorePointer(
+          child: ValueListenableBuilder(
+            valueListenable: perfOverlay,
+            builder: (context, shown, _) => shown
+                // Its own layer, so its numbers changing repaints it alone.
+                ? RepaintBoundary(child: PerfPanel(monitor: monitor))
+                : const SizedBox.shrink(),
+          ),
         ),
       ),
     ],
