@@ -9924,7 +9924,12 @@ void main() {
       await up(tester);
       answer(wire, asked(wire).single, true);
       wire.logged('exited', {'code': 1});
+      // Read again over a drop, the yes changes nothing and nothing is asked.
+      wire.relay('attached', {'send_now': true, 'take_back': true});
+      answer(wire, asked(wire).single, true);
+      wire.relay('live');
       await _settle(tester);
+      expect(asked(wire), hasLength(1));
       expect(chat.takingBack, isTrue);
       expect(find.text('The agent stopped before it read this.'), findsNothing);
       expect(queued(chat), ['[image1] kept']);
