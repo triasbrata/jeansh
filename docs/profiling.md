@@ -199,7 +199,7 @@ The app's Dart side, measured with a small stand-in app (Flutter 3.47.2, M1,
 about 0.6 of a core busy), not with Wren:
 
 - Profiler on: 0 to 4% more CPU, some tens of MB more memory.
-- A save: the UI isolate stops for about half a second (0.4 to 0.5 s), and the
+- A save: the UI isolate stops for about half a second (0.4 to 0.55 s), and the
   app kept about 60 MB more memory after the first one (one run).
 
 jeansh-agent, on an M1, with a relay of its own and `agent/internal/fakeclaude` as claude:
