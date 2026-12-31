@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../../files/file_browser.dart';
 import '../../models/host_profile.dart';
+import '../../screen_poll.dart';
 import '../../session/local_transport.dart' show localHostId;
 import '../../session/session_manager.dart';
 import 'sidebar_row.dart';
@@ -84,24 +85,21 @@ class ShellFolder extends StatefulWidget {
 }
 
 class _ShellFolderState extends State<ShellFolder> {
-  bool _read = false;
+  /// The folder last built on; null until the first read.
+  String? _folder;
 
   /// The last read asked for: an earlier one answering late is dropped.
   int _asked = 0;
 
   /// Lives as long as this, which is only while its mode is on screen.
-  Timer? _poll;
+  ScreenPoll? _poll;
 
   @override
   void initState() {
     super.initState();
     unawaited(_reread());
-    _poll = Timer.periodic(ShellFolder.every, (_) {
-      final state = WidgetsBinding.instance.lifecycleState;
-      final away =
-          state == AppLifecycleState.hidden ||
-          state == AppLifecycleState.paused;
-      if (!away && widget.shell.folderReadsFree) unawaited(_reread());
+    _poll = ScreenPoll(ShellFolder.every, () {
+      if (widget.shell.folderReadsFree) unawaited(_reread());
     });
   }
 
@@ -125,12 +123,14 @@ class _ShellFolderState extends State<ShellFolder> {
     final cwd = await shellFolder(shell);
     if (!mounted || asked != _asked) return;
     final root = shell.host.fileRoot.trim();
-    widget.onFolder(cwd ?? (root.isEmpty ? '~' : root));
-    setState(() => _read = true);
+    final folder = cwd ?? (root.isEmpty ? '~' : root);
+    widget.onFolder(folder);
+    // The same answer again draws nothing.
+    if (folder != _folder) setState(() => _folder = folder);
   }
 
   @override
-  Widget build(BuildContext context) => _read
+  Widget build(BuildContext context) => _folder != null
       ? widget.builder(context, () => unawaited(_reread()))
       : const Align(
           alignment: Alignment.topCenter,

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
@@ -435,8 +436,26 @@ class AgentTerminals extends ChangeNotifier {
     _tell();
   }
 
+  /// What the listeners were last told of, so that a look that finds the same
+  /// draws nothing.
+  String? _told;
+
+  /// The moved sessions the last look found: see [onMoved].
+  Map<String, String> _moved = const {};
+
+  String _shown() => jsonEncode([
+    loaded,
+    error,
+    selected,
+    _moved,
+    for (final t in _tabs)
+      [t.n, t.number, t.session, t.title, t.shell, t.panel],
+  ]);
+
   void _tell() {
-    if (!_disposed) notifyListeners();
+    if (_disposed) return;
+    _told = _shown();
+    notifyListeners();
   }
 
   Future<void> refresh() async {
@@ -456,7 +475,8 @@ class AgentTerminals extends ChangeNotifier {
           if (!panel || t.panel) t,
       ]);
       _highest = highestTerminalNumber(out, ws, project);
-      onMoved?.call(movedTerminals(out, ws));
+      _moved = movedTerminals(out, ws);
+      onMoved?.call(_moved);
       if (_tabs.isNotEmpty) _notMade = null;
       final failed = _tabs.isEmpty && out.contains('tmux is not installed');
       error = failed ? out.trim().split('\n').first : _notMade;
@@ -466,7 +486,7 @@ class AgentTerminals extends ChangeNotifier {
     }
     loaded = true;
     if (current == null) selected = _tabs.firstOrNull?.n;
-    _tell();
+    if (_shown() != _told) _tell();
   }
 
   /// [host]'s tabs and this window's own, by number; its own where both have
