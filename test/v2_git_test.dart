@@ -857,8 +857,93 @@ void main() {
     expect(await ask('api', 'gone.go'), isTrue);
     expect(await ask('api', null), isTrue);
     expect(rig.opened, hasLength(2));
+    // A new folder, which the agent's list names, is opened.
+    rig.host.write('api/fresh/inside.go', 'new\n');
+    expect(await ask('api', 'fresh'), isTrue);
+    expect(_row('inside.go'), findsOneWidget);
     // A project this host's workspace no longer has.
     expect(await ask('other', 'limiter.go'), isFalse);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('an untracked folder is one row with its number of files, whose '
+      'files are asked for when it is opened', (tester) async {
+    final rig = await _open(
+      tester,
+      before: (host) {
+        host.repository('api');
+        host.write('api/my deps/a.js', 'a\n');
+        host.write('api/my deps/lib/b.js', 'b\n');
+        host.write('api/new.go', 'new\n');
+        host.workspace();
+      },
+    );
+    // The command that lists a folder's files, as against counting them.
+    bool listed() => rig.host.asked.any((c) => c.contains("'ls-files' '-z'"));
+    int badge() => tester
+        .widget<TuiCountBadge>(
+          find.descendant(
+            of: _row('my deps/'),
+            matching: find.byType(TuiCountBadge),
+          ),
+        )
+        .count;
+
+    expect(badge(), 2);
+    expect(_row('Changes (3)'), findsOneWidget);
+    expect(_row('a.js'), findsNothing);
+    expect(listed(), isFalse);
+
+    await _tap(tester, _row('my deps/'));
+    expect(listed(), isTrue);
+    expect(_row('a.js'), findsOneWidget);
+    expect(_change('lib/b.js'), findsOneWidget);
+    // A file in it is a change like any other.
+    await _tap(tester, _row('a.js'));
+    expect(rig.opened.single.title, 'a.js · diff');
+
+    // A refresh asks again, and the folder is still open.
+    rig.host.write('api/my deps/c.js', 'c\n');
+    await _tap(tester, _action('Git actions'));
+    await _tap(tester, find.text('Refresh'));
+    expect(badge(), 3);
+    expect(_row('c.js'), findsOneWidget);
+    expect(_row('Changes (4)'), findsOneWidget);
+
+    // So is it when the mode has been away.
+    await _side(tester, 'Files');
+    await _side(tester, 'Git');
+    expect(_row('c.js'), findsOneWidget);
+
+    await _tap(tester, _row('my deps/'));
+    expect(_row('c.js'), findsNothing);
+    expect(badge(), 3);
+
+    // The question names the folder and how much is in it.
+    await _rightClick(tester, _row('my deps/'));
+    await _tap(tester, find.text('Discard my deps/ (3 files)…'));
+    expect(find.text('Discard my deps/ (3 files)?'), findsOneWidget);
+    await _tap(tester, _named('Cancel'));
+    expect(File(rig.host.path('api/my deps/a.js')).existsSync(), isTrue);
+
+    await _rightClick(tester, _row('my deps/'));
+    await _tap(tester, find.text('Stage my deps/ (3 files)'));
+    expect(_row('Staged Changes (3)'), findsOneWidget);
+    expect(_row('my deps/'), findsNothing);
+    expect(
+      rig.host.git('api', ['diff', '--staged', '--name-only']).split('\n'),
+      hasLength(3),
+    );
+
+    // Another folder, thrown away whole.
+    rig.host.write('api/tmp/x', 'x');
+    await _tap(tester, _action('Git actions'));
+    await _tap(tester, find.text('Refresh'));
+    await _rightClick(tester, _row('tmp/'));
+    await _tap(tester, find.text('Discard tmp/ (1 file)…'));
+    await _tap(tester, _named('Discard'));
+    expect(_row('tmp/'), findsNothing);
+    expect(Directory(rig.host.path('api/tmp')).existsSync(), isFalse);
     await _end(tester, rig);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
@@ -990,6 +1075,8 @@ void main() {
       tester,
       before: (host) {
         host.repository('api');
+        host.commit('api', 'a/kept', 'k\n');
+        host.commit('api', 'b/kept', 'k\n');
         host.write('api/limiter.go', 'edited\n');
         host.write('api/a/note.txt', 'new\n');
         host.write('api/b/note.txt', 'new\n');
@@ -2279,6 +2366,8 @@ void main() {
       tester,
       before: (host) {
         host.repository('api');
+        // Something tracked beside it, so that it is not a new folder's.
+        host.commit('api', '$deep/kept', 'k\n');
         host.write('api/limiter.go', 'edited\n');
         host.write('api/$deep/bucket.go', 'b\n');
         host.workspace();
@@ -3950,13 +4039,16 @@ void main() {
       await _phone(tester);
       expect(_change('libs/dep'), findsOneWidget);
       await _tap(tester, _change('libs/dep'));
-      expect(await tester.runAsync(rig.opened.single.read), contains(
-        'Subproject commit',
-      ));
+      expect(
+        await tester.runAsync(rig.opened.single.read),
+        contains('Subproject commit'),
+      );
       await _end(tester, rig);
     });
 
-    testWidgets('an untracked folder is shown by its files', (tester) async {
+    testWidgets('an untracked folder is one row that opens to its files', (
+      tester,
+    ) async {
       final rig = await _open(
         tester,
         before: (host) {
@@ -3967,8 +4059,18 @@ void main() {
         },
       );
       await _phone(tester);
-      expect(_change('new folder/a.md'), findsOneWidget);
-      expect(_change('new folder/sub/b.md'), findsOneWidget);
+      // A finger's row has its button showing, which says what it takes.
+      expect(_action('Stage new folder/ (2 files)'), findsOneWidget);
+      expect(_row('a.md'), findsNothing);
+      await _tap(tester, _row('new folder/'));
+      expect(_row('a.md'), findsOneWidget);
+      expect(_change('sub/b.md'), findsOneWidget);
+      // The same question, in a phone's sheet.
+      await tester.longPress(_row('new folder/'));
+      await _settle(tester, 15);
+      await _tap(tester, _inSheet('Discard new folder/ (2 files)…'));
+      expect(_inSheet('Discard new folder/ (2 files)?'), findsOneWidget);
+      await _tap(tester, _named('Cancel'));
       await _end(tester, rig);
     });
 

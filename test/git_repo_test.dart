@@ -392,6 +392,95 @@ void main() {
       expect(renamed.single.staged, GitChange.renamed);
     });
 
+    test('an untracked folder is one entry, counted without its names, and '
+        'listed only when asked', () async {
+      final root = await repository('${sandbox.path}/wide');
+      await Directory('$root/node_modules').create();
+      for (var i = 0; i < 5000; i++) {
+        File('$root/node_modules/module_$i.js').writeAsStringSync('');
+      }
+      // Bytes of the answers, as the host sends them.
+      var answered = 0;
+      final repo = GitRepo(
+        root: root,
+        run: (command) => run(command).map((line) {
+          answered += utf8.encode(line).length + 1;
+          return line;
+        }),
+      );
+
+      expect(await repo.status(), hasLength(5000));
+      final before = answered;
+      answered = 0;
+      final status = await repo.status(folders: true);
+      expect(status.single.path, 'node_modules/');
+      expect(status.single.worktree, GitChange.untracked);
+      expect(await repo.folderCounts(['node_modules/']), {
+        'node_modules/': 5000,
+      });
+      final after = answered;
+      printOnFailure('answered: $before bytes before, $after after');
+      expect(before, greaterThan(100000));
+      expect(after, lessThan(100));
+      expect(await repo.folderFiles('node_modules/'), hasLength(5000));
+    });
+
+    test('a folder is counted and listed however it is named, and a '
+        'repository inside stays one', () async {
+      final root = await repository('${sandbox.path}/odd');
+      const folders = ['my dir', 'say "hi"', 'r\u00e9sum\u00e9', '[id]', nasty];
+      for (final folder in folders) {
+        await Directory('$root/$folder/sub').create(recursive: true);
+        await File("$root/$folder/it's a.txt").writeAsString('a');
+        await File('$root/$folder/sub/b.txt').writeAsString('b');
+        // Ignored: neither counted nor listed.
+        await File('$root/$folder/c.log').writeAsString('c');
+      }
+      await File('$root/.gitignore').writeAsString('*.log\n');
+      await repository('$root/clone');
+      await Directory('$root/outer').create();
+      await File('$root/outer/x').writeAsString('x');
+      await repository('$root/outer/inner');
+      final repo = GitRepo(root: root, run: run);
+
+      final paths = [
+        for (final entry in await repo.status(folders: true))
+          if (entry.path.endsWith('/')) entry.path,
+      ];
+      expect(
+        paths,
+        unorderedEquals([
+          for (final folder in folders) '$folder/',
+          'clone/',
+          'outer/',
+        ]),
+      );
+      expect(await repo.folderCounts(paths), {
+        for (final folder in folders) '$folder/': 2,
+        // Its own repository: git does not look into it.
+        'clone/': null,
+        'outer/': 2,
+      });
+      for (final folder in folders) {
+        expect(await repo.folderFiles('$folder/'), [
+          "$folder/it's a.txt",
+          '$folder/sub/b.txt',
+        ]);
+      }
+      expect(await repo.folderFiles('outer/'), ['outer/inner/', 'outer/x']);
+
+      await repo.discard('outer/', untracked: true);
+      expect(File('$root/outer/x').existsSync(), isFalse);
+      expect(Directory('$root/outer/inner/.git').existsSync(), isTrue);
+      await repo.stage('$nasty/');
+      expect(
+        (await repo.status(folders: true))
+            .where((e) => e.staged == GitChange.added),
+        hasLength(2),
+      );
+      expect(planted(), isEmpty);
+    });
+
     test('finds every worktree of a repository, nested deep or outside the '
         'folder, and leaves out one whose folder is gone', () async {
       final base = '${sandbox.path}/$nasty';

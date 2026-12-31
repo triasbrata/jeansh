@@ -369,7 +369,7 @@ class _GitModeState extends State<GitMode> {
           widthFactor: 1,
           child: git.reading && !git.loaded
               ? const SidebarSpinner(size: 14)
-              : TuiCountBadge(count: git.status.length, pill: true),
+              : TuiCountBadge(count: git.filesIn(git.status), pill: true),
         ),
       ),
     ];
@@ -915,7 +915,9 @@ class _GitModeState extends State<GitMode> {
     final depth = indented ? 1 : 0;
     return [
       SidebarRow(
-        label: '${staged ? 'Staged Changes' : 'Changes'} (${entries.length})',
+        label:
+            '${staged ? 'Staged Changes' : 'Changes'} '
+            '(${git.filesIn(entries)})',
         depth: depth,
         // A phone's heading is small capitals, a chevron only where it is
         // shut and there is something to say so.
@@ -946,7 +948,120 @@ class _GitModeState extends State<GitMode> {
       ),
       if (open)
         for (final entry in entries)
-          _file(section, entry, staged: staged, depth: depth),
+          if (git.folders[entry.path] case final count?)
+            ..._folder(section, entry, count, depth: depth)
+          else
+            _file(section, entry, staged: staged, depth: depth),
+    ];
+  }
+
+  /// An untracked folder: one row that says how many files it holds, and
+  /// under it, once opened, the files.
+  List<Widget> _folder(
+    _Section section,
+    GitStatusEntry entry,
+    int count, {
+    required int depth,
+  }) {
+    final git = section.git;
+    final repo = git.repo!;
+    final path = entry.path;
+    final open = git.openFolders.contains(path);
+    final files = git.folderFiles[path];
+    final name = '${RemotePath.basename(path)}/';
+    final cut = path.lastIndexOf('/', path.length - 2);
+    final many = count == 1 ? '1 file' : '$count files';
+    final key = GitModeController.fileKey(repo, path, staged: false);
+    void toggle() => unawaited(_say(git.toggleFolder(path)));
+    void stage() => unawaited(_say(git.stage(path)));
+    void menu(Offset at) => unawaited(
+      showModeActions(context, at, [
+        TuiMenuItem(
+          value: toggle,
+          label: open ? 'Close folder' : 'Open folder',
+          leading: Icon(Icons.folder_outlined, color: _p.dim),
+          logName: 'Git folder',
+        ),
+        TuiMenuItem(
+          value: stage,
+          label: 'Stage $name ($many)',
+          leading: Icon(Icons.add, color: _p.dim),
+          logName: 'Stage',
+        ),
+        const TuiMenuDivider(),
+        TuiMenuItem(
+          value: () => unawaited(_discard(git, entry)),
+          label: 'Discard $name ($many)…',
+          leading: Icon(Icons.delete_outline, color: _p.dim),
+          logName: 'Discard',
+        ),
+      ], sheet: widget.phone),
+    );
+    final action = SidebarAction(
+      icon: Icons.add,
+      tooltip: 'Stage $path ($many)',
+      logName: 'Stage',
+      touch: widget.phone,
+      onPressed: git.acting ? null : stage,
+    );
+    return [
+      GestureDetector(
+        onSecondaryTapUp: rightClick(menu),
+        onLongPressStart: (details) => menu(details.globalPosition),
+        child: SidebarRow(
+          key: ValueKey(key),
+          label: name,
+          depth: depth,
+          chevron: open ? SidebarChevron.open : SidebarChevron.closed,
+          icon: Icons.folder_outlined,
+          detail: cut > 0 ? path.substring(0, cut) : null,
+          detailYields: true,
+          beforeMark: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TuiCountBadge(count: count, max: 999999, pill: true),
+              if (widget.phone) action,
+            ],
+          ),
+          hoverActions: widget.phone
+              ? null
+              : Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SidebarAction(
+                      icon: Icons.delete_outline,
+                      tooltip: 'Discard $path ($many)',
+                      logName: 'Discard',
+                      onPressed: git.acting
+                          ? null
+                          : () => unawaited(_discard(git, entry)),
+                    ),
+                    action,
+                  ],
+                ),
+          git: SidebarGit.added,
+          markLabel: GitChange.untracked.label,
+          byAgent: git.holdsOneOf(path, widget.edited),
+          logName: 'Git folder',
+          touch: widget.phone,
+          onTap: toggle,
+        ),
+      ),
+      if (open && files == null)
+        _progress('Listing $name…')
+      else if (open)
+        for (final file in files!)
+          _file(
+            section,
+            (
+              path: file,
+              staged: GitChange.untracked,
+              worktree: GitChange.untracked,
+            ),
+            staged: false,
+            depth: depth + 1,
+            under: path,
+          ),
     ];
   }
 
@@ -955,9 +1070,12 @@ class _GitModeState extends State<GitMode> {
     GitStatusEntry entry, {
     required bool staged,
     required int depth,
+    String under = '',
   }) {
     final git = section.git;
     final repo = git.repo!;
+    // A repository inside this one, which git does not delete.
+    final nested = entry.path.endsWith('/');
     final change = staged ? entry.staged! : entry.worktree!;
     final conflicted = change == GitChange.conflicted;
     // As the file tree says it: a new file is an A, tracked or not.
@@ -974,7 +1092,9 @@ class _GitModeState extends State<GitMode> {
     final counts = widget.phone
         ? null
         : (staged ? git.stagedCounts : git.unstagedCounts)[entry.path];
-    final cut = entry.path.lastIndexOf('/');
+    // Where it is, past the folder it is listed under.
+    final below = entry.path.substring(under.length);
+    final cut = below.lastIndexOf('/', below.length - 2);
     void open() =>
         widget.onOpenDiff(git.fileDiff(repo, entry.path, staged: staged));
     void move() => unawaited(
@@ -1001,7 +1121,7 @@ class _GitModeState extends State<GitMode> {
       icon: conflicted
           ? Icons.warning_amber_rounded
           : Icons.insert_drive_file_outlined,
-      detail: cut > 0 ? entry.path.substring(0, cut) : null,
+      detail: cut > 0 ? below.substring(0, cut) : null,
       detailYields: true,
       beforeMark: counts == null && !always
           ? null
@@ -1018,7 +1138,7 @@ class _GitModeState extends State<GitMode> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 // A conflict is settled by hand: there is nothing to go back to.
-                if (!conflicted)
+                if (!conflicted && !nested)
                   SidebarAction(
                     icon: Icons.delete_outline,
                     tooltip: 'Discard ${entry.path}',
@@ -1072,7 +1192,8 @@ class _GitModeState extends State<GitMode> {
         label: 'Discard changes…',
         leading: Icon(Icons.delete_outline, color: _p.dim),
         // A conflict is settled by hand: there is no one version to go back to.
-        enabled: entry.worktree != GitChange.conflicted,
+        enabled:
+            entry.worktree != GitChange.conflicted && !entry.path.endsWith('/'),
         logName: 'Discard',
       ),
     ];
@@ -1080,8 +1201,15 @@ class _GitModeState extends State<GitMode> {
   }
 
   Future<void> _discard(GitModeController git, GitStatusEntry entry) async {
-    final title = 'Discard changes to ${RemotePath.basename(entry.path)}?';
-    final message = entry.worktree == GitChange.untracked
+    final name = RemotePath.basename(entry.path);
+    final count = git.folders[entry.path];
+    final title = count == null
+        ? 'Discard changes to $name?'
+        : 'Discard $name/ (${count == 1 ? '1 file' : '$count files'})?';
+    final message = count != null
+        ? 'Its untracked files are deleted. Ignored files and repositories '
+              'inside it are kept. This cannot be undone.'
+        : entry.worktree == GitChange.untracked
         ? 'The file is deleted. This cannot be undone.'
         : 'This cannot be undone.';
     final sure = widget.phone

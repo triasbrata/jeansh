@@ -224,12 +224,16 @@ class GitRepo {
   /// `-z`, because without it git writes a name with a space or a byte
   /// outside ASCII in quotes and escapes, which is not the file's name and
   /// which no other command takes back.
-  Future<List<GitStatusEntry>> status() async {
+  ///
+  /// With [folders], a folder with nothing tracked in it is one entry, its
+  /// path ending in a slash, and its files are not sent: [folderCounts] says
+  /// how many there are and [folderFiles] which.
+  Future<List<GitStatusEntry>> status({bool folders = false}) async {
     final text = await _git([
       'status',
       '--porcelain=v1',
       '-z',
-      '--untracked-files',
+      '--untracked-files=${folders ? 'normal' : 'all'}',
     ]);
     final entries = <GitStatusEntry>[];
     final records = text.split('\u0000');
@@ -257,6 +261,47 @@ class GitRepo {
     }
     entries.sort((a, b) => a.path.compareTo(b.path));
     return entries;
+  }
+
+  /// How many untracked files each of [folders] holds, in one round trip and
+  /// without their names. Null for one that is a repository of its own, which
+  /// git does not look into.
+  Future<Map<String, int?>> folderCounts(List<String> folders) async {
+    const script =
+        r'cd "$1" || exit; shift; for d; do '
+        r'if [ -e "$d.git" ]; then echo repository; else '
+        '$ownGit --literal-pathspecs ls-files -z --others --exclude-standard '
+        r'''-- "$d" 2>/dev/null | tr -dc '\0' | wc -c; fi; done''';
+    final said = await run(
+      'sh -c ${_quote(script)} sh ${[root, ...folders].map(_quote).join(' ')}',
+    ).toList();
+    return {
+      for (var i = 0; i < folders.length && i < said.length; i++)
+        folders[i]: int.tryParse(said[i].trim()),
+    };
+  }
+
+  /// The untracked files under [folder], as [status] would list them one by
+  /// one.
+  Future<List<String>> folderFiles(String folder) async {
+    final text = await _git([
+      '--literal-pathspecs',
+      'ls-files',
+      '-z',
+      '--others',
+      '--exclude-standard',
+      '--',
+      folder,
+    ]);
+    final files = <String>[];
+    for (var record in text.split('\u0000')) {
+      // What git says on stderr lands ahead of a name, on lines of its own.
+      while (!record.startsWith(folder) && record.contains('\n')) {
+        record = record.substring(record.indexOf('\n') + 1);
+      }
+      if (record.startsWith(folder)) files.add(record);
+    }
+    return files..sort();
   }
 
   /// The two status letters and the space a record of [status] starts with.

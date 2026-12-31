@@ -95,10 +95,32 @@ class GitModeController extends ChangeNotifier {
     ].nonNulls.any((root) => files.contains(resolveAgentPath(path, root)));
   }
 
+  /// Whether one of [files], absolute paths, is inside [folder].
+  bool holdsOneOf(String folder, Set<String> files) {
+    final repo = this.repo;
+    if (repo == null) return false;
+    return [repo.root, if (repo.root == checkout) _start].nonNulls.any((root) {
+      final inside = '${resolveAgentPath(folder, root)}/'.replaceAll('//', '/');
+      return files.any((file) => file.startsWith(inside));
+    });
+  }
+
   /// The repository what is below was read from.
   String? _loaded;
 
   List<GitStatusEntry> status = const [];
+
+  /// The untracked folders that are one entry of [status], by path: how many
+  /// files each holds, null for a repository of its own.
+  Map<String, int?> folders = const {};
+
+  /// The folders opened, and the files of those the host has listed.
+  final openFolders = <String>{};
+  Map<String, List<String>> folderFiles = const {};
+
+  /// How many files [entries] stand for.
+  int filesIn(List<GitStatusEntry> entries) =>
+      entries.fold(0, (sum, entry) => sum + (folders[entry.path] ?? 1));
   Map<String, GitCounts> stagedCounts = const {};
   Map<String, GitCounts> unstagedCounts = const {};
   String branch = '';
@@ -298,7 +320,19 @@ class GitModeController extends ChangeNotifier {
     final repo = this.repo;
     if (repo == null) return;
     if (repo.root != _loaded) _forget();
-    final status = await repo.status();
+    final status = await repo.status(folders: true);
+    final untracked = [
+      for (final entry in status)
+        if (entry.path.endsWith('/')) entry.path,
+    ];
+    final folders = untracked.isEmpty
+        ? const <String, int?>{}
+        : await repo.folderCounts(untracked);
+    final listed = <String, List<String>>{
+      for (final folder in untracked)
+        if (openFolders.contains(folder) && folders[folder] != null)
+          folder: await repo.folderFiles(folder),
+    };
     final stagedCounts = await repo.counts(staged: true);
     final unstagedCounts = await repo.counts(staged: false);
     final branch = await repo.branch();
@@ -308,6 +342,13 @@ class GitModeController extends ChangeNotifier {
     final userName = this.userName ?? await repo.userName();
     if (_disposed || generation != _generation) return;
     this.status = status;
+    this.folders = folders;
+    openFolders.retainAll(untracked);
+    // One opened while this was read keeps what its own listing brought.
+    folderFiles = {
+      for (final folder in openFolders)
+        folder: ?(listed[folder] ?? folderFiles[folder]),
+    };
     this.stagedCounts = stagedCounts;
     this.unstagedCounts = unstagedCounts;
     this.branch = branch;
@@ -318,6 +359,34 @@ class GitModeController extends ChangeNotifier {
     this.log = log;
     this.userName = userName;
     _loaded = repo.root;
+  }
+
+  /// Opens [folder], asking the host for its files, or shuts it. What the
+  /// host said when it would not.
+  Future<String?> toggleFolder(String folder) async {
+    if (openFolders.remove(folder)) {
+      folderFiles = {...folderFiles}..remove(folder);
+      _tell();
+      return null;
+    }
+    final repo = this.repo;
+    if (repo == null) return null;
+    openFolders.add(folder);
+    _tell();
+    try {
+      var files = const <String>[];
+      await _turn(() async => files = await repo.folderFiles(folder));
+      if (_disposed || repo.root != this.repo?.root) return null;
+      if (openFolders.contains(folder)) {
+        folderFiles = {...folderFiles, folder: files};
+        _tell();
+      }
+      return null;
+    } catch (error) {
+      openFolders.remove(folder);
+      _tell();
+      return _reason('$error');
+    }
   }
 
   Future<void> _readSync(int generation) async {
@@ -331,6 +400,9 @@ class GitModeController extends ChangeNotifier {
   /// Another repository: nothing read from the last one is its.
   void _forget() {
     status = const [];
+    folders = const {};
+    openFolders.clear();
+    folderFiles = const {};
     log = const [];
     branch = '';
     branches = const [];
