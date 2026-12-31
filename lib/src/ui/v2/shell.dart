@@ -307,6 +307,9 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   /// It has slid all the way in.
   bool _arrived = false;
 
+  /// It is on screen: from being asked for until it has slid all the way out.
+  bool _onScreen = false;
+
   /// The window's view, and its Mac buttons as last asked: shown or not, and
   /// where. A window starts with them in a docked sidebar's row.
   int _view = 0;
@@ -1075,9 +1078,11 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   Rect? _pickerAnchor() {
     final field = _field.currentContext?.findRenderObject() as RenderBox?;
     if (field == null) return null;
-    final offset = _slideKey.currentState?.offset ?? 0;
-    return field.localToGlobal(Offset.zero).translate(-offset, 0) & field.size;
+    return field.localToGlobal(Offset.zero).translate(-_slid, 0) & field.size;
   }
+
+  /// How far the sidebar over the page is from its place.
+  double get _slid => _slideKey.currentState?.offset ?? 0;
 
   Future<void> _openPicker() async {
     setState(() => _picking = true);
@@ -1126,9 +1131,18 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     if (entries.isNotEmpty) unawaited(showActionsAt(context, at, entries));
   }
 
-  void _pickDatabase() => unawaited(
-    _database.pickDatabase(_field.currentContext ?? context, sheet: !_beside),
-  );
+  void _pickDatabase() {
+    // On its way out it is brought back, as for the machine picker: the menu
+    // hangs under the field, and its rows need the field to stay.
+    if (_onScreen && !_over) _openOver();
+    unawaited(
+      _database.pickDatabase(
+        _field.currentContext ?? context,
+        sheet: !_beside,
+        slid: () => _slid,
+      ),
+    );
+  }
 
   bool _palette() {
     // Asked again before it is up, it is still the one palette.
@@ -1407,6 +1421,11 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         final floats = beside ? _hidden : _listsTabs;
         if (!floats) _over = false;
         if (!_over) _arrived = false;
+        if (!floats || turned) {
+          _onScreen = false;
+        } else if (_over) {
+          _onScreen = true;
+        }
         // A page over the shell has no sidebar, and keeps the Mac's buttons.
         // Over the page they come once the sidebar is under them.
         final covered = !(_covered?.isDismissed ?? true);
@@ -1463,7 +1482,8 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              row,
+              // A layer of its own, so a slide over it paints none of it.
+              RepaintBoundary(child: row),
               // Turned narrow or wide, it goes at once: the screen there may
               // hold the same list.
               if (floats && !turned) _floating(box.biggest, p),
@@ -1553,6 +1573,10 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         _arrived = true;
         _showLights(context, true, _lightsOverCard);
       },
+      // After the frame: this may come during a build.
+      onGone: () => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_over) setState(() => _onScreen = false);
+      }),
       scrim: _tablet
           ? Semantics(
               button: true,
@@ -1668,10 +1692,10 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
           ),
         ),
         if (docked)
-          // Under the floating sidebar, which has a bar of its own: the room
-          // is kept, so the page does not jump.
+          // Under the floating sidebar, which has a bar of its own until it
+          // is gone: the room is kept, so the page does not jump.
           Visibility(
-            visible: !_over,
+            visible: !_onScreen,
             maintainSize: true,
             maintainAnimation: true,
             maintainState: true,

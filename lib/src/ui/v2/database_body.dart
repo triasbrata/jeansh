@@ -136,8 +136,14 @@ class DatabaseModeBody extends SidebarModeBody {
   }
 
   /// The saved connections, one to open picked from a menu under [anchor], or
-  /// from a [sheet]; with none saved, the way to add one.
-  Future<void> pickDatabase(BuildContext anchor, {required bool sheet}) async {
+  /// from a [sheet]; with none saved, the way to add one. An [anchor] still
+  /// sliding to its place is [slid] from it when asked, and the menu opens at
+  /// the place.
+  Future<void> pickDatabase(
+    BuildContext anchor, {
+    required bool sheet,
+    double Function()? slid,
+  }) async {
     final model = _model;
     if (model.databases == null) await model.load();
     if (!anchor.mounted) return;
@@ -146,7 +152,10 @@ class DatabaseModeBody extends SidebarModeBody {
     final box = anchor.findRenderObject()! as RenderBox;
     await showModeActions(
       anchor,
-      box.localToGlobal(Offset(0, box.size.height)),
+      // Asked now: a first read of the list takes as long as the slide.
+      box
+          .localToGlobal(Offset(0, box.size.height))
+          .translate(-(slid?.call() ?? 0), 0),
       [
         for (final db in all)
           menuAction(_Model._title(db), () => model.openDatabase(db)),
