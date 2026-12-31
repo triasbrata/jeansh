@@ -36,8 +36,16 @@ case "crash":
   let nowhere = UnsafeMutablePointer<Int>(bitPattern: 0x8)!
   nowhere.pointee = 1
 case "send":
-  // The previous run's crash goes out from a queue of the SDK's own.
-  Thread.sleep(forTimeInterval: 3)
+  // The previous run's crash goes out from a queue of the SDK's own, which
+  // deletes the report once the crash is captured: wait for that, not for a
+  // length of time.
+  let deadline = Date(timeIntervalSinceNow: 60)
+  func reportLeft() -> Bool {
+    FileManager.default.enumerator(atPath: cache + "/SentryCrash")?
+      .contains { ($0 as? String)?.contains("-report-") == true } ?? false
+  }
+  while reportLeft() && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+  if reportLeft() { FileHandle.standardError.write(Data("the crash report is still there\n".utf8)) }
   SentrySDK.capture(
     error: NSError(
       domain: "check", code: 7,

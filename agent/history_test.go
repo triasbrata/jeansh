@@ -404,14 +404,13 @@ func TestIndexReadyAndKept(t *testing.T) {
 	}
 }
 
-func TestAttachTail(t *testing.T) {
-	r := newRig(t)
-	r.writeTranscript(sDone, talk(0, 40))
-	// A log an earlier run of the agent left.
+// oldLog leaves the log an earlier run of the agent w/t wrote: n events of
+// some 600 bytes.
+func (r *rig) oldLog(n int) {
 	dir := r.agentDir("w", "t")
 	os.MkdirAll(dir, 0o700)
 	var log strings.Builder
-	for i := 1; i <= 300; i++ {
+	for i := 1; i <= n; i++ {
 		ev := fmt.Sprintf(`{"type":"assistant","message":{"content":[{"type":"text","text":"line %d %s"}]}}`, i, strings.Repeat("x", 500))
 		if i == 1 {
 			ev = `{"type":"system","subtype":"init","model":"claude-x"}`
@@ -419,6 +418,139 @@ func TestAttachTail(t *testing.T) {
 		fmt.Fprintf(&log, `{"seq":%d,"ev":%s,"ts":"2026-12-24T08:00:00Z"}`+"\n", i, ev)
 	}
 	os.WriteFile(filepath.Join(dir, "log"), []byte(log.String()), 0o600)
+}
+
+// replayed counts the lines of the log among all, and names the first.
+func replayed(all []env) (lines int, first uint64) {
+	for _, e := range all {
+		if e.Seq > 0 {
+			lines++
+			if first == 0 {
+				first = e.Seq
+			}
+		}
+	}
+	return
+}
+
+// An agent with no index, as one that finished no turn since the index came:
+// the index is made first, and its long log is not sent whole (#1329).
+func TestAttachTailMakesTheIndexFirst(t *testing.T) {
+	r := newRig(t)
+	r.writeTranscript(sDone, talk(0, 40))
+	r.oldLog(9000) // over 5 MB
+	r.start("w", "t", "--resume", sDone)
+	if _, err := os.Stat(r.indexFile(sDone)); err == nil {
+		t.Fatal("an index before the attach")
+	}
+	a := r.attach("dev", "--tail", "262144")
+	a.mustWait("live", isType("relay:live"))
+	all := a.snapshot()
+	a.mu.Lock()
+	size := a.size
+	a.mu.Unlock()
+	if all[0].Ev["tail"] != true || size >= 1<<20 {
+		t.Fatalf("%v, %d bytes", all[0].Ev, size)
+	}
+}
+
+// An index that cannot be made, or not in time: the whole log, as before.
+func TestAttachTailSendsAllWhereNoIndexCanBeHad(t *testing.T) {
+	for name, block := range map[string]func(*testing.T, *rig){
+		"its folder is a file": func(t *testing.T, r *rig) {
+			dir := filepath.Dir(r.indexFile(sDone))
+			os.MkdirAll(filepath.Dir(dir), 0o700)
+			if err := os.WriteFile(dir, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"it takes too long": func(t *testing.T, r *rig) { r.holdIndex(t, sDone) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.writeTranscript(sDone, talk(0, 40))
+			r.oldLog(300)
+			r.start("w", "t", "--resume", sDone)
+			block(t, r)
+			a := r.attach("dev", "--tail", "20000")
+			a.mustWait("live", isType("relay:live"))
+			all := a.snapshot()
+			if n, first := replayed(all); all[0].Ev["tail"] != nil || n < 300 || first != 1 {
+				t.Fatalf("%v, %d lines from %d", all[0].Ev, n, first)
+			}
+		})
+	}
+}
+
+// holdIndex keeps the session's index from being made, as another helper at
+// work on it would, until the returned call or the end of the test.
+func (r *rig) holdIndex(t *testing.T, session string) (release func()) {
+	t.Helper()
+	dir := filepath.Dir(r.indexFile(session))
+	os.MkdirAll(dir, 0o700)
+	f, _, err := lockFile(filepath.Join(dir, session+".lock"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release = sync.OnceFunc(func() { f.Close() })
+	t.Cleanup(release)
+	return release
+}
+
+// What happens while the index is made reaches the device once, in order,
+// after what the log held when it attached.
+func TestAttachTailLosesNothingWhileTheIndexIsMade(t *testing.T) {
+	r := newRig(t, "JEANSH_AGENT_INDEX_WAIT=1m")
+	r.writeTranscript(sDone, talk(0, 40))
+	r.oldLog(300)
+	r.start("w", "t", "--resume", sDone)
+	release := r.holdIndex(t, sDone)
+	other := r.attach("other")
+	other.mustWait("live", isType("relay:live"))
+
+	// The device's own input shows that it is registered.
+	a := r.attach("dev", "--tail", "20000")
+	a.user("one")
+	other.mustWait("answer", resultText("echo: one"))
+	if got := a.snapshot(); len(got) != 0 {
+		t.Fatalf("sent before the index was there: %v", types(got))
+	}
+	release()
+	a.mustWait("answer", resultText("echo: one"))
+	a.user("two")
+	a.mustWait("answer", resultText("echo: two"))
+
+	all := a.snapshot()
+	if all[0].Ev["tail"] != true {
+		t.Fatalf("no tail: %v", all[0].Ev)
+	}
+	var last uint64
+	answers, live := 0, false
+	for _, e := range all {
+		live = live || e.typ() == "relay:live"
+		if resultText("echo: one")(e) {
+			answers++
+			if !live {
+				t.Error("the answer is before live")
+			}
+		}
+		if e.Seq == 0 {
+			continue
+		}
+		if last != 0 && e.Seq != last+1 {
+			t.Fatalf("seq %d after %d", e.Seq, last)
+		}
+		last = e.Seq
+	}
+	if answers != 1 || last < 303 {
+		t.Fatalf("%d answers, up to seq %d", answers, last)
+	}
+}
+
+func TestAttachTail(t *testing.T) {
+	r := newRig(t)
+	r.writeTranscript(sDone, talk(0, 40))
+	r.oldLog(300)
 	r.start("w", "t", "--resume", sDone)
 
 	live := isType("relay:live")
@@ -429,38 +561,19 @@ func TestAttachTail(t *testing.T) {
 		a.close()
 		return all[0].Ev, all
 	}
-	replayed := func(all []env) (lines int, first uint64) {
-		for _, e := range all {
-			if e.Seq > 0 {
-				lines++
-				if first == 0 {
-					first = e.Seq
-				}
-			}
+	// The end of the log, after what is still true of the rest: with no index
+	// yet, which is then made first, and with one.
+	var head map[string]any
+	var all []env
+	for range 2 {
+		head, all = read("--tail", "20000")
+		n, first := replayed(all)
+		if head["tail"] != true || n < 20 || n > 60 || first < 250 {
+			t.Fatalf("tail: %v, %d lines from %d", head, n, first)
 		}
-		return
-	}
-	// No index yet: everything, and it is built for the next one.
-	head, all := read("--tail", "20000")
-	if n, first := replayed(all); head["tail"] != nil || n < 300 || first != 1 {
-		t.Fatalf("with no index: %v, %d lines from %d", head, n, first)
-	}
-	for end := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if _, err := os.Stat(r.indexFile(sDone)); err == nil {
-			break
+		if all[1].typ() != "relay:state" || all[1].Ev["init"].(map[string]any)["model"] != "claude-x" || all[2].Seq != first {
+			t.Fatalf("the state banner: %v %v", types(all[:3]), all[1].Ev)
 		}
-		if time.Now().After(end) {
-			t.Fatal("the index was never built")
-		}
-	}
-	// With one: the end of the log, after what is still true of the rest.
-	head, all = read("--tail", "20000")
-	n, first := replayed(all)
-	if head["tail"] != true || n < 20 || n > 60 || first < 250 {
-		t.Fatalf("tail: %v, %d lines from %d", head, n, first)
-	}
-	if all[1].typ() != "relay:state" || all[1].Ev["init"].(map[string]any)["model"] != "claude-x" || all[2].Seq != first {
-		t.Fatalf("the state banner: %v %v", types(all[:3]), all[1].Ev)
 	}
 	// A log no bigger than the tail, a device that has read before, and one
 	// that asks for no tail: the replay as it was.
@@ -531,5 +644,26 @@ func TestHistoryHasWhatWasSaidMidTurn(t *testing.T) {
 	}
 	if !slices.Equal(texts, []string{"first", "said mid turn", "with blocks"}) {
 		t.Errorf("prompts: %q", texts)
+	}
+}
+
+// An agent stopped, or reloaded, while a device waits for the index: the
+// device still hears how it ended.
+func TestStopWhileADeviceWaitsForTheIndex(t *testing.T) {
+	r := newRig(t, "JEANSH_AGENT_INDEX_WAIT=1m")
+	r.writeTranscript(sDone, talk(0, 40))
+	r.oldLog(300)
+	r.start("w", "t", "--resume", sDone)
+	r.holdIndex(t, sDone)
+	other := r.attach("other")
+	other.mustWait("live", isType("relay:live"))
+	a := r.attach("dev", "--tail", "20000")
+	a.user("one") // the device's own input shows that it is registered
+	other.mustWait("answer", resultText("echo: one"))
+
+	r.run(nil, "stop", "--ws", "w", "--tab", "t")
+	a.mustWait("exited", isType("relay:exited"))
+	if first := a.snapshot()[0]; first.Ev["tail"] != true {
+		t.Fatalf("no tail: %v", first.Ev)
 	}
 }

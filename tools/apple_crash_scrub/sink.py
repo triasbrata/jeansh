@@ -4,7 +4,8 @@
   sink.py serve PORT OUT          keeps every envelope POSTed to it, one per
                                   line of OUT, as base64 of what was sent
   sink.py check OUT raw|scrubbed  reads them back and holds each event to
-                                  what apple/NativeCrashes.swift keeps
+                                  what apple/NativeCrashes.swift keeps;
+                                  exits 2 for a raw run with no crash
 """
 import base64
 import getpass
@@ -214,6 +215,9 @@ def check(out, mode):
     for f in failures:
         print("FAIL", f)
     print("ok" if not failures else f"{len(failures)} failures")
+    # 2: a control whose crash never arrived, which the script runs once more.
+    if failures and mode == "raw" and not crash:
+        sys.exit(2)
     sys.exit(1 if failures else 0)
 
 

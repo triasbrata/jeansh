@@ -368,17 +368,43 @@ func indexReady(session string) bool {
 	return err == nil && x.covers(f, st)
 }
 
-var indexing sync.Map // sessions being indexed in this process
+// indexWait is how long an attach that asked for a tail waits for an index
+// that is not there yet.
+const indexWait = 3 * time.Second
 
-// kickIndex brings the index up to date behind the caller's back.
-func kickIndex(session string) {
-	if !validSession(session) {
-		return
+// indexWithin is indexReady after making the index where it is not, waiting at
+// most d for it; past that it is still made, for the next one. Once [leave]
+// closes it waits no more and says yes where there is a transcript: `history`
+// makes the index for that device.
+func indexWithin(session string, d time.Duration, leave <-chan struct{}) bool {
+	if indexReady(session) {
+		return true
 	}
-	if _, busy := indexing.LoadOrStore(session, true); busy {
-		return
+	select {
+	case <-kickIndex(session):
+		return indexReady(session)
+	case <-leave:
+		return findTranscriptBySession(session) != ""
+	case <-time.After(d):
+		return false
+	}
+}
+
+var indexing sync.Map // session -> chan closed when this process has indexed it
+
+// kickIndex brings the index up to date behind the caller's back; the channel
+// closes when that is over, however it went.
+func kickIndex(session string) <-chan struct{} {
+	done := make(chan struct{})
+	if !validSession(session) {
+		close(done)
+		return done
+	}
+	if running, busy := indexing.LoadOrStore(session, done); busy {
+		return running.(chan struct{})
 	}
 	go func() {
+		defer close(done)
 		defer indexing.Delete(session)
 		if _, f, err := updateIndex(session, false); err == nil && f != nil {
 			f.Close()
@@ -388,6 +414,7 @@ func kickIndex(session string) {
 			startIndexer()
 		}
 	}()
+	return done
 }
 
 // ---- pages -------------------------------------------------------------------

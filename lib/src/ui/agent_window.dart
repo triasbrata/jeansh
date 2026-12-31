@@ -299,6 +299,8 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
         child: view,
       );
     }
+    // Offered once the host answered: a shell needs no helper.
+    final terminal = session == null ? null : widget.onOpenTerminal;
     final notice = switch (_phase) {
       _Phase.declined => _Notice(
         title: 'Agent mode needs jeansh-agent',
@@ -309,11 +311,12 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
                   'Local card to install the helper.'
             : 'Agent mode keeps Claude Code running on the server with a small '
                   'helper, jeansh-agent. Nothing was installed on '
-                  '${widget.host.displayName}. Turn Agent mode off in the host\'s '
-                  'settings to open it as a plain terminal, or open it again to '
-                  'install the helper.',
+                  '${widget.host.displayName}. Open a terminal, or open it '
+                  'again to install the helper. To have it open as a terminal, '
+                  'turn Agent mode off in the host\'s settings.',
         onClose: _close,
         closeLabel: _closeLabel,
+        onTerminal: terminal,
       ),
       _Phase.failed => _Notice(
         title: 'Agent mode could not start',
@@ -321,6 +324,7 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
         onClose: _close,
         closeLabel: _closeLabel,
         onRetry: () => unawaited(_retry()),
+        onTerminal: terminal,
       ),
       _ => _Notice(
         title: widget.host.displayName,
@@ -379,6 +383,7 @@ class _Notice extends StatelessWidget {
     required this.onClose,
     this.closeLabel = 'Close',
     this.onRetry,
+    this.onTerminal,
   });
 
   final String title;
@@ -386,6 +391,9 @@ class _Notice extends StatelessWidget {
   final VoidCallback onClose;
   final String closeLabel;
   final VoidCallback? onRetry;
+
+  /// The host's plain terminal, where one can be opened.
+  final VoidCallback? onTerminal;
 
   @override
   Widget build(BuildContext context) {
@@ -416,6 +424,13 @@ class _Notice extends StatelessWidget {
                           label: 'Try again',
                           logName: 'Agent window retry',
                           onPressed: onRetry,
+                        ),
+                      if (onTerminal != null)
+                        TuiButton(
+                          label: 'Open terminal',
+                          variant: TuiButtonVariant.secondary,
+                          logName: 'Agent window terminal',
+                          onPressed: onTerminal,
                         ),
                       TuiButton(
                         label: closeLabel,

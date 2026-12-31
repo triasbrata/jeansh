@@ -22,6 +22,7 @@ import 'agent_history.dart';
 import 'agent_login.dart';
 import 'agent_permission_rules.dart';
 import 'message_time.dart';
+import 'picture_cache.dart';
 
 /// How far an allowed retry reaches, as its message says it.
 const _retryReach = {
@@ -194,7 +195,9 @@ class AgentChat extends ChangeNotifier {
     this.hold,
     this.holdPoll = const Duration(seconds: 5),
     int lastSeq = 0,
-  }) : _lastSeq = lastSeq;
+    PictureCache? pictureCache,
+  }) : _lastSeq = lastSeq,
+       pictureCache = pictureCache ?? hostPictures;
 
   /// Set when the session runs in the background elsewhere: no attach is
   /// opened, the transcript is read, and re-read as it grows.
@@ -270,27 +273,35 @@ class AgentChat extends ChangeNotifier {
     }
   }
 
-  /// The pictures fetched, at most [_pictureCacheLimit] bytes of them, the
-  /// oldest dropped; those on their way; those the host does not hand out,
-  /// true where the helper is too old to; and those whose read did not go
-  /// through, which may yet.
-  static const _pictureCacheLimit = 48 * 1024 * 1024;
-  final Map<String, Uint8List> _pictureCache = {};
-  final Map<String, Future<void>> _pictureFetches = {};
+  /// Where the pictures fetched are kept: one place for all chats. Then
+  /// those on their way; those the host does not hand out, true where the
+  /// helper is too old to; and those whose read did not go through, which
+  /// may yet.
+  final PictureCache pictureCache;
+  final Map<String, Future<Uint8List?>> _pictureFetches = {};
   final Map<String, bool> _picturesGone = {};
   final Set<String> _picturesUnread = {};
 
-  /// What there is of the picture [ref], asking the host for it on first
-  /// use: its bytes, or gone (the host does not keep it), or unread (it was
-  /// not got from there), or neither while it is on the way.
+  /// How often the relay has become live: a read begun before the last time
+  /// is not held against its picture.
+  int _lives = 0;
+
+  /// What this host's picture [ref] is kept under.
+  PictureKey pictureKey(String ref) => (host: hostKey, ref: ref);
+
+  /// What there is of the picture [ref], and with [ask] the host asked for
+  /// it where it is not kept: its bytes, or gone (the host does not keep
+  /// it), or unread (it was not got from there), or neither while it is not
+  /// here yet.
   ({Uint8List? bytes, bool gone, bool tooOld, bool unread}) pictureOf(
-    String ref,
-  ) {
-    final bytes = _pictureCache[ref];
+    String ref, {
+    bool ask = true,
+  }) {
+    final bytes = pictureCache.of(pictureKey(ref), _disposed ? null : this);
     final tooOld = _picturesGone[ref];
     final unread = _picturesUnread.contains(ref);
     final read = pictures;
-    if (bytes == null && tooOld == null && !unread && read != null) {
+    if (ask && bytes == null && tooOld == null && !unread && read != null) {
       _pictureFetches[ref] ??= _fetchPicture(ref, read);
     }
     return (
@@ -306,24 +317,23 @@ class AgentChat extends ChangeNotifier {
   Future<Uint8List?> retryPicture(String ref) async {
     final again =
         _picturesUnread.remove(ref) | (_picturesGone.remove(ref) != null);
-    pictureOf(ref);
+    final kept = pictureOf(ref).bytes;
+    final fetch = _pictureFetches[ref];
     if (again && !_disposed) notifyListeners();
-    await _pictureFetches[ref];
-    return _pictureCache[ref];
+    // The read's own bytes: the cache may have let go of them already.
+    return kept ?? await fetch;
   }
 
-  Future<void> _fetchPicture(String ref, AgentPictures read) async {
+  Future<Uint8List?> _fetchPicture(String ref, AgentPictures read) async {
+    Uint8List? got;
+    final since = _lives;
     // A connection with many channels open refuses one more for a moment.
     for (var i = 0; i < 3; i++) {
       if (i > 0) await Future<void>.delayed(reconnectDelay);
       if (_disposed) break;
       try {
-        final bytes = await read(ref);
-        _pictureCache[ref] = bytes;
-        var held = _pictureCache.values.fold(0, (n, b) => n + b.length);
-        while (held > _pictureCacheLimit && _pictureCache.length > 1) {
-          held -= _pictureCache.remove(_pictureCache.keys.first)!.length;
-        }
+        got = await read(ref);
+        if (!_disposed) pictureCache.put(pictureKey(ref), got, this);
         break;
       } catch (e) {
         final tooOld =
@@ -336,11 +346,13 @@ class AgentChat extends ChangeNotifier {
         appLog.error(
           'agent chat $tab: picture not read: ${'$e'.split('\n').first}',
         );
-        if (i == 2) _picturesUnread.add(ref);
+        // Read while the connection was away: a chip on screen asks again.
+        if (i == 2 && since == _lives) _picturesUnread.add(ref);
       }
     }
     _pictureFetches.remove(ref);
     if (!_disposed) notifyListeners();
+    return got;
   }
 
   /// What reads, from the host, what the event stream does not carry: a
@@ -1264,6 +1276,7 @@ class AgentChat extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    pictureCache.forget(this);
     _holdTimer?.cancel();
     _retry?.cancel();
     unawaited(_lines?.cancel());
@@ -2012,6 +2025,9 @@ class AgentChat extends ChangeNotifier {
         // Stop and a start: what holds is said right after this.
         _limit = null;
         _link = AgentLink.live;
+        // What could not be read while it was away may be now.
+        _lives++;
+        _picturesUnread.clear();
         _replaying = false;
         _liveMark = _entries.length;
         // Asked over the old attach and not answered in the log: asked again.
@@ -2495,6 +2511,14 @@ class AgentChat extends ChangeNotifier {
     ];
     final older = base.sublist(0, b);
     final olderKeys = {for (final e in older) ?_keyOf(e)};
+    // A question that waits and that the page has from before that place
+    // stands where the page has it, not below what was said after it.
+    final waiting = {
+      for (final e in log)
+        if (e is ChatQuestion && e.ask.open && olderKeys.contains(_keyOf(e)))
+          _keyOf(e)!: e,
+    };
+    log.removeWhere(waiting.containsValue);
     bool held(ChatEntry e) => _stateEntries.contains(e) && e is ChatSaid;
     final logKeys = {
       for (final e in log)
@@ -2511,7 +2535,10 @@ class AgentChat extends ChangeNotifier {
     }
     final next = <ChatEntry>[
       for (final e in older)
-        if (!logKeys.contains(_keyOf(e))) e,
+        if (waiting[_keyOf(e)] case final asked?)
+          asked
+        else if (!logKeys.contains(_keyOf(e)))
+          e,
       for (final e in log)
         if (!held(e) || !olderKeys.contains(_keyOf(e))) e,
       for (final e in base.skip(last + 1))

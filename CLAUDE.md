@@ -132,6 +132,13 @@ of 2026-12-26 (#1026): no PR merges with custom styling at the call site.
   change; never raise one. Shared widgets outside `termul/` are counted too, so
   a variant there takes its values from the theme, or lives in `termul/`.
 
+A control made by hand is no better than a style: a search field is
+`TuiSearchBox`, a form field `TuiField`, an icon button `TuiIconButton`, a row
+`SidebarRow`. The same test counts the text fields and the Material controls
+of each file outside `termul/`, the controls against
+`test/component_rule_controls.json`. The fields have two lists in the test: the
+few allowed for good, and a debt that only gets shorter.
+
 ## User acceptance test (UAT)
 
 A feature is **not done when it is merged**. It is done when the user has tried
