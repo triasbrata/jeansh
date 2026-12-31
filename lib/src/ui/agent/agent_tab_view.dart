@@ -1582,11 +1582,20 @@ class _AgentTabViewState extends State<AgentTabView>
   /// Puts a message taken back in the box, above what is there with an empty
   /// line between, its pictures and files attached again.
   Future<void> _putBack(AgentChat chat, TakeBack taken) async {
-    final pictures = [
-      for (final message in taken.said)
-        for (final p in message.pictures)
-          p.bytes ?? (p.ref == null ? null : await chat.retryPicture(p.ref!)),
-    ];
+    final pictures = <Uint8List?>[];
+    for (final message in taken.said) {
+      for (final p in message.pictures) {
+        var bytes = p.bytes;
+        if (bytes == null && p.ref != null) {
+          // A host that never answers is a picture that cannot be read: the
+          // words must not wait for it for good.
+          bytes = await chat
+              .retryPicture(p.ref!)
+              .timeout(_pictureWait, onTimeout: () => null);
+        }
+        pictures.add(bytes);
+      }
+    }
     if (!mounted) return chat.keepTakeBack(taken);
     final back = <ComposerAttachment>[];
     // Each picture's number in the box; null for one whose bytes are lost.
@@ -1597,8 +1606,9 @@ class _AgentTabViewState extends State<AgentTabView>
         numbers.add(null);
         back.add(
           ComposerAttachment.failed(
-            'image${i + 1}',
-            'It could not be read back from the host.',
+            'picture ${i + 1}',
+            'Picture ${i + 1} of this message is missing: it could not be '
+                'read back from the host.',
           ),
         );
         continue;
@@ -1651,9 +1661,12 @@ class _AgentTabViewState extends State<AgentTabView>
       text: rest.trim().isEmpty ? words : '$words\n\n$rest',
       attached: [...back, ...attached],
     ), atEnd: true);
+    chat.takenBack();
     setState(() {});
     _focus.requestFocus();
   }
+
+  static const _pictureWait = Duration(seconds: 20);
 
   List<String> _helperNames(AgentChat chat) => [
     for (final t in chat.runningHelpers)
@@ -1678,7 +1691,10 @@ class _AgentTabViewState extends State<AgentTabView>
         !keys.isShiftPressed;
     final armed = _chord?.isActive ?? false;
     _chord?.cancel();
-    final queued = _chat?.queued.whereType<ChatSaid>();
+    // Not one being taken back: it is not to be sent any more.
+    final queued = _chat?.queued.whereType<ChatSaid>().where(
+      (e) => !_chat!.isTakingBack(e),
+    );
     if (!ctrl || queued == null || queued.isEmpty) {
       return KeyEventResult.ignored;
     }

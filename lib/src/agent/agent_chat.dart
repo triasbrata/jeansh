@@ -51,6 +51,23 @@ class TakeBack {
   final String? refused;
 }
 
+/// The take-back on its way: asked, then, once Claude said it dropped the
+/// message, waiting for a view to have the words in its box.
+class _TakeBackAsk {
+  _TakeBackAsk(this.id, this.uuid, this.said);
+  final String id, uuid;
+  final List<ChatSaid> said;
+
+  /// Claude dropped it.
+  bool gone = false;
+
+  /// Its row's `cancelled` came: the answer says what that was.
+  bool held = false;
+
+  /// Events were cut from the log while the answer was awaited.
+  bool cut = false;
+}
+
 /// Where an Agent mode tab's attach stands.
 enum AgentLink {
   /// Opening the attach, or waiting to open it again.
@@ -464,8 +481,9 @@ class AgentChat extends ChangeNotifier {
   /// (`attached`) and Claude says what becomes of a message (`init`).
   bool _relayTakeBack = false, _claudeTakeBack = false;
 
-  /// The take-back that waits for Claude's answer: a second one waits for it.
-  ({String id, String uuid, List<ChatSaid> said})? _asked;
+  /// The take-back on its way, until its words are in a box: ↑, the history
+  /// and the next one wait for it.
+  _TakeBackAsk? _asked;
   bool get takingBack => _asked != null;
   bool isTakingBack(ChatEntry e) =>
       _asked != null && _queuedId(e) == _asked!.uuid;
@@ -490,11 +508,9 @@ class AgentChat extends ChangeNotifier {
   bool takeBack(ChatEntry e) {
     final uuid = _queuedId(e);
     if (uuid == null || _asked != null) return false;
-    _asked = (
-      id: 'jeansh-take-back-${_newUuid()}',
-      uuid: uuid,
-      said: [..._queued[uuid]!.whereType<ChatSaid>()],
-    );
+    _asked = _TakeBackAsk('jeansh-take-back-${_newUuid()}', uuid, [
+      ..._queued[uuid]!.whereType<ChatSaid>(),
+    ]);
     if (!_askBack()) {
       _asked = null;
       return false;
@@ -517,31 +533,69 @@ class AgentChat extends ChangeNotifier {
   final _takeBacks = <TakeBack>[];
   TakeBack? nextTakeBack() =>
       _takeBacks.isEmpty ? null : _takeBacks.removeAt(0);
-  void keepTakeBack(TakeBack t) => _takeBacks.insert(0, t);
+  void keepTakeBack(TakeBack t) {
+    _takeBacks.insert(0, t);
+    if (!_disposed) notifyListeners();
+  }
+
+  /// A view has the words in its box: the row goes and ↑ is free again.
+  void takenBack() {
+    final ask = _asked;
+    if (ask == null || !ask.gone || _disposed) return;
+    _asked = null;
+    _drop(ask.uuid);
+    notifyListeners();
+  }
+
+  /// The row of a message that will never run.
+  void _drop(String uuid) {
+    _queued.remove(uuid);
+    _midTurn.remove(uuid);
+    _entries.removeWhere((e) => _uuids[e] == uuid);
+    if (uuid == _lastSentId) _lastSent = null;
+  }
 
   /// Claude's answer: only `cancelled` true gives the message back.
   void _takeBackAnswered(Map response) {
     final answered = response['subtype'] == 'success';
     final body = response['response'];
     final gone = answered && body is Map && body['cancelled'] == true;
-    // Every device hears it, also when the log is read again: the message
-    // never runs, so its row goes.
-    if (gone) {
-      if (body['message_uuid'] case final String uuid) {
-        _queued.remove(uuid);
-        _midTurn.remove(uuid);
-        _entries.removeWhere((e) => _uuids[e] == uuid);
-        if (uuid == _lastSentId) _lastSent = null;
-      }
-    }
-    final asked = _asked;
-    if (asked == null || response['request_id'] != asked.id) return;
-    _asked = null;
-    if (gone) {
-      _takeBacks.add(TakeBack(said: asked.said));
+    final ask = _asked;
+    final mine = ask != null && response['request_id'] == ask.id;
+    final named = gone ? body['message_uuid'] : null;
+    // Ours may be named by the ask alone.
+    final uuid = named is String ? named : (gone && mine ? ask.uuid : null);
+    if (ask != null && ask.gone && uuid == ask.uuid) {
+      // Read again from the log: it waits for its box already.
       return;
     }
+    if (ask != null && !ask.gone && mine && gone && uuid == ask.uuid) {
+      // The row stays until a view has the words in its box.
+      ask.gone = true;
+      _takeBacks.add(TakeBack(said: ask.said));
+      return;
+    }
+    // Every device hears a yes, also when the log is read again: the message
+    // never runs, so its row goes.
+    if (uuid != null) _drop(uuid);
+    if (ask == null || ask.gone) return;
+    if (uuid == ask.uuid) {
+      _asked = null;
+      _takeBacks.add(const TakeBack(refused: 'Another device took it back.'));
+      return;
+    }
+    if (!mine) return;
+    _asked = null;
     if (!answered) _claudeTakeBack = false;
+    if (answered && ask.cut && _queued.containsKey(ask.uuid)) {
+      // The answer that said it was dropped may be in what was cut.
+      _release(
+        ask.uuid,
+        lost: 'Earlier output was cut: not known whether Claude got this.',
+      );
+      return;
+    }
+    if (ask.held) _release(ask.uuid);
     _takeBacks.add(
       TakeBack(
         refused: answered
@@ -955,6 +1009,12 @@ class AgentChat extends ChangeNotifier {
       }
       _queued[id] = held;
     } else {
+      // A take-back's answer says what becomes of the row.
+      final ask = _asked;
+      if (ev['state'] == 'cancelled' && ask != null && id == ask.uuid) {
+        ask.held = true;
+        return;
+      }
       _midTurn.remove(id);
       _release(id);
     }
@@ -1959,7 +2019,7 @@ class AgentChat extends ChangeNotifier {
         _liveMark = _entries.length;
         // Asked over the old attach and not answered in the log: asked again.
         // Claude answers a second ask `false`, after the first one's answer.
-        if (_asked != null) _askBack();
+        if (_asked != null && !_asked!.gone) _askBack();
         // The whole log was read and a retry is not in it: it was lost on the
         // way there.
         if (!_tail) _freeRetries((_, retry) => !retry.relayed);
@@ -2086,11 +2146,18 @@ class AgentChat extends ChangeNotifier {
         _entries.add(_relayRow(kind, ev)!);
       case 'exited':
         _dead = true;
-        // Nobody answers it now. One read again from the log is older than
-        // the answer that may follow it.
-        if (!_replaying) _asked = null;
+        // Nobody answers a take-back now. An exit read again from the log
+        // before the message came is older than the ask.
+        final back = _asked;
+        if (back != null &&
+            !back.gone &&
+            (!_replaying || _queued.containsKey(back.uuid))) {
+          _asked = null;
+        }
         _endTurn();
         for (final id in _queued.keys.toList()) {
+          // One Claude dropped already goes to its box, not to a loss.
+          if (back != null && back.gone && id == back.uuid) continue;
           _release(id, lost: 'The agent stopped before it read this.');
         }
         _midTurn.clear();
@@ -2111,7 +2178,7 @@ class AgentChat extends ChangeNotifier {
         _limitAsked = false;
         // Said on the call's own row.
         if (_ruleRefused(ev)) break;
-        if (_asked != null && ev['request_id'] == _asked!.id) {
+        if (_asked != null && !_asked!.gone && ev['request_id'] == _asked!.id) {
           _asked = null;
           _takeBacks.add(TakeBack(refused: 'Not taken back: ${ev['reason']}'));
           break;
@@ -2254,6 +2321,7 @@ class AgentChat extends ChangeNotifier {
   /// is read for what is older. What the log still replays is shown as it
   /// comes, so the view is never emptied for a read that fails or comes short.
   void _onGap(Map<String, dynamic> ev) {
+    _asked?.cut = true;
     if (history == null || sessionId == null) {
       _entries.add(ChatNotice('Earlier output is no longer kept on the host.'));
       return;
