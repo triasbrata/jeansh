@@ -864,6 +864,12 @@ void main() {
     );
     setUp(shownToasts.clear);
 
+    /// What was said, but for the stand-in refusing each tmux client.
+    List<String> said() => [
+      for (final toast in shownToasts)
+        if (!toast.startsWith('Not using tmux')) toast,
+    ];
+
     /// A row as the host's list prints it, the last written [wrote] seconds on.
     String row(
       String name, {
@@ -958,7 +964,7 @@ void main() {
       expect(joined(host), ['sshbox-abc', 'sshbox-def']);
       expect(host.opened.last, isNot(contains('new-session')));
       expect(waiting.error, isNull);
-      expect(shownToasts, isEmpty);
+      expect(said(), isEmpty);
     });
 
     testWidgets('one that ended meanwhile gets no tab and is named, and the '
@@ -974,7 +980,7 @@ void main() {
       await tester.pumpAndSettle();
       await opening;
       expect(manager.sessions.map((s) => s.tmuxName), ['one', 'three']);
-      expect(shownToasts, ['Not opened, ended meanwhile: gone one.']);
+      expect(said(), ['Not opened, ended meanwhile: gone one.']);
       await tester.pump(const Duration(seconds: 10));
     });
 
