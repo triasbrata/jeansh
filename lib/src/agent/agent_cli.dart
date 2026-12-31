@@ -901,11 +901,12 @@ class _CliPages implements AgentHistoryPages {
   }
 
   /// What `version` answers, asked a second time past [_asking] without
-  /// giving the first up. Whatever still runs when this ends is ended.
+  /// giving the first up; while the other runs, only an answer with its JSON
+  /// line counts. Whatever still runs when this ends is ended.
   Future<String> _askVersion() async {
     final end = Completer<void>();
     final answer = Completer<String>();
-    var asked = 0, failed = 0;
+    var asked = 0, ended = 0;
     void ask() {
       asked++;
       final run = _run;
@@ -914,10 +915,15 @@ class _CliPages implements AgentHistoryPages {
               : run(AgentCommands.version))
           .then(
             (out) {
-              if (!answer.isCompleted) answer.complete(out);
+              final json = const LineSplitter()
+                  .convert(out)
+                  .any((l) => l.startsWith('{'));
+              if ((++ended == asked || json) && !answer.isCompleted) {
+                answer.complete(out);
+              }
             },
             onError: (Object e, StackTrace s) {
-              if (++failed == asked && !answer.isCompleted) {
+              if (++ended == asked && !answer.isCompleted) {
                 answer.completeError(e, s);
               }
             },

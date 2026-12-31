@@ -297,21 +297,26 @@ func loadIndex(session string) *histIndex {
 
 // ---- turns -------------------------------------------------------------------
 
-// indexTurns is how many transcripts are read whole for their index at once on
-// this host. Every relay is a process of its own, and many tabs indexing
-// together on a slow host would have none done in time.
+// indexTurns is how many transcripts are read whole for their index at once for
+// one user of the host. Every relay is a process of its own, and many tabs
+// indexing together on a slow host would have none done in time.
 const indexTurns = 2
 
-// indexTurnMost is the longest one waits for a turn before it goes without.
-const indexTurnMost = 15 * time.Second
+// indexTurnMost is the longest one waits, for the session's lock and then a
+// turn together, before it goes without a turn. It is also the most an attach
+// can lose to the queue, so it is short.
+const indexTurnMost = 3 * time.Second
+
+func turnMost() time.Duration { return envDuration("JEANSH_AGENT_INDEX_TURN", indexTurnMost) }
 
 func turnsDir() string { return filepath.Join(indexDir(), "turns") }
 
-// indexTurn waits for one of the host's [indexTurns] turns and returns what
-// gives it back. The newest to ask goes first: the app attaches a tab when it
-// is shown, so that is the tab on screen. Who waits holds a locked ticket,
-// named by when it asked. [run] is told where there was a wait.
-func indexTurn(run *indexRun) (giveBack func()) {
+// indexTurn waits until [until] for one of the [indexTurns] turns and returns
+// what gives it back; with none by then, or no turn file that can be opened, it
+// goes without. The newest to ask goes first: the app attaches a tab when it is
+// shown, so that is the tab on screen. Who waits holds a locked ticket, named
+// by when it asked. [run] is told where there is a wait.
+func indexTurn(run *indexRun, until time.Time) (giveBack func()) {
 	free := func() {}
 	dir := turnsDir()
 	if mkPrivDirs(stateRoot(), dir) != nil {
@@ -326,28 +331,28 @@ func indexTurn(run *indexRun) (giveBack func()) {
 		ticket.Close()
 		os.Remove(filepath.Join(dir, mine))
 	}()
-	waited := false
-	defer func() {
-		if waited && run != nil {
-			close(run.turned)
-		}
-	}()
-	for end := time.Now().Add(indexTurnMost); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+	for {
 		if !newerTicket(dir, mine) {
+			shut := 0
 			for i := range indexTurns {
-				if f, ok, err := lockFile(filepath.Join(dir, "turn"+strconv.Itoa(i)), true); err == nil && ok {
+				f, ok, err := lockFile(filepath.Join(dir, "turn"+strconv.Itoa(i)), true)
+				if ok {
 					return func() { f.Close() }
 				}
+				if err != nil {
+					shut++
+				}
+			}
+			if shut == indexTurns {
+				return free
 			}
 		}
-		if !waited {
-			waited = true
-			if run != nil {
-				close(run.queued)
-			}
+		if !time.Now().Before(until) {
+			return free
 		}
+		run.wait()
+		time.Sleep(50 * time.Millisecond)
 	}
-	return free
 }
 
 // newerTicket says whether somebody who asked after [mine] still waits. A
@@ -382,8 +387,15 @@ func updateIndex(session string, rebuild bool, run *indexRun) (*histIndex, *os.F
 	if err := mkPrivDirs(stateRoot(), indexDir()); err != nil {
 		return nil, nil, err
 	}
-	// Two devices can ask at once.
-	lock, _, err := lockFile(filepath.Join(indexDir(), session+".lock"), false)
+	// Two devices can ask at once. Waiting for the one ahead is part of the
+	// wait for a turn: it may be waiting for one itself.
+	until := time.Now().Add(turnMost())
+	name := filepath.Join(indexDir(), session+".lock")
+	lock, ok, err := lockFile(name, true)
+	if err == nil && !ok {
+		run.wait()
+		lock, _, err = lockFile(name, false)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -410,8 +422,9 @@ func updateIndex(session string, rebuild bool, run *indexRun) (*histIndex, *os.F
 	}
 	was := x.covered
 	if fresh {
-		defer indexTurn(run)()
+		defer indexTurn(run, until)()
 	}
+	run.waitOver()
 	if fresh || st.Size() > x.covered {
 		if err := x.extend(f); err != nil {
 			f.Close()
@@ -452,7 +465,7 @@ func indexReady(session string) bool {
 const indexWait = 3 * time.Second
 
 // indexWithin is indexReady after making the index where it is not, waiting at
-// most d for it, not counting a wait for a turn; past that it is still made,
+// most d for it, not counting up to [turnMost] in the queue; past that it is still made,
 // for the next one. Once [leave] closes it waits no more and says yes where
 // there is a transcript: `history` makes the index for that device.
 func indexWithin(session string, d time.Duration, leave <-chan struct{}) bool {
@@ -468,26 +481,46 @@ func indexWithin(session string, d time.Duration, leave <-chan struct{}) bool {
 			return indexReady(session)
 		case <-leave:
 			return findTranscriptBySession(session) != ""
-		case <-queued: // indexTurnMost bounds this one
-			queued, limit, turned = nil, nil, run.turned
+		case <-queued: // the lock's holder may take longer than turnMost
+			queued, turned, limit = nil, run.turned, time.After(turnMost())
 		case <-turned:
 			turned, limit = nil, time.After(d)
 		case <-limit:
-			return false
+			if turned == nil {
+				return false
+			}
+			turned, limit = nil, time.After(d)
 		}
 	}
 }
 
 // indexRun is one bringing up to date of a session's index in this process:
-// [queued] closes if it has to wait for a turn and [turned] when that wait is
-// over, [done] when all of it is, however it went.
-type indexRun struct{ queued, turned, done chan struct{} }
+// [queued] closes if it has to wait, for the session's lock or a turn, and
+// [turned] when that wait is over, [done] when all of it is, however it went.
+type indexRun struct {
+	queued, turned, done chan struct{}
+	waited               bool // the indexing goroutine's alone
+}
+
+// wait and waitOver close [queued] and [turned]; a nil run has nobody to tell.
+func (r *indexRun) wait() {
+	if r != nil && !r.waited {
+		r.waited = true
+		close(r.queued)
+	}
+}
+
+func (r *indexRun) waitOver() {
+	if r != nil && r.waited {
+		close(r.turned)
+	}
+}
 
 var indexing sync.Map // session -> *indexRun, while this process indexes it
 
 // kickIndex brings the index up to date behind the caller's back.
 func kickIndex(session string) *indexRun {
-	run := &indexRun{make(chan struct{}), make(chan struct{}), make(chan struct{})}
+	run := &indexRun{queued: make(chan struct{}), turned: make(chan struct{}), done: make(chan struct{})}
 	if !validSession(session) {
 		close(run.done)
 		return run

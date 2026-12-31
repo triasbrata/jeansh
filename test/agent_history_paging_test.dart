@@ -893,8 +893,9 @@ void main() {
     /// it was closed, and the attach that followed.
     Future<(_Host, String)> attachOver(
       WidgetTester tester,
-      Duration? late,
-    ) async {
+      Duration? late, {
+      String? first,
+    }) async {
       final host = _Host();
       final output = StreamController<Uint8List>();
       var attached = '';
@@ -911,6 +912,16 @@ void main() {
       unawaited(chat.connect());
       await tester.pump(const Duration(seconds: 15));
       await tester.pump(const Duration(seconds: 5));
+      if (first != null) {
+        host.asked.first.add(utf8.encode(first));
+        unawaited(host.asked.first.close());
+        await tester.pump();
+        expect(attached, isEmpty, reason: 'the other ask may still say yes');
+        host.asked.last.add(
+          utf8.encode('{"features":["history","tail"]}\n'),
+        );
+        unawaited(host.asked.last.close());
+      }
       if (late != null) {
         expect(host.asked, hasLength(2));
         expect(host.closed, isEmpty, reason: 'both still listened to');
@@ -936,6 +947,15 @@ void main() {
       expect(attached, contains('--tail $agentTailBytes'));
       expect(host.closed, unorderedEquals([0, 1]));
     });
+
+    for (final (what, first) in [('nothing', ''), ('no JSON', 'not found\n')]) {
+      testWidgets('by a later yes, past a first answer of $what', (
+        tester,
+      ) async {
+        final (_, attached) = await attachOver(tester, null, first: first);
+        expect(attached, contains('--tail $agentTailBytes'));
+      });
+    }
 
     testWidgets('and both asks are ended where neither answers', (
       tester,
