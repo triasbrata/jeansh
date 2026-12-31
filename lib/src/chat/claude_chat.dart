@@ -1124,7 +1124,11 @@ enum ChatPermission {
     for (final value in values) {
       if (value.flag == mode) return value;
     }
-    return mode == 'manual' ? manual : null;
+    return switch (mode) {
+      'manual' => manual,
+      'accept-edits' => acceptEdits,
+      _ => null,
+    };
   }
 }
 

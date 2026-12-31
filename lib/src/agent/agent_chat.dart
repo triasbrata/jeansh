@@ -23,6 +23,7 @@ import 'agent_login.dart';
 import 'agent_permission_rules.dart';
 import 'message_time.dart';
 import 'picture_cache.dart';
+import 'workspace.dart' show AgentBackend;
 
 /// How far an allowed retry reaches, as its message says it.
 const _retryReach = {
@@ -174,6 +175,98 @@ typedef _PastRow = ({
   bool exit,
 });
 
+/// Capabilities reported by the relay's `backend_info` seq-0 banner, with
+/// Claude Code defaults when absent (older helpers).
+class BackendInfo {
+  const BackendInfo({
+    this.backend = AgentBackend.defaultId,
+    this.rawModes = const [
+      'default',
+      'acceptEdits',
+      'plan',
+      'auto',
+      'bypassPermissions',
+    ],
+    this.supportsBypass = true,
+    this.supportsUltracode = true,
+    this.supportsEffort = true,
+  });
+
+  /// Defaults for a Claude Code agent or an older relay with no `backend_info`.
+  static const claudeDefaults = BackendInfo();
+
+  /// Defaults for an Antigravity (`agy`) agent before `backend_info` arrives.
+  static const agyDefaults = BackendInfo(
+    backend: AgentBackend.agy,
+    rawModes: ['default', 'accept-edits', 'auto', 'plan'],
+    supportsBypass: false,
+    supportsUltracode: false,
+    supportsEffort: true,
+  );
+
+  /// Sensible defaults for [backend] before the relay sends `backend_info`.
+  static BackendInfo defaultsFor(String backend) =>
+      backend == AgentBackend.agy ? agyDefaults : claudeDefaults;
+
+  final String backend;
+
+  /// Mode wire values accepted by this backend (e.g. `accept-edits` on `agy`,
+  /// `acceptEdits` on `claude`).
+  final List<String> rawModes;
+
+  final bool supportsBypass;
+  final bool supportsUltracode;
+  final bool supportsEffort;
+
+  /// Parsed [ChatPermission] modes supported by this backend, in canonical
+  /// composer order, respecting [supportsBypass].
+  List<ChatPermission> get modes {
+    final parsed = {for (final raw in rawModes) ?ChatPermission.reported(raw)};
+    return [
+      for (final m in ChatPermission.values)
+        if (parsed.contains(m) &&
+            (m != ChatPermission.bypass || supportsBypass))
+          m,
+    ];
+  }
+
+  /// Wire value to send back to this backend for [mode].
+  String wireMode(ChatPermission mode) {
+    for (final raw in rawModes) {
+      if (ChatPermission.reported(raw) == mode) return raw;
+    }
+    if (backend == AgentBackend.agy && mode == ChatPermission.acceptEdits) {
+      return 'accept-edits';
+    }
+    return mode.flag;
+  }
+
+  static BackendInfo parse(Map<String, dynamic> ev) {
+    final backend = AgentBackend.normalize(ev['backend']);
+    final fallback = defaultsFor(backend);
+    final raw = ev['modes'];
+    final modes = raw is List
+        ? [
+            for (final m in raw)
+              if (m is String && m.isNotEmpty) m,
+          ]
+        : fallback.rawModes;
+    return BackendInfo(
+      backend: backend,
+      rawModes: modes.isEmpty ? fallback.rawModes : modes,
+      supportsBypass: ev['supports_bypass'] is bool
+          ? ev['supports_bypass'] as bool
+          : fallback.supportsBypass,
+      supportsUltracode: ev['supports_ultracode'] is bool
+          ? ev['supports_ultracode'] as bool
+          : fallback.supportsUltracode,
+      supportsEffort: ev['supports_effort'] is bool
+          ? ev['supports_effort'] as bool
+          : fallback.supportsEffort,
+    );
+  }
+}
+
 class AgentChat extends ChangeNotifier {
   AgentChat({
     required this.open,
@@ -190,13 +283,16 @@ class AgentChat extends ChangeNotifier {
     this.subAgentLines,
     this.sessionId,
     this.hostKey,
+    String backend = AgentBackend.defaultId,
     this.reconnectDelay = const Duration(seconds: 2),
     this.canReconnect,
     this.hold,
     this.holdPoll = const Duration(seconds: 5),
     int lastSeq = 0,
     PictureCache? pictureCache,
-  }) : _lastSeq = lastSeq,
+  }) : _initialBackend = AgentBackend.normalize(backend),
+       _backendInfo = BackendInfo.defaultsFor(AgentBackend.normalize(backend)),
+       _lastSeq = lastSeq,
        pictureCache = pictureCache ?? hostPictures;
 
   /// Set when the session runs in the background elsewhere: no attach is
@@ -1312,21 +1408,35 @@ class AgentChat extends ChangeNotifier {
 
   static String _modeWord(Object? mode) => switch (mode) {
     'bypassPermissions' => 'Bypass',
-    'acceptEdits' => 'Accept edits',
+    'acceptEdits' || 'accept-edits' => 'Accept edits',
     'plan' => 'Plan',
     'auto' => 'Auto',
     'default' => 'Manual',
     _ => 'the new mode',
   };
 
+  final String _initialBackend;
+
+  /// Active backend capabilities reported by the relay's `backend_info` banner,
+  /// or defaults for the configured backend when absent.
+  BackendInfo get backendInfo => _backendInfo;
+  BackendInfo _backendInfo;
+
+  /// Active backend id (`claude` or `agy`).
+  String get backend => _backendInfo.backend;
+
   String? get modelAlias => _modelAlias;
   String? _modelAlias;
   String? get effort => _effort;
   String? _effort;
 
-  /// What the relay says this agent's Claude listed (`claude_models`), else
-  /// the built-in table: an older relay never says.
-  ModelCatalog get catalog => _catalog ?? ModelCatalog.fallback;
+  /// What the relay says this agent listed (`claude_models`), else the
+  /// built-in Claude table (or an empty catalog for other backends).
+  ModelCatalog get catalog =>
+      _catalog ??
+      (_backendInfo.backend == AgentBackend.defaultId
+          ? ModelCatalog.fallback
+          : ModelCatalog.empty);
   ModelCatalog? _catalog;
 
   /// The model picked, null for the account's default.
@@ -1341,9 +1451,9 @@ class AgentChat extends ChangeNotifier {
   String? get recommendedEffort => _recommendedEffort;
   String? _recommendedEffort;
 
-  /// Whether Ultracode is in effect, as Claude reports it; null where it is
+  /// Whether Ultracode is in effect, as reported; null where unsupported or
   /// not offered.
-  bool? get ultracode => _ultracode;
+  bool? get ultracode => _backendInfo.supportsUltracode ? _ultracode : null;
   bool? _ultracode;
 
   /// This device's last Ultracode change, until it is read back.
@@ -1368,11 +1478,12 @@ class AgentChat extends ChangeNotifier {
     return sent;
   }
 
-  /// Switches Claude's mode for every device: live through
-  /// `set_permission_mode`, or, for Bypass, which Claude only takes in a
-  /// process started with it, through the relay's own restart with --resume.
+  /// Switches the agent's permission mode for every device: live through
+  /// `set_permission_mode` (using the backend's wire spelling), or, for Bypass
+  /// when supported, through the relay's own restart with --resume.
   bool setPermission(ChatPermission mode) {
     if (mode == ChatPermission.bypass) {
+      if (!_backendInfo.supportsBypass) return false;
       return _write({
         'type': 'jeansh_restart',
         'permission_mode': ChatPermission.bypass.flag,
@@ -1380,7 +1491,7 @@ class AgentChat extends ChangeNotifier {
     }
     return _change('mode', {
       'subtype': 'set_permission_mode',
-      'mode': mode.flag,
+      'mode': _backendInfo.wireMode(mode),
     });
   }
 
@@ -1406,7 +1517,9 @@ class AgentChat extends ChangeNotifier {
 
   /// Turns Ultracode on or off for this agent; whether it was asked.
   bool setUltracode(bool on) {
-    if (_ultracode == null || !canChange) return false;
+    if (!_backendInfo.supportsUltracode || _ultracode == null || !canChange) {
+      return false;
+    }
     final sent = _change('Ultracode setting', {
       'subtype': 'apply_flag_settings',
       'settings': {'ultracode': on},
@@ -2228,11 +2341,33 @@ class AgentChat extends ChangeNotifier {
         if (level is String) _effort = level.isEmpty ? null : level;
         // Another device's pick, said before this Ultracode ask is read back.
         if (model is String || level is String) _ultracodeAsk = null;
+      case 'backend_info':
+        final prev = _backendInfo.backend;
+        _backendInfo = BackendInfo.parse(ev);
+        if (!_backendInfo.supportsUltracode) {
+          _ultracode = _ultracodeAsk = null;
+        }
+        if (_catalog != null && _backendInfo.backend != prev) {
+          reportModelCatalog(
+            _catalog!,
+            host: hostKey,
+            backend: _backendInfo.backend,
+          );
+        }
+      case 'backend_switched':
+        _resetBackendState(BackendInfo.parse(ev));
+        if (ev['session_id'] case final String sid when sid.isNotEmpty) {
+          sessionId = sid;
+        }
       case 'claude_models':
         final found = ModelCatalog.parse(ev['models']);
         if (found != null) {
           _catalog = found;
-          reportModelCatalog(found, host: hostKey);
+          reportModelCatalog(
+            found,
+            host: hostKey,
+            backend: _backendInfo.backend,
+          );
         }
       case 'claude_applied':
         _onApplied(ev);
@@ -2258,13 +2393,39 @@ class AgentChat extends ChangeNotifier {
     }
   }
 
+  /// Clears backend-specific runtime state when the active backend changes
+  /// mid-conversation (#1399) and applies [next].
+  void _resetBackendState(BackendInfo next) {
+    _backendInfo = next;
+    _catalog = null;
+    _modelId = null;
+    _modelAlias = null;
+    _effort = null;
+    _appliedEffort = null;
+    _recommendedEffort = null;
+    _ultracode = null;
+    _ultracodeAsk = null;
+    _quota = null;
+    _context = null;
+    _slashCommands = null;
+    _limit = null;
+    _limitAsked = false;
+    _restartWaiting = null;
+    if (_permission != null && !next.modes.contains(_permission)) {
+      _permission = next.modes.isNotEmpty ? next.modes.first : null;
+    }
+  }
+
   void _onApplied(Map<String, dynamic> ev) {
     final applied = ev['effort'];
     _appliedEffort = ChatEffort.known(applied is String ? applied : null);
     final level = ev['recommended'];
     _recommendedEffort = ChatEffort.known(level is String ? level : null);
     final on = ev['ultracode'] == true;
-    _ultracode = ev['ultracode_available'] == true ? on : null;
+    _ultracode =
+        _backendInfo.supportsUltracode && ev['ultracode_available'] == true
+        ? on
+        : null;
     final asked = _ultracodeAsk;
     if (asked == null || ev['request_id'] != asked.$1) return;
     _ultracodeAsk = null;
@@ -2837,6 +2998,7 @@ class AgentChat extends ChangeNotifier {
     _costUsd = null;
     _tokensIn = _tokensOut = null;
     _catalog = null;
+    _backendInfo = BackendInfo.defaultsFor(_initialBackend);
     _appliedEffort = _recommendedEffort = null;
     _ultracode = _ultracodeAsk = null;
     _link = AgentLink.connecting;

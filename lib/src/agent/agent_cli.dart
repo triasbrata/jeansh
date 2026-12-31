@@ -83,6 +83,7 @@ class AgentInfo {
     this.nextRun = 0,
     this.limit = '',
     this.limitAt = 0,
+    this.backend = AgentBackend.defaultId,
     this.row = '',
   });
   final String ws;
@@ -140,6 +141,9 @@ class AgentInfo {
   /// milliseconds), else why it does not go on by itself; "" with nothing.
   final String limit;
   final int limitAt;
+
+  /// Which backend runs this agent (`claude` or `agy`).
+  final String backend;
 }
 
 /// Quotes [value] as one argument for `sh`.
@@ -211,6 +215,8 @@ class AgentCommands {
       '${_job('tail', ws, tab)} --id ${agentQuote(id)} --lines $lines';
 
   /// A new agent when [resume] is null, else the saved session brought back.
+  /// Only passes `--backend` when [backend] is non-default (`!= 'claude'`),
+  /// keeping older `jeansh-agent` binaries working seamlessly.
   static String start({
     required String ws,
     required String tab,
@@ -221,9 +227,11 @@ class AgentCommands {
     String? resume,
     bool fork = false,
     String? via,
+    String? backend,
   }) =>
       '$program start --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}'
       ' --cwd ${agentQuote(cwd)} --name ${agentQuote(name)}'
+      '${backend == null || backend.isEmpty || backend == AgentBackend.defaultId ? '' : ' --backend ${agentQuote(backend)}'}'
       '${model == null || model.isEmpty ? '' : ' --model ${agentQuote(model)}'}'
       '${permissionMode == null || permissionMode.isEmpty ? '' : ' --permission-mode ${agentQuote(permissionMode)}'}'
       '${resume == null ? '' : ' --resume ${agentQuote(resume)}'}'
@@ -495,6 +503,9 @@ class AgentCli {
   /// Whether a write found the host's agent too old to keep project colours.
   bool coloursRefused = false;
 
+  /// Whether a write found the host's agent too old to keep backend fields.
+  bool backendsRefused = false;
+
   /// Writes [ws]. [ifUpdated] is the `updated` read before ('new' for one
   /// that must not exist yet); a [WorkspaceConflict] says the host's copy has
   /// moved on. Returns the stored copy, with the host's stamp.
@@ -503,21 +514,49 @@ class AgentCli {
     Future<Map<String, dynamic>> send(Workspace w) async => _json(
       await _run(AgentCommands.wsPut(w.id, w.encode(), ifUpdated: ifUpdated)),
     );
-    Map<String, dynamic> v;
-    try {
-      v = await send(stamped);
-      // Taken, colours and all: the agent has been updated since it refused.
-      if (stamped.projects.any((p) => p.colour != null)) coloursRefused = false;
-    } on AgentCliException catch (e) {
-      // An agent from before project colours refuses a document that holds
-      // one: that host keeps the workspace without them.
-      if (!e.message.contains('unknown field "colour"')) rethrow;
-      coloursRefused = true;
-      v = await send(
-        stamped.copyWith(
-          projects: [for (final p in stamped.projects) p.withoutColour()],
-        ),
+    var body = stamped;
+    if (backendsRefused) {
+      body = body.copyWith(
+        projects: [for (final p in body.projects) p.withoutBackends()],
       );
+    }
+    Map<String, dynamic> v;
+    for (var attempt = 0; ; attempt++) {
+      try {
+        v = await send(body);
+        // Taken, colours/backends and all: the agent has been updated since it refused.
+        if (body.projects.any((p) => p.colour != null)) coloursRefused = false;
+        if (body.projects.any(
+          (p) =>
+              p.defaultBackend != null ||
+              p.tabs.any((t) => t.backend != AgentBackend.defaultId),
+        )) {
+          backendsRefused = false;
+        }
+        break;
+      } on AgentCliException catch (e) {
+        if (attempt >= 2) rethrow;
+        // An agent from before project colours refuses a document that holds
+        // one: that host keeps the workspace without them.
+        if (e.message.contains('unknown field "colour"')) {
+          coloursRefused = true;
+          body = body.copyWith(
+            projects: [for (final p in body.projects) p.withoutColour()],
+          );
+          continue;
+        }
+        // An older agent without multi-backend schema refuses backend fields:
+        // strip them so ws put still succeeds on older hosts.
+        if (e.message.contains('unknown field "backend"') ||
+            e.message.contains('unknown field "default_backend"')) {
+          backendsRefused = true;
+          body = body.copyWith(
+            projects: [for (final p in body.projects) p.withoutBackends()],
+          );
+          continue;
+        }
+        rethrow;
+      }
     }
     return Workspace.fromJson(v) ??
         (throw const AgentCliException('The host stored something odd.'));
@@ -565,6 +604,13 @@ class AgentCli {
   Future<bool> canBring() async {
     final v = _json(await _run(AgentCommands.version));
     return v['features'] is List && (v['features'] as List).contains('bring');
+  }
+
+  /// Whether the helper supports multiple agent backends (`--backend`).
+  Future<bool> supportsBackends() async {
+    final v = _json(await _run(AgentCommands.version));
+    return v['features'] is List &&
+        (v['features'] as List).contains('backends');
   }
 
   /// Resumes a finished session as an agent tab. Throws an
@@ -760,6 +806,7 @@ class AgentCli {
                   : '',
               turn: a['turn'] is bool ? a['turn'] as bool : null,
               asking: a['asking'] is int ? a['asking'] as int : 0,
+              backend: AgentBackend.normalize(a['backend']),
               row: jsonEncode(a),
             ),
     ];
@@ -793,6 +840,7 @@ class AgentCli {
     String? resume,
     bool fork = false,
     String? via,
+    String? backend,
   }) async {
     final v = _json(
       await _run(
@@ -806,6 +854,7 @@ class AgentCli {
           resume: resume,
           fork: fork,
           via: via,
+          backend: backend,
         ),
       ),
     );
