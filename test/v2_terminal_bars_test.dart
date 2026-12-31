@@ -21,6 +21,7 @@ import 'package:sshbox/src/ui/v2/terminal_bars.dart';
 import 'package:xterm2/xterm.dart';
 
 import 'fake_file_browser.dart';
+import 'support/tmux_pane_host.dart';
 
 class _NoSecrets implements SecretStore {
   @override
@@ -72,66 +73,6 @@ class _Shell
   @override
   Stream<String> run(String command, {bool pty = false}) =>
       Stream.value('sshbox\t42\t0\t-claude\t/home/me/app');
-}
-
-/// A host whose tmux lays out one pane, %1, running zsh in /srv.
-class _TmuxHost implements SessionTransport, TerminalSession, ChannelCapable {
-  final _output = StreamController<Uint8List>();
-  var _number = 0;
-
-  @override
-  Future<TerminalSession> connect({
-    required HostProfile host,
-    required SecretStore secrets,
-    required int columns,
-    required int rows,
-    bool shell = true,
-    Map<String, String> environment = const {},
-    Future<Map<String, String>> Function(ForwardCapable host)? beforeShell,
-  }) async {
-    status.value = SessionStatus.connected;
-    return this;
-  }
-
-  void _say(String line) =>
-      _output.add(Uint8List.fromList(utf8.encode('$line\n')));
-
-  @override
-  Future<CommandChannel> open(String command) async {
-    _say('%session-changed \$1 sshbox-test');
-    return (
-      output: _output.stream,
-      write: (data) {
-        for (final command in utf8.decode(data).trim().split('\n')) {
-          final number = ++_number;
-          _say('%begin 1789000000 $number 1');
-          if (command.startsWith('display -p "#{window_id}')) {
-            _say('@1\tb25d,80x24,0,0,1\t%1');
-          }
-          if (command.contains('#{default-shell}')) {
-            _say('/bin/zsh\tzsh\t/srv');
-          }
-          _say('%end 1789000000 $number 1');
-        }
-      },
-      close: () {},
-    );
-  }
-
-  @override
-  final ValueNotifier<SessionStatus> status = ValueNotifier(
-    SessionStatus.connecting,
-  );
-  @override
-  Stream<String> get output => const Stream.empty();
-  @override
-  String? get failure => null;
-  @override
-  void send(String data) {}
-  @override
-  void resize(int columns, int rows, int pixelWidth, int pixelHeight) {}
-  @override
-  Future<void> dispose() async {}
 }
 
 LiveSession _session(
@@ -349,7 +290,7 @@ void main() {
   testWidgets('a tmux tab names its session, and reads the focused pane', (
     tester,
   ) async {
-    final session = _session(_TmuxHost(), tmux: true);
+    final session = _session(TmuxPaneHost(), tmux: true);
     await _pump(tester, session);
     unawaited(session.connect(secrets: _NoSecrets()));
     await _settle(tester);
@@ -374,7 +315,7 @@ void main() {
       (_) async => throw StateError('Not connected.'),
     );
     addTearDown(() => names.leave(list));
-    final session = _session(_TmuxHost(), tmux: true, tmuxName: 'ade_w_p_1');
+    final session = _session(TmuxPaneHost(), tmux: true, tmuxName: 'ade_w_p_1');
     await _pump(tester, session);
     unawaited(session.connect(secrets: _NoSecrets()));
     read('');
@@ -400,7 +341,7 @@ void main() {
       if (opens++ > 0) throw StateError('Not connected.');
       return (output: output.stream, write: (Uint8List _) {}, close: () {});
     });
-    final session = _session(_TmuxHost(), tmux: true, tmuxName: 'ade_w_p_1');
+    final session = _session(TmuxPaneHost(), tmux: true, tmuxName: 'ade_w_p_1');
     await _pump(tester, session);
     unawaited(session.connect(secrets: _NoSecrets()));
     await _settle(tester);

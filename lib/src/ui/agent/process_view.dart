@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../agent/agent_background.dart';
 import '../../agent/agent_processes.dart';
+import '../../screen_poll.dart';
 import '../copy_on_select.dart';
 import '../tui.dart';
 import 'sub_agent_view.dart' show shortSpan;
@@ -131,7 +132,7 @@ class ProcessOutput extends StatefulWidget {
 }
 
 class _ProcessOutputState extends State<ProcessOutput> {
-  Timer? _poll;
+  ScreenPoll? _poll;
   bool _reading = false;
 
   /// How the last read went: null before the first.
@@ -167,7 +168,7 @@ class _ProcessOutputState extends State<ProcessOutput> {
       return;
     }
     if (widget.process.running) {
-      _poll ??= Timer.periodic(widget.every, (_) => unawaited(_read()));
+      _poll ??= ScreenPoll(widget.every, () => unawaited(_read()));
     } else {
       _poll?.cancel();
       _poll = null;
