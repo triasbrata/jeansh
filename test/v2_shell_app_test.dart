@@ -71,12 +71,14 @@ import 'package:sshbox/src/ui/v2/phone_tabs.dart';
 import 'package:sshbox/src/ui/v2/shell.dart';
 import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 import 'package:sshbox/src/ui/v2/workspace_setup.dart';
+import 'package:sshbox/src/windows/windows.dart';
 import 'package:xterm2/xterm.dart';
 
 import 'fake_agent_host.dart';
 import 'fake_drop.dart';
 import 'fake_file_browser.dart';
 import 'fake_web_view.dart';
+import 'fake_windows.dart';
 import 'support/panel_tab.dart';
 import 'support/tmux_pane_host.dart';
 
@@ -477,6 +479,7 @@ Future<_AgentShell> _startAgents(
   bool read = true,
   String profile = work,
   List<HostProfile> also = const [],
+  FakeWindows? windows,
 }) async {
   FlutterSecureStorage.setMockInitialValues({});
   SharedPreferences.setMockInitialValues({
@@ -501,6 +504,7 @@ Future<_AgentShell> _startAgents(
   await _start(
     tester,
     shell,
+    windows: windows,
     ensure: (_, _) async =>
         const AgentInstall.installed(path: '/h/jeansh-agent', version: '1.0.1'),
   );
@@ -575,6 +579,8 @@ Future<void> _start(
   _Shell shell, {
   AgentEnsure? ensure,
   SessionTransport Function()? make,
+  // Set, the app can open more windows than the one.
+  FakeWindows? windows,
 }) async {
   tester.view.physicalSize = const Size(1200, 800);
   tester.view.devicePixelRatio = 1;
@@ -592,15 +598,27 @@ Future<void> _start(
     const EventChannel('com.llfbandit.app_links/events'),
     MockStreamHandler.inline(onListen: (_, _) {}),
   );
+  final views = <int, ExtraView>{};
   await tester.pumpWidget(
     SshboxApp(
       key: UniqueKey(),
       agentEnsure: ensure,
+      windows: windows,
+      multiWindow: windows != null,
+      viewOf: windows == null
+          ? null
+          : (id) => id == 0
+                ? tester.view
+                : views.putIfAbsent(
+                    id,
+                    () => ExtraView(tester.view, viewId: id),
+                  ),
       transport: (_, banner) {
         if (shell is _Noting) shell.banner = banner;
         return make?.call() ?? shell;
       },
     ),
+    wrapWithView: windows == null,
   );
   await _settle(tester);
 }
@@ -3443,6 +3461,7 @@ void main() {
     });
 
     const elsewhere = 'Files and Git are not on this agent’s machine.';
+    const otherWorkspace = 'Files and Git are not on this agent’s workspace.';
 
     HomeStore store(WidgetTester tester) => tester
         .widget<V2Shell>(find.byType(V2Shell, skipOffstage: false))
@@ -3763,6 +3782,93 @@ void main() {
       );
       expect(store(tester).host!.id, other.id);
       await tap(tester, back);
+    });
+
+    testWidgets('beside the card, an agent’s panel shows nothing of the '
+        'machine another window took the sidebar to', (tester) async {
+      final windows = FakeWindows();
+      await _startAgents(tester, also: [other], windows: windows);
+      await _openRow(tester, 'one');
+      await tap(tester, _button(RightPanelButton.open));
+      final first = find.byType(V2Shell).first;
+      // The profile's first host is the sidebar's, so the agent is on it.
+      expect(
+        tester.widget<V2Shell>(first).sessions.activeAgent!.hostId,
+        other.id,
+      );
+      Finder inFirst(Finder f) => find.descendant(
+        of: find.descendant(
+          of: first,
+          matching: find.byKey(RightPanel.panelKey),
+        ),
+        matching: f,
+      );
+      await tap(tester, inFirst(find.text('Files')));
+      expect(inFirst(find.byType(FilesMode)), findsOneWidget);
+
+      await _chord(tester, LogicalKeyboardKey.keyN);
+      windows.say.add(const WindowOpened(1, 1));
+      await _settle(tester);
+      final second = tester.widget<V2Shell>(find.byType(V2Shell).last);
+      expect(second.sessions, isNot(tester.widget<V2Shell>(first).sessions));
+      openLooseFile(second.sessions, theirs);
+      await _settle(tester);
+
+      expect(second.home.host!.id, theirs.id);
+      expect(inFirst(find.text(elsewhere)), findsOneWidget);
+      expect(inFirst(find.byType(FilesMode)), findsNothing);
+      expect(inFirst(find.textContaining('work box')), findsNothing);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('another workspace of the machine picked under the page shows '
+        'nothing of it', (tester) async {
+      final shell = _AgentFilesShell();
+      shell.host.files['blog'] = {
+        ..._shop(),
+        'id': 'blog',
+        'name': 'blog',
+        'projects': [
+          {
+            'id': 'web',
+            'name': 'web',
+            'path': '/srv/web',
+            'tabs': <Map<String, dynamic>>[],
+          },
+        ],
+      };
+      await phoneOn(tester, shell);
+      final home = store(tester);
+      await tap(tester, button);
+      for (final (tab, body) in [('Files', FilesMode), ('Git', GitMode)]) {
+        await tap(tester, pageTab(tab));
+        expect(onPage(find.byType(body)), findsOneWidget, reason: tab);
+        home.pickWorkspace('blog');
+        await _settle(tester);
+        expect(home.workspace!.id, 'blog');
+        expect(onPage(find.text(otherWorkspace)), findsOneWidget, reason: tab);
+        expect(onPage(find.byType(body)), findsNothing, reason: tab);
+        home.pickWorkspace('shop');
+        await _settle(tester);
+        expect(onPage(find.byType(body)), findsOneWidget, reason: tab);
+      }
+    });
+
+    test('a host that was the pick and moved to another profile is gone to '
+        'again for its agent', () async {
+      SharedPreferences.setMockInitialValues({});
+      final store = HomeStore(connect: (_, _) async => null);
+      store.show(work, [other, theirs], [other, theirs]);
+      store.follow(theirs.id, 'shop', true);
+      expect(store.host!.id, theirs.id);
+
+      final moved = theirs.copyWith(profileId: defaultProfileId);
+      store.show(work, [other], [other, moved]);
+      expect(store.host!.id, other.id);
+      store.follow(theirs.id, 'shop', true);
+      expect(store.host!.id, theirs.id);
+
+      await pumpEventQueue();
+      store.dispose();
     });
 
     testWidgets('a visit to another profile’s machine is nobody’s pick, and '

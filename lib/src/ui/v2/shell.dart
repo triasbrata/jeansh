@@ -2001,17 +2001,23 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     builder: (context, _) {
       final on = _panelAgent;
       final agent = on == null ? null : _paneOf(on);
-      // Under an agent's name only its own machine shows: the page names the
-      // agent, so it holds to that whatever was picked since.
-      final elsewhere =
-          on != null &&
-          widget.home.host?.id != on.host &&
-          (_agentPanel != null ||
-              _right.paged ||
-              !widget.home.follows(on.host));
-      Widget body(SidebarMode mode) => elsewhere
-          ? const SidebarEmpty(
-              detail: 'Files and Git are not on this agent’s machine.',
+      // The panel beside an agent is that agent's. The sidebar's Home, which
+      // every window shares, may be taken elsewhere by a pick or by another
+      // window: then nothing of that place shows under the agent.
+      final workspace = widget.home.workspace?.id;
+      final elsewhere = on == null
+          ? null
+          : widget.home.host?.id != on.host
+          ? 'machine'
+          // No workspace picked is one not read yet, which the body says.
+          : on.workspace.isNotEmpty &&
+                workspace != null &&
+                workspace != on.workspace
+          ? 'workspace'
+          : null;
+      Widget body(SidebarMode mode) => elsewhere != null
+          ? SidebarEmpty(
+              detail: 'Files and Git are not on this agent’s $elsewhere.',
             )
           : _bodies[mode]!.build(context);
       return RightPanel(

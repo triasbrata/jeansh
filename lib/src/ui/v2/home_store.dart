@@ -631,7 +631,7 @@ class HomeStore extends ChangeNotifier {
       (isLocalHostId(id) && machine?.call(id) != null);
 
   /// Whether the sidebar can be put on [id]: a saved host of any profile.
-  bool follows(String id) => _own(id) || _saved.any((h) => h.id == id);
+  bool _follows(String id) => _own(id) || _saved.any((h) => h.id == id);
 
   /// Puts the sidebar on [id]: the profile's pick, or, for a host saved in
   /// another profile, a visit.
@@ -656,11 +656,17 @@ class HomeStore extends ChangeNotifier {
   /// is an agent's: it takes the sidebar to a machine another profile saved,
   /// where anything else stays.
   void follow(String hostId, [String? workspaceId, bool anyProfile = false]) {
-    if (!(anyProfile ? follows(hostId) : _own(hostId))) return;
+    if (!(anyProfile ? _follows(hostId) : _own(hostId))) return;
     final memo = workspaceId == null
         ? null
         : _memos.putIfAbsent(hostId, _Memo.new);
-    if (_goneTo == hostId && memo?.workspace == workspaceId) return;
+    // A pick may name a host that does not show, one moved to another
+    // profile since: that one is gone to again.
+    if (_goneTo == hostId &&
+        host?.id == hostId &&
+        memo?.workspace == workspaceId) {
+      return;
+    }
     if (host?.id != hostId) _followed = hostId;
     _go(hostId);
     memo?.workspace = workspaceId;
