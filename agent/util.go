@@ -218,6 +218,12 @@ type meta struct {
 	Idle            string `json:"idle,omitempty"`  // the idle time this agent started with (informational)
 	// This agent's own "sleep when idle for": "" follows the host's, "0s" is never.
 	IdleOverride string `json:"idle_override,omitempty"`
+	// This agent's own "continue when the usage limit resets": "" follows the
+	// host's, "on" or "off". And, kept current for `list`, what a turn the limit
+	// cut off waits for ("waiting", or why not: limit.go) and when it goes on.
+	LimitContinue string `json:"limit_continue,omitempty"`
+	Limit         string `json:"limit,omitempty"`
+	LimitAt       int64  `json:"limit_at,omitempty"` // unix ms
 	// What keeps it awake and when it sleeps, kept current by the relay for `list`.
 	Bg             int    `json:"bg,omitempty"`              // background tasks running
 	Cron           int    `json:"cron,omitempty"`            // scheduled jobs (CronCreate, /loop, ScheduleWakeup) alive

@@ -136,6 +136,18 @@ type server struct {
 	jobsSaved string // what jobs.json holds
 	held      *heldWakeup
 	wakeSaved string // what wakeup.json holds
+	// A turn the plan's usage limit cut off (limit.go), what limit.json holds
+	// and the devices were last told; what claude's lines last said of the
+	// limit, and of this turn; and a clock of a test's own.
+	limit      heldLimit
+	limitSaved string
+	limitSig   string
+	// When the limit was last looked at (unix ms): a long gap is a sleep.
+	limitLooked int64
+	rate        rateInfo
+	turnRate    rateInfo
+	answered    bool
+	clock       func() time.Time
 	// What claude said of its models and what it applies, cleaned; the count
 	// of the relay's own requests, and the change each read-back is for.
 	info      claudeInfo
@@ -338,6 +350,10 @@ func cmdServe(args []string) int {
 		s.meta.HelperVersion = Version
 	}
 	s.lastClaude = s.meta.ClaudeVersion
+	// The agent's own choice about the usage limit (limit.go).
+	if old, err := readMeta(dir); err == nil && kept == nil {
+		s.meta.LimitContinue = old.LimitContinue
+	}
 	if kept == nil && *resume {
 		// The relay before this one ran the session on the version it noted.
 		if old, err := readMeta(dir); err == nil {
@@ -362,6 +378,7 @@ func cmdServe(args []string) int {
 	}
 	s.loadJobs()
 	if !s.asOld {
+		s.loadLimit()
 		s.restore = loadRestore(s.dir, s.meta.SessionID)
 		if s.restore != nil && s.restore.cut { // said, or its card asks for ever
 			s.mu.Lock()
@@ -487,7 +504,10 @@ loop:
 		if l := s.wakeupSyncLocked(); l != nil {
 			write = append(write, l)
 		}
-		st = s.state // a job's end or a wakeup may have woken the agent
+		if l := s.limitTickLocked(); l != nil {
+			write = append(write, l)
+		}
+		st = s.state // a job's end, a wakeup or a limit's reset may have woken it
 		s.statusLocked(false)
 		s.schedSyncLocked()
 		if l := s.restoreTickLocked(); l != nil {
@@ -650,6 +670,7 @@ func (s *server) startChild(resume bool) error {
 	s.reqs = map[string]settingReq{}
 	s.picks, s.pickSent, s.ultraPick = map[string]pickAsk{}, map[string]string{}, ""
 	s.bgRunning, s.bgRaw, s.bgShells = 0, nil, nil
+	s.rate, s.turnRate, s.answered = rateInfo{}, rateInfo{}, false
 	s.sched.reset()
 	// What the transcript holds already is not a scheduled run of this process.
 	s.sched.metaOff = transcriptSize(s.meta.SessionID)
@@ -861,6 +882,7 @@ func (s *server) onClaudeLine(line []byte) {
 	}
 	s.sched.lifecycle(line, time.Now(), s.seq+1, func(off int64) []metaLine { return metaLinesAfter(s.meta.SessionID, off) })
 	s.restoreSeenLocked(line, p.Type)
+	s.limitSeenLocked(line, &p)
 	if s.intr != nil {
 		switch {
 		case p.Type == "control_response" && p.Response.RequestID == s.intr.id && p.Response.Subtype != "success":
@@ -930,6 +952,7 @@ func (s *server) onClaudeLine(line []byte) {
 		}
 		writeMeta(s.dir, s.meta)
 		s.emitRelayLocked(map[string]any{"relay": "session_changed", "expected": old, "actual": p.SessionID})
+		s.dropLimitLocked("session") // what was cut off is another conversation's
 	}
 	s.mu.Unlock()
 }
@@ -1358,7 +1381,9 @@ func (s *server) writer(c *client, files []*os.File, from uint64, tail int64, sn
 	}
 	// send_now: this relay passes a Send now on; an older one makes it a Stop.
 	attached := map[string]any{"relay": "attached", "protocol": Protocol, "session_id": sid,
-		"label": c.label, "first_seq": first, "last_seq": snap, "send_now": true}
+		"label": c.label, "first_seq": first, "last_seq": snap, "send_now": true,
+		// It goes on by itself after a usage limit and takes jeansh_limit.
+		"limit": !s.asOld}
 	if cut > 0 {
 		attached["tail"] = true
 	}
@@ -1431,6 +1456,16 @@ func (s *server) writer(c *client, files []*os.File, from uint64, tail int64, sn
 	s.mu.Unlock()
 	if len(jobs) > 0 {
 		banner(map[string]any{"relay": "jobs", "jobs": jobs})
+	}
+	// A turn the usage limit cut off, or that one is no longer waited for.
+	s.mu.Lock()
+	var limit map[string]any
+	if s.limitSig != "" {
+		limit = s.limitEventLocked("")
+	}
+	s.mu.Unlock()
+	if limit != nil {
+		banner(limit)
 	}
 	// What a reload stopped, while it is being started again: the time left.
 	s.mu.Lock()
@@ -1507,6 +1542,7 @@ func (s *server) handleInput(c *client, line []byte) {
 		PermissionMode string `json:"permission_mode"`
 		RequestID      string `json:"request_id"`
 		Item           string `json:"item"`
+		Action         string `json:"action"`
 		Request        struct {
 			Subtype  string         `json:"subtype"`
 			Mode     string         `json:"mode"`
@@ -1580,8 +1616,14 @@ func (s *server) handleInput(c *client, line []byte) {
 	case "jeansh_restore_cancel":
 		s.cancelRestore(p.Item)
 		return
+	case "jeansh_limit":
+		if !s.asOld {
+			s.limitInput(c, p.Action)
+			return
+		}
+		fallthrough
 	default:
-		// Claude gets only what this switch names: these five types are all
+		// Claude gets only what this switch names: these six types are all
 		// that any version of the app sends.
 		s.sendTo(c, map[string]any{"relay": "rejected", "request_id": p.RequestID, "reason": "this line type is not forwarded"})
 		return
@@ -1827,6 +1869,7 @@ func (s *server) userInput(c *client, line []byte) {
 		s.restartKeepingLocked()
 	}
 	s.spoken = true
+	s.limitUserLocked()
 	s.emitRelayLocked(ev)
 	s.lastActive = time.Now()
 	s.restoreHoldLocked() // here, not at the tick: a short turn can pass between two
@@ -1891,13 +1934,18 @@ func (s *server) statusLocked(force bool) {
 	}
 	turn, asking := s.turnActive, len(s.pending)+len(s.dbAsks)
 	next := s.sched.nextRun()
-	sig := fmt.Sprintf("%d %d %d %s %t %d %d %d", bg, cron, sleepAt, pend, turn, asking, jobs, next)
+	limit, limitAt := s.limitStateLocked(), int64(0)
+	if limit == "waiting" {
+		limitAt = s.limit.Due
+	}
+	sig := fmt.Sprintf("%d %d %d %s %t %d %d %d %s %d", bg, cron, sleepAt, pend, turn, asking, jobs, next, limit, limitAt)
 	if sig == s.statusSig && !force {
 		return
 	}
 	s.statusSig = sig
 	s.meta.Bg, s.meta.Cron, s.meta.SleepAt, s.meta.RestartPending = bg, cron, sleepAt, pend
 	s.meta.Turn, s.meta.Asking, s.meta.Jobs, s.meta.NextRun = &turn, asking, jobs, next
+	s.meta.Limit, s.meta.LimitAt = limit, limitAt
 	writeMeta(s.dir, s.meta)
 }
 
@@ -1992,6 +2040,8 @@ func (s *server) busyLocked() string {
 		return "what the reload stopped is being started again"
 	case s.sched.active(time.Now()) > 0 || s.sched.nextRun() > 0 || s.held != nil:
 		return "scheduled jobs are active"
+	case s.limitStateLocked() == "waiting":
+		return "it is waiting for the usage limit to reset"
 	}
 	return ""
 }

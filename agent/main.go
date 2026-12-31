@@ -17,8 +17,8 @@ const Protocol = 1
 // features names what a newer helper can do that an app has to ask about
 // first: `history` (its verbs), `tail` (attach --tail) and `bring` (`import
 // adopt` safe to take a running session over with, and what `import list`
-// says for it).
-var features = []string{"history", "tail", "bring"}
+// says for it) and `limit` (going on by itself after a usage limit).
+var features = []string{"history", "tail", "bring", "limit"}
 
 // Version is stamped by tools/build_agent.sh with the release's X.Y.Z
 // (-ldflags -X main.Version=…), so an app of that release finds the same
@@ -62,6 +62,8 @@ func run(args []string) int {
 		return cmdSleep(rest)
 	case "idle":
 		return cmdIdle(rest)
+	case "limit":
+		return cmdLimit(rest)
 	case "import":
 		return cmdImport(rest)
 	case "search":
@@ -130,6 +132,7 @@ func usage() int {
   list   [--ws W]
   stop   --ws W --tab T
   idle   --default V | --ws W --tab T [--set V]   (V: 5m, 1h, never; default for an agent follows the host)
+  limit  [--default on|off]                        (go on by itself when the usage limit resets)
   import list [--cwd P] [--folder P]... [--ws W --tab T --peer NAME] | status --session S | adopt --session S --ws W --tab T [--name N] [--stop] [--force]
   transcript --session S [--max BYTES]
   history open --session S [--tail N] | page --session S --before ID|--after ID [--limit N]

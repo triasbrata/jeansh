@@ -267,7 +267,7 @@ const wakeupDue = "[jeansh] the wakeup you scheduled is due."
 // relayLineRe is one such line, in either shape.
 var relayLineRe = regexp.MustCompile(`^(\[jeansh\] job [A-Za-z0-9_-]+ ` +
 	`((finished|was stopped by the user), exit -?\d+|ended without a result), log .+?|` +
-	regexp.QuoteMeta(wakeupDue) + `)(` + regexp.QuoteMeta(relayNote) + `)?$`)
+	regexp.QuoteMeta(wakeupDue) + `|` + regexp.QuoteMeta(limitDue) + `)(` + regexp.QuoteMeta(relayNote) + `)?$`)
 
 // relaySaid says that the text of a user line is the relay's own, not typed:
 // the ask after a reload, a held wakeup's line with its prompt under it, or
@@ -359,7 +359,7 @@ func (s *server) owesLocked() bool {
 			return true
 		}
 	}
-	return s.held != nil
+	return s.held != nil || s.limitOwedLocked()
 }
 
 // injectLocked gives claude a message of the relay's own, as a device's is

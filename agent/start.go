@@ -250,6 +250,10 @@ func cmdList(args []string) int {
 		// Commands running under a supervisor, alive whether claude is or not.
 		Jobs            int    `json:"jobs,omitempty"`
 		ClaudeInstalled string `json:"claude_installed,omitempty"`
+		// A turn the usage limit cut off: "waiting" until LimitAt, else why it
+		// does not go on by itself.
+		Limit   string `json:"limit,omitempty"`
+		LimitAt int64  `json:"limit_at,omitempty"`
 		// A running relay from before relays reload themselves: only a stop
 		// and a start bring it up to the helper on disk.
 		NeedsReload bool   `json:"needs_reload,omitempty"`
@@ -293,6 +297,7 @@ func cmdList(args []string) int {
 				r.Bg, r.Cron, r.SleepAt, r.RestartPending = m.Bg, m.Cron, m.SleepAt, m.RestartPending
 				r.Turn, r.Asking = m.Turn, m.Asking
 				r.NextRun = m.NextRun
+				r.Limit, r.LimitAt = m.Limit, m.LimitAt
 			} else if m.State != "sleeping" {
 				r.State = "exited" // the relay is gone, so claude is
 			}
@@ -327,6 +332,7 @@ func cmdStop(args []string) int {
 	if !agentRunning(dir) {
 		if !*reload {
 			forgetRules(dir)
+			os.Remove(filepath.Join(dir, limitFile))
 		}
 		stopAgentJobs(dir)
 		return printJSON(map[string]any{"stopped": true, "was_alive": false})
@@ -362,12 +368,14 @@ func cmdStop(args []string) int {
 func endAgent(dir string) (killed bool, err error) {
 	// Before the stop too: one cut short must not leave them.
 	forgetRules(dir)
+	os.Remove(filepath.Join(dir, limitFile))
 	if killed, err = stopDaemon(dir); err != nil {
 		return killed, err
 	}
 	// And after: an answer on its way may have been kept since.
 	forgetRules(dir)
 	os.Remove(filepath.Join(dir, restoreFile))
+	os.Remove(filepath.Join(dir, limitFile))
 	stopAgentJobs(dir)
 	return killed, nil
 }

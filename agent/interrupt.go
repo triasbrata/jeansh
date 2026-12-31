@@ -51,6 +51,9 @@ func (s *server) interrupt(c *client, rid string, sendNow bool, uuid string) {
 		return
 	}
 	s.mu.Lock()
+	if !sendNow {
+		s.dropLimitLocked("stopped") // a Stop: nothing goes on by itself
+	}
 	switch {
 	case s.state == "waking":
 		s.sendToLocked(c, map[string]any{"relay": "interrupt_failed", "request_id": rid,
