@@ -38,6 +38,7 @@ import 'package:sshbox/src/ui/agent/agent_import.dart';
 import 'package:sshbox/src/ui/agent/agent_launcher.dart';
 import 'package:sshbox/src/ui/agent/agent_palette.dart';
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
+import 'package:sshbox/src/ui/agent/close_agent.dart';
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart';
 import 'package:sshbox/src/ui/agent/peer_view.dart';
 import 'package:sshbox/src/ui/agent/agent_details.dart';
@@ -185,6 +186,37 @@ class _AgentShell extends _Shell implements ChannelCapable {
     );
   }
 }
+
+/// [_AgentFilesShell] that runs commands beside its shell, as Git does, and
+/// keeps each.
+class _GitShell extends _AgentFilesShell implements CommandCapable {
+  final ran = <String>[];
+
+  @override
+  Stream<String> run(String command, {bool pty = false}) {
+    ran.add(command);
+    return Stream.fromIterable(const []);
+  }
+}
+
+/// A host of the default profile, which [theirs] is not in.
+const mine = HostProfile(
+  id: 'mine',
+  label: 'my own box',
+  host: '127.0.0.2',
+  port: 1,
+  username: 'me',
+);
+
+/// Another of [theirs]'s profile, the one its sidebar falls back to.
+const other = HostProfile(
+  id: 'other',
+  label: 'other box',
+  host: '127.0.0.3',
+  port: 1,
+  username: 'you',
+  profileId: work,
+);
 
 /// [_AgentShell] whose host has a tmux that keeps what is made in it.
 class _TmuxAgentShell extends _AgentShell {
@@ -414,11 +446,16 @@ Future<_AgentShell> _startAgents(
   _AgentShell? as,
   bool connect = true,
   bool read = true,
+  String profile = work,
+  List<HostProfile> also = const [],
 }) async {
   FlutterSecureStorage.setMockInitialValues({});
   SharedPreferences.setMockInitialValues({
-    ..._prefs(active: work),
-    'sshbox.hosts.v1': jsonEncode([theirs.copyWith(agentMode: true).toJson()]),
+    ..._prefs(active: profile),
+    'sshbox.hosts.v1': jsonEncode([
+      for (final host in [...also, theirs])
+        host.copyWith(agentMode: true).toJson(),
+    ]),
     HomeStore.key: jsonEncode({
       'picked': <String, String>{},
       'hosts': {
@@ -3373,6 +3410,332 @@ void main() {
       expect(page, findsNothing);
       expect(find.byType(AgentWindowPage), findsNothing);
       expect(_sessions(tester).sessions, hasLength(1));
+    });
+
+    const elsewhere = 'Files and Git are not on this agent’s machine.';
+
+    HomeStore store(WidgetTester tester) => tester
+        .widget<V2Shell>(find.byType(V2Shell, skipOffstage: false))
+        .home;
+
+    Future<void> openAgent(WidgetTester tester) async {
+      tester
+          .widget<V2Shell>(find.byType(V2Shell, skipOffstage: false))
+          .onOpenAgent(
+            theirs,
+            AgentFocus(workspace: 'shop', project: 'api', tab: 'one'),
+          );
+      await _settle(tester);
+    }
+
+    /// [phone], on [as].
+    Future<T> phoneOn<T extends _AgentShell>(
+      WidgetTester tester,
+      T shell,
+    ) async {
+      await _startAgents(tester, as: shell);
+      tester.view.physicalSize = const Size(400, 800);
+      await _settle(tester);
+      await openAgent(tester);
+      await _readAndDelegate(tester, shell);
+      await tester.pump(const Duration(seconds: 6));
+      return shell;
+    }
+
+    AgentPaneSource view(WidgetTester tester) =>
+        tester.state(find.byType(AgentWorkspaceView, skipOffstage: false))
+            as AgentPaneSource;
+
+    testWidgets('of another profile’s agent, Files and Git are of the '
+        'agent’s machine, the profile’s own host not connected', (
+      tester,
+    ) async {
+      final shell = _AgentFilesShell();
+      await _startAgents(
+        tester,
+        as: shell,
+        profile: defaultProfileId,
+        also: [mine],
+        connect: false,
+      );
+      tester.view.physicalSize = const Size(400, 800);
+      await _settle(tester);
+      await openAgent(tester);
+      await _readAndDelegate(tester, shell);
+      await tester.pump(const Duration(seconds: 6));
+      final home = store(tester);
+      expect(home.host!.id, mine.id);
+
+      await tap(tester, button);
+      for (final (tab, body) in [('Files', FilesMode), ('Git', GitMode)]) {
+        await tap(tester, pageTab(tab));
+        expect(home.host!.id, theirs.id);
+        expect(onPage(find.textContaining('my own box')), findsNothing);
+        expect(onPage(find.byType(body)), findsOneWidget, reason: tab);
+      }
+      expect(home.isLive(mine.id), isFalse);
+
+      // Another machine picked under the page shows nothing of it.
+      home.reveal(mine.id);
+      await _settle(tester);
+      expect(onPage(find.text(elsewhere)), findsOneWidget);
+      expect(onPage(find.byType(GitMode)), findsNothing);
+      expect(onPage(find.textContaining('my own box')), findsNothing);
+      home.reveal(theirs.id);
+      await _settle(tester);
+      expect(onPage(find.byType(GitMode)), findsOneWidget);
+
+      // Gone, the profile's own again.
+      await tap(tester, back);
+      expect(home.host!.id, mine.id);
+    });
+
+    testWidgets('beside the card on a desktop, another profile’s agent has '
+        'its own machine’s', (tester) async {
+      await _startAgents(
+        tester,
+        profile: defaultProfileId,
+        also: [mine, other],
+        connect: false,
+      );
+      await openAgent(tester);
+      await tester.pump(const Duration(seconds: 6));
+      final home = store(tester);
+      expect(profileStore.activeId, work);
+      expect(home.host!.id, theirs.id);
+      expect(home.isLive(other.id), isFalse);
+      final panel = find.byKey(RightPanel.panelKey);
+      for (final name in ['my own box', 'other box']) {
+        expect(
+          find.descendant(of: panel, matching: find.textContaining(name)),
+          findsNothing,
+        );
+      }
+      expect(
+        find.descendant(of: panel, matching: find.text(elsewhere)),
+        findsNothing,
+      );
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('as a narrow desktop window’s page, another profile’s agent '
+        'has its own machine’s', (tester) async {
+      await _startAgents(
+        tester,
+        profile: defaultProfileId,
+        also: [mine, other],
+        connect: false,
+      );
+      tester.view.physicalSize = const Size(650, 800);
+      await _settle(tester);
+      await openAgent(tester);
+      await tester.pump(const Duration(seconds: 6));
+      final home = store(tester);
+      await tap(tester, _button(RightPanelButton.open));
+      expect(page, findsOneWidget);
+      expect(home.host!.id, theirs.id);
+      expect(home.isLive(other.id), isFalse);
+      expect(onPage(find.textContaining('other box')), findsNothing);
+
+      home.reveal(other.id);
+      await _settle(tester);
+      expect(onPage(find.text(elsewhere)), findsOneWidget);
+      expect(onPage(find.textContaining('other box')), findsNothing);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    /// The phone's agent on a machine whose password is typed, not saved: it
+    /// is forgotten once the agent is up.
+    Future<_Locked> locked(WidgetTester tester) async {
+      final shell = _Locked();
+      await _startAgents(tester, as: shell, connect: false);
+      await const FlutterSecureStorage().write(
+        key: SecretKeys.password(theirs.id),
+        value: 'pw',
+      );
+      tester.view.physicalSize = const Size(400, 800);
+      await _settle(tester);
+      await openAgent(tester);
+      await _readAndDelegate(tester, shell);
+      await tester.pump(const Duration(seconds: 6));
+      await const FlutterSecureStorage().deleteAll();
+      return shell;
+    }
+
+    testWidgets('Files and Git read over the agent’s own connection where no '
+        'password is saved, and leave it up', (tester) async {
+      await locked(tester);
+      final home = store(tester);
+      expect(home.isLive(theirs.id), isFalse);
+      await tap(tester, button);
+      await tap(tester, pageTab('Files'));
+      expect(home.isLive(theirs.id), isTrue);
+      expect(onPage(find.byType(NeedsSecretNote)), findsNothing);
+      expect(onPage(find.byType(FilesMode)), findsOneWidget);
+      expect(find.byType(SecretPrompt, skipOffstage: false), findsNothing);
+
+      await tap(tester, back);
+      expect(home.isLive(theirs.id), isFalse);
+      expect(_view(tester).session.isConnected, isTrue);
+    });
+
+    testWidgets('with the agent’s connection down and no password saved, it '
+        'says so and asks for none', (tester) async {
+      final shell = await locked(tester);
+      (shell.status as ValueNotifier<SessionStatus>).value =
+          SessionStatus.closed;
+      await _settle(tester);
+      await tap(tester, button);
+      await tap(tester, pageTab('Files'));
+      expect(find.byType(SecretPrompt, skipOffstage: false), findsNothing);
+      expect(onPage(find.byType(NeedsSecretNote)), findsOneWidget);
+    });
+
+    testWidgets('a phone turned with the page up keeps the agent’s screens '
+        'and lists', (tester) async {
+      final shell = await phone(tester);
+      shell.host.peerMessages!['reviewer'] = {
+        'messages': [
+          {'direction': 'out', 'text': 'please review', 'at': 0},
+        ],
+      };
+      shell.attached.single.add(
+        utf8.encode(
+          '${jsonEncode({
+            'seq': 99,
+            'ev': {
+              'relay': 'peers',
+              'peers': [
+                {'name': 'reviewer', 'direction': 'out', 'count': 1},
+              ],
+            },
+          })}\n',
+        ),
+      );
+      await _settle(tester);
+      await tap(tester, button);
+      await tap(tester, pageTab('Agent'));
+      tester.view.physicalSize = const Size(900, 400);
+      await _settle(tester);
+      // Background and Schedules.
+      expect(view(tester).agentPane('shop', 'one')!.tail, isNotNull);
+
+      await tap(tester, onPage(find.byKey(const ValueKey('sub-a1'))));
+      expect(find.byType(SubAgentScreen), findsOneWidget);
+      await tap(tester, find.byTooltip('Back'));
+      await tap(tester, onPage(find.byKey(const ValueKey('peer-reviewer'))));
+      expect(find.byType(PeerView).hitTestable(), findsOneWidget);
+      await tap(tester, find.byKey(const ValueKey('peer-back')));
+
+      // Another agent is picked: the page goes, not stays over it.
+      view(tester).agentPane('shop', 'one')!.onOpenAgent((
+        ws: 'shop',
+        tab: 'two',
+      ));
+      await _settle(tester);
+      expect(page, findsNothing);
+    });
+
+    testWidgets('narrow and large, its tabs are their icons, none cut', (
+      tester,
+    ) async {
+      await phone(tester);
+      tester.view.physicalSize = const Size(320, 640);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await _settle(tester);
+      tester.takeException();
+      await tap(tester, button);
+      for (final tab in ['Files', 'Git', 'Agent']) {
+        expect(tester.widget<TuiButton>(pageTab(tab)).icon, isNotNull);
+        expect(tester.getRect(pageTab(tab)).right, lessThanOrEqualTo(320));
+      }
+      // Room again, the words are back.
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+      tester.view.physicalSize = const Size(400, 800);
+      await _settle(tester);
+      // The Files tab's search box is wider than this in the test's font.
+      tester.takeException();
+      expect(tester.widget<TuiButton>(pageTab('Git')).icon, isNull);
+    });
+
+    testWidgets('it keeps the agent’s lists until it has left the screen', (
+      tester,
+    ) async {
+      final shell = await phone(tester);
+      await tap(tester, button);
+      await tap(tester, pageTab('Agent'));
+      await tester.tap(back);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      shell.attached.single.add(
+        utf8.encode(
+          '${jsonEncode({
+            'seq': 99,
+            'ev': {
+              'relay': 'peers',
+              'peers': [
+                {'name': 'reviewer', 'direction': 'out', 'count': 1},
+              ],
+            },
+          })}\n',
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 30));
+      expect(pageTab('Agent'), findsOneWidget);
+      await _settle(tester);
+      expect(page, findsNothing);
+    });
+
+    testWidgets('the agent closed elsewhere closes it', (tester) async {
+      await phone(tester);
+      await tap(tester, button);
+      expect(page, findsOneWidget);
+      addTearDown(() => closedAgent.value = null);
+      closedAgent.value = ClosedAgent(theirs.id, 'shop', 'one');
+      await _settle(tester);
+      expect(page, findsNothing);
+    });
+
+    testWidgets('the agent closed elsewhere takes it from under a screen '
+        'it opened', (tester) async {
+      await phone(tester);
+      await tap(tester, button);
+      await tap(tester, pageTab('Agent'));
+      await tap(tester, onPage(find.byKey(const ValueKey('sub-a1'))));
+      addTearDown(() => closedAgent.value = null);
+      closedAgent.value = ClosedAgent(theirs.id, 'shop', 'one');
+      await _settle(tester);
+      expect(find.byType(SubAgentScreen), findsOneWidget);
+      expect(find.byType(RightPanelPage, skipOffstage: false), findsNothing);
+    });
+
+    testWidgets('Git reads again when the agent’s turn ends', (tester) async {
+      final shell = await phoneOn(tester, _GitShell());
+      await tap(tester, button);
+      await tap(tester, pageTab('Git'));
+      // Git mode's own reads, not the agent view's probe for its marks.
+      int reads() =>
+          shell.ran.where((c) => !c.contains('GITSTATUS')).length;
+      final before = reads();
+      expect(before, greaterThan(0));
+      var seq = 100;
+      for (final ev in <Map<String, dynamic>>[
+        {
+          'relay': 'user',
+          'by': 'x',
+          'message': {
+            'type': 'user',
+            'message': {'content': 'go'},
+          },
+        },
+        {'type': 'result', 'subtype': 'success'},
+      ]) {
+        shell.attached.single.add(
+          utf8.encode('${jsonEncode({'seq': seq++, 'ev': ev})}\n'),
+        );
+        await _settle(tester);
+      }
+      expect(reads(), greaterThan(before));
     });
   });
 

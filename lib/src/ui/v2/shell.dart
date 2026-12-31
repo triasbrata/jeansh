@@ -271,6 +271,13 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
 
   /// The phone's agent screen the panel's page is over, while it is.
   AgentPanelAsk? _agentPanel;
+
+  /// That page: there is one, so none is left to show another agent's
+  /// machine.
+  Route<void>? _panelRoute;
+
+  /// Gives back that agent's connection, while Files and Git read over it.
+  VoidCallback? _loan;
   bool _collapsed = false;
   bool _beside = false;
 
@@ -720,7 +727,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     final saved = await widget.repository.load();
     if (!mounted) return;
     widget.home.prune({for (final host in saved) host.id});
-    widget.home.show(profile, hosts);
+    widget.home.show(profile, hosts, saved);
     setState(() => _hosts = hosts);
   }
 
@@ -1863,16 +1870,29 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   /// A phone has no room for the panel beside its agent screen: the same tabs
   /// are a page over it, and Files and Git are of that agent's project.
   Future<void> _openAgentPanel(AgentPanelAsk ask) async {
-    widget.home.follow(ask.hostId, ask.workspaceId);
+    final home = widget.home;
+    if (_panelRoute case final last? when last.isActive) {
+      last.navigator!.removeRoute(last);
+    }
+    _loan?.call();
+    _loan = null;
+    home.follow(ask.hostId, ask.workspaceId);
     setState(() => _agentPanel = ask);
     _tellPanel();
-    // As for a narrow window's page: nobody asked for this connection, so it
-    // puts no question for a password.
-    if (!widget.home.connected) {
-      unawaited(widget.home.ensureConnected(context, ask: false));
+    // Without a connection of the sidebar's own, Files and Git read over the
+    // agent's. With that down too, one is made as for a narrow window's page:
+    // nobody asked for it, so it puts no question for a password. Only ever to
+    // the agent's host.
+    final host = home.host;
+    if (host != null && host.id == ask.hostId && !home.connected) {
+      if (ask.session.isConnected) {
+        _loan = home.lend(host, homeLinkOf(ask.session, close: () {}));
+      } else {
+        unawaited(home.ensureConnected(context, ask: false));
+      }
     }
-    await pushRightPanelPage(
-      Navigator.of(ask.context),
+    final navigator = Navigator.of(ask.context);
+    final route = rightPanelRoute(
       changes: Listenable.merge([
         widget.sessions,
         _right,
@@ -1884,8 +1904,32 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
       panel: (_) =>
           ShellScope(beside: false, fixedPlace: true, child: _panelContent()),
     );
+    // The agent closed elsewhere: its page goes.
+    void gone() {
+      if (!route.isActive || ask.source.hasAgent(ask.workspaceId, ask.tabId)) {
+        return;
+      }
+      route.isCurrent ? navigator.pop() : navigator.removeRoute(route);
+    }
+
+    // The agent may have changed files in the turn that ended.
+    void reread() => (_bodies[SidebarMode.git]! as GitModeBody).reread(
+      ask.hostId,
+      ask.workspaceId,
+    );
+    ask.source.paneChanges.addListener(gone);
+    ask.turns.addListener(reread);
+    _panelRoute = route;
+    unawaited(navigator.push(route));
+    // Up until it has left the screen, not only until it is popped.
+    await route.completed;
+    ask.source.paneChanges.removeListener(gone);
+    ask.turns.removeListener(reread);
     if (!mounted || !identical(_agentPanel, ask)) return;
     setState(() => _agentPanel = null);
+    _loan?.call();
+    _loan = null;
+    if (home.leaveVisit(ask.hostId)) _followTab();
     _tellPanel();
   }
 
@@ -1949,15 +1993,28 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   /// The panel's tabs and what they hold: [FilesModeBody] and [GitModeBody],
   /// the sidebar's own, on its host, workspace and project, and the agent's.
   Widget _panelContent() => ListenableBuilder(
-    listenable: Listenable.merge([widget.sessions, _agents]),
+    listenable: Listenable.merge([widget.sessions, _agents, widget.home]),
     builder: (context, _) {
       final on = _panelAgent;
       final agent = on == null ? null : _paneOf(on);
+      // Under an agent's name only its own machine shows: the page names the
+      // agent, so it holds to that whatever was picked since.
+      final elsewhere =
+          on != null &&
+          widget.home.host?.id != on.host &&
+          (_agentPanel != null ||
+              _right.paged ||
+              !widget.home.follows(on.host));
+      Widget body(SidebarMode mode) => elsewhere
+          ? const SidebarEmpty(
+              detail: 'Files and Git are not on this agent’s machine.',
+            )
+          : _bodies[mode]!.build(context);
       return RightPanel(
         tab: _right.tabFor(agent: agent != null),
         onTab: _right.select,
-        files: _bodies[SidebarMode.files]!.build(context),
-        git: _bodies[SidebarMode.git]!.build(context),
+        files: body(SidebarMode.files),
+        git: body(SidebarMode.git),
         agent: agent == null
             ? null
             : AgentTabBody(

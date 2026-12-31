@@ -174,8 +174,9 @@ class AgentWorkspaceView extends StatefulWidget {
   final Widget? Function(PhoneTab pill)? phoneBar;
 
   /// Opens the panel's page over this view on a phone, which its Details
-  /// button asks for; null leaves the button off.
-  final void Function(AgentPanelAsk ask)? onOpenPanel;
+  /// button asks for, and answers when the page is gone; null leaves the
+  /// button off.
+  final Future<void> Function(AgentPanelAsk ask)? onOpenPanel;
 
   /// What the sidebar asks this window to show, then and later.
   final ValueListenable<AgentFocus?>? focus;
@@ -339,6 +340,13 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   final Map<String, List<String>> _recentFiles = {};
   final Map<String, bool> _wasWorking = {};
 
+  /// The panel's pages up over this view: while one is, the view is a
+  /// phone's, however wide the window has become.
+  int _pages = 0;
+
+  /// The turns ended, by `ws/tab`, for the page over that agent.
+  final _turns = <String, ValueNotifier<int>>{};
+
   /// The paths on their way to a tab: a second tap meanwhile opens no second.
   final _opening = <String>{};
   final _tick = ValueNotifier<int>(0);
@@ -407,6 +415,15 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   @override
   AgentPane? agentPane(String wsId, String tabId) =>
       mounted ? _paneOf(wsId, tabId) : null;
+
+  @override
+  bool hasAgent(String wsId, String tabId) =>
+      mounted &&
+      _ws.workspaces
+              .where((w) => w.id == wsId)
+              .firstOrNull
+              ?.projectOfTab(tabId) !=
+          null;
 
   /// Takes away what lies over a phone's agent screen: the panel's page.
   void _toConversation() {
@@ -481,7 +498,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       onOpenInGit: widget.onOpenGit == null
           ? null
           : (file) => widget.onOpenGit!(wsId, project.id, file),
-      tail: _phone(context) ? _background(wsId, tabId) : null,
+      tail: _inCard ? null : _background(wsId, tabId),
     );
   }
 
@@ -662,8 +679,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   }
 
   /// Whether the view is a tab of a window: everywhere but on a phone, whose
-  /// agent screen keeps its pages.
-  bool get _inCard => !_phone(context);
+  /// agent screen keeps its pages, and under such a page.
+  bool get _inCard => _pages == 0 && !_phone(context);
 
   bool _wide(BuildContext context) =>
       MediaQuery.sizeOf(context).width >= AgentLayoutSetting.narrowBelow;
@@ -1124,6 +1141,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           .firstOrNull
           ?.projectOfTab(tabId);
       if (project != null) unawaited(_gitFor(project).refresh());
+      _turns[key]?.value++;
     }
   }
 
@@ -1262,6 +1280,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       g.dispose();
     }
     _tick.dispose();
+    for (final turns in _turns.values) {
+      turns.dispose();
+    }
     _poll?.cancel();
     agentDefaults.idle.removeListener(_pushIdleDefault);
     widget.focus?.removeListener(_focusAsked);
@@ -3153,18 +3174,25 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     if (open == null || ws == null || sel == null) return;
     // What git says is read for the marks on the changed files.
     unawaited(_gitFor(sel.project).refresh());
-    open((
+    _pages++;
+    final gone = open((
       context: context,
       hostId: widget.session.host.id,
       workspaceId: ws.id,
       tabId: sel.tab.id,
       title: () => _agentName(ws.id, sel.tab.id),
       source: this,
+      session: widget.session,
+      turns: _turns.putIfAbsent(
+        '${ws.id}/${sel.tab.id}',
+        () => ValueNotifier(0),
+      ),
       openFile: (path, {line, highlight}) =>
           _openFull(path, line, highlight: highlight),
       openDiff: _openDiffTab,
       leave: _leaveScreen,
     ));
+    unawaited(gone.whenComplete(() => _pages--));
   }
 
   void _openSubScreen(AgentChat chat, String agent, String id) => unawaited(

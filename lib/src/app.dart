@@ -1531,7 +1531,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
         : (diff) => unawaited(_openSidebarDiff(from, host, diff)),
     onClose: onClose,
     phoneBar: phoneBar,
-    onOpenPanel: (ask) => unawaited(_sidebarOf(from).shell.openAgentPanel(ask)),
+    onOpenPanel: (ask) => _sidebarOf(from).shell.openAgentPanel(ask),
   );
 
   /// The page all of [host]'s agent tabs in [window] share.

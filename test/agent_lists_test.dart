@@ -383,9 +383,8 @@ class _Harness {
 
   /// The page a phone's Details opens, with the agent's own lists on it: the
   /// shell gives it the Files and Git tabs, tested with the app's.
-  void openPanel(AgentPanelAsk ask) => unawaited(
-    pushRightPanelPage(
-      Navigator.of(ask.context),
+  Future<void> openPanel(AgentPanelAsk ask) {
+    final route = rightPanelRoute(
       changes: ask.source.paneChanges,
       title: ask.title,
       needsYou: () => false,
@@ -404,8 +403,10 @@ class _Harness {
           ),
         );
       },
-    ),
-  );
+    );
+    unawaited(Navigator.of(ask.context).push(route));
+    return route.completed;
+  }
 
   Widget view({
     AgentSubTabs? subTabs,

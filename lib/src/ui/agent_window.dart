@@ -104,7 +104,7 @@ class AgentWindowPage extends StatefulWidget {
   final Widget? Function(PhoneTab pill)? phoneBar;
 
   /// See [AgentWorkspaceView.onOpenPanel].
-  final void Function(AgentPanelAsk ask)? onOpenPanel;
+  final Future<void> Function(AgentPanelAsk ask)? onOpenPanel;
 
   /// What the sidebar asks this window to show.
   final ValueListenable<AgentFocus?>? focus;

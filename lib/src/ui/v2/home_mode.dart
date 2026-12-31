@@ -1512,8 +1512,8 @@ class SidebarEmpty extends StatelessWidget {
     super.key,
     this.title,
     required this.detail,
-    required this.action,
-    required this.onPressed,
+    this.action,
+    this.onPressed,
     this.touch = false,
   });
 
@@ -1521,8 +1521,10 @@ class SidebarEmpty extends StatelessWidget {
   final bool touch;
   final String? title;
   final String detail;
-  final String action;
-  final VoidCallback onPressed;
+
+  /// Null where there is nothing to do about it.
+  final String? action;
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
@@ -1544,11 +1546,13 @@ class SidebarEmpty extends StatelessWidget {
             const SizedBox(height: 4),
           ],
           Text(detail, style: text.bodySmall!.copyWith(color: p.dim)),
-          const SizedBox(height: 10),
-          forFinger(
-            TuiButton(label: action, logName: action, onPressed: onPressed),
-            touch: touch,
-          ),
+          if (action case final action?) ...[
+            const SizedBox(height: 10),
+            forFinger(
+              TuiButton(label: action, logName: action, onPressed: onPressed),
+              touch: touch,
+            ),
+          ],
         ],
       ),
     );

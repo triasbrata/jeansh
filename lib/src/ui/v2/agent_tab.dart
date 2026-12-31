@@ -15,6 +15,7 @@ import '../../agent/agent_peers.dart';
 import '../../agent/agent_working.dart';
 import '../../agent/message_time.dart';
 import '../../git/git_diff.dart';
+import '../../session/session_manager.dart' show LiveSession;
 import '../right_click.dart';
 import '../termul/components.dart';
 import '../termul/termul_palette.dart';
@@ -113,6 +114,9 @@ abstract interface class AgentPaneSource {
   /// Told when what [agentPane] gives may have changed.
   Listenable get paneChanges;
 
+  /// Whether the agent is still one of the host's.
+  bool hasAgent(String wsId, String tabId);
+
   /// Null for an agent this view does not know.
   AgentPane? agentPane(String workspaceId, String tabId);
 }
@@ -126,6 +130,10 @@ typedef AgentPanelAsk = ({
   String tabId,
   String Function() title,
   AgentPaneSource source,
+
+  /// The agent's own connection, and what says one of its turns ended.
+  LiveSession session,
+  Listenable turns,
 
   /// A file of that host and a diff, as screens over the page.
   void Function(String path, {int? line, String? highlight}) openFile,

@@ -350,38 +350,35 @@ ShortcutActivator rightPanelKey() => SingleActivator(
 /// The [RightPanelPage] as a route of its own, over a phone's agent screen:
 /// Back, Esc and the panel's key return to what is under it, which keeps its
 /// place. Built again as [changes] says.
-Future<void> pushRightPanelPage(
-  NavigatorState navigator, {
+ModalRoute<void> rightPanelRoute({
   required Listenable changes,
   required String Function() title,
   required bool Function() needsYou,
   required WidgetBuilder panel,
-}) => navigator.push(
-  MaterialPageRoute<void>(
-    builder: (page) {
-      void back() => unawaited(Navigator.of(page).maybePop());
-      return CallbackShortcuts(
-        bindings: {
-          const SingleActivator(LogicalKeyboardKey.escape): back,
-          rightPanelKey(): back,
-        },
-        child: Focus(
-          autofocus: true,
-          child: Scaffold(
-            body: ListenableBuilder(
-              listenable: changes,
-              builder: (context, _) => RightPanelPage(
-                title: title(),
-                needsYou: needsYou(),
-                onBack: back,
-                panel: panel(context),
-              ),
+}) => MaterialPageRoute<void>(
+  builder: (page) {
+    void back() => unawaited(Navigator.of(page).maybePop());
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): back,
+        rightPanelKey(): back,
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          body: ListenableBuilder(
+            listenable: changes,
+            builder: (context, _) => RightPanelPage(
+              title: title(),
+              needsYou: needsYou(),
+              onBack: back,
+              panel: panel(context),
             ),
           ),
         ),
-      );
-    },
-  ),
+      ),
+    );
+  },
 );
 
 /// What the panel holds: its tabs, and under them Files, Git and, with an agent
@@ -424,6 +421,7 @@ class _RightPanelState extends State<RightPanel> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         TuiPanelTabs(
+          fit: true,
           tabs: [
             (
               label: 'Files',

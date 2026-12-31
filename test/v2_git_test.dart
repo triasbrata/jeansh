@@ -729,6 +729,9 @@ class _Pane implements AgentPaneSource {
   final ValueNotifier<int> paneChanges = ValueNotifier(0);
 
   @override
+  bool hasAgent(String wsId, String tabId) => true;
+
+  @override
   AgentPane? agentPane(String workspaceId, String tabId) => AgentPane(
     subAgents: const [],
     changed: [ChangedFile(path: '$root/limiter.go')],
@@ -3913,6 +3916,70 @@ void main() {
       expect(find.byType(HostEditPage), findsOneWidget);
       await _end(tester, rig);
     }, variant: mac);
+  });
+
+  group('what a phone is shown of a change that is no plain file (#1284)', () {
+    testWidgets('a submodule is a row, its diff the commit it is at', (
+      tester,
+    ) async {
+      final rig = await _open(
+        tester,
+        before: (host) {
+          host.repository('dep');
+          host.repository('api');
+          host.git('api', [
+            '-c',
+            'protocol.file.allow=always',
+            'submodule',
+            'add',
+            '--quiet',
+            host.path('dep'),
+            'libs/dep',
+          ]);
+          host.git('api', ['commit', '--quiet', '-am', 'with a submodule']);
+          host.git('api/libs/dep', ['config', 'user.name', 'Ada']);
+          host.git('api/libs/dep', ['config', 'user.email', 'ada@example.com']);
+          host.commit('api/libs/dep', 'limiter.go', 'moved on\n');
+          host.workspace(folder: '~/api');
+        },
+      );
+      await _phone(tester);
+      expect(_change('libs/dep'), findsOneWidget);
+      await _tap(tester, _change('libs/dep'));
+      expect(await tester.runAsync(rig.opened.single.read), contains(
+        'Subproject commit',
+      ));
+      await _end(tester, rig);
+    });
+
+    testWidgets('an untracked folder is shown by its files', (tester) async {
+      final rig = await _open(
+        tester,
+        before: (host) {
+          host.repository('api');
+          host.write('api/new folder/a.md', 'a\n');
+          host.write('api/new folder/sub/b.md', 'b\n');
+          host.workspace(folder: '~/api');
+        },
+      );
+      await _phone(tester);
+      expect(_change('new folder/a.md'), findsOneWidget);
+      expect(_change('new folder/sub/b.md'), findsOneWidget);
+      await _end(tester, rig);
+    });
+
+    testWidgets('a clean work tree says so', (tester) async {
+      final rig = await _open(
+        tester,
+        before: (host) {
+          host.repository('api');
+          host.workspace(folder: '~/api');
+        },
+      );
+      await _phone(tester);
+      expect(_in('No changes'), findsOneWidget);
+      await _end(tester, rig);
+    });
   });
 
   group('the right panel', () {
