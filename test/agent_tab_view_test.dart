@@ -9459,6 +9459,8 @@ void main() {
       bool relay = true,
       bool claude = true,
       AgentPictures? pictures,
+      FileBrowser? files,
+      Future<List<({String path, String name})>> Function()? pickFiles,
     }) async {
       _big(tester);
       final (chat, wire) = await _chat(
@@ -9466,7 +9468,7 @@ void main() {
         reconnectDelay: const Duration(milliseconds: 1),
         attached: {'send_now': true, if (relay) 'take_back': true},
       );
-      await tester.pumpWidget(_view(chat));
+      await tester.pumpWidget(_view(chat, files: files, pickFiles: pickFiles));
       _turn(wire);
       wire.ev({
         'type': 'system',
@@ -10026,8 +10028,8 @@ void main() {
       await _close(tester, chat);
     });
 
-    testWidgets('a read that never answers is given up after 20 s, and a late '
-        'one changes nothing', (tester) async {
+    testWidgets('a read that never answers is given up after 20 s; bytes that '
+        'come later still fill the chip', (tester) async {
       final (chat, wire, read) = await loading(tester);
       await tester.pump(const Duration(seconds: 21));
       await settle5(tester);
@@ -10036,7 +10038,117 @@ void main() {
       expect(chip.error, startsWith('Picture 1 of this message is missing'));
       read.complete(base64Decode(_px));
       await settle5(tester);
-      expect((chip.image, chip.error != null), (null, true));
+      expect((chip.image != null, chip.error), (true, null));
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('attach-image1')),
+          matching: find.textContaining('of this message is missing'),
+        ),
+        findsNothing,
+      );
+      await tester.tap(_sendButton);
+      await _settle(tester);
+      expect(
+        [for (final b in sent(wire).single as List) (b as Map)['type']],
+        ['image', 'text'],
+      );
+      await _close(tester, chat);
+    });
+
+    testWidgets('a given-up chip taken out is not filled by the late bytes', (
+      tester,
+    ) async {
+      final (chat, _, read) = await loading(tester);
+      await tester.pump(const Duration(seconds: 21));
+      await settle5(tester);
+      final chip = chips(tester).single;
+      await tester.tap(find.byTooltip('Remove image1'));
+      await _settle(tester);
+      read.complete(base64Decode(_px));
+      await settle5(tester);
+      expect(chip.image, isNull);
+      expect(chips(tester), isEmpty);
+      await _close(tester, chat);
+    });
+
+    for (final how in ['↑ to edit', 'the yes to an earlier ↑']) {
+      testWidgets('a send that waits for a picture does not take along a '
+          'message brought back by $how', (tester) async {
+        final read = Completer<Uint8List>();
+        final (chat, wire) = await able(tester, pictures: (ref) => read.future);
+        _queue(chat, wire, 'older, to be edited');
+        pictured(wire, 'u-slow', '[image1] newer', ['r']);
+        await _settle(tester);
+        final before = sent(wire).length;
+        await up(tester);
+        answer(wire, asked(wire).single, true);
+        await _settle(tester);
+        final button = how == '↑ to edit';
+        if (!button) await up(tester);
+        await tester.tap(_sendButton);
+        await _settle(tester);
+        if (button) {
+          await tester.tap(words());
+          await _settle(tester);
+        }
+        expect(asked(wire), hasLength(2));
+        answer(wire, asked(wire).last, true);
+        await _settle(tester);
+        read.complete(base64Decode(_px));
+        await settle5(tester);
+        expect(sent(wire), hasLength(before));
+        expect(box(tester).text, 'older, to be edited\n\n[image1] newer');
+        await tester.tap(_sendButton);
+        await _settle(tester);
+        expect(sent(wire), hasLength(before + 1));
+        await _close(tester, chat);
+      });
+    }
+
+    testWidgets('a send that waits for a file going up does not take along a '
+        'message brought back', (tester) async {
+      addTearDown(transfers.clearFinished);
+      final dir = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('takeback'),
+      ))!;
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/f1.txt');
+      await tester.runAsync(() => file.writeAsString('notes'));
+      Future<void> realIo() async {
+        for (var i = 0; i < 20; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 40)),
+          );
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+      }
+
+      final browser = _Browser()..holdUpload = Completer<void>();
+      final (chat, wire) = await able(
+        tester,
+        files: browser,
+        pickFiles: () async => [(path: file.path, name: 'f1.txt')],
+      );
+      _queue(chat, wire, 'queued words');
+      await _settle(tester);
+      final before = sent(wire).length;
+      await tester.tap(find.byKey(const ValueKey('attach-button')));
+      await realIo();
+      await tester.tap(_sendButton);
+      await _settle(tester);
+      await tester.tap(words());
+      await _settle(tester);
+      answer(wire, asked(wire).single, true);
+      await _settle(tester);
+      browser.holdUpload!.complete();
+      await realIo();
+      expect(sent(wire), hasLength(before));
+      // The file's mention goes in at the caret, after the words brought back.
+      expect(box(tester).text, startsWith('queued words '));
+      expect(box(tester).text, contains('@.jeansh/uploads/'));
+      await tester.tap(_sendButton);
+      await _settle(tester);
+      expect(sent(wire), hasLength(before + 1));
       await _close(tester, chat);
     });
 

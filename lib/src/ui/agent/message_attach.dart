@@ -490,10 +490,8 @@ mixin MessageAttach<T extends StatefulWidget> on State<T> {
         transfers.cancel(transfer);
       }
     }
-    if (item.loading) {
-      attachGate.fail();
-      item.drop();
-    }
+    if (item.loading) attachGate.fail();
+    item.drop();
     setState(() => attached.remove(item));
     // Its name in the words goes first: what is told of the change reads them.
     if (item.isPicture) {

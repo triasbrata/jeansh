@@ -1583,6 +1583,9 @@ class _AgentTabViewState extends State<AgentTabView>
   /// empty line between, its pictures and files attached again. A picture the
   /// echo left out is a chip still loading.
   void _putBack(AgentChat chat, TakeBack taken) {
+    // A send that waits was not pressed on these words: they are not sent
+    // unread, and it is pressed again.
+    attachGate.cancel();
     final back = <ComposerAttachment>[];
     var count = 0;
     for (final message in taken.said) {
@@ -1606,6 +1609,16 @@ class _AgentTabViewState extends State<AgentTabView>
         };
         unawaited(
           read.timeout(_pictureWait, onTimeout: () => null).then(chip.fill),
+        );
+        // Bytes that come after it was given up still fill the chip.
+        unawaited(
+          read.then((bytes) {
+            if (bytes == null) return;
+            chip.fill(bytes);
+            if (!mounted) return;
+            setState(() {});
+            attachTick.poke();
+          }),
         );
         _awaitPicture(chip);
       }

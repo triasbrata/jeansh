@@ -47,21 +47,24 @@ class ComposerAttachment {
 
   /// True until the picture's bytes come, or are given up on.
   bool loading = false;
+  bool _removed = false;
   Completer<void>? _settled;
   final bool _picture;
 
   /// Done once a [loading] picture is filled, failed or taken out.
   Future<void> get settled => _settled?.future ?? Future.value();
 
-  /// The read ended, with null for a picture that cannot be had. One taken
-  /// out of the box meanwhile is left alone.
+  /// The read ended, with null for a picture that cannot be had. Bytes that
+  /// come after it was given up still fill it; one taken out of the box is
+  /// left alone.
   void fill(Uint8List? bytes) {
-    if (!loading) return;
+    if (_removed || image != null || (bytes == null && !loading)) return;
     if (bytes == null) {
       error =
           '${name[0].toUpperCase()}${name.substring(1)} of this message is '
           'missing: it could not be read back from the host.';
     } else {
+      error = null;
       image = AttachedImage(
         name: name,
         mediaType: imageMediaType(bytes) ?? 'image/png',
@@ -69,11 +72,17 @@ class ComposerAttachment {
       );
       size = bytes.length;
     }
-    drop();
+    _settle();
+  }
+
+  /// Taken out of the box.
+  void drop() {
+    _removed = true;
+    _settle();
   }
 
   /// Nothing waits for it any more.
-  void drop() {
+  void _settle() {
     if (!loading) return;
     loading = false;
     _settled!.complete();
