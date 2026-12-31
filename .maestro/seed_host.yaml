@@ -95,6 +95,16 @@ env:
 - inputText: "${SSH_PASSWORD}"
 - hideKeyboard
 
+# A new host has Agent mode on (#1339), and this flow wants a shell: off.
+- tapOn: "Back"
+- tapOn: "(?s)Session.*"
+- scrollUntilVisible:
+    element:
+      text: "Agent mode"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Agent mode"
+
 # Adds and connects: the host is saved the moment its key is trusted, and the
 # key is pinned here so the prompt never interrupts a later flow. Not optional:
 # on a clean device this prompt MUST appear, and if it does not, something is
