@@ -48,7 +48,7 @@ func startAgent(args []string, existed bool) int {
 	if !validID(*ws) || !validID(*tab) {
 		return fail(2, "start: --ws and --tab must match [a-z0-9-]{1,64}")
 	}
-	if *resume != "" && !validSession(*resume) {
+	if *resume != "" && !validSessionForBackend(backendID, *resume) {
 		return fail(2, "start: --resume is not a session id")
 	}
 	if *cwd == "" {
@@ -132,7 +132,11 @@ func startAgent(args []string, existed bool) int {
 		select {
 		case <-tick.C:
 			if _, err := os.Stat(filepath.Join(dir, "ready")); err == nil {
-				return printJSON(map[string]any{"session_id": sid, "agent": agent, "was_running": existed})
+				outSid := sid
+				if m, err := readMeta(dir); err == nil && m.SessionID != "" {
+					outSid = m.SessionID
+				}
+				return printJSON(map[string]any{"session_id": outSid, "agent": agent, "was_running": existed})
 			}
 		case <-exited:
 			if b, err := os.ReadFile(filepath.Join(dir, "startup.err")); err == nil && len(b) > 0 {
@@ -222,6 +226,27 @@ func validSession(s string) bool {
 				return false
 			}
 		case (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// validSessionForBackend validates a --resume session id for backend: strict
+// UUID for Claude Code, and safe opaque identifiers ([A-Za-z0-9._-]{1,128})
+// for non-Claude backends such as ACP/agy.
+func validSessionForBackend(backend, s string) bool {
+	if normalizeBackend(backend) == BackendClaude {
+		return validSession(s)
+	}
+	if len(s) == 0 || len(s) > 128 {
+		return false
+	}
+	for _, c := range s {
+		switch {
+		case (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'):
+		case c == '.' || c == '_' || c == '-':
 		default:
 			return false
 		}

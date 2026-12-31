@@ -172,9 +172,10 @@ var (
 	permModes = map[string]bool{"default": true, "acceptEdits": true, "plan": true, "auto": true, "bypassPermissions": true}
 	// aliases and ids; no shell ever sees it, but a value that reaches a flag
 	// stays plain
-	taskIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-	modelRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,63}$`)
-	effortOK = map[string]bool{"low": true, "medium": true, "high": true, "xhigh": true, "max": true}
+	taskIDRe   = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	modelRe    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,63}$`)
+	acpModelRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._\[\]/:() -]{0,127}$`)
+	effortOK   = map[string]bool{"low": true, "medium": true, "high": true, "xhigh": true, "max": true}
 )
 
 // sleepGrace is how long a sleeping relay with nobody attached stays before
@@ -276,7 +277,7 @@ func cmdServe(args []string) int {
 			if took {
 				kept.ClaudePid = 0
 			}
-			if *backendFlag == "" && kept.Backend != "" {
+			if kept.Backend != "" {
 				backendID = normalizeBackend(kept.Backend)
 			}
 		}
@@ -287,16 +288,18 @@ func cmdServe(args []string) int {
 	}
 
 	s := &server{dir: dir, clients: map[*client]struct{}{}, pending: map[string]bool{},
-		dbAsks: map[string]bool{},
+		dbAsks: map[string]bool{}, readBacks: map[string]string{},
 		maxLog: defaultLogMax, extra: extra, asOld: os.Getenv(oldRelayEnv) != ""}
 	be, err := newBackend(backendID, s, kept, extra, s.onBackendEvent)
 	if err != nil {
 		return startupFail(err.Error())
 	}
 	s.backend = be
+	if rc, ok := be.(interface{ closeResources() }); ok {
+		defer rc.closeResources()
+	}
 	var claude, claudeSource string
 	if cb, ok := be.(*ClaudeBackend); ok {
-		defer cb.closeResources()
 		claude, claudeSource = cb.claude, cb.claudeSource
 		s.claude = claude
 	}
@@ -348,7 +351,9 @@ func cmdServe(args []string) int {
 		kept.Pid = os.Getpid()
 		s.meta = kept
 	}
-	s.meta.setBackendSession(backendID, s.meta.SessionID)
+	if backendID == BackendClaude || (*resume && s.meta.sessionForBackend(backendID) == "") {
+		s.meta.setBackendSession(backendID, s.meta.SessionID)
+	}
 	if !s.asOld {
 		s.meta.HelperVersion = Version
 	}
@@ -400,8 +405,15 @@ func cmdServe(args []string) int {
 		if reloaded {
 			resumeChild = mode == "awake"
 		}
+		if backendID != BackendClaude && s.meta.sessionForBackend(backendID) == "" {
+			resumeChild = false
+		}
 		if err := s.startChild(resumeChild); err != nil {
-			return startupFail("cannot start Claude Code: " + err.Error())
+			label := "Claude Code"
+			if backendID == BackendAgy {
+				label = "agy"
+			}
+			return startupFail("cannot start " + label + ": " + err.Error())
 		}
 		s.mu.Lock()
 		if len(s.meta.PickedFrom) > 0 { // made while it slept, with no wake since
@@ -567,24 +579,87 @@ loop:
 	return 0
 }
 
+func (s *server) activeBackend() Backend {
+	s.mu.Lock()
+	b := s.backend
+	s.mu.Unlock()
+	return b
+}
+
+func (s *server) modeAllowed(mode string) bool {
+	if b := s.activeBackend(); b != nil {
+		caps := b.Capabilities()
+		if slices.Contains(caps.Modes, mode) {
+			return true
+		}
+		if mode == "acceptEdits" && slices.Contains(caps.Modes, "accept-edits") {
+			return true
+		}
+		return false
+	}
+	return permModes[mode]
+}
+
+func (s *server) backendIDLocked() string {
+	if s.backend != nil {
+		return normalizeBackend(s.backend.ID())
+	}
+	if s.meta != nil {
+		return normalizeBackend(s.meta.Backend)
+	}
+	return BackendClaude
+}
+
+func (s *server) modelAllowedLocked(model string) bool {
+	if model == "" {
+		return false
+	}
+	if s.backendIDLocked() != BackendClaude {
+		return acpModelRe.MatchString(model)
+	}
+	return modelRe.MatchString(model)
+}
+
+func (s *server) modelAllowed(model string) bool {
+	s.mu.Lock()
+	ok := s.modelAllowedLocked(model)
+	s.mu.Unlock()
+	return ok
+}
+
+func (s *server) effortAllowed(level string) bool {
+	if !effortOK[level] {
+		return false
+	}
+	if b := s.activeBackend(); b != nil {
+		return b.Capabilities().SupportsEffort
+	}
+	return true
+}
+
 func (s *server) currentDone() <-chan struct{} {
-	if s.backend == nil {
+	b := s.activeBackend()
+	if b == nil {
 		ch := make(chan struct{})
 		close(ch)
 		return ch
 	}
-	return s.backend.Done()
+	return b.Done()
 }
 
 func (s *server) killChild(hard bool) {
-	if s.backend != nil {
-		s.backend.Kill(hard)
+	if b := s.activeBackend(); b != nil {
+		b.Kill(hard)
 	}
 }
 
 // startChild (re)starts the backend child for s.meta's session.
 func (s *server) startChild(resume bool) error {
-	return s.backend.Start(resume)
+	b := s.activeBackend()
+	if b == nil {
+		return errors.New("no backend configured")
+	}
+	return b.Start(resume)
 }
 
 // onBackendEvent receives lifecycle and output events from the active Backend.
@@ -1328,8 +1403,8 @@ func (s *server) writer(c *client, files []*os.File, from uint64, tail int64, sn
 		banner(state.banner())
 	}
 	banner(map[string]any{"relay": "live", "upto": snap})
-	if s.backend != nil {
-		banner(backendInfoEvent(s.backend.Capabilities()))
+	if b := s.activeBackend(); b != nil {
+		banner(backendInfoEvent(b.Capabilities()))
 	}
 	for _, ev := range s.infoEvents() {
 		banner(ev)
@@ -1540,9 +1615,10 @@ func (s *server) handleInput(c *client, line []byte) {
 	}
 	s.mu.Lock()
 	running := s.state == "running"
+	b := s.backend
 	s.mu.Unlock()
 	// An answer's rules are kept only once claude has been given them.
-	if running && s.backend.AnswerPermission(line) && canUse {
+	if running && b != nil && b.AnswerPermission(line) && canUse {
 		s.keepRules(line)
 	}
 }
@@ -1612,14 +1688,14 @@ func (s *server) settingInput(c *client, rid, sub, mode, model string, settings 
 	request := map[string]any{"subtype": sub}
 	switch sub {
 	case "set_permission_mode":
-		if !permModes[mode] {
+		if !s.modeAllowed(mode) {
 			reject("unknown permission mode")
 			return
 		}
 		req.kind, req.value = "permission_mode", mode
 		request["mode"] = mode
 	case "set_model":
-		if !modelRe.MatchString(model) {
+		if !s.modelAllowed(model) {
 			reject("unknown model")
 			return
 		}
@@ -1641,7 +1717,7 @@ func (s *server) settingInput(c *client, rid, sub, mode, model string, settings 
 			return
 		}
 		lv, isStr := v.(string)
-		if v != nil && (!isStr || !effortOK[lv]) {
+		if v != nil && (!isStr || !s.effortAllowed(lv)) {
 			reject("unknown effort level")
 			return
 		}
@@ -1688,22 +1764,26 @@ func (s *server) settingInput(c *client, rid, sub, mode, model string, settings 
 	if req.kind != "" {
 		s.reqs[rid] = req
 	}
+	b := s.backend
 	s.mu.Unlock()
+	if b == nil {
+		return
+	}
 	switch sub {
 	case "set_permission_mode":
-		s.backend.SetPermissionMode(rid, mode)
+		b.SetPermissionMode(rid, mode)
 	case "set_model":
-		s.backend.SetModel(rid, model)
+		b.SetModel(rid, model)
 	case "apply_flag_settings":
 		if req.kind == "effort" {
-			s.backend.SetEffort(rid, settings["effortLevel"])
+			b.SetEffort(rid, settings["effortLevel"])
 			return
 		}
 		line, _ := json.Marshal(map[string]any{"type": "control_request", "request_id": rid, "request": request})
-		s.backend.WriteRaw(line)
+		b.WriteRaw(line)
 	default:
 		line, _ := json.Marshal(map[string]any{"type": "control_request", "request_id": rid, "request": request})
-		s.backend.WriteRaw(line)
+		b.WriteRaw(line)
 	}
 }
 
@@ -1736,7 +1816,7 @@ func (s *server) takeBack(c *client, rid, uuid string) {
 func (s *server) restartWith(c *client, perm string) {
 	// No mode named: the same one, just a fresh process (a sign-in done in a
 	// terminal is read by the process that starts).
-	if perm != "" && !permModes[perm] {
+	if perm != "" && !s.modeAllowed(perm) {
 		s.sendTo(c, map[string]any{"relay": "rejected", "reason": "unknown permission mode"})
 		return
 	}
@@ -1822,8 +1902,11 @@ func (s *server) userInput(c *client, line []byte) {
 	switch s.state {
 	case "running":
 		s.turnActive = true
+		b := s.backend
 		s.mu.Unlock()
-		s.backend.SendUser(line)
+		if b != nil {
+			b.SendUser(line)
+		}
 	case "sleeping":
 		s.queue = append(s.queue, append([]byte(nil), line...))
 		if !s.childAlive { // fully asleep: wake it
@@ -1935,8 +2018,12 @@ func (s *server) beginSleepLocked() {
 	s.sleepReq = true
 	s.keepJobsLocked()
 	s.setStateLocked("sleeping")
-	done := s.backend.Done()
-	s.closeStdin()
+	b := s.backend
+	if b == nil {
+		return
+	}
+	done := b.Done()
+	_ = b.Close()
 	for _, st := range []struct {
 		after time.Duration
 		hard  bool
@@ -1946,8 +2033,8 @@ func (s *server) beginSleepLocked() {
 			select {
 			case <-done: // already gone; a later child must not be touched
 			default:
-				if s.backend.Done() == done {
-					s.backend.Kill(st.hard)
+				if cur := s.activeBackend(); cur != nil && cur.Done() == done {
+					cur.Kill(st.hard)
 				}
 			}
 		})
@@ -2081,7 +2168,7 @@ func (s *server) tryWake() map[string]any {
 // each once and in order.
 func (s *server) wake() {
 	s.mu.Lock()
-	resume := !s.freshStart
+	resume := !s.freshStart && s.meta.sessionForBackend(s.meta.Backend) != ""
 	s.freshStart = false
 	s.mu.Unlock()
 	if err := s.startChild(resume); err != nil {
@@ -2131,24 +2218,30 @@ func (s *server) handOver() {
 		s.queue, s.handed = nil, true
 		s.keptClock = time.Time{} // a message: the idle time starts over
 		s.turnActive, s.lastActive = true, time.Now()
+		b := s.backend
 		s.mu.Unlock()
-		for _, l := range q {
-			s.backend.SendUser(l)
+		if b != nil {
+			for _, l := range q {
+				b.SendUser(l)
+			}
 		}
 	}
 }
 
 // writeClaude says whether the backend's stdin took the line.
 func (s *server) writeClaude(line []byte) bool {
-	if s.stdinClosed || s.backend == nil {
+	s.mu.Lock()
+	closed, b := s.stdinClosed, s.backend
+	s.mu.Unlock()
+	if closed || b == nil {
 		return false
 	}
-	return s.backend.WriteRaw(line)
+	return b.WriteRaw(line)
 }
 
 func (s *server) closeStdin() {
-	if s.backend != nil {
-		_ = s.backend.Close()
+	if b := s.activeBackend(); b != nil {
+		_ = b.Close()
 	}
 }
 

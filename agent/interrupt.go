@@ -68,9 +68,10 @@ func (s *server) interrupt(c *client, rid string, sendNow bool, uuid string) {
 		in := &interruption{id: rid, by: c.label, sendNow: sendNow}
 		s.intr = in
 		in.timer = time.AfterFunc(interruptWait(), func() { s.interruptLate(in) })
+		b := s.backend
 		s.mu.Unlock()
-		if s.backend != nil {
-			s.backend.Interrupt(rid, sendNow, uuid)
+		if b != nil {
+			b.Interrupt(rid, sendNow, uuid)
 		}
 		return
 	}

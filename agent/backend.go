@@ -128,8 +128,7 @@ type Backend interface {
 	Done() <-chan struct{}
 }
 
-// newBackend constructs the Backend for backendID. For "agy" (prior to #1397),
-// it returns a clear not-yet-implemented error.
+// newBackend constructs the Backend for backendID.
 func newBackend(backendID string, s *server, kept *meta, extra []string, onEvent BackendEventHandler) (Backend, error) {
 	id, err := parseBackend(backendID)
 	if err != nil {
@@ -139,7 +138,7 @@ func newBackend(backendID string, s *server, kept *meta, extra []string, onEvent
 	case BackendClaude:
 		return newClaudeBackend(s, kept, extra, onEvent)
 	case BackendAgy:
-		return nil, fmt.Errorf("backend %q not yet implemented", BackendAgy)
+		return newAgyBackend(s, kept, extra, onEvent)
 	default:
 		return nil, fmt.Errorf("unknown backend %q", id)
 	}
