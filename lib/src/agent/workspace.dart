@@ -2,7 +2,36 @@ import 'dart:convert';
 
 import '../models/project_colour.dart';
 
-/// One agent of a workspace: a Claude Code session kept alive on the host by
+/// Supported agent backends that `jeansh-agent` can launch.
+class AgentBackend {
+  const AgentBackend._();
+
+  static const claude = 'claude';
+  static const agy = 'agy';
+
+  /// Default backend when none is stored or reported.
+  static const defaultId = claude;
+
+  /// Supported backend ids, in menu order.
+  static const ids = [claude, agy];
+
+  /// Normalizes a backend id from JSON or CLI output, defaulting to [defaultId].
+  static String normalize(Object? value) =>
+      value is String && ids.contains(value) ? value : defaultId;
+
+  /// Returns a valid backend id or null when absent/unrecognized.
+  static String? maybeParse(Object? value) =>
+      value is String && ids.contains(value) ? value : null;
+
+  /// User-facing name for [id].
+  static String label(String id) => switch (id) {
+    agy => 'Antigravity',
+    claude => 'Claude',
+    _ => id,
+  };
+}
+
+/// One agent of a workspace: an agent session kept alive on the host by
 /// jeansh-agent, as `ws list` stores it.
 class AgentTab {
   const AgentTab({
@@ -11,6 +40,7 @@ class AgentTab {
     this.session,
     this.model,
     this.permission,
+    this.backend = AgentBackend.defaultId,
     this.autoName = false,
   });
 
@@ -18,13 +48,16 @@ class AgentTab {
   final String id;
   final String name;
 
-  /// The Claude session id, once `start` printed one.
+  /// The backend session id, once `start` printed one.
   final String? session;
   final String? model;
 
   /// The `--permission-mode` the agent was made with, passed again when it
   /// is resumed; null asks for each tool.
   final String? permission;
+
+  /// Which backend runs this agent (`claude` or `agy`).
+  final String backend;
 
   /// The name was made by the app (Agent N) and is still to be replaced by a
   /// title from the first prompt: true until then, and never for a name a
@@ -35,6 +68,7 @@ class AgentTab {
     String? name,
     String? session,
     String? model,
+    String? backend,
     bool? autoName,
   }) => AgentTab(
     id: id,
@@ -42,6 +76,7 @@ class AgentTab {
     session: session ?? this.session,
     model: model ?? this.model,
     permission: permission,
+    backend: backend ?? this.backend,
     autoName: autoName ?? this.autoName,
   );
 
@@ -51,6 +86,7 @@ class AgentTab {
     'session': session,
     'model': ?model,
     'permission': ?permission,
+    if (backend != AgentBackend.defaultId) 'backend': backend,
     if (autoName) 'auto_name': true,
   };
 
@@ -66,6 +102,7 @@ class AgentTab {
       permission: json['permission'] is String
           ? json['permission'] as String
           : null,
+      backend: AgentBackend.normalize(json['backend']),
       autoName: json['auto_name'] == true,
     );
   }
@@ -106,6 +143,7 @@ class AgentProject {
     required this.path,
     this.tabs = const [],
     this.colour,
+    this.defaultBackend,
   });
 
   final String id;
@@ -116,21 +154,56 @@ class AgentProject {
   /// What the person picked for it, the same on every device; null for none.
   final ProjectColour? colour;
 
+  /// Preferred backend (`claude` or `agy`) for new agents in this project;
+  /// null uses [AgentBackend.defaultId].
+  final String? defaultBackend;
+
   AgentProject copyWith({
     String? name,
     String? path,
     List<AgentTab>? tabs,
     ProjectColour? colour,
+    String? defaultBackend,
   }) => AgentProject(
     id: id,
     name: name ?? this.name,
     path: path ?? this.path,
     tabs: tabs ?? this.tabs,
     colour: colour ?? this.colour,
+    defaultBackend: defaultBackend ?? this.defaultBackend,
   );
 
-  AgentProject withoutColour() =>
-      AgentProject(id: id, name: name, path: path, tabs: tabs);
+  AgentProject withDefaultBackend(String? backend) => AgentProject(
+    id: id,
+    name: name,
+    path: path,
+    tabs: tabs,
+    colour: colour,
+    defaultBackend: backend,
+  );
+
+  AgentProject withoutColour() => AgentProject(
+    id: id,
+    name: name,
+    path: path,
+    tabs: tabs,
+    defaultBackend: defaultBackend,
+  );
+
+  /// Returns a copy without backend metadata (`default_backend` and non-default
+  /// tab `backend`) for older `jeansh-agent` binaries that reject unknown fields.
+  AgentProject withoutBackends() => AgentProject(
+    id: id,
+    name: name,
+    path: path,
+    tabs: [
+      for (final t in tabs)
+        t.backend == AgentBackend.defaultId
+            ? t
+            : t.copyWith(backend: AgentBackend.defaultId),
+    ],
+    colour: colour,
+  );
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -138,6 +211,7 @@ class AgentProject {
     'path': path,
     'tabs': [for (final t in tabs) t.toJson()],
     'colour': ?colour?.toJson(),
+    'default_backend': ?defaultBackend,
   };
 
   static AgentProject? fromJson(Object? json) {
@@ -156,6 +230,7 @@ class AgentProject {
           for (final t in tabs) ?AgentTab.fromJson(t),
       ],
       colour: ProjectColour.fromJson(json['colour']),
+      defaultBackend: AgentBackend.maybeParse(json['default_backend']),
     );
   }
 }

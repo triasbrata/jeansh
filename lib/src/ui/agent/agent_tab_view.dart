@@ -3203,11 +3203,15 @@ class _AgentTabViewState extends State<AgentTabView>
   Widget _composer(BuildContext context, AgentChat chat) {
     final t = widget.tabContext;
     final phone = MediaQuery.sizeOf(context).width < composerSheetBelow;
+    final backendInfo = chat.backendInfo;
+    final supportsCompact =
+        backendInfo.backend == AgentBackend.claude ||
+        (chat.slashCommands?.any((c) => c.name == 'compact') ?? false);
     ComposerInfo info() {
       final reported = chat.modelId;
       final launched = t.tab.model;
-      // What the agent was launched on is its pick until Claude says it runs
-      // another: nothing else names a launch's window.
+      // What the agent was launched on is its pick until the backend says it
+      // runs another: nothing else names a launch's window.
       final pick =
           chat.modelAlias ??
           (launched != null &&
@@ -3216,16 +3220,20 @@ class _AgentTabViewState extends State<AgentTabView>
               ? launched
               : null);
       final id = reported ?? launched;
+      final supportsEffort = backendInfo.supportsEffort;
       return ComposerInfo(
         modelId: id,
         modelName:
-            ChatModel.shortName(id) ?? ChatModel.shortName(chat.modelAlias),
+            ChatModel.shortName(id) ??
+            chat.catalog.of(id)?.name ??
+            ChatModel.shortName(chat.modelAlias) ??
+            chat.catalog.of(chat.modelAlias)?.name,
         modelAlias: pick,
-        effort: chat.effort,
+        effort: supportsEffort ? chat.effort : null,
         catalog: chat.catalog,
-        recommendedEffort: chat.recommendedEffort,
-        appliedEffort: chat.appliedEffort,
-        ultracode: chat.ultracode,
+        recommendedEffort: supportsEffort ? chat.recommendedEffort : null,
+        appliedEffort: supportsEffort ? chat.appliedEffort : null,
+        ultracode: backendInfo.supportsUltracode ? chat.ultracode : null,
         contextTokens: chat.context?.recounting ?? false
             ? null
             : chat.context?.tokens,
@@ -3235,8 +3243,8 @@ class _AgentTabViewState extends State<AgentTabView>
         costUsd: chat.costUsd,
         limits: chat.quota?.windows ?? const [],
         canPickModel: chat.canChange,
-        canPickEffort: chat.canChange,
-        canCompact: chat.canChange && !chat.working,
+        canPickEffort: chat.canChange && supportsEffort,
+        canCompact: supportsCompact && chat.canChange && !chat.working,
       );
     }
 
@@ -3246,26 +3254,30 @@ class _AgentTabViewState extends State<AgentTabView>
       box: _focus,
       listenable: chat,
       onPickModel: (alias) => chat.setModel(alias),
-      onPickEffort: (level) => chat.setEffort(level ?? ChatEffort.defaultLabel),
-      onUltracode: chat.setUltracode,
-      onCompact: () => chat.send('/compact'),
+      onPickEffort: backendInfo.supportsEffort
+          ? (level) => chat.setEffort(level ?? ChatEffort.defaultLabel)
+          : null,
+      onUltracode: backendInfo.supportsUltracode ? chat.setUltracode : null,
+      onCompact: supportsCompact ? () => chat.send('/compact') : null,
       info: info,
     );
-    // Claude's mode, changed for every device: live, or for Bypass by the
-    // relay starting Claude again with --resume.
+    final allowedModes = backendInfo.modes;
+    // The agent's mode, changed for every device: live, or for Bypass (when
+    // supported) by the relay starting again with --resume.
     Widget? modeChip(bool compact) => chat.permission == null
         ? null
         : ModeChip(
             box: _focus,
             compact: compact,
             mode: chat.permission!,
+            modes: allowedModes,
             enabled: chat.canChange,
             disabledHint: 'Not attached to the agent.',
             onPick: (mode) async {
               if (mode == chat.permission) return;
-              if (mode == ChatPermission.bypass &&
-                  !await confirmBypass(context, restarts: true)) {
-                return;
+              if (mode == ChatPermission.bypass) {
+                if (!backendInfo.supportsBypass) return;
+                if (!await confirmBypass(context, restarts: true)) return;
               }
               if (!chat.setPermission(mode) && context.mounted) {
                 showToast(
@@ -3276,6 +3288,16 @@ class _AgentTabViewState extends State<AgentTabView>
               }
             },
           );
+    final waitingPermission = _oldestAsk != null;
+    final canSwitchBackend =
+        chat.canChange && !chat.working && !waitingPermission;
+    final backendDisabledHint = !chat.canChange
+        ? 'Not attached to the agent.'
+        : waitingPermission
+        ? 'Answer the pending permission request before switching backend.'
+        : chat.working
+        ? 'Wait for the current turn to finish before switching backend.'
+        : null;
     // A phone has no ↑: its history, right of the mode.
     Widget? history() => !phone || _prompts.isEmpty
         ? null
@@ -3331,6 +3353,12 @@ class _AgentTabViewState extends State<AgentTabView>
                   folder: t.project.name,
                   folderPath: t.project.path,
                   machine: t.session.host.displayName,
+                  backend: AgentBackendChip(
+                    backend: chat.backend,
+                    canSwitch: canSwitchBackend,
+                    disabledHint: backendDisabledHint,
+                    box: _focus,
+                  ),
                   ring: chip(InfoChipPart.ring),
                   attachments: AttachStrip(
                     items: attachItems,

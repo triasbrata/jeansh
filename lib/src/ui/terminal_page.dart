@@ -17,7 +17,6 @@ import 'connect_sheet.dart';
 import 'ctrl_click.dart';
 import 'file_browser_page.dart';
 import 'file_download.dart';
-import 'git_page.dart';
 import 'right_click.dart';
 import 'settings_page.dart';
 import 'terminal_link.dart';
@@ -30,6 +29,7 @@ import 'tui.dart';
 import 'v2/shell_scope.dart';
 import 'v2/sidebar_mode.dart';
 import 'v2/terminal_bars.dart';
+import 'v2/terminal_git.dart';
 
 /// Shows a [LiveSession]. Deliberately owns nothing that must survive
 /// navigation — the terminal, its scrollback and the SSH connection all belong
@@ -401,14 +401,17 @@ class _TerminalPageState extends State<TerminalPage> {
     }
   }
 
-  /// The git panel in the drawer: the same [GitPage] the tab holds, at the
+  /// The git panel in the drawer: the same [TerminalGit] the tab holds, at the
   /// file tree's width, with a button to shut the drawer since there is no tab
   /// ✕ here to do it.
   Widget _buildGitDrawer() => Drawer(
     width: math.min(360, MediaQuery.sizeOf(context).width * 0.85),
-    child: GitPage(
+    child: TerminalGit(
       session: _session,
+      secrets: widget.secrets,
       onClose: _closeDrawer,
+      onShowTerminal: _closeDrawer,
+      onOpenWeb: widget.onOpenWeb,
       // The diff goes to a tab beside this page, which the drawer would sit
       // over: shut it, so the tab that just opened is what the user sees.
       onOpenDiff: (diff) {

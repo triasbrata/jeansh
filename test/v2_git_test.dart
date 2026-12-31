@@ -23,7 +23,7 @@ import 'package:sshbox/src/session/local_transport.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/session/tmux.dart';
-import 'package:sshbox/src/ui/git_page.dart';
+import 'package:sshbox/src/ui/v2/terminal_git.dart';
 import 'package:sshbox/src/ui/host_edit_page.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
@@ -269,6 +269,9 @@ class _Term implements SessionTransport, TerminalSession, CommandCapable {
 
   final _Host host;
 
+  /// What was run over this terminal's own connection.
+  final ran = <String>[];
+
   @override
   final status = ValueNotifier(SessionStatus.connected);
 
@@ -288,6 +291,7 @@ class _Term implements SessionTransport, TerminalSession, CommandCapable {
 
   @override
   Stream<String> run(String command, {bool pty = false}) async* {
+    ran.add(command);
     // The script asking a shell where it is, which wants a /proc.
     if (command.contains('SSH_CONNECTION')) {
       await host.holdCwd?.future;
@@ -2034,7 +2038,11 @@ void main() {
       username: 'me',
     );
 
-    /// The window with a terminal of [on] showing and the sidebar on Home.
+    /// The last terminal [terminal] opened.
+    late _Term term;
+
+    /// The window with a terminal of [on] showing and the sidebar on Home, its
+    /// shell in `web`, a repository no project is at.
     Future<_Rig> terminal(
       WidgetTester tester, {
       HostProfile on = mine,
@@ -2045,18 +2053,33 @@ void main() {
         tester,
         before: (host) {
           host.repository('api');
+          host.repository('web');
           host.workspace(project: project);
         },
         connect: connect,
       );
       await _tap(tester, _named(RightPanelButton.shut));
-      final session = rig.sessions.open(
-        on,
-        transport: (_, _) => _Term(rig.host),
-      );
+      term = _Term(rig.host);
+      rig.host.cwd[term] = rig.host.path('web');
+      final session = rig.sessions.open(on, transport: (_, _) => term);
       await tester.runAsync(() => session.connect(secrets: rig.secrets));
       await _settle(tester);
       return rig;
+    }
+
+    /// The shared list is up for the terminal's own machine and folder, read
+    /// over that terminal's connection.
+    void onTerminal(WidgetTester tester, _Rig rig, String machine) {
+      final list = find.descendant(
+        of: find.byType(TerminalGit),
+        matching: find.byType(GitMode),
+      );
+      expect(tester.widget<GitMode>(list).hostName, machine);
+      expect(find.text('Git · web'), findsOneWidget);
+      expect(
+        term.ran.where((c) => c.contains('--show-toplevel')).single,
+        contains("w='\\''${rig.host.path('web')}'\\''"),
+      );
     }
 
     // Beside the sidebar a desktop's Git button is under the header's ⋮.
@@ -2082,7 +2105,7 @@ void main() {
 
       expect(find.byKey(GitModeBody.bodyKey), findsOneWidget);
       expect(_named('Branch main'), findsOneWidget);
-      expect(find.byType(GitPage), findsNothing);
+      expect(find.byType(TerminalGit), findsNothing);
       await _end(tester, rig);
     }, variant: mac);
 
@@ -2096,7 +2119,7 @@ void main() {
       await press(tester);
 
       expect(find.byKey(GitModeBody.bodyKey), findsOneWidget);
-      expect(find.byType(GitPage), findsNothing);
+      expect(find.byType(TerminalGit), findsNothing);
       await _end(tester, rig);
     }, variant: mac);
 
@@ -2118,25 +2141,27 @@ void main() {
       await _end(tester, rig);
     }, variant: mac);
 
-    testWidgets('opens the panel as before for another host, and does not '
-        'switch the sidebar to it', (tester) async {
+    testWidgets('opens the shared list on the terminal’s machine and folder '
+        'for another host, and does not switch the sidebar to it', (
+      tester,
+    ) async {
       final rig = await terminal(tester, on: other);
 
       await press(tester);
 
-      expect(find.byType(GitPage), findsOneWidget);
+      onTerminal(tester, rig, 'work box');
       expect(find.byKey(GitModeBody.bodyKey), findsNothing);
       expect(rig.home.host!.id, mine.id);
       await _end(tester, rig);
     }, variant: mac);
 
-    testWidgets('opens the panel as before with no project picked, in the '
-        'tab Settings asks for', (tester) async {
+    testWidgets('opens the shared list on the terminal’s folder with no '
+        'project picked, in the tab Settings asks for', (tester) async {
       final rig = await terminal(tester, project: false);
 
       await press(tester);
 
-      expect(find.byType(GitPage), findsOneWidget);
+      onTerminal(tester, rig, 'my box');
       expect(find.byType(Drawer), findsNothing);
       expect(rig.sessions.activeKind, TabKind.git);
       expect(find.byKey(GitModeBody.bodyKey), findsNothing);
@@ -2154,17 +2179,19 @@ void main() {
       expect(
         find.descendant(
           of: find.byType(Drawer),
-          matching: find.byType(GitPage),
+          matching: find.byType(TerminalGit),
         ),
         findsOneWidget,
       );
+      onTerminal(tester, rig, 'my box');
       expect(rig.sessions.activeKind, TabKind.terminal);
       expect(find.byKey(GitModeBody.bodyKey), findsNothing);
       await _end(tester, rig);
     }, variant: mac);
 
     testWidgets(
-      'opens the panel as before in a window with no sidebar beside',
+      'opens the shared list on the terminal’s folder in a window with no '
+      'sidebar beside',
       (tester) async {
         final rig = await terminal(tester);
         tester.view.physicalSize = const Size(500, 900);
@@ -2172,7 +2199,7 @@ void main() {
 
         await press(tester);
 
-        expect(find.byType(GitPage), findsOneWidget);
+        onTerminal(tester, rig, 'my box');
         await _end(tester, rig);
       },
       variant: mac,
@@ -2953,7 +2980,7 @@ void main() {
       host.write('api/limiter.go', 'edited\n');
 
       final reading = git.refresh();
-      await git.stage('limiter.go');
+      await git.stage('limiter.go', root: git.repo!.root);
       await reading;
 
       expect(git.reading, isFalse);
@@ -3008,18 +3035,21 @@ void main() {
 
       failing = "'commit'";
       thrown = const GitException('*** Please tell me who you are.');
-      git.message.text = 'Try';
-      expect(await git.commit(), isNull);
+      git.draft(git.repo!.root).text = 'Try';
+      expect(await git.commit(git.repo!.root), (null, null));
       expect(git.commitError, 'Commit failed: user.name is not set');
 
       // Whatever else a transport throws is said too.
       failing = "'add'";
       thrown = StateError('the channel closed');
-      expect(await git.stage('limiter.go'), contains('the channel closed'));
+      expect(
+        await git.stage('limiter.go', root: git.repo!.root),
+        contains('the channel closed'),
+      );
 
       // A read that fails after a change is the card's to say.
       failing = "'status'";
-      await git.stage('limiter.go');
+      await git.stage('limiter.go', root: git.repo!.root);
       expect(git.readError, contains('the channel closed'));
       failing = null;
       await git.refresh();
@@ -3296,7 +3326,13 @@ void main() {
       expect(_in('Git · api'), findsOneWidget);
       await _menu(tester, 'Refresh');
       expect(_in('Git · web'), findsOneWidget);
+      // The message is the repository's it was typed for.
+      expect(find.text('half a message'), findsNothing);
+      rig.host.cwd[term] = rig.host.path('api');
+      await _menu(tester, 'Refresh');
       expect(find.text('half a message'), findsOneWidget);
+      rig.host.cwd[term] = rig.host.path('web');
+      await _menu(tester, 'Refresh');
       await _tap(tester, _action('Open in terminal'));
       expect(rig.terminals.last, ('mine', rig.host.path('web'), 7));
 

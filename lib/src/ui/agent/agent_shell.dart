@@ -14,7 +14,7 @@ import '../../agent/agent_background.dart' show stripControls;
 import '../../agent/agent_chat.dart';
 import '../../agent/agent_processes.dart';
 import '../../agent/agent_schedules.dart' show ScheduleRun;
-import '../../chat/claude_chat.dart' show ChatSaid;
+import '../../chat/claude_chat.dart' show ChatPermission, ChatSaid;
 import '../../chat/claude_models.dart' show hostModelCatalog;
 import '../../agent/agent_cli.dart';
 import '../../db/ai/ade_databases.dart';
@@ -1495,21 +1495,32 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     final key = '$wsId/$projectId';
     final empty = _ws.selectedProject?.tabs.isEmpty ?? false;
     if (!empty || !_makingFirst.add(key)) return;
+    final project = _ws.selected?.project(projectId);
+    final backend = AgentBackend.normalize(project?.defaultBackend);
+    final isClaude = backend == AgentBackend.defaultId;
+    final defaultPermission = agentDefaults.value.permission;
+    final permissionMode = isClaude
+        ? defaultPermission
+        : BackendInfo.defaultsFor(backend).modes
+              .contains(ChatPermission.reported(defaultPermission))
+        ? defaultPermission
+        : null;
     final tab = await _guard(
       () => _ws.addTab(
         wsId,
         projectId,
-        model: agentDefaults.value.model,
-        permissionMode: agentDefaults.value.permission,
+        model: isClaude ? agentDefaults.value.model : null,
+        permissionMode: permissionMode,
+        backend: backend,
         onlyIfShown: true,
       ),
     );
     _makingFirst.remove(key);
-    if (tab is AgentTab) {
+    if (tab is AgentTab && isClaude) {
       _giveEffort(
         '$wsId/${tab.id}',
         startEffort(
-          hostModelCatalog(widget.session.host.id),
+          hostModelCatalog(widget.session.host.id, backend: tab.backend),
           agentDefaults.value.model,
           agentDefaults.effort.value,
         ),
@@ -1682,6 +1693,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             device: agentDeviceName(),
             sessionId: session,
             hostKey: widget.session.host.id,
+            backend: tab.backend,
             history: _ws.cli.transcript,
             pages: _ws.cli.pages,
             prompts: _ws.cli.prompts,
@@ -1747,6 +1759,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
 
   void _enterHold(String wsId, String tabId, BackgroundHold hold) {
     final key = '$wsId/$tabId';
+    final tab = _ws.workspaces
+        .where((w) => w.id == wsId)
+        .expand((w) => w.allTabs)
+        .where((t) => t.id == tabId)
+        .firstOrNull;
     final chat = AgentChat(
       open: widget.session.openChannel,
       ws: wsId,
@@ -1754,6 +1771,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       device: agentDeviceName(),
       sessionId: hold.session,
       hostKey: widget.session.host.id,
+      backend: tab?.backend ?? AgentBackend.defaultId,
       history: _ws.cli.transcript,
       prompts: _ws.cli.prompts,
       pictures: _ws.cli.picture,
@@ -2151,6 +2169,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         made.projectId,
         model: made.model,
         permissionMode: made.permission == 'default' ? null : made.permission,
+        backend: made.backend,
         // The new agent is the one asked for: opened as soon as it is listed,
         // so that the open joins this start. Opened only afterwards it would
         // send a second one, with --resume.

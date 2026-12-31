@@ -23,7 +23,7 @@ String tapWhere(BuildContext context) {
       'TerminalPage' => 'terminal',
       'ChatPage' => 'chat',
       'FileEditorPage' => 'editor',
-      'GitPage' => 'git',
+      'TerminalGit' => 'git',
       'DbBrowserPage' => 'database',
       'DbEditorPage' => 'database',
       'SettingsPage' => 'settings',

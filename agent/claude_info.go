@@ -102,6 +102,9 @@ func (s *server) firstAsks() [][]byte {
 // alone says nothing about it.
 func (s *server) readBackLocked(rid string) []byte {
 	id, line := s.askLineLocked("get", map[string]any{"subtype": "get_settings"})
+	if s.readBacks == nil {
+		s.readBacks = map[string]string{}
+	}
 	s.readBacks[id] = rid
 	return line
 }
@@ -163,7 +166,7 @@ func (s *server) relayAnswerLocked(id string, body json.RawMessage) {
 	case strings.HasPrefix(id, relayAskPrefix+"get-") && a.Applied != nil:
 		got := a.Applied
 		c := claudeApplied{Ultracode: got.Ultracode, UltracodeAvailable: got.UltracodeAvailable}
-		if modelRe.MatchString(got.Model) {
+		if s.modelAllowedLocked(got.Model) {
 			c.Model = got.Model
 		}
 		if effortOK[got.Effort] {
@@ -196,6 +199,29 @@ func (s *server) relayAnswerLocked(id string, body json.RawMessage) {
 		return
 	}
 	s.saveInfoLocked()
+}
+
+// setBackendInfo updates s.info (models and/or applied) from a non-Claude
+// backend (such as ACP/agy), emits the corresponding relay events, and
+// persists claude_info.json so attaching clients receive them as banners.
+func (s *server) setBackendInfo(models []claudeModel, applied *claudeApplied, rid string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	changed := false
+	if len(models) > 0 {
+		s.info.Models = models
+		s.emitRelayLocked(modelsEvent(models))
+		changed = true
+	}
+	if applied != nil {
+		c := *applied
+		s.info.Applied = &c
+		s.emitRelayLocked(appliedEvent(c, rid))
+		changed = true
+	}
+	if changed {
+		s.saveInfoLocked()
+	}
 }
 
 func (s *server) saveInfoLocked() {

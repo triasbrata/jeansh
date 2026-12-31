@@ -8,7 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/db/safety/safety_settings.dart';
-import 'package:sshbox/src/ui/tui.dart' show TuiButton, TuiField;
+import 'package:sshbox/src/ui/tui.dart' show TuiBlock, TuiButton, TuiField;
 
 import 'db_ui_support.dart';
 
@@ -291,7 +291,7 @@ void main() {
     expect(dbOn(dbHas('just now')), isTrue);
     expect(dbOn(find.byKey(const ValueKey('history-empty'))), isFalse);
     final cards = find.byWidgetPredicate(
-      (w) => w is InkWell && w.key.toString().contains('history-card-'),
+      (w) => w is TuiBlock && w.key.toString().contains('history-card-'),
     );
     expect(cards.evaluate().length, greaterThanOrEqualTo(2));
     // The card of the pending query, found by what it shows.

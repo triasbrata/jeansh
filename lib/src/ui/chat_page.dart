@@ -2330,9 +2330,9 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                     ],
                     IconButton.filled(
                       tooltip: _gate.waiting ? 'Attaching…' : 'Send',
-                      // The app's iconButtonTheme gives every IconButton an accent
+                      // The app's iconButtonTheme gives every IconButton a grey
                       // foreground, which beats the filled variant's own onPrimary:
-                      // an accent arrow on an accent fill. Black or white, whichever
+                      // a grey arrow on an accent fill. Black or white, whichever
                       // reads on the fill.
                       style: IconButton.styleFrom(
                         backgroundColor: palette.accent,

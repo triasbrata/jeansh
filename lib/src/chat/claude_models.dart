@@ -67,6 +67,9 @@ class ModelCatalog {
     reported: false,
   );
 
+  /// An empty catalog for a non-Claude backend before its session lists models.
+  static const empty = ModelCatalog(models: [], reported: false);
+
   /// What the host sends is kept short and plain.
   static const _most = 32;
 
@@ -92,7 +95,7 @@ class ModelCatalog {
       final id = defaults.resolvedModel;
       final twins = [
         for (final m in rows)
-          if (id != null && m.resolvedModel == id) m,
+          if (id != null && (m.resolvedModel == id || m.value == id)) m,
       ];
       if (twins.isEmpty) {
         rows.insert(0, defaults);
@@ -173,27 +176,50 @@ class ModelCatalog {
   }
 }
 
-/// The last list any session reported, for Settings, whose default model is
-/// every host's. In memory only.
+/// The backend used when a caller does not specify one.
+const defaultModelBackend = 'claude';
+
+/// The last list any Claude session reported, for Settings, whose default
+/// model is every host's. In memory only.
 final lastModelCatalog = ValueNotifier<ModelCatalog>(ModelCatalog.fallback);
 
-/// The last list each host's sessions reported, by host id, for the launcher:
-/// one host's models are not offered for another.
-final _hostCatalogs = <String, ModelCatalog>{};
+/// Incremented whenever any host/backend catalog is reported or forgotten, so
+/// callers that render per-backend catalogs (like the launcher) redraw without
+/// overwriting Claude's [lastModelCatalog].
+final modelCatalogVersion = ValueNotifier<int>(0);
 
-/// A session on [host] listed [models].
-void reportModelCatalog(ModelCatalog models, {String? host}) {
-  if (host != null) _hostCatalogs[host] = models;
+/// The last list each host's sessions reported, keyed by `(host, backend)`, so
+/// Claude and Antigravity models never overwrite each other on the same host.
+final _hostCatalogs = <(String, String), ModelCatalog>{};
+
+/// A session on [host] (running [backend]) listed [models].
+void reportModelCatalog(
+  ModelCatalog models, {
+  String? host,
+  String backend = defaultModelBackend,
+}) {
+  if (host != null) _hostCatalogs[(host, backend)] = models;
   // After the map: what listens here reads it.
-  lastModelCatalog.value = models;
+  if (backend == defaultModelBackend) {
+    lastModelCatalog.value = models;
+  }
+  modelCatalogVersion.value++;
 }
 
-/// [host]'s list, the built-in table until one of its sessions has said.
-ModelCatalog hostModelCatalog(String host) =>
-    _hostCatalogs[host] ?? ModelCatalog.fallback;
+/// [host]'s list for [backend]: the built-in Claude table for `claude` (or an
+/// empty catalog for other backends) until one of its sessions has reported.
+ModelCatalog hostModelCatalog(
+  String host, {
+  String backend = defaultModelBackend,
+}) =>
+    _hostCatalogs[(host, backend)] ??
+    (backend == defaultModelBackend
+        ? ModelCatalog.fallback
+        : ModelCatalog.empty);
 
 @visibleForTesting
 void forgetModelCatalogs() {
   _hostCatalogs.clear();
   lastModelCatalog.value = ModelCatalog.fallback;
+  modelCatalogVersion.value++;
 }

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -168,6 +169,39 @@ void main() {
         findsNothing,
       );
     });
+
+    testWidgets(
+      'the search is the shared box; its × shows every collection again',
+      (t) async {
+        t.view.physicalSize = const Size(400, 900);
+        t.view.devicePixelRatio = 1;
+        addTearDown(t.view.reset);
+        final rig = Rig(t, seeded());
+        await rig.open(size: const Size(400, 900), collection: null);
+        final desktop = defaultTargetPlatform == TargetPlatform.macOS;
+        final box = find.byType(TuiSearchBox);
+        expect(t.getSize(box).height, desktop ? lessThan(44.0) : 44.0);
+        expect(
+          t.getSize(find.byKey(const ValueKey('mongo-refresh-tree'))),
+          Size.square(desktop ? 32 : 48),
+        );
+        expect(find.byType(IconButton), findsNothing);
+        final orders = find.byKey(const ValueKey('mongo-coll-shop.orders'));
+        await t.enterText(
+          find.descendant(of: box, matching: find.byType(TextField)),
+          'shop.us',
+        );
+        await t.pumpAndSettle();
+        expect(orders, findsNothing);
+        await t.tap(find.byTooltip('Clear'));
+        await t.pumpAndSettle();
+        expect(orders, findsOneWidget);
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.android,
+        TargetPlatform.macOS,
+      }),
+    );
 
     testWidgets('a database folds and unfolds', (t) async {
       final rig = Rig(t, seeded());

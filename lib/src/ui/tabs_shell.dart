@@ -36,7 +36,6 @@ import 'db_tab_pages.dart';
 import 'double_click.dart';
 import 'file_editor_page.dart';
 import 'git_diff_page.dart';
-import 'git_page.dart';
 import 'host_actions.dart';
 import 'host_edit_page.dart';
 import 'html_outside.dart';
@@ -54,6 +53,7 @@ import 'v2/open_tabs.dart' show colourOfTab;
 import 'v2/phone_tabs.dart';
 import 'v2/right_panel.dart' show PanelOffer, panelOffer;
 import 'v2/shell_scope.dart';
+import 'v2/terminal_git.dart';
 import 'tab_tags.dart';
 import 'terminal_page.dart';
 import 'title_bar.dart';
@@ -775,6 +775,7 @@ class _TabsShellState extends State<TabsShell> {
   /// way its own ✕ sends it.
   Future<void> _closeTag(List<String> ids, List<String> keys) async {
     var running = false;
+    var ends = false;
     for (final id in ids) {
       final tab = _tabs().where((tab) => _idOf(tab) == id).firstOrNull;
       if (tab != null &&
@@ -782,7 +783,11 @@ class _TabsShellState extends State<TabsShell> {
           tab.session.isConnected) {
         final now = await tab.session.foreground();
         if (!mounted) return;
-        if (now != null && !now.shellInForeground) running = true;
+        if (now != null && !now.shellInForeground) {
+          running = true;
+          if (await tab.session.endsShellOnClose()) ends = true;
+          if (!mounted) return;
+        }
       }
     }
     // Settings alone is nothing to ask about (see [_confirmClose]).
@@ -795,7 +800,11 @@ class _TabsShellState extends State<TabsShell> {
         message: ids.length == 1
             ? 'Close this tab?'
             : 'Close ${ids.length} tabs?',
-        detail: running ? 'The program running in a shell will end.' : null,
+        detail: ends
+            ? 'The program running in a shell will end.'
+            : running
+            ? 'What runs in them is left running on the host.'
+            : null,
         confirmLabel: 'Close tabs',
         cancelLabel: 'Keep them',
       );
@@ -931,10 +940,13 @@ class _TabsShellState extends State<TabsShell> {
     // Like the chat: a git tab brought back from an earlier run asks the host
     // what it has the first time it shows, not as the app starts.
     TabKind.git when !_shown.contains(_idOf(tab)) => const SizedBox.shrink(),
-    TabKind.git => GitPage(
+    TabKind.git => TerminalGit(
       key: _pageKeys.putIfAbsent(_idOf(tab), GlobalKey.new),
       session: tab.session,
+      secrets: widget.secrets,
       onOpenDiff: (diff) => widget.sessions.openDiff(tab.session.id, diff),
+      onOpenWeb: (url) => widget.sessions.openWeb(tab.session.id, url),
+      onShowTerminal: () => widget.sessions.select(tab.session.id),
     ),
     // What git printed, drawn side by side: see [GitDiffPage]. It is built as
     // soon as the tab is, because the command is the session's own and costs
@@ -1219,11 +1231,12 @@ class _TabsShellState extends State<TabsShell> {
           ? await tab.session.foreground()
           : null;
       if (!mounted) return false;
-      if (!await confirmClosePane(
-        context,
-        running: now != null && !now.shellInForeground,
-        always: always,
-      )) {
+      final ends =
+          now != null &&
+          !now.shellInForeground &&
+          await tab.session.endsShellOnClose();
+      if (!mounted) return false;
+      if (!await confirmClosePane(context, running: ends, always: always)) {
         return false;
       }
     } else if (id != AppPage.settings.name &&
@@ -1239,15 +1252,36 @@ class _TabsShellState extends State<TabsShell> {
   /// A shell tab's ✕. It ends the tab's tmux session, as it always has —
   /// except one Jeansh did not start, which it leaves running and says so
   /// (see [LiveSession.ownTmux]), and any one while Settings says closing a
-  /// tmux tab keeps its session running.
+  /// tmux tab keeps its session running. One the tab resumed is left too
+  /// where another device is attached, or where the tab never attached, and
+  /// that is said.
   void _closeShell(LiveSession session) {
     final tmux = session.tmux != null;
     final foreign = tmux && !session.ownTmux;
     final kept = tmux && !foreign && closeKeepsTmux.value;
     final name = session.tmuxName;
     final host = session.host.displayName;
+    final unattached =
+        session.joinedTmux && session.tmux == null && !session.tmuxGone;
+    if (tmux && !foreign && !kept && session.joinedTmux) {
+      // Known only once tmux has been asked, after the tab has gone.
+      unawaited(
+        session.keptForOthers.then((_) {
+          if (!mounted) return;
+          showToast(
+            context,
+            'Left $name running on $host: another device is attached to it.',
+          );
+        }),
+      );
+    }
     widget.sessions.close(session.id);
-    if (foreign) {
+    if (unattached) {
+      showToast(
+        context,
+        'Left $name running on $host: this tab was not attached to it.',
+      );
+    } else if (foreign) {
       showToast(
         context,
         'Left $name running on $host: $appName did not start it, so closing '
@@ -1426,8 +1460,9 @@ class _TabsShellState extends State<TabsShell> {
               secrets: widget.secrets,
               inTab: (url) => widget.sessions.openWeb(tab.session.id, url),
               // Nobody pressed anything: a password not saved is asked for
-              // by the tab's own button.
-              ask: false,
+              // by the tab's own button. One "Open all" opened was pressed,
+              // and asks as it shows.
+              ask: tab.session.openedByResume,
             ),
           );
         });

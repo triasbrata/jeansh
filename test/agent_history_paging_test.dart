@@ -13,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/ui/anchored_scroll_view.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
+import 'package:sshbox/src/agent/agent_ensure.dart';
 import 'package:sshbox/src/agent/agent_files.dart';
 import 'package:sshbox/src/agent/agent_history.dart';
 import 'package:sshbox/src/agent/agent_working.dart';
@@ -48,6 +49,24 @@ String _line(int i) => jsonEncode({
     ],
   },
 });
+
+/// A host whose commands answer when the test says so.
+class _Host extends Fake implements LiveSession {
+  final asked = <StreamController<Uint8List>>[];
+  final closed = <int>[];
+
+  @override
+  Future<CommandChannel> openChannel(String command) async {
+    final n = asked.length;
+    final out = StreamController<Uint8List>();
+    asked.add(out);
+    return (
+      output: out.stream,
+      write: (Uint8List _) {},
+      close: () => closed.add(n),
+    );
+  }
+}
 
 /// The index of a host: [total] messages, read a page at a time.
 class _Index implements AgentHistoryPages {
@@ -479,6 +498,85 @@ void main() {
       chat.dispose();
     });
 
+    for (final tail in [0, 10]) {
+      test('a question still waiting stands where the page has it, not below '
+          'what was said after it ($tail messages of the log sent)', () async {
+        final (chat, wire, index) = await _open(122);
+        const input = {
+          'questions': [
+            {
+              'question': 'Which one?',
+              'options': [
+                {'label': 'A'},
+                {'label': 'B'},
+              ],
+            },
+          ],
+        };
+        // Asked before the log's end; the page comes once what was said
+        // during the wait for the index is in it.
+        index.other[108] = jsonEncode({
+          'type': 'assistant',
+          'uuid': 'u108',
+          'timestamp': _ts(108),
+          'message': {
+            'content': [
+              {
+                'type': 'tool_use',
+                'id': 'q1',
+                'name': 'AskUserQuestion',
+                'input': input,
+              },
+            ],
+          },
+        });
+        index.hold = Completer<void>();
+        wire.send({'relay': 'attached', 'session_id': _sid, 'tail': true});
+        wire.send({
+          'relay': 'state',
+          'working': true,
+          'open': [
+            {
+              '_at': _ts(108),
+              'type': 'control_request',
+              'request_id': 'r1',
+              'request': {
+                'subtype': 'can_use_tool',
+                'tool_name': 'AskUserQuestion',
+                'tool_use_id': 'q1',
+                'input': input,
+              },
+            },
+          ],
+        });
+        for (var i = 120 - tail; i < 120; i++) {
+          wire.send(jsonDecode(_line(i)) as Map<String, dynamic>);
+        }
+        wire.send({'relay': 'live'});
+        await _tick();
+        index.hold!.complete();
+        await _until(() => chat.moreBefore && !chat.loading);
+        final seen = [
+          for (final e in chat.entries)
+            if (e is ChatSaid)
+              e.text.split('\n').first.substring(4)
+            else
+              '${e.runtimeType}',
+        ];
+        expect(seen, [
+          ..._range(72, 108),
+          'ChatQuestion',
+          ..._range(109, 122),
+        ]);
+        expect(
+          chat.entries.whereType<ChatQuestion>().single.ask.requestId,
+          'r1',
+        );
+        expect(chat.waitsForAnswer, isTrue);
+        chat.dispose();
+      });
+    }
+
     test('a small log, replayed whole, is paged once a jump goes before '
         'it', () async {
       final (chat, wire, index) = await _open(500);
@@ -788,6 +886,84 @@ void main() {
       expect(ran, hasLength(2));
       expect(attached, contains(' attach '));
       expect(attached, isNot(contains('--tail')));
+    });
+
+    /// The `version` asked over the app's own runner of commands: the first
+    /// asked answers after [late], the second never. What was asked, what of
+    /// it was closed, and the attach that followed.
+    Future<(_Host, String)> attachOver(
+      WidgetTester tester,
+      Duration? late, {
+      String? first,
+    }) async {
+      final host = _Host();
+      final output = StreamController<Uint8List>();
+      var attached = '';
+      final chat = AgentChat(
+        open: (c) async {
+          attached = c;
+          return (output: output.stream, write: (Uint8List _) {}, close: () {});
+        },
+        ws: 'w',
+        tab: 'p-main',
+        device: 'mac',
+        pages: AgentCli(LiveAgentRemote(host).exec).pages,
+      );
+      unawaited(chat.connect());
+      await tester.pump(const Duration(seconds: 15));
+      await tester.pump(const Duration(seconds: 5));
+      if (first != null) {
+        host.asked.first.add(utf8.encode(first));
+        unawaited(host.asked.first.close());
+        await tester.pump();
+        expect(attached, isEmpty, reason: 'the other ask may still say yes');
+        host.asked.last.add(
+          utf8.encode('{"features":["history","tail"]}\n'),
+        );
+        unawaited(host.asked.last.close());
+      }
+      if (late != null) {
+        expect(host.asked, hasLength(2));
+        expect(host.closed, isEmpty, reason: 'both still listened to');
+        host.asked.first.add(
+          utf8.encode('{"features":["history","tail"]}\n'),
+        );
+        unawaited(host.asked.first.close());
+      }
+      await tester.pump(late ?? const Duration(seconds: 10));
+      await tester.pump();
+      chat.dispose();
+      unawaited(output.close());
+      return (host, attached);
+    }
+
+    testWidgets('by the first answer, come after the second ask', (
+      tester,
+    ) async {
+      final (host, attached) = await attachOver(
+        tester,
+        const Duration(milliseconds: 100),
+      );
+      expect(attached, contains('--tail $agentTailBytes'));
+      expect(host.closed, unorderedEquals([0, 1]));
+    });
+
+    for (final (what, first) in [('nothing', ''), ('no JSON', 'not found\n')]) {
+      testWidgets('by a later yes, past a first answer of $what', (
+        tester,
+      ) async {
+        final (_, attached) = await attachOver(tester, null, first: first);
+        expect(attached, contains('--tail $agentTailBytes'));
+      });
+    }
+
+    testWidgets('and both asks are ended where neither answers', (
+      tester,
+    ) async {
+      final (host, attached) = await attachOver(tester, null);
+      expect(attached, contains(' attach '));
+      expect(attached, isNot(contains('--tail')));
+      expect(host.closed, unorderedEquals([0, 1]));
     });
 
     test('and its pages are read', () async {

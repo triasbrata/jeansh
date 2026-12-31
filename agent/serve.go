@@ -6,14 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -45,6 +42,8 @@ type client struct {
 	dropped atomic.Bool
 	done    chan struct{} // closed when the client is gone
 	once    sync.Once
+	leave   chan struct{} // closed when the relay closes its devices
+	left    sync.Once
 }
 
 func (c *client) finish() { c.once.Do(func() { close(c.done) }) }
@@ -63,19 +62,13 @@ type server struct {
 	pending   map[string]bool // claude's asks not yet answered: true for can_use_tool
 	dbAsks    map[string]bool // database cards mcp-db has up (#548)
 
-	claude string   // path of the claude binary
-	extra  []string // extra claude args from `start -- ...`
-	errf   *os.File // claude's stderr
+	backend     Backend
+	claude      string   // path of the claude binary (when backend is claude)
+	extra       []string // extra backend args from `start -- ...`
+	stdinClosed bool     // test-only guard when backend is nil (limit_test.go)
 
-	stdinMu     sync.Mutex
-	stdin       io.WriteCloser
-	stdinClosed bool
-
-	childMu   sync.Mutex
-	child     *exec.Cmd
-	childDone chan struct{} // closed when the current child has been reaped
-	stopping  atomic.Bool
-	stopFn    func() // what a TERM does; `hello` cmd "stop" runs it too (Windows has no signals)
+	stopping atomic.Bool
+	stopFn   func() // what a TERM does; `hello` cmd "stop" runs it too (Windows has no signals)
 
 	// Sleep state, all under mu. state is running, sleeping (child going
 	// down or gone), waking (child coming back) or exited.
@@ -179,9 +172,10 @@ var (
 	permModes = map[string]bool{"default": true, "acceptEdits": true, "plan": true, "auto": true, "bypassPermissions": true}
 	// aliases and ids; no shell ever sees it, but a value that reaches a flag
 	// stays plain
-	taskIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-	modelRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,63}$`)
-	effortOK = map[string]bool{"low": true, "medium": true, "high": true, "xhigh": true, "max": true}
+	taskIDRe   = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	modelRe    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,63}$`)
+	acpModelRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._\[\]/:() -]{0,127}$`)
+	effortOK   = map[string]bool{"low": true, "medium": true, "high": true, "xhigh": true, "max": true}
 )
 
 // sleepGrace is how long a sleeping relay with nobody attached stays before
@@ -236,6 +230,7 @@ func cmdServe(args []string) int {
 	name := fs.String("name", "", "")
 	model := fs.String("model", "", "")
 	perm := fs.String("permission-mode", "", "")
+	backendFlag := fs.String("backend", "", "")
 	session := fs.String("session", "", "")
 	resume := fs.Bool("resume", false, "")
 	// In the place of an older relay whose claude slept (replace.go).
@@ -248,6 +243,10 @@ func cmdServe(args []string) int {
 	startupFail := func(msg string) int {
 		os.WriteFile(filepath.Join(dir, "startup.err"), []byte(msg+"\n"), 0o600)
 		return 1
+	}
+	backendID, err := parseBackend(*backendFlag)
+	if err != nil {
+		return startupFail(err.Error())
 	}
 	if err := os.Chdir(dir); err != nil {
 		return 1
@@ -278,14 +277,10 @@ func cmdServe(args []string) int {
 			if took {
 				kept.ClaudePid = 0
 			}
+			if kept.Backend != "" {
+				backendID = normalizeBackend(kept.Backend)
+			}
 		}
-	}
-	claude, claudeSource, err := findClaudeSource()
-	if err != nil {
-		if kept == nil || kept.ClaudePath == "" {
-			return startupFail(err.Error())
-		}
-		claude, claudeSource = kept.ClaudePath, kept.ClaudeSource
 	}
 	if !reloaded {
 		os.Remove(filepath.Join(dir, "sock"))
@@ -293,8 +288,21 @@ func cmdServe(args []string) int {
 	}
 
 	s := &server{dir: dir, clients: map[*client]struct{}{}, pending: map[string]bool{},
-		dbAsks: map[string]bool{},
-		maxLog: defaultLogMax, claude: claude, extra: extra, asOld: os.Getenv(oldRelayEnv) != ""}
+		dbAsks: map[string]bool{}, readBacks: map[string]string{},
+		maxLog: defaultLogMax, extra: extra, asOld: os.Getenv(oldRelayEnv) != ""}
+	be, err := newBackend(backendID, s, kept, extra, s.onBackendEvent)
+	if err != nil {
+		return startupFail(err.Error())
+	}
+	s.backend = be
+	if rc, ok := be.(interface{ closeResources() }); ok {
+		defer rc.closeResources()
+	}
+	var claude, claudeSource string
+	if cb, ok := be.(*ClaudeBackend); ok {
+		claude, claudeSource = cb.claude, cb.claudeSource
+		s.claude = claude
+	}
 	if v, err := strconv.ParseInt(os.Getenv("JEANSH_AGENT_LOG_MAX"), 10, 64); err == nil && v > 0 {
 		s.maxLog = v
 	}
@@ -306,14 +314,6 @@ func cmdServe(args []string) int {
 		s.schedVer = s.sched.ver
 	}
 	s.loadInfo()
-	stderrPath := filepath.Join(dir, "claude.err")
-	if st, err := os.Stat(stderrPath); err == nil && st.Size() > stderrKeepSize {
-		os.Remove(stderrPath)
-	}
-	if s.errf, err = os.OpenFile(stderrPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600); err != nil {
-		return startupFail(err.Error())
-	}
-	defer s.errf.Close()
 
 	idle, err := idleAfter(*idleFlag)
 	if err != nil {
@@ -331,13 +331,18 @@ func cmdServe(args []string) int {
 	} else if old, err := readMeta(dir); err == nil {
 		override = old.IdleOverride
 	}
-	s.meta = &meta{IdleOverride: override, Ws: *ws, Tab: *tab, SessionID: *session, Cwd: *cwd, Name: *name, Model: *model,
-		PermMode: *perm, Started: now(), ClaudeVersion: claudeVersion(claude), ClaudePath: claude, ClaudeSource: claudeSource, Pid: os.Getpid(),
+	var claudeVer string
+	if claude != "" {
+		claudeVer = claudeVersion(claude)
+	}
+	s.meta = &meta{IdleOverride: override, Ws: *ws, Tab: *tab, Backend: backendID, SessionID: *session, Cwd: *cwd, Name: *name, Model: *model,
+		PermMode: *perm, Started: now(), ClaudeVersion: claudeVer, ClaudePath: claude, ClaudeSource: claudeSource, Pid: os.Getpid(),
 		Idle: effectiveIdle(override).String()}
 	if kept != nil {
 		// Everything set on the agent since its start is in meta, not in the
 		// arguments it was started with.
 		// ClaudeVersion stays that of the claude last started (noteStarted).
+		kept.Backend = backendID
 		kept.ClaudePath, kept.ClaudeSource = claude, claudeSource
 		if chosenForMe {
 			kept.IdleOverride = waiting
@@ -345,6 +350,9 @@ func cmdServe(args []string) int {
 		kept.Idle = effectiveIdle(kept.IdleOverride).String()
 		kept.Pid = os.Getpid()
 		s.meta = kept
+	}
+	if backendID == BackendClaude || (*resume && s.meta.sessionForBackend(backendID) == "") {
+		s.meta.setBackendSession(backendID, s.meta.SessionID)
 	}
 	if !s.asOld {
 		s.meta.HelperVersion = Version
@@ -387,9 +395,6 @@ func cmdServe(args []string) int {
 		}
 	}
 	if mode == "asleep" {
-		done := make(chan struct{})
-		close(done)
-		s.childDone, s.stdinClosed = done, true
 		s.sched.reset()
 		s.mu.Lock()
 		s.setStateLocked("sleeping")
@@ -400,8 +405,15 @@ func cmdServe(args []string) int {
 		if reloaded {
 			resumeChild = mode == "awake"
 		}
+		if backendID != BackendClaude && s.meta.sessionForBackend(backendID) == "" {
+			resumeChild = false
+		}
 		if err := s.startChild(resumeChild); err != nil {
-			return startupFail("cannot start Claude Code: " + err.Error())
+			label := "Claude Code"
+			if backendID == BackendAgy {
+				label = "agy"
+			}
+			return startupFail("cannot start " + label + ": " + err.Error())
 		}
 		s.mu.Lock()
 		if len(s.meta.PickedFrom) > 0 { // made while it slept, with no wake since
@@ -567,159 +579,133 @@ loop:
 	return 0
 }
 
-func (s *server) currentDone() chan struct{} {
-	s.childMu.Lock()
-	defer s.childMu.Unlock()
-	return s.childDone
+func (s *server) activeBackend() Backend {
+	s.mu.Lock()
+	b := s.backend
+	s.mu.Unlock()
+	return b
+}
+
+func (s *server) modeAllowed(mode string) bool {
+	if b := s.activeBackend(); b != nil {
+		caps := b.Capabilities()
+		if slices.Contains(caps.Modes, mode) {
+			return true
+		}
+		if mode == "acceptEdits" && slices.Contains(caps.Modes, "accept-edits") {
+			return true
+		}
+		return false
+	}
+	return permModes[mode]
+}
+
+func (s *server) backendIDLocked() string {
+	if s.backend != nil {
+		return normalizeBackend(s.backend.ID())
+	}
+	if s.meta != nil {
+		return normalizeBackend(s.meta.Backend)
+	}
+	return BackendClaude
+}
+
+func (s *server) modelAllowedLocked(model string) bool {
+	if model == "" {
+		return false
+	}
+	if s.backendIDLocked() != BackendClaude {
+		return acpModelRe.MatchString(model)
+	}
+	return modelRe.MatchString(model)
+}
+
+func (s *server) modelAllowed(model string) bool {
+	s.mu.Lock()
+	ok := s.modelAllowedLocked(model)
+	s.mu.Unlock()
+	return ok
+}
+
+func (s *server) effortAllowed(level string) bool {
+	if !effortOK[level] {
+		return false
+	}
+	if b := s.activeBackend(); b != nil {
+		return b.Capabilities().SupportsEffort
+	}
+	return true
+}
+
+func (s *server) currentDone() <-chan struct{} {
+	b := s.activeBackend()
+	if b == nil {
+		ch := make(chan struct{})
+		close(ch)
+		return ch
+	}
+	return b.Done()
 }
 
 func (s *server) killChild(hard bool) {
-	s.childMu.Lock()
-	c := s.child
-	s.childMu.Unlock()
-	if c != nil && c.Process != nil {
-		killGroup(c.Process.Pid, hard)
+	if b := s.activeBackend(); b != nil {
+		b.Kill(hard)
 	}
 }
 
-// startChild (re)starts claude for s.meta's session in s.meta.Cwd: a new
-// session with --session-id the first time, --resume afterwards.
+// startChild (re)starts the backend child for s.meta's session.
 func (s *server) startChild(resume bool) error {
-	m := s.meta
-	s.mu.Lock()
-	perm := m.PermMode
-	s.childPerm = perm
-	model, effort := m.Model, m.Effort
-	// A model claude has not taken yet is asked for once it is up (picks.go).
-	if from, kept := m.PickedFrom["model"]; kept {
-		model = from
+	b := s.activeBackend()
+	if b == nil {
+		return errors.New("no backend configured")
 	}
-	folder := folderOf(m.Cwd)
-	s.folder = folder
-	// Read before the start: a sign-in that lands while claude comes up is not
-	// taken as read by it.
-	s.childSignIn = signInStamp()
-	s.mu.Unlock()
-	cargs := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json",
-		"--verbose", "--permission-prompt-tool", "stdio"}
-	if resume {
-		cargs = append(cargs, "--resume", m.SessionID)
-	} else {
-		cargs = append(cargs, "--session-id", m.SessionID)
-		if m.Name != "" {
-			cargs = append(cargs, "--name", m.Name)
-		}
-	}
-	if model != "" {
-		cargs = append(cargs, "--model", model)
-	}
-	if perm != "" {
-		cargs = append(cargs, "--permission-mode", perm)
-	}
-	if effort != "" {
-		cargs = append(cargs, "--effort", effort)
-	}
-	// The databases the app holds, as tools (#548). Allowed up front: the app
-	// asks for what needs asking, on the device.
-	if os.Getenv("JEANSH_AGENT_DB") != "off" {
-		if f, err := dbMCPFile(s.dir, m.Ws, m.Tab); err == nil {
-			cargs = append(cargs, "--mcp-config", f, "--allowedTools", "mcp__"+dbServerName)
-		}
-	}
-	cargs = append(cargs, s.settingsArgs(m.SessionID, folder)...)
-	cargs = append(cargs, s.extra...)
+	return b.Start(resume)
+}
 
-	var errFrom int64
-	if st, err := s.errf.Stat(); err == nil {
-		errFrom = st.Size()
-	}
-	cmd := exec.Command(s.claude, cargs...)
-	cmd.Dir = m.Cwd
-	// Into the folder the rules were compared with, whatever a link says by
-	// now. Not on Windows, where a folder keeps the spelling it was given and
-	// claude files a session by it.
-	if folder != "" && runtime.GOOS != "windows" {
-		cmd.Dir = folder
-	}
-	// A long-lived sign-in the person saved for this host (claude setup-token):
-	// read afresh at each start, so a retry after saving picks it up.
-	cmd.Env = s.jobsEnv(append(childEnv(), claudeEnv()...))
-	cmd.Stderr = s.errf
-	cmd.SysProcAttr = childAttr()
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return err
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return err
-	}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	done := make(chan struct{})
-	asks := s.firstAsks()
-	s.stdinMu.Lock()
-	s.stdin, s.stdinClosed = stdin, false
-	for _, l := range asks {
-		stdin.Write(append(l, '\n'))
-	}
-	s.stdinMu.Unlock()
-	s.childMu.Lock()
-	s.child, s.childDone = cmd, done
-	s.childMu.Unlock()
-
-	s.mu.Lock()
-	s.pending = map[string]bool{}
-	s.reqs = map[string]settingReq{}
-	s.picks, s.pickSent, s.ultraPick = map[string]pickAsk{}, map[string]string{}, ""
-	s.bgRunning, s.bgRaw, s.bgShells = 0, nil, nil
-	s.rate, s.turnRate, s.answered = rateInfo{}, rateInfo{}, false
-	s.sched.reset()
-	// What the transcript holds already is not a scheduled run of this process.
-	s.sched.metaOff = transcriptSize(s.meta.SessionID)
-	s.idleFrom = time.Time{}
-	s.childAlive, s.turnActive, s.lastActive = true, false, time.Now()
-	m.Exited, m.ExitCode, m.ClaudePid = false, nil, cmd.Process.Pid
-	writeMeta(s.dir, m)
-	// Which claude was started, and what parts of the environment it had:
-	// names and counts only, for a sign-in that works in a terminal and not here.
-	diag := diagnosis(m.ClaudePath+" ("+m.ClaudeSource+")", m.ClaudeVersion, cmd.Env)
-	if f, err := os.OpenFile(filepath.Join(s.dir, "diag.log"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600); err == nil {
-		f.WriteString(time.Now().UTC().Format(time.RFC3339) + " " + diag + "\n")
-		// Which variables came from the user's interactive login shell and
-		// not from the relay's environment: names only, never a value.
-		f.WriteString(time.Now().UTC().Format(time.RFC3339) + " interactive_login_env_added=" + strings.Join(interactiveNames(), ",") + "\n")
-		f.Close()
-	}
-	writeFileAtomic(filepath.Join(s.dir, "pid"), []byte(strconv.Itoa(os.Getpid())+" "+strconv.Itoa(cmd.Process.Pid)+"\n"))
-	s.emitRelayLocked(map[string]any{"relay": "started", "pid": cmd.Process.Pid, "session_id": m.SessionID,
-		"resumed": resume, "claude_version": m.ClaudeVersion, "claude_path": m.ClaudePath, "diag": diag, "cwd": m.Cwd})
-	s.mu.Unlock()
-	go s.noteStarted(cmd.Process.Pid)
-
-	go func() {
-		s.pump(stdout)
-		waitErr := cmd.Wait()
-		code := 0
-		ev := map[string]any{"relay": "exited"}
-		var ee *exec.ExitError
-		if errors.As(waitErr, &ee) {
-			code = ee.ExitCode()
-			if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-				ev["signal"] = ws.Signal().String()
-			}
+// onBackendEvent receives lifecycle and output events from the active Backend.
+func (s *server) onBackendEvent(ev BackendEvent) {
+	switch ev.Kind {
+	case BackendEventStarted:
+		s.mu.Lock()
+		m := s.meta
+		s.pending = map[string]bool{}
+		s.reqs = map[string]settingReq{}
+		s.picks, s.pickSent, s.ultraPick = map[string]pickAsk{}, map[string]string{}, ""
+		s.bgRunning, s.bgRaw, s.bgShells = 0, nil, nil
+		s.rate, s.turnRate, s.answered = rateInfo{}, rateInfo{}, false
+		s.sched.reset()
+		// What the transcript holds already is not a scheduled run of this process.
+		s.sched.metaOff = transcriptSize(s.meta.SessionID)
+		s.idleFrom = time.Time{}
+		s.lineBroken = false
+		s.childAlive, s.turnActive, s.lastActive = true, false, time.Now()
+		m.Exited, m.ExitCode, m.ClaudePid = false, nil, ev.Started.PID
+		writeMeta(s.dir, m)
+		writeFileAtomic(filepath.Join(s.dir, "pid"), []byte(strconv.Itoa(os.Getpid())+" "+strconv.Itoa(ev.Started.PID)+"\n"))
+		s.emitRelayLocked(map[string]any{
+			"relay": "started", "pid": ev.Started.PID, "session_id": m.SessionID,
+			"resumed": ev.Started.Resumed, "claude_version": ev.Started.Version,
+			"claude_path": ev.Started.Path, "diag": ev.Started.Diag, "cwd": m.Cwd,
+		})
+		s.mu.Unlock()
+		go s.noteStarted(ev.Started.PID)
+	case BackendEventLine:
+		s.onClaudeLine(ev.Line)
+	case BackendEventExit:
+		ex := ev.Exit
+		code := ex.Code
+		relayEv := map[string]any{"relay": "exited", "code": code}
+		if ex.Signal != "" {
+			relayEv["signal"] = ex.Signal
 		}
-		ev["code"] = code
-		// Why it went, in claude's own words, when it said: an exit with no
-		// reason is the thing nobody can act on.
-		if tail := stderrSince(s.errf.Name(), errFrom); tail != "" {
-			ev["stderr"] = tail
-			if reasonBackground(tail) {
-				ev["reason"] = "running_in_background"
-			}
+		if ex.Stderr != "" {
+			relayEv["stderr"] = ex.Stderr
+		}
+		if ex.Reason != "" {
+			relayEv["reason"] = ex.Reason
 		}
 		s.mu.Lock()
+		m := s.meta
 		s.pending = map[string]bool{}
 		// Their rules are saved: the next claude takes them.
 		for id := range s.ruleAsks {
@@ -761,28 +747,9 @@ func (s *server) startChild(resume bool) error {
 			// running one.
 			m.Exited, m.ExitCode, m.ClaudePid = true, &code, 0
 			s.setStateLocked("exited")
-			s.emitRelayLocked(ev)
+			s.emitRelayLocked(relayEv)
 		}
 		s.mu.Unlock()
-		close(done)
-	}()
-	return nil
-}
-
-// pump reads Claude's stdout until it closes, logging and broadcasting every
-// line, and tracks init and control requests on the way.
-func (s *server) pump(r io.Reader) {
-	br := bufio.NewReaderSize(r, 1<<20)
-	s.lineBroken = false // nothing of this Claude's has been read
-	for {
-		line, err := br.ReadBytes('\n')
-		line = bytes.TrimRight(line, "\r\n")
-		if len(line) > 0 {
-			s.onClaudeLine(line)
-		}
-		if err != nil {
-			return
-		}
 	}
 }
 
@@ -950,7 +917,7 @@ func (s *server) onClaudeLine(line []byte) {
 	mismatch := p.Type == "system" && p.Subtype == "init" && p.SessionID != "" && p.SessionID != s.meta.SessionID
 	if mismatch {
 		old := s.meta.SessionID
-		s.meta.SessionID = p.SessionID
+		s.meta.setBackendSession(s.meta.Backend, p.SessionID)
 		if rules := loadRules(s.dir, old, s.folder); len(rules) > 0 {
 			saveRules(s.dir, p.SessionID, s.folder, rules) // the same agent's
 		}
@@ -1172,6 +1139,12 @@ func (s *server) closeClients() {
 	cs := make([]*client, 0, len(s.clients))
 	for c := range s.clients {
 		cs = append(cs, c)
+		// A writer still waiting for an index sends what it has.
+		c.left.Do(func() {
+			if c.leave != nil {
+				close(c.leave)
+			}
+		})
 		select {
 		case c.q <- nil:
 		default:
@@ -1317,7 +1290,8 @@ func (s *server) handleConn(conn net.Conn) {
 		return
 	}
 	label := clientLabel(h.Label)
-	c := &client{label: label, conn: conn, q: make(chan []byte, queueLines), done: make(chan struct{})}
+	c := &client{label: label, conn: conn, q: make(chan []byte, queueLines), done: make(chan struct{}),
+		leave: make(chan struct{})}
 
 	// Register and snapshot atomically: everything up to snap is replayed
 	// from the files opened here, everything after arrives through the queue.
@@ -1377,7 +1351,7 @@ func (s *server) writer(c *client, files []*os.File, from uint64, tail int64, sn
 				total += st.Size()
 			}
 		}
-		if total > tail && indexWithin(sid, envDuration("JEANSH_AGENT_INDEX_WAIT", indexWait)) {
+		if total > tail && indexWithin(sid, envDuration("JEANSH_AGENT_INDEX_WAIT", indexWait), c.leave) {
 			cut = total - tail
 		}
 	}
@@ -1429,6 +1403,9 @@ func (s *server) writer(c *client, files []*os.File, from uint64, tail int64, sn
 		banner(state.banner())
 	}
 	banner(map[string]any{"relay": "live", "upto": snap})
+	if b := s.activeBackend(); b != nil {
+		banner(backendInfoEvent(b.Capabilities()))
+	}
 	for _, ev := range s.infoEvents() {
 		banner(ev)
 	}
@@ -1638,9 +1615,10 @@ func (s *server) handleInput(c *client, line []byte) {
 	}
 	s.mu.Lock()
 	running := s.state == "running"
+	b := s.backend
 	s.mu.Unlock()
 	// An answer's rules are kept only once claude has been given them.
-	if running && s.writeClaude(line) && canUse {
+	if running && b != nil && b.AnswerPermission(line) && canUse {
 		s.keepRules(line)
 	}
 }
@@ -1710,14 +1688,14 @@ func (s *server) settingInput(c *client, rid, sub, mode, model string, settings 
 	request := map[string]any{"subtype": sub}
 	switch sub {
 	case "set_permission_mode":
-		if !permModes[mode] {
+		if !s.modeAllowed(mode) {
 			reject("unknown permission mode")
 			return
 		}
 		req.kind, req.value = "permission_mode", mode
 		request["mode"] = mode
 	case "set_model":
-		if !modelRe.MatchString(model) {
+		if !s.modelAllowed(model) {
 			reject("unknown model")
 			return
 		}
@@ -1739,7 +1717,7 @@ func (s *server) settingInput(c *client, rid, sub, mode, model string, settings 
 			return
 		}
 		lv, isStr := v.(string)
-		if v != nil && (!isStr || !effortOK[lv]) {
+		if v != nil && (!isStr || !s.effortAllowed(lv)) {
 			reject("unknown effort level")
 			return
 		}
@@ -1786,9 +1764,27 @@ func (s *server) settingInput(c *client, rid, sub, mode, model string, settings 
 	if req.kind != "" {
 		s.reqs[rid] = req
 	}
+	b := s.backend
 	s.mu.Unlock()
-	line, _ := json.Marshal(map[string]any{"type": "control_request", "request_id": rid, "request": request})
-	s.writeClaude(line)
+	if b == nil {
+		return
+	}
+	switch sub {
+	case "set_permission_mode":
+		b.SetPermissionMode(rid, mode)
+	case "set_model":
+		b.SetModel(rid, model)
+	case "apply_flag_settings":
+		if req.kind == "effort" {
+			b.SetEffort(rid, settings["effortLevel"])
+			return
+		}
+		line, _ := json.Marshal(map[string]any{"type": "control_request", "request_id": rid, "request": request})
+		b.WriteRaw(line)
+	default:
+		line, _ := json.Marshal(map[string]any{"type": "control_request", "request_id": rid, "request": request})
+		b.WriteRaw(line)
+	}
 }
 
 // takeBack asks claude to drop the message uuid from its queue. Claude says
@@ -1820,7 +1816,7 @@ func (s *server) takeBack(c *client, rid, uuid string) {
 func (s *server) restartWith(c *client, perm string) {
 	// No mode named: the same one, just a fresh process (a sign-in done in a
 	// terminal is read by the process that starts).
-	if perm != "" && !permModes[perm] {
+	if perm != "" && !s.modeAllowed(perm) {
 		s.sendTo(c, map[string]any{"relay": "rejected", "reason": "unknown permission mode"})
 		return
 	}
@@ -1906,8 +1902,11 @@ func (s *server) userInput(c *client, line []byte) {
 	switch s.state {
 	case "running":
 		s.turnActive = true
+		b := s.backend
 		s.mu.Unlock()
-		s.writeClaude(line)
+		if b != nil {
+			b.SendUser(line)
+		}
 	case "sleeping":
 		s.queue = append(s.queue, append([]byte(nil), line...))
 		if !s.childAlive { // fully asleep: wake it
@@ -2019,10 +2018,12 @@ func (s *server) beginSleepLocked() {
 	s.sleepReq = true
 	s.keepJobsLocked()
 	s.setStateLocked("sleeping")
-	s.childMu.Lock()
-	cmd, done := s.child, s.childDone
-	s.childMu.Unlock()
-	s.closeStdin()
+	b := s.backend
+	if b == nil {
+		return
+	}
+	done := b.Done()
+	_ = b.Close()
 	for _, st := range []struct {
 		after time.Duration
 		hard  bool
@@ -2032,7 +2033,9 @@ func (s *server) beginSleepLocked() {
 			select {
 			case <-done: // already gone; a later child must not be touched
 			default:
-				killGroup(cmd.Process.Pid, st.hard)
+				if cur := s.activeBackend(); cur != nil && cur.Done() == done {
+					cur.Kill(st.hard)
+				}
 			}
 		})
 	}
@@ -2165,7 +2168,7 @@ func (s *server) tryWake() map[string]any {
 // each once and in order.
 func (s *server) wake() {
 	s.mu.Lock()
-	resume := !s.freshStart
+	resume := !s.freshStart && s.meta.sessionForBackend(s.meta.Backend) != ""
 	s.freshStart = false
 	s.mu.Unlock()
 	if err := s.startChild(resume); err != nil {
@@ -2215,75 +2218,30 @@ func (s *server) handOver() {
 		s.queue, s.handed = nil, true
 		s.keptClock = time.Time{} // a message: the idle time starts over
 		s.turnActive, s.lastActive = true, time.Now()
+		b := s.backend
 		s.mu.Unlock()
-		for _, l := range q {
-			s.writeClaude(l)
+		if b != nil {
+			for _, l := range q {
+				b.SendUser(l)
+			}
 		}
 	}
 }
 
-// writeClaude says whether claude's stdin took the line.
+// writeClaude says whether the backend's stdin took the line.
 func (s *server) writeClaude(line []byte) bool {
-	s.stdinMu.Lock()
-	defer s.stdinMu.Unlock()
-	if s.stdinClosed {
+	s.mu.Lock()
+	closed, b := s.stdinClosed, s.backend
+	s.mu.Unlock()
+	if closed || b == nil {
 		return false
 	}
-	buf := make([]byte, 0, len(line)+1)
-	buf = append(append(buf, line...), '\n')
-	_, err := s.stdin.Write(buf)
-	return err == nil
+	return b.WriteRaw(line)
 }
 
 func (s *server) closeStdin() {
-	s.stdinMu.Lock()
-	defer s.stdinMu.Unlock()
-	if !s.stdinClosed {
-		s.stdinClosed = true
-		s.stdin.Close()
-	}
-}
-
-// ---- finding claude --------------------------------------------------------
-
-// findClaude mirrors the app's finder (claude_chat.dart _findClaude): PATH,
-// the usual install folders, then the login shell's PATH. An SSH exec channel
-// has a bare PATH, which is why the folders are tried by hand.
-func findClaude() (string, error) {
-	p, _, err := findClaudeSource()
-	return p, err
-}
-
-// findClaudeSource is findClaude and where the answer came from: "login shell"
-// (what the person's own terminal runs, the only first choice), or, only when
-// that lookup finds nothing, "PATH" or "fixed path".
-func findClaudeSource() (string, string, error) {
-	if _, p := loginInfo(); p != "" {
-		return p, "login shell", nil
-	}
-	if p, err := exec.LookPath("claude"); err == nil && filepath.IsAbs(p) {
-		return p, "PATH", nil
-	}
-	h := home()
-	for _, p := range claudeCandidates(h) {
-		if isExec(p) {
-			return p, "fixed path", nil
-		}
-	}
-	return "", "", errors.New("Claude Code is not installed on this host (the login shell finds no claude, and none is on PATH or in the usual install folders)")
-}
-
-func claudeVersion(claude string) string {
-	cmd := exec.Command(claude, "--version")
-	cmd.Env = childEnv()
-	done := make(chan []byte, 1)
-	go func() { b, _ := cmd.Output(); done <- b }()
-	select {
-	case b := <-done:
-		return strings.TrimSpace(string(b))
-	case <-time.After(5 * time.Second):
-		cmd.Process.Kill()
-		return ""
+	if b := s.activeBackend(); b != nil {
+		_ = b.Close()
 	}
 }
 
@@ -2322,41 +2280,6 @@ func withoutImageData(line []byte) ([]byte, bool) {
 	}
 	out, err := json.Marshal(m)
 	return out, err == nil
-}
-
-// stderrSince reads what claude wrote to its stderr file since [from], its last
-// 600 bytes, trimmed. A line of the control protocol, as a debug log writes,
-// is left out: it can name the account.
-func stderrSince(path string, from int64) string {
-	f, err := os.Open(path)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil || st.Size() <= from {
-		return ""
-	}
-	// Far more than is kept, so a line is judged whole, not by its end.
-	start := max(from, st.Size()-stderrScanSize)
-	b := make([]byte, st.Size()-start)
-	n, _ := f.ReadAt(b, start)
-	lines := strings.Split(string(b[:n]), "\n")
-	if start > from {
-		lines = lines[1:] // the end of a line, whatever it was
-	}
-	lines = slices.DeleteFunc(lines, func(l string) bool { return controlWords.MatchString(l) })
-	out := strings.Join(lines, "\n")
-	if len(out) > 600 {
-		out = out[len(out)-600:]
-	}
-	return strings.TrimSpace(out)
-}
-
-// reasonBackground: claude refusing to resume a session that still runs as a
-// background session elsewhere.
-func reasonBackground(stderr string) bool {
-	return strings.Contains(stderr, "running in the background")
 }
 
 func hasFlag(args []string, flag string) bool {

@@ -76,6 +76,11 @@ jobs:
       - name: macOS signing flag
         run: tool/test_apple_signing.sh
 
+      # The Mac's window phases, one build driven once a phase, against a
+      # stand-in flutter: a failing drive fails the script.
+      - name: macOS window phases
+        run: bash tools/test_e2e_desktop_window.sh
+
       - name: Rerun of jobs GitHub gave no runner
         run: python3 tool/test_rerun_unacquired.py
 
