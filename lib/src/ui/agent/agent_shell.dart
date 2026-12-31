@@ -3429,6 +3429,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     holdWaiting: _holdWaiting.contains('${ws.id}/${tab.id}'),
     signInRetrying: _authRetrying.contains('${ws.id}/${tab.id}'),
     onTypeInTerminal: (text) => _typeInTerminal(ws.id, project.id, text),
+    onOpenTerminal: widget.onOpenTerminal,
   );
 
   Widget _body() {

@@ -49,7 +49,7 @@ String _envWord(DbEnvironment env) => switch (env) {
   _ => env.label.toUpperCase(),
 };
 
-/// The environment, outlined in its colour; nothing for none.
+/// The environment, in its colour; nothing for none.
 class DbEnvTag extends StatelessWidget {
   const DbEnvTag(this.env, {super.key});
 
@@ -57,20 +57,14 @@ class DbEnvTag extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = env.color;
-    if (color == null) return const SizedBox.shrink();
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(border: Border.all(color: color)),
-      child: Text(
-        _envWord(env),
-        style: TextStyle(
-          color: color,
-          fontSize: 10,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-    );
+    final tone = switch (env) {
+      DbEnvironment.none => null,
+      DbEnvironment.production => TuiTextTone.red,
+      DbEnvironment.staging => TuiTextTone.yellow,
+      DbEnvironment.development => TuiTextTone.green,
+    };
+    if (tone == null) return const SizedBox.shrink();
+    return TuiBadge(label: _envWord(env), tone: tone);
   }
 }
 
@@ -88,7 +82,6 @@ class DbStorageNote extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final style = TextStyle(color: p.muted, fontSize: 11, height: 1.5);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -98,13 +91,15 @@ class DbStorageNote extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
+              const TuiText(
                 'Results are sent to Anthropic with this conversation.',
-                style: style,
+                tone: TuiTextTone.muted,
+                size: 11,
               ),
-              Text(
+              TuiText(
                 '$subject on $host (your server), not on a $appName server.',
-                style: style,
+                tone: TuiTextTone.muted,
+                size: 11,
               ),
             ],
           ),
@@ -130,19 +125,17 @@ class _ProductionNote extends StatelessWidget {
         ? names.single
         : '${names.sublist(0, names.length - 1).join(', ')} and ${names.last}';
     final its = one ? 'its' : 'their';
-    return Container(
-      key: const ValueKey('db-production-note'),
-      margin: const EdgeInsets.only(top: 8),
-      padding: const EdgeInsets.all(12),
-      color: p.red.withValues(alpha: 0.14),
-      child: Text(
-        '$who ${one ? 'is' : 'are'} production. Claude '
-        '${phone ? 'reads' : 'will be able to read'} $its data.',
-        style: TextStyle(
-          color: p.red,
-          fontSize: 12,
-          fontWeight: FontWeight.w700,
-          height: 1.4,
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: TuiBlock(
+        key: const ValueKey('db-production-note'),
+        color: TermulInputs.lit(p, danger: true),
+        child: TuiText(
+          '$who ${one ? 'is' : 'are'} production. Claude '
+          '${phone ? 'reads' : 'will be able to read'} $its data.',
+          tone: TuiTextTone.red,
+          size: 12,
+          bold: true,
         ),
       ),
     );
@@ -169,119 +162,27 @@ class _ChoiceRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
     final off = onTick == null;
     final note = off ? 'Never on this device' : trailing ?? 'via ${choice.via}';
-    return Semantics(
-      container: true,
-      checked: ticked,
-      enabled: !off,
+    return TuiCheckboxRow(
+      key: ValueKey('db-choice-${choice.fp}'),
+      value: ticked,
+      onChanged: off ? null : (on) => onTick!(on!),
       label: '${choice.label}, $note',
-      excludeSemantics: true,
-      onTap: off ? null : () => onTick!(!ticked),
-      child: InkWell(
-        key: ValueKey('db-choice-${choice.fp}'),
-        onTap: off ? null : () => onTick!(!ticked),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: phone ? 48 : 42),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Row(
-              children: [
-                Icon(
-                  ticked ? Icons.check_box : Icons.check_box_outline_blank,
-                  size: 18,
-                  color: off
-                      ? p.border
-                      : ticked
-                      ? p.accent
-                      : p.muted,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        choice.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: off ? p.muted : p.text,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 13,
-                        ),
-                      ),
-                      Text(
-                        note,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: off ? p.yellow : p.muted,
-                          fontSize: 11,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-                if (!off) DbEnvTag(choice.env),
-              ],
+      touch: phone,
+      child: Row(
+        children: [
+          Expanded(
+            child: TuiRowWords(
+              title: choice.label,
+              note: note,
+              muted: off,
+              warning: off,
             ),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-/// A choice of one, drawn as a radio; termul has none (#175).
-class _Radio extends StatelessWidget {
-  const _Radio({
-    required this.label,
-    required this.on,
-    required this.onTap,
-    required this.phone,
-  });
-
-  final String label;
-  final bool on;
-  final VoidCallback onTap;
-  final bool phone;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    return Semantics(
-      container: true,
-      inMutuallyExclusiveGroup: true,
-      checked: on,
-      label: label,
-      excludeSemantics: true,
-      onTap: onTap,
-      child: InkWell(
-        onTap: onTap,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: phone ? 44 : 28),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                on ? Icons.radio_button_checked : Icons.radio_button_off,
-                size: 16,
-                color: on ? p.accent : p.muted,
-              ),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  label,
-                  style: TextStyle(color: p.text, fontSize: 12),
-                ),
-              ),
-            ],
-          ),
-        ),
+          const SizedBox(width: 8),
+          if (!off) DbEnvTag(choice.env),
+        ],
       ),
     );
   }
@@ -336,6 +237,7 @@ class DbPickerCard extends StatefulWidget {
 
 class _DbPickerCardState extends State<DbPickerCard> {
   final _search = TextEditingController();
+  final _searchFocus = FocusNode();
   late final _ticked = {
     for (final c in _choices)
       if (widget.wanted.contains(c.fp)) c.fp,
@@ -352,6 +254,7 @@ class _DbPickerCardState extends State<DbPickerCard> {
   @override
   void dispose() {
     _search.dispose();
+    _searchFocus.dispose();
     super.dispose();
   }
 
@@ -362,7 +265,8 @@ class _DbPickerCardState extends State<DbPickerCard> {
   Widget _card(BuildContext context, AskGate gate) {
     final p = TermulThemeData.of(context).palette;
     final phone = widget.phone;
-    final muted = TextStyle(color: p.muted, fontSize: 12, height: 1.4);
+    Widget muted(String words) =>
+        TuiText(words, tone: TuiTextTone.muted, size: 12);
     final choices = _choices;
     final searching = choices.length > 5;
     final one = choices.length == 1 && widget.already.isNotEmpty;
@@ -376,6 +280,8 @@ class _DbPickerCardState extends State<DbPickerCard> {
           ]
         : choices;
     final rows = phone ? 4 : 5;
+    // Whole rows only: none is cut above "more".
+    final row = TuiCheckboxRow.extentOf(context, touch: phone);
     final more = shown.length - rows;
     final confirming = widget.confirming;
     final subtitle = confirming != null
@@ -390,31 +296,35 @@ class _DbPickerCardState extends State<DbPickerCard> {
         : 'Pick the connections this agent may query. Passwords stay on '
               'this device; only results go back.';
     final radios = [
-      _Radio(
+      TuiRadioRow(
         label: 'This agent',
-        on: !_wholeWorkspace,
-        phone: phone,
-        onTap: () => setState(() => _wholeWorkspace = false),
+        selected: !_wholeWorkspace,
+        touch: phone,
+        shrink: true,
+        onSelected: () => setState(() => _wholeWorkspace = false),
       ),
-      _Radio(
+      TuiRadioRow(
         label: phone
             ? 'This workspace'
             : 'This workspace (${widget.workspace})',
-        on: _wholeWorkspace,
-        phone: phone,
-        onTap: () => setState(() => _wholeWorkspace = true),
+        selected: _wholeWorkspace,
+        touch: phone,
+        shrink: true,
+        onSelected: () => setState(() => _wholeWorkspace = true),
       ),
     ];
     final notNow = TuiButton(
       label: 'Not now',
       logName: 'Database not now',
       variant: TuiButtonVariant.secondary,
+      centered: phone,
       onPressed: widget.onNotNow,
     );
     final allow = gate.marked(
       TuiButton(
         label: 'Allow',
         logName: 'Database allow',
+        centered: phone,
         unready: gate.early,
         onPressed: _ticked.isEmpty
             ? null
@@ -424,13 +334,8 @@ class _DbPickerCardState extends State<DbPickerCard> {
               ),
       ),
     );
-    return Container(
+    return TuiAskFrame(
       key: const ValueKey('db-picker'),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: p.sidebar,
-        border: Border.all(color: p.accent),
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
@@ -442,48 +347,40 @@ class _DbPickerCardState extends State<DbPickerCard> {
               Expanded(
                 child: Semantics(
                   header: true,
-                  child: Text(
+                  child: TuiText(
                     confirming != null
                         ? 'Allow it here too?'
                         : one
                         ? 'Also allow ${choices.single.label}?'
                         : 'Let ${widget.agent} use a database?',
-                    style: TextStyle(
-                      color: p.text,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                    ),
+                    size: 14,
+                    bold: true,
                   ),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 6),
-          Text(subtitle, style: muted),
+          muted(subtitle),
           const SizedBox(height: 10),
           if (searching) ...[
-            TextField(
-              key: const ValueKey('db-search'),
+            TuiSearchBox(
+              fieldKey: const ValueKey('db-search'),
               controller: _search,
-              onChanged: (_) => setState(() {}),
+              focusNode: _searchFocus,
+              hint: 'Search connections',
+              touch: phone,
               autocorrect: false,
-              style: TextStyle(color: p.text, fontSize: 13),
-              decoration: InputDecoration(
-                isDense: true,
-                hintText: 'Search connections',
-                prefixIcon: Icon(Icons.search, size: 16, color: p.muted),
-              ),
+              onChanged: (_) => setState(() {}),
             ),
             const SizedBox(height: 6),
           ],
           ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.textScalerOf(context)
-                  .scale(rows * (phone ? 56.0 : 50.0)),
-            ),
+            constraints: BoxConstraints(maxHeight: rows * row),
             child: ListView(
               shrinkWrap: true,
               padding: EdgeInsets.zero,
+              itemExtent: row,
               children: [
                 for (final c in shown)
                   _ChoiceRow(
@@ -497,7 +394,7 @@ class _DbPickerCardState extends State<DbPickerCard> {
               ],
             ),
           ),
-          if (more > 0) Text('$more more — scroll', style: muted),
+          if (more > 0) muted('$more more — scroll'),
           _ProductionNote([
             for (final c in choices)
               if (_ticked.contains(c.fp) && c.env.isProduction) c.name,
@@ -507,24 +404,19 @@ class _DbPickerCardState extends State<DbPickerCard> {
             Wrap(
               spacing: 16,
               crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                if (!phone) Text('Allow for', style: muted),
-                ...radios,
-              ],
+              children: [if (!phone) muted('Allow for'), ...radios],
             ),
             const SizedBox(height: 8),
             DbStorageNote(host: widget.host, subject: 'Your choice is saved'),
           ] else ...[
-            Text(
+            muted(
               'Granted to: '
               '${confirming ? '${widget.workspace} (workspace)' : widget.agent}',
-              style: muted,
             ),
             const SizedBox(height: 8),
-            Text(
+            muted(
               'Results are sent to Anthropic with this conversation.\n'
               'Your answer is remembered on this device.',
-              style: muted,
             ),
           ],
           const SizedBox(height: 10),
@@ -636,6 +528,9 @@ class DbNoticeCard extends StatelessWidget {
   /// The answers one under the other, each the card's width.
   final bool phone;
 
+  /// A query waits for the answer: the card of a question, not of a note.
+  bool get _waits => other != null;
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
@@ -659,12 +554,9 @@ class DbNoticeCard extends StatelessWidget {
           onPressed: onOther,
         ),
     ];
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: p.sidebar,
-        border: Border.all(color: p.border),
-      ),
+    final body = TuiText(text, tone: TuiTextTone.muted, size: 12);
+    return TuiAskFrame(
+      waiting: _waits,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
@@ -678,20 +570,10 @@ class DbNoticeCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      title,
-                      style: TextStyle(
-                        color: p.text,
-                        fontWeight: FontWeight.w700,
-                        fontSize: 13,
-                      ),
-                    ),
+                    TuiText(title, bold: true),
                     if (!phone) ...[
                       const SizedBox(height: 6),
-                      Text(
-                        text,
-                        style: TextStyle(color: p.muted, fontSize: 12),
-                      ),
+                      body,
                       if (buttons.isNotEmpty) ...[
                         const SizedBox(height: 10),
                         Wrap(spacing: 8, runSpacing: 8, children: buttons),
@@ -704,7 +586,7 @@ class DbNoticeCard extends StatelessWidget {
           ),
           if (phone) ...[
             const SizedBox(height: 8),
-            Text(text, style: TextStyle(color: p.muted, fontSize: 12)),
+            body,
             for (final button in buttons) ...[
               const SizedBox(height: 8),
               button,
@@ -765,21 +647,19 @@ class DbDiffersCard extends StatelessWidget {
       for (final f in fields)
         if (f.$2 == f.$3) f.$1.toLowerCase(),
     ];
-    final muted = TextStyle(color: p.muted, fontSize: 11);
-    final mono = TextStyle(
-      fontFamily: TermulFonts.mono,
-      fontSize: 11,
-      color: p.text,
-    );
-    TableRow row(String a, String b, String c, TextStyle style) => TableRow(
-      children: [
-        for (final text in [a, b, c])
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            child: Text(text, style: style),
-          ),
-      ],
-    );
+    Widget muted(String words) =>
+        TuiText(words, tone: TuiTextTone.muted, size: 11);
+    Widget mono(String words) => TuiText(words, size: 11, code: true);
+    TableRow row(String a, String b, String c, Widget Function(String) words) =>
+        TableRow(
+          children: [
+            for (final text in [a, b, c])
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: words(text),
+              ),
+          ],
+        );
     final storage = DbStorageNote(
       host: host,
       subject: 'The permission is saved',
@@ -800,12 +680,7 @@ class DbDiffersCard extends StatelessWidget {
         onPressed: () => gate.allowing(onAllow),
       ),
     );
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: p.sidebar,
-        border: Border.all(color: p.border),
-      ),
+    return TuiAskFrame(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
@@ -815,23 +690,20 @@ class DbDiffersCard extends StatelessWidget {
               Icon(Icons.shield_outlined, size: 16, color: p.yellow),
               const SizedBox(width: 10),
               Expanded(
-                child: Text(
+                child: TuiText(
                   "This device's ${phone ? here.name : here.label} is different",
-                  style: TextStyle(
-                    color: p.text,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13,
-                  ),
+                  bold: true,
                 ),
               ),
             ],
           ),
           const SizedBox(height: 10),
           if (differ.isEmpty)
-            Text('It is reached through a different SSH host.', style: muted)
+            muted('It is reached through a different SSH host.')
           else
-            ColoredBox(
+            TuiBlock(
               color: p.bg,
+              padding: const EdgeInsets.symmetric(vertical: 4),
               child: Table(
                 columnWidths: const {0: FlexColumnWidth(0.6)},
                 children: [
@@ -848,11 +720,10 @@ class DbDiffersCard extends StatelessWidget {
             ),
           const SizedBox(height: 8),
           if (differ.isNotEmpty && same.length > 1)
-            Text(
+            muted(
               '${same.sublist(0, same.length - 1).join(', ')} and '
                       '${same.last} match.'
                   .replaceFirstMapped(RegExp('^.'), (m) => m[0]!.toUpperCase()),
-              style: muted,
             ),
           if (phone) ...[
             const SizedBox(height: 10),
@@ -921,8 +792,8 @@ class _DbAccessListState extends State<DbAccessList> {
   var _adding = false;
 
   Widget _grant(DbGrant grant, {String? tab}) {
-    final p = TermulThemeData.of(context).palette;
-    final muted = TextStyle(color: p.muted, fontSize: 11);
+    Widget muted(String words) =>
+        TuiText(words, tone: TuiTextTone.muted, size: 11);
     // The host's name is this device's; a grant made elsewhere has only the
     // address.
     final via =
@@ -937,16 +808,9 @@ class _DbAccessListState extends State<DbAccessList> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  grant.label,
-                  style: TextStyle(
-                    color: p.text,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13,
-                  ),
-                ),
-                if (via.isNotEmpty) Text('via $via', style: muted),
-                if (tab != null) Text(widget.agentName(tab), style: muted),
+                TuiText(grant.label, bold: true),
+                if (via.isNotEmpty) muted('via $via'),
+                if (tab != null) muted(widget.agentName(tab)),
               ],
             ),
           ),
@@ -968,15 +832,8 @@ class _DbAccessListState extends State<DbAccessList> {
 
   @override
   Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
     final phone = widget.phone;
-    final head = TextStyle(
-      color: p.muted,
-      fontSize: 11,
-      fontWeight: FontWeight.w700,
-      letterSpacing: 0.4,
-    );
-    final muted = TextStyle(color: p.muted, fontSize: 13);
+    Widget muted(String words) => TuiText(words, tone: TuiTextTone.muted);
     final whole = widget.grants.workspace;
     final granted = {for (final g in whole) g.fp};
     final addable = [
@@ -994,6 +851,7 @@ class _DbAccessListState extends State<DbAccessList> {
     final allow = TuiButton(
       label: 'Allow for workspace',
       logName: 'Database allow for workspace',
+      centered: phone,
       onPressed: ticked.isEmpty
           ? null
           : () {
@@ -1008,10 +866,10 @@ class _DbAccessListState extends State<DbAccessList> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text('WHOLE WORKSPACE', style: head),
+        const TuiSectionLabel('Whole workspace', caps: true),
         const SizedBox(height: 6),
         if (whole.isEmpty)
-          Text('Nothing allowed for every agent.', style: muted)
+          muted('Nothing allowed for every agent.')
         else
           for (final g in whole) _grant(g),
         Align(
@@ -1024,8 +882,7 @@ class _DbAccessListState extends State<DbAccessList> {
           ),
         ),
         if (_adding) ...[
-          if (addable.isEmpty)
-            Text('Every connection is allowed already.', style: muted),
+          if (addable.isEmpty) muted('Every connection is allowed already.'),
           for (final c in addable)
             _ChoiceRow(
               choice: c,
@@ -1044,13 +901,13 @@ class _DbAccessListState extends State<DbAccessList> {
           ], phone: phone),
           const SizedBox(height: 8),
           if (phone)
-            SizedBox(height: 48, child: allow)
+            allow
           else
             Align(alignment: AlignmentDirectional.centerEnd, child: allow),
         ],
         const SizedBox(height: 16),
         if (agents.isNotEmpty) ...[
-          Text('ONLY ONE AGENT', style: head),
+          const TuiSectionLabel('Only one agent', caps: true),
           const SizedBox(height: 6),
           ...agents,
           const SizedBox(height: 12),

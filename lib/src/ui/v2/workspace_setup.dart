@@ -263,6 +263,20 @@ class _SetupCardState extends State<SetupCard> implements AgentInstallUi {
     Navigator.of(context).pop();
   }
 
+  /// The plain terminal instead: the card goes, the install question is
+  /// answered no, and nothing is installed or made.
+  void _toTerminal() {
+    final open = widget.store.openTerminal!;
+    final host = _host;
+    // Set first: what is still coming for this card is dropped, or it would
+    // close whatever the terminal opens over it.
+    _gone = true;
+    final pending = _answer;
+    if (pending != null && !pending.isCompleted) pending.complete(false);
+    Navigator.of(context).pop();
+    open(host);
+  }
+
   Future<void> _create() async {
     final path = _path.text.trim();
     if (path.isEmpty) return;
@@ -419,19 +433,29 @@ class _SetupCardState extends State<SetupCard> implements AgentInstallUi {
 
   Widget _buttons(List<TuiButton> actions) {
     if (actions.isEmpty) return const SizedBox.shrink();
+    final terminal = _terminalButton;
     if (!widget.sheet) {
-      return Row(
-        mainAxisAlignment: MainAxisAlignment.end,
+      // Cancel, the terminal, the main button; a narrow card wraps them.
+      return Wrap(
+        alignment: WrapAlignment.end,
+        spacing: 8,
+        runSpacing: 8,
+        children: [actions.first, ?terminal, ...actions.skip(1)],
+      );
+    }
+    // A phone: the main button full width, Cancel under it. The terminal
+    // shares Cancel's row, so the sheet grows no taller and a swipe down on it
+    // still closes it.
+    final ordered = <Widget>[...actions.reversed];
+    if (terminal != null) {
+      ordered.last = Row(
         children: [
-          for (final (i, a) in actions.indexed) ...[
-            if (i > 0) const SizedBox(width: 8),
-            a,
-          ],
+          Expanded(child: ordered.last),
+          const SizedBox(width: 8),
+          Expanded(child: terminal),
         ],
       );
     }
-    // A phone: the main button full width, Cancel under it.
-    final ordered = actions.reversed.toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -450,6 +474,23 @@ class _SetupCardState extends State<SetupCard> implements AgentInstallUi {
     centered: widget.sheet,
     onPressed: _cancelling ? null : _close,
   );
+
+  /// The way to a shell from the screens that stand before Agent mode.
+  TuiButton? get _terminalButton =>
+      widget.store.openTerminal == null ||
+          !const {
+            SetupPhase.entry,
+            SetupPhase.ask,
+            SetupPhase.failed,
+          }.contains(_phase)
+      ? null
+      : TuiButton(
+          label: 'Open terminal',
+          variant: TuiButtonVariant.secondary,
+          logName: 'Setup terminal',
+          centered: widget.sheet,
+          onPressed: _toTerminal,
+        );
 
   TuiButton _primary(String label, VoidCallback? onPressed, String log) =>
       TuiButton(

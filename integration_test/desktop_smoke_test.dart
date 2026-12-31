@@ -582,6 +582,23 @@ Future<void> _addHostEditor(
   }
 }
 
+/// In the editor [_addHostEditor] left open: a new host has Agent mode on
+/// (#1339), turned off for a test whose host is to open in a terminal tab.
+Future<void> _agentModeOff(WidgetTester tester) async {
+  final agentMode = find.byWidgetPredicate(
+    (w) => w is TuiSwitch && w.label == 'Agent mode',
+  );
+  await tester.tap(_label('Session'));
+  await tester.pump(const Duration(milliseconds: 400));
+  await _until(
+    tester,
+    () => agentMode.evaluate().isNotEmpty,
+    'the Agent mode switch',
+  );
+  await _tapSwitch(tester, agentMode);
+  expect(tester.widget<TuiSwitch>(agentMode).value, isFalse);
+}
+
 /// The field at the top of v2's sidebar, naming [machine] and [workspace]:
 /// on Home it says Home alone.
 Finder _place(String machine, String? workspace) => find.byWidgetPredicate(
@@ -14770,6 +14787,7 @@ touch '${done.path}'
         address: '$user@$address',
         password: password,
       );
+      await _agentModeOff(tester);
       await tester.tap(_label('Add & connect'));
       await _until(
         tester,
@@ -19921,6 +19939,7 @@ touch '${done.path}'
           await _tapSwitch(tester, recordSwitch);
           expect(tester.widget<TuiSwitch>(recordSwitch).value, isTrue);
         }
+        await _agentModeOff(tester);
         await tester.tap(_label('Add & connect'));
         await _until(
           tester,
