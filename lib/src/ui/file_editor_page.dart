@@ -12,6 +12,7 @@ import 'package:re_editor/re_editor.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/draft_store.dart';
+import '../agent/picture_cache.dart';
 import '../files/file_browser.dart';
 import '../files/transfers.dart';
 import 'code_languages.dart';
@@ -2175,9 +2176,15 @@ class _PictureViewState extends State<PictureView> {
   /// Set when its size could not be read: no picture to draw.
   bool _unreadable = false;
 
+  /// A host's picture, held while it is viewed so that it is not dropped.
+  HostPicture? _held;
+
   @override
   void initState() {
     super.initState();
+    if (widget.image case final HostPicture host) {
+      _held = host..cache.hold(host.picture);
+    }
     _view.addListener(_onView);
     _width = widget.width;
     _height = widget.height;
@@ -2199,6 +2206,7 @@ class _PictureViewState extends State<PictureView> {
 
   @override
   void dispose() {
+    if (_held case final held?) held.cache.release(held.picture);
     _view.dispose();
     super.dispose();
   }
@@ -2280,13 +2288,7 @@ class _PictureViewState extends State<PictureView> {
               transformationController: _view,
               maxScale: 8,
               child: Image(
-                image: ResizeImage(
-                  widget.image,
-                  width: most,
-                  height: most,
-                  policy: ResizeImagePolicy.fit,
-                  allowUpscaling: false,
-                ),
+                image: wholePicture(widget.image, most),
                 fit: BoxFit.contain,
                 // A copy that went away under us, or a file that was never a
                 // picture after all.
@@ -2392,6 +2394,7 @@ Future<Size> pictureSize(ImageProvider provider) async {
   final Uint8List bytes = switch (provider) {
     FileImage(:final file) => await file.readAsBytes(),
     MemoryImage(:final bytes) => bytes,
+    HostPicture(:final bytes?) => bytes,
     _ => throw ArgumentError('Not a picture of a file or of bytes'),
   };
   final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
