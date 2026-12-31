@@ -5,7 +5,13 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show OffsetLayer, RenderParagraph;
+import 'package:flutter/rendering.dart'
+    show
+        Layer,
+        OffsetLayer,
+        OpacityLayer,
+        RenderParagraph,
+        RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -24,6 +30,7 @@ import 'package:sshbox/src/ui/title_bar.dart' show titleBar;
 import 'package:sshbox/src/ui/host_edit_page.dart';
 import 'package:sshbox/src/ui/settings_index.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
+import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/terminal_schemes.dart';
@@ -39,6 +46,7 @@ import 'package:sshbox/src/ui/v2/palette.dart';
 import 'package:sshbox/src/ui/termul/tui_fill.dart';
 import 'package:sshbox/src/ui/termul/tui_look.dart';
 import 'package:sshbox/src/ui/termul/tui_on_colour.dart';
+import 'package:sshbox/src/ui/termul/tui_slide_over.dart';
 import 'package:sshbox/src/ui/terminal_page.dart';
 import 'package:sshbox/src/ui/v2/machine_picker.dart';
 import 'package:sshbox/src/ui/v2/phone_chrome.dart';
@@ -382,6 +390,29 @@ List<int> _colourAt(WidgetTester tester, ByteData drawn, Offset at) {
   final width = tester.view.physicalSize.width.round();
   final byte = (device.dy.round() * width + device.dx.round()) * 4;
   return [for (var i = 0; i < 3; i++) drawn.getUint8(byte + i)];
+}
+
+/// The sidebar over the page, its card.
+final _floatingCard = find.descendant(
+  of: find.byType(TuiSlideOver),
+  matching: find.byType(TuiLookSurface),
+);
+
+double _floatingLeft(WidgetTester tester) =>
+    tester.getTopLeft(_floatingCard).dx;
+
+double _floatingOpacity(WidgetTester tester) => tester
+    .widget<TuiFade>(
+      find.ancestor(of: _floatingCard, matching: find.byType(TuiFade)),
+    )
+    .opacity;
+
+/// A mouse out on the page, to take to the left edge and back.
+Future<TestGesture> _mouse(WidgetTester tester) async {
+  final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+  await mouse.addPointer(location: const Offset(600, 400));
+  addTearDown(mouse.removePointer);
+  return mouse;
 }
 
 /// The colours the backdrop should have for the profile showing.
@@ -1294,6 +1325,246 @@ void main() {
     expect(prefs.getBool(V2Shell.collapsedKey), isTrue);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
+  testWidgets('the sidebar over the page slides in from the window\'s edge '
+      'as it fades in, the page where it was', (tester) async {
+    await _open(tester, prefs: {V2Shell.collapsedKey: true});
+    final tabs = tester.state(find.byType(TabsShell));
+    final page = tester.getRect(find.byType(TabsShell));
+    Layer? fade() => tester
+        .renderObject(
+          find.ancestor(of: _floatingCard, matching: find.byType(TuiFade)),
+        )
+        .debugLayer;
+    final mouse = await _mouse(tester);
+    await mouse.moveTo(const Offset(2, 400));
+    await tester.pump();
+    var left = _floatingLeft(tester);
+    var opacity = _floatingOpacity(tester);
+    // Behind the window's edge, and clear.
+    expect(left, lessThanOrEqualTo(-V2Shell.width));
+    expect(opacity, 0);
+    for (var ms = 15; ms <= 150; ms += 15) {
+      await tester.pump(const Duration(milliseconds: 15));
+      expect(_floatingLeft(tester), greaterThanOrEqualTo(left), reason: '$ms');
+      expect(
+        _floatingOpacity(tester),
+        greaterThanOrEqualTo(opacity),
+        reason: '$ms',
+      );
+      left = _floatingLeft(tester);
+      opacity = _floatingOpacity(tester);
+      if (ms == 75) {
+        expect(left, inExclusiveRange(-V2Shell.width, 6));
+        expect(opacity, inExclusiveRange(0, 1));
+        // Faded in a layer only on the way.
+        expect(fade(), isA<OpacityLayer>());
+      }
+      expect(tester.getRect(find.byType(TabsShell)), page);
+    }
+    expect(left, 6);
+    expect(opacity, 1);
+    // There, it is drawn with no layer of its own, and nothing more is drawn.
+    await _settle(tester);
+    expect(fade(), isNull);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    expect(tester.state(find.byType(TabsShell)), same(tabs));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a sidebar leaving fades out on its way, takes no clicks, and '
+      'is gone', (tester) async {
+    var clicks = 0;
+    await _open(
+      tester,
+      prefs: {V2Shell.collapsedKey: true},
+      child: Listener(
+        behavior: HitTestBehavior.opaque,
+        onPointerDown: (_) => clicks++,
+        child: const SizedBox.expand(),
+      ),
+    );
+    final mouse = await _mouse(tester);
+    await mouse.moveTo(const Offset(2, 400));
+    await _settle(tester);
+    await tester.tapAt(const Offset(100, 400));
+    expect(clicks, 0);
+
+    await mouse.moveTo(const Offset(600, 400));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(_floatingLeft(tester), inExclusiveRange(-V2Shell.width, 6));
+    expect(_floatingOpacity(tester), inExclusiveRange(0, 1));
+    await tester.tapAt(const Offset(100, 400));
+    expect(clicks, 1);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(find.byType(PlaceField), findsNothing);
+    await _settle(tester);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a sidebar turned round half-way goes on from where it is', (
+    tester,
+  ) async {
+    await _open(tester, prefs: {V2Shell.collapsedKey: true});
+    final tabs = tester.state(find.byType(TabsShell));
+    final page = tester.getRect(find.byType(TabsShell));
+    final mouse = await _mouse(tester);
+    await mouse.moveTo(const Offset(2, 400));
+    await _settle(tester);
+    await mouse.moveTo(const Offset(600, 400));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    final left = _floatingLeft(tester);
+    final opacity = _floatingOpacity(tester);
+    expect(left, inExclusiveRange(-V2Shell.width, 0));
+
+    await mouse.moveTo(const Offset(2, 400));
+    await tester.pump();
+    expect(_floatingLeft(tester), left);
+    expect(_floatingOpacity(tester), opacity);
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(_floatingLeft(tester), greaterThan(left));
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(_floatingLeft(tester), 6);
+    expect(tester.getRect(find.byType(TabsShell)), page);
+    expect(tester.state(find.byType(TabsShell)), same(tabs));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('with animations off the sidebar over the page is there, and '
+      'gone, in one frame', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await _open(tester, prefs: {V2Shell.collapsedKey: true});
+    final mouse = await _mouse(tester);
+    await mouse.moveTo(const Offset(2, 400));
+    await tester.pump();
+    expect(_floatingLeft(tester), 6);
+    expect(_floatingOpacity(tester), 1);
+    await mouse.moveTo(const Offset(600, 400));
+    await tester.pump();
+    expect(find.byType(PlaceField), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a window made narrow drops the sidebar over the page at once', (
+    tester,
+  ) async {
+    tabLayout.value = TabLayout.vertical;
+    addTearDown(() => tabLayout.value = TabLayout.horizontal);
+    await _open(tester, prefs: {V2Shell.collapsedKey: true});
+    final mouse = await _mouse(tester);
+    await mouse.moveTo(const Offset(2, 400));
+    await _settle(tester);
+    expect(find.byType(PlaceField), findsOneWidget);
+    tester.view.physicalSize = const Size(600, 800);
+    await tester.pump();
+    expect(find.byType(PlaceField), findsNothing);
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('docking the sidebar while it floats never shows two', (
+    tester,
+  ) async {
+    final rig = await _open(tester, prefs: {V2Shell.collapsedKey: true});
+    final mouse = await _mouse(tester);
+    await mouse.moveTo(const Offset(2, 400));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    rig.controller.toggleSidebar();
+    await tester.pump();
+    expect(find.byType(PlaceField), findsOneWidget);
+    expect(find.byType(TuiSlideOver), findsNothing);
+    expect(tester.getTopLeft(find.byType(TabsShell)).dx, V2Shell.width);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('the picker opened with the sidebar hidden stands under the '
+      'field where the sidebar comes to rest', (tester) async {
+    final rig = await _open(tester, prefs: {V2Shell.collapsedKey: true});
+    expect(rig.controller.openPicker(), isTrue);
+    await _settle(tester);
+    final field = tester.getRect(find.byType(PlaceField));
+    expect(
+      tester.getTopLeft(find.byKey(machinePickerKey)),
+      Offset(field.left, field.bottom + 6),
+    );
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets(
+    'a tablet\'s drawer slides the same way, its scrim fading along',
+    (tester) async {
+      await _open(tester, prefs: {V2Shell.dockedKey: false}, atHome: true);
+      await tester.tap(_named('Show sidebar'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 75));
+      double scrim() => tester
+          .widget<TuiFade>(
+            find.ancestor(
+              of: find.bySemanticsLabel('Close the sidebar'),
+              matching: find.byType(TuiFade),
+            ),
+          )
+          .opacity;
+      expect(_floatingLeft(tester), inExclusiveRange(-V2Shell.width, 0));
+      expect(scrim(), _floatingOpacity(tester));
+      expect(scrim(), inExclusiveRange(0, 1));
+      await _settle(tester);
+      expect(_floatingLeft(tester), 0);
+      expect(scrim(), 1);
+    },
+  );
+
+  testWidgets('half-way through its slide the sidebar shows the piece of the '
+      'window\'s look under it', (tester) async {
+    // Under the rows and over the foot, where nothing is written.
+    final bare = [
+      for (final x in [20.0, 60.0, 100.0])
+        for (final y in [480.0, 540.0, 600.0]) Offset(x, y),
+    ];
+    await _open(tester, theme: _spaces(Brightness.dark), atHome: true);
+    await profileStore.setLook(
+      defaultProfileId,
+      ProfileLook(strength: 1, grain: 0).add().add(),
+      save: false,
+    );
+    await _settle(tester);
+    final window = await _drawn(tester);
+    final beside = [for (final at in bare) _colourAt(tester, window, at)];
+    await _tap(tester, _named('Hide sidebar'));
+    final mouse = await _mouse(tester);
+    await mouse.moveTo(const Offset(2, 400));
+    await tester.pump();
+    // Half the way in, at this time of an ease-out cubic.
+    await tester.pump(const Duration(milliseconds: 31));
+    final left = _floatingLeft(tester);
+    expect(left, closeTo(6 - (V2Shell.width + 6) / 2, 8));
+
+    // The card's own picture, without its fade.
+    final boundary = tester.renderObject<RenderRepaintBoundary>(
+      find
+          .descendant(of: _floatingCard, matching: find.byType(RepaintBoundary))
+          .first,
+    );
+    final card = (await tester.runAsync(() async {
+      final image = await boundary.toImage();
+      final bytes = (await image.toByteData())!;
+      final size = (image.width, bytes);
+      image.dispose();
+      return size;
+    }))!;
+    final at = tester.getTopLeft(_floatingCard);
+    for (final (i, place) in bare.indexed) {
+      final local = place - at;
+      final byte = (local.dy.round() * card.$1 + local.dx.round()) * 4;
+      for (var channel = 0; channel < 3; channel++) {
+        expect(
+          card.$2.getUint8(byte + channel),
+          closeTo(beside[i][channel], 2),
+          reason: 'at $place',
+        );
+      }
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   testWidgets('a Mac\'s window buttons go with the sidebar and come with it', (
     tester,
   ) async {
@@ -1321,9 +1592,15 @@ void main() {
     await mouse.addPointer(location: const Offset(600, 400));
     addTearDown(mouse.removePointer);
     await mouse.moveTo(const Offset(2, 400));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 140));
+    expect(asked, [false], reason: 'still on its way in');
     await _settle(tester);
     expect(asked, [false, true]);
     await mouse.moveTo(const Offset(600, 400));
+    await tester.pump();
+    expect(find.byType(PlaceField), findsOneWidget, reason: 'still leaving');
+    expect(asked, [false, true, false]);
     await _settle(tester);
     expect(asked, [false, true, false]);
     // A page pushed over the shell has no sidebar to carry them: they show.
