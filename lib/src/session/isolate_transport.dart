@@ -9,6 +9,7 @@ import '../data/secret_store.dart';
 import '../files/file_browser.dart';
 import '../files/folder_archive.dart';
 import '../models/host_profile.dart';
+import '../perf/perf.dart';
 import '../sync/moved_gate.dart';
 import 'auth_prompt.dart';
 import 'dartssh2_transport.dart';
@@ -79,6 +80,12 @@ class IsolateTransport implements SessionTransport {
   /// tab shell like [onNotice]. Left unset, the questions are not answered
   /// and the sign-in ends as cancelled.
   static AuthPromptHandler? onPrompt;
+
+  /// SSH connections that are up, for the dev build's overlay; a release
+  /// keeps no list and says none.
+  static int get liveConnections => _ProxySession.up
+      .where((s) => s._status.value == SessionStatus.connected)
+      .length;
 
   @override
   Future<TerminalSession> connect({
@@ -680,6 +687,8 @@ class _ProxySession
   final void Function(String banner)? _onAuthBanner;
   final void Function(SendPort toProxy) _entryPoint;
 
+  static final up = <_ProxySession>{};
+
   late final IsolateWire _wire = IsolateWire(_serve);
   Isolate? _isolate;
   ReceivePort? _obituary;
@@ -718,6 +727,7 @@ class _ProxySession
     _secrets = secrets;
     _beforeShell = beforeShell;
     _wire.listen();
+    if (perfBuild) up.add(this);
 
     final obituary = _obituary = ReceivePort();
     // An isolate that has gone — killed, or out of memory — is a connection
@@ -963,6 +973,7 @@ class _ProxySession
   }
 
   Future<void> _stop() async {
+    if (perfBuild) up.remove(this);
     await _events?.cancel();
     _events = null;
     _wire.die(const SshSessionException('The session was closed.'));

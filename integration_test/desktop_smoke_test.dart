@@ -92,6 +92,9 @@ import 'package:sshbox/src/ui/key_bar.dart'
 import 'package:sshbox/src/ui/terminal_page.dart' show TerminalPage;
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/net/wol.dart' show normaliseMac;
+import 'package:sshbox/src/perf/perf.dart';
+import 'package:sshbox/src/perf/process_usage.dart';
+import 'package:sshbox/src/ui/perf_overlay.dart' show PerfPanel;
 import 'package:sshbox/src/ui/chat_ask_card.dart';
 import 'package:sshbox/src/ui/chat_page.dart'
     show ChatPage, ContextGauge, FolderPicker;
@@ -26282,6 +26285,46 @@ sequenceDiagram
       );
     },
   );
+
+  // Issue #1306: the dev build's performance overlay costs nothing at rest. The
+  // numbers printed, frames and processor time with it shown and hidden, are
+  // the issue's proof; a debug build's, so higher than a preview's.
+  _test('perf overlay: at rest it adds no frame of its own', (tester) async {
+    perfForTest = true;
+    addTearDown(() => perfForTest = false);
+    final binding = tester.binding as LiveTestWidgetsFlutterBinding;
+    final policy = binding.framePolicy;
+    await _launch(tester);
+    // As a real app: a frame the app asks for is drawn with no pump.
+    binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
+    addTearDown(() => binding.framePolicy = policy);
+    addTearDown(() => perfOverlay.choose(true));
+    expect(find.byType(PerfPanel), findsOneWidget);
+
+    Future<({int frames, double cpu})> rest() async {
+      // Long enough for the overlay's five seconds to empty.
+      await Future<void>.delayed(const Duration(seconds: 8));
+      var frames = 0;
+      void count(List<ui.FrameTiming> timings) => frames += timings.length;
+      SchedulerBinding.instance.addTimingsCallback(count);
+      final from = readProcessUsage(heap: false).cpu ?? Duration.zero;
+      await Future<void>.delayed(const Duration(seconds: 10));
+      final used = (readProcessUsage(heap: false).cpu ?? Duration.zero) - from;
+      SchedulerBinding.instance.removeTimingsCallback(count);
+      return (frames: frames, cpu: used.inMicroseconds / 100000);
+    }
+
+    final on = await rest();
+    await perfOverlay.choose(false);
+    final off = await rest();
+    debugPrint(
+      'perf overlay at rest, 10 s: shown ${on.frames} frames, '
+      '${on.cpu.toStringAsFixed(2)}% cpu; hidden ${off.frames} frames, '
+      '${off.cpu.toStringAsFixed(2)}% cpu',
+    );
+    // Memory that moved 10 MB draws it once: a loop would be one a second.
+    expect(on.frames, lessThanOrEqualTo(off.frames + 3));
+  }, skip: Platform.isMacOS ? null : 'the footprint is macOS\'s');
 }
 
 /// One file in the editor, opened from a Local shell's drawer, with the

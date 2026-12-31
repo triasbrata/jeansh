@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../app_name.dart';
 import '../dictation.dart';
+import '../perf/perf.dart';
 import '../platform.dart';
 import 'termul/termul_theme.dart';
 
@@ -177,6 +178,13 @@ final List<SettingsSection> settingsSections = [
     summary: 'Check for a newer build.',
     icon: Icons.file_download_outlined,
     available: _desktop,
+  ),
+  SettingsSection(
+    id: 'developer',
+    title: 'Developer',
+    summary: 'The performance overlay of this dev build.',
+    icon: Icons.speed_outlined,
+    available: () => perfBuild,
   ),
   const SettingsSection(
     id: 'about',
@@ -594,6 +602,14 @@ final List<SettingEntry> settingsIndex = [
     help: 'look for a newer build and install it',
     keywords: ['upgrade', 'version', 'release', 'download', 'restart'],
     available: _desktop,
+  ),
+  SettingEntry(
+    'developer.perf_overlay',
+    'Performance overlay',
+    'developer',
+    help: 'frames, memory and processor use in a corner',
+    keywords: ['perf', 'fps', 'cpu', 'memory', 'frames', 'slow'],
+    available: () => perfBuild,
   ),
   const SettingEntry(
     'about.termul',
