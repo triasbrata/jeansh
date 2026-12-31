@@ -26286,44 +26286,74 @@ sequenceDiagram
     },
   );
 
-  // Issue #1306: the dev build's performance overlay costs nothing at rest. The
-  // numbers printed, frames and processor time with it shown and hidden, are
-  // the issue's proof; a debug build's, so higher than a preview's.
+  // Issue #1306: the dev build's performance overlay costs nothing at rest.
+  // Frames asked for are counted, not frames drawn (#1324): this binding draws
+  // at every screen refresh by itself. The numbers printed are a debug build's,
+  // so higher than a preview's.
   _test('perf overlay: at rest it adds no frame of its own', (tester) async {
     perfForTest = true;
     addTearDown(() => perfForTest = false);
     final binding = tester.binding as LiveTestWidgetsFlutterBinding;
     final policy = binding.framePolicy;
     await _launch(tester);
-    // As a real app: a frame the app asks for is drawn with no pump.
-    binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.fullyLive;
+    // A tab left by an earlier test would blink its cursor.
+    await _closeTabs(tester);
+    // Only a pumped frame is drawn: one is pumped below for each the app asks
+    // for, as a real app draws it.
+    binding.framePolicy = LiveTestWidgetsFlutterBindingFramePolicy.onlyPumps;
     addTearDown(() => binding.framePolicy = policy);
     addTearDown(() => perfOverlay.choose(true));
-    expect(find.byType(PerfPanel), findsOneWidget);
+    expect(binding.framesEnabled, isTrue, reason: 'nothing could ask');
+    final monitor = tester.widget<PerfPanel>(find.byType(PerfPanel)).monitor;
 
-    Future<({int frames, double cpu})> rest() async {
-      // Long enough for the overlay's five seconds to empty.
-      await Future<void>.delayed(const Duration(seconds: 8));
-      var frames = 0;
-      void count(List<ui.FrameTiming> timings) => frames += timings.length;
-      SchedulerBinding.instance.addTimingsCallback(count);
-      final from = readProcessUsage(heap: false).cpu ?? Duration.zero;
-      await Future<void>.delayed(const Duration(seconds: 10));
-      final used = (readProcessUsage(heap: false).cpu ?? Duration.zero) - from;
-      SchedulerBinding.instance.removeTimingsCallback(count);
-      return (frames: frames, cpu: used.inMicroseconds / 100000);
+    /// The frames asked for in 10 s, and the times in them that memory moved
+    /// the 10 MB that has the overlay drawn again.
+    Future<({int asked, int moves, double cpu})> rest() async {
+      var asked = 0;
+      var moves = 0;
+      var shown = monitor.value;
+      Duration? from;
+      final watch = Stopwatch()..start();
+      while (watch.elapsed < const Duration(seconds: 18)) {
+        // The first 8 s are for the overlay's five seconds to empty.
+        final counts = watch.elapsed >= const Duration(seconds: 8);
+        if (counts) from ??= readProcessUsage(heap: false).cpu;
+        final now = monitor.value;
+        final asks = SchedulerBinding.instance.hasScheduledFrame;
+        if (counts && now != null && shown != null && now != shown) {
+          const step = 10 * 1024 * 1024;
+          if ((now.footprint - shown.footprint).abs() >= step ||
+              now.peak - shown.peak >= step) {
+            moves++;
+          }
+        }
+        shown = now;
+        if (asks) {
+          if (counts) asked++;
+          await tester.pump();
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      final to = readProcessUsage(heap: false).cpu ?? Duration.zero;
+      final used = to - (from ?? to);
+      return (asked: asked, moves: moves, cpu: used.inMicroseconds / 100000);
     }
 
     final on = await rest();
     await perfOverlay.choose(false);
+    expect(
+      SchedulerBinding.instance.hasScheduledFrame,
+      isTrue,
+      reason: 'hiding it asks for a frame: the count would see one',
+    );
     final off = await rest();
     debugPrint(
-      'perf overlay at rest, 10 s: shown ${on.frames} frames, '
-      '${on.cpu.toStringAsFixed(2)}% cpu; hidden ${off.frames} frames, '
-      '${off.cpu.toStringAsFixed(2)}% cpu',
+      'perf overlay at rest, 10 s: shown ${on.asked} frames asked for '
+      '(memory moved ${on.moves} times), ${on.cpu.toStringAsFixed(2)}% cpu; '
+      'hidden ${off.asked}, ${off.cpu.toStringAsFixed(2)}% cpu',
     );
-    // Memory that moved 10 MB draws it once: a loop would be one a second.
-    expect(on.frames, lessThanOrEqualTo(off.frames + 3));
+    expect(off.asked, 0, reason: 'asked for with the overlay hidden');
+    expect(on.asked, lessThanOrEqualTo(on.moves), reason: 'asked for, shown');
   }, skip: Platform.isMacOS ? null : 'the footprint is macOS\'s');
 }
 

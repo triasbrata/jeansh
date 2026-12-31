@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../models/project_colour.dart';
 import 'agent_cli.dart';
+import 'agent_idle.dart';
 import 'agent_import.dart';
 import 'workspace.dart';
 
@@ -115,6 +116,8 @@ class AgentWorkspaces extends ChangeNotifier {
     _selectedProject,
     _selectedTab,
     _docs(_workspaces, _prefs),
+    // The one word of a row that the clock alone changes.
+    [for (final a in _infos.values) agentLimitNote(a)],
   ]);
 
   void _changed() {

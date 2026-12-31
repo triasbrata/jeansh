@@ -12,6 +12,9 @@ import (
 
 const limitLine = limitDue + relayNote
 
+// askedLine is what "now" gives: the app says it was not by itself.
+const askedLine = limitAsked + relayNote
+
 // limitClock is a relay with no claude and a clock of the test's own.
 type limitClock struct {
 	*server
@@ -321,8 +324,16 @@ func TestLimitDelayIsRandom(t *testing.T) {
 }
 
 func TestLimitLineIsTheRelaysOwn(t *testing.T) {
-	if !relaySaid(limitLine) {
-		t.Error("the prompt history would take it for the user's")
+	for _, line := range []string{limitLine, askedLine} {
+		if !relaySaid(line) {
+			t.Errorf("the prompt history would take it for the user's: %q", line)
+		}
+	}
+	// Without the note they are a person's own words.
+	for _, line := range []string{limitDue, limitAsked} {
+		if relaySaid(line) {
+			t.Errorf("typed by the user, taken for the relay's: %q", line)
+		}
 	}
 }
 
@@ -677,6 +688,8 @@ func TestLimitSurvivesAStoppedRelay(t *testing.T) {
 	a.user("LIMIT 4")
 	a.mustWait("waiting", limitIs("waiting", ""))
 	termDaemon(r.agentDir("w", "t"), r.meta().Pid)
+	// The log does not end on a wait.
+	a.mustWait("said on the way out", limitIs("none", ""))
 	waitFor(t, "the relay to go", 20*time.Second, func() bool { return !agentRunning(r.agentDir("w", "t")) })
 	r.start("w", "t", "--resume", sid)
 	b := r.attach("B")
@@ -731,7 +744,7 @@ func TestLimitTwoDevices(t *testing.T) {
 	a.limit("on")
 	b.nth(2, "on again", limitIs("waiting", ""))
 	a.limit("now")
-	b.mustWait("sent", resultText("echo: "+limitLine))
+	b.mustWait("sent", resultText("echo: "+askedLine))
 	a.limit("now")
 	a.mustWait("nothing to send", relayIs("rejected"))
 }
@@ -743,7 +756,7 @@ func TestLimitNoResetTime(t *testing.T) {
 	a.user("LIMIT none")
 	a.mustWait("held", limitIs("held", "no_reset"))
 	a.limit("now")
-	a.mustWait("continued by hand", resultText("echo: "+limitLine))
+	a.mustWait("continued by hand", resultText("echo: "+askedLine))
 	// A guessed reset would have sent its own, and left nothing for "now".
 	if got := a.told(); len(got) != 1 || a.count(relayIs("rejected")) != 0 {
 		t.Errorf("told %q", got)
@@ -797,7 +810,7 @@ func TestLimitSlowWake(t *testing.T) {
 		}
 	}
 	asleep(1)
-	a.nth(1, "gone on", resultText("echo: "+limitLine))
+	a.nth(1, "gone on", resultText("echo: "+askedLine))
 	asleep(2)
 	a.send(map[string]any{"type": "control_request", "request_id": "s1", "request": map[string]any{"subtype": "interrupt"}})
 	a.mustWait("stopped", limitIs("none", "stopped"))

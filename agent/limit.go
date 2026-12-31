@@ -31,6 +31,9 @@ const (
 	// limitDue is the line claude is given, with relayNote; the app tells the
 	// message by it (relayRows).
 	limitDue = "[jeansh] the usage limit has reset. Go on where you stopped."
+	// limitAsked is the line a device's "now" gives: nothing says the limit has
+	// reset, and the app says it was not by itself.
+	limitAsked = "[jeansh] continue after the usage limit. Go on where you stopped."
 	// limitTries is how often in a row it goes on with no turn finished.
 	limitTries = 3
 	// limitFar: a reset further off than this, or longer past than this, is
@@ -336,13 +339,13 @@ func (s *server) limitWakeLocked() {
 // limitGoLocked gives a running claude the line. It changes no mode, model or
 // account: only a message goes.
 func (s *server) limitGoLocked(auto bool) []byte {
-	tries := 0
+	tries, line := 0, limitAsked
 	if auto {
-		tries = s.limit.Tries + 1
+		tries, line = s.limit.Tries+1, limitDue
 	}
 	s.limit = heldLimit{Session: s.meta.SessionID, Tries: tries}
 	s.limitSyncedLocked("continued")
-	return s.injectLocked(limitDue + relayNote)
+	return s.injectLocked(line + relayNote)
 }
 
 // limitUserLocked: the user's message goes first. A line that is due, or that

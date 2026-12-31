@@ -681,6 +681,7 @@ class HomeMode extends StatelessWidget {
     final mine = _view(host, ws, tab);
     final held = mine == null ? null : list?.row(agentTabId(mine));
     final status = store.statusOf(tab);
+    final said = store.statusWords(tab);
     final window = onAgentWindow;
     final colour = switch (status) {
       HomeAgentStatus.working || HomeAgentStatus.running => p.green,
@@ -775,7 +776,7 @@ class HomeMode extends StatelessWidget {
         trailing: held == null ? null : list!.reconnect(held),
         close: close,
         subtitle: SidebarStatus(
-          every ? '${status.label} · ${project.name}' : status.label,
+          every ? '$said · ${project.name}' : said,
           dot: colour,
         ),
         touch: phone,

@@ -1599,6 +1599,285 @@ void main() {
       expect(notices(chat), isEmpty);
     });
   });
+
+  group("the plan's usage limit (#1276)", () {
+    const due =
+        '[jeansh] the usage limit has reset. Go on where you stopped.'
+        '$relayNote';
+    String stamp(Duration from) =>
+        DateTime.now().add(from).toUtc().toIso8601String();
+    int ms(Duration from) => DateTime.now().add(from).millisecondsSinceEpoch;
+    Map<String, Object> user(String text) => {
+      'type': 'user',
+      'message': {'role': 'user', 'content': text},
+    };
+
+    Future<(AgentChat, _Attach)> open({bool knows = true}) async {
+      final (chat, attach, _) = await _open();
+      attach.relay('attached', {'protocol': 1, if (knows) 'limit': true});
+      attach.relay('live');
+      await attach.flush();
+      return (chat, attach);
+    }
+
+    List<String> notes(AgentChat chat) => [
+      for (final n in chat.entries.whereType<ChatNotice>()) n.text,
+    ];
+    List<String> said(AgentChat chat) => [
+      for (final e in chat.entries.whereType<ChatSaid>())
+        if (e.mine) e.text,
+    ];
+    const instead = 'Your message was sent instead of continuing by itself';
+
+    test(
+      'what is cut off follows the relay, and a choice goes to it',
+      () async {
+        final (chat, attach) = await open();
+        final at = ms(const Duration(hours: 2));
+        attach.relay('limit', {
+          'state': 'waiting',
+          'at': at,
+          'reset': at - 30000,
+          'window': 'five_hour',
+        });
+        await attach.flush();
+        expect(chat.limit!.waiting, isTrue);
+        expect(chat.limit!.at!.millisecondsSinceEpoch, at);
+        expect(chat.limit!.window, 'five_hour');
+        expect(chat.chooseLimit('off'), isTrue);
+        expect(attach.written.last, {'type': 'jeansh_limit', 'action': 'off'});
+
+        attach.relay('limit', {'state': 'held', 'why': 'off', 'reset': at});
+        await attach.flush();
+        expect(chat.limit!.waiting, isFalse);
+        expect(chat.limit!.why, 'off');
+
+        attach.relay('limit', {'state': 'none', 'why': 'continued'});
+        await attach.flush();
+        expect(chat.limit, isNull);
+
+        // A new attach starts from what it is told.
+        attach.relay('limit', {'state': 'waiting', 'at': at});
+        attach.relay('attached', {'protocol': 1, 'limit': true});
+        await attach.flush();
+        expect(chat.limit, isNull);
+        chat.dispose();
+      },
+    );
+
+    test(
+      'a relay from before it is promised nothing and sent nothing',
+      () async {
+        final (chat, attach) = await open(knows: false);
+        attach.relay('limit', {'state': 'waiting', 'at': ms(Duration.zero)});
+        await attach.flush();
+        expect(chat.limit, isNull);
+        final before = attach.written.length;
+        expect(chat.chooseLimit('now'), isFalse);
+        expect(attach.written.length, before);
+        chat.dispose();
+      },
+    );
+
+    test('the automatic message is a quiet line, live', () async {
+      final (chat, attach) = await open();
+      attach.logged('user', {'by': 'jeansh', 'message': user(due)});
+      await attach.flush();
+      expect(notes(chat), ['Limit reset, continued automatically']);
+      expect(said(chat), isEmpty, reason: 'not typed by anyone');
+      chat.dispose();
+    });
+
+    test('and from the transcript', () async {
+      final attach = _Attach();
+      final chat = AgentChat(
+        open: (_) async => attach.channel,
+        ws: 'w',
+        tab: 't',
+        device: 'd',
+        sessionId: 's',
+        history: (_) async => [
+          jsonEncode({...user('typed by me'), 'uuid': 'u1'}),
+          jsonEncode({...user(due), 'uuid': 'u2'}),
+        ],
+      );
+      await chat.connect();
+      attach.relay('attached');
+      attach.relay('gap', {'requested': 1, 'first_seq': 500});
+      attach.relay('live', {'upto': 600});
+      await attach.flush();
+      await attach.flush();
+      expect(said(chat), ['typed by me']);
+      expect(notes(chat).first, 'Limit reset, continued automatically');
+      chat.dispose();
+    });
+
+    test('a message that took the place of the due line is said once, and '
+        'the line comes back for a new limit', () async {
+      final (chat, attach) = await open();
+      final past = ms(const Duration(seconds: -5));
+      attach.logged('limit', {'state': 'waiting', 'at': past});
+      attach.logged('limit', {
+        'state': 'none',
+        'why': 'answered',
+        'ts': stamp(Duration.zero),
+      });
+      attach.logged('user', {'by': 'phone', 'message': user('/cost')});
+      attach.logged('user', {'by': 'phone', 'message': user('and this')});
+      await attach.flush();
+      expect(chat.limit, isNull);
+      expect(said(chat), ['/cost', 'and this']);
+      expect(notes(chat), [instead]);
+
+      attach.relay('limit', {
+        'state': 'waiting',
+        'at': ms(const Duration(hours: 1)),
+      });
+      await attach.flush();
+      expect(chat.limit!.waiting, isTrue);
+      chat.dispose();
+    });
+
+    test('no note for an answer before the line was due, nor for a turn that '
+        "was nobody's message", () async {
+      final (chat, attach) = await open();
+      // Read long after: the relay's own time says it was not due yet.
+      attach.relay('limit', {
+        'state': 'waiting',
+        'at': ms(const Duration(minutes: -10)),
+      });
+      attach.relay('limit', {
+        'state': 'none',
+        'why': 'answered',
+        'ts': stamp(const Duration(minutes: -20)),
+      });
+      attach.logged('user', {'by': 'mac', 'message': user('early')});
+      // Due, but claude's own turn answered: something else comes next.
+      attach.relay('limit', {
+        'state': 'waiting',
+        'at': ms(const Duration(seconds: -5)),
+      });
+      // As the relay logs it: the limit's word, then claude's `result`.
+      attach.logged('limit', {'state': 'none', 'why': 'answered'});
+      attach.ev({'type': 'result', 'subtype': 'success', 'result': 'ok'});
+      attach.logged('user', {'by': 'mac', 'message': user('later')});
+      await attach.flush();
+      expect(said(chat), ['early', 'later']);
+      expect(notes(chat), isEmpty);
+      chat.dispose();
+    });
+
+    test('a wait the log ends on is gone once live, unless the relay says it '
+        'again', () async {
+      // Stopped and started again: limit.json went with the stop.
+      final (chat, attach, _) = await _open();
+      final wait = {'state': 'waiting', 'at': ms(const Duration(hours: 1))};
+      attach.relay('attached', {'protocol': 1, 'limit': true});
+      attach.logged('limit', wait);
+      attach.relay('live');
+      await attach.flush();
+      expect(chat.limit, isNull);
+      attach.relay('limit', wait);
+      await attach.flush();
+      expect(chat.limit, isNotNull);
+      chat.dispose();
+    });
+
+    test('nothing is promised while claude is gone', () async {
+      final (chat, attach) = await open();
+      final wait = {'state': 'waiting', 'at': ms(const Duration(hours: 1))};
+      for (final (gone, more) in [
+        ('exited', {'code': 1}),
+        ('wake_failed', {'error': 'no claude'}),
+      ]) {
+        attach.logged('started', {'resumed': true});
+        attach.relay('limit', wait);
+        await attach.flush();
+        expect(chat.limit, isNotNull, reason: gone);
+        attach.logged(gone, more);
+        await attach.flush();
+        expect(chat.limit, isNull, reason: gone);
+        // A device that attaches now is still told of the wait, after `live`.
+        attach.relay('attached', {'protocol': 1, 'limit': true});
+        attach.relay('live');
+        attach.relay('limit', wait);
+        await attach.flush();
+        expect(chat.limit, isNull, reason: gone);
+      }
+      attach.logged('started', {'resumed': true});
+      await attach.flush();
+      expect(chat.limit, isNotNull);
+      chat.dispose();
+    });
+
+    test(
+      'a second Continue is not sent while the first is on its way',
+      () async {
+        final (chat, attach) = await open();
+        int sent() => [
+          for (final l in attach.written)
+            if (l['action'] == 'now') l,
+        ].length;
+        expect(chat.chooseLimit('now'), isTrue);
+        expect(chat.chooseLimit('now'), isTrue);
+        expect(sent(), 1);
+        // Once the relay has answered, either way, it can be asked again.
+        attach.relay('limit', {'state': 'held', 'why': 'tries'});
+        await attach.flush();
+        chat.chooseLimit('now');
+        expect(sent(), 2);
+        attach.relay('rejected', {
+          'reason': 'there is nothing to continue now',
+        });
+        await attach.flush();
+        chat.chooseLimit('now');
+        expect(sent(), 3);
+        chat.dispose();
+      },
+    );
+
+    test('Continue pressed by hand is not said to be by itself', () async {
+      final (chat, attach) = await open();
+      const asked =
+          '[jeansh] continue after the usage limit. Go on where you stopped.'
+          '$relayNote';
+      attach.logged('user', {'by': 'jeansh', 'message': user(asked)});
+      await attach.flush();
+      expect(notes(chat), ['Continued after the limit']);
+      expect(said(chat), isEmpty);
+      chat.dispose();
+    });
+
+    test('a Stop that held the line back is not said to have failed', () async {
+      final (chat, attach) = await open();
+      attach.logged('user', {'by': 'mac', 'message': user('go')});
+      await attach.flush();
+      expect(chat.interrupt(), isTrue);
+      final id = attach.written.last['request_id'];
+      attach.relay('limit', {
+        'state': 'waiting',
+        'at': ms(const Duration(seconds: -1)),
+      });
+      attach.relay('limit', {'state': 'none', 'why': 'stopped'});
+      attach.relay('interrupt_failed', {
+        'request_id': id,
+        'reason': 'Claude is still waking up: stop it once it is running.',
+      });
+      await attach.flush();
+      expect(chat.stopping, isFalse);
+      expect(notes(chat), isEmpty);
+
+      // Any other failed Stop is still said.
+      expect(chat.interrupt(), isTrue);
+      attach.relay('interrupt_failed', {
+        'request_id': attach.written.last['request_id'],
+        'reason': 'Claude would not stop: no.',
+      });
+      await attach.flush();
+      expect(notes(chat), ['Claude would not stop: no.']);
+      chat.dispose();
+    });
+  });
 }
 
 // A 1×1 PNG.

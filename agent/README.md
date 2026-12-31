@@ -532,8 +532,10 @@ with a wakeup pending go to sleep.
 relay keeps it (`limit.json`, apart from a held wakeup) and, once the limit has reset and
 a random part of a minute has passed (`JEANSH_AGENT_LIMIT_DELAY`), sends claude `[jeansh]
 the usage limit has reset. Go on where you stopped.` with the same suffix as above, logged
-with `by` `jeansh`. A sleeping agent is woken first and given the line once it runs. Not a
-prompt, not a search hit. It never goes into a running turn or past an unanswered question,
+with `by` `jeansh`. A device's `now` sends `[jeansh] continue after the usage limit. Go on
+where you stopped.` instead, which the app does not call "by itself". A sleeping agent is
+woken first and given the line once it runs. Not a prompt, not a search hit (without the
+suffix either line is the user's own). It never goes into a running turn or past an unanswered question,
 and changes no permission mode, model or account. It is not sent after a turn that finished
 well or for a sub-agent's own refusal; a reset more than 24 hours away, or none given, waits
 for the user; after three tries in a row with no finished turn it stops.
@@ -561,7 +563,8 @@ is a file that cannot be read or parsed.
   reset while off, or over 24 hours ago); and
   `{"relay":"limit","state":"none","why":"continued"|"answered"|"stopped"|"session"}` when
   nothing is cut off any more (`answered`: also the user's own message getting there first).
-  Logged on change, and a banner on attach.
+  Logged on change, and a banner on attach. A relay that stops with a wait open logs a
+  `none` with no `why`; one that takes the wait up says it again.
 - `attached` says `"limit":true`; a helper or relay without it promises nothing. `list`
   gives `limit` (`waiting`, or the `why` of `held`) and `limit_at`.
 

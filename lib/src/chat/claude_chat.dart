@@ -330,18 +330,25 @@ const relayNote =
     ' (an automatic event from jeansh-agent, not a message or an answer from '
     'the user)';
 
+/// The note is optional, for an older helper's lines, but for the usage
+/// limit's two: only helpers that write it send them, so the same words
+/// without it are the user's.
 final _relayLine = RegExp(
-  r'^\[jeansh\] (?:job [\w-]+ (?:(finished|was stopped by the user), '
+  r'^\[jeansh\] (?:(?:job [\w-]+ (?:(finished|was stopped by the user), '
   r'exit (-?\d+)|ended without a result), log (.+?)|'
   r'(the wakeup you scheduled is due\.))'
-  '(?:${RegExp.escape(relayNote)})?\$',
+  '(?:${RegExp.escape(relayNote)})?|'
+  r'(?:(the usage limit has reset)|(continue after the usage limit))'
+  r'\. Go on where you stopped\.'
+  '${RegExp.escape(relayNote)})\$',
 );
 
 /// The line a held wakeup's own prompt is sent under.
 const _wakeupLine = '[jeansh] the wakeup you scheduled is due.$relayNote';
 
 /// The rows for a message of jeansh-agent's own: nothing but its lines, one
-/// row each, saying how a background command ended or that a wakeup came due;
+/// row each, saying how a background command ended, that a wakeup came due or
+/// that it went on after the plan's usage limit;
 /// or a wakeup's line with its prompt under it. Null for any other message,
 /// one that only mentions `[jeansh]` too.
 List<ChatNotice>? relayRows(String text) {
@@ -355,6 +362,14 @@ List<ChatNotice>? relayRows(String text) {
     if (m == null) return null;
     if (m[4] != null) {
       rows.add(ChatNotice('Scheduled wakeup'));
+      continue;
+    }
+    if (m[5] != null) {
+      rows.add(ChatNotice('Limit reset, continued automatically'));
+      continue;
+    }
+    if (m[6] != null) {
+      rows.add(ChatNotice('Continued after the limit'));
       continue;
     }
     final how = switch (m[1]) {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -51,6 +52,12 @@ class _Link {
   final ValueNotifier<bool> up;
   late final VoidCallback drop;
 
+  /// What was asked about hooks: the page asks the host of other things too.
+  List<String> get asks => [
+    for (final c in agent.commands)
+      if (c.contains(' hook ')) c,
+  ];
+
   List<String> get changes => [
     for (final c in agent.commands)
       if (c.endsWith('hook install') || c.endsWith('hook uninstall')) c,
@@ -62,6 +69,8 @@ Future<void> _open(
   Map<String, Object> prefs = const {},
   List<HostProfile> hosts = const [_box, _plain],
   Size size = const Size(1000, 1400),
+  // False while a host is slow to answer: its spinner never settles.
+  bool settle = true,
 }) async {
   SharedPreferences.setMockInitialValues({
     HostRepository.storageKey: jsonEncode([for (final h in hosts) h.toJson()]),
@@ -75,7 +84,18 @@ Future<void> _open(
       home: const SettingsPage(initialSection: 'agents'),
     ),
   );
-  await tester.pumpAndSettle();
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    await _turns(tester);
+  }
+}
+
+/// A few frames, where one that never stops turning is on the page.
+Future<void> _turns(WidgetTester tester) async {
+  for (var i = 0; i < 5; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
 }
 
 final _row = find.byKey(const ValueKey('hook-host:box'));
@@ -107,7 +127,10 @@ void main() {
     final link = _Link(installed: true);
     await _open(tester, prefs: {AgentWakeHooks.key('box'): 'declined'});
     expect(find.text('Hooks per host'), findsOneWidget);
-    expect(find.text('dev box'), findsOneWidget);
+    expect(
+      find.descendant(of: _row, matching: find.text('dev box')),
+      findsOneWidget,
+    );
     expect(find.text('plain box'), findsNothing);
     expect(
       find.textContaining('saved in Claude Code\'s settings file on each host'),
@@ -116,7 +139,7 @@ void main() {
     expect(_says('hook installed'), findsOneWidget);
     expect(_action(tester).text, 'Remove');
     expect(_action(tester).onTap, isNotNull);
-    expect(link.agent.commands.single, endsWith('hook status'));
+    expect(link.asks.single, endsWith('hook status'));
     expect(link.changes, isEmpty, reason: 'asking changes nothing');
     expect(await AgentWakeHooks.lastKnown('box'), isTrue);
     // What the person answered is theirs, not the host's.
@@ -253,7 +276,7 @@ void main() {
     await HostRepository(InMemorySecretStore())
         .upsert(_plain.copyWith(agentMode: true));
     await tester.pumpAndSettle();
-    expect(find.text('plain box'), findsOneWidget);
+    expect(find.byKey(const ValueKey('hook-host:plain')), findsOneWidget);
   });
 
   testWidgets('with no Agent mode host it says so', (tester) async {
@@ -275,7 +298,13 @@ void main() {
       ),
     );
     await _open(tester, hosts: const []);
-    expect(find.text('This machine'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('hook-host:local')),
+        matching: find.text('This machine'),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('hook installed'), findsOneWidget);
   });
 
@@ -290,11 +319,11 @@ void main() {
     );
     expect(_row, findsNothing);
     expect(find.text('1 host · 1 installed'), findsOneWidget);
-    expect(link.agent.commands, isEmpty, reason: 'a count asks no host');
+    expect(link.asks, isEmpty, reason: 'a count asks no host');
 
     await _tap(tester, find.text('Hooks per host'));
     expect(_says('hook installed'), findsOneWidget);
-    expect(link.agent.commands.single, endsWith('hook status'));
+    expect(link.asks.single, endsWith('hook status'));
     await _tap(tester, _button);
     await _tap(tester, _inDialog('Remove'));
     expect(_says('not installed'), findsOneWidget);
@@ -332,7 +361,7 @@ void main() {
 
     shown.value = true;
     await tester.pumpAndSettle();
-    expect(link.agent.commands, hasLength(1));
+    expect(link.asks, hasLength(1));
 
     // Removed on another device while the tab was away: asked again.
     shown.value = false;
@@ -340,17 +369,17 @@ void main() {
     link.agent.hooksInstalled = false;
     shown.value = true;
     await tester.pumpAndSettle();
-    expect(link.agent.commands, hasLength(2));
+    expect(link.asks, hasLength(2));
     expect(_says('not installed'), findsOneWidget);
   });
 
   testWidgets('a window made wide shows the list and asks', (tester) async {
     final link = _Link(installed: true);
     await _open(tester, size: const Size(390, 850));
-    expect(link.agent.commands, isEmpty);
+    expect(link.asks, isEmpty);
     await tester.binding.setSurfaceSize(const Size(1000, 1400));
     await tester.pumpAndSettle();
-    expect(link.agent.commands, hasLength(1));
+    expect(link.asks, hasLength(1));
     expect(_says('hook installed'), findsOneWidget);
   });
 
@@ -362,5 +391,110 @@ void main() {
         reason: word,
       );
     }
+  });
+
+  testWidgets('a host that reconnects during a slow first answer is asked '
+      'again, by both parts', (tester) async {
+    final agent = FakeAgentHost()
+      ..features = ['limit']
+      ..hooksInstalled = true;
+    final up = ValueNotifier(true);
+    final slow = Completer<void>();
+    var gone = false;
+    addTearDown(
+      AgentWakeHooks.register(
+        AgentHookLink(
+          host: _box,
+          cli: AgentCli((command) async {
+            if (gone || slow.isCompleted) return agent.run(command);
+            await slow.future;
+            // The answer of the connection that went.
+            throw StateError('closed');
+          }),
+          isConnected: () => up.value,
+          changes: up,
+        ),
+      ),
+    );
+    await _open(tester, settle: false);
+    up.value = false;
+    await _turns(tester);
+    up.value = true;
+    await _turns(tester);
+    slow.complete();
+    await tester.pumpAndSettle();
+    expect(_says('hook installed'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('limit-host:box')),
+        matching: find.byType(TuiSwitch),
+      ),
+      findsOneWidget,
+    );
+    await _end(tester);
+  });
+
+  testWidgets('a part below the fold asks its host once scrolled to', (
+    tester,
+  ) async {
+    final link = _Link();
+    link.agent.features = ['limit'];
+    await _open(tester, size: const Size(1000, 240));
+    expect(link.agent.commands, isEmpty);
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('limit-host:box'), skipOffstage: false),
+    );
+    await tester.pumpAndSettle();
+    expect(link.agent.commands, contains(endsWith(' limit')));
+    await tester.ensureVisible(_row);
+    await tester.pumpAndSettle();
+    expect(link.asks.single, endsWith('hook status'));
+  });
+
+  group('continue when the usage limit resets (#1276)', () {
+    final host = find.byKey(const ValueKey('limit-host:box'));
+    final toggle = find.descendant(of: host, matching: find.byType(TuiSwitch));
+    Finder says(String text) =>
+        find.descendant(of: host, matching: find.text(text));
+
+    testWidgets('a connected host shows its own, on by default, and takes a '
+        'change', (tester) async {
+      final link = _Link();
+      link.agent.features = ['limit'];
+      await _open(tester);
+      expect(find.text('Continue when the usage limit resets'), findsOneWidget);
+      expect(tester.widget<TuiSwitch>(toggle).value, isTrue);
+      expect(
+        link.agent.commands.where((c) => c.endsWith(' version')),
+        isEmpty,
+        reason: 'one call answers it',
+      );
+      await _tap(tester, toggle);
+      expect(link.agent.commands.last, endsWith(' limit --default off'));
+      expect(link.agent.limitOn, isFalse);
+      expect(tester.widget<TuiSwitch>(toggle).value, isFalse);
+    });
+
+    testWidgets('a helper without it gets no switch', (tester) async {
+      final link = _Link();
+      await _open(tester);
+      expect(says('needs a newer jeansh-agent'), findsOneWidget);
+      expect(toggle, findsNothing);
+      // Only such a helper is asked what it has.
+      expect(link.agent.commands.where((c) => !c.contains(' hook ')), [
+        endsWith(' limit'),
+        endsWith(' version'),
+      ]);
+    });
+
+    testWidgets('a host with no connection is not asked, and gets none', (
+      tester,
+    ) async {
+      final link = _Link(up: false);
+      await _open(tester);
+      expect(says('connect to check'), findsOneWidget);
+      expect(toggle, findsNothing);
+      expect(link.agent.commands, isEmpty);
+    });
   });
 }

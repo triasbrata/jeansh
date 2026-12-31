@@ -1998,6 +1998,19 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     };
   }
 
+  /// The wait for the plan's usage limit, where an agent that is not at work
+  /// waits for it.
+  String? _limitNote(String wsId, String tabId) =>
+      switch (statusOf(wsId, tabId)) {
+        AgentTabStatus.running ||
+        AgentTabStatus.sleeping => agentLimitNote(_ws.infoOf(wsId, tabId)),
+        _ => null,
+      };
+
+  /// [statusOf] as the agent lists say it.
+  String _statusWord(String wsId, String tabId) =>
+      _limitNote(wsId, tabId) ?? _word(statusOf(wsId, tabId));
+
   Future<String?> _pickFolder(String start) async {
     final custom = widget.pickFolder;
     if (custom != null) return custom(start);
@@ -2071,7 +2084,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         open: widget.searchOpen ?? widget.session.openChannel,
         recent: _recent,
         workspaces: () => _ws.workspaces,
-        status: (ws, tab) => _word(statusOf(ws, tab)),
+        status: _statusWord,
         projects: ws.projects,
         colours: {
           for (final MapEntry(:key, :value) in projectColours(
@@ -2614,6 +2627,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   String? noteOf(String wsId, String tabId) {
     // An older helper is said of a sleeping agent too.
     if (_ws.infoOf(wsId, tabId)?.needsReload ?? false) return oldHelperNote;
+    final limit = _limitNote(wsId, tabId);
+    if (limit != null) return limit;
     if (statusOf(wsId, tabId) != AgentTabStatus.running) return null;
     final chat = _chats['$wsId/$tabId'];
     final jobs = chat != null && chat.caughtUp
@@ -2896,7 +2911,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           ws: ws.id,
           tab: tab.id,
           where: '${ws.name} › ${project.name} › ${tab.name}',
-          status: _word(statusOf(ws.id, tab.id)),
+          status: _statusWord(ws.id, tab.id),
         ),
       );
     }
