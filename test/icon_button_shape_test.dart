@@ -1,11 +1,13 @@
 // #1264: a plain IconButton lights up in the design's rounded square, of one
 // size whatever the button asks for, and the theme's other boxes have the
 // design's corners too.
+// #1351: its icon is the size and grey of the shared TuiIconButton's beside it.
 
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sshbox/src/ui/terminal_schemes.dart';
 import 'package:sshbox/src/ui/tui.dart';
 
 const _corners = RoundedRectangleBorder(borderRadius: TermulButtons.radius);
@@ -46,7 +48,107 @@ final _buttons = <String, Widget>{
   'disabled': const IconButton(onPressed: null, icon: Icon(Icons.add)),
 };
 
+/// What the icon in [button] is drawn as: its glyph's size and ink.
+({Size size, Color colour}) _icon(WidgetTester tester, Finder button) {
+  final icon = find.descendant(of: button, matching: find.byType(Icon));
+  final glyph = tester.widget<RichText>(
+    find.descendant(of: icon, matching: find.byType(RichText)),
+  );
+  return (size: tester.getSize(icon), colour: glyph.text.style!.color!);
+}
+
+Widget _shared({bool? selected}) => TuiIconButton(
+  icon: '+',
+  data: Icons.add,
+  tooltip: 'shared',
+  selected: selected,
+  onPressed: () {},
+);
+
+IconButton _plain({bool? selected}) => IconButton(
+  isSelected: selected,
+  onPressed: () {},
+  icon: const Icon(Icons.add),
+);
+
+/// Every place that hands an IconButton a look of its own over the theme's.
+final _places = <String, Widget Function()>{
+  'the page': _plain,
+  "a page's bar": () => TuiAppBar(actions: [_plain()]),
+  "a Material bar's action": () => AppBar(actions: [_plain()]),
+  "a Material bar's leading": () => AppBar(leading: _plain()),
+  "a field's button": () => SizedBox(
+    width: 300,
+    child: TuiField(
+      label: 'Password',
+      controller: TextEditingController(),
+      suffix: _plain(),
+    ),
+  ),
+};
+
 void main() {
+  for (final platform in [TargetPlatform.macOS, TargetPlatform.android]) {
+    for (final brightness in Brightness.values) {
+      testWidgets('an IconButton draws its icon as TuiIconButton does on '
+          '${platform.name}, ${brightness.name}', (tester) async {
+        await _pump(tester, _shared(), brightness: brightness);
+        final shared = _icon(tester, find.byType(TuiIconButton));
+        expect(shared.size, const Size.square(TermulButtons.icon));
+
+        for (final MapEntry(key: place, value: build) in _places.entries) {
+          await _pump(tester, build(), brightness: brightness);
+          expect(_icon(tester, find.byType(IconButton)), shared, reason: place);
+        }
+
+        // On and off, each as the shared one.
+        for (final on in [false, true]) {
+          await _pump(tester, _shared(selected: on), brightness: brightness);
+          final said = _icon(tester, find.byType(TuiIconButton));
+          await _pump(tester, _plain(selected: on), brightness: brightness);
+          expect(_icon(tester, find.byType(IconButton)), said, reason: '$on');
+        }
+        await _pump(tester, _plain(selected: true), brightness: brightness);
+        expect(
+          _icon(tester, find.byType(IconButton)).colour,
+          isNot(shared.colour),
+          reason: 'on still shows',
+        );
+      }, variant: TargetPlatformVariant.only(platform));
+    }
+  }
+
+  testWidgets('a tonal button\'s icon reads on its fill in every theme', (
+    tester,
+  ) async {
+    for (final scheme in terminalSchemes) {
+      for (final brightness in Brightness.values) {
+        for (final on in [false, true]) {
+          await tester.pumpWidget(
+            MaterialApp(
+              key: ValueKey('${scheme.name} $brightness $on'),
+              theme: jeanshTheme(scheme.palette(brightness)),
+              home: Scaffold(
+                body: IconButton.filledTonal(
+                  isSelected: on,
+                  onPressed: () {},
+                  icon: const Icon(Icons.add),
+                ),
+              ),
+            ),
+          );
+          final button = find.byType(IconButton);
+          final fill = tester.widget<Material>(_ground(button)).color!;
+          expect(
+            tuiContrast(_icon(tester, button).colour, fill),
+            greaterThanOrEqualTo(4.5),
+            reason: '${scheme.name} $brightness, on: $on',
+          );
+        }
+      }
+    }
+  });
+
   for (final platform in [TargetPlatform.linux, TargetPlatform.android]) {
     final side = platform == TargetPlatform.linux
         ? TermulButtons.square

@@ -7,7 +7,8 @@ import 'package:integration_test/integration_test.dart';
 import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/db/safety/safety_settings.dart';
 import 'package:sshbox/src/ui/redis/redis_key_panel.dart' show StringEditor;
-import 'package:sshbox/src/ui/tui.dart' show TuiButton, TuiDialog, TuiField;
+import 'package:sshbox/src/ui/tui.dart'
+    show TuiButton, TuiDialog, TuiField, TuiIconButton;
 
 import 'db_ui_support.dart';
 
@@ -220,11 +221,11 @@ void main() {
       // The last page: no next.
       await dbUntil(
         tester,
-        () => tester.widget<IconButton>(next).onPressed == null,
+        () => tester.widget<TuiIconButton>(next).onPressed == null,
         'Next to be off on the last page (label ${pageLabel()})',
       );
       final prev = dbIconButton('Previous page');
-      expect(tester.widget<IconButton>(prev).onPressed, isNotNull);
+      expect(tester.widget<TuiIconButton>(prev).onPressed, isNotNull);
     },
   );
 

@@ -739,17 +739,24 @@ rc_publish() {
     $step_shell "$work/rc_publish.sh" 2>&1); code=$?
 }
 
+# The Mac artifact, as the mac job leaves it.
+mkdir -p "$work/agent/dist/mac"
+echo app > "$work/agent/dist/mac/Wren-RC-2.0.0-rc.1-macos.zip"
+(cd "$work/agent/dist/mac" && shasum -a 256 Wren-RC-2.0.0-rc.1-macos.zip > Wren-RC-2.0.0-rc.1-macos.zip.sha256)
+
 rm -rf "$work/release"; rc_publish
 made=$(grep '^gh release create' "$work/rc.log")
 case $made in
   "gh release create v2.0.0-rc.1 --repo o/r --target abc --prerelease --latest=false "*) ok=1 ;;
   *) ok= ;;
 esac
-if [ $code -eq 0 ] && [ -n "$ok" ] && [ "$(ls "$work/release" | wc -l | tr -d ' ')" = 8 ] &&
-   [ -f "$work/release/THIRD_PARTY_NOTICES.md" ]; then
-  pass "the tag gets a prerelease that is never latest, with the helpers, their sums and licences"
+if [ $code -eq 0 ] && [ -n "$ok" ] && [ "$(ls "$work/release" | wc -l | tr -d ' ')" = 10 ] &&
+   [ -f "$work/release/THIRD_PARTY_NOTICES.md" ] &&
+   cmp -s "$work/agent/dist/mac/Wren-RC-2.0.0-rc.1-macos.zip" "$work/release/Wren-RC-2.0.0-rc.1-macos.zip" &&
+   [ -f "$work/release/Wren-RC-2.0.0-rc.1-macos.zip.sha256" ]; then
+  pass "the tag gets a prerelease that is never latest, with the helpers, their sums, licences and the Mac zip"
 else
-  fail "the tag gets a prerelease that is never latest, with the helpers, their sums and licences" "exit $code: $made $(tail -n 2 <<< "$log")"
+  fail "the tag gets a prerelease that is never latest, with the helpers, their sums, licences and the Mac zip" "exit $code: $made $(tail -n 2 <<< "$log")"
 fi
 rc_publish
 if [ $code -eq 0 ] && ! grep -q '^gh release create' "$work/rc.log"; then
@@ -757,11 +764,15 @@ if [ $code -eq 0 ] && ! grep -q '^gh release create' "$work/rc.log"; then
 else
   fail "a publish run again keeps the release it made" "exit $code: $(tail -n 2 <<< "$log")"
 fi
-for damaged in jeansh-agent-linux-arm64 jeansh-agent.SHA256SUMS; do
+for damaged in jeansh-agent-linux-arm64 jeansh-agent.SHA256SUMS Wren-RC-2.0.0-rc.1-macos.zip Wren-RC-2.0.0-rc.1-macos.zip.sha256; do
   rm -rf "$work/release"; RC_CORRUPT=$damaged; export RC_CORRUPT; rc_publish; unset RC_CORRUPT
   if [ $code -ne 0 ]; then pass "a damaged $damaged on the release fails the run"
   else fail "a damaged $damaged on the release fails the run" "exit 0"; fi
 done
+mv "$work/agent/dist/mac" "$work/agent/mac.aside"; rm -rf "$work/release"; rc_publish
+mv "$work/agent/mac.aside" "$work/agent/dist/mac"
+if [ $code -ne 0 ]; then pass "a run without the Mac zip fails"
+else fail "a run without the Mac zip fails" "exit 0"; fi
 
 [ $fails -eq 0 ] && echo "all passed" || echo "$fails failed"
 exit $fails

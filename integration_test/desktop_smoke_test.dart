@@ -33,7 +33,6 @@ import 'package:flutter/material.dart'
         IconButton,
         Icons,
         InkWell,
-        ListTile,
         PopupMenuItem,
         TextField,
         ThemeMode,
@@ -18668,7 +18667,7 @@ touch '${done.path}'
       report(
         failures,
         '1',
-        _label(kept).evaluate().isNotEmpty,
+        _textHas(kept).evaluate().isNotEmpty,
         'Resume session… lists it',
       );
       await _escape(tester);
@@ -18883,14 +18882,14 @@ touch '${done.path}'
       report(
         failures,
         '4',
-        find.byType(ListTile).evaluate().length == 3,
-        'the list has 3 rows (${find.byType(ListTile).evaluate().length})',
+        find.byType(TuiSheetOption).evaluate().length == 3,
+        'the list has 3 rows (${find.byType(TuiSheetOption).evaluate().length})',
       );
       report(
         failures,
         '4',
-        _label('pre-a').evaluate().isNotEmpty &&
-            _label('pre-b').evaluate().isNotEmpty,
+        _textHas('pre-a').evaluate().isNotEmpty &&
+            _textHas('pre-b').evaluate().isNotEmpty,
         'naming pre-a and pre-b',
       );
       await _escape(tester);
@@ -18936,8 +18935,11 @@ touch '${done.path}'
       await _tmuxMake(['pre-a', 'pre-b', 'pre-c']);
       await openResume(tester);
       Finder endOf(String name) => find.descendant(
-        of: find.ancestor(of: _label(name), matching: find.byType(ListTile)),
-        matching: find.byTooltip('End session'),
+        of: find.ancestor(
+          of: _textHas(name),
+          matching: find.byType(TuiSheetOption),
+        ),
+        matching: find.byTooltip(RegExp('^End session on the host')),
       );
       final button = find.byWidgetPredicate(
         (w) => w is TuiButton && w.label.toLowerCase() == 'end session',
@@ -18945,11 +18947,19 @@ touch '${done.path}'
       report(
         failures,
         '6',
-        find.byType(ListTile).evaluate().length == 3,
+        find.byType(TuiSheetOption).evaluate().length == 3,
         'three rows, each with ✕ (${endOf('pre-b').evaluate().length} on pre-b)',
       );
 
-      // ✕ then Keep it.
+      // ✕ then Keep it. The dialog says what runs there before the name.
+      final shown = await runTmux([
+        'display',
+        '-p',
+        '-t',
+        '=pre-b:',
+        '#{pane_current_command}',
+      ]);
+      final program = '${shown.stdout}'.trim();
       await tester.tap(endOf('pre-b'));
       await _until(
         tester,
@@ -18959,8 +18969,10 @@ touch '${done.path}'
       report(
         failures,
         '6',
-        _textHas('End the tmux session pre-b?').evaluate().isNotEmpty,
-        'the dialog names pre-b',
+        program.isNotEmpty &&
+            _textHas('End $program · ').evaluate().isNotEmpty &&
+            _textHas(', the tmux session pre-b?').evaluate().isNotEmpty,
+        'the dialog names pre-b and the $program in it',
       );
       await tester.tap(_label('Keep it'));
       await tester.pump(const Duration(milliseconds: 600));
@@ -19005,14 +19017,14 @@ touch '${done.path}'
       );
       await _until(
         tester,
-        () => _label('pre-b').evaluate().isEmpty,
+        () => _textHas('pre-b').evaluate().isEmpty,
         'pre-b to leave the list',
       );
       report(
         failures,
         '6b',
-        _label('pre-a').evaluate().isNotEmpty &&
-            _label('pre-c').evaluate().isNotEmpty,
+        _textHas('pre-a').evaluate().isNotEmpty &&
+            _textHas('pre-c').evaluate().isNotEmpty,
         'the list shows the other two',
       );
       await _escape(tester);

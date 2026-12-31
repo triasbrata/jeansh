@@ -332,8 +332,10 @@ ThemeData jeanshTheme(TermulPalette p) {
       scrolledUnderElevation: 0,
       elevation: 0,
       titleTextStyle: text.titleMedium!.copyWith(color: p.accent),
-      iconTheme: IconThemeData(color: p.accent, size: 20),
-      actionsIconTheme: IconThemeData(color: p.accent, size: 20),
+      // Material's own bar hands these to its buttons over iconButtonTheme,
+      // so they say what that one does.
+      iconTheme: IconThemeData(color: p.muted, size: TermulButtons.icon),
+      actionsIconTheme: IconThemeData(color: p.muted, size: TermulButtons.icon),
       shape: Border(bottom: BorderSide(color: p.border)),
     ),
     iconTheme: IconThemeData(color: p.accent),
@@ -423,14 +425,27 @@ ThemeData jeanshTheme(TermulPalette p) {
         textStyle: label,
       ),
     ),
+    // As TuiIconButton beside it: small and grey, and in the accent while the
+    // button says it is on (isSelected).
     iconButtonTheme: IconButtonThemeData(
-      style: IconButton.styleFrom(
-        shape: button,
-        foregroundColor: p.accent,
-        fixedSize: icon,
-        minimumSize: icon,
-        padding: EdgeInsets.zero,
-      ),
+      style:
+          IconButton.styleFrom(
+            shape: button,
+            // The hover and pressed washes are made from this one.
+            foregroundColor: p.muted,
+            iconSize: TermulButtons.icon,
+            fixedSize: icon,
+            minimumSize: icon,
+            padding: EdgeInsets.zero,
+          ).copyWith(
+            foregroundColor: WidgetStateProperty.resolveWith(
+              (states) => states.contains(WidgetState.disabled)
+                  ? null
+                  : states.contains(WidgetState.selected)
+                  ? p.accent
+                  : p.muted,
+            ),
+          ),
     ),
     floatingActionButtonTheme: FloatingActionButtonThemeData(
       backgroundColor: p.accent,
