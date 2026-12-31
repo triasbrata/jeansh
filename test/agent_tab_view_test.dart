@@ -24,6 +24,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/ui/anchored_scroll_view.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
+import 'package:sshbox/src/agent/agent_history.dart';
 import 'package:sshbox/src/agent/agent_permission_rules.dart';
 import 'package:sshbox/src/agent/agent_cli.dart' show AgentCliException;
 import 'package:sshbox/src/agent/agent_program.dart' show agentProgramToken;
@@ -160,6 +161,39 @@ Future<(AgentChat, _Wire)> _chat({
   wire.relay('attached', attached);
   wire.relay('live');
   return (chat, wire);
+}
+
+/// A transcript index whose newest page is [lines].
+class _OnePage implements AgentHistoryPages {
+  _OnePage(this.lines);
+  final Future<List<String>> lines;
+
+  @override
+  Future<bool> supported() async => true;
+  @override
+  Future<AgentHistoryPage> open(String session) async {
+    final read = await lines;
+    return AgentHistoryPage(
+      at: 0,
+      total: read.length,
+      generation: 'g',
+      lines: read,
+    );
+  }
+
+  @override
+  Future<AgentHistoryPage> before(String session, String id) =>
+      throw StateError('nothing is before');
+  @override
+  Future<AgentHistoryPage> after(String session, String id) =>
+      throw StateError('nothing is after');
+  @override
+  Future<AgentHistoryPage> jump(String session, String id) =>
+      throw StateError('all is loaded');
+  @override
+  Future<List<AgentPrompt>> prompts(String session) async => const [];
+  @override
+  Future<List<String>> changes(String session) async => const [];
 }
 
 Widget _view(
@@ -9910,6 +9944,13 @@ void main() {
       final chip = chips(tester).single;
       expect((chip.number, chip.loading, chip.error), (1, true, null));
       expect(find.text('Loading…'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('attach-image1')),
+          matching: find.byType(TuiSpinner),
+        ),
+        findsOneWidget,
+      );
       // Words in the box: Send, no Stop, and a close would ask about them.
       expect(find.byKey(const ValueKey('composer-send')), findsOneWidget);
       expect(find.byKey(const ValueKey('composer-stop')), findsNothing);
@@ -9960,10 +10001,15 @@ void main() {
       await settle5(tester);
       expect(sent(wire), isEmpty);
       expect(
-        find.textContaining('Picture 1 of this message is missing'),
+        find.descendant(
+          of: find.byKey(const ValueKey('attach-image1')),
+          matching: find.textContaining('Picture 1 of this message is missing'),
+        ),
         findsOneWidget,
       );
       expect(box(tester).text, '[image1] newer');
+      // Said once: why, and not again as a refused send.
+      expect(shownToasts, [chips(tester).single.error]);
       await tester.tap(_sendButton);
       await _settle(tester);
       expect(sent(wire), isEmpty);
@@ -10184,9 +10230,14 @@ void main() {
       await _close(tester, chat);
     });
 
-    for (final first in [true, false]) {
+    for (final (first, paged) in [
+      (true, false),
+      (false, false),
+      (false, true),
+    ]) {
       testWidgets('the not-known row goes when the transcript has the message, '
-          'read ${first ? 'before' : 'after'} the answer', (tester) async {
+          'read ${first ? 'before' : 'after'} the answer'
+          '${paged ? ', a page of it' : ''}', (tester) async {
         _big(tester);
         final wire = _Wire();
         final history = Completer<List<String>>();
@@ -10198,6 +10249,7 @@ void main() {
           device: 'mac',
           sessionId: 's',
           history: (_) => history.future,
+          pages: paged ? _OnePage(history.future) : null,
         );
         await chat.connect();
         wire.relay('attached', {'send_now': true, 'take_back': true});

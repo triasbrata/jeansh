@@ -1600,17 +1600,14 @@ class _AgentTabViewState extends State<AgentTabView>
         }
         final chip = ComposerAttachment.loading(name)..number = count;
         back.add(chip);
-        if (p.ref case final ref?) {
-          unawaited(
-            chat
-                .retryPicture(ref)
-                .timeout(_pictureWait, onTimeout: () => null)
-                .then(chip.fill),
-          );
-          _awaitPicture(chip);
-        } else {
-          chip.fill(null);
-        }
+        final read = switch (p.ref) {
+          final ref? => chat.retryPicture(ref),
+          null => Future<Uint8List?>.value(),
+        };
+        unawaited(
+          read.timeout(_pictureWait, onTimeout: () => null).then(chip.fill),
+        );
+        _awaitPicture(chip);
       }
     }
     final token = RegExp(r'\[image(\d+)\]');
@@ -1654,12 +1651,21 @@ class _AgentTabViewState extends State<AgentTabView>
   static const _pictureWait = Duration(seconds: 20);
 
   /// A send waits for a picture still being read, as for a paste, and does not
-  /// go without it.
+  /// go without it. One that cannot be had is said, as a failed upload is: its
+  /// chip has no room for the words.
   void _awaitPicture(ComposerAttachment chip) => unawaited(
     attachGate.hold(() async {
       await chip.settled;
       if (!mounted) return;
-      if (chip.error != null && attached.contains(chip)) attachGate.fail();
+      if (chip.error case final why? when attached.contains(chip)) {
+        attachGate.fail();
+        showToast(
+          context,
+          why,
+          type: TuiToastType.warning,
+          duration: const Duration(seconds: 5),
+        );
+      }
       setState(() {});
       attachTick.poke();
     }),
