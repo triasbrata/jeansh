@@ -1,8 +1,12 @@
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sshbox/src/models/profile_look.dart';
 import 'package:sshbox/src/ui/termul/tui_fill.dart';
+import 'package:sshbox/src/ui/termul/tui_look.dart';
 import 'package:sshbox/src/ui/termul/tui_on_colour.dart';
 import 'package:sshbox/src/ui/tui.dart';
 
@@ -185,6 +189,71 @@ void main() {
       await _strongest(tester, .08, const Color(0xFF16161D)),
       closeTo(6, 1),
     );
+  });
+
+  // As a sidebar halfway in would stand: partly out of the window.
+  testWidgets('a look halfway out over the window\'s edge still shows the '
+      'piece of the window\'s look under it', (tester) async {
+    tester.view.devicePixelRatio = 2;
+    tester.view.physicalSize = const Size(1600, 1200);
+    addTearDown(tester.view.reset);
+    const window = Size(800, 600);
+    final look = lookPaint(
+      const ProfileLook(strength: 1, grain: 1).add().add(),
+      Brightness.dark,
+    );
+
+    Future<ByteData> draw({required bool over}) async {
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              TuiLookSurface(look: look, child: const SizedBox.expand()),
+              if (over)
+                Positioned(
+                  left: -128,
+                  top: 8,
+                  bottom: 8,
+                  width: 256,
+                  child: TuiLookSurface(
+                    look: look,
+                    float: TuiFloat.card,
+                    window: const Offset(128, -8) & window,
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+      final layer = tester.binding.renderViews.first.debugLayer! as OffsetLayer;
+      return (await tester.runAsync(() async {
+        final image = await layer.toImage(
+          Offset.zero & tester.view.physicalSize,
+        );
+        final bytes = (await image.toByteData())!;
+        image.dispose();
+        return bytes;
+      }))!;
+    }
+
+    final under = await draw(over: false);
+    final over = await draw(over: true);
+    // Inside the card, clear of its hairline and its corners.
+    for (var y = 40; y < 1160; y += 37) {
+      for (var x = 4; x < 250; x += 17) {
+        final byte = (y * 1600 + x) * 4;
+        for (var channel = 0; channel < 3; channel++) {
+          expect(
+            over.getUint8(byte + channel),
+            closeTo(under.getUint8(byte + channel), 2),
+            reason: 'at $x, $y',
+          );
+        }
+      }
+    }
   });
 
   testWidgets('an ink has one tile, kept', (tester) async {

@@ -182,15 +182,22 @@ class TuiSidebarPreview extends StatelessWidget {
     super.key,
     required this.look,
     this.solid = false,
+    required this.at,
     required this.child,
   });
 
   final LookPaint? look;
   final bool solid;
+
+  /// Where the row's corner stands in the window: the preview shows the piece
+  /// of the window's look that lies under it there.
+  final Offset at;
+
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
+    const inset = 6.0;
     final p = TermulThemeData.of(context).palette;
     final look = this.look;
     var row = child;
@@ -220,7 +227,10 @@ class TuiSidebarPreview extends StatelessWidget {
             child: TuiLookSurface(
               look: look,
               solid: solid,
-              child: Padding(padding: const EdgeInsets.all(6), child: row),
+              window:
+                  (const Offset(inset, inset) - at) &
+                  MediaQuery.sizeOf(context),
+              child: Padding(padding: const EdgeInsets.all(inset), child: row),
             ),
           ),
         ),
@@ -251,6 +261,7 @@ class TuiLookSurface extends StatelessWidget {
     required this.look,
     this.solid = false,
     this.float,
+    this.window,
     required this.child,
   });
 
@@ -263,6 +274,11 @@ class TuiLookSurface extends StatelessWidget {
   /// Over the page, and how; null for the window's own.
   final TuiFloat? float;
 
+  /// The window's box, from this surface's own corner: the gradient and the
+  /// grain are laid over that, and this shows the piece of them under it, as a
+  /// sidebar that stands on the window does. Null for over its own box.
+  final Rect? window;
+
   final Widget child;
 
   @override
@@ -273,6 +289,7 @@ class TuiLookSurface extends StatelessWidget {
       decoration: TuiFillDecoration(
         color: look != null && solid ? look.gradient.colors.first : null,
         gradient: solid ? null : look?.gradient,
+        gradientBox: solid ? null : window,
       ),
       child: look == null || solid
           ? const SizedBox.expand()
@@ -281,6 +298,7 @@ class TuiLookSurface extends StatelessWidget {
                 ink: look.ink,
                 opacity: look.grain,
                 pixelRatio: MediaQuery.devicePixelRatioOf(context),
+                origin: window?.topLeft ?? Offset.zero,
               ),
               child: const SizedBox.expand(),
             ),
@@ -326,11 +344,15 @@ class TuiGrainPainter extends CustomPainter {
     required this.ink,
     required this.opacity,
     required this.pixelRatio,
+    this.origin = Offset.zero,
   });
 
   final Color ink;
   final double opacity;
   final double pixelRatio;
+
+  /// Where the tiles start, from the painted box's corner.
+  final Offset origin;
 
   /// The tile's side, in noise pixels.
   static const side = 128;
@@ -357,9 +379,10 @@ class TuiGrainPainter extends CustomPainter {
     return image;
   }();
 
-  /// The tile laid so that a noise pixel is a device pixel.
+  /// The tile laid from [origin] so that a noise pixel is a device pixel.
   Matrix4 get transform =>
-      Matrix4.diagonal3Values(1 / pixelRatio, 1 / pixelRatio, 1);
+      Matrix4.diagonal3Values(1 / pixelRatio, 1 / pixelRatio, 1)
+        ..setTranslationRaw(origin.dx, origin.dy, 0);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -383,7 +406,10 @@ class TuiGrainPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(TuiGrainPainter old) =>
-      old.ink != ink || old.opacity != opacity || old.pixelRatio != pixelRatio;
+      old.ink != ink ||
+      old.opacity != opacity ||
+      old.pixelRatio != pixelRatio ||
+      old.origin != origin;
 }
 
 /// An icon of the sidebar's own, on its wash while [on]: search, the toggle,
