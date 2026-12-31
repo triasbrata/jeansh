@@ -379,10 +379,59 @@ void main() {
     rig.monitor.drawn();
     final own =
         SchedulerBinding.instance.platformDispatcher.frameData.frameNumber;
-    rig.monitor.addTimings([_frame(build: 300, number: own)]);
+    rig.monitor.addTimings([_frame(build: 300, number: own), _frame()]);
     rig.sample();
     expect(await rig.lines('slow'), hasLength(1));
-    expect(rig.monitor.value!.frames, 1);
+    expect((rig.monitor.value!.frames, rig.monitor.value!.missed), (2, 1));
+  });
+
+  testWidgets('at rest a late frame of its own has it draw no more', (
+    tester,
+  ) async {
+    final rig = _Rig();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PerfLayer(monitor: rig.monitor, child: const Scaffold()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Future<void> sample() async {
+      rig.sample();
+      await tester.pump();
+    }
+
+    /// The overlay's last drawing, late on a busy machine.
+    void late() => rig.monitor.addTimings([
+      _frame(
+        build: 22,
+        raster: 13,
+        total: 103,
+        number: tester.binding.platformDispatcher.frameData.frameNumber,
+      ),
+    ]);
+
+    Future<void> drawsNone() async {
+      for (var i = 0; i < 10; i++) {
+        rig.sample();
+        expect(tester.binding.hasScheduledFrame, isFalse, reason: '$i');
+      }
+    }
+
+    // While the app's frames are still in the five seconds.
+    rig.monitor.addTimings([_frame()]);
+    for (var i = 0; i < 4; i++) {
+      await sample();
+    }
+    late();
+    await sample();
+    expect(find.textContaining('0 frames in 5 s'), findsOneWidget);
+    await drawsNone();
+
+    // At rest, on a drawing for memory that moved.
+    rig.footprint += 20 * _mb;
+    await sample();
+    late();
+    await drawsNone();
   });
 
   test('a frame late as a whole is missed, however short its parts', () {
