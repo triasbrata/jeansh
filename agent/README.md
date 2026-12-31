@@ -180,12 +180,6 @@ it is asked, and built again, with a new generation, when it does not match
 the file (shorter, rewritten, another file) or cannot be read. The relay
 brings it up to date after each turn.
 
-Reading a whole transcript for it takes a turn: two at most at once for one
-user of the host, over every relay and `history`, the newest to ask first (the
-app attaches a tab when it is shown, so that is the one on screen). One that has
-waited 3 seconds, for the session's own lock and a turn together, goes without.
-The turns are locks in `index/turns/`.
-
 Output is JSON lines: a header `{"at","n","total","more_before","more_after",
 "generation","first","last"}` (`at` = the first line's number among all the
 messages, from 0; line i is `at`+i; `first`/`last` are uuids), then the
@@ -211,10 +205,8 @@ gap, live, rejected, dropped_answer, dropped) carry `seq` 0.
 
 With `--tail BYTES`, when nothing has been read (`--from 0`), the log is
 longer than BYTES and the session's history index is there (one that is not
-is made first, for at most 3 seconds, not counting a wait of up to 3 more for
-the lock or a turn: see
-History index; a relay that stops or reloads meanwhile sends the tail at once),
-`attached` has
+is made first, for at most 3 seconds; a relay that stops or reloads meanwhile
+sends the tail at once), `attached` has
 `"tail": true`, no `gap` is sent, and the replay holds only the log's last
 BYTES, after one `state` banner saying what still holds of the part left out:
 `working`, `not_signed_in`, `bg_refused`, `sleep`, `model` (the last Claude
