@@ -43,6 +43,8 @@ func run(args []string) int {
 		return usage()
 	}
 	rest := args[1:]
+	// Nothing in a released helper (profile_off.go).
+	defer profileStart(args[0])()
 	switch args[0] {
 	case "version":
 		return printJSON(versionAnswer())
