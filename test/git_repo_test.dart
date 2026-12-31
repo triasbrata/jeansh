@@ -1277,7 +1277,8 @@ void main() {
               environment: env,
             )).stdout.toString().trim();
         await git(source, ['config', 'uploadpack.allowanysha1inwant', 'true']);
-        final old = await said(source, ['rev-parse', 'HEAD~1:a.png']);
+        final old = await said(source, ['rev-parse', 'HEAD:a.png']);
+        expect(old, hasLength(40));
         File('$source/a.png').writeAsBytesSync([0, 2, 2]);
         await git(source, ['commit', '--quiet', '-am', 'two']);
 
