@@ -36,6 +36,7 @@ import 'package:sshbox/src/ui/termul/tui_on_colour.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/toast.dart';
+import 'package:sshbox/src/ui/tui.dart' show jeanshTheme;
 import 'package:sshbox/src/ui/termul/tui_menu.dart';
 import 'package:sshbox/src/ui/v2/right_panel.dart';
 import 'package:sshbox/src/ui/v2/no_workspace.dart';
@@ -1998,6 +1999,226 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    group('the path field\'s washes (#1340)', () {
+      final theme = jeanshTheme(TermulPalette.paper);
+      final washes = {
+        TermulButtons.iconHover(TermulPalette.paper).toARGB32(),
+        TermulButtons.iconPressed(TermulPalette.paper).toARGB32(),
+        theme.focusColor.toARGB32(),
+      };
+      var taps = <String>[];
+
+      Future<void> show(
+        WidgetTester tester, {
+        bool atHome = false,
+        String? workspace = 'shop',
+      }) async {
+        taps = [];
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            home: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 236,
+                  child: PlaceField(
+                    atHome: atHome,
+                    machine: 'my box',
+                    workspace: workspace,
+                    onHome: () => taps.add('home'),
+                    onTap: () => taps.add('pick'),
+                    onMenu: (_) => taps.add('menu'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      /// [finder]'s place within the field.
+      Rect within(WidgetTester tester, Finder finder) => tester
+          .getRect(finder)
+          .shift(-tester.getTopLeft(find.byType(PlaceField)));
+
+      /// The washes drawn on the field, in its own space.
+      List<Rect> drawn(WidgetTester tester) {
+        final rects = <Rect>[];
+        final ink = Material.of(
+          tester.element(find.byIcon(Icons.home_outlined)),
+        ) as RenderObject;
+        expect(
+          ink,
+          paints..everything((method, args) {
+            if (method == #drawRRect &&
+                washes.contains((args.last as Paint).color.toARGB32())) {
+              rects.add((args.first as RRect).outerRect);
+            }
+            return true;
+          }),
+        );
+        return rects;
+      }
+
+      /// [wash] has as much room left of [words] as right, as much above the
+      /// field's edge as below, and lies inside the field clear of its border.
+      void even(WidgetTester tester, Rect wash, Rect words, String part) {
+        final field = tester.getSize(find.byType(PlaceField));
+        expect(
+          words.left - wash.left,
+          moreOrLessEquals(wash.right - words.right, epsilon: .01),
+          reason: '$part: left and right of the words',
+        );
+        expect(words.left - wash.left, greaterThanOrEqualTo(6), reason: part);
+        expect(
+          wash.top,
+          moreOrLessEquals(field.height - wash.bottom, epsilon: .01),
+          reason: '$part: above and below',
+        );
+        expect(wash.left, greaterThanOrEqualTo(2), reason: part);
+        expect(wash.top, greaterThanOrEqualTo(2), reason: part);
+        expect(wash.right, lessThanOrEqualTo(field.width - 2), reason: part);
+        for (final mark in find.text('›').evaluate()) {
+          expect(
+            wash
+                .inflate(1)
+                .overlaps(
+                  within(tester, find.byElementPredicate((e) => e == mark)),
+                ),
+            isFalse,
+            reason: '$part: clear of ›',
+          );
+        }
+      }
+
+      testWidgets('each part\'s wash is even round its words, inside the '
+          'field, hovered, held and focused, and nothing moves', (
+        tester,
+      ) async {
+        final parts = {
+          'house': find.byIcon(Icons.home_outlined),
+          'machine': find.text('my box'),
+          'workspace': find.text('shop'),
+        };
+        await show(tester);
+        final rest = {
+          for (final MapEntry(:key, :value) in parts.entries)
+            key: within(tester, value),
+        };
+        expect(drawn(tester), isEmpty);
+        void held(String state, String part) {
+          final wash = drawn(tester);
+          expect(wash, hasLength(1), reason: '$part $state');
+          even(tester, wash.single, rest[part]!, '$part $state');
+          for (final MapEntry(:key, :value) in parts.entries) {
+            expect(within(tester, value), rest[key], reason: '$part $state');
+          }
+        }
+
+        final mouse = await mouseAt(tester, Offset.zero);
+        for (final MapEntry(:key, :value) in parts.entries) {
+          await mouse.moveTo(tester.getCenter(value));
+          await tester.pumpAndSettle();
+          held('hovered', key);
+          await mouse.down(tester.getCenter(value));
+          await tester.pump(const Duration(milliseconds: 150));
+          await tester.pump(const Duration(milliseconds: 300));
+          final both = drawn(tester);
+          expect(both, hasLength(2), reason: '$key: hovered and held');
+          expect(both.toSet(), hasLength(1), reason: '$key: the same box');
+          even(tester, both.last, rest[key]!, '$key held');
+          await mouse.cancel();
+          await mouse.moveTo(Offset.zero);
+          await tester.pumpAndSettle();
+          expect(drawn(tester), isEmpty, reason: key);
+        }
+
+        FocusManager.instance.highlightStrategy =
+            FocusHighlightStrategy.alwaysTraditional;
+        addTearDown(
+          () => FocusManager.instance.highlightStrategy =
+              FocusHighlightStrategy.automatic,
+        );
+        for (final part in parts.keys) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pumpAndSettle();
+          held('focused', part);
+        }
+      });
+
+      testWidgets('on Home, and with no workspace, the wash is the same box', (
+        tester,
+      ) async {
+        await show(tester, atHome: true);
+        final mouse = await mouseAt(tester, Offset.zero);
+        final icon = within(tester, find.byIcon(Icons.home_outlined));
+        await mouse.moveTo(tester.getCenter(find.text('Home')));
+        await tester.pumpAndSettle();
+        even(
+          tester,
+          drawn(tester).single,
+          icon.expandToInclude(within(tester, find.text('Home'))),
+          'Home',
+        );
+        await mouse.moveTo(Offset.zero);
+        await tester.pumpAndSettle();
+
+        await show(tester, workspace: null);
+        // The house stays where it was.
+        expect(within(tester, find.byIcon(Icons.home_outlined)), icon);
+        await mouse.moveTo(tester.getCenter(find.text('my box')));
+        await tester.pumpAndSettle();
+        even(
+          tester,
+          drawn(tester).single,
+          within(tester, find.text('my box')),
+          'machine alone',
+        );
+      });
+
+      testWidgets('every place along the field takes a click, the › too', (
+        tester,
+      ) async {
+        for (final workspace in ['shop', null]) {
+          await show(tester, workspace: workspace);
+          final field = tester.getRect(find.byType(PlaceField));
+          // The field's round corners aside.
+          for (final y in [1.0, field.height / 2, field.height - 1]) {
+            final edge = y == field.height / 2 ? 1 : 8;
+            for (var x = edge; x <= field.width - edge; x++) {
+              taps.clear();
+              await tester.tapAt(field.topLeft + Offset(x.toDouble(), y));
+              expect(taps, hasLength(1), reason: '$workspace $x, $y');
+              // The house's as far as it was, at the least.
+              if (x < 27) expect(taps, ['home'], reason: '$x, $y');
+            }
+          }
+          await tester.pumpAndSettle();
+        }
+      });
+
+      testWidgets('the house\'s tooltip opens clear of the field', (
+        tester,
+      ) async {
+        await show(tester);
+        final mouse = await mouseAt(tester, Offset.zero);
+        // At the field's own foot, where a tooltip is nearest.
+        final field = tester.getRect(find.byType(PlaceField));
+        await mouse.moveTo(field.bottomLeft + const Offset(18, -1));
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pumpAndSettle();
+        final card = tester.getRect(
+          find
+              .ancestor(
+                of: find.text('Go to Home'),
+                matching: find.byType(Container),
+              )
+              .first,
+        );
+        expect(card.top, greaterThanOrEqualTo(field.bottom));
+      });
+    });
+
     testWidgets('previewing a machine switches nothing', (tester) async {
       final rig = await _open(tester, prefs: read(), before: both);
       await _picker(tester);
@@ -2112,9 +2333,9 @@ void main() {
         before: both,
       );
       await _picker(tester);
-      final selection = TermulThemeData.of(
-        tester.element(line('shop')),
-      ).palette.selection;
+      final selection = TermulThemeData.of(tester.element(line('shop')))
+          .palette
+          .selection;
       final washed = selection.withValues(alpha: selection.a / 2);
       int washes(String label) => fills(
         tester,
