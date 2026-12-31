@@ -4843,7 +4843,9 @@ void main() {
       debugPrint('3 shells, none on screen: ${asked() - before} commands');
       expect(asked() - before, 60 ~/ (5 * ScreenPoll.rarely));
 
-      // Not yet asked again, and shown: read before the next round.
+      // From one tab to another, before either is asked again.
+      sessions.select(ids.last);
+      await _settle(tester);
       for (final (i, host) in hosts.indexed) {
         host.folder = '/srv/tab$i';
         host.program = 'vim$i';
