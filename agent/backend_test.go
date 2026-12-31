@@ -9,8 +9,11 @@ import (
 	"testing"
 )
 
-// Compile-time guarantee that ClaudeBackend satisfies Backend.
-var _ Backend = (*ClaudeBackend)(nil)
+// Compile-time guarantees that ClaudeBackend and ACPBackend satisfy Backend.
+var (
+	_ Backend = (*ClaudeBackend)(nil)
+	_ Backend = (*ACPBackend)(nil)
+)
 
 func TestParseAndNormalizeBackend(t *testing.T) {
 	cases := []struct {
@@ -110,14 +113,14 @@ func TestStartBackendValidation(t *testing.T) {
 		t.Errorf("unknown backend error = %s; want \"unknown backend\"", out)
 	}
 
-	// Recognized "agy" backend passes CLI validation and returns a clear
-	// not-yet-implemented error from the backend factory (before #1397 lands).
+	// Recognized "agy" backend passes CLI validation and, when agy is not
+	// installed on the test host, returns a clear not-installed error.
 	out, code = r.run(nil, "start", "--ws", "w", "--tab", "agy", "--cwd", cwd, "--backend", "agy")
 	if code == 0 {
 		t.Fatalf("start --backend agy unexpectedly succeeded: %s", out)
 	}
-	if !strings.Contains(out, "not yet implemented") {
-		t.Errorf("start --backend agy error = %s; want \"not yet implemented\"", out)
+	if !strings.Contains(out, "not installed") {
+		t.Errorf("start --backend agy error = %s; want \"not installed\"", out)
 	}
 }
 

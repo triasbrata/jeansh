@@ -1,0 +1,1001 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func newAgyRig(t *testing.T, extra ...string) (*rig, string) {
+	t.Helper()
+	acpState := filepath.Join(t.TempDir(), "acpstate")
+	if err := os.MkdirAll(acpState, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	base := []string{
+		"JEANSH_AGY_BIN=" + filepath.Join(fakeDir, "fakeacp"+exeExt),
+		"FAKE_ACP_STATE=" + acpState,
+	}
+	r := newRig(t, append(base, extra...)...)
+	return r, acpState
+}
+
+func readJSONLines(t *testing.T, path string) []map[string]any {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	var out []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		if line == "" {
+			continue
+		}
+		var m map[string]any
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Fatalf("unmarshal line in %s: %v (%s)", path, err, line)
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func TestACPClientTransport(t *testing.T) {
+	c2sR, c2sW := io.Pipe()
+	s2cR, s2cW := io.Pipe()
+	defer c2sW.Close()
+	defer s2cW.Close()
+
+	var (
+		mu       sync.Mutex
+		notified []string
+		reqIDs   []string
+	)
+
+	var cli *acpClient
+	cli = newACPClient(c2sW, s2cR,
+		func(method string, params json.RawMessage) {
+			mu.Lock()
+			notified = append(notified, method+":"+string(params))
+			mu.Unlock()
+		},
+		func(id json.RawMessage, method string, params json.RawMessage) {
+			mu.Lock()
+			reqIDs = append(reqIDs, string(id))
+			mu.Unlock()
+			switch method {
+			case "session/request_permission":
+				_ = cli.Respond(id, map[string]any{"ok": true})
+			default:
+				_ = cli.RespondError(id, -32601, "unsupported")
+			}
+		},
+	)
+
+	// Fake server goroutine speaking JSON-RPC 2.0 over the pipes.
+	// Use a dedicated writer goroutine so unbuffered io.Pipe writes never
+	// deadlock while the server reads responses from c2sR.
+	serverSaw := make(chan map[string]any, 16)
+	serverOut := make(chan []byte, 16)
+	go func() {
+		defer s2cW.Close()
+		for b := range serverOut {
+			if _, err := s2cW.Write(b); err != nil {
+				return
+			}
+		}
+	}()
+	go func() {
+		defer close(serverOut)
+		br := bufio.NewReader(c2sR)
+		var delayedID json.RawMessage
+		for {
+			line, err := br.ReadBytes('\n')
+			if len(line) > 0 {
+				var msg map[string]any
+				if json.Unmarshal(line, &msg) == nil {
+					serverSaw <- msg
+					switch msg["method"] {
+					case "slow":
+						b, _ := json.Marshal(msg["id"])
+						delayedID = b
+					case "fast":
+						// Answer fast BEFORE slow to test concurrent out-of-order responses.
+						b, _ := json.Marshal(map[string]any{
+							"jsonrpc": "2.0",
+							"id":      msg["id"],
+							"result":  map[string]any{"which": "fast"},
+						})
+						serverOut <- append(b, '\n')
+						if len(delayedID) > 0 {
+							b2, _ := json.Marshal(map[string]any{
+								"jsonrpc": "2.0",
+								"id":      json.RawMessage(delayedID),
+								"result":  map[string]any{"which": "slow"},
+							})
+							serverOut <- append(b2, '\n')
+						}
+					case "trigger_server_events":
+						// Notification (no id)
+						serverOut <- []byte(`{"jsonrpc":"2.0","method":"session/update","params":{"n":1}}` + "\n")
+						// Server -> Client request with STRING id "1"
+						serverOut <- []byte(`{"jsonrpc":"2.0","id":"1","method":"session/request_permission","params":{}}` + "\n")
+						// Server -> Client request with INTEGER id 42 for unknown method
+						serverOut <- []byte(`{"jsonrpc":"2.0","id":42,"method":"unknown/op","params":{}}` + "\n")
+						b, _ := json.Marshal(map[string]any{
+							"jsonrpc": "2.0",
+							"id":      msg["id"],
+							"result":  map[string]any{"done": true},
+						})
+						serverOut <- append(b, '\n')
+					case "hang":
+						// Never replies: tests context cancellation.
+					}
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+
+	// 1. Concurrent out-of-order calls.
+	var wg sync.WaitGroup
+	var slowRes, fastRes struct{ Which string }
+	var slowErr, fastErr error
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		slowErr = cli.Call(context.Background(), "slow", map[string]any{"a": 1}, &slowRes)
+	}()
+	// Wait until server sees "slow" so ordering is deterministic.
+	<-serverSaw
+	go func() {
+		defer wg.Done()
+		fastErr = cli.Call(context.Background(), "fast", nil, &fastRes)
+	}()
+	<-serverSaw
+	wg.Wait()
+	if slowErr != nil || slowRes.Which != "slow" {
+		t.Fatalf("slow call = %v, %+v; want slow", slowErr, slowRes)
+	}
+	if fastErr != nil || fastRes.Which != "fast" {
+		t.Fatalf("fast call = %v, %+v; want fast", fastErr, fastRes)
+	}
+
+	// 2. Client -> Server notification has no id.
+	if err := cli.Notify("session/cancel", map[string]any{"sessionId": "s1"}); err != nil {
+		t.Fatalf("Notify: %v", err)
+	}
+	notifMsg := <-serverSaw
+	if _, hasID := notifMsg["id"]; hasID {
+		t.Errorf("Notify unexpectedly carried id: %#v", notifMsg)
+	}
+
+	// 3. Server notifications & requests (string id "1" and int id 42).
+	if err := cli.Call(context.Background(), "trigger_server_events", nil, nil); err != nil {
+		t.Fatalf("trigger_server_events: %v", err)
+	}
+	<-serverSaw // trigger_server_events request
+	resp1 := <-serverSaw
+	resp2 := <-serverSaw
+	if resp1["id"] != "1" {
+		t.Errorf("string request id not preserved as string: got %#v (%T)", resp1["id"], resp1["id"])
+	}
+	if resp2["id"] != float64(42) || resp2["error"] == nil {
+		t.Errorf("expected error response for int id 42, got %#v", resp2)
+	}
+
+	mu.Lock()
+	gotNotifs := append([]string(nil), notified...)
+	gotReqIDs := append([]string(nil), reqIDs...)
+	mu.Unlock()
+	if len(gotNotifs) != 1 || !strings.HasPrefix(gotNotifs[0], "session/update:") {
+		t.Errorf("notifications = %v; want session/update", gotNotifs)
+	}
+	if !slices.Equal(gotReqIDs, []string{`"1"`, `42`}) {
+		t.Errorf("raw request ids = %v; want [\"1\" 42]", gotReqIDs)
+	}
+
+	// 4. Context cancellation.
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if err := cli.Call(ctx, "hang", nil, nil); err == nil {
+		t.Fatal("expected context deadline error on hang")
+	}
+
+	// 5. Closing transport wakes pending Call with errACPClosed.
+	_ = cli.Close()
+	<-cli.Done()
+	if err := cli.Call(context.Background(), "after_close", nil, nil); err == nil {
+		t.Fatal("expected error calling after close")
+	}
+}
+
+func TestAgyStartStreamToolDiffUsageAndCommands(t *testing.T) {
+	r, _ := newAgyRig(t)
+	sid := r.start("w", "t", "--backend", "agy")
+	if sid != "agy_sess_001" {
+		t.Fatalf("start session_id = %q; want agy_sess_001", sid)
+	}
+
+	// Verify meta.json persisted backend and backend_sessions.
+	m, err := readMeta(r.agentDir("w", "t"))
+	if err != nil {
+		t.Fatalf("readMeta: %v", err)
+	}
+	if m.Backend != BackendAgy || m.SessionID != "agy_sess_001" || m.sessionForBackend(BackendAgy) != "agy_sess_001" {
+		t.Fatalf("unexpected meta: %+v", m)
+	}
+
+	a := r.attach("dev1")
+
+	// Verify seq-0 backend_info banner.
+	bi := a.mustWait("backend_info", func(e env) bool {
+		return e.Seq == 0 && e.Ev["relay"] == "backend_info"
+	})
+	if bi.Ev["backend"] != BackendAgy {
+		t.Errorf("backend_info.backend = %v; want agy", bi.Ev["backend"])
+	}
+	if bi.Ev["supports_bypass"] != false || bi.Ev["supports_ultracode"] != false || bi.Ev["supports_effort"] != true {
+		t.Errorf("backend_info flags = %#v", bi.Ev)
+	}
+	var modes []string
+	for _, x := range bi.Ev["modes"].([]any) {
+		modes = append(modes, x.(string))
+	}
+	if !slices.Equal(modes, []string{"default", "accept-edits", "auto", "plan"}) {
+		t.Errorf("backend_info.modes = %v", modes)
+	}
+
+	// Verify claude_models and claude_applied banners.
+	cm := a.mustWait("claude_models", func(e env) bool {
+		return e.Ev["relay"] == "claude_models"
+	})
+	rawModels, _ := cm.Ev["models"].([]any)
+	if len(rawModels) != 3 {
+		t.Fatalf("claude_models count = %d; want 3 (%#v)", len(rawModels), cm.Ev["models"])
+	}
+	firstModel := rawModels[0].(map[string]any)
+	if firstModel["value"] != "gemini-4-neon" || firstModel["displayName"] != "Gemini 4 Neon" {
+		t.Errorf("first model = %#v", firstModel)
+	}
+	var firstEfforts []string
+	for _, x := range firstModel["effortLevels"].([]any) {
+		firstEfforts = append(firstEfforts, x.(string))
+	}
+	if !slices.Equal(firstEfforts, []string{"low", "medium", "high", "xhigh"}) {
+		t.Errorf("first model effortLevels = %v; want [low medium high xhigh]", firstEfforts)
+	}
+
+	ca := a.mustWait("claude_applied", func(e env) bool {
+		return e.Ev["relay"] == "claude_applied"
+	})
+	if ca.Ev["model"] != "gemini-4-neon" || ca.Ev["effort"] != "high" {
+		t.Errorf("claude_applied = %#v", ca.Ev)
+	}
+
+	// Verify available_commands relay event was emitted.
+	a.mustWait("available_commands", func(e env) bool {
+		return e.Ev["relay"] == "available_commands"
+	})
+
+	// Send TOOL_DIFF prompt and inspect translated assistant/tool_use/tool_result/result events.
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "TOOL_DIFF"},
+	})
+
+	res := a.mustWait("turn result", func(e env) bool {
+		return e.Ev["type"] == "result"
+	})
+	if res.Ev["subtype"] != "success" || res.Ev["is_error"] != false {
+		t.Errorf("result = %#v", res.Ev)
+	}
+	usage, _ := res.Ev["usage"].(map[string]any)
+	if usage["input_tokens"] != float64(120) || usage["output_tokens"] != float64(45) {
+		t.Errorf("result usage = %#v", usage)
+	}
+	if res.Ev["total_cost_usd"] != float64(0.004) {
+		t.Errorf("result cost = %v", res.Ev["total_cost_usd"])
+	}
+
+	// Verify streaming chunks were coalesced (1 assistant text before tool, 1 after)
+	// and tool_use + diff tool_result appeared cleanly.
+	a.mu.Lock()
+	snapshot := append([]env(nil), a.seen...)
+	a.mu.Unlock()
+
+	var texts []string
+	var sawToolUse, sawDiffResult, sawInitSlash bool
+	for _, e := range snapshot {
+		if e.Ev["type"] == "system" && e.Ev["subtype"] == "init" {
+			if sc, ok := e.Ev["slash_commands"].([]any); ok && len(sc) >= 2 {
+				sawInitSlash = true
+			}
+		}
+		if e.Ev["type"] == "assistant" {
+			msg, _ := e.Ev["message"].(map[string]any)
+			content, _ := msg["content"].([]any)
+			for _, raw := range content {
+				blk, _ := raw.(map[string]any)
+				if blk["type"] == "text" {
+					texts = append(texts, blk["text"].(string))
+				}
+				if blk["type"] == "tool_use" && blk["id"] == "call_edit_1" && blk["name"] == "Edit" {
+					sawToolUse = true
+				}
+			}
+		}
+		if e.Ev["type"] == "user" {
+			msg, _ := e.Ev["message"].(map[string]any)
+			content, _ := msg["content"].([]any)
+			for _, raw := range content {
+				blk, _ := raw.(map[string]any)
+				if blk["type"] == "tool_result" && blk["tool_use_id"] == "call_edit_1" {
+					s, _ := blk["content"].(string)
+					if strings.Contains(s, "--- a/main.go") &&
+						strings.Contains(s, "-func old() {}") &&
+						strings.Contains(s, "+func updated() {}") {
+						sawDiffResult = true
+					}
+				}
+			}
+		}
+	}
+	if !slices.Equal(texts, []string{"Applying the edit now.", "Edit complete."}) {
+		t.Errorf("assistant texts = %#v; want coalesced [\"Applying the edit now.\" \"Edit complete.\"]", texts)
+	}
+	if !sawToolUse {
+		t.Error("missing translated tool_use block for call_edit_1")
+	}
+	if !sawDiffResult {
+		t.Error("missing translated diff tool_result for call_edit_1")
+	}
+	if !sawInitSlash {
+		t.Error("expected system/init to include slash_commands")
+	}
+
+	// Verify session_info_update persisted the title in meta.json.
+	a.mustWait("session_info", func(e env) bool {
+		return e.Ev["relay"] == "session_info" && e.Ev["title"] == "Edit main.go"
+	})
+	if m2, err := readMeta(r.agentDir("w", "t")); err != nil || m2.Name != "Edit main.go" {
+		t.Errorf("meta.Name = %q (err=%v); want \"Edit main.go\"", m2.Name, err)
+	}
+
+	// Verify image attachments in user prompt are forwarded as ACP image blocks.
+	imgData := base64.StdEncoding.EncodeToString([]byte("fake-png-bytes"))
+	afterSeq := res.Seq
+	a.send(map[string]any{
+		"type": "user",
+		"message": map[string]any{
+			"role": "user",
+			"content": []map[string]any{
+				{"type": "text", "text": "IMAGE_CHECK"},
+				{"type": "image", "source": map[string]any{
+					"type":       "base64",
+					"media_type": "image/png",
+					"data":       imgData,
+				}},
+			},
+		},
+	})
+	a.mustWait("image reply", func(e env) bool {
+		if e.Seq <= afterSeq || e.Ev["type"] != "assistant" {
+			return false
+		}
+		b, _ := json.Marshal(e.Ev)
+		return strings.Contains(string(b), "saw image mime=image/png")
+	})
+	a.mustWait("image result", func(e env) bool {
+		return e.Seq > afterSeq && e.Ev["type"] == "result"
+	})
+}
+
+func TestAgyPermissionsAllowAndDeny(t *testing.T) {
+	r, acpState := newAgyRig(t)
+	r.start("w", "t", "--backend", "agy")
+	a := r.attach("dev1")
+	a.mustWait("live", func(e env) bool { return e.Ev["relay"] == "live" })
+
+	// 1. Allow flow (server request has string id "1").
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "ASK_PERM allow"},
+	})
+	req1 := a.mustWait("first permission request", func(e env) bool {
+		if e.Ev["type"] != "control_request" {
+			return false
+		}
+		inner, _ := e.Ev["request"].(map[string]any)
+		return inner["subtype"] == "can_use_tool"
+	})
+	rid1, _ := req1.Ev["request_id"].(string)
+	if rid1 == "" {
+		t.Fatalf("empty request_id in %#v", req1.Ev)
+	}
+	a.send(map[string]any{
+		"type": "control_response",
+		"response": map[string]any{
+			"subtype":    "success",
+			"request_id": rid1,
+			"response": map[string]any{
+				"behavior":     "allow",
+				"updatedInput": map[string]any{"command": "echo hi"},
+			},
+		},
+	})
+	a.mustWait("allow reply", func(e env) bool {
+		if e.Ev["type"] != "assistant" {
+			return false
+		}
+		b, _ := json.Marshal(e.Ev)
+		return strings.Contains(string(b), "Permission granted (allow_once)")
+	})
+	res1 := a.mustWait("allow turn result", func(e env) bool {
+		return e.Seq > req1.Seq && e.Ev["type"] == "result"
+	})
+
+	// 2. Deny flow (server request has string id "2").
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "ASK_PERM deny"},
+	})
+	req2 := a.mustWait("second permission request", func(e env) bool {
+		if e.Seq <= res1.Seq || e.Ev["type"] != "control_request" {
+			return false
+		}
+		inner, _ := e.Ev["request"].(map[string]any)
+		return inner["subtype"] == "can_use_tool"
+	})
+	rid2, _ := req2.Ev["request_id"].(string)
+	a.send(map[string]any{
+		"type": "control_response",
+		"response": map[string]any{
+			"subtype":    "success",
+			"request_id": rid2,
+			"response": map[string]any{
+				"behavior": "deny",
+				"message":  "nope",
+			},
+		},
+	})
+	a.mustWait("deny reply", func(e env) bool {
+		if e.Seq <= req2.Seq || e.Ev["type"] != "assistant" {
+			return false
+		}
+		b, _ := json.Marshal(e.Ev)
+		return strings.Contains(string(b), "Permission denied (reject_once)")
+	})
+	a.mustWait("deny turn result", func(e env) bool {
+		return e.Seq > req2.Seq && e.Ev["type"] == "result"
+	})
+
+	// Verify exact JSON-RPC string IDs ("1", "2") and optionIds on wire.
+	resps := readJSONLines(t, filepath.Join(acpState, "responses.log"))
+	if len(resps) != 2 {
+		t.Fatalf("responses.log len = %d; want 2 (%#v)", len(resps), resps)
+	}
+	if resps[0]["raw_id"] != `"1"` || resps[1]["raw_id"] != `"2"` {
+		t.Errorf("raw_ids = [%v, %v]; want [\"1\", \"2\"]", resps[0]["raw_id"], resps[1]["raw_id"])
+	}
+}
+
+func TestAgyControlsModelEffortAndMode(t *testing.T) {
+	r, acpState := newAgyRig(t)
+	r.start("w", "t", "--backend", "agy")
+	a := r.attach("dev1")
+	live := a.mustWait("live", func(e env) bool { return e.Ev["relay"] == "live" })
+	_ = live
+
+	// 1. SetModel to a model ID containing spaces/parens and different thought_level options.
+	a.send(map[string]any{
+		"type":       "control_request",
+		"request_id": "req-model-1",
+		"request":    map[string]any{"subtype": "set_model", "model": "Gemini Neon (High)"},
+	})
+	a.mustWait("settings_changed model", func(e env) bool {
+		return e.Ev["relay"] == "settings_changed" && e.Ev["model"] == "Gemini Neon (High)"
+	})
+	a.mustWait("claude_applied model", func(e env) bool {
+		return e.Ev["relay"] == "claude_applied" && e.Ev["request_id"] == "req-model-1" && e.Ev["model"] == "Gemini Neon (High)"
+	})
+	// Updated claude_models should reflect Gemini Neon (High)'s [low, high] effortLevels.
+	cm := a.mustWait("updated claude_models", func(e env) bool {
+		if e.Ev["relay"] != "claude_models" {
+			return false
+		}
+		models, _ := e.Ev["models"].([]any)
+		for _, raw := range models {
+			m, _ := raw.(map[string]any)
+			if m["value"] == "Gemini Neon (High)" {
+				lvls, _ := m["effortLevels"].([]any)
+				return len(lvls) == 2 && lvls[0] == "low" && lvls[1] == "high"
+			}
+		}
+		return false
+	})
+	_ = cm
+
+	// 2. Switch back to gemini-4-neon and set effort to xhigh, then low.
+	a.send(map[string]any{
+		"type":       "control_request",
+		"request_id": "req-model-2",
+		"request":    map[string]any{"subtype": "set_model", "model": "gemini-4-neon"},
+	})
+	a.mustWait("claude_applied gemini-4-neon", func(e env) bool {
+		return e.Ev["relay"] == "claude_applied" && e.Ev["request_id"] == "req-model-2"
+	})
+
+	a.send(map[string]any{
+		"type":       "control_request",
+		"request_id": "req-eff-1",
+		"request": map[string]any{
+			"subtype":  "apply_flag_settings",
+			"settings": map[string]any{"effortLevel": "xhigh"},
+		},
+	})
+	a.mustWait("claude_applied xhigh", func(e env) bool {
+		return e.Ev["relay"] == "claude_applied" && e.Ev["request_id"] == "req-eff-1" && e.Ev["effort"] == "xhigh"
+	})
+
+	a.send(map[string]any{
+		"type":       "control_request",
+		"request_id": "req-eff-2",
+		"request": map[string]any{
+			"subtype":  "apply_flag_settings",
+			"settings": map[string]any{"effortLevel": "low"},
+		},
+	})
+	a.mustWait("claude_applied low", func(e env) bool {
+		return e.Ev["relay"] == "claude_applied" && e.Ev["request_id"] == "req-eff-2" && e.Ev["effort"] == "low"
+	})
+
+	// 3. SetPermissionMode with BOTH "accept-edits" and "acceptEdits" mapping cleanly.
+	a.send(map[string]any{
+		"type":       "control_request",
+		"request_id": "req-mode-1",
+		"request":    map[string]any{"subtype": "set_permission_mode", "mode": "accept-edits"},
+	})
+	a.mustWait("settings_changed accept-edits", func(e env) bool {
+		return e.Ev["relay"] == "settings_changed" && e.Ev["permission_mode"] == "accept-edits"
+	})
+
+	a.send(map[string]any{
+		"type":       "control_request",
+		"request_id": "req-mode-2",
+		"request":    map[string]any{"subtype": "set_permission_mode", "mode": "plan"},
+	})
+	a.mustWait("settings_changed plan", func(e env) bool {
+		return e.Ev["relay"] == "settings_changed" && e.Ev["permission_mode"] == "plan"
+	})
+
+	a.send(map[string]any{
+		"type":       "control_request",
+		"request_id": "req-mode-3",
+		"request":    map[string]any{"subtype": "set_permission_mode", "mode": "acceptEdits"},
+	})
+	a.mustWait("settings_changed acceptEdits", func(e env) bool {
+		return e.Ev["relay"] == "settings_changed" && e.Ev["permission_mode"] == "acceptEdits"
+	})
+
+	// 4. bypassPermissions must be rejected on agy (SupportsBypass: false).
+	a.send(map[string]any{
+		"type":       "control_request",
+		"request_id": "req-mode-bad",
+		"request":    map[string]any{"subtype": "set_permission_mode", "mode": "bypassPermissions"},
+	})
+	a.mustWait("bypass rejected", func(e env) bool {
+		return e.Ev["relay"] == "rejected" && e.Ev["request_id"] == "req-mode-bad"
+	})
+
+	// Verify wire RPC log shows "accept-edits" sent for both accept-edits and acceptEdits.
+	rpcs := readJSONLines(t, filepath.Join(acpState, "rpc.log"))
+	var modeValues []string
+	for _, entry := range rpcs {
+		if entry["method"] != "session/set_config_option" {
+			continue
+		}
+		p, _ := entry["params"].(map[string]any)
+		if p["configId"] == "mode" {
+			modeValues = append(modeValues, p["value"].(string))
+		}
+	}
+	if !slices.Equal(modeValues, []string{"accept-edits", "plan", "accept-edits"}) {
+		t.Errorf("wire mode values = %v; want [accept-edits plan accept-edits]", modeValues)
+	}
+}
+
+func TestAgyInterruptCancelsTurn(t *testing.T) {
+	r, acpState := newAgyRig(t)
+	r.start("w", "t", "--backend", "agy")
+	a := r.attach("dev1")
+	a.mustWait("live", func(e env) bool { return e.Ev["relay"] == "live" })
+
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "HANG"},
+	})
+	// Wait until system/init indicates the prompt is in flight.
+	initEv := a.mustWait("turn init", func(e env) bool {
+		return e.Ev["type"] == "system" && e.Ev["subtype"] == "init"
+	})
+
+	a.send(map[string]any{
+		"type":       "control_request",
+		"request_id": "req-stop-1",
+		"request":    map[string]any{"subtype": "interrupt"},
+	})
+	resEv := a.mustWait("cancelled result", func(e env) bool {
+		return e.Seq > initEv.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "cancelled"
+	})
+	a.mustWait("interrupted relay event", func(e env) bool {
+		return e.Seq > initEv.Seq && e.Ev["relay"] == "interrupted"
+	})
+
+	// Verify session/cancel was sent as a notification (no id).
+	rpcs := readJSONLines(t, filepath.Join(acpState, "rpc.log"))
+	sawCancelNotif := false
+	for _, entry := range rpcs {
+		if entry["method"] == "session/cancel" && entry["has_id"] == false {
+			sawCancelNotif = true
+		}
+	}
+	if !sawCancelNotif {
+		t.Fatalf("expected session/cancel JSON-RPC notification in rpc.log, got %#v", rpcs)
+	}
+
+	// Verify the agent is idle again and handles a follow-up turn cleanly.
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "after cancel"},
+	})
+	a.mustWait("follow-up reply", func(e env) bool {
+		if e.Seq <= resEv.Seq || e.Ev["type"] != "assistant" {
+			return false
+		}
+		b, _ := json.Marshal(e.Ev)
+		return strings.Contains(string(b), "Hello from agy: after cancel")
+	})
+	a.mustWait("follow-up result", func(e env) bool {
+		return e.Seq > resEv.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+	})
+}
+
+func TestAgySleepWakeResumeSuppressesReplayAndFallback(t *testing.T) {
+	r, acpState := newAgyRig(t)
+	sid1 := r.start("w", "t", "--backend", "agy")
+	a := r.attach("dev1")
+	a.mustWait("live", func(e env) bool { return e.Ev["relay"] == "live" })
+
+	// Turn 1.
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "first turn"},
+	})
+	r1 := a.mustWait("turn 1 result", func(e env) bool {
+		return e.Ev["type"] == "result"
+	})
+
+	// Sleep agent.
+	out, code := r.run(nil, "sleep", "--ws", "w", "--tab", "t")
+	if code != 0 {
+		t.Fatalf("sleep failed (%d): %s", code, out)
+	}
+	slp := a.mustWait("sleeping", func(e env) bool {
+		return e.Seq > r1.Seq && e.Ev["relay"] == "sleeping"
+	})
+
+	// Wake agent with Turn 2 -> triggers session/load which replays Turn 1 BEFORE returning!
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "second turn"},
+	})
+	a.mustWait("started resumed", func(e env) bool {
+		return e.Seq > slp.Seq && e.Ev["relay"] == "started" && e.Ev["resumed"] == true
+	})
+	r2 := a.mustWait("turn 2 result", func(e env) bool {
+		return e.Seq > slp.Seq && e.Ev["type"] == "result"
+	})
+
+	// Check the raw relay log: "Hello from agy: first turn" must appear ONCE
+	// (NOT duplicated by session/load replay), and replayed tool calls must NOT appear at all!
+	logBytes, err := os.ReadFile(filepath.Join(r.agentDir("w", "t"), "log"))
+	if err != nil {
+		t.Fatalf("read log: %v", err)
+	}
+	logStr := string(logBytes)
+	if got := strings.Count(logStr, "Hello from agy: first turn"); got != 1 {
+		t.Errorf("log count of turn 1 reply = %d; want 1 (replay was not suppressed!)", got)
+	}
+	if strings.Contains(logStr, "Replayed Read") || strings.Contains(logStr, "replayed output") {
+		t.Errorf("replayed tool_call / tool_call_update leaked into relay log")
+	}
+	if got := strings.Count(logStr, "Hello from agy: second turn"); got != 1 {
+		t.Errorf("log count of turn 2 reply = %d; want 1", got)
+	}
+
+	// Verify session/close was sent on sleep and session/load was sent on wake.
+	rpcs := readJSONLines(t, filepath.Join(acpState, "rpc.log"))
+	var sawClose, sawLoad bool
+	for _, entry := range rpcs {
+		if entry["method"] == "session/close" {
+			sawClose = true
+		}
+		if entry["method"] == "session/load" {
+			sawLoad = true
+		}
+	}
+	if !sawClose {
+		t.Error("expected session/close RPC during sleep")
+	}
+	if !sawLoad {
+		t.Error("expected session/load RPC during wake")
+	}
+
+	// Fallback test: sleep again, delete session file from fakeacp state so
+	// session/load returns -32002 session not found -> must cleanly fall back to session/new!
+	out, code = r.run(nil, "sleep", "--ws", "w", "--tab", "t")
+	if code != 0 {
+		t.Fatalf("second sleep failed (%d): %s", code, out)
+	}
+	slp2 := a.mustWait("second sleeping", func(e env) bool {
+		return e.Seq > r2.Seq && e.Ev["relay"] == "sleeping"
+	})
+	if err := os.Remove(filepath.Join(acpState, "sessions", sid1+".json")); err != nil {
+		t.Fatalf("remove fake session file: %v", err)
+	}
+
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "third turn"},
+	})
+	sc := a.mustWait("session_changed fallback", func(e env) bool {
+		return e.Seq > slp2.Seq && e.Ev["relay"] == "session_changed"
+	})
+	if sc.Ev["expected"] != sid1 || sc.Ev["actual"] == "" || sc.Ev["actual"] == sid1 {
+		t.Errorf("unexpected session_changed payload: %#v", sc.Ev)
+	}
+	a.mustWait("turn 3 reply", func(e env) bool {
+		if e.Seq <= slp2.Seq || e.Ev["type"] != "assistant" {
+			return false
+		}
+		b, _ := json.Marshal(e.Ev)
+		return strings.Contains(string(b), "Hello from agy: third turn")
+	})
+	a.mustWait("turn 3 result", func(e env) bool {
+		return e.Seq > slp2.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+	})
+
+	// meta.json must have been updated to the new fallback session ID.
+	m, err := readMeta(r.agentDir("w", "t"))
+	if err != nil {
+		t.Fatalf("readMeta after fallback: %v", err)
+	}
+	if m.SessionID != sc.Ev["actual"] || m.sessionForBackend(BackendAgy) != sc.Ev["actual"] {
+		t.Errorf("meta after fallback = %+v; want session %v", m, sc.Ev["actual"])
+	}
+}
+
+func TestAgyAuthErrorsMentionAgyLogin(t *testing.T) {
+	t.Run("initialize", func(t *testing.T) {
+		r, _ := newAgyRig(t, "FAKE_ACP_UNAUTH=initialize")
+		cwd := filepath.Join(r.home, "proj")
+		_ = os.MkdirAll(cwd, 0o700)
+		out, code := r.run(nil, "start", "--ws", "w", "--tab", "t", "--cwd", cwd, "--backend", "agy")
+		if code == 0 {
+			t.Fatalf("expected start to fail on unauth initialize, got: %s", out)
+		}
+		if !strings.Contains(out, "agy login") {
+			t.Errorf("start error = %s; want clear 'agy login' hint", out)
+		}
+	})
+
+	t.Run("session_new", func(t *testing.T) {
+		r, _ := newAgyRig(t, "FAKE_ACP_UNAUTH=session/new")
+		cwd := filepath.Join(r.home, "proj")
+		_ = os.MkdirAll(cwd, 0o700)
+		out, code := r.run(nil, "start", "--ws", "w", "--tab", "t", "--cwd", cwd, "--backend", "agy")
+		if code == 0 {
+			t.Fatalf("expected start to fail on unauth session/new, got: %s", out)
+		}
+		if !strings.Contains(out, "agy login") {
+			t.Errorf("start error = %s; want clear 'agy login' hint", out)
+		}
+	})
+
+	t.Run("session_prompt", func(t *testing.T) {
+		r, _ := newAgyRig(t)
+		r.start("w", "t", "--backend", "agy")
+		a := r.attach("dev1")
+		a.mustWait("live", func(e env) bool { return e.Ev["relay"] == "live" })
+
+		a.send(map[string]any{
+			"type":    "user",
+			"message": map[string]any{"role": "user", "content": "AUTH_ERR"},
+		})
+		res := a.mustWait("auth error result", func(e env) bool {
+			return e.Ev["type"] == "result" && e.Ev["is_error"] == true
+		})
+		if res.Ev["api_error_status"] != float64(401) {
+			t.Errorf("api_error_status = %v; want 401", res.Ev["api_error_status"])
+		}
+		msg, _ := res.Ev["result"].(string)
+		if !strings.Contains(msg, "agy login") || !strings.Contains(msg, "Not logged in") {
+			t.Errorf("auth error result = %q; want 'Not logged in' and 'agy login'", msg)
+		}
+	})
+}
+
+func TestAgyAuditRegressions(t *testing.T) {
+	t.Run("signin_stamp_no_restart_loop", func(t *testing.T) {
+		r, _ := newAgyRig(t)
+		// Write a Claude sign-in stamp BEFORE starting agy, and update it AFTER starting.
+		stateDir := filepath.Join(r.home, ".local", "state", "jeansh")
+		if err := os.MkdirAll(stateDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(stateDir, "signin"), []byte("1000"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r.start("w", "t", "--backend", "agy")
+		a := r.attach("dev1")
+		a.mustWait("live", func(e env) bool { return e.Ev["relay"] == "live" })
+
+		// Mutate signin stamp while agy is running (simulating `claude auth login` on the same host).
+		if err := os.WriteFile(filepath.Join(stateDir, "signin"), []byte("2000"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(400 * time.Millisecond)
+
+		// Send a turn to verify agy is still alive on its original process and never restarted.
+		a.send(map[string]any{
+			"type":    "user",
+			"message": map[string]any{"role": "user", "content": "still here"},
+		})
+		a.mustWait("reply", func(e env) bool {
+			return e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+		})
+		a.mu.Lock()
+		starts := 0
+		for _, e := range a.seen {
+			if e.Ev["relay"] == "started" {
+				starts++
+			}
+		}
+		a.mu.Unlock()
+		if starts != 1 {
+			t.Errorf("started count = %d; want 1 (signin stamp triggered restart on agy!)", starts)
+		}
+	})
+
+	t.Run("opaque_session_id_validation", func(t *testing.T) {
+		if validSessionForBackend(BackendClaude, "agy_sess_001") {
+			t.Error("validSessionForBackend(claude, opaque) = true; want false")
+		}
+		if !validSessionForBackend(BackendAgy, "agy_sess_001") {
+			t.Error("validSessionForBackend(agy, opaque) = false; want true")
+		}
+		if validSessionForBackend(BackendAgy, "../escape") {
+			t.Error("validSessionForBackend(agy, ../escape) = true; want false")
+		}
+		r, _ := newAgyRig(t)
+		cwd := filepath.Join(r.home, "proj")
+		_ = os.MkdirAll(cwd, 0o700)
+		// Claude rejects non-UUID --resume with exit 2.
+		out, code := r.run(nil, "start", "--ws", "w", "--tab", "c", "--cwd", cwd, "--backend", "claude", "--resume", "agy_sess_001")
+		if code != 2 || !strings.Contains(out, "not a session id") {
+			t.Errorf("claude opaque resume: exit=%d out=%s; want exit 2 'not a session id'", code, out)
+		}
+		// Agy accepts opaque --resume (falls back to session/new cleanly if missing).
+		out, code = r.run(nil, "start", "--ws", "w", "--tab", "a", "--cwd", cwd, "--backend", "agy", "--resume", "agy_sess_001")
+		if code != 0 {
+			t.Errorf("agy opaque resume failed: exit=%d out=%s", code, out)
+		}
+	})
+
+	t.Run("ws_backend_fields_and_keepTabBackend", func(t *testing.T) {
+		r := newRig(t)
+		cwd := filepath.Join(r.home, "proj")
+		_ = os.MkdirAll(cwd, 0o700)
+
+		doc1 := map[string]any{
+			"v":    2,
+			"id":   "ws1",
+			"name": "Main",
+			"projects": []map[string]any{{
+				"id":              "p1",
+				"name":            "Proj",
+				"path":            cwd,
+				"default_backend": "agy",
+				"tabs": []map[string]any{{
+					"id":         "t1",
+					"name":       "Agy Tab",
+					"session":    nil,
+					"backend":    "agy",
+					"permission": "accept-edits",
+				}},
+			}},
+		}
+		b1, _ := json.Marshal(doc1)
+		out, code := r.run(b1, "ws", "put", "ws1")
+		if code != 0 {
+			t.Fatalf("ws put with backend fields failed (%d): %s", code, out)
+		}
+		if !strings.Contains(out, `"default_backend":"agy"`) || !strings.Contains(out, `"backend":"agy"`) {
+			t.Fatalf("ws put output missing backend fields: %s", out)
+		}
+
+		// Older client puts the same workspace without backend / default_backend:
+		// keepTabBackend must preserve them.
+		doc2 := map[string]any{
+			"v":    2,
+			"id":   "ws1",
+			"name": "Main",
+			"projects": []map[string]any{{
+				"id":   "p1",
+				"name": "Proj",
+				"path": cwd,
+				"tabs": []map[string]any{{
+					"id":      "t1",
+					"name":    "Agy Tab Renamed",
+					"session": nil,
+				}},
+			}},
+		}
+		b2, _ := json.Marshal(doc2)
+		out, code = r.run(b2, "ws", "put", "ws1")
+		if code != 0 {
+			t.Fatalf("older ws put failed (%d): %s", code, out)
+		}
+		if !strings.Contains(out, `"default_backend":"agy"`) || !strings.Contains(out, `"backend":"agy"`) {
+			t.Fatalf("keepTabBackend did not preserve backend fields: %s", out)
+		}
+
+		// Invalid backend is rejected with exit 2.
+		docBad := map[string]any{
+			"v":    2,
+			"id":   "ws1",
+			"name": "Main",
+			"projects": []map[string]any{{
+				"id":   "p1",
+				"name": "Proj",
+				"path": cwd,
+				"tabs": []map[string]any{{
+					"id":      "t1",
+					"name":    "Bad",
+					"session": nil,
+					"backend": "bogus",
+				}},
+			}},
+		}
+		bBad, _ := json.Marshal(docBad)
+		out, code = r.run(bBad, "ws", "put", "ws1")
+		if code != 2 || !strings.Contains(out, "unknown backend") {
+			t.Errorf("invalid ws tab backend: exit=%d out=%s; want exit 2 'unknown backend'", code, out)
+		}
+	})
+
+	t.Run("findAgySource_env_and_fixed_path", func(t *testing.T) {
+		tmp := t.TempDir()
+		bin := filepath.Join(tmp, "my-agy")
+		if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("JEANSH_AGY_BIN", bin)
+		got, src, err := findAgySource()
+		if err != nil || got != bin || src != "env" {
+			t.Fatalf("findAgySource(env) = (%q, %q, %v); want (%q, env, nil)", got, src, err, bin)
+		}
+	})
+}
