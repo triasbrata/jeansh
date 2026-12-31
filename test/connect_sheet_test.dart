@@ -967,6 +967,31 @@ void main() {
       expect(said(), isEmpty);
     });
 
+    testWidgets('the tabs come back after a restart, saved as joined', (
+      tester,
+    ) async {
+      await manager.restoreTabs(hosts: [tmuxBox], databases: []);
+      final host = _TmuxHost([row('one', wrote: 2), row('two', wrote: 1)]);
+      final opening = await resume(tester, host);
+      await tester.tap(findTuiButton('Open all (2)'));
+      await tester.pumpAndSettle();
+      await opening;
+
+      final prefs = await SharedPreferences.getInstance();
+      final saved = jsonDecode(prefs.getString('sshbox.tabs.v1')!) as Map;
+      expect(
+        [
+          for (final tab in saved['sessions'] as List)
+            ((tab as Map)['tmux'], tab['joined']),
+        ],
+        [('one', true), ('two', true)],
+      );
+      final restarted = SessionManager();
+      addTearDown(restarted.dispose);
+      await restarted.restoreTabs(hosts: [tmuxBox], databases: []);
+      expect(restarted.sessions.map((s) => s.tmuxName), ['one', 'two']);
+    });
+
     testWidgets('one that ended meanwhile gets no tab and is named, and the '
         'others open', (tester) async {
       final host = _TmuxHost([
