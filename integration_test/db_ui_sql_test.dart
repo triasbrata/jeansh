@@ -15,7 +15,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/ui/termul/tui_data_grid.dart' show TuiDataGrid;
-import 'package:sshbox/src/ui/tui.dart' show TuiDialog;
+import 'package:sshbox/src/ui/tui.dart' show TuiDialog, TuiField;
 
 import 'db_ui_support.dart';
 
@@ -45,8 +45,15 @@ Future<void> _openPg(
 
 Finder _key(String k) => find.byKey(ValueKey(k));
 
-Finder _field(String label) => find.byWidgetPredicate(
-  (w) => w is TextField && w.decoration?.labelText == label,
+Finder _field(String label) => find.descendant(
+  of: find.byWidgetPredicate((w) => w is TuiField && w.label == label),
+  matching: find.byType(TextField),
+);
+
+/// The Raw filter's text box.
+Finder _raw() => find.descendant(
+  of: find.byKey(const ValueKey('raw-filter')),
+  matching: find.byType(TextField),
 );
 
 /// Picks [option] in the dropdown whose label reads [label], the [nth] such.
@@ -229,7 +236,7 @@ void main() {
     expect(dbOn(dbHas('person1', exact: true)), isFalse);
 
     // A second statement: refused, with a word, and nothing is dropped.
-    await _setText(tester, _key('raw-filter'), '1=1; drop table people');
+    await _setText(tester, _raw(), '1=1; drop table people');
     await dbTap(tester, dbButton('Apply'), 'Apply');
     await dbUntil(
       tester,
@@ -239,7 +246,7 @@ void main() {
     expect(await dbPsql('select count(*) from people'), '250');
 
     // A mistake in the expression says where.
-    await _setText(tester, _key('raw-filter'), 'age >\n  nope_col');
+    await _setText(tester, _raw(), 'age >\n  nope_col');
     await dbTap(tester, dbButton('Apply'), 'Apply');
     await dbUntil(
       tester,
@@ -284,10 +291,7 @@ void main() {
     // Again: what was typed is still there; Clear brings every row back.
     await dbTap(tester, dbButton('Filter'), 'Filter');
     await dbUntil(tester, () => dbOn(_key('filter-sheet')), 'the sheet again');
-    expect(
-      tester.widget<TextField>(_key('raw-filter')).controller!.text,
-      'id <= 3',
-    );
+    expect(tester.widget<TextField>(_raw()).controller!.text, 'id <= 3');
     await dbTap(tester, dbButton('Clear'), 'Clear');
     await dbUntil(tester, () => dbOn(dbHas('1–100 of')), 'all rows');
     expect(dbOn(dbHas('of 3 rows')), isFalse);

@@ -135,6 +135,22 @@ Future<void> _open(
 Finder _btn(String label) =>
     find.byWidgetPredicate((w) => w is TuiButton && w.label == label);
 
+/// The box of the shared field [label] heads.
+Finder _field(String label) => find.descendant(
+  of: find.byWidgetPredicate((w) => w is TuiField && w.label == label),
+  matching: find.byType(TextField),
+);
+
+/// The Raw filter's box.
+Finder _rawBox() => find.descendant(
+  of: find.byKey(const ValueKey('raw-filter')),
+  matching: find.byType(TextField),
+);
+
+/// The icon button a screen reader and a pointer call [tooltip].
+Finder _icon(String tooltip) =>
+    find.byWidgetPredicate((w) => w is TuiIconButton && w.tooltip == tooltip);
+
 Future<void> _type(WidgetTester tester, Finder cell, String text) async {
   await tester.tap(cell);
   await tester.pumpAndSettle();
@@ -206,10 +222,7 @@ void main() {
     final e = _Engine(total: 30);
     await _open(tester, e);
     expect(_label(tester), startsWith('1–30 of 30 rows'));
-    final next = tester.widget<IconButton>(
-      find.ancestor(of: find.text('›'), matching: find.byType(IconButton)),
-    );
-    expect(next.onPressed, isNull);
+    expect(tester.widget<TuiIconButton>(_icon('Next page')).onPressed, isNull);
   });
 
   testWidgets('a header orders ascending, descending, then no order', (
@@ -251,7 +264,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('name').last);
     await tester.pumpAndSettle();
-    await tester.enterText(find.widgetWithText(TextField, 'Value 1'), "o'k");
+    await tester.enterText(_field('Value 1'), "o'k");
     await tester.tap(_btn('Apply'));
     await tester.pumpAndSettle();
     expect(
@@ -320,7 +333,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('name').last);
       await tester.pumpAndSettle();
-      await tester.enterText(find.widgetWithText(TextField, 'Value 1'), 'n2');
+      await tester.enterText(_field('Value 1'), 'n2');
       await tester.tap(_btn('Apply'));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('filter-sheet')), findsNothing);
@@ -329,10 +342,7 @@ void main() {
       await tester.tap(_btn('Filter'));
       await tester.pumpAndSettle();
       expect(
-        tester
-            .widget<TextField>(find.widgetWithText(TextField, 'Value 1'))
-            .controller!
-            .text,
+        tester.widget<TextField>(_field('Value 1')).controller!.text,
         'n2',
       );
       await tester.tap(_btn('Clear'));
@@ -408,13 +418,7 @@ void main() {
       await tester.tap(_btn('Clear'));
       await tester.pumpAndSettle();
       expect(e.runs.last, isNot(contains('WHERE')));
-      expect(
-        tester
-            .widget<TextField>(find.byKey(const ValueKey('raw-filter')))
-            .controller!
-            .text,
-        isEmpty,
-      );
+      expect(tester.widget<TextField>(_rawBox()).controller!.text, isEmpty);
     });
 
     testWidgets('a second statement is refused and nothing is sent', (
@@ -444,13 +448,7 @@ void main() {
       expect(find.byKey(const ValueKey('raw-hint-name')), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('raw-hint-name')));
       await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<TextField>(find.byKey(const ValueKey('raw-filter')))
-            .controller!
-            .text,
-        'name',
-      );
+      expect(tester.widget<TextField>(_rawBox()).controller!.text, 'name');
     });
   });
 
@@ -750,7 +748,7 @@ INSERT INTO "public"."people" DEFAULT VALUES;''');
             .replaceAll('"name"', '"id"'),
       );
       // The filter bar shows what was asked.
-      expect(find.widgetWithText(TextField, 'Value 1'), findsOneWidget);
+      expect(_field('Value 1'), findsOneWidget);
     });
 
     testWidgets('no jump on a column that is no foreign key', (tester) async {
@@ -866,6 +864,140 @@ INSERT INTO "public"."people" DEFAULT VALUES;''');
     ) as TextField).controller!.text;
     expect(name, contains('public'));
     expect(name, contains('people'));
+  });
+
+  group('shared parts', () {
+    // Every button that is an icon alone is the shared one with a drawn icon,
+    // none a typed sign, and a finger gets 48 dp of it.
+    Future<void> check(
+      WidgetTester tester,
+      String tooltip,
+      IconData icon, {
+      required double side,
+    }) async {
+      final button = _icon(tooltip);
+      expect(button, findsOneWidget, reason: tooltip);
+      expect(
+        find.descendant(of: button, matching: find.byIcon(icon)),
+        findsOneWidget,
+        reason: tooltip,
+      );
+      expect(tester.getSize(button), Size.square(side), reason: tooltip);
+    }
+
+    for (final (platform, side) in [
+      (TargetPlatform.android, 48.0),
+      (TargetPlatform.macOS, 32.0),
+    ]) {
+      testWidgets('icons and the pager on ${platform.name}', (tester) async {
+        await _open(tester, _Engine(total: 5, fk: true));
+        await check(tester, 'Previous page', Icons.chevron_left, side: side);
+        await check(tester, 'Next page', Icons.chevron_right, side: side);
+
+        await tester.tap(_btn('Detail'));
+        await tester.pumpAndSettle();
+        await check(tester, 'Copy JSON', Icons.content_copy, side: side);
+        await check(tester, 'Close detail', Icons.close, side: side);
+
+        await tester.tap(_btn('Filter'));
+        await tester.pumpAndSettle();
+        await check(
+          tester,
+          'Remove condition 1',
+          Icons.remove_circle_outline,
+          side: side,
+        );
+
+        await tester.tap(find.text('Structure'));
+        await tester.pumpAndSettle();
+        await tester.longPress(find.text('text').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Drop column'));
+        await tester.pumpAndSettle();
+        await check(tester, 'Remove change 1', Icons.close, side: side);
+        for (final sign in ['⎘', '×', '‹', '›']) {
+          expect(find.text(sign), findsNothing, reason: sign);
+        }
+        await tester.tap(_icon('Remove change 1'));
+        await tester.pumpAndSettle();
+        expect(find.byType(TuiPendingBar), findsNothing);
+      }, variant: TargetPlatformVariant.only(platform));
+    }
+
+    testWidgets('the filter\'s fields are the shared one, the label above its '
+        'box, and Enter applies', (tester) async {
+      final e = _Engine(total: 5);
+      await _open(tester, e);
+      await tester.tap(_btn('Filter'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Column').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('name').last);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getBottomLeft(find.text('Value 1')).dy,
+        lessThan(tester.getTopLeft(_field('Value 1')).dy),
+      );
+      await tester.enterText(_field('Value 1'), 'n2');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(e.runs.last, contains("""WHERE "name" = E'n2' """));
+
+      await tester.tap(find.text('Raw'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getBottomLeft(find.text('WHERE')).dy,
+        lessThan(tester.getTopLeft(_rawBox()).dy),
+      );
+      // Code is typed in the terminal's font.
+      expect(
+        tester
+            .widget<EditableText>(
+              find.descendant(
+                of: _rawBox(),
+                matching: find.byType(EditableText),
+              ),
+            )
+            .style
+            .fontFamily,
+        TermulFonts.mono,
+      );
+    });
+
+    testWidgets('a phone\'s row is a block with the fields\' corners, a new '
+        'one edged in green', (tester) async {
+      await _open(tester, _Engine(total: 5));
+      tester.view.physicalSize = const Size(400, 800);
+      await tester.pumpAndSettle();
+      await tester.tap(_btn('Row'));
+      await tester.pumpAndSettle();
+      BoxDecoration drawn(int d) {
+        final card = find.byKey(ValueKey('row-card-$d'));
+        expect(tester.widget(card), isA<TuiBlock>());
+        return tester
+                .widget<Container>(
+                  find.descendant(of: card, matching: find.byType(Container)),
+                )
+                .decoration!
+            as BoxDecoration;
+      }
+
+      final context = tester.element(find.byType(SqlWorkspace));
+      final p = TermulThemeData.of(context).palette;
+      expect(drawn(0).borderRadius, TermulInputs.fieldRadius(context));
+      expect((drawn(0).border! as Border).top.color, p.green);
+      expect((drawn(1).border! as Border).top.color, p.border);
+      // The wash is drawn over the block's fill, not under it.
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('row-card-1')),
+          matching: find.byWidgetPredicate(
+            (w) => w is Material && w.type == MaterialType.transparency,
+          ),
+        ),
+        findsOneWidget,
+      );
+    });
   });
 
   group('Copy JSON', () {
