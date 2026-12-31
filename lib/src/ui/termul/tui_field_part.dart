@@ -3,7 +3,35 @@
 import 'package:flutter/material.dart';
 
 import 'termul_theme.dart';
+import 'tui_on_colour.dart';
 import 'tui_tooltip.dart';
+
+/// The box of a field of [TuiFieldPart]s: glass, as the sidebar's wells are,
+/// outlined too on a profile's look, and ringed while [focused], as while what
+/// it opened is open.
+class TuiFieldBox extends StatelessWidget {
+  const TuiFieldBox({super.key, this.focused = false, required this.child});
+
+  final bool focused;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return Material(
+      color: tuiGlass(context, 0.7),
+      shape: RoundedRectangleBorder(
+        borderRadius: TermulInputs.radius,
+        side: focused
+            ? BorderSide(color: p.accent, width: 1.5)
+            : TuiOnColour.maybeOf(context) != null
+            ? BorderSide(color: p.border)
+            : BorderSide.none,
+      ),
+      child: child,
+    );
+  }
+}
 
 /// A part of a field of several, as ⌂ › machine › workspace: all of it takes
 /// the pointer, its [lead] too, and the wash of an icon button lies only round

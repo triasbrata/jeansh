@@ -22,17 +22,23 @@ class TuiSearchBox extends StatelessWidget {
     required this.controller,
     required this.focusNode,
     required this.hint,
+    this.autofocus = false,
     this.fieldKey,
     this.onChanged,
     this.onSubmitted,
     this.onClear,
     this.trailing,
     this.touch = false,
+    this.autocorrect = true,
+    this.onEditingComplete,
   });
 
   final TextEditingController controller;
   final FocusNode focusNode;
   final String hint;
+
+  /// Takes the keyboard when first shown.
+  final bool autofocus;
 
   /// A new one starts the field over, as where the switch changes what the
   /// words are for.
@@ -49,6 +55,13 @@ class TuiSearchBox extends StatelessWidget {
 
   /// Tall enough for a finger, as on a phone.
   final bool touch;
+
+  /// False where the words are names, which a keyboard must leave as typed.
+  final bool autocorrect;
+
+  /// Set where Enter leaves the field focused, such as for arrows that go on
+  /// moving in a list under it.
+  final VoidCallback? onEditingComplete;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -75,8 +88,11 @@ class TuiSearchBox extends StatelessWidget {
             Expanded(
               child: TextField(
                 key: fieldKey,
+                autofocus: autofocus,
                 controller: controller,
                 focusNode: focusNode,
+                autocorrect: autocorrect,
+                onEditingComplete: onEditingComplete,
                 style: words,
                 cursorColor: p.accent,
                 onChanged: onChanged,

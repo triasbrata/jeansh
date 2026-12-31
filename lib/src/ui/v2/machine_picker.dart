@@ -11,10 +11,12 @@ import '../../session/local_transport.dart' show isLocalHostId;
 import '../../telemetry/tap_log.dart';
 import '../right_click.dart';
 import '../termul/termul_theme.dart';
-import '../termul/tui_on_colour.dart';
 import '../termul/tui_button.dart';
+import '../termul/tui_chip.dart';
+import '../termul/tui_columns_card.dart';
 import '../termul/tui_field_part.dart';
 import '../termul/tui_menu.dart';
+import '../termul/tui_search_box.dart';
 import '../termul/tui_tooltip.dart';
 import 'home_store.dart';
 import 'sidebar_row.dart';
@@ -63,7 +65,7 @@ class PlaceField extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final plain = Theme.of(context).textTheme.bodyMedium!
-        .copyWith(fontSize: 13, color: p.text);
+        .copyWith(color: p.text);
     final strong = plain.copyWith(fontWeight: FontWeight.w600);
     final dim = plain.copyWith(color: p.dim);
     Widget name(String text, TextStyle style) => Text(
@@ -104,17 +106,8 @@ class PlaceField extends StatelessWidget {
     );
     final mark = Text('›', style: dim);
 
-    return Material(
-      // Glass, as the sidebar's wells are; on a look it is outlined too.
-      color: tuiGlass(context, 0.7),
-      shape: RoundedRectangleBorder(
-        borderRadius: TermulInputs.radius,
-        side: focused
-            ? BorderSide(color: p.accent, width: 1.5)
-            : TuiOnColour.maybeOf(context) != null
-            ? BorderSide(color: p.border)
-            : BorderSide.none,
-      ),
+    return TuiFieldBox(
+      focused: focused,
       child: atHome
           ? said(
               'Home',
@@ -239,8 +232,6 @@ class _Picker extends StatefulWidget {
   final VoidCallback Function(HostProfile, Workspace) onPick;
   final VoidCallback Function(HostProfile) onNewWorkspace;
 
-  static const width = 540.0;
-
   @override
   State<_Picker> createState() => _PickerState();
 }
@@ -268,6 +259,7 @@ class _Shown {
 
 class _PickerState extends State<_Picker> {
   final _query = TextEditingController();
+  final _field = FocusNode();
   final _atRow = GlobalKey();
 
   late String? _machine = _store.host?.id;
@@ -287,6 +279,7 @@ class _PickerState extends State<_Picker> {
   @override
   void dispose() {
     _query.dispose();
+    _field.dispose();
     super.dispose();
   }
 
@@ -431,180 +424,66 @@ class _PickerState extends State<_Picker> {
 
   @override
   Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    final text = Theme.of(context).textTheme;
-    final size = MediaQuery.sizeOf(context);
-    final width = min(_Picker.width, size.width - 20);
-    final anchor = widget.anchor;
-    final left = min(anchor?.left ?? 10, size.width - width - 10);
-    final top = (anchor?.bottom ?? 38) + 6;
-    final dim = text.bodySmall!.copyWith(color: p.dim, fontSize: 11);
     final typed = _query.text.isNotEmpty;
-    return Align(
-      alignment: Alignment.topLeft,
-      child: Padding(
-        padding: EdgeInsets.only(left: left, top: top),
-        child: CallbackShortcuts(
-          bindings: {
-            const SingleActivator(LogicalKeyboardKey.arrowDown): () => _move(1),
-            const SingleActivator(LogicalKeyboardKey.arrowUp): () => _move(-1),
-            // With something typed they are the caret's.
-            if (!typed) ...{
-              const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
-                  _column(right: false),
-              const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
-                  _column(right: true),
-            },
-          },
-          child: Material(
-            key: machinePickerKey,
-            color: p.panel,
-            elevation: 12,
-            clipBehavior: Clip.antiAlias,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-              side: BorderSide(color: p.border),
-            ),
-            child: SizedBox(
-              width: width,
-              child: ListenableBuilder(
-                listenable: _store,
-                builder: (context, _) {
-                  final shown = _shown();
-                  final lines = max(
-                    shown.machines.length,
-                    shown.rows.length + 2,
-                  );
-                  final room = max(120.0, size.height - top - 130);
-                  return Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      _search(context),
-                      Divider(height: 1, color: p.border),
-                      SizedBox(
-                        height: min(
-                          room,
-                          max(216.0, min(420, 48.0 + 34 * lines)),
-                        ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            SizedBox(
-                              width: width * 0.425,
-                              child: _list('MACHINES', [
-                                for (final host in shown.machines)
-                                  _machineRow(shown, host),
-                              ]),
-                            ),
-                            VerticalDivider(width: 1, color: p.border),
-                            Expanded(child: _workspaces(context, shown)),
-                          ],
-                        ),
-                      ),
-                      Divider(height: 1, color: p.border),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-                        child: Text(
-                          '↑↓ ←→ to move · Enter to open · Esc to close',
-                          style: dim,
-                        ),
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ),
-          ),
-        ),
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.arrowDown): () => _move(1),
+        const SingleActivator(LogicalKeyboardKey.arrowUp): () => _move(-1),
+        // With something typed they are the caret's.
+        if (!typed) ...{
+          const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+              _column(right: false),
+          const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+              _column(right: true),
+        },
+      },
+      child: ListenableBuilder(
+        listenable: _store,
+        builder: (context, _) {
+          final shown = _shown();
+          return TuiColumnsCard(
+            cardKey: machinePickerKey,
+            anchor: widget.anchor,
+            header: _search(context),
+            left: [
+              const TuiMenuCaption('Machines'),
+              for (final host in shown.machines) _machineRow(shown, host),
+            ],
+            right: _workspaces(context, shown),
+            lines: max(shown.machines.length, shown.rows.length + 2),
+            hints: const [
+              TuiKeyHint(keys: '↑↓ ←→', label: 'to move'),
+              TuiKeyHint(keys: 'Enter', label: 'to open'),
+              TuiKeyHint(keys: 'Esc', label: 'to close'),
+            ],
+          );
+        },
       ),
     );
   }
 
   Widget _search(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    final style = Theme.of(context).textTheme.bodyMedium!
-        .copyWith(color: p.text, fontSize: 13);
     void changed(String _) => setState(() {
       _byKeys = false;
       _right = true;
       _machine = _query.text.isEmpty ? _store.host?.id : null;
       _row = _current(_machine);
     });
-    return Padding(
-      padding: const EdgeInsets.all(12),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        decoration: BoxDecoration(
-          border: Border.all(color: p.accent),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Row(
-          children: [
-            Icon(Icons.search, size: 16, color: p.dim),
-            const SizedBox(width: 8),
-            Expanded(
-              child: TextField(
-                controller: _query,
-                autofocus: true,
-                autocorrect: false,
-                cursorColor: p.accent,
-                style: style,
-                decoration: InputDecoration(
-                  isDense: true,
-                  filled: false,
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  hintText: 'Search machines and workspaces',
-                  hintStyle: style.copyWith(color: p.dim),
-                ),
-                textInputAction: TextInputAction.done,
-                onChanged: changed,
-                // Enter keeps the field focused, for the arrows.
-                onEditingComplete: () {},
-                onSubmitted: (_) => _enter(),
-              ),
-            ),
-            if (_query.text.isNotEmpty)
-              SidebarAction(
-                icon: Icons.close,
-                tooltip: 'Clear search',
-                logName: 'Clear machine search',
-                onPressed: () {
-                  _query.clear();
-                  changed('');
-                },
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _list(String title, List<Widget> children) {
-    final p = TermulThemeData.of(context).palette;
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(8, 12, 8, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-            child: Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall!.copyWith(
-                color: p.muted,
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-          ...children,
-        ],
-      ),
+    return TuiSearchBox(
+      controller: _query,
+      focusNode: _field,
+      autofocus: true,
+      autocorrect: false,
+      touch: TermulCards.phone(context),
+      hint: 'Search machines and workspaces',
+      onChanged: changed,
+      // Enter keeps the field focused, for the arrows.
+      onEditingComplete: () {},
+      onSubmitted: (_) => _enter(),
+      onClear: () {
+        _query.clear();
+        changed('');
+      },
     );
   }
 
@@ -641,10 +520,7 @@ class _PickerState extends State<_Picker> {
       onExit: (_) => setState(() {
         if (_over == id) _over = null;
       }),
-      child: Padding(
-        padding: const EdgeInsets.only(bottom: 4),
-        child: row(more),
-      ),
+      child: row(more),
     );
     return selected ? KeyedSubtree(key: _atRow, child: built) : built;
   }
@@ -658,75 +534,73 @@ class _PickerState extends State<_Picker> {
     final found = shown.searching
         ? shown.rows.where((r) => r.host.id == host.id).length
         : 0;
-    final dim = Theme.of(context).textTheme.bodySmall!
-        .copyWith(color: p.dim, fontSize: 11);
+    final note = offline
+        ? 'offline'
+        : found > 0
+        ? '$found'
+        : null;
     return _withMenu(
       id: 'machine:${host.id}',
       selected: selected && !_right,
       menu: widget.machineMenu(host),
       menuLabel: 'Actions for ${host.displayName}',
       menuLog: 'Machine actions',
-      row: (more) => Opacity(
-        opacity: offline ? 0.55 : 1,
-        child: SidebarRow(
-          label: host.displayName,
-          bold: true,
-          selected: selected,
-          onPoint: () {
-            if (!selected || _right) _preview(host);
-          },
-          logName: 'Picker machine',
-          onTap: () => _preview(host),
-          leading: Icon(Icons.circle, size: 7, color: up ? p.green : p.dim),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (offline) Text('offline', style: dim),
-              if (found > 0) Text('$found', style: dim),
-              ?more,
-              if (current)
-                Icon(
-                  Icons.check,
-                  size: 14,
-                  color: p.accent,
-                  semanticLabel: 'current',
-                )
-              else if (selected && !shown.searching)
-                Icon(Icons.chevron_right, size: 14, color: p.dim),
-            ],
-          ),
-        ),
+      row: (more) => TuiMenuRow(
+        label: host.displayName,
+        leading: TuiDot(color: up ? p.green : p.dim),
+        icons: true,
+        cut: true,
+        touch: true,
+        faint: offline,
+        lit: selected,
+        shortcut: note,
+        checked: current ? true : null,
+        submenu: !current && selected && !shown.searching,
+        trailing: more,
+        semanticLabel: [
+          host.displayName,
+          ?note,
+          if (current) 'current',
+        ].join(', '),
+        onHover: () {
+          if (!selected || _right) _preview(host);
+        },
+        logName: 'Picker machine',
+        onTap: () => _preview(host),
       ),
     );
   }
 
-  Widget _workspaces(BuildContext context, _Shown shown) {
-    final p = TermulThemeData.of(context).palette;
+  List<Widget> _workspaces(BuildContext context, _Shown shown) {
     final machine = shown.machine;
-    if (machine == null) return _list('WORKSPACES', const []);
-    final title = shown.searching
-        ? 'WORKSPACES'
-        : 'WORKSPACES ON ${machine.displayName.toUpperCase()}';
+    if (machine == null) return const [TuiMenuCaption('Workspaces')];
+    final caption = shown.searching
+        ? const TuiMenuCaption('Workspaces')
+        : TuiMenuCaption(
+            'Workspaces on ${machine.displayName}',
+            tooltip: machine.displayName,
+          );
+    if (shown.rows.isEmpty) return [caption, _none(machine)];
     final at = _right ? _row % shown.choices : -1;
-    if (shown.rows.isEmpty) return _list(title, _none(context, machine));
     final words = _words;
-    return _list(title, [
+    return [
+      caption,
       for (final (i, place) in shown.rows.indexed)
         _workspaceRow(shown, place, selected: i == at, words: words, at: i),
-      Padding(
-        padding: const EdgeInsets.only(bottom: 4),
-        child: Divider(height: 9, color: p.border),
-      ),
-      SidebarRow(
+      const TuiMenuRule(),
+      TuiMenuRow(
         key: at == shown.rows.length ? _atRow : null,
-        label: 'New workspace on ${machine.displayName}',
-        icon: Icons.add,
-        selected: at == shown.rows.length,
-        onPoint: () => _point(shown.rows.length),
+        label: 'New workspace',
+        leading: const Icon(Icons.add),
+        icons: true,
+        cut: true,
+        touch: true,
+        lit: at == shown.rows.length,
+        onHover: () => _point(shown.rows.length),
         logName: 'Picker new workspace',
         onTap: () => _close(widget.onNewWorkspace(machine)),
       ),
-    ]);
+    ];
   }
 
   Widget _workspaceRow(
@@ -736,86 +610,66 @@ class _PickerState extends State<_Picker> {
     required List<String> words,
     required int at,
   }) {
-    final p = TermulThemeData.of(context).palette;
     final (:host, :workspace) = place;
     final current =
         host.id == _store.host?.id && workspace.id == _store.workspace?.id;
+    final prefix = shown.searching ? '${host.displayName} › ' : null;
     return _withMenu(
       id: 'workspace:${host.id}/${workspace.id}',
       selected: selected,
       menu: widget.workspaceMenu(host, workspace),
       menuLabel: 'Actions for ${workspace.name}',
       menuLog: 'Workspace actions',
-      row: (more) => SidebarRow(
-        label: shown.searching
-            ? '${host.displayName} › ${workspace.name}'
-            : workspace.name,
+      row: (more) => TuiMenuRow(
+        prefix: prefix,
+        label: workspace.name,
         emphasize: words,
-        icon: Icons.layers_outlined,
-        bold: true,
-        selected: selected,
-        onPoint: () => _point(at),
+        leading: const Icon(Icons.layers_outlined),
+        icons: true,
+        cut: true,
+        touch: true,
+        lit: selected,
+        checked: current ? true : null,
+        trailing: more,
+        semanticLabel: [
+          '${prefix ?? ''}${workspace.name}',
+          if (current) 'current',
+        ].join(', '),
+        onHover: () => _point(at),
         logName: 'Picker workspace',
         onTap: () => _close(widget.onPick(host, workspace)),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ?more,
-            if (current)
-              Icon(
-                Icons.check,
-                size: 14,
-                color: p.accent,
-                semanticLabel: 'current',
-              ),
-          ],
-        ),
       ),
     );
   }
 
   /// What stands for the workspaces of a machine with none to list.
-  List<Widget> _none(BuildContext context, HostProfile host) {
-    final p = TermulThemeData.of(context).palette;
+  Widget _none(HostProfile host) {
     final offline = _offline(host);
     final connecting = _store.connectingTo(host.id);
     final error = _store.errorOf(host.id);
     final reading = !offline && _reading(host);
-    return [
-      const SizedBox(height: 24),
-      Icon(
-        offline ? Icons.dns_outlined : Icons.layers_outlined,
-        size: 18,
-        color: p.dim,
-      ),
-      const SizedBox(height: 12),
-      Text(
-        offline
-            ? 'Connect to see its workspaces'
-            : reading
-            ? error ?? 'Reading workspaces…'
-            : 'No workspace yet',
-        textAlign: TextAlign.center,
-        style: Theme.of(context).textTheme.bodyMedium!
-            .copyWith(fontSize: 13, fontWeight: FontWeight.w600),
-      ),
-      const SizedBox(height: 12),
-      if (!reading)
-        Center(
-          child: offline
-              ? TuiButton(
-                  label: connecting ? 'Connecting…' : 'Connect',
-                  logName: 'Picker connect',
-                  variant: TuiButtonVariant.secondary,
-                  onPressed: connecting ? null : () => _connect(host),
-                )
-              : TuiButton(
-                  label: 'Create a workspace',
-                  logName: 'Picker create workspace',
-                  variant: TuiButtonVariant.secondary,
-                  onPressed: () => _close(widget.onNewWorkspace(host)),
-                ),
-        ),
-    ];
+    return TuiColumnsEmpty(
+      icon: offline ? Icons.dns_outlined : Icons.layers_outlined,
+      title: offline
+          ? 'Connect to see its workspaces'
+          : reading
+          ? error ?? 'Reading workspaces…'
+          : 'No workspace yet',
+      action: reading
+          ? null
+          : offline
+          ? TuiButton(
+              label: connecting ? 'Connecting…' : 'Connect',
+              logName: 'Picker connect',
+              variant: TuiButtonVariant.secondary,
+              onPressed: connecting ? null : () => _connect(host),
+            )
+          : TuiButton(
+              label: 'Create a workspace',
+              logName: 'Picker create workspace',
+              variant: TuiButtonVariant.secondary,
+              onPressed: () => _close(widget.onNewWorkspace(host)),
+            ),
+    );
   }
 }

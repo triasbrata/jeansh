@@ -162,6 +162,7 @@ import 'package:sshbox/src/ui/settings_page.dart'
         terminalSettings;
 import 'package:sshbox/src/ui/termul/tui_slider.dart' show TuiSlider;
 import 'package:sshbox/src/ui/termul/tui_button.dart' show TuiButton;
+import 'package:sshbox/src/ui/termul/tui_menu.dart' show TuiMenuRow;
 import 'package:sshbox/src/ui/termul/tui_field.dart' show TuiField;
 import 'package:sshbox/src/ui/termul/tui_switch.dart' show TuiSwitch;
 import 'package:sshbox/src/ui/tui.dart' show TermulTextAction;
@@ -9171,7 +9172,7 @@ touch '${done.path}'
       final picker = find.byKey(machinePickerKey);
       Finder line(String label) => find.descendant(
         of: picker,
-        matching: find.widgetWithText(SidebarRow, label),
+        matching: find.widgetWithText(TuiMenuRow, label),
       );
       final field = find.byType(PlaceField);
       String machine() => tester.widget<PlaceField>(field).machine;

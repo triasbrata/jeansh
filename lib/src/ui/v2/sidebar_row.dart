@@ -9,6 +9,7 @@ import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
 import '../termul/tui_progress.dart';
 import '../termul/tui_row_close.dart';
+import '../termul/tui_text.dart';
 
 /// What stands in front of a [SidebarRow]'s icon.
 enum SidebarChevron {
@@ -235,38 +236,6 @@ class SidebarRow extends StatelessWidget {
   static const double treeHeight = 28;
   static const double treeIndent = 14;
 
-  /// The label, what matches [emphasize] in [strong].
-  TextSpan _marked(TextStyle strong) {
-    final lower = label.toLowerCase();
-    // A letter whose lower case is longer would put the marks out of place.
-    if (emphasize.isEmpty || lower.length != label.length) {
-      return TextSpan(text: label);
-    }
-    final marked = List.filled(label.length, false);
-    for (final word in emphasize) {
-      for (
-        var at = lower.indexOf(word);
-        at >= 0;
-        at = lower.indexOf(word, at + word.length)
-      ) {
-        marked.fillRange(at, at + word.length, true);
-      }
-    }
-    final spans = <TextSpan>[];
-    var from = 0;
-    for (var i = 1; i <= label.length; i++) {
-      if (i < label.length && marked[i] == marked[from]) continue;
-      spans.add(
-        TextSpan(
-          text: label.substring(from, i),
-          style: marked[from] ? strong : null,
-        ),
-      );
-      from = i;
-    }
-    return TextSpan(children: spans);
-  }
-
   /// How far in from the row's content a fade ends with the ✕ over it, and
   /// without: 41 and 14 from the row's right edge.
   static const double _clearOfClose = 33;
@@ -387,7 +356,9 @@ class SidebarRow extends StatelessWidget {
             style: base.copyWith(fontSize: 11),
           )
         : Text.rich(
-            _marked(
+            tuiMarked(
+              label,
+              emphasize,
               base.copyWith(color: p.accent, fontWeight: FontWeight.w700),
             ),
             maxLines: 1,
