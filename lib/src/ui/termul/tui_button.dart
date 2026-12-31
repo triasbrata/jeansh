@@ -112,6 +112,56 @@ class TuiButton extends StatefulWidget {
   /// for Jeansh.
   final Widget? leading;
 
+  static ({double height, double padding, double font}) _sizeOf(
+    BuildContext context,
+    TuiButtonSize size,
+    bool compact,
+  ) {
+    // A touch screen narrower than a tablet, either way up.
+    final phone = !isDesktop && MediaQuery.sizeOf(context).shortestSide < 600;
+    return phone && !compact
+        ? TermulButtons.phone
+        : switch (size) {
+            TuiButtonSize.small => TermulButtons.small,
+            TuiButtonSize.medium => TermulButtons.medium,
+            TuiButtonSize.large => TermulButtons.large,
+          };
+  }
+
+  static TextStyle _styleOf(double font, [Color? color]) => TextStyle(
+    fontFamily: TermulFonts.ui,
+    color: color,
+    fontSize: font,
+    fontWeight: TermulButtons.weight,
+    height: 1.2,
+  );
+
+  /// Jeansh: how wide a button of [label] draws, with a [leading] mark the
+  /// size of an icon or none, for a row that has to know whether its words fit.
+  static double widthOf(
+    BuildContext context,
+    String label, {
+    TuiButtonSize size = TuiButtonSize.medium,
+    bool compact = false,
+    bool leading = false,
+  }) {
+    final drawn = _sizeOf(context, size, compact);
+    final words = TextPainter(
+      text: TextSpan(
+        text: label,
+        style: DefaultTextStyle.of(context).style.merge(_styleOf(drawn.font)),
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+    final width = words.width;
+    words.dispose();
+    // The padding and the border, each side.
+    return width +
+        2 * drawn.padding +
+        (leading ? TermulButtons.icon + TermulButtons.gap : 0);
+  }
+
   @override
   State<TuiButton> createState() => _TuiButtonState();
 }
@@ -151,22 +201,8 @@ class _TuiButtonState extends State<TuiButton> {
     final bg = held ? colors.pressed : (hovered ? colors.hover : colors.fill);
     final fg = held || hovered ? colors.hoverInk : colors.ink;
 
-    // A touch screen narrower than a tablet, either way up.
-    final phone = !isDesktop && MediaQuery.sizeOf(context).shortestSide < 600;
-    final size = phone && !widget.compact
-        ? TermulButtons.phone
-        : switch (widget.size) {
-            TuiButtonSize.small => TermulButtons.small,
-            TuiButtonSize.medium => TermulButtons.medium,
-            TuiButtonSize.large => TermulButtons.large,
-          };
-    final style = TextStyle(
-      fontFamily: TermulFonts.ui,
-      color: fg,
-      fontSize: size.font,
-      fontWeight: TermulButtons.weight,
-      height: 1.2,
-    );
+    final size = TuiButton._sizeOf(context, widget.size, widget.compact);
+    final style = TuiButton._styleOf(size.font, fg);
 
     final count = TuiCountBadge(
       count: widget.count,

@@ -1,5 +1,5 @@
-/// D10p: what a phone has in place of the desktop's right panel and dock. The
-/// Details sheet, and the two read-only screens it opens.
+/// D10p: what a phone has in place of the desktop's dock, at the end of the
+/// panel's Agent tab, and the two read-only screens opened from it.
 library;
 
 import 'package:flutter/material.dart';
@@ -11,19 +11,15 @@ import 'process_view.dart';
 import 'schedules_view.dart';
 import 'sub_agent_view.dart';
 
-/// One sheet, scrolled as a whole: [working] (files, sub-agents, sessions,
-/// Git changes),
-/// then what runs in the background and what is scheduled, where there is any.
-class AgentDetails extends StatelessWidget {
-  const AgentDetails({
+/// What runs in the background and what is scheduled, where there is any.
+class AgentBackground extends StatelessWidget {
+  const AgentBackground({
     super.key,
-    required this.working,
     this.processes,
     this.schedules,
     required this.onProcess,
   });
 
-  final Widget working;
   final DockProcesses? processes;
   final DockSchedules? schedules;
   final void Function(AgentProcess process) onProcess;
@@ -36,12 +32,10 @@ class AgentDetails extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(12, 14, 12, 6),
       child: TuiText(text, size: 11, tone: TuiTextTone.muted),
     );
-    return ListView(
-      key: const ValueKey('agent-details'),
-      shrinkWrap: true,
-      padding: const EdgeInsets.only(bottom: 16),
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        working,
         if (running.isNotEmpty) ...[
           title('BACKGROUND'),
           for (final process in running)

@@ -32,6 +32,7 @@ import 'package:webview_flutter_platform_interface/webview_flutter_platform_inte
 
 import 'fake_file_browser.dart';
 import 'fake_web_view.dart';
+import 'fake_windows.dart';
 import 'tui_finders.dart';
 
 const _host = HostProfile(
@@ -43,46 +44,6 @@ const _host = HostProfile(
 );
 
 const _signInUrl = 'https://login.tailscale.com/a/1a2b3c';
-
-/// A runner that opens windows, numbering them from 1, and keeps what it was
-/// asked.
-class _Runner implements WindowBackend {
-  final opened = <WindowFrame?>[];
-  final closed = <int>[];
-  final say = StreamController<WindowEvent>.broadcast();
-  int _next = 1;
-
-  @override
-  Future<bool> get supported async => true;
-
-  @override
-  Future<int> get firstView async => 0;
-
-  @override
-  Stream<WindowEvent> get events => say.stream;
-
-  @override
-  Future<int?> open({WindowFrame? frame}) async {
-    opened.add(frame);
-    return _next++;
-  }
-
-  @override
-  Future<void> close(int id) async => closed.add(id);
-
-  final activated = <int>[];
-
-  @override
-  Future<void> activate(int id) async => activated.add(id);
-
-  @override
-  Future<void> place(int id, WindowFrame frame) async {}
-
-  final hidden = <int>[];
-
-  @override
-  Future<void> hide(int id) async => hidden.add(id);
-}
 
 /// A host that is up the moment it is asked for, or, with [signIn], held at a
 /// sign-in that wants the user's link first.
@@ -146,26 +107,6 @@ class _Files extends _Shell implements FileBrowseCapable {
     });
 }
 
-/// A second view for a test: the engine of a widget test observes one view,
-/// so nothing is drawn in this one, as in Flutter's own multi-view tests.
-class _ExtraView extends TestFlutterView {
-  _ExtraView(FlutterView view, {required this.viewId})
-    : super(
-        view: view,
-        platformDispatcher: view.platformDispatcher as TestPlatformDispatcher,
-        display: view.display as TestDisplay,
-      );
-
-  @override
-  final int viewId;
-
-  @override
-  void render(Scene scene, {Size? size}) {}
-
-  @override
-  void updateSemantics(SemanticsUpdate update) {}
-}
-
 class _BareNotifications extends FlutterLocalNotificationsPlatform {}
 
 Map<String, Object> _saved({bool restored = false}) => {
@@ -202,13 +143,13 @@ Future<void> _settle(WidgetTester tester) async {
   }
 }
 
-Future<_Runner> _start(
+Future<FakeWindows> _start(
   WidgetTester tester,
   _Shell shell, {
   String? initialLink,
 }) async {
   _quiet(tester, initialLink: initialLink);
-  final runner = _Runner();
+  final runner = FakeWindows();
   // The root is the views, as `runWidget` makes it, where the runner opens
   // windows.
   await tester.pumpWidget(
@@ -588,8 +529,8 @@ void main() {
     'fault, the other drawing in the first view from then on',
     (tester) async {
       _quiet(tester);
-      final runner = _Runner();
-      final extra = _ExtraView(tester.view, viewId: 1);
+      final runner = FakeWindows();
+      final extra = ExtraView(tester.view, viewId: 1);
       await tester.pumpWidget(
         SshboxApp(
           windows: runner,
@@ -646,11 +587,11 @@ void main() {
     'own close button closes it',
     (tester) async {
       _quiet(tester);
-      final runner = _Runner();
-      final views = <int, _ExtraView>{};
+      final runner = FakeWindows();
+      final views = <int, ExtraView>{};
       FlutterView? viewOf(int id) => id == 0
           ? tester.view
-          : views.putIfAbsent(id, () => _ExtraView(tester.view, viewId: id));
+          : views.putIfAbsent(id, () => ExtraView(tester.view, viewId: id));
       final asked = <MethodCall>[];
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         const MethodChannel('sshbox/window'),
@@ -750,7 +691,7 @@ void main() {
       await _settle(tester);
     }
 
-    Future<_Runner> twoWindows(WidgetTester tester) async {
+    Future<FakeWindows> twoWindows(WidgetTester tester) async {
       final runner = await _start(tester, _Shell());
       await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
@@ -797,10 +738,10 @@ void main() {
     // Past what a draft holds.
     final big = 'x' * (256 * 1024 + 1);
 
-    Future<_Runner> start(WidgetTester tester) async {
+    Future<FakeWindows> start(WidgetTester tester) async {
       _quiet(tester);
-      final runner = _Runner();
-      final extra = _ExtraView(tester.view, viewId: 1);
+      final runner = FakeWindows();
+      final extra = ExtraView(tester.view, viewId: 1);
       await tester.pumpWidget(
         SshboxApp(
           windows: runner,
@@ -814,7 +755,7 @@ void main() {
       return runner;
     }
 
-    Future<void> newWindow(WidgetTester tester, _Runner runner) async {
+    Future<void> newWindow(WidgetTester tester, FakeWindows runner) async {
       final mac = defaultTargetPlatform == TargetPlatform.macOS;
       final modifiers = mac
           ? [LogicalKeyboardKey.metaLeft]
@@ -859,7 +800,7 @@ void main() {
 
     Future<void> closeButton(
       WidgetTester tester,
-      _Runner runner, [
+      FakeWindows runner, [
       int id = 0,
     ]) async {
       runner.say.add(WindowCloseRequested(id));
