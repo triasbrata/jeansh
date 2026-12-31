@@ -119,6 +119,9 @@ func handover(path string, ln net.Listener, lk *os.File, mode string) error {
 	}
 	defer syscall.Close(lnFd)
 	env := append(os.Environ(), reloadEnv+"="+strconv.Itoa(lockFd)+","+strconv.Itoa(lnFd)+","+mode)
+	// Only a profiling build does anything here (profile_on.go).
+	resume := profilePause()
+	defer resume()
 	return syscall.Exec(path, append([]string{path}, os.Args[1:]...), env)
 }
 
