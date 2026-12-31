@@ -868,8 +868,12 @@ fi
       encoded = await _git(['cat-file', 'blob', id], into: 'base64');
     } else {
       final file = _quote('$root/$path');
+      // A link is not followed: it could lead anywhere on the host.
       size = held(
-        await _said('[ -f $file ] && [ ! -L $file ] && wc -c < $file'),
+        await _said(
+          'if [ -f $file ] && [ ! -L $file ]; then wc -c < $file; '
+          "else echo 'Not a file that can be shown here.'; false; fi",
+        ),
       );
       if ((await _git(['hash-object', '--', path])).trim() != id) {
         throw const GitException(

@@ -1181,6 +1181,18 @@ void main() {
           ),
         ),
       );
+      // A link in the checkout is not followed.
+      Link('$proj/link.png').createSync('new.png');
+      await expectLater(
+        repo.version('f' * 40, 'link.png'),
+        throwsA(
+          isA<GitException>().having(
+            (e) => e.message,
+            'message',
+            'Not a file that can be shown here.',
+          ),
+        ),
+      );
       // Past the cap nothing is sent, stored or not.
       File('$proj/big.png').writeAsBytesSync(List.filled(21 << 20, 0));
       final big = await only(await repo.diff('big.png', staged: false));
