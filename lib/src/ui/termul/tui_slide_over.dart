@@ -5,9 +5,9 @@ import 'package:flutter/rendering.dart';
 
 /// [child] over the page, [inset] from the left, the top and the foot. It
 /// slides in from behind the window's left edge as it fades in, and leaves the
-/// same way, taking no clicks; turned round half-way it goes on from where it
-/// is. Once out it is gone from the tree. With animations off it is there, or
-/// gone, at once.
+/// same way, taking no clicks and gone for a screen reader; turned round
+/// half-way it goes on from where it is. Once out it is gone from the tree.
+/// With animations off it is there, or gone, at once.
 class TuiSlideOver extends StatefulWidget {
   const TuiSlideOver({
     super.key,
@@ -16,6 +16,7 @@ class TuiSlideOver extends StatefulWidget {
     this.inset = 0,
     this.scrim,
     this.onArrived,
+    this.onGone,
     required this.builder,
     required this.child,
   });
@@ -35,6 +36,10 @@ class TuiSlideOver extends StatefulWidget {
   /// It has come to its place. With animations off this is called during a
   /// build, so it must not ask for another.
   final VoidCallback? onArrived;
+
+  /// It has left. Like [onArrived] this can be called during a build: with
+  /// animations off, and when it is sent back before it has moved.
+  final VoidCallback? onGone;
 
   /// What is drawn round [child], given how far the panel is from its place
   /// (0 at rest, less on the way). Built on every frame of the slide, which
@@ -94,7 +99,10 @@ class TuiSlideOverState extends State<TuiSlideOver>
 
   void _onStatus(AnimationStatus status) {
     if (status.isCompleted) widget.onArrived?.call();
-    if (status.isDismissed) setState(() {});
+    if (status.isDismissed) {
+      setState(() {});
+      widget.onGone?.call();
+    }
   }
 
   @override
@@ -108,35 +116,38 @@ class TuiSlideOverState extends State<TuiSlideOver>
     if (!widget.shown && _slide.isDismissed) return const SizedBox.shrink();
     return IgnorePointer(
       ignoring: !widget.shown,
-      child: ExcludeFocus(
+      child: ExcludeSemantics(
         excluding: !widget.shown,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            if (widget.scrim case final scrim?)
-              AnimatedBuilder(
-                animation: _slide,
-                child: scrim,
-                builder: (context, child) =>
-                    TuiFade(opacity: _slide.value, child: child),
-              ),
-            Positioned(
-              left: widget.inset,
-              top: widget.inset,
-              bottom: widget.inset,
-              child: AnimatedBuilder(
-                animation: _slide,
-                child: widget.child,
-                builder: (context, child) => Transform.translate(
-                  offset: Offset(offset, 0),
-                  child: TuiFade(
-                    opacity: _slide.value,
-                    child: widget.builder(context, offset, child!),
+        child: ExcludeFocus(
+          excluding: !widget.shown,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (widget.scrim case final scrim?)
+                AnimatedBuilder(
+                  animation: _slide,
+                  child: scrim,
+                  builder: (context, child) =>
+                      TuiFade(opacity: _slide.value, child: child),
+                ),
+              Positioned(
+                left: widget.inset,
+                top: widget.inset,
+                bottom: widget.inset,
+                child: AnimatedBuilder(
+                  animation: _slide,
+                  child: widget.child,
+                  builder: (context, child) => Transform.translate(
+                    offset: Offset(offset, 0),
+                    child: TuiFade(
+                      opacity: _slide.value,
+                      child: widget.builder(context, offset, child!),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
