@@ -28,6 +28,7 @@ Widget _page({
   required VoidCallback onClose,
   Widget Function(BuildContext, LiveSession)? body,
   ValueNotifier<AgentFocus?>? focus,
+  VoidCallback? onOpenTerminal,
 }) {
   final sessions = SessionManager();
   return MaterialApp(
@@ -41,6 +42,7 @@ Widget _page({
       ensure: ensure,
       body: body,
       focus: focus,
+      onOpenTerminal: onOpenTerminal,
     ),
   );
 }
@@ -92,8 +94,46 @@ void main() {
     await tester.pump(const Duration(seconds: 6));
   });
 
-  testWidgets('declining the install explains, installs nothing, and the '
-      'only way on is closing the tab', (tester) async {
+  testWidgets('declining the install explains, installs nothing, and offers '
+      'the host\'s terminal in one press', (tester) async {
+    var terminals = 0;
+    var ensured = 0;
+    await tester.pumpWidget(
+      _page(
+        connect: (_, _, _) async => session,
+        ensure: (_, _) async {
+          ensured++;
+          return const AgentInstall.declined();
+        },
+        onClose: () {},
+        onOpenTerminal: () => terminals++,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Open terminal'));
+    await tester.pump();
+    expect((terminals, ensured), (1, 1));
+  });
+
+  testWidgets('a failed install offers the terminal too', (tester) async {
+    var terminals = 0;
+    await tester.pumpWidget(
+      _page(
+        connect: (_, _, _) async => session,
+        ensure: (_, _) async => const AgentInstall.failed('no build for mips'),
+        onClose: () {},
+        onOpenTerminal: () => terminals++,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('no build for mips'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Open terminal'));
+    await tester.pump();
+    expect(terminals, 1);
+  });
+
+  testWidgets('declining the install explains, installs nothing, and with no '
+      'terminal to offer the only way on is closing the tab', (tester) async {
     var closed = 0;
     var ensured = 0;
     await tester.pumpWidget(
@@ -114,6 +154,7 @@ void main() {
     );
     // Negative: no workspaces, no body.
     expect(find.text('body'), findsNothing);
+    expect(find.bySemanticsLabel('Open terminal'), findsNothing);
     expect(closed, 0);
     await tester.tap(find.bySemanticsLabel('Close tab'));
     await tester.pump();

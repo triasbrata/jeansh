@@ -3,7 +3,11 @@
 // LICENSE beside this file.
 //
 // Changed for Jeansh:
-// Drawn as the v2 design's checkbox (TermulInputs).
+// Drawn as the v2 design's checkbox (TermulInputs). A TuiCheckboxRow given a
+// label is one control, tapped anywhere; TuiRadioRow, its radio, and
+// TuiRowWords, the two lines in either, are Jeansh's own.
+
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -141,6 +145,9 @@ class TuiCheckbox extends StatelessWidget {
 }
 
 /// Checkbox + trailing content (e.g. a filter condition row).
+///
+/// With a [label] the whole row is the one control: tapped and reached with the
+/// keyboard anywhere, and read as that.
 class TuiCheckboxRow extends StatelessWidget {
   const TuiCheckboxRow({
     super.key,
@@ -149,6 +156,8 @@ class TuiCheckboxRow extends StatelessWidget {
     required this.child,
     this.tristate = false,
     this.dense = true,
+    this.label,
+    this.touch = false,
   });
 
   final bool? value;
@@ -157,19 +166,245 @@ class TuiCheckboxRow extends StatelessWidget {
   final bool tristate;
   final bool dense;
 
+  /// Jeansh: what a screen reader says for the whole row.
+  final String? label;
+
+  /// Jeansh: tall enough for a finger, as on a phone. For a row with a
+  /// [label].
+  final bool touch;
+
+  /// Jeansh: how tall a row with a [label] is around a [TuiRowWords] of two
+  /// short lines, for a list that shows whole rows only.
+  static double extentOf(BuildContext context, {bool touch = false}) {
+    final p = TermulThemeData.of(context).palette;
+    final scaler = MediaQuery.textScalerOf(context);
+    double line(TextStyle style) =>
+        (scaler.scale(style.fontSize!) * style.height!).ceilToDouble();
+    return math.max(
+      _ChoiceControl.minHeight(touch),
+      line(TermulInputs.row(p)) +
+          line(TermulInputs.note(p)) +
+          2 * _ChoiceControl.padding(touch),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: [
-        TuiCheckbox(
-          value: value,
-          onChanged: onChanged,
-          tristate: tristate,
-          dense: dense,
+    final box = TuiCheckbox(
+      value: value,
+      onChanged: onChanged,
+      tristate: tristate,
+      dense: dense,
+    );
+    final label = this.label;
+    if (label == null) {
+      return Row(
+        children: [
+          box,
+          SizedBox(width: _ChoiceControl.gap(dense)),
+          Expanded(child: child),
+        ],
+      );
+    }
+    return _ChoiceControl(
+      label: label,
+      checked: value,
+      onTap: onChanged == null ? null : box._tap,
+      dense: dense,
+      touch: touch,
+      mark: box,
+      child: child,
+    );
+  }
+}
+
+/// Jeansh: one choice of several of which only one holds, the radio beside
+/// [TuiCheckboxRow], as tall and as far from its words. The whole row is the
+/// control. It draws its [label], with [note] under it.
+class TuiRadioRow extends StatelessWidget {
+  const TuiRadioRow({
+    super.key,
+    required this.selected,
+    required this.onSelected,
+    required this.label,
+    this.note,
+    this.dense = true,
+    this.touch = false,
+    this.shrink = false,
+  });
+
+  final bool selected;
+
+  /// Null where it cannot be chosen.
+  final VoidCallback? onSelected;
+
+  final String label;
+
+  /// What the choice means, under the label.
+  final String? note;
+
+  final bool dense;
+  final bool touch;
+
+  /// As wide as its words, to stand beside others in a line.
+  final bool shrink;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final enabled = onSelected != null;
+    final mark = TuiHover(
+      builder: (context, hovered) => Container(
+        width: 16,
+        height: 16,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: p.panel,
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: selected || (hovered && enabled)
+                ? p.accent
+                : TermulInputs.strong(p),
+            width: 1.5,
+          ),
         ),
-        SizedBox(width: dense ? 8 : 10),
-        Expanded(child: child),
+        child: selected
+            ? Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                  color: p.accent,
+                  shape: BoxShape.circle,
+                ),
+              )
+            : null,
+      ),
+    );
+    return _ChoiceControl(
+      label: note == null ? label : '$label, $note',
+      checked: selected,
+      exclusive: true,
+      onTap: onSelected,
+      dense: dense,
+      touch: touch,
+      shrink: shrink,
+      mark: enabled
+          ? mark
+          : Opacity(opacity: TermulInputs.disabled, child: mark),
+      child: TuiRowWords(title: label, note: note, muted: !enabled, wrap: true),
+    );
+  }
+}
+
+/// Jeansh: what a choice's row says: its name, and a quieter line under it.
+class TuiRowWords extends StatelessWidget {
+  const TuiRowWords({
+    super.key,
+    required this.title,
+    this.note,
+    this.muted = false,
+    this.warning = false,
+    this.wrap = false,
+  });
+
+  final String title;
+  final String? note;
+
+  /// The name of a choice that cannot be made.
+  final bool muted;
+
+  /// The note is why not, in the warning colour.
+  final bool warning;
+
+  /// Words too long for the row go on to a next line, rather than end in …
+  final bool wrap;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    Text line(String words, TextStyle style) => Text(
+      words,
+      maxLines: wrap ? null : 1,
+      overflow: wrap ? null : TextOverflow.ellipsis,
+      style: style,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        line(title, TermulInputs.row(p, muted ? p.muted : p.text)),
+        if (note case final note?)
+          line(note, TermulInputs.note(p, warning ? p.yellow : p.muted)),
       ],
     );
   }
+}
+
+/// A row that is one control: its mark, then what it says.
+class _ChoiceControl extends StatelessWidget {
+  const _ChoiceControl({
+    required this.label,
+    required this.checked,
+    required this.onTap,
+    required this.mark,
+    required this.child,
+    required this.dense,
+    required this.touch,
+    this.exclusive = false,
+    this.shrink = false,
+  });
+
+  static double minHeight(bool touch) =>
+      touch ? TermulInputs.phoneHeight : TermulInputs.rowHeight;
+  static double padding(bool touch) => touch ? 6 : 4;
+  static double gap(bool dense) => dense ? 8 : 10;
+
+  final String label;
+
+  /// Null where a tristate box is neither.
+  final bool? checked;
+  final VoidCallback? onTap;
+  final Widget mark;
+  final Widget child;
+  final bool dense;
+  final bool touch;
+
+  /// A radio: ticking one unticks the others.
+  final bool exclusive;
+  final bool shrink;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    inMutuallyExclusiveGroup: exclusive ? true : null,
+    checked: checked,
+    mixed: checked == null ? true : null,
+    enabled: onTap != null,
+    label: label,
+    excludeSemantics: true,
+    onTap: onTap,
+    // A card under the row has a ground of its own, which would hide the
+    // wash of a hover or of the keyboard.
+    child: Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: TermulInputs.rowRadius,
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: minHeight(touch)),
+          child: Padding(
+            padding: EdgeInsets.symmetric(vertical: padding(touch)),
+            child: Row(
+              mainAxisSize: shrink ? MainAxisSize.min : MainAxisSize.max,
+              children: [
+                mark,
+                SizedBox(width: gap(dense)),
+                if (shrink) Flexible(child: child) else Expanded(child: child),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }

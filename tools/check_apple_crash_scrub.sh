@@ -41,17 +41,44 @@ python3 "$ROOT/tools/apple_crash_scrub/sink.py" wait "$PORT" || { echo "sink nev
 
 status=0
 "$WORK/check" hang "$DSN" "$WORK/cache-hang" || status=1
-for mode in raw scrubbed; do
+# One crash and the start that sends it, held to the mode's verdicts.
+run() {
+  local mode="$1" cache="$WORK/cache-$1" report code=0
+  rm -rf "$cache"
   : >"$WORK/sent"
-  cache="$WORK/cache-$mode"
   # Dies of EXC_BAD_ACCESS, as it should.
   "$WORK/check" crash "$DSN" "$cache" $mode 2>"$WORK/crash-$mode.log" || true
-  SENTRY_DEBUG=1 "$WORK/check" send "$DSN" "$cache" $mode >"$WORK/send-$mode.log" 2>&1
+  # SentryCrash makes a report's id from the clock, and in one second of every
+  # 512 that id is 0, which its next start never reads and deletes unsent
+  # (getsentry/sentry-cocoa#8216, fixed in 9.19.1). Give such a report id 1.
+  for report in "$cache"/SentryCrash/*/Reports/*-report-0000000000000000.json; do
+    [ -e "$report" ] || continue
+    mv "$report" "${report%0.json}1.json"
+    echo "the $mode crash's report got id 0, which the SDK never sends: renamed to id 1"
+  done
+  # set -e does not reach into a function called before ||: said here instead.
+  SENTRY_DEBUG=1 "$WORK/check" send "$DSN" "$cache" $mode >"$WORK/send-$mode.log" 2>&1 || {
+    echo "the $mode send run failed"; tail -n 60 "$WORK/send-$mode.log"; return 1
+  }
   python3 "$ROOT/tools/apple_crash_scrub/sink.py" check "$WORK/sent" $mode || {
-    status=1
+    code=$?
     # What the SDK itself said, for a run that sent nothing.
+    echo "--- the SDK on its crash reports, $mode send ---"
+    grep -E 'crash report|Startup crash' "$WORK/send-$mode.log" || true
     echo "--- the SDK's log, $mode send ---"; tail -n 60 "$WORK/send-$mode.log"
     echo "--- the crash run's stderr, $mode ---"; tail -n 20 "$WORK/crash-$mode.log"
   }
-done
+  return $code
+}
+
+code=0
+run raw || code=$?
+# The control only, and only when its crash never arrived (the sink's 2).
+if [ $code -eq 2 ]; then
+  echo "the control's crash did not arrive: running the control once more"
+  code=0
+  run raw || code=$?
+fi
+[ $code -eq 0 ] || status=1
+run scrubbed || status=1
 exit $status
