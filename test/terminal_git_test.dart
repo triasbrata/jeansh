@@ -333,6 +333,22 @@ void main() {
     expect(searches().last, contains(_from('/home/me')));
   });
 
+  testWidgets('a folder picked with no repository says so, and offers '
+      'another and the way back', (tester) async {
+    await pumpList(tester, before: (shell) => shell.cut = true);
+    await tap(tester, find.text('Pick a folder'));
+    shell.cut = false;
+    shell.nothing = true;
+    await tap(tester, find.text('▸ dev'));
+    await tap(tester, find.bySemanticsLabel('Use this folder'));
+    expect(find.text('Not a Git repository'), findsOneWidget);
+    expect(find.text('Pick a folder'), findsOneWidget);
+
+    shell.nothing = false;
+    await tap(tester, find.text('Back to the terminal\'s folder'));
+    expect(find.text('main.dart'), findsOneWidget);
+  });
+
   testWidgets('a search that fails outright offers another folder', (
     tester,
   ) async {
