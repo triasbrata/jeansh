@@ -8429,6 +8429,50 @@ touch '${done.path}'
   );
 
   _test(
+    'agent mode: ↑ takes a queued message back to edit, and it never runs, '
+    'also after the app is started again',
+    skip: adeSkip,
+    (tester) async {
+      await adeStart(tester);
+      await adeSend(tester, 'HANG takeback');
+      await adeWait(tester, _textHas('sleep 600 takeback'), 'the command');
+      await adeSend(tester, 'runs after all');
+      await adeSend(tester, 'taken back');
+      await adeWait(
+        tester,
+        find.byKey(const ValueKey('take-back')),
+        '"↑ to edit" under the queued message',
+      );
+      await tester.tap(agentInput);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      String typed() => tester.widget<EditableText>(agentInput).controller.text;
+      await _until(
+        tester,
+        () => typed() == 'taken back',
+        'the queued message back in the box',
+      );
+      // Its row is gone, and the one before it still waits.
+      final waiting = find.byKey(const ValueKey('queued-messages'));
+      Finder inWaiting(String text) =>
+          find.descendant(of: waiting, matching: _textHas(text));
+      expect(inWaiting('taken back'), findsNothing);
+      expect(inWaiting('runs after all'), findsWidgets);
+      await tester.enterText(agentInput, '');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.byKey(const ValueKey('send-now')));
+      await adeAnswer(tester, 'echo: runs after all');
+      expect(_textHas('echo: taken back'), findsNothing);
+
+      // Read again from the host: it is still gone.
+      await adeRestart(tester);
+      await adeTapCard(tester, adeLabel);
+      await adeAnswer(tester, 'echo: runs after all');
+      expect(_textHas('taken back'), findsNothing);
+    },
+  );
+
+  _test(
     'agent mode: a file the agent wrote is listed as edited, a refused write '
     'lists nothing, and its row opens the change and the whole file',
     skip: adeSkip,

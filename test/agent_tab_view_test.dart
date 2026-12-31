@@ -24,6 +24,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/ui/anchored_scroll_view.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
+import 'package:sshbox/src/agent/agent_history.dart';
 import 'package:sshbox/src/agent/agent_permission_rules.dart';
 import 'package:sshbox/src/agent/agent_cli.dart' show AgentCliException;
 import 'package:sshbox/src/agent/agent_program.dart' show agentProgramToken;
@@ -36,9 +37,12 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/agent_composer_extras.dart'
-    show DaySeparator, MessageTime;
+    show ComposerAttachment, DaySeparator, MessageTime;
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart';
 import 'package:sshbox/src/ui/agent/agent_composer.dart';
+import 'package:sshbox/src/agent/agent_attach.dart';
+import 'package:sshbox/src/ui/agent/message_attach.dart';
+import 'package:sshbox/src/ui/toast.dart' show shownToasts;
 import 'package:sshbox/src/ui/agent/limit_line.dart';
 import 'package:sshbox/src/ui/code_languages.dart' show codeColoursFor;
 import 'package:sshbox/src/ui/markdown_input.dart';
@@ -157,6 +161,39 @@ Future<(AgentChat, _Wire)> _chat({
   wire.relay('attached', attached);
   wire.relay('live');
   return (chat, wire);
+}
+
+/// A transcript index whose newest page is [lines].
+class _OnePage implements AgentHistoryPages {
+  _OnePage(this.lines);
+  final Future<List<String>> lines;
+
+  @override
+  Future<bool> supported() async => true;
+  @override
+  Future<AgentHistoryPage> open(String session) async {
+    final read = await lines;
+    return AgentHistoryPage(
+      at: 0,
+      total: read.length,
+      generation: 'g',
+      lines: read,
+    );
+  }
+
+  @override
+  Future<AgentHistoryPage> before(String session, String id) =>
+      throw StateError('nothing is before');
+  @override
+  Future<AgentHistoryPage> after(String session, String id) =>
+      throw StateError('nothing is after');
+  @override
+  Future<AgentHistoryPage> jump(String session, String id) =>
+      throw StateError('all is loaded');
+  @override
+  Future<List<AgentPrompt>> prompts(String session) async => const [];
+  @override
+  Future<List<String>> changes(String session) async => const [];
 }
 
 Widget _view(
@@ -9396,6 +9433,1029 @@ void main() {
       final (chat, wire) = await pumped(tester, knows: false);
       await say(tester, wire, {'state': 'waiting', 'at': ms(Duration.zero)});
       expect(find.byType(LimitLine), findsNothing);
+      await _close(tester, chat);
+    });
+  });
+
+  group('taking a queued message back (#1294)', () {
+    setUp(shownToasts.clear);
+
+    Finder words() => find.byKey(const ValueKey('take-back'));
+    // The box's own: a row may draw selectable text, an EditableText too.
+    final field = find.descendant(
+      of: find.byType(TuiInput),
+      matching: find.byType(EditableText),
+    );
+    TextEditingController box(WidgetTester tester) =>
+        tester.widget<EditableText>(field).controller;
+    List<Map<String, dynamic>> asked(_Wire wire) => [
+      for (final l in wire.written)
+        if (l['request'] case {'subtype': 'cancel_async_message'}) l,
+    ];
+
+    /// A turn that runs, the relay and Claude each able or not.
+    Future<(AgentChat, _Wire)> able(
+      WidgetTester tester, {
+      bool relay = true,
+      bool claude = true,
+      AgentPictures? pictures,
+      FileBrowser? files,
+      Future<List<({String path, String name})>> Function()? pickFiles,
+    }) async {
+      _big(tester);
+      final (chat, wire) = await _chat(
+        pictures: pictures,
+        reconnectDelay: const Duration(milliseconds: 1),
+        attached: {'send_now': true, if (relay) 'take_back': true},
+      );
+      await tester.pumpWidget(_view(chat, files: files, pickFiles: pickFiles));
+      _turn(wire);
+      wire.ev({
+        'type': 'system',
+        'subtype': 'init',
+        'capabilities': [
+          'interrupt_send_now_v1',
+          if (claude) 'msg_lifecycle_v1',
+        ],
+      });
+      await _settle(tester);
+      return (chat, wire);
+    }
+
+    /// Claude's answer to the ask [line], as 2.1.358 gives it.
+    void answer(_Wire wire, Map<String, dynamic> line, bool cancelled) {
+      final uuid = (line['request'] as Map)['message_uuid'];
+      if (cancelled) {
+        wire.ev({
+          'type': 'command_lifecycle',
+          'state': 'cancelled',
+          'command_uuid': uuid,
+        });
+      }
+      wire.ev({
+        'type': 'control_response',
+        'response': {
+          'subtype': 'success',
+          'request_id': line['request_id'],
+          'response': {
+            'cancelled': cancelled,
+            if (cancelled) 'message_uuid': uuid,
+          },
+        },
+      });
+    }
+
+    /// ↑ with the caret on the box's first line.
+    Future<void> up(WidgetTester tester) async {
+      await tester.showKeyboard(field);
+      box(tester).selection = const TextSelection.collapsed(offset: 0);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await _settle(tester);
+    }
+
+    List<String> said(AgentChat chat) => [
+      for (final e in chat.entries.whereType<ChatSaid>()) e.text,
+    ];
+    List<String> queued(AgentChat chat) => [
+      for (final e in chat.queued.whereType<ChatSaid>()) e.text,
+    ];
+
+    testWidgets('↑ takes the latest, one at a time, above what is written', (
+      tester,
+    ) async {
+      final (chat, wire) = await able(tester);
+      _queue(chat, wire, 'first words');
+      final second = _queue(chat, wire, 'second words');
+      await _settle(tester);
+      // On the one ↑ takes, and no other.
+      expect(words(), findsOneWidget);
+      expect(find.text('↑ to edit'), findsOneWidget);
+      await tester.enterText(field, 'typed already');
+      await up(tester);
+      expect(asked(wire).single['request'], {
+        'subtype': 'cancel_async_message',
+        'message_uuid': second,
+      });
+      expect(find.text('Taking back…'), findsOneWidget);
+      expect(words(), findsNothing);
+      // Nothing in the box until Claude says, and a second ↑ waits.
+      await up(tester);
+      expect(box(tester).text, 'typed already');
+      expect(asked(wire), hasLength(1));
+
+      answer(wire, asked(wire).single, true);
+      await _settle(tester);
+      expect(box(tester).text, 'second words\n\ntyped already');
+      expect(box(tester).selection.baseOffset, box(tester).text.length);
+      expect(queued(chat), ['first words']);
+      expect(said(chat), ['go']);
+      expect(find.text('Taking back…'), findsNothing);
+
+      await up(tester);
+      answer(wire, asked(wire).last, true);
+      await _settle(tester);
+      expect(box(tester).text, 'first words\n\nsecond words\n\ntyped already');
+      expect(queued(chat), isEmpty);
+      expect(said(chat), ['go']);
+      await _close(tester, chat);
+    });
+
+    testWidgets('Claude says it has it: it stays, sent, and a toast says so', (
+      tester,
+    ) async {
+      final (chat, wire) = await able(tester);
+      final id = _queue(chat, wire, 'too late');
+      await _settle(tester);
+      await up(tester);
+      wire.ev({
+        'type': 'command_lifecycle',
+        'state': 'started',
+        'command_uuid': id,
+      });
+      answer(wire, asked(wire).single, false);
+      await _settle(tester);
+      expect(box(tester).text, '');
+      expect(said(chat), ['go', 'too late']);
+      expect(shownToasts, ['Already sent to Claude']);
+      expect(find.text('Taking back…'), findsNothing);
+      await _close(tester, chat);
+    });
+
+    testWidgets('a held ↑ takes one, and the words are a button', (
+      tester,
+    ) async {
+      final (chat, wire) = await able(tester);
+      _queue(chat, wire, 'first words');
+      _queue(chat, wire, 'second words');
+      await _settle(tester);
+      await tester.tap(field);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowUp);
+      await _settle(tester);
+      answer(wire, asked(wire).single, true);
+      await _settle(tester);
+      box(tester).selection = const TextSelection.collapsed(offset: 0);
+      await tester.sendKeyRepeatEvent(LogicalKeyboardKey.arrowUp);
+      await _settle(tester);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowUp);
+      expect(asked(wire), hasLength(1));
+      await tester.tap(words());
+      await _settle(tester);
+      expect(asked(wire), hasLength(2));
+      await _close(tester, chat);
+    });
+
+    for (final (name, relay, claude) in [
+      ('an older helper', false, true),
+      ('a Claude Code without it', true, false),
+    ]) {
+      testWidgets('with $name ↑ stays the history, with no words', (
+        tester,
+      ) async {
+        final (chat, wire) = await able(tester, relay: relay, claude: claude);
+        _queue(chat, wire, 'waits');
+        await _settle(tester);
+        expect(words(), findsNothing);
+        expect(_sendNow, findsOneWidget);
+        await up(tester);
+        expect(box(tester).text, 'go');
+        expect(asked(wire), isEmpty);
+        await _close(tester, chat);
+      });
+    }
+
+    testWidgets('one another device takes back leaves here too', (
+      tester,
+    ) async {
+      final (chat, wire) = await able(tester);
+      final id = _queue(chat, wire, 'theirs');
+      await _settle(tester);
+      answer(wire, {
+        'request_id': 'jeansh-take-back-elsewhere',
+        'request': {'message_uuid': id},
+      }, true);
+      await _settle(tester);
+      expect(queued(chat), isEmpty);
+      expect(said(chat), ['go']);
+      expect(chat.lastSent, isNot('theirs'));
+      expect(box(tester).text, '');
+      expect(shownToasts, isEmpty);
+      await _close(tester, chat);
+    });
+
+    testWidgets('unanswered over a drop it is asked again; refused or not '
+        'understood it says so', (tester) async {
+      final (chat, wire) = await able(tester);
+      _queue(chat, wire, 'waits');
+      await _settle(tester);
+      await up(tester);
+      wire.relay('attached', {'send_now': true, 'take_back': true});
+      wire.relay('live');
+      await _settle(tester);
+      expect(asked(wire), hasLength(2));
+      expect(asked(wire)[1], asked(wire)[0]);
+
+      wire.relay('rejected', {
+        'request_id': asked(wire)[0]['request_id'],
+        'reason': 'claude is stopped',
+      });
+      await _settle(tester);
+      expect(shownToasts, ['Not taken back: claude is stopped']);
+      expect(find.text('Taking back…'), findsNothing);
+
+      await up(tester);
+      wire.ev({
+        'type': 'control_response',
+        'response': {
+          'subtype': 'error',
+          'request_id': asked(wire).last['request_id'],
+          'error': 'Unsupported control request subtype',
+        },
+      });
+      await _settle(tester);
+      expect(shownToasts.last, 'Not taken back: this Claude Code cannot.');
+      expect(words(), findsNothing);
+      expect(box(tester).text, '');
+      await _close(tester, chat);
+    });
+
+    testWidgets('while ↑ walks the history no row offers to edit, and while '
+        'one is taken back the history does not open', (tester) async {
+      final (chat, wire) = await able(tester);
+      await up(tester);
+      expect(box(tester).text, 'go');
+      _queue(chat, wire, 'arrived meanwhile');
+      await _settle(tester);
+      expect(_sendNow, findsOneWidget);
+      expect(words(), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await _settle(tester);
+      expect(box(tester).text, '');
+      // A phone's way to the history is a button.
+      tester.view.physicalSize = const Size(420, 900);
+      await _settle(tester);
+      await tester.tap(words());
+      await _settle(tester);
+      await tester.tap(find.byKey(const ValueKey('history-button')));
+      await _settle(tester);
+      expect(find.byKey(const ValueKey('history-list')), findsNothing);
+      await _close(tester, chat);
+    });
+
+    testWidgets('answered while no view is up, the next one has it', (
+      tester,
+    ) async {
+      final (chat, wire) = await able(tester);
+      _queue(chat, wire, 'kept for the box');
+      await _settle(tester);
+      await up(tester);
+      expect(asked(wire), hasLength(1));
+      await tester.pumpWidget(const SizedBox());
+      answer(wire, asked(wire).single, true);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pumpWidget(_view(chat));
+      await _settle(tester);
+      expect(box(tester).text, 'kept for the box');
+      await _close(tester, chat);
+    });
+
+    testWidgets('a picture the echo left out is read from the host; one that '
+        'cannot be is a failed chip in its place', (tester) async {
+      final (chat, wire) = await able(
+        tester,
+        pictures: (ref) async => ref == 'there'
+            ? base64Decode(_px)
+            : throw const AgentCliException('gone'),
+      );
+      wire.logged('user', {
+        'by': 'mac',
+        'message': {
+          'type': 'user',
+          'uuid': 'u-pics',
+          'message': {
+            'role': 'user',
+            'content': [
+              for (final ref in ['lost', 'there'])
+                {
+                  'type': 'image',
+                  'source': {
+                    'type': 'base64',
+                    'media_type': 'image/png',
+                    'ref': ref,
+                  },
+                },
+              {'type': 'text', 'text': '[image1] and [image2]'},
+            ],
+          },
+        },
+      });
+      wire.ev({
+        'type': 'command_lifecycle',
+        'state': 'queued',
+        'command_uuid': 'u-pics',
+      });
+      await _settle(tester);
+      await up(tester);
+      answer(wire, asked(wire).single, true);
+      for (var i = 0; i < 5; i++) {
+        await _settle(tester);
+      }
+      expect(box(tester).text, '[image1] and [image2]');
+      final attached =
+          (tester.state(find.byType(AgentTabView)) as MessageAttach).attached;
+      expect(
+        [for (final a in attached) (a.number, a.isPicture, a.error != null)],
+        [(1, true, true), (2, true, false)],
+      );
+      expect(
+        attached.first.error,
+        startsWith('Picture 1 of this message is missing'),
+      );
+      await _close(tester, chat);
+    });
+
+    testWidgets('an exit that lost the message ends the wait with no other '
+        'words, live or read over a drop', (tester) async {
+      final (chat, wire) = await able(tester);
+      _queue(chat, wire, 'lost with claude');
+      await _settle(tester);
+      await up(tester);
+      wire.relay('attached', {'send_now': true, 'take_back': true});
+      wire.logged('exited', {'code': 1});
+      wire.logged('started');
+      wire.relay('live');
+      await _settle(tester);
+      // Not asked of the new claude, which never had it.
+      expect(asked(wire), hasLength(1));
+      expect(chat.takingBack, isFalse);
+      expect(shownToasts, isEmpty);
+      expect(
+        find.text('The agent stopped before it read this.'),
+        findsOneWidget,
+      );
+      expect(box(tester).text, '');
+
+      _turn(wire);
+      await _settle(tester);
+      _queue(chat, wire, 'lost again');
+      await _settle(tester);
+      await up(tester);
+      wire.logged('exited', {'code': 1});
+      await _settle(tester);
+      expect(chat.takingBack, isFalse);
+      expect(find.text('Taking back…'), findsNothing);
+      await _close(tester, chat);
+    });
+
+    testWidgets('a log read again whole keeps the wait over an exit older '
+        'than the message', (tester) async {
+      _big(tester);
+      var wire = _Wire();
+      final chat = AgentChat(
+        open: (_) async => wire.channel,
+        ws: 'w',
+        tab: 'p-main',
+        device: 'mac',
+      );
+      await chat.connect();
+      void start() {
+        wire.relay('attached', {'send_now': true, 'take_back': true});
+        wire.ev({
+          'type': 'system',
+          'subtype': 'init',
+          'capabilities': ['msg_lifecycle_v1'],
+        });
+      }
+
+      void waiting() {
+        _turn(wire);
+        wire.logged('user', {
+          'by': 'mac',
+          'message': {
+            'type': 'user',
+            'uuid': 'u-kept',
+            'message': {'role': 'user', 'content': 'kept'},
+          },
+        });
+        wire.ev({
+          'type': 'command_lifecycle',
+          'state': 'queued',
+          'command_uuid': 'u-kept',
+        });
+      }
+
+      start();
+      wire.relay('live');
+      await tester.pumpWidget(_view(chat));
+      waiting();
+      await _settle(tester);
+      await up(tester);
+      final line = asked(wire).single;
+
+      wire = _Wire();
+      chat.showAll();
+      await _settle(tester);
+      start();
+      wire.logged('exited', {'code': 0});
+      wire.logged('started');
+      waiting();
+      answer(wire, line, true);
+      wire.relay('live');
+      await _settle(tester);
+      expect(box(tester).text, 'kept');
+      expect(queued(chat), isEmpty);
+      expect(said(chat), isNot(contains('kept')));
+      await _close(tester, chat);
+    });
+
+    /// A queued message of another device whose picture the echo left out.
+    void pictured(_Wire wire, String uuid, String text, List<String> refs) {
+      wire.logged('user', {
+        'by': 'mac',
+        'message': {
+          'type': 'user',
+          'uuid': uuid,
+          'message': {
+            'role': 'user',
+            'content': [
+              for (final ref in refs)
+                {
+                  'type': 'image',
+                  'source': {
+                    'type': 'base64',
+                    'media_type': 'image/png',
+                    'ref': ref,
+                  },
+                },
+              {'type': 'text', 'text': text},
+            ],
+          },
+        },
+      });
+      wire.ev({
+        'type': 'command_lifecycle',
+        'state': 'queued',
+        'command_uuid': uuid,
+      });
+    }
+
+    List<ComposerAttachment> chips(WidgetTester tester) =>
+        (tester.state(find.byType(AgentTabView)) as MessageAttach).attached;
+
+    Future<void> settle5(WidgetTester tester) async {
+      for (var i = 0; i < 5; i++) {
+        await _settle(tester);
+      }
+    }
+
+    /// The message of another device taken back while its picture is read.
+    Future<(AgentChat, _Wire, Completer<Uint8List>)> loading(
+      WidgetTester tester,
+    ) async {
+      final read = Completer<Uint8List>();
+      final (chat, wire) = await able(tester, pictures: (ref) => read.future);
+      pictured(wire, 'u-slow', '[image1] newer', ['r']);
+      await _settle(tester);
+      await up(tester);
+      answer(wire, asked(wire).single, true);
+      await _settle(tester);
+      return (chat, wire, read);
+    }
+
+    /// Messages the box sent, as content blocks.
+    List<Object?> sent(_Wire wire) => [
+      for (final l in wire.written)
+        if (l['type'] == 'user') (l['message'] as Map)['content'],
+    ];
+
+    testWidgets('the words are in the box at once, the picture loading in its '
+        'chip; what comes later goes around it', (tester) async {
+      final read = Completer<Uint8List>();
+      final (chat, wire) = await able(tester, pictures: (ref) => read.future);
+      await tester.enterText(field, 'my draft');
+      _queue(chat, wire, 'older');
+      pictured(wire, 'u-slow', '[image1] newer', ['r']);
+      await _settle(tester);
+      await up(tester);
+      answer(wire, asked(wire).single, true);
+      await _settle(tester);
+
+      expect(box(tester).text, '[image1] newer\n\nmy draft');
+      expect(queued(chat), ['older']);
+      expect(chat.takingBack, isFalse);
+      expect(find.text('Taking back…'), findsNothing);
+      final chip = chips(tester).single;
+      expect((chip.number, chip.loading, chip.error), (1, true, null));
+      expect(find.text('Loading…'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('attach-image1')),
+          matching: find.byType(TuiSpinner),
+        ),
+        findsOneWidget,
+      );
+      // Words in the box: Send, no Stop, and a close would ask about them.
+      expect(find.byKey(const ValueKey('composer-send')), findsOneWidget);
+      expect(find.byKey(const ValueKey('composer-stop')), findsNothing);
+      expect(
+        unsentDraft(_host.id, 'w', 'p-main')?.text,
+        '[image1] newer\n\nmy draft',
+      );
+
+      // The next one does not wait, and goes above.
+      await up(tester);
+      answer(wire, asked(wire).last, true);
+      await _settle(tester);
+      expect(box(tester).text, 'older\n\n[image1] newer\n\nmy draft');
+
+      read.complete(base64Decode(_px));
+      await settle5(tester);
+      expect(chips(tester).single, same(chip));
+      expect((chip.loading, chip.size), (false, base64Decode(_px).length));
+      expect(box(tester).text, 'older\n\n[image1] newer\n\nmy draft');
+      await _close(tester, chat);
+    });
+
+    testWidgets('a send while a picture loads waits, and goes with it', (
+      tester,
+    ) async {
+      final (chat, wire, read) = await loading(tester);
+      await tester.tap(_sendButton);
+      await _settle(tester);
+      expect(sent(wire), isEmpty);
+      read.complete(base64Decode(_px));
+      await settle5(tester);
+      expect(
+        [for (final b in sent(wire).single as List) (b as Map)['type']],
+        ['image', 'text'],
+      );
+      expect(box(tester).text, '');
+      await _close(tester, chat);
+    });
+
+    testWidgets('a picture that cannot be had: the waiting send does not go, '
+        'the chip says which, and taking it out frees the send', (
+      tester,
+    ) async {
+      final (chat, wire, read) = await loading(tester);
+      await tester.tap(_sendButton);
+      await _settle(tester);
+      read.completeError(const AgentCliException('gone'));
+      await settle5(tester);
+      expect(sent(wire), isEmpty);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('attach-image1')),
+          matching: find.textContaining('Picture 1 of this message is missing'),
+        ),
+        findsOneWidget,
+      );
+      expect(box(tester).text, '[image1] newer');
+      // Said once: why, and not again as a refused send.
+      expect(shownToasts, [chips(tester).single.error]);
+      await tester.tap(_sendButton);
+      await _settle(tester);
+      expect(sent(wire), isEmpty);
+      expect(
+        shownToasts.last,
+        'Not sent: remove the attachment that failed first.',
+      );
+      await tester.tap(find.byTooltip('Remove image1'));
+      await _settle(tester);
+      expect(box(tester).text, 'newer');
+      await tester.tap(_sendButton);
+      await _settle(tester);
+      expect(sent(wire), hasLength(1));
+      await _close(tester, chat);
+    });
+
+    testWidgets('a read that never answers is given up after 20 s; bytes that '
+        'come later still fill the chip', (tester) async {
+      final (chat, wire, read) = await loading(tester);
+      await tester.pump(const Duration(seconds: 21));
+      await settle5(tester);
+      final chip = chips(tester).single;
+      expect(chip.loading, isFalse);
+      expect(chip.error, startsWith('Picture 1 of this message is missing'));
+      read.complete(base64Decode(_px));
+      await settle5(tester);
+      expect((chip.image != null, chip.error), (true, null));
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('attach-image1')),
+          matching: find.textContaining('of this message is missing'),
+        ),
+        findsNothing,
+      );
+      await tester.tap(_sendButton);
+      await _settle(tester);
+      expect(
+        [for (final b in sent(wire).single as List) (b as Map)['type']],
+        ['image', 'text'],
+      );
+      await _close(tester, chat);
+    });
+
+    testWidgets('a given-up chip taken out is not filled by the late bytes', (
+      tester,
+    ) async {
+      final (chat, _, read) = await loading(tester);
+      await tester.pump(const Duration(seconds: 21));
+      await settle5(tester);
+      final chip = chips(tester).single;
+      await tester.tap(find.byTooltip('Remove image1'));
+      await _settle(tester);
+      read.complete(base64Decode(_px));
+      await settle5(tester);
+      expect(chip.image, isNull);
+      expect(chips(tester), isEmpty);
+      await _close(tester, chat);
+    });
+
+    for (final how in ['↑ to edit', 'the yes to an earlier ↑']) {
+      testWidgets('a send that waits for a picture does not take along a '
+          'message brought back by $how', (tester) async {
+        final read = Completer<Uint8List>();
+        final (chat, wire) = await able(tester, pictures: (ref) => read.future);
+        _queue(chat, wire, 'older, to be edited');
+        pictured(wire, 'u-slow', '[image1] newer', ['r']);
+        await _settle(tester);
+        final before = sent(wire).length;
+        await up(tester);
+        answer(wire, asked(wire).single, true);
+        await _settle(tester);
+        final button = how == '↑ to edit';
+        if (!button) await up(tester);
+        await tester.tap(_sendButton);
+        await _settle(tester);
+        if (button) {
+          await tester.tap(words());
+          await _settle(tester);
+        }
+        expect(asked(wire), hasLength(2));
+        answer(wire, asked(wire).last, true);
+        await _settle(tester);
+        read.complete(base64Decode(_px));
+        await settle5(tester);
+        expect(sent(wire), hasLength(before));
+        expect(box(tester).text, 'older, to be edited\n\n[image1] newer');
+        await tester.tap(_sendButton);
+        await _settle(tester);
+        expect(sent(wire), hasLength(before + 1));
+        await _close(tester, chat);
+      });
+    }
+
+    testWidgets('a send that waits for a file going up does not take along a '
+        'message brought back', (tester) async {
+      addTearDown(transfers.clearFinished);
+      final dir = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('takeback'),
+      ))!;
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/f1.txt');
+      await tester.runAsync(() => file.writeAsString('notes'));
+      Future<void> realIo() async {
+        for (var i = 0; i < 20; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 40)),
+          );
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+      }
+
+      final browser = _Browser()..holdUpload = Completer<void>();
+      final (chat, wire) = await able(
+        tester,
+        files: browser,
+        pickFiles: () async => [(path: file.path, name: 'f1.txt')],
+      );
+      _queue(chat, wire, 'queued words');
+      await _settle(tester);
+      final before = sent(wire).length;
+      await tester.tap(find.byKey(const ValueKey('attach-button')));
+      await realIo();
+      await tester.tap(_sendButton);
+      await _settle(tester);
+      await tester.tap(words());
+      await _settle(tester);
+      answer(wire, asked(wire).single, true);
+      await _settle(tester);
+      browser.holdUpload!.complete();
+      await realIo();
+      expect(sent(wire), hasLength(before));
+      // The file's mention goes in at the caret, after the words brought back.
+      expect(box(tester).text, startsWith('queued words '));
+      expect(box(tester).text, contains('@.jeansh/uploads/'));
+      await tester.tap(_sendButton);
+      await _settle(tester);
+      expect(sent(wire), hasLength(before + 1));
+      await _close(tester, chat);
+    });
+
+    for (final byToken in [false, true]) {
+      testWidgets('a picture taken out while it loads is left alone '
+          '(${byToken ? 'its [image1] deleted' : 'its ✕'})', (tester) async {
+        final (chat, wire, read) = await loading(tester);
+        final chip = chips(tester).single;
+        if (byToken) {
+          await tester.enterText(field, 'words only');
+        } else {
+          await tester.tap(_sendButton);
+          await _settle(tester);
+          await tester.tap(find.byTooltip('Remove image1'));
+        }
+        await _settle(tester);
+        expect(chips(tester), isEmpty);
+        // The send that waited for it does not go; the next one needs no wait.
+        expect(sent(wire), isEmpty);
+        await tester.tap(_sendButton);
+        await _settle(tester);
+        expect(sent(wire), hasLength(1));
+        read.complete(base64Decode(_px));
+        await settle5(tester);
+        expect((chip.image, chip.error), (null, null));
+        expect(chips(tester), isEmpty);
+        await _close(tester, chat);
+      });
+    }
+
+    testWidgets('a draft an Undo gives back with a picture still loading: the '
+        'new box waits for it too', (tester) async {
+      final (chat, wire, read) = await loading(tester);
+      final draft = unsentDraft(_host.id, 'w', 'p-main')!;
+      await tester.pumpWidget(const SizedBox());
+      giveBackDraft(_host.id, 'w', 'p-main', draft);
+      await tester.pumpWidget(_view(chat));
+      await _settle(tester);
+      expect(box(tester).text, '[image1] newer');
+      await tester.tap(_sendButton);
+      await _settle(tester);
+      expect(sent(wire), isEmpty);
+      read.complete(base64Decode(_px));
+      await settle5(tester);
+      expect(sent(wire), hasLength(1));
+      await _close(tester, chat);
+    });
+
+    testWidgets('the answer does not take the focus from another field', (
+      tester,
+    ) async {
+      final (chat, wire) = await able(tester);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Material(
+            child: Column(
+              children: [
+                const SizedBox(
+                  height: 60,
+                  child: TextField(key: ValueKey('other')),
+                ),
+                Expanded(child: _view(chat)),
+              ],
+            ),
+          ),
+        ),
+      );
+      await _settle(tester);
+      _queue(chat, wire, 'waits');
+      await _settle(tester);
+      await up(tester);
+      final other = find.descendant(
+        of: find.byKey(const ValueKey('other')),
+        matching: find.byType(EditableText),
+      );
+      await tester.tap(other);
+      await _settle(tester);
+      answer(wire, asked(wire).single, true);
+      await _settle(tester);
+      expect(box(tester).text, 'waits');
+      expect(tester.widget<EditableText>(other).focusNode.hasFocus, isTrue);
+      await _close(tester, chat);
+    });
+
+    testWidgets('Stop cancelled it and the take-back was rejected: the row is '
+        'no longer queued', (tester) async {
+      final (chat, wire) = await able(tester);
+      final id = _queue(chat, wire, 'stopped one');
+      await _settle(tester);
+      await up(tester);
+      wire.ev({
+        'type': 'command_lifecycle',
+        'state': 'cancelled',
+        'command_uuid': id,
+      });
+      wire.relay('rejected', {
+        'request_id': asked(wire).single['request_id'],
+        'reason': 'claude is stopped',
+      });
+      await _settle(tester);
+      expect(queued(chat), isEmpty);
+      expect(said(chat), ['go', 'stopped one']);
+      await _close(tester, chat);
+    });
+
+    testWidgets('another device took it first: that is said, not "already '
+        'sent"', (tester) async {
+      final (chat, wire) = await able(tester);
+      _queue(chat, wire, 'both want it');
+      await _settle(tester);
+      await up(tester);
+      final mine = asked(wire).single;
+      answer(wire, {...mine, 'request_id': 'jeansh-take-back-other'}, true);
+      await _settle(tester);
+      answer(wire, mine, false);
+      await _settle(tester);
+      expect(shownToasts, ['Another device took it back.']);
+      expect(box(tester).text, '');
+      expect(queued(chat), isEmpty);
+      expect(chat.takingBack, isFalse);
+      await _close(tester, chat);
+    });
+
+    testWidgets('a yes that names no message is about the one asked for', (
+      tester,
+    ) async {
+      final (chat, wire) = await able(tester);
+      _queue(chat, wire, 'unnamed yes');
+      await _settle(tester);
+      await up(tester);
+      wire.ev({
+        'type': 'control_response',
+        'response': {
+          'subtype': 'success',
+          'request_id': asked(wire).single['request_id'],
+          'response': {'cancelled': true},
+        },
+      });
+      await _settle(tester);
+      expect(box(tester).text, 'unnamed yes');
+      expect(queued(chat), isEmpty);
+      expect(said(chat), ['go']);
+      await _close(tester, chat);
+    });
+
+    testWidgets('the answer cut from the log: the row stops waiting and says '
+        'it is not known', (tester) async {
+      final (chat, wire) = await able(tester);
+      _queue(chat, wire, 'in the gap');
+      await _settle(tester);
+      await up(tester);
+      wire.relay('attached', {'send_now': true, 'take_back': true});
+      wire.relay('gap', {'from': 5, 'to': 900});
+      wire.relay('live');
+      await _settle(tester);
+      answer(wire, asked(wire).last, false);
+      await _settle(tester);
+      expect(shownToasts, isEmpty);
+      expect(queued(chat), isEmpty);
+      expect(
+        find.text('Earlier output was cut: not known whether Claude got this.'),
+        findsOneWidget,
+      );
+      await _close(tester, chat);
+    });
+
+    const unknown =
+        'Earlier output was cut: not known whether Claude got this.';
+
+    testWidgets('the not-known row goes when Claude says it started', (
+      tester,
+    ) async {
+      final (chat, wire) = await able(tester);
+      final id = _queue(chat, wire, 'in the gap');
+      await _settle(tester);
+      await up(tester);
+      wire.relay('attached', {'send_now': true, 'take_back': true});
+      wire.relay('gap', {'requested': 5, 'first': 900});
+      wire.relay('live');
+      answer(wire, asked(wire).last, false);
+      await _settle(tester);
+      expect(find.text(unknown), findsOneWidget);
+      wire.ev({
+        'type': 'command_lifecycle',
+        'state': 'started',
+        'command_uuid': id,
+      });
+      await _settle(tester);
+      expect(find.text(unknown), findsNothing);
+      expect(said(chat).where((t) => t == 'in the gap'), hasLength(1));
+      await _close(tester, chat);
+    });
+
+    for (final (first, paged) in [
+      (true, false),
+      (false, false),
+      (false, true),
+    ]) {
+      testWidgets('the not-known row goes when the transcript has the message, '
+          'read ${first ? 'before' : 'after'} the answer'
+          '${paged ? ', a page of it' : ''}', (tester) async {
+        _big(tester);
+        final wire = _Wire();
+        final history = Completer<List<String>>();
+        var id = '';
+        final chat = AgentChat(
+          open: (_) async => wire.channel,
+          ws: 'w',
+          tab: 'p-main',
+          device: 'mac',
+          sessionId: 's',
+          history: (_) => history.future,
+          pages: paged ? _OnePage(history.future) : null,
+        );
+        await chat.connect();
+        wire.relay('attached', {'send_now': true, 'take_back': true});
+        wire.relay('live');
+        await tester.pumpWidget(_view(chat));
+        _turn(wire);
+        wire.ev({
+          'type': 'system',
+          'subtype': 'init',
+          'capabilities': ['msg_lifecycle_v1'],
+        });
+        id = _queue(chat, wire, 'in the gap');
+        await _settle(tester);
+        await up(tester);
+        wire.relay('attached', {'send_now': true, 'take_back': true});
+        wire.relay('gap', {'requested': 5, 'first': 900});
+        wire.relay('live');
+        await _settle(tester);
+        void read() => history.complete([
+          jsonEncode({
+            'type': 'user',
+            'uuid': id,
+            'timestamp': '2026-01-01T00:00:00Z',
+            'message': {'role': 'user', 'content': 'in the gap'},
+          }),
+        ]);
+        if (first) read();
+        await settle5(tester);
+        answer(wire, asked(wire).last, false);
+        await settle5(tester);
+        if (!first) {
+          expect(find.text(unknown), findsOneWidget);
+          read();
+          await settle5(tester);
+        }
+        expect(find.text(unknown), findsNothing);
+        expect(queued(chat), isEmpty);
+        expect(said(chat).where((t) => t == 'in the gap'), hasLength(1));
+        await _close(tester, chat);
+      });
+    }
+
+    testWidgets('its pictures and files come back attached, numbered beside '
+        'those already there', (tester) async {
+      final (chat, wire) = await able(tester);
+      for (final text in [
+        '[image1] older @.jeansh/uploads/20260101-000000-notes.txt',
+        'newer [image1]',
+      ]) {
+        chat.sendWith(text, [
+          AttachedImage(
+            name: 'p.png',
+            mediaType: 'image/png',
+            bytes: base64Decode(_px),
+          ),
+        ]);
+        final line = wire.written.last;
+        wire.logged('user', {'by': 'mac', 'message': line});
+        wire.ev({
+          'type': 'command_lifecycle',
+          'state': 'queued',
+          'command_uuid': line['uuid'],
+        });
+      }
+      await _settle(tester);
+      List<ComposerAttachment> attached() =>
+          (tester.state(find.byType(AgentTabView)) as MessageAttach).attached;
+      await up(tester);
+      answer(wire, asked(wire).last, true);
+      await _settle(tester);
+      expect(box(tester).text, 'newer [image1]');
+      expect([for (final a in attached()) a.number], [1]);
+
+      await up(tester);
+      answer(wire, asked(wire).last, true);
+      await _settle(tester);
+      expect(
+        box(tester).text,
+        '[image1] older @.jeansh/uploads/20260101-000000-notes.txt'
+        '\n\nnewer [image2]',
+      );
+      expect(
+        [for (final a in attached()) a.isPicture ? a.number : a.mention],
+        [1, '@.jeansh/uploads/20260101-000000-notes.txt', 2],
+      );
+      expect(find.textContaining('notes.txt'), findsWidgets);
+
+      // Sent again, it goes as it was: two pictures, then the words.
+      final before = wire.written.length;
+      await tester.tap(_sendButton);
+      await _settle(tester);
+      final content =
+          wire.written[before]['message']['content'] as List<dynamic>;
+      expect([for (final b in content) b['type']], ['image', 'image', 'text']);
       await _close(tester, chat);
     });
   });

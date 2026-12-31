@@ -21,6 +21,11 @@ import (
 // A message with a uuid sent while a HANG waits is queued, as the real CLI
 // does: `command_lifecycle` says `queued`, then `started` once the turn ends.
 //
+// `cancel_async_message` drops a queued message, as 2.1.358 does: its
+// `command_lifecycle` says `cancelled`, then the answer says `cancelled` true.
+// One that says TAKEN is taken up as the request arrives: it starts, and the
+// answer says false, as for a message that is not queued.
+//
 // An interrupt with `send_now` (2.1.358, capability interrupt_send_now_v1) does
 // the same only when a message waits (the one `message_uuid` names, else any):
 // the queue runs in its order, background sub-agents are left alone, and the
@@ -41,8 +46,9 @@ var (
 )
 
 type queuedMsg struct {
-	uuid string
-	run  func()
+	uuid  string
+	taken bool // TAKEN: it starts as a cancel of it arrives
+	run   func()
 }
 
 func lifecycle(uuid, state string) {
@@ -50,14 +56,14 @@ func lifecycle(uuid, state string) {
 }
 
 // queueBehind holds run while a turn hangs; false when nothing does.
-func queueBehind(uuid string, run func()) bool {
+func queueBehind(uuid, text string, run func()) bool {
 	stopMu.Lock()
 	defer stopMu.Unlock()
 	if uuid == "" || len(waiting) == 0 {
 		return false
 	}
 	lifecycle(uuid, "queued")
-	queuedMsgs = append(queuedMsgs, queuedMsg{uuid, func() {
+	queuedMsgs = append(queuedMsgs, queuedMsg{uuid, strings.Contains(text, "TAKEN"), func() {
 		lifecycle(uuid, "started")
 		run()
 	}})
@@ -72,6 +78,27 @@ func startQueued() {
 	for _, m := range next {
 		m.run()
 	}
+}
+
+func cancelQueued(requestID, uuid string) {
+	stopMu.Lock()
+	var found *queuedMsg
+	if i := slices.IndexFunc(queuedMsgs, func(m queuedMsg) bool { return m.uuid == uuid }); i >= 0 {
+		m := queuedMsgs[i]
+		found = &m
+		queuedMsgs = slices.Delete(queuedMsgs, i, i+1)
+	}
+	stopMu.Unlock()
+	answer := map[string]any{"cancelled": false}
+	switch {
+	case found != nil && found.taken:
+		defer found.run()
+	case found != nil:
+		lifecycle(uuid, "cancelled")
+		answer = map[string]any{"cancelled": true, "message_uuid": uuid}
+	}
+	emit(map[string]any{"type": "control_response", "response": map[string]any{
+		"subtype": "success", "request_id": requestID, "response": answer}})
 }
 
 // interruptible registers a turn that a Stop ends, with the ask it waits on.

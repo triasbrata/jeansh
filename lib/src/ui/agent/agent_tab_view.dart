@@ -442,8 +442,12 @@ class _AgentTabViewState extends State<AgentTabView>
     _onScreen.add(this);
     if (_givenBack.remove(_agent) case final draft?) {
       _put(draft, atEnd: true);
+      // A picture still being read: a send from this box waits for it too.
+      draft.attached.where((a) => a.loading).forEach(_awaitPicture);
     }
     _stopRefused = _chat?.stopUnsupported ?? 0;
+    // Answered while no view was up.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _showTakenBack());
     _maybeReveal();
     _scroll.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) => _frameTick());
@@ -1547,6 +1551,139 @@ class _AgentTabViewState extends State<AgentTabView>
     }
   }
 
+  /// Takes [queued] out of Claude's queue, to be edited.
+  void _takeBack(ChatEntry queued) {
+    if (!(_chat?.takeBack(queued) ?? true) && mounted) {
+      showToast(
+        context,
+        'Not taken back: not attached to the agent yet.',
+        type: TuiToastType.warning,
+      );
+    }
+    _focus.requestFocus();
+  }
+
+  void _showTakenBack() {
+    final chat = _chat;
+    if (!mounted || chat == null) return;
+    for (
+      var answer = chat.nextTakeBack();
+      answer != null;
+      answer = chat.nextTakeBack()
+    ) {
+      if (answer.refused case final why?) {
+        showToast(context, why, type: TuiToastType.warning);
+      } else {
+        _putBack(chat, answer);
+      }
+    }
+  }
+
+  /// Puts a message taken back in the box at once, above what is there with an
+  /// empty line between, its pictures and files attached again. A picture the
+  /// echo left out is a chip still loading.
+  void _putBack(AgentChat chat, TakeBack taken) {
+    // A send that waits was not pressed on these words: they are not sent
+    // unread, and it is pressed again.
+    attachGate.cancel();
+    final back = <ComposerAttachment>[];
+    var count = 0;
+    for (final message in taken.said) {
+      for (final p in message.pictures) {
+        final name = 'picture ${++count}';
+        final bytes = p.bytes;
+        if (bytes != null) {
+          final image = AttachedImage(
+            name: name,
+            mediaType: imageMediaType(bytes) ?? 'image/png',
+            bytes: bytes,
+          );
+          back.add(ComposerAttachment.picture(image)..number = count);
+          continue;
+        }
+        final chip = ComposerAttachment.loading(name)..number = count;
+        back.add(chip);
+        final read = switch (p.ref) {
+          final ref? => chat.retryPicture(ref),
+          null => Future<Uint8List?>.value(),
+        };
+        unawaited(
+          read.timeout(_pictureWait, onTimeout: () => null).then(chip.fill),
+        );
+        // Bytes that come after it was given up still fill the chip.
+        unawaited(
+          read.then((bytes) {
+            if (bytes == null) return;
+            chip.fill(bytes);
+            if (!mounted) return;
+            setState(() {});
+            attachTick.poke();
+          }),
+        );
+        _awaitPicture(chip);
+      }
+    }
+    final token = RegExp(r'\[image(\d+)\]');
+    var words = taken.said.map((m) => m.text).join('\n');
+    final unnamed = [
+      for (var n = 1; n <= count; n++)
+        if (!words.contains('[image$n]')) '[image$n] ',
+    ];
+    words = '${unnamed.join()}$words';
+    for (final path in uploadMentions(words)) {
+      if (attached.any((a) => a.mention == '@$path')) continue;
+      final leaf = path.split('/').last;
+      back.add(
+        ComposerAttachment.file(
+          // Without the stamp the upload put before the name.
+          name: leaf.substring(leaf.indexOf('-') + 1),
+          size: null,
+          mention: '@$path',
+        )..remotePath = path,
+      );
+    }
+    // The pictures already in the box are numbered after these.
+    final held = {
+      for (final a in attached)
+        if (a.isPicture) a.number,
+    };
+    final rest = _text.text.replaceAllMapped(token, (m) {
+      final n = int.parse(m[1]!);
+      return held.contains(n) ? '[image${n + count}]' : m[0]!;
+    });
+    for (final a in attached) {
+      if (a.isPicture) a.number += count;
+    }
+    _put((
+      text: rest.trim().isEmpty ? words : '$words\n\n$rest',
+      attached: [...back, ...attached],
+    ), atEnd: true);
+    setState(() {});
+  }
+
+  static const _pictureWait = Duration(seconds: 20);
+
+  /// A send waits for a picture still being read, as for a paste, and does not
+  /// go without it. One that cannot be had is said, as a failed upload is: its
+  /// chip has no room for the words.
+  void _awaitPicture(ComposerAttachment chip) => unawaited(
+    attachGate.hold(() async {
+      await chip.settled;
+      if (!mounted) return;
+      if (chip.error case final why? when attached.contains(chip)) {
+        attachGate.fail();
+        showToast(
+          context,
+          why,
+          type: TuiToastType.warning,
+          duration: const Duration(seconds: 5),
+        );
+      }
+      setState(() {});
+      attachTick.poke();
+    }),
+  );
+
   List<String> _helperNames(AgentChat chat) => [
     for (final t in chat.runningHelpers)
       _helperName(t.name.isEmpty ? t.description : t.name),
@@ -1570,7 +1707,10 @@ class _AgentTabViewState extends State<AgentTabView>
         !keys.isShiftPressed;
     final armed = _chord?.isActive ?? false;
     _chord?.cancel();
-    final queued = _chat?.queued.whereType<ChatSaid>();
+    // Not one being taken back: it is not to be sent any more.
+    final queued = _chat?.queued.whereType<ChatSaid>().where(
+      (e) => !_chat!.isTakingBack(e),
+    );
     if (!ctrl || queued == null || queued.isEmpty) {
       return KeyEventResult.ignored;
     }
@@ -1618,6 +1758,7 @@ class _AgentTabViewState extends State<AgentTabView>
       }
     }
     _applySaved();
+    _showTakenBack();
     final n = _chat?.entries.length ?? 0;
     final said = _saidCount();
     if (_pinned || _stickNext) {
@@ -2087,6 +2228,14 @@ class _AgentTabViewState extends State<AgentTabView>
       if (event is KeyDownEvent) _step(null, all, atEnd: true);
       return KeyEventResult.handled;
     }
+    if (key == LogicalKeyboardKey.arrowUp && at == null && _caretOnLineOf(0)) {
+      // A queued message comes back first; the history once none waits.
+      final queued = _chat?.toTakeBack;
+      if (queued != null || (_chat?.takingBack ?? false)) {
+        if (event is KeyDownEvent && queued != null) _takeBack(queued);
+        return KeyEventResult.handled;
+      }
+    }
     if (key == LogicalKeyboardKey.arrowUp && _caretOnLineOf(0)) {
       final all = _prompts;
       final from = at ?? all.length;
@@ -2124,7 +2273,11 @@ class _AgentTabViewState extends State<AgentTabView>
     final anchor = _composerKey.currentContext;
     if (anchor == null) return;
     final all = _prompts;
-    if (all.isEmpty || attachGate.waiting || attached.any((a) => a.uploading)) {
+    // A message being taken back goes into the box as it is now.
+    if (all.isEmpty ||
+        attachGate.waiting ||
+        (_chat?.takingBack ?? false) ||
+        attached.any((a) => a.uploading)) {
       return;
     }
     // A phone has no ↓ to come back by: what was being written is listed too,
@@ -2976,7 +3129,15 @@ class _AgentTabViewState extends State<AgentTabView>
           drawAgentEntry(
             _withoutPictures(e),
             header: _sentTiles(e),
-            footer: _QueuedLine(onSendNow: () => unawaited(_sendNow(e))),
+            footer: _QueuedLine(
+              takingBack: chat.isTakingBack(e),
+              // On the one ↑ takes, and it does the same. Not while ↑ walks
+              // the history.
+              onEdit: _recall == null && identical(e, chat.toTakeBack)
+                  ? () => _takeBack(e)
+                  : null,
+              onSendNow: () => unawaited(_sendNow(e)),
+            ),
             onTapLink: _link,
           ),
         ),
@@ -3688,14 +3849,24 @@ class _InstallCard extends StatelessWidget {
   }
 }
 
-/// Under a queued message: "Queued · Send now".
+/// Under a queued message: "Queued · ↑ to edit · Send now", or "Taking back…".
 class _QueuedLine extends StatelessWidget {
-  const _QueuedLine({required this.onSendNow});
+  const _QueuedLine({
+    required this.onSendNow,
+    this.onEdit,
+    this.takingBack = false,
+  });
 
   final VoidCallback onSendNow;
+  final VoidCallback? onEdit;
+  final bool takingBack;
 
   @override
   Widget build(BuildContext context) {
+    const dim = TuiTextTone.dim;
+    if (takingBack) {
+      return const TuiText('Taking back…', tone: dim, size: 11);
+    }
     final link = TuiButton(
       key: const ValueKey('send-now'),
       label: 'Send now',
@@ -3704,10 +3875,22 @@ class _QueuedLine extends StatelessWidget {
       size: TuiButtonSize.small,
       onPressed: onSendNow,
     );
-    return Row(
-      mainAxisSize: MainAxisSize.min,
+    // Wrapped: a narrow phone with large text has no room for one line.
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        const TuiText('Queued ·', tone: TuiTextTone.dim, size: 11),
+        const TuiText('Queued ·', tone: dim, size: 11),
+        if (onEdit != null) ...[
+          TuiButton(
+            key: const ValueKey('take-back'),
+            label: '↑ to edit',
+            logName: 'Edit queued message',
+            variant: TuiButtonVariant.link,
+            size: TuiButtonSize.small,
+            onPressed: onEdit,
+          ),
+          const TuiText('·', tone: dim, size: 11),
+        ],
         isDesktop ? TuiTooltip(message: '⌃X ⌃S', child: link) : link,
       ],
     );
