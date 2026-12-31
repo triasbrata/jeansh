@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/ui/termul/tui_fill.dart';
 import 'package:sshbox/src/ui/termul/tui_on_colour.dart';
+import 'package:sshbox/src/ui/tui.dart';
 
 /// What [paint] asks of a canvas: each call's name, and the paints it draws.
 (List<Symbol>, List<Paint>) _asked(void Function(Canvas canvas) paint) {
@@ -58,7 +59,74 @@ Future<int> _strongest(
   return strongest!;
 }
 
+/// The fade keyed [key] is painted by the one fill.
+void _expectFill(WidgetTester tester, String key) {
+  final box = tester.widget<DecoratedBox>(
+    find.descendant(
+      of: find.byKey(ValueKey(key)),
+      matching: find.byType(DecoratedBox),
+    ),
+  );
+  expect(box.decoration, isA<TuiFillDecoration>(), reason: key);
+}
+
+final _app = jeanshTheme(termulPaletteOf(null, Brightness.dark));
+
 void main() {
+  testWidgets('a dialog\'s scroll fades are filled by the one fill', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: _app,
+        home: const Center(
+          child: SizedBox(
+            width: 300,
+            height: 100,
+            child: TuiDialogScroll(child: SizedBox(height: 400)),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    _expectFill(tester, 'dialog-more-below');
+    await tester.drag(find.byType(SingleChildScrollView), const Offset(0, -99));
+    await tester.pump();
+    await tester.pump();
+    _expectFill(tester, 'dialog-more-above');
+  });
+
+  testWidgets('a pick card\'s scroll fades are filled by the one fill', (
+    tester,
+  ) async {
+    final box = GlobalKey();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: _app,
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.bottomCenter,
+            child: SizedBox(key: box, width: 300, height: 40),
+          ),
+        ),
+      ),
+    );
+    showTuiPickCard<int>(
+      box.currentContext!,
+      anchor: box.currentContext!,
+      title: 'HISTORY',
+      rows: [
+        for (var i = 0; i < 40; i++)
+          (key: ValueKey(i), value: i, text: 'row $i', accent: false),
+      ],
+    );
+    await tester.pumpAndSettle();
+    _expectFill(tester, 'pick-card-fade-bottom');
+    await tester.drag(find.byType(Scrollable).last, const Offset(0, -99));
+    await tester.pumpAndSettle();
+    _expectFill(tester, 'pick-card-fade-top');
+  });
+
   test('the grain is one drawPaint, with no filter', () {
     const grain = TuiGrainPainter(ink: _white, opacity: .08, pixelRatio: 2);
     final (calls, paints) = _asked(
