@@ -28,6 +28,9 @@ class TmuxPaneHost
   /// How long the host takes to answer: slow, and healthy.
   Duration delay = Duration.zero;
 
+  /// How many clients tmux says are attached to this connection's session.
+  var attached = 1;
+
   /// The tmux session this connection is on, once it has opened one.
   String? session;
 
@@ -77,6 +80,8 @@ class TmuxPaneHost
                   '${host.program}\t${host.folder}',
                 );
               }
+            } else if (command == "display-message -p '#{session_attached}'") {
+              _say('$attached');
             } else if (command.contains('#{default-shell}')) {
               _say('/bin/zsh\t$program\t$folder');
             }

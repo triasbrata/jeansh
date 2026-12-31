@@ -2,6 +2,7 @@
 // that takes ten channels on a connection and a tmux server of the test's own.
 // Skipped where there is no sshd, ssh-keygen or tmux.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -243,6 +244,43 @@ ForceCommand $home/wrap.sh
   );
 
   test(
+    'the list is read under a csh login shell too, a folder with a line break '
+    'in its name staying one row',
+    () async {
+      final folder = Directory('${tmux.folder}/a\nb|c')..createSync();
+      final made = await tmux.run([
+        '-u',
+        'new-session',
+        '-d',
+        '-s',
+        'odd',
+        '-c',
+        folder.path,
+      ]);
+      expect(made.exitCode, 0, reason: '${made.stderr}');
+      for (final shell in ['/bin/sh', '/bin/tcsh']) {
+        if (!File(shell).existsSync()) continue;
+        final listed = await Process.run(
+          shell,
+          ['-c', TmuxSession.list],
+          environment: tmux.env,
+          includeParentEnvironment: false,
+          stdoutEncoding: utf8,
+          stderrEncoding: utf8,
+        );
+        final found = TmuxSession.parseList(
+          const LineSplitter().convert(listed.stdout as String),
+        );
+        expect(found.map((s) => s.name), [
+          'odd',
+        ], reason: '$shell: ${listed.stdout}${listed.stderr}');
+        expect(found.single.folder, '~/a_b_c', reason: shell);
+      }
+    },
+    skip: skip,
+  );
+
+  test(
     'closing a joined tab never ends a session another device is using; alone, '
     'it ends the app\'s own as before',
     () async {
@@ -259,14 +297,23 @@ ForceCommand $home/wrap.sh
       there.add(other);
       await connect(other);
       await until(() async => await clients(name) == 2, 'two clients');
+      // tmux itself says another is on it.
+      expect(await here.endsShellOnClose(), isFalse);
+      var keptHere = false;
+      unawaited(here.keptForOthers.then((_) => keptHere = true));
 
       await manager.close(here.id);
       await until(() async => await clients(name) == 1, 'one client left');
       expect(await names(), [name]);
       expect(other.tmux!.panes, isNotEmpty);
+      await until(() => keptHere, 'the tab to say it was left');
 
+      expect(await other.endsShellOnClose(), isTrue);
+      var keptThere = false;
+      unawaited(other.keptForOthers.then((_) => keptThere = true));
       await there.close(other.id);
       await until(() async => !(await names()).contains(name), 'it to end');
+      expect(keptThere, isFalse);
     },
     skip: skip,
     timeout: const Timeout(Duration(minutes: 2)),

@@ -680,11 +680,14 @@ class TmuxSession {
   static const list =
       "sh -c '$_findTmux"
       r'printf "%s\n" "@home $HOME"; '
+      // A line break, made on the host: one in the command itself cannot be
+      // quoted for a csh login shell, which refuses the whole line.
+      r'n=$(printf "\n_"); n=${n%_}; '
       r'exec "$t" -u list-sessions -F '
       '"#{session_attached} #{session_windows} #{session_created} '
       '#{window_activity} '
       r'#{s/[^a-zA-Z0-9._+-].*//:pane_current_command}|'
-      '#{s/[|\n]/_/:pane_current_path}|'
+      r'#{s/[|$n]/_/:pane_current_path}|'
       '#{session_name}" 2>/dev/null\'';
 
   /// What starts [list]'s line saying the home.
@@ -1436,6 +1439,20 @@ class TmuxSession {
     } catch (_) {
       // Gone already, or the connection is: either way there is nothing
       // left to wait for.
+    }
+  }
+
+  /// Whether another client is attached to the session besides this one.
+  /// False where tmux does not say.
+  Future<bool> othersAttached() async {
+    if (!_attached.isCompleted || _disposed) return false;
+    try {
+      final lines = await _client
+          .command("display-message -p '#{session_attached}'")
+          .timeout(const Duration(seconds: 2));
+      return (int.tryParse(lines.join().trim()) ?? 1) > 1;
+    } catch (_) {
+      return false;
     }
   }
 

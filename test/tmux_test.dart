@@ -208,6 +208,11 @@ void main() {
     expect(TmuxSession.parseList(['@home /home/me']), isEmpty);
   });
 
+  test('the list command holds no line break, which a csh login shell cannot '
+      'quote', () {
+    expect(TmuxSession.list, isNot(contains('\n')));
+  });
+
   test('%output unescapes to the bytes the pane wrote', () {
     final written = <int>[];
     final client = TmuxClient(

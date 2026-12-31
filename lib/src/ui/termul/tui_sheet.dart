@@ -202,6 +202,8 @@ class TuiSheetOption extends StatelessWidget {
     this.destructive = false,
     this.trailing,
     this.maxLines,
+    this.sub,
+    this.flush = false,
   });
 
   final String label;
@@ -229,9 +231,17 @@ class TuiSheetOption extends StatelessWidget {
   /// Jeansh: at the row's end, such as a button that acts on it alone.
   final Widget? trailing;
 
-  /// Jeansh: the most lines [label] and [meta] each take, cut with "…"; all
-  /// they need where null.
+  /// Jeansh: the most lines [label] takes, cut with "…"; all it needs where
+  /// null.
   final int? maxLines;
+
+  /// Jeansh: a small line under [label], cut to one, so that a long one takes
+  /// nothing from [meta].
+  final String? sub;
+
+  /// Jeansh: the words stand at the sheet's own edge, in one line with its
+  /// headings, rather than [inset] and 8 further in.
+  final bool flush;
 
   @override
   Widget build(BuildContext context) {
@@ -249,14 +259,14 @@ class TuiSheetOption extends StatelessWidget {
         hoverColor: p.selection,
         child: Container(
           constraints: BoxConstraints(minHeight: minHeight),
-          margin: EdgeInsets.symmetric(horizontal: inset),
+          margin: EdgeInsets.symmetric(horizontal: flush ? 0 : inset),
           decoration: selected
               ? BoxDecoration(
                   color: TermulInputs.lit(p),
                   borderRadius: TermulCards.optionRadius,
                 )
               : null,
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          padding: EdgeInsets.symmetric(horizontal: flush ? 0 : 8, vertical: 8),
           child: Row(
             children: [
               if (leading != null) ...[
@@ -290,22 +300,21 @@ class TuiSheetOption extends StatelessWidget {
                         height: 1.3,
                       ),
                     ),
-                    if (meta != null) ...[
-                      const SizedBox(height: 2),
-                      Text(
-                        meta!,
-                        maxLines: maxLines,
-                        overflow: maxLines == null
-                            ? null
-                            : TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontFamily: TermulFonts.ui,
-                          fontSize: 11,
-                          color: p.dim,
-                          height: 1.3,
+                    for (final line in [sub, meta])
+                      if (line != null) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          line,
+                          maxLines: line == sub ? 1 : null,
+                          overflow: line == sub ? TextOverflow.ellipsis : null,
+                          style: TextStyle(
+                            fontFamily: TermulFonts.ui,
+                            fontSize: 11,
+                            color: p.dim,
+                            height: 1.3,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
                   ],
                 ),
               ),

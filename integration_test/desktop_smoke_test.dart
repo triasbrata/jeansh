@@ -18921,7 +18921,7 @@ touch '${done.path}'
           of: _textHas(name),
           matching: find.byType(TuiSheetOption),
         ),
-        matching: find.byTooltip('End session on the host'),
+        matching: find.byTooltip(RegExp('^End session on the host')),
       );
       final button = find.byWidgetPredicate(
         (w) => w is TuiButton && w.label.toLowerCase() == 'end session',

@@ -762,12 +762,18 @@ class _ConnectSheetState extends State<_ConnectSheet> {
 
   /// Ends the session [name] on the host, after asking, and lists what is
   /// left. The last one gone leaves nothing to resume, so the sheet says so.
-  Future<void> _end(String name) async {
+  Future<void> _end(TmuxSessionInfo asked) async {
+    final name = asked.name;
+    final running = asked.running;
     final ok = await showTuiConfirmDialog(
       context,
       title: 'End session',
-      message: 'End the tmux session $name?',
-      detail: 'Everything running in it stops.',
+      message: running == null
+          ? 'End the tmux session $name?'
+          : 'End $running, the tmux session $name?',
+      detail:
+          'Everything running in it stops.'
+          '${asked.inUse ? ' Another device is attached to it.' : ''}',
       confirmLabel: 'End session',
       cancelLabel: 'Keep it',
     );
@@ -922,8 +928,8 @@ class _ConnectSheetState extends State<_ConnectSheet> {
         ? const <TmuxSessionInfo>[]
         : TmuxSessionList.openable(found, widget.taken);
 
-    return TuiSheet(
-      flexibleChild: true,
+    Widget sheet(bool scrolls) => TuiSheet(
+      flexibleChild: !scrolls,
       title: added && error != null ? "Couldn't connect" : 'Connect',
       message: host.displayName,
       detail: isLocalHostId(host.id)
@@ -939,86 +945,85 @@ class _ConnectSheetState extends State<_ConnectSheet> {
               'Resume a tmux session',
               style: Theme.of(context).textTheme.titleMedium,
             ),
-          Flexible(
-            child: TuiDialogScroll(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (found != null)
-                    TmuxSessionList(
-                      sessions: found,
-                      taken: widget.taken,
-                      onPick: _choose,
-                      onEnd: _end,
-                    )
-                  else if (_waking)
-                    Padding(
-                      key: const ValueKey('waking'),
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const TuiSheetLoading(),
-                          const SizedBox(height: 12),
-                          Text(
-                            'Waking ${host.displayName}…'
-                            '${_wakeAttempt > 1 ? ' (try $_wakeAttempt)' : ''}',
-                            textAlign: TextAlign.center,
-                          ),
-                          const SizedBox(height: 12),
-                          TuiButton(
-                            label: 'Cancel',
-                            logName: 'Cancel wake',
-                            variant: TuiButtonVariant.secondary,
-                            onPressed: () {
-                              _wakeCancelled = true;
-                              setState(() => _waking = false);
-                            },
-                          ),
-                        ],
-                      ),
-                    )
-                  else if (error != null)
-                    ConnectionError(
-                      message: error,
-                      onWake: host.canWake && _onLan && isWakeableFailure(error)
-                          ? () => unawaited(_wakeAndRetry())
-                          : null,
-                      // A tab brought back after its tmux session went: trying again
-                      // finds the same, so it offers a new one.
-                      retryLabel: _session.tmuxGone
-                          ? 'Start a new session'
-                          : _session.tmuxNone
-                          ? 'New session'
-                          : null,
-                      onRetry: () {
-                        if (_session.tmuxGone || _session.tmuxNone) {
-                          _session.startNewTmux();
-                        }
-                        unawaited(_connect());
-                      },
-                      onClose: () => Navigator.of(context).pop(false),
-                      closeLabel: added && !_kept ? 'Cancel' : null,
-                      onEdit: added
-                          ? () => Navigator.of(context).pop(NewHostEnd.edit)
-                          : null,
-                      onSave: added && !_kept
-                          ? () => Navigator.of(context).pop(NewHostEnd.save)
-                          : null,
-                      note: added && !_kept ? _discards : null,
-                    )
-                  else if (url != null)
-                    // Closed with a yes: the connect carries on, and the link opens
-                    // beside the session's tab — see [connectInSheet].
-                    AuthCheckPrompt(
-                      url: url,
-                      onOpen: () => Navigator.of(context).pop(true),
-                    )
-                  else
-                    const TuiSheetLoading(),
-                ],
-              ),
+          _listArea(
+            scrolls,
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (found != null)
+                  TmuxSessionList(
+                    sessions: found,
+                    taken: widget.taken,
+                    onPick: _choose,
+                    onEnd: _end,
+                  )
+                else if (_waking)
+                  Padding(
+                    key: const ValueKey('waking'),
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const TuiSheetLoading(),
+                        const SizedBox(height: 12),
+                        Text(
+                          'Waking ${host.displayName}…'
+                          '${_wakeAttempt > 1 ? ' (try $_wakeAttempt)' : ''}',
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 12),
+                        TuiButton(
+                          label: 'Cancel',
+                          logName: 'Cancel wake',
+                          variant: TuiButtonVariant.secondary,
+                          onPressed: () {
+                            _wakeCancelled = true;
+                            setState(() => _waking = false);
+                          },
+                        ),
+                      ],
+                    ),
+                  )
+                else if (error != null)
+                  ConnectionError(
+                    message: error,
+                    onWake: host.canWake && _onLan && isWakeableFailure(error)
+                        ? () => unawaited(_wakeAndRetry())
+                        : null,
+                    // A tab brought back after its tmux session went: trying again
+                    // finds the same, so it offers a new one.
+                    retryLabel: _session.tmuxGone
+                        ? 'Start a new session'
+                        : _session.tmuxNone
+                        ? 'New session'
+                        : null,
+                    onRetry: () {
+                      if (_session.tmuxGone || _session.tmuxNone) {
+                        _session.startNewTmux();
+                      }
+                      unawaited(_connect());
+                    },
+                    onClose: () => Navigator.of(context).pop(false),
+                    closeLabel: added && !_kept ? 'Cancel' : null,
+                    onEdit: added
+                        ? () => Navigator.of(context).pop(NewHostEnd.edit)
+                        : null,
+                    onSave: added && !_kept
+                        ? () => Navigator.of(context).pop(NewHostEnd.save)
+                        : null,
+                    note: added && !_kept ? _discards : null,
+                  )
+                else if (url != null)
+                  // Closed with a yes: the connect carries on, and the link opens
+                  // beside the session's tab — see [connectInSheet].
+                  AuthCheckPrompt(
+                    url: url,
+                    onOpen: () => Navigator.of(context).pop(true),
+                  )
+                else
+                  const TuiSheetLoading(),
+              ],
             ),
           ),
           if (found != null) ...[
@@ -1051,7 +1056,25 @@ class _ConnectSheetState extends State<_ConnectSheet> {
         ],
       ),
     );
+    if (found == null) return sheet(false);
+    return LayoutBuilder(
+      builder: (context, box) {
+        final needed = _resumeRoom * MediaQuery.textScalerOf(context).scale(1);
+        return box.maxHeight < needed
+            ? TuiDialogScroll(child: sheet(true))
+            : sheet(false);
+      },
+    );
   }
+
+  /// The height the Resume list wants at the usual text size for its titles,
+  /// a row and its buttons to stay where they are.
+  static const _resumeRoom = 340.0;
+
+  /// The list: scrolling under a title and buttons that stay, or, where the
+  /// whole sheet [scrolls], as it is.
+  Widget _listArea(bool scrolls, Widget list) =>
+      scrolls ? list : Flexible(child: TuiDialogScroll(child: list));
 }
 
 const _discards = 'Cancel discards the host. Nothing is saved.';
@@ -1422,7 +1445,7 @@ class TmuxSessionList extends StatelessWidget {
 
   /// Offered on each session not open in a tab here: ends it on the host,
   /// the caller asking first.
-  final void Function(String name)? onEnd;
+  final void Function(TmuxSessionInfo session)? onEnd;
 
   /// The names this host already has a tab on, shown and not offered.
   final Set<String> taken;
@@ -1492,7 +1515,7 @@ class _TmuxRow extends StatelessWidget {
   });
 
   final TmuxSessionInfo session;
-  final void Function(String name)? onEnd;
+  final void Function(TmuxSessionInfo session)? onEnd;
 
   /// Open in a tab here already: see [openInSheet].
   final bool taken;
@@ -1520,8 +1543,8 @@ class _TmuxRow extends StatelessWidget {
       // What runs there and where; its name, which may tell nothing, small
       // under it.
       label: running ?? session.name,
+      sub: running == null ? null : session.name,
       meta: [
-        if (running != null) session.name,
         windows,
         'started ${_ago(session.created)}',
         // Only when something has happened since: a session nobody has
@@ -1537,14 +1560,17 @@ class _TmuxRow extends StatelessWidget {
           'attached elsewhere',
       ].join(' · '),
       maxLines: 3,
-      inset: 0,
+      flush: true,
       enabled: !taken && reachable,
       trailing: onEnd == null || taken || !reachable
           ? null
           : IconButton(
-              tooltip: 'End session on the host',
+              // Which one, or a screen reader hears the same for every row.
+              tooltip:
+                  'End session on the host: '
+                  '${[?running, session.name].join(', ')}',
               icon: const Icon(Icons.close, size: 18),
-              onPressed: () => onEnd!(session.name),
+              onPressed: () => onEnd!(session),
             ),
       onTap: () => onPick(session.name),
     );

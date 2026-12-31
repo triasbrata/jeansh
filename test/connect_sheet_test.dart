@@ -804,10 +804,13 @@ void main() {
       pickTmux: true,
     );
     await tester.pumpAndSettle();
-    expect(find.byTooltip('End session on the host'), findsNWidgets(2));
+    expect(
+      find.byTooltip(RegExp('^End session on the host')),
+      findsNWidgets(2),
+    );
 
     // Kept: nothing is sent.
-    await tester.tap(find.byTooltip('End session on the host').last);
+    await tester.tap(find.byTooltip(RegExp('^End session on the host')).last);
     await tester.pumpAndSettle();
     expect(find.textContaining('End the tmux session'), findsOneWidget);
     await tester.tap(find.bySemanticsLabel('Keep it'));
@@ -817,7 +820,7 @@ void main() {
 
     // Ended: that name alone, quoted as one argument, and the list is read
     // again.
-    final ending = find.byTooltip('End session on the host');
+    final ending = find.byTooltip(RegExp('^End session on the host'));
     final workRow = find.ancestor(
       of: find.text('work'),
       matching: find.byType(TuiSheetOption),
@@ -841,7 +844,7 @@ void main() {
     expect(find.text('sshbox-abc'), findsOneWidget);
 
     // The last one ended leaves nothing to resume: the sheet closes.
-    await tester.tap(find.byTooltip('End session on the host'));
+    await tester.tap(find.byTooltip(RegExp('^End session on the host')));
     await tester.pumpAndSettle();
     await tester.tap(
       find.descendant(
@@ -938,7 +941,8 @@ void main() {
       final opening = await resume(tester, host);
       expect(find.text('claude · ~/dev/app'), findsOneWidget);
       expect(find.text('vim · /srv/two words'), findsOneWidget);
-      expect(find.textContaining('work é · 1 window'), findsOneWidget);
+      // The name, small under what runs there.
+      expect(find.text('work é'), findsOneWidget);
       expect(find.textContaining('attached elsewhere'), findsOneWidget);
       expect(findTuiButton('Open all (3)'), findsOneWidget);
 
@@ -990,6 +994,9 @@ void main() {
       addTearDown(restarted.dispose);
       await restarted.restoreTabs(hosts: [tmuxBox], databases: []);
       expect(restarted.sessions.map((s) => s.tmuxName), ['one', 'two']);
+      // The one never shown is still called by what runs in it.
+      expect(restarted.sessions.last.title, 'zsh · /home/me');
+      expect(restarted.sessions.last.openedByResume, isFalse);
     });
 
     testWidgets('one that ended meanwhile gets no tab and is named, and the '
@@ -1023,6 +1030,122 @@ void main() {
       await tester.pump(const Duration(seconds: 10));
     });
 
+    testWidgets("the app's own relays and Agent terminals are neither listed "
+        'nor opened', (tester) async {
+      final host = _TmuxHost([
+        row('jeansh-relay-w-t', wrote: 4),
+        row('ade_w_p_1', wrote: 3),
+        row('one', wrote: 2),
+        row('two', wrote: 1),
+      ]);
+      final opening = await resume(tester, host);
+      expect(find.textContaining('jeansh-relay-'), findsNothing);
+      expect(find.textContaining('ade_'), findsNothing);
+      await tester.tap(findTuiButton('Open all (2)'));
+      await tester.pumpAndSettle();
+      await opening;
+      expect(manager.sessions.map((s) => s.tmuxName), ['one', 'two']);
+    });
+
+    testWidgets('a host with only those has no session to resume', (
+      tester,
+    ) async {
+      final opening = await resume(
+        tester,
+        _TmuxHost([row('jeansh-relay-w-t'), row('ade_w_p_1')]),
+      );
+      expect(find.text('Resume a tmux session'), findsNothing);
+      expect(
+        find.textContaining('No tmux sessions are running on box.'),
+        findsOneWidget,
+      );
+      expect(findTuiButton('New session'), findsOneWidget);
+      await tester.tap(find.bySemanticsLabel(RegExp('^(Close|Cancel)\$')));
+      await tester.pumpAndSettle();
+      expect(await opening, isNull);
+    });
+
+    testWidgets('the End question names what runs and where, and who else is '
+        'on it, and each ✕ says which', (tester) async {
+      final host = _TmuxHost([
+        row('one', attached: 1, program: 'claude', folder: '/home/me/app'),
+        row('two'),
+      ]);
+      final opening = await resume(tester, host);
+      final one = find.byTooltip(
+        'End session on the host: claude · /home/me/app, one',
+      );
+      expect(one, findsOneWidget);
+      expect(
+        find.byTooltip('End session on the host: zsh · /home/me, two'),
+        findsOneWidget,
+      );
+      await tester.tap(one);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('End claude · /home/me/app, the tmux session one?'),
+        findsOneWidget,
+      );
+      expect(
+        find.text(
+          'Everything running in it stops. Another device is attached to it.',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.bySemanticsLabel('Keep it'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('Cancel'));
+      await tester.pumpAndSettle();
+      expect(await opening, isNull);
+    });
+
+    testWidgets('rows stand in line with their heading, and a long name is '
+        'cut without the facts after it', (tester) async {
+      tester.view.physicalSize = const Size(375, 740);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final long = 'a-very-long-session-name-' * 9;
+      final opening = await resume(tester, _TmuxHost([row(long, attached: 1)]));
+      expect(
+        tester.getTopLeft(find.text('zsh · /home/me')).dx,
+        tester.getTopLeft(find.text('Resume a tmux session')).dx,
+      );
+      final name = tester.widget<Text>(find.text(long));
+      expect((name.maxLines, name.overflow), (1, TextOverflow.ellipsis));
+      final facts = tester.widget<Text>(
+        find.textContaining('attached elsewhere'),
+      );
+      expect(facts.data, isNot(contains('a-very-long')));
+      expect(facts.maxLines, isNull);
+      await tester.tap(find.bySemanticsLabel('Cancel'));
+      await tester.pumpAndSettle();
+      expect(await opening, isNull);
+    });
+
+    for (final window in const [Size(740, 360), Size(320, 480)]) {
+      testWidgets('at text size 2 in a ${window.width.toInt()} by '
+          '${window.height.toInt()} window, Open all can still be reached', (
+        tester,
+      ) async {
+        tester.view.physicalSize = window;
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        final host = _TmuxHost([row('one', wrote: 2), row('two', wrote: 1)]);
+        final opening = await resume(tester, host);
+        final button = findTuiButton('Open all (2)');
+        await tester.ensureVisible(button);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(button.hitTestable(), findsOneWidget);
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        await opening;
+        expect(manager.sessions, hasLength(2));
+      });
+    }
+
     testWidgets('one session to open offers no Open all', (tester) async {
       final host = _TmuxHost([row('only')]);
       final opening = await resume(tester, host);
@@ -1042,10 +1165,10 @@ void main() {
       final title = find.text('Resume a tmux session');
       final button = findTuiButton('Open all (30)');
       final at = (tester.getTopLeft(title), tester.getTopLeft(button));
-      expect(find.textContaining('s29 · ').hitTestable(), findsNothing);
-      await tester.ensureVisible(find.textContaining('s29 · '));
+      expect(find.text('s29').hitTestable(), findsNothing);
+      await tester.ensureVisible(find.text('s29'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('s29 · ').hitTestable(), findsOneWidget);
+      expect(find.text('s29').hitTestable(), findsOneWidget);
       expect((tester.getTopLeft(title), tester.getTopLeft(button)), at);
       expect(button.hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);

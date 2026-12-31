@@ -387,7 +387,25 @@ class LiveSession extends ChangeNotifier {
   /// What a tab opened by "Open all" is called until it attaches, which it
   /// does the first time it shows; null for any other tab.
   final String? _waitingAs;
-  bool get openedByResume => _waitingAs != null;
+  bool get openedByResume => _waitingAs != null && !_restored;
+
+  /// Whether this tab joined its session by Resume: see [_joined].
+  bool get joinedTmux => _joined;
+
+  final _keptForOthers = Completer<void>();
+
+  /// Completes where closing the tab left its session running because another
+  /// device is attached to it, which is only known once tmux has been asked.
+  /// Never completes otherwise.
+  Future<void> get keptForOthers => _keptForOthers.future;
+
+  /// Whether closing this tab ends what runs in it: not where its tmux
+  /// session stays on the host.
+  Future<bool> endsShellOnClose() async {
+    final tmux = _tmux;
+    if (tmux == null) return true;
+    return _killsTmux && !(_joined && await tmux.othersAttached());
+  }
 
   /// Whether the next connect asks which of the host's tmux sessions to
   /// join, rather than knowing: Attach, from a tab or from a host's card. The
@@ -439,12 +457,15 @@ class LiveSession extends ChangeNotifier {
   /// user's own, not the Agent mode window's terminals (`ade_`) or its relays
   /// (`jeansh-relay-`), which a Resume list could not use.
   @visibleForTesting
-  static int countableTmux(Iterable<TmuxSessionInfo> all) => all
-      .where(
-        (s) =>
-            !s.name.startsWith('ade_') && !s.name.startsWith('jeansh-relay-'),
-      )
-      .length;
+  static int countableTmux(Iterable<TmuxSessionInfo> all) =>
+      resumableTmux(all).length;
+
+  /// Those of [all] that Resume lists: typing into a relay would reach the
+  /// agent behind it.
+  static List<TmuxSessionInfo> resumableTmux(Iterable<TmuxSessionInfo> all) => [
+    for (final s in all)
+      if (!s.name.startsWith('ade_') && !s.name.startsWith('jeansh-relay-')) s,
+  ];
 
   /// How many tmux sessions a host may have before [onManyTmuxSessions] is
   /// told; 0 is never. Pointed at Settings by the app.
@@ -502,7 +523,7 @@ class LiveSession extends ChangeNotifier {
       final lines = await (session as CommandCapable)
           .run(TmuxSession.list)
           .toList();
-      return TmuxSession.parseList(lines);
+      return resumableTmux(TmuxSession.parseList(lines));
     } catch (_) {
       return null;
     }
@@ -1607,17 +1628,20 @@ class LiveSession extends ChangeNotifier {
       if (current()) _error = '$error';
       return null;
     }
-    final found = TmuxSession.parseList(lines);
+    final all = TmuxSession.parseList(lines);
+    final found = resumableTmux(all);
     if (!current()) return null;
     if (found.isEmpty || ask == null) {
       // Nothing printed at all is a host with tmux and no sessions; any text
       // is the host saying something else is wrong, which a new session
       // would meet too.
-      _tmuxNone = !lines.any(TmuxSession.listSaid);
-      _error = lines.lastWhere(
-        TmuxSession.listSaid,
-        orElse: () => 'No tmux sessions are running on ${host.displayName}.',
-      );
+      // Rows of the app's own alone are no sessions to resume.
+      final onlyInternal = found.isEmpty && all.isNotEmpty;
+      _tmuxNone = onlyInternal || !lines.any(TmuxSession.listSaid);
+      final none = 'No tmux sessions are running on ${host.displayName}.';
+      _error = onlyInternal
+          ? none
+          : lines.lastWhere(TmuxSession.listSaid, orElse: () => none);
       return null;
     }
     try {
@@ -2264,7 +2288,11 @@ printf "sshbox\t%s\t%s\t%s\t%s\t%s\t1\n" "${p#/proc/}" "$t" "$(cat "$f/comm" 2>/
     _folderPoll = null;
     final tmux = _tmux;
     _tmux = null;
-    if (kill) await tmux?.kill(onlyAlone: _joined);
+    if (kill && tmux != null) {
+      final others = _joined && await tmux.othersAttached();
+      await tmux.kill(onlyAlone: _joined);
+      if (others && !_keptForOthers.isCompleted) _keptForOthers.complete();
+    }
     tmux?.dispose();
     final session = _session;
     _session = null;
@@ -3722,6 +3750,8 @@ class SessionManager extends ChangeNotifier {
             if (session._ranPlain && !session._hadTmux) 'plain': true,
             if (session.tmuxForced) 'tmuxForced': true,
             if (session._joined) 'joined': true,
+            // What an "Open all" tab is called until it attaches.
+            if (session._tmux == null) 'waiting': ?session._waitingAs,
             'folder': ?session._folder,
             // Whether the chat tab was on the strip, never what was said in
             // it: the conversation lives in the Claude the host ran, and that
@@ -3818,6 +3848,10 @@ class SessionManager extends ChangeNotifier {
               : null,
           restored: true,
           filesOnly: tab['filesOnly'] == true,
+          waitingAs: switch (tab['waiting']) {
+            final String name => name,
+            _ => null,
+          },
         );
         session.tmuxForced = forced;
         session._joined = tab['joined'] == true;
