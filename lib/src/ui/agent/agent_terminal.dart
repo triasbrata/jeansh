@@ -18,6 +18,7 @@ import '../../agent/agent_program.dart' show windowsShellCommand;
 import '../../agent/agent_terminals.dart';
 import '../../agent/terminal_names.dart';
 import '../../agent/workspace.dart';
+import '../../screen_poll.dart';
 import '../../session/clipboard_terminal.dart';
 import '../../session/tmux.dart' show TmuxSession;
 import '../../session/tmux_stuck.dart';
@@ -756,7 +757,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
           open: widget.openCommand,
         );
   final Set<int> _visited = {};
-  Timer? _poll;
+  ScreenPoll? _poll;
   bool _ensured = false;
 
   _Kind _kind = _Kind.terminal;
@@ -952,7 +953,7 @@ class _AgentTerminalDockState extends State<AgentTerminalDock> {
     GestureBinding.instance.pointerRouter.addGlobalRoute(_pressed);
     unawaited(_terminals.refresh().then((_) => _maybeEnsure()));
     if (!widget.windows) {
-      _poll = Timer.periodic(widget.pollEvery, (_) {
+      _poll = ScreenPoll(widget.pollEvery, () {
         unawaited(_terminals.refresh());
       });
     }

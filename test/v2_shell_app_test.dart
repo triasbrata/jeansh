@@ -30,6 +30,7 @@ import 'package:sshbox/src/session/local_transport.dart';
 import 'package:sshbox/src/session/secret_ask.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
+import 'package:sshbox/src/ui/agent/agent_defaults.dart';
 import 'package:sshbox/src/agent/command_check.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
@@ -37,6 +38,7 @@ import 'package:sshbox/src/ui/chat_page.dart';
 import 'package:sshbox/src/ui/agent/agent_import.dart';
 import 'package:sshbox/src/ui/agent/agent_launcher.dart';
 import 'package:sshbox/src/ui/agent/agent_palette.dart';
+import 'package:sshbox/src/agent/agent_terminals.dart';
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
 import 'package:sshbox/src/ui/agent/close_agent.dart';
 import 'package:sshbox/src/ui/agent/agent_tab_view.dart';
@@ -61,6 +63,7 @@ import 'package:sshbox/src/ui/v2/files_body.dart';
 import 'package:sshbox/src/ui/v2/files_mode.dart';
 import 'package:sshbox/src/ui/v2/git_mode.dart';
 import 'package:sshbox/src/ui/v2/home_mode.dart';
+import 'package:sshbox/src/ui/v2/followed_shell.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
 import 'package:sshbox/src/ui/v2/machine_picker.dart';
 import 'package:sshbox/src/ui/v2/palette.dart';
@@ -75,6 +78,7 @@ import 'fake_drop.dart';
 import 'fake_file_browser.dart';
 import 'fake_web_view.dart';
 import 'support/panel_tab.dart';
+import 'support/tmux_pane_host.dart';
 
 /// A shell that is up at once and keeps every byte the terminal sends it.
 class _Shell implements SessionTransport, TerminalSession {
@@ -298,6 +302,31 @@ class _ChatShell extends _FilesShell implements ChannelCapable {
     }
     return (output: output, write: (Uint8List _) {}, close: () {});
   }
+}
+
+/// [_TmuxAgentShell] that keeps every command the host was asked.
+class _CountingShell extends _TmuxAgentShell {
+  final ran = <String>[];
+
+  @override
+  Future<CommandChannel> open(String command) {
+    ran.add(command);
+    return super.open(command);
+  }
+}
+
+/// The frames the app draws in a minute in which the test does nothing.
+Future<int> _framesInAMinute(WidgetTester tester) async {
+  var frames = 0;
+  var counting = true;
+  tester.binding.addPersistentFrameCallback((_) {
+    if (counting) frames++;
+  });
+  for (var i = 0; i < 600; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+  counting = false;
+  return frames;
 }
 
 /// [_AgentShell] with files to read, so the card has its panel.
@@ -545,6 +574,7 @@ Future<void> _start(
   WidgetTester tester,
   _Shell shell, {
   AgentEnsure? ensure,
+  SessionTransport Function()? make,
 }) async {
   tester.view.physicalSize = const Size(1200, 800);
   tester.view.devicePixelRatio = 1;
@@ -568,7 +598,7 @@ Future<void> _start(
       agentEnsure: ensure,
       transport: (_, banner) {
         if (shell is _Noting) shell.banner = banner;
-        return shell;
+        return make?.call() ?? shell;
       },
     ),
   );
@@ -5454,6 +5484,148 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
     }, variant: const TargetPlatformVariant({TargetPlatform.macOS}));
   }
+
+  group('at rest', () {
+    final mac = TargetPlatformVariant.only(TargetPlatform.macOS);
+
+    /// The app with [count] tmux shells of [theirs] open, one of them showing.
+    Future<List<TmuxPaneHost>> shells(WidgetTester tester, int count) async {
+      final hosts = <TmuxPaneHost>[];
+      SharedPreferences.setMockInitialValues({
+        ..._prefs(active: work),
+        'sshbox.hosts.v1': jsonEncode([
+          theirs.copyWith(useTmux: true).toJson(),
+        ]),
+      });
+      await _start(
+        tester,
+        _Shell(),
+        make: () {
+          hosts.add(TmuxPaneHost());
+          return hosts.last;
+        },
+      );
+      final strip = tester.widget<TabsShell>(find.byType(TabsShell));
+      for (var i = 0; i < count; i++) {
+        unawaited(strip.onOpenHost(theirs.id));
+        await _settle(tester);
+      }
+      expect(_sessions(tester).sessions, hasLength(count));
+      await _onMachine(tester);
+      return hosts;
+    }
+
+    for (final count in [1, 15]) {
+      testWidgets('$count shell tabs draw no frame; a new program and folder '
+          'and a lost connection show', (tester) async {
+        final hosts = await shells(tester, count);
+        int asked() => hosts.fold(0, (n, h) => n + h.commands.length);
+        final before = asked();
+        final frames = await _framesInAMinute(tester);
+        debugPrint(
+          'at rest, $count shells: $frames frames, '
+          '${asked() - before} commands',
+        );
+        expect(frames, 0);
+        // The host was still asked.
+        expect(asked(), greaterThan(before));
+
+        for (final host in hosts) {
+          host.folder = '/srv/moved';
+          host.program = 'htop';
+        }
+        await tester.pump(ShellFolder.every);
+        await _settle(tester);
+        expect(find.textContaining('/srv/moved'), findsWidgets);
+        expect(find.textContaining('htop'), findsWidgets);
+
+        expect(find.byTooltip('Reconnect'), findsNothing);
+        for (final host in hosts) {
+          host.status.value = SessionStatus.failed;
+        }
+        await _settle(tester);
+        expect(find.byTooltip('Reconnect'), findsWidgets);
+      }, variant: mac);
+    }
+
+    Future<_CountingShell> agent(WidgetTester tester) async {
+      final shell = _CountingShell();
+      await _startAgents(tester, as: shell);
+      await _openRow(tester, 'one');
+      await tester.pump(const Duration(seconds: 6));
+      await _settle(tester);
+      return shell;
+    }
+
+    HomeStore store(WidgetTester tester) =>
+        tester.widget<V2Shell>(find.byType(V2Shell)).home;
+
+    testWidgets('an idle agent tab draws no frame; an agent that starts to '
+        'wait and a new terminal show', (tester) async {
+      final shell = await agent(tester);
+      shell.ran.clear();
+      final frames = await _framesInAMinute(tester);
+      debugPrint(
+        'at rest, an agent tab: $frames frames, '
+        '${shell.ran.length} commands',
+      );
+      expect(frames, 0);
+      expect(shell.ran, isNotEmpty);
+
+      final home = store(tester);
+      final one = home.projects.single.tabs.first;
+      shell.host.states['shop/one'] = 'running';
+      shell.host.holds['shop/one'] = {'asking': 1, 'turn': true};
+      await tester.pump(const Duration(seconds: 5));
+      await _settle(tester);
+      expect(home.statusOf(one), HomeAgentStatus.needsYou);
+
+      shell.tmux.add('ade_shop_api_7');
+      await tester.pump(const Duration(seconds: 5));
+      await _settle(tester);
+      expect(find.textContaining('Terminal 7'), findsWidgets);
+    }, variant: mac);
+
+    testWidgets('a hidden window asks for the screen alone no more, and once '
+        'when it is back', (tester) async {
+      final shell = await agent(tester);
+      // The panel's and the sidebar's lists of terminals.
+      int lists() => shell.ran.where((c) => c == terminalListCommand()).length;
+      void life(AppLifecycleState state) =>
+          tester.binding.handleAppLifecycleStateChanged(state);
+      addTearDown(() => life(AppLifecycleState.resumed));
+
+      // Only out of focus, it is still looked at.
+      life(AppLifecycleState.inactive);
+      shell.ran.clear();
+      await tester.pump(const Duration(seconds: 6));
+      expect(lists(), greaterThan(0));
+
+      life(AppLifecycleState.hidden);
+      shell.ran.clear();
+      await tester.pump(const Duration(minutes: 1));
+      debugPrint('hidden, an agent tab: ${shell.ran.length} commands');
+      expect(lists(), 0);
+      // The agents are still read: a wait is told of by a notification.
+      expect(shell.ran, isNotEmpty);
+
+      // With nobody to tell, nothing is asked at all.
+      agentDefaults.notify.value = false;
+      addTearDown(() => agentDefaults.notify.value = true);
+      shell.ran.clear();
+      await tester.pump(const Duration(minutes: 1));
+      debugPrint('hidden, notices off: ${shell.ran.length} commands');
+      // But for the channel names are pushed over, which this fake hangs up
+      // on: it is opened again, and is no poll.
+      expect(shell.ran.where((c) => !c.contains('jeansh-names')), isEmpty);
+
+      shell.ran.clear();
+      life(AppLifecycleState.inactive);
+      await tester.pump();
+      // At once, not at the next tick.
+      expect(lists(), greaterThan(0));
+    }, variant: mac);
+  });
 }
 
 /// A machine whose password is saved nowhere.

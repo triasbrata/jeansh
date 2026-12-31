@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
@@ -97,8 +98,41 @@ class AgentWorkspaces extends ChangeNotifier {
     super.dispose();
   }
 
+  /// What the listeners were last told of, so that a reading that says the
+  /// same again tells nobody and draws nothing.
+  String? _told;
+  Map<String, String> _toldStates = const {};
+  Map<String, AgentInfo> _toldInfos = const {};
+
+  static String _docs(List<Workspace> workspaces, WorkspacePrefs prefs) =>
+      jsonEncode([for (final w in workspaces) w.toJson(), prefs.toJson()]);
+
+  String _shown() => jsonEncode([
+    _loaded,
+    error,
+    notice,
+    _selected,
+    _selectedProject,
+    _selectedTab,
+    _docs(_workspaces, _prefs),
+  ]);
+
   void _changed() {
-    if (!_disposed) notifyListeners();
+    if (_disposed) return;
+    _told = _shown();
+    _toldStates = _states;
+    _toldInfos = _infos;
+    notifyListeners();
+  }
+
+  /// [_changed], unless this is what the listeners have already.
+  void _changedIfNew() {
+    if (_told == _shown() &&
+        mapEquals(_toldStates, _states) &&
+        mapEquals(_toldInfos, _infos)) {
+      return;
+    }
+    _changed();
   }
 
   void _fixTab() {
@@ -138,8 +172,11 @@ class AgentWorkspaces extends ChangeNotifier {
     int? reading;
     try {
       final read = await cli.workspaces();
-      _workspaces = read.workspaces;
-      _prefs = read.prefs;
+      // The same again keeps what the views hold, which are not told of it.
+      if (_docs(read.workspaces, read.prefs) != _docs(_workspaces, _prefs)) {
+        _workspaces = read.workspaces;
+        _prefs = read.prefs;
+      }
       error = null;
       reading = await _readStates();
     } on AgentCliException catch (e) {
@@ -149,7 +186,7 @@ class AgentWorkspaces extends ChangeNotifier {
     }
     _loaded = true;
     _fixSelection();
-    _changed();
+    _changedIfNew();
     // After the selection is settled: what is on show decides what is said.
     if (reading != null) onStates?.call(reading);
   }
@@ -182,11 +219,13 @@ class AgentWorkspaces extends ChangeNotifier {
     }
   }
 
-  Future<void> refreshStates() async {
+  /// False where the host could not be asked.
+  Future<bool> refreshStates() async {
     final reading = await _readStates();
-    if (reading == null) return;
-    _changed();
+    if (reading == null) return false;
+    _changedIfNew();
     onStates?.call(reading);
+    return true;
   }
 
   /// Reads the agents' states; the reading's number, or null when it failed.

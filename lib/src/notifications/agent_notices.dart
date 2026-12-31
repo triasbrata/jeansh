@@ -38,6 +38,10 @@ class AgentNotices {
   /// of it replaces the first.
   static int _id(String key) => key.hashCode & 0x7fffffff;
 
+  /// Whether a wait would be told of: while it would, the agents are read
+  /// behind a hidden window too.
+  bool get listening => gateway != null && agentDefaults.notify.value;
+
   bool get _inFront {
     final state = WidgetsBinding.instance.lifecycleState;
     return state == null || state == AppLifecycleState.resumed;

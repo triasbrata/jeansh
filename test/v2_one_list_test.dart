@@ -22,6 +22,7 @@ import 'package:sshbox/src/ui/db_editor_page.dart';
 import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/termul/termul_theme.dart';
+import 'package:sshbox/src/ui/termul/tui_fill.dart';
 import 'package:sshbox/src/ui/termul/tui_look.dart';
 import 'package:sshbox/src/ui/termul/tui_look_panel.dart';
 import 'package:sshbox/src/ui/termul/tui_on_colour.dart';
@@ -967,6 +968,22 @@ void main() {
       expect((panel.texture, panel.oneColour), (false, true));
       expect(find.byType(TuiGrainDial), findsNothing);
       expect(find.text('PREVIEW IN THE SIDEBAR'), findsOneWidget);
+      // The preview shows the piece of the window's look under the row.
+      expect(
+        tester
+            .widgetList<DecoratedBox>(
+              find.descendant(
+                of: find.byType(TuiSidebarPreview),
+                matching: find.byType(DecoratedBox),
+              ),
+            )
+            .map((box) => box.decoration)
+            .whereType<TuiFillDecoration>()
+            .single
+            .gradientBox,
+        (const Offset(6, 6) - tester.getTopLeft(_row('api'))) &
+            tester.view.physicalSize,
+      );
 
       final picked = await pick(tester, 3);
       expect(picked, isNot(given[0]));

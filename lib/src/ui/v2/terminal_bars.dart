@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:xterm2/xterm.dart';
 
+import '../../screen_poll.dart';
 import '../../session/session_manager.dart';
 import '../settings_page.dart' show terminalFonts;
 import '../termul/termul_theme.dart';
@@ -42,7 +43,7 @@ class _ShellNowState extends State<ShellNow> {
 
   /// The last read asked for: an earlier one answering late is dropped.
   int _asked = 0;
-  Timer? _poll;
+  ScreenPoll? _poll;
 
   @override
   void initState() {
@@ -87,12 +88,8 @@ class _ShellNowState extends State<ShellNow> {
     _now = (program: null, folder: null);
     if (!widget.active || !_connected) return;
     unawaited(_read());
-    _poll = Timer.periodic(ShellFolder.every, (_) {
-      final state = WidgetsBinding.instance.lifecycleState;
-      final away =
-          state == AppLifecycleState.hidden ||
-          state == AppLifecycleState.paused;
-      if (!away && widget.session.folderReadsFree) unawaited(_read());
+    _poll = ScreenPoll(ShellFolder.every, () {
+      if (widget.session.folderReadsFree) unawaited(_read());
     });
   }
 
@@ -116,14 +113,14 @@ class _ShellNowState extends State<ShellNow> {
     if (!mounted || asked != _asked) return;
     // A login shell's name starts with a dash.
     final name = program?.split('/').last.replaceFirst(RegExp('^-'), '');
-    setState(
-      () => _now = (
-        program: name == null || name.isEmpty ? null : name,
-        folder: cwd == null || cwd.isEmpty
-            ? null
-            : folderFromHome(cwd, shell.host),
-      ),
+    final ShellNowRead next = (
+      program: name == null || name.isEmpty ? null : name,
+      folder: cwd == null || cwd.isEmpty
+          ? null
+          : folderFromHome(cwd, shell.host),
     );
+    // The same answer again draws nothing.
+    if (next != _now) setState(() => _now = next);
   }
 
   @override

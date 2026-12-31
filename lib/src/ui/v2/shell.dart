@@ -1430,7 +1430,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                     child: ColoredBox(color: TermulCards.scrim(p)),
                   ),
                 ),
-              if (_over) _floating(),
+              if (_over) _floating(box.biggest),
             ],
           ),
         );
@@ -1472,6 +1472,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     bool beside = true,
     Key? paintKey,
     TuiFloat? float,
+    Rect? window,
   }) => ListenableBuilder(
     listenable: Listenable.merge([reduceTransparency, profileStore.live]),
     child: child,
@@ -1480,6 +1481,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
       look: beside ? _paint(context) : null,
       solid: reduceTransparency.value,
       float: float,
+      window: window,
       child: child!,
     ),
   );
@@ -1501,8 +1503,9 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   );
 
   /// The hidden sidebar over the page: a card inside the frame under a
-  /// pointer, a drawer from the edge on a tablet.
-  Widget _floating() {
+  /// pointer, a drawer from the edge on a tablet. It shows the piece of the
+  /// [window]'s look that lies under it, as the sidebar beside the page does.
+  Widget _floating(Size window) {
     final inset = _tablet ? 0.0 : _frame;
     return Positioned(
       left: inset,
@@ -1513,6 +1516,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         child: _onLook(
           SafeArea(right: false, child: _inked()),
           float: _tablet ? TuiFloat.drawer : TuiFloat.card,
+          window: Offset(-inset, -inset) & window,
         ),
       ),
     );

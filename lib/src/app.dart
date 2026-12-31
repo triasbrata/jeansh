@@ -17,6 +17,7 @@ import 'agent/agent_search.dart' show AgentRecent;
 import 'agent/workspace.dart' show AgentTab;
 import 'perf/perf.dart';
 import 'perf/perf_monitor.dart';
+import 'profiling/profiling.dart';
 import 'data/draft_store.dart';
 import 'data/host_repository.dart';
 import 'data/profile_delete.dart';
@@ -432,6 +433,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       FocusManager.instance.addEarlyKeyEventHandler(_onPerfKey);
       unawaited(perfOverlay.load());
       unawaited((_perf = PerfMonitor(app: _perfApp)).start());
+      _profiling = startProfiling(_perf!, taken: _saidProfile);
     }
     if (defaultTargetPlatform != TargetPlatform.iOS) {
       FocusManager.instance.addEarlyKeyEventHandler(_zoomKeys.handle);
@@ -539,19 +541,37 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     covered: _navigator.currentState?.canPop() ?? false,
   );
 
-  bool _perfKeyTaken = false;
+  /// Takes profiles to a Pyroscope on this machine; null in a build with
+  /// nowhere to push them (#1307).
+  Profiling? _profiling;
 
-  /// ⌘⌥P on a Mac, Ctrl+Alt+P elsewhere, shows and hides the overlay. By the
+  /// Says how "Save the last minute" went. One taken by itself says nothing:
+  /// the log has its line.
+  void _saidProfile(Take take, Asked asked) {
+    final context = _navigator.currentContext;
+    if (asked != Asked.hand || context == null) return;
+    final error = take.error;
+    showToast(
+      context,
+      error == null ? 'Saved the last minute' : 'Not saved: $error',
+      type: error == null ? TuiToastType.success : TuiToastType.error,
+    );
+  }
+
+  final _perfKeysTaken = <PhysicalKeyboardKey>{};
+
+  /// ⌘⌥P on a Mac, Ctrl+Alt+P elsewhere, shows and hides the overlay; with S
+  /// it saves the last minute, where there is somewhere to save it. By the
   /// key's place: Option makes another character of it.
   KeyEventResult _onPerfKey(KeyEvent event) {
     if (appLock.locked) return KeyEventResult.ignored;
-    if (event.physicalKey != PhysicalKeyboardKey.keyP) {
-      return KeyEventResult.ignored;
-    }
+    final key = event.physicalKey;
+    final save = key == PhysicalKeyboardKey.keyS && _profiling != null;
+    if (key != PhysicalKeyboardKey.keyP && !save) return KeyEventResult.ignored;
     if (event is KeyUpEvent) {
-      if (!_perfKeyTaken) return KeyEventResult.ignored;
-      _perfKeyTaken = false;
-      return KeyEventResult.handled;
+      return _perfKeysTaken.remove(key)
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
     }
     final keys = HardwareKeyboard.instance;
     final mac = defaultTargetPlatform == TargetPlatform.macOS;
@@ -561,9 +581,13 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
         keys.isShiftPressed) {
       return KeyEventResult.ignored;
     }
-    _perfKeyTaken = true;
+    _perfKeysTaken.add(key);
     if (event is KeyDownEvent) {
-      unawaited(perfOverlay.choose(!perfOverlay.value));
+      unawaited(
+        save
+            ? _profiling!.saveLastMinute()
+            : perfOverlay.choose(!perfOverlay.value),
+      );
     }
     return KeyEventResult.handled;
   }
@@ -2367,6 +2391,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     FocusManager.instance.removeEarlyKeyEventHandler(_onQuitKey);
     if (perfBuild) {
       FocusManager.instance.removeEarlyKeyEventHandler(_onPerfKey);
+      _profiling?.dispose();
       _perf?.dispose();
     }
     mayRestart = null;
@@ -2426,7 +2451,11 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   Widget _withPerf(Widget child) {
     final perf = _perf;
     return perfBuild && perf != null
-        ? PerfLayer(monitor: perf, child: child)
+        ? PerfLayer(
+            monitor: perf,
+            onSave: _profiling?.saveLastMinute,
+            child: child,
+          )
         : child;
   }
 
