@@ -18,7 +18,7 @@ const Protocol = 1
 // first: `history` (its verbs), `tail` (attach --tail) and `bring` (`import
 // adopt` safe to take a running session over with, and what `import list`
 // says for it) and `limit` (going on by itself after a usage limit).
-var features = []string{"history", "tail", "bring", "limit"}
+var features = []string{"history", "tail", "bring", "limit", "backends"}
 
 // Version is stamped by tools/build_agent.sh with the release's X.Y.Z
 // (-ldflags -X main.Version=…), so an app of that release finds the same
@@ -129,7 +129,7 @@ func run(args []string) int {
 func usage() int {
 	fmt.Fprintln(os.Stderr, `usage: jeansh-agent <command>
   version
-  start  --ws W --tab T --cwd DIR [--name N] [--model M] [--permission-mode M] [--resume ID] [--idle DUR] [-- claude args]
+  start  --ws W --tab T --cwd DIR [--name N] [--model M] [--permission-mode M] [--backend B] [--resume ID] [--idle DUR] [-- claude args]
   attach --ws W --tab T [--from SEQ] [--label L] [--tail BYTES]
   list   [--ws W]
   stop   --ws W --tab T
