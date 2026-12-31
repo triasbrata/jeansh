@@ -19,6 +19,7 @@ import '../../files/file_browser.dart';
 import '../../models/host_profile.dart';
 import '../../models/project_colour.dart';
 import '../../notifications/agent_notices.dart';
+import '../../poll_round.dart';
 import '../../screen_poll.dart';
 import '../../session/local_transport.dart' show isLocalHostId, localHostId;
 import '../../session/secret_ask.dart';
@@ -115,8 +116,11 @@ HomeConnect homeConnect(
 
 /// [homeConnect] for a connect nobody asked for: a password or a key that is
 /// not saved is not asked for, and comes back as what it needs.
-typedef HomeConnectQuiet = Future<({HomeLink? link, SecretKind? needs})>
-    Function(BuildContext context, HostProfile host);
+typedef HomeConnectQuiet =
+    Future<({HomeLink? link, SecretKind? needs})> Function(
+      BuildContext context,
+      HostProfile host,
+    );
 
 HomeConnectQuiet homeConnectQuiet(
   SessionManager Function() sessions,
@@ -1242,6 +1246,7 @@ class HomeStore extends ChangeNotifier {
         pollEvery,
         () => unawaited(refresh()),
         whileHidden: () => agentNotices.listening,
+        ahead: true,
       );
       await live.model.load();
       return true;
@@ -1277,6 +1282,14 @@ class HomeStore extends ChangeNotifier {
     if (_polling) return;
     _polling = true;
     try {
+      // In a round the agents are asked for at the tick itself, ahead of the
+      // views: a view's connection that stopped answering is then never waited
+      // for, so "needs you" is told as soon as ever. [load] takes the answer.
+      if (PollRound.current != null) {
+        for (final live in _live.values) {
+          if (live.link.isConnected()) live.model.cli.agents().ignore();
+        }
+      }
       for (final live in [..._live.values]) {
         if (!live.link.isConnected()) continue;
         await live.model.load();

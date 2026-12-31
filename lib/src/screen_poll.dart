@@ -11,16 +11,22 @@ class ScreenPoll with WidgetsBindingObserver {
     this._ask, {
     bool Function()? whileHidden,
     bool Function()? onScreen,
+    bool ahead = false,
   }) {
     WidgetsBinding.instance.addObserver(this);
-    _end = PollRound.every(every, (round) {
-      if (!shown) {
-        _missed = true;
-        if (!(whileHidden?.call() ?? false)) return;
-      }
-      if (!(onScreen?.call() ?? true) && round.number % rarely != 0) return;
-      _ask();
-    });
+    _end = PollRound.every(
+      every,
+      (round) {
+        if (!shown) {
+          _missed = true;
+          if (!(whileHidden?.call() ?? false)) return;
+        }
+        if (!(onScreen?.call() ?? true) && round.number % rarely != 0) return;
+        _ask();
+      },
+      ahead: ahead,
+      onScreen: onScreen,
+    );
   }
 
   /// What is not on screen is asked in one round of this many.

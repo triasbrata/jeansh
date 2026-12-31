@@ -4870,6 +4870,100 @@ void main() {
       expect(find.textContaining('/srv/again'), findsWidgets);
     }, variant: mac);
 
+    Finder said(Type where, String text) => find.descendant(
+      of: find.byType(where),
+      matching: find.textContaining(text),
+    );
+
+    /// Two or more shells open, in folders and running programs of their own.
+    Future<List<TmuxPaneHost>> named(WidgetTester tester, int count) async {
+      final hosts = await shells(tester, count);
+      for (final (i, host) in hosts.indexed) {
+        host.folder = '/srv/t$i';
+        host.program = 'prog$i';
+      }
+      // Long enough for those not on screen to have been asked too.
+      await tester.pump(ShellFolder.every * ScreenPoll.rarely);
+      await _settle(tester);
+      return hosts;
+    }
+
+    /// The last two shells opened, side by side.
+    Future<void> split(WidgetTester tester) async {
+      final name = _sessions(tester).sessions.first.host.displayName;
+      await tester.tap(
+        find.textContaining(name).last,
+        buttons: kSecondaryButton,
+      );
+      await _settle(tester);
+      await tester.tap(find.text('Group with…'));
+      await _settle(tester);
+      await tester.tap(find.textContaining(name).last);
+      await _settle(tester);
+      expect(find.byType(TerminalHeader), findsNWidgets(2));
+    }
+
+    /// Looks [seconds] long, ten times a second, that [check] holds.
+    Future<void> throughout(
+      WidgetTester tester,
+      int seconds,
+      VoidCallback check,
+    ) async {
+      for (var i = 0; i < seconds * 10; i++) {
+        check();
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    testWidgets('a hidden shell tab whose connection hangs changes nothing of '
+        'what the others show', (tester) async {
+      final hosts = await named(tester, 3);
+      hosts[0].hung = true;
+      await throughout(tester, 65, () {
+        expect(said(TerminalHeader, 'prog2'), findsOneWidget);
+        expect(said(TerminalHeader, '/srv/t2'), findsOneWidget);
+        expect(said(SidebarRow, '/srv/t1'), findsOneWidget);
+        expect(said(SidebarRow, '/srv/t2'), findsOneWidget);
+      });
+    }, variant: mac);
+
+    for (final gone in [0, 1]) {
+      testWidgets('a split pane whose connection hangs, shell $gone, changes '
+          'nothing of what the other shows', (tester) async {
+        final hosts = await named(tester, 2);
+        await split(tester);
+        hosts[gone].hung = true;
+        final well = 1 - gone;
+        await throughout(tester, 40, () {
+          expect(said(TerminalHeader, 'prog$well'), findsOneWidget);
+          expect(said(TerminalHeader, '/srv/t$well'), findsOneWidget);
+          expect(said(SidebarRow, '/srv/t$well'), findsOneWidget);
+        });
+        // And goes on following it.
+        hosts[well].folder = '/srv/on';
+        await tester.pump(ShellFolder.every + const Duration(seconds: 2));
+        await _settle(tester);
+        expect(said(TerminalHeader, '/srv/on'), findsOneWidget);
+        expect(said(SidebarRow, '/srv/on'), findsOneWidget);
+      }, variant: mac);
+    }
+
+    testWidgets('both panes of a split are followed in the sidebar as often', (
+      tester,
+    ) async {
+      final hosts = await named(tester, 2);
+      await split(tester);
+      for (var round = 0; round < 3; round++) {
+        for (final (i, host) in hosts.indexed) {
+          host.folder = '/srv/$round-$i';
+        }
+        await tester.pump(ShellFolder.every);
+        await _settle(tester);
+        expect(said(SidebarRow, '/srv/$round-0'), findsOneWidget);
+        expect(said(SidebarRow, '/srv/$round-1'), findsOneWidget);
+      }
+    }, variant: mac);
+
     Future<_CountingShell> agent(WidgetTester tester) async {
       final shell = _CountingShell();
       await _startAgents(tester, as: shell);
@@ -4914,6 +5008,38 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
       await _settle(tester);
       expect(find.textContaining('Terminal 7'), findsWidgets);
+    }, variant: mac);
+
+    testWidgets('an agent view whose connection hangs: needs you is told as '
+        'soon as before', (tester) async {
+      final shell = _HangShell();
+      await _startAgents(tester, as: shell);
+      await _openRow(tester, 'one');
+      await tester.pump(const Duration(seconds: 6));
+      await _settle(tester);
+      final home = store(tester);
+      final one = home.projects.single.tabs.first;
+      for (var turn = 0; turn < 2; turn++) {
+        shell.host.states['shop/one'] = 'running';
+        shell.host.holds['shop/one'] = {'asking': 0, 'turn': true};
+        await tester.pump(const Duration(seconds: 10));
+        expect(home.statusOf(one), isNot(HomeAgentStatus.needsYou));
+        // Right after a tick, the longest there is to wait: the hang starts
+        // and the agent asks at once.
+        final before = shell.lists;
+        while (shell.lists == before) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        await tester.pump(const Duration(milliseconds: 100));
+        shell.hung = true;
+        shell.host.holds['shop/one'] = {'asking': 1, 'turn': true};
+        var waited = 0;
+        while (home.statusOf(one) != HomeAgentStatus.needsYou && waited < 300) {
+          await tester.pump(const Duration(milliseconds: 100));
+          waited++;
+        }
+        expect(waited, lessThanOrEqualTo(50), reason: 'turn $turn');
+      }
     }, variant: mac);
 
     testWidgets('a hidden window asks for the screen alone no more, and once '
@@ -4979,5 +5105,29 @@ class _Locked extends _AgentFilesShell {
       );
     }
     return this;
+  }
+}
+
+/// Hangs the agent view's asking for the agents, and no other: the sidebar and
+/// the view share this shell, so the caller is told apart by the stack.
+class _HangShell extends _TmuxAgentShell {
+  var hung = false;
+
+  /// How often the agents were asked for.
+  var lists = 0;
+
+  @override
+  Future<CommandChannel> open(String command) {
+    if (command.endsWith('" list')) {
+      lists++;
+      if (hung && StackTrace.current.toString().contains('refreshStates')) {
+        return Future.value((
+          output: StreamController<Uint8List>().stream,
+          write: (Uint8List _) {},
+          close: () {},
+        ));
+      }
+    }
+    return super.open(command);
   }
 }

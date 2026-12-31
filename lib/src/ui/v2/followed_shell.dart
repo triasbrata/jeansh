@@ -67,14 +67,14 @@ class ShellFolder extends StatefulWidget {
     required this.onFolder,
     required this.builder,
     this.tab,
-    this.onScreen = true,
+    this.onScreen,
   });
 
   /// The tab showing.
   final int? tab;
 
-  /// Whether what is built on the folder is of the tab on screen.
-  final bool onScreen;
+  /// Whether what is built on the folder is of a tab on screen; null: it is.
+  final bool Function()? onScreen;
 
   static const every = Duration(seconds: 5);
 
@@ -102,13 +102,19 @@ class _ShellFolderState extends State<ShellFolder> {
   /// Whether this is drawn, and not kept behind something else.
   bool _drawn = true;
 
+  /// What [ShellFolder.onScreen] said at the last build.
+  late bool _wasOnScreen;
+
+  bool get _onScreen => widget.onScreen?.call() ?? true;
+
   @override
   void initState() {
     super.initState();
+    _wasOnScreen = _onScreen;
     unawaited(_reread());
     _poll = ScreenPoll(ShellFolder.every, () {
       if (widget.shell.folderReadsFree) unawaited(_reread());
-    }, onScreen: () => _drawn && widget.onScreen);
+    }, onScreen: () => _drawn && _onScreen);
   }
 
   @override
@@ -116,7 +122,7 @@ class _ShellFolderState extends State<ShellFolder> {
     super.didChangeDependencies();
     final drawn = Visibility.of(context);
     // The first build's read is [initState]'s.
-    if (drawn && !_drawn && widget.onScreen) unawaited(_reread());
+    if (drawn && !_drawn && _onScreen) unawaited(_reread());
     _drawn = drawn;
   }
 
@@ -129,11 +135,13 @@ class _ShellFolderState extends State<ShellFolder> {
   @override
   void didUpdateWidget(ShellFolder old) {
     super.didUpdateWidget(old);
+    final onScreen = _onScreen;
     if (!identical(old.shell, widget.shell) ||
         old.tab != widget.tab ||
-        (widget.onScreen && !old.onScreen)) {
+        (onScreen && !_wasOnScreen)) {
       unawaited(_reread());
     }
+    _wasOnScreen = onScreen;
   }
 
   Future<void> _reread() async {

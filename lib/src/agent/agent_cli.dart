@@ -535,9 +535,7 @@ class AgentCli {
           for (final e in real.entries)
             if (e.value case final String path) '${e.key}': path,
       },
-      peer: {
-        if (v['peer'] case final List ids) ...ids.whereType<String>(),
-      },
+      peer: {if (v['peer'] case final List ids) ...ids.whereType<String>()},
       peerCopies: v['peerCopies'] == true,
     );
   }
@@ -697,7 +695,9 @@ class AgentCli {
 
   Future<List<AgentInfo>> agents([String? ws]) async {
     final command = AgentCommands.list(ws);
-    final v = _json(await PollRound.shared(host, command, () => _run(command)));
+    final v = _json(
+      await PollRound.shared(host, command, () => _run(command), over: this),
+    );
     return [
       if (v['agents'] case final List l)
         for (final a in l)

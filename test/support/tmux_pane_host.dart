@@ -22,6 +22,9 @@ class TmuxPaneHost
   var program = 'zsh';
   var folder = '/srv';
 
+  /// A connection gone quiet: it takes commands and answers none.
+  var hung = false;
+
   /// The tmux session this connection is on, once it has opened one.
   String? session;
 
@@ -54,15 +57,20 @@ class TmuxPaneHost
       write: (data) {
         for (final command in utf8.decode(data).trim().split('\n')) {
           commands.add(command);
+          if (hung) continue;
           final number = ++_number;
           _say('%begin 1789000000 $number 1');
           if (command.startsWith('display -p "#{window_id}')) {
             _say('@1\tb25d,80x24,0,0,1\t%1');
           }
           if (command.startsWith('list-panes -a')) {
+            final mark = RegExp(r'-F "(.*?)#\{session_name\}')
+                .firstMatch(command)!
+                .group(1)!;
             for (final host in server) {
               _say(
-                '${host.session}\t%1\t/bin/zsh\t${host.program}\t${host.folder}',
+                '$mark${host.session}\t%1\t/bin/zsh\t'
+                '${host.program}\t${host.folder}',
               );
             }
           } else if (command.contains('#{default-shell}')) {

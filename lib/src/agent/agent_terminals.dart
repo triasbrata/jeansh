@@ -469,7 +469,12 @@ class AgentTerminals extends ChangeNotifier {
     if (memory) return;
     try {
       final command = terminalListCommand();
-      final out = await PollRound.shared(host, command, () => _run(command));
+      final out = await PollRound.shared(
+        host,
+        command,
+        () => _run(command),
+        over: this,
+      );
       if (_disposed) return;
       names?.listed(this, out, open);
       _tabs = _withPlain([

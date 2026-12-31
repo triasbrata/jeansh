@@ -1218,17 +1218,28 @@ class TmuxSession {
   /// [foreground] of every pane the server has, by session and pane, in one
   /// command.
   Future<Map<(String, int), TmuxRunning>> everyForeground() async {
+    // Where each pane's answer starts. A folder's name may hold a newline, and
+    // what follows one must not read as another pane, so no name can guess it.
+    final mark = '@jeansh-${math.Random().nextInt(1 << 32).toRadixString(16)}@';
     final reply = await _client.command(
-      'list-panes -a -F "#{session_name}\t#{pane_id}\t'
+      'list-panes -a -F "$mark#{session_name}\t#{pane_id}\t'
       '#{default-shell}\t#{pane_current_command}\t#{pane_current_path}"',
     );
     return {
-      for (final line in reply)
-        if (line.split('\t') case [final session, final pane, ...final rest])
+      for (final said in reply.join('\n').split(mark).skip(1))
+        if (_line(said).split('\t') case [
+          final session,
+          final pane,
+          ...final rest,
+        ])
           if ((_paneId(pane), _running(rest)) case (final id?, final now?))
             (session, id): now,
     };
   }
+
+  /// [said] without the line break before the next pane's.
+  static String _line(String said) =>
+      said.endsWith('\n') ? said.substring(0, said.length - 1) : said;
 
   /// What a pane's default shell, command and folder say: see [foreground].
   static TmuxRunning? _running(List<String> fields) {
