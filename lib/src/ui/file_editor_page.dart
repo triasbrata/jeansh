@@ -2176,9 +2176,15 @@ class _PictureViewState extends State<PictureView> {
   /// Set when its size could not be read: no picture to draw.
   bool _unreadable = false;
 
+  /// A host's picture, held while it is viewed so that it is not dropped.
+  HostPicture? _held;
+
   @override
   void initState() {
     super.initState();
+    if (widget.image case final HostPicture host) {
+      _held = host..cache.hold(host.ref);
+    }
     _view.addListener(_onView);
     _width = widget.width;
     _height = widget.height;
@@ -2200,6 +2206,7 @@ class _PictureViewState extends State<PictureView> {
 
   @override
   void dispose() {
+    if (_held case final held?) held.cache.release(held.ref);
     _view.dispose();
     super.dispose();
   }

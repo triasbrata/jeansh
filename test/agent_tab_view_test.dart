@@ -9505,7 +9505,7 @@ void main() {
           chat.dispose();
         }
         await pumpEventQueue();
-        expect(cache.bytes, 0, reason: 'their chats are gone');
+        expect(cache.of('14-3'), isNull, reason: 'their chats are gone');
       },
     );
 
@@ -9528,7 +9528,7 @@ void main() {
       expect(b.pictureCache.of('mine'), isNull);
       b.dispose();
       await pumpEventQueue();
-      expect(b.pictureCache.bytes, 0);
+      expect(b.pictureCache.of('both'), isNull);
     });
 
     testWidgets('a picture dropped with its tab hidden leaves no image cache '
@@ -9694,6 +9694,40 @@ void main() {
         );
       }
       await _close(tester, chat);
+    });
+
+    testWidgets('a viewer holds its picture after its chip has gone, and '
+        'lets go of it even when nobody closed it', (tester) async {
+      _big(tester);
+      addTearDown(imageCache.clear);
+      final (chat, wire) = await _chat(pictures: (_) async => heavy(1));
+      final (other, _) = await _chat(pictures: (_) async => heavy(10));
+      await tester.pumpWidget(_view(chat));
+      sent(wire, ['held']);
+      await arrive(tester);
+      await tester.tap(find.byKey(const ValueKey('attach-image1')));
+      await arrive(tester);
+      // Another chat takes the view under the viewer, and its pictures fill
+      // the limit.
+      await tester.pumpWidget(_view(other));
+      await arrive(tester);
+      expect(find.byKey(const ValueKey('attach-image1')), findsNothing);
+      for (final ref in ['big1', 'big2', 'big3']) {
+        await tester.runAsync(() => other.retryPicture(ref));
+      }
+      await arrive(tester);
+      final cache = chat.pictureCache;
+      expect(find.byType(PictureView), findsOneWidget);
+      expect(cache.of('held'), isNotNull);
+      chat.dispose();
+      await arrive(tester);
+      expect(cache.of('held'), isNotNull, reason: 'still on screen');
+      // Not popped: the whole app goes.
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 6));
+      expect(cache.of('held'), isNull);
+      other.dispose();
+      await tester.pump(const Duration(seconds: 6));
     });
 
     testWidgets('a picture behind "+N more" is asked for when the list shows '

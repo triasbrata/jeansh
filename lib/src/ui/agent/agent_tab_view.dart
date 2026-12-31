@@ -2666,7 +2666,10 @@ class _AgentTabViewState extends State<AgentTabView>
     } else if (pic.bytes case final bytes?) {
       _openPicture(name, bytes);
     } else if (have) {
-      unawaited(_openHostPicture(name, chat!, ref!));
+      // The viewer holds it while it is open.
+      unawaited(
+        showPicture(context, HostPicture(ref!, chat!.pictureCache), name),
+      );
     } else if (kept?.unread ?? false) {
       unawaited(_loadAndOpen(name, ref!));
     } else if (kept == null || kept.gone) {
@@ -2694,16 +2697,6 @@ class _AgentTabViewState extends State<AgentTabView>
     ),
   );
 
-  /// The host's picture [ref] in the viewer, held while it is open.
-  Future<void> _openHostPicture(String name, AgentChat chat, String ref) async {
-    final cache = chat.pictureCache..hold(ref);
-    try {
-      await showPicture(context, HostPicture(ref, cache), name);
-    } finally {
-      cache.release(ref);
-    }
-  }
-
   /// A tap on a picture that was not got: asked for again, and opened when it
   /// comes.
   Future<void> _loadAndOpen(String name, String ref) async {
@@ -2711,21 +2704,21 @@ class _AgentTabViewState extends State<AgentTabView>
     if (chat == null) return;
     // Held from before it comes, so that it is not dropped on arrival.
     final cache = chat.pictureCache..hold(ref);
-    try {
-      final bytes = await chat.retryPicture(ref);
-      if (!mounted) return;
-      if (bytes != null) {
-        await _openHostPicture(name, chat, ref);
-      } else {
-        showToast(
-          context,
-          'Picture not loaded from the host. Tap it to try again.',
-          type: TuiToastType.warning,
-          duration: const Duration(seconds: 5),
-        );
-      }
-    } finally {
-      cache.release(ref);
+    final bytes = await chat.retryPicture(ref);
+    if (mounted && bytes != null) {
+      unawaited(showPicture(context, HostPicture(ref, cache), name));
+      // The viewer holds it itself from the frame that builds it.
+      WidgetsBinding.instance.addPostFrameCallback((_) => cache.release(ref));
+      return;
+    }
+    cache.release(ref);
+    if (mounted) {
+      showToast(
+        context,
+        'Picture not loaded from the host. Tap it to try again.',
+        type: TuiToastType.warning,
+        duration: const Duration(seconds: 5),
+      );
     }
   }
 
