@@ -120,11 +120,19 @@ class GitModeBody extends SidebarModeBody {
     // Asked for by name, so its section is not left folded.
     _view('${host.id}/$workspace').setOpen(git.checkout ?? git, true);
     final repo = git.repo;
+    // A new folder is one row: the folder named, or a file in it, opens it.
+    final folder = git.folders.keys
+        .where((f) => f == '$file/' || file.startsWith(f))
+        .firstOrNull;
+    if (folder != null && !git.openFolders.contains(folder)) {
+      await git.toggleFolder(folder);
+    }
+    final inside = git.folderFiles[folder]?.contains(file) ?? false;
     final entry = git.status.where((e) => e.path == file).firstOrNull;
-    if (repo == null || entry == null) return;
+    if (repo == null || (entry == null && !inside)) return;
     onOpenDiff(
       host,
-      git.fileDiff(repo, entry.path, staged: entry.worktree == null),
+      git.fileDiff(repo, file, staged: entry != null && entry.worktree == null),
     );
   }
 
