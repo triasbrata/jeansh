@@ -373,14 +373,18 @@ func indexReady(session string) bool {
 const indexWait = 3 * time.Second
 
 // indexWithin is indexReady after making the index where it is not, waiting at
-// most d for it; past that it is still made, for the next one.
-func indexWithin(session string, d time.Duration) bool {
+// most d for it; past that it is still made, for the next one. Once [leave]
+// closes it waits no more and says yes where there is a transcript: `history`
+// makes the index for that device.
+func indexWithin(session string, d time.Duration, leave <-chan struct{}) bool {
 	if indexReady(session) {
 		return true
 	}
 	select {
 	case <-kickIndex(session):
 		return indexReady(session)
+	case <-leave:
+		return findTranscriptBySession(session) != ""
 	case <-time.After(d):
 		return false
 	}

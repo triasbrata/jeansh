@@ -3,11 +3,12 @@
 # started by hand, so the branch is the button.
 #
 # Nothing of it reaches the people who run a release: no store, no R2, no
-# latest.json, no website, no release notes. The app is this run's artifact,
-# for 14 days. The one thing published is jeansh-agent, the helper the app
-# puts on a server, on a GitHub prerelease of the candidate's own version that
-# is never "latest": the app downloads the helper of its own version from
-# there. tag.yml and release.yml work from main and know nothing of this.
+# latest.json, no website, no release notes. What is published goes on a
+# GitHub prerelease of the candidate's own version that is never "latest":
+# jeansh-agent, the helper the app puts on a server (the app downloads the
+# helper of its own version from there), and the Mac app's zip, signed ad hoc
+# and not notarized. The zip is also this run's artifact, for 14 days.
+# tag.yml and release.yml work from main and know nothing of this.
 # docs/release-candidate.md says how to make one and how to open it.
 name: Release candidate
 
@@ -147,7 +148,13 @@ jobs:
         with:
           name: jeansh-agent
           path: dist/agent
-      - name: Put jeansh-agent on the prerelease
+      # The Mac app, as the mac job zipped and summed it: signed ad hoc, not
+      # notarized.
+      - uses: actions/download-artifact@v4
+        with:
+          name: Wren-RC-${{ needs.version.outputs.name }}-macos
+          path: dist/mac
+      - name: Put jeansh-agent and the Mac app on the prerelease
         env:
           GH_TOKEN: ${{ github.token }}
           NAME: ${{ needs.version.outputs.name }}
@@ -157,8 +164,8 @@ jobs:
           gh release view "v$NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
             gh release create "v$NAME" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
               --prerelease --latest=false --title "Wren $NAME" \
-              --notes "A release candidate to try, not a release. These files are jeansh-agent, which the candidate puts on a server; the app is not here."
-          gh release upload "v$NAME" dist/agent/* --repo "$GITHUB_REPOSITORY" --clobber
+              --notes "A release candidate to try, not a release. Wren-RC-$NAME-macos.zip is the Mac app (signed ad hoc, not notarized: System Settings, Privacy and Security, Open Anyway). The jeansh-agent files are the helper the candidate puts on a server."
+          gh release upload "v$NAME" dist/agent/* dist/mac/* --repo "$GITHUB_REPOSITORY" --clobber
 
           # What is there now, read back, against the sums made at the build.
           mkdir -p check
@@ -167,3 +174,6 @@ jobs:
             { echo "::error::the release's jeansh-agent.SHA256SUMS is not the one built"; exit 1; }
           (cd check && sha256sum --strict -c jeansh-agent.SHA256SUMS) ||
             { echo "::error::a file on the release does not match its sum"; exit 1; }
+          zip="Wren-RC-$NAME-macos.zip"
+          (cd check && sha256sum --strict -c "$zip.sha256") ||
+            { echo "::error::the release's $zip does not match its sum"; exit 1; }

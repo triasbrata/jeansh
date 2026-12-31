@@ -646,3 +646,24 @@ func TestHistoryHasWhatWasSaidMidTurn(t *testing.T) {
 		t.Errorf("prompts: %q", texts)
 	}
 }
+
+// An agent stopped, or reloaded, while a device waits for the index: the
+// device still hears how it ended.
+func TestStopWhileADeviceWaitsForTheIndex(t *testing.T) {
+	r := newRig(t, "JEANSH_AGENT_INDEX_WAIT=1m")
+	r.writeTranscript(sDone, talk(0, 40))
+	r.oldLog(300)
+	r.start("w", "t", "--resume", sDone)
+	r.holdIndex(t, sDone)
+	other := r.attach("other")
+	other.mustWait("live", isType("relay:live"))
+	a := r.attach("dev", "--tail", "20000")
+	a.user("one") // the device's own input shows that it is registered
+	other.mustWait("answer", resultText("echo: one"))
+
+	r.run(nil, "stop", "--ws", "w", "--tab", "t")
+	a.mustWait("exited", isType("relay:exited"))
+	if first := a.snapshot()[0]; first.Ev["tail"] != true {
+		t.Fatalf("no tail: %v", first.Ev)
+	}
+}
