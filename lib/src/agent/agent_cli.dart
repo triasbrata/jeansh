@@ -80,6 +80,8 @@ class AgentInfo {
     this.needsReload = false,
     this.jobs = 0,
     this.nextRun = 0,
+    this.limit = '',
+    this.limitAt = 0,
     this.row = '',
   });
   final String ws;
@@ -132,6 +134,11 @@ class AgentInfo {
   /// When its soonest scheduled job runs next, unix milliseconds; 0 when
   /// there is none or the helper does not say.
   final int nextRun;
+
+  /// What the plan's usage limit cut off: `waiting` until [limitAt] (unix
+  /// milliseconds), else why it does not go on by itself; "" with nothing.
+  final String limit;
+  final int limitAt;
 }
 
 /// Quotes [value] as one argument for `sh`.
@@ -254,6 +261,12 @@ class AgentCommands {
 
   /// The host's idle time and whether anyone set it.
   static String idleShow() => '$program idle';
+
+  /// The host's "continue when the usage limit resets", set first where [on]
+  /// is given.
+  static String limit([bool? on]) => on == null
+      ? '$program limit'
+      : '$program limit --default ${on ? 'on' : 'off'}';
 
   /// The end of a background task's output, by ids alone: the helper looks
   /// the file up in Claude's own task folder and takes no path.
@@ -530,9 +543,7 @@ class AgentCli {
           for (final e in real.entries)
             if (e.value case final String path) '${e.key}': path,
       },
-      peer: {
-        if (v['peer'] case final List ids) ...ids.whereType<String>(),
-      },
+      peer: {if (v['peer'] case final List ids) ...ids.whereType<String>()},
       peerCopies: v['peerCopies'] == true,
     );
   }
@@ -642,6 +653,24 @@ class AgentCli {
     }
   }
 
+  /// Whether agents of this host go on by themselves once the plan's usage
+  /// limit resets; null where its jeansh-agent has no such thing.
+  Future<bool?> limitDefault() async {
+    try {
+      return _json(await _run(AgentCommands.limit()))['on'] == true;
+    } on AgentCliException {
+      // A helper from before has no such command and says nothing: only then
+      // is it asked what it has.
+      final features = _json(await _run(AgentCommands.version))['features'];
+      if (features is List && features.contains('limit')) rethrow;
+      return null;
+    }
+  }
+
+  /// Sets it, and gives what the host then holds.
+  Future<bool> setLimitDefault(bool on) async =>
+      _json(await _run(AgentCommands.limit(on)))['on'] == true;
+
   /// The sessions an agent talks with, from the host.
   Future<List<AgentPeer>> peers(String ws, String tab) async =>
       AgentPeer.parseList(
@@ -709,6 +738,8 @@ class AgentCli {
               needsReload: a['needs_reload'] == true,
               jobs: a['jobs'] is int ? a['jobs'] as int : 0,
               nextRun: a['next_run'] is int ? a['next_run'] as int : 0,
+              limit: a['limit'] is String ? a['limit'] as String : '',
+              limitAt: a['limit_at'] is int ? a['limit_at'] as int : 0,
               restartPending: a['restart_pending'] is String
                   ? a['restart_pending'] as String
                   : '',

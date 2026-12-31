@@ -4865,6 +4865,43 @@ void main() {
       expect(find.textContaining('Terminal 7'), findsWidgets);
     }, variant: mac);
 
+    testWidgets('a usage limit line at rest draws no frame; its words change '
+        'when the reset comes', (tester) async {
+      var now = DateTime(2026, 6, 10, 20);
+      chatNow = () => now;
+      addTearDown(() => chatNow = DateTime.now);
+      final shell = await agent(tester);
+      final at = now.add(const Duration(minutes: 5)).millisecondsSinceEpoch;
+      shell.host.states['shop/one'] = 'sleeping';
+      shell.host.holds['shop/one'] = {'limit': 'waiting', 'limit_at': at};
+      for (final ev in [
+        {'relay': 'attached', 'protocol': 1, 'limit': true},
+        {'relay': 'live'},
+        {'relay': 'limit', 'state': 'waiting', 'at': at},
+      ]) {
+        shell.attached.last.add(
+          utf8.encode('${jsonEncode({'seq': 0, 'ev': ev})}\n'),
+        );
+      }
+      await tester.pump(const Duration(seconds: 6));
+      await _settle(tester);
+      expect(find.textContaining('Continues by itself at'), findsOneWidget);
+      expect(find.textContaining('Waiting for limit · '), findsWidgets);
+      final frames = await _framesInAMinute(tester);
+      debugPrint('at rest, a limit line: $frames frames');
+      expect(frames, 0);
+
+      // The reset has come and the host's row still says the same: the line
+      // and the sidebar drop the time.
+      now = now.add(const Duration(minutes: 6));
+      await tester.pump(const Duration(minutes: 6));
+      await _settle(tester);
+      expect(find.textContaining('Continuing now'), findsOneWidget);
+      expect(find.textContaining('Waiting for limit · '), findsNothing);
+      expect(find.textContaining('Waiting for limit'), findsWidgets);
+      expect(await _framesInAMinute(tester), 0);
+    }, variant: mac);
+
     testWidgets('a hidden window asks for the screen alone no more, and once '
         'when it is back', (tester) async {
       final shell = await agent(tester);

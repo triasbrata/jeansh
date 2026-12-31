@@ -4,6 +4,23 @@ import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/ui/chat_page.dart' show drawAgentEntry;
 
 void main() {
+  test('the line that goes on after a usage limit is one quiet row', () {
+    const due = '[jeansh] the usage limit has reset. Go on where you stopped.';
+    final row = relayRows('$due$relayNote')!.single;
+    expect(row.text, 'Limit reset, continued automatically');
+    expect(row.failed, isFalse);
+    expect(relayRows('$due Or not.'), isNull);
+    const asked =
+        '[jeansh] continue after the usage limit. Go on where you stopped.';
+    expect(
+      relayRows('$asked$relayNote')!.single.text,
+      'Continued after the limit',
+    );
+    // Without the relay's note they are a person's own words.
+    expect(relayRows(due), isNull);
+    expect(relayRows(asked), isNull);
+  });
+
   testWidgets("a finished job's row keeps its log behind a tap", (
     tester,
   ) async {

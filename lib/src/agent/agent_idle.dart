@@ -4,7 +4,9 @@
 /// same, and taken by a running agent at once.
 library;
 
+import '../chat/claude_chat.dart' show chatNow;
 import 'agent_cli.dart' show AgentInfo;
+import 'agent_limit.dart';
 
 /// The values the app offers, as jeansh-agent takes them, with their labels.
 const idleChoices = <({String value, String label})>[
@@ -58,6 +60,17 @@ String nextInWords(Duration left) {
 }
 
 String _tasks(int n) => n == 1 ? '1 task' : '$n tasks';
+
+/// What a row says of an agent that goes on by itself once the plan's usage
+/// limit resets, instead of that it is idle or asleep; null for any other.
+String? agentLimitNote(AgentInfo? a) {
+  if (a == null || a.limit != 'waiting') return null;
+  final at = limitTime(a.limitAt);
+  // A time gone by: claude is waking for it.
+  return at != null && at.isAfter(chatNow())
+      ? 'Waiting for limit · ${limitClock(at)}'
+      : 'Waiting for limit';
+}
 
 /// What the list says of an agent whose relay predates the sleep settings.
 const oldHelperNote = 'Old helper: reload to use Sleep settings';

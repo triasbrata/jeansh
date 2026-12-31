@@ -1128,7 +1128,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                 (
                   label: t.name,
                   detail: [
-                    if (home.connected) home.statusOf(t).label,
+                    if (home.connected) home.statusWords(t),
                     ws.name,
                     p.name,
                   ].join(' · '),
