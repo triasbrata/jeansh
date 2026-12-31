@@ -61,7 +61,7 @@
   "lib/src/ui/settings_rows.dart": 9,
   "lib/src/ui/slash_command_menu.dart": 1,
   "lib/src/ui/sql/sql_editor.dart": 16,
-  "lib/src/ui/sql/sql_workspace.dart": 18,
+  "lib/src/ui/sql/sql_workspace.dart": 16,
   "lib/src/ui/sql/structure_dialogs.dart": 5,
   "lib/src/ui/tab_tag_ui.dart": 1,
   "lib/src/ui/tabs_shell.dart": 11,
