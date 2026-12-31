@@ -49,6 +49,8 @@ import 'package:sshbox/src/ui/agent/agent_terminal.dart' show AgentTerminalView;
 import 'package:sshbox/src/session/terminal_session.dart' show CommandChannel;
 import 'package:sshbox/src/ui/slash_command_menu.dart' show slashIcon;
 import 'package:sshbox/src/ui/chat_ask_card.dart' show ChatAskCard;
+import 'package:sshbox/src/ui/termul/tui_covered.dart';
+import 'package:sshbox/src/ui/text_size.dart' show UiTextSize;
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/title_bar.dart';
 import 'package:sshbox/src/db/ai/ade_databases.dart';
@@ -59,6 +61,7 @@ import 'package:sshbox/src/ui/agent/db_result_cards.dart'
 
 import 'fake_drop.dart';
 import 'support/pointer.dart';
+import 'support/seen_text.dart';
 
 const _host = HostProfile(
   id: 'box',
@@ -322,6 +325,85 @@ Finder get _stopButton => find.bySemanticsLabel('Stop');
 Finder get _sendButton => find.bySemanticsLabel('Send');
 
 void main() {
+  testWidgets('under a panel laid over it, no key from outside the focus '
+      'stops the turn, scrolls, jumps or types', (tester) async {
+    _big(tester);
+    final (chat, wire) = await _chat();
+    final view = _view(chat);
+    // As the frame holds what is under its panel: no focus, and covered.
+    Widget laid(bool covered) => TuiCovered(
+      covered: covered,
+      child: ExcludeFocus(excluding: covered, child: view),
+    );
+    await tester.pumpWidget(laid(false));
+    for (var i = 0; i < 4; i++) {
+      wire.logged('user', {
+        'message': {
+          'type': 'user',
+          'message': {'role': 'user', 'content': 'prompt $i'},
+        },
+      });
+      wire.ev({
+        'type': 'assistant',
+        'message': {
+          'content': [
+            {'type': 'text', 'text': List.filled(30, 'line $i').join('\n\n')},
+          ],
+        },
+      });
+    }
+    await _settle(tester);
+    await _settle(tester);
+    await tester.pumpWidget(laid(true));
+    await _settle(tester);
+    final list = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position;
+    final at = list.pixels;
+    String typed() =>
+        tester.widget<EditableText>(find.byType(EditableText)).controller.text;
+    Future<void> keys() async {
+      await tester.sendKeyEvent(LogicalKeyboardKey.pageUp);
+      await _settle(tester);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await _settle(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _settle(tester);
+    }
+
+    await keys();
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyH, character: 'h');
+    await _settle(tester);
+    expect(list.pixels, at);
+    expect(_stops(wire), isEmpty);
+    expect(typed(), '');
+
+    // Uncovered, the same keys do each of those.
+    await tester.pumpWidget(laid(false));
+    await _settle(tester);
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await _settle(tester);
+    await _settle(tester);
+    expect(list.pixels, isNot(at), reason: 'jumped');
+    final jumped = list.pixels;
+    await tester.sendKeyEvent(LogicalKeyboardKey.pageUp);
+    await _settle(tester);
+    expect(list.pixels, isNot(jumped), reason: 'paged');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await _settle(tester);
+    expect(_stops(wire), hasLength(1));
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyH, character: 'h');
+    await _settle(tester);
+    expect(typed(), 'h');
+    await _close(tester, chat);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   testWidgets('a database question keeps its place in the conversation, and '
       "a query's result is drawn under its row", (tester) async {
     _big(tester);
@@ -530,7 +612,7 @@ void main() {
       });
       tearDown(() => messageNow = DateTime.now);
 
-      /// The slide is over and the one that left is gone.
+      /// The swap is over and the one that left is gone.
       Future<void> slid(WidgetTester tester) async {
         await _settle(tester);
         await _settle(tester);
@@ -596,22 +678,61 @@ void main() {
         await _close(tester, chat);
       });
 
-      testWidgets('the one slides up out of the way of the other', (
-        tester,
-      ) async {
+      testWidgets('stays one whole line while the one takes the place of the '
+          'other, at any width and the largest text size', (tester) async {
+        tester.platformDispatcher.textScaleFactorTestValue = UiTextSize.max;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
         final (chat, wire) = await _working(tester);
-        wire.ev(says('m1', 0, 20));
-        await _settle(tester);
-        now = now.add(const Duration(seconds: 3));
-        await tester.pump(const Duration(seconds: 1));
-        await tester.pump(const Duration(milliseconds: 100));
-        final time = tester.getTopLeft(find.text('0s'));
-        final tokens = tester.getTopLeft(find.textContaining('↑'));
-        expect(tokens.dy, greaterThan(time.dy));
+        wire.ev(says('m1', 147000, 134));
+        await slid(tester);
+        final line = find.byType(AgentWorkingLine);
+        final words = find.descendant(
+          of: line,
+          matching: find.byWidgetPredicate(
+            (w) => w is Text && w.key != const ValueKey('working-glyph'),
+          ),
+        );
+        for (final width in [600.0, 900.0, 1200.0]) {
+          await tester.pumpWidget(_view(chat, width: width));
+          await slid(tester);
+          now = now.add(workingSlot);
+          await tester.pump(const Duration(seconds: 1));
+          var most = 0;
+          for (var frame = 0; frame < 15; frame++) {
+            await tester.pump(const Duration(milliseconds: 30));
+            final row = tester.getRect(line);
+            final there = words.evaluate().toList();
+            most = math.max(most, there.length);
+            var seen = 0;
+            for (final element in there) {
+              final one = find.byElementPredicate((e) => e == element);
+              final opacity = tester
+                  .widgetList<FadeTransition>(
+                    find.ancestor(
+                      of: one,
+                      matching: find.byType(FadeTransition),
+                    ),
+                  )
+                  .fold(1.0, (value, fade) => value * fade.opacity.value);
+              if (opacity == 0) continue;
+              seen++;
+              final rect = tester.getRect(one);
+              expect(rect.top, greaterThanOrEqualTo(row.top), reason: '$width');
+              expect(
+                rect.bottom,
+                lessThanOrEqualTo(row.bottom),
+                reason: '$width',
+              );
+            }
+            expect(seen, lessThanOrEqualTo(1), reason: '$width, $frame');
+          }
+          // The swap was watched, not only its ends.
+          expect(most, 2, reason: '$width');
+        }
         await _close(tester, chat);
       });
 
-      testWidgets('with animations off the glyph is still and nothing slides', (
+      testWidgets('with animations off the glyph is still and nothing fades', (
         tester,
       ) async {
         tester.platformDispatcher.accessibilityFeaturesTestValue =
@@ -4852,6 +4973,24 @@ void main() {
       await _close(tester, chat);
     });
 
+    testWidgets('a tab a panel is laid over stops listening', (tester) async {
+      dictationEngine.value = 'device';
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 900);
+      addTearDown(tester.view.reset);
+      final (chat, _) = await _chat();
+      final view = _view(chat);
+      Widget shown(bool covered) => TuiCovered(covered: covered, child: view);
+      await tester.pumpWidget(shown(false));
+      await _settle(tester);
+      await tester.tap(key('mic-button'));
+      await _settle(tester);
+      await tester.pumpWidget(shown(true));
+      await _settle(tester);
+      expect(here.session.finished, isTrue);
+      await _close(tester, chat);
+    });
+
     testWidgets('a phone has the mic too, and asks in a sheet', (tester) async {
       final (chat, _) = await show(tester, size: const Size(390, 800));
       await tester.tap(key('mic-button'));
@@ -7256,6 +7395,32 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     }, variant: TargetPlatformVariant.desktop());
 
+    testWidgets('the quote hides its markers once the answer is being '
+        'written, and is sent with them', (tester) async {
+      final (chat, wire) = await open(tester);
+      await select(tester);
+      await quote(tester);
+      final field = find.byType(EditableText);
+      expect(
+        seenText(tester, field),
+        'The limiter lives in internal/limiter.go, and all calls go '
+        'there.\n\n',
+      );
+      await tester.enterText(find.byType(TextField), '${quoted}Move **it**.');
+      await _settle(tester);
+      expect(seenText(tester, field), endsWith('there.\n\nMove **it**.'));
+      expect(seenText(tester, field), startsWith('The limiter'));
+
+      await tester.tap(find.byKey(const ValueKey('composer-send')));
+      await _settle(tester);
+      expect(
+        jsonEncode(wire.written),
+        contains(jsonEncode('${quoted}Move **it**.').replaceAll('"', '')),
+      );
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
     testWidgets('a second Quote goes after what is written, one blank line '
         'between', (tester) async {
       final (chat, wire) = await open(tester);
@@ -7325,7 +7490,7 @@ void main() {
         if (s is TextSpan && s.text != null) runs[s.text!] = s.style;
         return true;
       });
-      expect(span.toPlainText(), typed);
+      expect(span.toPlainText(), hasLength(typed.length));
       final code = codeColoursFor(Theme.of(field).brightness);
       expect(runs['func']!.color, code['keyword']!.color);
       expect(runs['go']!.color, colors.green);
@@ -7631,6 +7796,10 @@ void main() {
         (hidden, view) => TickerMode(enabled: !hidden, child: view),
       ),
       (
+        'under a panel or a page laid over it',
+        (hidden, view) => TuiCovered(covered: hidden, child: view),
+      ),
+      (
         'kept unpainted, as under a maximized terminal',
         (hidden, view) => Offstage(offstage: hidden, child: view),
       ),
@@ -7678,6 +7847,47 @@ void main() {
         await close(tester, chat);
       }, variant: linux);
     }
+
+    testWidgets('under a panel laid over it, Enter is left to what is in '
+        'front, and uncovered it waits again', (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      final view = _view(chat);
+      // What the view sits in holds the focus, as a page's own scope does.
+      final outer = FocusNode();
+      addTearDown(outer.dispose);
+      var heard = 0;
+      Widget laid(bool covered) => Focus(
+        focusNode: outer,
+        onKeyEvent: (_, event) {
+          if (event is KeyDownEvent &&
+              event.logicalKey == LogicalKeyboardKey.enter) {
+            heard++;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: TuiCovered(covered: covered, child: view),
+      );
+      await tester.pumpWidget(laid(false));
+      wire.ev(_ask('r1'));
+      await rest(tester);
+      await tester.pumpWidget(laid(true));
+      outer.requestFocus();
+      await rest(tester);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(heard, 1);
+      expect(answers(wire), isEmpty);
+
+      // Back in sight, it has not been seen long enough yet.
+      await tester.pumpWidget(laid(false));
+      await tester.pump();
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(answers(wire), isEmpty);
+      await rest(tester);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(answers(wire), {'r1': 'allow'});
+      await close(tester, chat);
+    }, variant: linux);
 
     testWidgets('never while part of the command is unseen; opened and seen '
         'whole, it may', (tester) async {
@@ -8826,7 +9036,9 @@ void main() {
     }, variant: linux);
 
     testWidgets('a kept rule asks for the retry and is a line of the chat; '
-        'one Auto mode drops is not promised as always (#1259)', (tester) async {
+        'one Auto mode drops is not promised as always (#1259)', (
+      tester,
+    ) async {
       _big(tester);
       final (chat, wire) = await _chat();
       await tester.pumpWidget(_view(chat));

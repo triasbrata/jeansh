@@ -15,11 +15,12 @@ Every command prints JSON on stdout; errors are `{"error":"…"}` with a non-zer
 
 | command | |
 |---|---|
-| `version` | `{"version","protocol","features"}` (`version` is the release's X.Y.Z stamped by build_agent.sh, `dev` when unstamped; a release candidate `X.Y.Z-rc.N` answers `version` X.Y.Z and `pre` `rc.N`, so that an app from before 2.0 does not take it for no helper); the app uploads a newer build when this differs. `features` names what an app may use: `history` (the verbs below), `tail` (`attach --tail`) and `bring` (`import adopt` safe to take a running session over with, and what `import list` answers for it) |
+| `version` | `{"version","protocol","features"}` (`version` is the release's X.Y.Z stamped by build_agent.sh, `dev` when unstamped; a release candidate `X.Y.Z-rc.N` answers `version` X.Y.Z and `pre` `rc.N`, so that an app from before 2.0 does not take it for no helper); the app uploads a newer build when this differs. `features` names what an app may use: `history` (the verbs below), `tail` (`attach --tail`), `limit` (going on after a usage limit) and `bring` (`import adopt` safe to take a running session over with, and what `import list` answers for it) |
 | `start --ws W --tab T --cwd DIR [--name N] [--model M] [--permission-mode M] [--resume ID] [--idle DUR] [-- claude args]` | detaches a daemon, prints `{"session_id","agent"}`, exits 0, with `was_running` true where the agent was there before this call. Already running: same output, nothing started (if that agent is still setting up, `start` waits up to 5 s for its meta before failing). New tab: `--session-id <uuid v4> --name N`; resume: `--resume ID` |
 | `attach --ws W --tab T [--from SEQ] [--label L] [--tail BYTES]` | bridges stdin/stdout to the agent (what the app's exec channel runs); stdin closing ends the attach, the agent carries on |
 | `list [--ws W]` | `{"agents":[{ws,tab,session,pid,claude_pid,alive,state,cwd,name,started,exited,exit_code}]}`; `state` is `running`, `sleeping` or `exited`. A running one with scheduled jobs also gives `next_run`, unix ms of the soonest |
 | `stop --ws W --tab T [--reload] [--if-idle]` | closes claude's stdin, then TERM after 5 s, KILL after 8 s; `--reload` keeps the jobs running and writes down what else it stops, for the next `start --resume` to start again; `--if-idle` asks the relay first, which refuses (exit 3, `"code":"agent_busy"`) a turn, an ask, a waiting message, background tasks, jobs or a schedule, and takes the stop in the same step (a relay too old to ask is stopped as without it) |
+| `limit [--default on\|off]` | the host's "continue when the usage limit resets", on by default: `{"on":true}` |
 | `sleep --ws W --tab T` / `sleep --all-idle` | sleep now: `{"ok":true,"state":"sleeping"}`, or exit 3 with `{"ok":false,"error":"a permission ask is pending"\|"a turn is in progress"}`; `--all-idle` prints `{"results":[{ws,tab,ok,error}]}` for every running agent |
 | `import list [--cwd P] [--folder P]... [--ws W --tab T --peer NAME]` | `claude agents --json --all` grouped by cwd: `{"groups":[{"cwd","sessions":[{id,sessionId,name,startedAt,state,status,live,busy}]}],"home"}` (`home` is the user's home folder; `real` maps each `--folder` and each session's folder that is there to its real path, symlinks followed; with `--peer`, `peer` is the sessions the agent W/T is proven to have exchanged messages with under that name: the message's `msg_id` in their own transcript, or the reply socket of one still running under that name (one with no name needs the `msg_id` too). A sub-agent's name proves none. A fork holds its original's `msg_id`s, so one proven only by copied ones is left out, its original listed or not, told by lines stamped before its first one or by `forkedFrom`; `peerCopies` true where that cannot be told), newest first; a session claude lists twice is one row, the one that says most; `live` = any status (`claude` says one only while the process lives; `waiting` too) or state blocked/working. Also the conversations of closed agents, which `claude` no longer lists: what `ws put` took off a workspace and has a transcript, kept (the newest 200) in `closed.json` beside the workspaces; `import adopt` takes those too |
 | `import adopt --session S --ws W --tab T [--name N] [--stop] [--force]` | finished/stopped session: `start --resume` in its cwd. Alive (any of its rows): refused with exit 4 and `{"error","code":"session_live","state","status","needs":["--stop"[,"--force"]],"pending_ask_lost"}`; `--stop` runs `claude stop <id>` for each live row, waits until all are gone, then resumes; a working session also needs `--force`. A session running in a terminal (no id) is always refused. Nothing is ever stopped without the flags. Refused too, with nothing stopped: a session another agent's relay already runs, a `--ws`/`--tab` that runs or sleeps on another session (one that runs this one is joined, `was_running` true; one that only sleeps on it is looked at as above first), and one whose folder is gone. An agent of a workspace whose file is gone, started over 2 minutes ago, is stopped for the one asked for, only once nothing else refuses (its own `claude`, listed like one in a terminal, is told apart by its process id); refused with exit 3 and `agent_busy` while it works, and left alone when its relay does not say whether it does. A younger one is refused with the word to try again, as is one of a workspace imported into in the last 2 minutes (other than `--ws`): its file is written only after the last agent. One adopt runs at a time |
@@ -228,8 +229,9 @@ updated), `stopping`, `exited` (code, signal, and claude's last words as `stderr
 Neither `stderr` nor `raw` carries a line, or a piece of a line, of the control protocol.
 
 Input lines are Claude stream-json input, each checked to be one JSON object. The relay
-takes the types `user`, `control_request`, `control_response`, `jeansh_restart` and
-`jeansh_restore_cancel`; any other gets `rejected` and never reaches Claude.
+takes the types `user`, `control_request`, `control_response`, `jeansh_restart`,
+`jeansh_restore_cancel` and `jeansh_limit` (below, "The plan's usage limit"); any
+other gets `rejected` and never reaches Claude.
 Permissions: every control request from Claude goes to all clients; the first
 `control_response` for a `request_id` goes to Claude and is announced with
 `answered`; later ones are dropped (that client gets `dropped_answer`). Nothing is
@@ -526,6 +528,43 @@ one pending, the relay keeps it (`wakeup.json`) and sends its prompt as a user m
 it is due, unless the new claude has scheduled its own. It does not by itself let an agent
 with a wakeup pending go to sleep.
 
+**The plan's usage limit** (`limit.go`). When a turn ends because the limit is reached, the
+relay keeps it (`limit.json`, apart from a held wakeup) and, once the limit has reset and
+a random part of a minute has passed (`JEANSH_AGENT_LIMIT_DELAY`), sends claude `[jeansh]
+the usage limit has reset. Go on where you stopped.` with the same suffix as above, logged
+with `by` `jeansh`. A sleeping agent is woken first and given the line once it runs. Not a
+prompt, not a search hit. It never goes into a running turn or past an unanswered question,
+and changes no permission mode, model or account. It is not sent after a turn that finished
+well or for a sub-agent's own refusal; a reset more than 24 hours away, or none given, waits
+for the user; after three tries in a row with no finished turn it stops.
+
+A message that gets an answer, a Stop, and `stop` (closing the agent) drop it. So do, while
+the line is due or claude is waking for it, a Stop (also one pressed just before the refusal
+arrived) and the user's own message, which goes in its place. A machine that slept past the
+reset, and a relay that takes up an overdue `limit.json`, wait a new random part first. More
+than 24 hours after the reset nothing goes unasked, whether the relay was started again or
+the machine slept that long.
+
+To turn it off: `jeansh-agent limit --default off` for the host, or for one agent the input
+line below. In `~/.config/jeansh/agent.json` the key is `continue_after_limit`: no file, no
+key, `true` or `"on"` are on; anything else is off (`false`, `"off"`, another type), and so
+is a file that cannot be read or parsed.
+
+- `{"type":"jeansh_limit","action":"off"|"on"|"now"}` from a device: `off` for this agent;
+  `on` for this agent, which also says "continue when it resets" for a reset further off or
+  one that passed while off; `now` sends the line at once, waking a sleeping agent first,
+  and is `rejected` while claude is waking or a turn runs.
+- `{"relay":"limit","state":"waiting","at":…,"reset":…,"window":"five_hour"}` (`at` and
+  `reset` unix ms) while it will go on by itself (`at` can move, and lies in the past while
+  claude wakes); `{"relay":"limit","state":"held",
+  "why":"off"|"passed"|"far"|"no_reset"|"tries","reset":…}` while it will not (`passed`: it
+  reset while off, or over 24 hours ago); and
+  `{"relay":"limit","state":"none","why":"continued"|"answered"|"stopped"|"session"}` when
+  nothing is cut off any more (`answered`: also the user's own message getting there first).
+  Logged on change, and a banner on attach.
+- `attached` says `"limit":true`; a helper or relay without it promises nothing. `list`
+  gives `limit` (`waiting`, or the `why` of `held`) and `limit_at`.
+
 **Claude Code updates.** Every 15 minutes (`JEANSH_AGENT_VERSION_CHECK`) a running agent
 compares `claude --version` with the one it started. A different one is said once as
 `{"relay":"claude_update","running":…,"installed":…}` and as `claude_installed` in `list`.
@@ -566,7 +605,7 @@ cwd (`started` with `resumed:true`) and hands over the queued messages once and
 in order, also when the message arrived while claude was still going down. A
 failed wake logs `wake_failed` (with `lost_messages`) and the state becomes
 `exited`. A sleeping relay with no client for 24 h (`JEANSH_AGENT_SLEEP_LINGER`)
-exits, unless it still owes claude a job's end or a wakeup; `start` without `--resume` then
+exits, unless it still owes claude a job's end, a wakeup or going on after a usage limit; `start` without `--resume` then
 resumes the session from meta.
 
 ### Sleeping is the user's to set, never to force (#578)

@@ -50,11 +50,39 @@ func hostConfigPath() string {
 	return filepath.Join(home(), ".config", "jeansh", "agent.json")
 }
 
+// limitSetting is the host file's key for "continue when the usage limit
+// resets": absent is on.
+const limitSetting = "continue_after_limit"
+
+// limitSaysOff reads the host file for that switch. It never fails towards
+// "on": no file and no key are on, as true and "on" are, and everything else is
+// off, a file that cannot be read or parsed too.
+func limitSaysOff(b []byte, err error) bool {
+	if os.IsNotExist(err) {
+		return false
+	}
+	var f map[string]json.RawMessage
+	if err != nil || json.Unmarshal(b, &f) != nil || f == nil {
+		return true
+	}
+	v, ok := f[limitSetting]
+	return ok && string(v) != "true" && string(v) != `"on"`
+}
+
 var hostIdleCache struct {
 	sync.Mutex
-	at  time.Time
-	val time.Duration
-	set bool
+	at       time.Time
+	val      time.Duration
+	set      bool
+	limitOff bool
+}
+
+// hostLimitOn is the host's "continue when the usage limit resets".
+func hostLimitOn() bool {
+	hostIdle() // reads the file, at most once a second
+	hostIdleCache.Lock()
+	defer hostIdleCache.Unlock()
+	return !hostIdleCache.limitOff
 }
 
 // hostIdle is the host's idle time: the file's value, else the environment's,
@@ -75,10 +103,15 @@ func hostIdle() time.Duration {
 			c.val = 0
 		}
 	}
+	b, err := readFileRetry(hostConfigPath())
+	c.limitOff = limitSaysOff(b, err)
 	var f struct {
 		Idle string `json:"idle"`
 	}
-	if b, err := readFileRetry(hostConfigPath()); err == nil && json.Unmarshal(b, &f) == nil && f.Idle != "" {
+	if err == nil {
+		json.Unmarshal(b, &f) // a broken file fills nothing
+	}
+	if f.Idle != "" {
 		if d, never, def, err := parseIdleSetting(f.Idle); err == nil && !def {
 			c.val = d
 			if never {
@@ -162,19 +195,29 @@ func writeHostIdle(v string) error {
 	if err != nil {
 		return err
 	}
+	if def {
+		return writeHostSetting("idle", "")
+	}
+	return writeHostSetting("idle", normIdle(d, never))
+}
+
+// writeHostSetting sets one key of the host's file, "" taking it out.
+func writeHostSetting(key, val string) error {
 	if err := os.MkdirAll(filepath.Dir(hostConfigPath()), 0o700); err != nil {
 		return err
 	}
-	f := map[string]string{}
-	if b, err := readFileRetry(hostConfigPath()); err == nil {
-		json.Unmarshal(b, &f)
+	f := map[string]any{}
+	b, err := readFileRetry(hostConfigPath())
+	// A file that cannot be read counts as off, and must still once written anew.
+	if !os.IsNotExist(err) && (err != nil || json.Unmarshal(b, &f) != nil || f == nil) {
+		f = map[string]any{limitSetting: "off"}
 	}
-	if def {
-		delete(f, "idle")
+	if val == "" {
+		delete(f, key)
 	} else {
-		f["idle"] = normIdle(d, never)
+		f[key] = val
 	}
-	b, _ := json.MarshalIndent(f, "", " ")
+	b, _ = json.MarshalIndent(f, "", " ")
 	if err := writeFileAtomic(hostConfigPath(), append(b, '\n')); err != nil {
 		return err
 	}

@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/data/secret_store.dart';
@@ -223,6 +224,24 @@ StrictModes no
   }
 }
 
+/// A keychain that holds a password and will not give it, as a Deny does, and
+/// counts what is written.
+class _Refusing extends InMemorySecretStore {
+  final writes = <String>[];
+
+  @override
+  Future<String?> read(String key) async =>
+      key.startsWith(SecretKeys.password(''))
+      ? throw PlatformException(code: '-128')
+      : super.read(key);
+
+  @override
+  Future<void> write(String key, String? value) async {
+    writes.add(key);
+    await super.write(key, value);
+  }
+}
+
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
@@ -344,6 +363,26 @@ void main() {
 
       expect(session.error, contains('Authentication rejected'));
       expect(asked, isEmpty);
+    });
+
+    test('a saved password the keychain will not read is not asked about, and '
+        'nothing is written over it', () async {
+      final refusing = _Refusing();
+      final session = manager.create(host('box', auth: SshAuthMethod.password));
+
+      await session.connect(
+        secrets: refusing,
+        confirmHostKey: (_) async => true,
+        askSecret: (ask) async {
+          asked.add(ask);
+          return const SecretAnswer('typed');
+        },
+      );
+
+      expect(session.isConnected, isFalse);
+      expect(session.error, isNotNull);
+      expect(asked, isEmpty);
+      expect(refusing.writes, isEmpty);
     });
 
     test('a jump host asks for its own first, named with where it leads, and '

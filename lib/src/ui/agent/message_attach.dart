@@ -12,6 +12,7 @@ import '../../files/file_browser.dart';
 import '../../files/transfers.dart';
 import '../../platform.dart';
 import '../attach_gate.dart';
+import '../termul/tui_covered.dart';
 import '../toast.dart';
 import '../tui.dart';
 import 'agent_composer_extras.dart';
@@ -562,6 +563,7 @@ mixin MessageAttach<T extends StatefulWidget> on State<T> {
     final enable =
         enabled &&
         Visibility.of(context) &&
+        !TuiCovered.of(context) &&
         (ModalRoute.of(context)?.isCurrent ?? true);
     return DropTarget(
       enable: enable,

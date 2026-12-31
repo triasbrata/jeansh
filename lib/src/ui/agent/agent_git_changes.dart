@@ -1,4 +1,4 @@
-/// The project's git changes, on a phone's Details and on the Files page. In a
+/// The project's git changes, on a phone's Details. In a
 /// window with the right panel its Git tab lists them.
 library;
 

@@ -10,6 +10,7 @@ import '../../agent/agent_chat.dart' show Retried, RuleSave;
 import '../../agent/agent_permission_rules.dart';
 import '../../chat/claude_chat.dart';
 import '../../windows/windows.dart';
+import '../termul/tui_covered.dart';
 import '../tui.dart';
 import 'allow_scope_menu.dart';
 
@@ -323,7 +324,8 @@ mixin AskGate<W extends StatefulWidget> on State<W> {
   bool get _shown {
     var shown =
         TickerMode.getValuesNotifier(context).value.enabled &&
-        Visibility.of(context);
+        Visibility.of(context) &&
+        !TuiCovered.of(context);
     context.visitAncestorElements((e) {
       if (e.widget case Offstage(offstage: true)) shown = false;
       return shown;

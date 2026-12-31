@@ -97,6 +97,8 @@ jobs:
       # lost: red with the marker check taken out.
       - name: Test the lost-result rule
         run: bash tools/test_e2e_desktop_lost.sh
+      - name: Test how a multi-window phase's end is read
+        run: bash tools/test_e2e_desktop_end.sh
       - name: A cleanup-only failure of flutter test is a pass
         run: bash tools/test_e2e_desktop_cleanup.sh
 
@@ -1631,10 +1633,10 @@ jobs:
           if [ "$status" -eq 0 ]; then echo "✅ native crash scrub: all verdicts"; else echo "❌ native crash scrub failed ($status)"; fi
           exit $status
 
-      # The runner's SRGBProject (#1293): that the engine still has the getter it
-      # answers and still asks. This runner's screen is sRGB, so a look at the
+      # The runner's WideColour (#1293): that the engine still has the getter it
+      # replaces and still asks. This runner's screen is sRGB, so a look at the
       # window's surface could not go red here.
-      - name: Check the runner's sRGB project
+      - name: Check the runner's sRGB window
         if: ${{ !cancelled() }}
         timeout-minutes: 15
         run: |

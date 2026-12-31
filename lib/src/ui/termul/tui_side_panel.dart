@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'termul_theme.dart';
+import 'tui_covered.dart';
 
 /// [child] with a panel at its right edge: beside it, or [over] it with the
 /// rest dimmed, where a click outside or Esc asks for it to be dismissed.
@@ -20,9 +21,18 @@ class TuiSidePanelFrame extends StatefulWidget {
     required this.onResize,
     required this.onResizeEnd,
     this.over = false,
+    this.full = false,
+    this.dismissKeys = const [],
   });
 
+  /// Keys that dismiss it as Esc does, while it is over.
+  final List<ShortcutActivator> dismissKeys;
+
   final Widget child;
+
+  /// Over the whole of [child], which is not on screen then: a page, with no
+  /// scrim and no edge to drag.
+  final bool full;
 
   /// Null while the panel is shut.
   final Widget? panel;
@@ -97,14 +107,20 @@ class _TuiSidePanelFrameState extends State<TuiSidePanelFrame> {
     final p = TermulThemeData.of(context).palette;
     final panel = widget.panel;
     final over = _isOver(widget);
+    final full = over && widget.full;
     final framed = panel == null
         ? null
         : KeyedSubtree(
             key: _panel,
             child: Material(
               color: Theme.of(context).scaffoldBackgroundColor,
-              shape: Border(left: BorderSide(color: p.border)),
-              child: Stack(fit: StackFit.expand, children: [panel, _grip()]),
+              shape: widget.full
+                  ? null
+                  : Border(left: BorderSide(color: p.border)),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [panel, if (!widget.full) _grip()],
+              ),
             ),
           );
     return Stack(
@@ -114,36 +130,48 @@ class _TuiSidePanelFrameState extends State<TuiSidePanelFrame> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(
-              child: ExcludeFocus(excluding: over, child: widget.child),
+              child: TuiCovered(
+                covered: over || TuiCovered.of(context),
+                child: TickerMode(
+                  enabled: !full,
+                  child: ExcludeSemantics(
+                    excluding: full,
+                    child: ExcludeFocus(excluding: over, child: widget.child),
+                  ),
+                ),
+              ),
             ),
             if (framed != null && !over)
               SizedBox(width: widget.width, child: framed),
           ],
         ),
         if (over) ...[
-          Positioned.fill(
-            key: TuiSidePanelFrame.scrimKey,
-            child: Semantics(
-              button: true,
-              label: 'Close panel',
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: widget.onDismiss,
-                child: ColoredBox(color: TermulCards.scrim(p)),
+          if (!full)
+            Positioned.fill(
+              key: TuiSidePanelFrame.scrimKey,
+              child: Semantics(
+                button: true,
+                label: 'Close panel',
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: widget.onDismiss,
+                  child: ColoredBox(color: TermulCards.scrim(p)),
+                ),
               ),
             ),
-          ),
           Positioned(
             top: 0,
             bottom: 0,
             right: 0,
-            width: widget.width,
+            left: full ? 0 : null,
+            width: full ? null : widget.width,
             child: FocusScope.withExternalFocusNode(
               focusScopeNode: _scope,
               child: CallbackShortcuts(
                 bindings: {
                   const SingleActivator(LogicalKeyboardKey.escape):
                       widget.onDismiss,
+                  for (final key in widget.dismissKeys) key: widget.onDismiss,
                 },
                 // Something to hold the keys while nothing in the panel does.
                 child: Focus(autofocus: true, child: framed!),

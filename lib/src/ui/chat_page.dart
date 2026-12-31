@@ -54,6 +54,7 @@ import 'selection_separators.dart';
 import 'mermaid_view.dart';
 import 'settings_page.dart' show chatEnterSends, terminalSettings;
 import 'slash_command_menu.dart';
+import 'termul/tui_covered.dart';
 import 'text_size.dart';
 import 'terminal_page.dart' show openUrl;
 import 'terminal_paste.dart'
@@ -866,6 +867,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     final enable =
         _attachable &&
         Visibility.of(context) &&
+        !TuiCovered.of(context) &&
         (ModalRoute.of(context)?.isCurrent ?? true);
     final theme = Theme.of(context);
     return DropTarget(
@@ -1228,7 +1230,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// Whether a key may be taken for the box now: this chat is on screen, the
   /// page on top, no drawer is open over it, and no text field has the focus.
   bool _captureAllowed() {
-    if (_shown != true || !mounted) return false;
+    if (_shown != true || !mounted || TuiCovered.of(context)) return false;
     // A key is the key window's: a chat in another window taking it would
     // take the focus there, and with it the window.
     if (!WindowKey.of(context)) return false;
@@ -4988,7 +4990,7 @@ class _SessionRail extends StatelessWidget {
 /// The seconds tick here, once a second, with no round trip; the host is
 /// asked what the session is doing every [_look] while a watched turn is
 /// open. Both stop while the tab is hidden, the tab strip turning a hidden
-/// page's [TickerMode] off.
+/// page's [TickerMode] off; under the panel's page they go on.
 class _Progress extends StatefulWidget {
   const _Progress({required this.chat, required this.progress});
 
@@ -5014,7 +5016,13 @@ class _ProgressState extends State<_Progress> {
   }
 
   void _onTick() {
-    if (!mounted || !TickerMode.valuesOf(context).enabled) return;
+    if (!mounted) return;
+    // Under the panel's page it is still the tab on screen, and what its
+    // session waits for is said on the way back.
+    if (!TickerMode.valuesOf(context).enabled &&
+        !(TuiCovered.of(context) && Visibility.of(context))) {
+      return;
+    }
     final now = chatNow();
     final looked = _looked;
     if (looked == null || now.difference(looked) >= _look) {

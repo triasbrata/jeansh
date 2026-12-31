@@ -52,7 +52,6 @@ import '../v2/phone_tabs.dart';
 import '../v2/shell_scope.dart';
 import 'agent_defaults.dart';
 import 'agent_details.dart';
-import 'agent_composer.dart' show agentColumnWidth;
 import 'agent_dialogs.dart';
 import 'close_agent.dart';
 import 'agent_git_changes.dart';
@@ -329,9 +328,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// going back to one finds its tabs as they were.
   final Map<String, ({Workspace ws, AgentProject project})> _docks = {};
 
-  // What the right panel, a phone's Details and the Files page list of an
-  // agent: its git changes, the files it opened and, with no panel to keep
-  // them, the lists folded shut.
+  // What the right panel and a phone's Details list of an agent: its git
+  // changes, the files it opened and, with no panel to keep them, the lists
+  // folded shut.
   final Map<String, AgentGit> _gits = {};
   final Map<String, List<String>> _recentFiles = {};
   final Map<String, bool> _wasWorking = {};
@@ -385,8 +384,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// Whether nothing opaque lies over this view.
   bool _visible = true;
 
-  /// The window's right panel; null on a phone and in a narrow window, which
-  /// have the lists in Details and on the Files page.
+  /// The window's right panel, a page over the view in a narrow window; null
+  /// on a phone, which has the lists in Details.
   AgentPanes? _panes;
 
   @override
@@ -405,9 +404,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   @override
   AgentPane? agentPane(String wsId, String tabId) => _paneOf(wsId, tabId);
 
-  /// The lists of one agent, for the right panel, or for the sheet or page
-  /// [over] the conversation, which closes where what a row opens lies under
-  /// it.
+  /// The lists of one agent, for the right panel, or for the sheet [over] the
+  /// conversation, which closes where what a row opens lies under it.
   AgentPane? _paneOf(String wsId, String tabId, [BuildContext? over]) {
     final project = _ws.workspaces
         .where((w) => w.id == wsId)
@@ -433,6 +431,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
 
     return AgentPane(
+      needsYou: (chat?.waitsForAnswer ?? false) || _asking(wsId, tabId),
       subAgents: chat == null ? const [] : panelSubAgents(chat),
       peers: chat == null ? const [] : _peersOf(chat, (ws: wsId, tab: tabId)),
       changed: changedFiles(history, root: project.path),
@@ -445,6 +444,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       root: project.path,
       gitFiles: browses ? _gitFor(project).status?.files ?? const [] : const [],
       onOpenSub: (sub) {
+        // Over the panel's page, so that the way back is to the page.
+        if (chat != null && (_panes?.paged ?? false)) {
+          _openSubScreen(chat, agent, sub.id);
+          return;
+        }
         if (_inCard) close();
         _openSub(wsId, tabId, sub.id);
       },
@@ -797,8 +801,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     unawaited(_openFrom(ws.id, sel.tab.id, path, line: line));
   }
 
-  /// The picked agent's lists, on a phone's Details and on the Files page:
-  /// what the right panel has of it in a wide window.
+  /// The picked agent's lists, on a phone's Details: what the right panel has
+  /// of it.
   Widget _lists(BuildContext over) {
     final ws = _ws.selected;
     final sel = _ws.selectedTab;
@@ -831,10 +835,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             changed: pane.changed,
             shut: shut,
             touch: touch,
-            onDiff: (file) {
-              if (_inCard) close();
-              _openPhoneDiff(git, file);
-            },
+            // A screen over Details, and back to it.
+            onDiff: (file) => _openPhoneDiff(git, file),
             onOpen: pane.onOpen,
             onOpenInGit: widget.onOpenGit == null
                 ? null
@@ -844,27 +846,6 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
                   },
           ),
       ],
-    );
-  }
-
-  /// The lists as a page, for a window with no right panel.
-  Future<void> _openFilesPage() {
-    // Read for the first time, git reads itself.
-    if (_gits.containsKey(_ws.selectedTab?.project.path)) _refreshGit();
-    return Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (ctx) => Scaffold(
-          appBar: AppBar(title: const Text('Files')),
-          body: ValueListenableBuilder(
-            valueListenable: _tick,
-            builder: (_, _, _) => ListView(
-              key: const ValueKey('agent-files-page'),
-              padding: const EdgeInsets.fromLTRB(4, 0, 4, 16),
-              children: [_lists(ctx)],
-            ),
-          ),
-        ),
-      ),
     );
   }
 
@@ -1231,12 +1212,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       return true;
     }
     if (panel) {
-      // The window's panel; with none, this agent's Files page.
-      if (_panes case final panes?) {
-        panes.toggle();
-      } else if (_browser != null && _ws.selectedTab != null) {
-        unawaited(_openFilesPage());
-      }
+      _panes?.toggle();
       return true;
     }
     if (_paletteOpen) return false;
@@ -3453,44 +3429,14 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     final covered = sel == null
         ? agentView
         : _withPeer(ws.id, sel.tab.id, agentView);
-    final content = _phone(context) ? covered : _withFilesButton(covered);
     final wide = _wide(context);
     // A project with no agent has its terminals too.
     final docked = sel?.project ?? _ws.selectedProject;
     if (docked != null) {
       _docks['${ws.id}/${docked.id}'] = (ws: ws, project: docked);
     }
-    return _withTerminal(content, ws, sel, wide);
+    return _withTerminal(covered, ws, sel, wide);
   }
-
-  /// [view] with, where no right panel stands beside it, the button to this
-  /// agent's Files page in its top corner. A window has one button for a
-  /// panel: this one, or the right panel's at the tab strip's end.
-  Widget _withFilesButton(Widget view) => LayoutBuilder(
-    builder: (context, box) => Stack(
-      fit: StackFit.expand,
-      children: [
-        view,
-        if (_panes == null && _browser != null && _ws.selectedTab != null)
-          Positioned(
-            // Under the pinned prompt's arrows where the conversation's
-            // column reaches this corner.
-            top: box.maxWidth < agentColumnWidth + 88 ? 34 : 17,
-            right: 12,
-            child: TuiIconButton(
-              key: const ValueKey('agent-files-button'),
-              icon: '·',
-              data: Icons.view_sidebar_outlined,
-              tooltip: 'Show this agent’s files',
-              framed: true,
-              size: 32,
-              iconSize: 16,
-              onPressed: () => unawaited(_openFilesPage()),
-            ),
-          ),
-      ],
-    ),
-  );
 
   /// The agent's view with the project's terminal under it, at the size this
   /// device keeps it: folded to its bar, its own height, or nearly all of the

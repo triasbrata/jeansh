@@ -30,6 +30,7 @@ class Dartssh2Transport implements SessionTransport {
     this.onNotice,
     this.loadHosts,
     this.onPrompt,
+    this.signInLimit = const Duration(seconds: 20),
   }) : _knownHosts = knownHosts ?? KnownHostStore();
 
   final KnownHostStore _knownHosts;
@@ -41,6 +42,12 @@ class Dartssh2Transport implements SessionTransport {
   /// isolate `IsolateTransport` runs this on. That one hands over a loader
   /// that asks the UI isolate instead.
   final Future<List<HostProfile>> Function()? loadHosts;
+
+  /// How long a server has to get as far as asking for the password or the
+  /// key, on each hop. Not counted while the host key question is on screen,
+  /// and over for good once that question is reached: what a person is asked
+  /// for after it (a one-time code, a Tailscale check) has no end from here.
+  final Duration signInLimit;
 
   /// Asked when a host's key is not the one pinned for it — the first
   /// connect, or a key that has changed — so the user decides rather than
@@ -77,6 +84,7 @@ class Dartssh2Transport implements SessionTransport {
       onNotice,
       loadHosts,
       onPrompt,
+      signInLimit,
     ).._environment = environment;
     await session._open(
       host: host,
@@ -198,6 +206,7 @@ class _RoomyClient extends SSHClient {
     super.authTimeout,
     super.onVerifyHostKey,
     super.algorithms,
+    super.printDebug,
   }) {
     done.catchError((Object _) {}).whenComplete(_closeSpares);
   }
@@ -342,6 +351,7 @@ class _Dartssh2Session
     this._onNotice,
     this._loadHosts,
     this._onPrompt,
+    this._signInLimit,
   );
 
   final KnownHostStore _knownHosts;
@@ -350,6 +360,7 @@ class _Dartssh2Session
   final void Function(String message)? _onNotice;
   final Future<List<HostProfile>> Function()? _loadHosts;
   final AuthPromptHandler? _onPrompt;
+  final Duration _signInLimit;
 
   final _output = StreamController<String>.broadcast();
   final _status = ValueNotifier(SessionStatus.connecting);
@@ -382,6 +393,16 @@ class _Dartssh2Session
   /// Set while an address of the host being signed in to is dialled: a failure
   /// then never reached it, see [UnreachedException].
   bool _dialling = false;
+
+  /// Set from a server turning the password down until it asks for something
+  /// that was not just turned down. macOS's sshd never does: given the same
+  /// password over keyboard-interactive, it says nothing until its own two
+  /// minutes are up and then drops the connection, which is the refusal.
+  bool _turnedDown = false;
+
+  /// Set when a server ran out of [_signInLimit]: the same, as nothing secret
+  /// had been asked of us yet.
+  bool _silent = false;
 
   /// Set when we reject the server's key, so the generic handshake failure
   /// that follows can be reported as the security event it actually is.
@@ -494,7 +515,10 @@ class _Dartssh2Session
 
       _status.value = SessionStatus.connected;
     } catch (error) {
-      final problem = _describe(error);
+      final refused = _turnedDown && error is SSHAuthError;
+      final problem = _describe(
+        refused ? SSHAuthFailError('All authentication methods failed') : error,
+      );
       _failure = hop == host ? problem : 'Through ${hop.displayName}: $problem';
       await _teardown();
       _status.value = SessionStatus.failed;
@@ -502,7 +526,7 @@ class _Dartssh2Session
       // the server refused.
       final kind = error is SecretException ? error.kind : null;
       if (kind != null ||
-          (error is SSHAuthFailError &&
+          ((error is SSHAuthFailError || refused) &&
               _signInCancelled == null &&
               _hostKeyRefused == null)) {
         throw SecretException(
@@ -513,7 +537,7 @@ class _Dartssh2Session
           chain: chain.sublist(0, chain.indexOf(hop) + 1),
         );
       }
-      if (_dialling) throw UnreachedException(_failure!);
+      if (_dialling || _silent) throw UnreachedException(_failure!);
       throw SshSessionException(_failure!);
     }
   }
@@ -564,7 +588,10 @@ class _Dartssh2Session
 
     Future<_RoomyClient> signIn({required bool spare}) async {
       // A spare's dial is after the connect, which this is not about.
-      if (!spare) _dialling = true;
+      if (!spare) {
+        _dialling = true;
+        _turnedDown = false;
+      }
       final answered = await dial();
       if (!spare) _dialling = false;
       final AuthPromptHandler? prompts = !spare
@@ -572,22 +599,82 @@ class _Dartssh2Session
           : _onPrompt == null
           ? null
           : (_) async => null;
+      /// It asks for something new, so what it turned down is not the end.
+      void more() {
+        if (!spare) _turnedDown = false;
+      }
       final answerer = prompts == null || isTailscale
           ? null
-          : KeyboardInteractiveAnswerer(savedPassword: password, ask: prompts);
-      return _RoomyClient(
+          : KeyboardInteractiveAnswerer(
+              savedPassword: password,
+              ask: (request) {
+                more();
+                return prompts(request);
+              },
+            );
+      // A server that takes the connection and then says nothing, or stops
+      // part way, is given up on: dartssh2 would wait for it for ever. Its own
+      // `handshakeTimeout` would count the host key question too.
+      late final _RoomyClient client;
+      Timer? limit;
+      var asked = false;
+      // The password is with the server, and its answer not in.
+      var unanswered = false;
+      void count() {
+        if (asked) return;
+        limit = Timer(_signInLimit, () {
+          if (!spare) _silent = true;
+          client.close().ignore();
+          // Through a jump host a close only says goodbye and waits for one.
+          answered.socket.destroy();
+        });
+      }
+
+      /// The server got to the password or the key, so it is an SSH server.
+      void reached() {
+        asked = true;
+        limit?.cancel();
+      }
+
+      count();
+      client = _RoomyClient(
         _QuietCloseSocket(answered.socket),
         username: host.username,
-        identities: identities,
+        identities: [
+          for (final key in identities)
+            SSHIdentity.custom(
+              type: key.type,
+              publicKey: key.toPublicKey(),
+              comment: key.comment,
+              shouldProbe: key.shouldProbe,
+              signer: (data) {
+                reached();
+                return key.sign(data);
+              },
+            ),
+        ],
         // Offer nothing for Tailscale SSH. dartssh2 always appends `none` as
         // the last method to try, so with no others configured that is the
         // only one attempted — which is what tailscaled expects. Anything else
         // would be tried first and rejected before we ever got there.
-        onPasswordRequest: isTailscale ? null : () => password,
+        onPasswordRequest: isTailscale
+            ? null
+            : () {
+                reached();
+                unanswered = true;
+                return password;
+              },
         // Never offered for Tailscale SSH, whose check is the banner below.
         onUserInfoRequest: answerer == null
             ? null
             : (request) async {
+                // A question of the server's own: a person may be typing a
+                // one-time code. The password or the key came before it, as
+                // dartssh2 orders things today.
+                reached();
+                // A round with nothing to answer is the server saying
+                // something, such as that it sent a push.
+                if (request.prompts.isEmpty) more();
                 try {
                   return await answerer.answerOrCancel(request);
                 } on SignInCancelled {
@@ -599,7 +686,11 @@ class _Dartssh2Session
                   rethrow;
                 }
               },
-        onUserauthBanner: spare ? null : _onAuthBanner,
+        // Tailscale SSH asks for no password or key: its check comes here.
+        onUserauthBanner: (banner) {
+          reached();
+          if (!spare) _onAuthBanner(banner);
+        },
         // The check is completed in a browser by a human, so the usual auth
         // deadline is far too short; a spare has nobody to complete it.
         authTimeout: spare
@@ -607,20 +698,38 @@ class _Dartssh2Session
             : isTailscale
             ? const Duration(minutes: 5)
             : null,
-        onVerifyHostKey: (type, fingerprint) => spare
-            ? _knownHosts.trust(
-                host,
-                answered.address,
-                utf8.decode(fingerprint),
-                null,
-                keyType: type,
-              )
-            : _verifyHostKey(
-                host,
-                answered.address,
-                utf8.decode(fingerprint),
-                type,
-              ),
+        onVerifyHostKey: (type, fingerprint) async {
+          // The user may be asked, and takes as long as they take.
+          limit?.cancel();
+          try {
+            return await (spare
+                ? _knownHosts.trust(
+                    host,
+                    answered.address,
+                    utf8.decode(fingerprint),
+                    null,
+                    keyType: type,
+                  )
+                : _verifyHostKey(
+                    host,
+                    answered.address,
+                    utf8.decode(fingerprint),
+                    type,
+                  ));
+          } finally {
+            count();
+          }
+        },
+        // dartssh2 says only here that the server turned something down.
+        printDebug: (line) {
+          if (line == 'SSHClient._handleUserauthFailure' && unanswered) {
+            unanswered = false;
+            if (!spare) _turnedDown = true;
+          } else if (line?.startsWith('Authentication partially') ?? false) {
+            // Taken, not refused: a second factor may take a person's time.
+            more();
+          }
+        },
         // OpenSSH's own order. dartssh2 puts AES-GCM first, and pointycastle's
         // GCM runs about 1.3 MB/s, some 30 times slower than ChaCha20 or
         // AES-CTR, all of it on the UI isolate: a 70 MB download held it for
@@ -635,6 +744,9 @@ class _Dartssh2Session
           ],
         ),
       );
+      // Signed in, or the connection is gone: nothing left to count.
+      client.authenticated.then((_) => reached(), onError: (_) => reached());
+      return client;
     }
 
     final client = await signIn(spare: false);
@@ -1020,6 +1132,7 @@ class _Dartssh2Session
     if (refused != null) return refused;
     final cancelled = _signInCancelled;
     if (cancelled != null) return cancelled;
+    if (_silent) return 'The server did not answer as an SSH server.';
     if (error is SshSessionException) return error.message;
     if (error is SSHAuthFailError) {
       return 'Authentication rejected. Check the username and credentials.';

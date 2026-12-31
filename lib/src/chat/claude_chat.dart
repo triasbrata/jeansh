@@ -2384,6 +2384,12 @@ class ClaudeChat extends ChangeNotifier {
     );
   }
 
+  /// Whether it waits for the person: a watched session at its terminal, or a
+  /// question Claude asked this chat's own process.
+  bool get needsYou =>
+      progress?.waitingFor != null ||
+      _entries.any((e) => e is ChatQuestion && e.ask.answerable);
+
   void _startTurn(Object? timestamp) {
     if (_pastOnly || _turnStart != null) return;
     _turnStart =

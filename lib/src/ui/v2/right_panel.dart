@@ -9,6 +9,8 @@ import '../../telemetry/tap_log.dart';
 import '../termul/tui_side_panel.dart';
 import '../termul/tui_tabs.dart';
 import '../termul/tui_tooltip.dart';
+import '../title_bar.dart';
+import '../tui.dart' show TermulTextAction, TermulThemeData, TuiAppBar;
 
 enum RightPanelTab { files, git, agent }
 
@@ -61,6 +63,9 @@ PanelOffer panelShowing(SessionManager sessions) => panelOffer(
 /// Where the card has no room for both, it opens over the card, and only when
 /// asked: one that was docked shuts to its button, and is docked again when
 /// there is room.
+///
+/// A window too narrow for the sidebar has it as a page of its own, opened only
+/// when asked and not kept: what is open beside is left as it is.
 class RightPanelController extends ChangeNotifier {
   static const openKey = 'sshbox.v2.panel.open';
   static const tabKey = 'sshbox.v2.panel.tab';
@@ -84,6 +89,10 @@ class RightPanelController extends ChangeNotifier {
 
   /// Null until the card was laid out.
   bool? _fits;
+
+  /// The window is too narrow for the sidebar: the panel is a page over it.
+  bool _page = false;
+  bool _pageOpen = false;
   double _room = 0;
   double _width = firstWidth;
   bool _disposed = false;
@@ -110,9 +119,18 @@ class RightPanelController extends ChangeNotifier {
   }
 
   /// The panel stands over the card, not beside it.
-  bool get over => _offered && _fits == false && _over;
+  bool get over => _offered && !_page && _fits == false && _over;
 
-  bool get shown => _offered && (_fits == false ? _over : _docked);
+  bool get shown => _offered && (_page ? _pageOpen : _beside);
+
+  /// Open beside the page.
+  bool get _beside => _fits == false ? _over : _docked;
+
+  /// The panel is showing as a page of its own.
+  bool get paged => _page && shown;
+
+  /// Over the card or the window: in front of the tab, so it goes first.
+  bool get covering => over || paged;
 
   double get width => _width.clamp(minWidth, _widest);
 
@@ -132,19 +150,26 @@ class RightPanelController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// The card is [card] wide. Told while it is laid out, so those listening
-  /// hear after.
-  void room(double card) {
+  /// The card is [card] wide, or the window where the panel is a [page] over
+  /// it, or has no place at all, as on a narrow tablet, which never opens it.
+  /// Told while it is laid out, so those listening hear after.
+  void room(double card, {bool page = false}) {
     _room = card;
     final fits = card >= minWidth + minPage;
-    if (fits == _fits) return;
-    // Over the card with room again: docked, as it is now open.
-    if (fits && _over) {
-      _docked = true;
-      unawaited(_save());
+    if (page ? _page : !_page && fits == _fits) return;
+    // A page left open when the window gets wide is the panel.
+    final leftOpen = !page && _pageOpen;
+    _page = page;
+    _pageOpen = false;
+    if (!page) {
+      // Over the card with room again: docked, as it is now open.
+      if (fits && (_over || leftOpen)) {
+        _docked = true;
+        unawaited(_save());
+      }
+      _over = !fits && (_over || leftOpen);
+      _fits = fits;
     }
-    _over = false;
-    _fits = fits;
     scheduleMicrotask(() {
       if (!_disposed) notifyListeners();
     });
@@ -177,11 +202,19 @@ class RightPanelController extends ChangeNotifier {
   void dismissOver() {
     // Also one the tab just shown has no panel for, or it would be back with
     // the next tab that has.
-    if (_fits == false && _over) _setOpen(false);
+    if (_page) {
+      // A panel the narrow window hides was over the tab that is left.
+      _over = false;
+      if (_pageOpen) _setOpen(false);
+    } else if (_fits == false && _over) {
+      _setOpen(false);
+    }
   }
 
   void _setOpen(bool open) {
-    if (_fits == false) {
+    if (_page) {
+      _pageOpen = open;
+    } else if (_fits == false) {
       _over = open;
     } else {
       _docked = open;
@@ -242,6 +275,64 @@ class RightPanelFrame extends StatelessWidget {
         );
       },
     ),
+  );
+}
+
+/// The panel as a page of its own, in a window too narrow to have it beside the
+/// page: [panel] under a header with the way back. The header keeps below a
+/// Mac's window buttons, and the band they are in moves the window.
+class RightPanelPage extends StatelessWidget {
+  const RightPanelPage({
+    super.key,
+    required this.title,
+    required this.onBack,
+    required this.panel,
+    this.needsYou = false,
+  });
+
+  static const pageKey = ValueKey('right-panel-page');
+
+  final String title;
+  final VoidCallback onBack;
+  final Widget panel;
+
+  /// The agent or chat under the page waits for an answer: the way back is
+  /// marked as the sidebar marks it.
+  final bool needsYou;
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    key: pageKey,
+    fit: StackFit.expand,
+    children: [
+      Column(
+        children: [
+          TuiAppBar(
+            title: Text(title),
+            leading: TermulTextAction(
+              label: needsYou ? 'Back, needs you' : 'Back',
+              text: '←',
+              mark: needsYou
+                  ? TermulThemeData.of(context).palette.yellow
+                  : null,
+              onTap: onBack,
+            ),
+          ),
+          Expanded(child: SafeArea(top: false, child: panel)),
+        ],
+      ),
+      if (drawsInTitleBar)
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          height: MediaQuery.paddingOf(context).top,
+          child: const Listener(
+            behavior: HitTestBehavior.opaque,
+            onPointerDown: dragWindow,
+          ),
+        ),
+    ],
   );
 }
 

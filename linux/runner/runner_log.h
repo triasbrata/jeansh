@@ -58,6 +58,7 @@ static void runner_log_signal(int signal_number) {
                      : signal_number == SIGBUS  ? "SIGBUS"
                      : signal_number == SIGFPE  ? "SIGFPE"
                      : signal_number == SIGILL  ? "SIGILL"
+                     : signal_number == SIGTRAP ? "SIGTRAP"
                                                 : "signal";
   if (runner_log_fd >= 0) {
     ssize_t ignored = write(runner_log_fd, "fatal signal: ", 14);
@@ -72,13 +73,37 @@ static void runner_log_signal(int signal_number) {
   raise(signal_number);
 }
 
+// GLib ends the process on a fatal message, an X error among them, and says why
+// on stderr alone, which may be kept by nobody (#779): it is written here too.
+// Fatal messages only, the library's own words.
+static GLogWriterOutput runner_log_fatal(GLogLevelFlags level,
+                                         const GLogField* fields, gsize count,
+                                         gpointer data) {
+  if (level & G_LOG_LEVEL_ERROR) {
+    for (gsize i = 0; i < count; i++) {
+      if (runner_log_fd < 0 || strcmp(fields[i].key, "MESSAGE") != 0 ||
+          fields[i].length >= 0) {
+        continue;
+      }
+      const char* text = static_cast<const char*>(fields[i].value);
+      runner_log("fatal message:");
+      ssize_t ignored = write(runner_log_fd, text, strlen(text));
+      ignored = write(runner_log_fd, "\n", 1);
+      (void)ignored;
+    }
+  }
+  return g_log_writer_default(level, fields, count, data);
+}
+
 static void runner_log_exit() { runner_log("atexit: process exiting"); }
 
 static void runner_log_start() {
   runner_log_open();
   runner_log("---- start");
-  const int signals[] = {SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL};
+  // SIGTRAP is GLib's own end on an error it cannot go on from (#779).
+  const int signals[] = {SIGSEGV, SIGABRT, SIGBUS, SIGFPE, SIGILL, SIGTRAP};
   for (int s : signals) signal(s, runner_log_signal);
+  g_log_set_writer_func(runner_log_fatal, nullptr, nullptr);
   atexit(runner_log_exit);
 }
 

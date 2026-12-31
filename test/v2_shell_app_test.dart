@@ -38,6 +38,9 @@ import 'package:sshbox/src/ui/agent/agent_import.dart';
 import 'package:sshbox/src/ui/agent/agent_launcher.dart';
 import 'package:sshbox/src/ui/agent/agent_palette.dart';
 import 'package:sshbox/src/ui/agent/agent_shell.dart';
+import 'package:sshbox/src/ui/agent/agent_tab_view.dart';
+import 'package:sshbox/src/ui/agent/peer_view.dart';
+import 'package:sshbox/src/ui/agent/agent_details.dart';
 import 'package:sshbox/src/ui/agent/sub_agent_view.dart';
 import 'package:sshbox/src/ui/agent_window.dart';
 import 'package:sshbox/src/ui/file_editor_page.dart';
@@ -49,10 +52,12 @@ import 'package:sshbox/src/ui/secret_prompt.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
+import 'package:sshbox/src/ui/title_bar.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/agent_tab.dart';
 import 'package:sshbox/src/ui/v2/right_panel.dart';
 import 'package:sshbox/src/ui/v2/files_body.dart';
+import 'package:sshbox/src/ui/v2/files_mode.dart';
 import 'package:sshbox/src/ui/v2/home_mode.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
 import 'package:sshbox/src/ui/v2/machine_picker.dart';
@@ -225,6 +230,40 @@ class _TmuxAgentShell extends _AgentShell {
       write: (Uint8List _) {},
       close: () {},
     );
+  }
+}
+
+/// [_AgentShell] that a chat of its own reads and talks to.
+class _ChatShell extends _FilesShell implements ChannelCapable {
+  /// The one session `claude agents --json` lists.
+  final row = <String, Object?>{};
+
+  /// What follows the watched session's transcript, and the chat's own
+  /// `claude -p`.
+  StreamController<Uint8List>? transcript;
+  StreamController<Uint8List>? own;
+
+  static void say(StreamController<Uint8List>? to, Map<String, dynamic> e) =>
+      to!.add(utf8.encode('${jsonEncode(e)}\n'));
+
+  @override
+  Future<CommandChannel> open(String command) async {
+    Stream<Uint8List> once(String text) => Stream.value(utf8.encode(text));
+    final Stream<Uint8List> output;
+    if (command.contains('control_request')) {
+      output = once('');
+    } else if (command.contains('--resume')) {
+      output = (own = StreamController<Uint8List>()).stream;
+    } else if (command.contains('agents --json')) {
+      output = once(jsonEncode([if (row.isNotEmpty) row]));
+    } else if (command.contains(' -f ')) {
+      output = (transcript = StreamController<Uint8List>()).stream;
+    } else if (command.contains('.jsonl')) {
+      output = once('0\n');
+    } else {
+      output = once('');
+    }
+    return (output: output, write: (Uint8List _) {}, close: () {});
   }
 }
 
@@ -3025,6 +3064,927 @@ void main() {
         next.dispose();
       },
     );
+  });
+
+  group('the panel as a page in a narrow window (#1263)', () {
+    final linux = TargetPlatformVariant.only(TargetPlatform.linux);
+    final page = find.byKey(RightPanelPage.pageKey);
+    Finder onPage(Finder f) => find.descendant(of: page, matching: f);
+    Finder pageTab(String label) => onPage(
+      find.byWidgetPredicate((w) => w is TuiButton && w.label == label),
+    );
+    bool picked(WidgetTester tester, String label) =>
+        tester.widget<TuiButton>(pageTab(label)).selected ?? false;
+    final back = onPage(
+      find.byWidgetPredicate((w) => w is TermulTextAction && w.label == 'Back'),
+    );
+    Future<void> tap(WidgetTester tester, Finder finder) async {
+      await tester.tap(finder);
+      await _settle(tester);
+    }
+
+    Future<void> resize(WidgetTester tester, double width) async {
+      tester.view.physicalSize = Size(width, 800);
+      await _settle(tester);
+    }
+
+    /// The agent `one` on screen, which read a file and has a sub-agent, in a
+    /// window then made narrow.
+    Future<_AgentFilesShell> narrow(WidgetTester tester) async {
+      final shell = _AgentFilesShell();
+      await _startAgents(tester, as: shell);
+      await _openRow(tester, 'one');
+      var seq = 0;
+      void ev(Map<String, dynamic> e) => shell.attached.single.add(
+        utf8.encode('${jsonEncode({'seq': seq++, 'ev': e})}\n'),
+      );
+      ev({'relay': 'attached'});
+      ev({'relay': 'live'});
+      ev({
+        'type': 'assistant',
+        'message': {
+          'content': [
+            {
+              'type': 'tool_use',
+              'id': 'r1',
+              'name': 'Read',
+              'input': {'file_path': '/home/me/notes.txt'},
+            },
+            {
+              'type': 'tool_use',
+              'id': 'a1',
+              'name': 'Agent',
+              'input': {'subagent_type': 'Explore', 'prompt': 'look'},
+            },
+          ],
+        },
+      });
+      ev({
+        'type': 'user',
+        'message': {
+          'content': [
+            {'type': 'tool_result', 'tool_use_id': 'r1', 'content': 'ok'},
+          ],
+        },
+      });
+      await _settle(tester);
+      await resize(tester, 650);
+      return shell;
+    }
+
+    testWidgets('has the panel’s tabs and lists, sub-agents in Agent alone', (
+      tester,
+    ) async {
+      await narrow(tester);
+      expect(page, findsNothing);
+      expect(find.byKey(const ValueKey('agent-files-button')), findsNothing);
+      await tap(tester, _button(RightPanelButton.open));
+
+      for (final tab in ['Files', 'Git', 'Agent']) {
+        expect(pageTab(tab), findsOneWidget, reason: tab);
+      }
+      expect(picked(tester, 'Files'), isTrue);
+      expect(onPage(find.text('Used by this agent (1)')), findsOneWidget);
+      // The project's tree is under them.
+      expect(onPage(find.byType(FilesMode)), findsOneWidget);
+      expect(onPage(find.textContaining('Sub-agents')), findsNothing);
+      // The header takes the tab's name, not a section's.
+      expect(onPage(find.widgetWithText(TuiAppBar, 'one')), findsOneWidget);
+
+      await tap(tester, pageTab('Git'));
+      expect(onPage(find.textContaining('Sub-agents')), findsNothing);
+      await tap(tester, pageTab('Agent'));
+      expect(onPage(find.text('Sub-agents (1)')), findsOneWidget);
+      expect(onPage(find.textContaining('Changed files')), findsOneWidget);
+    }, variant: linux);
+
+    final panel = find.byKey(RightPanel.panelKey);
+    Finder panelButton(String label) => find.descendant(
+      of: panel,
+      matching: find.byWidgetPredicate(
+        (w) => w is TuiButton && w.label == label,
+      ),
+    );
+    RightPanelTab panelTab(WidgetTester tester) =>
+        tester.widget<RightPanel>(find.byType(RightPanel)).tab;
+
+    testWidgets('a panel open in a wide window does not cover a window made '
+        'narrow, and is back when it is wide', (tester) async {
+      await narrow(tester);
+      await resize(tester, 1400);
+      await tap(tester, _button(RightPanelButton.open));
+      await tap(tester, panelButton('Git'));
+
+      await resize(tester, 650);
+      expect(page, findsNothing);
+      expect(panel, findsNothing);
+      expect(find.byType(AgentWorkspaceView).hitTestable(), findsOneWidget);
+      await resize(tester, 1400);
+      expect(panel, findsOneWidget);
+      expect(panelTab(tester), RightPanelTab.git);
+
+      // Nor is it shut by the page being opened and shut meanwhile.
+      await resize(tester, 650);
+      await tap(tester, _button(RightPanelButton.open));
+      expect(picked(tester, 'Git'), isTrue);
+      await tap(tester, back);
+      await resize(tester, 1400);
+      expect(panel, findsOneWidget);
+    }, variant: linux);
+
+    testWidgets('a page left open when the window gets wide is the panel, on '
+        'its tab', (tester) async {
+      await narrow(tester);
+      await tap(tester, _button(RightPanelButton.open));
+      await tap(tester, pageTab('Git'));
+      await tap(tester, back);
+      expect(page, findsNothing);
+      await resize(tester, 1400);
+      expect(panel, findsNothing);
+      await resize(tester, 650);
+      await tap(tester, _button(RightPanelButton.open));
+      expect(picked(tester, 'Git'), isTrue);
+
+      await resize(tester, 1400);
+      expect(page, findsNothing);
+      expect(panel, findsOneWidget);
+      expect(panelTab(tester), RightPanelTab.git);
+      await resize(tester, 650);
+      expect(page, findsNothing);
+    }, variant: linux);
+
+    testWidgets(
+      'a panel over the card is over it again after a narrow window',
+      (tester) async {
+        await narrow(tester);
+        // Beside the sidebar's rail with no room beside the page.
+        await resize(tester, 740);
+        await tap(tester, _button(RightPanelButton.open));
+        expect(panel, findsOneWidget);
+        await resize(tester, 650);
+        expect(page, findsNothing);
+        await resize(tester, 740);
+        expect(panel, findsOneWidget);
+        expect(find.byKey(TuiSidePanelFrame.scrimKey), findsOneWidget);
+      },
+      variant: linux,
+    );
+
+    testWidgets('Esc and Back go back to the conversation, which was kept', (
+      tester,
+    ) async {
+      await narrow(tester);
+      final view = tester.state(find.byType(AgentWorkspaceView));
+      await tap(tester, _button(RightPanelButton.open));
+      // Covered, it is neither read out nor on screen.
+      expect(
+        TickerMode.valuesOf(tester.element(find.byType(AgentWorkspaceView)))
+            .enabled,
+        isFalse,
+      );
+      await _escape(tester);
+      expect(page, findsNothing);
+      expect(tester.state(find.byType(AgentWorkspaceView)), same(view));
+
+      // The panel's key opens it, and shuts it again.
+      Future<void> key() async {
+        await _chord(tester, LogicalKeyboardKey.keyB, shift: true);
+        await _settle(tester);
+      }
+
+      await key();
+      expect(page, findsOneWidget);
+      await key();
+      expect(page, findsNothing);
+
+      await tap(tester, _button(RightPanelButton.open));
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(page, findsNothing);
+      expect(_sessions(tester).activeAgent?.agentTabId, 'one');
+    }, variant: linux);
+
+    testWidgets('a sub-agent opened from it comes back to it', (tester) async {
+      await narrow(tester);
+      await tap(tester, _button(RightPanelButton.open));
+      await tap(tester, pageTab('Agent'));
+      await tap(tester, onPage(find.byKey(const ValueKey('sub-a1'))));
+      expect(find.byType(SubAgentScreen), findsOneWidget);
+      expect(_sessions(tester).activeAgent!.showsSubAgent, isFalse);
+
+      await tap(tester, find.byTooltip('Back'));
+      expect(find.byType(SubAgentScreen), findsNothing);
+      expect(picked(tester, 'Agent'), isTrue);
+    }, variant: linux);
+
+    testWidgets('a file opened from it takes its place', (tester) async {
+      await narrow(tester);
+      await tap(tester, _button(RightPanelButton.open));
+      await tap(
+        tester,
+        onPage(find.byKey(const ValueKey('used-/home/me/notes.txt'))),
+      );
+      expect(_sessions(tester).activeKind, TabKind.file);
+      expect(page, findsNothing);
+      // A file's tab: the same page, with no agent in it.
+      await tap(tester, _button(RightPanelButton.open));
+      expect(pageTab('Files'), findsOneWidget);
+      expect(pageTab('Git'), findsOneWidget);
+      expect(pageTab('Agent'), findsNothing);
+    }, variant: linux);
+
+    testWidgets('Files and Git on it are of the project of the tab under it', (
+      tester,
+    ) async {
+      final two = _shop();
+      (two['projects'] as List).add({
+        'id': 'web',
+        'name': 'web',
+        'path': '/srv/web',
+        'tabs': <Map<String, dynamic>>[],
+      });
+      await _startAgents(tester, as: _AgentFilesShell(), workspace: two);
+      await _openRow(tester, 'one');
+      final home = tester.widget<V2Shell>(find.byType(V2Shell)).home;
+      await resize(tester, 650);
+      home.pickAllProjects();
+      await _settle(tester);
+      expect([for (final p in home.panelProjects) p.id], ['api', 'web']);
+      await tap(tester, _button(RightPanelButton.open));
+      expect([for (final p in home.panelProjects) p.id], ['api']);
+    }, variant: linux);
+
+    testWidgets('a session it talks to opens in the page’s place', (
+      tester,
+    ) async {
+      final shell = await narrow(tester);
+      shell.host.peerMessages!['reviewer'] = {
+        'messages': [
+          {'direction': 'out', 'text': 'please review', 'at': 0},
+        ],
+      };
+      shell.attached.single.add(
+        utf8.encode(
+          '${jsonEncode({
+            'seq': 99,
+            'ev': {
+              'relay': 'peers',
+              'peers': [
+                {'name': 'reviewer', 'direction': 'out', 'count': 1},
+              ],
+            },
+          })}\n',
+        ),
+      );
+      await _settle(tester);
+      await tap(tester, _button(RightPanelButton.open));
+      await tap(tester, pageTab('Agent'));
+      await tap(tester, onPage(find.byKey(const ValueKey('peer-reviewer'))));
+      expect(find.byType(PeerView), findsOneWidget);
+      expect(page, findsNothing);
+    }, variant: linux);
+
+    /// What the relay says next, after what [narrow] told.
+    var next = 100;
+    Future<void> say(
+      WidgetTester tester,
+      _AgentShell shell,
+      Map<String, dynamic> e,
+    ) async {
+      shell.attached.single.add(
+        utf8.encode('${jsonEncode({'seq': next++, 'ev': e})}\n'),
+      );
+      await _settle(tester);
+    }
+
+    /// A turn on, which Esc stops.
+    Future<void> atWork(WidgetTester tester, _AgentShell shell) async {
+      await say(tester, shell, {'relay': 'started'});
+      await say(tester, shell, {
+        'type': 'system',
+        'subtype': 'init',
+        'session_id': 'a',
+        'model': 'opus',
+      });
+    }
+
+    const permission = {
+      'type': 'control_request',
+      'request_id': 'p1',
+      'request': {
+        'subtype': 'can_use_tool',
+        'tool_name': 'Bash',
+        'tool_use_id': 'b1',
+        'input': {'command': 'ls'},
+      },
+    };
+    final scrim = find.byKey(TuiSidePanelFrame.scrimKey);
+
+    testWidgets('Esc on it, or on the panel over the card, shuts that alone, '
+        'and the agent goes on', (tester) async {
+      final shell = await narrow(tester);
+      await atWork(tester, shell);
+      bool stopped() => shell.written.toString().contains('interrupt');
+
+      await tap(tester, _button(RightPanelButton.open));
+      await _escape(tester);
+      expect(page, findsNothing);
+      expect(stopped(), isFalse);
+
+      await resize(tester, 740);
+      await tap(tester, _button(RightPanelButton.open));
+      expect(scrim, findsOneWidget);
+      await _escape(tester);
+      expect(panel, findsNothing);
+      expect(stopped(), isFalse);
+
+      // With nothing over the conversation, Esc is the turn's.
+      await _escape(tester);
+      expect(stopped(), isTrue);
+    }, variant: linux);
+
+    testWidgets('a permission waiting under it, or under the panel over the '
+        'card, is not answered by its keys', (tester) async {
+      final shell = await narrow(tester);
+      await atWork(tester, shell);
+      bool answered() => shell.written.toString().contains('behavior');
+
+      for (final width in [650.0, 740.0]) {
+        await resize(tester, width);
+        await tap(tester, _button(RightPanelButton.open));
+        if (width == 650) await say(tester, shell, permission);
+        await tester.pump(const Duration(seconds: 2));
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await _settle(tester);
+        await _escape(tester);
+        expect(page, findsNothing, reason: '$width');
+        expect(panel, findsNothing, reason: '$width');
+        expect(answered(), isFalse, reason: '$width');
+      }
+
+      // Seen again, it is Esc's to deny.
+      await tester.pump(const Duration(seconds: 2));
+      await _escape(tester);
+      expect(shell.written.toString(), contains('deny'));
+    }, variant: linux);
+
+    testWidgets('a request that comes while it is up is marked on the way '
+        'back', (tester) async {
+      final shell = await narrow(tester);
+      await atWork(tester, shell);
+      await tap(tester, _button(RightPanelButton.open));
+      final marked = onPage(
+        find.byWidgetPredicate(
+          (w) => w is TermulTextAction && w.label == 'Back, needs you',
+        ),
+      );
+      final dot = onPage(find.byType(TuiDot));
+      expect(back, findsOneWidget);
+      expect(marked, findsNothing);
+      final dots = dot.evaluate().length;
+
+      await say(tester, shell, permission);
+      expect(back, findsNothing);
+      expect(marked, findsOneWidget);
+      final palette = TermulThemeData.of(tester.element(page)).palette;
+      expect(
+        tester
+            .widget<TuiDot>(
+              find.descendant(of: marked, matching: find.byType(TuiDot)),
+            )
+            .color,
+        palette.yellow,
+      );
+      expect(find.bySemanticsLabel('Back, needs you'), findsOneWidget);
+      expect(find.byTooltip('Back, needs you'), findsOneWidget);
+
+      await say(tester, shell, {
+        'relay': 'answered',
+        'request_id': 'p1',
+        'by': 'tablet',
+      });
+      expect(marked, findsNothing);
+      expect(back, findsOneWidget);
+      expect(dot, findsNWidgets(dots));
+    }, variant: linux);
+
+    Future<void> closeKey(WidgetTester tester) => _chord(
+      tester,
+      LogicalKeyboardKey.keyW,
+      shift: defaultTargetPlatform != TargetPlatform.macOS,
+    );
+    final desktops = TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+    });
+
+    testWidgets('the close chord shuts it, or the panel over the card, before '
+        'the agent’s tab', (tester) async {
+      await narrow(tester);
+      final sessions = _sessions(tester);
+
+      await tap(tester, _button(RightPanelButton.open));
+      await closeKey(tester);
+      expect(page, findsNothing);
+      expect(sessions.agentTabs, hasLength(1));
+
+      await resize(tester, 740);
+      await tap(tester, _button(RightPanelButton.open));
+      expect(scrim, findsOneWidget);
+      await closeKey(tester);
+      expect(panel, findsNothing);
+      expect(sessions.agentTabs, hasLength(1));
+
+      // With nothing over it, the tab's turn.
+      await closeKey(tester);
+      expect(sessions.agentTabs, isEmpty);
+    }, variant: desktops);
+
+    testWidgets('the close chord shuts it before a terminal’s tab', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues(_prefs(active: work));
+      await _start(tester, _FilesShell());
+      await _openTerminal(tester);
+      await resize(tester, 650);
+      final sessions = _sessions(tester);
+
+      await tap(tester, _button(RightPanelButton.open));
+      expect(page, findsOneWidget);
+      await closeKey(tester);
+      expect(page, findsNothing);
+      expect(sessions.sessions, hasLength(1));
+
+      await closeKey(tester);
+      expect(sessions.sessions, isEmpty);
+    }, variant: desktops);
+
+    testWidgets('no pane of a group under it is moved to by its chord', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues(_prefs(active: work));
+      await _start(tester, _FilesShell());
+      await _openTerminal(tester);
+      final sessions = _sessions(tester);
+      final first = sessions.sessions.single;
+      await sessions
+          .open(first.host, transport: (_, _) => _FilesShell())
+          .connect(secrets: InMemorySecretStore());
+      await _settle(tester);
+      await tester.tap(
+        find.textContaining(first.host.displayName).last,
+        buttons: kSecondaryButton,
+      );
+      await _settle(tester);
+      await tap(tester, find.text('Group with…'));
+      await tap(tester, find.textContaining(first.host.displayName).last);
+      await resize(tester, 740);
+      expect(find.byType(TerminalView), findsNWidgets(2));
+      // The chord moves the focused pane: up stacks the two.
+      List<Rect> panes() => [
+        for (final e in find.byType(TerminalView).evaluate())
+          tester.getRect(find.byElementPredicate((x) => x == e)),
+      ];
+      final side = panes();
+      expect(side.first.top, side.last.top);
+
+      await tap(tester, _button(RightPanelButton.open));
+      await _chord(tester, LogicalKeyboardKey.arrowUp, shift: true);
+      await _escape(tester);
+      expect(panes(), side);
+
+      await _chord(tester, LogicalKeyboardKey.arrowUp, shift: true);
+      expect(panes().first.top, isNot(panes().last.top));
+    }, variant: linux);
+
+    testWidgets('the search chord on it shows its Files tab, the box taking '
+        'the keys', (tester) async {
+      await narrow(tester);
+      await tap(tester, _button(RightPanelButton.open));
+      await tap(tester, pageTab('Git'));
+      await _chord(tester, LogicalKeyboardKey.keyF, shift: true);
+
+      expect(picked(tester, 'Files'), isTrue);
+      expect(
+        FocusManager.instance.primaryFocus?.context
+            ?.findAncestorWidgetOfExactType<RightPanelPage>(),
+        isNotNull,
+      );
+      // Not the narrow window's mode screen, left under the page.
+      await tap(tester, back);
+      expect(find.byType(FilesMode), findsNothing);
+      expect(find.byType(AgentWorkspaceView).hitTestable(), findsOneWidget);
+    }, variant: linux);
+
+    testWidgets('a panel over the card does not come back over another tab', (
+      tester,
+    ) async {
+      await _startAgents(tester, as: _AgentFilesShell());
+      await _openRow(tester, 'two');
+      await _openRow(tester, 'one');
+      final sessions = _sessions(tester);
+      await resize(tester, 740);
+      await tap(tester, _button(RightPanelButton.open));
+      expect(scrim, findsOneWidget);
+
+      await resize(tester, 650);
+      sessions.showConversation(
+        sessions.agentTabs.firstWhere((tab) => tab.agentTabId == 'two'),
+      );
+      await _settle(tester);
+      await resize(tester, 740);
+
+      expect(panel, findsNothing);
+      expect(scrim, findsNothing);
+    }, variant: linux);
+
+    testWidgets('a file dropped on the agent’s box under it is not taken', (
+      tester,
+    ) async {
+      final dir = Directory.systemTemp.createTempSync('covered');
+      addTearDown(() {
+        dir.deleteSync(recursive: true);
+        transfers.clearFinished();
+      });
+      final notes = File('${dir.path}/notes.txt')..writeAsStringSync('x');
+      final shell = await narrow(tester);
+      final files = shell.files;
+      final box = find.descendant(
+        of: find.byType(AgentTabView),
+        matching: find.byType(EditableText),
+      );
+      Future<void> drop() async {
+        await tester.runAsync(() async {
+          await dropOnTerminal(tester, [notes.path], on: box.first);
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        });
+        await _settle(tester);
+      }
+
+      await tap(tester, _button(RightPanelButton.open));
+      await drop();
+      expect(files.uploads, isEmpty);
+      await tap(tester, back);
+      await drop();
+      // The file is read off this disk before it goes up, and a loaded
+      // machine takes longer over that than the drop's wait.
+      for (var i = 0; i < 500 && files.uploads.isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+      expect(files.uploads, hasLength(1));
+      await tester.pump(const Duration(seconds: 10));
+    }, variant: linux);
+
+    testWidgets('a file dropped on a terminal under it is not taken', (
+      tester,
+    ) async {
+      final dir = Directory.systemTemp.createTempSync('covered');
+      addTearDown(() {
+        dir.deleteSync(recursive: true);
+        transfers.clearFinished();
+      });
+      final notes = File('${dir.path}/notes.txt')..writeAsStringSync('x');
+      SharedPreferences.setMockInitialValues(_prefs(active: work));
+      final shell = _FilesShell();
+      await _start(tester, shell);
+      await _openTerminal(tester);
+      await resize(tester, 650);
+      Future<void> drop() async {
+        await tester.runAsync(() async {
+          await dropOnTerminal(tester, [notes.path]);
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        });
+        await _settle(tester);
+      }
+
+      // This machine's own shell is given the file's path.
+      await tap(tester, _button(RightPanelButton.open));
+      shell.sent.clear();
+      await drop();
+      expect(shell.sent.join(), isNot(contains('notes.txt')));
+      await tap(tester, back);
+      await drop();
+      expect(shell.sent.join(), contains('notes.txt'));
+      await tester.pump(const Duration(seconds: 10));
+    }, variant: linux);
+
+    testWidgets('Open in Git with it up shows its Git tab', (tester) async {
+      await narrow(tester);
+      await tap(tester, _button(RightPanelButton.open));
+      _view(tester).onOpenGit!('shop', 'api', null);
+      await _settle(tester);
+      await tester.pump(const Duration(seconds: 6));
+      expect(picked(tester, 'Git'), isTrue);
+    }, variant: linux);
+
+    testWidgets('opening it connects the sidebar, which it reads through', (
+      tester,
+    ) async {
+      final shell = _FreshFilesShell();
+      await _startAgents(tester, as: shell);
+      await _openRow(tester, 'one');
+      final home = tester.widget<V2Shell>(find.byType(V2Shell)).home;
+      await resize(tester, 650);
+      // Left on Git, which connects nothing by itself, and the connection
+      // goes while the page is shut.
+      await tap(tester, _button(RightPanelButton.open));
+      await tap(tester, pageTab('Git'));
+      await tap(tester, back);
+      shell.state.value = SessionStatus.closed;
+      await _settle(tester);
+      expect(home.connected, isFalse);
+      await tap(tester, _button(RightPanelButton.open));
+      expect(home.connected, isTrue);
+    }, variant: linux);
+
+    testWidgets('the band over its header moves a Mac’s window', (
+      tester,
+    ) async {
+      final asked = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('sshbox/window'),
+        (call) async {
+          asked.add(call.method);
+          return null;
+        },
+      );
+      addTearDown(() {
+        titleBar.value = (inset: 0, height: 0);
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel('sshbox/window'),
+          null,
+        );
+      });
+      await narrow(tester);
+      titleBar.value = (inset: 78, height: 28);
+      await _settle(tester);
+      await tap(tester, _button(RightPanelButton.open));
+      asked.clear();
+
+      final press = await tester.startGesture(
+        const Offset(400, 10),
+        kind: PointerDeviceKind.mouse,
+      );
+      await press.up();
+      await tester.pump();
+      expect(asked, contains('drag'));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets('its header keeps clear of a Mac’s window buttons', (
+      tester,
+    ) async {
+      addTearDown(() => titleBar.value = (inset: 0, height: 0));
+      await narrow(tester);
+      titleBar.value = (inset: 78, height: 28);
+      await _settle(tester);
+      await tap(tester, _button(RightPanelButton.open));
+      expect(tester.getRect(back).top, greaterThanOrEqualTo(28));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    /// A terminal's chat on screen, in a window then made narrow.
+    Future<(_ChatShell, ClaudeChat)> narrowChat(WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues(_prefs(active: work));
+      DraftStore.shared = DraftStore(InMemorySecretStore());
+      final shell = _ChatShell();
+      await _start(tester, shell);
+      await _openTerminal(tester);
+      final sessions = _sessions(tester);
+      sessions.openChat(sessions.activeId!);
+      await _settle(tester);
+      await resize(tester, 650);
+      return (shell, sessions.sessions.single.chat);
+    }
+
+    final asks = onPage(
+      find.byWidgetPredicate(
+        (w) => w is TermulTextAction && w.label == 'Back, needs you',
+      ),
+    );
+
+    testWidgets('a request in a terminal’s chat under it is marked on the way '
+        'back, the host still asked while it is covered (#1298)', (
+      tester,
+    ) async {
+      var now = DateTime(2026, 9, 1, 10);
+      chatNow = () => now;
+      addTearDown(() => chatNow = DateTime.now);
+      final (shell, chat) = await narrowChat(tester);
+      shell.row.addAll({
+        'pid': 4079548,
+        'id': '81badf4a',
+        'cwd': '/srv/app',
+        'kind': 'background',
+        'sessionId': '81badf4a-7e9f-4f01-b098-6968dbe5f070',
+        'name': 'the deploy',
+        'status': 'busy',
+        'state': 'working',
+      });
+      unawaited(
+        chat.continueFrom(
+          const ClaudeAgent(
+            sessionId: '81badf4a-7e9f-4f01-b098-6968dbe5f070',
+            id: '81badf4a',
+            name: 'the deploy',
+            cwd: '/srv/app',
+            kind: 'background',
+            status: 'busy',
+            state: 'working',
+            pid: 4079548,
+          ),
+        ),
+      );
+      await _settle(tester);
+      _ChatShell.say(shell.transcript, {
+        'type': 'user',
+        'message': {'role': 'user', 'content': 'deploy it'},
+      });
+      await _settle(tester);
+      expect(chat.progress, isNotNull);
+
+      await tap(tester, _button(RightPanelButton.open));
+      expect(asks, findsNothing);
+      expect(back, findsOneWidget);
+
+      Future<void> look() async {
+        now = now.add(const Duration(seconds: 6));
+        await tester.pump(const Duration(seconds: 1));
+        await _settle(tester);
+      }
+
+      shell.row['waitingFor'] = 'permission prompt';
+      await look();
+      expect(asks, findsOneWidget);
+
+      // Answered at its terminal.
+      shell.row.remove('waitingFor');
+      await look();
+      expect(asks, findsNothing);
+      expect(back, findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 6));
+    }, variant: linux);
+
+    testWidgets('so is a question Claude asks that chat itself (#1298)', (
+      tester,
+    ) async {
+      final (shell, chat) = await narrowChat(tester);
+      // Finished, so the chat goes on with it in a claude of its own.
+      unawaited(
+        chat.continueFrom(
+          const ClaudeAgent(
+            sessionId: '81badf4a-7e9f-4f01-b098-6968dbe5f070',
+            name: 'the deploy',
+            cwd: '/srv/app',
+            kind: 'background',
+          ),
+        ),
+      );
+      await _settle(tester);
+      await tap(tester, _button(RightPanelButton.open));
+      expect(asks, findsNothing);
+
+      const input = {
+        'questions': [
+          {
+            'question': 'Deploy now?',
+            'header': 'Deploy',
+            'multiSelect': false,
+            'options': [
+              {'label': 'Yes', 'description': 'Ship it.'},
+              {'label': 'No', 'description': 'Wait.'},
+            ],
+          },
+        ],
+      };
+      _ChatShell.say(shell.own, {
+        'type': 'control_request',
+        'request_id': 'req-1',
+        'request': {
+          'subtype': 'can_use_tool',
+          'tool_name': 'AskUserQuestion',
+          'tool_use_id': 'toolu_ask',
+          'input': input,
+        },
+      });
+      await _settle(tester);
+      expect(asks, findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 6));
+    }, variant: linux);
+
+    testWidgets('opening it asks for no password: its tabs say what they need, '
+        'with the button that asks (#1298)', (tester) async {
+      FlutterSecureStorage.setMockInitialValues({});
+      agentLayout.reset();
+      SharedPreferences.setMockInitialValues({
+        ..._prefs(active: work),
+        'sshbox.tabs.v1': jsonEncode({
+          'sessions': [
+            {'hostId': 'theirs', 'tmux': 'sshbox-abc'},
+          ],
+          'databases': <String>[],
+        }),
+        HomeStore.key: jsonEncode({
+          'picked': {work: 'theirs'},
+          'hosts': {
+            'theirs': {
+              'ws': 'shop',
+              'open': <String, String>{},
+              'cache': [_shop()],
+            },
+          },
+        }),
+      });
+      await _start(
+        tester,
+        _Locked(),
+        ensure: (_, _) async => const AgentInstall.installed(
+          path: '/h/jeansh-agent',
+          version: '1.0.1',
+        ),
+      );
+      await resize(tester, 650);
+      _sessions(tester).select(_sessions(tester).sessions.single.id);
+      await _settle(tester);
+      final prompt = find.byType(SecretPrompt, skipOffstage: false);
+      expect(prompt, findsNothing);
+
+      await tap(tester, _button(RightPanelButton.open));
+      await _settle(tester);
+      // Before anything is pressed: a press outside a question shuts it.
+      expect(prompt, findsNothing);
+      final note = onPage(find.byType(NeedsSecretNote));
+      for (final tab in ['Files', 'Git']) {
+        await tap(tester, pageTab(tab));
+        expect(prompt, findsNothing, reason: tab);
+        expect(note, findsOneWidget, reason: tab);
+      }
+
+      await tap(
+        tester,
+        find.descendant(
+          of: note,
+          matching: find.bySemanticsLabel('Enter password'),
+        ),
+      );
+      expect(find.byType(SecretPrompt), findsOneWidget);
+      await tap(tester, find.bySemanticsLabel('Cancel').last);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 6));
+    }, variant: linux);
+
+    testWidgets('on a tablet made narrow, a panel that was over the card is '
+        'over nothing: the pane chord moves again, and it is back when wide '
+        '(#1298)', (tester) async {
+      SharedPreferences.setMockInitialValues(_prefs(active: work));
+      await _start(tester, _FilesShell());
+      tester
+          .widget<V2Shell>(find.byType(V2Shell))
+          .fileActions!
+          .openTerminal(theirs, '/tmp');
+      await _settle(tester);
+      final sessions = _sessions(tester);
+      final first = sessions.sessions.single;
+      await sessions
+          .open(first.host, transport: (_, _) => _FilesShell())
+          .connect(secrets: InMemorySecretStore());
+      await _settle(tester);
+      await tester.longPress(
+        find
+            .descendant(
+              of: find.byType(TabStrip),
+              matching: find.textContaining(first.host.displayName),
+            )
+            .last,
+      );
+      await _settle(tester);
+      await tap(tester, find.text('Group with…'));
+      await tap(tester, find.textContaining(first.host.displayName).last);
+      expect(find.byType(TerminalView), findsNWidgets(2));
+      List<Rect> panes() => [
+        for (final e in find.byType(TerminalView).evaluate())
+          tester.getRect(find.byElementPredicate((x) => x == e)),
+      ];
+
+      await resize(tester, 1000);
+      await tap(tester, _button(RightPanelButton.open));
+      expect(find.byKey(TuiSidePanelFrame.scrimKey), findsOneWidget);
+      await resize(tester, 500);
+      expect(find.byKey(RightPanel.panelKey), findsNothing);
+      final side = panes();
+      expect(side.first.top, side.last.top);
+      await _chord(tester, LogicalKeyboardKey.arrowUp, shift: true);
+      expect(panes().first.top, isNot(panes().last.top));
+
+      await resize(tester, 1000);
+      expect(find.byKey(RightPanel.panelKey), findsOneWidget);
+      expect(find.byKey(TuiSidePanelFrame.scrimKey), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 6));
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   });
 
   group('the launcher in the main window', () {

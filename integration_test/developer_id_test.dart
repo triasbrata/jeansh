@@ -17,16 +17,17 @@
 //   relaunch          started again, it connects with the saved password, no
 //                     notice
 //   rollback          a host whose key is noted as moved, with no keychain
-//                     item: one notice and one toast, none on two more tries;
-//                     the password entered again clears the note
+//                     item: the connect asks for the password (#1253), one
+//                     notice and one toast, none on two more tries. Cancel and
+//                     a password the server refuses write nothing and keep the
+//                     note; the right one typed and saved clears the note
 //   rollback-relaunch started again, it connects, no notice, the note gone
 //   none              a host with no note and no item: no notice, no toast,
-//                     the usual "Needs its password" answer
+//                     the usual question for the password
 
 import 'dart:io';
 
 import 'package:flutter/material.dart' show Tooltip;
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -35,6 +36,7 @@ import 'package:sshbox/main.dart' as app;
 import 'package:sshbox/src/data/host_repository.dart';
 import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/models/host_profile.dart';
+import 'package:sshbox/src/ui/secret_prompt.dart' show SecretPrompt;
 import 'package:sshbox/src/ui/termul/tui_toast.dart' show TuiToastCard;
 import 'package:xterm2/xterm.dart';
 
@@ -74,7 +76,7 @@ const _movedText =
 const _notMovedText =
     "A saved secret could not be moved to this build's keychain. The old "
     'copy is kept and used, and moving it is tried again next run.';
-const _missing = 'Needs its password';
+const _refusedByServer = 'The server did not accept what was typed.';
 
 Future<void> _until(
   WidgetTester tester,
@@ -84,10 +86,32 @@ Future<void> _until(
 }) async {
   final end = DateTime.now().add(timeout);
   while (!done()) {
-    if (DateTime.now().isAfter(end)) fail('Gave up waiting for $what');
+    if (DateTime.now().isAfter(end)) {
+      fail('Gave up waiting for $what\n${await _seen()}');
+    }
     await Future<void>.delayed(const Duration(milliseconds: 100));
     await tester.pump();
   }
+}
+
+/// What is on screen and what the sshd said, for a failure to name.
+Future<String> _seen() async {
+  String words<T extends Widget>(String? Function(T) of) => find
+      .byType(T)
+      .evaluate()
+      .map((e) => of(e.widget as T))
+      .whereType<String>()
+      .take(80)
+      .join(' | ');
+  final log = await Process.run('sudo', [
+    'tail',
+    '-n',
+    '30',
+    '/private/tmp/e2e_sshd/sshd.log',
+  ]);
+  return 'On screen: ${words<Text>((t) => t.data ?? t.textSpan?.toPlainText())}\n'
+      'Buttons: ${words<Tooltip>((t) => t.message)}\n'
+      'sshd log:\n${log.stdout}';
 }
 
 /// What the throwaway user runs now: each process's terminal and name.
@@ -200,8 +224,7 @@ Future<void> _body(WidgetTester tester) async {
       await app.main();
       await _until(
         tester,
-        () =>
-            firstRunShown || shellShown,
+        () => firstRunShown || shellShown,
         'Home, or the first-run screens',
       );
       await passFirstRun(tester);
@@ -215,7 +238,7 @@ Future<void> _body(WidgetTester tester) async {
         }),
       );
       final trust = find.byWidgetPredicate(
-        (w) => w is Text && (w.data ?? '').toLowerCase() == 'trust',
+        (w) => w is Text && w.data == 'Trust & connect',
       );
       final reconnect = find.byWidgetPredicate(
         (w) => w is Tooltip && w.message == 'Reconnect',
@@ -252,49 +275,85 @@ Future<void> _body(WidgetTester tester) async {
         // Decided and reported from one reading, and said in the failure
         // itself: see integration_test/login_shell.dart (#1063).
         if (!hasLoginShell(theirs)) {
-          String words<T extends Widget>(String? Function(T) of) => find
-              .byType(T)
-              .evaluate()
-              .map((e) => of(e.widget as T))
-              .whereType<String>()
-              .take(80)
-              .join(' | ');
-          final log = await Process.run('sudo', [
-            'tail',
-            '-n',
-            '30',
-            '/private/tmp/e2e_sshd/sshd.log',
-          ]);
           fail(
             'no login shell on the host within 60 s.\n'
-            'On screen: ${words<Text>((t) => t.data ?? t.textSpan?.toPlainText())}\n'
-            'Buttons: ${words<Tooltip>((t) => t.message)}\n'
             'Their processes (terminal, name):\n$theirs'
-            'sshd log:\n${log.stdout}',
+            '${await _seen()}',
           );
         }
         expect(
-          find.textContaining(_missing).evaluate(),
+          find.byType(SecretPrompt).evaluate(),
           isEmpty,
           reason: 'the saved password was used',
         );
       }
 
-      // A connect that stops at the missing password.
-      Future<void> refused() async {
-        await tester.tap(card.first);
+      // The question a connect asks for a password that is not saved (#1253).
+      Finder inPrompt(Finder what) =>
+          find.descendant(of: find.byType(SecretPrompt), matching: what);
+
+      Future<void> asked() async {
         await _until(
           tester,
-          () => find.textContaining(_missing).evaluate().isNotEmpty,
-          'the missing-password answer',
+          () =>
+              inPrompt(find.text('Password for $label')).evaluate().isNotEmpty,
+          'the question for the password',
         );
+        await tester.pump(const Duration(milliseconds: 600));
         expect(
           find.byType(TerminalView).evaluate(),
           isEmpty,
           reason: 'no tab opened without a password',
         );
-        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      }
+
+      Future<void> answer(String password) async {
+        await tester.enterText(inPrompt(find.byType(EditableText)), password);
+        await tester.pump();
+        await tester.tap(inPrompt(find.text('Connect')));
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+
+      // Asked of the keychain itself, by a store that has read nothing: the
+      // app's own remembers that it found no item.
+      Future<bool> saved() =>
+          KeystoreSecretStore.forPlatform(group: '', macOS: true).has(key);
+
+      // Waits for [done], trusting the host's key where it is asked about.
+      Future<void> past(
+        bool Function() done,
+        String what, {
+        Duration timeout = const Duration(seconds: 40),
+      }) async {
+        await _until(
+          tester,
+          () => trust.evaluate().isNotEmpty || done(),
+          'the host key prompt, or $what',
+          timeout: timeout,
+        );
+        if (trust.evaluate().isNotEmpty) await tester.tap(trust.first);
+        await _until(tester, done, what, timeout: timeout);
+      }
+
+      // Cancel on the question: nothing is written where the keychain had
+      // nothing to give, and the note of where the secret went stays.
+      Future<void> cancel(List<String> noted) async {
+        await tester.tap(inPrompt(find.text('Cancel')));
+        await _until(
+          tester,
+          () => find.byType(SecretPrompt).evaluate().isEmpty,
+          'the question to close',
+        );
         await tester.pump(const Duration(milliseconds: 500));
+        expect(await saved(), isFalse, reason: 'Cancel wrote nothing');
+        expect(await _noted(), noted, reason: 'the note stays until a save');
+      }
+
+      // A connect that asks for the missing password, and is left.
+      Future<void> left(List<String> noted) async {
+        await tester.tap(card.first);
+        await asked();
+        await cancel(noted);
       }
 
       switch (_phase) {
@@ -306,23 +365,53 @@ Future<void> _body(WidgetTester tester) async {
           expect(_toast(_notMovedText).evaluate(), isEmpty);
           debugPrint('STEP PASS ($_phase): authenticated, no notice');
         case 'rollback':
-          await refused();
+          await tester.tap(card.first);
+          await asked();
           expect(said, [_movedText], reason: 'one notice, the moved one');
           expect(_toast(_movedText), findsOneWidget);
           expect(_toast(_notMovedText).evaluate(), isEmpty);
+          await cancel([key]);
           // Twice more: the connect asks again, the notice does not.
-          await refused();
-          await refused();
+          await left([key]);
+          // A password the server refuses is asked about again and not saved.
+          await tester.tap(card.first);
+          await asked();
+          await answer('not-$_password');
+          await past(
+            () =>
+                inPrompt(find.textContaining(_refusedByServer))
+                    .evaluate()
+                    .isNotEmpty,
+            'the question again, after a refused password',
+            // macOS's sshd takes its whole LoginGraceTime, two minutes, to
+            // drop a sign-in with a wrong password.
+            timeout: const Duration(minutes: 3),
+          );
+          await tester.pump(const Duration(milliseconds: 600));
+          await cancel([key]);
           expect(said, [_movedText], reason: 'no second notice');
           expect(_toast(_movedText).evaluate().length, lessThanOrEqualTo(1));
           // The password entered again and saved.
-          expect(await _noted(), [key], reason: 'the note stays until a save');
-          await secrets.write(key, _password);
+          await tester.tap(card.first);
+          await asked();
+          await answer(_password);
+          await past(
+            () => find.byType(TerminalView).evaluate().isNotEmpty,
+            'the terminal, with the password typed',
+          );
+          // Saved once the connect has worked, which the terminal can be
+          // ahead of.
+          var noted = await _noted();
+          for (var i = 0; i < 100 && noted.isNotEmpty; i++) {
+            await tester.pump(const Duration(milliseconds: 100));
+            noted = await _noted();
+          }
           expect(
-            await _noted(),
+            noted,
             isNot(contains(key)),
             reason: 'saving a password drops the note',
           );
+          expect(await saved(), isTrue, reason: 'the password, saved');
           debugPrint('STEP PASS (rollback): one notice, none on two tries');
         case 'rollback-relaunch':
           expect(await _noted(), isNot(contains(key)), reason: 'note gone');
@@ -331,13 +420,13 @@ Future<void> _body(WidgetTester tester) async {
           expect(_toast(_movedText).evaluate(), isEmpty);
           debugPrint('STEP PASS (rollback-relaunch): connected, no notice');
         case 'none':
-          await refused();
-          await refused();
+          await left(const []);
+          await left(const []);
           expect(said, isEmpty, reason: 'no note and no item: nothing said');
           expect(_toast(_movedText).evaluate(), isEmpty);
           expect(_toast(_notMovedText).evaluate(), isEmpty);
           expect(reconnect.evaluate(), isEmpty);
-          debugPrint('STEP PASS (none): the usual missing-password answer');
+          debugPrint('STEP PASS (none): the usual question for the password');
       }
       // Tabs closed, so the next launch starts from Home with no session.
       final close = byWidgetOutsideSidebar(
