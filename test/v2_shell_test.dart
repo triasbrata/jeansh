@@ -11,7 +11,8 @@ import 'package:flutter/rendering.dart'
         OffsetLayer,
         OpacityLayer,
         RenderParagraph,
-        RenderRepaintBoundary;
+        RenderRepaintBoundary,
+        debugOnProfilePaint;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -201,9 +202,22 @@ class _Box extends ChangeNotifier {
   }
 }
 
+/// Its list is read only once [hold] is done.
+class _HeldRepository extends HostRepository {
+  _HeldRepository(super.secrets);
+
+  Completer<void>? hold;
+
+  @override
+  Future<List<HostProfile>> load() async {
+    await hold?.future;
+    return super.load();
+  }
+}
+
 class _Rig {
   final secrets = InMemorySecretStore();
-  late final repository = HostRepository(secrets);
+  late final repository = _HeldRepository(secrets);
   final sessions = SessionManager();
   final tabs = TabsShellController();
   final controller = V2ShellController();
@@ -266,6 +280,7 @@ Future<_Rig> _open(
   bool toasts = false,
   ThemeData? theme,
   bool atHome = false,
+  Completer<void>? hold,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -298,6 +313,7 @@ Future<_Rig> _open(
   for (final host in hosts) {
     await rig.repository.upsert(host);
   }
+  rig.repository.hold = hold;
   await tester.pumpWidget(
     MaterialApp(
       theme: theme,
@@ -1370,6 +1386,28 @@ void main() {
     expect(tester.state(find.byType(TabsShell)), same(tabs));
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
+  testWidgets('a slide over the page does not paint the page again on every '
+      'frame', (tester) async {
+    await _open(tester, prefs: {V2Shell.collapsedKey: true});
+    final page = tester.renderObject(find.byType(TabsShell));
+    var paints = 0;
+    addTearDown(() => debugOnProfilePaint = null);
+    final mouse = await _mouse(tester);
+    for (final x in [2.0, 600.0]) {
+      paints = 0;
+      debugOnProfilePaint = (object) {
+        if (identical(object, page)) paints++;
+      };
+      await mouse.moveTo(Offset(x, 400));
+      for (var frame = 0; frame < 12; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      debugOnProfilePaint = null;
+      // The frames that bring and take it, not the ten on the way.
+      expect(paints, lessThanOrEqualTo(3), reason: 'pointer at $x');
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   testWidgets('a sidebar leaving fades out on its way, takes no clicks, and '
       'is gone', (tester) async {
     var clicks = 0;
@@ -1400,6 +1438,113 @@ void main() {
     expect(find.byType(PlaceField), findsNothing);
     await _settle(tester);
     expect(tester.binding.hasScheduledFrame, isFalse);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a sidebar leaving is gone for a screen reader at once', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    await _open(tester, prefs: {V2Shell.collapsedKey: true});
+    final mouse = await _mouse(tester);
+    await mouse.moveTo(const Offset(2, 400));
+    await _settle(tester);
+    for (final label in ['Search Ctrl+K', 'Settings']) {
+      expect(find.semantics.byLabel(label), findsOne, reason: label);
+    }
+
+    await mouse.moveTo(const Offset(600, 400));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byType(PlaceField), findsOneWidget, reason: 'still on its way');
+    for (final label in ['Search Ctrl+K', 'Settings']) {
+      expect(find.semantics.byLabel(label), findsNothing, reason: label);
+    }
+
+    // Turned round, it is there to be read again.
+    await mouse.moveTo(const Offset(2, 400));
+    await _settle(tester);
+    expect(find.semantics.byLabel('Settings'), findsOne);
+    handle.dispose();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a database picked for while the sidebar leaves brings it back, '
+      'the menu where the field comes to rest', (tester) async {
+    final rig = await _open(tester, prefs: {V2Shell.collapsedKey: true});
+    await saveDatabases(const [
+      DbConnection(
+        id: 'orders',
+        kind: DbKind.redis,
+        hostId: 'mine',
+        port: 6379,
+        name: 'orders',
+      ),
+    ]);
+    final row = find.widgetWithText(TuiMenuRow, 'orders · redis');
+    final mouse = await _mouse(tester);
+    await mouse.moveTo(const Offset(2, 400));
+    await _settle(tester);
+    rig.controller.pickDatabase();
+    await _settle(tester);
+    final atRest = tester.getTopLeft(row);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await _settle(tester);
+    expect(row, findsNothing);
+    expect(find.byType(PlaceField), findsOneWidget);
+
+    await mouse.moveTo(const Offset(600, 400));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(tester.getTopLeft(find.byType(PlaceField)).dx, lessThan(16));
+    rig.controller.pickDatabase();
+    await _settle(tester);
+    expect(tester.getTopLeft(row), atRest);
+    expect(tester.getTopLeft(find.byType(PlaceField)).dx, 16);
+
+    // The field the menu hangs from is still there for its rows.
+    await _tap(tester, find.text('Add connection…'));
+    expect(find.byType(Dialog), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a list of databases read after the slide still opens its menu '
+      'under the field', (tester) async {
+    // The first read of the list, held from before the sidebar asks for it.
+    final read = Completer<void>();
+    final rig = await _open(
+      tester,
+      hold: read,
+      prefs: {
+        V2Shell.collapsedKey: true,
+        'sshbox.databases.v1': jsonEncode([
+          const DbConnection(
+            id: 'orders',
+            kind: DbKind.redis,
+            hostId: 'mine',
+            port: 6379,
+            name: 'orders',
+          ).toJson(),
+        ]),
+      },
+    );
+    final row = find.widgetWithText(TuiMenuRow, 'orders · redis');
+    final mouse = await _mouse(tester);
+    await mouse.moveTo(const Offset(2, 400));
+    await _settle(tester);
+    await mouse.moveTo(const Offset(600, 400));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    rig.controller.pickDatabase();
+    await _settle(tester);
+    expect(tester.getTopLeft(find.byType(PlaceField)).dx, 16);
+    expect(row, findsNothing);
+    read.complete();
+    await _settle(tester);
+    final late = tester.getTopLeft(row);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await _settle(tester);
+    rig.controller.pickDatabase();
+    await _settle(tester);
+    expect(late, tester.getTopLeft(row));
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('a sidebar turned round half-way goes on from where it is', (
