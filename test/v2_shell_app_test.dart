@@ -3314,8 +3314,9 @@ void main() {
       final home = tester
           .widget<V2Shell>(find.byType(V2Shell, skipOffstage: false))
           .home;
-      home.follow(theirs.id, 'blog');
+      // All of this workspace's projects, and then another workspace.
       home.pickAllProjects();
+      home.follow(theirs.id, 'blog');
       await _settle(tester);
       expect(home.workspace!.id, 'blog');
       await tap(tester, button);
@@ -3343,6 +3344,13 @@ void main() {
       await tap(tester, button);
       await tap(tester, pageTab('Files'));
       expect(onPage(find.byType(FilesMode)), findsOneWidget);
+      // The search box's focus is the page's alone.
+      await tap(tester, onPage(find.byType(EditableText)));
+      expect(
+        FocusManager.instance.primaryFocus?.context
+            ?.findAncestorWidgetOfExactType<RightPanelPage>(),
+        isNotNull,
+      );
       await tap(tester, back);
       expect(tester.takeException(), isNull);
     });

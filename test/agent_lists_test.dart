@@ -4051,6 +4051,77 @@ void main() {
       await _end(tester);
     });
 
+    testWidgets('another of the agents here, picked on the page, is the one '
+        'on screen', (tester) async {
+      final h = _Harness();
+      final two = _ws();
+      (((two['projects'] as List).first as Map)['tabs'] as List).add({
+        'id': 'svc-reviewer',
+        'name': 'reviewer',
+        'session': 's2',
+      });
+      h.host.files['blur'] = two;
+      h.host.states['blur/svc-main'] = 'running';
+      await _pump(tester, h, size: phone);
+      h.wire.ev({
+        'relay': 'peers',
+        'peers': [
+          {'name': 'reviewer', 'direction': 'out', 'count': 1},
+        ],
+      });
+      await _frames(tester);
+      await details(tester);
+      await _pick(tester, _k('peer-reviewer'));
+      await _frames(tester, 12);
+      expect(_k('right-panel-page'), findsNothing);
+      expect(
+        find.descendant(of: _k('agent-header'), matching: find.text('reviewer')),
+        findsOneWidget,
+      );
+      await _end(tester);
+    });
+
+    testWidgets('a run of a schedule, picked on the page, is shown in the '
+        'conversation', (tester) async {
+      final h = _Harness();
+      h.host.states['blur/svc-main'] = 'running';
+      await _pump(tester, h, size: phone);
+      final first = h.wire.seq + 1;
+      h.wire.say('deploy is green');
+      for (var i = 0; i < 40; i++) {
+        h.wire.say('later $i\n\nand more\n\nand more');
+      }
+      h.wire.ev({
+        'relay': 'schedules',
+        'jobs': [
+          {
+            'id': 's1',
+            'kind': 'cron',
+            'recurring': true,
+            'human': 'Every 15 minutes',
+            'prompt': 'check the deploy',
+            'state': 'active',
+            'runs': [
+              {
+                'at': DateTime.now().millisecondsSinceEpoch,
+                'seq': first,
+                'result': 'all well',
+              },
+            ],
+          },
+        ],
+        'past': <Map<String, dynamic>>[],
+      });
+      await _frames(tester, 8);
+      expect(find.textContaining('deploy is green'), findsNothing);
+      await details(tester);
+      await _pick(tester, _k('schedule-run-0'));
+      await _frames(tester, 40);
+      expect(_k('right-panel-page'), findsNothing);
+      expect(find.textContaining('deploy is green'), findsOneWidget);
+      await _end(tester);
+    });
+
     testWidgets('schedules are at the end of the Agent tab, cancelled by asking the agent', (
       tester,
     ) async {
