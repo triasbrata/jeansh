@@ -1386,6 +1386,8 @@ func (s *server) writer(c *client, files []*os.File, from uint64, tail int64, sn
 	// send_now: this relay passes a Send now on; an older one makes it a Stop.
 	attached := map[string]any{"relay": "attached", "protocol": Protocol, "session_id": sid,
 		"label": c.label, "first_seq": first, "last_seq": snap, "send_now": true,
+		// It takes a queued message back (cancel_async_message).
+		"take_back": !s.asOld,
 		// It goes on by itself after a usage limit and takes jeansh_limit.
 		"limit": !s.asOld}
 	if cut > 0 {
@@ -1612,6 +1614,10 @@ func (s *server) handleInput(c *client, line []byte) {
 			s.allowRules(c, p.RequestID, p.Request.Updates)
 			return
 		}
+		if p.Request.Subtype == "cancel_async_message" && !s.asOld {
+			s.takeBack(c, p.RequestID, p.Request.MessageUUID)
+			return
+		}
 		s.settingInput(c, p.RequestID, p.Request.Subtype, p.Request.Mode, p.Request.Model, p.Request.Settings, p.Request.TaskID)
 		return
 	case "jeansh_restart":
@@ -1784,6 +1790,28 @@ func (s *server) settingInput(c *client, rid, sub, mode, model string, settings 
 	}
 	s.mu.Unlock()
 	line, _ := json.Marshal(map[string]any{"type": "control_request", "request_id": rid, "request": request})
+	s.writeClaude(line)
+}
+
+// takeBack asks claude to drop the message uuid from its queue. Claude says
+// by its answer whether it was still there, and a `command_lifecycle` of
+// `cancelled` takes it off every device, also when the log is read again.
+func (s *server) takeBack(c *client, rid, uuid string) {
+	why := ""
+	s.mu.Lock()
+	switch {
+	case rid == "" || len(rid) > 128 || uuid == "" || !plain(uuid, messageUUIDLimit):
+		why = "a message to take back needs a request_id and its uuid"
+	case s.state != "running":
+		why = "claude is " + s.state
+	}
+	s.mu.Unlock()
+	if why != "" {
+		s.sendTo(c, map[string]any{"relay": "rejected", "request_id": rid, "reason": why})
+		return
+	}
+	line, _ := json.Marshal(map[string]any{"type": "control_request", "request_id": rid,
+		"request": map[string]any{"subtype": "cancel_async_message", "message_uuid": uuid}})
 	s.writeClaude(line)
 }
 

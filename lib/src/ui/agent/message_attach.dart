@@ -521,8 +521,11 @@ mixin MessageAttach<T extends StatefulWidget> on State<T> {
         subtitle:
             a.error ??
             (a.isPicture
-                ? '${a.name} · ${humanSize(a.size)}'
-                : '${humanSize(a.size)} · ${fileTypeOf(a.name)}'),
+                ? [a.name, if (a.size case final s?) humanSize(s)].join(' · ')
+                : [
+                    if (a.size case final s?) humanSize(s),
+                    fileTypeOf(a.name),
+                  ].join(' · ')),
         failed: a.error != null,
         thumb: a.image?.bytes,
         uploading: a.uploading,

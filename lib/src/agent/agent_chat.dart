@@ -43,6 +43,14 @@ final _retryWords = RegExp(
 /// prompt history leaves out.
 bool isRetryMessage(String text) => _retryWords.hasMatch(text);
 
+/// What became of a take-back: the message, back in the person's hands, or why
+/// it is not ([refused]).
+class TakeBack {
+  const TakeBack({this.said = const [], this.refused});
+  final List<ChatSaid> said;
+  final String? refused;
+}
+
 /// Where an Agent mode tab's attach stands.
 enum AgentLink {
   /// Opening the attach, or waiting to open it again.
@@ -450,6 +458,97 @@ class AgentChat extends ChangeNotifier {
         'message_uuid': uuid,
       },
     });
+  }
+
+  /// Whether a queued message can be taken back: jeansh-agent passes it on
+  /// (`attached`) and Claude says what becomes of a message (`init`).
+  bool _relayTakeBack = false, _claudeTakeBack = false;
+
+  /// The take-back that waits for Claude's answer: a second one waits for it.
+  ({String id, String uuid, List<ChatSaid> said})? _asked;
+  bool get takingBack => _asked != null;
+  bool isTakingBack(ChatEntry e) =>
+      _asked != null && _queuedId(e) == _asked!.uuid;
+
+  /// The message ↑ takes back: the latest queued one the person wrote, not a
+  /// button's words. Null where none can be.
+  ChatSaid? get toTakeBack {
+    if (!_relayTakeBack || !_claudeTakeBack || _asked != null) return null;
+    return queued.reversed
+        .whereType<ChatSaid>()
+        .where(
+          (e) =>
+              e.mine &&
+              !isRetryMessage(e.text) &&
+              parseSubMessage(e.text) == null,
+        )
+        .firstOrNull;
+  }
+
+  /// Asks Claude to drop [e] from its queue; [nextTakeBack] says how it went.
+  /// False when [e] no longer waits or there is no live attach.
+  bool takeBack(ChatEntry e) {
+    final uuid = _queuedId(e);
+    if (uuid == null || _asked != null) return false;
+    _asked = (
+      id: 'jeansh-take-back-${_newUuid()}',
+      uuid: uuid,
+      said: [..._queued[uuid]!.whereType<ChatSaid>()],
+    );
+    if (!_askBack()) {
+      _asked = null;
+      return false;
+    }
+    notifyListeners();
+    return true;
+  }
+
+  bool _askBack() => _write({
+    'type': 'control_request',
+    'request_id': _asked!.id,
+    'request': {
+      'subtype': 'cancel_async_message',
+      'message_uuid': _asked!.uuid,
+    },
+  });
+
+  /// The answers no view has shown yet, oldest first: kept here, so that a
+  /// message taken back reaches a box whichever view is up.
+  final _takeBacks = <TakeBack>[];
+  TakeBack? nextTakeBack() =>
+      _takeBacks.isEmpty ? null : _takeBacks.removeAt(0);
+  void keepTakeBack(TakeBack t) => _takeBacks.insert(0, t);
+
+  /// Claude's answer: only `cancelled` true gives the message back.
+  void _takeBackAnswered(Map response) {
+    final answered = response['subtype'] == 'success';
+    final body = response['response'];
+    final gone = answered && body is Map && body['cancelled'] == true;
+    // Every device hears it, also when the log is read again: the message
+    // never runs, so its row goes.
+    if (gone) {
+      if (body['message_uuid'] case final String uuid) {
+        _queued.remove(uuid);
+        _midTurn.remove(uuid);
+        _entries.removeWhere((e) => _uuids[e] == uuid);
+        if (uuid == _lastSentId) _lastSent = null;
+      }
+    }
+    final asked = _asked;
+    if (asked == null || response['request_id'] != asked.id) return;
+    _asked = null;
+    if (gone) {
+      _takeBacks.add(TakeBack(said: asked.said));
+      return;
+    }
+    if (!answered) _claudeTakeBack = false;
+    _takeBacks.add(
+      TakeBack(
+        refused: answered
+            ? 'Already sent to Claude'
+            : 'Not taken back: this Claude Code cannot.',
+      ),
+    );
   }
 
   /// What the plan's usage limit has cut off, as the relay says it; null with
@@ -1250,7 +1349,7 @@ class AgentChat extends ChangeNotifier {
   /// sign-in sends again. Null where it cannot go again whole (a picture whose
   /// bytes the echo left out, a message too long to echo).
   Object? get lastSent => _lastSent;
-  Object? _lastSent;
+  Object? _lastSent, _lastSentId;
 
   bool sendAgain(Object content) => _write({
     'type': 'user',
@@ -1834,6 +1933,7 @@ class AgentChat extends ChangeNotifier {
         // A Stop asked over the old attach is not answered on this one.
         _stopAsk = null;
         _relaySendNow = ev['send_now'] == true;
+        _relayTakeBack = ev['take_back'] == true;
         _tail = ev['tail'] == true;
         if (_tail) {
           // The log's end alone follows: the rest is read beside it.
@@ -1857,6 +1957,9 @@ class AgentChat extends ChangeNotifier {
         _link = AgentLink.live;
         _replaying = false;
         _liveMark = _entries.length;
+        // Asked over the old attach and not answered in the log: asked again.
+        // Claude answers a second ask `false`, after the first one's answer.
+        if (_asked != null) _askBack();
         // The whole log was read and a retry is not in it: it was lost on the
         // way there.
         if (!_tail) _freeRetries((_, retry) => !retry.relayed);
@@ -1868,7 +1971,10 @@ class AgentChat extends ChangeNotifier {
       case 'user':
         final sent = ev['message'];
         // The relay's own message is not the one a sign-in sends again.
-        if (ev['by'] != 'jeansh') _lastSent = _wholeContent(sent);
+        if (ev['by'] != 'jeansh') {
+          _lastSent = _wholeContent(sent);
+          _lastSentId = sent is Map ? sent['uuid'] : null;
+        }
         if (_working && sent is Map && sent['uuid'] is String) {
           _midTurn.add(sent['uuid'] as String);
         }
@@ -1939,6 +2045,7 @@ class AgentChat extends ChangeNotifier {
         _sleep = null;
         _working = false;
         _stopAsk = null;
+        _asked = null;
       case 'interrupted':
         _endTurn();
         _working = false;
@@ -1980,6 +2087,7 @@ class AgentChat extends ChangeNotifier {
         _entries.add(_relayRow(kind, ev)!);
       case 'exited':
         _dead = true;
+        _asked = null;
         _endTurn();
         for (final id in _queued.keys.toList()) {
           _release(id, lost: 'The agent stopped before it read this.');
@@ -2002,6 +2110,11 @@ class AgentChat extends ChangeNotifier {
         _limitAsked = false;
         // Said on the call's own row.
         if (_ruleRefused(ev)) break;
+        if (_asked != null && ev['request_id'] == _asked!.id) {
+          _asked = null;
+          _takeBacks.add(TakeBack(refused: 'Not taken back: ${ev['reason']}'));
+          break;
+        }
         // Only a relay from before Stop refuses one this way.
         if (_stopAsk != null && ev['request_id'] == _stopAsk) {
           _stopAsk = null;
@@ -2983,6 +3096,7 @@ class AgentChat extends ChangeNotifier {
           final can = ev['capabilities'];
           if (can is List) {
             _claudeSendNow = can.contains('interrupt_send_now_v1');
+            _claudeTakeBack = can.contains('msg_lifecycle_v1');
           }
         }
       case 'assistant':
@@ -3009,6 +3123,7 @@ class AgentChat extends ChangeNotifier {
         // Claude refusing a change a device asked for; a success is told by
         // the relay's settings_changed.
         final response = ev['response'];
+        if (response is Map) _takeBackAnswered(response);
         final stopped = response is Map
             ? _stopAsks.remove(response['request_id'])
             : null;

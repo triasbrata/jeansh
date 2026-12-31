@@ -38,7 +38,9 @@ class ComposerAttachment {
 
   final AttachedImage? image;
   final String name;
-  final int size;
+
+  /// Null for a file taken back from a sent message, which does not say.
+  final int? size;
 
   /// The file on this device, for a preview of its text; and where it was put
   /// on the host, relative to the project, once it is there.
