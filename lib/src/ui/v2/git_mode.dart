@@ -648,7 +648,7 @@ class _GitModeState extends State<GitMode> {
           onPressed: git.acting ? null : () => unawaited(_sync(section)),
         ),
       if (git.syncError case final why?) _error(why),
-      _commitBox(git, staged.length, indented: indented),
+      _commitBox(git, repo.root, staged.length, indented: indented),
       if (git.commitError case final why?) _error(why),
       if (staged.isNotEmpty)
         ..._changes(
@@ -1295,8 +1295,10 @@ class _GitModeState extends State<GitMode> {
     if (why != null) await _say(Future.value(why));
   }
 
+  /// [root] is the repository the box is of: Commit commits it, or nothing.
   Widget _commitBox(
     GitModeController git,
+    String root,
     int staged, {
     required bool indented,
   }) => Padding(
@@ -1305,7 +1307,9 @@ class _GitModeState extends State<GitMode> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         TuiInput(
-          controller: git.message,
+          // A field keeps the controller it began with.
+          key: ValueKey(root),
+          controller: git.draft(root),
           prompt: '',
           hint: 'Message',
           minLines: 2,
@@ -1314,7 +1318,7 @@ class _GitModeState extends State<GitMode> {
         ),
         const SizedBox(height: 8),
         ValueListenableBuilder(
-          valueListenable: git.message,
+          valueListenable: git.draft(root),
           builder: (context, message, _) => forFinger(
             touch: widget.phone,
             TuiButton(
@@ -1326,7 +1330,7 @@ class _GitModeState extends State<GitMode> {
               onPressed:
                   staged == 0 || message.text.trim().isEmpty || git.acting
                   ? null
-                  : () => unawaited(_commit(git)),
+                  : () => unawaited(_commit(git, root)),
             ),
           ),
         ),
@@ -1334,10 +1338,13 @@ class _GitModeState extends State<GitMode> {
     ),
   );
 
-  Future<void> _commit(GitModeController git) async {
-    final sha = await git.commit();
-    if (sha != null && mounted) {
+  Future<void> _commit(GitModeController git, String root) async {
+    final (sha, why) = await git.commit(root);
+    if (!mounted) return;
+    if (sha != null) {
       showToast(context, 'Committed $sha', type: TuiToastType.success);
+    } else if (why != null) {
+      showToast(context, why, type: TuiToastType.error);
     }
   }
 

@@ -3035,8 +3035,8 @@ void main() {
 
       failing = "'commit'";
       thrown = const GitException('*** Please tell me who you are.');
-      git.message.text = 'Try';
-      expect(await git.commit(), isNull);
+      git.draft(git.repo!.root).text = 'Try';
+      expect(await git.commit(git.repo!.root), (null, null));
       expect(git.commitError, 'Commit failed: user.name is not set');
 
       // Whatever else a transport throws is said too.
@@ -3323,7 +3323,13 @@ void main() {
       expect(_in('Git · api'), findsOneWidget);
       await _menu(tester, 'Refresh');
       expect(_in('Git · web'), findsOneWidget);
+      // The message is the repository's it was typed for.
+      expect(find.text('half a message'), findsNothing);
+      rig.host.cwd[term] = rig.host.path('api');
+      await _menu(tester, 'Refresh');
       expect(find.text('half a message'), findsOneWidget);
+      rig.host.cwd[term] = rig.host.path('web');
+      await _menu(tester, 'Refresh');
       await _tap(tester, _action('Open in terminal'));
       expect(rig.terminals.last, ('mine', rig.host.path('web'), 7));
 

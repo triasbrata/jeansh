@@ -11,6 +11,8 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/file_browser_page.dart';
+import 'package:sshbox/src/ui/toast.dart';
+import 'package:sshbox/src/ui/v2/git_mode.dart';
 import 'package:sshbox/src/ui/v2/terminal_git.dart';
 import 'package:sshbox/src/ui/terminal_link.dart';
 
@@ -75,6 +77,12 @@ class _Shell
   /// Whether the main checkout has a change, which no switch may carry off.
   bool dirty = true;
 
+  /// Whether each checkout has something staged, to commit.
+  bool staged = false;
+
+  /// While set, a commit waits on it.
+  Completer<void>? holdCommit;
+
   /// The main checkout's branch, which a switch changes.
   String branch = 'main';
 
@@ -112,7 +120,11 @@ class _Shell
   @override
   Stream<String> run(String command, {bool pty = false}) {
     ran.add(command);
-    final hold = command.contains("-C '$_agent'") ? holdAgent : null;
+    final hold = command.contains("'commit'")
+        ? holdCommit
+        : command.contains("-C '$_agent'")
+        ? holdAgent
+        : null;
     Stream<String> said(List<String> lines) async* {
       if (hold != null) await hold.future;
       yield* Stream.fromIterable([...lines, '', '__jeansh_git_status:0']);
@@ -150,6 +162,8 @@ class _Shell
     // Nothing half done: no merge, rebase or cherry-pick.
     if (command.contains('--git-path')) return const Stream.empty();
     final agent = command.contains("-C '$_agent'");
+    if (command.contains("'commit'")) return said([]);
+    if (command.contains("'--short'")) return said(['abc1234']);
     if (command.contains("'switch'")) {
       branch = 'feature';
       return said([]);
@@ -158,6 +172,7 @@ class _Shell
       return said([agent ? 'agent' : branch]);
     }
     if (command.contains("'status'")) {
+      if (staged) return said(['M  lib/main.dart']);
       return said([
         if (agent) ' M lib/agent.dart' else if (dirty) ' M lib/main.dart',
       ]);
@@ -270,6 +285,117 @@ void main() {
       expect(searches().last, contains(_from('/srv/web')));
     },
   );
+
+  /// The commit box's words.
+  String typed(WidgetTester tester) =>
+      tester.widget<TextField>(find.byType(TextField)).controller!.text;
+
+  Future<void> type(WidgetTester tester, String words) async {
+    await tester.enterText(find.byType(TextField), words);
+    await _settle(tester);
+  }
+
+  /// The commits run, each naming its repository by its `-C`.
+  List<String> commits() => [
+    for (final command in shell.ran)
+      if (command.contains("'commit'")) command,
+  ];
+
+  Future<void> cd(WidgetTester tester, String folder) async {
+    shell.probe = 'sshbox\t42\t1\tbash\t$folder';
+    await tap(tester, find.byTooltip('Git actions'));
+    await tap(tester, find.text('Refresh'));
+  }
+
+  testWidgets('each repository has a commit message of its own, after a cd and '
+      'after a pick in the header', (tester) async {
+    await pumpList(tester, before: (shell) => shell.staged = true);
+    await type(tester, 'fix for dev');
+
+    await cd(tester, _agent);
+    expect(find.bySemanticsLabel('Branch agent'), findsOneWidget);
+    expect(typed(tester), '');
+    await type(tester, 'fix for the agent');
+
+    await cd(tester, _main);
+    expect(typed(tester), 'fix for dev');
+
+    // Answered at once, with no frame between the two repositories.
+    await pickRepo(tester, 'agent-x (worktree of dev)');
+    expect(typed(tester), 'fix for the agent');
+  });
+
+  testWidgets('a commit sent empties its own repository\'s message alone', (
+    tester,
+  ) async {
+    await pumpList(tester, before: (shell) => shell.staged = true);
+    await type(tester, 'fix for dev');
+    await cd(tester, _agent);
+    await type(tester, 'fix for the agent');
+
+    await tap(tester, find.text('Commit 1 file'));
+    expect(commits().single, contains("-C '$_agent'"));
+    expect(commits().single, contains('fix for the agent'));
+    expect(typed(tester), '');
+    await cd(tester, _main);
+    expect(typed(tester), 'fix for dev');
+  });
+
+  testWidgets('a Commit pressed just as the repository changes commits '
+      'nothing, and says so', (tester) async {
+    await pumpList(tester, before: (shell) => shell.staged = true);
+    await type(tester, 'fix for dev');
+    shownToasts.clear();
+
+    // The press lands on the box of the repository still drawn.
+    tester
+        .widget<GitMode>(find.byType(GitMode))
+        .projects
+        .single
+        .controller
+        .moveTo(_agent);
+    await tap(tester, find.text('Commit 1 file'));
+
+    expect(commits(), isEmpty);
+    expect(shownToasts, [
+      'Git is on another repository now: nothing was changed.',
+    ]);
+    expect(typed(tester), '');
+    // The toast lies over the header's menu until it goes.
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+    await cd(tester, _main);
+    expect(typed(tester), 'fix for dev');
+  });
+
+  testWidgets('a cd while a commit runs leaves it to the repository shown at '
+      'the press, and the new one is read', (tester) async {
+    await pumpList(tester, before: (shell) => shell.staged = true);
+    await type(tester, 'fix for dev');
+    final git = tester
+        .widget<GitMode>(find.byType(GitMode))
+        .projects
+        .single
+        .controller;
+    shell.holdCommit = Completer<void>();
+    await tap(tester, find.text('Commit 1 file'));
+
+    // The new repository is slow to answer: its read is still under way as
+    // the commit ends.
+    shell.holdAgent = Completer<void>();
+    git.moveTo(_agent);
+    await _settle(tester);
+    shell.holdCommit!.complete();
+    await _settle(tester);
+    shell.holdAgent!.complete();
+    await _settle(tester);
+
+    expect(commits().single, contains("-C '$_main'"));
+    expect(find.bySemanticsLabel('Branch agent'), findsOneWidget);
+    expect(typed(tester), '');
+    expect(git.draft(_main).text, '');
+    await tester.pump(const Duration(seconds: 6));
+  });
 
   testWidgets('a change tapped asks for its diff', (tester) async {
     await pumpList(tester);

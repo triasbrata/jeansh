@@ -64,7 +64,14 @@ class GitModeController extends ChangeNotifier {
   /// Whether the history is listed, which the header's menu turns on.
   bool history = false;
 
-  final message = TextEditingController();
+  /// The commit message typed for each repository, by root, on this
+  /// controller's machine.
+  final _drafts = <String, TextEditingController>{};
+
+  /// The message of the repository at [root]: a box shows and commits its own
+  /// repository's, whatever is looked at since.
+  TextEditingController draft(String root) =>
+      _drafts.putIfAbsent(root, TextEditingController.new);
   final branchName = TextEditingController();
 
   GitRepos? _repos;
@@ -192,7 +199,9 @@ class GitModeController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _repos?.dispose();
-    message.dispose();
+    for (final draft in _drafts.values) {
+      draft.dispose();
+    }
     branchName.dispose();
     super.dispose();
   }
@@ -208,8 +217,8 @@ class GitModeController extends ChangeNotifier {
   /// Looking from a folder the person picked rather than its own.
   bool get picked => folder != _followed;
 
-  /// Looks from [to] instead, where a followed terminal has gone. The message
-  /// typed and the sections shut stay.
+  /// Looks from [to] instead, where a followed terminal has gone. The sections
+  /// shut stay, and each repository's message.
   void moveTo(String to) {
     if (to == _followed) return;
     _followed = to;
@@ -505,15 +514,19 @@ class GitModeController extends ChangeNotifier {
     } catch (error) {
       why = '$error';
     }
-    // A refresh under way is out of date now: this read takes its place.
-    final generation = ++_generation;
-    try {
-      await _read(generation);
-      if (generation == _generation) readError = null;
-    } catch (error) {
-      readError = '$error';
+    // Moved to another repository meanwhile: the read of that one is under
+    // way, and is not to be outdated.
+    if (this.repo?.root == repo.root) {
+      // A refresh under way is out of date now: this read takes its place.
+      final generation = ++_generation;
+      try {
+        await _read(generation);
+        if (generation == _generation) readError = null;
+      } catch (error) {
+        readError = '$error';
+      }
+      if (generation == _generation) reading = false;
     }
-    if (generation == _generation) reading = false;
     acting = false;
     progress = null;
     _tell();
@@ -564,20 +577,23 @@ class GitModeController extends ChangeNotifier {
     return (now, why);
   }
 
-  /// The new commit's short sha, or null with [commitError] set.
-  Future<String?> commit() async {
+  /// Commits what is staged in the repository at [root] with its message, and
+  /// empties that one. The new commit's short sha; else, where [commitError]
+  /// cannot say it because [root] is no longer the repository here, why.
+  Future<(String?, String?)> commit(String root) async {
     String? sha;
     commitError = null;
-    final why = await _act((repo) async {
+    final why = await _act(on: root, (repo) async {
+      final message = draft(root);
       await repo.commit(message.text);
       message.clear();
       sha = committed = await repo.head();
     });
-    if (why != null) {
-      commitError = 'Commit failed: ${_reason(why)}';
-      _tell();
-    }
-    return sha;
+    if (why == null) return (sha, null);
+    if (repo?.root != root) return (null, why);
+    commitError = 'Commit failed: ${_reason(why)}';
+    _tell();
+    return (null, null);
   }
 
   /// Pulls, then pushes what the remote has not. A pull that stops, on a
