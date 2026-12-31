@@ -20,10 +20,14 @@ void paintBox(Canvas canvas, Rect box, Paint paint) {
 /// with no shape, border or shadow; neither draws nothing.
 @immutable
 class TuiFillDecoration extends Decoration {
-  const TuiFillDecoration({this.color, this.gradient});
+  const TuiFillDecoration({this.color, this.gradient, this.gradientBox});
 
   final Color? color;
   final Gradient? gradient;
+
+  /// The box [gradient] is made for, from the painted box's own corner, which
+  /// then shows the piece of it that it covers; null for its own.
+  final Rect? gradientBox;
 
   @override
   BoxPainter createBoxPainter([VoidCallback? onChanged]) => _FillPainter(this);
@@ -32,10 +36,11 @@ class TuiFillDecoration extends Decoration {
   bool operator ==(Object other) =>
       other is TuiFillDecoration &&
       other.color == color &&
-      other.gradient == gradient;
+      other.gradient == gradient &&
+      other.gradientBox == gradientBox;
 
   @override
-  int get hashCode => Object.hash(color, gradient);
+  int get hashCode => Object.hash(color, gradient, gradientBox);
 }
 
 class _FillPainter extends BoxPainter {
@@ -45,14 +50,14 @@ class _FillPainter extends BoxPainter {
 
   @override
   void paint(Canvas canvas, Offset offset, ImageConfiguration configuration) {
-    final TuiFillDecoration(:color, :gradient) = fill;
+    final TuiFillDecoration(:color, :gradient, :gradientBox) = fill;
     if (color == null && gradient == null) return;
     final box = offset & configuration.size!;
     final paint = Paint();
     if (color != null) paint.color = color;
     if (gradient != null) {
       paint.shader = gradient.createShader(
-        box,
+        gradientBox?.shift(offset) ?? box,
         textDirection: configuration.textDirection,
       );
     }
