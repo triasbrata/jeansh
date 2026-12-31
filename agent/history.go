@@ -17,6 +17,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -294,11 +295,86 @@ func loadIndex(session string) *histIndex {
 	return x
 }
 
+// ---- turns -------------------------------------------------------------------
+
+// indexTurns is how many transcripts are read whole for their index at once on
+// this host. Every relay is a process of its own, and many tabs indexing
+// together on a slow host would have none done in time.
+const indexTurns = 2
+
+// indexTurnMost is the longest one waits for a turn before it goes without.
+const indexTurnMost = 15 * time.Second
+
+func turnsDir() string { return filepath.Join(indexDir(), "turns") }
+
+// indexTurn waits for one of the host's [indexTurns] turns and returns what
+// gives it back. The newest to ask goes first: the app attaches a tab when it
+// is shown, so that is the tab on screen. Who waits holds a locked ticket,
+// named by when it asked. [run] is told where there was a wait.
+func indexTurn(run *indexRun) (giveBack func()) {
+	free := func() {}
+	dir := turnsDir()
+	if mkPrivDirs(stateRoot(), dir) != nil {
+		return free
+	}
+	mine := fmt.Sprintf("w%020d-%d", time.Now().UnixNano(), os.Getpid())
+	ticket, _, err := lockFile(filepath.Join(dir, mine), false)
+	if err != nil {
+		return free
+	}
+	defer func() {
+		ticket.Close()
+		os.Remove(filepath.Join(dir, mine))
+	}()
+	waited := false
+	defer func() {
+		if waited && run != nil {
+			close(run.turned)
+		}
+	}()
+	for end := time.Now().Add(indexTurnMost); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		if !newerTicket(dir, mine) {
+			for i := range indexTurns {
+				if f, ok, err := lockFile(filepath.Join(dir, "turn"+strconv.Itoa(i)), true); err == nil && ok {
+					return func() { f.Close() }
+				}
+			}
+		}
+		if !waited {
+			waited = true
+			if run != nil {
+				close(run.queued)
+			}
+		}
+	}
+	return free
+}
+
+// newerTicket says whether somebody who asked after [mine] still waits. A
+// ticket nobody holds was left by a process that went, and is removed.
+func newerTicket(dir, mine string) bool {
+	all, _ := os.ReadDir(dir) // by name, so by when each asked
+	for _, e := range slices.Backward(all) {
+		n := e.Name()
+		if n == mine || !strings.HasPrefix(n, "w") {
+			continue
+		}
+		f, ok, err := lockFile(filepath.Join(dir, n), true)
+		if ok {
+			f.Close()
+			os.Remove(filepath.Join(dir, n))
+		} else if err == nil && n > mine {
+			return true
+		}
+	}
+	return false
+}
+
 // updateIndex brings the session's index up to its transcript, building it
 // again when the file is another one, was cut or rewritten, or the index is
-// damaged (or when [rebuild] says so). The transcript is returned open, nil
-// for a session with none yet.
-func updateIndex(session string, rebuild bool) (*histIndex, *os.File, error) {
+// damaged (or when [rebuild] says so), which takes a turn. The transcript is
+// returned open, nil for a session with none yet. [run] may be nil.
+func updateIndex(session string, rebuild bool, run *indexRun) (*histIndex, *os.File, error) {
 	path := findTranscriptBySession(session)
 	if path == "" {
 		return &histIndex{}, nil, nil
@@ -333,6 +409,9 @@ func updateIndex(session string, rebuild bool) (*histIndex, *os.File, error) {
 		x.dev, x.ino = fileID(st)
 	}
 	was := x.covered
+	if fresh {
+		defer indexTurn(run)()
+	}
 	if fresh || st.Size() > x.covered {
 		if err := x.extend(f); err != nil {
 			f.Close()
@@ -373,36 +452,53 @@ func indexReady(session string) bool {
 const indexWait = 3 * time.Second
 
 // indexWithin is indexReady after making the index where it is not, waiting at
-// most d for it; past that it is still made, for the next one.
-func indexWithin(session string, d time.Duration) bool {
+// most d for it, not counting a wait for a turn; past that it is still made,
+// for the next one. Once [leave] closes it waits no more and says yes where
+// there is a transcript: `history` makes the index for that device.
+func indexWithin(session string, d time.Duration, leave <-chan struct{}) bool {
 	if indexReady(session) {
 		return true
 	}
-	select {
-	case <-kickIndex(session):
-		return indexReady(session)
-	case <-time.After(d):
-		return false
+	run := kickIndex(session)
+	queued, limit := run.queued, time.After(d)
+	var turned <-chan struct{}
+	for {
+		select {
+		case <-run.done:
+			return indexReady(session)
+		case <-leave:
+			return findTranscriptBySession(session) != ""
+		case <-queued: // indexTurnMost bounds this one
+			queued, limit, turned = nil, nil, run.turned
+		case <-turned:
+			turned, limit = nil, time.After(d)
+		case <-limit:
+			return false
+		}
 	}
 }
 
-var indexing sync.Map // session -> chan closed when this process has indexed it
+// indexRun is one bringing up to date of a session's index in this process:
+// [queued] closes if it has to wait for a turn and [turned] when that wait is
+// over, [done] when all of it is, however it went.
+type indexRun struct{ queued, turned, done chan struct{} }
 
-// kickIndex brings the index up to date behind the caller's back; the channel
-// closes when that is over, however it went.
-func kickIndex(session string) <-chan struct{} {
-	done := make(chan struct{})
+var indexing sync.Map // session -> *indexRun, while this process indexes it
+
+// kickIndex brings the index up to date behind the caller's back.
+func kickIndex(session string) *indexRun {
+	run := &indexRun{make(chan struct{}), make(chan struct{}), make(chan struct{})}
 	if !validSession(session) {
-		close(done)
-		return done
+		close(run.done)
+		return run
 	}
-	if running, busy := indexing.LoadOrStore(session, done); busy {
-		return running.(chan struct{})
+	if running, busy := indexing.LoadOrStore(session, run); busy {
+		return running.(*indexRun)
 	}
 	go func() {
-		defer close(done)
+		defer close(run.done)
 		defer indexing.Delete(session)
-		if _, f, err := updateIndex(session, false); err == nil && f != nil {
+		if _, f, err := updateIndex(session, false, run); err == nil && f != nil {
 			f.Close()
 		}
 		// The words follow too, once a search has made their index.
@@ -410,7 +506,7 @@ func kickIndex(session string) <-chan struct{} {
 			startIndexer()
 		}
 	}()
-	return done
+	return run
 }
 
 // ---- pages -------------------------------------------------------------------
@@ -802,7 +898,7 @@ func (s *histSource) changes(w io.Writer) error {
 // history runs one query, rebuilding once an index that turns out stale.
 func history(w io.Writer, session string, q histQuery) error {
 	for attempt := 0; ; attempt++ {
-		x, f, err := updateIndex(session, attempt > 0)
+		x, f, err := updateIndex(session, attempt > 0, nil)
 		if err != nil {
 			return err
 		}

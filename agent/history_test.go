@@ -646,3 +646,121 @@ func TestHistoryHasWhatWasSaidMidTurn(t *testing.T) {
 		t.Errorf("prompts: %q", texts)
 	}
 }
+
+// holdTurns takes both of the host's index turns, as two other helpers at
+// work would; each returned call gives one back.
+func (r *rig) holdTurns(t *testing.T) (release [indexTurns]func()) {
+	t.Helper()
+	dir := filepath.Join(filepath.Dir(r.indexFile(sDone)), "turns")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range release {
+		f, _, err := lockFile(filepath.Join(dir, fmt.Sprint("turn", i)), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		release[i] = sync.OnceFunc(func() { f.Close() })
+		t.Cleanup(release[i])
+	}
+	return release
+}
+
+// With two indexes being made on the host, a third waits for its turn, and
+// that wait is not counted in the time an index may take (#1346).
+func TestAttachTailWaitsForItsTurn(t *testing.T) {
+	r := newRig(t, "JEANSH_AGENT_INDEX_WAIT=500ms")
+	r.writeTranscript(sDone, talk(0, 40))
+	r.oldLog(300)
+	r.start("w", "t", "--resume", sDone)
+	release := r.holdTurns(t)
+
+	a := r.attach("dev", "--tail", "20000")
+	asked := make(chan struct{})
+	go func() {
+		defer close(asked)
+		r.history("open", "--session", sDone)
+	}()
+	time.Sleep(1500 * time.Millisecond)
+	if got := a.snapshot(); len(got) != 0 {
+		t.Fatalf("sent with no turn: %v", types(got))
+	}
+	if _, err := os.Stat(r.indexFile(sDone)); err == nil {
+		t.Fatal("indexed with no turn")
+	}
+	select {
+	case <-asked:
+		t.Fatal("history did not wait for a turn")
+	default:
+	}
+	release[1]()
+	a.mustWait("live", isType("relay:live"))
+	<-asked
+	if first := a.snapshot()[0]; first.Ev["tail"] != true {
+		t.Fatalf("no tail: %v", first.Ev)
+	}
+}
+
+// Who asked last gets the next turn: it is the tab on screen. A ticket left by
+// a process that went holds nobody up.
+func TestIndexTurnGoesToTheNewest(t *testing.T) {
+	r := newRig(t)
+	t.Setenv("HOME", r.home)
+	t.Setenv("USERPROFILE", r.home)
+	t.Setenv("LOCALAPPDATA", filepath.Join(r.home, "local"))
+	wait := func() (run *indexRun, got chan func()) {
+		run = &indexRun{queued: make(chan struct{}), turned: make(chan struct{})}
+		got = make(chan func(), 1)
+		go func() { got <- indexTurn(run) }()
+		<-run.queued
+		return run, got
+	}
+	for round := range 5 {
+		release := r.holdTurns(t)
+		_, old := wait()
+		_, newer := wait()
+		release[0]()
+		var done func()
+		select {
+		case done = <-newer:
+		case <-old:
+			t.Fatalf("round %d: the older one first", round)
+		case <-time.After(5 * time.Second):
+			t.Fatalf("round %d: no turn", round)
+		}
+		done()
+		(<-old)()
+		release[1]()
+	}
+
+	left := filepath.Join(turnsDir(), "w99999999999999999999-1")
+	if err := os.WriteFile(left, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	began := time.Now()
+	indexTurn(nil)()
+	if _, err := os.Stat(left); err == nil || time.Since(began) > 5*time.Second {
+		t.Fatalf("a ticket nobody holds: %v, %v", err, time.Since(began))
+	}
+}
+
+// An agent stopped, or reloaded, while a device waits for the index: the
+// device still hears how it ended.
+func TestStopWhileADeviceWaitsForTheIndex(t *testing.T) {
+	r := newRig(t, "JEANSH_AGENT_INDEX_WAIT=1m")
+	r.writeTranscript(sDone, talk(0, 40))
+	r.oldLog(300)
+	r.start("w", "t", "--resume", sDone)
+	r.holdIndex(t, sDone)
+	other := r.attach("other")
+	other.mustWait("live", isType("relay:live"))
+	a := r.attach("dev", "--tail", "20000")
+	a.user("one") // the device's own input shows that it is registered
+	other.mustWait("answer", resultText("echo: one"))
+
+	r.run(nil, "stop", "--ws", "w", "--tab", "t")
+	a.mustWait("exited", isType("relay:exited"))
+	if first := a.snapshot()[0]; first.Ev["tail"] != true {
+		t.Fatalf("no tail: %v", first.Ev)
+	}
+}
