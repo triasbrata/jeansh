@@ -111,17 +111,15 @@ class _ImportSessionsDialogState extends State<ImportSessionsDialog> {
       actions: _actions(context),
       // One height for every step, so the card does not jump between them or
       // as the list is filtered.
-      child: SizedBox(
-        height: narrow ? null : 420,
-        child: switch (_step) {
-          _Step.pick => _pick(context),
-          _Step.target => _targetStep(context),
-          _Step.running => const Center(
-            child: TuiText('Resuming the sessions…', tone: TuiTextTone.muted),
-          ),
-          _Step.done => _summary(context),
-        },
-      ),
+      bodyHeight: 420,
+      child: switch (_step) {
+        _Step.pick => _pick(context),
+        _Step.target => _targetStep(context),
+        _Step.running => const Center(
+          child: TuiText('Resuming the sessions…', tone: TuiTextTone.muted),
+        ),
+        _Step.done => _summary(context),
+      },
     );
   }
 

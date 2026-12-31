@@ -393,6 +393,27 @@ void main() {
       expect(next.bottom, 800 - TermulCards.dialogPadding.bottom);
     });
 
+    testWidgets('a keyboard on a low window scrolls the dialog, the field '
+        'keeping the keys', (tester) async {
+      await open(tester, size: const Size(800, 360));
+      await tester.tap(find.byKey(const ValueKey('import-session-$_a')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('import-next')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('import-target-new')));
+      await tester.pumpAndSettle();
+      final field = find.descendant(
+        of: find.byKey(const ValueKey('import-new-name')),
+        matching: find.byType(EditableText),
+      );
+      expect(tester.widget<EditableText>(field).focusNode.hasFocus, isTrue);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 200);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpAndSettle();
+      // No overflow, which would have failed the test, and the same field.
+      expect(tester.widget<EditableText>(field).focusNode.hasFocus, isTrue);
+    });
+
     testWidgets('it is the shared card: its title as written, the search box, '
         'a check row a session, a radio row a workspace and a field with its '
         'name', (tester) async {

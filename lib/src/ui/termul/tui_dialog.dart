@@ -12,6 +12,8 @@
 // title as written, the buttons at the right. TuiDialogFrame is that card for a
 // dialog with a layout of its own, TuiDialogScroll a body too tall for it.
 
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import 'termul_theme.dart';
@@ -92,7 +94,17 @@ class TuiDialog extends StatelessWidget {
     this.actions = const [],
     this.maxWidth = TermulCards.dialogWidth,
     this.fullscreen = false,
+    this.bodyHeight,
   });
+
+  /// Jeansh: the height of a [child] that scrolls on its own, such as a list,
+  /// so the card does not change with what is in it. In a window too low for
+  /// that the whole dialog scrolls.
+  final double? bodyHeight;
+
+  /// What a dialog with a [bodyHeight] is laid out in at the least, at text
+  /// size one: under it, the title and the buttons would leave no body.
+  static const _lowest = 360.0;
 
   /// Jeansh: the whole screen, as a dialog of several steps is on a phone:
   /// [child] takes what there is and [actions] stay at the foot.
@@ -109,69 +121,89 @@ class TuiDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final body = TermulCards.body(p);
+    final sized = bodyHeight == null || child == null
+        ? child
+        : SizedBox(height: bodyHeight, child: child);
+    final column = Column(
+      mainAxisSize: fullscreen ? MainAxisSize.max : MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          container: true,
+          header: true,
+          label: title,
+          excludeSemantics: true,
+          child: Text(title, style: TermulCards.title(p)),
+        ),
+        // Scrolling, so a large text size on a short window gives
+        // way rather than overflowing the dialog.
+        if (message != null || detail != null)
+          Flexible(
+            child: TuiDialogScroll(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (message != null) ...[
+                    const SizedBox(height: TermulCards.titleGap),
+                    Text(message!, style: body),
+                  ],
+                  if (detail != null) ...[
+                    const SizedBox(height: TermulCards.titleGap),
+                    Text(detail!, style: body),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        // Flexible, so a child taller than a short window — the font
+        // list's 420 — gives way rather than overflowing the dialog.
+        if (child != null) ...[
+          const SizedBox(height: 12),
+          fullscreen ? Expanded(child: child!) : Flexible(child: sized!),
+        ],
+        if (actions.isNotEmpty) ...[
+          const SizedBox(height: TermulCards.actionsGap),
+          // All at the right while they fit; past that, the first on
+          // a line and the rest under it.
+          OverflowBar(
+            alignment: MainAxisAlignment.end,
+            spacing: TermulCards.buttonGap,
+            overflowSpacing: 8,
+            overflowAlignment: OverflowBarAlignment.end,
+            children: [
+              actions.first,
+              if (actions.length > 1)
+                OverflowBar(
+                  spacing: TermulCards.buttonGap,
+                  overflowSpacing: 8,
+                  overflowAlignment: OverflowBarAlignment.end,
+                  children: [...actions.skip(1)],
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
     return TuiDialogFrame(
       maxWidth: maxWidth,
       fullscreen: fullscreen,
-      child: Column(
-        mainAxisSize: fullscreen ? MainAxisSize.max : MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Semantics(
-            container: true,
-            header: true,
-            label: title,
-            excludeSemantics: true,
-            child: Text(title, style: TermulCards.title(p)),
-          ),
-          // Scrolling, so a large text size on a short window gives
-          // way rather than overflowing the dialog.
-          if (message != null || detail != null)
-            Flexible(
-              child: TuiDialogScroll(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (message != null) ...[
-                      const SizedBox(height: TermulCards.titleGap),
-                      Text(message!, style: body),
-                    ],
-                    if (detail != null) ...[
-                      const SizedBox(height: TermulCards.titleGap),
-                      Text(detail!, style: body),
-                    ],
-                  ],
+      child: bodyHeight == null
+          ? column
+          // One tree whatever the height, so a field keeps the keyboard that
+          // lowers the window.
+          : LayoutBuilder(
+              builder: (context, box) => TuiDialogScroll(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: math.max(
+                      box.maxHeight,
+                      MediaQuery.textScalerOf(context).scale(_lowest),
+                    ),
+                  ),
+                  child: column,
                 ),
               ),
             ),
-          // Flexible, so a child taller than a short window — the font
-          // list's 420 — gives way rather than overflowing the dialog.
-          if (child != null) ...[
-            const SizedBox(height: 12),
-            fullscreen ? Expanded(child: child!) : Flexible(child: child!),
-          ],
-          if (actions.isNotEmpty) ...[
-            const SizedBox(height: TermulCards.actionsGap),
-            // All at the right while they fit; past that, the first on
-            // a line and the rest under it.
-            OverflowBar(
-              alignment: MainAxisAlignment.end,
-              spacing: TermulCards.buttonGap,
-              overflowSpacing: 8,
-              overflowAlignment: OverflowBarAlignment.end,
-              children: [
-                actions.first,
-                if (actions.length > 1)
-                  OverflowBar(
-                    spacing: TermulCards.buttonGap,
-                    overflowSpacing: 8,
-                    overflowAlignment: OverflowBarAlignment.end,
-                    children: [...actions.skip(1)],
-                  ),
-              ],
-            ),
-          ],
-        ],
-      ),
     );
   }
 }
