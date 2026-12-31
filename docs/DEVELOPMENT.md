@@ -338,6 +338,8 @@ forwards) and reading a file the user picks (private keys, uploads).
 
 ### UI flows
 
+**A pull request that changes what the desktop app draws, how it connects or reads a secret, or a desktop `integration_test` runs `gh workflow run e2e.yml --ref <branch> -f only=macos-desktop` before it merges, and every job is read:** `check` runs the widget tests alone, and a run says success though a job inside it failed (#1301).
+
 `.maestro/` holds [Maestro](https://maestro.mobile.dev) flows:
 
 ```sh
