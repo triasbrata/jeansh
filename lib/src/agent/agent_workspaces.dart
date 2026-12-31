@@ -40,6 +40,9 @@ class AgentWorkspaces extends ChangeNotifier {
   void Function(int reading)? onStates;
   static int _readings = 0;
 
+  /// The newest reading that has answered here.
+  int _answered = 0;
+
   /// What the host last said of a tab's agent: its idle time, what holds it
   /// and when it will sleep. Null when it has not been started.
   AgentInfo? infoOf(String ws, String tab) => _infos['$ws/$tab'];
@@ -222,7 +225,8 @@ class AgentWorkspaces extends ChangeNotifier {
     }
   }
 
-  /// False where the host could not be asked.
+  /// False where the host could not be asked, or a later question answered
+  /// first.
   Future<bool> refreshStates() async {
     final reading = await _readStates();
     if (reading == null) return false;
@@ -231,11 +235,14 @@ class AgentWorkspaces extends ChangeNotifier {
     return true;
   }
 
-  /// Reads the agents' states; the reading's number, or null when it failed.
+  /// Reads the agents' states; the reading's number, or null when it failed or
+  /// is older than what is held, as on a slow host.
   Future<int?> _readStates() async {
     final reading = ++_readings;
     try {
       final agents = await cli.agents();
+      if (reading < _answered) return null;
+      _answered = reading;
       _states = {for (final a in agents) '${a.ws}/${a.tab}': a.state};
       _infos = {for (final a in agents) '${a.ws}/${a.tab}': a};
       return reading;

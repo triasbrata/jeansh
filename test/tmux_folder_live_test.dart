@@ -166,6 +166,49 @@ void main() {
       expect(ran(), isEmpty);
     });
 
+    // One round of polls asks for every tab of a host in this (#1315).
+    test(
+      'one command says what every pane of the server runs and where',
+      () async {
+        final folder = '${dir.path}/with space';
+        Directory(folder).createSync();
+        final one = await dock('one', folder);
+        final two = await dock('two', dir.path);
+        expect(await paneFolders('one', folder), [folder]);
+        expect(await paneFolders('two', dir.path), [dir.path]);
+        expect(await one.waitForPane(), isTrue);
+        expect(await two.waitForPane(), isTrue);
+
+        final all = await one.everyForeground();
+        expect(all, hasLength(2));
+        expect(all[('one', one.focused!.id)], await one.foreground());
+        expect(all[('two', two.focused!.id)], await two.foreground());
+        expect(all[('one', one.focused!.id)]?.cwd, folder);
+        expect(all[('one', one.focused!.id)]?.shellInForeground, isTrue);
+      },
+    );
+
+    // A newline in a folder's name starts what reads as another line (#1315).
+    test(
+      'a folder holding a newline is its own pane\'s, and no other\'s',
+      () async {
+        final one = await dock('one', dir.path);
+        expect(await one.waitForPane(), isTrue);
+        final mine = one.focused!.id;
+        // What would be a line of its own for pane [mine] of session one.
+        final folder = '${dir.path}/x\none\t%$mine\tsh\tevil\tspoof';
+        Directory(folder).createSync();
+        final two = await dock('two', folder);
+        expect(await two.waitForPane(), isTrue);
+        expect(await paneFolders('two', folder), isNotEmpty);
+
+        final all = await one.everyForeground();
+        expect(all, hasLength(2));
+        expect(all[('one', mine)]?.cwd, dir.path);
+        expect(all[('two', two.focused!.id)]?.cwd, folder);
+      },
+    );
+
     // The dock's client stays attached, which is when tmux ran the command in
     // a `-c` folder's name.
     test('a folder named like a command of tmux\'s runs nothing', () async {

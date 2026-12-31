@@ -24,6 +24,8 @@ import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/files/transfers.dart';
+import 'package:sshbox/src/poll_round.dart';
+import 'package:sshbox/src/screen_poll.dart';
 import 'package:sshbox/src/git/git_diff.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/local_transport.dart';
@@ -59,6 +61,7 @@ import 'package:sshbox/src/ui/title_bar.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/agent_tab.dart';
 import 'package:sshbox/src/ui/v2/right_panel.dart';
+import 'package:sshbox/src/ui/v2/terminal_bars.dart';
 import 'package:sshbox/src/ui/v2/files_body.dart';
 import 'package:sshbox/src/ui/v2/files_mode.dart';
 import 'package:sshbox/src/ui/v2/git_mode.dart';
@@ -5606,10 +5609,8 @@ void main() {
       await _start(
         tester,
         _Shell(),
-        make: () {
-          hosts.add(TmuxPaneHost());
-          return hosts.last;
-        },
+        // Connections to one host's tmux server.
+        make: () => TmuxPaneHost(hosts),
       );
       final strip = tester.widget<TabsShell>(find.byType(TabsShell));
       for (var i = 0; i < count; i++) {
@@ -5633,8 +5634,9 @@ void main() {
           '${asked() - before} commands',
         );
         expect(frames, 0);
-        // The host was still asked.
-        expect(asked(), greaterThan(before));
+        // One command a round answers for every tab of the host, and it goes
+        // on being asked as often as the tab on screen was.
+        expect(asked() - before, 60 ~/ ShellFolder.every.inSeconds);
 
         for (final host in hosts) {
           host.folder = '/srv/moved';
@@ -5653,6 +5655,196 @@ void main() {
         expect(find.byTooltip('Reconnect'), findsWidgets);
       }, variant: mac);
     }
+
+    testWidgets('shell tabs not on screen are asked rarely, and at once when '
+        'one is shown', (tester) async {
+      final hosts = await shells(tester, 3);
+      int asked() => hosts.fold(0, (n, h) => n + h.commands.length);
+      final sessions = _sessions(tester);
+      final ids = [for (final s in sessions.sessions) s.id];
+
+      // Another page is on screen, and no shell tab.
+      sessions.select(null);
+      await _settle(tester);
+      final before = asked();
+      await _framesInAMinute(tester);
+      debugPrint('3 shells, none on screen: ${asked() - before} commands');
+      expect(asked() - before, 60 ~/ (5 * ScreenPoll.rarely));
+
+      // From one tab to another, before either is asked again.
+      sessions.select(ids.last);
+      await _settle(tester);
+      for (final (i, host) in hosts.indexed) {
+        host.folder = '/srv/tab$i';
+        host.program = 'vim$i';
+      }
+      sessions.select(ids.first);
+      // No time passes, so no round does: the showing alone asks.
+      for (var i = 0; i < 5; i++) {
+        await tester.pump();
+      }
+      Finder said(Type where, String text) => find.descendant(
+        of: find.byType(where),
+        matching: find.textContaining(text),
+      );
+      expect(said(TerminalHeader, 'vim0'), findsOneWidget);
+      expect(said(TerminalHeader, '/srv/tab0'), findsOneWidget);
+      expect(said(SidebarRow, '/srv/tab0'), findsOneWidget);
+
+      // One round answers each tab with its own pane.
+      hosts[0].folder = '/srv/again';
+      await tester.pump(ShellFolder.every);
+      await _settle(tester);
+      expect(find.textContaining('/srv/again'), findsWidgets);
+    }, variant: mac);
+
+    Finder said(Type where, String text) => find.descendant(
+      of: find.byType(where),
+      matching: find.textContaining(text),
+    );
+
+    /// Two or more shells open, in folders and running programs of their own.
+    Future<List<TmuxPaneHost>> named(WidgetTester tester, int count) async {
+      final hosts = await shells(tester, count);
+      for (final (i, host) in hosts.indexed) {
+        host.folder = '/srv/t$i';
+        host.program = 'prog$i';
+      }
+      // Long enough for those not on screen to have been asked too.
+      await tester.pump(ShellFolder.every * ScreenPoll.rarely);
+      await _settle(tester);
+      return hosts;
+    }
+
+    /// The last two shells opened, side by side.
+    Future<void> split(WidgetTester tester) async {
+      final name = _sessions(tester).sessions.first.host.displayName;
+      await tester.tap(
+        find.textContaining(name).last,
+        buttons: kSecondaryButton,
+      );
+      await _settle(tester);
+      await tester.tap(find.text('Group with…'));
+      await _settle(tester);
+      await tester.tap(find.textContaining(name).last);
+      await _settle(tester);
+      expect(find.byType(TerminalHeader), findsNWidgets(2));
+    }
+
+    /// Looks [seconds] long, ten times a second, that [check] holds.
+    Future<void> throughout(
+      WidgetTester tester,
+      int seconds,
+      VoidCallback check,
+    ) async {
+      for (var i = 0; i < seconds * 10; i++) {
+        check();
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    testWidgets('a hidden shell tab whose connection hangs changes nothing of '
+        'what the others show', (tester) async {
+      final hosts = await named(tester, 3);
+      hosts[0].hung = true;
+      await throughout(tester, 65, () {
+        expect(said(TerminalHeader, 'prog2'), findsOneWidget);
+        expect(said(TerminalHeader, '/srv/t2'), findsOneWidget);
+        expect(said(SidebarRow, '/srv/t1'), findsOneWidget);
+        expect(said(SidebarRow, '/srv/t2'), findsOneWidget);
+      });
+    }, variant: mac);
+
+    for (final gone in [0, 1]) {
+      testWidgets('a split pane whose connection hangs, shell $gone, changes '
+          'nothing of what the other shows', (tester) async {
+        final hosts = await named(tester, 2);
+        await split(tester);
+        hosts[gone].hung = true;
+        final well = 1 - gone;
+        await throughout(tester, 40, () {
+          expect(said(TerminalHeader, 'prog$well'), findsOneWidget);
+          expect(said(TerminalHeader, '/srv/t$well'), findsOneWidget);
+          expect(said(SidebarRow, '/srv/t$well'), findsOneWidget);
+        });
+        // And goes on following it.
+        hosts[well].folder = '/srv/on';
+        await tester.pump(ShellFolder.every + const Duration(seconds: 2));
+        await _settle(tester);
+        expect(said(TerminalHeader, '/srv/on'), findsOneWidget);
+        expect(said(SidebarRow, '/srv/on'), findsOneWidget);
+      }, variant: mac);
+    }
+
+    /// What [hosts] were asked in the minute, each shell's program and
+    /// folder looked for all along: [split] ones in headers of their own.
+    Future<int> askedOnSlow(
+      WidgetTester tester,
+      List<TmuxPaneHost> hosts, {
+      required bool split,
+      // The sidebar's rows that showed their folder: the list builds those
+      // that fit.
+      required int rows,
+    }) async {
+      int all() => hosts.fold(0, (n, host) => n + host.commands.length);
+      final before = all();
+      await throughout(tester, 60, () {
+        for (var i = split ? 0 : hosts.length - 1; i < hosts.length; i++) {
+          expect(said(TerminalHeader, 'prog$i'), findsOneWidget);
+          expect(said(TerminalHeader, '/srv/t$i'), findsOneWidget);
+        }
+        expect(said(SidebarRow, '/srv/t'), findsNWidgets(rows));
+      });
+      return all() - before;
+    }
+
+    for (final (count, side) in [(2, true), (15, false)]) {
+      for (final ms in [500, 1500, 2000, 2900]) {
+        testWidgets('a healthy host that takes $ms ms: ${side ? 'a split of '
+                      'two' : '$count shell tabs'} show all they did, at twice '
+            'the commands of one at most', (tester) async {
+          final hosts = await named(tester, count);
+          if (side) await split(tester);
+          final rows = said(SidebarRow, '/srv/t').evaluate().length;
+          expect(rows, side ? count : greaterThan(10));
+          for (final host in hosts) {
+            host.delay = Duration(milliseconds: ms);
+          }
+          // Those not on screen have been asked over it too.
+          await tester.pump(ShellFolder.every * ScreenPoll.rarely);
+          await tester.pump(const Duration(seconds: 4));
+          final asked = await askedOnSlow(
+            tester,
+            hosts,
+            split: side,
+            rows: rows,
+          );
+          debugPrint(
+            '$ms ms, ${side ? 'a split of two' : '$count shells'}: $asked '
+            'commands a minute',
+          );
+          expect(asked, lessThanOrEqualTo(24));
+          await tester.pumpWidget(const SizedBox());
+          await tester.pump(const Duration(seconds: 10));
+        }, variant: mac);
+      }
+    }
+
+    testWidgets('both panes of a split are followed in the sidebar as often', (
+      tester,
+    ) async {
+      final hosts = await named(tester, 2);
+      await split(tester);
+      for (var round = 0; round < 3; round++) {
+        for (final (i, host) in hosts.indexed) {
+          host.folder = '/srv/$round-$i';
+        }
+        await tester.pump(ShellFolder.every);
+        await _settle(tester);
+        expect(said(SidebarRow, '/srv/$round-0'), findsOneWidget);
+        expect(said(SidebarRow, '/srv/$round-1'), findsOneWidget);
+      }
+    }, variant: mac);
 
     Future<_CountingShell> agent(WidgetTester tester) async {
       final shell = _CountingShell();
@@ -5676,7 +5868,15 @@ void main() {
         '${shell.ran.length} commands',
       );
       expect(frames, 0);
-      expect(shell.ran, isNotEmpty);
+      // The sidebar and the agent view ask the host in one round: each of its
+      // lists once.
+      const rounds = 60 ~/ 5;
+      expect(shell.ran.where((c) => c.endsWith(' ws list')), hasLength(rounds));
+      expect(shell.ran.where((c) => c.endsWith('" list')), hasLength(rounds));
+      expect(
+        shell.ran.where((c) => c == terminalListCommand()),
+        hasLength(rounds),
+      );
 
       final home = store(tester);
       final one = home.projects.single.tabs.first;
@@ -5691,6 +5891,62 @@ void main() {
       await _settle(tester);
       expect(find.textContaining('Terminal 7'), findsWidgets);
     }, variant: mac);
+
+    // [older] is a view whose poll was there before the sidebar's, as an agent
+    // tab brought back after a restart may be.
+    for (final older in [false, true]) {
+      testWidgets('an agent view whose connection hangs, '
+          '${older ? 'polling before the sidebar' : 'opened from it'}: needs '
+          'you is told as soon as before', (tester) async {
+        final shell = _HangShell();
+        var hung = false;
+        final view = Object();
+        final end = older
+            ? PollRound.every(const Duration(seconds: 5), (_) {
+                if (!hung) return;
+                unawaited(
+                  PollRound.shared(
+                    theirs.id,
+                    AgentCommands.list(null),
+                    () => Completer<String>().future,
+                    over: view,
+                  ),
+                );
+              })
+            : null;
+        await _startAgents(tester, as: shell);
+        await _openRow(tester, 'one');
+        await tester.pump(const Duration(seconds: 6));
+        await _settle(tester);
+        final home = store(tester);
+        final one = home.projects.single.tabs.first;
+        for (var turn = 0; turn < 2; turn++) {
+          shell.host.states['shop/one'] = 'running';
+          shell.host.holds['shop/one'] = {'asking': 0, 'turn': true};
+          await tester.pump(const Duration(seconds: 10));
+          expect(home.statusOf(one), isNot(HomeAgentStatus.needsYou));
+          // Right after a tick, the longest there is to wait: the hang starts
+          // and the agent asks at once.
+          final before = shell.lists;
+          while (shell.lists == before) {
+            await tester.pump(const Duration(milliseconds: 100));
+          }
+          await tester.pump(const Duration(milliseconds: 100));
+          older ? hung = true : shell.hung = true;
+          shell.host.holds['shop/one'] = {'asking': 1, 'turn': true};
+          var waited = 0;
+          while (home.statusOf(one) != HomeAgentStatus.needsYou &&
+              waited < 300) {
+            await tester.pump(const Duration(milliseconds: 100));
+            waited++;
+          }
+          expect(waited, lessThanOrEqualTo(50), reason: 'turn $turn');
+        }
+        end?.call();
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 5));
+      }, variant: mac);
+    }
 
     testWidgets('a usage limit line at rest draws no frame; its words change '
         'when the reset comes', (tester) async {
@@ -5792,5 +6048,29 @@ class _Locked extends _AgentFilesShell {
       );
     }
     return this;
+  }
+}
+
+/// Hangs the agent view's asking for the agents, and no other: the sidebar and
+/// the view share this shell, so the caller is told apart by the stack.
+class _HangShell extends _TmuxAgentShell {
+  var hung = false;
+
+  /// How often the agents were asked for.
+  var lists = 0;
+
+  @override
+  Future<CommandChannel> open(String command) {
+    if (command.endsWith('" list')) {
+      lists++;
+      if (hung && StackTrace.current.toString().contains('refreshStates')) {
+        return Future.value((
+          output: StreamController<Uint8List>().stream,
+          write: (Uint8List _) {},
+          close: () {},
+        ));
+      }
+    }
+    return super.open(command);
   }
 }
