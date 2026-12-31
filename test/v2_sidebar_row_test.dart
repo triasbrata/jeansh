@@ -74,8 +74,7 @@ List<double?> _fades(WidgetTester tester) => [
 void main() {
   testWidgets('a label of several lines wraps that far, keeps its weight when '
       'picked, and stands under its heading', (tester) async {
-    Text name() =>
-        tester.widget<Text>(find.textContaining(_long, findRichText: true));
+    Text name() => tester.widget<Text>(find.textContaining(_long));
     await _pump(tester, const SidebarRow(label: '$_long $_long', lines: 2));
     expect(name().maxLines, 2);
     final atRest = tester.getSize(find.byType(SidebarRow)).height;
@@ -96,9 +95,7 @@ void main() {
     );
     expect(
       tester.getTopLeft(find.text('api')).dy,
-      lessThan(
-        tester.getTopLeft(find.textContaining(_long, findRichText: true)).dy,
-      ),
+      lessThan(tester.getTopLeft(find.textContaining(_long)).dy),
     );
   });
 
@@ -113,9 +110,7 @@ void main() {
         marks: [(11, 17), (0, 3), (2, 6), (15, 99)],
       ),
     );
-    final drawn = tester.widget<Text>(
-      find.textContaining('export', findRichText: true),
-    );
+    final drawn = tester.widget<Text>(find.textContaining('export'));
     final spans = <(String, bool)>[];
     drawn.textSpan!.visitChildren((span) {
       if (span is TextSpan && span.text != null) {

@@ -317,9 +317,7 @@ void main() {
         find.byKey(const ValueKey('palette-row-0')),
       );
       expect(row.marks, [(0, 3)]);
-      final drawn = tester.widget<Text>(
-        find.textContaining('export one', findRichText: true),
-      );
+      final drawn = tester.widget<Text>(find.textContaining('export one'));
       final marked = <String>[];
       drawn.textSpan!.visitChildren((span) {
         if (span is TextSpan && span.style?.color != null) {
