@@ -29,7 +29,6 @@ class TuiSearchBox extends StatelessWidget {
     this.trailing,
     this.touch = false,
     this.autocorrect = true,
-    this.autofocus = false,
   });
 
   final TextEditingController controller;
@@ -51,9 +50,6 @@ class TuiSearchBox extends StatelessWidget {
 
   /// Tall enough for a finger, as on a phone.
   final bool touch;
-
-  /// For a window that is opened to be typed into.
-  final bool autofocus;
 
   /// False where the words are names, which a keyboard must leave as typed.
   final bool autocorrect;
@@ -86,7 +82,6 @@ class TuiSearchBox extends StatelessWidget {
                 controller: controller,
                 focusNode: focusNode,
                 autocorrect: autocorrect,
-                autofocus: autofocus,
                 style: words,
                 cursorColor: p.accent,
                 onChanged: onChanged,

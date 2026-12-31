@@ -80,6 +80,8 @@ class _AgentPaletteState extends State<AgentPalette> {
   void initState() {
     super.initState();
     widget.search.addListener(_changed);
+    // Opened to be typed into.
+    _focus.requestFocus();
   }
 
   @override
@@ -156,7 +158,6 @@ class _AgentPaletteState extends State<AgentPalette> {
       fieldKey: const ValueKey('palette-field'),
       controller: _text,
       focusNode: _focus,
-      autofocus: true,
       touch: TermulCards.phone(context),
       hint: 'Search the agents of this host…',
       onChanged: (v) {
