@@ -253,6 +253,18 @@ func profilingBuild(t *testing.T, v string) string {
 	return p
 }
 
+// installProfiling puts the profiling build of v where the rig's helper is, as
+// rig.install does with a released one.
+func installProfiling(t *testing.T, r *rig, v string) {
+	t.Helper()
+	if err := os.Link(profilingBuild(t, v), r.bin+".new"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(r.bin+".new", r.bin); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Nothing is pushed unless the build has the profiler and the variable names
 // this machine. `_index` is a command that is profiled and ends by itself, so
 // whatever it has to send is sent when it returns.
@@ -294,16 +306,7 @@ func TestProfilingARelay(t *testing.T) {
 	r := newRig(t, profileEnv127+server.URL, "JEANSH_AGENT_PYROSCOPE_EVERY=200ms",
 		"JEANSH_AGENT_RELOAD_EVERY=200ms")
 	r.bin = filepath.Join(r.home, "jeansh-agent")
-	install := func(v string) {
-		t.Helper()
-		if err := os.Link(profilingBuild(t, v), r.bin+".new"); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Rename(r.bin+".new", r.bin); err != nil {
-			t.Fatal(err)
-		}
-	}
-	install("1.0.0")
+	installProfiling(t, r, "1.0.0")
 	r.start("w", "t")
 	a := r.attach("A")
 	a.user("first words")
@@ -320,7 +323,7 @@ func TestProfilingARelay(t *testing.T) {
 	all("jeansh-agent{kind=relay,version=1.0.0}")
 	before := r.meta()
 
-	install("2.0.0")
+	installProfiling(t, r, "2.0.0")
 	a.mustWait("reloading", relayIs("reloading"))
 	waitFor(t, "the newer helper", 15*time.Second, func() bool { return r.meta().HelperVersion == "2.0.0" })
 	if m := r.meta(); m.Pid != before.Pid {
@@ -336,5 +339,33 @@ func TestProfilingARelay(t *testing.T) {
 		if !slices.Contains(allowed, in.name) {
 			t.Fatalf("an upload named %q", in.name)
 		}
+	}
+}
+
+// Before it execs the newer helper over itself the relay stops the profiler,
+// whose timer would outlive the exec, and so sends what it has. With a push an
+// hour apart, nothing else would have sent it.
+func TestProfilingStopsBeforeTheRelayIsReplaced(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a relay on Windows is not replaced in place")
+	}
+	server := newPyroscope(t)
+	r := newRig(t, profileEnv127+server.URL, "JEANSH_AGENT_PYROSCOPE_EVERY=1h",
+		"JEANSH_AGENT_RELOAD_EVERY=200ms")
+	r.bin = filepath.Join(r.home, "jeansh-agent")
+	installProfiling(t, r, "1.0.0")
+	r.start("w", "t")
+	a := r.attach("A")
+	a.user("first words")
+	a.mustWait("first answer", resultText("echo: first words"))
+	const old = "jeansh-agent{kind=relay,version=1.0.0}"
+	if got := server.kinds(t, old); len(got) != 0 {
+		t.Fatalf("sent before the hour was up: %v", got)
+	}
+
+	installProfiling(t, r, "2.0.0")
+	waitFor(t, "the newer helper", 15*time.Second, func() bool { return r.meta().HelperVersion == "2.0.0" })
+	if got := server.kinds(t, old); got["cpu"] != 1 {
+		t.Errorf("the old relay's last interval: %v", got)
 	}
 }
