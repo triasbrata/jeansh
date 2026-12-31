@@ -206,7 +206,7 @@ class AgentTerminalViewState extends State<AgentTerminalView> {
 
   Terminal? _terminal;
   CommandChannel? _channel;
-  StreamSubscription<Uint8List>? _sub;
+  StreamSubscription<String>? _sub;
   String? _error;
   bool _opening = false;
   String _queued = '';
@@ -427,12 +427,15 @@ class AgentTerminalViewState extends State<AgentTerminalView> {
         _queued = '';
         _typeAsIs(text);
       }
-      _sub = channel.output.listen(
-        (bytes) => terminal.write(utf8.decode(bytes, allowMalformed: true)),
-        onDone: () {
-          if (mounted) setState(() => _error = 'The terminal ended.');
-        },
-      );
+      // One decoder for the stream: a letter may be cut between two pieces.
+      _sub = const Utf8Decoder(allowMalformed: true)
+          .bind(channel.output)
+          .listen(
+            terminal.write,
+            onDone: () {
+              if (mounted) setState(() => _error = 'The terminal ended.');
+            },
+          );
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
     } finally {

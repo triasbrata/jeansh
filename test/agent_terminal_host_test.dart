@@ -126,6 +126,20 @@ void main() {
   final linux = TargetPlatformVariant.only(TargetPlatform.linux);
   final android = TargetPlatformVariant.only(TargetPlatform.android);
 
+  testWidgets('a letter cut between two pieces the pty sends is drawn whole', (
+    tester,
+  ) async {
+    final terminal = await pumpView(tester);
+    final bytes = utf8.encode('é…👩');
+
+    for (final byte in bytes) {
+      pty.controller.add(Uint8List.fromList([byte]));
+    }
+    await tester.pump();
+
+    expect(terminal.buffer.lines[0].toString().trimRight(), 'é…👩');
+  });
+
   group('a file', () {
     testWidgets('dropped on it goes up to the host, and its path is typed at '
         'the prompt', (tester) async {
