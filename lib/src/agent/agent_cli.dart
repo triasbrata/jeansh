@@ -854,7 +854,9 @@ class _CliPages implements AgentHistoryPages {
 
   /// A page is small, but the first of a long conversation waits for its
   /// index to be built; the question of what the helper can do does not, and
-  /// an attach waits on it.
+  /// an attach waits on it. That question is asked twice before one that had
+  /// no answer in time is taken for an older helper's, which would have the
+  /// attach send the whole log.
   static const _patience = Duration(seconds: 60);
   static const _asking = Duration(seconds: 15);
 
@@ -868,10 +870,10 @@ class _CliPages implements AgentHistoryPages {
   Future<bool> supported() async {
     if (_supported) return true;
     try {
+      Future<String> ask() => _exec(AgentCommands.version, _asking);
+      final out = await ask().onError<TimeoutException>((_, _) => ask());
       final v = jsonDecode(
-        const LineSplitter()
-            .convert(await _exec(AgentCommands.version, _asking))
-            .lastWhere((l) => l.startsWith('{')),
+        const LineSplitter().convert(out).lastWhere((l) => l.startsWith('{')),
       );
       return _supported =
           v is Map &&
