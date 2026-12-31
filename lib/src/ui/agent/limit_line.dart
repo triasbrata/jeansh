@@ -15,6 +15,7 @@ class LimitLine extends StatefulWidget {
     super.key,
     required this.limit,
     required this.waking,
+    required this.busy,
     required this.onChoose,
   });
 
@@ -22,6 +23,9 @@ class LimitLine extends StatefulWidget {
 
   /// Claude is being woken: the relay refuses `now` until it runs.
   final bool waking;
+
+  /// A turn runs or a question is open: the relay sends nothing past either.
+  final bool busy;
 
   /// Takes `off`, `on` or `now`, as the relay's `jeansh_limit` does; null
   /// while no attach is up.
@@ -54,7 +58,16 @@ class _LimitLineState extends State<LimitLine> {
     final at = limit.at, reset = limit.reset;
     final now = chatNow();
     final ahead = reset != null && reset.isAfter(now);
-    _watch(limit.waiting ? at : reset);
+    const day = Duration(hours: 24);
+    final farOff = reset != null && reset.difference(now) > day;
+    // The next moment the words change.
+    _watch(
+      limit.waiting
+          ? at
+          : limit.why == 'far' && farOff
+          ? reset.subtract(day)
+          : reset,
+    );
     final name = switch (limit.window) {
       'five_hour' => '5-hour limit',
       final w when w.startsWith('seven_day') => 'Weekly limit',
@@ -62,11 +75,13 @@ class _LimitLineState extends State<LimitLine> {
     };
     final due = limit.waiting && at != null && !at.isAfter(now);
     final words = switch (limit) {
+      // Neither "now" nor later: a turn that ends well drops the wait.
+      _ when due && widget.busy => null,
       _ when due => 'Continuing now. A message you send takes its place',
       AgentLimit(waiting: true) when at != null =>
         'Continues by itself at ${limitClock(at)}',
       AgentLimit(waiting: true) => 'Continues by itself once it resets',
-      AgentLimit(why: 'far') when reset != null =>
+      AgentLimit(why: 'far') when farOff =>
         'Resets ${limitClock(reset)}, more than a day away',
       AgentLimit(why: 'no_reset') => 'No reset time was given',
       AgentLimit(why: 'tries') => 'Tried 3 times without finishing a turn',
@@ -78,17 +93,19 @@ class _LimitLineState extends State<LimitLine> {
     // else only the line itself can be sent.
     const stop = ('off', 'Don\'t continue');
     const later = ('on', 'Continue when it resets');
-    final go = widget.waking ? null : ('now', 'Continue');
+    final go = widget.waking || widget.busy ? null : ('now', 'Continue');
     final choices = [
       if (limit.waiting) ...[
         if (due) ?go,
         stop,
-      ] else if (limit.why == 'far' || limit.why == 'off' && ahead)
+      ] else if (ahead && (limit.why == 'far' || limit.why == 'off'))
         later
       else
         ?go,
     ];
-    final said = limit.why == 'passed'
+    final said = words == null
+        ? '$name reached'
+        : limit.why == 'passed'
         ? 'The ${name.toLowerCase()} has reset · $words'
         : '$name reached · $words';
     return Padding(

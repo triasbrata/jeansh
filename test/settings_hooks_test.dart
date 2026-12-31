@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -68,6 +69,8 @@ Future<void> _open(
   Map<String, Object> prefs = const {},
   List<HostProfile> hosts = const [_box, _plain],
   Size size = const Size(1000, 1400),
+  // False while a host is slow to answer: its spinner never settles.
+  bool settle = true,
 }) async {
   SharedPreferences.setMockInitialValues({
     HostRepository.storageKey: jsonEncode([for (final h in hosts) h.toJson()]),
@@ -81,7 +84,18 @@ Future<void> _open(
       home: const SettingsPage(initialSection: 'agents'),
     ),
   );
-  await tester.pumpAndSettle();
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    await _turns(tester);
+  }
+}
+
+/// A few frames, where one that never stops turning is on the page.
+Future<void> _turns(WidgetTester tester) async {
+  for (var i = 0; i < 5; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
 }
 
 final _row = find.byKey(const ValueKey('hook-host:box'));
@@ -379,6 +393,64 @@ void main() {
     }
   });
 
+  testWidgets('a host that reconnects during a slow first answer is asked '
+      'again, by both parts', (tester) async {
+    final agent = FakeAgentHost()
+      ..features = ['limit']
+      ..hooksInstalled = true;
+    final up = ValueNotifier(true);
+    final slow = Completer<void>();
+    var gone = false;
+    addTearDown(
+      AgentWakeHooks.register(
+        AgentHookLink(
+          host: _box,
+          cli: AgentCli((command) async {
+            if (gone || slow.isCompleted) return agent.run(command);
+            await slow.future;
+            // The answer of the connection that went.
+            throw StateError('closed');
+          }),
+          isConnected: () => up.value,
+          changes: up,
+        ),
+      ),
+    );
+    await _open(tester, settle: false);
+    up.value = false;
+    await _turns(tester);
+    up.value = true;
+    await _turns(tester);
+    slow.complete();
+    await tester.pumpAndSettle();
+    expect(_says('hook installed'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('limit-host:box')),
+        matching: find.byType(TuiSwitch),
+      ),
+      findsOneWidget,
+    );
+    await _end(tester);
+  });
+
+  testWidgets('a part below the fold asks its host once scrolled to', (
+    tester,
+  ) async {
+    final link = _Link();
+    link.agent.features = ['limit'];
+    await _open(tester, size: const Size(1000, 240));
+    expect(link.agent.commands, isEmpty);
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('limit-host:box'), skipOffstage: false),
+    );
+    await tester.pumpAndSettle();
+    expect(link.agent.commands, contains(endsWith(' limit')));
+    await tester.ensureVisible(_row);
+    await tester.pumpAndSettle();
+    expect(link.asks.single, endsWith('hook status'));
+  });
+
   group('continue when the usage limit resets (#1276)', () {
     final host = find.byKey(const ValueKey('limit-host:box'));
     final toggle = find.descendant(of: host, matching: find.byType(TuiSwitch));
@@ -392,6 +464,11 @@ void main() {
       await _open(tester);
       expect(find.text('Continue when the usage limit resets'), findsOneWidget);
       expect(tester.widget<TuiSwitch>(toggle).value, isTrue);
+      expect(
+        link.agent.commands.where((c) => c.endsWith(' version')),
+        isEmpty,
+        reason: 'one call answers it',
+      );
       await _tap(tester, toggle);
       expect(link.agent.commands.last, endsWith(' limit --default off'));
       expect(link.agent.limitOn, isFalse);
@@ -403,7 +480,6 @@ void main() {
       await _open(tester);
       expect(says('needs a newer jeansh-agent'), findsOneWidget);
       expect(toggle, findsNothing);
-      expect(link.agent.commands.where((c) => c.endsWith(' limit')), isEmpty);
     });
 
     testWidgets('a host with no connection is not asked, and gets none', (

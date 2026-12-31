@@ -1716,8 +1716,8 @@ void main() {
         'the line comes back for a new limit', () async {
       final (chat, attach) = await open();
       final past = ms(const Duration(seconds: -5));
-      attach.relay('limit', {'state': 'waiting', 'at': past});
-      attach.relay('limit', {
+      attach.logged('limit', {'state': 'waiting', 'at': past});
+      attach.logged('limit', {
         'state': 'none',
         'why': 'answered',
         'ts': stamp(Duration.zero),
@@ -1757,12 +1757,89 @@ void main() {
         'state': 'waiting',
         'at': ms(const Duration(seconds: -5)),
       });
-      attach.relay('limit', {'state': 'none', 'why': 'answered'});
-      attach.relay('peers', {'peers': []});
+      // As the relay logs it: the limit's word, then claude's `result`.
+      attach.logged('limit', {'state': 'none', 'why': 'answered'});
+      attach.ev({'type': 'result', 'subtype': 'success', 'result': 'ok'});
       attach.logged('user', {'by': 'mac', 'message': user('later')});
       await attach.flush();
       expect(said(chat), ['early', 'later']);
       expect(notes(chat), isEmpty);
+      chat.dispose();
+    });
+
+    test('a wait the log ends on is gone once live, unless the relay says it '
+        'again', () async {
+      // Stopped and started again: limit.json went with the stop.
+      final (chat, attach, _) = await _open();
+      final wait = {'state': 'waiting', 'at': ms(const Duration(hours: 1))};
+      attach.relay('attached', {'protocol': 1, 'limit': true});
+      attach.logged('limit', wait);
+      attach.relay('live');
+      await attach.flush();
+      expect(chat.limit, isNull);
+      attach.relay('limit', wait);
+      await attach.flush();
+      expect(chat.limit, isNotNull);
+      chat.dispose();
+    });
+
+    test('nothing is promised while claude is gone', () async {
+      final (chat, attach) = await open();
+      final wait = {'state': 'waiting', 'at': ms(const Duration(hours: 1))};
+      for (final (gone, more) in [
+        ('exited', {'code': 1}),
+        ('wake_failed', {'error': 'no claude'}),
+      ]) {
+        attach.logged('started', {'resumed': true});
+        attach.relay('limit', wait);
+        await attach.flush();
+        expect(chat.limit, isNotNull, reason: gone);
+        attach.logged(gone, more);
+        await attach.flush();
+        expect(chat.limit, isNull, reason: gone);
+        // A device that attaches now is still told of the wait, after `live`.
+        attach.relay('attached', {'protocol': 1, 'limit': true});
+        attach.relay('live');
+        attach.relay('limit', wait);
+        await attach.flush();
+        expect(chat.limit, isNull, reason: gone);
+      }
+      attach.logged('started', {'resumed': true});
+      await attach.flush();
+      expect(chat.limit, isNotNull);
+      chat.dispose();
+    });
+
+    test('a second Continue is not sent while the first is on its way', () async {
+      final (chat, attach) = await open();
+      int sent() => [
+        for (final l in attach.written)
+          if (l['action'] == 'now') l,
+      ].length;
+      expect(chat.chooseLimit('now'), isTrue);
+      expect(chat.chooseLimit('now'), isTrue);
+      expect(sent(), 1);
+      // Once the relay has answered, either way, it can be asked again.
+      attach.relay('limit', {'state': 'held', 'why': 'tries'});
+      await attach.flush();
+      chat.chooseLimit('now');
+      expect(sent(), 2);
+      attach.relay('rejected', {'reason': 'there is nothing to continue now'});
+      await attach.flush();
+      chat.chooseLimit('now');
+      expect(sent(), 3);
+      chat.dispose();
+    });
+
+    test('Continue pressed by hand is not said to be by itself', () async {
+      final (chat, attach) = await open();
+      const asked =
+          '[jeansh] continue after the usage limit. Go on where you stopped.'
+          '$relayNote';
+      attach.logged('user', {'by': 'jeansh', 'message': user(asked)});
+      await attach.flush();
+      expect(notes(chat), ['Continued after the limit']);
+      expect(said(chat), isEmpty);
       chat.dispose();
     });
 

@@ -645,10 +645,15 @@ class AgentCli {
   /// Whether agents of this host go on by themselves once the plan's usage
   /// limit resets; null where its jeansh-agent has no such thing.
   Future<bool?> limitDefault() async {
-    final v = _json(await _run(AgentCommands.version));
-    final features = v['features'];
-    if (features is! List || !features.contains('limit')) return null;
-    return _json(await _run(AgentCommands.limit()))['on'] == true;
+    try {
+      return _json(await _run(AgentCommands.limit()))['on'] == true;
+    } on AgentCliException {
+      // A helper from before has no such command and says nothing: only then
+      // is it asked what it has.
+      final features = _json(await _run(AgentCommands.version))['features'];
+      if (features is List && features.contains('limit')) rethrow;
+      return null;
+    }
   }
 
   /// Sets it, and gives what the host then holds.

@@ -434,6 +434,8 @@ class FakeAgentHost {
     }
     final limit = RegExp(r" limit( --default (on|off))?$").firstMatch(command);
     if (limit != null) {
+      // A helper without it prints its usage to stderr, and nothing here.
+      if (!features.contains('limit')) return '';
       if (limit[2] != null) limitOn = limit[2] == 'on';
       return jsonEncode({'on': limitOn});
     }

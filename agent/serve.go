@@ -447,6 +447,10 @@ func cmdServe(args []string) int {
 			s.stopping.Store(true)
 			s.mu.Lock()
 			s.emitRelayLocked(map[string]any{"relay": "stopping"})
+			// The log does not end on a wait; a relay that takes it up says so anew.
+			if s.limit.Waiting {
+				s.emitRelayLocked(map[string]any{"relay": "limit", "state": "none"})
+			}
 			if !s.childAlive {
 				s.meta.Exited = true
 				s.setStateLocked("exited")

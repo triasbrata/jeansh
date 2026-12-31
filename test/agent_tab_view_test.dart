@@ -9304,6 +9304,94 @@ void main() {
       await _close(tester, chat);
     });
 
+    testWidgets('a far reset drops "more than a day" within the day, and '
+        'offers Continue once it has passed', (tester) async {
+      final (chat, wire) = await pumped(tester);
+      await say(tester, wire, {
+        'state': 'held',
+        'why': 'far',
+        'reset': ms(const Duration(hours: 26)),
+      });
+      expect(
+        find.text(
+          'Usage limit reached · Resets Thu 22:00, more than a day away',
+        ),
+        findsOneWidget,
+      );
+      // Two hours before the reset: the words change by themselves.
+      chatNow = () => now.add(const Duration(hours: 24));
+      await tester.pump(const Duration(hours: 2));
+      expect(
+        find.text(
+          'Usage limit reached · Will not continue by itself · resets 22:00',
+        ),
+        findsOneWidget,
+      );
+      expect(button('on'), findsOneWidget);
+      expect(button('now'), findsNothing);
+      chatNow = () => now.add(const Duration(hours: 26));
+      await tester.pump(const Duration(hours: 24));
+      expect(
+        find.text('Usage limit reached · Will not continue by itself'),
+        findsOneWidget,
+      );
+      expect(button('on'), findsNothing);
+      expect(button('now'), findsOneWidget);
+      await _close(tester, chat);
+    });
+
+    testWidgets('a running turn or an open question takes "Continuing now" and '
+        'Continue away', (tester) async {
+      final (chat, wire) = await pumped(tester);
+      final due = {'state': 'waiting', 'at': ms(Duration.zero)};
+      final held = {'state': 'held', 'why': 'tries'};
+      for (final question in [false, true]) {
+        if (question) {
+          wire.ev(_ask('r1'));
+        } else {
+          _turn(wire);
+        }
+        await say(tester, wire, due);
+        expect(chat.working || chat.waitsForAnswer, isTrue);
+        expect(find.text('Usage limit reached'), findsOneWidget);
+        expect(button('now'), findsNothing);
+        expect(button('off'), findsOneWidget);
+        await say(tester, wire, held);
+        expect(button('now'), findsNothing);
+        wire.ev({'type': 'result', 'subtype': 'success', 'result': 'ok'});
+        wire.logged('answered', {'request_id': 'r1', 'cancelled': true});
+        await _settle(tester);
+        expect(button('now'), findsOneWidget);
+      }
+      await _close(tester, chat);
+    });
+
+    testWidgets('at text scale 3 on a short phone the line scrolls instead of '
+        'overflowing', (tester) async {
+      for (final size in const [Size(390, 420), Size(320, 480)]) {
+        chatNow = () => now;
+        addTearDown(() => chatNow = DateTime.now);
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = size;
+        addTearDown(tester.view.reset);
+        tester.platformDispatcher.textScaleFactorTestValue = 3;
+        addTearDown(tester.platformDispatcher.clearAllTestValues);
+        final (chat, wire) = await _chat(attached: {'limit': true});
+        await tester.pumpWidget(_view(chat));
+        await say(tester, wire, {
+          'state': 'waiting',
+          'at': ms(const Duration(hours: 3)),
+          'window': 'five_hour',
+        });
+        expect(tester.takeException(), isNull, reason: '$size');
+        await tester.ensureVisible(button('off'));
+        await tester.pump();
+        await tester.tap(button('off'));
+        expect(wire.written.last, {'type': 'jeansh_limit', 'action': 'off'});
+        await _close(tester, chat);
+      }
+    });
+
     testWidgets('a relay from before it shows nothing', (tester) async {
       final (chat, wire) = await pumped(tester, knows: false);
       await say(tester, wire, {'state': 'waiting', 'at': ms(Duration.zero)});

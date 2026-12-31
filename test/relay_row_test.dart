@@ -10,6 +10,15 @@ void main() {
     expect(row.text, 'Limit reset, continued automatically');
     expect(row.failed, isFalse);
     expect(relayRows('$due Or not.'), isNull);
+    const asked =
+        '[jeansh] continue after the usage limit. Go on where you stopped.';
+    expect(
+      relayRows('$asked$relayNote')!.single.text,
+      'Continued after the limit',
+    );
+    // Without the relay's note they are a person's own words.
+    expect(relayRows(due), isNull);
+    expect(relayRows(asked), isNull);
   });
 
   testWidgets("a finished job's row keeps its log behind a tap", (

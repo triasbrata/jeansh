@@ -453,16 +453,24 @@ class AgentChat extends ChangeNotifier {
   }
 
   /// What the plan's usage limit has cut off, as the relay says it; null with
-  /// nothing, or under a relay from before it went on by itself.
-  AgentLimit? get limit => _limit;
+  /// nothing, or under a relay from before it went on by itself. Null too once
+  /// claude is gone: the relay goes on only with one running or asleep.
+  AgentLimit? get limit => _dead ? null : _limit;
   AgentLimit? _limit;
+
+  /// The agent has exited, or could not wake up, and has not started since.
+  bool _dead = false;
 
   /// Whether this relay knows the limit and takes `jeansh_limit`: one outlives
   /// the helper on disk.
   bool _limitRelay = false;
 
-  /// A message took the place of the line that was due: the next event is it.
-  bool _limitTaken = false;
+  /// The number of the event after "a message took the place of the line that
+  /// was due": that message, and nothing later.
+  int _limitTaken = -1;
+
+  /// "Continue" is on its way: a second one would be refused, in red.
+  bool _limitAsked = false;
 
   /// The Stop that already held the line back, which the relay still says it
   /// could not do while claude wakes.
@@ -470,8 +478,13 @@ class AgentChat extends ChangeNotifier {
 
   /// `off`, `on` or `now` for this agent's going on after the limit. False
   /// when it cannot be sent.
-  bool chooseLimit(String action) =>
-      _limitRelay && _write({'type': 'jeansh_limit', 'action': action});
+  bool chooseLimit(String action) {
+    if (!_limitRelay) return false;
+    if (action == 'now' && _limitAsked) return true;
+    if (!_write({'type': 'jeansh_limit', 'action': action})) return false;
+    _limitAsked = action == 'now';
+    return true;
+  }
 
   /// `sleeping` or `waking` while the relay says so, else null.
   String? get sleep => _sleep;
@@ -1474,10 +1487,7 @@ class AgentChat extends ChangeNotifier {
     if (!_write({
       'type': 'user',
       'uuid': uuid,
-      'message': {
-        'role': 'user',
-        'content': retryMessage(_shown(run), said),
-      },
+      'message': {'role': 'user', 'content': retryMessage(_shown(run), said)},
     })) {
       if (before == null) {
         _grants.remove(key);
@@ -1798,11 +1808,10 @@ class AgentChat extends ChangeNotifier {
   void _relay(String kind, Map<String, dynamic> ev) {
     // Only the kind: what a device said is never logged.
     appLog.add('agent chat $tab: relay $kind');
-    final limitTaken = _limitTaken;
-    _limitTaken = false;
     switch (kind) {
       case 'limit':
         if (!_limitRelay) break;
+        _limitAsked = false;
         final was = _limit;
         _limit = AgentLimit.parse(ev);
         if (_limit != null) break;
@@ -1812,11 +1821,12 @@ class AgentChat extends ChangeNotifier {
         if (ev['why'] == 'answered' &&
             due != null &&
             !(parseStamp(ev['ts']) ?? chatNow()).isBefore(due)) {
-          _limitTaken = true;
+          _limitTaken = _eventSeq + 1;
         }
       case 'attached':
         _limitRelay = ev['limit'] == true;
         _limit = null;
+        _limitAsked = false;
         _link = AgentLink.live;
         _replaying = true;
         _quiet = true;
@@ -1841,6 +1851,9 @@ class AgentChat extends ChangeNotifier {
       case 'gap':
         _onGap(ev);
       case 'live':
+        // The log can end on a wait the relay no longer keeps, as after a
+        // Stop and a start: what holds is said right after this.
+        _limit = null;
         _link = AgentLink.live;
         _replaying = false;
         _liveMark = _entries.length;
@@ -1870,7 +1883,7 @@ class AgentChat extends ChangeNotifier {
           fromRelay: true,
         );
         _working = true;
-        if (limitTaken && ev['by'] != 'jeansh') {
+        if (_eventSeq == _limitTaken && ev['by'] != 'jeansh') {
           _entries.add(
             ChatNotice('Your message was sent instead of continuing by itself'),
           );
@@ -1888,6 +1901,7 @@ class AgentChat extends ChangeNotifier {
       case 'jobs':
         _jobsSaid(ev['jobs']);
       case 'started':
+        _dead = false;
         if (_replaying) {
           _entries.removeWhere(_exits.contains);
           _exits.clear();
@@ -1962,8 +1976,10 @@ class AgentChat extends ChangeNotifier {
         _endTurn();
         _working = false;
         _sleep = null;
+        _dead = true;
         _entries.add(_relayRow(kind, ev)!);
       case 'exited':
+        _dead = true;
         _endTurn();
         for (final id in _queued.keys.toList()) {
           _release(id, lost: 'The agent stopped before it read this.');
@@ -1983,6 +1999,7 @@ class AgentChat extends ChangeNotifier {
         _exits.add(exit);
         if (ev['reason'] == 'running_in_background') _bgRefused = true;
       case 'rejected':
+        _limitAsked = false;
         // Said on the call's own row.
         if (_ruleRefused(ev)) break;
         // Only a relay from before Stop refuses one this way.
@@ -2605,7 +2622,8 @@ class AgentChat extends ChangeNotifier {
     _tail = _gapped = _paged = _working = _notSignedIn = false;
     _sleep = _restartWaiting = _lastSent = null;
     _limit = _limitStopped = null;
-    _limitRelay = _limitTaken = false;
+    _limitRelay = _limitAsked = _dead = false;
+    _limitTaken = -1;
     _historyDone = true;
     _historyEntries = null;
     _historyPage = null;

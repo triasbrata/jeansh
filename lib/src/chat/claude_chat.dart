@@ -330,12 +330,17 @@ const relayNote =
     ' (an automatic event from jeansh-agent, not a message or an answer from '
     'the user)';
 
+/// The note is optional, for an older helper's lines, but for the usage
+/// limit's two: only helpers that write it send them, so the same words
+/// without it are the user's.
 final _relayLine = RegExp(
-  r'^\[jeansh\] (?:job [\w-]+ (?:(finished|was stopped by the user), '
+  r'^\[jeansh\] (?:(?:job [\w-]+ (?:(finished|was stopped by the user), '
   r'exit (-?\d+)|ended without a result), log (.+?)|'
-  r'(the wakeup you scheduled is due\.)|'
-  r'(the usage limit has reset\. Go on where you stopped\.))'
-  '(?:${RegExp.escape(relayNote)})?\$',
+  r'(the wakeup you scheduled is due\.))'
+  '(?:${RegExp.escape(relayNote)})?|'
+  r'(?:(the usage limit has reset)|(continue after the usage limit))'
+  r'\. Go on where you stopped\.'
+  '${RegExp.escape(relayNote)})\$',
 );
 
 /// The line a held wakeup's own prompt is sent under.
@@ -361,6 +366,10 @@ List<ChatNotice>? relayRows(String text) {
     }
     if (m[5] != null) {
       rows.add(ChatNotice('Limit reset, continued automatically'));
+      continue;
+    }
+    if (m[6] != null) {
+      rows.add(ChatNotice('Continued after the limit'));
       continue;
     }
     final how = switch (m[1]) {
