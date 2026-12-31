@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -26,7 +28,8 @@ func cancelled(e env) any {
 // device hears, and a device attaching later reads that it was.
 func TestTakeBackDropsAQueuedMessage(t *testing.T) {
 	r := newRig(t)
-	a, b := r.twoDevices()
+	sid := r.start("w", "t")
+	a, b := r.attach("A"), r.attach("B")
 	if a.mustWait("attached", isType("relay:attached")).Ev["take_back"] != true {
 		t.Error("the relay does not say it takes a message back")
 	}
@@ -58,6 +61,10 @@ func TestTakeBackDropsAQueuedMessage(t *testing.T) {
 	}
 	// Claude takes it up as the ask arrives: it says no, and it runs.
 	a.user("HANG again")
+	a.mustWait("the second running tool", func(e env) bool {
+		b, _ := json.Marshal(e.Ev["message"])
+		return toolUse(e) && strings.Contains(string(b), "sleep 600 again")
+	})
 	a.userNamed("TAKEN third", "u-3")
 	a.mustWait("queued", state("u-3", "queued"))
 	a.send(cancelMsg("take-race", "u-3"))
@@ -66,12 +73,18 @@ func TestTakeBackDropsAQueuedMessage(t *testing.T) {
 	}
 	a.mustWait("it runs", resultText("echo: TAKEN third"))
 
+	// The relay started again reads it from its log.
+	r.run(nil, "stop", "--ws", "w", "--tab", "t")
+	r.start("w", "t", "--resume", sid)
 	later := r.attach("C")
 	later.mustWait("the replay says so", state("u-2", "cancelled"))
+	later.mustWait("and Claude's answer", func(e env) bool {
+		return answerTo("take-1")(e) && cancelled(e) == true
+	})
 
 	for _, bad := range []map[string]any{cancelMsg("take-3", ""), cancelMsg("", "u-1")} {
-		a.send(bad)
-		a.mustWait("refused", func(e env) bool {
+		later.send(bad)
+		later.mustWait("refused", func(e env) bool {
 			return e.typ() == "relay:rejected" && e.Ev["request_id"] == bad["request_id"]
 		})
 	}
