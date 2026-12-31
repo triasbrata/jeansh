@@ -58,6 +58,7 @@ import 'permission_card.dart';
 import 'restore_card.dart';
 import 'sign_in_flow.dart';
 import 'attachment_preview.dart';
+import 'limit_line.dart';
 import 'message_attach.dart';
 import '../toast.dart';
 import '../tui.dart';
@@ -2710,7 +2711,18 @@ class _AgentTabViewState extends State<AgentTabView>
 
     final body = Column(
       children: [
-        Expanded(
+        _Conversation(
+          foot: switch (chat.limit) {
+            final limit? when chat.hold == null => _column(
+              LimitLine(
+                limit: limit,
+                waking: chat.sleep == 'waking',
+                busy: chat.working || chat.waitsForAnswer,
+                onChoose: chat.canChange ? chat.chooseLimit : null,
+              ),
+            ),
+            _ => null,
+          },
           child: Stack(
             children: [
               Listener(
@@ -3210,6 +3222,32 @@ class _AgentTabViewState extends State<AgentTabView>
       ),
     );
   }
+}
+
+/// The conversation's share of the pane, with [foot] under it: as tall as it
+/// asks, up to the whole share, and scrolling past that (large text on a short
+/// phone).
+class _Conversation extends StatelessWidget {
+  const _Conversation({required this.foot, required this.child});
+
+  final Widget? foot;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Expanded(
+    child: LayoutBuilder(
+      builder: (context, box) => Column(
+        children: [
+          Expanded(child: child),
+          if (foot case final foot?)
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: box.maxHeight),
+              child: SingleChildScrollView(child: foot),
+            ),
+        ],
+      ),
+    ),
+  );
 }
 
 /// "Running in the background elsewhere": a session claude would not resume

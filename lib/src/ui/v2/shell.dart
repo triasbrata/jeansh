@@ -28,12 +28,14 @@ import '../settings_page.dart'
     show SettingsTabHost, openSettings, reduceTransparency, settingsTabHosts;
 import '../tabs_shell.dart';
 import '../db_browser_page.dart' show DbOpener;
+import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
 import '../termul/tui_button.dart';
 import '../termul/tui_look.dart';
 import '../termul/tui_menu.dart';
 import '../termul/tui_on_colour.dart';
 import '../termul/tui_side_panel.dart';
+import '../termul/tui_slide_over.dart';
 import '../title_bar.dart';
 import '../toast.dart' show ToastLayer, showToast;
 import '../update_dialog.dart';
@@ -284,6 +286,9 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   /// it, or a tablet's button.
   bool _over = false;
 
+  /// It has slid all the way in.
+  bool _arrived = false;
+
   /// The window's view, and whether its Mac buttons are showing.
   int _view = 0;
   bool _lights = true;
@@ -334,6 +339,9 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
 
   /// The floating sidebar, to find the row of the tab on screen in.
   final _floatingKey = GlobalKey();
+
+  /// What slides it, which knows how far it is from its place.
+  final _slideKey = GlobalKey<TuiSlideOverState>();
 
   /// The mode screen a phone's terminal opened, and that terminal's own panel.
   ({SidebarMode mode, VoidCallback panel})? _from;
@@ -1009,10 +1017,13 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     return true;
   }
 
-  /// What the picker opens under: the sidebar's field.
+  /// What the picker opens under: the sidebar's field, where it comes to
+  /// rest if the sidebar is still sliding in.
   Rect? _pickerAnchor() {
     final field = _field.currentContext?.findRenderObject() as RenderBox?;
-    return field == null ? null : field.localToGlobal(Offset.zero) & field.size;
+    if (field == null) return null;
+    final offset = _slideKey.currentState?.offset ?? 0;
+    return field.localToGlobal(Offset.zero).translate(-offset, 0) & field.size;
   }
 
   Future<void> _openPicker() async {
@@ -1117,7 +1128,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                 (
                   label: t.name,
                   detail: [
-                    if (home.connected) home.statusOf(t).label,
+                    if (home.connected) home.statusWords(t),
                     ws.name,
                     p.name,
                   ].join(' · '),
@@ -1330,18 +1341,24 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         _roomy = box.maxWidth >= V2Shell.roomyFrom;
         // A window made narrow keeps what the user was looking at.
         if (_wasBeside && !beside) _tabsShown = true;
-        if (_wasBeside != beside) {
+        final turned = _wasBeside != beside;
+        if (turned) {
           _over = false;
           scheduleMicrotask(() {
             if (mounted) _tellPanel();
           });
         }
         _wasBeside = beside;
-        if (beside ? !_hidden : !_listsTabs) _over = false;
+        // Where the sidebar can come over the page. Anywhere else it goes at
+        // once: docked, it is never on screen twice.
+        final floats = beside ? _hidden : _listsTabs;
+        if (!floats) _over = false;
+        if (!_over) _arrived = false;
         // A page over the shell has no sidebar, and keeps the Mac's buttons.
+        // Over the page they come once the sidebar is under them.
         _showLights(
           context,
-          !beside || !_putAway || _over || !(_covered?.isDismissed ?? true),
+          !beside || !_putAway || _arrived || !(_covered?.isDismissed ?? true),
         );
         // Windows and Linux draw the window's buttons over the strip's own
         // right end, so the panel stays flush there beside the sidebar.
@@ -1392,19 +1409,9 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
             fit: StackFit.expand,
             children: [
               row,
-              if (_over && _tablet)
-                Semantics(
-                  button: true,
-                  label: 'Close the sidebar',
-                  onTap: _closeOver,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    excludeFromSemantics: true,
-                    onTap: _closeOver,
-                    child: ColoredBox(color: TermulCards.scrim(p)),
-                  ),
-                ),
-              if (_over) _floating(box.biggest),
+              // Turned narrow or wide, it goes at once: the screen there may
+              // hold the same list.
+              if (floats && !turned) _floating(box.biggest, p),
             ],
           ),
         );
@@ -1478,20 +1485,40 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
 
   /// The hidden sidebar over the page: a card inside the frame under a
   /// pointer, a drawer from the edge on a tablet. It shows the piece of the
-  /// [window]'s look that lies under it, as the sidebar beside the page does.
-  Widget _floating(Size window) {
+  /// [window]'s look that lies under it, as the sidebar beside the page does,
+  /// on its way in and out too.
+  Widget _floating(Size window, TermulPalette p) {
     final inset = _tablet ? 0.0 : _frame;
-    return Positioned(
-      left: inset,
-      top: inset,
-      bottom: inset,
+    return TuiSlideOver(
+      key: _slideKey,
+      shown: _over,
+      width: V2Shell.width + MediaQuery.paddingOf(context).left,
+      inset: inset,
+      onArrived: () {
+        _arrived = true;
+        _showLights(context, true);
+      },
+      scrim: _tablet
+          ? Semantics(
+              button: true,
+              label: 'Close the sidebar',
+              onTap: _closeOver,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                excludeFromSemantics: true,
+                onTap: _closeOver,
+                child: ColoredBox(color: TermulCards.scrim(p)),
+              ),
+            )
+          : null,
+      builder: (context, offset, child) => _onLook(
+        child,
+        float: _tablet ? TuiFloat.drawer : TuiFloat.card,
+        window: Offset(-inset - offset, -inset) & window,
+      ),
       child: KeyedSubtree(
         key: _floatingKey,
-        child: _onLook(
-          SafeArea(right: false, child: _inked()),
-          float: _tablet ? TuiFloat.drawer : TuiFloat.card,
-          window: Offset(-inset, -inset) & window,
-        ),
+        child: SafeArea(right: false, child: _inked()),
       ),
     );
   }
@@ -1980,7 +2007,8 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
               padding: const EdgeInsets.symmetric(horizontal: 8),
               child: Row(
                 children: [
-                  if (_over && _tablet && _roomy)
+                  // Only over the page is a tablet's sidebar hidden.
+                  if (_tablet && _roomy && _hidden)
                     TuiSidebarSpot(
                       icon: Icons.view_sidebar_outlined,
                       mirrored: true,
