@@ -75,6 +75,9 @@ Future<Take> takeProfile({
     }
     final labels = {'version': version, 'screen': screen, 'asked': asked.name};
     return await Isolate.run(() => pushSamples(target, reply, labels));
+  } on StateError catch (e) {
+    // These are this file's own words.
+    return Take(error: e.message);
   } catch (e) {
     // The service's address holds its token: the error's type alone.
     return Take(error: '${e.runtimeType}');
@@ -116,7 +119,13 @@ Future<Map<String, Object?>> fetchSamples(
       while (await replies.moveNext().timeout(const Duration(seconds: 30))) {
         final m = jsonDecode(replies.current! as String) as Map;
         if (m['id'] != mine) continue;
-        if (m['error'] != null) throw StateError('$method refused');
+        if (m['error'] != null) {
+          // What it says of the samples when the switch was left out.
+          throw StateError(
+            'the VM refused $method: was it started with '
+            'enable-dart-profiling?',
+          );
+        }
         return (m['result'] as Map).cast<String, Object?>();
       }
       throw StateError('the VM service closed');

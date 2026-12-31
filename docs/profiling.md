@@ -4,7 +4,8 @@ See over time where jeansh-agent spends CPU, memory and waits, on this Mac only.
 A [Pyroscope](https://github.com/grafana/pyroscope) here takes the profiles and
 draws them. Nothing is sent anywhere else, and no released build has any of it.
 
-The app's Dart code is not collected yet (part 3 of issue #1307).
+It takes two programs: jeansh-agent, all the time, and the app's Dart code, a
+minute at a time.
 
 ## Start and stop the server
 
@@ -87,9 +88,71 @@ Every 10 seconds, from the commands that stay running: `kind` = `relay`,
 them up: compare their shapes, not their totals. `block` is mostly idle waiting,
 which is normal. Look at `mutex` for a lock that is in the way.
 
+## Profile the app's Dart code
+
+A profile build can send the last minute of its UI isolate. Not all the time:
+the Dart VM stops that isolate while it hands its samples over, so a minute is
+taken when you ask, or by itself once something was slow and you are away.
+
+### Build and start
+
+The build has the same bundle id as the installed Wren, so give a copy its own:
+it then has hosts, settings and keychain entries of its own.
+
+```sh
+flutter build macos --profile \
+  --dart-define=MACOS_KEYCHAIN_SERVICE=dev.triasbrata.sshbox.profile \
+  --dart-define=WREN_PERF=true \
+  --dart-define=WREN_PYROSCOPE=http://127.0.0.1:4040
+A="$PWD/build/Wren Profile.app"; rm -rf "$A"
+ditto build/macos/Build/Products/Profile/Wren.app "$A"
+/usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier dev.triasbrata.sshbox.profile' \
+  -c 'Set :CFBundleName Wren Profile' "$A/Contents/Info.plist"
+codesign --force --sign - --entitlements macos/Runner/DebugProfile.entitlements "$A"
+
+tools/pyroscope/up.sh
+open -n --env FLUTTER_ENGINE_SWITCHES=2 \
+  --env FLUTTER_ENGINE_SWITCH_1=enable-dart-profiling \
+  --env FLUTTER_ENGINE_SWITCH_2=dart-flags=--profile_period=4000 "$A"
+```
+
+All of these are needed: the profile build, the two `--dart-define`s, and the
+three `--env`s at every start (a double click starts it with the profiler off,
+and a save then answers "Not saved"). The engine only looks for
+`enable-dart-profiling`: writing `=false` after it still turns it on.
+`--profile_period=4000` samples 250 times a second, so that the VM's buffer
+holds the whole minute. Terminals the app opens inherit the three variables.
+
+A profile build also has the Dart VM service on, on 127.0.0.1 behind a token it
+makes at each start. It lets a program that knows the token run code in the
+app: this is why no released build is a profile build.
+
+### Save a minute
+
+- **By hand:** ⌘⌥S, or "Save the last minute" under the performance overlay.
+  The app stops for about half a second and then says whether it was saved.
+- **By itself:** after a frame over 50 ms, or 20 missed frames within a minute,
+  once nothing was typed, clicked or drawn for 3 seconds. At most once in 5
+  minutes. If you do not leave it alone soon enough, the slow moment drops out
+  of the VM's minute and nothing is taken.
+
+The overlay's log gets a `profile` line for each, and the frames that met the
+stop are in neither its counts nor its `slow` lines.
+
+### What arrives
+
+Service `wren`, profile type `process_cpu`, with the labels `version`, `screen`
+(the kind of screen, as in the log) and `asked` (`hand` or `slow`). No host,
+file or session name is a label. Each save is one profile, placed where its
+minute began.
+
+It holds what ran on the UI isolate: the app's and Flutter's Dart functions,
+and the native code on the same thread. It does not hold the raster thread
+(Metal, see below) or other isolates: the SSH connections run on their own.
+
 ## Read a flame graph
 
-Pick the service `jeansh-agent`, a profile type and a time range. Each bar is a
+Pick the service `jeansh-agent` or `wren`, a profile type and a time range. Each bar is a
 function; the bar under it is one it called. **Width is the share** of the time,
 bytes or count. Left to right means nothing: it is not a timeline.
 
@@ -132,7 +195,14 @@ footprint <pid>                                # memory, by kind
 
 ## What profiling costs
 
-On an M1, with a relay of its own and `agent/internal/fakeclaude` as claude:
+The app's Dart side, measured with a small stand-in app (Flutter 3.47.2, M1,
+about 0.6 of a core busy), not with Wren:
+
+- Profiler on: 0 to 4% more CPU, some tens of MB more memory.
+- A save: the UI isolate stops for about half a second (0.4 to 0.5 s), and the
+  app kept about 60 MB more memory after the first one (one run).
+
+jeansh-agent, on an M1, with a relay of its own and `agent/internal/fakeclaude` as claude:
 
 - Released helper: no difference in size on macOS and Linux, 2.5 KB on Windows.
   A `-tags pyroscope` build is about 0.4 MB (4%) bigger.

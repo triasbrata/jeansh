@@ -268,4 +268,38 @@ void main() {
       throwsStateError,
     );
   });
+
+  test('a VM with its profiler off is said so, without its address', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((request) async {
+      final ws = await WebSocketTransformer.upgrade(request);
+      ws.listen((data) {
+        final call = jsonDecode(data as String) as Map;
+        ws.add(
+          jsonEncode({
+            'id': call['id'],
+            if (call['method'] == 'getVMTimelineMicros')
+              'result': {'timestamp': 1}
+            else
+              'error': {'code': 100, 'message': 'Feature is disabled'},
+          }),
+        );
+      });
+    });
+    await expectLater(
+      fetchSamples(
+        Uri.parse('http://127.0.0.1:${server.port}/token=/'),
+        'isolates/1',
+        1,
+      ),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          allOf(contains('enable-dart-profiling'), isNot(contains('token'))),
+        ),
+      ),
+    );
+  });
 }
