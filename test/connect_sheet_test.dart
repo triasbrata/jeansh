@@ -22,6 +22,7 @@ import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/terminal_page.dart';
+import 'package:sshbox/src/ui/toast.dart';
 import 'package:sshbox/src/ui/web_page.dart';
 import 'package:url_launcher_platform_interface/link.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
@@ -803,10 +804,10 @@ void main() {
       pickTmux: true,
     );
     await tester.pumpAndSettle();
-    expect(find.byTooltip('End session'), findsNWidgets(2));
+    expect(find.byTooltip('End session on the host'), findsNWidgets(2));
 
     // Kept: nothing is sent.
-    await tester.tap(find.byTooltip('End session').last);
+    await tester.tap(find.byTooltip('End session on the host').last);
     await tester.pumpAndSettle();
     expect(find.textContaining('End the tmux session'), findsOneWidget);
     await tester.tap(find.bySemanticsLabel('Keep it'));
@@ -816,10 +817,10 @@ void main() {
 
     // Ended: that name alone, quoted as one argument, and the list is read
     // again.
-    final ending = find.byTooltip('End session');
+    final ending = find.byTooltip('End session on the host');
     final workRow = find.ancestor(
       of: find.text('work'),
-      matching: find.byType(ListTile),
+      matching: find.byType(TuiSheetOption),
     );
     await tester.tap(find.descendant(of: workRow, matching: ending));
     await tester.pumpAndSettle();
@@ -840,7 +841,7 @@ void main() {
     expect(find.text('sshbox-abc'), findsOneWidget);
 
     // The last one ended leaves nothing to resume: the sheet closes.
-    await tester.tap(find.byTooltip('End session'));
+    await tester.tap(find.byTooltip('End session on the host'));
     await tester.pumpAndSettle();
     await tester.tap(
       find.descendant(
@@ -851,6 +852,181 @@ void main() {
     await tester.pumpAndSettle();
     expect(await resuming, isNull);
     expect(manager.sessions, isEmpty);
+  });
+
+  group('Open all in the Resume list', () {
+    const tmuxBox = HostProfile(
+      id: 'host-1',
+      label: 'box',
+      host: '10.0.2.2',
+      username: 'me',
+      useTmux: true,
+    );
+    setUp(shownToasts.clear);
+
+    /// A row as the host's list prints it, the last written [wrote] seconds on.
+    String row(
+      String name, {
+      int wrote = 0,
+      int attached = 0,
+      String program = 'zsh',
+      String folder = '/home/me',
+    }) => '$attached 1 1789000000 ${1789000100 + wrote} $program|$folder|$name';
+
+    Future<Future<LiveSession?>> resume(
+      WidgetTester tester,
+      _TmuxHost host,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TabsShell(
+            repository: HostRepository(_NoSecrets()),
+            secrets: _NoSecrets(),
+            sessions: manager,
+            onOpenHost: (_) async {},
+          ),
+        ),
+      );
+      final opening = openInSheet(
+        tester.element(find.byType(TabsShell)),
+        manager,
+        tmuxBox,
+        secrets: _NoSecrets(),
+        transport: (_, _) => host,
+        pickTmux: true,
+      );
+      await tester.pumpAndSettle();
+      return opening;
+    }
+
+    /// Which session each tmux client asked for would have joined.
+    List<String> joined(_TmuxHost host) => [
+      for (final command in host.opened)
+        RegExp(r"sh '([^']*)'$").firstMatch(command)![1]!,
+    ];
+
+    testWidgets('counts the ones not open here and gives each a tab in the '
+        'order listed, attaching only the one shown', (tester) async {
+      // A tab already on one of them.
+      manager.add(
+        manager.create(
+          tmuxBox,
+          tmuxName: 'sshbox-open',
+          transport: (_, _) => _Host(),
+        ),
+      );
+      final host = _TmuxHost([
+        '@home /home/me',
+        row('work é', wrote: 50, program: 'vim', folder: '/srv/two words'),
+        row(
+          'sshbox-abc',
+          wrote: 40,
+          program: 'claude',
+          folder: '/home/me/dev/app',
+        ),
+        row('sshbox-def', wrote: 30, attached: 1),
+        row('sshbox-open', wrote: 20),
+        // tmux cannot be asked for it by name: listed, never opened.
+        row(r'$1', wrote: 10),
+      ]);
+      final opening = await resume(tester, host);
+      expect(find.text('claude · ~/dev/app'), findsOneWidget);
+      expect(find.text('vim · /srv/two words'), findsOneWidget);
+      expect(find.textContaining('work é · 1 window'), findsOneWidget);
+      expect(find.textContaining('attached elsewhere'), findsOneWidget);
+      expect(findTuiButton('Open all (3)'), findsOneWidget);
+
+      await tester.tap(findTuiButton('Open all (3)'));
+      await tester.pumpAndSettle();
+      final first = (await opening)!;
+      expect(manager.sessions.map((s) => s.tmuxName), [
+        'sshbox-open',
+        'sshbox-abc',
+        'sshbox-def',
+        'work é',
+      ]);
+      expect(manager.active, first);
+      expect(joined(host), ['sshbox-abc']);
+      // Until it attaches, a tab is called by what runs in it.
+      final waiting = manager.sessions.elementAt(2);
+      expect(waiting.title, 'zsh · ~');
+      expect(manager.sessions.last.title, 'vim · /srv/two words');
+
+      // Shown, it joins its own session and makes none.
+      manager.select(waiting.id);
+      await tester.pumpAndSettle();
+      expect(joined(host), ['sshbox-abc', 'sshbox-def']);
+      expect(host.opened.last, isNot(contains('new-session')));
+      expect(waiting.error, isNull);
+      expect(shownToasts, isEmpty);
+    });
+
+    testWidgets('one that ended meanwhile gets no tab and is named, and the '
+        'others open', (tester) async {
+      final host = _TmuxHost([
+        row('one', wrote: 3),
+        row('gone one', wrote: 2),
+        row('three', wrote: 1),
+      ]);
+      final opening = await resume(tester, host);
+      host.sessions.removeAt(1);
+      await tester.tap(findTuiButton('Open all (3)'));
+      await tester.pumpAndSettle();
+      await opening;
+      expect(manager.sessions.map((s) => s.tmuxName), ['one', 'three']);
+      expect(shownToasts, ['Not opened, ended meanwhile: gone one.']);
+      await tester.pump(const Duration(seconds: 10));
+    });
+
+    testWidgets('all of them ended meanwhile closes the sheet with no tab', (
+      tester,
+    ) async {
+      final host = _TmuxHost([row('one', wrote: 2), row('two', wrote: 1)]);
+      final opening = await resume(tester, host);
+      host.sessions.clear();
+      await tester.tap(findTuiButton('Open all (2)'));
+      await tester.pumpAndSettle();
+      expect(await opening, isNull);
+      expect(manager.sessions, isEmpty);
+      expect(shownToasts, ['Not opened, ended meanwhile: one, two.']);
+      await tester.pump(const Duration(seconds: 10));
+    });
+
+    testWidgets('one session to open offers no Open all', (tester) async {
+      final host = _TmuxHost([row('only')]);
+      final opening = await resume(tester, host);
+      expect(find.text('Resume a tmux session'), findsOneWidget);
+      expect(find.textContaining('Open all'), findsNothing);
+      await tester.tap(find.bySemanticsLabel('Cancel'));
+      await tester.pumpAndSettle();
+      expect(await opening, isNull);
+    });
+
+    testWidgets('30 sessions scroll under a title and buttons that stay, and '
+        'all 30 open with one attach', (tester) async {
+      final host = _TmuxHost([
+        for (var i = 0; i < 30; i++) row('s$i', wrote: 30 - i),
+      ]);
+      final opening = await resume(tester, host);
+      final title = find.text('Resume a tmux session');
+      final button = findTuiButton('Open all (30)');
+      final at = (tester.getTopLeft(title), tester.getTopLeft(button));
+      expect(find.textContaining('s29 · ').hitTestable(), findsNothing);
+      await tester.ensureVisible(find.textContaining('s29 · '));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('s29 · ').hitTestable(), findsOneWidget);
+      expect((tester.getTopLeft(title), tester.getTopLeft(button)), at);
+      expect(button.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      await opening;
+      expect(manager.sessions.map((s) => s.tmuxName), [
+        for (var i = 0; i < 30; i++) 's$i',
+      ]);
+      expect(joined(host), ['s0']);
+    });
   });
 
   group('the reminder for many tmux sessions', () {

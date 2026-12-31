@@ -1426,8 +1426,9 @@ class _TabsShellState extends State<TabsShell> {
               secrets: widget.secrets,
               inTab: (url) => widget.sessions.openWeb(tab.session.id, url),
               // Nobody pressed anything: a password not saved is asked for
-              // by the tab's own button.
-              ask: false,
+              // by the tab's own button. One "Open all" opened was pressed,
+              // and asks as it shows.
+              ask: tab.session.openedByResume,
             ),
           );
         });

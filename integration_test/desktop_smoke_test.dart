@@ -33,7 +33,6 @@ import 'package:flutter/material.dart'
         IconButton,
         Icons,
         InkWell,
-        ListTile,
         PopupMenuItem,
         TextField,
         ThemeMode,
@@ -18650,7 +18649,7 @@ touch '${done.path}'
       report(
         failures,
         '1',
-        _label(kept).evaluate().isNotEmpty,
+        _textHas(kept).evaluate().isNotEmpty,
         'Resume session… lists it',
       );
       await _escape(tester);
@@ -18865,14 +18864,14 @@ touch '${done.path}'
       report(
         failures,
         '4',
-        find.byType(ListTile).evaluate().length == 3,
-        'the list has 3 rows (${find.byType(ListTile).evaluate().length})',
+        find.byType(TuiSheetOption).evaluate().length == 3,
+        'the list has 3 rows (${find.byType(TuiSheetOption).evaluate().length})',
       );
       report(
         failures,
         '4',
-        _label('pre-a').evaluate().isNotEmpty &&
-            _label('pre-b').evaluate().isNotEmpty,
+        _textHas('pre-a').evaluate().isNotEmpty &&
+            _textHas('pre-b').evaluate().isNotEmpty,
         'naming pre-a and pre-b',
       );
       await _escape(tester);
@@ -18918,8 +18917,11 @@ touch '${done.path}'
       await _tmuxMake(['pre-a', 'pre-b', 'pre-c']);
       await openResume(tester);
       Finder endOf(String name) => find.descendant(
-        of: find.ancestor(of: _label(name), matching: find.byType(ListTile)),
-        matching: find.byTooltip('End session'),
+        of: find.ancestor(
+          of: _textHas(name),
+          matching: find.byType(TuiSheetOption),
+        ),
+        matching: find.byTooltip('End session on the host'),
       );
       final button = find.byWidgetPredicate(
         (w) => w is TuiButton && w.label.toLowerCase() == 'end session',
@@ -18927,7 +18929,7 @@ touch '${done.path}'
       report(
         failures,
         '6',
-        find.byType(ListTile).evaluate().length == 3,
+        find.byType(TuiSheetOption).evaluate().length == 3,
         'three rows, each with ✕ (${endOf('pre-b').evaluate().length} on pre-b)',
       );
 

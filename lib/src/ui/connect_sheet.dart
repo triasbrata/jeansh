@@ -29,7 +29,9 @@ import 'v2/shell.dart' show V2Shell;
 /// [pickTmux] is Attach: once connected, the sheet lists the tmux sessions
 /// running on the host, and the tab joins the one picked instead of starting
 /// one of its own. What a tab's long press offers, and a host's card, the
-/// way back to a session left running with Detach.
+/// way back to a session left running with Detach. Its "Open all" joins the
+/// first one listed here, and gives each of the others a tab after it that
+/// attaches the first time it shows, each over a connection of its own.
 Future<LiveSession?> openInSheet(
   BuildContext context,
   SessionManager sessions,
@@ -51,6 +53,7 @@ Future<LiveSession?> openInSheet(
     filesOnly: filesOnly,
     tmuxName: tmuxName,
   )..tmuxForced = forced;
+  var others = const <TmuxSessionInfo>[];
   final kept = await connectInSheet(
     context,
     session,
@@ -59,6 +62,7 @@ Future<LiveSession?> openInSheet(
     // offered: two tabs on one session would fight over its size, tmux
     // giving the window to whichever client attached last.
     taken: {for (final open in sessions.sessionsFor(host.id)) open.tmuxName},
+    onOpenAll: (rest) => others = rest,
     // A tab of its own first, for its sign-in's to open beside. On a desktop
     // there are no web tabs at all, so the sign-in goes to the machine's own
     // browser — where the user is likely signed in to the identity provider
@@ -80,6 +84,17 @@ Future<LiveSession?> openInSheet(
   }
   // Up in the sheet. One sent to sign in has its tab already.
   if (!sessions.sessions.contains(session)) sessions.add(session);
+  for (final other in others) {
+    sessions.add(
+      sessions.create(
+        session.host,
+        transport: transport,
+        tmuxName: other.name,
+        waitingAs: other.running ?? other.name,
+      )..tmuxForced = session.tmuxForced,
+      show: false,
+    );
+  }
   return session;
 }
 
@@ -187,6 +202,7 @@ Future<bool> connectInSheet(
   Set<String> taken = const {},
   WakeHooks wake = const WakeHooks(),
   bool ask = true,
+  void Function(List<TmuxSessionInfo> rest)? onOpenAll,
 }) async {
   // Outlives [context], which a page that closes on a failed connect takes
   // with it: what the editor is opened over.
@@ -199,6 +215,7 @@ Future<bool> connectInSheet(
       taken: taken,
       wake: wake,
       ask: ask,
+      onOpenAll: onOpenAll,
     ),
   );
   if (kept != true) {
@@ -467,7 +484,12 @@ class _ConnectSheet extends StatefulWidget {
     required this.wake,
     this.keep,
     this.ask = true,
+    this.onOpenAll,
   });
+
+  /// Told, by "Open all", the sessions to give tabs beside the one this sheet
+  /// joins; null offers no such button.
+  final void Function(List<TmuxSessionInfo> rest)? onOpenAll;
 
   /// Whether to ask for a secret that is not saved.
   final bool ask;
@@ -769,6 +791,52 @@ class _ConnectSheetState extends State<_ConnectSheet> {
     setState(() => _found = left);
   }
 
+  /// "Open all" was pressed and the list is being read again.
+  bool _openingAll = false;
+
+  /// Joins the first of [sessions] and hands the rest on for tabs of their
+  /// own. The list is read again first: one that ended since it was drawn is
+  /// left out and said, rather than given a tab.
+  Future<void> _openAll(List<TmuxSessionInfo> sessions) async {
+    setState(() => _openingAll = true);
+    final now = await _session.listTmuxSessions();
+    // Cancelled, or one picked, while the host was answering.
+    if (!mounted || _picked == null) return;
+    final names = now?.map((session) => session.name).toSet();
+    final there = [
+      for (final session in sessions)
+        if (names?.contains(session.name) ?? true) session,
+    ];
+    final gone = [
+      for (final session in sessions)
+        if (!there.contains(session)) session.name,
+    ];
+    if (gone.isNotEmpty) {
+      showToast(
+        context,
+        'Not opened, ended meanwhile: ${gone.join(', ')}.',
+        type: TuiToastType.warning,
+        duration: const Duration(seconds: 8),
+      );
+    }
+    if (there.isEmpty) {
+      // Nothing left to resume, as when the last one is ended from here.
+      if (now!.isEmpty) {
+        _picked?.complete(null);
+        _picked = null;
+        Navigator.of(context).pop(false);
+        return;
+      }
+      setState(() {
+        _openingAll = false;
+        _found = now;
+      });
+      return;
+    }
+    widget.onOpenAll!(there.sublist(1));
+    _choose(there.first.name);
+  }
+
   void _choose(String name) {
     _picked?.complete(name);
     _picked = null;
@@ -850,6 +918,10 @@ class _ConnectSheetState extends State<_ConnectSheet> {
       );
     }
 
+    final openable = found == null || widget.onOpenAll == null
+        ? const <TmuxSessionInfo>[]
+        : TmuxSessionList.openable(found, widget.taken);
+
     return TuiSheet(
       flexibleChild: true,
       title: added && error != null ? "Couldn't connect" : 'Connect',
@@ -861,6 +933,12 @@ class _ConnectSheetState extends State<_ConnectSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // Above the list, so it stays put as a long one scrolls.
+          if (found != null)
+            Text(
+              'Resume a tmux session',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
           Flexible(
             child: TuiDialogScroll(
               child: Column(
@@ -943,16 +1021,33 @@ class _ConnectSheetState extends State<_ConnectSheet> {
               ),
             ),
           ),
-          if (found != null)
+          if (found != null) ...[
+            const SizedBox(height: TermulCards.sheetActionsGap),
             Align(
               alignment: Alignment.centerRight,
-              child: TuiButton(
-                label: 'Cancel',
-                logName: 'Cancel',
-                variant: TuiButtonVariant.secondary,
-                onPressed: () => Navigator.of(context).pop(false),
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                spacing: TermulCards.buttonGap,
+                runSpacing: 8,
+                children: [
+                  TuiButton(
+                    label: 'Cancel',
+                    logName: 'Cancel',
+                    variant: TuiButtonVariant.secondary,
+                    onPressed: () => Navigator.of(context).pop(false),
+                  ),
+                  if (openable.length > 1)
+                    TuiButton(
+                      label: 'Open all (${openable.length})',
+                      logName: 'Open all tmux sessions',
+                      onPressed: _openingAll
+                          ? null
+                          : () => unawaited(_openAll(openable)),
+                    ),
+                ],
               ),
             ),
+          ],
         ],
       ),
     );
@@ -1332,13 +1427,29 @@ class TmuxSessionList extends StatelessWidget {
   /// The names this host already has a tab on, shown and not offered.
   final Set<String> taken;
 
+  static bool _ours(TmuxSessionInfo session) =>
+      LiveSession.tmuxNamePattern.hasMatch(session.name);
+
+  /// Those of [sessions] that "Open all" opens, in the order listed: every one
+  /// not open in a tab here that tmux can be asked for.
+  static List<TmuxSessionInfo> openable(
+    List<TmuxSessionInfo> sessions,
+    Set<String> taken,
+  ) => [
+    for (final session in [
+      ...sessions.where(_ours),
+      ...sessions.where((session) => !_ours(session)),
+    ])
+      if (!taken.contains(session.name) &&
+          LiveSession.tmuxNameAllowed(session.name))
+        session,
+  ];
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    bool ours(TmuxSessionInfo session) =>
-        LiveSession.tmuxNamePattern.hasMatch(session.name);
-    final mine = sessions.where(ours).toList();
-    final theirs = sessions.where((session) => !ours(session)).toList();
+    final mine = sessions.where(_ours).toList();
+    final theirs = sessions.where((session) => !_ours(session)).toList();
     // A heading over one list of one kind says nothing; over two it says
     // which is which.
     final headings = mine.isNotEmpty && theirs.isNotEmpty;
@@ -1361,7 +1472,6 @@ class TmuxSessionList extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Resume a tmux session', style: theme.textTheme.titleMedium),
         if (headings) heading("$appName's own"),
         for (final session in mine) row(session),
         if (headings) heading('Started on the host'),
@@ -1405,37 +1515,38 @@ class _TmuxRow extends StatelessWidget {
     final windows = session.windows == 1
         ? '1 window'
         : '${session.windows} windows';
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
+    final running = session.running;
+    return TuiSheetOption(
+      // What runs there and where; its name, which may tell nothing, small
+      // under it.
+      label: running ?? session.name,
+      meta: [
+        if (running != null) session.name,
+        windows,
+        'started ${_ago(session.created)}',
+        // Only when something has happened since: a session nobody has
+        // typed in carries the time it was made as its activity too, and
+        // saying it twice tells nobody anything.
+        if (session.activity.isAfter(session.created))
+          'wrote ${_ago(session.activity)}',
+        if (taken)
+          'open in a tab here'
+        else if (!reachable)
+          "tmux can't be asked for it by name"
+        else if (session.inUse)
+          'attached elsewhere',
+      ].join(' · '),
+      maxLines: 3,
+      inset: 0,
       enabled: !taken && reachable,
-      title: Text(session.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(
-        [
-          windows,
-          'started ${_ago(session.created)}',
-          // Only when something has happened since: a session nobody has
-          // typed in carries the time it was made as its activity too, and
-          // saying it twice tells nobody anything.
-          if (session.activity.isAfter(session.created))
-            'wrote ${_ago(session.activity)}',
-          if (taken)
-            'open in a tab here'
-          else if (!reachable)
-            "tmux can't be asked for it by name"
-          else if (session.inUse)
-            'attached elsewhere',
-        ].join(' · '),
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-      ),
       trailing: onEnd == null || taken || !reachable
           ? null
           : IconButton(
-              tooltip: 'End session',
+              tooltip: 'End session on the host',
               icon: const Icon(Icons.close, size: 18),
               onPressed: () => onEnd!(session.name),
             ),
-      onTap: taken || !reachable ? null : () => onPick(session.name),
+      onTap: () => onPick(session.name),
     );
   }
 }

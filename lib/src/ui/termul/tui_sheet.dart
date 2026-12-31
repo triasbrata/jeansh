@@ -200,6 +200,8 @@ class TuiSheetOption extends StatelessWidget {
     this.inset = 4,
     this.mark = '✓',
     this.destructive = false,
+    this.trailing,
+    this.maxLines,
   });
 
   final String label;
@@ -223,6 +225,13 @@ class TuiSheetOption extends StatelessWidget {
 
   /// Jeansh: a row that removes something, in danger ink.
   final bool destructive;
+
+  /// Jeansh: at the row's end, such as a button that acts on it alone.
+  final Widget? trailing;
+
+  /// Jeansh: the most lines [label] and [meta] each take, cut with "…"; all
+  /// they need where null.
+  final int? maxLines;
 
   @override
   Widget build(BuildContext context) {
@@ -271,6 +280,8 @@ class TuiSheetOption extends StatelessWidget {
                   children: [
                     Text(
                       label,
+                      maxLines: maxLines,
+                      overflow: maxLines == null ? null : TextOverflow.ellipsis,
                       style: TextStyle(
                         fontFamily: TermulFonts.ui,
                         fontSize: 16,
@@ -283,6 +294,10 @@ class TuiSheetOption extends StatelessWidget {
                       const SizedBox(height: 2),
                       Text(
                         meta!,
+                        maxLines: maxLines,
+                        overflow: maxLines == null
+                            ? null
+                            : TextOverflow.ellipsis,
                         style: TextStyle(
                           fontFamily: TermulFonts.ui,
                           fontSize: 11,
@@ -294,6 +309,7 @@ class TuiSheetOption extends StatelessWidget {
                   ],
                 ),
               ),
+              ?trailing,
               if (selected)
                 Text(
                   mark,
