@@ -23,10 +23,14 @@ import 'held_picture.dart';
 
 /// Whether [path] can be a picture's file on the agent's machine: not one of
 /// another computer's share (`//server/…`), which reading would go and ask.
-bool isMachinePicture(String path) =>
-    isImageFile(path) &&
-    !hasControlCharacter(path) &&
-    !path.replaceAll(r'\', '/').startsWith('//');
+bool isMachinePicture(String path) {
+  final slashed = path.replaceAll(r'\', '/');
+  return isImageFile(path) &&
+      !hasControlCharacter(path) &&
+      !slashed.startsWith('//') &&
+      // Windows' `\??\UNC\host\share` is such a share too.
+      !slashed.split('/').contains('??');
+}
 
 /// The file a Markdown picture's address names on the agent's machine; null
 /// for a web address and for anything else.

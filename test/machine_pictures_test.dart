@@ -436,6 +436,8 @@ void main() {
     expect(of('//x.example/a.png'), isNull);
     expect(of('////server/share/a.png'), isNull);
     expect(of('%5C%5Cserver%5Cshare%5Ca.png'), isNull);
+    expect(of('%5C%3F%3F%5CUNC%5Cserver%5Cshare%5Ca.png'), isNull);
+    expect(of('/./%3F%3F/UNC/server/share/a.png'), isNull);
     expect(of('a.svg'), isNull);
     expect(of('100%.png'), isNotNull);
   });
