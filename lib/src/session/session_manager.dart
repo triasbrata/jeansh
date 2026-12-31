@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xterm2/xterm.dart';
 
 import '../terminal_prefs.dart';
+import '../agent/agent_terminals.dart' show terminalSession;
 import '../agent/terminal_names.dart';
 import '../agent/agent_program.dart'
     show
@@ -454,8 +455,8 @@ class LiveSession extends ChangeNotifier {
   }
 
   /// The tmux sessions that count toward the "many sessions" reminder: the
-  /// user's own, not the Agent mode window's terminals (`ade_`) or its relays
-  /// (`jeansh-relay-`), which a Resume list could not use.
+  /// user's own, not the Agent mode window's terminals ([terminalSession]) or
+  /// its relays (`jeansh-relay-`), which a Resume list could not use.
   @visibleForTesting
   static int countableTmux(Iterable<TmuxSessionInfo> all) =>
       resumableTmux(all).length;
@@ -464,7 +465,9 @@ class LiveSession extends ChangeNotifier {
   /// agent behind it.
   static List<TmuxSessionInfo> resumableTmux(Iterable<TmuxSessionInfo> all) => [
     for (final s in all)
-      if (!s.name.startsWith('ade_') && !s.name.startsWith('jeansh-relay-')) s,
+      if (terminalSession(s.name) == null &&
+          !s.name.startsWith('jeansh-relay-'))
+        s,
   ];
 
   /// How many tmux sessions a host may have before [onManyTmuxSessions] is

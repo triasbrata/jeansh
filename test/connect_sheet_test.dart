@@ -1035,17 +1035,24 @@ void main() {
         'nor opened', (tester) async {
       final host = _TmuxHost([
         row('jeansh-relay-w-t', wrote: 4),
-        row('ade_w_p_1', wrote: 3),
+        row('ade_shop_web_1', wrote: 3),
+        // The user's own, whatever it starts with.
+        row('ade_notes', wrote: 5),
         row('one', wrote: 2),
         row('two', wrote: 1),
       ]);
       final opening = await resume(tester, host);
       expect(find.textContaining('jeansh-relay-'), findsNothing);
-      expect(find.textContaining('ade_'), findsNothing);
-      await tester.tap(findTuiButton('Open all (2)'));
+      expect(find.textContaining('ade_shop_web_1'), findsNothing);
+      expect(find.textContaining('ade_notes'), findsOne);
+      await tester.tap(findTuiButton('Open all (3)'));
       await tester.pumpAndSettle();
       await opening;
-      expect(manager.sessions.map((s) => s.tmuxName), ['one', 'two']);
+      expect(manager.sessions.map((s) => s.tmuxName), [
+        'ade_notes',
+        'one',
+        'two',
+      ]);
     });
 
     testWidgets('a host with only those has no session to resume', (
