@@ -3,7 +3,8 @@
 // edge or in the card over the page, and in the middle of the strip where no
 // sidebar is under them. Where they are is read from AppKit, through
 // accessibility, as the window is made narrow, wide again, full screen and
-// back. macOS only, in its own step of the desktop-macos job.
+// back. macOS only, in its own step of the desktop-macos job. Every state that
+// is wrong is said at the end, so one run shows all of them.
 //
 // With --dart-define=JEANSH_SHOTS=folder each state is also pictured off the
 // screen, the window's real buttons in it, beside the numbers read.
@@ -51,7 +52,13 @@ void main() {
         'the app to have a window',
       );
       await _mac('set frontmost to true');
-      await _size(tester, 1000, 700);
+
+      // Widths the shell's own: with room for the whole sidebar, too narrow
+      // for it, and too narrow for anything beside the tabs.
+      final roomy = V2Shell.roomyFrom.round() + 120;
+      final narrow = (V2Shell.narrowBelow + V2Shell.roomyFrom) ~/ 2;
+      final narrowest = V2Shell.narrowBelow.round() - 80;
+      await _size(tester, roomy, 700);
 
       const sidebar = lightsInSidebar;
       // Beside a sidebar put away for want of room or by hand, the page is in
@@ -60,48 +67,53 @@ void main() {
       const card = Offset(30, 30);
 
       final step = await _expectAt(tester, sidebar, 'docked, tabs on top');
-      expect(tester.getCenter(_search).dy, sidebar.dy);
-      expect(titleBar.value, (
+      _searchOn(tester, sidebar.dy, 'docked, tabs on top');
+      _check(titleBar.value, (
         inset: 2 * (lightsInset + step),
         height: windowButtonsHeight,
-      ));
+      ), 'docked, tabs on top: the room left for the buttons');
+
+      // Too narrow for the sidebar, the strip has them; narrower still there
+      // is no frame round it. Before the sidebar is hidden and shown by hand:
+      // one the user has shown stays docked however narrow the window gets
+      // above narrowBelow.
+      await _size(tester, narrow, 600);
+      await _expectAt(tester, strip, 'narrow, in the strip', step: step);
+      await _size(tester, narrowest, 600);
+      await _expectAt(tester, lightsInBand, 'narrowest', step: step);
+
+      await _size(tester, roomy, 700);
+      await _expectAt(tester, sidebar, 'after a resize', step: step);
 
       await tabLayout.choose(TabLayout.vertical);
       await _settle(tester);
-      await _expectAt(tester, sidebar, 'docked');
-      expect(tester.getCenter(_search).dy, sidebar.dy);
+      await _expectAt(tester, sidebar, 'docked', step: step);
+      _searchOn(tester, sidebar.dy, 'docked');
 
       await tester.tap(_spot('Hide sidebar'));
       await _settle(tester);
-      expect(await _middles(), isEmpty, reason: 'gone with the sidebar');
+      await _expectNone('gone with the sidebar');
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: const Offset(600, 400));
       await mouse.moveTo(const Offset(2, 400));
       await _settle(tester);
       await _expectAt(tester, card, 'floating', step: step);
-      expect(tester.getCenter(_search).dy, card.dy);
+      _searchOn(tester, card.dy, 'floating');
       await mouse.moveTo(const Offset(600, 400));
       await _settle(tester);
-      expect(await _middles(), isEmpty, reason: 'gone as it left');
+      await _expectNone('gone as it left');
       await mouse.removePointer();
       await tester.tap(_spot('Show sidebar'));
       await tabLayout.choose(TabLayout.horizontal);
       await _settle(tester);
 
-      // Too narrow for the sidebar, the strip has them; narrower still there
-      // is no frame round it.
-      await _size(tester, 800, 600);
-      await _expectAt(tester, strip, 'narrow, in the strip', step: step);
-      await _size(tester, 640, 600);
-      await _expectAt(tester, lightsInBand, 'narrowest', step: step);
-
-      await _size(tester, 1000, 700);
-      await _expectAt(tester, sidebar, 'after a resize', step: step);
-
       await _fullScreen(tester, true);
-      expect(titleBar.value, (inset: 0.0, height: 0.0));
+      await _pictureFullScreen();
+      _check(titleBar.value, (inset: 0.0, height: 0.0), 'full screen');
       await _fullScreen(tester, false);
       await _expectAt(tester, sidebar, 'after full screen', step: step);
+
+      expect(_wrong, isEmpty, reason: _wrong.join('\n'));
     },
   );
 }
@@ -110,6 +122,30 @@ Finder _spot(String tooltip) =>
     find.byWidgetPredicate((w) => w is TuiIconButton && w.tooltip == tooltip);
 
 final _search = _spot('Search ⌘K');
+
+/// What was found wrong, said at the end.
+final _wrong = <String>[];
+
+/// An expectation that lets the test go on to the next state.
+void _check(Object? actual, Object? matcher, String said) {
+  try {
+    expect(actual, matcher, reason: said);
+  } on TestFailure catch (failure) {
+    // Printed now too, should a later step stop the test.
+    debugPrint('window buttons, WRONG: ${failure.message}');
+    _wrong.add('${failure.message}');
+  }
+}
+
+/// The search icon's middle, on the buttons' line.
+void _searchOn(WidgetTester tester, double y, String state) {
+  final found = _search.evaluate().length == 1;
+  _check(
+    found ? tester.getCenter(_search).dy : null,
+    y,
+    '$state: the search icon',
+  );
+}
 
 Future<void> _until(
   WidgetTester tester,
@@ -154,7 +190,7 @@ Future<void> _size(WidgetTester tester, int width, int height) async {
   await _mac('set size of window 1 to {$width, $height}');
   await _settle(tester);
   final got = await _window();
-  expect((got[2] - width).abs(), lessThan(3), reason: 'window $got');
+  _check((got[2] - width).abs(), lessThan(3), 'window $got, asked $width wide');
 }
 
 Future<void> _fullScreen(WidgetTester tester, bool on) async {
@@ -208,14 +244,40 @@ Future<double> _expectAt(
       '${middles.map((m) => '(${m.dx}, ${m.dy})').join(' ')}';
   debugPrint('window buttons: $said');
   await _picture(state, window, said);
-  expect(middles, hasLength(3), reason: said);
+  _check(middles, hasLength(3), said);
+  // The usual distance, where it could not be read.
+  if (middles.length != 3) return step ?? 23;
   final apart = step ?? middles[1].dx - middles[0].dx;
-  expect(apart, inInclusiveRange(18, 26), reason: said);
+  _check(apart, inInclusiveRange(18, 26), said);
   for (final (i, middle) in middles.indexed) {
-    expect(middle.dx, closeTo(red.dx + i * apart, 1), reason: said);
-    expect(middle.dy, closeTo(red.dy, 1), reason: said);
+    _check(middle.dx, closeTo(red.dx + i * apart, 1), said);
+    _check(middle.dy, closeTo(red.dy, 1), said);
   }
   return apart;
+}
+
+/// No buttons on the screen.
+Future<void> _expectNone(String state) async {
+  final middles = await _middles();
+  final said = '$state: button middles $middles';
+  debugPrint('window buttons: $said');
+  await _picture(state, await _window(), said);
+  _check(middles, isEmpty, said);
+}
+
+/// Full screen, where the buttons are AppKit's own: pictured, not measured.
+Future<void> _pictureFullScreen() async {
+  try {
+    final window = await _window();
+    await _picture(
+      'full screen',
+      window,
+      'full screen: window ${window[2]}x${window[3]}, '
+          'title bar ${titleBar.value}',
+    );
+  } on TestFailure catch (failure) {
+    _check(failure.message, isNull, 'full screen: no picture');
+  }
 }
 
 /// The window as the screen shows it, the runner's own buttons with it.
@@ -228,6 +290,6 @@ Future<void> _picture(String state, List<int> window, String said) async {
     '-R${window.join(',')}',
     '$name.png',
   ]);
-  expect(shot.exitCode, 0, reason: 'screencapture: ${shot.stderr}');
+  _check(shot.exitCode, 0, '$state: screencapture: ${shot.stderr}');
   await File('$name.txt').writeAsString('$said\n');
 }
