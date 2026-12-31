@@ -236,6 +236,9 @@ class SidebarRow extends StatelessWidget {
   static const double treeHeight = 28;
   static const double treeIndent = 14;
 
+  /// The label, what matches [emphasize] in [strong].
+  TextSpan _marked(TextStyle strong) => tuiMarked(label, emphasize, strong);
+
   /// How far in from the row's content a fade ends with the ✕ over it, and
   /// without: 41 and 14 from the row's right edge.
   static const double _clearOfClose = 33;
@@ -356,9 +359,7 @@ class SidebarRow extends StatelessWidget {
             style: base.copyWith(fontSize: 11),
           )
         : Text.rich(
-            tuiMarked(
-              label,
-              emphasize,
+            _marked(
               base.copyWith(color: p.accent, fontWeight: FontWeight.w700),
             ),
             maxLines: 1,

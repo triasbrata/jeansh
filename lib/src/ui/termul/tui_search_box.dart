@@ -26,11 +26,11 @@ class TuiSearchBox extends StatelessWidget {
     this.fieldKey,
     this.onChanged,
     this.onSubmitted,
+    this.onEditingComplete,
     this.onClear,
     this.trailing,
     this.touch = false,
     this.autocorrect = true,
-    this.onEditingComplete,
   });
 
   final TextEditingController controller;
@@ -47,6 +47,10 @@ class TuiSearchBox extends StatelessWidget {
   final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onSubmitted;
 
+  /// Set where Enter leaves the field focused, such as for arrows that go on
+  /// moving in a list under it.
+  final VoidCallback? onEditingComplete;
+
   /// What ✕ does; it shows while there are words.
   final VoidCallback? onClear;
 
@@ -58,10 +62,6 @@ class TuiSearchBox extends StatelessWidget {
 
   /// False where the words are names, which a keyboard must leave as typed.
   final bool autocorrect;
-
-  /// Set where Enter leaves the field focused, such as for arrows that go on
-  /// moving in a list under it.
-  final VoidCallback? onEditingComplete;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -92,11 +92,11 @@ class TuiSearchBox extends StatelessWidget {
                 controller: controller,
                 focusNode: focusNode,
                 autocorrect: autocorrect,
-                onEditingComplete: onEditingComplete,
                 style: words,
                 cursorColor: p.accent,
                 onChanged: onChanged,
                 onSubmitted: onSubmitted,
+                onEditingComplete: onEditingComplete,
                 decoration: InputDecoration(
                   isDense: true,
                   filled: false,
