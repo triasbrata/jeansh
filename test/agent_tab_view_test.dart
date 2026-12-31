@@ -9637,14 +9637,35 @@ void main() {
       await _close(tester, chat);
     });
 
-    testWidgets('answered while no view is up, the next one has it, and '
-        'the history is not walked over it', (tester) async {
+    testWidgets('while ↑ walks the history no row offers to edit, and while '
+        'one is taken back the history does not open', (tester) async {
+      final (chat, wire) = await able(tester);
+      await up(tester);
+      expect(box(tester).text, 'go');
+      _queue(chat, wire, 'arrived meanwhile');
+      await _settle(tester);
+      expect(_sendNow, findsOneWidget);
+      expect(words(), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await _settle(tester);
+      expect(box(tester).text, '');
+      // A phone's way to the history is a button.
+      tester.view.physicalSize = const Size(420, 900);
+      await _settle(tester);
+      await tester.tap(words());
+      await _settle(tester);
+      await tester.tap(find.byKey(const ValueKey('history-button')));
+      await _settle(tester);
+      expect(find.byKey(const ValueKey('history-list')), findsNothing);
+      await _close(tester, chat);
+    });
+
+    testWidgets('answered while no view is up, the next one has it', (
+      tester,
+    ) async {
       final (chat, wire) = await able(tester);
       _queue(chat, wire, 'kept for the box');
       await _settle(tester);
-      // ↑ walking the history, no row offers to edit.
-      expect(words(), findsOneWidget);
-      chat.send('now');
       await up(tester);
       expect(asked(wire), hasLength(1));
       await tester.pumpWidget(const SizedBox());

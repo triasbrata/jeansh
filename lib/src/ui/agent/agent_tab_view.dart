@@ -3843,8 +3843,9 @@ class _QueuedLine extends StatelessWidget {
       size: TuiButtonSize.small,
       onPressed: onSendNow,
     );
-    return Row(
-      mainAxisSize: MainAxisSize.min,
+    // Wrapped: a narrow phone with large text has no room for one line.
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         const TuiText('Queued ·', tone: dim, size: 11),
         if (onEdit != null) ...[
