@@ -55,7 +55,6 @@ import 'agent_defaults.dart';
 import 'agent_details.dart';
 import 'agent_dialogs.dart';
 import 'close_agent.dart';
-import 'agent_git_changes.dart';
 import '../../agent/agent_import.dart';
 import 'agent_import.dart';
 import 'agent_launcher.dart';
@@ -120,6 +119,7 @@ class AgentWorkspaceView extends StatefulWidget {
     this.onLaunch,
     this.onOpenGit,
     this.phoneBar,
+    this.onOpenPanel,
     this.focus,
     this.active = true,
     this.onShowAgent,
@@ -173,6 +173,11 @@ class AgentWorkspaceView extends StatefulWidget {
   /// The shell's tab bar under a phone's agent screen, [pill] on it; null
   /// where there is none.
   final Widget? Function(PhoneTab pill)? phoneBar;
+
+  /// Opens the panel's page over this view on a phone, which its Details
+  /// button asks for, and answers when the page is gone; null leaves the
+  /// button off.
+  final Future<void> Function(AgentPanelAsk ask)? onOpenPanel;
 
   /// What the sidebar asks this window to show, then and later.
   final ValueListenable<AgentFocus?>? focus;
@@ -336,7 +341,13 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   final Map<String, AgentGit> _gits = {};
   final Map<String, List<String>> _recentFiles = {};
   final Map<String, bool> _wasWorking = {};
-  final _shut = <String>{};
+
+  /// The panel's pages up over this view: while one is, the view is a
+  /// phone's, however wide the window has become.
+  int _pages = 0;
+
+  /// The turns ended, by `ws/tab`, for the page over that agent.
+  final _turns = <String, ValueNotifier<int>>{};
 
   /// The paths on their way to a tab: a second tap meanwhile opens no second.
   final _opening = <String>{};
@@ -387,7 +398,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   bool _visible = true;
 
   /// The window's right panel, a page over the view in a narrow window; null
-  /// on a phone, which has the lists in Details.
+  /// on a phone, whose page is asked for with [AgentWorkspaceView.onOpenPanel].
   AgentPanes? _panes;
 
   @override
@@ -404,11 +415,34 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   Listenable get paneChanges => _tick;
 
   @override
-  AgentPane? agentPane(String wsId, String tabId) => _paneOf(wsId, tabId);
+  AgentPane? agentPane(String wsId, String tabId) =>
+      mounted ? _paneOf(wsId, tabId) : null;
 
-  /// The lists of one agent, for the right panel, or for the sheet [over] the
-  /// conversation, which closes where what a row opens lies under it.
-  AgentPane? _paneOf(String wsId, String tabId, [BuildContext? over]) {
+  @override
+  bool hasAgent(String wsId, String tabId) =>
+      mounted &&
+      _ws.workspaces
+              .where((w) => w.id == wsId)
+              .firstOrNull
+              ?.projectOfTab(tabId) !=
+          null;
+
+  /// Takes away what lies over a phone's agent screen: the panel's page.
+  void _toConversation() {
+    final own = ModalRoute.of(context);
+    Navigator.of(context).popUntil((r) => r == own);
+  }
+
+  /// The page and, where it is one over the shell, the agent screen.
+  void _leaveScreen() {
+    _toConversation();
+    final own = ModalRoute.of(context);
+    if (own != null && !own.isFirst) Navigator.of(context).removeRoute(own);
+  }
+
+  /// The lists of one agent, for the right panel or a phone's page over the
+  /// view.
+  AgentPane? _paneOf(String wsId, String tabId) {
     final project = _ws.workspaces
         .where((w) => w.id == wsId)
         .firstOrNull
@@ -419,17 +453,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     final agent = _agentName(wsId, tabId);
     final history = chat?.fileHistory ?? const [];
     final browses = _browser != null;
-    void close() {
-      if (over != null &&
-          over.mounted &&
-          (ModalRoute.of(over)?.isCurrent ?? false)) {
-        Navigator.of(over).pop();
-      }
-    }
-
-    // A tab opens under [over]; a phone's pages open on top of it.
-    void under() {
-      if (_inCard) close();
+    // The agent gone to is under a phone's page.
+    void leavePage() {
+      if (!_inCard) _toConversation();
     }
 
     return AgentPane(
@@ -451,14 +477,13 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           _openSubScreen(chat, agent, sub.id);
           return;
         }
-        if (_inCard) close();
         _openSub(wsId, tabId, sub.id);
       },
       onStop: (sub) {
         if (chat != null) unawaited(_stopSubAgent(chat, agent, sub));
       },
       onOpenAgent: (other) {
-        close();
+        leavePage();
         _openAgent(other);
       },
       onOpenPeer: (peer) {
@@ -467,22 +492,52 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           _openPeerScreen(chat, wsId, tabId, peer);
           return;
         }
-        close();
         _showPeer(wsId, tabId, peer);
       },
-      onBringPeer: (peer) =>
-          unawaited(_bringPeer(wsId, tabId, peer, opened: close)),
-      onDiff: (file) {
-        under();
-        _openEdits(key, agent, project, file.path);
-      },
-      onOpen: (path) => unawaited(_openFrom(wsId, tabId, path, before: under)),
+      onBringPeer: (peer) => unawaited(_bringPeer(wsId, tabId, peer)),
+      onDiff: (file) => _openEdits(key, agent, project, file.path),
+      onOpen: (path) => unawaited(_openFrom(wsId, tabId, path)),
       onOpenInGit: widget.onOpenGit == null
           ? null
-          : (file) {
-              close();
-              widget.onOpenGit!(wsId, project.id, file);
-            },
+          : (file) => widget.onOpenGit!(wsId, project.id, file),
+      tail: _inCard ? null : _background(wsId, tabId),
+    );
+  }
+
+  /// What a window has in its dock, at the end of a phone's Agent tab.
+  Widget? _background(String wsId, String tabId) {
+    final ws = _ws.workspaces.where((w) => w.id == wsId).firstOrNull;
+    final project = ws?.projectOfTab(tabId);
+    final tab = project?.tabs.where((t) => t.id == tabId).firstOrNull;
+    if (ws == null || project == null || tab == null) return null;
+    final sel = (project: project, tab: tab);
+    final processes = _processes(ws, sel);
+    final schedules = _schedules(ws, sel);
+    return AgentBackground(
+      processes: processes,
+      schedules: schedules == null
+          ? null
+          : DockSchedules(
+              jobs: schedules.jobs,
+              history: schedules.history,
+              cancelling: schedules.cancelling,
+              onCancel: schedules.onCancel,
+              onRun: (run) {
+                _toConversation();
+                schedules.onRun(run);
+              },
+            ),
+      onProcess: (process) => unawaited(
+        Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => ProcessScreen(
+              id: process.id,
+              listenable: _tick,
+              processes: () => _processes(ws, sel),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -626,15 +681,15 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   }
 
   /// Whether the view is a tab of a window: everywhere but on a phone, whose
-  /// agent screen keeps its pages.
-  bool get _inCard => !_phone(context);
+  /// agent screen keeps its pages, and under such a page.
+  bool get _inCard => _pages == 0 && !_phone(context);
 
   bool _wide(BuildContext context) =>
       MediaQuery.sizeOf(context).width >= AgentLayoutSetting.narrowBelow;
 
   /// The file in Jeansh's editor, a tab of the window's strip.
   /// On a phone it is the editor's own page.
-  void _openFull(String path, int? line) {
+  void _openFull(String path, int? line, {String? highlight}) {
     if (widget.onOpenFile case final open? when _inCard) {
       return open(path, line);
     }
@@ -642,8 +697,13 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     unawaited(
       Navigator.of(context).push<void>(
         MaterialPageRoute(
-          builder: (ctx) =>
-              _editorFor(ctx, path, line, () => Navigator.of(ctx).pop()),
+          builder: (ctx) => _editorFor(
+            ctx,
+            path,
+            line,
+            () => Navigator.of(ctx).pop(),
+            highlight: highlight,
+          ),
         ),
       ),
     );
@@ -666,13 +726,15 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     BuildContext context,
     String path,
     int? line,
-    VoidCallback close,
-  ) =>
+    VoidCallback close, {
+    String? highlight,
+  }) =>
       widget.editor?.call(context, path, line, close) ??
       FileEditorPage(
         browser: _browser!,
         path: path,
         line: line,
+        highlight: highlight,
         onClose: close,
         draftKey: '${widget.session.host.id}:$path',
         host: widget.session.host.displayName,
@@ -803,54 +865,6 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     unawaited(_openFrom(ws.id, sel.tab.id, path, line: line));
   }
 
-  /// The picked agent's lists, on a phone's Details: what the right panel has
-  /// of it.
-  Widget _lists(BuildContext over) {
-    final ws = _ws.selected;
-    final sel = _ws.selectedTab;
-    if (ws == null || sel == null || _browser == null) {
-      return const SizedBox.shrink();
-    }
-    final pane = _paneOf(ws.id, sel.tab.id, over);
-    if (pane == null) return const SizedBox.shrink();
-    final git = _gitFor(sel.project);
-    final shut = _panes?.shut ?? _shut;
-    final touch = !isDesktop;
-    void close() {
-      if (over.mounted && (ModalRoute.of(over)?.isCurrent ?? false)) {
-        Navigator.of(over).pop();
-      }
-    }
-
-    return Column(
-      key: ValueKey('agent-lists-${ws.id}/${sel.tab.id}'),
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const SizedBox(height: 8),
-        if (pane.used) AgentUsedSection(pane: pane, shut: shut, touch: touch),
-        AgentTabBody(pane: pane, shut: shut, touch: touch, embedded: true),
-        if (git.isRepo)
-          AgentGitChanges(
-            git: git,
-            root: sel.project.path,
-            changed: pane.changed,
-            shut: shut,
-            touch: touch,
-            // A screen over Details, and back to it.
-            onDiff: (file) => _openPhoneDiff(git, file),
-            onOpen: pane.onOpen,
-            onOpenInGit: widget.onOpenGit == null
-                ? null
-                : () {
-                    close();
-                    widget.onOpenGit!(ws.id, sel.project.id, null);
-                  },
-          ),
-      ],
-    );
-  }
-
   /// The sidebar's agents, by name.
   List<({AgentRef ref, String name})> _namedAgents() => [
     for (final w in _ws.workspaces)
@@ -905,9 +919,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       own: (ws: wsId, tab: tabId),
     ).isEmpty;
     final brings =
-        outside &&
-        _projectOf(wsId, tabId) != null &&
-        peer.name != peersUnnamed;
+        outside && _projectOf(wsId, tabId) != null && peer.name != peersUnnamed;
     return PeerView(
       key: ValueKey('peer-view-$wsId/$tabId/${peer.uuid}/${peer.name}'),
       chat: chat,
@@ -944,12 +956,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   final _bringing = <String>{};
 
   /// Brings the session [peer] into Wren as an agent beside [tabId] and opens
-  /// it (#1147). [opened] shuts what lies over the conversation.
+  /// it (#1147).
   Future<void> _bringPeer(
     String wsId,
     String tabId,
     AgentPeer peer, {
-    VoidCallback? opened,
     ValueChanged<bool>? onWorking,
   }) async {
     if (_projectOf(wsId, tabId) == null || !_bringing.add(peer.name)) return;
@@ -966,12 +977,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       if (agent == null || !mounted) return;
       _peerOpen.remove('$wsId/$tabId');
       if (!_inCard) {
-        // Down to the agent's screen, past Details and the messages.
-        final own = ModalRoute.of(context);
-        Navigator.of(context).popUntil((r) => r == own);
+        // Down to the agent's screen, past the panel's page and the messages.
+        _toConversation();
         _phoneTerminal = false;
-      } else {
-        opened?.call();
       }
       _openAgent(agent);
       setState(() {});
@@ -1019,14 +1027,14 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
               tabId,
               peer,
               onBack: () => Navigator.of(screen).pop(),
-              // Down to the agent's screen, past the Details it came from.
+              // Down to the agent's screen, past the page it came from.
               onAgent: () {
                 final own = ModalRoute.of(context);
                 Navigator.of(screen).popUntil((r) => r == own);
                 setState(() => _phoneTerminal = false);
               },
               onShow: (uuid) async {
-                // Down to the agent's screen, past the Details it came from.
+                // Down to the agent's screen, past the page it came from.
                 final own = ModalRoute.of(context);
                 if (!await _canShow(chat, uuid)) return;
                 if (screen.mounted) {
@@ -1135,6 +1143,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           .firstOrNull
           ?.projectOfTab(tabId);
       if (project != null) unawaited(_gitFor(project).refresh());
+      _turns[key]?.value++;
     }
   }
 
@@ -1194,7 +1203,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         return true;
       }
       if (panel) {
-        if (_ws.selectedTab != null) _openDetails();
+        _openPanelPage();
         return true;
       }
     }
@@ -1295,6 +1304,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       g.dispose();
     }
     _tick.dispose();
+    for (final turns in _turns.values) {
+      turns.dispose();
+    }
     _poll?.cancel();
     agentDefaults.idle.removeListener(_pushIdleDefault);
     widget.focus?.removeListener(_focusAsked);
@@ -2966,7 +2978,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   bool _phoneTerminal = false;
 
   /// The agent's name and status over its conversation, with the shell's tab
-  /// bar under it. The right panel and the dock are behind Details.
+  /// bar under it. The right panel and the dock are behind Details, a page.
   Widget _phoneScreen(TermulPalette p) {
     final ws = _ws.selected;
     final sel = _ws.selectedTab;
@@ -3097,7 +3109,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             label: 'Details',
             variant: TuiButtonVariant.secondary,
             logName: 'Agent details',
-            onPressed: open ? _openDetails : null,
+            onPressed: open && widget.onOpenPanel != null
+                ? _openPanelPage
+                : null,
           ),
           TuiMenuButton<String>(
             key: const ValueKey('agent-header-more'),
@@ -3194,55 +3208,33 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     );
   }
 
-  void _openDetails() {
-    final sel = _ws.selectedTab;
-    if (sel != null) unawaited(_gitFor(sel.project).refresh());
-    unawaited(
-      showTuiSheet<void>(
-        context,
-        builder: (sheet) => Flexible(
-          child: ValueListenableBuilder(
-            valueListenable: _tick,
-            builder: (_, _, _) => _details(sheet),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _details(BuildContext sheet) {
+  /// The panel's page over the conversation: Files, Git and Agent.
+  void _openPanelPage() {
+    final open = widget.onOpenPanel;
     final ws = _ws.selected;
     final sel = _ws.selectedTab;
-    if (ws == null || sel == null) return const SizedBox.shrink();
-    void close() => Navigator.of(sheet).pop();
-    final schedules = _schedules(ws, sel);
-    return AgentDetails(
-      working: _lists(sheet),
-      processes: _processes(ws, sel),
-      schedules: schedules == null
-          ? null
-          : DockSchedules(
-              jobs: schedules.jobs,
-              history: schedules.history,
-              cancelling: schedules.cancelling,
-              onCancel: schedules.onCancel,
-              onRun: (run) {
-                close();
-                schedules.onRun(run);
-              },
-            ),
-      onProcess: (process) => unawaited(
-        Navigator.of(context).push<void>(
-          MaterialPageRoute(
-            builder: (_) => ProcessScreen(
-              id: process.id,
-              listenable: _tick,
-              processes: () => _processes(ws, sel),
-            ),
-          ),
-        ),
+    if (open == null || ws == null || sel == null) return;
+    // What git says is read for the marks on the changed files.
+    unawaited(_gitFor(sel.project).refresh());
+    _pages++;
+    final gone = open((
+      context: context,
+      hostId: widget.session.host.id,
+      workspaceId: ws.id,
+      tabId: sel.tab.id,
+      title: () => _agentName(ws.id, sel.tab.id),
+      source: this,
+      session: widget.session,
+      turns: _turns.putIfAbsent(
+        '${ws.id}/${sel.tab.id}',
+        () => ValueNotifier(0),
       ),
-    );
+      openFile: (path, {line, highlight}) =>
+          _openFull(path, line, highlight: highlight),
+      openDiff: _openDiffTab,
+      leave: _leaveScreen,
+    ));
+    unawaited(gone.whenComplete(() => _pages--));
   }
 
   void _openSubScreen(AgentChat chat, String agent, String id) => unawaited(
@@ -3257,19 +3249,6 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       ),
     ),
   );
-
-  /// A change's diff as the phone's Git mode shows one.
-  void _openPhoneDiff(AgentGit? git, GitFile file) {
-    if (git == null) return;
-    _openDiffTab(
-      GitDiff(
-        key: 'agent:${git.folder}:${file.path}',
-        title: file.path.split('/').last,
-        subtitle: file.path,
-        read: () => git.diff(file.path),
-      ),
-    );
-  }
 
   // ---- drawing --------------------------------------------------------------
 

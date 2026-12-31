@@ -58,7 +58,7 @@ class SchedulesView extends StatefulWidget {
 
   final DockSchedules schedules;
 
-  /// Inside a scroll of someone else's, as in a phone's Details.
+  /// Inside a scroll of someone else's, as at the end of a phone's Agent tab.
   final bool embedded;
 
   @override

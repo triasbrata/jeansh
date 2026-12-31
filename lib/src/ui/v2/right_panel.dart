@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../session/session_manager.dart';
@@ -336,6 +338,49 @@ class RightPanelPage extends StatelessWidget {
   );
 }
 
+/// ⌘⇧B on a Mac, Ctrl+Shift+B elsewhere: the key that shuts the panel's page.
+ShortcutActivator rightPanelKey() => SingleActivator(
+  LogicalKeyboardKey.keyB,
+  meta: defaultTargetPlatform == TargetPlatform.macOS,
+  control: defaultTargetPlatform != TargetPlatform.macOS,
+  shift: true,
+  includeRepeats: false,
+);
+
+/// The [RightPanelPage] as a route of its own, over a phone's agent screen:
+/// Back, Esc and the panel's key return to what is under it, which keeps its
+/// place. Built again as [changes] says.
+ModalRoute<void> rightPanelRoute({
+  required Listenable changes,
+  required String Function() title,
+  required bool Function() needsYou,
+  required WidgetBuilder panel,
+}) => MaterialPageRoute<void>(
+  builder: (page) {
+    void back() => unawaited(Navigator.of(page).maybePop());
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): back,
+        rightPanelKey(): back,
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          body: ListenableBuilder(
+            listenable: changes,
+            builder: (context, _) => RightPanelPage(
+              title: title(),
+              needsYou: needsYou(),
+              onBack: back,
+              panel: panel(context),
+            ),
+          ),
+        ),
+      ),
+    );
+  },
+);
+
 /// What the panel holds: its tabs, and under them Files, Git and, with an agent
 /// on screen, [agent]. Files and Git are built from when each first shows, so
 /// that it reads nothing unasked; neither loses its place to the other.
@@ -376,6 +421,7 @@ class _RightPanelState extends State<RightPanel> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         TuiPanelTabs(
+          fit: true,
           tabs: [
             (
               label: 'Files',

@@ -20,6 +20,7 @@ import '../session/session_manager.dart';
 import 'agent/ade_db_card.dart' show OpenInDatabase;
 import 'agent/agent_launcher.dart' show LauncherChoice;
 import 'agent/agent_shell.dart';
+import 'v2/agent_tab.dart' show AgentPanelAsk;
 import 'v2/phone_tabs.dart';
 import 'connect_sheet.dart';
 import 'db_safety_dialogs.dart';
@@ -58,6 +59,7 @@ class AgentWindowPage extends StatefulWidget {
     this.onOpenGit,
     this.onOpenDatabase,
     this.phoneBar,
+    this.onOpenPanel,
     this.focus,
     this.active = true,
     this.onShowAgent,
@@ -100,6 +102,9 @@ class AgentWindowPage extends StatefulWidget {
 
   /// The shell's tab bar under the screen on a phone, [pill] on it.
   final Widget? Function(PhoneTab pill)? phoneBar;
+
+  /// See [AgentWorkspaceView.onOpenPanel].
+  final Future<void> Function(AgentPanelAsk ask)? onOpenPanel;
 
   /// What the sidebar asks this window to show.
   final ValueListenable<AgentFocus?>? focus;
@@ -272,6 +277,7 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
             onLaunch: widget.onLaunch,
             onOpenGit: widget.onOpenGit,
             phoneBar: widget.phoneBar,
+            onOpenPanel: widget.onOpenPanel,
             focus: widget.focus,
             active: widget.active,
             onShowAgent: widget.onShowAgent,

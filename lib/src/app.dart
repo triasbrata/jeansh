@@ -1533,7 +1533,10 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     String projectId,
     String? file,
   ) async {
-    final target = await _tabsWindowOf(from);
+    // Asked from the panel's page over a phone's agent: its Git tab shows it.
+    final target = _sidebarOf(from).shell.agentPanelUp
+        ? from
+        : await _tabsWindowOf(from);
     if (target == null) return;
     final shown = await _sidebarOf(target).shell
         .openGit(host.id, workspaceId, projectId, file);
@@ -1598,6 +1601,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
         : (diff) => unawaited(_openSidebarDiff(from, host, diff)),
     onClose: onClose,
     phoneBar: phoneBar,
+    onOpenPanel: (ask) => _sidebarOf(from).shell.openAgentPanel(ask),
   );
 
   /// The page all of [host]'s agent tabs in [window] share.
