@@ -15,6 +15,7 @@ import '../../data/secret_store.dart';
 import '../../db/db_session.dart';
 import '../../files/file_browser.dart' show RemotePath;
 import '../../files/transfers.dart';
+import '../../git/git_diff.dart';
 import '../../models/host_profile.dart';
 import '../../platform.dart';
 import '../../session/session_manager.dart';
@@ -81,6 +82,13 @@ class V2ShellController {
     String? file,
   ) async =>
       await _state?._openGit(hostId, workspaceId, projectId, file) ?? false;
+
+  /// The panel as a page over a phone's agent screen (#1284).
+  Future<void> openAgentPanel(AgentPanelAsk ask) async =>
+      _state?._openAgentPanel(ask);
+
+  /// Whether that page is up, and "Open in Git" is its Git tab's.
+  bool get agentPanelUp => _state?._agentPanel != null;
 
   /// The mode screen in the tabs' place, as ‹ on a phone's tab bar.
   void showModes() => _state?._showModes();
@@ -260,6 +268,9 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
 
   final _right = RightPanelController();
   final _agents = AgentPanes();
+
+  /// The phone's agent screen the panel's page is over, while it is.
+  AgentPanelAsk? _agentPanel;
   bool _collapsed = false;
   bool _beside = false;
 
@@ -349,8 +360,8 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
             sessions: widget.sessions,
             noHosts: _noHosts,
             onAddHost: _addHost,
-            onOpenFile: widget.onOpenFile,
-            actions: widget.fileActions,
+            onOpenFile: _openFile,
+            actions: _fileActions(),
             panel: () => _panelOf(SidebarMode.files),
             above: _usedByAgent,
           ),
@@ -359,8 +370,8 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
             sessions: widget.sessions,
             noHosts: _noHosts,
             onAddHost: _addHost,
-            onOpenDiff: widget.onOpenDiff,
-            onOpenTerminal: widget.onOpenGitTerminal,
+            onOpenDiff: _openDiff,
+            onOpenTerminal: _gitTerminal(),
             panel: () => _panelOf(SidebarMode.git),
             editedByAgent: (hostId) => {
               for (final file in _shownAgent(hostId)?.changed ?? const [])
@@ -466,6 +477,14 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   /// Tells Files and Git which tab they are beside, or over; a phone's screens
   /// follow none.
   void _tellPanel() {
+    if (_agentPanel case final ask?) {
+      return widget.home.onTab((
+        host: ask.hostId,
+        agent: (workspace: ask.workspaceId, tab: ask.tabId),
+        folder: null,
+        tmux: null,
+      ));
+    }
     final tab = _beside || _right.paged
         ? shellTabs(widget.sessions).where((tab) => tab.active).firstOrNull
         : null;
@@ -916,7 +935,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     String? file,
   ) async {
     // Read before the pick, which may take the page away.
-    final paged = _right.paged;
+    final paged = _right.paged || _agentPanel != null;
     final home = widget.home;
     await home.pickHost(context, hostId);
     if (!mounted || home.host?.id != hostId) return false;
@@ -992,7 +1011,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
   }
 
   VoidCallback? _panelOf(SidebarMode mode) =>
-      _from?.mode == mode ? _openPanel : null;
+      _agentPanel == null && _from?.mode == mode ? _openPanel : null;
 
   bool _pick() {
     if (_picking) return true;
@@ -1557,7 +1576,8 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
                   ),
                 ),
               ),
-              if (!shown)
+              // Not while a phone's page over an agent has its body.
+              if (!shown && _agentPanel == null)
                 ColoredBox(
                   color: TermulThemeData.of(context).palette.sidebar,
                   child: _clearOfTransfers(
@@ -1739,12 +1759,27 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
     );
   }
 
-  /// The lists of the agent on screen, where its tab is one of [hostId]'s;
-  /// null for a shell tab, and where there is no right panel.
-  AgentPane? _shownAgent(String hostId) {
+  /// The agent the panel is of: the one a phone's page is over, else the one
+  /// whose tab is on screen.
+  ({String host, String workspace, String tab})? get _panelAgent {
+    if (_agentPanel case final ask?) {
+      return (host: ask.hostId, workspace: ask.workspaceId, tab: ask.tabId);
+    }
     final tab = widget.sessions.activeAgent;
-    if (tab == null || tab.hostId != hostId) return null;
-    return _agents.pane(hostId, tab.workspaceId, tab.agentTabId);
+    if (tab == null) return null;
+    return (host: tab.hostId, workspace: tab.workspaceId, tab: tab.agentTabId);
+  }
+
+  AgentPane? _paneOf(({String host, String workspace, String tab}) on) =>
+      _agentPanel?.hostId == on.host
+      ? _agentPanel!.source.agentPane(on.workspace, on.tab)
+      : _agents.pane(on.host, on.workspace, on.tab);
+
+  /// The lists of that agent, where it is one of [hostId]'s; null for a shell
+  /// tab, and where there is no right panel.
+  AgentPane? _shownAgent(String hostId) {
+    final on = _panelAgent;
+    return on == null || on.host != hostId ? null : _paneOf(on);
   }
 
   /// Above the Files tab's tree, only with something in it.
@@ -1778,15 +1813,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
           full: true,
           onDismiss: _right.close,
           // The view under the page does not hear its panel's key.
-          dismissKeys: [
-            SingleActivator(
-              LogicalKeyboardKey.keyB,
-              meta: defaultTargetPlatform == TargetPlatform.macOS,
-              control: defaultTargetPlatform != TargetPlatform.macOS,
-              shift: true,
-              includeRepeats: false,
-            ),
-          ],
+          dismissKeys: [rightPanelKey()],
           onResize: _right.resize,
           onResizeEnd: () {},
           panel: narrow && _right.shown
@@ -1833,15 +1860,99 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         false;
   }
 
+  /// A phone has no room for the panel beside its agent screen: the same tabs
+  /// are a page over it, and Files and Git are of that agent's project.
+  Future<void> _openAgentPanel(AgentPanelAsk ask) async {
+    widget.home.follow(ask.hostId, ask.workspaceId);
+    setState(() => _agentPanel = ask);
+    _tellPanel();
+    // As for a narrow window's page: nobody asked for this connection, so it
+    // puts no question for a password.
+    if (!widget.home.connected) {
+      unawaited(widget.home.ensureConnected(context, ask: false));
+    }
+    await pushRightPanelPage(
+      Navigator.of(ask.context),
+      changes: Listenable.merge([
+        widget.sessions,
+        _right,
+        ask.source.paneChanges,
+      ]),
+      title: ask.title,
+      needsYou: () =>
+          ask.source.agentPane(ask.workspaceId, ask.tabId)?.needsYou ?? false,
+      panel: (_) =>
+          ShellScope(beside: false, fixedPlace: true, child: _panelContent()),
+    );
+    if (!mounted || !identical(_agentPanel, ask)) return;
+    setState(() => _agentPanel = null);
+    _tellPanel();
+  }
+
+  /// What opens in a tab is under a phone's agent screen: that is left first.
+  void _leaveAgent() => _agentPanel?.leave();
+
+  /// A file or a diff of the agent's host is a screen over its page, which
+  /// going back returns to.
+  void _openFile(
+    HostProfile host,
+    String path, {
+    int? line,
+    String? highlight,
+  }) {
+    if (_agentPanel case final ask? when ask.hostId == host.id) {
+      return ask.openFile(path, line: line, highlight: highlight);
+    }
+    _leaveAgent();
+    widget.onOpenFile(host, path, line: line, highlight: highlight);
+  }
+
+  void _openDiff(HostProfile host, GitDiff diff) {
+    if (_agentPanel case final ask? when ask.hostId == host.id) {
+      return ask.openDiff(diff);
+    }
+    _leaveAgent();
+    widget.onOpenDiff(host, diff);
+  }
+
+  SidebarFileActions? _fileActions() {
+    final actions = widget.fileActions;
+    if (actions == null) return null;
+    return (
+      openTerminal: (host, folder) {
+        _leaveAgent();
+        actions.openTerminal(host, folder);
+      },
+      typePath: (host, path) {
+        _leaveAgent();
+        actions.typePath(host, path);
+      },
+      openHtml: (host, path) {
+        _leaveAgent();
+        actions.openHtml(host, path);
+      },
+      removed: actions.removed,
+      renamed: actions.renamed,
+      saveRoot: actions.saveRoot,
+    );
+  }
+
+  OpenGitTerminal? _gitTerminal() {
+    final open = widget.onOpenGitTerminal;
+    if (open == null) return null;
+    return (host, folder, tab) {
+      _leaveAgent();
+      return open(host, folder, tab);
+    };
+  }
+
   /// The panel's tabs and what they hold: [FilesModeBody] and [GitModeBody],
   /// the sidebar's own, on its host, workspace and project, and the agent's.
   Widget _panelContent() => ListenableBuilder(
     listenable: Listenable.merge([widget.sessions, _agents]),
     builder: (context, _) {
-      final tab = widget.sessions.activeAgent;
-      final agent = tab == null
-          ? null
-          : _agents.pane(tab.hostId, tab.workspaceId, tab.agentTabId);
+      final on = _panelAgent;
+      final agent = on == null ? null : _paneOf(on);
       return RightPanel(
         tab: _right.tabFor(agent: agent != null),
         onTab: _right.select,
@@ -1850,7 +1961,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         agent: agent == null
             ? null
             : AgentTabBody(
-                key: ValueKey('${tab!.hostId}/${tab.agentTabId}'),
+                key: ValueKey('${on!.host}/${on.tab}'),
                 pane: agent,
                 shut: _agents.shut,
                 touch: _tablet,

@@ -58,6 +58,7 @@ import 'package:sshbox/src/ui/v2/agent_tab.dart';
 import 'package:sshbox/src/ui/v2/right_panel.dart';
 import 'package:sshbox/src/ui/v2/files_body.dart';
 import 'package:sshbox/src/ui/v2/files_mode.dart';
+import 'package:sshbox/src/ui/v2/git_mode.dart';
 import 'package:sshbox/src/ui/v2/home_mode.dart';
 import 'package:sshbox/src/ui/v2/home_store.dart';
 import 'package:sshbox/src/ui/v2/machine_picker.dart';
@@ -366,6 +367,44 @@ Map<String, dynamic> _shop() => {
   'updated': 'u0',
   'by': 'x',
 };
+
+/// What the agent attached last says: it read a file and has a sub-agent.
+Future<void> _readAndDelegate(WidgetTester tester, _AgentShell shell) async {
+  var seq = 0;
+  void ev(Map<String, dynamic> e) => shell.attached.single.add(
+    utf8.encode('${jsonEncode({'seq': seq++, 'ev': e})}\n'),
+  );
+  ev({'relay': 'attached'});
+  ev({'relay': 'live'});
+  ev({
+    'type': 'assistant',
+    'message': {
+      'content': [
+        {
+          'type': 'tool_use',
+          'id': 'r1',
+          'name': 'Read',
+          'input': {'file_path': '/home/me/notes.txt'},
+        },
+        {
+          'type': 'tool_use',
+          'id': 'a1',
+          'name': 'Agent',
+          'input': {'subagent_type': 'Explore', 'prompt': 'look'},
+        },
+      ],
+    },
+  });
+  ev({
+    'type': 'user',
+    'message': {
+      'content': [
+        {'type': 'tool_result', 'tool_use_id': 'r1', 'content': 'ok'},
+      ],
+    },
+  });
+  await _settle(tester);
+}
 
 /// The app with [theirs] in Agent mode, its workspace as last read, so the
 /// sidebar lists the agents without connecting.
@@ -3066,6 +3105,201 @@ void main() {
     );
   });
 
+  group('the panel’s page over a phone’s agent (#1284)', () {
+    final page = find.byKey(RightPanelPage.pageKey);
+    Finder onPage(Finder f) => find.descendant(of: page, matching: f);
+    Finder pageTab(String label) => onPage(
+      find.byWidgetPredicate((w) => w is TuiButton && w.label == label),
+    );
+    bool picked(WidgetTester tester, String label) =>
+        tester.widget<TuiButton>(pageTab(label)).selected ?? false;
+    final back = onPage(
+      find.byWidgetPredicate((w) => w is TermulTextAction && w.label == 'Back'),
+    );
+    Future<void> tap(WidgetTester tester, Finder finder) async {
+      await tester.tap(finder);
+      await _settle(tester);
+    }
+
+    final button = find.byKey(const ValueKey('agent-details-button'));
+
+    /// The agent `one` on a phone's screen, as from the sidebar's row.
+    Future<_AgentFilesShell> phone(WidgetTester tester) async {
+      final shell = _AgentFilesShell();
+      await _startAgents(tester, as: shell);
+      tester.view.physicalSize = const Size(400, 800);
+      await _settle(tester);
+      tester
+          .widget<V2Shell>(find.byType(V2Shell, skipOffstage: false))
+          .onOpenAgent(
+            theirs,
+            AgentFocus(workspace: 'shop', project: 'api', tab: 'one'),
+          );
+      await _settle(tester);
+      await _readAndDelegate(tester, shell);
+      await tester.pump(const Duration(seconds: 6));
+      return shell;
+    }
+
+    testWidgets('the header’s button opens it with the Files, Git and Agent '
+        'tabs of the agent', (tester) async {
+      await phone(tester);
+      expect(page, findsNothing);
+      await tap(tester, button);
+      expect(onPage(find.widgetWithText(TuiAppBar, 'one')), findsOneWidget);
+      for (final tab in ['Files', 'Git', 'Agent']) {
+        expect(pageTab(tab), findsOneWidget, reason: tab);
+      }
+
+      await tap(tester, pageTab('Files'));
+      expect(onPage(find.text('Used by this agent (1)')), findsOneWidget);
+      expect(onPage(find.byType(FilesMode)), findsOneWidget);
+      expect(onPage(find.textContaining('Sub-agents')), findsNothing);
+      // The agent's project, and no way from here to another.
+      expect(
+        onPage(
+          find.byWidgetPredicate(
+            (w) => w is SidebarRow && w.logName == 'Workspace switcher',
+          ),
+        ),
+        findsNothing,
+      );
+
+      await tap(tester, pageTab('Git'));
+      expect(onPage(find.byType(GitMode)), findsOneWidget);
+      expect(onPage(find.textContaining('Sub-agents')), findsNothing);
+
+      await tap(tester, pageTab('Agent'));
+      expect(onPage(find.text('Sub-agents (1)')), findsOneWidget);
+      expect(onPage(find.textContaining('Changed files')), findsOneWidget);
+    });
+
+    testWidgets('Back and Esc go back to the conversation, which was kept, and '
+        'the tab last shown is shown again', (tester) async {
+      await phone(tester);
+      final view = tester.state(find.byType(AgentWorkspaceView));
+      await tap(tester, button);
+      await tap(tester, pageTab('Git'));
+      await tap(tester, back);
+      expect(page, findsNothing);
+      expect(tester.state(find.byType(AgentWorkspaceView)), same(view));
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString(RightPanelController.tabKey), 'git');
+
+      await tap(tester, button);
+      expect(picked(tester, 'Git'), isTrue);
+      await _escape(tester);
+      expect(page, findsNothing);
+      expect(find.byType(AgentWindowPage), findsOneWidget);
+
+      await tap(tester, button);
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(page, findsNothing);
+      expect(tester.state(find.byType(AgentWorkspaceView)), same(view));
+    });
+
+    testWidgets('a file of the Files tab and a diff of the Git tab are screens '
+        'over it', (tester) async {
+      await phone(tester);
+      await tap(tester, button);
+      await tap(tester, pageTab('Files'));
+      tester
+          .widget<FilesMode>(onPage(find.byType(FilesMode)))
+          .onOpenFile('/home/me/notes.txt');
+      await _settle(tester);
+      expect(find.byType(FileEditorPage), findsOneWidget);
+      expect(_sessions(tester).activeKind, isNot(TabKind.file));
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(picked(tester, 'Files'), isTrue);
+
+      await tap(tester, pageTab('Git'));
+      tester
+          .widget<GitMode>(onPage(find.byType(GitMode)))
+          .onOpenDiff(
+            GitDiff(
+              key: 'd',
+              title: 'a.go',
+              subtitle: 'src/a.go',
+              read: () async => '',
+            ),
+          );
+      await _settle(tester);
+      expect(find.byType(GitDiffPage), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(find.byType(GitDiffPage), findsNothing);
+      expect(picked(tester, 'Git'), isTrue);
+    });
+
+    testWidgets('a sub-agent and a session it talks to come back to it', (
+      tester,
+    ) async {
+      final shell = await phone(tester);
+      shell.host.peerMessages!['reviewer'] = {
+        'messages': [
+          {'direction': 'out', 'text': 'please review', 'at': 0},
+        ],
+      };
+      shell.attached.single.add(
+        utf8.encode(
+          '${jsonEncode({
+            'seq': 99,
+            'ev': {
+              'relay': 'peers',
+              'peers': [
+                {'name': 'reviewer', 'direction': 'out', 'count': 1},
+              ],
+            },
+          })}\n',
+        ),
+      );
+      await _settle(tester);
+      await tap(tester, button);
+      await tap(tester, pageTab('Agent'));
+
+      await tap(tester, onPage(find.byKey(const ValueKey('sub-a1'))));
+      expect(find.byType(SubAgentScreen), findsOneWidget);
+      await tap(tester, find.byTooltip('Back'));
+      expect(picked(tester, 'Agent'), isTrue);
+
+      await tap(tester, onPage(find.byKey(const ValueKey('peer-reviewer'))));
+      expect(find.byType(PeerView), findsOneWidget);
+      await tap(tester, find.byKey(const ValueKey('peer-back')));
+      expect(find.byType(PeerView), findsNothing);
+      expect(picked(tester, 'Agent'), isTrue);
+    });
+
+    testWidgets('Open in Git shows its Git tab, the agent’s screen staying', (
+      tester,
+    ) async {
+      await phone(tester);
+      await tap(tester, button);
+      await tap(tester, pageTab('Agent'));
+      _view(tester).onOpenGit!('shop', 'api', null);
+      await _settle(tester);
+      expect(picked(tester, 'Git'), isTrue);
+      await tap(tester, back);
+      expect(find.byType(AgentWorkspaceView).hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('a terminal asked for on it opens in a tab, the agent’s '
+        'screen left', (tester) async {
+      await phone(tester);
+      await tap(tester, button);
+      await tap(tester, pageTab('Files'));
+      tester
+          .widget<FilesMode>(onPage(find.byType(FilesMode)))
+          .onOpenTerminal!('/srv/api');
+      await _settle(tester);
+      await tester.pump(const Duration(seconds: 6));
+      expect(page, findsNothing);
+      expect(find.byType(AgentWindowPage), findsNothing);
+      expect(_sessions(tester).sessions, hasLength(1));
+    });
+  });
+
   group('the panel as a page in a narrow window (#1263)', () {
     final linux = TargetPlatformVariant.only(TargetPlatform.linux);
     final page = find.byKey(RightPanelPage.pageKey);
@@ -3094,40 +3328,7 @@ void main() {
       final shell = _AgentFilesShell();
       await _startAgents(tester, as: shell);
       await _openRow(tester, 'one');
-      var seq = 0;
-      void ev(Map<String, dynamic> e) => shell.attached.single.add(
-        utf8.encode('${jsonEncode({'seq': seq++, 'ev': e})}\n'),
-      );
-      ev({'relay': 'attached'});
-      ev({'relay': 'live'});
-      ev({
-        'type': 'assistant',
-        'message': {
-          'content': [
-            {
-              'type': 'tool_use',
-              'id': 'r1',
-              'name': 'Read',
-              'input': {'file_path': '/home/me/notes.txt'},
-            },
-            {
-              'type': 'tool_use',
-              'id': 'a1',
-              'name': 'Agent',
-              'input': {'subagent_type': 'Explore', 'prompt': 'look'},
-            },
-          ],
-        },
-      });
-      ev({
-        'type': 'user',
-        'message': {
-          'content': [
-            {'type': 'tool_result', 'tool_use_id': 'r1', 'content': 'ok'},
-          ],
-        },
-      });
-      await _settle(tester);
+      await _readAndDelegate(tester, shell);
       await resize(tester, 650);
       return shell;
     }

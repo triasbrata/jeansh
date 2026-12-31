@@ -30,6 +30,7 @@ class ShellScope extends InheritedWidget {
     this.lightsOverStrip = false,
     this.listsTabs = false,
     this.tabName,
+    this.fixedPlace = false,
     required super.child,
   });
 
@@ -115,6 +116,14 @@ class ShellScope extends InheritedWidget {
 
   static bool tabsInSidebar(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<ShellScope>()?.listsTabs ??
+      false;
+
+  /// The modes' bodies are on the page over a phone's agent, and are of its
+  /// project: they have no switcher of workspace and host.
+  final bool fixedPlace;
+
+  static bool fixedPlaceOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ShellScope>()?.fixedPlace ??
       false;
 
   /// False in a narrow window, which has no sidebar.

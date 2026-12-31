@@ -1,7 +1,8 @@
 /// What the right panel says of the agent on screen: the Agent tab's
 /// sub-agents, sessions and changed files (#1094, #1102), and the Files tab's
-/// files it used. A phone's Details lists the same. The agent views read them
-/// already; this only draws what they hold.
+/// files it used. A phone has the same, on the panel's page over its agent
+/// screen (#1284). The agent views read them already; this only draws what they
+/// hold.
 library;
 
 import 'dart:async';
@@ -13,6 +14,7 @@ import '../../agent/agent_git.dart';
 import '../../agent/agent_peers.dart';
 import '../../agent/agent_working.dart';
 import '../../agent/message_time.dart';
+import '../../git/git_diff.dart';
 import '../right_click.dart';
 import '../termul/components.dart';
 import '../termul/termul_palette.dart';
@@ -39,10 +41,15 @@ class AgentPane {
     required this.onOpen,
     this.onOpenInGit,
     this.needsYou = false,
+    this.tail,
   });
 
   /// The agent waits for an answer.
   final bool needsYou;
+
+  /// Under Changed files: on a phone, what runs in the background and what is
+  /// scheduled, which a window has in its dock.
+  final Widget? tail;
 
   final List<PanelSubAgent> subAgents;
 
@@ -109,6 +116,24 @@ abstract interface class AgentPaneSource {
   /// Null for an agent this view does not know.
   AgentPane? agentPane(String workspaceId, String tabId);
 }
+
+/// What a phone's agent screen asks its shell for: the panel as a page over
+/// [context], for the agent [tabId] of [workspaceId] on [hostId] (#1284).
+typedef AgentPanelAsk = ({
+  BuildContext context,
+  String hostId,
+  String workspaceId,
+  String tabId,
+  String Function() title,
+  AgentPaneSource source,
+
+  /// A file of that host and a diff, as screens over the page.
+  void Function(String path, {int? line, String? highlight}) openFile,
+  void Function(GitDiff diff) openDiff,
+
+  /// Leaves the page and the agent screen, for what opens in a tab.
+  VoidCallback leave,
+});
 
 /// The agent views of one window, a host each.
 class AgentPanes extends ChangeNotifier {
@@ -252,8 +277,8 @@ class _SectionState extends State<_Section> {
   }
 }
 
-/// The files the agent read and those opened from it lately, above the Files
-/// tab's tree and at the head of a phone's Details.
+/// The files the agent read and those opened from it lately, under the Files
+/// tab's tree.
 class AgentUsedSection extends StatelessWidget {
   const AgentUsedSection({
     super.key,
@@ -308,7 +333,6 @@ class AgentTabBody extends StatefulWidget {
     required this.pane,
     required this.shut,
     this.touch = false,
-    this.embedded = false,
   });
 
   final AgentPane pane;
@@ -316,9 +340,6 @@ class AgentTabBody extends StatefulWidget {
 
   /// Rows and buttons sized for a finger.
   final bool touch;
-
-  /// Part of a list that scrolls by itself, as a phone's Details.
-  final bool embedded;
 
   @override
   State<AgentTabBody> createState() => _AgentTabBodyState();
@@ -360,18 +381,13 @@ class _AgentTabBodyState extends State<AgentTabBody> {
         rows: [for (final file in pane.changed) _file(file)],
         touch: widget.touch,
       ),
+      ?pane.tail,
     ];
-    return widget.embedded
-        ? Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: sections,
-          )
-        : ListView(
-            key: const ValueKey('agent-tab'),
-            padding: const EdgeInsets.only(top: 8, bottom: 16),
-            children: sections,
-          );
+    return ListView(
+      key: const ValueKey('agent-tab'),
+      padding: const EdgeInsets.only(top: 8, bottom: 16),
+      children: sections,
+    );
   }
 
   Widget _peer(PanelPeer s, {required bool keyed}) {

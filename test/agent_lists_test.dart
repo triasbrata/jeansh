@@ -35,6 +35,7 @@ import 'package:sshbox/src/ui/settings_page.dart' show copyOnSelect;
 import 'package:sshbox/src/ui/toast.dart';
 import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/v2/agent_tab.dart';
+import 'package:sshbox/src/ui/v2/right_panel.dart';
 import 'package:sshbox/src/ui/v2/shell_scope.dart';
 
 import 'fake_agent_host.dart';
@@ -380,6 +381,32 @@ class _Harness {
     title: 'main',
   );
 
+  /// The page a phone's Details opens, with the agent's own lists on it: the
+  /// shell gives it the Files and Git tabs, tested with the app's.
+  void openPanel(AgentPanelAsk ask) => unawaited(
+    pushRightPanelPage(
+      Navigator.of(ask.context),
+      changes: ask.source.paneChanges,
+      title: ask.title,
+      needsYou: () => false,
+      panel: (_) {
+        final pane = ask.source.agentPane(ask.workspaceId, ask.tabId)!;
+        return ShellScope(
+          beside: false,
+          child: Column(
+            children: [
+              if (pane.used)
+                AgentUsedSection(pane: pane, shut: panes.shut, touch: true),
+              Expanded(
+                child: AgentTabBody(pane: pane, shut: panes.shut, touch: true),
+              ),
+            ],
+          ),
+        );
+      },
+    ),
+  );
+
   Widget view({
     AgentSubTabs? subTabs,
     void Function(String workspaceId, AgentTab tab)? onShowAgent,
@@ -406,6 +433,7 @@ class _Harness {
       onOpenDiff: inCard ? diffs.add : null,
       onOpenTerminal: onOpenTerminal,
       onOpenGit: onOpenGit,
+      onOpenPanel: openPanel,
       workspaces: ws,
       browser: files,
       pollEvery: const Duration(days: 1),
@@ -518,11 +546,12 @@ Future<void> _pumpCard(
 
 const _phone = Size(400, 800);
 
-/// Opens a phone's Details, which has the lists where there is no right panel.
+/// Opens a phone's Details, the page with the lists, a phone having no room
+/// for the panel beside its agent.
 Future<void> _details(WidgetTester tester) async {
   await tester.tap(_k('agent-details-button'));
   await _frames(tester, 12);
-  expect(_k('agent-details'), findsOneWidget);
+  expect(_k('right-panel-page'), findsOneWidget);
 }
 
 /// Scrolls a list to [finder] and taps it.
@@ -1256,8 +1285,9 @@ void main() {
   });
 
   group('Git refreshes', () {
-    testWidgets('when the agent\'s turn ends, and by the button, not when '
-        'nothing happened', (tester) async {
+    testWidgets('when the agent\'s turn ends, not when nothing happened', (
+      tester,
+    ) async {
       final h = _Harness()..gitRepo(status: '1 .M N... 1 1 1 a b src/a.go');
       await _pumpCard(tester, h, size: _phone, panel: false);
       await _details(tester);
@@ -1282,11 +1312,6 @@ void main() {
       h.wire.ev({'type': 'result', 'subtype': 'success'});
       await _frames(tester);
       expect(probes(), read + 1);
-
-      await tester.tap(_k('git-refresh'));
-      await tester.pump(const Duration(milliseconds: 50));
-      await tester.pump(const Duration(milliseconds: 50));
-      expect(probes(), read + 2);
       await _end(tester);
     });
 
@@ -1299,168 +1324,6 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await _frames(tester);
       expect(h.gitCommands.length, before + 1);
-      await _end(tester);
-    });
-  });
-
-  group('Git changes in a phone’s Details', () {
-    Future<void> open(WidgetTester tester, _Harness h) async {
-      await _pumpCard(tester, h, size: _phone, panel: false);
-      await _details(tester);
-    }
-
-    testWidgets('a folder that is no git work tree has none', (tester) async {
-      final h = _Harness();
-      await open(tester, h);
-      expect(_k('section-git'), findsNothing);
-      expect(
-        h.gitCommands,
-        everyElement(contains('rev-parse --is-inside-work-tree')),
-      );
-      expect(h.gitCommands, isNotEmpty);
-      await _end(tester);
-    });
-
-    testWidgets('the branch with ahead and behind, the changed files with '
-        'their counts, the agent’s own marked, and it folds', (tester) async {
-      final h = _Harness()
-        ..gitRepo(
-          status:
-              '1 .M N... 1 1 1 a b src/a.go\n? notes.md\n'
-              '2 R. N... 1 1 1 a b R100 new/b.go\told/b.go',
-        );
-      await open(tester, h);
-      h.wire.edit('e1', 'src/a.go', 'x', 'y');
-      await _frames(tester);
-      expect(find.text('Git changes (3)'), findsOneWidget);
-      expect(find.text('main  ↑1'), findsOneWidget);
-      expect(
-        find.descendant(
-          of: _k('git-src/a.go'),
-          matching: find.textContaining('+2 -1'),
-        ),
-        findsOneWidget,
-      );
-      expect(_in('git-notes.md', 'A'), findsOneWidget);
-      expect(_k('git-new/b.go'), findsOneWidget);
-      Finder mark(String path) => find.descendant(
-        of: _k('git-$path'),
-        matching: find.byTooltip('Changed by this agent'),
-      );
-      expect(mark('src/a.go'), findsOneWidget);
-      expect(mark('notes.md'), findsNothing);
-      await tester.tap(find.text('Git changes (3)'));
-      await _frames(tester);
-      expect(_k('git-src/a.go'), findsNothing);
-      await _end(tester);
-    });
-
-    testWidgets('a clean work tree says so', (tester) async {
-      final h = _Harness()..gitRepo();
-      h.gitProbe = h.gitProbe.replaceAll('2\t1\tsrc/a.go\n', '');
-      await open(tester, h);
-      expect(find.text('Working tree clean.'), findsOneWidget);
-      await _end(tester);
-    });
-
-    testWidgets('a changed file opens its diff against HEAD as a tab; an '
-        'untracked one opens as the file', (tester) async {
-      final h = _Harness()
-        ..gitRepo(status: '1 .M N... 1 1 1 a b src/a.go\n? notes.md')
-        ..diffText =
-            'diff --git a/src/a.go b/src/a.go\n@@ -1 +1 @@\n-old\n+new\n';
-      h.files.files['/srv/svc/notes.md'] = 'untracked text';
-      await open(tester, h);
-      await _pick(tester, _k('git-src/a.go'));
-      await _frames(tester, 20);
-      // Details stays under what a file opens.
-      expect(_k('agent-details'), findsOneWidget);
-      final diff = h.diffs.single;
-      expect(diff.title, 'a.go');
-      expect(diff.subtitle, 'src/a.go');
-      expect(await diff.read(), contains('+new'));
-      final command = h.gitCommands.lastWhere((c) => c.contains('HEAD -- '));
-      expect(command, contains("'src/a.go'"));
-      await _pick(tester, _k('git-notes.md'));
-      expect(h.editors, ['/srv/svc/notes.md:null']);
-      await _end(tester);
-    });
-
-    testWidgets('a submodule says so and opens nothing', (tester) async {
-      final h = _Harness()
-        ..gitRepo(status: '1 .M S.M. 160000 160000 160000 a b libs/dep');
-      await open(tester, h);
-      expect(find.text('submodule'), findsOneWidget);
-      await tester.tap(_k('git-libs/dep'));
-      await _frames(tester);
-      expect(h.editors, isEmpty);
-      expect(h.diffs, isEmpty);
-      expect(_k('agent-details'), findsOneWidget);
-      await _end(tester);
-    });
-
-    testWidgets('an untracked folder has a trailing /, opens in place to its '
-        'files, and only a file is a recent one', (tester) async {
-      final h = _Harness()..gitRepo(status: '? .claude/\n? my dir/');
-      h.listText = '?? .claude/a.md\n?? .claude/sub/b.md\n';
-      h.files.files['/srv/svc/.claude/a.md'] = 'hello a';
-      await open(tester, h);
-      expect(find.text('.claude/'), findsOneWidget);
-      expect(
-        find.text('my dir/'),
-        findsOneWidget,
-        reason: 'a path with a space',
-      );
-      await _pick(tester, _k('git-.claude'));
-      expect(h.editors, isEmpty, reason: 'a folder is never opened');
-      expect(_k('git-file-.claude/a.md'), findsOneWidget);
-      expect(_k('git-file-.claude/sub/b.md'), findsOneWidget);
-      expect(
-        h.gitCommands.where((c) => c.contains('-uall')).single,
-        contains('.claude'),
-      );
-      await _pick(tester, _k('git-.claude'));
-      expect(_k('git-file-.claude/a.md'), findsNothing, reason: 'folds again');
-      await _pick(tester, _k('git-.claude'));
-      await _pick(tester, _k('git-file-.claude/a.md'));
-      await _frames(tester, 12);
-      expect(h.editors, ['/srv/svc/.claude/a.md:null']);
-      final prefs = await SharedPreferences.getInstance();
-      expect(
-        prefs.getStringList('sshbox.agent.files.recent.box.blur.svc-main'),
-        ['/srv/svc/.claude/a.md'],
-      );
-      await _end(tester);
-    });
-
-    testWidgets('a long folder shows 200 and says how many more', (
-      tester,
-    ) async {
-      final h = _Harness()..gitRepo(status: '? big/');
-      h.listText = [for (var i = 0; i < 230; i++) '?? big/f$i.txt'].join('\n');
-      await open(tester, h);
-      await _pick(tester, _k('git-big'));
-      expect(find.text('+30 more'), findsOneWidget);
-      await _end(tester);
-    });
-
-    testWidgets('Open in Git names the project, and is nowhere where there is '
-        'no sidebar to show it in', (tester) async {
-      final asked = <String>[];
-      final h = _Harness()
-        ..gitRepo(status: '1 .M N... 1 1 1 a b src/a.go')
-        ..onOpenGit = (workspace, project, file) =>
-            asked.add('$workspace $project $file');
-      await open(tester, h);
-      await _pick(tester, _k('git-open'));
-      await _frames(tester, 12);
-      expect(asked, ['blur svc null']);
-      expect(_k('agent-details'), findsNothing);
-      await _end(tester);
-
-      final bare = _Harness()..gitRepo(status: '1 .M N... 1 1 1 a b src/a.go');
-      await open(tester, bare);
-      expect(_k('git-open'), findsNothing);
       await _end(tester);
     });
   });
@@ -3266,7 +3129,7 @@ void main() {
       await tester.tap(_k('peer-to-agent'));
       await _frames(tester, 30);
       expect(find.byType(PeerView), findsNothing);
-      expect(_k('agent-details'), findsNothing);
+      expect(_k('right-panel-page'), findsNothing);
       expect(find.byType(PermissionCard), findsOneWidget);
       await _end(tester);
     });
@@ -3298,14 +3161,14 @@ void main() {
       await tester.tap(_k('peer-back'));
       await _frames(tester, 12);
       expect(find.byType(PeerView), findsNothing);
-      expect(_k('agent-details'), findsOneWidget);
+      expect(_k('right-panel-page'), findsOneWidget);
 
       await _pick(tester, _k('peer-reviewer'));
       await _frames(tester, 12);
       await tester.tap(_k('peer-show-0'));
       await _frames(tester, 30);
       expect(find.byType(PeerView), findsNothing);
-      expect(_k('agent-details'), findsNothing);
+      expect(_k('right-panel-page'), findsNothing);
       await tester.pump(const Duration(seconds: 3));
       await _end(tester);
     });
@@ -3669,7 +3532,7 @@ void main() {
       await press(tester, find.text('Stop and bring in'));
       await _frames(tester, 30);
       expect(sessionsOf(h, 'svc'), ['s1', id]);
-      expect(_k('agent-details'), findsNothing);
+      expect(_k('right-panel-page'), findsNothing);
       expect(selected(tester), 'blur/svc-reviewer');
       await _end(tester);
     });
@@ -4028,13 +3891,13 @@ void main() {
     Future<void> details(WidgetTester tester) async {
       await tester.tap(_k('agent-details-button'));
       await _frames(tester, 12);
-      expect(_k('agent-details'), findsOneWidget);
+      expect(_k('right-panel-page'), findsOneWidget);
     }
 
     String status(WidgetTester tester) =>
         tester.widget<TuiText>(_k('agent-phone-status')).data;
 
-    testWidgets('Details lists running sub-agents only, and an ended one '
+    testWidgets('the page lists running sub-agents only, and an ended one '
         'opens from its row in the conversation, its failure in red', (
       tester,
     ) async {
@@ -4056,9 +3919,9 @@ void main() {
       await _frames(tester);
       expect(_k('sub-a1'), findsNothing);
       expect(find.text('No sub-agents running'), findsOneWidget);
-      await tester.tapAt(const Offset(20, 20));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await _frames(tester, 12);
-      expect(_k('agent-details'), findsNothing);
+      expect(_k('right-panel-page'), findsNothing);
 
       await tester.tap(_k('sub-card-a1'));
       await _frames(tester, 12);
@@ -4096,14 +3959,12 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('Details lists files used, sub-agents, changed files and git '
-        'changes; a file opens as the editor’s page, a change as its diff and '
-        'a sub-agent as a screen with its own box', (tester) async {
-      final h = _Harness()
-        ..gitRepo(status: '1 .M N... 1 1 1 a b src/a.go')
-        ..diffText =
-            'diff --git a/src/a.go b/src/a.go\n'
-            '--- a/src/a.go\n+++ b/src/a.go\n@@ -1 +1 @@\n-x\n+y\n';
+    testWidgets('the page lists files used, sub-agents and changed files; a '
+        'file opens as the editor’s page, a change as its diff and a sub-agent '
+        'as a screen with its own box, each coming back to the page', (
+      tester,
+    ) async {
+      final h = _Harness();
       h.host.states['blur/svc-main'] = 'running';
       h.files.files['/srv/svc/b.go'] = 'b';
       await _pump(tester, h, size: phone);
@@ -4118,7 +3979,6 @@ void main() {
         'Used by this agent (1)',
         'Sub-agents (1)',
         'Changed files (1)',
-        'Git changes (1)',
       ]) {
         expect(find.text(title), findsOneWidget, reason: title);
       }
@@ -4131,13 +3991,15 @@ void main() {
       expect(find.text('EDITOR /srv/svc/b.go'), findsOneWidget);
       await tester.tap(find.text('close editor'));
       await _frames(tester, 12);
-      expect(_k('agent-details'), findsOneWidget);
+      expect(_k('right-panel-page'), findsOneWidget);
 
-      await _pick(tester, _k('git-src/a.go'));
+      await _pick(tester, _k('changed-/srv/svc/c.go'));
       await _frames(tester, 12);
       expect(find.byType(GitDiffPage), findsOneWidget);
       await tester.binding.handlePopRoute();
       await _frames(tester, 12);
+      expect(find.byType(GitDiffPage), findsNothing);
+      expect(_k('right-panel-page'), findsOneWidget);
 
       await _pick(tester, _k('sub-a1'));
       await _frames(tester, 12);
@@ -4174,7 +4036,7 @@ void main() {
         findsOneWidget,
       );
       await _pick(tester, _k('details-process-bg1'));
-      expect(_k('agent-details').hitTestable(), findsNothing);
+      expect(_k('right-panel-page').hitTestable(), findsNothing);
       expect(find.textContaining('ready on :3000'), findsOneWidget);
       String outcome() =>
           tester.widget<TuiText>(_k('process-outcome').last).data;
@@ -4189,7 +4051,7 @@ void main() {
       await _end(tester);
     });
 
-    testWidgets('schedules are in Details, cancelled by asking the agent', (
+    testWidgets('schedules are at the end of the Agent tab, cancelled by asking the agent', (
       tester,
     ) async {
       final h = _Harness();

@@ -1249,7 +1249,7 @@ class HostHeader extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (ShellScope.phone(context))
+        if (ShellScope.phone(context) && !ShellScope.fixedPlaceOf(context))
           dropped == null
               ? _switcher(context, host)
               : ValueListenableBuilder(
