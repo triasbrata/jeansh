@@ -2268,6 +2268,8 @@ class _PictureViewState extends State<PictureView> {
   @override
   void dispose() {
     if (_held case final held?) held.cache.release(held.picture);
+    // An SVG still compiling for nobody is stopped.
+    if (widget.image case final SvgImage svg) svg.cancel();
     _view.dispose();
     super.dispose();
   }
@@ -2326,7 +2328,8 @@ class _PictureViewState extends State<PictureView> {
     // Its size is what it says of itself, and a picture of a few KB can say
     // 30000 × 30000, which decoded is gigabytes: past the cap it is not
     // drawn at all.
-    if (width * height > pictureMaxPixels) {
+    // An SVG is painted at a size of this app's choosing, whatever its own.
+    if (widget.image is! SvgImage && width * height > pictureMaxPixels) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),

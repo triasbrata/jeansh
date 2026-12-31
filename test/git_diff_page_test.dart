@@ -1,11 +1,15 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/agent/picture_cache.dart' show hostPictures;
 import 'package:sshbox/src/git/git_diff.dart';
+import 'package:sshbox/src/git/git_repo.dart' show GitException;
 import 'package:sshbox/src/ui/file_editor_page.dart' show PictureView;
 import 'package:sshbox/src/ui/git_diff_page.dart';
 import 'package:sshbox/src/ui/tui.dart';
@@ -556,6 +560,160 @@ Binary files a/icon.png and b/icon.png differ''',
       expect(
         tester.getTopLeft(_code(red)).dy,
         greaterThan(tester.getBottomLeft(before).dy),
+      );
+    });
+
+    /// Lets reads and the engine go on, outside the test's clock.
+    Future<void> settle(WidgetTester tester) async {
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+    }
+
+    testWidgets('a hundred are read a few at a time, one scrolled past not at '
+        'all, and go with the page', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1400, 600));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final asked = <String>[];
+      final waiting = <Completer<Uint8List>>[];
+      final diff = [for (var i = 0; i < 100; i++) binary('p$i.png', old, now)]
+          .join('\n');
+      // Every file's versions are its own.
+      String own(int i, String id) =>
+          id.replaceRange(0, 3, '$i'.padLeft(3, 'a'));
+      var i = -1;
+      final many = diff.replaceAllMapped(
+        RegExp('^index $old..$now\$', multiLine: true),
+        (_) => 'index ${own(++i, old)}..${own(i, now)}',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: GitDiffPage(
+            diff: GitDiff(
+              key: 'repo:many',
+              title: 'many · diff',
+              subtitle: 'repo',
+              read: () async => many,
+              picture: (id, path) {
+                asked.add(path);
+                waiting.add(Completer());
+                return waiting.last.future;
+              },
+            ),
+          ),
+        ),
+      );
+      await settle(tester);
+      expect(waiting.where((c) => !c.isCompleted), hasLength(3));
+
+      // Far down the diff while those three are still on their way.
+      final list = tester.state<ScrollableState>(find.byType(Scrollable).first);
+      for (var step = 0; step < 40; step++) {
+        list.position.jumpTo(
+          math.min(list.position.pixels + 1000, list.position.maxScrollExtent),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(asked, hasLength(3));
+
+      for (var n = 0; n < waiting.length; n++) {
+        waiting[n].complete(Uint8List.fromList(redPng));
+        await settle(tester);
+        expect(waiting.where((c) => !c.isCompleted).length, lessThan(4));
+      }
+      // The three under way, and what is on screen at the end.
+      expect(asked.length, lessThan(20));
+      expect(asked.last, 'p99.png');
+      expect(find.byType(Image), findsWidgets);
+      expect(hostPictures.bytes, greaterThan(0));
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      expect(hostPictures.bytes, 0);
+    });
+
+    testWidgets('a read the host refused is tried again at a press', (
+      tester,
+    ) async {
+      var refuse = true;
+      await tester.binding.setSurfaceSize(const Size(1400, 1000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: GitDiffPage(
+            diff: GitDiff(
+              key: 'repo:refused',
+              title: 'refused · diff',
+              subtitle: 'repo',
+              read: () async => binary('logo.png', old, now),
+              picture: (id, path) async => refuse
+                  ? throw const GitException('The connection was lost.')
+                  : Uint8List.fromList(redPng),
+            ),
+          ),
+        ),
+      );
+      await settle(tester);
+      expect(
+        find.text('The connection was lost.\nPress to try again.'),
+        findsNWidgets(2),
+      );
+
+      refuse = false;
+      await tester.tap(after);
+      await settle(tester);
+      expect(find.textContaining('60 × 40 pixels'), findsOneWidget);
+      expect(find.textContaining('Press to try again.'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a card is named for a screen reader', (tester) async {
+      await show(tester, binary('logo.png', old, now));
+
+      final node = tester.getSemantics(after);
+      expect(node, isSemantics(isButton: true, isImage: true));
+      expect(node.label, startsWith('After picture'));
+    });
+
+    testWidgets('a binary file has no lines counted', (tester) async {
+      await show(tester, binary('logo.png', old, now));
+
+      expect(find.byType(TuiChangeBar), findsNothing);
+      expect(find.text('+0'), findsNothing);
+      expect(find.textContaining('+0 −0'), findsNothing);
+    });
+
+    testWidgets('a merge or a conflict says it has no preview', (tester) async {
+      final read = await show(
+        tester,
+        'diff --cc logo.png\nindex $old,$now..$none\n'
+        'Binary files differ',
+      );
+
+      expect(
+        find.text('No preview of a picture in a merge or a conflict.'),
+        findsOneWidget,
+      );
+      expect(read, isEmpty);
+    });
+
+    testWidgets('a Git LFS pointer is named for what it is', (tester) async {
+      final pointer = utf8.encode(
+        'version https://git-lfs.github.com/spec/v1\n'
+        'oid sha256:4d7a\nsize 12\n',
+      );
+      await show(
+        tester,
+        binary('logo.png', old, now),
+        versions: {old: pointer, now: pointer},
+      );
+
+      expect(
+        find.text('This is a Git LFS pointer, not the picture itself.'),
+        findsNWidgets(2),
       );
     });
 

@@ -36,47 +36,53 @@ class TuiPictureTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final radius = TermulInputs.fieldRadius(context);
-    return Material(
-      color: p.panel,
-      shape: RoundedRectangleBorder(
-        borderRadius: radius,
-        side: BorderSide(color: p.border),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-              child: Wrap(
-                spacing: 8,
-                children: [
-                  TuiText(label, bold: true, size: 12),
-                  if (detail case final detail?)
-                    TuiText(detail, size: 12, tone: TuiTextTone.muted),
-                ],
+    return Semantics(
+      container: true,
+      button: onTap != null,
+      image: picture != null,
+      label: '$label picture',
+      child: Material(
+        color: p.panel,
+        shape: RoundedRectangleBorder(
+          borderRadius: radius,
+          side: BorderSide(color: p.border),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                child: Wrap(
+                  spacing: 8,
+                  children: [
+                    TuiText(label, bold: true, size: 12),
+                    if (detail case final detail?)
+                      TuiText(detail, size: 12, tone: TuiTextTone.muted),
+                  ],
+                ),
               ),
-            ),
-            SizedBox(
-              height: pictureHeight,
-              child: picture != null
-                  ? ColoredBox(color: ground, child: picture)
-                  : Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: message == null
-                            ? const SizedBox.shrink()
-                            : TuiText(
-                                message!,
-                                size: 12,
-                                tone: TuiTextTone.muted,
-                              ),
+              SizedBox(
+                height: pictureHeight,
+                child: picture != null
+                    ? ColoredBox(color: ground, child: picture)
+                    : Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: message == null
+                              ? const SizedBox.shrink()
+                              : TuiText(
+                                  message!,
+                                  size: 12,
+                                  tone: TuiTextTone.muted,
+                                ),
+                        ),
                       ),
-                    ),
-            ),
-          ],
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -178,9 +178,10 @@ class GitRepo {
     Duration? idle,
     List<(String, String)> refuse = const [],
     String? into,
+    String env = '',
   }) {
     final git =
-        '${remote ? _remoteEnv : ''}$ownGit '
+        '${remote ? _remoteEnv : env}$ownGit '
         '${arguments.contains('diff') ? '$ownDiff ' : ''}'
         '--no-pager -C ${_quote(root)} '
         '${arguments.map(_quote).join(' ')} '
@@ -833,12 +834,17 @@ fi
     return _git(['cat-file', 'blob', id]);
   }
 
-  /// One version of a picture a diff names, as bytes: the blob [id] from its
-  /// `index` line where the repository has it, else the file at [path] as it
-  /// is now, which is what the new side of an unstaged or untracked change
-  /// is. That file is taken only while it still hashes to [id], so what is
-  /// shown is the version the diff speaks of. Past [pictureByteLimit] nothing
-  /// is sent. It comes as base64, git's output being read line by line.
+  /// What git is told when a version is read: never to fetch what a partial
+  /// clone has not got, nor to ask for a password on the way.
+  static const _noFetch =
+      'GIT_TERMINAL_PROMPT=0 GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=none ';
+
+  /// One version of a picture a diff names, as bytes: the file at [path]
+  /// while it hashes to [id], the id from the diff's `index` line, else that
+  /// blob from the repository. The new side of an unstaged or untracked change
+  /// is in the checkout alone, and a file is taken only while it is the
+  /// version the diff speaks of. Past [pictureByteLimit] nothing is sent. It
+  /// comes as base64, git's output being read line by line.
   Future<Uint8List> version(String id, String path) async {
     if (!RegExp(r'^[0-9a-f]{4,64}$').hasMatch(id)) {
       throw GitException('Not a git object id: $id');
@@ -855,32 +861,37 @@ fi
       return size;
     }
 
-    String? stored;
-    try {
-      stored = await _git(['cat-file', '-s', id]);
-    } on GitException {
-      // Not an object here: the file as it stands in the checkout.
-    }
+    final file = _quote('$root/$path');
+    // A link is not followed: it could lead anywhere on the host.
+    final plain = '[ -f $file ] && [ ! -L $file ]';
+    final here = await _said(
+      'if $plain && [ "\$($ownGit -C ${_quote(root)} hash-object -- '
+      '${_quote(path)} 2>/dev/null)" = $id ]; then wc -c < $file; fi',
+    );
     final int size;
     final String encoded;
-    if (stored != null) {
-      size = held(stored);
-      encoded = await _git(['cat-file', 'blob', id], into: 'base64');
+    if (here.trim().isNotEmpty) {
+      size = held(here);
+      // No more than was measured, however the file has grown since.
+      encoded = await _said('head -c ${size + 1} < $file | base64');
     } else {
-      final file = _quote('$root/$path');
-      // A link is not followed: it could lead anywhere on the host.
-      size = held(
-        await _said(
-          'if [ -f $file ] && [ ! -L $file ]; then wc -c < $file; '
-          "else echo 'Not a file that can be shown here.'; false; fi",
-        ),
-      );
-      if ((await _git(['hash-object', '--', path])).trim() != id) {
-        throw const GitException(
-          'The file has changed since this diff. Reload to see it.',
+      final String stored;
+      try {
+        stored = await _git(['cat-file', '-s', id], env: _noFetch);
+      } on GitException {
+        final why = await _said(
+          'if $plain; then echo '
+          "'The file has changed since this diff. Reload to see it.'; "
+          "else echo 'Not a file that can be shown here.'; fi",
         );
+        throw GitException(why);
       }
-      encoded = await _said('base64 < $file');
+      size = held(stored);
+      encoded = await _git(
+        ['cat-file', 'blob', id],
+        into: 'base64',
+        env: _noFetch,
+      );
     }
     final bytes = base64.decode(encoded.replaceAll(RegExp(r'\s'), ''));
     if (bytes.length != size) {

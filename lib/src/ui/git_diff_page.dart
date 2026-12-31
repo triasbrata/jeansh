@@ -87,11 +87,6 @@ class _FileView {
   /// The lines made for the gaps, by old line number, made once so a line
   /// stays one object and keeps its colours and its find matches.
   final lines = <int, DiffLine>{};
-
-  /// The two versions of a changed picture, read once the card is first
-  /// built.
-  Future<PictureVersion>? before;
-  Future<PictureVersion>? after;
 }
 
 /// One gap between hunks: its old lines [start] to [end], [end] null while
@@ -188,6 +183,7 @@ class _GitDiffPageState extends State<GitDiffPage> {
 
   @override
   void dispose() {
+    _reads?.close();
     _scroll.dispose();
     _query.dispose();
     _queryFocus.dispose();
@@ -387,6 +383,14 @@ class _GitDiffPageState extends State<GitDiffPage> {
       items.add(_FileItem(f));
       if (view.collapsed) continue;
       if (file.combined) {
+        // A merge or a conflict has a version per parent, not two.
+        if (isSvgFile(file.path) || isImageFile(file.path)) {
+          items.add(
+            const _NoticeItem(
+              'No preview of a picture in a merge or a conflict.',
+            ),
+          );
+        }
         items.add(_NoticeItem(file.raw, raw: true));
         continue;
       }
@@ -427,20 +431,23 @@ class _GitDiffPageState extends State<GitDiffPage> {
     return items;
   }
 
-  /// The card of the changed picture file [f] is, reading its versions from
-  /// git the first time.
+  /// What this diff's pictures are read through.
+  GitPictureReads? _reads;
+
+  /// The card of the changed picture file [f] is.
   Widget _pictures(int f) {
     final file = _parsed!.files[f];
-    final view = _views[f];
-    final picture = widget.diff.picture!;
-    Future<PictureVersion>? version(String? id, String? path) =>
+    PictureBlob? version(String? id, String? path) =>
         id == null || path == null || id.replaceAll('0', '').isEmpty
         ? null
-        : readPictureVersion(() => picture(id, path), path);
+        : (id: id, path: path);
     return GitPictures(
       name: file.path.split('/').last,
-      before: view.before ??= version(file.oldBlob, file.oldPath),
-      after: view.after ??= version(file.newBlob, file.newPath),
+      reads: _reads ??= GitPictureReads(
+        (id, path) => widget.diff.picture!(id, path),
+      ),
+      before: version(file.oldBlob, file.oldPath),
+      after: version(file.newBlob, file.newPath),
     );
   }
 
@@ -753,7 +760,7 @@ class _GitDiffPageState extends State<GitDiffPage> {
         Text.rich(
           TextSpan(
             children: [
-              if (files.isNotEmpty) ...[
+              if (files.any((file) => !file.binary)) ...[
                 TextSpan(
                   text: '+${files.fold(0, (sum, file) => sum + file.added)}',
                   style: count(p.green),
@@ -1331,16 +1338,19 @@ class _GitDiffPageState extends State<GitDiffPage> {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    SelectionContainer.disabled(
-                      child: Text('+${file.added}', style: mono(12, p.green)),
-                    ),
-                    const SizedBox(width: 8),
-                    SelectionContainer.disabled(
-                      child: Text('−${file.removed}', style: mono(12, p.red)),
-                    ),
-                    const SizedBox(width: 8),
-                    TuiChangeBar(added: file.added, removed: file.removed),
+                    // A binary file has no lines to count.
+                    if (!file.binary) ...[
+                      const SizedBox(width: 12),
+                      SelectionContainer.disabled(
+                        child: Text('+${file.added}', style: mono(12, p.green)),
+                      ),
+                      const SizedBox(width: 8),
+                      SelectionContainer.disabled(
+                        child: Text('−${file.removed}', style: mono(12, p.red)),
+                      ),
+                      const SizedBox(width: 8),
+                      TuiChangeBar(added: file.added, removed: file.removed),
+                    ],
                   ],
                 ),
               ),
