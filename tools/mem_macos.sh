@@ -6,15 +6,19 @@
 # nothing is drawn and the numbers are too low.
 #
 #   mem_macos.sh             build, open one shell tab with 500 lines, wait, print, remove the profile
+#   TABS=15 mem_macos.sh     the same with that many shell tabs, 500 lines in each
 #   mem_macos.sh --wide      the same with the engine's wide colour, to compare with
 #   mem_macos.sh --pid <pid> the table of a process that already runs
 #   mem_macos.sh --dry-run   print what would be run, and do nothing
-# SIZE is the window in points (1680x960), SETTLE the seconds at rest (20).
+# SIZE is the window in points (1680x960), SETTLE the seconds at rest (20),
+# TABS the shell tabs (1).
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 size="${SIZE:-1680x960}"
 settle="${SETTLE:-20}"
+tabs="${TABS:-1}"
+case "$tabs" in '' | *[!0-9]* | 0*) echo "TABS must be a number from 1, not '$tabs'" >&2; exit 2 ;; esac
 
 # A window-size block is one at least half the size of the window's own buffer,
 # the largest IOSurface.
@@ -86,6 +90,7 @@ if [ "${1:-}" = --dry-run ]; then
   "$here/conformance/run.sh" --dry-run
   echo "window: $CONFORMANCE_WINDOW"
   echo "settle: ${settle}s"
+  echo "tabs: $tabs"
   exit
 fi
 
@@ -108,8 +113,7 @@ fi
 pid="$(cat "$STATE/app.pid")"
 
 drive() { "$here/conformance/drive.sh" "$@"; }
-# The load: a shell of this machine, with 500 lines in it.
-deadline=$((SECONDS + 90))
+# The load: shells of this machine, with 500 lines in each.
 # Until the app is still up and there is time left.
 waiting() {
   if [ $SECONDS -ge $deadline ] || ! kill -0 "$pid" 2>/dev/null; then
@@ -119,12 +123,24 @@ waiting() {
   fi
   sleep 1
 }
-# Pressed once: a second press could open a second tab, another load.
-until drive tap 'This machine' >/dev/null 2>&1; do waiting "Home did not come up"; done
-until drive term 'seq 1 500\n' >/dev/null 2>&1; do
-  drive tap 'Not now' >/dev/null 2>&1 || true # no agent on this machine
-  waiting "no shell came up"
+fill() {
+  until drive term 'seq 1 500\n' >/dev/null 2>&1; do
+    drive tap 'Not now' >/dev/null 2>&1 || true # no agent on this machine
+    waiting "no shell came up"
+  done
+}
+# Home's card, not the sidebar's "This machine", which opens no shell. Pressed
+# once: a second press could open a second tab, another load.
+deadline=$((SECONDS + 90))
+until drive tap 'A shell on this machine' >/dev/null 2>&1; do waiting "Home did not come up"; done
+fill
+for ((tab = 2; tab <= tabs; tab++)); do
+  deadline=$((SECONDS + 90))
+  until drive tap 'Local shell' right >/dev/null 2>&1; do waiting "no tab to duplicate"; done
+  until drive tap 'Duplicate session' >/dev/null 2>&1; do waiting "no Duplicate session in the tab's menu"; done
+  sleep 2 # the new tab's page, before it is typed into
+  fill
 done
 sleep "$settle" # at rest: what stays is what is measured
-echo "Asked for a window of $size points, one shell tab with 500 lines, ${settle}s at rest$([ "${1:-}" != --wide ] || echo ', wide colour')"
+echo "Asked for a window of $size points, shell tabs: $tabs, 500 lines in each, ${settle}s at rest$([ "${1:-}" != --wide ] || echo ', wide colour')"
 table "$pid"
