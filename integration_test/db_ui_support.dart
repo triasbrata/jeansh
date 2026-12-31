@@ -17,7 +17,7 @@ import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/db/safety/safety_settings.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/ui/hosts_page.dart' show HostsPage;
-import 'package:sshbox/src/ui/tui.dart' show TuiDialog;
+import 'package:sshbox/src/ui/tui.dart' show TuiDialog, TuiIconButton;
 
 import 'shell_finders.dart';
 
@@ -75,8 +75,11 @@ Finder dbHas(String text, {bool exact = false}) => find.byWidgetPredicate((w) {
       : s.toLowerCase().contains(text.toLowerCase());
 });
 
-Finder dbIconButton(String tip) =>
-    find.byWidgetPredicate((w) => w is IconButton && w.tooltip == tip);
+Finder dbIconButton(String tip) => find.byWidgetPredicate(
+  (w) =>
+      (w is IconButton && w.tooltip == tip) ||
+      (w is TuiIconButton && w.tooltip == tip),
+);
 
 bool dbOn(Finder f) => f.evaluate().isNotEmpty;
 
