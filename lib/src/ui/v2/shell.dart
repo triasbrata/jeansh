@@ -1341,7 +1341,8 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
         _roomy = box.maxWidth >= V2Shell.roomyFrom;
         // A window made narrow keeps what the user was looking at.
         if (_wasBeside && !beside) _tabsShown = true;
-        if (_wasBeside != beside) {
+        final turned = _wasBeside != beside;
+        if (turned) {
           _over = false;
           scheduleMicrotask(() {
             if (mounted) _tellPanel();
@@ -1406,7 +1407,12 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
           onHover: _tablet ? null : (event) => _pointer(event.localPosition.dx),
           child: Stack(
             fit: StackFit.expand,
-            children: [row, if (floats) _floating(box.biggest, p)],
+            children: [
+              row,
+              // Turned narrow or wide, it goes at once: the screen there may
+              // hold the same list.
+              if (floats && !turned) _floating(box.biggest, p),
+            ],
           ),
         );
         final shell = Material(

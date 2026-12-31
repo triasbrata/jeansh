@@ -30,6 +30,7 @@ import 'package:sshbox/src/ui/title_bar.dart' show titleBar;
 import 'package:sshbox/src/ui/host_edit_page.dart';
 import 'package:sshbox/src/ui/settings_index.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
+import 'package:sshbox/src/ui/tab_order.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/terminal_schemes.dart';
@@ -1443,6 +1444,22 @@ void main() {
     await mouse.moveTo(const Offset(600, 400));
     await tester.pump();
     expect(find.byType(PlaceField), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a window made narrow drops the sidebar over the page at once', (
+    tester,
+  ) async {
+    tabLayout.value = TabLayout.vertical;
+    addTearDown(() => tabLayout.value = TabLayout.horizontal);
+    await _open(tester, prefs: {V2Shell.collapsedKey: true});
+    final mouse = await _mouse(tester);
+    await mouse.moveTo(const Offset(2, 400));
+    await _settle(tester);
+    expect(find.byType(PlaceField), findsOneWidget);
+    tester.view.physicalSize = const Size(600, 800);
+    await tester.pump();
+    expect(find.byType(PlaceField), findsNothing);
+    expect(tester.takeException(), isNull);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('docking the sidebar while it floats never shows two', (
