@@ -112,7 +112,7 @@ func startAgent(args []string, existed bool) int {
 		sargs = append(sargs, "--")
 		sargs = append(sargs, extra...)
 	}
-	exited, cmd, err := spawnRelay(dir, *ws, *tab, self, sargs, *via)
+	exited, err := spawnRelay(dir, *ws, *tab, self, sargs, *via)
 	if err != nil {
 		return fail(1, "start: %v", err)
 	}
@@ -124,9 +124,6 @@ func startAgent(args []string, existed bool) int {
 		select {
 		case <-tick.C:
 			if _, err := os.Stat(filepath.Join(dir, "ready")); err == nil {
-				if cmd != nil {
-					cmd.Process.Release()
-				}
 				return printJSON(map[string]any{"session_id": sid, "agent": agent, "was_running": existed})
 			}
 		case <-exited:
@@ -144,18 +141,21 @@ func startAgent(args []string, existed bool) int {
 }
 
 // spawnRelay launches `self sargs` as the agent's relay, detached. exited is
-// closed when it ends; cmd is nil for one launched inside tmux.
-func spawnRelay(dir, ws, tab, self string, sargs []string, via string) (exited <-chan struct{}, cmd *exec.Cmd, err error) {
+// closed when it ends. A relay started here is waited for, so one that dies
+// while the caller still runs leaves no zombie, and never released: Release
+// beside that Wait is a data race. One that outlives the caller goes on alone.
+func spawnRelay(dir, ws, tab, self string, sargs []string, via string) (exited <-chan struct{}, err error) {
 	errf, err := os.OpenFile(filepath.Join(dir, "agent.err"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer errf.Close()
 	if tmux := findTmux(); launchVia(hostOS(), viaMode(via), tmuxServerUp(tmux)) == viaTmux {
 		if gone, terr := startInTmux(tmux, dir, ws, tab, self, sargs); terr == nil {
-			return gone, nil, nil
+			return gone, nil
 		}
 	}
+	var cmd *exec.Cmd
 	for _, attr := range daemonAttrs() {
 		cmd = exec.Command(self, sargs...)
 		cmd.Dir = dir
@@ -166,11 +166,11 @@ func spawnRelay(dir, ws, tab, self string, sargs []string, via string) (exited <
 		}
 	}
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	done := make(chan struct{})
 	go func(c *exec.Cmd) { c.Wait(); close(done) }(cmd)
-	return done, cmd, nil
+	return done, nil
 }
 
 // metaWait is how long a start waits for the meta of an agent that holds its
