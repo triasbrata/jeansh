@@ -2,9 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/rendering.dart' show OffsetLayer, RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -363,6 +364,26 @@ TuiFillDecoration _backdrop(WidgetTester tester) =>
             .decoration
         as TuiFillDecoration;
 
+/// What the window has drawn, at its device pixels.
+Future<ByteData> _drawn(WidgetTester tester) async {
+  final layer = tester.binding.renderViews.first.debugLayer! as OffsetLayer;
+  final window = Offset.zero & tester.view.physicalSize;
+  return (await tester.runAsync(() async {
+    final image = await layer.toImage(window);
+    final bytes = (await image.toByteData())!;
+    image.dispose();
+    return bytes;
+  }))!;
+}
+
+/// The colour drawn [at] a place of the window.
+List<int> _colourAt(WidgetTester tester, ByteData drawn, Offset at) {
+  final device = at * tester.view.devicePixelRatio;
+  final width = tester.view.physicalSize.width.round();
+  final byte = (device.dy.round() * width + device.dx.round()) * 4;
+  return [for (var i = 0; i < 3; i++) drawn.getUint8(byte + i)];
+}
+
 /// The colours the backdrop should have for the profile showing.
 LookPaint _paint(Brightness brightness) =>
     lookPaint(profileStore.active.look, brightness);
@@ -419,6 +440,74 @@ void main() {
     await _open(tester);
     expect(_backdrop(tester).gradient, isNotNull);
   });
+
+  testWidgets(
+    'the sidebar over the page shows the piece of the window\'s look '
+    'under it, as the sidebar beside the page does',
+    (tester) async {
+      final tablet = defaultTargetPlatform == TargetPlatform.android;
+      // Under the rows and over the foot, where nothing is written.
+      final bare = [
+        for (final x in [12.0, 60.0, 130.0, 200.0, 250.0])
+          for (final y in [480.0, 540.0, 600.0]) Offset(x, y),
+      ];
+      const sizes = [Size(1200, 800), Size(1000, 700)];
+      for (final (brightness, grain) in [
+        (Brightness.dark, 0.0),
+        (Brightness.dark, 1.0),
+        (Brightness.light, 0.0),
+        (Brightness.light, 1.0),
+      ]) {
+        await tester.pumpWidget(const SizedBox());
+        await _open(tester, theme: _spaces(brightness), atHome: true);
+        final look = ProfileLook(strength: 1, grain: grain).add().add();
+        expect(look.colours.toSet(), hasLength(3));
+        await profileStore.setLook(defaultProfileId, look, save: false);
+        tester.view.devicePixelRatio = 2;
+
+        Future<List<List<int>>> colours(Size size) async {
+          tester.view.physicalSize = size * 2;
+          await _settle(tester);
+          expect(find.byType(PlaceField), findsOneWidget);
+          final drawn = await _drawn(tester);
+          return [for (final at in bare) _colourAt(tester, drawn, at)];
+        }
+
+        final beside = [for (final size in sizes) await colours(size)];
+        tester.view.physicalSize = sizes.first * 2;
+        await _settle(tester);
+        await _tap(tester, _named('Hide sidebar'));
+        expect(find.byType(PlaceField), findsNothing);
+        TestGesture? mouse;
+        if (tablet) {
+          await _tap(tester, _named('Show sidebar'));
+        } else {
+          mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+          await mouse.addPointer(location: const Offset(600, 400));
+          await mouse.moveTo(const Offset(2, 400));
+        }
+        for (final (i, size) in sizes.indexed) {
+          final over = await colours(size);
+          for (final (j, at) in bare.indexed) {
+            for (var channel = 0; channel < 3; channel++) {
+              expect(
+                over[j][channel],
+                closeTo(beside[i][j][channel], 2),
+                reason:
+                    '$brightness, grain $grain, $size at $at: ${over[j]} over '
+                    'the page, ${beside[i][j]} beside it',
+              );
+            }
+          }
+        }
+        await mouse?.removePointer();
+      }
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.linux,
+      TargetPlatform.android,
+    }),
+  );
 
   testWidgets('a look dragged repaints the frame and builds no page again', (
     tester,
