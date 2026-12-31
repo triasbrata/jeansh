@@ -18933,7 +18933,15 @@ touch '${done.path}'
         'three rows, each with ✕ (${endOf('pre-b').evaluate().length} on pre-b)',
       );
 
-      // ✕ then Keep it.
+      // ✕ then Keep it. The dialog says what runs there before the name.
+      final shown = await runTmux([
+        'display',
+        '-p',
+        '-t',
+        '=pre-b:',
+        '#{pane_current_command}',
+      ]);
+      final program = '${shown.stdout}'.trim();
       await tester.tap(endOf('pre-b'));
       await _until(
         tester,
@@ -18943,8 +18951,10 @@ touch '${done.path}'
       report(
         failures,
         '6',
-        _textHas('End the tmux session pre-b?').evaluate().isNotEmpty,
-        'the dialog names pre-b',
+        program.isNotEmpty &&
+            _textHas('End $program · ').evaluate().isNotEmpty &&
+            _textHas(', the tmux session pre-b?').evaluate().isNotEmpty,
+        'the dialog names pre-b and the $program in it',
       );
       await tester.tap(_label('Keep it'));
       await tester.pump(const Duration(milliseconds: 600));
@@ -18989,14 +18999,14 @@ touch '${done.path}'
       );
       await _until(
         tester,
-        () => _label('pre-b').evaluate().isEmpty,
+        () => _textHas('pre-b').evaluate().isEmpty,
         'pre-b to leave the list',
       );
       report(
         failures,
         '6b',
-        _label('pre-a').evaluate().isNotEmpty &&
-            _label('pre-c').evaluate().isNotEmpty,
+        _textHas('pre-a').evaluate().isNotEmpty &&
+            _textHas('pre-c').evaluate().isNotEmpty,
         'the list shows the other two',
       );
       await _escape(tester);
