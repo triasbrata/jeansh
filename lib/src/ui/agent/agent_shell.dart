@@ -258,6 +258,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         AgentCli(
           LiveAgentRemote(widget.session).exec,
           device: agentDeviceName(),
+          host: widget.session.host.id,
         ),
       );
   final Map<String, AgentChat> _chats = {};

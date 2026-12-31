@@ -166,6 +166,28 @@ void main() {
       expect(ran(), isEmpty);
     });
 
+    // One round of polls asks for every tab of a host in this (#1315).
+    test(
+      'one command says what every pane of the server runs and where',
+      () async {
+        final folder = '${dir.path}/with space';
+        Directory(folder).createSync();
+        final one = await dock('one', folder);
+        final two = await dock('two', dir.path);
+        expect(await paneFolders('one', folder), [folder]);
+        expect(await paneFolders('two', dir.path), [dir.path]);
+        expect(await one.waitForPane(), isTrue);
+        expect(await two.waitForPane(), isTrue);
+
+        final all = await one.everyForeground();
+        expect(all, hasLength(2));
+        expect(all[('one', one.focused!.id)], await one.foreground());
+        expect(all[('two', two.focused!.id)], await two.foreground());
+        expect(all[('one', one.focused!.id)]?.cwd, folder);
+        expect(all[('one', one.focused!.id)]?.shellInForeground, isTrue);
+      },
+    );
+
     // The dock's client stays attached, which is when tmux ran the command in
     // a `-c` folder's name.
     test('a folder named like a command of tmux\'s runs nothing', () async {

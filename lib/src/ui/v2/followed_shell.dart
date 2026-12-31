@@ -58,7 +58,8 @@ String folderFromHome(String folder, HostProfile host) {
 /// Builds on the folder [shell] is in, or the host's root where it cannot say.
 /// Nothing tells of a `cd`, so the folder is read when this is first shown,
 /// when another shell is followed or another [tab] shown, when [builder]'s
-/// `reread` is called, and every [every] where the read is free.
+/// `reread` is called, and every [every] where the read is free; rarely (see
+/// [ScreenPoll.rarely]) while not [onScreen] or not drawn.
 class ShellFolder extends StatefulWidget {
   const ShellFolder({
     super.key,
@@ -66,10 +67,14 @@ class ShellFolder extends StatefulWidget {
     required this.onFolder,
     required this.builder,
     this.tab,
+    this.onScreen = true,
   });
 
   /// The tab showing.
   final int? tab;
+
+  /// Whether what is built on the folder is of the tab on screen.
+  final bool onScreen;
 
   static const every = Duration(seconds: 5);
 
@@ -91,8 +96,11 @@ class _ShellFolderState extends State<ShellFolder> {
   /// The last read asked for: an earlier one answering late is dropped.
   int _asked = 0;
 
-  /// Lives as long as this, which is only while its mode is on screen.
+  /// Lives as long as this does.
   ScreenPoll? _poll;
+
+  /// Whether this is drawn, and not kept behind something else.
+  bool _drawn = true;
 
   @override
   void initState() {
@@ -100,7 +108,16 @@ class _ShellFolderState extends State<ShellFolder> {
     unawaited(_reread());
     _poll = ScreenPoll(ShellFolder.every, () {
       if (widget.shell.folderReadsFree) unawaited(_reread());
-    });
+    }, onScreen: () => _drawn && widget.onScreen);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final drawn = Visibility.of(context);
+    // The first build's read is [initState]'s.
+    if (drawn && !_drawn && widget.onScreen) unawaited(_reread());
+    _drawn = drawn;
   }
 
   @override
@@ -112,7 +129,9 @@ class _ShellFolderState extends State<ShellFolder> {
   @override
   void didUpdateWidget(ShellFolder old) {
     super.didUpdateWidget(old);
-    if (!identical(old.shell, widget.shell) || old.tab != widget.tab) {
+    if (!identical(old.shell, widget.shell) ||
+        old.tab != widget.tab ||
+        (widget.onScreen && !old.onScreen)) {
       unawaited(_reread());
     }
   }

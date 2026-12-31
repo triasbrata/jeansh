@@ -1637,6 +1637,7 @@ class _ShellRowState extends State<_ShellRow> {
     if (!widget.shell.isConnected) return row();
     return ShellFolder(
       shell: widget.shell,
+      onScreen: tab.active,
       onFolder: (folder) => _folder = folderFromHome(folder, widget.shell.host),
       builder: (context, _) => row(),
     );

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import '../db/ai/db_identity.dart';
+import '../poll_round.dart';
 
 import 'dart:typed_data';
 
@@ -392,8 +393,12 @@ enum WorkspaceChange {
 /// The workspaces and agents of one host, over exec channels of one
 /// connection.
 class AgentCli {
-  AgentCli(this._run, {this.device = ''});
+  AgentCli(this._run, {this.device = '', this.host});
   final AgentRun _run;
+
+  /// The id of the host asked, so that polls of one round ask it for the
+  /// agents once; null shares with none.
+  final String? host;
 
   /// Who is writing, stored as a workspace's `by`.
   final String device;
@@ -691,7 +696,8 @@ class AgentCli {
   }
 
   Future<List<AgentInfo>> agents([String? ws]) async {
-    final v = _json(await _run(AgentCommands.list(ws)));
+    final command = AgentCommands.list(ws);
+    final v = _json(await PollRound.shared(host, command, () => _run(command)));
     return [
       if (v['agents'] case final List l)
         for (final a in l)

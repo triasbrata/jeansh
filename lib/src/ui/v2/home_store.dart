@@ -325,7 +325,9 @@ class _Memo {
 /// A host the sidebar is connected to.
 class _Live {
   _Live(this.host, this.link)
-    : model = AgentWorkspaces(AgentCli(link.run, device: link.device));
+    : model = AgentWorkspaces(
+        AgentCli(link.run, device: link.device, host: host.id),
+      );
 
   HostProfile host;
   final HomeLink link;
@@ -940,6 +942,7 @@ class HomeStore extends ChangeNotifier {
               folder,
               names: TerminalNames.of(live.host.id),
               open: live.link.open,
+              host: live.host.id,
             )
             ..onMoved = ((moved) => live.moved[ws.id] = moved)
             ..addListener(_tell);

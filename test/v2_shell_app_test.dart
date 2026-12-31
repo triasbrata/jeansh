@@ -24,6 +24,7 @@ import 'package:sshbox/src/data/secret_store.dart';
 import 'package:sshbox/src/db/db_session.dart';
 import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/files/transfers.dart';
+import 'package:sshbox/src/screen_poll.dart';
 import 'package:sshbox/src/git/git_diff.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/local_transport.dart';
@@ -4779,10 +4780,8 @@ void main() {
       await _start(
         tester,
         _Shell(),
-        make: () {
-          hosts.add(TmuxPaneHost());
-          return hosts.last;
-        },
+        // Connections to one host's tmux server.
+        make: () => TmuxPaneHost(hosts),
       );
       final strip = tester.widget<TabsShell>(find.byType(TabsShell));
       for (var i = 0; i < count; i++) {
@@ -4806,8 +4805,9 @@ void main() {
           '${asked() - before} commands',
         );
         expect(frames, 0);
-        // The host was still asked.
-        expect(asked(), greaterThan(before));
+        // One command a round answers for every tab of the host, and it goes
+        // on being asked as often as the tab on screen was.
+        expect(asked() - before, 60 ~/ ShellFolder.every.inSeconds);
 
         for (final host in hosts) {
           host.folder = '/srv/moved';
@@ -4826,6 +4826,38 @@ void main() {
         expect(find.byTooltip('Reconnect'), findsWidgets);
       }, variant: mac);
     }
+
+    testWidgets('shell tabs not on screen are asked rarely, and at once when '
+        'one is shown', (tester) async {
+      final hosts = await shells(tester, 3);
+      int asked() => hosts.fold(0, (n, h) => n + h.commands.length);
+      final sessions = _sessions(tester);
+      final ids = [for (final s in sessions.sessions) s.id];
+
+      // Another page is on screen, and no shell tab.
+      sessions.select(null);
+      await _settle(tester);
+      final before = asked();
+      await _framesInAMinute(tester);
+      debugPrint('3 shells, none on screen: ${asked() - before} commands');
+      expect(asked() - before, 60 ~/ (5 * ScreenPoll.rarely));
+
+      // Not yet asked again, and shown: read before the next round.
+      for (final (i, host) in hosts.indexed) {
+        host.folder = '/srv/tab$i';
+        host.program = 'vim$i';
+      }
+      sessions.select(ids.first);
+      await _settle(tester);
+      expect(find.textContaining('/srv/tab0'), findsWidgets);
+      expect(find.textContaining('vim0'), findsWidgets);
+
+      // One round answers each tab with its own pane.
+      hosts[0].folder = '/srv/again';
+      await tester.pump(ShellFolder.every);
+      await _settle(tester);
+      expect(find.textContaining('/srv/again'), findsWidgets);
+    }, variant: mac);
 
     Future<_CountingShell> agent(WidgetTester tester) async {
       final shell = _CountingShell();
@@ -4849,7 +4881,15 @@ void main() {
         '${shell.ran.length} commands',
       );
       expect(frames, 0);
-      expect(shell.ran, isNotEmpty);
+      // The sidebar and the agent view ask the host in one round: each of its
+      // lists once.
+      const rounds = 60 ~/ 5;
+      expect(shell.ran.where((c) => c.endsWith(' ws list')), hasLength(rounds));
+      expect(shell.ran.where((c) => c.endsWith('" list')), hasLength(rounds));
+      expect(
+        shell.ran.where((c) => c == terminalListCommand()),
+        hasLength(rounds),
+      );
 
       final home = store(tester);
       final one = home.projects.single.tabs.first;

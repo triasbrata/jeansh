@@ -403,6 +403,10 @@ class PaneSink implements Sink<String> {
   void close() {}
 }
 
+/// What a pane is running and where, as tmux says: see
+/// [TmuxSession.foreground].
+typedef TmuxRunning = ({bool shellInForeground, String program, String cwd});
+
 /// One tmux session on a host, as `list-sessions` describes it: a row of the
 /// Attach picker.
 class TmuxSessionInfo {
@@ -1197,9 +1201,7 @@ class TmuxSession {
   ///
   /// The shell is in the foreground when the program is the host's default
   /// shell, which is what every pane here starts, or a shell by another name.
-  Future<({bool shellInForeground, String program, String cwd})?> foreground([
-    TmuxPane? target,
-  ]) async {
+  Future<TmuxRunning?> foreground([TmuxPane? target]) async {
     final pane = target ?? focused;
     if (pane == null) return null;
     try {
@@ -1207,19 +1209,38 @@ class TmuxSession {
         'display -p -t %${pane.id} '
         '"#{default-shell}\t#{pane_current_command}\t#{pane_current_path}"',
       );
-      final fields = (reply.firstOrNull ?? '').split('\t');
-      if (fields.length < 3) return null;
-      final program = fields[1];
-      return (
-        shellInForeground:
-            program == fields[0].split('/').last || _shells.contains(program),
-        program: program,
-        // A folder may hold a tab; nothing else here can.
-        cwd: fields.skip(2).join('\t'),
-      );
+      return _running((reply.firstOrNull ?? '').split('\t'));
     } on TmuxException {
       return null;
     }
+  }
+
+  /// [foreground] of every pane the server has, by session and pane, in one
+  /// command.
+  Future<Map<(String, int), TmuxRunning>> everyForeground() async {
+    final reply = await _client.command(
+      'list-panes -a -F "#{session_name}\t#{pane_id}\t'
+      '#{default-shell}\t#{pane_current_command}\t#{pane_current_path}"',
+    );
+    return {
+      for (final line in reply)
+        if (line.split('\t') case [final session, final pane, ...final rest])
+          if ((_paneId(pane), _running(rest)) case (final id?, final now?))
+            (session, id): now,
+    };
+  }
+
+  /// What a pane's default shell, command and folder say: see [foreground].
+  static TmuxRunning? _running(List<String> fields) {
+    if (fields.length < 3) return null;
+    final program = fields[1];
+    return (
+      shellInForeground:
+          program == fields[0].split('/').last || _shells.contains(program),
+      program: program,
+      // A folder may hold a tab; nothing else here can.
+      cwd: fields.skip(2).join('\t'),
+    );
   }
 
   static const _shells = {'sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'tcsh'};
