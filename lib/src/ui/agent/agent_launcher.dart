@@ -8,13 +8,15 @@ import 'package:flutter/services.dart';
 
 import '../../dictation.dart';
 import '../../agent/agent_attach.dart';
+import '../../agent/agent_chat.dart' show BackendInfo;
 import '../../agent/agent_cli.dart';
 import '../../agent/agent_import.dart';
 import '../../agent/agent_search.dart';
 import '../../agent/command_check.dart';
 import '../../agent/workspace.dart';
-import '../../chat/claude_chat.dart' show ClaudeChat;
-import '../../chat/claude_models.dart' show hostModelCatalog, lastModelCatalog;
+import '../../chat/claude_chat.dart' show ChatModel, ChatPermission, ClaudeChat;
+import '../../chat/claude_models.dart'
+    show hostModelCatalog, lastModelCatalog, modelCatalogVersion;
 import '../../chat/slash_commands.dart';
 import '../../files/file_browser.dart';
 import '../../files/transfers.dart';
@@ -24,7 +26,6 @@ import '../../session/terminal_session.dart' show SshSessionException;
 import '../composer_chips.dart'
     show
         ComposerInfo,
-        composerModes,
         composerSheetBelow,
         confirmBypass,
         modeColour,
@@ -61,14 +62,15 @@ sealed class LauncherChoice {
   const LauncherChoice();
 }
 
-/// A new agent in [projectId], [text] and [images] its first message. [model]
-/// and [permission] are what applies to this one.
+/// A new agent in [projectId], [text] and [images] its first message. [model],
+/// [permission], and [backend] are what applies to this one.
 class LaunchNew extends LauncherChoice {
   const LaunchNew({
     required this.projectId,
     required this.text,
     required this.model,
     required this.permission,
+    this.backend = AgentBackend.defaultId,
     this.effort,
     this.images = const [],
   });
@@ -77,6 +79,7 @@ class LaunchNew extends LauncherChoice {
   final String text;
   final String model;
   final String permission;
+  final String backend;
 
   /// The level the agent is given, or null for the model's own.
   final String? effort;
@@ -463,9 +466,15 @@ class _AgentLauncherState extends State<AgentLauncher>
   /// The new terminal's project: none until the user picks one, whatever the
   /// sidebar is on.
   String _terminalProject = '';
+  String? _backend;
   String? _model;
   ({String? level})? _effort;
   String? _permission;
+
+  late final Listenable _catalogUpdates = Listenable.merge([
+    lastModelCatalog,
+    modelCatalogVersion,
+  ]);
 
   @override
   TextEditingController get attachText => _text;
@@ -746,12 +755,32 @@ class _AgentLauncherState extends State<AgentLauncher>
 
   String get _projectId =>
       _project ?? (widget.project ?? widget.projects.first).id;
-  String get _modelAlias => _model ?? widget.defaults.value.model;
+  String get _defaultBackend => widget.projects.isEmpty
+      ? AgentBackend.defaultId
+      : _chosen.defaultBackend ?? AgentBackend.defaultId;
+  String get _backendId => _backend ?? _defaultBackend;
+  List<ChatPermission> get _availableModes =>
+      BackendInfo.defaultsFor(_backendId).modes;
+  String get _modelAlias =>
+      _model ??
+      (_backendId == AgentBackend.defaultId
+          ? widget.defaults.value.model
+          : ChatModel.defaultAlias);
   String? get _effortLevel => switch (_effort) {
-    null => widget.defaults.effort.value,
+    null =>
+      _backendId == AgentBackend.defaultId
+          ? widget.defaults.effort.value
+          : null,
     final picked => picked.level,
   };
-  String get _permissionFlag => _permission ?? widget.defaults.value.permission;
+  String get _permissionFlag {
+    final raw = _permission ?? widget.defaults.value.permission;
+    final parsed = ChatPermission.reported(raw);
+    if (parsed == null || !_availableModes.contains(parsed)) {
+      return ChatPermission.manual.flag;
+    }
+    return parsed.flag;
+  }
 
   bool _matches(String q, Iterable<String> fields) {
     final hay = fields.join('\n').toLowerCase();
@@ -943,7 +972,18 @@ class _AgentLauncherState extends State<AgentLauncher>
     final moved = !terminal && id != _projectId;
     setState(() {
       if (!terminal) {
+        final prevBackend = _backendId;
         _project = id;
+        if (_backendId != prevBackend) {
+          _model = null;
+          _effort = null;
+          if (_permission != null) {
+            final parsed = ChatPermission.reported(_permission);
+            if (parsed == null || !_availableModes.contains(parsed)) {
+              _permission = null;
+            }
+          }
+        }
         return;
       }
       _runWas = _runs ? _checkKey.$1 : null;
@@ -1303,8 +1343,9 @@ class _AgentLauncherState extends State<AgentLauncher>
         text: _typed,
         model: _modelAlias,
         permission: _permissionFlag,
+        backend: _backendId,
         effort: startEffort(
-          hostModelCatalog(widget.host),
+          hostModelCatalog(widget.host, backend: _backendId),
           _modelAlias,
           _effortLevel,
         ),
@@ -1738,6 +1779,7 @@ class _AgentLauncherState extends State<AgentLauncher>
                             runSpacing: 6,
                             children: [
                               _projectChip(),
+                              _backendChip(),
                               _Chip<String>(
                                 keyName: 'machine',
                                 composer: true,
@@ -1883,14 +1925,41 @@ class _AgentLauncherState extends State<AgentLauncher>
     onPicked: (v) => _pickProject(v, terminal: false),
   );
 
+  Widget _backendChip() => _Chip<String>(
+    keyName: 'backend',
+    composer: true,
+    icon: agentBackendIcon(_backendId),
+    leading: (v) => Icon(agentBackendIcon(v)),
+    picked: _backendId,
+    label: AgentBackend.label(_backendId),
+    overridden: _backend != null && _backend != _defaultBackend,
+    options: [for (final id in AgentBackend.ids) (id, AgentBackend.label(id))],
+    onPicked: (v) {
+      if (v == _backendId) return;
+      setState(() {
+        _backend = v;
+        _model = null;
+        _effort = null;
+        if (_permission != null) {
+          final parsed = ChatPermission.reported(_permission);
+          if (parsed == null ||
+              !BackendInfo.defaultsFor(v).modes.contains(parsed)) {
+            _permission = null;
+          }
+        }
+      });
+      _focus.requestFocus();
+    },
+  );
+
   // Drawn again as a host's list arrives.
-  Widget _modelChip() => ValueListenableBuilder(
-    valueListenable: lastModelCatalog,
-    builder: (context, _, _) => _modelChipNow(),
+  Widget _modelChip() => ListenableBuilder(
+    listenable: _catalogUpdates,
+    builder: (context, _) => _modelChipNow(),
   );
 
   Widget _modelChipNow() {
-    final catalog = hostModelCatalog(widget.host);
+    final catalog = hostModelCatalog(widget.host, backend: _backendId);
     final label = modelLabel(catalog, _modelAlias);
     // Not said beside a model that does not take it.
     final effort = startEffort(catalog, _modelAlias, _effortLevel);
@@ -1915,13 +1984,13 @@ class _AgentLauncherState extends State<AgentLauncher>
       anchor: anchor,
       fromLeft: true,
       flip: true,
-      listenable: lastModelCatalog,
+      listenable: _catalogUpdates,
       info: () => ComposerInfo(
         modelAlias: _modelAlias,
         effort: _effortLevel,
-        catalog: hostModelCatalog(widget.host),
+        catalog: hostModelCatalog(widget.host, backend: _backendId),
         canPickModel: true,
-        canPickEffort: true,
+        canPickEffort: BackendInfo.defaultsFor(_backendId).supportsEffort,
       ),
     );
     if (picked == null || !mounted) return;
@@ -1936,9 +2005,10 @@ class _AgentLauncherState extends State<AgentLauncher>
   }
 
   Widget _modeChip() {
-    final mode = composerModes.firstWhere(
+    final modes = _availableModes;
+    final mode = modes.firstWhere(
       (m) => m.flag == _permissionFlag,
-      orElse: () => composerModes.first,
+      orElse: () => modes.first,
     );
     return _Chip<String>(
       keyName: 'permission',
@@ -1948,7 +2018,7 @@ class _AgentLauncherState extends State<AgentLauncher>
       picked: mode.flag,
       label: mode.label,
       overridden: _permission != null,
-      options: [for (final m in composerModes) (m.flag, m.label)],
+      options: [for (final m in modes) (m.flag, m.label)],
       onPicked: (v) async {
         if (v == 'bypassPermissions' &&
             !await confirmBypass(context, restarts: false)) {
