@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -32,9 +33,13 @@ void main() {
 
   tearDown(() => transfers.clearFinished());
 
+  /// The bars drawn: the page's is kept, unseen, under the sidebar's.
+  int drawn() => dock.evaluate().where(Visibility.of).length;
+
   Future<SessionManager> show(
     WidgetTester tester, {
     Size size = const Size(1200, 900),
+    V2ShellController? controller,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -63,6 +68,7 @@ void main() {
           secrets: secrets,
           sessions: sessions,
           tabs: tabs,
+          controller: controller,
           onOpenHost: (_) async {},
           onDeleteProfile: (_) async {},
           home: home,
@@ -426,6 +432,77 @@ void main() {
     await _settle(tester);
     expect(dock, findsNothing);
     expect(tester.getRect(find.byType(TabsShell)).bottom, greaterThan(890));
+    await end(tester);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a sidebar leaving keeps the one bar until it is gone', (
+    tester,
+  ) async {
+    final controller = V2ShellController();
+    await show(tester, controller: controller);
+    final job = _Job('notes.txt');
+    await tester.pump();
+    controller.toggleSidebar();
+    await _settle(tester);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(600, 400));
+    addTearDown(mouse.removePointer);
+    Future<void> point(double x) async {
+      await mouse.moveTo(Offset(x, 400));
+      await tester.pump();
+    }
+
+    void atTheFoot(String reason) {
+      expect(drawn(), 1, reason: reason);
+      expect(
+        tester.getSize(dock).width,
+        greaterThan(1000),
+        reason: '$reason: along the page',
+      );
+    }
+
+    atTheFoot('hidden');
+    await point(2);
+    await _settle(tester);
+    expect(drawn(), 1, reason: 'over the page');
+
+    await point(600);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(dock, findsNWidgets(2), reason: 'still on its way');
+    expect(drawn(), 1, reason: 'leaving');
+    await _settle(tester);
+    atTheFoot('gone');
+
+    // Sent back before it has moved, it goes during a build.
+    await point(2);
+    await point(600);
+    await _settle(tester);
+    atTheFoot('sent back at once');
+
+    // Docked while it floats, it goes without leaving.
+    await point(2);
+    await _settle(tester);
+    controller.toggleSidebar();
+    await _settle(tester);
+    expect(drawn(), 1, reason: 'docked');
+    await point(600);
+    controller.toggleSidebar();
+    await _settle(tester);
+    atTheFoot('hidden again');
+
+    // With animations off it is gone, and the page's bar there, at once.
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await _settle(tester);
+    await point(2);
+    expect(drawn(), 1, reason: 'there at once');
+    await point(600);
+    await tester.pump();
+    atTheFoot('gone at once');
+
+    await job.finish(tester);
+    await tester.pump(const Duration(seconds: 4));
     await end(tester);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
