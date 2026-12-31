@@ -286,6 +286,7 @@ void main() {
     final rig = _Rig()..sample();
     // The overlay says it was built in this frame, and so was the app's work.
     rig.monitor.addListener(() {});
+    rig.footprint += 20 * _mb;
     rig.sample();
     rig.monitor.drawn();
     final own =
