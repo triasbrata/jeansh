@@ -15,6 +15,7 @@ import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 
 import 'fake_file_browser.dart';
+
 import 'package:sshbox/src/ui/tui.dart';
 
 class _NoSecrets implements SecretStore {
@@ -361,6 +362,20 @@ void main() {
     expect(manager.sessions.single.diffs, isEmpty);
     expect(manager.activeKind, TabKind.git);
     expect(find.byType(GitDiffPage), findsNothing);
+  });
+
+  testWidgets('closing the terminal ends the list its Git tab kept', (
+    tester,
+  ) async {
+    await pumpTabs(tester);
+    await openGit(tester);
+    final kept = manager.sessions.single.gitList!;
+
+    await manager.closeAll();
+    await tester.pumpAndSettle();
+
+    expect(find.byType(TerminalGit), findsNothing);
+    expect(() => kept.addListener(() {}), throwsFlutterError);
   });
 
   testWidgets('a diff goes on working after the panel that opened it closes', (

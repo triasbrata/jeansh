@@ -222,7 +222,14 @@ class GitModeController extends ChangeNotifier {
   void moveTo(String to) {
     if (to == _followed) return;
     _followed = to;
-    if (to != folder) return _lookFrom(to);
+    if (to != folder) {
+      // A cd asks no remote: the first read, a repository picked by hand and
+      // Refresh do.
+      final fetched = _fetched;
+      _lookFrom(to);
+      _fetched = fetched;
+      return;
+    }
     // The folder picked is where the terminal has come to.
     _tell();
   }
@@ -239,6 +246,12 @@ class GitModeController extends ChangeNotifier {
 
   /// Back to the folder this looked from before one was picked.
   void lookBack() => lookIn(_followed);
+
+  /// The folder followed: the project's, or where the terminal last was.
+  String get followed => _followed;
+
+  /// The folder looked from is not there, or may not be entered.
+  bool get gone => _repos?.gone ?? false;
 
   /// The search for repositories was cut short.
   bool get cut => _repos?.cut ?? false;
@@ -275,6 +288,8 @@ class GitModeController extends ChangeNotifier {
   /// Reads the repository again. The remote is asked what it has the first
   /// time, and with [fetch].
   Future<void> refresh({bool fetch = false}) async {
+    // Owed until done: by where this looks from by then, if it has moved.
+    if (fetch) _fetched = false;
     final generation = ++_generation;
     bool outdated() => _disposed || generation != _generation;
     reading = true;
@@ -550,9 +565,14 @@ class GitModeController extends ChangeNotifier {
     _tell();
   }
 
-  Future<String?> stageAll() => _act((repo) => repo.stageAll());
-  Future<String?> stage(String path) => _act((repo) => repo.stage(path));
-  Future<String?> unstage(String path) => _act((repo) => repo.unstage(path));
+  // [root] is the repository the row or the button was drawn from: a press on
+  // one that has been left since changes nothing.
+  Future<String?> stageAll({required String root}) =>
+      _act(on: root, (repo) => repo.stageAll());
+  Future<String?> stage(String path, {required String root}) =>
+      _act(on: root, (repo) => repo.stage(path));
+  Future<String?> unstage(String path, {required String root}) =>
+      _act(on: root, (repo) => repo.unstage(path));
 
   Future<String?> discard(GitStatusEntry entry, {required String root}) => _act(
     on: root,

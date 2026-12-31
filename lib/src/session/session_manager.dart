@@ -785,6 +785,10 @@ class LiveSession extends ChangeNotifier {
     );
   }
 
+  /// The git tab's and the drawer's list, kept here: the drawer is gone once
+  /// it shuts, and comes back on what was picked.
+  ChangeNotifier? gitList;
+
   ClaudeChat? _chat;
 
   /// The conversation the chat tab shows, made the first time it is asked
@@ -2281,8 +2285,7 @@ printf "sshbox\t%s\t%s\t%s\t%s\t%s\t1\n" "${p#/proc/}" "$t" "$(cat "$f/comm" 2>/
     unawaited(_teardown(kill: _killsTmux));
     _chat?.dispose();
     _chat = null;
-    // Not only the git tab's: the panel also opens in the terminal's drawer,
-    // which never closes them.
+    gitList?.dispose();
     openRequests.dispose();
     _terminal.dispose();
     super.dispose();

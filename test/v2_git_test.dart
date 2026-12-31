@@ -2980,7 +2980,7 @@ void main() {
       host.write('api/limiter.go', 'edited\n');
 
       final reading = git.refresh();
-      await git.stage('limiter.go');
+      await git.stage('limiter.go', root: git.repo!.root);
       await reading;
 
       expect(git.reading, isFalse);
@@ -3042,11 +3042,14 @@ void main() {
       // Whatever else a transport throws is said too.
       failing = "'add'";
       thrown = StateError('the channel closed');
-      expect(await git.stage('limiter.go'), contains('the channel closed'));
+      expect(
+        await git.stage('limiter.go', root: git.repo!.root),
+        contains('the channel closed'),
+      );
 
       // A read that fails after a change is the card's to say.
       failing = "'status'";
-      await git.stage('limiter.go');
+      await git.stage('limiter.go', root: git.repo!.root);
       expect(git.readError, contains('the channel closed'));
       failing = null;
       await git.refresh();

@@ -94,6 +94,7 @@ class GitMode extends StatefulWidget {
     required this.hostName,
     required this.connected,
     this.connecting = false,
+    this.keepsList = false,
     required this.onRetry,
     required this.onOpenDiff,
     this.onRefresh,
@@ -111,6 +112,10 @@ class GitMode extends StatefulWidget {
   final GitViewState view;
   final String hostName;
   final bool connected;
+
+  /// What was last read stays on screen while not [connected], its actions
+  /// off, under a line that says so.
+  final bool keepsList;
 
   /// A connection is being made: the header above says so.
   final bool connecting;
@@ -219,6 +224,9 @@ class _GitModeState extends State<GitMode> {
     }
   }
 
+  /// Nothing can be changed now.
+  bool _busy(GitModeController git) => git.acting || !widget.connected;
+
   TermulPalette get _p => TermulThemeData.of(context).palette;
   TextStyle get _small => Theme.of(context).textTheme.bodySmall!;
 
@@ -241,12 +249,28 @@ class _GitModeState extends State<GitMode> {
     builder: (context, _) {
       final several = widget.projects.length > 1;
       final sections = _sections();
-      final offline = _offline();
+      final kept =
+          widget.keepsList &&
+          !widget.connected &&
+          sections.any((s) => s.git.loaded && s.git.repo != null);
+      final offline = kept ? null : _offline();
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (!several && (widget.connected || !widget.connecting))
+          if (!several && (kept || widget.connected || !widget.connecting))
             _header(sections.first),
+          if (kept)
+            SidebarRow(
+              label: widget.connecting
+                  ? 'Reconnecting to ${widget.hostName}…'
+                  : 'Not connected. Reconnect',
+              icon: Icons.warning_amber_rounded,
+              touch: widget.phone,
+              logName: 'Retry',
+              onTap: widget.connecting
+                  ? null
+                  : () => unawaited(widget.onRetry()),
+            ),
           Expanded(
             child: CustomScrollView(
               controller: _scroll,
@@ -303,7 +327,11 @@ class _GitModeState extends State<GitMode> {
     final wrong = git.readError != null
         ? 'Could not read'
         : git.notRepository
-        ? (git.cut ? 'Search cut short' : 'Not a repository')
+        ? (git.gone
+              ? 'Folder not found'
+              : git.cut
+              ? 'Search cut short'
+              : 'Not a repository')
         : null;
     return [
       TuiRepoHeader(
@@ -478,7 +506,7 @@ class _GitModeState extends State<GitMode> {
 
   Future<void> _menu(BuildContext anchor, _Section section) async {
     final git = section.git;
-    final idle = widget.connected && !git.acting;
+    final idle = !_busy(git);
     final ready = idle && git.loaded && git.repo != null;
     final picked = await _choose<VoidCallback>(anchor, [
       TuiMenuItem(
@@ -574,7 +602,9 @@ class _GitModeState extends State<GitMode> {
         ),
       ],
     ];
-    if (git.readError != null) {
+    // A list kept while not connected is not put away for a read that failed.
+    if (git.readError != null &&
+        (widget.connected || !git.loaded || git.repo == null)) {
       return [
         _Card(
           phone: widget.phone,
@@ -603,18 +633,28 @@ class _GitModeState extends State<GitMode> {
           )
         : null;
     if (git.notRepository) {
+      // The folder looked from, which is the one Initialize acts on.
+      final looked = git.picked ? git.folder : section.name;
+      if (git.gone) {
+        return [
+          _Card(
+            phone: widget.phone,
+            icon: Icons.folder_off_outlined,
+            title: 'Folder not found',
+            detail: '$looked is gone, or cannot be opened.',
+            more: [...pick, ...back],
+          ),
+        ];
+      }
       if (cut != null) return [cut];
       return [
         _Card(
           phone: widget.phone,
           icon: Icons.account_tree_outlined,
           title: 'Not a Git repository',
-          // The folder looked from, which is the one Initialize acts on.
-          detail:
-              '${git.picked ? git.folder : section.name} is not under version '
-              'control.$skipped',
+          detail: '$looked is not under version control.$skipped',
           action: widget.canInit ? 'Initialize' : null,
-          onPressed: git.acting ? null : () => unawaited(git.init()),
+          onPressed: _busy(git) ? null : () => unawaited(git.init()),
           more: [...pick, ...back],
         ),
       ];
@@ -645,7 +685,7 @@ class _GitModeState extends State<GitMode> {
           title: const GitPushRejected().message,
           action: 'Sync',
           alarm: true,
-          onPressed: git.acting ? null : () => unawaited(_sync(section)),
+          onPressed: _busy(git) ? null : () => unawaited(_sync(section)),
         ),
       if (git.syncError case final why?) _error(why),
       _commitBox(git, repo.root, staged.length, indented: indented),
@@ -694,7 +734,7 @@ class _GitModeState extends State<GitMode> {
       label: 'Branch ${git.branch}',
       style: style,
       touch: widget.phone,
-      onPressed: git.acting
+      onPressed: _busy(git)
           ? null
           : (anchor) => unawaited(_pickBranch(anchor, section)),
     );
@@ -865,7 +905,7 @@ class _GitModeState extends State<GitMode> {
             TuiButton(
               label: 'Create',
               logName: 'Create branch',
-              onPressed: git.acting
+              onPressed: _busy(git)
                   ? null
                   : () => unawaited(git.createBranch()),
             ),
@@ -895,7 +935,7 @@ class _GitModeState extends State<GitMode> {
       behind: sync.behind,
       busy: git.progress == null ? null : const SidebarSpinner(size: 14),
       touch: widget.phone,
-      onPressed: can && !git.acting ? () => unawaited(_sync(section)) : null,
+      onPressed: can && !_busy(git) ? () => unawaited(_sync(section)) : null,
     );
   }
 
@@ -927,6 +967,8 @@ class _GitModeState extends State<GitMode> {
     required bool indented,
   }) {
     final git = section.git;
+    // What Stage All is drawn over.
+    final root = git.repo!.root;
     final open = !git.shut.contains(kind);
     final depth = indented ? 1 : 0;
     return [
@@ -957,9 +999,9 @@ class _GitModeState extends State<GitMode> {
                 tooltip: 'Stage All',
                 logName: 'Stage All',
                 touch: widget.phone,
-                onPressed: git.acting
+                onPressed: _busy(git)
                     ? null
-                    : () => unawaited(_say(git.stageAll())),
+                    : () => unawaited(_say(git.stageAll(root: root))),
               ),
       ),
       if (open)
@@ -994,7 +1036,7 @@ class _GitModeState extends State<GitMode> {
         : _many(holds.files, 'file');
     final key = GitModeController.fileKey(repo, path, staged: false);
     void toggle() => unawaited(_say(git.toggleFolder(path)));
-    void stage() => unawaited(_say(git.stage(path)));
+    void stage() => unawaited(_say(git.stage(path, root: repo.root)));
     void menu(Offset at) => unawaited(
       showModeActions(context, at, [
         TuiMenuItem(
@@ -1006,6 +1048,7 @@ class _GitModeState extends State<GitMode> {
         TuiMenuItem(
           value: stage,
           label: 'Stage $name ($many)',
+          enabled: widget.connected,
           leading: Icon(Icons.add, color: _p.dim),
           logName: 'Stage',
         ),
@@ -1013,6 +1056,7 @@ class _GitModeState extends State<GitMode> {
         TuiMenuItem(
           value: () => unawaited(_discardFolder(git, repo.root, path)),
           label: 'Discard $name ($many)…',
+          enabled: widget.connected,
           leading: Icon(Icons.delete_outline, color: _p.dim),
           logName: 'Discard',
         ),
@@ -1023,7 +1067,7 @@ class _GitModeState extends State<GitMode> {
       tooltip: 'Stage $path ($many)',
       logName: 'Stage',
       touch: widget.phone,
-      onPressed: git.acting ? null : stage,
+      onPressed: _busy(git) ? null : stage,
     );
     return [
       GestureDetector(
@@ -1053,7 +1097,7 @@ class _GitModeState extends State<GitMode> {
                       icon: Icons.delete_outline,
                       tooltip: 'Discard $path ($many)',
                       logName: 'Discard',
-                      onPressed: git.acting
+                      onPressed: _busy(git)
                           ? null
                           : () =>
                                 unawaited(_discardFolder(git, repo.root, path)),
@@ -1122,7 +1166,11 @@ class _GitModeState extends State<GitMode> {
     void open() =>
         widget.onOpenDiff(git.fileDiff(repo, entry.path, staged: staged));
     void move() => unawaited(
-      _say(staged ? git.unstage(entry.path) : git.stage(entry.path)),
+      _say(
+        staged
+            ? git.unstage(entry.path, root: repo.root)
+            : git.stage(entry.path, root: repo.root),
+      ),
     );
     final menu = staged
         ? null
@@ -1134,7 +1182,7 @@ class _GitModeState extends State<GitMode> {
       tooltip: staged ? 'Unstage ${entry.path}' : 'Stage ${entry.path}',
       logName: staged ? 'Unstage' : 'Stage',
       touch: widget.phone,
-      onPressed: git.acting ? null : move,
+      onPressed: _busy(git) ? null : move,
     );
     // What a staged row and a phone's show all the time, the rest under the
     // pointer.
@@ -1168,7 +1216,7 @@ class _GitModeState extends State<GitMode> {
                     icon: Icons.delete_outline,
                     tooltip: 'Discard ${entry.path}',
                     logName: 'Discard',
-                    onPressed: git.acting
+                    onPressed: _busy(git)
                         ? null
                         : () => unawaited(_discard(git, repo.root, entry)),
                   ),
@@ -1210,6 +1258,7 @@ class _GitModeState extends State<GitMode> {
         value: stage,
         label: 'Stage',
         leading: Icon(Icons.add, color: _p.dim),
+        enabled: widget.connected,
         logName: 'Stage',
       ),
       const TuiMenuDivider(),
@@ -1219,7 +1268,9 @@ class _GitModeState extends State<GitMode> {
         leading: Icon(Icons.delete_outline, color: _p.dim),
         // A conflict is settled by hand: there is no one version to go back to.
         enabled:
-            entry.worktree != GitChange.conflicted && !entry.path.endsWith('/'),
+            widget.connected &&
+            entry.worktree != GitChange.conflicted &&
+            !entry.path.endsWith('/'),
         logName: 'Discard',
       ),
     ];
@@ -1328,7 +1379,7 @@ class _GitModeState extends State<GitMode> {
               logName: 'Commit',
               centered: true,
               onPressed:
-                  staged == 0 || message.text.trim().isEmpty || git.acting
+                  staged == 0 || message.text.trim().isEmpty || _busy(git)
                   ? null
                   : () => unawaited(_commit(git, root)),
             ),
@@ -1370,7 +1421,7 @@ class _GitModeState extends State<GitMode> {
           label: whose,
           style: TuiBranchChipStyle.outlined,
           touch: widget.phone,
-          onPressed: git.acting
+          onPressed: _busy(git)
               ? null
               : (anchor) => unawaited(_pickHistory(anchor, git)),
         ),
@@ -1396,7 +1447,7 @@ class _GitModeState extends State<GitMode> {
           icon: Icons.account_tree_outlined,
           logName: 'Switch branch',
           touch: widget.phone,
-          onTap: git.acting
+          onTap: _busy(git)
               ? null
               : () => unawaited(_confirmSwitch(section, other)),
         ),

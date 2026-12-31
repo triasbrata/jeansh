@@ -44,7 +44,10 @@ class TerminalGit extends StatefulWidget {
 }
 
 class _TerminalGitState extends State<TerminalGit> {
-  GitModeController? _git;
+  /// Kept with the session, so that the drawer, gone once it shuts, comes
+  /// back on the repository and the folder that were picked.
+  late GitModeController? _git = widget.session.gitList as GitModeController?;
+
   final _view = GitViewState();
 
   late bool _connected;
@@ -62,7 +65,8 @@ class _TerminalGitState extends State<TerminalGit> {
   @override
   void dispose() {
     widget.session.removeListener(_onSession);
-    _git?.dispose();
+    // A search under way ends once nothing shows the list.
+    _git?.release();
     _view.dispose();
     super.dispose();
   }
@@ -74,18 +78,22 @@ class _TerminalGitState extends State<TerminalGit> {
     setState(() {});
   }
 
-  Stream<String> _run(String command) {
-    final run = widget.session.commands;
-    if (run == null || !widget.session.isConnected) {
+  /// Holds the session, not this page, which the list outlives.
+  static GitRunner _runOn(LiveSession session) => (command) {
+    final run = session.commands;
+    if (run == null || !session.isConnected) {
       throw const GitException('Not connected.');
     }
     return run(command);
-  }
+  };
 
   void _follow(String folder) {
     final git = _git;
     if (git == null) {
-      _git = GitModeController(run: _run, folder: folder);
+      widget.session.gitList = _git = GitModeController(
+        run: _runOn(widget.session),
+        folder: folder,
+      );
     } else if (widget.session.isConnected) {
       // A shell that dropped cannot say where it is: the list stays.
       git.moveTo(folder);
@@ -111,6 +119,7 @@ class _TerminalGitState extends State<TerminalGit> {
             shell: session,
             tab: _connects,
             onFolder: _follow,
+            lastKnown: () => _git?.followed,
             builder: (context, reread) => GitMode(
               projects: [
                 (
@@ -126,6 +135,7 @@ class _TerminalGitState extends State<TerminalGit> {
               connecting: session.connecting,
               phone: phone,
               canInit: false,
+              keepsList: true,
               onRetry: () => connectInSheet(
                 context,
                 session,

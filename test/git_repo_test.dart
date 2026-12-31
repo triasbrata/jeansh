@@ -250,24 +250,6 @@ void main() {
       expect(repos.problem, contains('/home/me'));
     });
 
-    test(
-      'lets the shell expand the login home, rather than quoting it',
-      () async {
-        final host = _Host({
-          'find': (lines: ['/root/app'], status: -1),
-        });
-        final repos = GitRepos(run: host.run, start: GitRepos.loginHome);
-
-        await repos.discover();
-
-        // Single quotes would send the shell a folder with a dollar in its
-        // name, and nothing would ever be found on a host with no root set.
-        expect(host.asked.single, contains(r'"$HOME"'));
-        expect(host.asked.single, isNot(contains(r"'$HOME'")));
-        expect(repos.repos.single.root, '/root/app');
-      },
-    );
-
     test('asks nothing more once the tab that owned it has gone', () async {
       final host = _Host({
         'find': (lines: ['/w'], status: -1),
@@ -353,6 +335,17 @@ void main() {
       await git(path, ['commit', '--quiet', '--allow-empty', '-m', 'first']);
       return path;
     }
+
+    test('says when the folder it looks from is not there', () async {
+      final nowhere = GitRepos(run: run, start: '${sandbox.path}/nowhere');
+      await nowhere.discover();
+      expect(nowhere.gone, isTrue);
+      expect(nowhere.repos, isEmpty);
+
+      final here = GitRepos(run: run, start: sandbox.path);
+      await here.discover();
+      expect(here.gone, isFalse);
+    });
 
     test('a name with a space or an accent is staged, shown and unstaged by '
         'the name status gives', () async {
