@@ -1366,7 +1366,9 @@ func (s *server) writer(c *client, files []*os.File, from uint64, tail int64, sn
 		return true
 	}
 	// A tail of the log, with what is still true of the rest said first, for a
-	// device that asks for one and can have the conversation from the index.
+	// device that asks for one and can have the conversation from the index,
+	// made now where it is not there. The device is already registered: what
+	// happens meanwhile waits in its queue, after snap.
 	var cut int64 // the lines that start before this byte of the log are left out
 	if tail > 0 && from == 0 {
 		var total int64
@@ -1375,12 +1377,8 @@ func (s *server) writer(c *client, files []*os.File, from uint64, tail int64, sn
 				total += st.Size()
 			}
 		}
-		switch {
-		case total <= tail:
-		case indexReady(sid):
+		if total > tail && indexWithin(sid, envDuration("JEANSH_AGENT_INDEX_WAIT", indexWait)) {
 			cut = total - tail
-		default:
-			kickIndex(sid) // for the next one; this one gets it all
 		}
 	}
 	// send_now: this relay passes a Send now on; an older one makes it a Stop.
