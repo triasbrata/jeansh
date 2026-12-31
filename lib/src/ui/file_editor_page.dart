@@ -2183,7 +2183,7 @@ class _PictureViewState extends State<PictureView> {
   void initState() {
     super.initState();
     if (widget.image case final HostPicture host) {
-      _held = host..cache.hold(host.ref);
+      _held = host..cache.hold(host.picture);
     }
     _view.addListener(_onView);
     _width = widget.width;
@@ -2206,7 +2206,7 @@ class _PictureViewState extends State<PictureView> {
 
   @override
   void dispose() {
-    if (_held case final held?) held.cache.release(held.ref);
+    if (_held case final held?) held.cache.release(held.picture);
     _view.dispose();
     super.dispose();
   }

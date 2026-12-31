@@ -7,44 +7,62 @@ import 'package:flutter/painting.dart';
 /// The pictures read from hosts, held once for all chats of the app.
 final hostPictures = PictureCache();
 
-/// Pictures by their ref, which is their hash: at most [limit] bytes of them,
-/// the oldest dropped first. One on screen is never dropped, also when those
-/// on screen are over the limit together, else they would be read without end.
-/// One dropped leaves nothing in Flutter's image cache.
+/// A picture of one host. A host names its pictures by their hash, but only
+/// its own word says so: one host's picture never stands for another's.
+typedef PictureKey = ({String? host, String ref});
+
+/// At most [limit] bytes of hosts' pictures, the one used longest ago dropped
+/// first. One on screen is never dropped, also when those on screen are over
+/// the limit together, else they would be read without end.
+///
+/// Flutter's image cache keeps what it decoded, under [PictureKey]s, so it
+/// never holds a picture's file: a thumbnail stays when the bytes go, and a
+/// picture drawn whole goes with them.
 class PictureCache extends ChangeNotifier {
   PictureCache({this.limit = 24 * 1024 * 1024});
 
   final int limit;
 
-  /// Oldest first.
-  final _kept = <String, _Kept>{};
-  final _onScreen = <String, int>{};
+  /// The one used longest ago first.
+  final _kept = <PictureKey, _Kept>{};
+  final _onScreen = <PictureKey, int>{};
+
+  /// How long each picture ever kept was, for a chip to say after it is gone.
+  final _sizes = <PictureKey, int>{};
   bool _trimAsked = false;
 
   int get bytes => _kept.values.fold(0, (n, kept) => n + kept.bytes.length);
 
-  /// The bytes of [ref], if kept. A [chat] that asks uses it from now on.
-  Uint8List? of(String ref, [Object? chat]) {
-    final kept = _kept[ref];
+  /// The bytes of [key], if kept. A [chat] that asks uses it from now on.
+  Uint8List? of(PictureKey key, [Object? chat]) {
+    final kept = _kept[key];
     if (chat != null) kept?.chats.add(chat);
     return kept?.bytes;
   }
 
-  void put(String ref, Uint8List bytes, Object chat) {
-    _kept.putIfAbsent(ref, () => _Kept(bytes)).chats.add(chat);
+  int? sizeOf(PictureKey key) => _sizes[key];
+
+  void put(PictureKey key, Uint8List bytes, Object chat) {
+    _sizes[key] = bytes.length;
+    _kept.putIfAbsent(key, () => _Kept(bytes)).chats.add(chat);
     _trim();
     notifyListeners();
   }
 
-  /// [ref] is on screen until it is released as often as it was held.
-  void hold(String ref) => _onScreen[ref] = (_onScreen[ref] ?? 0) + 1;
+  /// [key] is on screen until it is released as often as it was held.
+  void hold(PictureKey key) {
+    _onScreen[key] = (_onScreen[key] ?? 0) + 1;
+    // Used now: the last to go.
+    final kept = _kept.remove(key);
+    if (kept != null) _kept[key] = kept;
+  }
 
-  void release(String ref) {
-    final left = (_onScreen[ref] ?? 1) - 1;
+  void release(PictureKey key) {
+    final left = (_onScreen[key] ?? 1) - 1;
     if (left > 0) {
-      _onScreen[ref] = left;
+      _onScreen[key] = left;
     } else {
-      _onScreen.remove(ref);
+      _onScreen.remove(key);
       _trimSoon();
     }
   }
@@ -57,11 +75,21 @@ class PictureCache extends ChangeNotifier {
     _trimSoon();
   }
 
-  /// [ref] drawn [width] pixels wide. What draws it holds no bytes, and its
-  /// key in the image cache is the ref.
-  ImageProvider thumbnail(String ref, int width) {
-    _kept[ref]?.widths.add(width);
-    return ResizeImage(HostPicture(ref, this), width: width);
+  /// [key] drawn [width] pixels wide. What draws it holds no bytes.
+  ImageProvider thumbnail(PictureKey key, int width) =>
+      ResizeImage(HostPicture(key, this), width: width);
+
+  /// Whether the image cache has [image] decoded, to be drawn with no bytes.
+  bool decoded(ImageProvider image) {
+    var has = false;
+    // A key of ours and its resized one are there at once.
+    unawaited(
+      image.obtainKey(ImageConfiguration.empty).then((key) {
+        final status = PaintingBinding.instance.imageCache.statusForKey(key);
+        has = status.keepAlive || status.live;
+      }),
+    );
+    return has;
   }
 
   // After the frame's building: one list's chip lets go as another takes hold.
@@ -76,21 +104,17 @@ class PictureCache extends ChangeNotifier {
 
   bool _trim() {
     var over = bytes - limit;
-    final drop = <String>[];
-    for (final MapEntry(key: ref, value: kept) in _kept.entries) {
-      if (_onScreen.containsKey(ref)) continue;
+    final drop = <PictureKey>[];
+    for (final MapEntry(:key, value: kept) in _kept.entries) {
+      if (_onScreen.containsKey(key)) continue;
       if (kept.chats.isEmpty || over > 0) {
-        drop.add(ref);
+        drop.add(key);
         over -= kept.bytes.length;
       }
     }
-    for (final ref in drop) {
-      final kept = _kept.remove(ref)!;
-      final picture = HostPicture(ref, this);
-      for (final width in kept.widths) {
-        unawaited(ResizeImage(picture, width: width).evict());
-      }
-      for (final most in kept.whole) {
+    for (final key in drop) {
+      final picture = HostPicture(key, this);
+      for (final most in _kept.remove(key)!.whole) {
         unawaited(_within(picture, most).evict());
       }
     }
@@ -104,9 +128,7 @@ class _Kept {
   final Uint8List bytes;
   final chats = <Object>{};
 
-  /// The widths of its thumbnails, and the sizes it was drawn whole at: each
-  /// an image cache entry of its own.
-  final widths = <int>{};
+  /// The sizes it was drawn whole at, each an image cache entry of its own.
   final whole = <int>{};
 }
 
@@ -120,19 +142,19 @@ ResizeImage _within(ImageProvider image, int most) => ResizeImage(
 /// [image] as a viewer draws it, no more than [most] pixels each way. A
 /// host's picture is noted, to leave the image cache when it is dropped.
 ImageProvider wholePicture(ImageProvider image, int most) {
-  if (image is HostPicture) image.cache._kept[image.ref]?.whole.add(most);
+  if (image is HostPicture) image.cache._kept[image.picture]?.whole.add(most);
   return _within(image, most);
 }
 
-/// A picture of [cache], whole. Named by its ref alone, so that neither what
-/// draws it nor the image cache keeps its bytes.
+/// A picture of [cache]. Named by its host and ref alone, so that neither
+/// what draws it nor the image cache keeps its bytes.
 class HostPicture extends ImageProvider<HostPicture> {
-  const HostPicture(this.ref, this.cache);
+  const HostPicture(this.picture, this.cache);
 
-  final String ref;
+  final PictureKey picture;
   final PictureCache cache;
 
-  Uint8List? get bytes => cache.of(ref);
+  Uint8List? get bytes => cache.of(picture);
 
   @override
   Future<HostPicture> obtainKey(ImageConfiguration configuration) =>
@@ -146,18 +168,14 @@ class HostPicture extends ImageProvider<HostPicture> {
 
   Future<ui.Codec> _load(ImageDecoderCallback decode) async {
     final kept = bytes;
-    if (kept == null) {
-      // Not remembered as broken: it is read from the host again.
-      scheduleMicrotask(() => PaintingBinding.instance.imageCache.evict(this));
-      throw StateError('picture not kept');
-    }
+    if (kept == null) throw StateError('picture not kept');
     return decode(await ui.ImmutableBuffer.fromUint8List(kept));
   }
 
   @override
   bool operator ==(Object other) =>
-      other is HostPicture && other.ref == ref && other.cache == cache;
+      other is HostPicture && other.picture == picture && other.cache == cache;
 
   @override
-  int get hashCode => Object.hash(ref, cache);
+  int get hashCode => Object.hash(picture, cache);
 }

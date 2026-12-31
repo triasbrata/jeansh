@@ -474,10 +474,10 @@ class _Thumb extends StatelessWidget {
         child: Icon(Icons.broken_image_outlined, color: p.dim),
       ),
     );
-    Widget none() => SizedBox(
+    Widget none(bool loading) => SizedBox(
       width: size,
       height: size,
-      child: item.uploading || item.loading
+      child: loading
           ? const Center(
               child: SizedBox(width: 14, height: 14, child: TuiSpinner()),
             )
@@ -490,15 +490,16 @@ class _Thumb extends StatelessWidget {
         child: HeldPicture(
           chat: chat,
           ref: ref,
-          builder: (context, kept) =>
-              kept ? picture(chat.pictureCache.thumbnail(ref, width)) : none(),
+          width: width,
+          builder: (context, image, loading) =>
+              image == null ? none(loading) : picture(image),
         ),
       );
     }
     if (item.thumb case final bytes?) {
       return picture(ResizeImage(MemoryImage(bytes), width: width));
     }
-    return none();
+    return none(item.uploading || item.loading);
   }
 }
 

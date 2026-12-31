@@ -2582,7 +2582,7 @@ class _AgentTabViewState extends State<AgentTabView>
         for (final (i, pic) in e.pictures.indexed)
           _sentPicture(e.pictures, i, 'image${i + 1}', pic),
       ],
-      // A picture come or dropped, or one that could not be read.
+      // A picture come, or one that could not be read.
       changes: switch (widget.tabContext.chat) {
         final chat? => Listenable.merge([chat, chat.pictureCache]),
         null => null,
@@ -2632,24 +2632,27 @@ class _AgentTabViewState extends State<AgentTabView>
     final chat = widget.tabContext.chat;
     final ref = pic.bytes == null ? pic.ref : null;
     final kept = ref == null ? null : chat?.pictureOf(ref, ask: false);
-    // The length alone: a chip that held the bytes would keep them.
-    final size = (pic.bytes ?? kept?.bytes)?.length;
-    final gone = size == null && (kept == null || kept.gone);
-    final unread = size == null && (kept?.unread ?? false);
+    final gone = pic.bytes == null && (kept == null || kept.gone);
+    final unread = kept?.unread ?? false;
+    // The length alone, kept when the bytes are not: a chip that held them
+    // would keep them.
+    final size =
+        pic.bytes?.length ??
+        kept?.bytes?.length ??
+        (ref == null ? null : chat?.pictureCache.sizeOf(chat.pictureKey(ref)));
     return AttachItem(
       name: name,
-      subtitle: size != null
-          ? humanSize(size)
-          : gone
+      subtitle: gone
           ? 'no longer kept'
           : unread
           ? 'tap to load again'
+          : size != null
+          ? humanSize(size)
           : 'loading…',
       thumb: pic.bytes,
-      host: chat != null && ref != null && !gone && !unread
+      host: chat != null && ref != null && !gone
           ? (chat: chat, ref: ref)
           : null,
-      loading: size == null && !gone && !unread,
       onOpen: () => _openSent(all, i, name),
     );
   }
@@ -2657,22 +2660,14 @@ class _AgentTabViewState extends State<AgentTabView>
   /// A tap on a sent picture's chip, by what there is of it then.
   void _openSent(List<ChatPicture> all, int i, String name) {
     final pic = all[i];
+    if (pic.bytes case final bytes?) {
+      all.length > 1 ? _openGallery(all, i) : _openPicture(name, bytes);
+      return;
+    }
     final chat = widget.tabContext.chat;
-    final ref = pic.bytes == null ? pic.ref : null;
+    final ref = pic.ref;
     final kept = ref == null ? null : chat?.pictureOf(ref, ask: false);
-    final have = pic.bytes != null || kept?.bytes != null;
-    if (have && all.length > 1) {
-      _openGallery(all, i);
-    } else if (pic.bytes case final bytes?) {
-      _openPicture(name, bytes);
-    } else if (have) {
-      // The viewer holds it while it is open.
-      unawaited(
-        showPicture(context, HostPicture(ref!, chat!.pictureCache), name),
-      );
-    } else if (kept?.unread ?? false) {
-      unawaited(_loadAndOpen(name, ref!));
-    } else if (kept == null || kept.gone) {
+    if (kept == null || kept.gone) {
       final update = widget.tabContext.onUpdateNeeded;
       final old =
           (kept?.tooOld ?? false) ||
@@ -2687,6 +2682,11 @@ class _AgentTabViewState extends State<AgentTabView>
         'The host no longer keeps this picture.',
         type: TuiToastType.warning,
       );
+    } else if (all.length > 1 && !kept.unread) {
+      // The gallery shows one still being read as loading.
+      _openGallery(all, i);
+    } else {
+      unawaited(_loadAndOpen(name, ref!));
     }
   }
 
@@ -2697,22 +2697,34 @@ class _AgentTabViewState extends State<AgentTabView>
     ),
   );
 
-  /// A tap on a picture that was not got: asked for again, and opened when it
-  /// comes.
+  /// The pictures a tap is waiting for, to open when they are here.
+  final _opening = <String>{};
+
+  /// A tap on a single picture, or one that could not be read: asked of the
+  /// host where it is not kept, and opened when it is there.
   Future<void> _loadAndOpen(String name, String ref) async {
     final chat = widget.tabContext.chat;
-    if (chat == null) return;
+    if (chat == null || !_opening.add(ref)) return;
+    final key = chat.pictureKey(ref);
     // Held from before it comes, so that it is not dropped on arrival.
-    final cache = chat.pictureCache..hold(ref);
+    final cache = chat.pictureCache..hold(key);
     final bytes = await chat.retryPicture(ref);
-    if (mounted && bytes != null) {
-      unawaited(showPicture(context, HostPicture(ref, cache), name));
-      // The viewer holds it itself from the frame that builds it.
-      WidgetsBinding.instance.addPostFrameCallback((_) => cache.release(ref));
+    _opening.remove(ref);
+    if (!mounted) {
+      cache.release(key);
       return;
     }
-    cache.release(ref);
-    if (mounted) {
+    // Not over another tab, or over what was opened while it was read.
+    final here =
+        Visibility.of(context) && (ModalRoute.of(context)?.isCurrent ?? true);
+    if (here && bytes != null) {
+      unawaited(showPicture(context, HostPicture(key, cache), name));
+      // The viewer holds it itself from the frame that builds it.
+      WidgetsBinding.instance.addPostFrameCallback((_) => cache.release(key));
+      return;
+    }
+    cache.release(key);
+    if (here) {
       showToast(
         context,
         'Picture not loaded from the host. Tap it to try again.',
@@ -2746,8 +2758,8 @@ class _AgentTabViewState extends State<AgentTabView>
             key: ValueKey('gallery-$i'),
             chat: chat,
             ref: ref,
-            builder: (context, kept) =>
-                view(kept ? HostPicture(ref, chat.pictureCache) : null),
+            builder: (context, image, loading) =>
+                loading ? const Center(child: TuiSpinner()) : view(image),
           );
         },
       ),

@@ -282,6 +282,13 @@ class AgentChat extends ChangeNotifier {
   final Map<String, bool> _picturesGone = {};
   final Set<String> _picturesUnread = {};
 
+  /// How often the relay has become live: a read begun before the last time
+  /// is not held against its picture.
+  int _lives = 0;
+
+  /// What this host's picture [ref] is kept under.
+  PictureKey pictureKey(String ref) => (host: hostKey, ref: ref);
+
   /// What there is of the picture [ref], and with [ask] the host asked for
   /// it where it is not kept: its bytes, or gone (the host does not keep
   /// it), or unread (it was not got from there), or neither while it is not
@@ -290,7 +297,7 @@ class AgentChat extends ChangeNotifier {
     String ref, {
     bool ask = true,
   }) {
-    final bytes = pictureCache.of(ref, _disposed ? null : this);
+    final bytes = pictureCache.of(pictureKey(ref), _disposed ? null : this);
     final tooOld = _picturesGone[ref];
     final unread = _picturesUnread.contains(ref);
     final read = pictures;
@@ -319,13 +326,14 @@ class AgentChat extends ChangeNotifier {
 
   Future<Uint8List?> _fetchPicture(String ref, AgentPictures read) async {
     Uint8List? got;
+    final since = _lives;
     // A connection with many channels open refuses one more for a moment.
     for (var i = 0; i < 3; i++) {
       if (i > 0) await Future<void>.delayed(reconnectDelay);
       if (_disposed) break;
       try {
         got = await read(ref);
-        if (!_disposed) pictureCache.put(ref, got, this);
+        if (!_disposed) pictureCache.put(pictureKey(ref), got, this);
         break;
       } catch (e) {
         final tooOld =
@@ -338,7 +346,8 @@ class AgentChat extends ChangeNotifier {
         appLog.error(
           'agent chat $tab: picture not read: ${'$e'.split('\n').first}',
         );
-        if (i == 2) _picturesUnread.add(ref);
+        // Read while the connection was away: a chip on screen asks again.
+        if (i == 2 && since == _lives) _picturesUnread.add(ref);
       }
     }
     _pictureFetches.remove(ref);
@@ -2016,6 +2025,9 @@ class AgentChat extends ChangeNotifier {
         // Stop and a start: what holds is said right after this.
         _limit = null;
         _link = AgentLink.live;
+        // What could not be read while it was away may be now.
+        _lives++;
+        _picturesUnread.clear();
         _replaying = false;
         _liveMark = _entries.length;
         // Asked over the old attach and not answered in the log: asked again.
