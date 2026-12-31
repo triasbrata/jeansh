@@ -215,6 +215,16 @@ class PerfMonitor extends ValueNotifier<PerfSnapshot?> {
   /// A frame this long, from its start to on screen, gets a line of its own.
   static const slow = Duration(milliseconds: 50);
 
+  /// Whether a frame met something that is not the app's doing, the stall of
+  /// taking a profile (#1307): it is neither counted nor logged.
+  bool Function(int frame)? leftOut;
+
+  /// Told of each frame counted.
+  void Function({required bool missed, required bool slow})? counted;
+
+  /// A line of the log that is not a reading's: numbers and fixed words only.
+  void note(String event, Map<String, Object?> fields) => _line(event, fields);
+
   /// Memory growing this much within [_jumpReadings] seconds gets one too.
   static const jump = 100 * 1024 * 1024;
   static const _jumpReadings = 10;
@@ -290,15 +300,18 @@ class PerfMonitor extends ValueNotifier<PerfSnapshot?> {
       // The overlay's own frame is not the app's. A slow one is kept: the app
       // had its part in it.
       if (_own.remove(timing.frameNumber) && total <= slow) continue;
+      if (leftOut?.call(timing.frameNumber) ?? false) continue;
       final build = timing.buildDuration.inMicroseconds / 1000;
       final raster = timing.rasterDuration.inMicroseconds / 1000;
+      // A slow one was late however short its build and raster were.
+      final missed = build > budget || raster > budget || total > slow;
       _frames.add((
         at: _elapsed(),
         build: build,
         raster: raster,
-        // A slow one was late however short its build and raster were.
-        missed: build > budget || raster > budget || total > slow,
+        missed: missed,
       ));
+      counted?.call(missed: missed, slow: total > slow);
       if (total > slow) {
         _line('slow', {
           'screen': app().screen.name,

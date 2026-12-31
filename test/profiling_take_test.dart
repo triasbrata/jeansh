@@ -154,8 +154,7 @@ void main() {
 
   test('off unless the build says where to push', () {
     expect(pyroscopeTarget(), isNull);
-    Profiling.start(version: '1', screen: () => ScreenKind.home);
-    expect(Profiling.current, isNull);
+    expect(canProfile, isFalse);
   });
 
   test('the VM\'s samples become pprof stacks, leaf first', () {

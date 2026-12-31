@@ -4,7 +4,6 @@
 library;
 
 import 'dart:async';
-import 'dart:ui' show FrameTiming;
 
 class SlowTake {
   SlowTake(
@@ -12,7 +11,6 @@ class SlowTake {
     this.window = const Duration(seconds: 60),
     this.rest = const Duration(seconds: 3),
     this.apart = const Duration(minutes: 5),
-    this.budget = const Duration(microseconds: 16700),
     this.missedFrames = 20,
     this.now = DateTime.now,
   });
@@ -20,13 +18,13 @@ class SlowTake {
   final DateTime Function() now;
 
   /// Takes the profile. Frames and input during it are not looked at.
-  final Future<void> Function() take;
+  final Future<void> Function({required bool byHand}) take;
 
   /// How far back the VM's samples go.
   final Duration window;
-  final Duration rest, apart, budget;
+  final Duration rest, apart;
 
-  /// This many frames over [budget] within [window] count as slow.
+  /// This many missed frames within [window] count as slow.
   final int missedFrames;
 
   DateTime? _slow, _busy, _taken;
@@ -36,8 +34,8 @@ class SlowTake {
 
   bool get taking => _taking;
 
-  /// The overlay's log saw something slow.
-  void slow() {
+  /// Something was slow: the overlay's log has a line for it.
+  void sawSlow() {
     if (_taking) return;
     _slow = now();
     _wait();
@@ -47,22 +45,22 @@ class SlowTake {
     _busy = now();
   }
 
-  /// Every frame drawn: it is not rest, and a slow one counts.
-  void frame(FrameTiming timing) =>
-      frameTook(timing.buildDuration, timing.rasterDuration);
-
-  void frameTook(Duration build, Duration raster) {
+  /// Every frame the app drew: it is not rest. [missed] is one that took more
+  /// than the screen gives a frame, [slow] one with a line of its own.
+  void frame({bool missed = false, bool slow = false}) {
     input();
-    if (_taking || (build <= budget && raster <= budget)) return;
+    if (_taking) return;
+    if (slow) return sawSlow();
+    if (!missed) return;
     final at = now();
     _missed
       ..add(at)
       ..removeWhere((t) => at.difference(t) > window);
-    if (_missed.length >= missedFrames) slow();
+    if (_missed.length >= missedFrames) sawSlow();
   }
 
   /// Asked for by hand: at once, whatever the rules say.
-  Future<void> byHand() => _take();
+  Future<void> byHand() => _take(byHand: true);
 
   // A timer only while there is something slow to take.
   void _wait() {
@@ -80,16 +78,16 @@ class SlowTake {
     if (_taking) return;
     if (_taken != null && at.difference(_taken!) < apart) return;
     if (_busy != null && at.difference(_busy!) < rest) return;
-    unawaited(_take());
+    unawaited(_take(byHand: false));
   }
 
-  Future<void> _take() async {
+  Future<void> _take({required bool byHand}) async {
     if (_taking) return;
     _taking = true;
     _taken = now();
     _drop();
     try {
-      await take();
+      await take(byHand: byHand);
     } finally {
       _taking = false;
     }

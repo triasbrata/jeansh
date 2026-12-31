@@ -17,21 +17,6 @@ import 'package:flutter/foundation.dart';
 
 import 'perfetto_pprof.dart';
 
-/// What kind of screen was up: a label, so never a name.
-enum ScreenKind {
-  home,
-  terminal,
-  file,
-  web,
-  chat,
-  git,
-  database,
-  transfers,
-  agent,
-  settings,
-  other,
-}
-
 /// What asked for the profile.
 enum Asked { hand, slow }
 
@@ -70,7 +55,7 @@ class Take {
 Future<Take> takeProfile({
   required Uri target,
   required String version,
-  required ScreenKind screen,
+  required String screen,
   required Asked asked,
   Duration window = const Duration(seconds: 60),
   VoidCallback? fetched,
@@ -88,11 +73,7 @@ Future<Take> takeProfile({
     } finally {
       fetched?.call();
     }
-    final labels = {
-      'version': version,
-      'screen': screen.name,
-      'asked': asked.name,
-    };
+    final labels = {'version': version, 'screen': screen, 'asked': asked.name};
     return await Isolate.run(() => pushSamples(target, reply, labels));
   } catch (e) {
     // The service's address holds its token: the error's type alone.
