@@ -904,7 +904,9 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       own: (ws: wsId, tab: tabId),
     ).isEmpty;
     final brings =
-        outside && _projectOf(wsId, tabId) != null && peer.name != peersUnnamed;
+        outside &&
+        _projectOf(wsId, tabId) != null &&
+        peer.name != peersUnnamed;
     return PeerView(
       key: ValueKey('peer-view-$wsId/$tabId/${peer.uuid}/${peer.name}'),
       chat: chat,

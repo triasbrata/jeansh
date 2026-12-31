@@ -115,11 +115,8 @@ HomeConnect homeConnect(
 
 /// [homeConnect] for a connect nobody asked for: a password or a key that is
 /// not saved is not asked for, and comes back as what it needs.
-typedef HomeConnectQuiet =
-    Future<({HomeLink? link, SecretKind? needs})> Function(
-      BuildContext context,
-      HostProfile host,
-    );
+typedef HomeConnectQuiet = Future<({HomeLink? link, SecretKind? needs})>
+    Function(BuildContext context, HostProfile host);
 
 HomeConnectQuiet homeConnectQuiet(
   SessionManager Function() sessions,

@@ -30,6 +30,7 @@ import 'package:sshbox/src/session/local_transport.dart';
 import 'package:sshbox/src/session/secret_ask.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
+import 'package:sshbox/src/ui/agent/agent_defaults.dart';
 import 'package:sshbox/src/agent/command_check.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
@@ -4794,8 +4795,8 @@ void main() {
     }
 
     for (final count in [1, 15]) {
-      testWidgets('$count shell tabs draw no frame, and a folder changed in '
-          'one shows', (tester) async {
+      testWidgets('$count shell tabs draw no frame; a new program and folder '
+          'and a lost connection show', (tester) async {
         final hosts = await shells(tester, count);
         int asked() => hosts.fold(0, (n, h) => n + h.commands.length);
         final before = asked();
@@ -4810,10 +4811,19 @@ void main() {
 
         for (final host in hosts) {
           host.folder = '/srv/moved';
+          host.program = 'htop';
         }
         await tester.pump(ShellFolder.every);
         await _settle(tester);
         expect(find.textContaining('/srv/moved'), findsWidgets);
+        expect(find.textContaining('htop'), findsWidgets);
+
+        expect(find.byTooltip('Reconnect'), findsNothing);
+        for (final host in hosts) {
+          host.status.value = SessionStatus.failed;
+        }
+        await _settle(tester);
+        expect(find.byTooltip('Reconnect'), findsWidgets);
       }, variant: mac);
     }
 
@@ -4877,6 +4887,16 @@ void main() {
       expect(lists(), 0);
       // The agents are still read: a wait is told of by a notification.
       expect(shell.ran, isNotEmpty);
+
+      // With nobody to tell, nothing is asked at all.
+      agentDefaults.notify.value = false;
+      addTearDown(() => agentDefaults.notify.value = true);
+      shell.ran.clear();
+      await tester.pump(const Duration(minutes: 1));
+      debugPrint('hidden, notices off: ${shell.ran.length} commands');
+      // But for the channel names are pushed over, which this fake hangs up
+      // on: it is opened again, and is no poll.
+      expect(shell.ran.where((c) => !c.contains('jeansh-names')), isEmpty);
 
       shell.ran.clear();
       life(AppLifecycleState.inactive);
