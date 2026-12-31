@@ -3344,15 +3344,20 @@ void main() {
       await tap(tester, button);
       await tap(tester, pageTab('Files'));
       expect(onPage(find.byType(FilesMode)), findsOneWidget);
-      // The search box's focus is the page's alone.
+      // The search box takes the keys here, and on the mode's own screen once
+      // this and the agent's are gone: the two share what has the focus.
+      bool typingIn<T extends Widget>() =>
+          FocusManager.instance.primaryFocus?.context
+              ?.findAncestorWidgetOfExactType<T>() !=
+          null;
       await tap(tester, onPage(find.byType(EditableText)));
-      expect(
-        FocusManager.instance.primaryFocus?.context
-            ?.findAncestorWidgetOfExactType<RightPanelPage>(),
-        isNotNull,
-      );
+      expect(typingIn<RightPanelPage>(), isTrue);
       await tap(tester, back);
-      expect(tester.takeException(), isNull);
+      await tester.binding.handlePopRoute();
+      await _settle(tester);
+      expect(find.byType(AgentWindowPage), findsNothing);
+      await tap(tester, find.byType(EditableText).hitTestable());
+      expect(typingIn<FilesMode>(), isTrue);
     });
 
     testWidgets('a terminal asked for on it opens in a tab, the agent’s '
