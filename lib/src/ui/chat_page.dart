@@ -14,6 +14,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
 import '../agent/sub_message.dart';
+import '../screen_poll.dart';
 import '../security/app_lock.dart';
 import '../windows/windows.dart' show WindowKey;
 import '../chat/claude_chat.dart';
@@ -254,7 +255,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// sidebar open, or the drawer — and the tab is showing, so each row's
   /// mark follows what its session is doing. Nothing is asked otherwise.
   static const _look = Duration(seconds: 5);
-  Timer? _looking;
+  ScreenPoll? _looking;
 
   /// A list asked for and not back yet: no second one goes after it.
   bool _asking = false;
@@ -404,7 +405,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     widget.session.addListener(_onChanged);
     _chat.addListener(_onChanged);
     _scroll.addListener(_onScrolled);
-    _looking = Timer.periodic(_look, (_) => _onLook());
+    _looking = ScreenPoll(_look, _onLook);
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
     // What the outbox sends again by itself puts its pictures on the host
     // the way a message sent from the box does.

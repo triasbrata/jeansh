@@ -35,6 +35,7 @@ import '../../agent/agent_terminals.dart' show TerminalRun;
 import '../../agent/agent_workspaces.dart';
 import '../../agent/workspace.dart';
 import '../../notifications/agent_notices.dart';
+import '../../screen_poll.dart';
 import '../../session/local_transport.dart' show localHostId;
 import '../../session/session_manager.dart';
 import '../chat_page.dart' show FolderPicker;
@@ -320,7 +321,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// The session whose messages stand in an agent's conversation's place, by
   /// `workspace/tab`.
   final _peerOpen = <String, AgentPeer>{};
-  Timer? _poll;
+  ScreenPoll? _poll;
 
   bool _paletteOpen = false;
 
@@ -1255,10 +1256,32 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       ),
     );
     unawaited(_wakeHooksFirstRun());
-    _poll = Timer.periodic(widget.pollEvery, (_) {
-      if (widget.session.isConnected) unawaited(_ws.refreshStates());
-    });
+    _poll = ScreenPoll(widget.pollEvery, () {
+      if (widget.session.isConnected) unawaited(_look());
+    }, whileHidden: () => agentNotices.listening);
   }
+
+  /// The poll's reading. One that says nothing new tells nobody, so what was
+  /// left to the next reading is done here.
+  Future<void> _look() async {
+    if (!await _ws.refreshStates() || !mounted) return;
+    // A folder that could not be asked about, an agent that did not start.
+    _probeFolders();
+    _openSelected();
+    // The phone's status line counts down to the agent's sleep.
+    final sel = _ws.selectedTab;
+    final ws = _ws.selected;
+    if (_drawnNote != null &&
+        ws != null &&
+        sel != null &&
+        noteOf(ws.id, sel.tab.id) != _drawnNote) {
+      _tick.value++;
+      setState(() {});
+    }
+  }
+
+  /// The note the phone's status line last drew; null when it drew none.
+  String? _drawnNote;
 
   late final VoidCallback _dropHookLink;
 
@@ -1550,7 +1573,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             // Unknown: no warning on a host that cannot be asked.
           } finally {
             _probing.remove(path);
-            if (mounted) setState(() {});
+            // Only a missing folder shows.
+            if (mounted && _folderOk[path] == false) setState(() {});
           }
         }());
       }
@@ -2966,9 +2990,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     Workspace ws,
     ({AgentProject project, AgentTab tab}) sel,
   ) {
-    final word = _asking(ws.id, sel.tab.id)
+    final asking = _asking(ws.id, sel.tab.id);
+    _drawnNote = asking ? null : noteOf(ws.id, sel.tab.id);
+    final word = asking
         ? 'Needs you'
-        : noteOf(ws.id, sel.tab.id) ??
+        : _drawnNote ??
               switch (statusOf(ws.id, sel.tab.id)) {
                 AgentTabStatus.working => 'Working',
                 AgentTabStatus.running => 'Idle',
