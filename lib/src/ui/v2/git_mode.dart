@@ -785,6 +785,8 @@ class _GitModeState extends State<GitMode> {
   /// committed) comes after, in the row below the branch, as in v1's toast.
   Future<void> _confirmSwitch(_Section section, GitBranch target) async {
     final git = section.git;
+    final root = git.repo?.root;
+    if (root == null) return;
     final confirmed = await showTuiConfirmDialog(
       context,
       title: 'Switch branch',
@@ -797,7 +799,7 @@ class _GitModeState extends State<GitMode> {
       confirmVariant: TuiButtonVariant.primary,
     );
     if (!confirmed || !mounted) return;
-    final switched = await git.switchTo(target);
+    final switched = await git.switchTo(target, root: root);
     if (!mounted) return;
     if (switched) {
       showToast(
@@ -948,19 +950,22 @@ class _GitModeState extends State<GitMode> {
       ),
       if (open)
         for (final entry in entries)
-          if (git.folders[entry.path] case final count?)
-            ..._folder(section, entry, count, depth: depth)
+          if (git.folders[entry.path] case final holds?)
+            ..._folder(section, entry, holds, depth: depth)
           else
             _file(section, entry, staged: staged, depth: depth),
     ];
   }
+
+  static String _many(int count, String one, [String? more]) =>
+      count == 1 ? '1 $one' : '$count ${more ?? '${one}s'}';
 
   /// An untracked folder: one row that says how many files it holds, and
   /// under it, once opened, the files.
   List<Widget> _folder(
     _Section section,
     GitStatusEntry entry,
-    int count, {
+    GitFolder holds, {
     required int depth,
   }) {
     final git = section.git;
@@ -970,7 +975,9 @@ class _GitModeState extends State<GitMode> {
     final files = git.folderFiles[path];
     final name = '${RemotePath.basename(path)}/';
     final cut = path.lastIndexOf('/', path.length - 2);
-    final many = count == 1 ? '1 file' : '$count files';
+    final many = holds.files == 0 && holds.repos > 0
+        ? _many(holds.repos, 'repository', 'repositories')
+        : _many(holds.files, 'file');
     final key = GitModeController.fileKey(repo, path, staged: false);
     void toggle() => unawaited(_say(git.toggleFolder(path)));
     void stage() => unawaited(_say(git.stage(path)));
@@ -990,7 +997,7 @@ class _GitModeState extends State<GitMode> {
         ),
         const TuiMenuDivider(),
         TuiMenuItem(
-          value: () => unawaited(_discard(git, entry)),
+          value: () => unawaited(_discardFolder(git, repo.root, path)),
           label: 'Discard $name ($many)…',
           leading: Icon(Icons.delete_outline, color: _p.dim),
           logName: 'Discard',
@@ -1019,7 +1026,7 @@ class _GitModeState extends State<GitMode> {
           beforeMark: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              TuiCountBadge(count: count, max: 999999, pill: true),
+              TuiCountBadge(count: holds.files, max: 999999, pill: true),
               if (widget.phone) action,
             ],
           ),
@@ -1034,7 +1041,8 @@ class _GitModeState extends State<GitMode> {
                       logName: 'Discard',
                       onPressed: git.acting
                           ? null
-                          : () => unawaited(_discard(git, entry)),
+                          : () =>
+                                unawaited(_discardFolder(git, repo.root, path)),
                     ),
                     action,
                   ],
@@ -1094,7 +1102,9 @@ class _GitModeState extends State<GitMode> {
         : (staged ? git.stagedCounts : git.unstagedCounts)[entry.path];
     // Where it is, past the folder it is listed under.
     final below = entry.path.substring(under.length);
-    final cut = below.lastIndexOf('/', below.length - 2);
+    // Not the slash a repository's path ends in.
+    final cut = (nested ? below.substring(0, below.length - 1) : below)
+        .lastIndexOf('/');
     void open() =>
         widget.onOpenDiff(git.fileDiff(repo, entry.path, staged: staged));
     void move() => unawaited(
@@ -1102,8 +1112,9 @@ class _GitModeState extends State<GitMode> {
     );
     final menu = staged
         ? null
-        : (Offset at) =>
-              unawaited(_fileMenu(at, git, entry, open: open, stage: move));
+        : (Offset at) => unawaited(
+            _fileMenu(at, git, repo.root, entry, open: open, stage: move),
+          );
     final action = SidebarAction(
       icon: staged ? Icons.remove : Icons.add,
       tooltip: staged ? 'Unstage ${entry.path}' : 'Stage ${entry.path}',
@@ -1145,7 +1156,7 @@ class _GitModeState extends State<GitMode> {
                     logName: 'Discard',
                     onPressed: git.acting
                         ? null
-                        : () => unawaited(_discard(git, entry)),
+                        : () => unawaited(_discard(git, repo.root, entry)),
                   ),
                 action,
               ],
@@ -1169,6 +1180,7 @@ class _GitModeState extends State<GitMode> {
   Future<void> _fileMenu(
     Offset at,
     GitModeController git,
+    String root,
     GitStatusEntry entry, {
     required VoidCallback open,
     required VoidCallback stage,
@@ -1188,7 +1200,7 @@ class _GitModeState extends State<GitMode> {
       ),
       const TuiMenuDivider(),
       TuiMenuItem(
-        value: () => unawaited(_discard(git, entry)),
+        value: () => unawaited(_discard(git, root, entry)),
         label: 'Discard changes…',
         leading: Icon(Icons.delete_outline, color: _p.dim),
         // A conflict is settled by hand: there is no one version to go back to.
@@ -1200,35 +1212,73 @@ class _GitModeState extends State<GitMode> {
     await showModeActions(context, at, entries, sheet: widget.phone);
   }
 
-  Future<void> _discard(GitModeController git, GitStatusEntry entry) async {
-    final name = RemotePath.basename(entry.path);
-    final count = git.folders[entry.path];
-    final title = count == null
-        ? 'Discard changes to $name?'
-        : 'Discard $name/ (${count == 1 ? '1 file' : '$count files'})?';
-    final message = count != null
-        ? 'Its untracked files are deleted. Ignored files and repositories '
-              'inside it are kept. This cannot be undone.'
-        : entry.worktree == GitChange.untracked
-        ? 'The file is deleted. This cannot be undone.'
-        : 'This cannot be undone.';
-    final sure = widget.phone
-        ? await showTuiConfirmSheet(
-            Navigator.of(context, rootNavigator: true).context,
-            title: title,
-            message: message,
-            confirmLabel: 'Discard',
-            cancelLabel: 'Cancel',
-            confirmVariant: TuiButtonVariant.danger,
-          )
-        : await showTuiConfirmDialog(
-            context,
-            title: title,
-            message: message,
-            confirmLabel: 'Discard',
-            cancelLabel: 'Cancel',
-          );
-    if (sure == true && mounted) await _say(git.discard(entry));
+  Future<bool?> _sure(String title, String message) => widget.phone
+      ? showTuiConfirmSheet(
+          Navigator.of(context, rootNavigator: true).context,
+          title: title,
+          message: message,
+          confirmLabel: 'Discard',
+          cancelLabel: 'Cancel',
+          confirmVariant: TuiButtonVariant.danger,
+        )
+      : showTuiConfirmDialog(
+          context,
+          title: title,
+          message: message,
+          confirmLabel: 'Discard',
+          cancelLabel: 'Cancel',
+        );
+
+  /// [root] is the repository the row was of: the question is about it, however
+  /// long it waits.
+  Future<void> _discard(
+    GitModeController git,
+    String root,
+    GitStatusEntry entry,
+  ) async {
+    final sure = await _sure(
+      'Discard changes to ${RemotePath.basename(entry.path)}?',
+      entry.worktree == GitChange.untracked
+          ? 'The file is deleted. This cannot be undone.'
+          : 'This cannot be undone.',
+    );
+    if (sure == true && mounted) await _say(git.discard(entry, root: root));
+  }
+
+  /// The folder is counted as the question is asked, and again as it is
+  /// answered: a different answer deletes nothing and asks again.
+  Future<void> _discardFolder(
+    GitModeController git,
+    String root,
+    String folder,
+  ) async {
+    final name = '${RemotePath.basename(folder)}/';
+    var (told, why) = await git.lookAtFolder(root, folder);
+    var again = false;
+    while (told != null && mounted) {
+      final more = told.kept.length - 5;
+      final kept = told.kept.isEmpty
+          ? ''
+          : ' Kept, as repositories of their own: '
+                '${told.kept.take(5).join(', ')}'
+                '${more > 0 ? ' and $more more' : ''}.';
+      if (told.files == 0 && told.broken.isEmpty) {
+        showToast(context, 'Nothing to discard in $name.$kept');
+        return;
+      }
+      final sure = await _sure(
+        'Discard $name (${_many(told.files, 'file')})?',
+        '${again ? 'The folder has changed since you were asked. ' : ''}'
+            'Its untracked files are deleted. Ignored files are kept.$kept'
+            '${told.bare.isEmpty ? '' : ' Deleted too, though it looks like a bare repository: ${told.bare.join(', ')}.'}'
+            '${told.broken.isEmpty ? '' : ' Deleted too, a repository or worktree git cannot read: ${told.broken.join(', ')}.'}'
+            ' This cannot be undone.',
+      );
+      if (sure != true || !mounted) return;
+      (told, why) = await git.discardFolder(root, folder, told);
+      again = true;
+    }
+    if (why != null) await _say(Future.value(why));
   }
 
   Widget _commitBox(

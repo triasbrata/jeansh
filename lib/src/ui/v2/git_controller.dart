@@ -110,17 +110,19 @@ class GitModeController extends ChangeNotifier {
 
   List<GitStatusEntry> status = const [];
 
-  /// The untracked folders that are one entry of [status], by path: how many
-  /// files each holds, null for a repository of its own.
-  Map<String, int?> folders = const {};
+  /// The untracked folders that are one entry of [status], by path, and what
+  /// each holds. A repository of its own is not one of them.
+  Map<String, GitFolder> folders = const {};
 
   /// The folders opened, and the files of those the host has listed.
   final openFolders = <String>{};
   Map<String, List<String>> folderFiles = const {};
 
-  /// How many files [entries] stand for.
-  int filesIn(List<GitStatusEntry> entries) =>
-      entries.fold(0, (sum, entry) => sum + (folders[entry.path] ?? 1));
+  /// How many files and repositories [entries] stand for.
+  int filesIn(List<GitStatusEntry> entries) => entries.fold(0, (sum, entry) {
+    final holds = folders[entry.path];
+    return sum + (holds == null ? 1 : holds.files + holds.repos);
+  });
   Map<String, GitCounts> stagedCounts = const {};
   Map<String, GitCounts> unstagedCounts = const {};
   String branch = '';
@@ -325,12 +327,16 @@ class GitModeController extends ChangeNotifier {
       for (final entry in status)
         if (entry.path.endsWith('/')) entry.path,
     ];
-    final folders = untracked.isEmpty
-        ? const <String, int?>{}
-        : await repo.folderCounts(untracked);
-    final listed = <String, List<String>>{
+    final counted = untracked.isEmpty
+        ? const <String, GitFolder?>{}
+        : await repo.folderCounts();
+    final folders = <String, GitFolder>{
       for (final folder in untracked)
-        if (openFolders.contains(folder) && folders[folder] != null)
+        folder: ?counted[folder.replaceAll('\n', '_')],
+    };
+    final listed = <String, List<String>>{
+      for (final folder in folders.keys)
+        if (openFolders.contains(folder))
           folder: await repo.folderFiles(folder),
     };
     final stagedCounts = await repo.counts(staged: true);
@@ -343,7 +349,7 @@ class GitModeController extends ChangeNotifier {
     if (_disposed || generation != _generation) return;
     this.status = status;
     this.folders = folders;
-    openFolders.retainAll(untracked);
+    openFolders.retainAll(folders.keys);
     // One opened while this was read keeps what its own listing brought.
     folderFiles = {
       for (final folder in openFolders)
@@ -379,13 +385,40 @@ class GitModeController extends ChangeNotifier {
       if (_disposed || repo.root != this.repo?.root) return null;
       if (openFolders.contains(folder)) {
         folderFiles = {...folderFiles, folder: files};
-        _tell();
+        final repos = files.where((f) => f.endsWith('/')).length;
+        _count(folder, (files: files.length - repos, repos: repos));
       }
       return null;
     } catch (error) {
       openFolders.remove(folder);
       _tell();
       return _reason('$error');
+    }
+  }
+
+  /// [folder] as it was just found to be.
+  void _count(String folder, GitFolder holds) {
+    if (folders.containsKey(folder)) folders = {...folders, folder: holds};
+    _tell();
+  }
+
+  /// What is said when a question's repository is no longer the one here.
+  static const moved = 'Git is on another repository now: nothing was changed.';
+
+  /// What discarding [folder] of the repository at [root] would do now, or why
+  /// it cannot be said.
+  Future<(GitClean?, String?)> lookAtFolder(String root, String folder) async {
+    final repo = this.repo;
+    if (repo == null || repo.root != root) return (null, moved);
+    try {
+      GitClean? told;
+      await _turn(() async => told = await repo.cleanFolder(folder));
+      if (!_disposed && this.repo?.root == root) {
+        _count(folder, (files: told!.files, repos: told!.kept.length));
+      }
+      return (told, null);
+    } catch (error) {
+      return (null, _reason('$error'));
     }
   }
 
@@ -452,8 +485,13 @@ class GitModeController extends ChangeNotifier {
 
   /// Runs one change and reads the repository again; what git said when it
   /// would not.
-  Future<String?> _act(Future<void> Function(GitRepo repo) change) async {
+  Future<String?> _act(
+    Future<void> Function(GitRepo repo) change, {
+    String? on,
+  }) async {
     final repo = this.repo;
+    // Asked about one repository, and done to that one or to none.
+    if (on != null && repo?.root != on) return moved;
     if (repo == null || acting) return null;
     acting = true;
     // A refused switch counted the changes this may be about to alter.
@@ -503,12 +541,28 @@ class GitModeController extends ChangeNotifier {
   Future<String?> stage(String path) => _act((repo) => repo.stage(path));
   Future<String?> unstage(String path) => _act((repo) => repo.unstage(path));
 
-  Future<String?> discard(GitStatusEntry entry) => _act(
+  Future<String?> discard(GitStatusEntry entry, {required String root}) => _act(
+    on: root,
     (repo) => repo.discard(
       entry.path,
       untracked: entry.worktree == GitChange.untracked,
     ),
   );
+
+  /// Discards the untracked [folder], if it still holds what [told] said. What
+  /// it holds now when it does not, or why it could not be done.
+  Future<(GitClean?, String?)> discardFolder(
+    String root,
+    String folder,
+    GitClean told,
+  ) async {
+    GitClean? now;
+    final why = await _act(
+      on: root,
+      (repo) async => now = await repo.cleanFolder(folder, told: told),
+    );
+    return (now, why);
+  }
 
   /// The new commit's short sha, or null with [commitError] set.
   Future<String?> commit() async {
@@ -562,13 +616,13 @@ class GitModeController extends ChangeNotifier {
   }
 
   /// Whether [target] is now checked out.
-  Future<bool> switchTo(GitBranch target) async {
-    if (target.current || repo == null || acting) return false;
+  Future<bool> switchTo(GitBranch target, {required String root}) async {
+    if (target.current || acting) return false;
     branchError = null;
     // The refusals are the repository's own, as v1 gave them: a merge or
     // rebase half done, and changes not committed, counted on the host now
     // rather than by the last read.
-    final why = await _act((repo) async {
+    final why = await _act(on: root, (repo) async {
       await repo.switchTo(target);
       // What was being looked at is now the checkout.
       viewing = null;

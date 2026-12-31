@@ -861,6 +861,11 @@ void main() {
     rig.host.write('api/fresh/inside.go', 'new\n');
     expect(await ask('api', 'fresh'), isTrue);
     expect(_row('inside.go'), findsOneWidget);
+    // And a file in one, which a host listing every file names itself.
+    rig.host.write('api/newer/deep/made.go', 'new\n');
+    expect(await ask('api', 'newer/deep/made.go'), isTrue);
+    expect(_change('deep/made.go'), findsOneWidget);
+    expect(rig.opened.last.title, 'made.go · diff');
     // A project this host's workspace no longer has.
     expect(await ask('other', 'limiter.go'), isFalse);
     await _end(tester, rig);
@@ -944,6 +949,152 @@ void main() {
     await _tap(tester, _named('Discard'));
     expect(_row('tmp/'), findsNothing);
     expect(Directory(rig.host.path('api/tmp')).existsSync(), isFalse);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a name of one letter is listed, changed, staged, new or in an '
+      'opened folder', (tester) async {
+    final rig = await _open(
+      tester,
+      before: (host) {
+        host.repository('api');
+        host.commit('api', 't', 't\n');
+        host.commit('api', 's', 's\n');
+        host.write('api/t', 'edited\n');
+        host.write('api/s', 'edited\n');
+        host.git('api', ['add', 's']);
+        host.write('api/x', 'x\n');
+        host.write('api/d/y', 'y\n');
+        host.workspace();
+      },
+    );
+    await _tap(tester, _row('d/'));
+    for (final name in ['t', 's', 'x', 'y']) {
+      expect(_row(name), findsOneWidget, reason: name);
+    }
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a folder is counted as the question is asked, again as it is '
+      'answered, and as it is opened', (tester) async {
+    final rig = await _open(
+      tester,
+      before: (host) {
+        host.repository('api');
+        host.write('api/out/aa', 'a');
+        host.workspace();
+      },
+    );
+    Future<void> ask() async {
+      await _rightClick(tester, _row('out/'));
+      await _tap(tester, find.textContaining('Discard out/ ('));
+    }
+
+    rig.host.write('api/out/later', 'precious');
+    await ask();
+    expect(find.text('Discard out/ (2 files)?'), findsOneWidget);
+    rig.host.write('api/out/while-asked', 'precious');
+    await _tap(tester, _named('Discard'));
+    // Nothing went, and it is asked again.
+    expect(find.text('Discard out/ (3 files)?'), findsOneWidget);
+    expect(find.textContaining('has changed since'), findsOneWidget);
+    expect(File(rig.host.path('api/out/aa')).existsSync(), isTrue);
+    await _tap(tester, _named('Cancel'));
+    expect(_row('Changes (3)'), findsOneWidget);
+
+    rig.host.write('api/out/more', 'm');
+    await _tap(tester, _row('out/'));
+    expect(_row('Changes (4)'), findsOneWidget);
+
+    await ask();
+    await _tap(tester, _named('Discard'));
+    expect(Directory(rig.host.path('api/out')).existsSync(), isFalse);
+    expect(_row('out/'), findsNothing);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a discard says which repositories it keeps, and names those it '
+      'deletes', (tester) async {
+    final rig = await _open(
+      tester,
+      before: (host) {
+        host.repository('api');
+        host.write('api/out/aa', 'a');
+        host.repository('api/out/inner');
+        host.git('api/out', ['init', '--quiet', '--bare', 'mirror.git']);
+        host.write('api/out/wt/.git', 'gitdir: /gone/x\n');
+        host.repository('api/only/inner');
+        host.workspace();
+      },
+    );
+    shownToasts.clear();
+    await _rightClick(tester, _row('only/'));
+    await _tap(tester, find.text('Discard only/ (1 repository)…'));
+    expect(
+      shownToasts.single,
+      'Nothing to discard in only/. Kept, as repositories of their own: '
+      'only/inner/.',
+    );
+    expect(_named('Discard'), findsNothing);
+
+    await _rightClick(tester, _row('out/'));
+    await _tap(tester, find.textContaining('Discard out/ ('));
+    for (final said in [
+      'Kept, as repositories of their own: out/inner/.',
+      'a bare repository: out/mirror.git/.',
+      'git cannot read: out/wt/.',
+    ]) {
+      expect(find.textContaining(said), findsOneWidget, reason: said);
+    }
+    await _tap(tester, _named('Discard'));
+    expect(File(rig.host.path('api/out/aa')).existsSync(), isFalse);
+    expect(
+      Directory(rig.host.path('api/out/mirror.git')).existsSync(),
+      isFalse,
+    );
+    expect(Directory(rig.host.path('api/out/inner')).existsSync(), isTrue);
+    await _end(tester, rig);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a discard confirmed after Git has moved to another repository '
+      'does nothing', (tester) async {
+    final rig = await _open(
+      tester,
+      before: (host) {
+        host.repository('api');
+        host.repository('web');
+        for (final repo in ['api', 'web']) {
+          host.write('$repo/loose', 'l');
+          host.write('$repo/out/aa', 'a');
+        }
+        host.workspace();
+      },
+    );
+    final git = tester
+        .widget<GitMode>(find.byType(GitMode))
+        .projects
+        .first
+        .controller;
+    bool all() => [
+      for (final file in ['api/loose', 'api/out/aa', 'web/loose', 'web/out/aa'])
+        File(rig.host.path(file)).existsSync(),
+    ].every((there) => there);
+
+    for (final (row, item) in [
+      ('loose', 'Discard changes…'),
+      ('out/', 'Discard out/ (1 file)…'),
+    ]) {
+      shownToasts.clear();
+      await _rightClick(tester, _row(row));
+      await _tap(tester, find.text(item));
+      git.moveTo(rig.host.path('web'));
+      await _settle(tester);
+      await _tap(tester, _named('Discard'));
+      expect(shownToasts, [GitModeController.moved], reason: row);
+      expect(all(), isTrue, reason: row);
+      git.moveTo(rig.host.path('api'));
+      await _settle(tester);
+    }
     await _end(tester, rig);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
@@ -3015,6 +3166,40 @@ void main() {
       });
     });
 
+    test(
+      'what was asked about one repository is not done to another',
+      () async {
+        host.repository('other');
+        for (final repo in ['api', 'other']) {
+          host.git(repo, ['branch', 'side']);
+          host.write('$repo/loose', 'l');
+          host.write('$repo/build/out', 'o');
+        }
+        final git = controller();
+        await git.refresh();
+        final root = git.repo!.root;
+        final loose = git.status.singleWhere((e) => e.path == 'loose');
+        final side = git.branches.firstWhere((b) => b.name == 'side');
+        final (told, _) = await git.lookAtFolder(root, 'build/');
+
+        git.moveTo(host.path('other'));
+        while (git.reading || git.repo?.name != 'other') {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        const moved = GitModeController.moved;
+        expect(await git.discard(loose, root: root), moved);
+        expect(await git.discardFolder(root, 'build/', told!), (null, moved));
+        expect(await git.lookAtFolder(root, 'build/'), (null, moved));
+        expect(await git.switchTo(side, root: root), isFalse);
+        expect(git.branchError, 'Cannot switch: $moved');
+        for (final file in ['loose', 'build/out']) {
+          expect(File(host.path('other/$file')).existsSync(), isTrue);
+          expect(File(host.path('api/$file')).existsSync(), isTrue);
+        }
+        expect(host.git('other', ['branch', '--show-current']).trim(), 'main');
+      },
+    );
+
     test('a switch git refuses says why, and an init that fails too', () async {
       var fail = false;
       final git = controller(
@@ -3033,7 +3218,7 @@ void main() {
       final other = git.branches.firstWhere((b) => b.name == 'other');
       fail = true;
 
-      await git.switchTo(other);
+      await git.switchTo(other, root: git.repo!.root);
       expect(git.branchError, 'Cannot switch: a merge is in progress');
       await git.init();
       expect(git.readError, 'read-only file system');

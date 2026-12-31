@@ -98,6 +98,22 @@ class GitConflicts extends GitException {
   final int files;
 }
 
+/// What an untracked folder holds: the [files] a discard deletes, and the
+/// repositories of their own inside it, which it keeps.
+typedef GitFolder = ({int files, int repos});
+
+/// What discarding an untracked folder would do now. [files] are deleted and
+/// the repositories in [kept] are not. [bare] and [broken] look like
+/// repositories, but git does not take them for one and they are deleted too.
+/// [sum] is all of it in brief, to hold the folder to.
+typedef GitClean = ({
+  int files,
+  List<String> kept,
+  List<String> bare,
+  List<String> broken,
+  String sum,
+});
+
 /// One commit, as the History tab lists it.
 typedef GitCommitEntry = ({
   String sha,
@@ -263,23 +279,138 @@ class GitRepo {
     return entries;
   }
 
-  /// How many untracked files each of [folders] holds, in one round trip and
-  /// without their names. Null for one that is a repository of its own, which
-  /// git does not look into.
-  Future<Map<String, int?>> folderCounts(List<String> folders) async {
-    const script =
-        r'cd "$1" || exit; shift; for d; do '
-        r'if [ -e "$d.git" ]; then echo repository; else '
-        '$ownGit --literal-pathspecs ls-files -z --others --exclude-standard '
-        r'''-- "$d" 2>/dev/null | tr -dc '\0' | wc -c; fi; done''';
-    final said = await run(
-      'sh -c ${_quote(script)} sh ${[root, ...folders].map(_quote).join(' ')}',
-    ).toList();
-    return {
-      for (var i = 0; i < folders.length && i < said.length; i++)
-        folders[i]: int.tryParse(said[i].trim()),
-    };
+  /// What each untracked folder of the repository holds, by its path as
+  /// [status] gives it, in one round trip and without the names of its files.
+  /// Null for one that is a repository of its own, which git does not look
+  /// into. A newline in a path comes back as `_`.
+  Future<Map<String, GitFolder?>> folderCounts() async {
+    final result = <String, GitFolder?>{};
+    for (final line in await _script(_counted, const [])) {
+      final match = _holds.firstMatch(line);
+      if (match == null) continue;
+      final files = match.group(1);
+      result[match.group(3)!] = files == null
+          ? null
+          : (files: int.parse(files), repos: int.parse(match.group(2)!));
+    }
+    return result;
   }
+
+  /// Deletes the untracked files of [folder] if it holds what [told] said,
+  /// looked at again in the same command; otherwise nothing is deleted, and
+  /// what it holds now is the answer. Without [told] it only looks. Null once
+  /// deleted.
+  Future<GitClean?> cleanFolder(String folder, {GitClean? told}) async {
+    final said = <String>[];
+    final kept = <String>[];
+    final bare = <String>[];
+    final broken = <String>[];
+    int? files;
+    String? sum;
+    for (final line in await _script(_clean, [folder, told?.sum ?? ''])) {
+      final at = line.indexOf(' ');
+      final value = line.substring(at + 1);
+      switch (line.substring(0, at < 0 ? 0 : at)) {
+        case 'files':
+          files = int.tryParse(value);
+        case 'keep':
+          kept.add(value);
+        case 'bare':
+          bare.add(value);
+        case 'broken':
+          broken.add(value);
+        case 'sum':
+          sum = value;
+        case 'said':
+          said.add(value);
+        case 'done':
+          if (value == '0') return null;
+          throw GitException(said.join('\n').trim());
+      }
+    }
+    if (files == null || sum == null) {
+      throw const GitException('git could not list the folder.');
+    }
+    return (files: files, kept: kept, bare: bare, broken: broken, sum: sum);
+  }
+
+  /// Runs [script] in `sh` at the root and hands back the lines it marked, so
+  /// that nothing else the host's shell prints is taken for one of them.
+  Future<List<String>> _script(String script, List<String> arguments) async => [
+    for (final line in await run(
+      'sh -c ${_quote(script)} sh ${[root, ...arguments].map(_quote).join(' ')}',
+    ).toList())
+      if (line.indexOf(_mark) case final at when at >= 0)
+        line.substring(at + _mark.length),
+  ];
+
+  static const _mark = '__jeansh_git:';
+
+  static final _holds = RegExp(r'^(?:- -|(\d+) (\d+)) (.*)$');
+
+  static String _marked(String script) =>
+      script.replaceAll('@git', ownGit).replaceAll('@@', _mark);
+
+  /// One listing for the whole repository, counted by folder on the host.
+  static final _counted = _marked(r'''
+cd "$1" || exit
+{
+  @git ls-files -z --others --exclude-standard --directory --no-empty-directory 2>/dev/null | LC_ALL=C tr '\n\0' '_\n' | sed 's/^/D /'
+  @git ls-files -z --others --exclude-standard 2>/dev/null | LC_ALL=C tr '\n\0' '_\n' | sed 's/^/F /'
+} | LC_ALL=C awk '
+/^D .*\/$/ { d[substr($0, 3)] = 1 }
+/^F / {
+  p = substr($0, 3); n = split(p, part, "/"); at = ""
+  for (i = 1; i <= n; i++) {
+    at = at part[i] (i < n ? "/" : "")
+    if (at in d) {
+      if (p !~ /\/$/) files[at]++
+      else if (at == p) own[at] = 1
+      else repos[at]++
+      break
+    }
+  }
+}
+END { for (at in d) print "@@" (at in own ? "- -" : (files[at] + 0) " " (repos[at] + 0)) " " at }'
+''');
+
+  /// $2 is the folder, $3 the sum of what was told. `git clean` deletes what
+  /// is listed, keeps what ends in a slash, and also takes a `.git` that git
+  /// cannot read, which is never listed: those are looked for.
+  static final _clean = _marked(r'''
+cd "$1" || exit
+look() {
+  list=$({ @git --literal-pathspecs ls-files -z --others --exclude-standard -- "$1" 2>/dev/null || printf '!\0'; } | LC_ALL=C tr '\n\0' '_\n' | LC_ALL=C awk '
+    $0 == "!" { failed = 1; next }
+    /\/$/ { print "keep " $0; next }
+    { files++ }
+    /\/HEAD$/ { print "head " substr($0, 1, length($0) - 4) }
+    END { if (!failed) print "files " files + 0 }')
+  kept=$(printf '%s\n' "$list" | sed -n 's/^keep //p')
+  printf '%s\n' "$list" | sed -n '/^keep /s/^/@@/p;/^files /s/^/@@/p'
+  printf '%s\n' "$list" | sed -n 's/^head //p' | while IFS= read -r d; do
+    [ -d "${d}objects" ] && [ -d "${d}refs" ] && printf '@@bare %s\n' "$d"
+  done
+  find "./${1%/}" -name .git -prune 2>/dev/null | while IFS= read -r g; do
+    p=${g#./}; p=${p%.git}; inside=
+    while IFS= read -r k; do
+      [ -n "$k" ] && case $p in "$k"*) inside=1 ;; esac
+    done <<EOF
+$kept
+EOF
+    [ -n "$inside" ] || @git check-ignore -q -- "$p" || printf '@@broken %s\n' "$p"
+  done
+}
+now=$(look "$2")
+sum=$(printf '%s' "$now" | cksum)
+if [ "$sum" = "$3" ]; then
+  said=$(@git --literal-pathspecs clean --force --quiet -- "$2" 2>&1); status=$?
+  printf '%s\n' "$said" | sed 's/^/@@said /'
+  printf '@@done %s\n' "$status"
+else
+  printf '%s\n@@sum %s\n' "$now" "$sum"
+fi
+''');
 
   /// The untracked files under [folder], as [status] would list them one by
   /// one.

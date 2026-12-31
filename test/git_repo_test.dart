@@ -415,8 +415,8 @@ void main() {
       final status = await repo.status(folders: true);
       expect(status.single.path, 'node_modules/');
       expect(status.single.worktree, GitChange.untracked);
-      expect(await repo.folderCounts(['node_modules/']), {
-        'node_modules/': 5000,
+      expect(await repo.folderCounts(), {
+        'node_modules/': (files: 5000, repos: 0),
       });
       final after = answered;
       printOnFailure('answered: $before bytes before, $after after');
@@ -455,11 +455,11 @@ void main() {
           'outer/',
         ]),
       );
-      expect(await repo.folderCounts(paths), {
-        for (final folder in folders) '$folder/': 2,
+      expect(await repo.folderCounts(), {
+        for (final folder in folders) '$folder/': (files: 2, repos: 0),
         // Its own repository: git does not look into it.
         'clone/': null,
-        'outer/': 2,
+        'outer/': (files: 1, repos: 1),
       });
       for (final folder in folders) {
         expect(await repo.folderFiles('$folder/'), [
@@ -480,6 +480,112 @@ void main() {
       );
       expect(planted(), isEmpty);
     });
+
+    test('many folders are counted by one command, whatever the shell says as '
+        'it starts', () async {
+      final root = await repository('${sandbox.path}/many');
+      for (var i = 0; i < 300; i++) {
+        await Directory('$root/packages_$i').create();
+        File('$root/packages_$i/x').writeAsStringSync('');
+      }
+      final asked = <String>[];
+      final repo = GitRepo(
+        root: root,
+        run: (command) async* {
+          asked.add(command);
+          yield 'Welcome to the host';
+          yield* run(command);
+        },
+      );
+
+      final counts = await repo.folderCounts();
+      expect(counts, hasLength(300));
+      expect(counts.values.toSet(), {(files: 1, repos: 0)});
+      expect(asked, hasLength(1));
+      // Its length does not grow with the folders.
+      expect(asked.single, isNot(contains('packages_')));
+      expect((await repo.cleanFolder('packages_7/'))!.files, 1);
+      expect(await repo.folderFiles('packages_7/'), ['packages_7/x']);
+    });
+
+    /// Every file under [dir], but not what is in a `.git` folder.
+    Set<String> files(String dir) => {
+      for (final entity in Directory(
+        dir,
+      ).listSync(recursive: true, followLinks: false))
+        if (entity is! Directory && !entity.path.contains('/.git/'))
+          entity.path.substring(dir.length + 1),
+    };
+
+    test('what is told of a folder is what a discard deletes, and what looks '
+        'like a repository and goes is named', () async {
+      final root = await repository('${sandbox.path}/mix');
+      await File('$root/.gitignore').writeAsString('*.log\nig/\n');
+      for (final file in [
+        'out/$nasty/a',
+        'out/sub/b',
+        'out/x.log',
+        'out/ig/c',
+        'only/x.log',
+      ]) {
+        await File('$root/$file').create(recursive: true);
+      }
+      await Link('$root/out/link').create(sandbox.path);
+      await repository('$root/out/inner');
+      await repository('$root/only/inner');
+      await git(root, ['worktree', 'add', '--quiet', 'out/linked']);
+      await git('$root/out', ['init', '--quiet', '--bare', 'mirror.git']);
+      // Worktrees whose repository is gone, one of them holding nothing else.
+      for (final gone in ['out/gone', 'out/empty']) {
+        await File('$root/$gone/.git').create(recursive: true);
+        await File('$root/$gone/.git').writeAsString('gitdir: /gone/x\n');
+      }
+      await File('$root/out/gone/d').writeAsString('d');
+      final repo = GitRepo(root: root, run: run);
+
+      final only = (await repo.cleanFolder('only/'))!;
+      expect(only.files, 0);
+      expect(only.kept, ['only/inner/']);
+
+      var told = (await repo.cleanFolder('out/'))!;
+      expect(told.kept, unorderedEquals(['out/inner/', 'out/linked/']));
+      expect(told.bare, ['out/mirror.git/']);
+      expect(told.broken, unorderedEquals(['out/gone/', 'out/empty/']));
+
+      // Another file since: nothing goes, and the answer is the new one.
+      await File('$root/out/later').writeAsString('precious');
+      final before = files(root);
+      final now = (await repo.cleanFolder('out/', told: told))!;
+      expect(now.files, told.files + 1);
+      expect(files(root), before);
+
+      expect(await repo.cleanFolder('out/', told: now), isNull);
+      final gone = before.difference(files(root));
+      // The `.git` files are not counted: their folders are named.
+      expect(gone.where((f) => !f.endsWith('/.git')), hasLength(now.files));
+      expect(Directory('$root/out/inner/.git').existsSync(), isTrue);
+      expect(File('$root/out/linked/.git').existsSync(), isTrue);
+      expect(File('$root/out/x.log').existsSync(), isTrue);
+      expect(Directory('$root/out/mirror.git').existsSync(), isFalse);
+      expect(Directory('$root/out/empty').existsSync(), isFalse);
+      expect(planted(), isEmpty);
+    });
+
+    test('a discard git cannot finish says why', () async {
+      final root = await repository('${sandbox.path}/shut');
+      await File('$root/out/shut/a').create(recursive: true);
+      await Process.run('chmod', ['555', '$root/out/shut']);
+      final repo = GitRepo(root: root, run: run);
+      final told = (await repo.cleanFolder('out/'))!;
+      try {
+        await expectLater(
+          repo.cleanFolder('out/', told: told),
+          throwsA(isA<GitException>()),
+        );
+      } finally {
+        await Process.run('chmod', ['755', '$root/out/shut']);
+      }
+    }, testOn: '!windows');
 
     test('finds every worktree of a repository, nested deep or outside the '
         'folder, and leaves out one whose folder is gone', () async {
