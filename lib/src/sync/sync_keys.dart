@@ -117,6 +117,7 @@ const Map<String, SyncKind?> syncKeys = {
   'sshbox.files.dotfiles': null,
   'sshbox.forwards.v1': null,
   'sshbox.git.drawer': null,
+  'sshbox.perf.overlay': null,
   'sshbox.tabs.duplicate': null,
   'editor.wordWrap': null,
 

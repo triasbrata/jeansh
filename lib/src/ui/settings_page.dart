@@ -1,3 +1,4 @@
+import '../perf/perf.dart';
 import '../app_name.dart';
 import '../dictation.dart';
 import '../db/safety/safety_prefs.dart';
@@ -1140,6 +1141,7 @@ class _SettingsPageState extends State<SettingsPage> {
     'security' => const _SecuritySection(),
     'privacy' => const _PrivacySection(),
     'updates' => const SettingAnchor(id: 'updates.check', child: UpdateTile()),
+    'developer' => perfBuild ? const _DeveloperSection() : const SizedBox(),
     'about' => const _AboutSection(),
     _ => const SizedBox.shrink(),
   };
@@ -3918,6 +3920,34 @@ class _LocalShellSectionState extends State<_LocalShellSection> {
       ),
     );
   }
+}
+
+/// Only in a dev build (#1306): see [perfBuild].
+class _DeveloperSection extends StatelessWidget {
+  const _DeveloperSection();
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      SettingAnchor(
+        id: 'developer.perf_overlay',
+        child: ValueListenableBuilder(
+          valueListenable: perfOverlay,
+          builder: (context, shown, _) => TuiSwitch(
+            label: 'Performance overlay',
+            value: shown,
+            onChanged: perfOverlay.choose,
+          ),
+        ),
+      ),
+      _Note(
+        '${defaultTargetPlatform == TargetPlatform.macOS ? '⌘⌥P' : 'Ctrl+Alt+P'} '
+        'shows and hides it. The log in the perf folder of the app\'s support '
+        'folder is written either way.',
+      ),
+    ],
+  );
 }
 
 /// What leaves this device, and the one switch that stops it.
