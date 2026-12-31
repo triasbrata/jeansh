@@ -1,4 +1,5 @@
 import '../perf/perf.dart';
+import '../profiling/profiling.dart';
 import '../app_name.dart';
 import '../dictation.dart';
 import '../db/safety/safety_prefs.dart';
@@ -3944,7 +3945,9 @@ class _DeveloperSection extends StatelessWidget {
       _Note(
         '${defaultTargetPlatform == TargetPlatform.macOS ? '⌘⌥P' : 'Ctrl+Alt+P'} '
         'shows and hides it. The log in the perf folder of the app\'s support '
-        'folder is written either way.',
+        'folder is written either way.'
+        '${canProfile ? ' ${defaultTargetPlatform == TargetPlatform.macOS ? '⌘⌥S' : 'Ctrl+Alt+S'} '
+                  'saves the last minute to Pyroscope.' : ''}',
       ),
     ],
   );
