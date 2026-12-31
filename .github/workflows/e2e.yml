@@ -97,6 +97,8 @@ jobs:
       # lost: red with the marker check taken out.
       - name: Test the lost-result rule
         run: bash tools/test_e2e_desktop_lost.sh
+      - name: Test how a multi-window phase's end is read
+        run: bash tools/test_e2e_desktop_end.sh
       - name: A cleanup-only failure of flutter test is a pass
         run: bash tools/test_e2e_desktop_cleanup.sh
 
