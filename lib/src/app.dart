@@ -15,6 +15,8 @@ import 'chat/outbox.dart';
 import 'agent/agent_focus.dart';
 import 'agent/agent_search.dart' show AgentRecent;
 import 'agent/workspace.dart' show AgentTab;
+import 'perf/perf.dart';
+import 'perf/perf_monitor.dart';
 import 'data/draft_store.dart';
 import 'data/host_repository.dart';
 import 'data/profile_delete.dart';
@@ -41,6 +43,7 @@ import 'sync/settings_sync.dart';
 import 'telemetry/crash_reporting.dart';
 import 'telemetry/telemetry.dart';
 import 'security/app_lock.dart';
+import 'ui/perf_overlay.dart';
 import 'ui/bug_report.dart';
 import 'ui/lock_screen.dart';
 import 'ui/connect_sheet.dart';
@@ -425,6 +428,11 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       FocusManager.instance.addEarlyKeyEventHandler(_onQuitKey);
     }
     FocusManager.instance.addEarlyKeyEventHandler(_onSidebarKey);
+    if (perfBuild) {
+      FocusManager.instance.addEarlyKeyEventHandler(_onPerfKey);
+      unawaited(perfOverlay.load());
+      unawaited((_perf = PerfMonitor(app: _perfApp)).start());
+    }
     if (defaultTargetPlatform != TargetPlatform.iOS) {
       FocusManager.instance.addEarlyKeyEventHandler(_zoomKeys.handle);
     }
@@ -519,6 +527,44 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     }
     _settingsKeyDown = true;
     if (event is KeyDownEvent) _toggleSettings();
+    return KeyEventResult.handled;
+  }
+
+  /// Reads the app for the dev build's overlay and log; null in any other.
+  PerfMonitor? _perf;
+
+  PerfApp _perfApp() => perfApp(
+    [for (final window in _windowSet.windows) window.sessions],
+    focused: _sessions,
+    covered: _navigator.currentState?.canPop() ?? false,
+  );
+
+  bool _perfKeyTaken = false;
+
+  /// ⌘⌥P on a Mac, Ctrl+Alt+P elsewhere, shows and hides the overlay. By the
+  /// key's place: Option makes another character of it.
+  KeyEventResult _onPerfKey(KeyEvent event) {
+    if (appLock.locked) return KeyEventResult.ignored;
+    if (event.physicalKey != PhysicalKeyboardKey.keyP) {
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyUpEvent) {
+      if (!_perfKeyTaken) return KeyEventResult.ignored;
+      _perfKeyTaken = false;
+      return KeyEventResult.handled;
+    }
+    final keys = HardwareKeyboard.instance;
+    final mac = defaultTargetPlatform == TargetPlatform.macOS;
+    if (!(mac ? keys.isMetaPressed : keys.isControlPressed) ||
+        !(mac ? !keys.isControlPressed : !keys.isMetaPressed) ||
+        !keys.isAltPressed ||
+        keys.isShiftPressed) {
+      return KeyEventResult.ignored;
+    }
+    _perfKeyTaken = true;
+    if (event is KeyDownEvent) {
+      unawaited(perfOverlay.choose(!perfOverlay.value));
+    }
     return KeyEventResult.handled;
   }
 
@@ -2315,6 +2361,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     FocusManager.instance.removeEarlyKeyEventHandler(_onCloseKey);
     FocusManager.instance.removeEarlyKeyEventHandler(_onSidebarKey);
     FocusManager.instance.removeEarlyKeyEventHandler(_onQuitKey);
+    FocusManager.instance.removeEarlyKeyEventHandler(_onPerfKey);
+    _perf?.dispose();
     mayRestart = null;
     WidgetsBinding.instance.removeObserver(this);
     FocusManager.instance.removeEarlyKeyEventHandler(_zoomKeys.handle);
@@ -2367,6 +2415,11 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
         );
       },
     );
+  }
+
+  Widget _withPerf(Widget child) {
+    final perf = _perf;
+    return perf == null ? child : PerfLayer(monitor: perf, child: child);
   }
 
   /// One window's app: its navigator, its tabs.
@@ -2435,8 +2488,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
                     // included, shows.
                     child: AppLockGate(
                       lock: appLock,
-                      child: ToastLayer(
-                        child: TerminalColoursScope(child: child!),
+                      child: _withPerf(
+                        ToastLayer(child: TerminalColoursScope(child: child!)),
                       ),
                     ),
                   ),

@@ -1,3 +1,4 @@
+import '../perf/perf.dart';
 import '../app_name.dart';
 import '../dictation.dart';
 import '../db/safety/safety_prefs.dart';
@@ -1140,6 +1141,7 @@ class _SettingsPageState extends State<SettingsPage> {
     'security' => const _SecuritySection(),
     'privacy' => const _PrivacySection(),
     'updates' => const SettingAnchor(id: 'updates.check', child: UpdateTile()),
+    'developer' => perfBuild ? const _DeveloperSection() : const SizedBox(),
     'about' => const _AboutSection(),
     _ => const SizedBox.shrink(),
   };
@@ -3926,6 +3928,34 @@ class _LocalShellSectionState extends State<_LocalShellSection> {
 /// section answers — what Jeansh sends about you — and because Report a bug
 /// belongs beside the switch: they are the two ways anything goes out, and a
 /// user looking for either is looking for the same thing.
+/// Only in a dev build (#1306): see [perfBuild].
+class _DeveloperSection extends StatelessWidget {
+  const _DeveloperSection();
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      SettingAnchor(
+        id: 'developer.perf_overlay',
+        child: ValueListenableBuilder(
+          valueListenable: perfOverlay,
+          builder: (context, shown, _) => TuiSwitch(
+            label: 'Performance overlay',
+            value: shown,
+            onChanged: perfOverlay.choose,
+          ),
+        ),
+      ),
+      _Note(
+        '${defaultTargetPlatform == TargetPlatform.macOS ? '⌘⌥P' : 'Ctrl+Alt+P'} '
+        'shows and hides it. The log in the perf folder of the app\'s support '
+        'folder is written either way.',
+      ),
+    ],
+  );
+}
+
 /// App lock, and what goes with it: see [AppLock].
 class _SecuritySection extends StatelessWidget {
   const _SecuritySection();
