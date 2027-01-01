@@ -2152,6 +2152,13 @@ class AgentChat extends ChangeNotifier {
                   'start.'
             : '';
         return ChatNotice('$where: $what$later');
+      case 'auto_allowed':
+        final rule = visibleLine(BackgroundTask.text(ev['rule'], 200));
+        if (rule.isEmpty) return null;
+        final where = ev['destination'] == 'localSettings'
+            ? 'project rule'
+            : 'agent rule';
+        return ChatNotice('Auto-allowed ($where): $rule');
       case 'restart_deferred':
         return ChatNotice(
           'The restart to ${_modeWord(ev['permission_mode'])} '
@@ -2584,6 +2591,8 @@ class AgentChat extends ChangeNotifier {
       case 'rules_kept':
         if (_relayRow(kind, ev) case final note?) _entries.add(note);
         _ruleKept(ev);
+      case 'auto_allowed':
+        if (_relayRow(kind, ev) case final note?) _entries.add(note);
     }
   }
 

@@ -131,6 +131,8 @@ type ACPBackend struct {
 	tools          map[string]*acpToolState
 	turnUsage      acpTurnUsage
 	pendingPerms   map[string]acpPendingPerm
+	projectRoot    string
+	projectRootFor string
 
 	promptCh     chan acpPromptItem
 	promptClosed bool
@@ -277,6 +279,8 @@ func (b *ACPBackend) Start(resume bool) error {
 	b.tools = map[string]*acpToolState{}
 	b.turnUsage = acpTurnUsage{}
 	b.pendingPerms = map[string]acpPendingPerm{}
+	b.projectRoot = ""
+	b.projectRootFor = ""
 	b.slashCommands = nil
 	b.mu.Unlock()
 
@@ -1000,8 +1004,15 @@ func (b *ACPBackend) AnswerPermission(line []byte) bool {
 	}
 
 	allow := msg.Response.Response.Behavior == "allow"
-	wantAlways := allow && len(msg.Response.Response.UpdatedPermissions) > 0 && string(msg.Response.Response.UpdatedPermissions) != "null"
-	optionID := pickACPPermissionOption(perm.options, allow, wantAlways)
+	if allow && b.s != nil {
+		// Persist remembered rules BEFORE replying to `agy acp` so a back-to-back
+		// permission request in the same turn immediately sees them.
+		b.s.keepRules(line)
+		b.saveProjectRulesFromAnswer(line)
+	}
+	// Always reply allow_once / reject_once to `agy acp`: Wren owns the narrow
+	// remembered rules (per-agent and per-project) and auto-approves matches.
+	optionID := pickACPPermissionOption(perm.options, allow, false)
 
 	err := client.Respond(perm.rpcID, map[string]any{
 		"outcome": map[string]any{
@@ -1010,6 +1021,83 @@ func (b *ACPBackend) AnswerPermission(line []byte) bool {
 		},
 	})
 	return err == nil
+}
+
+func (b *ACPBackend) currentFolder() string {
+	if b.s == nil {
+		return ""
+	}
+	b.s.mu.Lock()
+	folder := b.s.folder
+	if folder == "" && b.s.meta != nil {
+		folder = folderOf(b.s.meta.Cwd)
+	}
+	b.s.mu.Unlock()
+	return folder
+}
+
+func (b *ACPBackend) resolvedProjectRoot(folder string) string {
+	if folder == "" {
+		return ""
+	}
+	b.mu.Lock()
+	if b.projectRoot != "" && b.projectRootFor == folder {
+		root := b.projectRoot
+		b.mu.Unlock()
+		return root
+	}
+	b.mu.Unlock()
+
+	root, err := settingsRoot(folder)
+	if err != nil || root == "" {
+		return ""
+	}
+	b.mu.Lock()
+	b.projectRoot = root
+	b.projectRootFor = folder
+	b.mu.Unlock()
+	return root
+}
+
+func (b *ACPBackend) saveProjectRulesFromAnswer(line []byte) {
+	proj := projectRules(line)
+	if len(proj) == 0 {
+		return
+	}
+	folder := b.currentFolder()
+	root := b.resolvedProjectRoot(folder)
+	if root == "" {
+		return
+	}
+	if err := saveProjectRules(root, proj); err != nil {
+		os.Stderr.WriteString("jeansh-agent: cannot keep project allowed rules: " + err.Error() + "\n")
+	}
+}
+
+func (b *ACPBackend) matchRemembered(toolName string, input map[string]any) (keptRule, string, bool) {
+	if b.s == nil {
+		return keptRule{}, "", false
+	}
+	b.s.mu.Lock()
+	dir := b.s.dir
+	var sid string
+	if b.s.meta != nil {
+		sid = b.s.meta.SessionID
+	}
+	folder := b.s.folder
+	if folder == "" && b.s.meta != nil {
+		folder = folderOf(b.s.meta.Cwd)
+	}
+	b.s.mu.Unlock()
+	if folder == "" {
+		return keptRule{}, "", false
+	}
+	sessAllow := loadRules(dir, sid, folder)
+	var projAllow, projDeny []keptRule
+	if root := b.resolvedProjectRoot(folder); root != "" {
+		projAllow, projDeny = loadProjectRules(root)
+	}
+	return matchRememberedRule(sessAllow, projAllow, projDeny, toolName, input, folder)
 }
 
 func pickACPPermissionOption(options []acpPermOption, allow, wantAlways bool) string {
@@ -1500,12 +1588,35 @@ func (b *ACPBackend) onRequest(id json.RawMessage, method string, params json.Ra
 
 	b.flushText()
 
-	reqID := fmt.Sprintf("acp-perm-%d", b.permSeq.Add(1))
 	toolName, input := mapACPToolCall(req.ToolCall.Kind, req.ToolCall.Title, req.ToolCall.RawInput, firstLocationPath(req.ToolCall.Locations))
 	if req.ToolCall.Title != "" && req.ToolCall.Title != toolName && input["title"] == nil && input["description"] == nil && input["command"] == nil {
 		input["description"] = req.ToolCall.Title
 	}
 
+	// Check remembered per-agent and per-project allow rules before interrupting
+	// the user with a `can_use_tool` permission card.
+	if rule, dest, matched := b.matchRemembered(toolName, input); matched {
+		if client, _ := b.activeClient(); client != nil {
+			optionID := pickACPPermissionOption(req.Options, true, false)
+			_ = client.Respond(id, map[string]any{
+				"outcome": map[string]any{
+					"outcome":  "selected",
+					"optionId": optionID,
+				},
+			})
+		}
+		if b.s != nil {
+			b.s.emitRelay(map[string]any{
+				"relay":       "auto_allowed",
+				"tool_name":   toolName,
+				"rule":        rule.String(),
+				"destination": dest,
+			})
+		}
+		return
+	}
+
+	reqID := fmt.Sprintf("acp-perm-%d", b.permSeq.Add(1))
 	b.mu.Lock()
 	b.pendingPerms[reqID] = acpPendingPerm{
 		rpcID:   append(json.RawMessage(nil), id...),
@@ -1513,17 +1624,27 @@ func (b *ACPBackend) onRequest(id json.RawMessage, method string, params json.Ra
 	}
 	b.mu.Unlock()
 
+	reqBody := map[string]any{
+		"subtype":   "can_use_tool",
+		"tool_name": toolName,
+		"input":     input,
+	}
+	if req.ToolCall.ToolCallID != "" {
+		reqBody["tool_use_id"] = req.ToolCall.ToolCallID
+	}
+	if suggested := acpSuggestedRules(toolName, input, b.currentFolder()); len(suggested) > 0 {
+		reqBody["permission_suggestions"] = []map[string]any{
+			{
+				"type":     "addRules",
+				"behavior": "allow",
+				"rules":    suggested,
+			},
+		}
+	}
 	ctrl := map[string]any{
 		"type":       "control_request",
 		"request_id": reqID,
-		"request": map[string]any{
-			"subtype":   "can_use_tool",
-			"tool_name": toolName,
-			"input":     input,
-		},
-	}
-	if req.ToolCall.ToolCallID != "" {
-		ctrl["request"].(map[string]any)["tool_use_id"] = req.ToolCall.ToolCallID
+		"request":    reqBody,
 	}
 	b.emitJSON(ctrl)
 }

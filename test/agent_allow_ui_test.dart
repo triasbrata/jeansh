@@ -387,35 +387,38 @@ void main() {
     });
 
     for (final (screen, size) in const [('phone', _phone), ('wide', _wide)]) {
-      testWidgets('$screen: a saved rule the agent was not told of has a button '
-          'that tells it', (tester) async {
-        final picked = <AllowScope>[];
-        await _show(
-          tester,
-          RefusedRow(
-            run: refused(),
-            rules: const [narrow],
-            retried: Retried(
-              AllowScope.project,
-              rule: RuleSave.kept,
-              told: false,
+      testWidgets(
+        '$screen: a saved rule the agent was not told of has a button '
+        'that tells it',
+        (tester) async {
+          final picked = <AllowScope>[];
+          await _show(
+            tester,
+            RefusedRow(
+              run: refused(),
+              rules: const [narrow],
+              retried: Retried(
+                AllowScope.project,
+                rule: RuleSave.kept,
+                told: false,
+              ),
+              onRetry: picked.add,
             ),
-            onRetry: picked.add,
-          ),
-          size: size,
-        );
-        expect(
-          find.text(
-            'The rule is saved. The agent was not told to try again.',
-          ),
-          findsOneWidget,
-        );
-        expect(find.text('Allow once'), findsNothing);
-        await tester.tap(find.text('Tell the agent'));
-        await tester.pump();
-        expect(picked, [AllowScope.once]);
-        expect(tester.takeException(), isNull);
-      });
+            size: size,
+          );
+          expect(
+            find.text(
+              'The rule is saved. The agent was not told to try again.',
+            ),
+            findsOneWidget,
+          );
+          expect(find.text('Allow once'), findsNothing);
+          await tester.tap(find.text('Tell the agent'));
+          await tester.pump();
+          expect(picked, [AllowScope.once]);
+          expect(tester.takeException(), isNull);
+        },
+      );
     }
 
     testWidgets('while the rule is saved the row says so, and a rule the '
@@ -1300,4 +1303,67 @@ void main() {
       }
     });
   }
+
+  group('Antigravity (agy) permission card allow scopes', () {
+    testWidgets('shows Allow dropdown (Allow once / Always for this project / '
+        'For this agent) from permission_suggestions and sends chosen scope', (
+      tester,
+    ) async {
+      final picked = <AllowScope>[];
+      final suggestions = allowSuggestions([
+        {
+          'type': 'addRules',
+          'behavior': 'allow',
+          'rules': [
+            {'toolName': 'Bash', 'ruleContent': 'git:*'},
+          ],
+        },
+      ]);
+      final req = ChatPermissionRequest(
+        requestId: 'acp-perm-1',
+        tool: 'Bash',
+        input: {'command': 'git status'},
+        suggestions: suggestions,
+      );
+      final rules = rulesOf(
+        req.suggestions,
+        narrowestRule(req.tool, req.input),
+      );
+      expect(rules, [const PermissionRule('Bash', 'git:*')]);
+
+      await _show(
+        tester,
+        PermissionCard(
+          request: req,
+          project: 'wren',
+          backend: 'agy',
+          rules: rules,
+          onAllow: () => picked.add(AllowScope.once),
+          onDeny: () {},
+          onAllowScope: picked.add,
+          onTell: (_) => true,
+        ),
+      );
+
+      final arrow = find.byKey(const ValueKey('allow-menu-acp-perm-1'));
+      expect(arrow, findsOneWidget);
+
+      for (final (label, expected) in const [
+        ('Allow once', AllowScope.once),
+        ('For this agent', AllowScope.session),
+        ('Always for this project', AllowScope.project),
+      ]) {
+        await _menu(tester, arrow);
+        expect(find.text('Allow once'), findsOneWidget);
+        expect(find.text('For this agent'), findsOneWidget);
+        expect(find.text('Always for this project'), findsOneWidget);
+        expect(find.text('wren\nBash(git:*)'), findsOneWidget);
+        expect(find.text('Until it stops\nBash(git:*)'), findsOneWidget);
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+        expect(picked.last, expected);
+      }
+      expect(picked, [AllowScope.once, AllowScope.session, AllowScope.project]);
+    });
+  });
 }
