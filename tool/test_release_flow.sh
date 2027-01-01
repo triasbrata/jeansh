@@ -537,9 +537,10 @@ gh_step "promoting with no issue closes nothing" \
 
 # What must be true of the file whatever its steps say: it starts from an rc/
 # branch and nothing else, only its publishing job may write, after both
-# builds, and nothing in it reaches a store, R2, the feed or the website.
+# builds, and nothing in it reaches a store, R2, v1's latest.json or the
+# website.
 rc_bad=$(python3 - "$root/.github/workflows/rc.yml" <<'PY'
-import sys, yaml
+import re, sys, yaml
 doc = yaml.safe_load(open(sys.argv[1]))
 on = doc.get('on', doc.get(True))   # YAML 1.1 reads on: as True
 if on != {'push': {'branches': ['rc/**']}}:
@@ -566,17 +567,19 @@ for job in jobs.values():
         if 'run' in s:
             s['run'] = '\n'.join(l for l in s['run'].splitlines() if not l.lstrip().startswith('#'))
 text = yaml.safe_dump(doc)
-for word in ('secrets.', 'vars.', 'aws ', 's3://', 'R2_', 'latest.json', 'release.sh',
+for word in ('secrets.', 'vars.', 'aws ', 's3://', 'R2_', 'release.sh',
              'release.yml', 'tag.yml', 'play', 'PLAY_', 'releases.json', 'release_notes',
-             'JEANSH_UPDATE_HOST', 'JEANSH_SENTRY_DSN', 'build_apple.sh'):
+             'JEANSH_SENTRY_DSN', 'build_apple.sh'):
     if word in text:
         print(f'it names {word}')
+if re.search(r'(?<!rc-)latest\.json', text):
+    print('it names v1 latest.json')
 PY
 ) || rc_bad='could not read rc.yml'
 if [ -z "$rc_bad" ]; then
-  pass "rc.yml starts from rc/ branches, writes in publish alone, reaches no R2, store or feed"
+  pass "rc.yml starts from rc/ branches, writes in publish alone, reaches no R2, store or v1 feed"
 else
-  fail "rc.yml starts from rc/ branches, writes in publish alone, reaches no R2, store or feed" "$rc_bad"
+  fail "rc.yml starts from rc/ branches, writes in publish alone, reaches no R2, store or v1 feed" "$rc_bad"
 fi
 
 # The tags rc.yml reads, on a "server" of this machine's own.
@@ -648,11 +651,11 @@ rc_mac() {
 rc_mac 'x86_64 arm64'
 config=$work/mac/macos/Runner/Configs/AppInfo.xcconfig
 built=$(grep '^flutter ' "$work/rc.log")
-want='flutter build macos --release --build-name 2.0.0 --build-number 7 --dart-define JEANSH_VERSION=2.0.0-rc.1+7 --dart-define MACOS_KEYCHAIN_SERVICE=dev.triasbrata.sshbox.rc'
+want='flutter build macos --release --build-name 2.0.0 --build-number 7 --dart-define JEANSH_VERSION=2.0.0-rc.1+7 --dart-define JEANSH_UPDATE_HOST=https://github.com/triasbrata/wren/releases/download --dart-define MACOS_KEYCHAIN_SERVICE=dev.triasbrata.sshbox.rc'
 if [ $code -eq 0 ] && [ "$built" = "$want" ]; then
-  pass "the candidate is built with its version and a keychain service of its own, and nothing else baked"
+  pass "the candidate is built with its version, public RC update host, and a keychain service of its own"
 else
-  fail "the candidate is built with its version and a keychain service of its own, and nothing else baked" \
+  fail "the candidate is built with its version, public RC update host, and a keychain service of its own" \
     "exit $code: $built $(tail -n 1 <<< "$log")"
 fi
 if grep -qx 'PRODUCT_NAME = Wren RC' "$config" &&
@@ -711,21 +714,35 @@ else
   fail "six helpers with the version stamped, their sums and their licences" "exit $code: $(tail -n 2 <<< "$log")"
 fi
 
-# gh, as far as publishing uses it: the release is a folder.
+# gh, as far as publishing uses it: each release tag is a folder under $RC_RELEASE.
 mkdir -p "$work/rcbin"
 cat > "$work/rcbin/gh" <<'SH'
 #!/bin/bash
 echo "gh $*" >> "$RC_LOG"
 verb="$1 $2"; tag=$3; shift 3
+rel="$RC_RELEASE/$tag"
 case $verb in
-  "release view") [ -d "$RC_RELEASE" ] ;;
-  "release create") mkdir "$RC_RELEASE" ;;
+  "release view") [ -d "$rel" ] ;;
+  "release create") mkdir -p "$rel" ;;
   "release upload")
-    for f; do case $f in --*) break ;; esac; cp "$f" "$RC_RELEASE/"; done
-    [ -z "${RC_CORRUPT:-}" ] || echo damage >> "$RC_RELEASE/$RC_CORRUPT" ;;
+    for f; do case $f in --*) break ;; esac; cp "$f" "$rel/"; done
+    if [ -n "${RC_CORRUPT:-}" ] && [ -f "$rel/$RC_CORRUPT" ]; then
+      echo damage >> "$rel/$RC_CORRUPT"
+    fi ;;
   "release download")
-    while [ $# -gt 0 ]; do [ "$1" = --dir ] && dir=$2; shift; done
-    cp "$RC_RELEASE"/* "$dir/" ;;
+    pattern=
+    while [ $# -gt 0 ]; do
+      case $1 in
+        --dir) dir=$2; shift ;;
+        --pattern) pattern=$2; shift ;;
+      esac
+      shift
+    done
+    if [ -n "$pattern" ]; then
+      cp "$rel"/$pattern "$dir/"
+    else
+      cp "$rel"/* "$dir/"
+    fi ;;
   *) echo "stub gh: unexpected $verb $*" >&2; exit 1 ;;
 esac
 SH
@@ -733,9 +750,10 @@ chmod +x "$work/rcbin/gh"
 
 # rc_publish -> runs the step on the helpers just built
 rc_publish() {
-  rm -rf "$work/agent/check"; : > "$work/rc.log"
+  rm -rf "$work/agent/check" "$work/agent/check-feed" "$work/agent/dist/mac/rc-latest.json"
+  : > "$work/rc.log"
   log=$(cd "$work/agent" && PATH=$work/rcbin:$PATH RC_LOG=$work/rc.log RC_RELEASE=$work/release \
-    GH_TOKEN=x GITHUB_REPOSITORY=o/r GITHUB_SHA=abc NAME=2.0.0-rc.1 \
+    GH_TOKEN=x GITHUB_REPOSITORY=o/r GITHUB_SHA=abc GITHUB_RUN_NUMBER=7 NAME=2.0.0-rc.1 \
     $step_shell "$work/rc_publish.sh" 2>&1); code=$?
 }
 
@@ -745,26 +763,37 @@ echo app > "$work/agent/dist/mac/Wren-RC-2.0.0-rc.1-macos.zip"
 (cd "$work/agent/dist/mac" && shasum -a 256 Wren-RC-2.0.0-rc.1-macos.zip > Wren-RC-2.0.0-rc.1-macos.zip.sha256)
 
 rm -rf "$work/release"; rc_publish
-made=$(grep '^gh release create' "$work/rc.log")
-case $made in
-  "gh release create v2.0.0-rc.1 --repo o/r --target abc --prerelease --latest=false "*) ok=1 ;;
-  *) ok= ;;
+made_ver=$(grep '^gh release create v2\.0\.0-rc\.1 ' "$work/rc.log")
+made_feed=$(grep '^gh release create v2-rc-latest ' "$work/rc.log")
+case $made_ver in
+  "gh release create v2.0.0-rc.1 --repo o/r --target abc --prerelease --latest=false "*) ok_ver=1 ;;
+  *) ok_ver= ;;
 esac
-if [ $code -eq 0 ] && [ -n "$ok" ] && [ "$(ls "$work/release" | wc -l | tr -d ' ')" = 10 ] &&
-   [ -f "$work/release/THIRD_PARTY_NOTICES.md" ] &&
-   cmp -s "$work/agent/dist/mac/Wren-RC-2.0.0-rc.1-macos.zip" "$work/release/Wren-RC-2.0.0-rc.1-macos.zip" &&
-   [ -f "$work/release/Wren-RC-2.0.0-rc.1-macos.zip.sha256" ]; then
-  pass "the tag gets a prerelease that is never latest, with the helpers, their sums, licences and the Mac zip"
+case $made_feed in
+  "gh release create v2-rc-latest --repo o/r --target abc --prerelease --latest=false "*) ok_feed=1 ;;
+  *) ok_feed= ;;
+esac
+feed_file="$work/release/v2-rc-latest/rc-latest.json"
+if [ $code -eq 0 ] && [ -n "$ok_ver" ] && [ -n "$ok_feed" ] &&
+   [ "$(ls "$work/release/v2.0.0-rc.1" | wc -l | tr -d ' ')" = 10 ] &&
+   [ -f "$work/release/v2.0.0-rc.1/THIRD_PARTY_NOTICES.md" ] &&
+   cmp -s "$work/agent/dist/mac/Wren-RC-2.0.0-rc.1-macos.zip" "$work/release/v2.0.0-rc.1/Wren-RC-2.0.0-rc.1-macos.zip" &&
+   [ -f "$work/release/v2.0.0-rc.1/Wren-RC-2.0.0-rc.1-macos.zip.sha256" ] &&
+   [ -f "$feed_file" ] &&
+   [ "$(jq -r .version "$feed_file")" = "2.0.0-rc.1" ] &&
+   [ "$(jq -r .build "$feed_file")" = "7" ] &&
+   [ "$(jq -r .platforms.macos.path "$feed_file")" = "v2.0.0-rc.1/Wren-RC-2.0.0-rc.1-macos.zip" ]; then
+  pass "the tag and v2-rc-latest get prereleases that are never latest, with the helpers, Mac zip, and rc-latest.json"
 else
-  fail "the tag gets a prerelease that is never latest, with the helpers, their sums, licences and the Mac zip" "exit $code: $made $(tail -n 2 <<< "$log")"
+  fail "the tag and v2-rc-latest get prereleases that are never latest, with the helpers, Mac zip, and rc-latest.json" "exit $code: $made_ver / $made_feed $(tail -n 2 <<< "$log")"
 fi
 rc_publish
 if [ $code -eq 0 ] && ! grep -q '^gh release create' "$work/rc.log"; then
-  pass "a publish run again keeps the release it made"
+  pass "a publish run again keeps the releases it made"
 else
-  fail "a publish run again keeps the release it made" "exit $code: $(tail -n 2 <<< "$log")"
+  fail "a publish run again keeps the releases it made" "exit $code: $(tail -n 2 <<< "$log")"
 fi
-for damaged in jeansh-agent-linux-arm64 jeansh-agent.SHA256SUMS Wren-RC-2.0.0-rc.1-macos.zip Wren-RC-2.0.0-rc.1-macos.zip.sha256; do
+for damaged in jeansh-agent-linux-arm64 jeansh-agent.SHA256SUMS Wren-RC-2.0.0-rc.1-macos.zip Wren-RC-2.0.0-rc.1-macos.zip.sha256 rc-latest.json; do
   rm -rf "$work/release"; RC_CORRUPT=$damaged; export RC_CORRUPT; rc_publish; unset RC_CORRUPT
   if [ $code -ne 0 ]; then pass "a damaged $damaged on the release fails the run"
   else fail "a damaged $damaged on the release fails the run" "exit 0"; fi
