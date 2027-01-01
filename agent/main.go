@@ -18,7 +18,7 @@ const Protocol = 1
 // first: `history` (its verbs), `tail` (attach --tail) and `bring` (`import
 // adopt` safe to take a running session over with, and what `import list`
 // says for it) and `limit` (going on by itself after a usage limit).
-var features = []string{"history", "tail", "bring", "limit", "backends", "switch_backend", "providers"}
+var features = []string{"history", "tail", "bring", "limit", "backends", "switch_backend", "providers", "daemon_grpc"}
 
 // Version is stamped by tools/build_agent.sh with the release's X.Y.Z
 // (-ldflags -X main.Version=…), so an app of that release finds the same
@@ -42,6 +42,14 @@ func run(args []string) int {
 	if len(args) == 0 {
 		return usage()
 	}
+	forceDaemon := false
+	for len(args) > 0 && (args[0] == "--daemon" || args[0] == "-daemon") {
+		forceDaemon = true
+		args = args[1:]
+	}
+	if len(args) == 0 {
+		return usage()
+	}
 	rest := args[1:]
 	// Nothing in a released helper (profile_off.go).
 	defer profileStart(args[0])()
@@ -53,16 +61,31 @@ func run(args []string) int {
 	case "providers":
 		return cmdProviders(rest)
 	case "start":
+		if code, handled := tryDaemonStart(rest, forceDaemon); handled {
+			return code
+		}
 		return cmdStart(rest)
 	case "_serve":
 		return cmdServe(rest)
 	case "attach":
+		if code, handled := tryDaemonAttach(rest, forceDaemon); handled {
+			return code
+		}
 		return cmdAttach(rest)
 	case "list":
+		if code, handled := tryDaemonList(rest, forceDaemon); handled {
+			return code
+		}
 		return cmdList(rest)
 	case "stop":
+		if code, handled := tryDaemonStop(rest, forceDaemon); handled {
+			return code
+		}
 		return cmdStop(rest)
 	case "ws":
+		if code, handled := tryDaemonWS(rest, forceDaemon); handled {
+			return code
+		}
 		return cmdWS(rest)
 	case "sleep":
 		return cmdSleep(rest)

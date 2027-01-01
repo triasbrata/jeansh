@@ -594,7 +594,7 @@ func TestVersionNamesTheFeatures(t *testing.T) {
 	r := newRig(t)
 	out, _ := r.run(nil, "version")
 	var v struct{ Features []string }
-	if json.Unmarshal([]byte(out), &v) != nil || strings.Join(v.Features, ",") != "history,tail,bring,limit,backends,switch_backend,providers" {
+	if json.Unmarshal([]byte(out), &v) != nil || strings.Join(v.Features, ",") != "history,tail,bring,limit,backends,switch_backend,providers,daemon_grpc" {
 		t.Errorf("version: %s", out)
 	}
 }

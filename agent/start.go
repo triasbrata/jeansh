@@ -20,7 +20,12 @@ func splitDashDash(args []string) (before, after []string) {
 	return args, nil
 }
 
-func cmdStart(args []string) int { return startAgent(args, false) }
+func cmdStart(args []string) int {
+	if code, handled := tryDaemonStart(args, false); handled {
+		return code
+	}
+	return startAgent(args, false)
+}
 
 // startAgent is cmdStart. The answer says `was_running` when the agent was
 // there before this call, existed saying so for one with no relay up: whoever
@@ -266,6 +271,9 @@ func validSessionForBackend(backend, s string) bool {
 }
 
 func cmdList(args []string) int {
+	if code, handled := tryDaemonList(args, false); handled {
+		return code
+	}
 	fs := newFlags("list")
 	only := fs.String("ws", "", "")
 	if err := fs.Parse(args); err != nil {
@@ -362,6 +370,9 @@ func cmdList(args []string) int {
 }
 
 func cmdStop(args []string) int {
+	if code, handled := tryDaemonStop(args, false); handled {
+		return code
+	}
 	fs := newFlags("stop")
 	ws := fs.String("ws", "", "")
 	tab := fs.String("tab", "", "")

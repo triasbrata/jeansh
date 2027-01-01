@@ -73,6 +73,7 @@ type Daemon struct {
 	cancel context.CancelFunc
 
 	mu          sync.Mutex
+	outboxMu    sync.Mutex
 	closed      bool
 	tabs        map[tabKey]*supervisedTab
 	starting    map[tabKey]chan struct{}
