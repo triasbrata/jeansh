@@ -1110,5 +1110,200 @@ void main() {
 
       expect(planted(), isEmpty);
     });
+
+    test('a picture reads in the version each diff speaks of: the index, '
+        'HEAD, a commit or the checkout', () async {
+      final proj = await repository('${sandbox.path}/$nasty/proj');
+      const name = r"it's $(touch>pwned) `touch>pwned2`; x.png";
+      final repo = GitRepo(root: proj, run: run);
+      // Binary by their zeros; the bytes are what matters here.
+      List<int> bytes(int n) => [
+        137,
+        80,
+        78,
+        71,
+        0,
+        n,
+        0,
+        ...List.filled(n, n),
+      ];
+      void write(String path, int n) =>
+          File('$proj/$path').writeAsBytesSync(bytes(n));
+      Future<DiffFile> only(String text) async => parseDiff(text).files.single;
+
+      write(name, 1);
+      await git(proj, ['add', '--', name]);
+      await git(proj, ['commit', '--quiet', '-m', 'one']);
+      write(name, 2);
+      await git(proj, ['add', '--', name]);
+      write(name, 3);
+
+      // Unstaged: the index's picture, and the file as it stands.
+      final unstaged = await only(await repo.diff(name, staged: false));
+      expect(unstaged.binary, isTrue);
+      expect(await repo.version(unstaged.oldBlob!, name), bytes(2));
+      expect(await repo.version(unstaged.newBlob!, name), bytes(3));
+
+      // Staged: HEAD's and the index's.
+      final staged = await only(await repo.diff(name, staged: true));
+      expect(await repo.version(staged.oldBlob!, name), bytes(1));
+      expect(await repo.version(staged.newBlob!, name), bytes(2));
+
+      // A commit: its parent's and its own, whatever the checkout holds.
+      await git(proj, ['commit', '--quiet', '-m', 'two']);
+      final sha = (await repo.log()).first.sha;
+      final committed = await only(await repo.show(sha));
+      expect(await repo.version(committed.oldBlob!, name), bytes(1));
+      expect(await repo.version(committed.newBlob!, name), bytes(2));
+
+      // Untracked: only the file.
+      write('new.png', 4);
+      final fresh = await only(await repo.diff('new.png', staged: false));
+      expect(fresh.isNew, isTrue);
+      expect(await repo.version(fresh.newBlob!, 'new.png'), bytes(4));
+
+      // Changed since the diff was read: not passed off as that version.
+      write('new.png', 5);
+      await expectLater(
+        repo.version(fresh.newBlob!, 'new.png'),
+        throwsA(
+          isA<GitException>().having(
+            (e) => e.message,
+            'message',
+            contains('has changed since'),
+          ),
+        ),
+      );
+      // A link in the checkout is not followed.
+      Link('$proj/link.png').createSync('new.png');
+      await expectLater(
+        repo.version('f' * 40, 'link.png'),
+        throwsA(
+          isA<GitException>().having(
+            (e) => e.message,
+            'message',
+            'Not a file that can be shown here.',
+          ),
+        ),
+      );
+      // Past the cap nothing is sent, stored or not.
+      File('$proj/big.png').writeAsBytesSync(List.filled(21 << 20, 0));
+      final big = await only(await repo.diff('big.png', staged: false));
+      final asked = <String>[];
+      final watched = GitRepo(
+        root: proj,
+        run: (command) {
+          asked.add(command);
+          return run(command);
+        },
+      );
+      Future<void> tooLarge() => expectLater(
+        watched.version(big.newBlob!, 'big.png'),
+        throwsA(
+          isA<GitException>().having(
+            (e) => e.message,
+            'message',
+            contains('too large'),
+          ),
+        ),
+      );
+      await tooLarge();
+      await git(proj, ['add', '--', 'big.png']);
+      await tooLarge();
+      expect(asked.where((c) => c.contains('base64')), isEmpty);
+
+      await expectLater(
+        repo.version(r"abc'; touch pwned3; '", name),
+        throwsA(isA<GitException>()),
+      );
+      expect(planted(), isEmpty);
+    });
+
+    test('a picture that grows while it is read is not read on', () async {
+      final proj = await repository('${sandbox.path}/grows');
+      File('$proj/a.png').writeAsBytesSync([0, 1, 2, 3]);
+      final repo = GitRepo(root: proj, run: run);
+      final diff = parseDiff(await repo.diff('a.png', staged: false))
+          .files
+          .single;
+      var received = 0;
+      final grows = GitRepo(
+        root: proj,
+        run: (command) async* {
+          // Between the size it was measured at and the read of it.
+          if (command.startsWith('head -c')) {
+            File('$proj/a.png').writeAsBytesSync(List.filled(4 << 20, 1));
+          }
+          await for (final line in run(command)) {
+            received += line.length;
+            yield line;
+          }
+        },
+      );
+
+      await expectLater(
+        grows.version(diff.newBlob!, 'a.png'),
+        throwsA(
+          isA<GitException>().having(
+            (e) => e.message,
+            'message',
+            contains('did not arrive whole'),
+          ),
+        ),
+      );
+      expect(received, lessThan(1000));
+    });
+
+    test(
+      'a picture a partial clone has not got is not fetched for it',
+      () async {
+        final source = await repository('${sandbox.path}/source');
+        await git(source, ['config', 'uploadpack.allowfilter', 'true']);
+        File('$source/a.png').writeAsBytesSync([0, 1]);
+        await git(source, ['add', '--', 'a.png']);
+        await git(source, ['commit', '--quiet', '-m', 'one']);
+        Future<String> said(String dir, List<String> args) async =>
+            (await Process.run(
+              'git',
+              args,
+              workingDirectory: dir,
+              environment: env,
+            )).stdout.toString().trim();
+        await git(source, ['config', 'uploadpack.allowanysha1inwant', 'true']);
+        final old = await said(source, ['rev-parse', 'HEAD:a.png']);
+        expect(old, hasLength(40));
+        File('$source/a.png').writeAsBytesSync([0, 2, 2]);
+        await git(source, ['commit', '--quiet', '-am', 'two']);
+
+        // The remote's own program, noting every time it is asked.
+        final log = File('${sandbox.path}/fetches');
+        final upload = File('${sandbox.path}/upload-pack')
+          ..writeAsStringSync(
+            '#!/bin/sh\necho >> ${log.path}\nexec git-upload-pack "\$@"\n',
+          );
+        await Process.run('chmod', ['+x', upload.path]);
+        final clone = '${sandbox.path}/clone';
+        await git(sandbox.path, [
+          'clone',
+          '--quiet',
+          '--filter=blob:none',
+          '--upload-pack',
+          upload.path,
+          'file://$source',
+          clone,
+        ]);
+        await git(clone, ['config', 'remote.origin.uploadpack', upload.path]);
+        final before = log.readAsLinesSync().length;
+
+        await expectLater(
+          GitRepo(root: clone, run: run).version(old, 'a.png'),
+          throwsA(isA<GitException>()),
+        );
+        expect(log.readAsLinesSync().length, before);
+        // It was there to be fetched: git itself gets it.
+        expect(await said(clone, ['cat-file', '-s', old]), '2');
+        expect(log.readAsLinesSync().length, greaterThan(before));
+      },
+    );
   });
 }

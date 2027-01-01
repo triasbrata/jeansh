@@ -27,6 +27,7 @@ import 'package:webview_flutter_platform_interface/webview_flutter_platform_inte
 import 'fake_file_browser.dart';
 import 'fake_file_picker.dart';
 import 'fake_web_view.dart';
+import 'support/picture_samples.dart';
 
 import 'package:sshbox/src/ui/tui.dart';
 
@@ -2411,6 +2412,76 @@ After it.
       expect(picker.saved?.name, 'shot.png');
       expect(picker.saved?.bytes, utf8.encode('not really a png'));
       await tester.pumpAndSettle();
+    });
+
+    testWidgets('an ico, heic, tiff or avif opens as a picture where the '
+        'system can draw it, and elsewhere says so with Download', (
+      tester,
+    ) async {
+      final samples = {
+        'ico': (icoBytes, '16 × 16'),
+        'heic': (heicBytes, '8 × 4'),
+        'tiff': (tiffBytes, '8 × 4'),
+        'avif': (avifBytes, '8 × 4'),
+      };
+      for (final MapEntry(key: type, value: (bytes, size)) in samples.entries) {
+        final path = '/home/me/shot.$type';
+        final browser = FakeFileBrowser()..binary[path] = bytes;
+        await pumpImage(tester, browser, path: path);
+        await _settleImages(tester);
+
+        expect(find.byType(CodeEditor), findsNothing, reason: type);
+        // Flutter reads an ico everywhere; the others are left to ImageIO.
+        if (type == 'ico' || Platform.isMacOS) {
+          expect(find.byType(Image), findsOneWidget, reason: type);
+          expect(find.textContaining(size), findsOneWidget, reason: type);
+        } else {
+          expect(find.text(cannotShowPicture), findsOneWidget, reason: type);
+          expect(find.widgetWithText(TuiButton, 'Download'), findsOneWidget);
+        }
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    testWidgets('one of them that will not decode says Wren cannot show it, '
+        'with Download', (tester) async {
+      final picker = useFakePicker();
+      const path = '/home/me/shot.heic';
+      final browser = FakeFileBrowser()..binary[path] = utf8.encode('no');
+      await pumpImage(tester, browser, path: path);
+
+      expect(find.text(cannotShowPicture), findsOneWidget);
+      await tester.tap(find.widgetWithText(TuiButton, 'Download'));
+      for (var i = 0; i < 20 && picker.saved == null; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+      expect(picker.saved?.name, 'shot.heic');
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('an svg opens as a picture, with a switch to its text', (
+      tester,
+    ) async {
+      const path = '/home/me/icon.svg';
+      final browser = FakeFileBrowser()
+        ..contents[path] =
+            '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20">'
+            '<rect width="40" height="20" fill="red"/></svg>';
+      await pumpImage(tester, browser, path: path);
+      await _settleImages(tester);
+
+      expect(find.byType(PictureView), findsOneWidget);
+      expect(find.byType(Image), findsOneWidget);
+      expect(find.byType(EditorKeyBar), findsNothing);
+
+      await tester.tap(find.bySemanticsLabel('Source'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PictureView), findsNothing);
+      expect(find.byType(EditorKeyBar), findsOneWidget);
+      expect(find.byType(CodeEditor), findsOneWidget);
     });
 
     testWidgets('the copy it brought down goes when the tab closes', (

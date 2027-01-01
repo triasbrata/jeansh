@@ -12,7 +12,14 @@ import '../git/git_diff.dart';
 import '../git/git_repo.dart' show GitException;
 import 'code_languages.dart';
 import 'file_editor_page.dart'
-    show copyAndSay, copyLimit, editorFontSizeKey, tooLargeToCopy;
+    show
+        copyAndSay,
+        copyLimit,
+        editorFontSizeKey,
+        isImageFile,
+        isSvgFile,
+        tooLargeToCopy;
+import 'git_pictures.dart';
 import 'settings_page.dart' show terminalSettings;
 import 'toast.dart';
 import 'tui.dart';
@@ -101,6 +108,11 @@ class _FileItem extends _Item {
   final int file;
 }
 
+class _PictureItem extends _Item {
+  const _PictureItem(this.file);
+  final int file;
+}
+
 class _NoticeItem extends _Item {
   const _NoticeItem(this.text, {this.raw = false});
   final String text;
@@ -171,6 +183,7 @@ class _GitDiffPageState extends State<GitDiffPage> {
 
   @override
   void dispose() {
+    _reads?.close();
     _scroll.dispose();
     _query.dispose();
     _queryFocus.dispose();
@@ -370,11 +383,28 @@ class _GitDiffPageState extends State<GitDiffPage> {
       items.add(_FileItem(f));
       if (view.collapsed) continue;
       if (file.combined) {
+        // A merge or a conflict has a version per parent, not two.
+        if (isSvgFile(file.path) || isImageFile(file.path)) {
+          items.add(
+            const _NoticeItem(
+              'No preview of a picture in a merge or a conflict.',
+            ),
+          );
+        }
         items.add(_NoticeItem(file.raw, raw: true));
         continue;
       }
+      // A picture is shown as one, before and after. An SVG is text too, so
+      // its lines follow the two.
+      final pictured =
+          widget.diff.picture != null &&
+          (file.oldBlob != null || file.newBlob != null) &&
+          (isSvgFile(file.path) || (file.binary && isImageFile(file.path)));
+      if (pictured) items.add(_PictureItem(f));
       if (file.binary) {
-        items.add(const _NoticeItem('Binary file, not shown.'));
+        if (!pictured) {
+          items.add(const _NoticeItem('Binary file, not shown.'));
+        }
         continue;
       }
       if (file.hunks.isEmpty) {
@@ -399,6 +429,26 @@ class _GitDiffPageState extends State<GitDiffPage> {
       }
     }
     return items;
+  }
+
+  /// What this diff's pictures are read through.
+  GitPictureReads? _reads;
+
+  /// The card of the changed picture file [f] is.
+  Widget _pictures(int f) {
+    final file = _parsed!.files[f];
+    PictureBlob? version(String? id, String? path) =>
+        id == null || path == null || id.replaceAll('0', '').isEmpty
+        ? null
+        : (id: id, path: path);
+    return GitPictures(
+      name: file.path.split('/').last,
+      reads: _reads ??= GitPictureReads(
+        (id, path) => widget.diff.picture!(id, path),
+      ),
+      before: version(file.oldBlob, file.oldPath),
+      after: version(file.newBlob, file.newPath),
+    );
   }
 
   static String _nothingShown(DiffFile file) {
@@ -710,7 +760,7 @@ class _GitDiffPageState extends State<GitDiffPage> {
         Text.rich(
           TextSpan(
             children: [
-              if (files.isNotEmpty) ...[
+              if (files.any((file) => !file.binary)) ...[
                 TextSpan(
                   text: '+${files.fold(0, (sum, file) => sum + file.added)}',
                   style: count(p.green),
@@ -966,6 +1016,7 @@ class _GitDiffPageState extends State<GitDiffPage> {
       child: Text(text, style: look.code),
     ),
     _FileItem(:final file) => _fileHeader(context, file, look),
+    _PictureItem(:final file) => _pictures(file),
     _NoticeItem(:final text, :final raw) => Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       child: Text(
@@ -1287,16 +1338,19 @@ class _GitDiffPageState extends State<GitDiffPage> {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    SelectionContainer.disabled(
-                      child: Text('+${file.added}', style: mono(12, p.green)),
-                    ),
-                    const SizedBox(width: 8),
-                    SelectionContainer.disabled(
-                      child: Text('−${file.removed}', style: mono(12, p.red)),
-                    ),
-                    const SizedBox(width: 8),
-                    TuiChangeBar(added: file.added, removed: file.removed),
+                    // A binary file has no lines to count.
+                    if (!file.binary) ...[
+                      const SizedBox(width: 12),
+                      SelectionContainer.disabled(
+                        child: Text('+${file.added}', style: mono(12, p.green)),
+                      ),
+                      const SizedBox(width: 8),
+                      SelectionContainer.disabled(
+                        child: Text('−${file.removed}', style: mono(12, p.red)),
+                      ),
+                      const SizedBox(width: 8),
+                      TuiChangeBar(added: file.added, removed: file.removed),
+                    ],
                   ],
                 ),
               ),
