@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -29,14 +30,21 @@ type savedTurn struct {
 	AgentText string `json:"agent_text"`
 }
 
+type mcpServerSpec struct {
+	Name    string   `json:"name"`
+	Command string   `json:"command"`
+	Args    []string `json:"args"`
+}
+
 type sessionState struct {
-	ID      string      `json:"id"`
-	Cwd     string      `json:"cwd"`
-	Model   string      `json:"model"`
-	Effort  string      `json:"effort"`
-	Mode    string      `json:"mode"`
-	Title   string      `json:"title,omitempty"`
-	History []savedTurn `json:"history,omitempty"`
+	ID         string          `json:"id"`
+	Cwd        string          `json:"cwd"`
+	Model      string          `json:"model"`
+	Effort     string          `json:"effort"`
+	Mode       string          `json:"mode"`
+	Title      string          `json:"title,omitempty"`
+	MCPServers []mcpServerSpec `json:"mcp_servers,omitempty"`
+	History    []savedTurn     `json:"history,omitempty"`
 }
 
 var (
@@ -281,7 +289,8 @@ func handleLine(line []byte) {
 			return
 		}
 		var p struct {
-			Cwd string `json:"cwd"`
+			Cwd        string          `json:"cwd"`
+			MCPServers []mcpServerSpec `json:"mcpServers"`
 		}
 		_ = json.Unmarshal(env.Params, &p)
 		sid := os.Getenv("FAKE_ACP_SESSION_ID")
@@ -289,11 +298,12 @@ func handleLine(line []byte) {
 			sid = nextSessionID()
 		}
 		st := &sessionState{
-			ID:     sid,
-			Cwd:    p.Cwd,
-			Model:  "gemini-4-neon",
-			Effort: "high",
-			Mode:   "default",
+			ID:         sid,
+			Cwd:        p.Cwd,
+			Model:      "gemini-4-neon",
+			Effort:     "high",
+			Mode:       "default",
+			MCPServers: p.MCPServers,
 		}
 		sessMu.Lock()
 		cur = st
@@ -318,8 +328,9 @@ func handleLine(line []byte) {
 			return
 		}
 		var p struct {
-			SessionID string `json:"sessionId"`
-			Cwd       string `json:"cwd"`
+			SessionID  string          `json:"sessionId"`
+			Cwd        string          `json:"cwd"`
+			MCPServers []mcpServerSpec `json:"mcpServers"`
 		}
 		_ = json.Unmarshal(env.Params, &p)
 		st, err := loadSession(p.SessionID)
@@ -330,8 +341,15 @@ func handleLine(line []byte) {
 		if p.Cwd != "" {
 			st.Cwd = p.Cwd
 		}
+		st.MCPServers = p.MCPServers
+		// Empirical Surprise A1: real `agy acp` resets model, thought_level, and
+		// mode back to defaults on session/load!
+		st.Model = "gemini-4-neon"
+		st.Effort = "high"
+		st.Mode = "default"
 		sessMu.Lock()
 		cur = st
+		saveSession(st)
 		sessMu.Unlock()
 
 		// CRITICAL agy 1.6.7 QUIRK: replay all prior turns as session/update
@@ -386,6 +404,11 @@ func handleLine(line []byte) {
 		if st == nil {
 			sessMu.Unlock()
 			sendError(env.ID, -32002, "no active session")
+			return
+		}
+		if shouldRefuseConfig(p.ConfigID, p.Value) {
+			sessMu.Unlock()
+			sendError(env.ID, -32602, "config option refused: "+p.ConfigID+"="+p.Value)
 			return
 		}
 		switch p.ConfigID {
@@ -633,6 +656,31 @@ func handlePrompt(id json.RawMessage, params json.RawMessage) {
 			return
 		}
 
+	case strings.Contains(text, "CONFIG_CHECK"):
+		sessMu.Lock()
+		reply := fmt.Sprintf("config model=%s effort=%s mode=%s", st.Model, st.Effort, st.Mode)
+		sessMu.Unlock()
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": reply},
+		})
+		recordTurn(st, text, reply)
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
+	case strings.HasPrefix(text, "MCP "):
+		sessMu.Lock()
+		servers := append([]mcpServerSpec(nil), st.MCPServers...)
+		sessMu.Unlock()
+		reply := callACPMCP(servers, strings.TrimSpace(strings.TrimPrefix(text, "MCP ")))
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": reply},
+		})
+		recordTurn(st, text, reply)
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
 	case strings.Contains(text, "IMAGE_CHECK"):
 		reply := fmt.Sprintf("saw image mime=%s len=%d", imgMime, imgLen)
 		sendSessionUpdate(sid, map[string]any{
@@ -700,4 +748,113 @@ func nextSessionID() string {
 		_ = os.WriteFile(seqPath, []byte(strconv.Itoa(n)), 0o600)
 	}
 	return fmt.Sprintf("agy_sess_%03d", n)
+}
+
+func shouldRefuseConfig(configID, value string) bool {
+	raw := strings.TrimSpace(os.Getenv("FAKE_ACP_REFUSE_CONFIG"))
+	if raw == "" {
+		return false
+	}
+	for _, item := range strings.Split(raw, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if item == configID || item == configID+"="+value {
+			return true
+		}
+	}
+	return false
+}
+
+func callACPMCP(servers []mcpServerSpec, rest string) string {
+	fields := strings.SplitN(rest, " ", 3)
+	if len(fields) < 3 {
+		return "bad MCP syntax"
+	}
+	serverName, toolName, argsJSON := fields[0], fields[1], fields[2]
+	var spec *mcpServerSpec
+	for i := range servers {
+		if servers[i].Name == serverName {
+			spec = &servers[i]
+			break
+		}
+	}
+	if spec == nil || spec.Command == "" {
+		return "no such MCP server: " + serverName
+	}
+	cmd := exec.Command(spec.Command, spec.Args...)
+	cmd.Env = os.Environ()
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return "mcp stdin: " + err.Error()
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return "mcp stdout: " + err.Error()
+	}
+	if err := cmd.Start(); err != nil {
+		return "mcp start: " + err.Error()
+	}
+	defer func() {
+		_ = in.Close()
+		_ = cmd.Wait()
+	}()
+
+	br := bufio.NewReaderSize(out, 1<<20)
+	sendRPC := func(v map[string]any) {
+		b, _ := json.Marshal(v)
+		_, _ = in.Write(append(b, '\n'))
+	}
+	readReply := func(wantID any) map[string]any {
+		for {
+			line, err := br.ReadBytes('\n')
+			var m map[string]any
+			if json.Unmarshal(line, &m) == nil && m["id"] == wantID {
+				return m
+			}
+			if err != nil {
+				return nil
+			}
+		}
+	}
+
+	// Simulate Antigravity (`agy acp`) Surprise B2: probe `server/discover`
+	// with string ID before `initialize` and require a clean -32601 error.
+	sendRPC(map[string]any{"jsonrpc": "2.0", "id": "disc-1", "method": "server/discover", "params": map[string]any{}})
+	disc := readReply("disc-1")
+	errObj, _ := disc["error"].(map[string]any)
+	if errObj == nil || errObj["code"] != float64(-32601) {
+		return fmt.Sprintf("server/discover did not return -32601: %#v", disc)
+	}
+
+	sendRPC(map[string]any{"jsonrpc": "2.0", "id": float64(1), "method": "initialize", "params": map[string]any{"protocolVersion": "2025-03-26"}})
+	if initReply := readReply(float64(1)); initReply["result"] == nil {
+		return fmt.Sprintf("initialize failed: %#v", initReply)
+	}
+	// Notifications without ID must be ignored without stray output.
+	sendRPC(map[string]any{"jsonrpc": "2.0", "method": "notifications/initialized"})
+	sendRPC(map[string]any{"jsonrpc": "2.0", "method": "notifications/roots/list_changed"})
+
+	sendRPC(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      float64(2),
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      toolName,
+			"arguments": json.RawMessage(argsJSON),
+		},
+	})
+	callReply := readReply(float64(2))
+	res, _ := callReply["result"].(map[string]any)
+	if res == nil {
+		return fmt.Sprintf("tools/call failed: %#v", callReply)
+	}
+	content, _ := res["content"].([]any)
+	if len(content) == 0 {
+		return ""
+	}
+	first, _ := content[0].(map[string]any)
+	txt, _ := first["text"].(string)
+	return txt
 }

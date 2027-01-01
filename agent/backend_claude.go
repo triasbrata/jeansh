@@ -124,11 +124,13 @@ func (b *ClaudeBackend) Start(resume bool) error {
 	if effort != "" {
 		cargs = append(cargs, "--effort", effort)
 	}
-	// The databases the app holds, as tools (#548). Allowed up front: the app
-	// asks for what needs asking, on the device.
-	if os.Getenv("JEANSH_AGENT_DB") != "off" {
-		if f, err := dbMCPFile(s.dir, m.Ws, m.Tab); err == nil {
-			cargs = append(cargs, "--mcp-config", f, "--allowedTools", "mcp__"+dbServerName)
+	// The databases the app holds (#548) and this tab's read-only conversation
+	// ledger (#1413), as stdio MCP servers. Allowed up front: db asks on the
+	// device when needed, and wren-history is strictly read-only for (ws, tab).
+	if f, allowed, err := agentMCPFile(s.dir, m.Ws, m.Tab); err == nil && len(allowed) > 0 {
+		cargs = append(cargs, "--mcp-config", f)
+		for _, tool := range allowed {
+			cargs = append(cargs, "--allowedTools", tool)
 		}
 	}
 	cargs = append(cargs, s.settingsArgs(m.SessionID, folder)...)

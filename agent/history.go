@@ -294,12 +294,35 @@ func loadIndex(session string) *histIndex {
 	return x
 }
 
-// updateIndex brings the session's index up to its transcript, building it
+// indexKey returns the filename stem for the history index file (.idx/.lock).
+func indexKey(ws, tab, session string) string {
+	if validAnySession(session) {
+		return session
+	}
+	if validID(ws) && validID(tab) {
+		if m, err := readMeta(agentDir(ws, tab)); err == nil && validAnySession(m.SessionID) {
+			return m.SessionID
+		}
+		return ws + "--" + tab
+	}
+	return ""
+}
+
+// updateIndex brings the session's index up to its conversation file
+// (ledger.jsonl when present, else Claude's native transcript), building it
 // again when the file is another one, was cut or rewritten, or the index is
-// damaged (or when [rebuild] says so). The transcript is returned open, nil
-// for a session with none yet.
+// damaged (or when [rebuild] says so). The file is returned open, nil for a
+// session with none yet.
 func updateIndex(session string, rebuild bool) (*histIndex, *os.File, error) {
-	path := findTranscriptBySession(session)
+	return updateIndexFor("", "", session, rebuild)
+}
+
+func updateIndexFor(ws, tab, session string, rebuild bool) (*histIndex, *os.File, error) {
+	key := indexKey(ws, tab, session)
+	if key == "" {
+		return &histIndex{}, nil, nil
+	}
+	path, _ := resolveConversationFile(ws, tab, session)
 	if path == "" {
 		return &histIndex{}, nil, nil
 	}
@@ -307,11 +330,16 @@ func updateIndex(session string, rebuild bool) (*histIndex, *os.File, error) {
 		return nil, nil, err
 	}
 	// Two devices can ask at once.
-	lock, _, err := lockFile(filepath.Join(indexDir(), session+".lock"), false)
+	lock, _, err := lockFile(filepath.Join(indexDir(), key+".lock"), false)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer lock.Close()
+	// Re-resolve under lock in case ledger.jsonl was created while waiting.
+	path, _ = resolveConversationFile(ws, tab, session)
+	if path == "" {
+		return &histIndex{}, nil, nil
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, nil, err
@@ -321,7 +349,7 @@ func updateIndex(session string, rebuild bool) (*histIndex, *os.File, error) {
 		f.Close()
 		return nil, nil, err
 	}
-	x := loadIndex(session)
+	x := loadIndex(key)
 	fresh := rebuild || x == nil || !x.covers(f, st)
 	if fresh {
 		var g [8]byte
@@ -340,7 +368,7 @@ func updateIndex(session string, rebuild bool) (*histIndex, *os.File, error) {
 		}
 	}
 	if fresh || x.covered != was {
-		if err := writeFileAtomic(indexPath(session), x.encode()); err != nil {
+		if err := writeFileAtomic(indexPath(key), x.encode()); err != nil {
 			f.Close()
 			return nil, nil, err
 		}
@@ -349,13 +377,18 @@ func updateIndex(session string, rebuild bool) (*histIndex, *os.File, error) {
 }
 
 // indexReady says whether pages of the session can be had without first
-// reading the whole transcript.
+// reading the whole conversation file.
 func indexReady(session string) bool {
-	if !validSession(session) {
+	return indexReadyFor("", "", session)
+}
+
+func indexReadyFor(ws, tab, session string) bool {
+	key := indexKey(ws, tab, session)
+	if key == "" {
 		return false
 	}
-	path := findTranscriptBySession(session)
-	x := loadIndex(session)
+	path, _ := resolveConversationFile(ws, tab, session)
+	x := loadIndex(key)
 	if path == "" || x == nil {
 		return false
 	}
@@ -374,39 +407,62 @@ const indexWait = 3 * time.Second
 
 // indexWithin is indexReady after making the index where it is not, waiting at
 // most d for it; past that it is still made, for the next one. Once [leave]
-// closes it waits no more and says yes where there is a transcript: `history`
-// makes the index for that device.
+// closes it waits no more and says yes where there is a conversation file:
+// `history` makes the index for that device.
 func indexWithin(session string, d time.Duration, leave <-chan struct{}) bool {
-	if indexReady(session) {
+	return indexWithinFor("", "", session, d, leave)
+}
+
+func indexWithinFor(ws, tab, session string, d time.Duration, leave <-chan struct{}) bool {
+	if indexReadyFor(ws, tab, session) {
 		return true
 	}
 	select {
-	case <-kickIndex(session):
-		return indexReady(session)
+	case <-kickIndexFor(ws, tab, session):
+		if indexReadyFor(ws, tab, session) {
+			return true
+		}
+		// A newly created ledger.jsonl may have appeared right after indexing
+		// finished; try one quick refresh.
+		select {
+		case <-kickIndexFor(ws, tab, session):
+			return indexReadyFor(ws, tab, session)
+		case <-leave:
+			p, _ := resolveConversationFile(ws, tab, session)
+			return p != ""
+		case <-time.After(d):
+			return false
+		}
 	case <-leave:
-		return findTranscriptBySession(session) != ""
+		p, _ := resolveConversationFile(ws, tab, session)
+		return p != ""
 	case <-time.After(d):
 		return false
 	}
 }
 
-var indexing sync.Map // session -> chan closed when this process has indexed it
+var indexing sync.Map // key -> chan closed when this process has indexed it
 
 // kickIndex brings the index up to date behind the caller's back; the channel
 // closes when that is over, however it went.
 func kickIndex(session string) <-chan struct{} {
+	return kickIndexFor("", "", session)
+}
+
+func kickIndexFor(ws, tab, session string) <-chan struct{} {
 	done := make(chan struct{})
-	if !validSession(session) {
+	key := indexKey(ws, tab, session)
+	if key == "" {
 		close(done)
 		return done
 	}
-	if running, busy := indexing.LoadOrStore(session, done); busy {
+	if running, busy := indexing.LoadOrStore(key, done); busy {
 		return running.(chan struct{})
 	}
 	go func() {
 		defer close(done)
-		defer indexing.Delete(session)
-		if _, f, err := updateIndex(session, false); err == nil && f != nil {
+		defer indexing.Delete(key)
+		if _, f, err := updateIndexFor(ws, tab, session, false); err == nil && f != nil {
 			f.Close()
 		}
 		// The words follow too, once a search has made their index.
@@ -805,8 +861,12 @@ func (s *histSource) changes(w io.Writer) error {
 
 // history runs one query, rebuilding once an index that turns out stale.
 func history(w io.Writer, session string, q histQuery) error {
+	return historyFor(w, "", "", session, q)
+}
+
+func historyFor(w io.Writer, ws, tab, session string, q histQuery) error {
 	for attempt := 0; ; attempt++ {
-		x, f, err := updateIndex(session, attempt > 0)
+		x, f, err := updateIndexFor(ws, tab, session, attempt > 0)
 		if err != nil {
 			return err
 		}
@@ -825,7 +885,7 @@ func history(w io.Writer, session string, q histQuery) error {
 	}
 }
 
-// cmdHistory: history open|page|jump|prompts|changes --session S …
+// cmdHistory: history open|page|jump|prompts|changes [--ws W --tab T] [--session S] …
 func cmdHistory(args []string) int {
 	if len(args) == 0 {
 		return fail(exitUsage, "history: open, page, jump, prompts or changes")
@@ -835,6 +895,8 @@ func cmdHistory(args []string) int {
 		return fail(exitUsage, "history: unknown verb")
 	}
 	fs := newFlags("history")
+	ws := fs.String("ws", "", "")
+	tab := fs.String("tab", "", "")
 	session := fs.String("session", "", "")
 	tail := fs.Int("tail", 50, "")
 	limit := fs.Int("limit", 50, "")
@@ -845,8 +907,14 @@ func cmdHistory(args []string) int {
 	if err := fs.Parse(args[1:]); err != nil {
 		return fail(exitUsage, "history: %v", err)
 	}
-	if !validSession(*session) {
+	if (*ws != "" || *tab != "") && (!validID(*ws) || !validID(*tab)) {
+		return fail(exitUsage, "history: --ws and --tab must match [a-z0-9-]{1,64}")
+	}
+	if *session != "" && !validAnySession(*session) {
 		return fail(exitUsage, "history: --session is not a session id")
+	}
+	if *session == "" && (*ws == "" || *tab == "") {
+		return fail(exitUsage, "history: --session or --ws/--tab is required")
 	}
 	q.limit = *limit
 	switch {
@@ -863,7 +931,7 @@ func cmdHistory(args []string) int {
 	}
 	w := bufio.NewWriter(os.Stdout)
 	defer w.Flush()
-	if err := history(w, *session, q); err != nil {
+	if err := historyFor(w, *ws, *tab, *session, q); err != nil {
 		return fail(1, "%v", err)
 	}
 	return 0

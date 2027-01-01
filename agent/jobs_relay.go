@@ -371,6 +371,7 @@ func (s *server) injectLocked(text string) []byte {
 	line, _ := json.Marshal(map[string]any{"type": "user",
 		"message": map[string]any{"role": "user", "content": text}})
 	s.emitRelayLocked(map[string]any{"relay": "user", "by": "jeansh", "message": json.RawMessage(line)})
+	s.recordLedgerUserLocked(s.seq, line)
 	s.lastActive = time.Now()
 	switch s.state {
 	case "running":

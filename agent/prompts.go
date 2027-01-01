@@ -35,18 +35,60 @@ func cmdPrompts(args []string) int {
 		return fail(exitUsage, "prompts: --ws and --tab must match [a-z0-9-]{1,64}")
 	}
 	out := []string{}
-	if m, err := readMeta(agentDir(*ws, *tab)); err == nil {
+	dir := agentDir(*ws, *tab)
+	if m, err := readMeta(dir); err == nil {
+		var lp string
+		if ledgerExists(dir) {
+			lp = ledgerPath(dir)
+		}
 		for i := len(m.Past) - 1; i >= 0 && len(out) < promptsMax; i-- {
-			if !validSession(m.Past[i]) {
+			past := m.Past[i]
+			if !validAnySession(past) {
 				continue
 			}
-			out = append(sessionPrompts(findTranscriptBySession(m.Past[i])), out...)
+			var ps []string
+			if lp != "" {
+				ps = sessionPromptsForSession(lp, past)
+			}
+			if len(ps) == 0 && validSession(past) {
+				ps = sessionPrompts(findTranscriptBySession(past))
+			}
+			out = append(ps, out...)
 		}
 	}
 	if len(out) > promptsMax {
 		out = out[len(out)-promptsMax:]
 	}
 	return printJSON(map[string]any{"prompts": out})
+}
+
+// sessionPromptsForSession reads typed prompts recorded for a specific session
+// inside a tab's canonical ledger.jsonl.
+func sessionPromptsForSession(path, session string) []string {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var out []string
+	r := bufio.NewReaderSize(f, 1<<20)
+	for {
+		line, err := r.ReadBytes('\n')
+		if bytes.Contains(line, []byte(`"user"`)) {
+			var probe struct {
+				SessionID string `json:"session_id"`
+				tline
+			}
+			if json.Unmarshal(line, &probe) == nil && probe.Type == "user" && probe.SessionID == session {
+				if p := typedPrompt(&probe.tline); p != "" && len(p) <= promptMaxBytes {
+					out = append(out, p)
+				}
+			}
+		}
+		if err != nil {
+			return out
+		}
+	}
 }
 
 // sessionPrompts reads what the user typed out of a transcript; none for a

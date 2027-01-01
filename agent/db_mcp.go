@@ -224,3 +224,46 @@ func dbMCPFile(dir, ws, tab string) (string, error) {
 	path := dir + string(os.PathSeparator) + "mcp.json"
 	return path, writeFileAtomic(path, b)
 }
+
+// agentMCPFile writes the agent's per-tab stdio MCP config (`jeansh-db` and
+// `wren-history`) to dir/mcp.json and returns its path along with the
+// `--allowedTools` entries to pre-allow on ClaudeBackend.
+func agentMCPFile(dir, ws, tab string) (string, []string, error) {
+	if dir == "" || !validID(ws) || !validID(tab) {
+		return "", nil, nil
+	}
+	exe, ok := selfAgentExe()
+	if !ok {
+		return "", nil, nil
+	}
+	servers := map[string]any{}
+	var allowed []string
+	if os.Getenv("JEANSH_AGENT_DB") != "off" {
+		servers[dbServerName] = map[string]any{
+			"type":    "stdio",
+			"command": exe,
+			"args":    []string{"mcp-db", "--ws", ws, "--tab", tab},
+		}
+		allowed = append(allowed, "mcp__"+dbServerName)
+	}
+	if os.Getenv("JEANSH_AGENT_HISTORY_MCP") != "off" {
+		servers[historyServerName] = map[string]any{
+			"type":    "stdio",
+			"command": exe,
+			"args":    []string{"mcp-history", "--ws", ws, "--tab", tab},
+		}
+		allowed = append(allowed, "mcp__"+historyServerName)
+	}
+	if len(servers) == 0 {
+		return "", nil, nil
+	}
+	b, err := json.Marshal(map[string]any{"mcpServers": servers})
+	if err != nil {
+		return "", nil, err
+	}
+	path := dir + string(os.PathSeparator) + "mcp.json"
+	if err := writeFileAtomic(path, b); err != nil {
+		return "", nil, err
+	}
+	return path, allowed, nil
+}
