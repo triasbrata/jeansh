@@ -224,15 +224,30 @@ func (s *server) setBackendInfo(models []claudeModel, applied *claudeApplied, ri
 	}
 }
 
+func infoFileForBackend(backend string) string {
+	b := normalizeBackend(backend)
+	if b == BackendClaude {
+		return infoFile
+	}
+	return "backend_info_" + b + ".json"
+}
+
 func (s *server) saveInfoLocked() {
 	b, _ := json.Marshal(s.info)
-	writeFileAtomic(filepath.Join(s.dir, infoFile), append(b, '\n'))
+	writeFileAtomic(filepath.Join(s.dir, infoFileForBackend(s.backendIDLocked())), append(b, '\n'))
+}
+
+func (s *server) loadInfoLocked() {
+	s.info = claudeInfo{}
+	if b, err := readFileRetry(filepath.Join(s.dir, infoFileForBackend(s.backendIDLocked()))); err == nil {
+		json.Unmarshal(b, &s.info)
+	}
 }
 
 func (s *server) loadInfo() {
-	if b, err := readFileRetry(filepath.Join(s.dir, infoFile)); err == nil {
-		json.Unmarshal(b, &s.info)
-	}
+	s.mu.Lock()
+	s.loadInfoLocked()
+	s.mu.Unlock()
 }
 
 // infoEvents are the cleaned events as they stand, for a device that attaches

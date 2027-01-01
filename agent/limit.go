@@ -352,7 +352,7 @@ func (s *server) limitTickLocked() (write []byte) {
 // limitFreeLocked: claude can be given the line now, or be woken for it.
 func (s *server) limitFreeLocked() bool {
 	asleep := s.state == "sleeping" && !s.childAlive && len(s.queue) == 0
-	return !s.stopping.Load() && (s.state == "running" || asleep) &&
+	return !s.stopping.Load() && !s.switching && (s.state == "running" || asleep) &&
 		!s.turnActive && len(s.pending) == 0 && len(s.dbAsks) == 0
 }
 
