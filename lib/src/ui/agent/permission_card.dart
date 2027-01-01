@@ -8,6 +8,7 @@ import 'package:flutter/scheduler.dart';
 
 import '../../agent/agent_chat.dart' show Retried, RuleSave;
 import '../../agent/agent_permission_rules.dart';
+import '../../agent/workspace.dart';
 import '../../chat/claude_chat.dart';
 import '../../windows/windows.dart';
 import '../termul/tui_covered.dart';
@@ -532,6 +533,7 @@ class PermissionCard extends StatefulWidget {
     this.onTell,
     this.rules = const [],
     this.project = 'this project',
+    this.backend = AgentBackend.defaultId,
     this.asks,
     this.keys,
     this.onGate,
@@ -556,6 +558,9 @@ class PermissionCard extends StatefulWidget {
 
   /// The project's name, in the menu and the answered line.
   final String project;
+
+  /// Active agent backend id (e.g. `claude`, `agy`) for the "Tell …" label.
+  final String? backend;
 
   /// See [AskGate.asks].
   final String Function()? asks;
@@ -687,6 +692,7 @@ class _PermissionCardState extends State<PermissionCard>
               ? null
               : (anchor) => allowing(() => unawaited(_more(anchor))),
           tell: _tell,
+          agentName: AgentBackend.label(AgentBackend.normalize(widget.backend)),
           onTellToggle: _toggleTell,
           onTell: widget.onTell == null
               ? null

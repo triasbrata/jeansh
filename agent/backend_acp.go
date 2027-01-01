@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -106,25 +107,26 @@ type ACPBackend struct {
 	msgSeq         atomic.Int64
 	permSeq        atomic.Int64
 
-	mu            sync.Mutex
-	cmd           *exec.Cmd
-	client        *acpClient
-	childDone     chan struct{}
-	closing       bool
-	sessionID     string
-	agentVersion  string
-	curModel      string
-	curEffort     string
-	defaultEffort string
-	curMode       string
-	modes         []string
-	models        []claudeModel
-	modelEfforts  map[string][]string
-	slashCommands []acpSlashCommand
-	textBuf       strings.Builder
-	tools         map[string]*acpToolState
-	turnUsage     acpTurnUsage
-	pendingPerms  map[string]acpPendingPerm
+	mu             sync.Mutex
+	cmd            *exec.Cmd
+	client         *acpClient
+	childDone      chan struct{}
+	closing        bool
+	sessionID      string
+	agentVersion   string
+	curModel       string
+	curEffort      string
+	defaultEffort  string
+	curMode        string
+	launchedBypass bool
+	modes          []string
+	models         []claudeModel
+	modelEfforts   map[string][]string
+	slashCommands  []acpSlashCommand
+	textBuf        strings.Builder
+	tools          map[string]*acpToolState
+	turnUsage      acpTurnUsage
+	pendingPerms   map[string]acpPendingPerm
 
 	promptCh     chan acpPromptItem
 	promptClosed bool
@@ -179,8 +181,8 @@ func (b *ACPBackend) ID() string { return b.backendID }
 func (b *ACPBackend) Capabilities() BackendCapabilities {
 	return BackendCapabilities{
 		Backend:           b.backendID,
-		Modes:             []string{"default", "accept-edits", "auto", "plan"},
-		SupportsBypass:    false,
+		Modes:             []string{"default", "accept-edits", "auto", "plan", "bypassPermissions"},
+		SupportsBypass:    true,
 		SupportsUltracode: false,
 		SupportsEffort:    true,
 	}
@@ -218,6 +220,10 @@ func (b *ACPBackend) Start(resume bool) error {
 	}
 
 	args := append(append([]string(nil), b.baseArgs...), b.extra...)
+	if wantPerm == "bypassPermissions" && !slices.Contains(args, "--dangerously-skip-permissions") {
+		args = append(args, "--dangerously-skip-permissions")
+	}
+	launchedBypass := wantPerm == "bypassPermissions" || slices.Contains(args, "--dangerously-skip-permissions")
 	var errFrom int64
 	if b.errf != nil {
 		if st, err := b.errf.Stat(); err == nil {
@@ -259,6 +265,7 @@ func (b *ACPBackend) Start(resume bool) error {
 	b.curEffort = ""
 	b.defaultEffort = ""
 	b.curMode = ""
+	b.launchedBypass = launchedBypass
 	b.modes = nil
 	b.textBuf.Reset()
 	b.tools = map[string]*acpToolState{}
@@ -632,10 +639,14 @@ func (b *ACPBackend) applyStartupConfig(client *acpClient, sid string, reloaded 
 		}
 	}
 
-	// 3. Restore mode, mapping acceptEdits -> accept-edits and emitting a
-	// visible warning if the mode is unsupported (e.g. bypassPermissions),
-	// absent from configOptions, or refused by `agy`.
-	if wantPerm != "" {
+	// 3. Restore mode, mapping acceptEdits -> accept-edits.
+	// bypassPermissions is a process-level CLI flag (--dangerously-skip-permissions),
+	// NOT a configOptions value, so record it locally and skip set_config_option.
+	if wantPerm == "bypassPermissions" {
+		b.mu.Lock()
+		b.curMode = "bypassPermissions"
+		b.mu.Unlock()
+	} else if wantPerm != "" {
 		acpMode := toACPMode(wantPerm)
 		b.mu.Lock()
 		curMode := b.curMode
@@ -1019,6 +1030,33 @@ func (b *ACPBackend) SetPermissionMode(rid, mode string) bool {
 	if client == nil || sid == "" {
 		return false
 	}
+	b.mu.Lock()
+	launchedBypass := b.launchedBypass
+	b.mu.Unlock()
+
+	if mode == "bypassPermissions" {
+		go func() {
+			if !launchedBypass {
+				b.emitControlResponse(rid, "error", "bypassPermissions requires restarting agy with --dangerously-skip-permissions", nil)
+				return
+			}
+			b.mu.Lock()
+			b.curMode = "bypassPermissions"
+			b.mu.Unlock()
+			if b.s != nil {
+				b.s.mu.Lock()
+				b.s.childPerm = mode
+				b.s.mu.Unlock()
+			}
+			b.emitControlResponse(rid, "success", "", map[string]any{})
+			b.emitStatusLine()
+		}()
+		return true
+	}
+	if launchedBypass {
+		go b.emitControlResponse(rid, "error", "leaving bypassPermissions requires restarting agy", nil)
+		return true
+	}
 	acpMode := toACPMode(mode)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), acpCallTimeout)
@@ -1261,7 +1299,9 @@ func (b *ACPBackend) onNotification(method string, params json.RawMessage) {
 		}
 		if json.Unmarshal(env.Update, &u) == nil && u.CurrentModeID != "" {
 			b.mu.Lock()
-			b.curMode = u.CurrentModeID
+			if !b.launchedBypass {
+				b.curMode = u.CurrentModeID
+			}
 			b.mu.Unlock()
 			if !suppress {
 				b.emitStatusLine()
@@ -1372,7 +1412,7 @@ func (b *ACPBackend) onRequest(id json.RawMessage, method string, params json.Ra
 
 	reqID := fmt.Sprintf("acp-perm-%d", b.permSeq.Add(1))
 	toolName, input := mapACPToolCall(req.ToolCall.Kind, req.ToolCall.Title, req.ToolCall.RawInput, firstLocationPath(req.ToolCall.Locations))
-	if req.ToolCall.Title != "" && input["title"] == nil && input["description"] == nil && input["command"] == nil {
+	if req.ToolCall.Title != "" && req.ToolCall.Title != toolName && input["title"] == nil && input["description"] == nil && input["command"] == nil {
 		input["description"] = req.ToolCall.Title
 	}
 
@@ -1420,6 +1460,8 @@ func (b *ACPBackend) handleToolCall(raw json.RawMessage) {
 
 	toolName, input := mapACPToolCall(tc.Kind, tc.Title, tc.RawInput, firstLocationPath(tc.Locations))
 	parts := formatACPToolContent(tc.Content)
+	hasRawInput := hasNonEmptyJSONObject(tc.RawInput)
+	isFinal := tc.Status == "completed" || tc.Status == "failed"
 
 	var emitStart bool
 	var emitResult bool
@@ -1439,8 +1481,11 @@ func (b *ACPBackend) handleToolCall(raw json.RawMessage) {
 			input: input,
 		}
 		b.tools[tc.ToolCallID] = st
+	} else if hasRawInput {
+		st.name = toolName
+		st.input = input
 	}
-	if !st.emittedStart {
+	if !st.emittedStart && (hasRawInput || isFinal) {
 		st.emittedStart = true
 		emitStart = true
 	}
@@ -1450,7 +1495,7 @@ func (b *ACPBackend) handleToolCall(raw json.RawMessage) {
 	if len(tc.RawOutput) > 0 && string(tc.RawOutput) != "null" {
 		st.rawOutput = append(json.RawMessage(nil), tc.RawOutput...)
 	}
-	if (tc.Status == "completed" || tc.Status == "failed") && !st.emittedResult {
+	if isFinal && !st.emittedResult {
 		st.emittedResult = true
 		emitResult = true
 		isErr = tc.Status == "failed"
@@ -1497,8 +1542,9 @@ func (b *ACPBackend) handleToolCallUpdate(raw json.RawMessage) {
 	b.mu.Lock()
 	sid, model = b.sessionID, b.curModel
 	st := b.tools[upd.ToolCallID]
+	locPath := firstLocationPath(upd.Locations)
 	if st == nil {
-		name, input := mapACPToolCall(upd.Kind, upd.Title, upd.RawInput, firstLocationPath(upd.Locations))
+		name, input := mapACPToolCall(upd.Kind, upd.Title, upd.RawInput, locPath)
 		st = &acpToolState{
 			id:    upd.ToolCallID,
 			name:  name,
@@ -1507,6 +1553,18 @@ func (b *ACPBackend) handleToolCallUpdate(raw json.RawMessage) {
 			input: input,
 		}
 		b.tools[upd.ToolCallID] = st
+	} else if hasNonEmptyJSONObject(upd.RawInput) {
+		kind := upd.Kind
+		if kind == "" {
+			kind = st.kind
+		}
+		title := upd.Title
+		if title == "" {
+			title = st.title
+		}
+		name, input := mapACPToolCall(kind, title, upd.RawInput, locPath)
+		st.name = name
+		st.input = input
 	}
 	if !st.emittedStart {
 		st.emittedStart = true
@@ -1603,7 +1661,7 @@ func (b *ACPBackend) applyConfigOptions(opts []acpConfigOption, publish bool) {
 		b.curModel = modelOpt.CurrentValue
 	}
 	if modeOpt != nil {
-		if modeOpt.CurrentValue != "" {
+		if modeOpt.CurrentValue != "" && !b.launchedBypass {
 			b.curMode = modeOpt.CurrentValue
 		}
 		var parsedModes []string
@@ -2004,6 +2062,11 @@ func firstLocationPath(locs []struct {
 	return ""
 }
 
+func hasNonEmptyJSONObject(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) && !bytes.Equal(trimmed, []byte("{}"))
+}
+
 func mapACPToolCall(kind, title string, rawInput json.RawMessage, locPath string) (string, map[string]any) {
 	name := acpKindToToolName(kind, title)
 	input := map[string]any{}
@@ -2021,10 +2084,85 @@ func mapACPToolCall(kind, title string, rawInput json.RawMessage, locPath string
 	if locPath != "" && input["file_path"] == nil && input["path"] == nil {
 		input["file_path"] = locPath
 	}
-	if title != "" && input["title"] == nil && input["command"] == nil && input["file_path"] == nil {
+
+	// Normalize Antigravity run_command (mapped to Bash) inputs so Wren renders
+	// clean Bash rows and permission cards without duplicated/noisy ACP fields.
+	if name == "Bash" || input["CommandLine"] != nil {
+		name = "Bash"
+		if cmd, ok := input["CommandLine"].(string); ok && cmd != "" {
+			if existing, _ := input["command"].(string); existing == "" {
+				input["command"] = cmd
+			}
+		}
+		if summary, ok := input["toolSummary"].(string); ok && summary != "" {
+			if existing, _ := input["description"].(string); existing == "" {
+				input["description"] = summary
+			}
+		}
+		bypass, _ := input["BypassSandbox"].(bool)
+		delete(input, "CommandLine")
+		delete(input, "toolSummary")
+		delete(input, "title")
+		delete(input, "WaitMsBeforeAsync")
+		delete(input, "IsDaemon")
+		delete(input, "NotificationTimeoutSeconds")
+		delete(input, "BypassSandbox")
+		if bypass {
+			input["bypass_sandbox"] = true
+		}
+		return name, input
+	}
+
+	// Normalize schedule tool calls so the collapsed row shows a readable
+	// summary and expanding reveals Prompt / DurationSeconds / CronExpression.
+	if isACPScheduleTool(name, title, input) {
+		delete(input, "title")
+		if existing, _ := input["description"].(string); existing == "" {
+			if desc := formatACPScheduleSummary(input); desc != "" {
+				input["description"] = desc
+			}
+		}
+		return name, input
+	}
+
+	if title != "" && title != name && input["title"] == nil && input["command"] == nil && input["file_path"] == nil {
 		input["title"] = title
 	}
 	return name, input
+}
+
+func isACPScheduleTool(name, title string, input map[string]any) bool {
+	if strings.Contains(strings.ToLower(name), "schedule") ||
+		strings.Contains(strings.ToLower(title), "schedule") {
+		return true
+	}
+	_, hasDur := input["DurationSeconds"]
+	_, hasCron := input["CronExpression"]
+	_, hasPrompt := input["Prompt"]
+	return hasPrompt && (hasDur || hasCron)
+}
+
+func formatACPScheduleSummary(input map[string]any) string {
+	var parts []string
+	if cron, ok := input["CronExpression"].(string); ok && strings.TrimSpace(cron) != "" {
+		parts = append(parts, strings.TrimSpace(cron))
+	} else if dur, ok := input["DurationSeconds"].(float64); ok && dur > 0 {
+		parts = append(parts, fmt.Sprintf("%ds", int64(dur)))
+	}
+	if cond, ok := input["TimerCondition"].(string); ok && strings.TrimSpace(cond) != "" && cond != "never" {
+		parts = append(parts, "until "+strings.TrimSpace(cond))
+	}
+	prompt, _ := input["Prompt"].(string)
+	prompt = strings.TrimSpace(prompt)
+	prefix := strings.Join(parts, " · ")
+	switch {
+	case prefix != "" && prompt != "":
+		return prefix + ": " + prompt
+	case prompt != "":
+		return prompt
+	default:
+		return prefix
+	}
 }
 
 func acpKindToToolName(kind, title string) string {

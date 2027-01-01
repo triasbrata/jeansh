@@ -252,6 +252,7 @@ class TuiAskCard extends StatefulWidget {
     this.tell,
     this.onTell,
     this.onTellToggle,
+    this.agentName = 'Claude',
     this.hint = keysHint,
     this.unready = false,
   });
@@ -300,8 +301,11 @@ class TuiAskCard extends StatefulWidget {
   /// Sends the field's words.
   final ValueChanged<String>? onTell;
 
-  /// "Tell Claude…" tapped, or Esc in its field.
+  /// "Tell …" tapped, or Esc in its field.
   final VoidCallback? onTellToggle;
+
+  /// Display name of the active agent backend (e.g. "Claude", "Antigravity").
+  final String agentName;
 
   @override
   State<TuiAskCard> createState() => _TuiAskCardState();
@@ -365,7 +369,7 @@ class _TuiAskCardState extends State<TuiAskCard> {
     final tell = widget.onTell == null
         ? null
         : TuiButton(
-            label: 'Tell Claude…',
+            label: 'Tell ${widget.agentName}…',
             logName: 'Agent tell',
             variant: phone ? TuiButtonVariant.link : TuiButtonVariant.ghost,
             focusable: true,
@@ -499,7 +503,7 @@ class _TuiAskCardState extends State<TuiAskCard> {
               child: TuiInput(
                 controller: controller,
                 prompt: '',
-                hint: 'Tell Claude what to do instead',
+                hint: 'Tell ${widget.agentName} what to do instead',
                 focusNode: _field,
                 onSubmitted: widget.onTell,
               ),

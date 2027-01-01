@@ -15,6 +15,7 @@ import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/agent_composer.dart';
 import 'package:sshbox/src/ui/agent/agent_defaults.dart';
 import 'package:sshbox/src/ui/agent/agent_launcher.dart';
+import 'package:sshbox/src/ui/agent/permission_card.dart';
 import 'package:sshbox/src/ui/composer_chips.dart';
 import 'package:sshbox/src/ui/model_menu.dart';
 import 'package:sshbox/src/ui/tui.dart';
@@ -237,7 +238,7 @@ void main() {
       expect(stored.projects.single.defaultBackend, isNull);
     });
 
-    test('AgentWorkspaces maps acceptEdits -> accept-edits and drops bypass on agy', () async {
+    test('AgentWorkspaces maps acceptEdits -> accept-edits and passes bypassPermissions on agy', () async {
       final host = FakeAgentHost();
       final cli = AgentCli(host.run);
       final ws = AgentWorkspaces(cli);
@@ -262,13 +263,13 @@ void main() {
       await ws.addTab(
         wsId,
         projId,
-        name: 'No Bypass',
+        name: 'Bypass Agent',
         backend: AgentBackend.agy,
         permissionMode: ChatPermission.bypass.flag,
       );
       final startBypass = host.commands.lastWhere((c) => c.contains(' start '));
       expect(startBypass, contains("--backend 'agy'"));
-      expect(startBypass, isNot(contains('--permission-mode')));
+      expect(startBypass, contains("--permission-mode 'bypassPermissions'"));
     });
   });
 
@@ -483,40 +484,51 @@ void main() {
   });
 
   group('Capability-driven composer widgets', () {
-    testWidgets('ModeChip hides Bypass on agy and selects acceptEdits', (
-      tester,
-    ) async {
-      ChatPermission? picked;
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: jeanshTheme(TermulPalette.paper),
-          home: Scaffold(
-            body: Align(
-              alignment: Alignment.bottomLeft,
-              child: ModeChip(
-                mode: ChatPermission.manual,
-                modes: BackendInfo.agyDefaults.modes,
-                onPick: (m) => picked = m,
+    testWidgets(
+      'ModeChip hides Bypass when supportsBypass is false and selects acceptEdits',
+      (tester) async {
+        ChatPermission? picked;
+        const noBypass = BackendInfo(
+          backend: AgentBackend.agy,
+          rawModes: ['default', 'accept-edits', 'auto', 'plan'],
+          supportsBypass: false,
+          supportsUltracode: false,
+          supportsEffort: true,
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: jeanshTheme(TermulPalette.paper),
+            home: Scaffold(
+              body: Align(
+                alignment: Alignment.bottomLeft,
+                child: ModeChip(
+                  mode: ChatPermission.manual,
+                  modes: noBypass.modes,
+                  onPick: (m) => picked = m,
+                ),
               ),
             ),
           ),
-        ),
-      );
+        );
 
-      await tester.tap(find.byKey(const ValueKey('mode-chip')));
-      await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('mode-chip')));
+        await tester.pumpAndSettle();
 
-      expect(find.byKey(const ValueKey('choice-manual')), findsOneWidget);
-      expect(find.byKey(const ValueKey('choice-acceptEdits')), findsOneWidget);
-      expect(find.byKey(const ValueKey('choice-plan')), findsOneWidget);
-      expect(find.byKey(const ValueKey('choice-auto')), findsOneWidget);
-      expect(find.byKey(const ValueKey('choice-bypass')), findsNothing);
-      expect(find.textContaining('Bypass asks to confirm'), findsNothing);
+        expect(find.byKey(const ValueKey('choice-manual')), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('choice-acceptEdits')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const ValueKey('choice-plan')), findsOneWidget);
+        expect(find.byKey(const ValueKey('choice-auto')), findsOneWidget);
+        expect(find.byKey(const ValueKey('choice-bypass')), findsNothing);
+        expect(find.textContaining('Bypass asks to confirm'), findsNothing);
 
-      await tester.tap(find.byKey(const ValueKey('choice-acceptEdits')));
-      await tester.pumpAndSettle();
-      expect(picked, ChatPermission.acceptEdits);
-    });
+        await tester.tap(find.byKey(const ValueKey('choice-acceptEdits')));
+        await tester.pumpAndSettle();
+        expect(picked, ChatPermission.acceptEdits);
+      },
+    );
 
     testWidgets(
       'showModelMenu renders agy models with xhigh effort and no Ultracode',
@@ -738,11 +750,11 @@ void main() {
           findsOneWidget,
         );
 
-        // Claude's bypassPermissions default falls back to Manual on agy, and Bypass is hidden.
+        // Bypass mode is supported on agy too, and appears in the mode menu.
         expect(
           find.descendant(
             of: find.byKey(const ValueKey('launcher-chip-permission')),
-            matching: find.text('Manual'),
+            matching: find.text('Bypass'),
           ),
           findsOneWidget,
         );
@@ -750,7 +762,7 @@ void main() {
           find.byKey(const ValueKey('launcher-chip-permission')),
         );
         await tester.pumpAndSettle();
-        expect(find.text('Bypass'), findsNothing);
+        expect(find.text('Bypass'), findsWidgets);
         await tester.tap(find.text('Accept edits').last);
         await tester.pumpAndSettle();
 
@@ -835,5 +847,158 @@ void main() {
         findsOneWidget,
       );
     });
+  });
+
+  group('Antigravity Bypass mode and PermissionCard backend labels', () {
+    test(
+      'agy supports Bypass and uses jeansh_restart both into and out of Bypass',
+      () async {
+        final attach = _Attach();
+        final chat = AgentChat(
+          open: (_) async => attach.channel,
+          ws: 'w',
+          tab: 't',
+          device: 'mac',
+          hostKey: 'box',
+        );
+        addTearDown(chat.dispose);
+        await chat.connect();
+
+        attach.relay('attached');
+        attach.relay('backend_info', {
+          'backend': 'agy',
+          'modes': [
+            'default',
+            'accept-edits',
+            'auto',
+            'plan',
+            'bypassPermissions',
+          ],
+          'supports_bypass': true,
+          'supports_ultracode': false,
+          'supports_effort': true,
+        });
+        attach.ev({
+          'type': 'system',
+          'subtype': 'init',
+          'model': 'gemini-4-neon',
+          'permissionMode': 'default',
+        });
+        attach.relay('live');
+        await attach.flush();
+
+        expect(chat.backendInfo.supportsBypass, isTrue);
+        expect(chat.backendInfo.modes, contains(ChatPermission.bypass));
+
+        // Entering Bypass on agy uses jeansh_restart.
+        expect(chat.setPermission(ChatPermission.bypass), isTrue);
+        expect(attach.written.last, {
+          'type': 'jeansh_restart',
+          'permission_mode': 'bypassPermissions',
+        });
+
+        // Relay reports agy is now in bypassPermissions.
+        attach.ev({
+          'type': 'system',
+          'subtype': 'status',
+          'permissionMode': 'bypassPermissions',
+        });
+        await attach.flush();
+        expect(chat.permission, ChatPermission.bypass);
+
+        // Leaving Bypass on agy also uses jeansh_restart (process-level flag).
+        expect(chat.setPermission(ChatPermission.acceptEdits), isTrue);
+        expect(attach.written.last, {
+          'type': 'jeansh_restart',
+          'permission_mode': 'accept-edits',
+        });
+      },
+    );
+
+    testWidgets('ModeChip shows Bypass on agy when supportsBypass is true', (
+      tester,
+    ) async {
+      final box = FocusNode();
+      addTearDown(box.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: jeanshTheme(TermulPalette.paper),
+          home: Scaffold(
+            body: Center(
+              child: ModeChip(
+                box: box,
+                compact: false,
+                mode: ChatPermission.manual,
+                modes: BackendInfo.agyDefaults.modes,
+                enabled: true,
+                onPick: (_) {},
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Manual'));
+      await tester.pumpAndSettle();
+      expect(find.text('Bypass'), findsOneWidget);
+    });
+
+    testWidgets(
+      'PermissionCard shows Tell Antigravity on agy and Tell Claude on claude',
+      (tester) async {
+        final reqAgy = ChatPermissionRequest(
+          requestId: 'req-agy',
+          tool: 'Bash',
+          input: const {'command': 'git status'},
+        );
+        final reqClaude = ChatPermissionRequest(
+          requestId: 'req-claude',
+          tool: 'Bash',
+          input: const {'command': 'git status'},
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: jeanshTheme(TermulPalette.paper),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: Column(
+                  children: [
+                    PermissionCard(
+                      request: reqAgy,
+                      backend: AgentBackend.agy,
+                      onAllow: () {},
+                      onDeny: () {},
+                      onTell: (_) => true,
+                    ),
+                    PermissionCard(
+                      request: reqClaude,
+                      backend: AgentBackend.claude,
+                      onAllow: () {},
+                      onDeny: () {},
+                      onTell: (_) => true,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+
+        expect(find.text('Tell Antigravity…'), findsOneWidget);
+        expect(find.text('Tell Claude…'), findsOneWidget);
+
+        await tester.tap(find.text('Tell Antigravity…'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Tell Antigravity what to do instead'),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.text('Tell Claude…'));
+        await tester.pumpAndSettle();
+        expect(find.text('Tell Claude what to do instead'), findsOneWidget);
+      },
+    );
   });
 }
