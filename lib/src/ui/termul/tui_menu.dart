@@ -481,10 +481,38 @@ class TuiMenuRow extends StatelessWidget {
     this.onTap,
     this.onHover,
     this.height,
+    this.emphasize = const [],
+    this.prefix,
+    this.trailing,
+    this.faint = false,
+    this.logName,
   }) : assert(detail == null || value == null);
 
   /// The width the label takes before a [detail].
   static const labelWidth = 220.0;
+
+  /// From a row's edges to its icon and its tick, as to a caption's words.
+  static const inset = 14.0;
+
+  /// What a [faint] row is seen through.
+  static const faintness = .55;
+
+  /// Words, in lower case, to mark wherever [prefix] and [label] hold them.
+  final List<String> emphasize;
+
+  /// Before the label, and cut first where the row is short, such as the place
+  /// a thing is in. Not for a row of [showTuiMenu], which cannot measure it.
+  final String? prefix;
+
+  /// A control of its own after the words, such as a ⋯. A tap on it is its
+  /// own.
+  final Widget? trailing;
+
+  /// Drawn faint and still picked, such as a host that is not connected.
+  final bool faint;
+
+  /// The fixed word a tap on a row with an [onTap] is logged under.
+  final String? logName;
 
   final String label;
 
@@ -608,8 +636,40 @@ class TuiMenuRow extends StatelessWidget {
       overflow: cut ? TextOverflow.ellipsis : null,
       style: style,
     );
-    final name = words(label, TermulInputs.row(p, fg));
+    final ink = TermulInputs.row(p, fg);
+    Widget marked(String text) => emphasize.isEmpty
+        ? words(text, ink)
+        : Text.rich(
+            tuiMarked(
+              text,
+              emphasize,
+              ink.copyWith(color: p.accent, fontWeight: FontWeight.w700),
+            ),
+            maxLines: cut ? 1 : null,
+            overflow: cut ? TextOverflow.ellipsis : null,
+            style: ink,
+          );
+    final Widget name = switch (prefix) {
+      null => marked(label),
+      // The label is laid out first, so the prefix has what it leaves.
+      final prefix => LayoutBuilder(
+        builder: (context, room) => Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(child: marked(prefix)),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: room.maxWidth),
+              child: marked(label),
+            ),
+          ],
+        ),
+      ),
+    };
     final keyed = onTap != null;
+    // Beside a control of its own, the row's words are said by the row and the
+    // control by itself.
+    final apart = keyed && trailing != null;
+    Widget said(Widget words) => apart ? ExcludeSemantics(child: words) : words;
     // A badge drops under the words where both do not fit.
     final Widget first = switch (badge) {
       final badge? => Wrap(
@@ -710,7 +770,7 @@ class TuiMenuRow extends StatelessWidget {
                   ),
             child: Padding(
               padding: EdgeInsets.symmetric(
-                horizontal: 14,
+                horizontal: inset,
                 vertical: height == null ? 4 : 0,
               ),
               child: Row(
@@ -728,21 +788,29 @@ class TuiMenuRow extends StatelessWidget {
                     const SizedBox(width: 10),
                   ],
                   Expanded(
-                    child: _kept(context, TermulInputs.row(p, fg), column),
+                    child: said(
+                      _kept(context, TermulInputs.row(p, fg), column),
+                    ),
                   ),
+                  if (trailing case final trailing?) ...[
+                    const SizedBox(width: 6),
+                    trailing,
+                  ],
                   if (keys != null) ...[
                     const SizedBox(width: 16),
-                    Text(keys, style: TermulInputs.note(p)),
+                    said(Text(keys, style: TermulInputs.note(p))),
                   ],
                   if (ticked) ...[
                     const SizedBox(width: 10),
-                    Text(
-                      '✓',
-                      style: TextStyle(
-                        fontFamily: TermulFonts.ui,
-                        fontSize: 14,
-                        color: p.accent,
-                        height: 1,
+                    said(
+                      Text(
+                        '✓',
+                        style: TextStyle(
+                          fontFamily: TermulFonts.ui,
+                          fontSize: 14,
+                          color: p.accent,
+                          height: 1,
+                        ),
                       ),
                     ),
                   ],
@@ -757,6 +825,8 @@ class TuiMenuRow extends StatelessWidget {
         );
       },
     );
+    // The whole row, its ground too.
+    if (faint) row = Opacity(opacity: faintness, child: row);
     if (tooltip case final tip?) {
       row = TuiTooltip(message: tip, excludeFromSemantics: true, child: row);
     }
@@ -767,8 +837,15 @@ class TuiMenuRow extends StatelessWidget {
       // A row that is a switch says whether it is on, not only by its glyph.
       return checked == null ? row : Semantics(checked: checked, child: row);
     }
+    final tap = !enabled
+        ? null
+        : () {
+            if (logName != null) logTap(context, logName, 'row');
+            onTap!();
+          };
     return Semantics(
       container: true,
+      explicitChildNodes: apart,
       button: true,
       enabled: enabled,
       // The tick is checked, the highlight selected.
@@ -776,13 +853,22 @@ class TuiMenuRow extends StatelessWidget {
       checked: ticked ? true : checked,
       label:
           semanticLabel ??
-          [label, ?hint, ?detail, ?line, ?tooltip, ?badge, ?value].join('. '),
-      onTap: enabled ? onTap : null,
-      excludeSemantics: true,
+          [
+            '${prefix ?? ''}$label',
+            ?hint,
+            ?detail,
+            ?line,
+            ?tooltip,
+            ?badge,
+            ?value,
+          ].join('. '),
+      onTap: tap,
+      excludeSemantics: !apart,
       // The focus stays where it is: the list's, or the field's over it.
       child: InkWell(
         canRequestFocus: false,
-        onTap: enabled ? onTap : null,
+        excludeFromSemantics: apart,
+        onTap: tap,
         child: row,
       ),
     );
@@ -912,20 +998,23 @@ class _RenderHeldWords extends RenderBox
 
 /// Jeansh: the small caption over a group of rows.
 class TuiMenuCaption extends StatelessWidget {
-  const TuiMenuCaption(this.label, {super.key, this.caps = true});
+  const TuiMenuCaption(this.label, {super.key, this.caps = true, this.tooltip});
 
   static const height = 28.0;
 
   final String label;
   final bool caps;
 
+  /// Said on hover, such as a name the caption cuts short, whole.
+  final String? tooltip;
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    return ConstrainedBox(
+    final caption = ConstrainedBox(
       constraints: const BoxConstraints(minHeight: height),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14),
+        padding: const EdgeInsets.symmetric(horizontal: TuiMenuRow.inset),
         child: Align(
           alignment: Alignment.centerLeft,
           heightFactor: 1,
@@ -944,6 +1033,16 @@ class TuiMenuCaption extends StatelessWidget {
         ),
       ),
     );
+    final said = tooltip;
+    return said == null
+        ? caption
+        : TuiTooltip(
+            message: said,
+            // Under the caption, not over its words.
+            verticalOffset: height / 2,
+            excludeFromSemantics: true,
+            child: caption,
+          );
   }
 }
 

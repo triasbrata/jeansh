@@ -28,11 +28,13 @@ import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/termul/termul_palette.dart';
 import 'package:sshbox/src/ui/termul/termul_theme.dart';
 import 'package:sshbox/src/ui/termul/tui_button.dart';
+import 'package:sshbox/src/ui/termul/tui_chip.dart';
 import 'package:sshbox/src/ui/chat_page.dart' show FolderPicker;
 import 'package:sshbox/src/ui/file_editor_page.dart';
 import 'package:sshbox/src/ui/host_edit_page.dart';
 import 'package:sshbox/src/ui/termul/tui_home.dart';
 import 'package:sshbox/src/ui/termul/tui_on_colour.dart';
+import 'package:sshbox/src/ui/termul/tui_search_box.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
 import 'package:sshbox/src/ui/toast.dart';
@@ -601,6 +603,15 @@ Finder _at(String words) => find.byWidgetPredicate(
 Finder _inPicker(String text) => find.descendant(
   of: find.byKey(machinePickerKey),
   matching: find.text(text),
+);
+
+/// The picker's row saying [words], a search's machine and all.
+Finder _line(String words) => find.descendant(
+  of: find.byKey(machinePickerKey),
+  matching: find.byWidgetPredicate(
+    (w) => w is TuiMenuRow && '${w.prefix ?? ''}${w.label}' == words,
+    description: 'picker row $words',
+  ),
 );
 
 /// Opens the picker from the sidebar's field.
@@ -1233,7 +1244,7 @@ void main() {
     expect(rig.box.closed, isFalse, reason: 'my box stays connected');
 
     await _picker(tester);
-    await _tap(tester, _inPicker('New workspace on far box'));
+    await _tap(tester, _inPicker('New workspace'));
     await _setup(tester, 'attic', '~');
     expect(_at('far box › attic'), findsOneWidget);
     final kept = await _kept();
@@ -1902,11 +1913,6 @@ void main() {
       }
     }
 
-    Finder line(String label) => find.descendant(
-      of: find.byKey(machinePickerKey),
-      matching: _row(label),
-    );
-
     Future<void> key(WidgetTester tester, LogicalKeyboardKey key) async {
       await tester.sendKeyEvent(key);
       await _settle(tester);
@@ -2219,11 +2225,169 @@ void main() {
       });
     });
 
+    for (final platform in [TargetPlatform.macOS, TargetPlatform.android]) {
+      final phone = platform == TargetPlatform.android;
+      testWidgets('the field and the rows are as tall as the tokens say, and '
+          'each column has one left edge (${platform.name})', (tester) async {
+        // Never read before and not connected, so offline.
+        const away = HostProfile(
+          id: 'away',
+          label: 'old box',
+          host: '10.0.0.11',
+          username: 'me',
+        );
+        final rig = await _open(
+          tester,
+          hosts: const [mine, other, away],
+          prefs: read(),
+          before: both,
+        );
+        if (phone) {
+          tester.view.physicalSize = const Size(412, 915);
+          await _settle(tester);
+          // A phone has no sidebar field: its keyboard chord opens it.
+          expect(rig.controller.openPicker(), isTrue);
+          await _settle(tester);
+        } else {
+          await _picker(tester);
+        }
+        final field = phone ? TermulInputs.phoneHeight : TermulInputs.height;
+        final row = phone ? TermulInputs.phoneHeight : TermulInputs.rowHeight;
+        final search = find.descendant(
+          of: find.byKey(machinePickerKey),
+          matching: find.byType(TuiSearchBox),
+        );
+        expect(tester.getSize(search).height, field);
+
+        Rect rect(Finder finder) => tester.getRect(finder);
+        Finder inRow(String words, Finder matching) =>
+            find.descendant(of: _line(words), matching: matching);
+        final machines = ['my box', 'far box', 'old box'];
+        final workspaces = ['shop', 'New workspace'];
+        for (final words in [...machines, ...workspaces]) {
+          expect(rect(_line(words)).height, row, reason: words);
+        }
+        for (final (caption, rows) in [
+          ('MACHINES', machines),
+          ('WORKSPACES ON MY BOX', workspaces),
+        ]) {
+          final left = rect(_inPicker(caption)).left;
+          for (final words in rows) {
+            expect(
+              left - rect(_line(words)).left,
+              TuiMenuRow.inset,
+              reason: words,
+            );
+            expect(
+              rect(inRow(words, find.text(words))).left - left,
+              rect(inRow(rows.first, find.text(rows.first))).left - left,
+              reason: words,
+            );
+            // The dot and the icon stand in one square, at the caption's edge.
+            final mark = rect(
+              inRow(
+                words,
+                find.byWidgetPredicate(
+                  (w) => w is TuiDot || w is Icon && w.size == null,
+                ),
+              ),
+            );
+            expect(mark.center.dx - left, 8, reason: words);
+          }
+        }
+        // The tick ends as far from its row's edge as "offline" does.
+        final tick = rect(inRow('my box', find.text('✓')));
+        final offline = rect(inRow('old box', find.text('offline')));
+        expect(rect(_line('my box')).right - tick.right, TuiMenuRow.inset);
+        expect(rect(_line('old box')).right - offline.right, TuiMenuRow.inset);
+        await rig.end(tester);
+      }, variant: TargetPlatformVariant.only(platform));
+    }
+
+    testWidgets('a long machine name cuts its header and no words', (
+      tester,
+    ) async {
+      final long = 'triasbrata@${'build.' * 12}local';
+      final rig = await _open(
+        tester,
+        hosts: [
+          mine.copyWith(label: long),
+          other,
+        ],
+        prefs: read(),
+        before: both,
+      );
+      await _picker(tester);
+      final header = _inPicker('WORKSPACES ON ${long.toUpperCase()}');
+      expect(
+        tester.renderObject<RenderParagraph>(header).didExceedMaxLines,
+        isTrue,
+      );
+      expect(
+        find.ancestor(of: header, matching: find.byTooltip(long)),
+        findsOneWidget,
+      );
+      expect(_line('New workspace'), findsOneWidget);
+
+      // A search's row cuts the machine, not the workspace.
+      await tester.enterText(
+        find.descendant(
+          of: find.byKey(machinePickerKey),
+          matching: find.byType(TextField),
+        ),
+        'sho',
+      );
+      await _settle(tester);
+      final row = _line('$long › shop');
+      final name = find.descendant(of: row, matching: find.text('shop'));
+      final machine = find.descendant(of: row, matching: find.text('$long › '));
+      expect(
+        tester.renderObject<RenderParagraph>(name).didExceedMaxLines,
+        isFalse,
+      );
+      expect(
+        tester.renderObject<RenderParagraph>(machine).didExceedMaxLines,
+        isTrue,
+      );
+      expect(tester.getSize(row).height, TermulInputs.rowHeight);
+      await rig.end(tester);
+    });
+
+    testWidgets('a search with no result has no row', (tester) async {
+      final rig = await _open(tester, prefs: read(), before: both);
+      await _picker(tester);
+      await tester.enterText(
+        find.descendant(
+          of: find.byKey(machinePickerKey),
+          matching: find.byType(TextField),
+        ),
+        'zzz',
+      );
+      await _settle(tester);
+      expect(
+        find.descendant(
+          of: find.byKey(machinePickerKey),
+          matching: find.byType(TuiMenuRow),
+        ),
+        findsNothing,
+      );
+      // ✕ brings them back.
+      await _tap(
+        tester,
+        find.descendant(
+          of: find.byKey(machinePickerKey),
+          matching: find.byTooltip('Clear'),
+        ),
+      );
+      expect(_line('shop'), findsOneWidget);
+      await rig.end(tester);
+    });
+
     testWidgets('previewing a machine switches nothing', (tester) async {
       final rig = await _open(tester, prefs: read(), before: both);
       await _picker(tester);
       expect(_inPicker('WORKSPACES ON MY BOX'), findsOneWidget);
-      expect(line('shop'), findsOneWidget);
+      expect(_line('shop'), findsOneWidget);
 
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       addTearDown(mouse.removePointer);
@@ -2231,7 +2395,7 @@ void main() {
       await mouse.moveTo(tester.getCenter(_inPicker('far box')));
       await _settle(tester);
       expect(_inPicker('WORKSPACES ON FAR BOX'), findsOneWidget);
-      expect(line('edot'), findsOneWidget);
+      expect(_line('edot'), findsOneWidget);
       await mouse.moveTo(const Offset(1100, 1000));
       await _settle(tester);
 
@@ -2258,7 +2422,7 @@ void main() {
       await _picker(tester);
       await _tap(tester, _inPicker('far box'));
       expect(rig.connects, isEmpty, reason: 'a click on a machine previews');
-      await _tap(tester, line('edot-mobile'));
+      await _tap(tester, _line('edot-mobile'));
       expect(find.byKey(machinePickerKey), findsNothing);
       expect(_at('far box › edot-mobile'), findsOneWidget);
       expect(rig.home.host!.id, 'other');
@@ -2268,10 +2432,7 @@ void main() {
       // switches. The one showing wears the check.
       await _picker(tester);
       expect(
-        find.descendant(
-          of: line('edot-mobile'),
-          matching: find.byIcon(Icons.check),
-        ),
+        find.descendant(of: _line('edot-mobile'), matching: find.text('✓')),
         findsOneWidget,
       );
       await key(tester, LogicalKeyboardKey.arrowLeft);
@@ -2302,10 +2463,10 @@ void main() {
         'edo',
       );
       await _settle(tester);
-      expect(line('dev-box › edot'), findsOneWidget);
-      expect(line('dev-box › edot-mobile'), findsOneWidget);
-      expect(line('dev-box'), findsOneWidget, reason: 'the machine column');
-      expect(line('my box'), findsNothing);
+      expect(_line('dev-box › edot'), findsOneWidget);
+      expect(_line('dev-box › edot-mobile'), findsOneWidget);
+      expect(_line('dev-box'), findsOneWidget, reason: 'the machine column');
+      expect(_line('my box'), findsNothing);
       expect(_inPicker('WORKSPACES'), findsOneWidget);
       expect(rig.connects, isEmpty);
 
@@ -2318,7 +2479,7 @@ void main() {
     /// Which of [labels]' rows are filled.
     List<String> filled(WidgetTester tester, List<String> labels) => [
       for (final label in labels)
-        if (tester.widget<SidebarRow>(line(label)).selected) label,
+        if (tester.widget<TuiMenuRow>(_line(label)).lit) label,
     ];
 
     testWidgets('the pointer picks the one lit row: Enter opens it and the '
@@ -2333,17 +2494,21 @@ void main() {
         before: both,
       );
       await _picker(tester);
-      final selection = TermulThemeData.of(tester.element(line('shop')))
-          .palette
-          .selection;
-      final washed = selection.withValues(alpha: selection.a / 2);
-      int washes(String label) => fills(
-        tester,
-        find
-            .descendant(of: line(label), matching: find.byType(ConstrainedBox))
-            .first,
-        washed,
+      final lit = TermulInputs.lit(
+        TermulThemeData.of(tester.element(_line('shop'))).palette,
       );
+      int washes(String label) => find
+          .descendant(
+            of: _line(label),
+            matching: find.byWidgetPredicate(
+              (w) =>
+                  w is DecoratedBox &&
+                  w.decoration is BoxDecoration &&
+                  (w.decoration as BoxDecoration).color == lit,
+            ),
+          )
+          .evaluate()
+          .length;
       final first = 'dev-box › edot';
       final second = 'dev-box › edot-mobile';
       // At rest where a row comes under it: nothing moves, nothing washes.
@@ -2355,7 +2520,7 @@ void main() {
         'edo',
       );
       await _settle(tester);
-      final at = tester.getCenter(line(second));
+      final at = tester.getCenter(_line(second));
       await key(tester, LogicalKeyboardKey.escape);
       final mouse = await mouseAt(tester, at);
       await _picker(tester);
@@ -2369,6 +2534,7 @@ void main() {
       await _settle(tester);
       expect(filled(tester, [first, second]), [first]);
       expect(washes(second), 0);
+      expect(washes(first), 1);
 
       await mouse.moveTo(at + const Offset(8, 0));
       await _settle(tester);
@@ -2387,13 +2553,11 @@ void main() {
     testWidgets('the pointer picks New workspace too', (tester) async {
       final rig = await _open(tester, prefs: read(), before: both);
       await _picker(tester);
-      expect(filled(tester, ['shop', 'New workspace on my box']), ['shop']);
+      expect(filled(tester, ['shop', 'New workspace']), ['shop']);
       final mouse = await mouseAt(tester, const Offset(1100, 1000));
-      await mouse.moveTo(tester.getCenter(line('New workspace on my box')));
+      await mouse.moveTo(tester.getCenter(_line('New workspace')));
       await _settle(tester);
-      expect(filled(tester, ['shop', 'New workspace on my box']), [
-        'New workspace on my box',
-      ]);
+      expect(filled(tester, ['shop', 'New workspace']), ['New workspace']);
       await enter(tester);
       expect(find.byKey(machinePickerKey), findsNothing);
       // The setup card for a workspace.
@@ -2424,7 +2588,7 @@ void main() {
         ),
       );
       expect(rig.connects, ['other']);
-      expect(line('lab'), findsOneWidget);
+      expect(_line('lab'), findsOneWidget);
       expect(_inPicker('offline'), findsNothing);
       expect(rig.home.host!.id, 'mine', reason: 'connected, not switched');
       await rig.end(tester);
@@ -2457,7 +2621,7 @@ void main() {
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       addTearDown(mouse.removePointer);
       await mouse.addPointer(location: const Offset(1100, 1000));
-      await mouse.moveTo(tester.getCenter(line('shop')));
+      await mouse.moveTo(tester.getCenter(_line('shop')));
       await _settle(tester);
       await _tap(tester, find.byTooltip('Actions for shop'));
       expect(find.text('Delete workspace…'), findsOneWidget);
@@ -2529,7 +2693,7 @@ void main() {
         ),
       );
       expect(rig.connects, ['mine', 'other']);
-      await _tap(tester, line('edot'));
+      await _tap(tester, _line('edot'));
       expect(_at('far box › edot'), findsOneWidget);
       rig.sessions.close(session.id);
       await rig.end(tester);

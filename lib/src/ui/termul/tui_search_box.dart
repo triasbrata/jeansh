@@ -27,6 +27,7 @@ class TuiSearchBox extends StatelessWidget {
     this.fieldKey,
     this.onChanged,
     this.onSubmitted,
+    this.onEditingComplete,
     this.onClear,
     this.trailing,
     this.touch = false,
@@ -50,6 +51,10 @@ class TuiSearchBox extends StatelessWidget {
 
   final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onSubmitted;
+
+  /// Set where Enter leaves the field focused, such as for arrows that go on
+  /// moving in a list under it.
+  final VoidCallback? onEditingComplete;
 
   /// What ✕ does; it shows while there are words.
   final VoidCallback? onClear;
@@ -100,6 +105,7 @@ class TuiSearchBox extends StatelessWidget {
                 cursorColor: p.accent,
                 onChanged: onChanged,
                 onSubmitted: onSubmitted,
+                onEditingComplete: onEditingComplete,
                 decoration: InputDecoration(
                   isDense: true,
                   filled: false,

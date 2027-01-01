@@ -9,6 +9,7 @@ import 'package:sshbox/src/agent/agent_search.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/agent_palette.dart';
 import 'package:sshbox/src/ui/tui.dart';
+import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 
 import 'support/pointer.dart';
 
@@ -267,18 +268,18 @@ void main() {
       await tester.pump(const Duration(milliseconds: 20));
       final row = find.byKey(const ValueKey('palette-row-1'));
       Color? fill(String key) => tester
-          .widget<Container>(
+          .widget<Material>(
             find.descendant(
               of: find.byKey(ValueKey(key)),
-              matching: find.byType(Container),
+              matching: find.byType(Material),
             ),
           )
           .color;
       final mouse = await mouseAt(tester, Offset.zero);
       await mouse.moveTo(tester.getCenter(row));
       await tester.pump();
-      expect(fill('palette-row-0'), isNull);
-      expect(fill('palette-row-1'), isNotNull);
+      expect(fill('palette-row-0'), Colors.transparent);
+      expect(fill('palette-row-1'), TermulPalette.paper.selection);
       final washing = tester.widget<InkWell>(
         find.descendant(of: row, matching: find.byType(InkWell)),
       );
@@ -286,6 +287,45 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
       expect(choice.value, (ws: 'blur', tab: 'two', uuid: 'u-two'));
+      search.dispose();
+    });
+
+    testWidgets('it is the shared window: the theme’s veil and card, the '
+        'search box, and a shared row a hit with what matched marked', (
+      tester,
+    ) async {
+      final (search, host, _) = await open(tester);
+      expect(
+        tester.widget<ModalBarrier>(find.byType(ModalBarrier).last).color,
+        TermulCards.scrim(TermulPalette.paper),
+      );
+      expect(find.byType(TuiDialogFrame), findsOneWidget);
+      final box = tester.widget<TuiSearchBox>(find.byType(TuiSearchBox));
+      expect(box.fieldKey, const ValueKey('palette-field'));
+      // Typing goes to it with no click.
+      expect(box.focusNode.hasFocus, isTrue);
+      await tester.enterText(
+        find.byKey(const ValueKey('palette-field')),
+        'exp',
+      );
+      await _debounce(tester);
+      host.runs.single
+        ..hit('blur', 'one', 'export one')
+        ..done();
+      await tester.pump(const Duration(milliseconds: 20));
+      final row = tester.widget<SidebarRow>(
+        find.byKey(const ValueKey('palette-row-0')),
+      );
+      expect(row.marks, [(0, 3)]);
+      final drawn = tester.widget<Text>(find.textContaining('export one'));
+      final marked = <String>[];
+      drawn.textSpan!.visitChildren((span) {
+        if (span is TextSpan && span.style?.color != null) {
+          marked.add(span.text!);
+        }
+        return true;
+      });
+      expect(marked, ['exp']);
       search.dispose();
     });
 
