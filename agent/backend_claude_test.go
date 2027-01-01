@@ -104,7 +104,7 @@ done
 	}
 
 	// Verify API key does not appear in meta.json, ledger.jsonl, diag.log, agent.err, or ws files.
-	agentStateDir := filepath.Join(r.home, ".local", "state", "jeansh", "agents", "w1", "t1")
+	agentStateDir := r.agentDir("w1", "t1")
 	for _, name := range []string{"meta.json", "ledger.jsonl", "diag.log", "agent.err", "claude.err", "events.log"} {
 		p := filepath.Join(agentStateDir, name)
 		if b, err := os.ReadFile(p); err == nil {
@@ -133,6 +133,9 @@ func TestSwitchBackendWithCustomClaudeAPIProfile(t *testing.T) {
 	// claude <-> claude-api:myproxy <-> agy using fake backends.
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
+	t.Setenv("USERPROFILE", dir)
+	t.Setenv("LOCALAPPDATA", filepath.Join(dir, "AppData", "Local"))
+	t.Setenv("APPDATA", filepath.Join(dir, "AppData", "Roaming"))
 	if err := writeProviderProfiles([]ProviderProfile{{
 		ID:           "myproxy",
 		Name:         "My Proxy",

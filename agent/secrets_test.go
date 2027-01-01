@@ -134,7 +134,7 @@ func TestProvidersCLILifecycleAndFilePermissions(t *testing.T) {
 	}
 
 	// Verify file permissions on Unix: parent dir 0700, provider_secrets.json 0600.
-	stateDir := filepath.Join(r.home, ".local", "state", "jeansh")
+	stateDir := filepath.Dir(r.agentsRoot())
 	providersFile := filepath.Join(stateDir, providersFileName)
 	secretsFile := filepath.Join(stateDir, providerSecretsFile)
 	if runtime.GOOS != "windows" {
