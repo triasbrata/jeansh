@@ -198,8 +198,8 @@ class BackendInfo {
   /// Defaults for an Antigravity (`agy`) agent before `backend_info` arrives.
   static const agyDefaults = BackendInfo(
     backend: AgentBackend.agy,
-    rawModes: ['default', 'accept-edits', 'auto', 'plan'],
-    supportsBypass: false,
+    rawModes: ['default', 'accept-edits', 'auto', 'plan', 'bypassPermissions'],
+    supportsBypass: true,
     supportsUltracode: false,
     supportsEffort: true,
   );
@@ -1564,13 +1564,21 @@ class AgentChat extends ChangeNotifier {
 
   /// Switches the agent's permission mode for every device: live through
   /// `set_permission_mode` (using the backend's wire spelling), or, for Bypass
-  /// when supported, through the relay's own restart with --resume.
+  /// when supported (and when leaving Bypass on `agy`, where Bypass is a
+  /// process-level flag), through the relay's own restart with --resume.
   bool setPermission(ChatPermission mode) {
     if (mode == ChatPermission.bypass) {
       if (!_backendInfo.supportsBypass) return false;
       return _write({
         'type': 'jeansh_restart',
         'permission_mode': ChatPermission.bypass.flag,
+      });
+    }
+    if (_backendInfo.backend == AgentBackend.agy &&
+        permission == ChatPermission.bypass) {
+      return _write({
+        'type': 'jeansh_restart',
+        'permission_mode': _backendInfo.wireMode(mode),
       });
     }
     return _change('mode', {

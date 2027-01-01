@@ -2912,6 +2912,7 @@ class _AgentTabViewState extends State<AgentTabView>
                           key: ObjectKey(r),
                           request: r,
                           project: t.project.name,
+                          backend: chat.backend,
                           rules: chat.rulesForRequest(r),
                           asks: _asks,
                           keys: () => _keysFor(r),

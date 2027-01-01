@@ -48,9 +48,10 @@ type sessionState struct {
 }
 
 var (
-	outMu      sync.Mutex
-	stateDir   string
-	serverReqN atomic.Int64
+	outMu          sync.Mutex
+	stateDir       string
+	launchedBypass bool
+	serverReqN     atomic.Int64
 
 	sessMu sync.Mutex
 	cur    *sessionState
@@ -68,10 +69,14 @@ func main() {
 			fmt.Println("agy 1.6.7")
 			return
 		}
+		if a == "--dangerously-skip-permissions" {
+			launchedBypass = true
+		}
 	}
 	stateDir = os.Getenv("FAKE_ACP_STATE")
 	if stateDir != "" {
 		_ = os.MkdirAll(filepath.Join(stateDir, "sessions"), 0o700)
+		appendLog("args.log", map[string]any{"args": os.Args[1:]})
 	}
 
 	br := bufio.NewReaderSize(os.Stdin, 1<<20)
@@ -656,9 +661,121 @@ func handlePrompt(id json.RawMessage, params json.RawMessage) {
 			return
 		}
 
+	case strings.Contains(text, "RUN_COMMAND_PERM"):
+		reqNum := serverReqN.Add(1)
+		strID := strconv.FormatInt(reqNum, 10)
+		rawID := json.RawMessage(`"` + strID + `"`)
+		waitCh := make(chan json.RawMessage, 1)
+		respMu.Lock()
+		permWaiters[string(rawID)] = waitCh
+		respMu.Unlock()
+
+		rawIn := map[string]any{
+			"CommandLine":                "git status",
+			"toolSummary":                "Check git status",
+			"WaitMsBeforeAsync":          5000,
+			"IsDaemon":                   false,
+			"NotificationTimeoutSeconds": 30,
+			"BypassSandbox":              true,
+			"title":                      "Run git status",
+		}
+		writeJSON(struct {
+			JSONRPC string          `json:"jsonrpc"`
+			ID      json.RawMessage `json:"id"`
+			Method  string          `json:"method"`
+			Params  any             `json:"params"`
+		}{
+			JSONRPC: "2.0",
+			ID:      rawID,
+			Method:  "session/request_permission",
+			Params: map[string]any{
+				"sessionId": sid,
+				"toolCall": map[string]any{
+					"toolCallId": "call_runcmd_" + strID,
+					"title":      "Run git status",
+					"kind":       "execute",
+					"rawInput":   rawIn,
+				},
+				"options": []map[string]any{
+					{"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"},
+					{"optionId": "allow_always", "name": "Allow always", "kind": "allow_always"},
+					{"optionId": "reject_once", "name": "Reject", "kind": "reject_once"},
+				},
+			},
+		})
+
+		select {
+		case resRaw := <-waitCh:
+			var res struct {
+				Outcome struct {
+					Outcome  string `json:"outcome"`
+					OptionID string `json:"optionId"`
+				} `json:"outcome"`
+			}
+			_ = json.Unmarshal(resRaw, &res)
+			if res.Outcome.Outcome == "cancelled" {
+				sendResult(id, map[string]any{"stopReason": "cancelled"})
+				return
+			}
+			reply := "Denied (" + res.Outcome.OptionID + ")"
+			if strings.HasPrefix(res.Outcome.OptionID, "allow") {
+				sendSessionUpdate(sid, map[string]any{
+					"sessionUpdate": "tool_call",
+					"toolCallId":    "call_runcmd_" + strID,
+					"title":         "Run git status",
+					"kind":          "execute",
+					"status":        "completed",
+					"rawInput":      rawIn,
+					"rawOutput":     "On branch main\n",
+				})
+				reply = "Allowed (" + res.Outcome.OptionID + ")"
+			}
+			sendSessionUpdate(sid, map[string]any{
+				"sessionUpdate": "agent_message_chunk",
+				"content":       map[string]any{"type": "text", "text": reply},
+			})
+			recordTurn(st, text, reply)
+			sendResult(id, map[string]any{"stopReason": "end_turn"})
+			return
+		case <-cch:
+			sendResult(id, map[string]any{"stopReason": "cancelled"})
+			return
+		}
+
+	case strings.Contains(text, "RUN_SCHEDULE"):
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "call_sched_1",
+			"title":         "Run schedule",
+			"kind":          "other",
+			"status":        "pending",
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call_update",
+			"toolCallId":    "call_sched_1",
+			"title":         "Run schedule",
+			"status":        "in_progress",
+			"rawInput": map[string]any{
+				"Prompt":          "Check build status",
+				"DurationSeconds": 60,
+				"TimerCondition":  "any",
+			},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call_update",
+			"toolCallId":    "call_sched_1",
+			"status":        "completed",
+			"content": []map[string]any{
+				{"type": "content", "content": map[string]any{"type": "text", "text": "Scheduled timer for 60s"}},
+			},
+		})
+		recordTurn(st, text, "Timer scheduled.")
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
 	case strings.Contains(text, "CONFIG_CHECK"):
 		sessMu.Lock()
-		reply := fmt.Sprintf("config model=%s effort=%s mode=%s", st.Model, st.Effort, st.Mode)
+		reply := fmt.Sprintf("config model=%s effort=%s mode=%s bypass=%v", st.Model, st.Effort, st.Mode, launchedBypass)
 		sessMu.Unlock()
 		sendSessionUpdate(sid, map[string]any{
 			"sessionUpdate": "agent_message_chunk",

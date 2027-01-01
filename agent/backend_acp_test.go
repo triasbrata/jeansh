@@ -247,14 +247,14 @@ func TestAgyStartStreamToolDiffUsageAndCommands(t *testing.T) {
 	if bi.Ev["backend"] != BackendAgy {
 		t.Errorf("backend_info.backend = %v; want agy", bi.Ev["backend"])
 	}
-	if bi.Ev["supports_bypass"] != false || bi.Ev["supports_ultracode"] != false || bi.Ev["supports_effort"] != true {
+	if bi.Ev["supports_bypass"] != true || bi.Ev["supports_ultracode"] != false || bi.Ev["supports_effort"] != true {
 		t.Errorf("backend_info flags = %#v", bi.Ev)
 	}
 	var modes []string
 	for _, x := range bi.Ev["modes"].([]any) {
 		modes = append(modes, x.(string))
 	}
-	if !slices.Equal(modes, []string{"default", "accept-edits", "auto", "plan"}) {
+	if !slices.Equal(modes, []string{"default", "accept-edits", "auto", "plan", "bypassPermissions"}) {
 		t.Errorf("backend_info.modes = %v", modes)
 	}
 
@@ -590,14 +590,18 @@ func TestAgyControlsModelEffortAndMode(t *testing.T) {
 		return e.Ev["relay"] == "settings_changed" && e.Ev["permission_mode"] == "acceptEdits"
 	})
 
-	// 4. bypassPermissions must be rejected on agy (SupportsBypass: false).
+	// 4. bypassPermissions cannot be enabled live via set_permission_mode (requires jeansh_restart).
 	a.send(map[string]any{
 		"type":       "control_request",
 		"request_id": "req-mode-bad",
 		"request":    map[string]any{"subtype": "set_permission_mode", "mode": "bypassPermissions"},
 	})
-	a.mustWait("bypass rejected", func(e env) bool {
-		return e.Ev["relay"] == "rejected" && e.Ev["request_id"] == "req-mode-bad"
+	a.mustWait("bypass error via live set_permission_mode", func(e env) bool {
+		if e.Ev["type"] != "control_response" {
+			return false
+		}
+		resp, _ := e.Ev["response"].(map[string]any)
+		return resp["request_id"] == "req-mode-bad" && resp["subtype"] == "error"
 	})
 
 	// Verify wire RPC log shows "accept-edits" sent for both accept-edits and acceptEdits.
@@ -918,7 +922,7 @@ func TestAgySessionLoadRestoresConfig(t *testing.T) {
 		a.mustWait("live", func(e env) bool { return e.Ev["relay"] == "live" })
 
 		// Sleep first, then write persisted meta with gemini-flash-lite (no thought_level)
-		// + effort="xhigh" + permission_mode="bypassPermissions" (unsupported on agy).
+		// + effort="xhigh" + permission_mode="unsupported-mode" (unsupported on agy).
 		if out, code := r.run(nil, "sleep", "--ws", "w", "--tab", "t"); code != 0 {
 			t.Fatalf("sleep failed (%d): %s", code, out)
 		}
@@ -936,7 +940,7 @@ func TestAgySessionLoadRestoresConfig(t *testing.T) {
 		}
 		m.Model = "gemini-flash-lite"
 		m.Effort = "xhigh"
-		m.PermMode = "bypassPermissions"
+		m.PermMode = "unsupported-mode"
 		if err := writeMeta(dir, m); err != nil {
 			t.Fatalf("writeMeta: %v", err)
 		}
@@ -1352,5 +1356,258 @@ func TestAgyAuditRegressions(t *testing.T) {
 		if !isExec(fixed) {
 			t.Errorf("isExec(%q) = false; want true", fixed)
 		}
+	})
+}
+
+func TestAgyBypassModeStartAndRestartToggle(t *testing.T) {
+	// 1. Capabilities advertises SupportsBypass: true and "bypassPermissions".
+	be := &ACPBackend{backendID: BackendAgy}
+	caps := be.Capabilities()
+	if !caps.SupportsBypass {
+		t.Fatalf("ACPBackend.Capabilities().SupportsBypass = false; want true")
+	}
+	if !slices.Contains(caps.Modes, "bypassPermissions") {
+		t.Fatalf("ACPBackend.Capabilities().Modes = %v; want bypassPermissions included", caps.Modes)
+	}
+
+	// 2. Starting agy in bypassPermissions passes --dangerously-skip-permissions
+	//    and skips session/set_config_option(mode, "bypassPermissions").
+	r, acpState := newAgyRig(t)
+	r.start("w", "t", "--backend", "agy", "--permission-mode", "bypassPermissions")
+	a := r.attach("dev1")
+	info := a.mustWait("backend_info", func(e env) bool { return e.Ev["relay"] == "backend_info" })
+	if info.Ev["supports_bypass"] != true {
+		t.Fatalf("backend_info supports_bypass = %v; want true", info.Ev["supports_bypass"])
+	}
+	a.mustWait("live", func(e env) bool { return e.Ev["relay"] == "live" })
+	status := a.mustWait("status bypassPermissions", func(e env) bool {
+		return e.Ev["type"] == "system" && e.Ev["subtype"] == "status" && e.Ev["permissionMode"] == "bypassPermissions"
+	})
+	sid, _ := status.Ev["session_id"].(string)
+	if sid == "" {
+		t.Fatalf("expected session_id in status event: %#v", status.Ev)
+	}
+
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "CONFIG_CHECK"},
+	})
+	a.mustWait("CONFIG_CHECK bypass=true", func(e env) bool {
+		if e.Ev["type"] != "assistant" {
+			return false
+		}
+		b, _ := json.Marshal(e.Ev)
+		return strings.Contains(string(b), "bypass=true")
+	})
+	turn1 := a.mustWait("turn1 result", func(e env) bool {
+		return e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+	})
+
+	// Verify startup args had --dangerously-skip-permissions and no set_config_option(mode=bypassPermissions).
+	argsLog := readJSONLines(t, filepath.Join(acpState, "args.log"))
+	if len(argsLog) != 1 {
+		t.Fatalf("expected 1 startup in args.log, got %d", len(argsLog))
+	}
+	if !strings.Contains(fmt.Sprint(argsLog[0]["args"]), "--dangerously-skip-permissions") {
+		t.Fatalf("startup args = %v; want --dangerously-skip-permissions", argsLog[0]["args"])
+	}
+	for _, entry := range readJSONLines(t, filepath.Join(acpState, "rpc.log")) {
+		if entry["method"] == "session/set_config_option" {
+			p, _ := entry["params"].(map[string]any)
+			if p["configId"] == "mode" && p["value"] == "bypassPermissions" {
+				t.Fatalf("must not send session/set_config_option(mode, bypassPermissions)")
+			}
+		}
+	}
+
+	// 3. Toggle OUT of bypassPermissions to plan via jeansh_restart -> restarts
+	//    WITHOUT --dangerously-skip-permissions and preserves session via session/load!
+	a.send(map[string]any{"type": "jeansh_restart", "permission_mode": "plan"})
+	a.mustWait("restarted plan", func(e env) bool {
+		return e.Seq > turn1.Seq && e.Ev["relay"] == "restarted" && e.Ev["permission_mode"] == "plan"
+	})
+	restartedPlan := a.mustWait("status plan", func(e env) bool {
+		return e.Seq > turn1.Seq && e.Ev["type"] == "system" && e.Ev["subtype"] == "status" && e.Ev["permissionMode"] == "plan"
+	})
+	if restartedPlan.Ev["session_id"] != sid {
+		t.Fatalf("session_id changed across restart out of bypass: got %v, want %q", restartedPlan.Ev["session_id"], sid)
+	}
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "CONFIG_CHECK"},
+	})
+	a.mustWait("CONFIG_CHECK mode=plan bypass=false", func(e env) bool {
+		if e.Seq <= restartedPlan.Seq || e.Ev["type"] != "assistant" {
+			return false
+		}
+		b, _ := json.Marshal(e.Ev)
+		return strings.Contains(string(b), "mode=plan bypass=false")
+	})
+	turn2 := a.mustWait("turn2 result", func(e env) bool {
+		return e.Seq > restartedPlan.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+	})
+
+	// 4. Toggle BACK INTO bypassPermissions via jeansh_restart -> restarts
+	//    WITH --dangerously-skip-permissions and preserves session via session/load!
+	a.send(map[string]any{"type": "jeansh_restart", "permission_mode": "bypassPermissions"})
+	a.mustWait("restarted bypass", func(e env) bool {
+		return e.Seq > turn2.Seq && e.Ev["relay"] == "restarted" && e.Ev["permission_mode"] == "bypassPermissions"
+	})
+	restartedBypass := a.mustWait("status bypass again", func(e env) bool {
+		return e.Seq > turn2.Seq && e.Ev["type"] == "system" && e.Ev["subtype"] == "status" && e.Ev["permissionMode"] == "bypassPermissions"
+	})
+	if restartedBypass.Ev["session_id"] != sid {
+		t.Fatalf("session_id changed across restart into bypass: got %v, want %q", restartedBypass.Ev["session_id"], sid)
+	}
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "CONFIG_CHECK"},
+	})
+	a.mustWait("CONFIG_CHECK bypass=true again", func(e env) bool {
+		if e.Seq <= restartedBypass.Seq || e.Ev["type"] != "assistant" {
+			return false
+		}
+		b, _ := json.Marshal(e.Ev)
+		return strings.Contains(string(b), "bypass=true")
+	})
+	a.mustWait("turn3 result", func(e env) bool {
+		return e.Seq > restartedBypass.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+	})
+
+	// Confirm 3 process launches: [bypass, non-bypass, bypass] and session/load used on restarts.
+	argsLog = readJSONLines(t, filepath.Join(acpState, "args.log"))
+	if len(argsLog) != 3 {
+		t.Fatalf("expected 3 launches in args.log, got %d", len(argsLog))
+	}
+	if !strings.Contains(fmt.Sprint(argsLog[0]["args"]), "--dangerously-skip-permissions") ||
+		strings.Contains(fmt.Sprint(argsLog[1]["args"]), "--dangerously-skip-permissions") ||
+		!strings.Contains(fmt.Sprint(argsLog[2]["args"]), "--dangerously-skip-permissions") {
+		t.Fatalf("unexpected bypass flag sequence across launches: %v", argsLog)
+	}
+	loadCount := 0
+	for _, entry := range readJSONLines(t, filepath.Join(acpState, "rpc.log")) {
+		if entry["method"] == "session/load" {
+			loadCount++
+		}
+	}
+	if loadCount != 2 {
+		t.Fatalf("expected 2 session/load calls across 2 restarts, got %d", loadCount)
+	}
+}
+
+func TestAgyRunCommandAndScheduleNormalization(t *testing.T) {
+	r, _ := newAgyRig(t)
+	r.start("w", "t", "--backend", "agy")
+	a := r.attach("dev1")
+	a.mustWait("live", func(e env) bool { return e.Ev["relay"] == "live" })
+
+	// 1. run_command permission request & tool_call normalize CommandLine -> command
+	//    and toolSummary -> description, dropping noisy ACP keys.
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "RUN_COMMAND_PERM"},
+	})
+	permEv := a.mustWait("run_command permission request", func(e env) bool {
+		if e.Ev["type"] != "control_request" {
+			return false
+		}
+		req, _ := e.Ev["request"].(map[string]any)
+		return req["subtype"] == "can_use_tool"
+	})
+	reqMap := permEv.Ev["request"].(map[string]any)
+	if reqMap["tool_name"] != "Bash" {
+		t.Fatalf("tool_name = %v; want Bash", reqMap["tool_name"])
+	}
+	permIn, _ := reqMap["input"].(map[string]any)
+	if permIn["command"] != "git status" || permIn["description"] != "Check git status" || permIn["bypass_sandbox"] != true {
+		t.Fatalf("normalized permission input = %#v; want command/description/bypass_sandbox", permIn)
+	}
+	for _, noisy := range []string{"CommandLine", "toolSummary", "title", "WaitMsBeforeAsync", "IsDaemon", "NotificationTimeoutSeconds", "BypassSandbox"} {
+		if _, exists := permIn[noisy]; exists {
+			t.Errorf("noisy ACP key %q leaked into permission input: %#v", noisy, permIn)
+		}
+	}
+
+	// Approve permission and verify tool_use also carries clean normalized input.
+	reqID, _ := permEv.Ev["request_id"].(string)
+	a.send(map[string]any{
+		"type": "control_response",
+		"response": map[string]any{
+			"subtype":    "success",
+			"request_id": reqID,
+			"response":   map[string]any{"behavior": "allow"},
+		},
+	})
+	toolUseEv := a.mustWait("normalized Bash tool_use", func(e env) bool {
+		if e.Ev["type"] != "assistant" {
+			return false
+		}
+		msg, _ := e.Ev["message"].(map[string]any)
+		content, _ := msg["content"].([]any)
+		if len(content) == 0 {
+			return false
+		}
+		blk, _ := content[0].(map[string]any)
+		return blk["type"] == "tool_use" && blk["name"] == "Bash"
+	})
+	toolBlk := toolUseEv.Ev["message"].(map[string]any)["content"].([]any)[0].(map[string]any)
+	toolIn := toolBlk["input"].(map[string]any)
+	if toolIn["command"] != "git status" || toolIn["description"] != "Check git status" || toolIn["bypass_sandbox"] != true {
+		t.Fatalf("normalized tool_use input = %#v", toolIn)
+	}
+	if _, hasWait := toolIn["WaitMsBeforeAsync"]; hasWait {
+		t.Fatalf("WaitMsBeforeAsync leaked into tool_use input: %#v", toolIn)
+	}
+	turn1 := a.mustWait("run_command turn done", func(e env) bool {
+		return e.Seq > permEv.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+	})
+
+	// 2. schedule tool call preserves Prompt, DurationSeconds, TimerCondition,
+	//    readable description, and tool_result text so the row expands cleanly.
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "RUN_SCHEDULE"},
+	})
+	schedUse := a.mustWait("schedule tool_use", func(e env) bool {
+		if e.Seq <= turn1.Seq || e.Ev["type"] != "assistant" {
+			return false
+		}
+		msg, _ := e.Ev["message"].(map[string]any)
+		content, _ := msg["content"].([]any)
+		if len(content) == 0 {
+			return false
+		}
+		blk, _ := content[0].(map[string]any)
+		return blk["type"] == "tool_use" && blk["name"] == "Run schedule"
+	})
+	schedBlk := schedUse.Ev["message"].(map[string]any)["content"].([]any)[0].(map[string]any)
+	schedIn := schedBlk["input"].(map[string]any)
+	if schedIn["Prompt"] != "Check build status" || schedIn["DurationSeconds"] != float64(60) || schedIn["TimerCondition"] != "any" {
+		t.Fatalf("schedule input missing fields: %#v", schedIn)
+	}
+	if desc, _ := schedIn["description"].(string); !strings.Contains(desc, "60s") || !strings.Contains(desc, "Check build status") {
+		t.Fatalf("schedule description = %q; want summary containing 60s and prompt", desc)
+	}
+	if _, hasDupTitle := schedIn["title"]; hasDupTitle {
+		t.Fatalf("duplicated title key present in schedule input: %#v", schedIn)
+	}
+	schedRes := a.mustWait("schedule tool_result", func(e env) bool {
+		if e.Seq <= schedUse.Seq || e.Ev["type"] != "user" {
+			return false
+		}
+		msg, _ := e.Ev["message"].(map[string]any)
+		content, _ := msg["content"].([]any)
+		if len(content) == 0 {
+			return false
+		}
+		blk, _ := content[0].(map[string]any)
+		return blk["type"] == "tool_result" && blk["tool_use_id"] == "call_sched_1"
+	})
+	resBlk := schedRes.Ev["message"].(map[string]any)["content"].([]any)[0].(map[string]any)
+	if resBlk["content"] != "Scheduled timer for 60s" {
+		t.Fatalf("schedule tool_result content = %v; want 'Scheduled timer for 60s'", resBlk["content"])
+	}
+	a.mustWait("schedule turn done", func(e env) bool {
+		return e.Seq > schedRes.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
 	})
 }

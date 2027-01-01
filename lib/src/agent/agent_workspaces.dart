@@ -1289,13 +1289,11 @@ class AgentWorkspaces extends ChangeNotifier {
   }
 
   /// `default` is the absence of a flag; maps permission mode wire spellings
-  /// per backend (`acceptEdits` <-> `accept-edits`, drops `bypassPermissions`
-  /// on `agy`).
+  /// per backend (`acceptEdits` <-> `accept-edits`).
   static String? _wireMode(String? m, String backend) {
     if (m == null || m == 'default') return null;
     if (backend == AgentBackend.agy) {
       if (m == 'acceptEdits') return 'accept-edits';
-      if (m == 'bypassPermissions') return null;
       return m;
     }
     return m == 'accept-edits' ? 'acceptEdits' : m;
