@@ -184,7 +184,7 @@ jobs:
           # so v1.0.x stays GitHub's latest release). Built from the verified
           # zip read back off v$NAME.
           sha=$(awk '{ print $1 }' "check/$zip.sha256")
-          size=$(stat -c%s "check/$zip")
+          size=$(wc -c < "check/$zip" | tr -d '[:space:]')
           jq -n \
             --arg v "$NAME" \
             --argjson b "$GITHUB_RUN_NUMBER" \
@@ -205,13 +205,14 @@ jobs:
           mkdir -p check-feed
           gh release download v2-rc-latest --repo "$GITHUB_REPOSITORY" \
             --pattern rc-latest.json --dir check-feed
-          [ "$(jq -r .version check-feed/rc-latest.json)" = "$NAME" ] ||
-            { echo "::error::rc-latest.json version does not match $NAME"; exit 1; }
-          [ "$(jq -r .build check-feed/rc-latest.json)" = "$GITHUB_RUN_NUMBER" ] ||
-            { echo "::error::rc-latest.json build does not match $GITHUB_RUN_NUMBER"; exit 1; }
-          [ "$(jq -r .platforms.macos.path check-feed/rc-latest.json)" = "v$NAME/$zip" ] ||
-            { echo "::error::rc-latest.json path does not match v$NAME/$zip"; exit 1; }
-          [ "$(jq -r .platforms.macos.size check-feed/rc-latest.json)" = "$size" ] ||
-            { echo "::error::rc-latest.json size does not match $size"; exit 1; }
-          [ "$(jq -r .platforms.macos.sha256 check-feed/rc-latest.json)" = "$sha" ] ||
-            { echo "::error::rc-latest.json sha256 does not match $sha"; exit 1; }
+          cmp dist/mac/rc-latest.json check-feed/rc-latest.json ||
+            { echo "::error::rc-latest.json on v2-rc-latest does not match what was built"; exit 1; }
+          jq -e \
+            --arg v "$NAME" \
+            --argjson b "$GITHUB_RUN_NUMBER" \
+            --arg p "v$NAME/$zip" \
+            --arg s "$sha" \
+            --argjson z "$size" \
+            '.version == $v and .build == $b and .platforms.macos.path == $p and .platforms.macos.size == $z and .platforms.macos.sha256 == $s' \
+            check-feed/rc-latest.json > /dev/null ||
+            { echo "::error::rc-latest.json does not match the uploaded $zip"; exit 1; }
