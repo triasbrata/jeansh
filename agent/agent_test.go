@@ -1473,7 +1473,7 @@ func TestOnlyPlainSettingsAreForwarded(t *testing.T) {
 	}
 }
 
-func TestSettingsWhileAsleepAreRefused(t *testing.T) {
+func TestSettingsWhileAsleepWakeAndNonSettingsAreRefused(t *testing.T) {
 	r := newRig(t)
 	r.start("w", "t", "--permission-mode", "acceptEdits")
 	a := r.attach("A")
@@ -1484,17 +1484,29 @@ func TestSettingsWhileAsleepAreRefused(t *testing.T) {
 		return code == 0
 	})
 	a.mustWait("sleeping", isType("relay:sleeping"))
-	a.send(ctl("a-1", "set_permission_mode", map[string]any{"mode": "plan"}))
+
+	// Non-setting control requests (e.g. stop_task) are still refused while sleeping.
+	a.send(ctl("a-0", "stop_task", map[string]any{"task_id": "t1"}))
 	rej := a.mustWait("refusal", isType("relay:rejected"))
 	if !strings.Contains(fmt.Sprint(rej.Ev["reason"]), "sleeping") {
 		t.Errorf("reason %v", rej.Ev["reason"])
 	}
-	// Bypass needs no live process then: the next start takes it.
+
+	// Bypass restart while asleep keeps the mode for the next start.
 	a.send(map[string]any{"type": "jeansh_restart", "permission_mode": "bypassPermissions"})
 	a.mustWait("kept", settingsChanged("permission_mode", "bypassPermissions"))
 	if m, _ := readMetaFor(r, "w", "t"); m.PermMode != "bypassPermissions" {
 		t.Errorf("meta %q", m.PermMode)
 	}
+
+	// Under #1401, set_permission_mode while sleeping wakes and applies cleanly.
+	a.send(ctl("a-1", "set_permission_mode", map[string]any{"mode": "plan"}))
+	a.mustWait("plan", settingsChanged("permission_mode", "plan"))
+	a.mustWait("waking", isType("relay:waking"))
+	waitFor(t, "running with plan", 10*time.Second, func() bool {
+		m, _ := readMetaFor(r, "w", "t")
+		return m != nil && m.State == "running" && m.PermMode == "plan"
+	})
 }
 
 func TestBypassRestartsWithResumeAndTellsEveryDevice(t *testing.T) {

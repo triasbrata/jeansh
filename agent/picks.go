@@ -62,10 +62,11 @@ func (s *server) takeSettingLocked(kind, value string) map[string]any {
 }
 
 // keepPickLocked takes a pick for the next claude and tells every device.
-func (s *server) keepPickLocked(req settingReq) {
+// It reports whether the pick changed the stored value.
+func (s *server) keepPickLocked(req settingReq) bool {
 	had := s.settingLocked(req.kind)
 	if req.value == had {
-		return
+		return false
 	}
 	if s.meta.PickedFrom == nil {
 		s.meta.PickedFrom = map[string]string{}
@@ -82,6 +83,7 @@ func (s *server) keepPickLocked(req settingReq) {
 	writeMeta(s.dir, s.meta)
 	s.emitRelayLocked(ev)
 	s.showPickLocked(req.kind)
+	return true
 }
 
 // showPickLocked says what the next claude is to apply, as far as is known, so
@@ -185,6 +187,7 @@ func (s *server) pickAnsweredLocked(id, subtype, why string) []byte {
 		s.emitRelayLocked(ev)
 	}
 	writeMeta(s.dir, s.meta)
+	s.lastActive = s.timeNow()
 	read := s.readBackLocked(id)
 	if subtype == "success" && p.kind == "ultracode" && p.value == "true" {
 		s.ultraPick = id // success says nothing about whether it is in effect
