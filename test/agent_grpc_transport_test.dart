@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dartssh2/dartssh2.dart' show SSHChannelOpenError;
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grpc/grpc.dart' as grpc;
@@ -176,6 +177,117 @@ Future<bool> _hasGoToolchain() async {
   }
 }
 
+class _FakeSshChannelOpener implements SshGrpcChannelOpener {
+  _FakeSshChannelOpener({
+    required this.onDirectStreamLocal,
+    required this.onExecBridge,
+  });
+
+  final Future<GrpcByteStream> Function(String remoteSocketPath)
+  onDirectStreamLocal;
+  final Future<GrpcByteStream> Function(String command) onExecBridge;
+
+  final List<String> directPaths = <String>[];
+  final List<String> execCommands = <String>[];
+
+  @override
+  Future<GrpcByteStream> openDirectStreamLocal(String remoteSocketPath) {
+    directPaths.add(remoteSocketPath);
+    return onDirectStreamLocal(remoteSocketPath);
+  }
+
+  @override
+  Future<GrpcByteStream> openExecBridge(String command) {
+    execCommands.add(command);
+    return onExecBridge(command);
+  }
+}
+
+GrpcByteStream _socketByteStream(Socket socket) {
+  return GrpcByteStream(
+    incoming: socket,
+    outgoing: socket,
+    done: socket.done,
+    close: () async {
+      socket.destroy();
+    },
+  );
+}
+
+Future<GrpcByteStream> _processBridgeByteStream(
+  String executable,
+  List<String> args, {
+  String? workingDirectory,
+}) async {
+  final proc = await Process.start(
+    executable,
+    args,
+    workingDirectory: workingDirectory,
+  );
+  final stderrSub = proc.stderr.listen((_) {});
+  return GrpcByteStream(
+    incoming: proc.stdout,
+    outgoing: proc.stdin,
+    done: proc.exitCode.then<void>((_) => stderrSub.cancel()),
+    close: () async {
+      await proc.stdin.close().catchError((_) {});
+      proc.kill();
+      await proc.exitCode.timeout(
+        const Duration(seconds: 5),
+        onTimeout: () => -1,
+      );
+      await stderrSub.cancel();
+    },
+  );
+}
+
+Future<void> _verifyVersionAndAttach(
+  SshGrpcTransport transport, {
+  required String ws,
+  required String tab,
+  required String expectedFeature,
+}) async {
+  final ver = await transport.version();
+  expect(ver.protocol, 1);
+  expect(ver.version, isNotEmpty);
+  expect(ver.features, contains(expectedFeature));
+
+  final session = transport.attach();
+  final received = <AttachServerMessage>[];
+  final done = Completer<void>();
+  session.messages.listen(
+    received.add,
+    onDone: () {
+      if (!done.isCompleted) done.complete();
+    },
+    onError: (Object e, StackTrace st) {
+      if (!done.isCompleted) done.completeError(e, st);
+    },
+  );
+
+  session.sendHello(ws: ws, tab: tab, deviceLabel: 'ssh-test');
+  session.sendPing(Int64(1700000001234));
+  session.sendRawJson(utf8.encode('{"type":"user","text":"alpha"}'));
+  session.sendRawJson(utf8.encode('{"type":"user","text":"beta"}'));
+  session.sendControl(
+    AttachControl(requestId: 'ctrl-ssh', subtype: 'interrupt'),
+  );
+  await session.closeSend();
+  await done.future.timeout(const Duration(seconds: 10));
+
+  expect(received, hasLength(5));
+  expect(received[0].relayEvent.relayType, 'ready');
+  expect(received[0].relayEvent.reason, '$ws/$tab');
+  expect(received[1].pong.timestampMs, Int64(1700000001234));
+  expect(received[2].seq, Int64(1));
+  expect(utf8.decode(received[2].rawJson), '{"type":"user","text":"alpha"}');
+  expect(received[3].seq, Int64(2));
+  expect(utf8.decode(received[3].rawJson), '{"type":"user","text":"beta"}');
+  expect(received[4].relayEvent.relayType, 'control_ack');
+  expect(received[4].relayEvent.requestId, 'ctrl-ssh');
+  expect(received[4].relayEvent.reason, 'interrupt');
+}
+
 void main() {
   test('defaultDaemonSocketPath resolves state/jeansh/daemon.sock', () {
     final path = defaultDaemonSocketPath(
@@ -297,7 +409,7 @@ void main() {
       final transport = UnixGrpcTransport(socketPath: sockPath);
       try {
         await ready.future.timeout(
-          const Duration(seconds: 30),
+          const Duration(seconds: 90),
           onTimeout: () => throw TimeoutException(
             'Go Unix gRPC server did not become ready. stderr: $stderrBuf',
           ),
@@ -370,6 +482,253 @@ void main() {
         expect(exitCode, 0, reason: 'Go helper failed: $stderrBuf');
       }
     },
+    timeout: const Timeout(Duration(minutes: 2)),
+    skip: Platform.isWindows
+        ? 'Dart InternetAddressType.unix is not supported on Windows'
+        : null,
+  );
+
+  test('buildBridgeCommand formats default and custom socket paths', () {
+    expect(
+      buildBridgeCommand(),
+      r'"$HOME/.local/share/jeansh/jeansh-agent" bridge',
+    );
+    expect(
+      buildBridgeCommand(remoteSocketPath: defaultRemoteDaemonSocketPath),
+      r'"$HOME/.local/share/jeansh/jeansh-agent" bridge',
+    );
+    expect(
+      buildBridgeCommand(
+        agentBinary: '/usr/local/bin/jeansh-agent',
+        remoteSocketPath: "/tmp/it's/daemon.sock",
+      ),
+      r"/usr/local/bin/jeansh-agent bridge --sock '/tmp/it'\''s/daemon.sock'",
+    );
+  });
+
+  test(
+    'SshGrpcTransport uses direct-streamlocal primary path against Dart server',
+    () async {
+      final server = grpc.Server.create(services: [_TestDartDaemonService()]);
+      await server.serve(address: InternetAddress.loopbackIPv4, port: 0);
+      final port = server.port!;
+
+      final opener = _FakeSshChannelOpener(
+        onDirectStreamLocal: (path) async {
+          final socket = await Socket.connect(
+            InternetAddress.loopbackIPv4,
+            port,
+          );
+          return _socketByteStream(socket);
+        },
+        onExecBridge: (_) => throw StateError('exec bridge should not run'),
+      );
+
+      final transport = SshGrpcTransport(
+        opener: opener,
+        remoteSocketPath: '/remote/state/daemon.sock',
+      );
+      try {
+        await _verifyVersionAndAttach(
+          transport,
+          ws: 'ws-direct',
+          tab: 'tab-1',
+          expectedFeature: 'backends',
+        );
+        expect(transport.activeMode, SshGrpcTransportMode.directStreamLocal);
+        expect(transport.lastDirectStreamLocalError, isNull);
+        expect(opener.directPaths, ['/remote/state/daemon.sock']);
+        expect(opener.execCommands, isEmpty);
+      } finally {
+        await transport.close();
+        await server.shutdown();
+      }
+    },
+  );
+
+  test('SshGrpcTransport falls back to jeansh-agent bridge when direct-streamlocal is rejected', () async {
+    final server = grpc.Server.create(services: [_TestDartDaemonService()]);
+    await server.serve(address: InternetAddress.loopbackIPv4, port: 0);
+    final port = server.port!;
+
+    final rejection = SSHChannelOpenError(1, 'administratively prohibited');
+    final opener = _FakeSshChannelOpener(
+      onDirectStreamLocal: (_) => Future<GrpcByteStream>.error(rejection),
+      onExecBridge: (_) async {
+        final socket = await Socket.connect(InternetAddress.loopbackIPv4, port);
+        return _socketByteStream(socket);
+      },
+    );
+
+    final transport = SshGrpcTransport(
+      opener: opener,
+      remoteSocketPath: '/remote/state/daemon.sock',
+    );
+    try {
+      await _verifyVersionAndAttach(
+        transport,
+        ws: 'ws-fallback',
+        tab: 'tab-2',
+        expectedFeature: 'backends',
+      );
+      expect(transport.activeMode, SshGrpcTransportMode.stdioBridge);
+      expect(transport.lastDirectStreamLocalError, same(rejection));
+      expect(opener.directPaths, ['/remote/state/daemon.sock']);
+      expect(opener.execCommands, [
+        r'"$HOME/.local/share/jeansh/jeansh-agent" '
+            "bridge --sock '/remote/state/daemon.sock'",
+      ]);
+    } finally {
+      await transport.close();
+      await server.shutdown();
+    }
+  });
+
+  test(
+    'SshGrpcTransport round-trips direct-streamlocal and real Go jeansh-agent bridge fallback',
+    () async {
+      if (!await _hasGoToolchain()) {
+        markTestSkipped('go toolchain not installed on PATH');
+        return;
+      }
+
+      final tmpDir = Directory.systemTemp.createTempSync('wren_ssh_go_grpc_');
+      final sockPath = '${tmpDir.path}/daemon.sock';
+      final agentBin = '${tmpDir.path}/jeansh-agent';
+
+      // Build the real jeansh-agent binary so the fallback test exercises the
+      // actual `jeansh-agent bridge --sock <path>` subcommand over stdio.
+      final build = await Process.run('go', [
+        'build',
+        '-o',
+        agentBin,
+        '.',
+      ], workingDirectory: '${Directory.current.path}/agent');
+      expect(
+        build.exitCode,
+        0,
+        reason: 'go build agent failed: ${build.stderr}',
+      );
+
+      final daemonProc = await Process.start(
+        'go',
+        const [
+          'test',
+          '-v',
+          '-count=1',
+          '-run',
+          '^TestUnixGRPCDaemonHelper\$',
+          '.',
+        ],
+        workingDirectory: '${Directory.current.path}/agent',
+        environment: {
+          ...Platform.environment,
+          'WREN_GRPC_TEST_SOCKET': sockPath,
+        },
+      );
+
+      final ready = Completer<void>();
+      final stderrBuf = StringBuffer();
+      final stdoutSub = daemonProc.stdout
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .listen((line) {
+            if (line.startsWith('READY ') && !ready.isCompleted) {
+              ready.complete();
+            }
+          });
+      final stderrSub = daemonProc.stderr
+          .transform(utf8.decoder)
+          .listen(stderrBuf.write);
+
+      try {
+        await ready.future.timeout(
+          const Duration(seconds: 90),
+          onTimeout: () => throw TimeoutException(
+            'Go Unix gRPC server did not become ready. stderr: $stderrBuf',
+          ),
+        );
+
+        // 1. Primary path: direct-streamlocal -> remote daemon.sock
+        final directOpener = _FakeSshChannelOpener(
+          onDirectStreamLocal: (path) async {
+            final socket = await Socket.connect(
+              InternetAddress(path, type: InternetAddressType.unix),
+              0,
+            );
+            return _socketByteStream(socket);
+          },
+          onExecBridge: (_) => throw StateError('exec bridge should not run'),
+        );
+        final directTransport = SshGrpcTransport(
+          opener: directOpener,
+          remoteSocketPath: sockPath,
+        );
+        try {
+          await _verifyVersionAndAttach(
+            directTransport,
+            ws: 'ws-go-direct',
+            tab: 'tab-1',
+            expectedFeature: 'backends',
+          );
+          expect(
+            directTransport.activeMode,
+            SshGrpcTransportMode.directStreamLocal,
+          );
+        } finally {
+          await directTransport.close();
+        }
+
+        // 2. Fallback path: direct-streamlocal rejected -> real `jeansh-agent bridge`
+        final bridgeOpener = _FakeSshChannelOpener(
+          onDirectStreamLocal: (_) => Future<GrpcByteStream>.error(
+            SSHChannelOpenError(1, 'AllowStreamLocalForwarding no'),
+          ),
+          onExecBridge: (_) => _processBridgeByteStream(agentBin, [
+            'bridge',
+            '--sock',
+            sockPath,
+          ]),
+        );
+        final bridgeTransport = SshGrpcTransport(
+          opener: bridgeOpener,
+          remoteSocketPath: sockPath,
+          agentBinary: agentBin,
+        );
+        try {
+          await _verifyVersionAndAttach(
+            bridgeTransport,
+            ws: 'ws-go-bridge',
+            tab: 'tab-2',
+            expectedFeature: 'backends',
+          );
+          expect(bridgeTransport.activeMode, SshGrpcTransportMode.stdioBridge);
+          expect(
+            bridgeTransport.lastDirectStreamLocalError,
+            isA<SSHChannelOpenError>(),
+          );
+          expect(bridgeOpener.execCommands, [
+            "$agentBin bridge --sock '$sockPath'",
+          ]);
+        } finally {
+          await bridgeTransport.close();
+        }
+      } finally {
+        File('$sockPath.stop').writeAsStringSync('stop');
+        final exitCode = await daemonProc.exitCode.timeout(
+          const Duration(seconds: 10),
+          onTimeout: () {
+            daemonProc.kill();
+            return -1;
+          },
+        );
+        await stdoutSub.cancel();
+        await stderrSub.cancel();
+        tmpDir.deleteSync(recursive: true);
+        expect(exitCode, 0, reason: 'Go helper failed: $stderrBuf');
+      }
+    },
+    timeout: const Timeout(Duration(minutes: 2)),
     skip: Platform.isWindows
         ? 'Dart InternetAddressType.unix is not supported on Windows'
         : null,

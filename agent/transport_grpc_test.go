@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -10,10 +11,13 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	agentpb "github.com/triasbrata/sshbox/agent/proto/gen"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 )
 
 func shortTempSocketPath(t *testing.T, name string) string {
@@ -317,5 +321,165 @@ func TestUnixGRPCDaemonHelper(t *testing.T) {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func TestBridgeStdioVersionAndAttachRoundTrip(t *testing.T) {
+	sockPath := shortTempSocketPath(t, "bridge.sock")
+
+	srv, err := NewUnixGRPCServer(sockPath, nil)
+	if err != nil {
+		t.Fatalf("NewUnixGRPCServer: %v", err)
+	}
+	defer srv.GracefulStop()
+
+	clientSide, bridgeSide := net.Pipe()
+	bridgeCtx, cancelBridge := context.WithCancel(context.Background())
+	defer cancelBridge()
+
+	bridgeDone := make(chan error, 1)
+	go func() {
+		defer bridgeSide.Close()
+		bridgeDone <- BridgeStdio(bridgeCtx, sockPath, bridgeSide, bridgeSide)
+	}()
+
+	var dialOnce sync.Once
+	conn, err := grpc.NewClient(
+		"passthrough:///stdio-bridge",
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) {
+			var c net.Conn
+			dialOnce.Do(func() { c = clientSide })
+			if c == nil {
+				return nil, errors.New("bridge pipe already consumed")
+			}
+			return c, nil
+		}),
+	)
+	if err != nil {
+		t.Fatalf("grpc.NewClient: %v", err)
+	}
+
+	client := agentpb.NewAgentDaemonClient(conn)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// 1. Unary Version RPC over BridgeStdio
+	ver, err := client.Version(ctx, &agentpb.VersionRequest{})
+	if err != nil {
+		t.Fatalf("Version over bridge: %v", err)
+	}
+	if ver.Protocol != Protocol {
+		t.Fatalf("Protocol = %d, want %d", ver.Protocol, Protocol)
+	}
+
+	// 2. Bidirectional Attach stream over BridgeStdio
+	stream, err := client.Attach(ctx)
+	if err != nil {
+		t.Fatalf("Attach over bridge: %v", err)
+	}
+	if err := stream.Send(&agentpb.AttachClientMessage{
+		Payload: &agentpb.AttachClientMessage_Hello{
+			Hello: &agentpb.AttachHello{Ws: "ws-b", Tab: "tab-2", Protocol: Protocol},
+		},
+	}); err != nil {
+		t.Fatalf("Send Hello: %v", err)
+	}
+	helloResp, err := stream.Recv()
+	if err != nil {
+		t.Fatalf("Recv Hello: %v", err)
+	}
+	if re := helloResp.GetRelayEvent(); re == nil || re.RelayType != "ready" || re.Reason != "ws-b/tab-2" {
+		t.Fatalf("unexpected hello response: %v", helloResp)
+	}
+
+	if err := stream.Send(&agentpb.AttachClientMessage{
+		Payload: &agentpb.AttachClientMessage_RawJson{RawJson: []byte(`{"type":"user","text":"via-bridge"}`)},
+	}); err != nil {
+		t.Fatalf("Send RawJson: %v", err)
+	}
+	rawResp, err := stream.Recv()
+	if err != nil {
+		t.Fatalf("Recv RawJson: %v", err)
+	}
+	if rawResp.Seq != 1 || string(rawResp.GetRawJson()) != `{"type":"user","text":"via-bridge"}` {
+		t.Fatalf("unexpected raw response: seq=%d payload=%q", rawResp.Seq, string(rawResp.GetRawJson()))
+	}
+
+	if err := stream.CloseSend(); err != nil {
+		t.Fatalf("CloseSend: %v", err)
+	}
+	if _, err := stream.Recv(); !errors.Is(err, io.EOF) {
+		t.Fatalf("expected io.EOF after CloseSend, got %v", err)
+	}
+
+	// Closing the gRPC client connection closes clientSide, sending EOF into BridgeStdio.
+	if err := conn.Close(); err != nil {
+		t.Fatalf("conn.Close: %v", err)
+	}
+	select {
+	case err := <-bridgeDone:
+		if err != nil {
+			t.Fatalf("BridgeStdio returned error: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		cancelBridge()
+		t.Fatal("BridgeStdio did not exit cleanly after EOF")
+	}
+}
+
+func TestBridgeStdioHalfClosePreservesTrailingResponse(t *testing.T) {
+	sockPath := shortTempSocketPath(t, "halfclose.sock")
+	if err := os.MkdirAll(filepath.Dir(sockPath), 0o700); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	defer ln.Close()
+
+	srvErrCh := make(chan error, 1)
+	go func() {
+		conn, acceptErr := ln.Accept()
+		if acceptErr != nil {
+			srvErrCh <- acceptErr
+			return
+		}
+		defer conn.Close()
+		got, readErr := io.ReadAll(conn)
+		if readErr != nil {
+			srvErrCh <- readErr
+			return
+		}
+		if string(got) != "ping-payload" {
+			srvErrCh <- fmt.Errorf("server read %q, want %q", string(got), "ping-payload")
+			return
+		}
+		_, writeErr := io.WriteString(conn, "trailing-after-eof")
+		srvErrCh <- writeErr
+	}()
+
+	var out bytes.Buffer
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := BridgeStdio(ctx, sockPath, strings.NewReader("ping-payload"), &out); err != nil {
+		t.Fatalf("BridgeStdio: %v", err)
+	}
+	if err := <-srvErrCh; err != nil {
+		t.Fatalf("server error: %v", err)
+	}
+	if out.String() != "trailing-after-eof" {
+		t.Fatalf("BridgeStdio output = %q, want %q", out.String(), "trailing-after-eof")
+	}
+}
+
+func TestBridgeStdioMissingSocketReturnsError(t *testing.T) {
+	sockPath := shortTempSocketPath(t, "does-not-exist.sock")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	err := BridgeStdio(ctx, sockPath, strings.NewReader(""), io.Discard)
+	if err == nil {
+		t.Fatal("expected error when dialing missing socket, got nil")
 	}
 }
