@@ -1893,14 +1893,38 @@ func (s *server) settingInput(c *client, rid, sub, mode, model string, settings 
 	// The claude coming up takes a mode picked now (see wake).
 	if s.state == "waking" && !s.handed && req.kind == "permission_mode" {
 		s.keepModeLocked(req.value, req.by)
+		s.keptClock = time.Time{}
 		s.mu.Unlock()
 		return
 	}
-	// No claude to tell: a model, effort or Ultracode picked now is kept for
-	// the next one (picks.go).
+	// A setting changed while sleeping wakes the agent, applies the change once
+	// ready (handOver), and lets the normal idle timer put it back to sleep (#1401).
+	if req.kind != "" && !s.asOld && s.state == "sleeping" {
+		shouldWake := true
+		if req.kind == "permission_mode" {
+			s.keepModeLocked(req.value, req.by)
+		} else {
+			shouldWake = s.keepPickLocked(req) || len(s.meta.PickedFrom) > 0
+		}
+		if shouldWake {
+			s.keptClock = time.Time{}
+			if s.childAlive { // still going down: come back once it exits
+				s.wakeAfter = true
+			} else {
+				s.setStateLocked("waking")
+				s.emitRelayLocked(map[string]any{"relay": "waking"})
+				go s.wake()
+			}
+		}
+		s.mu.Unlock()
+		return
+	}
+	// No claude to tell while waking: a model, effort or Ultracode picked now
+	// is coalesced and applied once ready (picks.go).
 	if req.kind != "" && req.kind != "permission_mode" && !s.asOld &&
-		(s.state == "sleeping" || s.state == "waking" && !s.handed) {
+		s.state == "waking" && !s.handed {
 		s.keepPickLocked(req)
+		s.keptClock = time.Time{}
 		s.mu.Unlock()
 		return
 	}
@@ -2397,7 +2421,12 @@ func (s *server) handOver() {
 		if len(s.queue) == 0 {
 			s.handed = false
 			s.reloadWake = false // it reloads once it is idle again
-			s.restoreClockLocked()
+			if s.keptClock.IsZero() {
+				s.lastActive = s.timeNow()
+				s.idleFrom = time.Time{}
+			} else {
+				s.restoreClockLocked()
+			}
 			s.setStateLocked("running")
 			s.mu.Unlock()
 			return
