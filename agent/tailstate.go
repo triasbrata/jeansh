@@ -28,6 +28,8 @@ type tailState struct {
 	started, init, status, rate, context json.RawMessage
 	restart                              json.RawMessage // one still waiting
 	settings                             map[string]string
+	backend                              string
+	capabilities                         json.RawMessage
 
 	cost          *float64
 	input, output int64
@@ -214,16 +216,18 @@ func (t *tailState) read(line []byte) {
 
 func (t *tailState) relay(kind, at string, ev json.RawMessage) {
 	var e struct {
-		RequestID string          `json:"request_id"`
-		Reason    string          `json:"reason"`
-		Message   json.RawMessage `json:"message"`
-		By        string          `json:"by"`
-		Mode      *string         `json:"permission_mode"`
-		Model     *string         `json:"model"`
-		Effort    *string         `json:"effort"`
-		Version   string          `json:"version"`
-		ID        string          `json:"id"`
-		Phase     string          `json:"phase"`
+		RequestID    string          `json:"request_id"`
+		Reason       string          `json:"reason"`
+		Message      json.RawMessage `json:"message"`
+		By           string          `json:"by"`
+		Mode         *string         `json:"permission_mode"`
+		Model        *string         `json:"model"`
+		Effort       *string         `json:"effort"`
+		Version      string          `json:"version"`
+		ID           string          `json:"id"`
+		Phase        string          `json:"phase"`
+		To           string          `json:"to"`
+		Capabilities json.RawMessage `json:"capabilities"`
 	}
 	json.Unmarshal(ev, &e)
 	switch kind {
@@ -306,6 +310,32 @@ func (t *tailState) relay(kind, at string, ev json.RawMessage) {
 		if e.Model != nil && *e.Model == "default" {
 			t.model = ""
 		}
+	case "backend_switched":
+		t.init, t.status, t.rate, t.context = nil, nil, nil, nil
+		t.settings = map[string]string{}
+		t.model = ""
+		t.working = false
+		t.notSignedIn = false
+		t.restart = nil
+		t.withdrawn()
+		t.endTasks()
+		if e.To != "" {
+			t.backend = e.To
+		}
+		if len(e.Capabilities) > 0 {
+			t.capabilities = e.Capabilities
+		}
+		if e.Mode != nil && *e.Mode != "" {
+			t.settings["permission_mode"] = *e.Mode
+		}
+		if e.Model != nil && *e.Model != "" {
+			t.settings["model"] = *e.Model
+			t.model = *e.Model
+		}
+		if e.Effort != nil && *e.Effort != "" {
+			t.settings["effort"] = *e.Effort
+		}
+		t.row(at, false, ev)
 	}
 }
 
@@ -559,6 +589,12 @@ func (t *tailState) banner() map[string]any {
 	}
 	if t.model != "" {
 		out["model"] = t.model
+	}
+	if t.backend != "" {
+		out["backend"] = t.backend
+	}
+	if len(t.capabilities) > 0 {
+		out["capabilities"] = t.capabilities
 	}
 	for k, v := range map[string]json.RawMessage{"started": t.started, "init": t.init, "status": t.status,
 		"rate": t.rate, "context": t.context, "restart": t.restart} {

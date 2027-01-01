@@ -143,3 +143,36 @@ func newBackend(backendID string, s *server, kept *meta, extra []string, onEvent
 		return nil, fmt.Errorf("unknown backend %q", id)
 	}
 }
+
+// backendAvailability describes one supported agent backend on this host for
+// `jeansh-agent backends`.
+type backendAvailability struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Available bool   `json:"available"`
+	Path      string `json:"path,omitempty"`
+}
+
+func probeBackends() []backendAvailability {
+	out := make([]backendAvailability, 0, 2)
+
+	claudeEntry := backendAvailability{ID: BackendClaude, Name: "Claude"}
+	if p, _, err := findClaudeSource(); err == nil && p != "" {
+		claudeEntry.Available = true
+		claudeEntry.Path = p
+	}
+	out = append(out, claudeEntry)
+
+	agyEntry := backendAvailability{ID: BackendAgy, Name: "Antigravity"}
+	if p, _, err := findAgySource(); err == nil && p != "" {
+		agyEntry.Available = true
+		agyEntry.Path = p
+	}
+	out = append(out, agyEntry)
+
+	return out
+}
+
+func cmdBackends(args []string) int {
+	return printJSON(probeBackends())
+}

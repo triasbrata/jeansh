@@ -410,6 +410,54 @@ func (m *meta) sessionForBackend(backend string) string {
 	return ""
 }
 
+// ownsSession reports whether session is owned by this tab on any backend
+// (top-level SessionID, BackendSessions, or BackendState).
+func (m *meta) ownsSession(session string) bool {
+	if m == nil || session == "" {
+		return false
+	}
+	if m.SessionID == session {
+		return true
+	}
+	for _, sid := range m.BackendSessions {
+		if sid == session {
+			return true
+		}
+	}
+	for _, st := range m.BackendState {
+		if st != nil && st.SessionID == session {
+			return true
+		}
+	}
+	return false
+}
+
+// allSessionIDs returns all non-empty session IDs owned by this tab across
+// top-level SessionID, BackendSessions, and BackendState (deduplicated).
+func (m *meta) allSessionIDs() []string {
+	if m == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	add := func(sid string) {
+		if sid != "" && !seen[sid] {
+			seen[sid] = true
+			out = append(out, sid)
+		}
+	}
+	add(m.SessionID)
+	for _, sid := range m.BackendSessions {
+		add(sid)
+	}
+	for _, st := range m.BackendState {
+		if st != nil {
+			add(st.SessionID)
+		}
+	}
+	return out
+}
+
 // sftpDrivePath: Windows OpenSSH's SFTP names a drive as /C:/Users/me, which
 // is how a file picker over SFTP hands a folder back.
 func sftpDrivePath(p string) bool {
