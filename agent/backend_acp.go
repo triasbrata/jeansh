@@ -24,6 +24,7 @@ const (
 	acpInitTimeout  = 30 * time.Second
 	acpCallTimeout  = 15 * time.Second
 	acpCloseTimeout = 500 * time.Millisecond
+	acpBgIdleDelay  = 50 * time.Millisecond
 )
 
 // acpConfigOption mirrors an ACP SessionConfigOption (model, thought_level, mode).
@@ -67,6 +68,9 @@ type acpToolState struct {
 	input         map[string]any
 	emittedStart  bool
 	emittedResult bool
+	isSchedule    bool
+	bgSchedule    bool
+	isManageKill  bool
 	parts         []string
 	rawOutput     json.RawMessage
 }
@@ -109,30 +113,34 @@ type ACPBackend struct {
 	msgSeq         atomic.Int64
 	permSeq        atomic.Int64
 
-	mu             sync.Mutex
-	cmd            *exec.Cmd
-	client         *acpClient
-	childDone      chan struct{}
-	closing        bool
-	sessionID      string
-	agentVersion   string
-	curModel       string
-	curEffort      string
-	defaultEffort  string
-	curMode        string
-	launchedBypass bool
-	modes          []string
-	models         []claudeModel
-	modelEfforts   map[string][]string
-	slashCommands  []acpSlashCommand
-	textBuf        strings.Builder
-	turnText       strings.Builder
-	turnErr        *acpError
-	tools          map[string]*acpToolState
-	turnUsage      acpTurnUsage
-	pendingPerms   map[string]acpPendingPerm
-	projectRoot    string
-	projectRootFor string
+	mu               sync.Mutex
+	cmd              *exec.Cmd
+	client           *acpClient
+	childDone        chan struct{}
+	closing          bool
+	sessionID        string
+	agentVersion     string
+	curModel         string
+	curEffort        string
+	defaultEffort    string
+	curMode          string
+	launchedBypass   bool
+	modes            []string
+	models           []claudeModel
+	modelEfforts     map[string][]string
+	slashCommands    []acpSlashCommand
+	textBuf          strings.Builder
+	turnText         strings.Builder
+	turnErr          *acpError
+	tools            map[string]*acpToolState
+	turnUsage        acpTurnUsage
+	pendingPerms     map[string]acpPendingPerm
+	projectRoot      string
+	projectRootFor   string
+	promptActive     bool
+	bgIdle           bool
+	bgIdleTimer      *time.Timer
+	lastManageKillAt time.Time
 
 	promptCh     chan acpPromptItem
 	promptClosed bool
@@ -282,6 +290,10 @@ func (b *ACPBackend) Start(resume bool) error {
 	b.projectRoot = ""
 	b.projectRootFor = ""
 	b.slashCommands = nil
+	b.promptActive = false
+	b.bgIdle = false
+	b.cancelBgIdleTimerLocked()
+	b.lastManageKillAt = time.Time{}
 	b.mu.Unlock()
 
 	client := newACPClient(stdin, stdout, b.onNotification, b.onRequest)
@@ -796,7 +808,17 @@ func (b *ACPBackend) executePrompt(client *acpClient, blocks []map[string]any) {
 	b.turnErr = nil
 	b.tools = map[string]*acpToolState{}
 	b.turnUsage = acpTurnUsage{}
+	b.promptActive = true
+	b.bgIdle = false
+	b.cancelBgIdleTimerLocked()
 	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		b.promptActive = false
+		b.bgIdle = false
+		b.cancelBgIdleTimerLocked()
+		b.mu.Unlock()
+	}()
 
 	var cwd string
 	if b.s != nil && b.s.meta != nil {
@@ -838,6 +860,22 @@ func (b *ACPBackend) executePrompt(client *acpClient, blocks []map[string]any) {
 	}, &res)
 
 	// Flush any buffered assistant text before emitting the turn result.
+	b.mu.Lock()
+	b.cancelBgIdleTimerLocked()
+	var leftoverSchedules []string
+	for _, st := range b.tools {
+		if st.bgSchedule && !isACPDaemonSchedule(st.input) {
+			st.bgSchedule = false
+			leftoverSchedules = append(leftoverSchedules, st.id)
+		}
+	}
+	b.mu.Unlock()
+	if len(leftoverSchedules) > 0 && b.s != nil {
+		cancelled := err != nil || res.Error != nil || res.StopReason == "cancelled"
+		for _, id := range leftoverSchedules {
+			b.s.completeACPSchedule(id, cancelled)
+		}
+	}
 	b.flushText()
 
 	// Merge usage from the prompt response with any usage_update notifications.
@@ -1374,6 +1412,7 @@ func (b *ACPBackend) Close() error {
 		return nil
 	}
 	b.closing = true
+	b.cancelBgIdleTimerLocked()
 	client := b.client
 	sid := b.sessionID
 	promptCh := b.promptCh
@@ -1509,7 +1548,9 @@ func (b *ACPBackend) onNotification(method string, params json.RawMessage) {
 			} `json:"content"`
 		}
 		if json.Unmarshal(env.Update, &u) == nil && u.Content.Type == "text" && u.Content.Text != "" {
+			b.promoteOpenSchedulesToBackground()
 			b.mu.Lock()
+			b.cancelBgIdleTimerLocked()
 			b.textBuf.WriteString(u.Content.Text)
 			b.turnText.WriteString(u.Content.Text)
 			b.mu.Unlock()
@@ -1586,6 +1627,9 @@ func (b *ACPBackend) onRequest(id json.RawMessage, method string, params json.Ra
 		return
 	}
 
+	b.mu.Lock()
+	b.cancelBgIdleTimerLocked()
+	b.mu.Unlock()
 	b.flushText()
 
 	toolName, input := mapACPToolCall(req.ToolCall.Kind, req.ToolCall.Title, req.ToolCall.RawInput, firstLocationPath(req.ToolCall.Locations))
@@ -1667,12 +1711,18 @@ func (b *ACPBackend) handleToolCall(raw json.RawMessage) {
 		return
 	}
 
+	b.promoteOpenSchedulesToBackground()
+	b.mu.Lock()
+	b.cancelBgIdleTimerLocked()
+	b.mu.Unlock()
 	b.flushText()
 
 	toolName, input := mapACPToolCall(tc.Kind, tc.Title, tc.RawInput, firstLocationPath(tc.Locations))
 	parts := formatACPToolContent(tc.Content)
 	hasRawInput := hasNonEmptyJSONObject(tc.RawInput)
 	isFinal := tc.Status == "completed" || tc.Status == "failed"
+	isSched := isACPScheduleCall(toolName, tc.Title, input)
+	isKill := isACPManageTaskKill(toolName, tc.Title, input)
 
 	var emitStart bool
 	var emitResult bool
@@ -1685,16 +1735,20 @@ func (b *ACPBackend) handleToolCall(raw json.RawMessage) {
 	st := b.tools[tc.ToolCallID]
 	if st == nil {
 		st = &acpToolState{
-			id:    tc.ToolCallID,
-			name:  toolName,
-			title: tc.Title,
-			kind:  tc.Kind,
-			input: input,
+			id:           tc.ToolCallID,
+			name:         toolName,
+			title:        tc.Title,
+			kind:         tc.Kind,
+			input:        input,
+			isSchedule:   isSched,
+			isManageKill: isKill,
 		}
 		b.tools[tc.ToolCallID] = st
 	} else if hasRawInput {
 		st.name = toolName
 		st.input = input
+		st.isSchedule = isSched
+		st.isManageKill = isKill
 	}
 	if !st.emittedStart && (hasRawInput || isFinal) {
 		st.emittedStart = true
@@ -1711,6 +1765,9 @@ func (b *ACPBackend) handleToolCall(raw json.RawMessage) {
 		emitResult = true
 		isErr = tc.Status == "failed"
 		resultText = finalizeToolResult(st)
+		if st.isManageKill && !isErr {
+			b.lastManageKillAt = b.timeNow()
+		}
 	}
 	b.mu.Unlock()
 
@@ -1748,20 +1805,25 @@ func (b *ACPBackend) handleToolCallUpdate(raw json.RawMessage) {
 	var emitResult bool
 	var resultText string
 	var isErr bool
+	var completeSched bool
+	var completeSchedCancelled bool
 	var sid, model string
 
 	b.mu.Lock()
+	b.cancelBgIdleTimerLocked()
 	sid, model = b.sessionID, b.curModel
 	st := b.tools[upd.ToolCallID]
 	locPath := firstLocationPath(upd.Locations)
 	if st == nil {
 		name, input := mapACPToolCall(upd.Kind, upd.Title, upd.RawInput, locPath)
 		st = &acpToolState{
-			id:    upd.ToolCallID,
-			name:  name,
-			title: upd.Title,
-			kind:  upd.Kind,
-			input: input,
+			id:           upd.ToolCallID,
+			name:         name,
+			title:        upd.Title,
+			kind:         upd.Kind,
+			input:        input,
+			isSchedule:   isACPScheduleCall(name, upd.Title, input),
+			isManageKill: isACPManageTaskKill(name, upd.Title, input),
 		}
 		b.tools[upd.ToolCallID] = st
 	} else if hasNonEmptyJSONObject(upd.RawInput) {
@@ -1776,6 +1838,8 @@ func (b *ACPBackend) handleToolCallUpdate(raw json.RawMessage) {
 		name, input := mapACPToolCall(kind, title, upd.RawInput, locPath)
 		st.name = name
 		st.input = input
+		st.isSchedule = isACPScheduleCall(name, title, input)
+		st.isManageKill = isACPManageTaskKill(name, title, input)
 	}
 	if !st.emittedStart {
 		st.emittedStart = true
@@ -1789,11 +1853,22 @@ func (b *ACPBackend) handleToolCallUpdate(raw json.RawMessage) {
 	if len(upd.RawOutput) > 0 && string(upd.RawOutput) != "null" {
 		st.rawOutput = append(json.RawMessage(nil), upd.RawOutput...)
 	}
-	if (upd.Status == "completed" || upd.Status == "failed") && !st.emittedResult {
-		st.emittedResult = true
-		emitResult = true
+	if upd.Status == "completed" || upd.Status == "failed" {
 		isErr = upd.Status == "failed"
-		resultText = finalizeToolResult(st)
+		if !st.emittedResult {
+			st.emittedResult = true
+			emitResult = true
+			resultText = finalizeToolResult(st)
+			if st.isManageKill && !isErr {
+				b.lastManageKillAt = b.timeNow()
+			}
+		} else if st.bgSchedule {
+			// Background schedule completed (fired or cancelled by manage_task kill).
+			st.bgSchedule = false
+			b.bgIdle = false
+			completeSched = true
+			completeSchedCancelled = isErr || (!b.lastManageKillAt.IsZero() && b.timeNow().Sub(b.lastManageKillAt) <= 2*time.Second)
+		}
 	}
 	b.mu.Unlock()
 
@@ -1803,6 +1878,9 @@ func (b *ACPBackend) handleToolCallUpdate(raw json.RawMessage) {
 	}
 	if emitResult {
 		b.emitToolResult(sid, upd.ToolCallID, resultText, isErr)
+	}
+	if completeSched && b.s != nil {
+		b.s.completeACPSchedule(upd.ToolCallID, completeSchedCancelled)
 	}
 }
 
@@ -1849,6 +1927,97 @@ func (b *ACPBackend) handleUsageUpdate(raw json.RawMessage) {
 		b.turnUsage.costUSD = u.Cost.Amount
 	}
 	b.mu.Unlock()
+
+	// If agy has registered a background schedule and just finished its
+	// assistant step (signalled by usage_update), close the schedule tool row
+	// if still open and arm a short debounce to release the foreground spinner.
+	b.promoteOpenSchedulesToBackground()
+	b.mu.Lock()
+	if b.promptActive && !b.closing && !b.bgIdle && b.hasActiveBgScheduleLocked() && !b.hasOpenNonScheduleToolLocked() {
+		b.armBgIdleTimerLocked()
+	}
+	b.mu.Unlock()
+}
+
+// promoteOpenSchedulesToBackground closes any in-progress `schedule` tool calls
+// once agy moves on to assistant text, another tool, or usage_update. In real
+// `agy acp`, `schedule` stays `in_progress` until the timer fires or is killed,
+// so emitting a synthetic tool_result closes the chat tool row and registers
+// the job in Wren's Schedules dock immediately.
+func (b *ACPBackend) promoteOpenSchedulesToBackground() {
+	type promoted struct {
+		sid, id, text string
+	}
+	var list []promoted
+	b.mu.Lock()
+	sid := b.sessionID
+	for _, st := range b.tools {
+		if st.isSchedule && st.emittedStart && !st.emittedResult {
+			st.emittedResult = true
+			st.bgSchedule = true
+			list = append(list, promoted{
+				sid:  sid,
+				id:   st.id,
+				text: formatACPScheduleRegistered(st.input),
+			})
+		}
+	}
+	b.mu.Unlock()
+	for _, p := range list {
+		b.emitToolResult(p.sid, p.id, p.text, false)
+	}
+}
+
+func (b *ACPBackend) hasActiveBgScheduleLocked() bool {
+	for _, st := range b.tools {
+		if st.bgSchedule {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *ACPBackend) hasOpenNonScheduleToolLocked() bool {
+	for _, st := range b.tools {
+		if st.emittedStart && !st.emittedResult && !st.isSchedule {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *ACPBackend) armBgIdleTimerLocked() {
+	if b.bgIdleTimer != nil {
+		b.bgIdleTimer.Stop()
+	}
+	b.bgIdleTimer = time.AfterFunc(acpBgIdleDelay, b.enterBgScheduleIdle)
+}
+
+func (b *ACPBackend) cancelBgIdleTimerLocked() {
+	if b.bgIdleTimer != nil {
+		b.bgIdleTimer.Stop()
+		b.bgIdleTimer = nil
+	}
+}
+
+func (b *ACPBackend) enterBgScheduleIdle() {
+	b.mu.Lock()
+	if b.closing || !b.promptActive || b.bgIdle || !b.hasActiveBgScheduleLocked() || b.hasOpenNonScheduleToolLocked() {
+		b.mu.Unlock()
+		return
+	}
+	b.bgIdle = true
+	b.bgIdleTimer = nil
+	sid := b.sessionID
+	b.mu.Unlock()
+
+	b.flushText()
+	b.emitJSON(map[string]any{
+		"type":       "result",
+		"subtype":    "success",
+		"is_error":   false,
+		"session_id": sid,
+	})
 }
 
 // ---- ConfigOptions & capability mapping ------------------------------------
@@ -2351,6 +2520,43 @@ func isACPScheduleTool(name, title string, input map[string]any) bool {
 	_, hasCron := input["CronExpression"]
 	_, hasPrompt := input["Prompt"]
 	return hasPrompt && (hasDur || hasCron)
+}
+
+func isACPScheduleCall(name, title string, input map[string]any) bool {
+	if !isACPScheduleTool(name, title, input) {
+		return false
+	}
+	if cron, ok := input["CronExpression"].(string); ok && strings.TrimSpace(cron) != "" {
+		return true
+	}
+	if dur, ok := input["DurationSeconds"].(float64); ok && dur > 0 {
+		return true
+	}
+	return false
+}
+
+func isACPDaemonSchedule(input map[string]any) bool {
+	v, _ := input["IsDaemon"].(bool)
+	return v
+}
+
+func isACPManageTaskKill(name, title string, input map[string]any) bool {
+	if !strings.Contains(strings.ToLower(name), "manage_task") &&
+		!strings.Contains(strings.ToLower(title), "manage_task") {
+		return false
+	}
+	act, _ := input["Action"].(string)
+	return strings.EqualFold(strings.TrimSpace(act), "kill")
+}
+
+func formatACPScheduleRegistered(input map[string]any) string {
+	if cron, ok := input["CronExpression"].(string); ok && strings.TrimSpace(cron) != "" {
+		return "Scheduled in background (" + strings.TrimSpace(cron) + ")"
+	}
+	if dur, ok := input["DurationSeconds"].(float64); ok && dur > 0 {
+		return fmt.Sprintf("Scheduled in background (%ds)", int64(dur))
+	}
+	return "Scheduled in background"
 }
 
 func formatACPScheduleSummary(input map[string]any) string {

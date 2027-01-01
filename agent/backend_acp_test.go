@@ -2107,3 +2107,105 @@ func TestAgyRememberAllowAlwaysProjectScoped(t *testing.T) {
 		return e.Seq > perm3.Seq && e.Ev["type"] == "result"
 	})
 }
+
+func TestAgyBackgroundScheduleTracksDockReleasesSpinnerAndPreventsIdleSleep(t *testing.T) {
+	r, _ := newAgyRig(t, "JEANSH_AGENT_IDLE=300ms")
+	r.start("w", "t", "--backend", "agy")
+	a := r.attach("dev1")
+	a.mustWait("live", func(e env) bool { return e.Ev["relay"] == "live" })
+
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "RUN_BG_SCHEDULE_FIRE"},
+	})
+
+	// 1. Run schedule tool_use and synthetic tool_result close immediately.
+	schedRes := a.mustWait("schedule tool_result emitted before fire", func(e env) bool {
+		if e.Ev["type"] != "user" {
+			return false
+		}
+		msg, _ := e.Ev["message"].(map[string]any)
+		content, _ := msg["content"].([]any)
+		if len(content) == 0 {
+			return false
+		}
+		blk, _ := content[0].(map[string]any)
+		return blk["type"] == "tool_result" && blk["tool_use_id"] == "call_sched_bg_1"
+	})
+
+	// 2. relay:schedules lists the active job with prompt and next run.
+	schedEv := a.mustWait("active schedule in dock", schedulesWith(func(e env) bool {
+		return findJob(e, "jobs", "check deploy") != nil
+	}))
+	j := findJob(schedEv, "jobs", "check deploy")
+	if j["id"] != "call_sched_bg_1" || j["kind"] != "wakeup" || j["state"] != "active" || num(j["next"]) <= num(j["created"]) {
+		t.Fatalf("unexpected active schedule job: %#v", j)
+	}
+
+	// 3. Foreground turn settles (result emitted -> turnActive=false) while
+	//    the schedule is still running in the background.
+	a.mustWait("foreground spinner released while waiting", func(e env) bool {
+		return e.Seq > schedRes.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+	})
+
+	// 4. Wait longer than JEANSH_AGENT_IDLE (300ms) while the 900ms fake timer
+	//    is still active: agent must stay running (not idle-sleep), with turn=false, cron=1.
+	time.Sleep(450 * time.Millisecond)
+	listed := r.listed()
+	if listed["state"] != "running" {
+		t.Fatalf("agent slept while agy schedule was active: %#v", listed)
+	}
+	if turn, _ := listed["turn"].(bool); turn {
+		t.Fatalf("turnActive stuck true while waiting for background agy schedule: %#v", listed)
+	}
+	if cron, _ := listed["cron"].(float64); cron != 1 {
+		t.Fatalf("listed cron = %v; want 1 (%#v)", listed["cron"], listed)
+	}
+
+	// 5. Once the timer fires, the job moves to past as "fired" with a run,
+	//    and the agent is now allowed to idle-sleep.
+	firedEv := a.mustWait("one-shot schedule moved to past on fire", schedulesWith(func(e env) bool {
+		p := findJob(e, "past", "check deploy")
+		return p != nil && p["state"] == "fired" && findJob(e, "jobs", "check deploy") == nil
+	}))
+	p := findJob(firedEv, "past", "check deploy")
+	if len(runsOf(p)) != 1 {
+		t.Fatalf("expected 1 run on fired agy schedule, got %#v", p)
+	}
+
+	a.mustWait("agent idle-sleeps after schedule finishes", func(e env) bool {
+		return e.Seq > firedEv.Seq && e.Ev["relay"] == "sleeping"
+	})
+}
+
+func TestAgyBackgroundCronCancelledViaManageTaskRemovesFromDock(t *testing.T) {
+	r, _ := newAgyRig(t, "JEANSH_AGENT_IDLE=300ms")
+	r.start("w", "t", "--backend", "agy")
+	a := r.attach("dev1")
+	a.mustWait("live", func(e env) bool { return e.Ev["relay"] == "live" })
+
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "RUN_BG_SCHEDULE_CANCEL"},
+	})
+
+	// Cron job first registers in the Schedules dock as active recurring cron.
+	made := a.mustWait("cron schedule registered", schedulesWith(func(e env) bool {
+		return findJob(e, "jobs", "poll build") != nil
+	}))
+	j := findJob(made, "jobs", "poll build")
+	if j["kind"] != "cron" || j["recurring"] != true || j["pattern"] != "*/5 * * * *" || j["state"] != "active" {
+		t.Fatalf("unexpected cron job: %#v", j)
+	}
+
+	// After manage_task(kill) + schedule completion, job moves to past as "cancelled".
+	cancelled := a.mustWait("cron schedule cancelled", schedulesWith(func(e env) bool {
+		p := findJob(e, "past", "poll build")
+		return p != nil && p["state"] == "cancelled" && findJob(e, "jobs", "poll build") == nil
+	}))
+
+	// With no active schedules left, the agent can idle-sleep cleanly.
+	a.mustWait("agent idle-sleeps after cron cancel", func(e env) bool {
+		return e.Seq > cancelled.Seq && e.Ev["relay"] == "sleeping"
+	})
+}
