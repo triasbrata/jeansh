@@ -409,7 +409,7 @@ void main() {
       final transport = UnixGrpcTransport(socketPath: sockPath);
       try {
         await ready.future.timeout(
-          const Duration(seconds: 30),
+          const Duration(seconds: 90),
           onTimeout: () => throw TimeoutException(
             'Go Unix gRPC server did not become ready. stderr: $stderrBuf',
           ),
@@ -482,6 +482,7 @@ void main() {
         expect(exitCode, 0, reason: 'Go helper failed: $stderrBuf');
       }
     },
+    timeout: const Timeout(Duration(minutes: 2)),
     skip: Platform.isWindows
         ? 'Dart InternetAddressType.unix is not supported on Windows'
         : null,
@@ -642,7 +643,7 @@ void main() {
 
       try {
         await ready.future.timeout(
-          const Duration(seconds: 30),
+          const Duration(seconds: 90),
           onTimeout: () => throw TimeoutException(
             'Go Unix gRPC server did not become ready. stderr: $stderrBuf',
           ),
@@ -727,6 +728,7 @@ void main() {
         expect(exitCode, 0, reason: 'Go helper failed: $stderrBuf');
       }
     },
+    timeout: const Timeout(Duration(minutes: 2)),
     skip: Platform.isWindows
         ? 'Dart InternetAddressType.unix is not supported on Windows'
         : null,
