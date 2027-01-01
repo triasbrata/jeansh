@@ -229,7 +229,7 @@ func infoFileForBackend(backend string) string {
 	if b == BackendClaude {
 		return infoFile
 	}
-	return "backend_info_" + b + ".json"
+	return "backend_info_" + strings.ReplaceAll(b, ":", "_") + ".json"
 }
 
 func (s *server) saveInfoLocked() {

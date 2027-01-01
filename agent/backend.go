@@ -17,14 +17,15 @@ func normalizeBackend(id string) string {
 }
 
 // parseBackend validates a --backend flag value. Empty defaults to "claude".
-// Recognized backends are "claude" and "agy"; anything else is rejected.
+// Recognized backends are "claude", "agy", and "claude-api:<profile-id>";
+// anything else is rejected.
 func parseBackend(id string) (string, error) {
 	id = normalizeBackend(id)
-	switch id {
-	case BackendClaude, BackendAgy:
+	switch {
+	case id == BackendClaude, id == BackendAgy, isClaudeAPIBackend(id):
 		return id, nil
 	default:
-		return "", fmt.Errorf("unknown backend %q (expected %q or %q)", id, BackendClaude, BackendAgy)
+		return "", fmt.Errorf("unknown backend %q (expected %q, %q, or %q)", id, BackendClaude, BackendAgy, BackendClaudeAPIPrefix+"<id>")
 	}
 }
 
@@ -134,27 +135,32 @@ func newBackend(backendID string, s *server, kept *meta, extra []string, onEvent
 	if err != nil {
 		return nil, err
 	}
-	switch id {
-	case BackendClaude:
+	if id == BackendClaude {
 		return newClaudeBackend(s, kept, extra, onEvent)
-	case BackendAgy:
-		return newAgyBackend(s, kept, extra, onEvent)
-	default:
-		return nil, fmt.Errorf("unknown backend %q", id)
 	}
+	if profileID, ok := claudeAPIProfileID(id); ok {
+		return newClaudeAPIBackend(s, kept, extra, onEvent, id, profileID)
+	}
+	if id == BackendAgy {
+		return newAgyBackend(s, kept, extra, onEvent)
+	}
+	return nil, fmt.Errorf("unknown backend %q", id)
 }
 
 // backendAvailability describes one supported agent backend on this host for
 // `jeansh-agent backends`.
 type backendAvailability struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Available bool   `json:"available"`
-	Path      string `json:"path,omitempty"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Available    bool   `json:"available"`
+	Path         string `json:"path,omitempty"`
+	BaseURL      string `json:"base_url,omitempty"`
+	DefaultModel string `json:"default_model,omitempty"`
+	Kind         string `json:"kind,omitempty"`
 }
 
 func probeBackends() []backendAvailability {
-	out := make([]backendAvailability, 0, 2)
+	out := make([]backendAvailability, 0, 4)
 
 	claudeEntry := backendAvailability{ID: BackendClaude, Name: "Claude"}
 	if p, _, err := findClaudeSource(); err == nil && p != "" {
@@ -169,6 +175,20 @@ func probeBackends() []backendAvailability {
 		agyEntry.Path = p
 	}
 	out = append(out, agyEntry)
+
+	if profiles, err := readProviderProfiles(); err == nil {
+		for _, p := range profiles {
+			out = append(out, backendAvailability{
+				ID:           BackendClaudeAPIPrefix + p.ID,
+				Name:         p.Name,
+				Available:    claudeEntry.Available,
+				Path:         claudeEntry.Path,
+				BaseURL:      p.BaseURL,
+				DefaultModel: p.DefaultModel,
+				Kind:         p.Kind,
+			})
+		}
+	}
 
 	return out
 }

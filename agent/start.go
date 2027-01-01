@@ -35,11 +35,22 @@ func startAgent(args []string, existed bool) int {
 	model := fs.String("model", "", "")
 	perm := fs.String("permission-mode", "", "")
 	backend := fs.String("backend", "", "")
+	provider := fs.String("provider", "", "")
 	resume := fs.String("resume", "", "")
 	idle := fs.String("idle", "", "")
 	via := fs.String("via", "", "")
 	if err := fs.Parse(args); err != nil {
 		return fail(2, "start: %v", err)
+	}
+	if *provider != "" {
+		if !validID(*provider) {
+			return fail(2, "start: --provider must match [a-z0-9-]{1,64}")
+		}
+		target := BackendClaudeAPIPrefix + *provider
+		if *backend != "" && *backend != target {
+			return fail(2, "start: --backend %q conflicts with --provider %q", *backend, *provider)
+		}
+		*backend = target
 	}
 	backendID, err := parseBackend(*backend)
 	if err != nil {
@@ -237,7 +248,7 @@ func validSession(s string) bool {
 // UUID for Claude Code, and safe opaque identifiers ([A-Za-z0-9._-]{1,128})
 // for non-Claude backends such as ACP/agy.
 func validSessionForBackend(backend, s string) bool {
-	if normalizeBackend(backend) == BackendClaude {
+	if isClaudeBackend(normalizeBackend(backend)) {
 		return validSession(s)
 	}
 	if len(s) == 0 || len(s) > 128 {

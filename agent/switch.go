@@ -10,11 +10,19 @@ import (
 // preflightBackend verifies that the target backend binary is installed and
 // discoverable on this host BEFORE stopping the currently running backend.
 func preflightBackend(target string) error {
-	switch normalizeBackend(target) {
-	case BackendClaude:
+	norm := normalizeBackend(target)
+	switch {
+	case norm == BackendClaude:
 		_, _, err := findClaudeSource()
 		return err
-	case BackendAgy:
+	case isClaudeAPIBackend(norm):
+		pid, _ := claudeAPIProfileID(norm)
+		if _, _, err := lookupProvider(pid); err != nil {
+			return err
+		}
+		_, _, err := findClaudeSource()
+		return err
+	case norm == BackendAgy:
 		_, _, err := findAgySource()
 		return err
 	default:
@@ -219,8 +227,8 @@ func (s *server) executeSwitchBackend(rid, prevBackend, target, by string, wasRu
 	}
 	downgraded, notice := downgradePermModeForCaps(s.meta.PermMode, targetCaps)
 	s.meta.PermMode = downgraded
-	if target == BackendClaude && s.meta.SessionID == "" {
-		s.meta.setBackendSession(BackendClaude, uuidV4())
+	if isClaudeBackend(target) && s.meta.SessionID == "" {
+		s.meta.setBackendSession(target, uuidV4())
 	}
 	s.backend = newBe
 	if cb, ok := newBe.(*ClaudeBackend); ok {

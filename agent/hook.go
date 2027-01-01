@@ -106,7 +106,7 @@ func sleepingAgents() []sleeper {
 			if err != nil || (m.State != "sleeping" && m.State != "waking") || !agentRunning(dir) {
 				continue
 			}
-			if normalizeBackend(m.Backend) != BackendClaude {
+			if !isClaudeBackend(normalizeBackend(m.Backend)) {
 				continue
 			}
 			out = append(out, sleeper{w.Name(), t.Name(), m})

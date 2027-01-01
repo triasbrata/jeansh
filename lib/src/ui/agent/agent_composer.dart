@@ -13,6 +13,7 @@ import '../termul/tui_tooltip.dart';
 /// Icon representing an agent backend in composer strips and menus.
 IconData agentBackendIcon(String backend) => switch (backend) {
   AgentBackend.agy => Icons.hub_outlined,
+  _ when AgentBackend.isClaudeApi(backend) => Icons.api_outlined,
   _ => Icons.memory_outlined,
 };
 
@@ -295,7 +296,7 @@ class AgentBackendChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final name = AgentBackend.label(backend);
+    final name = HostBackend.labelFor(backend, backends);
     final switchable = onSwitch != null;
     final interactive = switchable && canSwitch;
     final tip = interactive
@@ -341,7 +342,11 @@ class AgentBackendChip extends StatelessWidget {
             leading: Icon(agentBackendIcon(b.id)),
             checked: b.id == backend,
             enabled: b.available,
-            line: b.available ? null : 'Not installed on this host',
+            line: !b.available
+                ? 'Not installed on this host'
+                : b.baseUrl.isNotEmpty
+                ? b.baseUrl
+                : null,
           ),
       ],
     );

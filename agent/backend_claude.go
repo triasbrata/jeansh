@@ -22,6 +22,8 @@ import (
 // environment, settings, and stderr diagnostics.
 type ClaudeBackend struct {
 	s            *server
+	backendID    string
+	profileID    string
 	claude       string
 	claudeSource string
 	extra        []string
@@ -38,6 +40,15 @@ type ClaudeBackend struct {
 }
 
 func newClaudeBackend(s *server, kept *meta, extra []string, onEvent BackendEventHandler) (*ClaudeBackend, error) {
+	return newClaudeAPIBackend(s, kept, extra, onEvent, BackendClaude, "")
+}
+
+func newClaudeAPIBackend(s *server, kept *meta, extra []string, onEvent BackendEventHandler, backendID, profileID string) (*ClaudeBackend, error) {
+	if profileID != "" {
+		if _, _, err := lookupProvider(profileID); err != nil {
+			return nil, err
+		}
+	}
 	claude, claudeSource, err := findClaudeSource()
 	if err != nil {
 		if kept == nil || kept.ClaudePath == "" {
@@ -55,8 +66,13 @@ func newClaudeBackend(s *server, kept *meta, extra []string, onEvent BackendEven
 	}
 	done := make(chan struct{})
 	close(done)
+	if backendID == "" {
+		backendID = BackendClaude
+	}
 	return &ClaudeBackend{
 		s:            s,
+		backendID:    backendID,
+		profileID:    profileID,
 		claude:       claude,
 		claudeSource: claudeSource,
 		extra:        extra,
@@ -73,11 +89,16 @@ func (b *ClaudeBackend) closeResources() {
 	}
 }
 
-func (b *ClaudeBackend) ID() string { return BackendClaude }
+func (b *ClaudeBackend) ID() string {
+	if b.backendID != "" {
+		return b.backendID
+	}
+	return BackendClaude
+}
 
 func (b *ClaudeBackend) Capabilities() BackendCapabilities {
 	return BackendCapabilities{
-		Backend:           BackendClaude,
+		Backend:           b.ID(),
 		Modes:             []string{"default", "acceptEdits", "plan", "auto", "bypassPermissions"},
 		SupportsBypass:    true,
 		SupportsUltracode: true,
@@ -104,6 +125,18 @@ func (b *ClaudeBackend) Start(resume bool) error {
 	// taken as read by it.
 	s.childSignIn = signInStamp()
 	s.mu.Unlock()
+
+	var providerBaseURL, providerAPIKey string
+	if b.profileID != "" {
+		profile, apiKey, err := lookupProvider(b.profileID)
+		if err != nil {
+			return err
+		}
+		providerBaseURL, providerAPIKey = profile.BaseURL, apiKey
+		if model == "" && profile.DefaultModel != "" {
+			model = profile.DefaultModel
+		}
+	}
 
 	cargs := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json",
 		"--verbose", "--permission-prompt-tool", "stdio"}
@@ -148,9 +181,16 @@ func (b *ClaudeBackend) Start(resume bool) error {
 	if folder != "" && runtime.GOOS != "windows" {
 		cmd.Dir = folder
 	}
-	// A long-lived sign-in the person saved for this host (claude setup-token):
-	// read afresh at each start, so a retry after saving picks it up.
-	cmd.Env = s.jobsEnv(append(childEnv(), claudeEnv()...))
+	if b.profileID != "" {
+		// Custom Anthropic-compatible API endpoint: inject ANTHROPIC_BASE_URL
+		// and ANTHROPIC_API_KEY strictly via child env after stripping any
+		// inherited Anthropic/Claude OAuth credentials.
+		cmd.Env = s.jobsEnv(applyClaudeAPIEnv(childEnv(), providerBaseURL, providerAPIKey))
+	} else {
+		// A long-lived sign-in the person saved for this host (claude setup-token):
+		// read afresh at each start, so a retry after saving picks it up.
+		cmd.Env = s.jobsEnv(append(childEnv(), claudeEnv()...))
+	}
 	cmd.Stderr = b.errf
 	cmd.SysProcAttr = childAttr()
 	stdin, err := cmd.StdinPipe()

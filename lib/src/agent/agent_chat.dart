@@ -205,8 +205,13 @@ class BackendInfo {
   );
 
   /// Sensible defaults for [backend] before the relay sends `backend_info`.
-  static BackendInfo defaultsFor(String backend) =>
-      backend == AgentBackend.agy ? agyDefaults : claudeDefaults;
+  static BackendInfo defaultsFor(String backend) {
+    if (backend == AgentBackend.agy) return agyDefaults;
+    if (AgentBackend.isClaudeApi(backend)) {
+      return BackendInfo(backend: backend);
+    }
+    return claudeDefaults;
+  }
 
   final String backend;
 

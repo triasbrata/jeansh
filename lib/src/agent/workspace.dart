@@ -9,24 +9,47 @@ class AgentBackend {
   static const claude = 'claude';
   static const agy = 'agy';
 
+  /// Prefix for custom Anthropic-compatible API backends running via Claude
+  /// Code (`claude-api:<profile-id>`).
+  static const claudeApiPrefix = 'claude-api:';
+
   /// Default backend when none is stored or reported.
   static const defaultId = claude;
 
-  /// Supported backend ids, in menu order.
+  /// Built-in backend ids, in menu order.
   static const ids = [claude, agy];
+
+  /// Whether [id] is a valid custom Anthropic-compatible backend id
+  /// (`claude-api:<profile-id>`).
+  static bool isClaudeApi(String id) =>
+      id.startsWith(claudeApiPrefix) &&
+      validAgentId(id.substring(claudeApiPrefix.length));
+
+  /// Extracts `<profile-id>` from `claude-api:<profile-id>`, or null.
+  static String? claudeApiProfileId(String id) =>
+      isClaudeApi(id) ? id.substring(claudeApiPrefix.length) : null;
+
+  /// Whether [id] runs on Claude Code (`claude` or `claude-api:<profile-id>`).
+  static bool isClaudeFamily(String id) => id == claude || isClaudeApi(id);
+
+  /// Whether [value] is a recognized backend id (`claude`, `agy`, or
+  /// `claude-api:<profile-id>`).
+  static bool isValid(Object? value) =>
+      value is String && (ids.contains(value) || isClaudeApi(value));
 
   /// Normalizes a backend id from JSON or CLI output, defaulting to [defaultId].
   static String normalize(Object? value) =>
-      value is String && ids.contains(value) ? value : defaultId;
+      isValid(value) ? value as String : defaultId;
 
   /// Returns a valid backend id or null when absent/unrecognized.
   static String? maybeParse(Object? value) =>
-      value is String && ids.contains(value) ? value : null;
+      isValid(value) ? value as String : null;
 
   /// User-facing name for [id].
   static String label(String id) => switch (id) {
     agy => 'Antigravity',
     claude => 'Claude',
+    _ when isClaudeApi(id) => id.substring(claudeApiPrefix.length),
     _ => id,
   };
 }
