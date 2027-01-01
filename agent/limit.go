@@ -70,6 +70,7 @@ type rateInfo struct {
 // last finished.
 type heldLimit struct {
 	Session string `json:"session"`
+	Backend string `json:"backend,omitempty"`
 	Waiting bool   `json:"waiting,omitempty"` // work is cut off
 	Reset   int64  `json:"reset,omitempty"`   // unix ms, 0: none was given
 	Due     int64  `json:"due,omitempty"`     // unix ms to go on
@@ -160,7 +161,7 @@ func (s *server) limitHitLocked() {
 		info = s.rate
 	}
 	now, was := s.timeNow().UnixMilli(), s.limit
-	l := heldLimit{Session: s.meta.SessionID, Waiting: true, Window: info.Window, Tries: was.Tries}
+	l := heldLimit{Session: s.meta.SessionID, Backend: s.backendIDLocked(), Waiting: true, Window: info.Window, Tries: was.Tries}
 	if info.Resets > 0 && info.Resets < 1e11 {
 		l.Reset = int64(info.Resets * 1000)
 		due := l.Reset
@@ -265,6 +266,28 @@ func (s *server) dropLimitLocked(why string) {
 	s.limitSyncedLocked(why)
 }
 
+// cancelLimitForSwitchLocked cancels any armed usage-limit retry timer and
+// clears backend-specific transient control state when switching backends
+// (#1419 / #1421).
+func (s *server) cancelLimitForSwitchLocked() {
+	s.dropLimitLocked("switched")
+	s.rate, s.turnRate, s.answered = rateInfo{}, rateInfo{}, false
+	s.restartPend = nil
+	for id, p := range s.picks {
+		delete(s.picks, id)
+		if p.done != nil {
+			close(p.done)
+		}
+	}
+	s.pickSent = map[string]string{}
+	s.ultraPick = ""
+	s.reqs = map[string]settingReq{}
+	s.readBacks = map[string]string{}
+	if s.meta != nil {
+		s.meta.PickedFrom = nil
+	}
+}
+
 // loadLimit takes up what an earlier relay kept of this session. An overdue one
 // goes on after a new random part, so that a user who started the agent to type
 // can be first (a day old, the tick holds it).
@@ -274,7 +297,7 @@ func (s *server) loadLimit() {
 	if err != nil || json.Unmarshal(b, &l) != nil {
 		return
 	}
-	if l.Session != s.meta.SessionID {
+	if l.Session != s.meta.SessionID || (l.Backend != "" && l.Backend != s.backendIDLocked()) {
 		os.Remove(filepath.Join(s.dir, limitFile))
 		return
 	}
@@ -298,6 +321,10 @@ func (s *server) limitTickLocked() (write []byte) {
 	s.limitLooked = now
 	l := &s.limit
 	if !l.Waiting {
+		return nil
+	}
+	if l.Session != s.meta.SessionID || (l.Backend != "" && l.Backend != s.backendIDLocked()) {
+		s.dropLimitLocked("switched")
 		return nil
 	}
 	// Slept past the reset: every agent of the host is late at the same
@@ -343,7 +370,7 @@ func (s *server) limitGoLocked(auto bool) []byte {
 	if auto {
 		tries, line = s.limit.Tries+1, limitDue
 	}
-	s.limit = heldLimit{Session: s.meta.SessionID, Tries: tries}
+	s.limit = heldLimit{Session: s.meta.SessionID, Backend: s.backendIDLocked(), Tries: tries}
 	s.limitSyncedLocked("continued")
 	return s.injectLocked(line + relayNote)
 }

@@ -81,6 +81,7 @@ type server struct {
 	lastActive time.Time       // last input or output
 	sleepReq   bool            // the child is being closed to sleep, not to exit
 	queue      [][]byte        // user messages held while the child sleeps or wakes
+	queueSeq   []int64         // parallel ledger seqs for queued user messages
 	idleFrom   time.Time       // since when nothing holds the agent awake: the idle clock starts here or at the last activity, the later
 	sched      sched           // scheduled jobs (CronCreate, /loop, ScheduleWakeup) as the relay read them; they die with the process
 	statusSig  string          // what meta says about all this, to write it only when it changes
@@ -153,6 +154,11 @@ type server struct {
 	picks     map[string]pickAsk
 	pickSent  map[string]string
 	ultraPick string
+	// Handover / dual watermark state (#1419), all under mu.
+	pendingDeltaSeq int64 // latest ledger seq covered by the delta prepended to the in-flight user message
+	inFlightUserSeq int64 // ledger seq of the in-flight user message
+	turnDelivered   bool  // whether the active backend visibly accepted the current turn
+
 	// Claude's last line was not whole: what follows may be the rest of it.
 	// Only the goroutine that reads claude touches it.
 	lineBroken bool
@@ -368,6 +374,37 @@ func cmdServe(args []string) int {
 			if old.ClaudeVersion != "" {
 				s.lastClaude = old.ClaudeVersion
 			}
+			// Preserve per-backend sessions and watermarks across stop+resume.
+			if len(old.BackendSessions) > 0 {
+				if s.meta.BackendSessions == nil {
+					s.meta.BackendSessions = map[string]string{}
+				}
+				for k, v := range old.BackendSessions {
+					if v != "" {
+						s.meta.BackendSessions[k] = v
+					}
+				}
+			}
+			if len(old.BackendState) > 0 {
+				if s.meta.BackendState == nil {
+					s.meta.BackendState = map[string]*backendStateEntry{}
+				}
+				for k, v := range old.BackendState {
+					if v != nil {
+						cp := *v
+						s.meta.BackendState[k] = &cp
+					}
+				}
+			} else if normalizeBackend(old.Backend) == backendID && old.SessionID == *session {
+				// Resuming a session from an older relay that predates BackendState:
+				// seed watermarks to the existing ledger tip so same-backend history
+				// is not re-injected as an unseen handover delta.
+				if last := ledgerLastSeq(dir); last > 0 {
+					st := s.meta.backendState(backendID)
+					st.DeliveredSeq = last
+					st.CompletedSeq = last
+				}
+			}
 			// What was picked for this session stands, whatever it is started
 			// with: the app passes what the agent was launched on (#1212).
 			if !s.asOld && (old.SessionID == *session || slices.Contains(old.Past, *session)) {
@@ -381,6 +418,7 @@ func cmdServe(args []string) int {
 			}
 		}
 	}
+	s.meta.syncActiveBackendState()
 	s.spoken = *resume || mode == "awake"
 	if reloaded || took {
 		s.mu.Lock()
@@ -869,6 +907,7 @@ func (s *server) onClaudeLine(line []byte) {
 		case p.Type == "result":
 			s.emitLocked(line)
 			s.recordLedgerBackendLineLocked(s.seq, line, &p, resOutcome, resIsErr, resErr)
+			s.observeUsageAndWatermarksLocked(line, &p, resIsErr, true)
 			ws, tab, sid := s.meta.Ws, s.meta.Tab, s.meta.SessionID
 			s.interruptedLocked(p.Subtype)
 			s.mu.Unlock()
@@ -921,9 +960,11 @@ func (s *server) onClaudeLine(line []byte) {
 	}
 	s.emitLocked(line)
 	s.recordLedgerBackendLineLocked(s.seq, line, &p, resOutcome, resIsErr, resErr)
+	s.observeUsageAndWatermarksLocked(line, &p, resIsErr, false)
 	mismatch := p.Type == "system" && p.Subtype == "init" && p.SessionID != "" && p.SessionID != s.meta.SessionID
 	if mismatch {
 		old := s.meta.SessionID
+		s.meta.resetBackendWatermarks(s.backendIDLocked())
 		s.meta.setBackendSession(s.meta.Backend, p.SessionID)
 		if rules := loadRules(s.dir, old, s.folder); len(rules) > 0 {
 			saveRules(s.dir, p.SessionID, s.folder, rules) // the same agent's
@@ -1879,6 +1920,7 @@ func (s *server) keepModeLocked(perm, by string) {
 		return
 	}
 	s.meta.PermMode, s.restartBy = perm, by
+	s.meta.syncActiveBackendState()
 	writeMeta(s.dir, s.meta)
 	s.emitRelayLocked(map[string]any{"relay": "settings_changed", "by": by, "permission_mode": perm})
 }
@@ -1918,18 +1960,21 @@ func (s *server) userInput(c *client, line []byte) {
 	s.limitUserLocked()
 	s.emitRelayLocked(ev)
 	s.recordLedgerUserLocked(s.seq, line)
+	userSeq := int64(s.seq)
 	s.lastActive = time.Now()
 	s.restoreHoldLocked() // here, not at the tick: a short turn can pass between two
 	switch s.state {
 	case "running":
 		s.turnActive = true
+		wireLine, _ := s.prepareWireUserLineLocked(line, userSeq)
 		b := s.backend
 		s.mu.Unlock()
 		if b != nil {
-			b.SendUser(line)
+			b.SendUser(wireLine)
 		}
 	case "sleeping":
 		s.queue = append(s.queue, append([]byte(nil), line...))
+		s.queueSeq = append(s.queueSeq, userSeq)
 		if !s.childAlive { // fully asleep: wake it
 			s.setStateLocked("waking")
 			s.emitRelayLocked(map[string]any{"relay": "waking"})
@@ -1938,6 +1983,7 @@ func (s *server) userInput(c *client, line []byte) {
 		s.mu.Unlock()
 	default: // waking
 		s.queue = append(s.queue, append([]byte(nil), line...))
+		s.queueSeq = append(s.queueSeq, userSeq)
 		s.mu.Unlock()
 	}
 }
@@ -2189,13 +2235,18 @@ func (s *server) tryWake() map[string]any {
 // each once and in order.
 func (s *server) wake() {
 	s.mu.Lock()
-	resume := !s.freshStart && s.meta.sessionForBackend(s.meta.Backend) != ""
+	fresh := s.freshStart
+	resume := !fresh && s.meta.sessionForBackend(s.meta.Backend) != ""
 	s.freshStart = false
+	if fresh {
+		s.meta.resetBackendWatermarks(s.backendIDLocked())
+		writeMeta(s.dir, s.meta)
+	}
 	s.mu.Unlock()
 	if err := s.startChild(resume); err != nil {
 		s.mu.Lock()
 		n := len(s.queue)
-		s.queue = nil
+		s.queue, s.queueSeq = nil, nil
 		s.setStateLocked("exited")
 		s.emitRelayLocked(map[string]any{"relay": "wake_failed", "error": err.Error(), "lost_messages": n})
 		s.mu.Unlock()
@@ -2210,7 +2261,7 @@ func (s *server) handOver() {
 	for {
 		s.mu.Lock()
 		if s.state == "exited" { // claude went while it was being asked
-			s.queue, s.handed = nil, false
+			s.queue, s.queueSeq, s.handed = nil, nil, false
 			s.mu.Unlock()
 			return
 		}
@@ -2236,16 +2287,160 @@ func (s *server) handOver() {
 			return
 		}
 		q := s.queue
-		s.queue, s.handed = nil, true
+		qSeq := s.queueSeq
+		s.queue, s.queueSeq, s.handed = nil, nil, true
 		s.keptClock = time.Time{} // a message: the idle time starts over
 		s.turnActive, s.lastActive = true, time.Now()
+		wireLines := make([][]byte, len(q))
+		for i, l := range q {
+			var uSeq int64
+			if i < len(qSeq) {
+				uSeq = qSeq[i]
+			}
+			wireLines[i], _ = s.prepareWireUserLineLocked(l, uSeq)
+		}
 		b := s.backend
 		s.mu.Unlock()
 		if b != nil {
-			for _, l := range q {
-				b.SendUser(l)
+			for _, wl := range wireLines {
+				b.SendUser(wl)
 			}
 		}
+	}
+}
+
+// prepareWireUserLineLocked builds the wire-only handover delta for rawLine
+// (leaving rawLine and ledger.jsonl untouched) and arms dual-watermark
+// tracking for the in-flight turn (#1419).
+func (s *server) prepareWireUserLineLocked(rawLine []byte, userSeq int64) ([]byte, HandoverResult) {
+	s.inFlightUserSeq = userSeq
+	s.turnDelivered = false
+	if s.dir == "" || s.meta == nil {
+		return rawLine, HandoverResult{}
+	}
+	active := s.backendIDLocked()
+	st := s.meta.backendState(active)
+	var maxSeq int64
+	if userSeq > 0 {
+		maxSeq = userSeq - 1
+	}
+	res, err := buildHandoverDelta(s.dir, active, st, len(rawLine), HandoverOptions{MaxSeq: maxSeq})
+	if err != nil || res.Delta == "" {
+		return rawLine, res
+	}
+	if res.LastCoveredSeq > s.pendingDeltaSeq {
+		s.pendingDeltaSeq = res.LastCoveredSeq
+	}
+	return wrapUserLineWithDelta(rawLine, res.Delta), res
+}
+
+// observeUsageAndWatermarksLocked records per-backend context window/usage
+// metrics and advances BackendState[active].DeliveredSeq / CompletedSeq (#1419).
+func (s *server) observeUsageAndWatermarksLocked(line []byte, p *evProbe, resIsErr bool, interrupted bool) {
+	if p.ParentToolUseID != "" || s.meta == nil {
+		return
+	}
+	active := s.backendIDLocked()
+	st := s.meta.backendState(active)
+	dirty := false
+
+	switch p.Type {
+	case "assistant":
+		var e struct {
+			IsAPIError bool   `json:"isApiErrorMessage"`
+			Error      string `json:"error"`
+			Message    struct {
+				Model string `json:"model"`
+				Usage struct {
+					Input   int `json:"input_tokens"`
+					Created int `json:"cache_creation_input_tokens"`
+					Read    int `json:"cache_read_input_tokens"`
+				} `json:"usage"`
+			} `json:"message"`
+		}
+		if json.Unmarshal(line, &e) != nil {
+			return
+		}
+		if e.IsAPIError || e.Error != "" || strings.HasPrefix(e.Message.Model, "<") {
+			return
+		}
+		if used := max(0, e.Message.Usage.Input) + max(0, e.Message.Usage.Created) + max(0, e.Message.Usage.Read); used > 0 {
+			st.ContextUsed = used
+		}
+		firstDelivery := !s.turnDelivered
+		s.turnDelivered = true
+		target := max(s.pendingDeltaSeq, max(s.inFlightUserSeq, int64(s.seq)))
+		if target > st.DeliveredSeq {
+			st.DeliveredSeq = target
+			// Persist meta.json once on first delivery of a turn; subsequent
+			// streaming chunks update in memory and flush on result.
+			if firstDelivery {
+				dirty = true
+			}
+		}
+	case "tool_use", "tool_call":
+		firstDelivery := !s.turnDelivered
+		s.turnDelivered = true
+		target := max(s.pendingDeltaSeq, max(s.inFlightUserSeq, int64(s.seq)))
+		if target > st.DeliveredSeq {
+			st.DeliveredSeq = target
+			if firstDelivery {
+				dirty = true
+			}
+		}
+	case "result":
+		var e struct {
+			Usage struct {
+				Input   int `json:"input_tokens"`
+				Created int `json:"cache_creation_input_tokens"`
+				Read    int `json:"cache_read_input_tokens"`
+			} `json:"usage"`
+			Models map[string]struct {
+				Window int `json:"contextWindow"`
+			} `json:"modelUsage"`
+		}
+		if json.Unmarshal(line, &e) == nil {
+			for _, m := range e.Models {
+				if m.Window > 0 && st.ContextWindow != m.Window {
+					st.ContextWindow = m.Window
+					dirty = true
+					break
+				}
+			}
+			if used := max(0, e.Usage.Input) + max(0, e.Usage.Created) + max(0, e.Usage.Read); used > 0 && st.ContextUsed != used {
+				st.ContextUsed = used
+				dirty = true
+			}
+		}
+		clean := !resIsErr && p.Subtype == "success" && !interrupted
+		curSeq := int64(s.seq)
+		if clean {
+			s.turnDelivered = true
+			if curSeq > st.DeliveredSeq {
+				st.DeliveredSeq = curSeq
+				dirty = true
+			}
+			if curSeq > st.CompletedSeq {
+				st.CompletedSeq = curSeq
+				dirty = true
+			}
+		} else if s.turnDelivered {
+			// The backend already visibly accepted this turn (e.g., interrupted
+			// mid-turn after emitting output): advance DeliveredSeq past its
+			// own events so a follow-up on the same backend doesn't re-inject
+			// them, while keeping CompletedSeq unchanged.
+			if curSeq > st.DeliveredSeq {
+				st.DeliveredSeq = curSeq
+				dirty = true
+			}
+		}
+		s.pendingDeltaSeq = 0
+		s.inFlightUserSeq = 0
+		s.turnDelivered = false
+	}
+
+	if dirty && s.dir != "" {
+		writeMeta(s.dir, s.meta)
 	}
 }
 

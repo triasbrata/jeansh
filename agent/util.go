@@ -190,19 +190,32 @@ func expandHome(p string) string {
 	return p
 }
 
+type backendStateEntry struct {
+	SessionID     string `json:"session_id,omitempty"`
+	DeliveredSeq  int64  `json:"delivered_seq,omitempty"`
+	CompletedSeq  int64  `json:"completed_seq,omitempty"`
+	Model         string `json:"model,omitempty"`
+	PermMode      string `json:"permission_mode,omitempty"`
+	Effort        string `json:"effort,omitempty"`
+	Ultracode     *bool  `json:"ultracode,omitempty"`
+	ContextWindow int    `json:"context_window,omitempty"`
+	ContextUsed   int    `json:"context_used,omitempty"`
+}
+
 type meta struct {
-	Ws              string            `json:"ws"`
-	Tab             string            `json:"tab"`
-	Backend         string            `json:"backend,omitempty"`
-	SessionID       string            `json:"session_id"`
-	BackendSessions map[string]string `json:"backend_sessions,omitempty"`
-	Cwd             string            `json:"cwd"`
-	Name            string            `json:"name,omitempty"`
-	Model           string            `json:"model,omitempty"`
-	PermMode        string            `json:"permission_mode,omitempty"`
-	Effort          string            `json:"effort,omitempty"`
-	Ultracode       bool              `json:"ultracode,omitempty"`
-	Started         string            `json:"started"`
+	Ws              string                        `json:"ws"`
+	Tab             string                        `json:"tab"`
+	Backend         string                        `json:"backend,omitempty"`
+	SessionID       string                        `json:"session_id"`
+	BackendSessions map[string]string             `json:"backend_sessions,omitempty"`
+	BackendState    map[string]*backendStateEntry `json:"backend_state,omitempty"`
+	Cwd             string                        `json:"cwd"`
+	Name            string                        `json:"name,omitempty"`
+	Model           string                        `json:"model,omitempty"`
+	PermMode        string                        `json:"permission_mode,omitempty"`
+	Effort          string                        `json:"effort,omitempty"`
+	Ultracode       bool                          `json:"ultracode,omitempty"`
+	Started         string                        `json:"started"`
 	// The jeansh-agent the relay runs; none from a relay older than reloads.
 	HelperVersion string `json:"helper_version,omitempty"`
 	ClaudeVersion string `json:"claude_version,omitempty"`
@@ -279,8 +292,88 @@ func writeMeta(dir string, m *meta) error {
 	return writeFileAtomic(filepath.Join(dir, "meta.json"), append(b, '\n'))
 }
 
-// setBackendSession records sid as the session ID for backend and keeps the
-// top-level SessionID synced with the active backend for backwards compatibility.
+// backendState returns the persisted per-backend state entry for backend,
+// creating and seeding it if absent.
+func (m *meta) backendState(backend string) *backendStateEntry {
+	backend = normalizeBackend(backend)
+	if m.BackendState == nil {
+		m.BackendState = map[string]*backendStateEntry{}
+	}
+	st := m.BackendState[backend]
+	if st == nil {
+		st = &backendStateEntry{}
+		if m.BackendSessions != nil && m.BackendSessions[backend] != "" {
+			st.SessionID = m.BackendSessions[backend]
+		}
+		if normalizeBackend(m.Backend) == backend {
+			if st.SessionID == "" {
+				st.SessionID = m.SessionID
+			}
+			st.Model = m.Model
+			st.PermMode = m.PermMode
+			st.Effort = m.Effort
+			u := m.Ultracode
+			st.Ultracode = &u
+		}
+		m.BackendState[backend] = st
+	}
+	return st
+}
+
+// syncActiveBackendState copies top-level active settings (SessionID, Model,
+// PermMode, Effort, Ultracode) into BackendState[active] and BackendSessions
+// so per-backend state and top-level legacy fields stay in sync.
+func (m *meta) syncActiveBackendState() {
+	active := normalizeBackend(m.Backend)
+	st := m.backendState(active)
+	if m.SessionID != "" {
+		st.SessionID = m.SessionID
+		if m.BackendSessions == nil {
+			m.BackendSessions = map[string]string{}
+		}
+		m.BackendSessions[active] = m.SessionID
+	}
+	st.Model = m.Model
+	st.PermMode = m.PermMode
+	st.Effort = m.Effort
+	u := m.Ultracode
+	st.Ultracode = &u
+}
+
+// applyBackendStateToTopLevel switches m.Backend to backend and restores its
+// stored per-backend settings into the top-level compatibility fields.
+func (m *meta) applyBackendStateToTopLevel(backend string) {
+	backend = normalizeBackend(backend)
+	m.Backend = backend
+	st := m.backendState(backend)
+	m.SessionID = st.SessionID
+	if st.SessionID != "" {
+		if m.BackendSessions == nil {
+			m.BackendSessions = map[string]string{}
+		}
+		m.BackendSessions[backend] = st.SessionID
+	}
+	m.Model = st.Model
+	m.PermMode = st.PermMode
+	m.Effort = st.Effort
+	if st.Ultracode != nil {
+		m.Ultracode = *st.Ultracode
+	} else {
+		m.Ultracode = false
+	}
+}
+
+// resetBackendWatermarks zeroes DeliveredSeq, CompletedSeq, and ContextUsed
+// for backend when starting or re-seeding a fresh native session.
+func (m *meta) resetBackendWatermarks(backend string) {
+	st := m.backendState(backend)
+	st.DeliveredSeq = 0
+	st.CompletedSeq = 0
+	st.ContextUsed = 0
+}
+
+// setBackendSession records sid as the session ID for backend and keeps
+// BackendState, BackendSessions, and top-level SessionID synced.
 func (m *meta) setBackendSession(backend, sid string) {
 	backend = normalizeBackend(backend)
 	if sid == "" {
@@ -290,15 +383,22 @@ func (m *meta) setBackendSession(backend, sid string) {
 		m.BackendSessions = map[string]string{}
 	}
 	m.BackendSessions[backend] = sid
+	st := m.backendState(backend)
+	st.SessionID = sid
 	if normalizeBackend(m.Backend) == backend {
 		m.SessionID = sid
 	}
 }
 
 // sessionForBackend returns the persisted session ID for backend, falling back
-// to top-level SessionID for legacy meta.json files without BackendSessions.
+// to BackendSessions and top-level SessionID for legacy meta.json files.
 func (m *meta) sessionForBackend(backend string) string {
 	backend = normalizeBackend(backend)
+	if m.BackendState != nil {
+		if st := m.BackendState[backend]; st != nil && st.SessionID != "" {
+			return st.SessionID
+		}
+	}
 	if m.BackendSessions != nil {
 		if sid := m.BackendSessions[backend]; sid != "" {
 			return sid

@@ -57,6 +57,7 @@ func (s *server) takeSettingLocked(kind, value string) map[string]any {
 		s.meta.Ultracode = value == "true"
 		ev["ultracode"] = s.meta.Ultracode
 	}
+	s.meta.syncActiveBackendState()
 	return ev
 }
 
