@@ -77,6 +77,22 @@ typedef CompiledSvg = ({
 const _mostWeight = 500 * 1000;
 const _mostDepth = 256;
 
+/// Hard caps on the expanded instruction stream produced by the compiler.
+const _mostCommands = 50 * 1000;
+const _mostPathVerbs = 250 * 1000;
+const _mostTextChars = 200 * 1000;
+const _mostTextCommands = 2 * 1000;
+const _mostVertices = 250 * 1000;
+const _mostDrawingBytes = 4 * 1024 * 1024;
+
+/// Float32-safe bounds on the compiled SVG's viewport size.
+const _minDimension = 1e-3;
+const _maxDimension = 1e7;
+
+/// Bounds on a single `<pattern>` tile's side length.
+const _minPatternSide = 0.5;
+const _maxPatternSide = 8192.0;
+
 /// Each dash of a line is a piece of path of its own.
 const _mostDashes = 100 * 1000;
 
@@ -88,6 +104,34 @@ const _mostCoordinate = 1e7;
 /// Each opacity group and mask is a layer painted apart.
 const _mostLayers = 200;
 
+/// Structural, geometry, and reference attributes that must not be smuggled
+/// through `style="..."`.
+const _nonStyleKeys = {
+  'id',
+  'href',
+  'xlink:href',
+  'd',
+  'points',
+  'clip-path',
+  'mask',
+  'filter',
+  'width',
+  'height',
+  'viewBox',
+};
+
+/// Structural attributes where `'inherit'` is meaningless and would only
+/// create a parser differential with `vector_graphics_compiler`.
+const _nonInheritKeys = {
+  'id',
+  'href',
+  'd',
+  'points',
+  'width',
+  'height',
+  'viewBox',
+};
+
 /// Throws [PictureRefused] past a limit, and whatever the parser or the
 /// compiler threw for a file that is no SVG.
 CompiledSvg compileSvg(Uint8List bytes) {
@@ -96,31 +140,65 @@ CompiledSvg compileSvg(Uint8List bytes) {
   final root = XmlDocument.parse(utf8.decode(bytes, allowMalformed: true))
       .rootElement;
   _checkExpanded(root);
+  _sanitizeAttributes(root);
   _sized(root);
   _checkDashes(root);
   final xml = root.toXmlString();
   final found = svg.parseWithoutOptimizers(xml);
+  if (!(found.width >= _minDimension &&
+      found.width <= _maxDimension &&
+      found.height >= _minDimension &&
+      found.height <= _maxDimension)) {
+    throw svgTooComplex;
+  }
+  if (found.commands.length > _mostCommands) throw svgTooComplex;
   var tiles = 0.0;
   var layers = 0;
+  var pathVerbs = 0;
+  var textChars = 0;
+  var textCommands = 0;
+  var vertices = 0;
   for (final command in found.commands) {
     switch (command.type) {
+      case svg.DrawCommandType.path || svg.DrawCommandType.clip:
+        pathVerbs += found.paths[command.objectId!].commands.length;
+        if (pathVerbs > _mostPathVerbs) throw svgTooComplex;
+      case svg.DrawCommandType.text:
+        textCommands++;
+        textChars += found.text[command.objectId!].text.length;
+        if (textCommands > _mostTextCommands || textChars > _mostTextChars) {
+          throw svgTooComplex;
+        }
+      case svg.DrawCommandType.vertices:
+        vertices += found.vertices[command.objectId!].vertices.length;
+        if (vertices > _mostVertices) throw svgTooComplex;
       case svg.DrawCommandType.pattern:
         final tile = found.patternData[command.patternDataId!];
-        tiles += tile.width.abs() * tile.height.abs();
+        final w = tile.width;
+        final h = tile.height;
+        if (!(w >= _minPatternSide &&
+            w <= _maxPatternSide &&
+            h >= _minPatternSide &&
+            h <= _maxPatternSide)) {
+          throw svgTooComplex;
+        }
+        tiles += w.round() * h.round();
       case svg.DrawCommandType.saveLayer || svg.DrawCommandType.mask:
         layers++;
+        if (layers > _mostLayers) throw svgTooComplex;
       default:
     }
   }
-  if (layers > _mostLayers) throw svgTooComplex;
+  final drawing = svg.encodeSvg(
+    xml: xml,
+    debugName: 'svg',
+    enableClippingOptimizer: false,
+    enableMaskingOptimizer: false,
+    enableOverdrawOptimizer: false,
+  );
+  if (drawing.length > _mostDrawingBytes) throw svgTooComplex;
   return (
-    drawing: svg.encodeSvg(
-      xml: xml,
-      debugName: 'svg',
-      enableClippingOptimizer: false,
-      enableMaskingOptimizer: false,
-      enableOverdrawOptimizer: false,
-    ),
+    drawing: drawing,
     width: found.width,
     height: found.height,
     images: [for (final image in found.images) image.data],
@@ -128,13 +206,58 @@ CompiledSvg compileSvg(Uint8List bytes) {
   );
 }
 
-/// The value of [name] as the compiler reads it: by its local name alone.
+/// The value of [name] as the compiler reads it: by its local name alone,
+/// including entries unpacked from `style="..."` and skipping `'inherit'`.
 String? _value(XmlElement element, String name) {
   String? value;
   for (final attribute in element.attributes) {
-    if (attribute.name.local == name) value = attribute.value;
+    final raw = attribute.value.trim();
+    if (attribute.name.local == 'style') {
+      for (final entry in raw.split(';')) {
+        final colon = entry.indexOf(':');
+        if (colon < 0) continue;
+        final key = entry.substring(0, colon).trim();
+        if (key != name) continue;
+        final part = entry.substring(colon + 1).trim();
+        if (part != 'inherit') value = part;
+      }
+    } else if (attribute.name.local == name && raw != 'inherit') {
+      value = raw;
+    }
   }
   return value;
+}
+
+/// Strips structural/geometry/reference keys out of `style="..."` and removes
+/// non-presentation `'inherit'` attributes so the compiler cannot see anything
+/// `_checkExpanded` did not account for.
+void _sanitizeAttributes(XmlElement root) {
+  for (final element in [root, ...root.descendantElements]) {
+    for (final attribute in element.attributes.toList()) {
+      final name = attribute.name.local;
+      if (name == 'style') {
+        final kept = <String>[];
+        for (final entry in attribute.value.split(';')) {
+          final trimmed = entry.trim();
+          if (trimmed.isEmpty) continue;
+          final colon = trimmed.indexOf(':');
+          if (colon < 0) continue;
+          final key = trimmed.substring(0, colon).trim();
+          final val = trimmed.substring(colon + 1).trim();
+          if (_nonStyleKeys.contains(key) || val == 'inherit') continue;
+          kept.add('$key: $val');
+        }
+        if (kept.isEmpty) {
+          element.attributes.remove(attribute);
+        } else {
+          attribute.value = kept.join(';');
+        }
+      } else if (_nonInheritKeys.contains(name) &&
+          attribute.value.trim() == 'inherit') {
+        element.attributes.remove(attribute);
+      }
+    }
+  }
 }
 
 final _urls = RegExp(r'url\(#([^)]*)\)');
@@ -157,7 +280,7 @@ void _checkExpanded(XmlElement root) {
   for (final element in [root, ...root.descendantElements]) {
     if (_value(element, 'id') case final id?) ids[id.trim()] = element;
   }
-  final known = <XmlElement, ({int weight, int leaves})>{};
+  final known = <XmlElement, ({int weight, int leaves, bool hasPattern})>{};
   final open = <XmlElement>{};
 
   Iterable<XmlElement> urlsOf(XmlElement element) sync* {
@@ -168,17 +291,24 @@ void _checkExpanded(XmlElement root) {
     }
   }
 
-  ({int weight, int leaves}) cost(XmlElement element, int depth) {
+  ({int weight, int leaves, bool hasPattern}) cost(
+    XmlElement element,
+    int depth,
+  ) {
     if (known[element] case final cost?) return cost;
     if (depth > 2 * _mostDepth || !open.add(element)) throw svgTooComplex;
+    final isPattern = element.name.local == 'pattern';
     var long =
         (_value(element, 'd')?.length ?? 0) +
         (_value(element, 'points')?.length ?? 0);
     for (final child in element.children) {
-      if (child is XmlText) long += child.value.length;
+      if (child case XmlText(:final value) || XmlCDATA(:final value)) {
+        long += value.length;
+      }
     }
     var weight = 1 + long ~/ 16;
     var leaves = 0;
+    var childPattern = false;
     void add(int more) {
       weight += more;
       if (weight > _mostWeight) throw svgTooComplex;
@@ -188,6 +318,7 @@ void _checkExpanded(XmlElement root) {
       final under = cost(child, depth + 1);
       add(under.weight);
       leaves = math.min(leaves + under.leaves, _mostWeight);
+      if (under.hasPattern) childPattern = true;
     }
     if (element.name.local == 'use') {
       final href = _value(element, 'href')?.trim() ?? '';
@@ -196,6 +327,7 @@ void _checkExpanded(XmlElement root) {
         final used = cost(target, depth + 1);
         add(used.weight);
         leaves = math.min(leaves + used.leaves, _mostWeight);
+        if (used.hasPattern) childPattern = true;
         // What it was given where it stands goes wherever it is used.
         for (
           var above = target.parentElement;
@@ -203,17 +335,26 @@ void _checkExpanded(XmlElement root) {
           above = above.parentElement
         ) {
           for (final ref in urlsOf(above)) {
-            add(cost(ref, depth + 1).weight * used.leaves);
+            final refCost = cost(ref, depth + 1);
+            add(refCost.weight * used.leaves);
+            if (refCost.hasPattern) childPattern = true;
           }
         }
       }
     }
     leaves = math.max(1, leaves);
     for (final ref in urlsOf(element)) {
-      add(cost(ref, depth + 1).weight * leaves);
+      final refCost = cost(ref, depth + 1);
+      add(refCost.weight * leaves);
+      if (refCost.hasPattern) childPattern = true;
     }
+    if (isPattern && childPattern) throw svgTooComplex;
     open.remove(element);
-    return known[element] = (weight: weight, leaves: leaves);
+    return known[element] = (
+      weight: weight,
+      leaves: leaves,
+      hasPattern: isPattern || childPattern,
+    );
   }
 
   cost(root, 0);

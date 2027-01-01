@@ -78,6 +78,9 @@ Future<PictureVersion> _describe(ImageProvider image, Uint8List bytes) async {
   } catch (_) {
     return (image: null, detail: held, message: cannotShowPicture);
   }
+  if (!size.isFinite || size.width <= 0 || size.height <= 0) {
+    return (image: null, detail: held, message: cannotShowPicture);
+  }
   final width = size.width.round();
   final height = size.height.round();
   return (

@@ -128,21 +128,32 @@ class SvgImage extends ImageProvider<SvgImage> {
   Future<ImageInfo> _paint() async {
     final made = await compiled;
     final drawn = await vg.loadPicture(_Compiled(made.drawing), null);
-    final scale = _side / math.max(drawn.size.width, drawn.size.height);
-    final recorder = ui.PictureRecorder();
-    Canvas(recorder)
-      ..scale(scale)
-      ..drawPicture(drawn.picture);
-    final picture = recorder.endRecording();
     try {
-      return ImageInfo(
-        image: await picture.toImage(
-          math.max(1, (drawn.size.width * scale).round()),
-          math.max(1, (drawn.size.height * scale).round()),
-        ),
-      );
+      final width = drawn.size.width;
+      final height = drawn.size.height;
+      if (!width.isFinite || !height.isFinite || width <= 0 || height <= 0) {
+        throw svgTooComplex;
+      }
+      final scale = _side / math.max(width, height);
+      if (!scale.isFinite || scale <= 0) throw svgTooComplex;
+      final targetWidth = (width * scale).round();
+      final targetHeight = (height * scale).round();
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder)
+        ..scale(scale)
+        ..drawPicture(drawn.picture);
+      final picture = recorder.endRecording();
+      try {
+        return ImageInfo(
+          image: await picture.toImage(
+            math.max(1, targetWidth),
+            math.max(1, targetHeight),
+          ),
+        );
+      } finally {
+        picture.dispose();
+      }
     } finally {
-      picture.dispose();
       drawn.picture.dispose();
     }
   }

@@ -134,11 +134,65 @@ void main() {
           '<defs><g id="a">${rect * 1000}</g>'
           '<g id="b">${'<use href="#a"/>' * 30}</g></defs>'
           '${'<use href="#b"/>' * 17}',
+      'use with inherit href':
+          '<defs><g id="a">${rect * 1000}</g>'
+          '<g id="b">${'<use xlink:href="#a" href="inherit"/>' * 30}</g></defs>'
+          '${'<use xlink:href="#b" href="inherit"/>' * 17}',
+      'cdata in tspan used 200x':
+          '<defs><text><tspan id="t"><![CDATA[${'A' * 50000}]]></tspan>'
+          '</text></defs>${'<use href="#t"/>' * 200}',
+      'style-smuggled id, d, and href':
+          '<defs><path style="id: p; d: M0 0 ${'L1 1 ' * 10000}"/></defs>'
+          '${'<use style="href: #p"/>' * 200}',
       'a use of itself': '<g id="a"><use href="#a"/></g>',
       'layers': '<g opacity="0.5">$rect$rect</g>' * 201,
     };
     for (final MapEntry(key: name, value: inside) in bombs.entries) {
       await expectLater(pictureSize(_svg(inside)), tooComplex, reason: name);
+    }
+  });
+
+  test('out-of-range viewBox dimensions are refused', () async {
+    for (final size in [
+      'viewBox="0 0 1e40 1e40"',
+      'viewBox="0 0 1e-46 1e-46"',
+    ]) {
+      await expectLater(
+        pictureSize(_svg(rect, size: size)),
+        tooComplex,
+        reason: size,
+      );
+    }
+  });
+
+  test('extreme, sub-pixel, and nested patterns are refused', () async {
+    final patterns = {
+      'huge width sub-pixel height': _svg(
+        '<defs><pattern id="p" width="50000000" height=".51" '
+        'patternUnits="userSpaceOnUse">$rect</pattern></defs>'
+        '<rect width="30" height="20" fill="url(#p)"/>',
+      ),
+      'sub-0.5 height (.2)': _svg(
+        '<defs><pattern id="p" width="10" height=".2" '
+        'patternUnits="userSpaceOnUse">$rect</pattern></defs>'
+        '<rect width="30" height="20" fill="url(#p)"/>',
+      ),
+      'sub-0.5 height (0.2 on 1x1)': _svg(
+        '<defs><pattern id="p" width="10" height="0.2" '
+        'patternUnits="userSpaceOnUse">$rect</pattern></defs>'
+        '<rect width="1" height="1" fill="url(#p)"/>',
+        size: 'width="1" height="1"',
+      ),
+      'nested pattern': _svg(
+        '<defs><pattern id="p1" width="10" height="10" '
+        'patternUnits="userSpaceOnUse"><pattern id="p2" width="5" height="5" '
+        'patternUnits="userSpaceOnUse">$rect</pattern>'
+        '<rect width="10" height="10" fill="url(#p2)"/></pattern></defs>'
+        '<rect width="30" height="20" fill="url(#p1)"/>',
+      ),
+    };
+    for (final MapEntry(key: name, value: image) in patterns.entries) {
+      await expectLater(pictureSize(image), tooComplex, reason: name);
     }
   });
 
