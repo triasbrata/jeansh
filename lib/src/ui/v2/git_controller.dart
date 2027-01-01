@@ -115,6 +115,20 @@ class GitModeController extends ChangeNotifier {
   /// The repository what is below was read from.
   String? _loaded;
 
+  /// Repository/worktree roots last seen with uncommitted changes.
+  final Set<String> dirtyRoots = {};
+
+  /// Monotonically increasing usage order for repositories picked in Wren.
+  final Map<String, int> recentUsed = {};
+  int _useTick = 0;
+
+  /// Marks [root] (and its [mainRoot], if a worktree) as recently used.
+  void recordUsed(String root, {String? mainRoot}) {
+    final tick = ++_useTick;
+    recentUsed[root] = tick;
+    if (mainRoot != null) recentUsed[mainRoot] = tick;
+  }
+
   List<GitStatusEntry> status = const [];
 
   /// The untracked folders that are one entry of [status], by path, and what
@@ -372,6 +386,11 @@ class GitModeController extends ChangeNotifier {
     final userName = this.userName ?? await repo.userName();
     if (_disposed || generation != _generation) return;
     this.status = status;
+    if (status.isNotEmpty) {
+      dirtyRoots.add(repo.root);
+    } else {
+      dirtyRoots.remove(repo.root);
+    }
     this.folders = folders;
     openFolders.retainAll(folders.keys);
     // One opened while this was read keeps what its own listing brought.
@@ -501,6 +520,7 @@ class GitModeController extends ChangeNotifier {
     final found = _repos;
     final picked = repos.where((r) => r.root == root).firstOrNull;
     if (found == null || picked == null || picked.root == repo?.root) return;
+    recordUsed(picked.root, mainRoot: picked.mainRoot);
     found.select(picked);
     _fetched = false;
     _forget();

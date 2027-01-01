@@ -125,15 +125,28 @@ typedef GitCommitEntry = ({
 });
 
 /// A branch History can show: [ref] is what goes to git, [name] what the
-/// user reads, and [current] marks the one checked out.
-typedef GitBranch = ({String ref, String name, bool current});
+/// user reads, [current] marks the one checked out, [committedAt] is its last
+/// commit's Unix time (seconds), and [upstream] is the full remote ref a local
+/// branch tracks, if any.
+typedef GitBranch = ({
+  String ref,
+  String name,
+  bool current,
+  int? committedAt,
+  String? upstream,
+});
 
 /// A git repository reached through a session's shell.
 ///
 /// Every command is `git -C <root>`, so nothing depends on where the shell
 /// happens to be standing, and a command run here never changes that.
 class GitRepo {
-  const GitRepo({required this.root, required this.run, this.mainRoot});
+  const GitRepo({
+    required this.root,
+    required this.run,
+    this.mainRoot,
+    this.worktreeBranch,
+  });
 
   /// The repository's top level, absolute on the host.
   final String root;
@@ -142,9 +155,12 @@ class GitRepo {
   final GitRunner run;
 
   /// The repository's main checkout, when this is one of its linked
-  /// worktrees; null for a repository's own. The picker says whose worktree
-  /// it is, a worktree's folder name alone rarely saying.
+  /// worktrees; null for a repository's own.
   final String? mainRoot;
+
+  /// The branch checked out here (or short sha when detached), as last seen by
+  /// `git worktree list --porcelain`; null when not known yet.
+  final String? worktreeBranch;
 
   /// The last path segment, which is what the picker shows.
   String get name {
@@ -929,8 +945,10 @@ fi
       'for-each-ref',
       // Tabs, which no ref name can hold. A remote's HEAD is only a pointer
       // to one of its branches, listed already under its own name, and the
-      // third field is how it is told apart.
-      '--format=%(HEAD)%09%(refname)%09%(symref)',
+      // third field is how it is told apart. Committer time and upstream ride
+      // in the same call so Recent ordering and remote deduping cost nothing
+      // extra.
+      '--format=%(HEAD)%09%(refname)%09%(symref)%09%(committerdate:unix)%09%(upstream)',
       'refs/heads',
       'refs/remotes',
     ]);
@@ -941,10 +959,16 @@ fi
         continue;
       }
       final ref = parts[1];
+      final committedAt = parts.length > 3 ? int.tryParse(parts[3]) : null;
+      final upstream = parts.length > 4 && parts[4].isNotEmpty
+          ? parts[4]
+          : null;
       branches.add((
         ref: ref,
         name: ref.replaceFirst(RegExp('^refs/(heads|remotes)/'), ''),
         current: parts[0] == '*',
+        committedAt: committedAt,
+        upstream: upstream,
       ));
     }
     return branches;
@@ -1307,23 +1331,50 @@ class GitRepos extends ChangeNotifier {
         r'find "$w" -maxdepth 3 \( "$@" \) -prune -o -name .git -prune '
         r'! -path "$b/.git" -exec dirname {} \; & '
         '${endWith(seconds: seconds)}'
-        '} 2>/dev/null | '
-        r'while IFS= read -r root; do printf "%s\n" "$root"; '
-        '$ownGit -C "\$root" worktree list --porcelain </dev/null 2>/dev/null; '
-        'done';
+        '} 2>/dev/null | { '
+        'set -f; nl=\$(printf "\\n_"); nl=\${nl%_}; seen="\$nl"; '
+        r'while IFS= read -r root; do '
+        r'[ -n "$root" ] || continue; '
+        r'case "$seen" in *"$nl$root$nl"*) continue ;; esac; '
+        r'seen="$seen$root$nl"; '
+        r'printf "%s\n" "$root"; '
+        'out=\$($ownGit -C "\$root" worktree list --porcelain </dev/null 2>/dev/null); '
+        r'[ -n "$out" ] || continue; '
+        r'printf "%s\n\n" "$out"; '
+        r'old_ifs=$IFS; IFS="$nl"; '
+        r'for line in $out; do '
+        r'case "$line" in "worktree "*) '
+        r'wt=${line#"worktree "}; '
+        r'case "$seen" in *"$nl$wt$nl"*) ;; *) seen="$seen$wt$nl" ;; esac '
+        r';; esac; '
+        r'done; '
+        r'IFS=$old_ifs; '
+        'done; }';
     // sh's, whatever the host's login shell is.
     final command = 'sh -c ${GitRepo._quote(script)}';
 
     // Each root, and the main checkout it is a worktree of, if it is one.
     final roots = <String, String?>{};
+    // Each root's checked-out branch (or short sha when detached), from
+    // `worktree list --porcelain`.
+    final branches = <String, String?>{};
     // The listing now being read: its first worktree is always the
     // repository's main checkout, and every one after it a linked one.
     String? main;
     String? worktree;
+    String? head;
+    String? branch;
+    var detached = false;
     var usable = true;
     void end() {
       final path = worktree;
+      final wtHead = head;
+      final wtBranch = branch;
+      final wtDetached = detached;
       worktree = null;
+      head = null;
+      branch = null;
+      detached = false;
       if (path == null) return;
       final first = main == null;
       main ??= path;
@@ -1335,6 +1386,12 @@ class GitRepos extends ChangeNotifier {
       } else {
         roots[path] = main;
       }
+      final resolved =
+          wtBranch ??
+          (wtDetached && wtHead != null
+              ? wtHead.substring(0, wtHead.length < 7 ? wtHead.length : 7)
+              : null);
+      if (resolved != null) branches[path] = resolved;
     }
 
     String? checkout;
@@ -1358,6 +1415,15 @@ class GitRepos extends ChangeNotifier {
         end();
         worktree = line.substring('worktree '.length);
         usable = true;
+      } else if (line.startsWith('HEAD ')) {
+        head = line.substring('HEAD '.length).trim();
+      } else if (line.startsWith('branch ')) {
+        branch = line
+            .substring('branch '.length)
+            .trim()
+            .replaceFirst('refs/heads/', '');
+      } else if (line == 'detached') {
+        detached = true;
       } else if (line == 'bare' || line.startsWith('prunable')) {
         usable = false;
       } else if (line.trim().isEmpty) {
@@ -1403,7 +1469,12 @@ class GitRepos extends ChangeNotifier {
     final sorted = roots.keys.toList()..sort();
     return [
       for (final root in sorted)
-        GitRepo(root: root, run: run, mainRoot: roots[root]),
+        GitRepo(
+          root: root,
+          run: run,
+          mainRoot: roots[root],
+          worktreeBranch: branches[root],
+        ),
     ];
   }
 
