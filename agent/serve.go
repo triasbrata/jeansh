@@ -159,9 +159,23 @@ type server struct {
 	inFlightUserSeq int64 // ledger seq of the in-flight user message
 	turnDelivered   bool  // whether the active backend visibly accepted the current turn
 
+	// Backend switching & auto-reseed state (#1421), all under mu.
+	switching          bool
+	switchReq          bool
+	inFlightUser       *inFlightUserState
+	resumedBeforeInit  bool
+	reseedAttempted    bool
+	preflightBackendFn func(target string) error
+	newBackendFn       func(backendID string, s *server, kept *meta, extra []string, onEvent BackendEventHandler) (Backend, error)
+
 	// Claude's last line was not whole: what follows may be the rest of it.
 	// Only the goroutine that reads claude touches it.
 	lineBroken bool
+}
+
+type inFlightUserState struct {
+	rawLine []byte
+	seq     int64
 }
 
 type pendingRestart struct{ perm, by string }
@@ -719,6 +733,7 @@ func (s *server) onBackendEvent(ev BackendEvent) {
 		s.sched.metaOff = transcriptSize(s.meta.SessionID)
 		s.idleFrom = time.Time{}
 		s.lineBroken = false
+		s.resumedBeforeInit = ev.Started.Resumed
 		s.childAlive, s.turnActive, s.lastActive = true, false, time.Now()
 		m.Exited, m.ExitCode, m.ClaudePid = false, nil, ev.Started.PID
 		writeMeta(s.dir, m)
@@ -746,6 +761,28 @@ func (s *server) onBackendEvent(ev BackendEvent) {
 			relayEv["reason"] = ex.Reason
 		}
 		s.mu.Lock()
+		if s.switchReq {
+			// Outgoing backend stopped cleanly as part of a backend switch:
+			// suppress spurious exited/sleeping events and do not hold wakeups.
+			s.switchReq = false
+			s.pending = map[string]bool{}
+			for id := range s.ruleAsks {
+				s.ruleAnsweredLocked(id, "")
+			}
+			s.dropDBAsksLocked()
+			s.bgRunning, s.bgRaw, s.bgShells = 0, nil, nil
+			if !s.stopping.Load() {
+				s.adoptJobsLocked()
+				s.saveJobsLocked()
+			}
+			s.sched.reset()
+			s.restartPend = nil
+			s.endInterruptLocked()
+			s.childAlive = false
+			s.meta.ClaudePid = 0
+			s.mu.Unlock()
+			return
+		}
 		m := s.meta
 		s.pending = map[string]bool{}
 		// Their rules are saved: the next claude takes them.
@@ -765,6 +802,34 @@ func (s *server) onBackendEvent(ev BackendEvent) {
 		s.restartPend = nil
 		s.endInterruptLocked()
 		s.childAlive = false
+		if !s.sleepReq && !s.stopping.Load() && s.resumedBeforeInit && !s.reseedAttempted && ex.Code != 0 && isMissingSessionError(ex.Stderr) {
+			s.reseedAttempted = true
+			s.resumedBeforeInit = false
+			reseedUser := s.inFlightUser
+			s.inFlightUser = nil
+			active := s.backendIDLocked()
+			s.meta.resetBackendWatermarks(active)
+			st := s.meta.backendState(active)
+			st.SessionID = ""
+			s.meta.SessionID = ""
+			if s.meta.BackendSessions != nil {
+				delete(s.meta.BackendSessions, active)
+			}
+			m.ClaudePid = 0
+			s.freshStart = true
+			if reseedUser != nil {
+				s.queue = append([][]byte{reseedUser.rawLine}, s.queue...)
+				s.queueSeq = append([]int64{reseedUser.seq}, s.queueSeq...)
+			}
+			s.setStateLocked("waking")
+			s.emitRelayLocked(map[string]any{
+				"relay":   "notice",
+				"message": "Previous session could not be resumed; starting a fresh session with handover from ledger.",
+			})
+			s.mu.Unlock()
+			go s.wake()
+			return
+		}
 		if s.sleepReq && !s.stopping.Load() {
 			// closed on purpose: the relay keeps the agent's place
 			s.sleepReq = false
@@ -884,6 +949,14 @@ func (s *server) onClaudeLine(line []byte) {
 	// nothing about the turn.
 	if (p.Type == "system" && p.Subtype == "init") || (p.Type == "assistant" && p.ParentToolUseID == "") {
 		s.turnActive = true
+		s.resumedBeforeInit = false
+		s.reseedAttempted = false
+		s.inFlightUser = nil
+	}
+	if p.Type == "result" {
+		s.resumedBeforeInit = false
+		s.reseedAttempted = false
+		s.inFlightUser = nil
 	}
 	if p.Type == "system" && p.Subtype == "background_tasks_changed" {
 		s.setBackgroundLocked(p.Tasks)
@@ -1418,7 +1491,9 @@ func (s *server) writer(c *client, files []*os.File, from uint64, tail int64, sn
 		// It takes a queued message back (cancel_async_message).
 		"take_back": !s.asOld,
 		// It goes on by itself after a usage limit and takes jeansh_limit.
-		"limit": !s.asOld}
+		"limit": !s.asOld,
+		// It supports live atomic backend switching (jeansh_switch_backend).
+		"switch_backend": !s.asOld}
 	if cut > 0 {
 		attached["tail"] = true
 	}
@@ -1585,6 +1660,8 @@ func (s *server) handleInput(c *client, line []byte) {
 		RequestID      string `json:"request_id"`
 		Item           string `json:"item"`
 		Action         string `json:"action"`
+		Backend        string `json:"backend"`
+		Force          bool   `json:"force"`
 		Request        struct {
 			Subtype  string         `json:"subtype"`
 			Mode     string         `json:"mode"`
@@ -1665,6 +1742,12 @@ func (s *server) handleInput(c *client, line []byte) {
 	case "jeansh_limit":
 		if !s.asOld {
 			s.limitInput(c, p.Action)
+			return
+		}
+		fallthrough
+	case "jeansh_switch_backend":
+		if !s.asOld {
+			s.switchBackend(c, p.RequestID, p.Backend, p.Force)
 			return
 		}
 		fallthrough
@@ -1802,6 +1885,11 @@ func (s *server) settingInput(c *client, rid, sub, mode, model string, settings 
 		return
 	}
 	s.mu.Lock()
+	if s.switching {
+		s.mu.Unlock()
+		reject("backend switch is in progress")
+		return
+	}
 	// The claude coming up takes a mode picked now (see wake).
 	if s.state == "waking" && !s.handed && req.kind == "permission_mode" {
 		s.keepModeLocked(req.value, req.by)
@@ -1883,6 +1971,10 @@ func (s *server) restartWith(c *client, perm string) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.switching {
+		s.sendToLocked(c, map[string]any{"relay": "rejected", "reason": "backend switch is in progress"})
+		return
+	}
 	switch s.state {
 	case "sleeping", "waking":
 		if s.handed && perm != "" && perm != s.childPerm {
@@ -1946,6 +2038,11 @@ func (s *server) userInput(c *client, line []byte) {
 		ev["truncated"] = true
 	}
 	s.mu.Lock()
+	if s.switching {
+		s.mu.Unlock()
+		s.sendTo(c, map[string]any{"relay": "rejected", "reason": "backend switch is in progress"})
+		return
+	}
 	if s.stopping.Load() || s.state == "exited" {
 		s.mu.Unlock()
 		s.sendTo(c, map[string]any{"relay": "rejected", "reason": "claude is not running; start --resume brings it back"})
@@ -1965,8 +2062,13 @@ func (s *server) userInput(c *client, line []byte) {
 	s.restoreHoldLocked() // here, not at the tick: a short turn can pass between two
 	switch s.state {
 	case "running":
+		wireLine, res := s.prepareWireUserLineLocked(line, userSeq)
+		if res.NeedsFreshSession {
+			s.rotateFreshSessionLocked(line, userSeq)
+			s.mu.Unlock()
+			return
+		}
 		s.turnActive = true
-		wireLine, _ := s.prepareWireUserLineLocked(line, userSeq)
 		b := s.backend
 		s.mu.Unlock()
 		if b != nil {
@@ -2048,6 +2150,8 @@ func (s *server) statusLocked(force bool) {
 // sleepable says why the agent cannot sleep now, "" when it can.
 func (s *server) sleepable() string {
 	switch {
+	case s.switching:
+		return "backend switch is in progress"
 	case s.state != "running" || !s.childAlive:
 		return "not running"
 	case len(s.pending) > 0 || len(s.dbAsks) > 0:
@@ -2126,6 +2230,8 @@ func (s *server) trySleep() map[string]any {
 // reasons, and what a sleeping agent keeps that a stop ends.
 func (s *server) busyLocked() string {
 	switch {
+	case s.switching:
+		return "backend switch is in progress"
 	case s.jobsRunningLocked() > 0 || s.bgRunning > 0:
 		return "background tasks are running"
 	case s.state == "exited":
@@ -2165,7 +2271,7 @@ func (s *server) stopIfIdle() map[string]any {
 // runs, and claude is asleep, or idle long enough with no turn, ask, task or
 // scheduled job.
 func (s *server) reloadDueLocked() bool {
-	if s.jobsRunningLocked() > 0 {
+	if s.switching || s.jobsRunningLocked() > 0 {
 		return false
 	}
 	switch s.state {
@@ -2215,6 +2321,9 @@ func (s *server) reload(ln net.Listener, lk *os.File, up *upgrade) {
 func (s *server) tryWake() map[string]any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.switching {
+		return map[string]any{"ok": false, "state": s.state, "error": "backend switch is in progress"}
+	}
 	switch s.state {
 	case "running", "waking":
 		return map[string]any{"ok": true, "state": s.state, "already": true}
@@ -2239,7 +2348,14 @@ func (s *server) wake() {
 	resume := !fresh && s.meta.sessionForBackend(s.meta.Backend) != ""
 	s.freshStart = false
 	if fresh {
-		s.meta.resetBackendWatermarks(s.backendIDLocked())
+		active := s.backendIDLocked()
+		s.meta.resetBackendWatermarks(active)
+		if active == BackendClaude && s.meta.SessionID == "" {
+			s.meta.setBackendSession(BackendClaude, uuidV4())
+		}
+		writeMeta(s.dir, s.meta)
+	} else if s.backendIDLocked() == BackendClaude && s.meta.SessionID == "" {
+		s.meta.setBackendSession(BackendClaude, uuidV4())
 		writeMeta(s.dir, s.meta)
 	}
 	s.mu.Unlock()
@@ -2291,16 +2407,30 @@ func (s *server) handOver() {
 		s.queue, s.queueSeq, s.handed = nil, nil, true
 		s.keptClock = time.Time{} // a message: the idle time starts over
 		s.turnActive, s.lastActive = true, time.Now()
-		wireLines := make([][]byte, len(q))
+		wireLines := make([][]byte, 0, len(q))
+		rotated := false
 		for i, l := range q {
 			var uSeq int64
 			if i < len(qSeq) {
 				uSeq = qSeq[i]
 			}
-			wireLines[i], _ = s.prepareWireUserLineLocked(l, uSeq)
+			wl, res := s.prepareWireUserLineLocked(l, uSeq)
+			if res.NeedsFreshSession {
+				s.queue = append(q[i:], s.queue...)
+				if i < len(qSeq) {
+					s.queueSeq = append(qSeq[i:], s.queueSeq...)
+				}
+				s.rotateFreshSessionLocked(nil, 0)
+				rotated = true
+				break
+			}
+			wireLines = append(wireLines, wl)
 		}
 		b := s.backend
 		s.mu.Unlock()
+		if rotated {
+			return
+		}
 		if b != nil {
 			for _, wl := range wireLines {
 				b.SendUser(wl)
@@ -2314,6 +2444,7 @@ func (s *server) handOver() {
 // tracking for the in-flight turn (#1419).
 func (s *server) prepareWireUserLineLocked(rawLine []byte, userSeq int64) ([]byte, HandoverResult) {
 	s.inFlightUserSeq = userSeq
+	s.inFlightUser = &inFlightUserState{rawLine: append([]byte(nil), rawLine...), seq: userSeq}
 	s.turnDelivered = false
 	if s.dir == "" || s.meta == nil {
 		return rawLine, HandoverResult{}
@@ -2332,6 +2463,36 @@ func (s *server) prepareWireUserLineLocked(rawLine []byte, userSeq int64) ([]byt
 		s.pendingDeltaSeq = res.LastCoveredSeq
 	}
 	return wrapUserLineWithDelta(rawLine, res.Delta), res
+}
+
+// rotateFreshSessionLocked rotates a warm backend session whose context window
+// is too full for the handover delta to a fresh session with ledger re-seed.
+func (s *server) rotateFreshSessionLocked(rawLine []byte, userSeq int64) {
+	active := s.backendIDLocked()
+	s.meta.resetBackendWatermarks(active)
+	st := s.meta.backendState(active)
+	st.SessionID = ""
+	s.meta.SessionID = ""
+	if s.meta.BackendSessions != nil {
+		delete(s.meta.BackendSessions, active)
+	}
+	s.freshStart = true
+	s.inFlightUser = nil
+	s.pendingDeltaSeq = 0
+	s.inFlightUserSeq = 0
+	s.turnDelivered = false
+	s.turnActive = false
+	s.handed = false
+	if len(rawLine) > 0 {
+		s.queue = append([][]byte{append([]byte(nil), rawLine...)}, s.queue...)
+		s.queueSeq = append([]int64{userSeq}, s.queueSeq...)
+	}
+	s.emitRelayLocked(map[string]any{
+		"relay":   "notice",
+		"message": "Session context is full; rotating to a fresh session with handover from ledger.",
+	})
+	s.wakeAfter = true
+	s.beginSleepLocked()
 }
 
 // observeUsageAndWatermarksLocked records per-backend context window/usage
@@ -2386,6 +2547,15 @@ func (s *server) observeUsageAndWatermarksLocked(line []byte, p *evProbe, resIsE
 			st.DeliveredSeq = target
 			if firstDelivery {
 				dirty = true
+			}
+		}
+	case "user":
+		// Backend-emitted tool_result lines belong to the active turn on this
+		// backend; advance DeliveredSeq so a mid-turn follow-up never treats
+		// this backend's own tool_result as an unseen cross-backend delta.
+		if s.turnDelivered {
+			if curSeq := int64(s.seq); curSeq > st.DeliveredSeq {
+				st.DeliveredSeq = curSeq
 			}
 		}
 	case "result":

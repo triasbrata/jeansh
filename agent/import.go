@@ -323,7 +323,7 @@ func relaysOn(session, ws, tab string) (out []relay) {
 			}
 			dir := agentDir(w.Name(), t.Name())
 			m, err := readMeta(dir)
-			if err == nil && m.SessionID == session && !m.Exited && agentRunning(dir) {
+			if err == nil && m.ownsSession(session) && !m.Exited && agentRunning(dir) {
 				out = append(out, relay{w.Name(), t.Name(), m})
 			}
 		}
@@ -415,7 +415,7 @@ func importAdopt(args []string) int {
 	}
 	held := false
 	if merr == nil && !m.Exited && (running || m.State == "sleeping") {
-		if m.SessionID != *session {
+		if !m.ownsSession(*session) {
 			return fail(2, "import adopt: the agent %s/%s already runs another session; nothing was stopped", *ws, *tab)
 		}
 		if running && m.State != "sleeping" {
@@ -425,7 +425,7 @@ func importAdopt(args []string) int {
 			return startAgent([]string{"--ws", *ws, "--tab", *tab, "--cwd", m.Cwd, "--resume", *session}, true)
 		}
 		held = true
-	} else if !running && merr == nil && !m.Exited && m.SessionID == *session {
+	} else if !running && merr == nil && !m.Exited && m.ownsSession(*session) {
 		held = true // its relay is gone
 	}
 	rows, err := listClaudeAgents("")

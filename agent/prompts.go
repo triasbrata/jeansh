@@ -147,6 +147,11 @@ func keepPast(old, m *meta) {
 	if old.SessionID == "" || old.SessionID == m.SessionID {
 		return
 	}
+	// During a backend switch, old.SessionID remains parked in BackendSessions /
+	// BackendState rather than becoming a retired past session.
+	if m.ownsSession(old.SessionID) {
+		return
+	}
 	// A session gone back to is the current one again, not an earlier one.
 	past := slices.DeleteFunc(slices.Clone(m.Past), func(id string) bool {
 		return id == old.SessionID || id == m.SessionID
