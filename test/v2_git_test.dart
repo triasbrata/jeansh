@@ -1310,7 +1310,7 @@ void main() {
     );
 
     await _tap(tester, _named('Branch main'));
-    expect(find.text('BRANCHES'), findsOneWidget);
+    expect(find.text('CURRENT & RECENT'), findsOneWidget);
     expect(find.text('✓'), findsOneWidget);
     await _tap(tester, find.text('other'));
     // Asked first, naming both branches; Cancel changes nothing.
@@ -1578,7 +1578,9 @@ void main() {
     expect(_named('Branch main'), findsOneWidget);
 
     await _tap(tester, _named(RegExp('^Repository')));
-    expect(find.text('three (worktree of one)'), findsOneWidget);
+    expect(find.text('Worktrees (1)'), findsOneWidget);
+    expect(find.text('three'), findsOneWidget);
+    expect(find.text('three (worktree of one)'), findsNothing);
     await _tap(tester, find.text('two'));
     expect(_in('Git · two'), findsOneWidget);
     expect(_named('Branch side'), findsOneWidget);
@@ -1795,8 +1797,10 @@ void main() {
     final rig = await _open(tester, before: released);
     await _menu(tester, 'History');
     await _tap(tester, _named('Branch main'));
-    expect(find.text('BRANCHES'), findsOneWidget);
-    expect(find.text('REMOTE'), findsOneWidget);
+    expect(find.text('CURRENT & RECENT'), findsOneWidget);
+    expect(find.text('Remote (1)'), findsOneWidget);
+    expect(find.text('origin/release/1.4'), findsNothing);
+    await _tap(tester, find.text('Remote (1)'));
     shownToasts.clear();
     await _tap(tester, find.text('origin/release/1.4'));
     expect(
@@ -1845,7 +1849,7 @@ void main() {
     expect(_row('Switch to main'), findsNothing);
 
     await _tap(tester, _named('History of main'));
-    expect(find.text('REMOTE'), findsOneWidget);
+    expect(find.text('Remote (1)'), findsOneWidget);
     await _tap(tester, find.text('other'));
     expect(_named('History of other'), findsOneWidget);
     expect(_named('Branch main'), findsOneWidget);
@@ -1880,7 +1884,7 @@ void main() {
     await _tap(
       tester,
       find.descendant(
-        of: find.byWidgetPredicate((w) => w is PopupMenuItem<VoidCallback>),
+        of: find.byKey(tuiPickerMenuKey),
         matching: find.text('main'),
       ),
     );
@@ -1889,6 +1893,7 @@ void main() {
 
     // A remote branch's too, and one deleted since is no longer looked at.
     await _tap(tester, _named('History of main'));
+    await _tap(tester, find.text('Remote (1)'));
     await _tap(tester, find.text('origin/release/1.4'));
     expect(_row('edit release.txt'), findsOneWidget);
     await tester.runAsync(
@@ -1955,13 +1960,16 @@ void main() {
     );
     await _phone(tester);
     await _menu(tester, 'History');
-    bool marked(String label) => tester
-        .widget<TuiSheetOption>(
-          find.byWidgetPredicate(
-            (w) => w is TuiSheetOption && w.label == label,
+    bool marked(String label) => find
+        .descendant(
+          of: find.ancestor(
+            of: _inSheet(label),
+            matching: find.byType(InkWell),
           ),
+          matching: find.text('✓'),
         )
-        .selected;
+        .evaluate()
+        .isNotEmpty;
 
     await _tap(tester, _named('History of $sha'));
     expect(marked('$sha (checked out)'), isTrue);
@@ -2014,6 +2022,7 @@ void main() {
       greaterThanOrEqualTo(44),
     );
     await _tap(tester, _named('History of main'));
+    await _tap(tester, _inSheet('Remote (1)'));
     await _tap(tester, _inSheet('origin/release/1.4'));
     for (final label in [
       'Changes on origin/release/1.4',
@@ -2327,16 +2336,18 @@ void main() {
       await _phone(tester);
 
       await _tap(tester, _named('Branch main'));
-      expect(_inSheet('BRANCHES'), findsOneWidget);
+      expect(_inSheet('CURRENT & RECENT'), findsOneWidget);
       // The branch checked out is marked.
-      bool marked(String branch) => tester
-          .widget<TuiSheetOption>(
-            find.ancestor(
+      bool marked(String branch) => find
+          .descendant(
+            of: find.ancestor(
               of: _inSheet(branch),
-              matching: find.byType(TuiSheetOption),
+              matching: find.byType(InkWell),
             ),
+            matching: find.text('✓'),
           )
-          .selected;
+          .evaluate()
+          .isNotEmpty;
       expect([marked('main'), marked('other')], [true, false]);
       await _tap(tester, _inSheet('other'));
       expect(find.text('Switch from main to other?'), findsOneWidget);

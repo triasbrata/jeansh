@@ -358,7 +358,7 @@ void main() {
     expect(typed(tester), 'fix for dev');
 
     // Answered at once, with no frame between the two repositories.
-    await pickRepo(tester, 'agent-x (worktree of dev)');
+    await pickRepo(tester, 'agent-x');
     expect(typed(tester), 'fix for the agent');
   });
 
@@ -479,7 +479,7 @@ void main() {
     tester,
   ) async {
     await pumpList(tester);
-    await pickRepo(tester, 'agent-x (worktree of dev)');
+    await pickRepo(tester, 'agent-x');
     final searched = searches().length;
     final fetched = asked("'fetch'").length;
 
@@ -657,7 +657,7 @@ void main() {
     expect(find.bySemanticsLabel('Branch main'), findsOneWidget);
 
     shell.holdAgent = Completer<void>();
-    await pickRepo(tester, 'agent-x (worktree of dev)');
+    await pickRepo(tester, 'agent-x');
     expect(find.bySemanticsLabel('Branch main'), findsNothing);
     expect(find.text('main.dart'), findsNothing);
 
