@@ -13,7 +13,7 @@ import '../termul/tui_tooltip.dart';
 /// Icon representing an agent backend in composer strips and menus.
 IconData agentBackendIcon(String backend) => switch (backend) {
   AgentBackend.agy => Icons.hub_outlined,
-  _ when AgentBackend.isClaudeApi(backend) => Icons.api_outlined,
+  _ when AgentBackend.isCustomProvider(backend) => Icons.api_outlined,
   _ => Icons.memory_outlined,
 };
 

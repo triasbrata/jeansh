@@ -17,15 +17,15 @@ func normalizeBackend(id string) string {
 }
 
 // parseBackend validates a --backend flag value. Empty defaults to "claude".
-// Recognized backends are "claude", "agy", and "claude-api:<profile-id>";
-// anything else is rejected.
+// Recognized backends are "claude", "agy", "claude-api:<profile-id>", and
+// "openai-http:<profile-id>"; anything else is rejected.
 func parseBackend(id string) (string, error) {
 	id = normalizeBackend(id)
 	switch {
-	case id == BackendClaude, id == BackendAgy, isClaudeAPIBackend(id):
+	case id == BackendClaude, id == BackendAgy, isClaudeAPIBackend(id), isOpenAIHTTPBackend(id):
 		return id, nil
 	default:
-		return "", fmt.Errorf("unknown backend %q (expected %q, %q, or %q)", id, BackendClaude, BackendAgy, BackendClaudeAPIPrefix+"<id>")
+		return "", fmt.Errorf("unknown backend %q (expected %q, %q, %q, or %q)", id, BackendClaude, BackendAgy, BackendClaudeAPIPrefix+"<id>", BackendOpenAIHTTPPrefix+"<id>")
 	}
 }
 
@@ -141,6 +141,9 @@ func newBackend(backendID string, s *server, kept *meta, extra []string, onEvent
 	if profileID, ok := claudeAPIProfileID(id); ok {
 		return newClaudeAPIBackend(s, kept, extra, onEvent, id, profileID)
 	}
+	if profileID, ok := openAIHTTPProfileID(id); ok {
+		return newHTTPBackend(s, kept, extra, onEvent, id, profileID)
+	}
 	if id == BackendAgy {
 		return newAgyBackend(s, kept, extra, onEvent)
 	}
@@ -178,6 +181,17 @@ func probeBackends() []backendAvailability {
 
 	if profiles, err := readProviderProfiles(); err == nil {
 		for _, p := range profiles {
+			if p.Kind == ProviderKindOpenAIHTTP {
+				out = append(out, backendAvailability{
+					ID:           BackendOpenAIHTTPPrefix + p.ID,
+					Name:         p.Name,
+					Available:    true,
+					BaseURL:      p.BaseURL,
+					DefaultModel: p.DefaultModel,
+					Kind:         p.Kind,
+				})
+				continue
+			}
 			out = append(out, backendAvailability{
 				ID:           BackendClaudeAPIPrefix + p.ID,
 				Name:         p.Name,

@@ -19,8 +19,9 @@ import 'tui.dart';
 
 const _title = 'API providers';
 const _hostOnlyNote =
-    'Custom Anthropic-compatible endpoints run through Claude Code. '
-    'API keys are stored only on each host (mode 0600) and are never synced or logged.';
+    'Configure custom Anthropic (via Claude Code) or pure-HTTP OpenAI-compatible '
+    'endpoints. API keys are stored only on each host (mode 0600) and are never '
+    'synced or logged.';
 
 /// Validates a provider base URL client-side before sending to the host
 /// (the host enforces the exact same rule).
@@ -206,6 +207,10 @@ class _ProvidersPerHostState extends State<ProvidersPerHost>
                 children: [
                   TuiText(provider.name, bold: true),
                   TuiBadge(
+                    label: provider.isOpenAIHttp ? 'OpenAI HTTP' : 'Anthropic',
+                    tone: TuiTextTone.muted,
+                  ),
+                  TuiBadge(
                     label: provider.hasKey ? 'Key saved (0600)' : 'No key',
                     tone: provider.hasKey ? TuiTextTone.green : TuiTextTone.dim,
                   ),
@@ -332,6 +337,7 @@ class _ApiProviderDialogState extends State<_ApiProviderDialog> {
   late final TextEditingController _defaultModel = TextEditingController(
     text: widget.existing?.defaultModel ?? '',
   );
+  late String _kind = widget.existing?.kind ?? ApiProvider.kindAnthropic;
   bool _obscureKey = true;
 
   @override
@@ -356,6 +362,7 @@ class _ApiProviderDialogState extends State<_ApiProviderDialog> {
         baseUrl: _baseUrl.text.trim(),
         apiKey: _apiKey.text.trim(),
         defaultModel: _defaultModel.text.trim(),
+        kind: _kind,
       ),
     );
   }
@@ -363,6 +370,7 @@ class _ApiProviderDialogState extends State<_ApiProviderDialog> {
   @override
   Widget build(BuildContext context) {
     final editing = widget.existing != null;
+    final isOpenAI = _kind == ApiProvider.kindOpenAIHttp;
     return TuiDialog(
       title: editing ? 'Edit API provider' : 'Add API provider',
       message:
@@ -388,10 +396,33 @@ class _ApiProviderDialogState extends State<_ApiProviderDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 12,
           children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 6,
+              children: [
+                const TuiText(
+                  'Provider Type',
+                  tone: TuiTextTone.muted,
+                  size: 12,
+                ),
+                TuiSelect<String>(
+                  key: const ValueKey('provider-field-kind'),
+                  options: const [
+                    (ApiProvider.kindAnthropic, 'Anthropic (via Claude Code)'),
+                    (
+                      ApiProvider.kindOpenAIHttp,
+                      'OpenAI-compatible (Pure HTTP)',
+                    ),
+                  ],
+                  value: _kind,
+                  onChanged: (v) => setState(() => _kind = v),
+                ),
+              ],
+            ),
             TuiField(
               key: const ValueKey('provider-field-name'),
               label: 'Name',
-              hint: 'e.g. LiteLLM Proxy',
+              hint: isOpenAI ? 'e.g. Local Ollama' : 'e.g. LiteLLM Proxy',
               controller: _name,
               autofocus: !editing,
               textInputAction: TextInputAction.next,
@@ -401,7 +432,9 @@ class _ApiProviderDialogState extends State<_ApiProviderDialog> {
             TuiField(
               key: const ValueKey('provider-field-url'),
               label: 'Base URL',
-              hint: 'https://api.example.com or http://127.0.0.1:4000',
+              hint: isOpenAI
+                  ? 'https://api.openai.com/v1 or http://127.0.0.1:11434'
+                  : 'https://api.example.com or http://127.0.0.1:4000',
               controller: _baseUrl,
               mono: true,
               autocorrect: false,
@@ -414,6 +447,8 @@ class _ApiProviderDialogState extends State<_ApiProviderDialog> {
               label: 'API Key',
               hint: editing && widget.existing!.hasKey
                   ? 'Leave blank to keep existing key'
+                  : isOpenAI
+                  ? 'sk-… (optional for local Ollama/vLLM)'
                   : 'sk-ant-…',
               helper: 'Sent over stdin; saved on host as 0600 only.',
               controller: _apiKey,
@@ -433,7 +468,9 @@ class _ApiProviderDialogState extends State<_ApiProviderDialog> {
             TuiField(
               key: const ValueKey('provider-field-model'),
               label: 'Default Model (optional)',
-              hint: 'e.g. claude-sonnet-4-5',
+              hint: isOpenAI
+                  ? 'e.g. gpt-4o or llama3.2'
+                  : 'e.g. claude-sonnet-4-5',
               controller: _defaultModel,
               mono: true,
               autocorrect: false,

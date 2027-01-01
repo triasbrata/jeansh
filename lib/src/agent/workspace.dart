@@ -13,6 +13,10 @@ class AgentBackend {
   /// Code (`claude-api:<profile-id>`).
   static const claudeApiPrefix = 'claude-api:';
 
+  /// Prefix for pure-HTTP OpenAI-compatible API backends running directly in
+  /// `jeansh-agent` (`openai-http:<profile-id>`).
+  static const openAIHttpPrefix = 'openai-http:';
+
   /// Default backend when none is stored or reported.
   static const defaultId = claude;
 
@@ -29,13 +33,29 @@ class AgentBackend {
   static String? claudeApiProfileId(String id) =>
       isClaudeApi(id) ? id.substring(claudeApiPrefix.length) : null;
 
+  /// Whether [id] is a valid pure-HTTP OpenAI-compatible backend id
+  /// (`openai-http:<profile-id>`).
+  static bool isOpenAIHttp(String id) =>
+      id.startsWith(openAIHttpPrefix) &&
+      validAgentId(id.substring(openAIHttpPrefix.length));
+
+  /// Extracts `<profile-id>` from `openai-http:<profile-id>`, or null.
+  static String? openAIHttpProfileId(String id) =>
+      isOpenAIHttp(id) ? id.substring(openAIHttpPrefix.length) : null;
+
+  /// Whether [id] is any custom API provider backend (`claude-api:<id>` or
+  /// `openai-http:<id>`).
+  static bool isCustomProvider(String id) =>
+      isClaudeApi(id) || isOpenAIHttp(id);
+
   /// Whether [id] runs on Claude Code (`claude` or `claude-api:<profile-id>`).
   static bool isClaudeFamily(String id) => id == claude || isClaudeApi(id);
 
-  /// Whether [value] is a recognized backend id (`claude`, `agy`, or
-  /// `claude-api:<profile-id>`).
+  /// Whether [value] is a recognized backend id (`claude`, `agy`,
+  /// `claude-api:<profile-id>`, or `openai-http:<profile-id>`).
   static bool isValid(Object? value) =>
-      value is String && (ids.contains(value) || isClaudeApi(value));
+      value is String &&
+      (ids.contains(value) || isClaudeApi(value) || isOpenAIHttp(value));
 
   /// Normalizes a backend id from JSON or CLI output, defaulting to [defaultId].
   static String normalize(Object? value) =>
@@ -50,6 +70,7 @@ class AgentBackend {
     agy => 'Antigravity',
     claude => 'Claude',
     _ when isClaudeApi(id) => id.substring(claudeApiPrefix.length),
+    _ when isOpenAIHttp(id) => id.substring(openAIHttpPrefix.length),
     _ => id,
   };
 }

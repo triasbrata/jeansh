@@ -68,10 +68,12 @@ class _FakeProvidersHost {
         },
         for (final p in profiles.values)
           {
-            'id': 'claude-api:${p['id']}',
+            'id': (p['kind'] == ApiProvider.kindOpenAIHttp)
+                ? 'openai-http:${p['id']}'
+                : 'claude-api:${p['id']}',
             'name': p['name'],
             'available': true,
-            'path': '/bin/claude',
+            if (p['kind'] != ApiProvider.kindOpenAIHttp) 'path': '/bin/claude',
             'base_url': p['base_url'],
             if ((p['default_model'] as String? ?? '').isNotEmpty)
               'default_model': p['default_model'],
@@ -161,6 +163,38 @@ void main() {
       expect(caps.backend, 'claude-api:myproxy');
       expect(caps.supportsBypass, isTrue);
       expect(caps.supportsEffort, isTrue);
+    });
+
+    test('AgentBackend recognizes openai-http:<id>', () {
+      expect(AgentBackend.isOpenAIHttp('openai-http:ollama'), isTrue);
+      expect(AgentBackend.isOpenAIHttp('openai-http:'), isFalse);
+      expect(AgentBackend.isOpenAIHttp('openai-http:BAD_ID'), isFalse);
+      expect(AgentBackend.isClaudeFamily('openai-http:ollama'), isFalse);
+      expect(AgentBackend.isCustomProvider('openai-http:ollama'), isTrue);
+      expect(AgentBackend.isCustomProvider('claude-api:myproxy'), isTrue);
+      expect(
+        AgentBackend.normalize('openai-http:ollama'),
+        'openai-http:ollama',
+      );
+      expect(
+        AgentBackend.maybeParse('openai-http:ollama'),
+        'openai-http:ollama',
+      );
+      expect(AgentBackend.label('openai-http:ollama'), 'ollama');
+
+      final caps = BackendInfo.defaultsFor('openai-http:ollama');
+      expect(caps.backend, 'openai-http:ollama');
+      expect(caps.supportsBypass, isTrue);
+      expect(caps.supportsEffort, isFalse);
+
+      const p = ApiProvider(
+        id: 'ollama',
+        name: 'Local Ollama',
+        baseUrl: 'http://127.0.0.1:11434',
+        kind: ApiProvider.kindOpenAIHttp,
+      );
+      expect(p.isOpenAIHttp, isTrue);
+      expect(p.backendId, 'openai-http:ollama');
     });
 
     test(
@@ -302,6 +336,65 @@ void main() {
         expect(fake.keys, isEmpty);
       },
     );
+
+    testWidgets(
+      'adds an OpenAI-compatible (Pure HTTP) provider via kind selector',
+      (tester) async {
+        final fake = _FakeProvidersHost();
+        final up = ValueNotifier(true);
+        final drop = AgentWakeHooks.register(
+          AgentHookLink(
+            host: _box,
+            cli: AgentCli(fake.run, open: fake.open),
+            isConnected: () => up.value,
+            changes: up,
+          ),
+        );
+        addTearDown(drop);
+
+        SharedPreferences.setMockInitialValues({
+          HostRepository.storageKey: jsonEncode([_box.toJson()]),
+        });
+        await tester.binding.setSurfaceSize(const Size(1000, 1400));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: jeanshTheme(TermulPalette.paper),
+            home: const SettingsPage(initialSection: 'agents'),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final addBtn = find.byKey(const ValueKey('provider-add:box'));
+        await tester.ensureVisible(addBtn);
+        await tester.tap(addBtn);
+        await tester.pumpAndSettle();
+
+        // Select OpenAI-compatible (Pure HTTP) provider kind.
+        await tester.tap(find.text('OpenAI-compatible (Pure HTTP)'));
+        await tester.pumpAndSettle();
+
+        Future<void> typeInto(String keyName, String value) => tester.enterText(
+          find.descendant(
+            of: find.byKey(ValueKey(keyName)),
+            matching: find.byType(TextFormField),
+          ),
+          value,
+        );
+        await typeInto('provider-field-name', 'Local Ollama');
+        await typeInto('provider-field-url', 'http://127.0.0.1:11434');
+        await typeInto('provider-field-model', 'llama3.2');
+        await tester.tap(find.byKey(const ValueKey('provider-save')));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(TuiDialog), findsNothing);
+        expect(fake.profiles['local-ollama']?['kind'], 'openai-http');
+        expect(find.text('Local Ollama'), findsOneWidget);
+        expect(find.text('OpenAI HTTP'), findsOneWidget);
+        expect(find.textContaining('openai-http:local-ollama'), findsOneWidget);
+      },
+    );
   });
 
   group('Custom backend in switcher and launcher', () {
@@ -315,6 +408,14 @@ void main() {
         baseUrl: 'https://proxy.example.com',
         defaultModel: 'claude-sonnet-4-5',
         kind: 'anthropic',
+      ),
+      HostBackend(
+        id: 'openai-http:ollama',
+        name: 'Local Ollama',
+        available: true,
+        baseUrl: 'http://127.0.0.1:11434',
+        defaultModel: 'llama3.2',
+        kind: 'openai-http',
       ),
     ];
 
@@ -353,14 +454,19 @@ void main() {
           find.byKey(const ValueKey('choice-backend-claude-api:myproxy')),
           findsOneWidget,
         );
+        expect(
+          find.byKey(const ValueKey('choice-backend-openai-http:ollama')),
+          findsOneWidget,
+        );
         expect(find.text('My Proxy'), findsOneWidget);
+        expect(find.text('Local Ollama'), findsOneWidget);
         expect(find.text('https://proxy.example.com'), findsOneWidget);
 
         await tester.tap(
-          find.byKey(const ValueKey('choice-backend-claude-api:myproxy')),
+          find.byKey(const ValueKey('choice-backend-openai-http:ollama')),
         );
         await tester.pumpAndSettle();
-        expect(switchedTo, 'claude-api:myproxy');
+        expect(switchedTo, 'openai-http:ollama');
       },
     );
 

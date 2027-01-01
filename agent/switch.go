@@ -22,6 +22,16 @@ func preflightBackend(target string) error {
 		}
 		_, _, err := findClaudeSource()
 		return err
+	case isOpenAIHTTPBackend(norm):
+		pid, _ := openAIHTTPProfileID(norm)
+		profile, _, err := lookupProvider(pid)
+		if err != nil {
+			return err
+		}
+		if profile.Kind != ProviderKindOpenAIHTTP {
+			return fmt.Errorf("provider %q has kind %q, not %q", pid, profile.Kind, ProviderKindOpenAIHTTP)
+		}
+		return nil
 	case norm == BackendAgy:
 		_, _, err := findAgySource()
 		return err

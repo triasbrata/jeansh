@@ -140,17 +140,20 @@ class HostBackend {
       Object.hash(id, name, available, path, baseUrl, defaultModel, kind);
 }
 
-/// One custom Anthropic-compatible API provider stored on a host via
-/// `jeansh-agent providers`. Never carries the raw API key.
+/// One custom API provider stored on a host via `jeansh-agent providers`.
+/// Never carries the raw API key.
 class ApiProvider {
   const ApiProvider({
     required this.id,
     required this.name,
     required this.baseUrl,
     this.defaultModel = '',
-    this.kind = 'anthropic',
+    this.kind = kindAnthropic,
     this.hasKey = false,
   });
+
+  static const kindAnthropic = 'anthropic';
+  static const kindOpenAIHttp = 'openai-http';
 
   final String id;
   final String name;
@@ -159,7 +162,11 @@ class ApiProvider {
   final String kind;
   final bool hasKey;
 
-  String get backendId => '${AgentBackend.claudeApiPrefix}$id';
+  bool get isOpenAIHttp => kind == kindOpenAIHttp;
+
+  String get backendId => isOpenAIHttp
+      ? '${AgentBackend.openAIHttpPrefix}$id'
+      : '${AgentBackend.claudeApiPrefix}$id';
 
   static ApiProvider? fromJson(Object? json) {
     if (json is! Map) return null;
