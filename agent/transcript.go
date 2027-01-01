@@ -26,21 +26,30 @@ func findTranscriptBySession(session string) string {
 	return ""
 }
 
-// cmdTranscript prints the conversation of a Claude Code session as the
-// user and assistant lines of its transcript, the tail of at most --max bytes
+// cmdTranscript prints the conversation of a tab or session as its user and
+// assistant lines (reading canonical ledger.jsonl when present, falling back to
+// Claude Code's transcript for legacy tabs), the tail of at most --max bytes
 // (a line cut at the start is dropped), never a sidechain's. A session with no
-// transcript prints nothing: a new one has none, and that is no error.
+// conversation file prints nothing: a new one has none, and that is no error.
 func cmdTranscript(args []string) int {
 	fs := newFlags("transcript")
+	ws := fs.String("ws", "", "")
+	tab := fs.String("tab", "", "")
 	session := fs.String("session", "", "")
 	max := fs.Int64("max", transcriptDefaultMax, "")
 	if err := fs.Parse(args); err != nil {
 		return fail(2, "transcript: %v", err)
 	}
-	if !validSession(*session) {
+	if (*ws != "" || *tab != "") && (!validID(*ws) || !validID(*tab)) {
+		return fail(2, "transcript: --ws and --tab must match [a-z0-9-]{1,64}")
+	}
+	if *session != "" && !validAnySession(*session) {
 		return fail(2, "transcript: --session is not a session id")
 	}
-	path := findTranscriptBySession(*session)
+	if *session == "" && (*ws == "" || *tab == "") {
+		return fail(2, "transcript: --session or --ws/--tab is required")
+	}
+	path, _ := resolveConversationFile(*ws, *tab, *session)
 	if path == "" {
 		return 0
 	}

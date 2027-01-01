@@ -374,6 +374,9 @@ func cmdServe(args []string) int {
 				if old.Model != "" {
 					s.meta.Model = old.Model
 				}
+				if *perm == "" && old.PermMode != "" {
+					s.meta.PermMode = old.PermMode
+				}
 				s.meta.Effort, s.meta.Ultracode, s.meta.PickedFrom = old.Effort, old.Ultracode, old.PickedFrom
 			}
 		}
@@ -825,11 +828,11 @@ func (s *server) onClaudeLine(line []byte) {
 	}
 	s.mu.Lock()
 	s.lastActive = time.Now()
+	var resOutcome, resErr string
+	var resIsErr bool
 	if p.Type == "result" {
 		s.turnActive = false
-		// The history index follows the conversation, so the next device to
-		// open it does not wait for it.
-		kickIndex(s.meta.SessionID)
+		resOutcome, resIsErr, resErr = s.classifyResultOutcomeLocked(line, &p)
 	}
 	if p.Type == "result" || (p.Type == "system" && p.Subtype == "init") {
 		// A turn ends, or a turn begins (a peer's message is written to the
@@ -865,8 +868,11 @@ func (s *server) onClaudeLine(line []byte) {
 			s.sendNowSparedLocked(p.Response.Response)
 		case p.Type == "result":
 			s.emitLocked(line)
+			s.recordLedgerBackendLineLocked(s.seq, line, &p, resOutcome, resIsErr, resErr)
+			ws, tab, sid := s.meta.Ws, s.meta.Tab, s.meta.SessionID
 			s.interruptedLocked(p.Subtype)
 			s.mu.Unlock()
+			kickIndexFor(ws, tab, sid)
 			return
 		}
 	}
@@ -914,6 +920,7 @@ func (s *server) onClaudeLine(line []byte) {
 		return
 	}
 	s.emitLocked(line)
+	s.recordLedgerBackendLineLocked(s.seq, line, &p, resOutcome, resIsErr, resErr)
 	mismatch := p.Type == "system" && p.Subtype == "init" && p.SessionID != "" && p.SessionID != s.meta.SessionID
 	if mismatch {
 		old := s.meta.SessionID
@@ -925,7 +932,13 @@ func (s *server) onClaudeLine(line []byte) {
 		s.emitRelayLocked(map[string]any{"relay": "session_changed", "expected": old, "actual": p.SessionID})
 		s.dropLimitLocked("session") // what was cut off is another conversation's
 	}
+	ws, tab, sid := s.meta.Ws, s.meta.Tab, s.meta.SessionID
 	s.mu.Unlock()
+	if p.Type == "result" {
+		// The history index follows the conversation, so the next device to
+		// open it does not wait for it.
+		kickIndexFor(ws, tab, sid)
+	}
 }
 
 // setBackgroundLocked keeps claude's last list of running background tasks
@@ -978,6 +991,9 @@ func (s *server) openLog() error {
 		if l > last {
 			last = l
 		}
+	}
+	if l := ledgerLastSeq(s.dir); l > 0 && uint64(l) > last {
+		last = uint64(l)
 	}
 	s.seq = last
 	f, err := os.OpenFile(s.logPath(0), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
@@ -1305,10 +1321,10 @@ func (s *server) handleConn(conn net.Conn) {
 		}
 	}
 	s.clients[c] = struct{}{}
-	sid := s.meta.SessionID
+	ws, tab, sid := s.meta.Ws, s.meta.Tab, s.meta.SessionID
 	s.mu.Unlock()
 
-	go s.writer(c, files, h.From, h.Tail, snap, first1, sid)
+	go s.writer(c, files, h.From, h.Tail, snap, first1, ws, tab, sid)
 
 	for {
 		line, err := readLine(br, maxInputLine)
@@ -1321,7 +1337,7 @@ func (s *server) handleConn(conn net.Conn) {
 }
 
 // writer sends the attach banner, the replay and then the live queue.
-func (s *server) writer(c *client, files []*os.File, from uint64, tail int64, snap, first uint64, sid string) {
+func (s *server) writer(c *client, files []*os.File, from uint64, tail int64, snap, first uint64, ws, tab, sid string) {
 	defer func() {
 		for _, f := range files {
 			f.Close()
@@ -1351,7 +1367,7 @@ func (s *server) writer(c *client, files []*os.File, from uint64, tail int64, sn
 				total += st.Size()
 			}
 		}
-		if total > tail && indexWithin(sid, envDuration("JEANSH_AGENT_INDEX_WAIT", indexWait), c.leave) {
+		if total > tail && indexWithinFor(ws, tab, sid, envDuration("JEANSH_AGENT_INDEX_WAIT", indexWait), c.leave) {
 			cut = total - tail
 		}
 	}
@@ -1399,6 +1415,10 @@ func (s *server) writer(c *client, files []*os.File, from uint64, tail int64, sn
 			}
 		}
 	}
+	for _, f := range files {
+		f.Close()
+	}
+	files = nil
 	if !told {
 		banner(state.banner())
 	}
@@ -1897,6 +1917,7 @@ func (s *server) userInput(c *client, line []byte) {
 	s.spoken = true
 	s.limitUserLocked()
 	s.emitRelayLocked(ev)
+	s.recordLedgerUserLocked(s.seq, line)
 	s.lastActive = time.Now()
 	s.restoreHoldLocked() // here, not at the tick: a short turn can pass between two
 	switch s.state {

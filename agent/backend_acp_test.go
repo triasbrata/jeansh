@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -785,6 +786,344 @@ func TestAgySleepWakeResumeSuppressesReplayAndFallback(t *testing.T) {
 	if m.SessionID != sc.Ev["actual"] || m.sessionForBackend(BackendAgy) != sc.Ev["actual"] {
 		t.Errorf("meta after fallback = %+v; want session %v", m, sc.Ev["actual"])
 	}
+}
+
+// Regression test for Empirical Surprise A1 & Review Finding 7: `agy acp` resets
+// model, thought_level, and mode back to defaults on `session/load`. ACPBackend
+// must immediately re-apply persisted model -> thought_level (if valid for that
+// model) -> mode (mapping acceptEdits -> accept-edits) via session/set_config_option
+// BEFORE any session/prompt runs, and when `agy` refuses an option or it is no
+// longer present in configOptions, emit a visible relay refusal notice and
+// revert active/persisted config so it never silently pretends the refused
+// option is active.
+func TestAgySessionLoadRestoresConfig(t *testing.T) {
+	t.Run("restores_model_effort_and_mode_after_sleep_wake", func(t *testing.T) {
+		r, acpState := newAgyRig(t)
+		r.start("w", "t", "--backend", "agy")
+		a := r.attach("dev1")
+		a.mustWait("live", func(e env) bool { return e.Ev["relay"] == "live" })
+
+		// 1. Choose non-default model, effort, and mode (acceptEdits -> accept-edits).
+		a.send(map[string]any{
+			"type":       "control_request",
+			"request_id": "set-m",
+			"request":    map[string]any{"subtype": "set_model", "model": "Gemini Neon (High)"},
+		})
+		a.mustWait("model applied", func(e env) bool {
+			return e.Ev["relay"] == "claude_applied" && e.Ev["request_id"] == "set-m" && e.Ev["model"] == "Gemini Neon (High)"
+		})
+
+		a.send(map[string]any{
+			"type":       "control_request",
+			"request_id": "set-e",
+			"request": map[string]any{
+				"subtype":  "apply_flag_settings",
+				"settings": map[string]any{"effortLevel": "low"},
+			},
+		})
+		a.mustWait("effort applied", func(e env) bool {
+			return e.Ev["relay"] == "claude_applied" && e.Ev["request_id"] == "set-e" && e.Ev["effort"] == "low"
+		})
+
+		a.send(map[string]any{
+			"type":       "control_request",
+			"request_id": "set-mode",
+			"request":    map[string]any{"subtype": "set_permission_mode", "mode": "acceptEdits"},
+		})
+		modeSet := a.mustWait("mode changed", func(e env) bool {
+			return e.Ev["relay"] == "settings_changed" && e.Ev["permission_mode"] == "acceptEdits"
+		})
+
+		// 2. Sleep the agent.
+		if out, code := r.run(nil, "sleep", "--ws", "w", "--tab", "t"); code != 0 {
+			t.Fatalf("sleep failed (%d): %s", code, out)
+		}
+		slp := a.mustWait("sleeping", func(e env) bool {
+			return e.Seq > modeSet.Seq && e.Ev["relay"] == "sleeping"
+		})
+
+		// Record RPC log length before wake so we inspect ONLY post-session/load RPCs.
+		beforeRPCs := len(readJSONLines(t, filepath.Join(acpState, "rpc.log")))
+
+		// 3. Wake with CONFIG_CHECK -> fakeacp resets configOptions on session/load!
+		a.send(map[string]any{
+			"type":    "user",
+			"message": map[string]any{"role": "user", "content": "CONFIG_CHECK"},
+		})
+		a.mustWait("started resumed", func(e env) bool {
+			return e.Seq > slp.Seq && e.Ev["relay"] == "started" && e.Ev["resumed"] == true
+		})
+
+		// Verify claude_applied and claude_models published after wake reflect restored config.
+		a.mustWait("restored claude_applied", func(e env) bool {
+			return e.Seq > slp.Seq && e.Ev["relay"] == "claude_applied" &&
+				e.Ev["model"] == "Gemini Neon (High)" && e.Ev["effort"] == "low"
+		})
+		a.mustWait("restored claude_models", func(e env) bool {
+			if e.Seq <= slp.Seq || e.Ev["relay"] != "claude_models" {
+				return false
+			}
+			models, _ := e.Ev["models"].([]any)
+			for _, raw := range models {
+				m, _ := raw.(map[string]any)
+				if m["value"] == "Gemini Neon (High)" {
+					lvls, _ := m["effortLevels"].([]any)
+					return len(lvls) == 2 && lvls[0] == "low" && lvls[1] == "high"
+				}
+			}
+			return false
+		})
+
+		// Verify fakeacp actually ran CONFIG_CHECK under the restored model/effort/mode!
+		a.mustWait("CONFIG_CHECK reply", func(e env) bool {
+			if e.Seq <= slp.Seq || e.Ev["type"] != "assistant" {
+				return false
+			}
+			b, _ := json.Marshal(e.Ev)
+			return strings.Contains(string(b), "config model=Gemini Neon (High) effort=low mode=accept-edits")
+		})
+		a.mustWait("CONFIG_CHECK result", func(e env) bool {
+			return e.Seq > slp.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+		})
+
+		// Verify exact wire RPC sequence after wake: session/load -> set model -> set thought_level -> set mode -> session/prompt.
+		afterRPCs := readJSONLines(t, filepath.Join(acpState, "rpc.log"))[beforeRPCs:]
+		var seq []string
+		for _, entry := range afterRPCs {
+			method, _ := entry["method"].(string)
+			switch method {
+			case "session/load", "session/prompt":
+				seq = append(seq, method)
+			case "session/set_config_option":
+				p, _ := entry["params"].(map[string]any)
+				seq = append(seq, fmt.Sprintf("set:%v=%v", p["configId"], p["value"]))
+			}
+		}
+		want := []string{
+			"session/load",
+			"set:model=Gemini Neon (High)",
+			"set:thought_level=low",
+			"set:mode=accept-edits",
+			"session/prompt",
+		}
+		if !slices.Equal(seq, want) {
+			t.Fatalf("post-wake RPC sequence = %v; want %v", seq, want)
+		}
+	})
+
+	t.Run("skips_invalid_effort_for_model_and_unsupported_bypass_mode", func(t *testing.T) {
+		r, acpState := newAgyRig(t)
+		r.start("w", "t", "--backend", "agy")
+		a := r.attach("dev1")
+		a.mustWait("live", func(e env) bool { return e.Ev["relay"] == "live" })
+
+		// Sleep first, then write persisted meta with gemini-flash-lite (no thought_level)
+		// + effort="xhigh" + permission_mode="bypassPermissions" (unsupported on agy).
+		if out, code := r.run(nil, "sleep", "--ws", "w", "--tab", "t"); code != 0 {
+			t.Fatalf("sleep failed (%d): %s", code, out)
+		}
+		slp := a.mustWait("sleeping", func(e env) bool { return e.Ev["relay"] == "sleeping" })
+		a.close()
+
+		// Stop relay, mutate meta.json, and resume via start --resume.
+		if out, code := r.run(nil, "stop", "--ws", "w", "--tab", "t"); code != 0 {
+			t.Fatalf("stop failed (%d): %s", code, out)
+		}
+		dir := r.agentDir("w", "t")
+		m, err := readMeta(dir)
+		if err != nil {
+			t.Fatalf("readMeta: %v", err)
+		}
+		m.Model = "gemini-flash-lite"
+		m.Effort = "xhigh"
+		m.PermMode = "bypassPermissions"
+		if err := writeMeta(dir, m); err != nil {
+			t.Fatalf("writeMeta: %v", err)
+		}
+
+		beforeRPCs := len(readJSONLines(t, filepath.Join(acpState, "rpc.log")))
+		r.start("w", "t", "--backend", "agy", "--resume", m.SessionID)
+		a2 := r.attach("dev2")
+		a2.mustWait("live", func(e env) bool { return e.Ev["relay"] == "live" })
+		a2.send(map[string]any{
+			"type":    "user",
+			"message": map[string]any{"role": "user", "content": "CONFIG_CHECK"},
+		})
+		a2.mustWait("CONFIG_CHECK reply", func(e env) bool {
+			if e.Seq <= slp.Seq || e.Ev["type"] != "assistant" {
+				return false
+			}
+			b, _ := json.Marshal(e.Ev)
+			return strings.Contains(string(b), "config model=gemini-flash-lite") && strings.Contains(string(b), "mode=default")
+		})
+		a2.mustWait("CONFIG_CHECK result", func(e env) bool {
+			return e.Seq > slp.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+		})
+
+		afterRPCs := readJSONLines(t, filepath.Join(acpState, "rpc.log"))[beforeRPCs:]
+		var setCalls []string
+		for _, entry := range afterRPCs {
+			if entry["method"] == "session/set_config_option" {
+				p, _ := entry["params"].(map[string]any)
+				setCalls = append(setCalls, fmt.Sprintf("%v=%v", p["configId"], p["value"]))
+			}
+		}
+		if !slices.Equal(setCalls, []string{"model=gemini-flash-lite"}) {
+			t.Fatalf("set_config_option calls = %v; want ONLY [model=gemini-flash-lite] (invalid effort & bypassPermissions must be skipped)", setCalls)
+		}
+
+		// Verify visible refusal notices and reverted meta.json / settings_changed
+		// were emitted for the unavailable effort ("xhigh") and mode ("bypassPermissions").
+		snap := a2.snapshot()
+		var refusedConfigs []string
+		for _, e := range snap {
+			if e.Ev["relay"] == "rejected" && e.Ev["kind"] == "config_restore" {
+				cid, _ := e.Ev["config_id"].(string)
+				refusedConfigs = append(refusedConfigs, cid)
+			}
+		}
+		if !slices.Contains(refusedConfigs, "thought_level") || !slices.Contains(refusedConfigs, "mode") {
+			t.Fatalf("expected config_restore refusal notices for thought_level and mode, got %v", refusedConfigs)
+		}
+		mAfter, err := readMeta(dir)
+		if err != nil {
+			t.Fatalf("readMeta after resume: %v", err)
+		}
+		if mAfter.Model != "gemini-flash-lite" || mAfter.Effort != "" || mAfter.PermMode != "default" {
+			t.Fatalf("meta after unavailable options = {model:%q effort:%q perm:%q}; want {gemini-flash-lite \"\" default}",
+				mAfter.Model, mAfter.Effort, mAfter.PermMode)
+		}
+	})
+
+	t.Run("rpc_refusal_on_set_config_option_emits_notice_and_reverts_active_config", func(t *testing.T) {
+		r, acpState := newAgyRig(t)
+		r.start("w", "t", "--backend", "agy")
+		a := r.attach("dev1")
+		a.mustWait("live", func(e env) bool { return e.Ev["relay"] == "live" })
+
+		// 1. Set non-default model ("Gemini Neon (High)"), effort ("low"), and mode ("plan").
+		a.send(map[string]any{
+			"type":       "control_request",
+			"request_id": "set-m",
+			"request":    map[string]any{"subtype": "set_model", "model": "Gemini Neon (High)"},
+		})
+		a.mustWait("model applied", func(e env) bool {
+			return e.Ev["relay"] == "claude_applied" && e.Ev["request_id"] == "set-m" && e.Ev["model"] == "Gemini Neon (High)"
+		})
+		a.send(map[string]any{
+			"type":       "control_request",
+			"request_id": "set-e",
+			"request": map[string]any{
+				"subtype":  "apply_flag_settings",
+				"settings": map[string]any{"effortLevel": "low"},
+			},
+		})
+		a.mustWait("effort applied", func(e env) bool {
+			return e.Ev["relay"] == "claude_applied" && e.Ev["request_id"] == "set-e" && e.Ev["effort"] == "low"
+		})
+		a.send(map[string]any{
+			"type":       "control_request",
+			"request_id": "set-mode",
+			"request":    map[string]any{"subtype": "set_permission_mode", "mode": "plan"},
+		})
+		a.mustWait("mode changed", func(e env) bool {
+			return e.Ev["relay"] == "settings_changed" && e.Ev["permission_mode"] == "plan"
+		})
+
+		// 2. Stop relay and restart it with FAKE_ACP_REFUSE_CONFIG refusing BOTH
+		//    model="Gemini Neon (High)" and mode="plan" on session/set_config_option
+		//    (while allowing thought_level="low" on the fallback gemini-4-neon model!).
+		a.close()
+		if out, code := r.run(nil, "stop", "--ws", "w", "--tab", "t"); code != 0 {
+			t.Fatalf("stop failed (%d): %s", code, out)
+		}
+		dir := r.agentDir("w", "t")
+		mBefore, err := readMeta(dir)
+		if err != nil {
+			t.Fatalf("readMeta before restart: %v", err)
+		}
+
+		r.env = append(r.env, "FAKE_ACP_REFUSE_CONFIG=model=Gemini Neon (High),mode=plan")
+		beforeRPCs := len(readJSONLines(t, filepath.Join(acpState, "rpc.log")))
+		r.start("w", "t", "--backend", "agy", "--resume", mBefore.SessionID)
+
+		a2 := r.attach("dev2")
+		a2.mustWait("live", func(e env) bool { return e.Ev["relay"] == "live" })
+
+		// Verify visible relay refusal notices were logged for BOTH refused model and refused mode!
+		modelNotice := a2.mustWait("model refusal notice", func(e env) bool {
+			return e.Ev["relay"] == "rejected" && e.Ev["kind"] == "config_restore" && e.Ev["config_id"] == "model"
+		})
+		if modelNotice.Ev["requested"] != "Gemini Neon (High)" || modelNotice.Ev["applied"] != "gemini-4-neon" {
+			t.Errorf("unexpected model refusal notice: %#v", modelNotice.Ev)
+		}
+		if reason, _ := modelNotice.Ev["reason"].(string); !strings.Contains(reason, "Gemini Neon (High)") || !strings.Contains(reason, "config option refused") {
+			t.Errorf("model refusal reason missing details: %q", reason)
+		}
+
+		modeNotice := a2.mustWait("mode refusal notice", func(e env) bool {
+			return e.Ev["relay"] == "rejected" && e.Ev["kind"] == "config_restore" && e.Ev["config_id"] == "mode"
+		})
+		if modeNotice.Ev["requested"] != "plan" || modeNotice.Ev["applied"] != "default" {
+			t.Errorf("unexpected mode refusal notice: %#v", modeNotice.Ev)
+		}
+
+		// Verify claude_applied and meta.json truthfully report fallback model="gemini-4-neon",
+		// restored allowed effort="low", and fallback permission_mode="default" (never pretending
+		// refused options are active!).
+		a2.mustWait("truthful claude_applied", func(e env) bool {
+			return e.Ev["relay"] == "claude_applied" &&
+				e.Ev["model"] == "gemini-4-neon" && e.Ev["effort"] == "low"
+		})
+		mAfter, err := readMeta(dir)
+		if err != nil {
+			t.Fatalf("readMeta after refusal: %v", err)
+		}
+		if mAfter.Model != "gemini-4-neon" || mAfter.Effort != "low" || mAfter.PermMode != "default" {
+			t.Fatalf("meta after RPC refusal = {model:%q effort:%q perm:%q}; want {gemini-4-neon low default}",
+				mAfter.Model, mAfter.Effort, mAfter.PermMode)
+		}
+
+		// Send CONFIG_CHECK to verify prompt runs cleanly under the truthful fallback config
+		// and all set_config_option attempts happened BEFORE session/prompt.
+		a2.send(map[string]any{
+			"type":    "user",
+			"message": map[string]any{"role": "user", "content": "CONFIG_CHECK"},
+		})
+		a2.mustWait("CONFIG_CHECK reply", func(e env) bool {
+			if e.Ev["type"] != "assistant" {
+				return false
+			}
+			b, _ := json.Marshal(e.Ev)
+			return strings.Contains(string(b), "config model=gemini-4-neon effort=low mode=default")
+		})
+		a2.mustWait("CONFIG_CHECK result", func(e env) bool {
+			return e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+		})
+
+		afterRPCs := readJSONLines(t, filepath.Join(acpState, "rpc.log"))[beforeRPCs:]
+		var rpcSeq []string
+		for _, entry := range afterRPCs {
+			method, _ := entry["method"].(string)
+			switch method {
+			case "session/load", "session/prompt":
+				rpcSeq = append(rpcSeq, method)
+			case "session/set_config_option":
+				p, _ := entry["params"].(map[string]any)
+				rpcSeq = append(rpcSeq, fmt.Sprintf("set:%v=%v", p["configId"], p["value"]))
+			}
+		}
+		wantSeq := []string{
+			"session/load",
+			"set:model=Gemini Neon (High)",
+			"set:thought_level=low",
+			"set:mode=plan",
+			"session/prompt",
+		}
+		if !slices.Equal(rpcSeq, wantSeq) {
+			t.Fatalf("refusal RPC sequence = %v; want %v", rpcSeq, wantSeq)
+		}
+	})
 }
 
 func TestAgyAuthErrorsMentionAgyLogin(t *testing.T) {

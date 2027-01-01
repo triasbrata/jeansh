@@ -117,6 +117,7 @@ type ACPBackend struct {
 	curEffort     string
 	defaultEffort string
 	curMode       string
+	modes         []string
 	models        []claudeModel
 	modelEfforts  map[string][]string
 	slashCommands []acpSlashCommand
@@ -193,12 +194,16 @@ func (b *ACPBackend) Start(resume bool) error {
 	s := b.s
 	m := s.meta
 	s.mu.Lock()
+	ws, tab := m.Ws, m.Tab
 	cwd := m.Cwd
 	wantPerm := m.PermMode
 	wantModel := m.Model
 	wantEffort := m.Effort
 	if from, kept := m.PickedFrom["model"]; kept {
 		wantModel = from
+	}
+	if from, kept := m.PickedFrom["effort"]; kept {
+		wantEffort = from
 	}
 	existingSid := m.sessionForBackend(b.backendID)
 	folder := folderOf(cwd)
@@ -250,6 +255,11 @@ func (b *ACPBackend) Start(resume bool) error {
 	b.mu.Lock()
 	b.cmd = cmd
 	b.closing = false
+	b.curModel = ""
+	b.curEffort = ""
+	b.defaultEffort = ""
+	b.curMode = ""
+	b.modes = nil
 	b.textBuf.Reset()
 	b.tools = map[string]*acpToolState{}
 	b.turnUsage = acpTurnUsage{}
@@ -309,13 +319,14 @@ func (b *ACPBackend) Start(resume bool) error {
 	var actualSid string
 	var fellBackFrom string
 	usedResume := false
+	mcpServers := acpHistoryMCPServers(ws, tab)
 
 	callSessionNew := func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), acpInitTimeout)
 		defer cancel()
 		return client.Call(ctx, "session/new", map[string]any{
 			"cwd":        workDir,
-			"mcpServers": []any{},
+			"mcpServers": mcpServers,
 		}, &sessRes)
 	}
 
@@ -325,7 +336,7 @@ func (b *ACPBackend) Start(resume bool) error {
 		loadErr := client.Call(loadCtx, "session/load", map[string]any{
 			"sessionId":  existingSid,
 			"cwd":        workDir,
-			"mcpServers": []any{},
+			"mcpServers": mcpServers,
 		}, &sessRes)
 		loadCancel()
 		b.suppressReplay.Store(false)
@@ -390,14 +401,32 @@ func (b *ACPBackend) Start(resume bool) error {
 		b.applyLegacySessionMeta(sessRes.Modes, sessRes.Models)
 	}
 
-	// Apply persisted model / effort / permission mode if they differ from what
-	// the session started with.
-	b.applyStartupConfig(client, actualSid, wantModel, wantEffort, wantPerm)
+	// Apply persisted model / effort / permission mode BEFORE any prompt runs.
+	// On session/load, `agy acp` resets all configOptions back to defaults
+	// (Surprise A1), so restore model -> thought_level (if valid for that model)
+	// -> mode immediately, and capture any refusal or missing-option notices so
+	// we never silently pretend a refused option is active.
+	configNotices := b.applyStartupConfig(client, actualSid, usedResume, wantModel, wantEffort, wantPerm)
 
-	// Persist session ID and binary info in meta.
+	// Persist session ID, binary info, and any reverted config fallbacks in meta.
 	s.mu.Lock()
 	m.setBackendSession(b.backendID, actualSid)
 	m.ClaudePath, m.ClaudeSource, m.ClaudeVersion = b.bin, b.binSource, ver
+	for _, n := range configNotices {
+		switch n.metaKind {
+		case "model":
+			if _, kept := m.PickedFrom["model"]; !kept {
+				m.Model = n.applied
+			}
+		case "effort":
+			if _, kept := m.PickedFrom["effort"]; !kept {
+				m.Effort = n.applied
+			}
+		case "permission_mode":
+			m.PermMode = n.applied
+			s.childPerm = n.applied
+		}
+	}
 	writeMeta(s.dir, m)
 	s.mu.Unlock()
 
@@ -412,6 +441,25 @@ func (b *ACPBackend) Start(resume bool) error {
 			Diag:    diag,
 		},
 	})
+
+	// Emit visible refusal notices and reverted settings_changed events before
+	// publishing applied config info or running queued prompts.
+	for _, n := range configNotices {
+		s.emitRelay(map[string]any{
+			"relay":     "rejected",
+			"kind":      "config_restore",
+			"config_id": n.configID,
+			"requested": n.requested,
+			"applied":   n.applied,
+			"reason":    n.reason,
+			"message":   n.reason,
+		})
+		s.emitRelay(map[string]any{
+			"relay":    "settings_changed",
+			"by":       "jeansh",
+			n.metaKind: n.applied,
+		})
+	}
 
 	// Publish initial model catalog, applied settings, and session status.
 	b.publishConfigInfo("", true)
@@ -436,12 +484,25 @@ func (b *ACPBackend) Start(resume bool) error {
 	return nil
 }
 
-func (b *ACPBackend) applyStartupConfig(client *acpClient, sid, wantModel, wantEffort, wantPerm string) {
-	b.mu.Lock()
-	curModel, curEffort, curMode := b.curModel, b.curEffort, b.curMode
-	b.mu.Unlock()
+type acpConfigNotice struct {
+	configID  string
+	metaKind  string
+	requested string
+	applied   string
+	reason    string
+}
 
-	setOpt := func(configID, value string) {
+func acpFallbackLabel(val, emptyFallback string) string {
+	if val == "" {
+		return emptyFallback
+	}
+	return val
+}
+
+func (b *ACPBackend) applyStartupConfig(client *acpClient, sid string, reloaded bool, wantModel, wantEffort, wantPerm string) []acpConfigNotice {
+	var notices []acpConfigNotice
+
+	setOpt := func(configID, value string) error {
 		ctx, cancel := context.WithTimeout(context.Background(), acpCallTimeout)
 		defer cancel()
 		var res struct {
@@ -451,23 +512,188 @@ func (b *ACPBackend) applyStartupConfig(client *acpClient, sid, wantModel, wantE
 			"sessionId": sid,
 			"configId":  configID,
 			"value":     value,
-		}, &res); err == nil && len(res.ConfigOptions) > 0 {
+		}, &res); err != nil {
+			return err
+		}
+		if len(res.ConfigOptions) > 0 {
 			b.applyConfigOptions(res.ConfigOptions, false)
+		} else {
+			b.mu.Lock()
+			switch configID {
+			case "model":
+				b.curModel = value
+			case "thought_level":
+				b.curEffort = value
+			case "mode":
+				b.curMode = value
+			}
+			b.mu.Unlock()
+		}
+		return nil
+	}
+
+	// 1. Restore model first so model-specific thought_level options refresh.
+	if wantModel != "" && wantModel != "default" {
+		b.mu.Lock()
+		curModel := b.curModel
+		hasCatalog := len(b.models) > 0
+		inCatalog := slices.ContainsFunc(b.models, func(cm claudeModel) bool {
+			return cm.Value == wantModel
+		})
+		b.mu.Unlock()
+
+		if hasCatalog && !inCatalog {
+			notices = append(notices, acpConfigNotice{
+				configID:  "model",
+				metaKind:  "model",
+				requested: wantModel,
+				applied:   curModel,
+				reason:    fmt.Sprintf("Antigravity model %q is no longer available; using %q", wantModel, acpFallbackLabel(curModel, "default")),
+			})
+		} else if (reloaded && curModel == "") || wantModel != curModel {
+			if err := setOpt("model", wantModel); err != nil {
+				b.mu.Lock()
+				actual := b.curModel
+				b.mu.Unlock()
+				notices = append(notices, acpConfigNotice{
+					configID:  "model",
+					metaKind:  "model",
+					requested: wantModel,
+					applied:   actual,
+					reason:    fmt.Sprintf("Antigravity refused model %q (using %q): %s", wantModel, acpFallbackLabel(actual, "default"), plainReason(err.Error())),
+				})
+			} else {
+				b.mu.Lock()
+				actual := b.curModel
+				b.mu.Unlock()
+				if actual != "" && actual != wantModel {
+					notices = append(notices, acpConfigNotice{
+						configID:  "model",
+						metaKind:  "model",
+						requested: wantModel,
+						applied:   actual,
+						reason:    fmt.Sprintf("Antigravity did not apply model %q; using %q", wantModel, actual),
+					})
+				}
+			}
 		}
 	}
 
-	if wantModel != "" && wantModel != "default" && wantModel != curModel {
-		setOpt("model", wantModel)
-	}
-	if wantEffort != "" && wantEffort != curEffort {
-		setOpt("thought_level", wantEffort)
-	}
-	if wantPerm != "" {
-		acpMode := toACPMode(wantPerm)
-		if acpMode != curMode {
-			setOpt("mode", acpMode)
+	// 2. Restore thought_level (effort), emitting a visible warning if the
+	// active model no longer supports it or `agy` refuses the option.
+	if wantEffort != "" {
+		b.mu.Lock()
+		curModel := b.curModel
+		curEffort := b.curEffort
+		efforts, hasEffortList := b.modelEfforts[curModel]
+		b.mu.Unlock()
+
+		effortValid := effortOK[wantEffort] && (!hasEffortList || slices.Contains(efforts, wantEffort))
+		if !effortValid {
+			var reason string
+			if hasEffortList && len(efforts) == 0 {
+				reason = fmt.Sprintf("Antigravity model %q does not support effort %q; effort cleared", acpFallbackLabel(curModel, "current"), wantEffort)
+			} else {
+				reason = fmt.Sprintf("Antigravity thought_level %q is not available for %q; using %q", wantEffort, acpFallbackLabel(curModel, "current"), acpFallbackLabel(curEffort, "default"))
+			}
+			notices = append(notices, acpConfigNotice{
+				configID:  "thought_level",
+				metaKind:  "effort",
+				requested: wantEffort,
+				applied:   curEffort,
+				reason:    reason,
+			})
+		} else if (reloaded && curEffort == "") || wantEffort != curEffort {
+			if err := setOpt("thought_level", wantEffort); err != nil {
+				b.mu.Lock()
+				actual := b.curEffort
+				b.mu.Unlock()
+				notices = append(notices, acpConfigNotice{
+					configID:  "thought_level",
+					metaKind:  "effort",
+					requested: wantEffort,
+					applied:   actual,
+					reason:    fmt.Sprintf("Antigravity refused thought_level %q (using %q): %s", wantEffort, acpFallbackLabel(actual, "default"), plainReason(err.Error())),
+				})
+			} else {
+				b.mu.Lock()
+				actual := b.curEffort
+				b.mu.Unlock()
+				if actual != "" && actual != wantEffort {
+					notices = append(notices, acpConfigNotice{
+						configID:  "thought_level",
+						metaKind:  "effort",
+						requested: wantEffort,
+						applied:   actual,
+						reason:    fmt.Sprintf("Antigravity did not apply thought_level %q; using %q", wantEffort, actual),
+					})
+				}
+			}
 		}
 	}
+
+	// 3. Restore mode, mapping acceptEdits -> accept-edits and emitting a
+	// visible warning if the mode is unsupported (e.g. bypassPermissions),
+	// absent from configOptions, or refused by `agy`.
+	if wantPerm != "" {
+		acpMode := toACPMode(wantPerm)
+		b.mu.Lock()
+		curMode := b.curMode
+		availModes := append([]string(nil), b.modes...)
+		b.mu.Unlock()
+		if len(availModes) == 0 {
+			availModes = b.Capabilities().Modes
+		}
+
+		actualPerm := func(m string) string {
+			p := fromACPMode(m)
+			if p == "" {
+				return "default"
+			}
+			return p
+		}
+
+		if !slices.Contains(availModes, acpMode) {
+			applied := actualPerm(curMode)
+			notices = append(notices, acpConfigNotice{
+				configID:  "mode",
+				metaKind:  "permission_mode",
+				requested: wantPerm,
+				applied:   applied,
+				reason:    fmt.Sprintf("Antigravity does not support mode %q; using %q", wantPerm, applied),
+			})
+		} else if (reloaded && curMode == "") || acpMode != curMode {
+			if err := setOpt("mode", acpMode); err != nil {
+				b.mu.Lock()
+				actualMode := b.curMode
+				b.mu.Unlock()
+				applied := actualPerm(actualMode)
+				notices = append(notices, acpConfigNotice{
+					configID:  "mode",
+					metaKind:  "permission_mode",
+					requested: wantPerm,
+					applied:   applied,
+					reason:    fmt.Sprintf("Antigravity refused mode %q (using %q): %s", wantPerm, applied, plainReason(err.Error())),
+				})
+			} else {
+				b.mu.Lock()
+				actualMode := b.curMode
+				b.mu.Unlock()
+				if actualMode != "" && actualMode != acpMode {
+					applied := actualPerm(actualMode)
+					notices = append(notices, acpConfigNotice{
+						configID:  "mode",
+						metaKind:  "permission_mode",
+						requested: wantPerm,
+						applied:   applied,
+						reason:    fmt.Sprintf("Antigravity did not apply mode %q; using %q", wantPerm, applied),
+					})
+				}
+			}
+		}
+	}
+
+	return notices
 }
 
 func (b *ACPBackend) runWait(cmd *exec.Cmd, client *acpClient, promptCh chan acpPromptItem, errFrom int64, done chan struct{}) {
@@ -1376,8 +1602,19 @@ func (b *ACPBackend) applyConfigOptions(opts []acpConfigOption, publish bool) {
 	if modelOpt != nil && modelOpt.CurrentValue != "" {
 		b.curModel = modelOpt.CurrentValue
 	}
-	if modeOpt != nil && modeOpt.CurrentValue != "" {
-		b.curMode = modeOpt.CurrentValue
+	if modeOpt != nil {
+		if modeOpt.CurrentValue != "" {
+			b.curMode = modeOpt.CurrentValue
+		}
+		var parsedModes []string
+		for _, sel := range parseACPSelectOptions(modeOpt.Options) {
+			if sel.Value != "" && !slices.Contains(parsedModes, sel.Value) {
+				parsedModes = append(parsedModes, sel.Value)
+			}
+		}
+		if len(parsedModes) > 0 {
+			b.modes = parsedModes
+		}
 	}
 	var currentEfforts []string
 	hasEffortOpt := effortOpt != nil
