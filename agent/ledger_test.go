@@ -150,7 +150,6 @@ func TestLedgerClipHeadTailAndCompaction(t *testing.T) {
 		dir:  srvDir,
 		meta: &meta{Ws: "w", Tab: "t", Backend: BackendClaude, SessionID: sDone},
 	}
-	defer srv.closeLedger()
 
 	shortUserLine, _ := json.Marshal(map[string]any{
 		"type":    "user",
@@ -294,7 +293,6 @@ func TestLedgerResultOutcomes(t *testing.T) {
 		dir:  dir,
 		meta: &meta{Ws: "w", Tab: "t", Backend: BackendClaude, SessionID: sDone},
 	}
-	defer s.closeLedger()
 
 	cases := []struct {
 		name    string

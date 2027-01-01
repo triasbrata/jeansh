@@ -681,28 +681,7 @@ func (s *server) appendLedgerLocked(entry LedgerEntry) {
 	if entry.SessionID == "" && s.meta != nil {
 		entry.SessionID = s.meta.SessionID
 	}
-	raw, err := marshalLedgerEntry(entry)
-	if err != nil {
-		return
-	}
-	if s.ledgerF == nil {
-		f, err := os.OpenFile(ledgerPath(s.dir), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
-		if err != nil {
-			return
-		}
-		s.ledgerF = f
-	}
-	_, _ = s.ledgerF.Write(raw)
-}
-
-func (s *server) closeLedger() {
-	s.mu.Lock()
-	f := s.ledgerF
-	s.ledgerF = nil
-	s.mu.Unlock()
-	if f != nil {
-		_ = f.Close()
-	}
+	_ = appendLedgerEntry(s.dir, entry)
 }
 
 func ledgerUUID(existing string) string {

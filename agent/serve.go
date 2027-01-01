@@ -55,7 +55,6 @@ type server struct {
 	mu        sync.Mutex
 	seq       uint64
 	logF      *os.File
-	ledgerF   *os.File
 	logSize   int64
 	logFirst  uint64 // first seq in log, 0 when empty
 	prevFirst uint64 // first seq in log.1, 0 when none
@@ -310,7 +309,6 @@ func cmdServe(args []string) int {
 	if err := s.openLog(); err != nil {
 		return startupFail("cannot open the event log: " + err.Error())
 	}
-	defer s.closeLedger()
 	if b, err := readFileRetry(filepath.Join(dir, schedFile)); err == nil {
 		s.sched.load(b)
 		s.schedVer = s.sched.ver
@@ -1417,6 +1415,10 @@ func (s *server) writer(c *client, files []*os.File, from uint64, tail int64, sn
 			}
 		}
 	}
+	for _, f := range files {
+		f.Close()
+	}
+	files = nil
 	if !told {
 		banner(state.banner())
 	}
