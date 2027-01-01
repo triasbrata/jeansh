@@ -136,6 +136,11 @@ type server struct {
 	limit      heldLimit
 	limitSaved string
 	limitSig   string
+	// Persistent prompt outbox while rate-limited (outbox.go), all under mu.
+	outbox         []outboxItem
+	outboxInFlight string
+	outboxDraining bool
+	outboxSaved    string
 	// When the limit was last looked at (unix ms): a long gap is a sleep.
 	limitLooked int64
 	rate        rateInfo
@@ -442,6 +447,7 @@ func cmdServe(args []string) int {
 	s.loadJobs()
 	if !s.asOld {
 		s.loadLimit()
+		s.loadOutbox()
 		s.restore = loadRestore(s.dir, s.meta.SessionID)
 		if s.restore != nil && s.restore.cut { // said, or its card asks for ever
 			s.mu.Lock()
@@ -576,6 +582,9 @@ loop:
 			write = append(write, l)
 		}
 		if l := s.limitTickLocked(); l != nil {
+			write = append(write, l)
+		}
+		if l := s.outboxTickLocked(); l != nil {
 			write = append(write, l)
 		}
 		st = s.state // a job's end, a wakeup or a limit's reset may have woken it
@@ -801,6 +810,13 @@ func (s *server) onBackendEvent(ev BackendEvent) {
 		s.sched.reset()
 		s.restartPend = nil
 		s.endInterruptLocked()
+		if s.outboxInFlight != "" {
+			s.outboxInFlight = ""
+			s.outboxDraining = false
+			if len(s.outbox) > 0 {
+				s.emitRelayLocked(s.outboxEventLocked())
+			}
+		}
 		s.childAlive = false
 		if !s.sleepReq && !s.stopping.Load() && s.resumedBeforeInit && !s.reseedAttempted && ex.Code != 0 && isMissingSessionError(ex.Stderr) {
 			s.reseedAttempted = true
@@ -968,6 +984,7 @@ func (s *server) onClaudeLine(line []byte) {
 	s.sched.lifecycle(line, time.Now(), s.seq+1, func(off int64) []metaLine { return metaLinesAfter(s.meta.SessionID, off) })
 	s.restoreSeenLocked(line, p.Type)
 	s.limitSeenLocked(line, &p)
+	s.outboxResultLocked(&p)
 	if s.intr != nil {
 		switch {
 		case p.Type == "control_response" && p.Response.RequestID == s.intr.id && p.Response.Subtype != "success":
@@ -1492,6 +1509,8 @@ func (s *server) writer(c *client, files []*os.File, from uint64, tail int64, sn
 		"take_back": !s.asOld,
 		// It goes on by itself after a usage limit and takes jeansh_limit.
 		"limit": !s.asOld,
+		// It supports persistent prompt outbox while rate-limited (#1402).
+		"outbox": !s.asOld,
 		// It supports live atomic backend switching (jeansh_switch_backend).
 		"switch_backend": !s.asOld}
 	if cut > 0 {
@@ -1584,6 +1603,16 @@ func (s *server) writer(c *client, files []*os.File, from uint64, tail int64, sn
 	if limit != nil {
 		banner(limit)
 	}
+	// Persistent queued prompts in outbox.json (#1402).
+	s.mu.Lock()
+	var outboxEv map[string]any
+	if len(s.outbox) > 0 {
+		outboxEv = s.outboxEventLocked()
+	}
+	s.mu.Unlock()
+	if outboxEv != nil {
+		banner(outboxEv)
+	}
 	// What a reload stopped, while it is being started again: the time left.
 	s.mu.Lock()
 	var card map[string]any
@@ -1655,13 +1684,16 @@ func (s *server) handleInput(c *client, line []byte) {
 		return
 	}
 	var p struct {
-		Type           string `json:"type"`
-		PermissionMode string `json:"permission_mode"`
-		RequestID      string `json:"request_id"`
-		Item           string `json:"item"`
-		Action         string `json:"action"`
-		Backend        string `json:"backend"`
-		Force          bool   `json:"force"`
+		Type           string            `json:"type"`
+		PermissionMode string            `json:"permission_mode"`
+		RequestID      string            `json:"request_id"`
+		Item           string            `json:"item"`
+		Action         string            `json:"action"`
+		Backend        string            `json:"backend"`
+		Force          bool              `json:"force"`
+		ID             string            `json:"id"`
+		Text           string            `json:"text"`
+		Attachments    []json.RawMessage `json:"attachments"`
 		Request        struct {
 			Subtype  string         `json:"subtype"`
 			Mode     string         `json:"mode"`
@@ -1742,6 +1774,30 @@ func (s *server) handleInput(c *client, line []byte) {
 	case "jeansh_limit":
 		if !s.asOld {
 			s.limitInput(c, p.Action)
+			return
+		}
+		fallthrough
+	case "jeansh_outbox_add":
+		if !s.asOld {
+			s.outboxAdd(c, p.ID, p.Text, p.Attachments)
+			return
+		}
+		fallthrough
+	case "jeansh_outbox_edit":
+		if !s.asOld {
+			s.outboxEdit(c, p.ID, p.Text)
+			return
+		}
+		fallthrough
+	case "jeansh_outbox_remove":
+		if !s.asOld {
+			s.outboxRemove(c, p.ID)
+			return
+		}
+		fallthrough
+	case "jeansh_outbox_send_now":
+		if !s.asOld {
+			s.outboxSendNow(c, p.ID)
 			return
 		}
 		fallthrough
@@ -2079,6 +2135,12 @@ func (s *server) userInput(c *client, line []byte) {
 	}
 	s.spoken = true
 	s.limitUserLocked()
+	if !s.asOld && s.limit.Waiting {
+		if s.enqueueOutboxFromUserLocked(c.label, line) {
+			s.mu.Unlock()
+			return
+		}
+	}
 	s.emitRelayLocked(ev)
 	s.recordLedgerUserLocked(s.seq, line)
 	userSeq := int64(s.seq)
@@ -2272,6 +2334,8 @@ func (s *server) busyLocked() string {
 		return "scheduled jobs are active"
 	case s.limitStateLocked() == "waiting":
 		return "it is waiting for the usage limit to reset"
+	case s.outboxOwedLocked():
+		return "queued prompts are waiting to be delivered"
 	}
 	return ""
 }

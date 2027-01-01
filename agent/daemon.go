@@ -642,6 +642,7 @@ func (d *Daemon) launchTab(
 	s.loadJobs()
 	if !s.asOld {
 		s.loadLimit()
+		s.loadOutbox()
 		s.restore = loadRestore(s.dir, s.meta.SessionID)
 		if s.restore != nil && s.restore.cut {
 			s.mu.Lock()
@@ -1346,6 +1347,9 @@ func (t *supervisedTab) runLoop() {
 			write = append(write, l)
 		}
 		if l := s.limitTickLocked(); l != nil {
+			write = append(write, l)
+		}
+		if l := s.outboxTickLocked(); l != nil {
 			write = append(write, l)
 		}
 		st = s.state
