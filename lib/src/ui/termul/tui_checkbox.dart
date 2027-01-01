@@ -302,6 +302,8 @@ class TuiRowWords extends StatelessWidget {
     super.key,
     required this.title,
     this.note,
+    this.more,
+    this.titleLines = 1,
     this.muted = false,
     this.warning = false,
     this.wrap = false,
@@ -309,6 +311,12 @@ class TuiRowWords extends StatelessWidget {
 
   final String title;
   final String? note;
+
+  /// A further quiet line, such as what choosing it does: it wraps.
+  final String? more;
+
+  /// How many lines the name may take before it is cut.
+  final int titleLines;
 
   /// The name of a choice that cannot be made.
   final bool muted;
@@ -322,19 +330,21 @@ class TuiRowWords extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    Text line(String words, TextStyle style) => Text(
+    Text line(String words, TextStyle style, [int? lines = 1]) => Text(
       words,
-      maxLines: wrap ? null : 1,
-      overflow: wrap ? null : TextOverflow.ellipsis,
+      maxLines: wrap ? null : lines,
+      overflow: wrap || lines == null ? null : TextOverflow.ellipsis,
       style: style,
     );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        line(title, TermulInputs.row(p, muted ? p.muted : p.text)),
+        line(title, TermulInputs.row(p, muted ? p.muted : p.text), titleLines),
         if (note case final note?)
           line(note, TermulInputs.note(p, warning ? p.yellow : p.muted)),
+        if (more case final more?)
+          line(more, TermulInputs.note(p, p.muted), null),
       ],
     );
   }

@@ -72,6 +72,55 @@ List<double?> _fades(WidgetTester tester) => [
 ];
 
 void main() {
+  testWidgets('a label of several lines wraps that far, keeps its weight when '
+      'picked, and stands under its heading', (tester) async {
+    Text name() => tester.widget<Text>(find.textContaining(_long));
+    await _pump(tester, const SidebarRow(label: '$_long $_long', lines: 2));
+    expect(name().maxLines, 2);
+    final atRest = tester.getSize(find.byType(SidebarRow)).height;
+    expect(atRest, greaterThan(SidebarRow.minHeight));
+    await _pump(
+      tester,
+      const SidebarRow(label: '$_long $_long', lines: 2, selected: true),
+    );
+    expect(name().style!.fontWeight, FontWeight.w400);
+    expect(tester.getSize(find.byType(SidebarRow)).height, atRest);
+    // One line is still bold when picked.
+    await _pump(tester, const SidebarRow(label: _long, selected: true));
+    expect(name().maxLines, 1);
+    expect(name().style!.fontWeight, FontWeight.w600);
+    await _pump(
+      tester,
+      const SidebarRow(label: _long, lines: 2, heading: 'api'),
+    );
+    expect(
+      tester.getTopLeft(find.text('api')).dy,
+      lessThan(tester.getTopLeft(find.textContaining(_long)).dy),
+    );
+  });
+
+  testWidgets('marks are drawn where they say, however they were given', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      const SidebarRow(
+        label: 'export the export',
+        // Out of order, over each other, and one past the end.
+        marks: [(11, 17), (0, 3), (2, 6), (15, 99)],
+      ),
+    );
+    final drawn = tester.widget<Text>(find.textContaining('export'));
+    final spans = <(String, bool)>[];
+    drawn.textSpan!.visitChildren((span) {
+      if (span is TextSpan && span.text != null) {
+        spans.add((span.text!, span.style != null));
+      }
+      return true;
+    });
+    expect(spans, [('export', true), (' the ', false), ('export', true)]);
+  });
+
   testWidgets('a file sits a step in from the folder icon above it', (
     tester,
   ) async {

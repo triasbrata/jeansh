@@ -42,13 +42,11 @@ final _oneOffDialog = RegExp(
 /// Those still their own, none of them a form dialog of #1161. Never add to
 /// this: lower or drop a number when its file moves to the frame.
 const _oneOffDialogs = {
-  // The import of sessions, and three viewers of files and pictures.
-  'lib/src/ui/agent/agent_import.dart': 1,
+  // Three viewers of files and pictures.
   'lib/src/ui/agent/attachment_preview.dart': 2,
   'lib/src/ui/file_editor_page.dart': 1,
   'lib/src/ui/mermaid_view.dart': 1,
-  // The palettes, which the launcher (#1150) takes the place of.
-  'lib/src/ui/agent/agent_palette.dart': 2,
+  // The palette, which the launcher (#1150) takes the place of.
   'lib/src/ui/v2/palette.dart': 1,
 };
 
@@ -74,8 +72,6 @@ const _fieldsAllowed = {
 /// Still to do: a debt, not a permission. This list may only get shorter:
 /// lower or drop a number when its field moves to a component.
 const _fieldsToDo = {
-  'lib/src/ui/agent/agent_import.dart': 2,
-  'lib/src/ui/agent/agent_palette.dart': 1,
   'lib/src/ui/agent/db_add_connection.dart': 1,
   'lib/src/ui/chat_ask_card.dart': 1,
   'lib/src/ui/db_browser_page.dart': 1,
