@@ -116,6 +116,8 @@ func run(args []string) int {
 		return cmdDBBridge(rest)
 	case "bridge":
 		return cmdBridge(rest)
+	case "daemon":
+		return cmdDaemon(rest)
 	case "mcp-db":
 		return cmdMCPDB(rest)
 	case "mcp-history":
@@ -159,6 +161,7 @@ func usage() int {
   jobs list|stop|tail --ws W --tab T [--id ID] [--lines N]
   db grants|grant|revoke --ws W [--tab T] [--fp F] | db-bridge --label L | mcp-db --ws W --tab T
   bridge [--sock PATH] (pipe stdin/stdout to the local daemon Unix socket)
+  daemon [--sock PATH] (run the persistent single-process host daemon)
   mcp-history --ws W --tab T
   hook presend | listagents | session-start (Claude Code hooks) | install | uninstall | status [--file F]
   login (claude auth login on this host, its words on stdout, what is typed on stdin)`)
