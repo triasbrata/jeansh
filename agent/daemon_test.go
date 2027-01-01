@@ -204,14 +204,19 @@ func TestDaemonSingleInstanceLockfile(t *testing.T) {
 		}
 	}
 
-	lockBytes, err := os.ReadFile(d1.LockPath())
-	if err != nil {
+	if runtime.GOOS != "windows" {
+		lockBytes, err := os.ReadFile(d1.LockPath())
+		if err != nil {
+			_ = d1.Close()
+			t.Fatalf("read daemon.lock: %v", err)
+		}
+		if strings.TrimSpace(string(lockBytes)) != strconv.Itoa(os.Getpid()) {
+			_ = d1.Close()
+			t.Fatalf("daemon.lock contents = %q, want %d", string(lockBytes), os.Getpid())
+		}
+	} else if _, err := os.Stat(d1.LockPath()); err != nil {
 		_ = d1.Close()
-		t.Fatalf("read daemon.lock: %v", err)
-	}
-	if strings.TrimSpace(string(lockBytes)) != strconv.Itoa(os.Getpid()) {
-		_ = d1.Close()
-		t.Fatalf("daemon.lock contents = %q, want %d", string(lockBytes), os.Getpid())
+		t.Fatalf("stat daemon.lock: %v", err)
 	}
 
 	// 2. Starting a second daemon against the same state dir/socket must fail
@@ -253,6 +258,13 @@ func TestDaemonSingleInstanceLockfile(t *testing.T) {
 
 	if _, err := os.Lstat(sockPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("daemon.sock still exists after Shutdown: %v", err)
+	}
+	// Once d1 releases its lockfile handle, reading daemon.lock succeeds on
+	// Windows as well and confirms the daemon PID was recorded.
+	if lockBytes, err := os.ReadFile(d1.LockPath()); err != nil {
+		t.Fatalf("read daemon.lock after shutdown: %v", err)
+	} else if strings.TrimSpace(string(lockBytes)) != strconv.Itoa(os.Getpid()) {
+		t.Fatalf("daemon.lock contents after shutdown = %q, want %d", string(lockBytes), os.Getpid())
 	}
 
 	d3, err := StartDaemon(DaemonConfig{SocketPath: sockPath})
