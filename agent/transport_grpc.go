@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -286,4 +288,79 @@ func DialUnixGRPC(sockPath string, opts ...grpc.DialOption) (*grpc.ClientConn, e
 	}
 	baseOpts = append(baseOpts, opts...)
 	return grpc.NewClient("passthrough:///unix", baseOpts...)
+}
+
+// BridgeStdio connects to the local daemon Unix domain socket at sockPath (or
+// defaultDaemonSocketPath when empty) and bidirectionally pipes raw bytes
+// between (in, out) and the socket. It propagates client EOF as a half-close
+// (CloseWrite on UnixConn) so the daemon can flush any trailing HTTP/2 frames
+// before closing cleanly.
+func BridgeStdio(ctx context.Context, sockPath string, in io.Reader, out io.Writer) error {
+	if sockPath == "" {
+		sockPath = defaultDaemonSocketPath()
+	}
+	dialer := &net.Dialer{}
+	conn, err := dialer.DialContext(ctx, "unix", sockPath)
+	if err != nil {
+		return fmt.Errorf("dial daemon socket %s: %w", sockPath, err)
+	}
+	defer conn.Close()
+
+	stopCancel := context.AfterFunc(ctx, func() {
+		_ = conn.Close()
+	})
+	defer stopCancel()
+
+	inErrCh := make(chan error, 1)
+	go func() {
+		_, copyErr := io.Copy(conn, in)
+		if uc, ok := conn.(*net.UnixConn); ok {
+			_ = uc.CloseWrite()
+		}
+		inErrCh <- copyErr
+	}()
+
+	_, outErr := io.Copy(out, conn)
+	// The daemon closed its write half or errored; close the socket so any
+	// in-flight write from stdin unblocks promptly.
+	_ = conn.Close()
+
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if outErr != nil && !errors.Is(outErr, net.ErrClosed) {
+		return outErr
+	}
+
+	select {
+	case inErr := <-inErrCh:
+		if inErr != nil && !errors.Is(inErr, net.ErrClosed) && !errors.Is(inErr, io.ErrClosedPipe) {
+			return inErr
+		}
+	default:
+	}
+	return nil
+}
+
+// cmdBridge implements `jeansh-agent bridge [--sock <path>]`, piping raw
+// HTTP/2/gRPC bytes between stdin/stdout and the local daemon Unix socket.
+// Used as the SSH exec fallback when sshd rejects direct-streamlocal forwarding.
+func cmdBridge(args []string) int {
+	fs := flag.NewFlagSet("bridge", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	sockPath := fs.String("sock", "", "path to daemon Unix domain socket (default ~/.local/state/jeansh/daemon.sock)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 0 {
+		return fail(2, "bridge: unexpected arguments: %v", fs.Args())
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+
+	if err := BridgeStdio(ctx, *sockPath, os.Stdin, os.Stdout); err != nil && !errors.Is(err, context.Canceled) {
+		return fail(1, "bridge: %v", err)
+	}
+	return 0
 }

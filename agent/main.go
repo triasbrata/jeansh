@@ -114,6 +114,8 @@ func run(args []string) int {
 		return cmdDB(rest)
 	case "db-bridge":
 		return cmdDBBridge(rest)
+	case "bridge":
+		return cmdBridge(rest)
 	case "mcp-db":
 		return cmdMCPDB(rest)
 	case "mcp-history":
@@ -156,6 +158,7 @@ func usage() int {
   ws list | get ID | put ID [--if-updated TS] | delete ID
   jobs list|stop|tail --ws W --tab T [--id ID] [--lines N]
   db grants|grant|revoke --ws W [--tab T] [--fp F] | db-bridge --label L | mcp-db --ws W --tab T
+  bridge [--sock PATH] (pipe stdin/stdout to the local daemon Unix socket)
   mcp-history --ws W --tab T
   hook presend | listagents | session-start (Claude Code hooks) | install | uninstall | status [--file F]
   login (claude auth login on this host, its words on stdout, what is typed on stdin)`)
