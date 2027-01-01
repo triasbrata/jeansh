@@ -761,6 +761,69 @@ func handlePrompt(id json.RawMessage, params json.RawMessage) {
 			return
 		}
 
+	case strings.HasPrefix(text, "ASK_CMD "):
+		cmdStr := strings.TrimSpace(strings.TrimPrefix(text, "ASK_CMD "))
+		reqNum := serverReqN.Add(1)
+		strID := strconv.FormatInt(reqNum, 10)
+		rawID := json.RawMessage(`"` + strID + `"`)
+		waitCh := make(chan json.RawMessage, 1)
+		respMu.Lock()
+		permWaiters[string(rawID)] = waitCh
+		respMu.Unlock()
+
+		writeJSON(struct {
+			JSONRPC string          `json:"jsonrpc"`
+			ID      json.RawMessage `json:"id"`
+			Method  string          `json:"method"`
+			Params  any             `json:"params"`
+		}{
+			JSONRPC: "2.0",
+			ID:      rawID,
+			Method:  "session/request_permission",
+			Params: map[string]any{
+				"sessionId": sid,
+				"toolCall": map[string]any{
+					"toolCallId": "call_cmd_" + strID,
+					"title":      "Run " + cmdStr,
+					"kind":       "execute",
+					"rawInput":   map[string]any{"command": cmdStr},
+				},
+				"options": []map[string]any{
+					{"optionId": "allow_once", "name": "Allow once", "kind": "allow_once"},
+					{"optionId": "reject_once", "name": "Reject", "kind": "reject_once"},
+				},
+			},
+		})
+
+		select {
+		case resRaw := <-waitCh:
+			var res struct {
+				Outcome struct {
+					Outcome  string `json:"outcome"`
+					OptionID string `json:"optionId"`
+				} `json:"outcome"`
+			}
+			_ = json.Unmarshal(resRaw, &res)
+			if res.Outcome.Outcome == "cancelled" {
+				sendResult(id, map[string]any{"stopReason": "cancelled"})
+				return
+			}
+			reply := "CMD_DENIED (" + res.Outcome.OptionID + "): " + cmdStr
+			if strings.HasPrefix(res.Outcome.OptionID, "allow") {
+				reply = "CMD_ALLOWED (" + res.Outcome.OptionID + "): " + cmdStr
+			}
+			sendSessionUpdate(sid, map[string]any{
+				"sessionUpdate": "agent_message_chunk",
+				"content":       map[string]any{"type": "text", "text": reply},
+			})
+			recordTurn(st, text, reply)
+			sendResult(id, map[string]any{"stopReason": "end_turn"})
+			return
+		case <-cch:
+			sendResult(id, map[string]any{"stopReason": "cancelled"})
+			return
+		}
+
 	case strings.Contains(text, "RUN_SCHEDULE"):
 		sendSessionUpdate(sid, map[string]any{
 			"sessionUpdate": "tool_call",

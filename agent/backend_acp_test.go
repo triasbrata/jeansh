@@ -1890,3 +1890,220 @@ func TestAgyQuotaLimitSwitchToClaudeCancelsTimer(t *testing.T) {
 		}
 	}
 }
+
+func TestAgyRememberAllowForThisAgentAndSleepWake(t *testing.T) {
+	r, _ := newAgyRig(t)
+	r.start("w", "t", "--backend", "agy", "--idle", "0")
+	a := r.attach("dev1")
+	a.mustWait("live", func(e env) bool { return e.Ev["relay"] == "live" })
+
+	// 1. First git command prompts with permission_suggestions containing Bash(git:*).
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "ASK_CMD git status"},
+	})
+	perm1 := a.mustWait("first git permission request", func(e env) bool {
+		if e.Ev["type"] != "control_request" {
+			return false
+		}
+		req, _ := e.Ev["request"].(map[string]any)
+		return req["subtype"] == "can_use_tool"
+	})
+	req1Map := perm1.Ev["request"].(map[string]any)
+	sugg, _ := req1Map["permission_suggestions"].([]any)
+	if len(sugg) == 0 {
+		t.Fatalf("expected permission_suggestions on agy can_use_tool, got %#v", req1Map)
+	}
+	suggObj, _ := sugg[0].(map[string]any)
+	suggRules, _ := suggObj["rules"].([]any)
+	if len(suggRules) != 1 {
+		t.Fatalf("expected 1 suggested rule, got %#v", suggObj)
+	}
+	suggRule, _ := suggRules[0].(map[string]any)
+	if suggRule["toolName"] != "Bash" || suggRule["ruleContent"] != "git:*" {
+		t.Fatalf("suggested rule = %#v; want Bash(git:*)", suggRule)
+	}
+
+	// Approve with "Allow for this agent" (destination: session).
+	reqID1, _ := perm1.Ev["request_id"].(string)
+	a.send(map[string]any{
+		"type": "control_response",
+		"response": map[string]any{
+			"subtype":    "success",
+			"request_id": reqID1,
+			"response": map[string]any{
+				"behavior":     "allow",
+				"updatedInput": req1Map["input"],
+				"updatedPermissions": []any{
+					map[string]any{
+						"type":        "addRules",
+						"behavior":    "allow",
+						"destination": "session",
+						"rules":       []any{map[string]any{"toolName": "Bash", "ruleContent": "git:*"}},
+					},
+				},
+			},
+		},
+	})
+	res1 := a.mustWait("first git turn complete", func(e env) bool {
+		return e.Seq > perm1.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+	})
+
+	// 2. Next git command auto-approves WITHOUT emitting can_use_tool, emitting relay:auto_allowed.
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "ASK_CMD git diff --stat"},
+	})
+	auto1 := a.mustWait("auto_allowed event", func(e env) bool {
+		return e.Seq > res1.Seq && e.Ev["relay"] == "auto_allowed" && e.Ev["destination"] == "session"
+	})
+	if auto1.Ev["rule"] != "Bash(git:*)" {
+		t.Fatalf("auto_allowed rule = %v; want Bash(git:*)", auto1.Ev["rule"])
+	}
+	res2 := a.mustWait("second git turn complete", func(e env) bool {
+		return e.Seq > auto1.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+	})
+	for _, e := range a.snapshot() {
+		if e.Seq > res1.Seq && e.Seq < res2.Seq && e.Ev["type"] == "control_request" {
+			t.Fatalf("unexpected control_request for remembered git command: %#v", e.Ev)
+		}
+	}
+
+	// 3. Survives sleep/wake (session/load) and auto-approves git log after wake.
+	r.sleepNow(a)
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "ASK_CMD git log -n 1"},
+	})
+	auto2 := a.mustWait("auto_allowed after wake", func(e env) bool {
+		return e.Seq > res2.Seq && e.Ev["relay"] == "auto_allowed" && e.Ev["destination"] == "session"
+	})
+	res3 := a.mustWait("third git turn complete after wake", func(e env) bool {
+		return e.Seq > auto2.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+	})
+	for _, e := range a.snapshot() {
+		if e.Seq > res2.Seq && e.Seq < res3.Seq && e.Ev["type"] == "control_request" {
+			t.Fatalf("unexpected control_request after wake for remembered git command: %#v", e.Ev)
+		}
+	}
+
+	// 4. Unrelated command (rm -rf /tmp/foo) STILL prompts with can_use_tool!
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "ASK_CMD rm -rf /tmp/foo"},
+	})
+	permRM := a.mustWait("rm permission request", func(e env) bool {
+		if e.Seq <= res3.Seq || e.Ev["type"] != "control_request" {
+			return false
+		}
+		req, _ := e.Ev["request"].(map[string]any)
+		return req["subtype"] == "can_use_tool"
+	})
+	reqIDRM, _ := permRM.Ev["request_id"].(string)
+	a.send(denyMsg(reqIDRM))
+	a.mustWait("rm turn complete", func(e env) bool {
+		return e.Seq > permRM.Seq && e.Ev["type"] == "result"
+	})
+
+	// 5. Stopping the agent forgets the session rule (no project settings written).
+	if out, code := r.run(nil, "stop", "--ws", "w", "--tab", "t"); code != 0 {
+		t.Fatalf("stop: %s", out)
+	}
+	if _, err := os.Stat(r.rulesPath()); err == nil {
+		t.Fatalf("expected rules.json to be removed on stop")
+	}
+}
+
+func TestAgyRememberAllowAlwaysProjectScoped(t *testing.T) {
+	r, _ := newAgyRig(t)
+	projA := filepath.Join(r.home, "projA")
+	projB := filepath.Join(r.home, "projB")
+	if err := os.MkdirAll(projA, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(projB, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Tab 1 in projA approves Bash(git:*) with "Allow always" (localSettings).
+	r.start("w", "t1", "--backend", "agy", "--cwd", projA, "--idle", "0")
+	a1 := r.attachArgs([]string{"attach", "--ws", "w", "--tab", "t1", "--label", "dev1"})
+	a1.mustWait("t1 live", func(e env) bool { return e.Ev["relay"] == "live" })
+
+	a1.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "ASK_CMD git status"},
+	})
+	perm1 := a1.mustWait("t1 git permission request", func(e env) bool {
+		if e.Ev["type"] != "control_request" {
+			return false
+		}
+		req, _ := e.Ev["request"].(map[string]any)
+		return req["subtype"] == "can_use_tool"
+	})
+	req1Map := perm1.Ev["request"].(map[string]any)
+	reqID1, _ := perm1.Ev["request_id"].(string)
+	a1.send(map[string]any{
+		"type": "control_response",
+		"response": map[string]any{
+			"subtype":    "success",
+			"request_id": reqID1,
+			"response": map[string]any{
+				"behavior":     "allow",
+				"updatedInput": req1Map["input"],
+				"updatedPermissions": []any{
+					map[string]any{
+						"type":        "addRules",
+						"behavior":    "allow",
+						"destination": "localSettings",
+						"rules":       []any{map[string]any{"toolName": "Bash", "ruleContent": "git:*"}},
+					},
+				},
+			},
+		},
+	})
+	a1.mustWait("t1 git turn complete", func(e env) bool {
+		return e.Seq > perm1.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+	})
+
+	// Tab 2 in the SAME project (projA) auto-approves git diff without prompting!
+	r.start("w", "t2", "--backend", "agy", "--cwd", projA, "--idle", "0")
+	a2 := r.attachArgs([]string{"attach", "--ws", "w", "--tab", "t2", "--label", "dev2"})
+	a2.mustWait("t2 live", func(e env) bool { return e.Ev["relay"] == "live" })
+	a2.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "ASK_CMD git diff"},
+	})
+	auto2 := a2.mustWait("t2 auto_allowed from project rule", func(e env) bool {
+		return e.Ev["relay"] == "auto_allowed" && e.Ev["destination"] == "localSettings" && e.Ev["rule"] == "Bash(git:*)"
+	})
+	res2 := a2.mustWait("t2 git turn complete", func(e env) bool {
+		return e.Seq > auto2.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+	})
+	for _, e := range a2.snapshot() {
+		if e.Seq < res2.Seq && e.Ev["type"] == "control_request" {
+			t.Fatalf("t2 in same project should not have prompted: %#v", e.Ev)
+		}
+	}
+
+	// Tab 3 in a DIFFERENT project (projB) STILL prompts for git diff!
+	r.start("w", "t3", "--backend", "agy", "--cwd", projB, "--idle", "0")
+	a3 := r.attachArgs([]string{"attach", "--ws", "w", "--tab", "t3", "--label", "dev3"})
+	a3.mustWait("t3 live", func(e env) bool { return e.Ev["relay"] == "live" })
+	a3.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "ASK_CMD git diff"},
+	})
+	perm3 := a3.mustWait("t3 in different project must prompt", func(e env) bool {
+		if e.Ev["type"] != "control_request" {
+			return false
+		}
+		req, _ := e.Ev["request"].(map[string]any)
+		return req["subtype"] == "can_use_tool"
+	})
+	reqID3, _ := perm3.Ev["request_id"].(string)
+	a3.send(denyMsg(reqID3))
+	a3.mustWait("t3 turn complete", func(e env) bool {
+		return e.Seq > perm3.Seq && e.Ev["type"] == "result"
+	})
+}

@@ -266,7 +266,7 @@ func (t *tailState) relay(kind, at string, ev json.RawMessage) {
 		t.row(at, false, ev)
 	case "restarted":
 		t.restart = nil
-	case "interrupt_failed", "rejected", "rules_kept":
+	case "interrupt_failed", "rejected", "rules_kept", "auto_allowed":
 		t.row(at, false, ev)
 	case "claude_reloaded":
 		t.row(at, false, ev)
