@@ -161,6 +161,8 @@ Future<LauncherChoice?> showAgentLauncher(
   required List<LauncherAgent> agents,
   required AgentSearch search,
   required Future<List<ImportSession>> Function() loadSessions,
+  List<HostBackend>? backends,
+  Future<List<HostBackend>> Function()? loadBackends,
   AgentDefaults? defaults,
   bool sessionsOnly = false,
   bool openers = false,
@@ -184,6 +186,8 @@ Future<LauncherChoice?> showAgentLauncher(
     agents: agents,
     search: search,
     loadSessions: loadSessions,
+    backends: backends,
+    loadBackends: loadBackends,
     defaults: defaults ?? agentDefaults,
     sessionsOnly: sessionsOnly,
     openers: openers,
@@ -215,6 +219,7 @@ Future<LauncherChoice?> showHostLauncher(
   required List<AgentProject> projects,
   Map<String, Color> colours = const {},
   AgentProject? project,
+  List<HostBackend>? backends,
   bool sessionsOnly = false,
   bool openers = false,
   String machine = '',
@@ -270,6 +275,8 @@ Future<LauncherChoice?> showHostLauncher(
       files: files,
       run: run,
       connected: connected,
+      backends: backends,
+      loadBackends: backends == null ? cli.backends : null,
       loadSessions: () async => [
         for (final g in await cli.importList())
           for (final s in g.sessions)
@@ -312,6 +319,8 @@ class AgentLauncher extends StatefulWidget {
     required this.agents,
     required this.search,
     required this.loadSessions,
+    this.backends,
+    this.loadBackends,
     required this.defaults,
     this.project,
     this.sessionsOnly = false,
@@ -353,6 +362,8 @@ class AgentLauncher extends StatefulWidget {
   final List<LauncherAgent> agents;
   final AgentSearch search;
   final Future<List<ImportSession>> Function() loadSessions;
+  final List<HostBackend>? backends;
+  final Future<List<HostBackend>> Function()? loadBackends;
   final AgentDefaults defaults;
   final bool sessionsOnly;
   final bool openers;
@@ -440,6 +451,7 @@ class _AgentLauncherState extends State<AgentLauncher>
   final _rowKeys = <String, GlobalKey>{};
 
   List<ImportSession>? _sessions;
+  List<HostBackend>? _hostBackends;
   late bool _sessionsOnly = widget.sessionsOnly;
 
   /// The panel is the new agent's composer rather than the list.
@@ -532,6 +544,15 @@ class _AgentLauncherState extends State<AgentLauncher>
     widget.search.addListener(_changed);
     _text.addListener(_onText);
     _auto = _autoId(_items());
+    _hostBackends = widget.backends;
+    if (_hostBackends == null && widget.loadBackends != null) {
+      unawaited(
+        widget.loadBackends!().then((list) {
+          if (!mounted) return;
+          setState(() => _hostBackends = list);
+        }, onError: (_) {}),
+      );
+    }
     widget.loadSessions().then(
       (s) {
         _sessions = s;
@@ -1929,28 +1950,60 @@ class _AgentLauncherState extends State<AgentLauncher>
     keyName: 'backend',
     composer: true,
     icon: agentBackendIcon(_backendId),
-    leading: (v) => Icon(agentBackendIcon(v)),
     picked: _backendId,
     label: AgentBackend.label(_backendId),
     overridden: _backend != null && _backend != _defaultBackend,
-    options: [for (final id in AgentBackend.ids) (id, AgentBackend.label(id))],
-    onPicked: (v) {
-      if (v == _backendId) return;
+    menu: _pickBackend,
+  );
+
+  Future<void> _pickBackend(BuildContext anchor) async {
+    final choices = _hostBackends != null && _hostBackends!.isNotEmpty
+        ? _hostBackends!
+        : [
+            for (final id in AgentBackend.ids)
+              HostBackend(
+                id: id,
+                name: AgentBackend.label(id),
+                available: true,
+              ),
+          ];
+    final picked = await showComposerMenu<String>(
+      context,
+      anchor: anchor,
+      width: 240,
+      fromLeft: true,
+      flip: true,
+      entries: [
+        const TuiMenuHeader('Backend'),
+        for (final b in choices)
+          TuiMenuItem<String>(
+            key: ValueKey('choice-backend-${b.id}'),
+            value: b.id,
+            label: b.name,
+            leading: Icon(agentBackendIcon(b.id)),
+            checked: b.id == _backendId,
+            enabled: b.available,
+            line: b.available ? null : 'Not installed on this host',
+          ),
+      ],
+    );
+    if (!mounted) return;
+    if (picked != null && picked != _backendId) {
       setState(() {
-        _backend = v;
+        _backend = picked;
         _model = null;
         _effort = null;
         if (_permission != null) {
           final parsed = ChatPermission.reported(_permission);
           if (parsed == null ||
-              !BackendInfo.defaultsFor(v).modes.contains(parsed)) {
+              !BackendInfo.defaultsFor(picked).modes.contains(parsed)) {
             _permission = null;
           }
         }
       });
-      _focus.requestFocus();
-    },
-  );
+    }
+    _focus.requestFocus();
+  }
 
   // Drawn again as a host's list arrives.
   Widget _modelChip() => ListenableBuilder(

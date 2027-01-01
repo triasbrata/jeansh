@@ -1425,6 +1425,90 @@ class AgentChat extends ChangeNotifier {
   /// Active backend id (`claude` or `agy`).
   String get backend => _backendInfo.backend;
 
+  /// Whether the relay advertises live mid-conversation backend switching
+  /// (`attached` banner `"switch_backend": true`).
+  bool get supportsSwitchBackend => _supportsSwitchBackend;
+  bool _supportsSwitchBackend = false;
+
+  /// Request id and target of an in-flight `jeansh_switch_backend` request.
+  String? _switchAsk;
+  String? _switchTarget;
+
+  /// True while a mid-conversation backend switch is in flight.
+  bool get switchingBackend => _switchAsk != null;
+
+  /// Last backend switch error reported by the relay, if any.
+  String? get switchError => _switchError;
+  String? _switchError;
+
+  /// Pending force-switch confirmation when the relay rejected a switch due to
+  /// running subagents or background jobs.
+  String? _switchNeedsForceTarget;
+  String? _switchNeedsForceReason;
+
+  /// Whether any permission request is currently awaiting an answer.
+  bool get hasPendingAsk => _permissions.values.any((p) => p.pending);
+
+  /// Consumes a pending force-switch prompt requested after the relay rejected
+  /// a switch due to running subagents or background jobs.
+  ({String target, String reason})? takeSwitchForcePrompt() {
+    final target = _switchNeedsForceTarget;
+    if (target == null) return null;
+    final reason =
+        _switchNeedsForceReason ??
+        'Subagents or background jobs are still running.';
+    _switchNeedsForceTarget = null;
+    _switchNeedsForceReason = null;
+    return (target: target, reason: reason);
+  }
+
+  /// Clears [switchError] once surfaced to the user.
+  void clearSwitchError() {
+    if (_switchError == null) return;
+    _switchError = null;
+    notifyListeners();
+  }
+
+  /// Requests a live mid-conversation backend switch to [targetBackend] via
+  /// `jeansh_switch_backend`. Refuses client-side while [working], while a
+  /// permission request is pending ([hasPendingAsk]), while another switch is
+  /// in flight ([switchingBackend]), or when the relay does not support live
+  /// switching ([supportsSwitchBackend]).
+  Future<void> switchBackend(String targetBackend, {bool force = false}) async {
+    final target = AgentBackend.maybeParse(targetBackend);
+    if (target == null || target == backend) return;
+    if (!canChange ||
+        !_supportsSwitchBackend ||
+        _working ||
+        hasPendingAsk ||
+        switchingBackend) {
+      return;
+    }
+    final rid = 'jeansh-$device-switch-${++_changeCount}';
+    _switchError = null;
+    _switchNeedsForceTarget = null;
+    _switchNeedsForceReason = null;
+    final sent = _write({
+      'type': 'jeansh_switch_backend',
+      'request_id': rid,
+      'backend': target,
+      'force': force,
+    });
+    if (!sent) {
+      _switchError = 'Not attached to the agent.';
+      notifyListeners();
+      return;
+    }
+    _switchAsk = rid;
+    _switchTarget = target;
+    notifyListeners();
+  }
+
+  static bool _isRunningBgReason(String reason) {
+    final lower = reason.toLowerCase();
+    return lower.contains('subagent') || lower.contains('background job');
+  }
+
   String? get modelAlias => _modelAlias;
   String? _modelAlias;
   String? get effort => _effort;
@@ -1496,7 +1580,7 @@ class AgentChat extends ChangeNotifier {
   }
 
   bool setModel(String alias) {
-    final known = ChatModel.sendable(alias);
+    final known = ChatModel.sendable(alias, backend: _backendInfo.backend);
     if (known == null) return false;
     // What an Ultracode ask reads back is no longer only its own doing.
     _ultracodeAsk = null;
@@ -2076,6 +2160,32 @@ class AgentChat extends ChangeNotifier {
               : 'Reloaded for Claude Code $number',
           reload: true,
         );
+      case 'backend_switched':
+        final from = AgentBackend.label(AgentBackend.normalize(ev['from']));
+        final to = AgentBackend.label(
+          AgentBackend.normalize(ev['to'] ?? ev['backend']),
+        );
+        final notice = ev['notice'] is String
+            ? (ev['notice'] as String).trim()
+            : '';
+        final label = 'Switched backend: $from → $to';
+        return ChatNotice(
+          notice.isEmpty ? label : '$label — $notice',
+          backendSwitch: true,
+        );
+      case 'switch_failed':
+        final target =
+            ev['target'] is String && (ev['target'] as String).isNotEmpty
+            ? ' to ${AgentBackend.label(AgentBackend.normalize(ev['target']))}'
+            : '';
+        final reason =
+            ev['reason'] is String && (ev['reason'] as String).trim().isNotEmpty
+            ? (ev['reason'] as String).trim()
+            : 'unknown error';
+        return ChatNotice(
+          'Could not switch backend$target: $reason',
+          failed: true,
+        );
     }
     return null;
   }
@@ -2115,6 +2225,9 @@ class AgentChat extends ChangeNotifier {
         _quietFrom = _entries.length;
         // A Stop asked over the old attach is not answered on this one.
         _stopAsk = null;
+        _switchAsk = null;
+        _switchTarget = null;
+        _supportsSwitchBackend = ev['switch_backend'] == true;
         _relaySendNow = ev['send_now'] == true;
         _relayTakeBack = ev['take_back'] == true;
         _tail = ev['tail'] == true;
@@ -2286,6 +2399,8 @@ class AgentChat extends ChangeNotifier {
         _freeRetries((_, retry) => !retry.started);
         _working = false;
         _stopAsk = null;
+        _switchAsk = null;
+        _switchTarget = null;
         _sleep = null;
         _restartWaiting = null;
         _bg.endAll();
@@ -2311,6 +2426,27 @@ class AgentChat extends ChangeNotifier {
         if (_stopAsk != null && ev['request_id'] == _stopAsk) {
           _stopAsk = null;
           _stopUnsupported++;
+          break;
+        }
+        // In-flight backend switch rejected (e.g. background subagents/jobs).
+        if (_switchAsk != null && ev['request_id'] == _switchAsk) {
+          final target = _switchTarget;
+          _switchAsk = null;
+          _switchTarget = null;
+          final reason =
+              ev['reason'] is String &&
+                  (ev['reason'] as String).trim().isNotEmpty
+              ? (ev['reason'] as String).trim()
+              : 'Backend switch rejected.';
+          if (target != null && _isRunningBgReason(reason)) {
+            _switchNeedsForceTarget = target;
+            _switchNeedsForceReason = reason;
+          } else {
+            _switchError = reason;
+            _entries.add(
+              ChatNotice('Backend switch failed: $reason', failed: true),
+            );
+          }
           break;
         }
         // Refused because Claude is gone, which the message was not told of.
@@ -2355,12 +2491,62 @@ class AgentChat extends ChangeNotifier {
           );
         }
       case 'backend_switched':
-        _resetBackendState(BackendInfo.parse(ev));
+        final prevBackend = _backendInfo.backend;
+        final fromId = ev['from'] is String && (ev['from'] as String).isNotEmpty
+            ? AgentBackend.normalize(ev['from'])
+            : prevBackend;
+        final capMap = ev['capabilities'] is Map<String, dynamic>
+            ? ev['capabilities'] as Map<String, dynamic>
+            : ev['capabilities'] is Map
+            ? Map<String, dynamic>.from(ev['capabilities'] as Map)
+            : ev;
+        final info = BackendInfo.parse({
+          ...capMap,
+          if (capMap['backend'] == null && ev['to'] is String)
+            'backend': ev['to'],
+        });
+        _resetBackendState(info);
+        _switchAsk = null;
+        _switchTarget = null;
+        _switchError = null;
+        _switchNeedsForceTarget = null;
+        _switchNeedsForceReason = null;
         if (ev['session_id'] case final String sid when sid.isNotEmpty) {
           sessionId = sid;
         }
+        if (ev['model'] case final String m when m.isNotEmpty) {
+          _modelId = m;
+          _modelAlias =
+              ChatModel.sendable(m, backend: info.backend) ?? _modelAlias;
+        }
+        if (ev['permission_mode'] case final String pm when pm.isNotEmpty) {
+          _permission = ChatPermission.reported(pm) ?? _permission;
+        }
+        if (ev['effort'] case final String ef when ef.isNotEmpty) {
+          _effort = ef;
+          _appliedEffort = ChatEffort.known(ef);
+        }
+        if (_relayRow(kind, {...ev, 'from': fromId, 'to': info.backend})
+            case final note?) {
+          _entries.add(note);
+        }
+      case 'switch_failed':
+        final reqId = ev['request_id'];
+        if (_switchAsk != null && (reqId == null || reqId == _switchAsk)) {
+          _switchAsk = null;
+          _switchTarget = null;
+        }
+        final reason =
+            ev['reason'] is String && (ev['reason'] as String).trim().isNotEmpty
+            ? (ev['reason'] as String).trim()
+            : 'Backend switch failed.';
+        _switchError = reason;
+        if (_relayRow(kind, ev) case final note?) _entries.add(note);
       case 'claude_models':
-        final found = ModelCatalog.parse(ev['models']);
+        final found = ModelCatalog.parse(
+          ev['models'],
+          backend: _backendInfo.backend,
+        );
         if (found != null) {
           _catalog = found;
           reportModelCatalog(

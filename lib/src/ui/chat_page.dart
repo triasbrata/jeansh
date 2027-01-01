@@ -4180,6 +4180,33 @@ class _NoticeState extends State<_Notice> {
           ? theme.colorScheme.error
           : theme.colorScheme.onSurfaceVariant,
     );
+    if (notice.backendSwitch) {
+      return Padding(
+        key: const ValueKey('backend-switch-divider'),
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+        child: Row(
+          children: [
+            const Expanded(child: TuiDivider()),
+            const SizedBox(width: 10),
+            Icon(
+              Icons.swap_horiz,
+              size: 14,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            const SizedBox(width: 6),
+            Flexible(
+              child: SelectableText(
+                notice.text,
+                textAlign: TextAlign.center,
+                style: style,
+              ),
+            ),
+            const SizedBox(width: 10),
+            const Expanded(child: TuiDivider()),
+          ],
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
       child: Column(

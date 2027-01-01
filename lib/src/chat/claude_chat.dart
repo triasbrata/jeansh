@@ -279,6 +279,7 @@ class ChatNotice extends ChatEntry {
     this.failed = false,
     this.retry,
     this.reload = false,
+    this.backendSwitch = false,
     this.details,
   });
 
@@ -296,6 +297,9 @@ class ChatNotice extends ChatEntry {
 
   /// It says Claude was reloaded, and is drawn with that mark.
   final bool reload;
+
+  /// It marks a mid-conversation backend switch boundary.
+  final bool backendSwitch;
 }
 
 /// Where the session's conversation was compacted, by `/compact` or by Claude
@@ -551,12 +555,19 @@ class ChatModel {
   /// A value `--model` and `set_model` may be given, else null: an alias this
   /// offers, or a name as plain as the relay's own rule, from the CLI's list.
   /// The only text that ever reaches a command line, where it is quoted too.
-  static String? sendable(String? value) =>
-      value != null && (known(value) != null || _plain.hasMatch(value))
+  /// Non-Claude backends (ACP) allow safe model IDs with `/`, `:`, spaces, or
+  /// parentheses.
+  static String? sendable(String? value, {String backend = 'claude'}) =>
+      value != null &&
+          (known(value) != null ||
+              (backend == 'claude' ? _plain : _plainAcp).hasMatch(value))
       ? value
       : null;
 
   static final _plain = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,63}$');
+  static final _plainAcp = RegExp(
+    r'^[A-Za-z0-9][A-Za-z0-9._\[\]/:() -]{0,127}$',
+  );
 
   /// What the app log says of a model: the id comes from the host, so only a
   /// name this app knows is written, `other` for any other: an alias it

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../agent/agent_cli.dart' show HostBackend;
 import '../../agent/workspace.dart' show AgentBackend;
 import '../../platform.dart';
 import '../composer_chips.dart' show showComposerMenu;
@@ -274,6 +275,7 @@ class AgentBackendChip extends StatelessWidget {
   const AgentBackendChip({
     super.key,
     required this.backend,
+    this.backends,
     this.canSwitch = false,
     this.disabledHint,
     this.onSwitch,
@@ -281,6 +283,10 @@ class AgentBackendChip extends StatelessWidget {
   });
 
   final String backend;
+
+  /// Discovered backends on this host; when provided, unavailable backends are
+  /// shown disabled with an install hint.
+  final List<HostBackend>? backends;
   final bool canSwitch;
   final String? disabledHint;
   final ValueChanged<String>? onSwitch;
@@ -310,6 +316,16 @@ class AgentBackendChip extends StatelessWidget {
   }
 
   Future<void> _pick(BuildContext context, BuildContext anchor) async {
+    final choices = backends != null && backends!.isNotEmpty
+        ? backends!
+        : [
+            for (final id in AgentBackend.ids)
+              HostBackend(
+                id: id,
+                name: AgentBackend.label(id),
+                available: true,
+              ),
+          ];
     final picked = await showComposerMenu<String>(
       context,
       anchor: anchor,
@@ -317,13 +333,15 @@ class AgentBackendChip extends StatelessWidget {
       fromLeft: true,
       entries: [
         const TuiMenuHeader('Backend'),
-        for (final id in AgentBackend.ids)
+        for (final b in choices)
           TuiMenuItem<String>(
-            key: ValueKey('choice-backend-$id'),
-            value: id,
-            label: AgentBackend.label(id),
-            leading: Icon(agentBackendIcon(id)),
-            checked: id == backend,
+            key: ValueKey('choice-backend-${b.id}'),
+            value: b.id,
+            label: b.name,
+            leading: Icon(agentBackendIcon(b.id)),
+            checked: b.id == backend,
+            enabled: b.available,
+            line: b.available ? null : 'Not installed on this host',
           ),
       ],
     );

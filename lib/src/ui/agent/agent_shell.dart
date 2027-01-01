@@ -1252,6 +1252,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         if (!mounted) return;
         _focusAsked();
         _openSelected();
+        unawaited(_ws.ensureBackends());
         await _syncIdleDefault();
       }),
     );
@@ -1709,7 +1710,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         ..addListener(() => _nameWatch(wsId, tabId, chat))
         ..addListener(() => _bgWatch(wsId, tabId, chat))
         ..addListener(() => _authWatch(wsId, tabId, chat))
-        ..addListener(() => _sessionWatch(wsId, tabId, chat));
+        ..addListener(() => _sessionWatch(wsId, tabId, chat))
+        ..addListener(() => _backendWatch(wsId, tabId, chat));
       setState(() {});
       unawaited(chat.connect());
       _sendFirst('$wsId/$tabId');
@@ -1729,6 +1731,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   final _holdTimers = <String, Timer>{};
   final _bgSwitching = <String>{};
   final _savingSession = <String>{};
+  final _savingBackend = <String>{};
 
   /// The hold for the tab, when its Claude session is alive on the host and no
   /// agent of this tab runs here; null otherwise or where it cannot be asked.
@@ -1945,6 +1948,24 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     );
   }
 
+  /// Keeps the tab's persisted backend in sync after a live switch.
+  void _backendWatch(String wsId, String tabId, AgentChat chat) {
+    final next = chat.backend;
+    final tab = _ws.workspaces
+        .where((w) => w.id == wsId)
+        .expand((w) => w.allTabs)
+        .where((t) => t.id == tabId)
+        .firstOrNull;
+    if (tab == null || tab.backend == next) return;
+    final key = '$wsId/$tabId';
+    if (!_savingBackend.add(key)) return;
+    unawaited(
+      _ws
+          .setTabBackend(wsId, tabId, next)
+          .whenComplete(() => _savingBackend.remove(key)),
+    );
+  }
+
   /// A start the host refused: said in the tab, with Retry and Change
   /// project folder, and in a toast; the folder, when that is what it said, is
   /// marked missing.
@@ -2112,6 +2133,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
             key: value.picked,
         },
         project: _ws.selectedProject,
+        backends: _ws.backendsLoaded ? _ws.backends : null,
         sessionsOnly: sessionsOnly,
         openers: widget.onLaunch != null,
         files: () => _browser,
@@ -3387,6 +3409,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   ) => AgentTabContext(
     databases: widget.databases,
     onOpenDatabase: widget.onOpenDatabase,
+    backends: _ws.backendsLoaded ? _ws.backends : null,
     session: widget.session,
     workspace: ws,
     project: project,

@@ -63,6 +63,55 @@ class WorkspaceConflict extends AgentCliException {
   final String updated;
 }
 
+/// One agent backend reported by `jeansh-agent backends`.
+class HostBackend {
+  const HostBackend({
+    required this.id,
+    required this.name,
+    required this.available,
+    this.path = '',
+  });
+
+  final String id;
+  final String name;
+  final bool available;
+  final String path;
+
+  /// Legacy fallback when the host helper does not support `jeansh-agent
+  /// backends`: Claude alone, assumed available.
+  static const List<HostBackend> legacyDefault = [
+    HostBackend(id: AgentBackend.claude, name: 'Claude', available: true),
+  ];
+
+  static HostBackend? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final rawId = json['id'];
+    if (rawId is! String || rawId.isEmpty) return null;
+    final name = json['name'];
+    final path = json['path'];
+    return HostBackend(
+      id: rawId,
+      name: name is String && name.isNotEmpty
+          ? name
+          : AgentBackend.label(rawId),
+      available: json['available'] == true,
+      path: path is String ? path : '',
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is HostBackend &&
+          id == other.id &&
+          name == other.name &&
+          available == other.available &&
+          path == other.path);
+
+  @override
+  int get hashCode => Object.hash(id, name, available, path);
+}
+
 /// One agent as `jeansh-agent list` tells it.
 class AgentInfo {
   const AgentInfo({
@@ -242,6 +291,9 @@ class AgentCommands {
 
   /// The helper's version and what it can do (`features`).
   static String get version => '$program version';
+
+  /// The agent backends installed (or missing) on the host.
+  static String backends() => '$program backends';
 
   /// A verb of the history index; [args] are its flags, already quoted.
   static String history(String verb, String session, [String args = '']) =>
@@ -611,6 +663,40 @@ class AgentCli {
     final v = _json(await _run(AgentCommands.version));
     return v['features'] is List &&
         (v['features'] as List).contains('backends');
+  }
+
+  /// Whether the helper supports live mid-conversation backend switching and
+  /// `jeansh-agent backends`.
+  Future<bool> supportsSwitchBackend() async {
+    final v = _json(await _run(AgentCommands.version));
+    return v['features'] is List &&
+        (v['features'] as List).contains('switch_backend');
+  }
+
+  /// Discovers which agent backends are installed on the host via
+  /// `jeansh-agent backends`. Falls back gracefully to [HostBackend.legacyDefault]
+  /// on older helpers that do not support the command.
+  Future<List<HostBackend>> backends() async {
+    try {
+      final out = await _run(AgentCommands.backends());
+      final lines = out
+          .trim()
+          .split('\n')
+          .where((l) => l.trim().isNotEmpty)
+          .toList();
+      if (lines.isEmpty) return HostBackend.legacyDefault;
+      final decoded = jsonDecode(lines.last);
+      final rawList = switch (decoded) {
+        final List l => l,
+        {'backends': final List l} => l,
+        _ => null,
+      };
+      if (rawList == null) return HostBackend.legacyDefault;
+      final parsed = [for (final item in rawList) ?HostBackend.fromJson(item)];
+      return parsed.isEmpty ? HostBackend.legacyDefault : parsed;
+    } catch (_) {
+      return HostBackend.legacyDefault;
+    }
   }
 
   /// Resumes a finished session as an agent tab. Throws an
