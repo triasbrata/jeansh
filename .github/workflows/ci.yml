@@ -102,6 +102,16 @@ jobs:
         timeout-minutes: 15
       - run: flutter analyze
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          cache-dependency-path: agent/go.sum
+      - name: Generated protobuf bindings are fresh
+        run: |
+          command -v protoc >/dev/null 2>&1 ||
+            { sudo apt-get update -q && sudo apt-get install -yq protobuf-compiler; } > /dev/null
+          bash tools/gen_proto.sh --check
+
   agent:
     runs-on: ubuntu-latest
     timeout-minutes: 20

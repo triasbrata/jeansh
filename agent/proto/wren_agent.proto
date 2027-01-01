@@ -1,0 +1,429 @@
+syntax = "proto3";
+
+package wren.agent.v1;
+
+option go_package = "github.com/triasbrata/sshbox/agent/proto/gen;agentpb";
+
+// AgentDaemon is the typed gRPC contract between Wren and the persistent
+// jeansh-agent host daemon (over local unix:// sockets or SSH-bridged streams).
+service AgentDaemon {
+  // Returns daemon protocol, version, supported features, and installed backends.
+  rpc Version(VersionRequest) returns (VersionResponse);
+
+  // Probes supported agent backends installed on this host.
+  rpc ListBackends(ListBackendsRequest) returns (ListBackendsResponse);
+
+  // Reads one workspace document (if workspace_id is set) or all workspaces.
+  rpc GetWorkspaces(GetWorkspacesRequest) returns (WorkspacesPayload);
+
+  // Persists one or more workspace documents with optional optimistic locking.
+  rpc PutWorkspaces(WorkspacesPayload) returns (PutWorkspacesResponse);
+
+  // Lists known agent tabs on this host (optionally filtered by workspace).
+  rpc ListTabs(ListTabsRequest) returns (ListTabsResponse);
+
+  // Starts (or wakes) an agent tab on this host.
+  rpc StartTab(StartTabRequest) returns (StartTabResponse);
+
+  // Stops a running agent tab on this host.
+  rpc StopTab(StopTabRequest) returns (StopTabResponse);
+
+  // Switches an agent tab between backends (e.g., claude <-> agy).
+  rpc SwitchBackend(SwitchBackendRequest) returns (SwitchBackendResponse);
+
+  // Bidirectional attach stream carrying seq/tail replay, live stream-json & ACP
+  // events, user input, typed control requests, and permission responses.
+  rpc Attach(stream AttachClientMessage) returns (stream AttachServerMessage);
+
+  // Reads indexed conversation history (open, page, jump, prompts, changes).
+  rpc GetHistory(GetHistoryRequest) returns (GetHistoryResponse);
+
+  // Searches across workspace transcripts and tab metadata.
+  rpc Search(SearchRequest) returns (SearchResponse);
+
+  // Lists typed user prompts from prior sessions of a tab.
+  rpc ListPrompts(ListPromptsRequest) returns (ListPromptsResponse);
+
+  // Persistent outbox operations for queued user messages (#1402).
+  rpc OutboxList(OutboxListRequest) returns (OutboxListResponse);
+  rpc OutboxAdd(OutboxAddRequest) returns (OutboxAddResponse);
+  rpc OutboxEdit(OutboxEditRequest) returns (OutboxEditResponse);
+  rpc OutboxRemove(OutboxRemoveRequest) returns (OutboxRemoveResponse);
+
+  // Bidirectional database bridge stream replacing `jeansh-agent db-bridge`.
+  rpc DbBridge(stream DbBridgeFrame) returns (stream DbBridgeFrame);
+}
+
+// --- Version & Backends ---
+
+message VersionRequest {}
+
+message VersionResponse {
+  int32 protocol = 1;
+  string version = 2;
+  string pre = 3;
+  repeated string features = 4;
+  repeated BackendAvailability backends = 5;
+}
+
+message ListBackendsRequest {}
+
+message ListBackendsResponse {
+  repeated BackendAvailability backends = 1;
+}
+
+message BackendAvailability {
+  string id = 1;
+  string name = 2;
+  bool available = 3;
+  string path = 4;
+  BackendCapabilities capabilities = 5;
+}
+
+message BackendCapabilities {
+  string backend = 1;
+  repeated string modes = 2;
+  bool supports_bypass = 3;
+  bool supports_ultracode = 4;
+  bool supports_effort = 5;
+}
+
+// --- Workspaces ---
+
+message GetWorkspacesRequest {
+  // Empty returns all workspaces on this host.
+  string workspace_id = 1;
+}
+
+message WorkspaceDocument {
+  string id = 1;
+  string updated = 2;
+  // Optional optimistic-concurrency precondition ("new" or last-seen updated timestamp).
+  string if_updated = 3;
+  // Canonical v2 workspace JSON payload, preserved losslessly.
+  bytes json_payload = 4;
+}
+
+message WorkspacesPayload {
+  repeated WorkspaceDocument workspaces = 1;
+  // Host-level workspace preferences JSON object.
+  bytes prefs_json = 2;
+}
+
+message PutWorkspacesResponse {
+  repeated WorkspaceDocument workspaces = 1;
+  bool conflict = 2;
+  string conflict_updated = 3;
+  string error = 4;
+}
+
+// --- Tabs Lifecycle ---
+
+message ListTabsRequest {
+  // Empty lists tabs across all workspaces.
+  string ws = 1;
+}
+
+message ListTabsResponse {
+  repeated TabInfo tabs = 1;
+}
+
+message TabInfo {
+  string ws = 1;
+  string tab = 2;
+  string backend = 3;
+  string session = 4;
+  int32 pid = 5;
+  int32 claude_pid = 6;
+  bool alive = 7;
+  string state = 8;
+  int64 idle_secs = 9;
+  string idle_set = 10;
+  int32 bg = 11;
+  int32 cron = 12;
+  int64 next_run_ms = 13;
+  int64 sleep_at_ms = 14;
+  string restart_pending = 15;
+  optional bool turn = 16;
+  int32 asking = 17;
+  int32 jobs = 18;
+  string claude_installed = 19;
+  string limit = 20;
+  int64 limit_at_ms = 21;
+  bool needs_reload = 22;
+  string cwd = 23;
+  string name = 24;
+  string started = 25;
+  bool exited = 26;
+  optional int32 exit_code = 27;
+}
+
+message StartTabRequest {
+  string ws = 1;
+  string tab = 2;
+  string cwd = 3;
+  string name = 4;
+  string model = 5;
+  string permission_mode = 6;
+  string backend = 7;
+  string resume = 8;
+  string idle = 9;
+  string via = 10;
+  repeated string extra_args = 11;
+}
+
+message StartTabResponse {
+  string agent = 1;
+  string session = 2;
+  string backend = 3;
+  int32 pid = 4;
+  bool was_running = 5;
+  string state = 6;
+}
+
+message StopTabRequest {
+  string ws = 1;
+  string tab = 2;
+  bool reload = 3;
+  bool if_idle = 4;
+}
+
+message StopTabResponse {
+  bool stopped = 1;
+  bool was_alive = 2;
+  bool busy = 3;
+  string error = 4;
+}
+
+message SwitchBackendRequest {
+  string ws = 1;
+  string tab = 2;
+  string target_backend = 3;
+  bool force = 4;
+  string request_id = 5;
+  string device_label = 6;
+}
+
+message SwitchBackendResponse {
+  bool switched = 1;
+  string from_backend = 2;
+  string to_backend = 3;
+  string notice = 4;
+  BackendCapabilities capabilities = 5;
+  string model = 6;
+  string permission_mode = 7;
+  string effort = 8;
+  string error = 9;
+}
+
+// --- Attach Bidirectional Stream ---
+
+message AttachClientMessage {
+  oneof payload {
+    AttachHello hello = 1;
+    // Raw stream-json user message or backend-specific JSON line (zero loss).
+    bytes raw_json = 2;
+    AttachControl control = 3;
+    AttachPermissionResponse permission_response = 4;
+    AttachPing ping = 5;
+  }
+}
+
+message AttachHello {
+  string ws = 1;
+  string tab = 2;
+  uint64 from_seq = 3;
+  int64 tail_bytes = 4;
+  string device_label = 5;
+  int32 protocol = 6;
+}
+
+message AttachControl {
+  string request_id = 1;
+  // Control subtype, e.g. "set_model", "set_permission_mode", "set_effort",
+  // "interrupt", "send_now", "switch_backend", "sleep", "wake".
+  string subtype = 2;
+  string model = 3;
+  string permission_mode = 4;
+  string effort = 5;
+  bool send_now = 6;
+  string message_uuid = 7;
+  // Optional extra JSON parameters for forward-compatible controls.
+  bytes params_json = 8;
+}
+
+message AttachPermissionResponse {
+  string request_id = 1;
+  bool allow = 2;
+  string behavior = 3;
+  string message = 4;
+  bytes updated_input_json = 5;
+  bytes updated_permissions_json = 6;
+}
+
+message AttachPing {
+  int64 timestamp_ms = 1;
+}
+
+message AttachServerMessage {
+  // 0 for ephemeral relay banners; >0 for sequenced event-log envelopes.
+  uint64 seq = 1;
+  int64 timestamp_ms = 2;
+  oneof payload {
+    // Raw stream-json or translated ACP JSON event (zero loss).
+    bytes raw_json = 3;
+    RelayEvent relay_event = 4;
+    AttachPong pong = 5;
+  }
+}
+
+message RelayEvent {
+  // Relay event name, e.g. "backend_info", "backend_switched", "switch_failed",
+  // "status", "rejected", "exited", "sleeping", "waking".
+  string relay_type = 1;
+  string backend = 2;
+  string reason = 3;
+  string request_id = 4;
+  BackendCapabilities capabilities = 5;
+  // Full JSON body of the relay event for forward-compatible fields.
+  bytes detail_json = 6;
+}
+
+message AttachPong {
+  int64 timestamp_ms = 1;
+}
+
+// --- History, Search, Prompts ---
+
+message GetHistoryRequest {
+  string ws = 1;
+  string tab = 2;
+  string session = 3;
+  // History verb: "open", "page", "jump", "prompts", or "changes".
+  string verb = 4;
+  int32 tail = 5;
+  int32 limit = 6;
+  string before_id = 7;
+  string after_id = 8;
+  string jump_id = 9;
+  int32 around = 10;
+}
+
+message GetHistoryResponse {
+  string session = 1;
+  uint64 generation = 2;
+  bool has_more_before = 3;
+  bool has_more_after = 4;
+  repeated bytes entries_json = 5;
+  bytes meta_json = 6;
+}
+
+message SearchRequest {
+  string ws = 1;
+  string query = 2;
+  int32 limit = 3;
+}
+
+message MatchSpan {
+  int32 start = 1;
+  int32 end = 2;
+}
+
+message SearchHit {
+  string ws = 1;
+  string ws_name = 2;
+  string project = 3;
+  string project_name = 4;
+  string tab = 5;
+  string tab_name = 6;
+  string session = 7;
+  string model = 8;
+  string path = 9;
+  string uuid = 10;
+  string role = 11;
+  string time = 12;
+  string snippet = 13;
+  repeated MatchSpan matches = 14;
+}
+
+message SearchResponse {
+  repeated SearchHit hits = 1;
+  int32 scanned = 2;
+  int32 indexed = 3;
+  bool truncated = 4;
+}
+
+message ListPromptsRequest {
+  string ws = 1;
+  string tab = 2;
+}
+
+message ListPromptsResponse {
+  repeated string prompts = 1;
+}
+
+// --- Persistent Outbox (#1402) ---
+
+message OutboxItem {
+  string id = 1;
+  string ws = 2;
+  string tab = 3;
+  string text = 4;
+  string device_label = 5;
+  int64 created_at_ms = 6;
+  int64 updated_at_ms = 7;
+  bytes attachments_json = 8;
+}
+
+message OutboxListRequest {
+  string ws = 1;
+  string tab = 2;
+}
+
+message OutboxListResponse {
+  repeated OutboxItem items = 1;
+}
+
+message OutboxAddRequest {
+  string ws = 1;
+  string tab = 2;
+  string text = 3;
+  string device_label = 4;
+  bytes attachments_json = 5;
+}
+
+message OutboxAddResponse {
+  OutboxItem item = 1;
+}
+
+message OutboxEditRequest {
+  string ws = 1;
+  string tab = 2;
+  string id = 3;
+  string text = 4;
+  bytes attachments_json = 5;
+}
+
+message OutboxEditResponse {
+  OutboxItem item = 1;
+}
+
+message OutboxRemoveRequest {
+  string ws = 1;
+  string tab = 2;
+  string id = 3;
+}
+
+message OutboxRemoveResponse {
+  bool removed = 1;
+}
+
+// --- Database Bridge Stream ---
+
+message DbBridgeFrame {
+  string id = 1;
+  string type = 2;
+  string device = 3;
+  bytes json_payload = 4;
+  int64 timestamp_ms = 5;
+}
