@@ -266,6 +266,29 @@ class GitModeBody extends SidebarModeBody {
   ) {
     final list = '${host.id}/$workspace';
     final shown = store.panelProjects;
+    final agentRoots = <String>{};
+    for (final project in store.workspace?.projects ?? const []) {
+      final hasActive = project.tabs.any((tab) {
+        final status = store.statusOf(tab);
+        if (status == HomeAgentStatus.working ||
+            status == HomeAgentStatus.needsYou ||
+            status == HomeAgentStatus.running) {
+          return true;
+        }
+        return sessions.agentTabs.any(
+          (t) =>
+              t.hostId == host.id &&
+              t.workspaceId == workspace &&
+              t.agentTabId == tab.id,
+        );
+      });
+      if (hasActive) {
+        agentRoots.add(project.path);
+        final checkout =
+            _controllers[_key(host, workspace, project.path)]?.checkout;
+        if (checkout != null) agentRoots.add(checkout);
+      }
+    }
     return GitMode(
       key: ValueKey(list),
       projects: [
@@ -296,6 +319,7 @@ class GitModeBody extends SidebarModeBody {
       onPanel: ShellScope.phone(context) ? panel?.call() : null,
       activeKey: _shownDiff(host),
       edited: editedByAgent?.call(host.id) ?? const {},
+      agentRoots: agentRoots,
       onPickFolder: (git) => unawaited(
         pickGitFolder(context, git, store.linkTo(host.id)?.browser),
       ),

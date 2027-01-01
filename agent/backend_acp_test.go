@@ -1611,3 +1611,282 @@ func TestAgyRunCommandAndScheduleNormalization(t *testing.T) {
 		return e.Seq > schedRes.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
 	})
 }
+
+func TestACPQuotaErrorDetectionAndResetParsing(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+
+	t.Run("parseACPResetFromText", func(t *testing.T) {
+		cases := []struct {
+			name string
+			text string
+			want int64
+		}{
+			{
+				name: "full_hms_with_period",
+				text: "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 1h13m23s.",
+				want: now.Add(1*time.Hour + 13*time.Minute + 23*time.Second).Unix(),
+			},
+			{
+				name: "hm_no_period",
+				text: "Quota reached. Resets in 2h5m",
+				want: now.Add(2*time.Hour + 5*time.Minute).Unix(),
+			},
+			{
+				name: "minutes_with_period",
+				text: "RESOURCE_EXHAUSTED: Resets in 45m.",
+				want: now.Add(45 * time.Minute).Unix(),
+			},
+			{
+				name: "seconds_no_period",
+				text: "Rate limit hit. resets in 30s",
+				want: now.Add(30 * time.Second).Unix(),
+			},
+			{
+				name: "missing_reset_text",
+				text: "Individual quota reached. Please upgrade your subscription.",
+				want: 0,
+			},
+			{
+				name: "zero_duration_ignored",
+				text: "Individual quota reached. Resets in 0s.",
+				want: 0,
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				got := parseACPResetFromText(tc.text, now)
+				if got != tc.want {
+					t.Errorf("parseACPResetFromText(%q) = %d; want %d", tc.text, got, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("parseACPResetTime_structured_data", func(t *testing.T) {
+		cases := []struct {
+			name string
+			err  *acpError
+			want int64
+		}{
+			{
+				name: "resetsAt_unix_seconds",
+				err: &acpError{
+					Code:    429,
+					Message: "quota reached",
+					Data:    json.RawMessage(`{"resetsAt": 1800003600}`),
+				},
+				want: 1_800_003_600,
+			},
+			{
+				name: "reset_at_unix_millis",
+				err: &acpError{
+					Code:    429,
+					Message: "quota reached",
+					Data:    json.RawMessage(`{"reset_at": 1800003600000}`),
+				},
+				want: 1_800_003_600,
+			},
+			{
+				name: "reset_at_rfc3339",
+				err: &acpError{
+					Code:    429,
+					Message: "quota reached",
+					Data:    json.RawMessage(`{"reset_at": "2027-01-15T10:00:00Z"}`),
+				},
+				want: time.Date(2027, 1, 15, 10, 0, 0, 0, time.UTC).Unix(),
+			},
+			{
+				name: "retryAfter_seconds",
+				err: &acpError{
+					Code:    429,
+					Message: "rate limit",
+					Data:    json.RawMessage(`{"retryAfter": 90}`),
+				},
+				want: now.Add(90 * time.Second).Unix(),
+			},
+			{
+				name: "retry_after_duration_string",
+				err: &acpError{
+					Code:    429,
+					Message: "rate limit",
+					Data:    json.RawMessage(`{"retry_after": "2m30s"}`),
+				},
+				want: now.Add(2*time.Minute + 30*time.Second).Unix(),
+			},
+			{
+				name: "fallback_to_message_text",
+				err: &acpError{
+					Code:    -32603,
+					Message: "Individual quota reached. Resets in 45m.",
+					Data:    json.RawMessage(`{"status":"RESOURCE_EXHAUSTED"}`),
+				},
+				want: now.Add(45 * time.Minute).Unix(),
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				got := parseACPResetTime(now, tc.err, nil)
+				if got != tc.want {
+					t.Errorf("parseACPResetTime(%+v) = %d; want %d", tc.err, got, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("isACPQuotaError", func(t *testing.T) {
+		positives := []*acpError{
+			{Code: 429, Message: "too many requests"},
+			{Code: -32603, Message: "RESOURCE_EXHAUSTED: Individual quota reached. Resets in 1h."},
+			{Code: -32603, Message: "HTTP 429 from upstream"},
+			{Code: -32603, Message: "quota reached"},
+			{Code: -32603, Message: "Rate limit exceeded"},
+		}
+		for _, ae := range positives {
+			if !isACPQuotaError(ae) {
+				t.Errorf("isACPQuotaError(%+v) = false; want true", ae)
+			}
+		}
+		negatives := []*acpError{
+			{Code: 401, Message: "Unauthenticated: run agy login"},
+			{Code: -32602, Message: "invalid params"},
+			{Code: -32000, Message: "request cancelled"},
+		}
+		for _, ae := range negatives {
+			if isACPQuotaError(ae) {
+				t.Errorf("isACPQuotaError(%+v) = true; want false", ae)
+			}
+		}
+	})
+}
+
+func TestAgyQuotaLimitAutoResumeAndManualContinue(t *testing.T) {
+	r, _ := newAgyRig(t, "JEANSH_AGENT_LIMIT_DELAY=0")
+	r.start("w", "t", "--backend", "agy")
+	a := r.attach("dev1")
+	a.mustWait("live", func(e env) bool { return e.Ev["relay"] == "live" })
+
+	// 1. Normal assistant prose mentioning 429 / quota / Resets in 2s must NOT
+	//    trigger a usage limit.
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "QUOTA_PROSE"},
+	})
+	proseDone := a.mustWait("prose result", func(e env) bool {
+		return e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+	})
+	if a.count(func(e env) bool { return e.Seq <= proseDone.Seq && e.Ev["relay"] == "limit" }) != 0 {
+		t.Fatalf("normal assistant prose falsely triggered relay:limit")
+	}
+
+	// 2. Quota error with "Resets in 2s." emits synthetic rate_limit_event +
+	//    result(usage_limit_reached), arms relay:limit waiting with accurate
+	//    reset timestamp, and auto-resumes with limitDue after reset.
+	before := time.Now()
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "QUOTA_LIMIT 2s"},
+	})
+	waitEv := a.mustWait("agy limit waiting", func(e env) bool {
+		return e.Seq > proseDone.Seq && e.Ev["relay"] == "limit" && e.Ev["state"] == "waiting"
+	})
+	resetMs, _ := waitEv.Ev["reset"].(float64)
+	minReset := float64(before.Add(2*time.Second).Unix() * 1000)
+	maxReset := float64(time.Now().Add(4*time.Second).Unix() * 1000)
+	if resetMs < minReset || resetMs > maxReset {
+		t.Fatalf("waiting reset = %.0f; want in [%.0f, %.0f]", resetMs, minReset, maxReset)
+	}
+
+	// Verify synthetic rate_limit_event preceded the usage_limit_reached result.
+	rlEv := a.mustWait("rate_limit_event", func(e env) bool {
+		return e.Seq > proseDone.Seq && e.Ev["type"] == "rate_limit_event"
+	})
+	resErrEv := a.mustWait("usage_limit_reached result", func(e env) bool {
+		return e.Seq > proseDone.Seq && e.Ev["type"] == "result" && e.Ev["api_error"] == "usage_limit_reached"
+	})
+	if rlEv.Seq >= resErrEv.Seq {
+		t.Fatalf("rate_limit_event seq=%d must precede result seq=%d", rlEv.Seq, resErrEv.Seq)
+	}
+
+	// After ~2s, limit.go automatically sends limitDue to agy.
+	a.mustWait("limit continued", func(e env) bool {
+		return e.Seq > waitEv.Seq && e.Ev["relay"] == "limit" && e.Ev["state"] == "none" && e.Ev["why"] == "continued"
+	})
+	autoReply := a.mustWait("agy auto-resumed reply", func(e env) bool {
+		if e.Seq <= waitEv.Seq || e.Ev["type"] != "assistant" {
+			return false
+		}
+		b, _ := json.Marshal(e.Ev)
+		return strings.Contains(string(b), "Hello from agy: "+limitDue)
+	})
+	autoDone := a.mustWait("agy auto-resumed result", func(e env) bool {
+		return e.Seq > autoReply.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+	})
+
+	// 3. Quota error with no reset text holds with why="no_reset" and responds
+	//    to manual "now" CTA with limitAsked.
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "QUOTA_LIMIT none"},
+	})
+	heldEv := a.mustWait("agy limit held no_reset", func(e env) bool {
+		return e.Seq > autoDone.Seq && e.Ev["relay"] == "limit" && e.Ev["state"] == "held" && e.Ev["why"] == "no_reset"
+	})
+	if _, hasReset := heldEv.Ev["reset"]; hasReset {
+		t.Fatalf("no_reset limit unexpectedly included reset: %#v", heldEv.Ev)
+	}
+	a.send(map[string]any{"type": "jeansh_limit", "action": "now"})
+	manualReply := a.mustWait("agy manual continue reply", func(e env) bool {
+		if e.Seq <= heldEv.Seq || e.Ev["type"] != "assistant" {
+			return false
+		}
+		b, _ := json.Marshal(e.Ev)
+		return strings.Contains(string(b), "Hello from agy: "+limitAsked)
+	})
+	a.mustWait("agy manual continue result", func(e env) bool {
+		return e.Seq > manualReply.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+	})
+}
+
+func TestAgyQuotaLimitSwitchToClaudeCancelsTimer(t *testing.T) {
+	r, _ := newAgyRig(t, "JEANSH_AGENT_LIMIT_DELAY=0")
+	r.start("w", "t", "--backend", "agy")
+	a := r.attach("dev1")
+	a.mustWait("live", func(e env) bool { return e.Ev["relay"] == "live" })
+
+	// Arm a 2s quota limit timer on agy.
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "QUOTA_LIMIT 2s"},
+	})
+	waitEv := a.mustWait("agy limit waiting", func(e env) bool {
+		return e.Ev["relay"] == "limit" && e.Ev["state"] == "waiting"
+	})
+
+	// Switch agy -> claude while the timer is armed.
+	a.send(map[string]any{
+		"type":       "jeansh_switch_backend",
+		"request_id": "sw-agy-claude-limit",
+		"backend":    "claude",
+	})
+	a.mustWait("limit dropped on switch", func(e env) bool {
+		return e.Seq > waitEv.Seq && e.Ev["relay"] == "limit" && e.Ev["state"] == "none" && e.Ev["why"] == "switched"
+	})
+	swEv := a.mustWait("backend switched to claude", func(e env) bool {
+		return e.Seq > waitEv.Seq && e.Ev["relay"] == "backend_switched" && e.Ev["from"] == BackendAgy && e.Ev["to"] == BackendClaude
+	})
+
+	// Wait past the 2s reset window and verify limitDue never fires into Claude.
+	time.Sleep(2500 * time.Millisecond)
+	a.mu.Lock()
+	snapshot := append([]env(nil), a.seen...)
+	a.mu.Unlock()
+	for _, e := range snapshot {
+		if e.Seq <= swEv.Seq {
+			continue
+		}
+		b, _ := json.Marshal(e.Ev)
+		if strings.Contains(string(b), limitDue) {
+			t.Fatalf("agy limit timer leaked into claude after switch: %s", string(b))
+		}
+	}
+}

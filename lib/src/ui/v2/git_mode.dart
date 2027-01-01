@@ -43,12 +43,232 @@ class GitViewState extends ChangeNotifier {
   /// The sections folded or unfolded by hand.
   final _open = <Object, bool>{};
 
+  /// Order in which repositories were picked in Wren (higher = more recent).
+  final Map<String, int> recentUsed = {};
+  int _useTick = 0;
+
   bool? isOpen(Object section) => _open[section];
 
   void setOpen(Object section, bool open) {
     _open[section] = open;
     notifyListeners();
   }
+
+  /// Marks [root] (and its [mainRoot], if a worktree) as recently used.
+  void recordUsed(String root, {String? mainRoot}) {
+    final tick = ++_useTick;
+    recentUsed[root] = tick;
+    if (mainRoot != null) recentUsed[mainRoot] = tick;
+  }
+}
+
+/// Builds the repository menu entries: one row per main repository with its
+/// worktrees folded under `"Worktrees (N)"`, closed at first except for the
+/// current repository (and automatically open while searching).
+///
+/// Main repositories are ordered: current first, then recently used in Wren,
+/// then alphabetical by name. Within a repo's worktrees: worktrees with
+/// changes or with an active agent of this workspace first, then alphabetical.
+@visibleForTesting
+List<TuiPickerEntry<String>> buildRepoPickerEntries({
+  required List<GitRepo> repos,
+  required GitRepo? current,
+  String currentBranch = '',
+  Map<String, int> recentUsed = const {},
+  Set<String> dirtyRoots = const {},
+  Set<String> agentRoots = const {},
+  Set<String> editedFiles = const {},
+}) {
+  final currentRoot = current?.root;
+  final currentMainRoot = current?.mainRoot ?? currentRoot;
+
+  final byRoot = <String, GitRepo>{for (final r in repos) r.root: r};
+  final mains = <GitRepo>[];
+  final worktreesByMain = <String, List<GitRepo>>{};
+
+  for (final repo in repos) {
+    final main = repo.mainRoot;
+    if (main == null || !byRoot.containsKey(main)) {
+      mains.add(repo);
+    } else {
+      (worktreesByMain[main] ??= []).add(repo);
+    }
+  }
+
+  bool isWorktreeHot(GitRepo wt) {
+    if (dirtyRoots.contains(wt.root)) return true;
+    final prefix = wt.root.endsWith('/') ? wt.root : '${wt.root}/';
+    for (final path in agentRoots) {
+      if (path == wt.root || path.startsWith(prefix)) return true;
+    }
+    for (final file in editedFiles) {
+      if (file == wt.root || file.startsWith(prefix)) return true;
+    }
+    return false;
+  }
+
+  int usedRank(GitRepo main) {
+    var best = recentUsed[main.root] ?? 0;
+    for (final wt in worktreesByMain[main.root] ?? const <GitRepo>[]) {
+      final rank = recentUsed[wt.root] ?? 0;
+      if (rank > best) best = rank;
+    }
+    return best;
+  }
+
+  int byName(GitRepo a, GitRepo b) {
+    final cmp = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    return cmp != 0 ? cmp : a.root.compareTo(b.root);
+  }
+
+  mains.sort((a, b) {
+    final aCur = a.root == currentMainRoot;
+    final bCur = b.root == currentMainRoot;
+    if (aCur != bCur) return aCur ? -1 : 1;
+    final aUsed = usedRank(a);
+    final bUsed = usedRank(b);
+    if (aUsed != bUsed) return bUsed.compareTo(aUsed);
+    return byName(a, b);
+  });
+
+  String? branchOf(GitRepo repo) =>
+      repo.root == currentRoot && currentBranch.isNotEmpty
+      ? currentBranch
+      : repo.worktreeBranch;
+
+  return [
+    const TuiPickerHeader<String>('Repositories'),
+    for (final main in mains)
+      () {
+        final wts = List<GitRepo>.of(worktreesByMain[main.root] ?? const []);
+        wts.sort((a, b) {
+          final aHot = isWorktreeHot(a);
+          final bHot = isWorktreeHot(b);
+          if (aHot != bHot) return aHot ? -1 : 1;
+          return byName(a, b);
+        });
+        final mainBranch = branchOf(main);
+        return TuiPickerItem<String>(
+          value: main.root,
+          label: main.name,
+          detail: mainBranch,
+          searchText: main.root,
+          checked: main.root == currentRoot,
+          subGroup: wts.isEmpty
+              ? null
+              : TuiPickerFold<String>(
+                  id: 'wt:${main.root}',
+                  label: 'Worktrees (${wts.length})',
+                  initialOpen: main.root == currentMainRoot,
+                  openOnSearch: true,
+                  indent: 1,
+                  children: [
+                    for (final wt in wts)
+                      TuiPickerItem<String>(
+                        value: wt.root,
+                        label: wt.name,
+                        detail: branchOf(wt),
+                        searchText: wt.root,
+                        checked: wt.root == currentRoot,
+                        indent: 1,
+                      ),
+                  ],
+                ),
+        );
+      }(),
+  ];
+}
+
+/// Maximum number of non-current recent local branches shown under
+/// `Current & Recent`.
+const _recentBranchLimit = 5;
+
+/// Builds the branch menu entries grouped into **Current & Recent** (by last
+/// commit), **Local**, and **Remote** (closed at first, opens automatically
+/// while searching), with tracked remote branches deduped.
+@visibleForTesting
+List<TuiPickerEntry<VoidCallback>> buildBranchPickerEntries({
+  required List<GitBranch> branches,
+  required void Function(GitBranch branch) pick,
+  required bool Function(GitBranch branch) chosen,
+  required String logName,
+  List<TuiPickerEntry<VoidCallback>> leading = const [],
+}) {
+  final local = <GitBranch>[];
+  final remote = <GitBranch>[];
+  final trackedRemotes = <String>{};
+
+  for (final branch in branches) {
+    if (branch.ref.startsWith('refs/remotes/')) {
+      remote.add(branch);
+    } else {
+      local.add(branch);
+      if (branch.upstream case final up?) trackedRemotes.add(up);
+    }
+  }
+
+  // Dedupe remote branches already tracked by a local branch.
+  final untrackedRemote = [
+    for (final branch in remote)
+      if (!trackedRemotes.contains(branch.ref)) branch,
+  ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+
+  final current = local.where((b) => b.current).toList();
+  final otherLocal = local.where((b) => !b.current).toList();
+
+  // Recent non-current local branches by last commit timestamp descending.
+  final withDates =
+      [
+        for (final b in otherLocal)
+          if (b.committedAt != null) b,
+      ]..sort((a, b) {
+        final cmp = b.committedAt!.compareTo(a.committedAt!);
+        return cmp != 0
+            ? cmp
+            : a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      });
+  final recent = withDates.take(_recentBranchLimit).toList();
+  final recentRefs = {
+    for (final b in current) b.ref,
+    for (final b in recent) b.ref,
+  };
+
+  final restLocal = [
+    for (final b in otherLocal)
+      if (!recentRefs.contains(b.ref)) b,
+  ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+
+  final currentAndRecent = [...current, ...recent];
+
+  TuiPickerItem<VoidCallback> item(GitBranch branch) => TuiPickerItem(
+    value: () => pick(branch),
+    label: branch.name,
+    leading: const Icon(Icons.account_tree_outlined),
+    checked: chosen(branch),
+    middleEllipsis: true,
+    tooltip: branch.name,
+    logName: logName,
+  );
+
+  return [
+    ...leading,
+    if (currentAndRecent.isNotEmpty) ...[
+      const TuiPickerHeader<VoidCallback>('Current & Recent'),
+      for (final branch in currentAndRecent) item(branch),
+    ],
+    if (restLocal.isNotEmpty) ...[
+      const TuiPickerHeader<VoidCallback>('Local'),
+      for (final branch in restLocal) item(branch),
+    ],
+    if (untrackedRemote.isNotEmpty)
+      TuiPickerFold<VoidCallback>(
+        id: 'remote',
+        label: 'Remote (${untrackedRemote.length})',
+        initialOpen: false,
+        openOnSearch: true,
+        children: [for (final branch in untrackedRemote) item(branch)],
+      ),
+  ];
 }
 
 /// The projects of one checkout: one section.
@@ -103,6 +323,7 @@ class GitMode extends StatefulWidget {
     this.onPanel,
     this.canInit = true,
     this.edited = const {},
+    this.agentRoots = const {},
     this.onPickFolder,
     this.onClose,
   });
@@ -136,6 +357,10 @@ class GitMode extends StatefulWidget {
 
   /// The files the agent on screen changed, their rows marked.
   final Set<String> edited;
+
+  /// Folders with an active agent of this workspace, prioritized in worktree
+  /// ordering.
+  final Set<String> agentRoots;
 
   /// The key of the diff tab showing, whose row is marked.
   final String? activeKey;
@@ -552,21 +777,40 @@ class _GitModeState extends State<GitMode> {
   }
 
   Future<void> _pickRepo(BuildContext anchor, GitModeController git) async {
-    final picked = await _choose<String>(anchor, [
-      const TuiMenuHeader('Repositories'),
-      for (final repo in git.repos)
-        TuiMenuItem(
-          value: repo.root,
-          // A worktree's folder name rarely says whose it is.
-          label: switch (repo.mainRoot) {
-            final main? =>
-              '${repo.name} (worktree of ${RemotePath.basename(main)})',
-            null => repo.name,
-          },
-          checked: repo.root == git.repo?.root,
-        ),
-    ]);
-    if (picked != null) git.pick(picked);
+    final recentUsed = <String, int>{
+      ...widget.view.recentUsed,
+      ...git.recentUsed,
+    };
+    final dirtyRoots = <String>{
+      ...git.dirtyRoots,
+      for (final project in widget.projects) ...[
+        ...project.controller.dirtyRoots,
+        if (project.controller.repo case final repo?
+            when project.controller.status.isNotEmpty)
+          repo.root,
+      ],
+    };
+    final entries = buildRepoPickerEntries(
+      repos: git.repos,
+      current: git.repo,
+      currentBranch: git.branch,
+      recentUsed: recentUsed,
+      dirtyRoots: dirtyRoots,
+      agentRoots: widget.agentRoots,
+      editedFiles: widget.edited,
+    );
+    final picked = await showTuiPickerMenu<String>(
+      context,
+      anchor: anchor,
+      phone: widget.phone,
+      searchHint: 'Search repositories and worktrees',
+      entries: entries,
+    );
+    if (picked != null) {
+      final repo = git.repos.where((r) => r.root == picked).firstOrNull;
+      widget.view.recordUsed(picked, mainRoot: repo?.mainRoot);
+      git.pick(picked);
+    }
   }
 
   /// What stands under a section's header.
@@ -740,38 +984,6 @@ class _GitModeState extends State<GitMode> {
     );
   }
 
-  /// The branches, local then remote, [chosen]'s marked.
-  List<TuiMenuEntry<VoidCallback>> _branchEntries(
-    GitModeController git,
-    void Function(GitBranch branch) pick, {
-    required bool Function(GitBranch branch) chosen,
-    required String logName,
-  }) {
-    final icon = Icon(Icons.account_tree_outlined, color: _p.dim);
-    final remote = [
-      for (final branch in git.branches)
-        if (branch.ref.startsWith('refs/remotes/')) branch,
-    ];
-    final local = [
-      for (final branch in git.branches)
-        if (!branch.ref.startsWith('refs/remotes/')) branch,
-    ];
-    TuiMenuItem<VoidCallback> item(GitBranch branch) => TuiMenuItem(
-      value: () => pick(branch),
-      label: branch.name,
-      leading: icon,
-      shortcut: chosen(branch) ? '✓' : null,
-      checked: chosen(branch),
-      logName: logName,
-    );
-    return [
-      const TuiMenuHeader('Branches'),
-      ...local.map(item),
-      if (remote.isNotEmpty) const TuiMenuHeader('Remote'),
-      ...remote.map(item),
-    ];
-  }
-
   /// The menu to switch from, with New branch… at its foot unless [create] is
   /// false, where the menu it came from has its own.
   Future<void> _pickBranch(
@@ -781,27 +993,32 @@ class _GitModeState extends State<GitMode> {
   }) async {
     final git = section.git;
     logTap(context, 'Branch', 'row');
-    final picked = await _choose<VoidCallback>(anchor, [
-      ..._branchEntries(
-        git,
-        (branch) => unawaited(_confirmSwitch(section, branch)),
-        chosen: (branch) => branch.current,
-        logName: 'Switch branch',
-      ),
-      if (create) ...[
-        const TuiMenuDivider(),
-        TuiMenuItem(
-          // The field is under the header, so a folded section opens.
-          value: () {
-            widget.view.setOpen(section.key, true);
-            git.startBranch();
-          },
-          label: 'New branch…',
-          leading: Icon(Icons.add, color: _p.dim),
-          logName: 'New branch',
-        ),
+    final entries = buildBranchPickerEntries(
+      branches: git.branches,
+      pick: (branch) => unawaited(_confirmSwitch(section, branch)),
+      chosen: (branch) => branch.current,
+      logName: 'Switch branch',
+    );
+    final picked = await showTuiPickerMenu<VoidCallback>(
+      context,
+      anchor: anchor,
+      phone: widget.phone,
+      searchHint: 'Search branches',
+      entries: entries,
+      footer: [
+        if (create)
+          TuiPickerItem(
+            // The field is under the header, so a folded section opens.
+            value: () {
+              widget.view.setOpen(section.key, true);
+              git.startBranch();
+            },
+            label: 'New branch…',
+            leading: const Icon(Icons.add),
+            logName: 'New branch',
+          ),
       ],
-    ]);
+    );
     picked?.call();
   }
 
@@ -809,28 +1026,34 @@ class _GitModeState extends State<GitMode> {
   Future<void> _pickHistory(BuildContext anchor, GitModeController git) async {
     logTap(context, 'History branch', 'row');
     final viewed = git.viewed;
-    final picked = await _choose<VoidCallback>(anchor, [
-      // A detached head has no branch to stand for it, so it gets an entry
-      // of its own, as in v1, to come back to.
-      if (git.detached) ...[
-        TuiMenuItem(
-          value: () => unawaited(git.view(null)),
-          label: '${git.branch} (checked out)',
-          leading: Icon(Icons.commit, color: _p.dim),
-          shortcut: viewed == null ? '✓' : null,
-          checked: viewed == null,
-          logName: 'View branch',
-        ),
-        const TuiMenuDivider(),
+    final entries = buildBranchPickerEntries(
+      branches: git.branches,
+      pick: (branch) => unawaited(git.view(branch)),
+      chosen: (branch) =>
+          viewed == null ? branch.current : branch.ref == viewed.ref,
+      logName: 'View branch',
+      leading: [
+        // A detached head has no branch to stand for it, so it gets an entry
+        // of its own, as in v1, to come back to.
+        if (git.detached) ...[
+          TuiPickerItem(
+            value: () => unawaited(git.view(null)),
+            label: '${git.branch} (checked out)',
+            leading: const Icon(Icons.commit),
+            checked: viewed == null,
+            logName: 'View branch',
+          ),
+          const TuiPickerDivider(),
+        ],
       ],
-      ..._branchEntries(
-        git,
-        (branch) => unawaited(git.view(branch)),
-        chosen: (branch) =>
-            viewed == null ? branch.current : branch.ref == viewed.ref,
-        logName: 'View branch',
-      ),
-    ]);
+    );
+    final picked = await showTuiPickerMenu<VoidCallback>(
+      context,
+      anchor: anchor,
+      phone: widget.phone,
+      searchHint: 'Search branches',
+      entries: entries,
+    );
     picked?.call();
   }
 
