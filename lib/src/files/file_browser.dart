@@ -133,6 +133,15 @@ class FileBrowserException implements Exception {
   String toString() => message;
 }
 
+/// The most of any one picture the app will bring down and decode: a file
+/// tab, a version of one in a diff, or one image in a Markdown preview.
+///
+/// ponytail: 20 MB. Every screenshot and camera photo is a small fraction of
+/// that, and the file is only half the cost — to draw it, Flutter decodes it
+/// to width × height × 4 bytes of pixels, which no cap on the file can bound
+/// tightly. Raise it when somebody has a real image bigger than this.
+const pictureByteLimit = 20 * 1024 * 1024;
+
 /// [bytes] as a person reads a size: `512 B`, `3.4 MB`, `120 GB`.
 String formatBytes(int bytes) {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];

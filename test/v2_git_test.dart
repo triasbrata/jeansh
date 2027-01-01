@@ -3061,6 +3061,16 @@ void main() {
       final diff = await git.commitDiff(git.repo!, git.log.first);
       expect(diff.subtitle, 'edit limiter.go');
 
+      // A binary-only commit omits +0 −0 from its diff subtitle.
+      failing = null;
+      File(host.path('api/logo.png'))
+          .writeAsBytesSync([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]);
+      host.git('api', ['add', 'logo.png']);
+      host.git('api', ['commit', '--quiet', '-m', 'add logo']);
+      await git.refresh();
+      final binaryDiff = await git.commitDiff(git.repo!, git.log.first);
+      expect(binaryDiff.subtitle, 'add logo · 1 file');
+
       // Branches that cannot be listed leave the rest.
       failing = "'for-each-ref'";
       await git.refresh();

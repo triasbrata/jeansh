@@ -749,6 +749,7 @@ class GitModeController extends ChangeNotifier {
     subtitle: 'since it parted from $branch',
     read: () => repo.compare(other.ref),
     blob: repo.blob,
+    picture: repo.version,
     folder: repo.root,
   );
 
@@ -761,6 +762,7 @@ class GitModeController extends ChangeNotifier {
         subtitle: '$path · ${RemotePath.basename(repo.root)}',
         read: () => repo.diff(path, staged: staged),
         blob: repo.blob,
+        picture: repo.version,
         folder: '${repo.root}/$path',
       );
 
@@ -771,13 +773,17 @@ class GitModeController extends ChangeNotifier {
       final counts = await repo.commitCounts(commit.sha);
       var added = 0;
       var removed = 0;
+      var hasLines = false;
       for (final file in counts.values) {
+        if (file.added != null || file.removed != null) hasLines = true;
         added += file.added ?? 0;
         removed += file.removed ?? 0;
       }
       if (counts.isNotEmpty) {
         final files = counts.length == 1 ? 'file' : 'files';
-        size = ' · ${counts.length} $files · +$added −$removed';
+        size = hasLines
+            ? ' · ${counts.length} $files · +$added −$removed'
+            : ' · ${counts.length} $files';
       }
     } on GitException {
       // The diff itself will say what is wrong.
@@ -788,6 +794,7 @@ class GitModeController extends ChangeNotifier {
       subtitle: '${commit.subject}$size',
       read: () => repo.show(commit.sha),
       blob: repo.blob,
+      picture: repo.version,
       folder: repo.root,
     );
   }
