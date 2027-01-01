@@ -9,8 +9,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -124,6 +126,8 @@ type ACPBackend struct {
 	modelEfforts   map[string][]string
 	slashCommands  []acpSlashCommand
 	textBuf        strings.Builder
+	turnText       strings.Builder
+	turnErr        *acpError
 	tools          map[string]*acpToolState
 	turnUsage      acpTurnUsage
 	pendingPerms   map[string]acpPendingPerm
@@ -268,6 +272,8 @@ func (b *ACPBackend) Start(resume bool) error {
 	b.launchedBypass = launchedBypass
 	b.modes = nil
 	b.textBuf.Reset()
+	b.turnText.Reset()
+	b.turnErr = nil
 	b.tools = map[string]*acpToolState{}
 	b.turnUsage = acpTurnUsage{}
 	b.pendingPerms = map[string]acpPendingPerm{}
@@ -782,6 +788,8 @@ func (b *ACPBackend) executePrompt(client *acpClient, blocks []map[string]any) {
 		cmds = append(cmds, c.Name)
 	}
 	b.textBuf.Reset()
+	b.turnText.Reset()
+	b.turnErr = nil
 	b.tools = map[string]*acpToolState{}
 	b.turnUsage = acpTurnUsage{}
 	b.mu.Unlock()
@@ -810,7 +818,8 @@ func (b *ACPBackend) executePrompt(client *acpClient, blocks []map[string]any) {
 	b.emitJSON(initEv)
 
 	var res struct {
-		StopReason string `json:"stopReason"`
+		StopReason string    `json:"stopReason"`
+		Error      *acpError `json:"error"`
 		Usage      *struct {
 			InputTokens      int64 `json:"inputTokens"`
 			OutputTokens     int64 `json:"outputTokens"`
@@ -831,6 +840,8 @@ func (b *ACPBackend) executePrompt(client *acpClient, blocks []map[string]any) {
 	b.mu.Lock()
 	u := b.turnUsage
 	model := b.curModel
+	turnText := b.turnText.String()
+	turnErr := b.turnErr
 	b.mu.Unlock()
 	if res.Usage != nil {
 		if res.Usage.InputTokens > 0 {
@@ -873,6 +884,11 @@ func (b *ACPBackend) executePrompt(client *acpClient, blocks []map[string]any) {
 			})
 			return
 		}
+		if isACPQuotaError(err) || isACPQuotaError(turnErr) || isACPQuotaText(turnText) {
+			resetsAt := parseACPResetTime(b.timeNow(), err, turnErr, turnText)
+			b.emitQuotaLimitResult(sid, resetsAt, err.Error())
+			return
+		}
 		b.emitJSON(map[string]any{
 			"type":       "result",
 			"subtype":    "error",
@@ -880,6 +896,49 @@ func (b *ACPBackend) executePrompt(client *acpClient, blocks []map[string]any) {
 			"session_id": sid,
 			"result":     err.Error(),
 		})
+		return
+	}
+
+	if res.Error != nil {
+		if isACPAuthError(res.Error) {
+			b.emitJSON(map[string]any{
+				"type":             "result",
+				"subtype":          "error",
+				"is_error":         true,
+				"api_error_status": 401,
+				"session_id":       sid,
+				"result":           "Not logged in to Antigravity: run 'agy login' on this host (" + res.Error.Error() + ")",
+			})
+			return
+		}
+		if isACPQuotaError(res.Error) || isACPQuotaError(turnErr) || isACPQuotaText(turnText) {
+			resetsAt := parseACPResetTime(b.timeNow(), res.Error, turnErr, turnText)
+			b.emitQuotaLimitResult(sid, resetsAt, res.Error.Error())
+			return
+		}
+		b.emitJSON(map[string]any{
+			"type":       "result",
+			"subtype":    "error",
+			"is_error":   true,
+			"session_id": sid,
+			"result":     res.Error.Error(),
+		})
+		return
+	}
+
+	if turnErr != nil && isACPQuotaError(turnErr) {
+		resetsAt := parseACPResetTime(b.timeNow(), turnErr, nil, turnText)
+		b.emitQuotaLimitResult(sid, resetsAt, turnErr.Error())
+		return
+	}
+
+	if isACPQuotaStopReason(res.StopReason) || (isACPErrorStopReason(res.StopReason) && isACPQuotaText(turnText)) {
+		resetsAt := parseACPResetTime(b.timeNow(), nil, turnErr, turnText)
+		msg := strings.TrimSpace(turnText)
+		if msg == "" {
+			msg = "Antigravity quota limit reached (" + res.StopReason + ")"
+		}
+		b.emitQuotaLimitResult(sid, resetsAt, msg)
 		return
 	}
 
@@ -1160,8 +1219,9 @@ func (b *ACPBackend) Interrupt(rid string, sendNow bool, messageUUID string) boo
 	return true
 }
 
-// WriteRaw handles relay-internal control_request messages (such as
-// get_settings read-backs and picks from waking agents).
+// WriteRaw handles relay-internal messages such as injected user prompts
+// (usage-limit auto-continue, job/wakeup notifications) and control_request
+// messages (such as get_settings read-backs and picks from waking agents).
 func (b *ACPBackend) WriteRaw(line []byte) bool {
 	var msg struct {
 		Type      string `json:"type"`
@@ -1173,7 +1233,13 @@ func (b *ACPBackend) WriteRaw(line []byte) bool {
 			Settings map[string]any `json:"settings"`
 		} `json:"request"`
 	}
-	if json.Unmarshal(line, &msg) != nil || msg.Type != "control_request" {
+	if json.Unmarshal(line, &msg) != nil {
+		return false
+	}
+	if msg.Type == "user" {
+		return b.SendUser(line)
+	}
+	if msg.Type != "control_request" {
 		return false
 	}
 	rid := msg.RequestID
@@ -1357,7 +1423,31 @@ func (b *ACPBackend) onNotification(method string, params json.RawMessage) {
 		if json.Unmarshal(env.Update, &u) == nil && u.Content.Type == "text" && u.Content.Text != "" {
 			b.mu.Lock()
 			b.textBuf.WriteString(u.Content.Text)
+			b.turnText.WriteString(u.Content.Text)
 			b.mu.Unlock()
+		}
+	case "error":
+		if suppress {
+			return
+		}
+		var u struct {
+			Code    int             `json:"code"`
+			Message string          `json:"message"`
+			Error   *acpError       `json:"error"`
+			Data    json.RawMessage `json:"data"`
+		}
+		if json.Unmarshal(env.Update, &u) == nil {
+			var ae *acpError
+			if u.Error != nil {
+				ae = u.Error
+			} else if u.Message != "" || u.Code != 0 || len(u.Data) > 0 {
+				ae = &acpError{Code: u.Code, Message: u.Message, Data: u.Data}
+			}
+			if ae != nil {
+				b.mu.Lock()
+				b.turnErr = ae
+				b.mu.Unlock()
+			}
 		}
 	case "user_message_chunk", "agent_thought_chunk", "plan":
 		// Replayed user chunks, thinking chunks, and plan summaries are ignored.
@@ -2309,6 +2399,268 @@ func finalizeToolResult(st *acpToolState) string {
 }
 
 // ---- Error classification --------------------------------------------------
+
+func (b *ACPBackend) timeNow() time.Time {
+	if b.s != nil {
+		return b.s.timeNow()
+	}
+	return time.Now()
+}
+
+func (b *ACPBackend) emitQuotaLimitResult(sid string, resetsAt int64, errText string) {
+	info := map[string]any{
+		"status":   "rejected",
+		"resetsAt": resetsAt,
+	}
+	b.emitJSON(map[string]any{
+		"type":            "rate_limit_event",
+		"rate_limit_info": info,
+		"session_id":      sid,
+	})
+	b.emitJSON(map[string]any{
+		"type":             "result",
+		"subtype":          "error",
+		"is_error":         true,
+		"api_error":        "usage_limit_reached",
+		"api_error_status": 429,
+		"session_id":       sid,
+		"result":           errText,
+	})
+}
+
+var (
+	acpHTTP429Re  = regexp.MustCompile(`\b429\b`)
+	acpResetsInRe = regexp.MustCompile(`(?i)\bresets\s+in\s+(\d+(?:\.\d+)?(?:ms|h|m|s)(?:\s*\d+(?:\.\d+)?(?:ms|h|m|s))*)\b`)
+)
+
+func isACPQuotaText(s string) bool {
+	if s == "" {
+		return false
+	}
+	low := strings.ToLower(s)
+	for _, needle := range []string{
+		"resource_exhausted",
+		"individual quota reached",
+		"quota reached",
+		"quota exceeded",
+		"usage limit",
+		"usage_limit_reached",
+		"rate limit",
+		"rate_limit",
+		"ratelimit",
+		"too many requests",
+	} {
+		if strings.Contains(low, needle) {
+			return true
+		}
+	}
+	return acpHTTP429Re.MatchString(low)
+}
+
+func isACPQuotaError(err error) bool {
+	if err == nil || isACPAuthError(err) || isACPCancelledError(err) {
+		return false
+	}
+	var ae *acpError
+	if errors.As(err, &ae) {
+		if ae.Code == 429 {
+			return true
+		}
+		if isACPQuotaText(ae.Message) || isACPQuotaText(string(ae.Data)) {
+			return true
+		}
+	}
+	return isACPQuotaText(err.Error())
+}
+
+func isACPQuotaStopReason(stopReason string) bool {
+	switch strings.ToLower(strings.TrimSpace(stopReason)) {
+	case "rate_limit", "rate_limited", "quota_exceeded", "quota_reached", "resource_exhausted", "usage_limit_reached":
+		return true
+	default:
+		return false
+	}
+}
+
+func isACPErrorStopReason(stopReason string) bool {
+	switch strings.ToLower(strings.TrimSpace(stopReason)) {
+	case "error", "refusal":
+		return true
+	default:
+		return false
+	}
+}
+
+func acpResetsAtFromDuration(now time.Time, dur time.Duration) int64 {
+	if dur <= 0 {
+		return 0
+	}
+	target := now.Add(dur)
+	sec := target.Unix()
+	if target.Nanosecond() > 0 {
+		sec++
+	}
+	return sec
+}
+
+// parseACPResetTime extracts a unix-seconds reset timestamp from an ACP error's
+// structured JSON-RPC data or relative "Resets in <dur>" text. Returns 0 when
+// no reset time can be parsed.
+func parseACPResetTime(now time.Time, err error, turnErr *acpError, texts ...string) int64 {
+	if err != nil {
+		var ae *acpError
+		if errors.As(err, &ae) && len(ae.Data) > 0 {
+			if ts := parseACPResetFromData(ae.Data, now); ts > 0 {
+				return ts
+			}
+		}
+	}
+	if turnErr != nil && len(turnErr.Data) > 0 {
+		if ts := parseACPResetFromData(turnErr.Data, now); ts > 0 {
+			return ts
+		}
+	}
+	if err != nil {
+		if ts := parseACPResetFromText(err.Error(), now); ts > 0 {
+			return ts
+		}
+	}
+	if turnErr != nil {
+		if ts := parseACPResetFromText(turnErr.Error(), now); ts > 0 {
+			return ts
+		}
+	}
+	for _, txt := range texts {
+		if ts := parseACPResetFromText(txt, now); ts > 0 {
+			return ts
+		}
+	}
+	return 0
+}
+
+func parseACPResetFromText(s string, now time.Time) int64 {
+	if s == "" {
+		return 0
+	}
+	m := acpResetsInRe.FindStringSubmatch(s)
+	if len(m) < 2 {
+		return 0
+	}
+	raw := strings.ToLower(strings.ReplaceAll(m[1], " ", ""))
+	dur, err := time.ParseDuration(raw)
+	if err != nil || dur <= 0 {
+		return 0
+	}
+	return acpResetsAtFromDuration(now, dur)
+}
+
+func parseACPResetFromData(raw json.RawMessage, now time.Time) int64 {
+	if len(raw) == 0 || string(bytes.TrimSpace(raw)) == "null" {
+		return 0
+	}
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return 0
+	}
+	return extractACPResetFromValue(v, now, 0)
+}
+
+func extractACPResetFromValue(v any, now time.Time, depth int) int64 {
+	if depth > 4 || v == nil {
+		return 0
+	}
+	switch x := v.(type) {
+	case string:
+		return parseACPResetFromText(x, now)
+	case map[string]any:
+		for k, val := range x {
+			switch strings.ToLower(k) {
+			case "resetsat", "reset_at", "resets_at", "resetat", "resettime", "reset_time":
+				if ts := parseACPResetTimestampVal(val, now); ts > 0 {
+					return ts
+				}
+			case "retryafter", "retry_after", "retrydelay", "retry_delay", "retryafterseconds", "retry_after_seconds", "resetsin", "resets_in":
+				if ts := parseACPRetryAfterVal(val, now); ts > 0 {
+					return ts
+				}
+			}
+		}
+		for _, val := range x {
+			if ts := extractACPResetFromValue(val, now, depth+1); ts > 0 {
+				return ts
+			}
+		}
+	case []any:
+		for _, item := range x {
+			if ts := extractACPResetFromValue(item, now, depth+1); ts > 0 {
+				return ts
+			}
+		}
+	}
+	return 0
+}
+
+func parseACPResetTimestampVal(val any, now time.Time) int64 {
+	switch x := val.(type) {
+	case float64:
+		if x <= 0 {
+			return 0
+		}
+		if x >= 1e11 {
+			return int64(x / 1000)
+		}
+		return int64(x)
+	case string:
+		s := strings.TrimSpace(x)
+		if s == "" {
+			return 0
+		}
+		if t, err := time.Parse(time.RFC3339Nano, s); err == nil && t.Unix() > 0 {
+			return t.Unix()
+		}
+		if t, err := time.Parse(time.RFC3339, s); err == nil && t.Unix() > 0 {
+			return t.Unix()
+		}
+		if f, err := strconv.ParseFloat(s, 64); err == nil && f > 0 {
+			if f >= 1e11 {
+				return int64(f / 1000)
+			}
+			return int64(f)
+		}
+		if dur, err := time.ParseDuration(strings.ToLower(s)); err == nil && dur > 0 {
+			return acpResetsAtFromDuration(now, dur)
+		}
+	}
+	return 0
+}
+
+func parseACPRetryAfterVal(val any, now time.Time) int64 {
+	switch x := val.(type) {
+	case float64:
+		if x <= 0 {
+			return 0
+		}
+		return acpResetsAtFromDuration(now, time.Duration(x*float64(time.Second)))
+	case string:
+		s := strings.TrimSpace(x)
+		if s == "" {
+			return 0
+		}
+		if dur, err := time.ParseDuration(strings.ToLower(s)); err == nil && dur > 0 {
+			return acpResetsAtFromDuration(now, dur)
+		}
+		if f, err := strconv.ParseFloat(s, 64); err == nil && f > 0 {
+			return acpResetsAtFromDuration(now, time.Duration(f*float64(time.Second)))
+		}
+		if t, err := time.Parse(time.RFC3339Nano, s); err == nil && t.Unix() > 0 {
+			return t.Unix()
+		}
+		if t, err := time.Parse(time.RFC3339, s); err == nil && t.Unix() > 0 {
+			return t.Unix()
+		}
+	}
+	return 0
+}
 
 func isACPAuthError(err error) bool {
 	if err == nil {

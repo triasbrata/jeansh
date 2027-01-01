@@ -519,6 +519,25 @@ func handlePrompt(id json.RawMessage, params json.RawMessage) {
 		sendError(id, 401, "Unauthenticated: token expired")
 		return
 
+	case strings.HasPrefix(text, "QUOTA_LIMIT"):
+		rest := strings.TrimSpace(strings.TrimPrefix(text, "QUOTA_LIMIT"))
+		if rest == "" || rest == "none" {
+			sendError(id, 429, "Individual quota reached. Please upgrade your subscription to increase your limits.")
+		} else {
+			sendError(id, 429, fmt.Sprintf("Individual quota reached. Please upgrade your subscription to increase your limits. Resets in %s.", rest))
+		}
+		return
+
+	case strings.Contains(text, "QUOTA_PROSE"):
+		reply := "HTTP 429 RESOURCE_EXHAUSTED: Individual quota reached. Resets in 2s. (This is normal documentation prose.)"
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": reply},
+		})
+		recordTurn(st, text, reply)
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
 	case strings.Contains(text, "HANG"):
 		sendSessionUpdate(sid, map[string]any{
 			"sessionUpdate": "agent_message_chunk",
