@@ -28,18 +28,31 @@ const updateHost = String.fromEnvironment('JEANSH_UPDATE_HOST');
 /// updater off too: nothing can be compared.
 const buildVersion = String.fromEnvironment('JEANSH_VERSION');
 
-/// The feed: the newest GitHub release's `latest.json`, which this URL
-/// redirects to. Metadata only — no build is ever downloaded from GitHub.
+/// The feed: the newest GitHub release's `latest.json` (or `v2-rc-latest`'s
+/// `rc-latest.json` for RC builds), which this URL redirects to.
 ///
 /// A profile or debug build can be pointed at another with
 /// `--dart-define JEANSH_UPDATE_FEED=…`, which is how an update is tried end
 /// to end against a feed served on this machine. A release build never
 /// reads it.
-const updateFeed = kReleaseMode
-    ? _releaseFeed
-    : String.fromEnvironment('JEANSH_UPDATE_FEED', defaultValue: _releaseFeed);
+String get updateFeed => defaultUpdateFeed(buildVersion);
+
 const _releaseFeed =
     'https://github.com/triasbrata/sshbox/releases/latest/download/latest.json';
+const _rcReleaseFeed =
+    'https://github.com/triasbrata/wren/releases/download/v2-rc-latest/rc-latest.json';
+const _feedOverride = String.fromEnvironment('JEANSH_UPDATE_FEED');
+
+/// Whether [version] is a release candidate (`X.Y.Z-rc.N` or `X.Y.Z-rc.N+B`).
+bool isRcVersion(String version) => version.contains('-rc.');
+
+/// The default feed URL for [version]: RC builds follow `v2-rc-latest`'s
+/// `rc-latest.json`, while release builds keep [_releaseFeed]. A non-release
+/// build with `--dart-define JEANSH_UPDATE_FEED=…` overrides both.
+String defaultUpdateFeed(String version) {
+  if (!kReleaseMode && _feedOverride.isNotEmpty) return _feedOverride;
+  return isRcVersion(version) ? _rcReleaseFeed : _releaseFeed;
+}
 
 /// The largest a build in the feed may say it is. The desktop builds run to
 /// tens of megabytes, so this is room to grow many times over and still a
@@ -103,12 +116,13 @@ class Updater {
     Fetch? fetch,
     this.host = updateHost,
     this.version = buildVersion,
-    this.feed = updateFeed,
+    String? feed,
     this.downloads,
     Install? install,
     void Function()? quit,
     @visibleForTesting void Function(int code)? end,
   }) : _fetch = fetch ?? _get,
+       feed = feed ?? defaultUpdateFeed(version),
        install =
            install ?? Install.of(Platform.resolvedExecutable, updatePlatform),
        _quit =
