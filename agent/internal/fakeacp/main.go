@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 type rpcEnvelope struct {
@@ -852,6 +853,129 @@ func handlePrompt(id json.RawMessage, params json.RawMessage) {
 			},
 		})
 		recordTurn(st, text, "Timer scheduled.")
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
+	case strings.Contains(text, "RUN_BG_SCHEDULE_FIRE"):
+		// Mirrors empirical `agy acp` behavior: schedule tool_call stays in_progress
+		// and session/prompt stays open while waiting for the timer to fire.
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "call_sched_bg_1",
+			"name":          "schedule",
+			"title":         "Run schedule",
+			"kind":          "other",
+			"status":        "in_progress",
+			"rawInput": map[string]any{
+				"DurationSeconds": 180,
+				"Prompt":          "check deploy",
+			},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": "Scheduled check deploy."},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "usage_update",
+			"used":          1200,
+			"size":          1048576,
+		})
+		select {
+		case <-time.After(900 * time.Millisecond):
+		case <-cch:
+			sendResult(id, map[string]any{"stopReason": "cancelled"})
+			return
+		}
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call_update",
+			"toolCallId":    "call_sched_bg_1",
+			"name":          "schedule",
+			"title":         "Run schedule",
+			"kind":          "other",
+			"status":        "completed",
+			"rawInput": map[string]any{
+				"DurationSeconds": 180,
+				"Prompt":          "check deploy",
+			},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": "Timer fired."},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "usage_update",
+			"used":          1500,
+			"size":          1048576,
+		})
+		recordTurn(st, text, "Scheduled check deploy. Timer fired.")
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
+	case strings.Contains(text, "RUN_BG_SCHEDULE_CANCEL"):
+		// Mirrors empirical `agy acp` behavior: cron schedule followed by manage_task kill.
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "call_sched_cron_1",
+			"name":          "schedule",
+			"title":         "Run schedule",
+			"kind":          "other",
+			"status":        "in_progress",
+			"rawInput": map[string]any{
+				"CronExpression": "*/5 * * * *",
+				"Prompt":         "poll build",
+			},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": "Scheduled poll build."},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "usage_update",
+			"used":          1200,
+			"size":          1048576,
+		})
+		time.Sleep(150 * time.Millisecond)
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "call_manage_kill_1",
+			"name":          "manage_task",
+			"title":         "Run manage_task",
+			"kind":          "other",
+			"status":        "in_progress",
+			"rawInput": map[string]any{
+				"Action": "kill",
+				"TaskId": sid + "/task-2",
+			},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call_update",
+			"toolCallId":    "call_manage_kill_1",
+			"name":          "manage_task",
+			"title":         "Run manage_task",
+			"kind":          "other",
+			"status":        "completed",
+			"rawInput": map[string]any{
+				"Action": "kill",
+				"TaskId": sid + "/task-2",
+			},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call_update",
+			"toolCallId":    "call_sched_cron_1",
+			"name":          "schedule",
+			"title":         "Run schedule",
+			"kind":          "other",
+			"status":        "completed",
+			"rawInput": map[string]any{
+				"CronExpression": "*/5 * * * *",
+				"Prompt":         "poll build",
+			},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": "Cancelled."},
+		})
+		recordTurn(st, text, "Cancelled.")
 		sendResult(id, map[string]any{"stopReason": "end_turn"})
 		return
 

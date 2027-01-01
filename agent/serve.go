@@ -2727,6 +2727,19 @@ func (s *server) schedSyncLocked() {
 	s.emitRelayLocked(schedEvent(snap))
 }
 
+// completeACPSchedule updates the schedule tracker when an Antigravity (ACP)
+// background schedule tool call completes (fires or is cancelled).
+func (s *server) completeACPSchedule(toolCallID string, cancelled bool) {
+	if s == nil || toolCallID == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sched.completeACP(toolCallID, cancelled, s.timeNow(), s.seq+1) {
+		s.schedSyncLocked()
+	}
+}
+
 // taskRunningLocked: claude's last list of running background tasks names it.
 func (s *server) taskRunningLocked(id string) bool {
 	var list []struct {

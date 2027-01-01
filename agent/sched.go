@@ -181,7 +181,11 @@ func (c *sched) oneShot(now time.Time, text string, re *regexp.Regexp) *schedJob
 // answer to one.
 func (c *sched) observe(line []byte, now time.Time) {
 	isCall := bytes.Contains(line, []byte(`"tool_use"`)) &&
-		(bytes.Contains(line, []byte("Cron")) || bytes.Contains(line, []byte("ScheduleWakeup")))
+		(bytes.Contains(line, []byte("Cron")) ||
+			bytes.Contains(line, []byte("ScheduleWakeup")) ||
+			bytes.Contains(line, []byte("schedule")) ||
+			bytes.Contains(line, []byte("Schedule")) ||
+			bytes.Contains(line, []byte("manage_task")))
 	isResult := len(c.calls) > 0 && bytes.Contains(line, []byte(`"tool_result"`))
 	if !isCall && !isResult {
 		return
@@ -233,6 +237,53 @@ func (c *sched) observe(line []byte, now time.Time) {
 						call.full = in.Prompt
 					}
 					c.calls[b.ID] = call
+				}
+			default:
+				if c.calls == nil {
+					c.calls = map[string]schedCall{}
+				}
+				if len(c.calls) >= 256 {
+					break
+				}
+				lowName := strings.ToLower(b.Name)
+				switch {
+				case strings.Contains(lowName, "schedule"):
+					var in struct {
+						DurationSeconds float64 `json:"DurationSeconds"`
+						CronExpression  string  `json:"CronExpression"`
+						Prompt          string  `json:"Prompt"`
+					}
+					if json.Unmarshal(b.Input, &in) == nil {
+						cronExpr := strings.TrimSpace(in.CronExpression)
+						delaySecs := int(in.DurationSeconds)
+						if cronExpr != "" || delaySecs > 0 {
+							prompt := strings.TrimSpace(in.Prompt)
+							call := schedCall{
+								name:      "acp_schedule",
+								pattern:   cronExpr,
+								prompt:    capText(prompt),
+								recurring: cronExpr != "",
+								delaySecs: delaySecs,
+							}
+							if !call.recurring && len(prompt) <= jobFileMax {
+								call.full = prompt
+							}
+							c.calls[b.ID] = call
+						}
+					}
+				case strings.Contains(lowName, "manage_task"):
+					var in struct {
+						Action string `json:"Action"`
+						TaskID string `json:"TaskId"`
+					}
+					if json.Unmarshal(b.Input, &in) == nil &&
+						strings.EqualFold(strings.TrimSpace(in.Action), "kill") &&
+						strings.TrimSpace(in.TaskID) != "" {
+						c.calls[b.ID] = schedCall{
+							name: "acp_manage_kill",
+							id:   strings.TrimSpace(in.TaskID),
+						}
+					}
 				}
 			}
 		case ev.Type == "user" && b.Type == "tool_result":
@@ -355,5 +406,99 @@ func (c *sched) result(call schedCall, toolUse, text string, now time.Time) {
 		for id, j := range old {
 			c.retire(id, j, "ended", "not in claude's list")
 		}
+	case "acp_schedule":
+		id := sanitizeSchedID(toolUse)
+		if call.recurring {
+			j := &schedJob{
+				recurring: true,
+				ends:      now.Add(cronRecurringLife),
+				kind:      "cron",
+				pattern:   call.pattern,
+				human:     call.pattern,
+				prompt:    call.prompt,
+				created:   now,
+			}
+			if t, ok := cronNext(call.pattern, now); ok {
+				j.next = t
+			}
+			c.put(id, j)
+			return
+		}
+		if call.delaySecs <= 0 {
+			return
+		}
+		at := now.Add(time.Duration(call.delaySecs) * time.Second)
+		c.put(id, &schedJob{
+			kind:    "wakeup",
+			prompt:  call.prompt,
+			full:    call.full,
+			created: now,
+			next:    at,
+			human:   "in " + strconv.Itoa(call.delaySecs) + " s",
+			ends:    at.Add(cronGrace()),
+		})
+	case "acp_manage_kill":
+		for _, cand := range []string{call.id, sanitizeSchedID(call.id)} {
+			if j, ok := c.jobs[cand]; ok {
+				c.retire(cand, j, "cancelled", "cancelled")
+				return
+			}
+		}
 	}
+}
+
+// sanitizeSchedID keeps only [A-Za-z0-9_-] up to 64 chars so schedule IDs
+// always satisfy the Flutter Schedules dock's ID validation.
+func sanitizeSchedID(id string) string {
+	var sb strings.Builder
+	for _, r := range id {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+			sb.WriteRune(r)
+			if sb.Len() == 64 {
+				break
+			}
+		}
+	}
+	if sb.Len() == 0 {
+		return "sched"
+	}
+	return sb.String()
+}
+
+// completeACP records that an Antigravity (ACP) background schedule tool call
+// finished — either fired or cancelled — and updates or retires the job.
+func (c *sched) completeACP(toolCallID string, cancelled bool, now time.Time, seq uint64) bool {
+	var matchedID string
+	var j *schedJob
+	for _, cand := range []string{toolCallID, sanitizeSchedID(toolCallID)} {
+		if cand == "" {
+			continue
+		}
+		if hit, ok := c.jobs[cand]; ok {
+			matchedID, j = cand, hit
+			break
+		}
+	}
+	if j == nil {
+		return false
+	}
+	if cancelled {
+		c.retire(matchedID, j, "cancelled", "cancelled")
+		return true
+	}
+	j.runs = append(j.runs, schedRun{At: now.UnixMilli(), Seq: seq})
+	if len(j.runs) > schedRunCap {
+		j.runs = j.runs[len(j.runs)-schedRunCap:]
+	}
+	if !j.recurring {
+		c.retire(matchedID, j, "fired", "it ran")
+		return true
+	}
+	if t, ok := cronNext(j.pattern, now); ok {
+		j.next = t
+	} else {
+		j.next = time.Time{}
+	}
+	c.ver++
+	return true
 }
