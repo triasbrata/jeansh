@@ -1580,7 +1580,7 @@ class AgentChat extends ChangeNotifier {
   }
 
   bool setModel(String alias) {
-    final known = ChatModel.sendable(alias);
+    final known = ChatModel.sendable(alias, backend: _backendInfo.backend);
     if (known == null) return false;
     // What an Ultracode ask reads back is no longer only its own doing.
     _ultracodeAsk = null;
@@ -2516,7 +2516,8 @@ class AgentChat extends ChangeNotifier {
         }
         if (ev['model'] case final String m when m.isNotEmpty) {
           _modelId = m;
-          _modelAlias = ChatModel.sendable(m) ?? _modelAlias;
+          _modelAlias =
+              ChatModel.sendable(m, backend: info.backend) ?? _modelAlias;
         }
         if (ev['permission_mode'] case final String pm when pm.isNotEmpty) {
           _permission = ChatPermission.reported(pm) ?? _permission;
@@ -2542,7 +2543,10 @@ class AgentChat extends ChangeNotifier {
         _switchError = reason;
         if (_relayRow(kind, ev) case final note?) _entries.add(note);
       case 'claude_models':
-        final found = ModelCatalog.parse(ev['models']);
+        final found = ModelCatalog.parse(
+          ev['models'],
+          backend: _backendInfo.backend,
+        );
         if (found != null) {
           _catalog = found;
           reportModelCatalog(

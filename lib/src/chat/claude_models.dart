@@ -76,18 +76,21 @@ class ModelCatalog {
   /// The CLI's `models`, or null when there are none. The `default` row becomes
   /// [defaultValue]: the row with the same resolved model, else itself, kept
   /// first.
-  static ModelCatalog? parse(Object? models) {
+  static ModelCatalog? parse(
+    Object? models, {
+    String backend = defaultModelBackend,
+  }) {
     if (models is! List) return null;
     final rows = <ClaudeModel>[];
     ClaudeModel? defaults;
     for (final row in models) {
       if (row is! Map || rows.length >= _most) continue;
       final value = row['value'];
-      if (value is! String || !_plain(value)) continue;
+      if (value is! String || !_plain(value, backend)) continue;
       if (value == ChatModel.defaultAlias) {
-        defaults ??= _row(value, row);
+        defaults ??= _row(value, row, backend);
       } else if (!rows.any((m) => m.value == value)) {
-        rows.add(_row(value, row));
+        rows.add(_row(value, row, backend));
       }
     }
     String? defaultValue;
@@ -132,7 +135,8 @@ class ModelCatalog {
     return null;
   }
 
-  static bool _plain(String value) => ChatModel.sendable(value) != null;
+  static bool _plain(String value, [String backend = defaultModelBackend]) =>
+      ChatModel.sendable(value, backend: backend) != null;
 
   static String? _window(String value, String? id) {
     final tag = RegExp(r'\[(\w+)\]$');
@@ -141,9 +145,13 @@ class ModelCatalog {
         ?.toUpperCase();
   }
 
-  static ClaudeModel _row(String value, Map<Object?, Object?> row) {
+  static ClaudeModel _row(
+    String value,
+    Map<Object?, Object?> row,
+    String backend,
+  ) {
     final id = row['resolvedModel'];
-    final resolved = id is String && _plain(id) ? id : null;
+    final resolved = id is String && _plain(id, backend) ? id : null;
     final display = row['displayName'];
     var shown = display is String
         ? display.replaceAll(RegExp(r'[\x00-\x1f\x7f-\x9f]'), '')

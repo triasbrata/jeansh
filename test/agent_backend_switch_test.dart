@@ -221,34 +221,40 @@ void main() {
   });
 
   group('ChatModel.sendable for non-Claude ACP model IDs', () {
-    test(
-      'accepts safe non-Claude model IDs with /, :, spaces, parentheses',
-      () {
-        const valid = [
-          'opus',
-          'claude-opus-4-6[1m]',
-          'openai/gpt-5.2:high',
-          'Gemini 4 Neon (High)',
-          'anthropic/claude-sonnet-4-6:2026',
-          'google/gemini-2.5-pro (preview)',
-          'Orchestrator (Neon)',
-        ];
-        for (final id in valid) {
-          expect(ChatModel.sendable(id), id, reason: 'should accept $id');
-        }
+    test('accepts safe non-Claude model IDs with /, :, spaces, parentheses while keeping Claude strict', () {
+      const validAcp = [
+        'opus',
+        'claude-opus-4-6[1m]',
+        'openai/gpt-5.2:high',
+        'Gemini 4 Neon (High)',
+        'anthropic/claude-sonnet-4-6:2026',
+        'google/gemini-2.5-pro (preview)',
+        'Orchestrator (Neon)',
+      ];
+      for (final id in validAcp) {
+        expect(
+          ChatModel.sendable(id, backend: AgentBackend.agy),
+          id,
+          reason: 'should accept $id for agy',
+        );
+      }
 
-        // ModelCatalog.parse keeps these ACP models rather than dropping them.
-        final catalog = ModelCatalog.parse([
-          {'value': 'openai/gpt-5.2:high', 'displayName': 'GPT 5.2 High'},
-          {'value': 'Gemini 4 Neon (High)', 'displayName': 'Gemini 4 Neon'},
-        ]);
-        expect(catalog, isNotNull);
-        expect(catalog!.models.map((m) => m.value), [
-          'openai/gpt-5.2:high',
-          'Gemini 4 Neon (High)',
-        ]);
-      },
-    );
+      // Default Claude stays strict (rejects spaces / slashes / colons).
+      expect(ChatModel.sendable('a b'), isNull);
+      expect(ChatModel.sendable('Gemini 4 Neon (High)'), isNull);
+      expect(ChatModel.sendable('claude-opus-4-6[1m]'), 'claude-opus-4-6[1m]');
+
+      // ModelCatalog.parse keeps ACP models for non-Claude backends.
+      final catalog = ModelCatalog.parse([
+        {'value': 'openai/gpt-5.2:high', 'displayName': 'GPT 5.2 High'},
+        {'value': 'Gemini 4 Neon (High)', 'displayName': 'Gemini 4 Neon'},
+      ], backend: AgentBackend.agy);
+      expect(catalog, isNotNull);
+      expect(catalog!.models.map((m) => m.value), [
+        'openai/gpt-5.2:high',
+        'Gemini 4 Neon (High)',
+      ]);
+    });
 
     test('rejects control chars, shell metacharacters, leading spaces, overly long IDs', () {
       final invalid = [
@@ -268,7 +274,11 @@ void main() {
         'a' * 129,
       ];
       for (final id in invalid) {
-        expect(ChatModel.sendable(id), isNull, reason: 'should reject $id');
+        expect(
+          ChatModel.sendable(id, backend: AgentBackend.agy),
+          isNull,
+          reason: 'should reject $id',
+        );
       }
     });
   });
