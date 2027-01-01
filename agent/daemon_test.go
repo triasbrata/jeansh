@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,6 +20,8 @@ import (
 	"time"
 
 	agentpb "github.com/triasbrata/sshbox/agent/proto/gen"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // setupDaemonTestEnv configures an isolated HOME/state dir and puts fakeclaude
@@ -637,5 +642,732 @@ func TestDaemonPerTabPanicIsolation(t *testing.T) {
 	}
 	if len(listResp.GetTabs()) != 2 {
 		t.Fatalf("expected 2 tabs still listed, got %d", len(listResp.GetTabs()))
+	}
+}
+
+func TestDaemonGRPCVersionAndWorkspaces(t *testing.T) {
+	workDir, sockPath := setupDaemonTestEnv(t)
+	_, client := startTestDaemon(t, sockPath)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	// 1. Version advertises daemon_grpc and probes backends.
+	ver, err := client.Version(ctx, &agentpb.VersionRequest{})
+	if err != nil {
+		t.Fatalf("Version: %v", err)
+	}
+	if ver.GetProtocol() != Protocol {
+		t.Fatalf("Protocol = %d, want %d", ver.GetProtocol(), Protocol)
+	}
+	if !slices.Contains(ver.GetFeatures(), "daemon_grpc") {
+		t.Fatalf("Features = %v, want \"daemon_grpc\" included", ver.GetFeatures())
+	}
+	if len(ver.GetBackends()) == 0 {
+		t.Fatalf("expected non-empty Backends in VersionResponse")
+	}
+
+	beResp, err := client.ListBackends(ctx, &agentpb.ListBackendsRequest{})
+	if err != nil {
+		t.Fatalf("ListBackends: %v", err)
+	}
+	if len(beResp.GetBackends()) == 0 {
+		t.Fatalf("expected non-empty ListBackendsResponse")
+	}
+
+	// 2. GetWorkspaces on missing id returns NotFound.
+	if _, err := client.GetWorkspaces(ctx, &agentpb.GetWorkspacesRequest{WorkspaceId: "missing-ws"}); status.Code(err) != codes.NotFound {
+		t.Fatalf("GetWorkspaces(missing) err = %v, want NotFound", err)
+	}
+
+	// 3. PutWorkspaces creates a v2 workspace with optimistic lock "new".
+	wsPayload, _ := json.Marshal(wsDoc{
+		V:    2,
+		ID:   "ws-alpha",
+		Name: "Alpha Workspace",
+		Projects: []wsProject{
+			{
+				ID:   "proj1",
+				Name: "Project One",
+				Path: workDir,
+				Tabs: []wsTab{
+					{ID: "tab1", Name: "Tab 1"},
+				},
+			},
+		},
+		By: "test-device",
+	})
+	prefsPayload, _ := json.Marshal(wsPrefs{
+		DefaultWorkspace: "ws-alpha",
+		Default:          map[string]string{"ws-alpha": "proj1"},
+	})
+	putResp, err := client.PutWorkspaces(ctx, &agentpb.WorkspacesPayload{
+		Workspaces: []*agentpb.WorkspaceDocument{
+			{
+				Id:          "ws-alpha",
+				IfUpdated:   "new",
+				JsonPayload: wsPayload,
+			},
+		},
+		PrefsJson: prefsPayload,
+	})
+	if err != nil {
+		t.Fatalf("PutWorkspaces create: %v", err)
+	}
+	if putResp.GetConflict() || len(putResp.GetWorkspaces()) != 1 {
+		t.Fatalf("unexpected PutWorkspaces create resp: %+v", putResp)
+	}
+	firstUpdated := putResp.GetWorkspaces()[0].GetUpdated()
+	if firstUpdated == "" {
+		t.Fatalf("expected non-empty stamped updated timestamp")
+	}
+
+	// 4. Optimistic lock conflict on stale precondition.
+	conflictResp, err := client.PutWorkspaces(ctx, &agentpb.WorkspacesPayload{
+		Workspaces: []*agentpb.WorkspaceDocument{
+			{
+				Id:          "ws-alpha",
+				IfUpdated:   "new",
+				JsonPayload: wsPayload,
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("PutWorkspaces conflict: %v", err)
+	}
+	if !conflictResp.GetConflict() || conflictResp.GetConflictUpdated() != firstUpdated {
+		t.Fatalf("expected conflict with %q, got %+v", firstUpdated, conflictResp)
+	}
+
+	// 5. GetWorkspaces single & list.
+	one, err := client.GetWorkspaces(ctx, &agentpb.GetWorkspacesRequest{WorkspaceId: "ws-alpha"})
+	if err != nil {
+		t.Fatalf("GetWorkspaces(ws-alpha): %v", err)
+	}
+	if len(one.GetWorkspaces()) != 1 || one.GetWorkspaces()[0].GetUpdated() != firstUpdated {
+		t.Fatalf("unexpected single GetWorkspaces: %+v", one)
+	}
+	var gotPrefs wsPrefs
+	if err := json.Unmarshal(one.GetPrefsJson(), &gotPrefs); err != nil {
+		t.Fatalf("unmarshal prefs_json: %v", err)
+	}
+	if gotPrefs.DefaultWorkspace != "ws-alpha" || gotPrefs.Default["ws-alpha"] != "proj1" {
+		t.Fatalf("unexpected prefs: %+v", gotPrefs)
+	}
+
+	all, err := client.GetWorkspaces(ctx, &agentpb.GetWorkspacesRequest{})
+	if err != nil {
+		t.Fatalf("GetWorkspaces(all): %v", err)
+	}
+	if len(all.GetWorkspaces()) != 1 || all.GetWorkspaces()[0].GetId() != "ws-alpha" {
+		t.Fatalf("unexpected list GetWorkspaces: %+v", all)
+	}
+}
+
+func TestDaemonGRPCSwitchBackend(t *testing.T) {
+	workDir, sockPath := setupDaemonTestEnv(t)
+	_, client := startTestDaemon(t, sockPath)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	if _, err := client.StartTab(ctx, &agentpb.StartTabRequest{
+		Ws:      "ws-sw",
+		Tab:     "tab-sw",
+		Cwd:     workDir,
+		Backend: BackendClaude,
+	}); err != nil {
+		t.Fatalf("StartTab: %v", err)
+	}
+
+	swResp, err := client.SwitchBackend(ctx, &agentpb.SwitchBackendRequest{
+		Ws:            "ws-sw",
+		Tab:           "tab-sw",
+		TargetBackend: BackendAgy,
+		RequestId:     "sw-req-1",
+		DeviceLabel:   "test-client",
+	})
+	if err != nil {
+		t.Fatalf("SwitchBackend: %v", err)
+	}
+	if !swResp.GetSwitched() || swResp.GetFromBackend() != BackendClaude || swResp.GetToBackend() != BackendAgy {
+		t.Fatalf("unexpected SwitchBackendResponse: %+v", swResp)
+	}
+	if swResp.GetCapabilities() == nil || swResp.GetCapabilities().GetBackend() != BackendAgy {
+		t.Fatalf("expected agy capabilities, got %+v", swResp.GetCapabilities())
+	}
+
+	listResp, err := client.ListTabs(ctx, &agentpb.ListTabsRequest{Ws: "ws-sw"})
+	if err != nil {
+		t.Fatalf("ListTabs: %v", err)
+	}
+	if len(listResp.GetTabs()) != 1 || listResp.GetTabs()[0].GetBackend() != BackendAgy {
+		t.Fatalf("expected tab backend=%s after switch, got %+v", BackendAgy, listResp.GetTabs())
+	}
+}
+
+func TestDaemonGRPCHistorySearchPrompts(t *testing.T) {
+	workDir, sockPath := setupDaemonTestEnv(t)
+	_, client := startTestDaemon(t, sockPath)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	// Start a tab and run one turn so ledger.jsonl is populated.
+	startResp, err := client.StartTab(ctx, &agentpb.StartTabRequest{
+		Ws:      "ws-hist",
+		Tab:     "tab-hist",
+		Cwd:     workDir,
+		Backend: BackendClaude,
+		Name:    "History Tab",
+	})
+	if err != nil {
+		t.Fatalf("StartTab: %v", err)
+	}
+	sid := startResp.GetSession()
+
+	streamCtx, streamCancel := context.WithCancel(ctx)
+	stream, err := client.Attach(streamCtx)
+	if err != nil {
+		streamCancel()
+		t.Fatalf("Attach: %v", err)
+	}
+	if err := stream.Send(&agentpb.AttachClientMessage{
+		Payload: &agentpb.AttachClientMessage_Hello{
+			Hello: &agentpb.AttachHello{Ws: "ws-hist", Tab: "tab-hist", DeviceLabel: "hist-client"},
+		},
+	}); err != nil {
+		streamCancel()
+		t.Fatalf("Attach hello: %v", err)
+	}
+	recvUntil(t, stream, 10*time.Second, "live", func(m *agentpb.AttachServerMessage) bool {
+		return isRelayType(m, "live")
+	})
+	needle := "unique_daemon_history_needle_7731"
+	if err := stream.Send(&agentpb.AttachClientMessage{
+		Payload: &agentpb.AttachClientMessage_RawJson{
+			RawJson: userMessageJSON("SAY " + needle),
+		},
+	}); err != nil {
+		streamCancel()
+		t.Fatalf("Attach send: %v", err)
+	}
+	recvUntil(t, stream, 15*time.Second, "result", func(m *agentpb.AttachServerMessage) bool {
+		return rawJSONType(m) == "result"
+	})
+	streamCancel()
+
+	// 1. GetHistory (open + prompts).
+	histResp, err := client.GetHistory(ctx, &agentpb.GetHistoryRequest{
+		Ws:   "ws-hist",
+		Tab:  "tab-hist",
+		Verb: "open",
+		Tail: 20,
+	})
+	if err != nil {
+		t.Fatalf("GetHistory(open): %v", err)
+	}
+	if histResp.GetSession() != sid {
+		t.Fatalf("GetHistory session = %q, want %q", histResp.GetSession(), sid)
+	}
+	if len(histResp.GetEntriesJson()) == 0 {
+		t.Fatalf("expected non-empty history entries")
+	}
+	foundNeedle := false
+	for _, entry := range histResp.GetEntriesJson() {
+		if strings.Contains(string(entry), needle) {
+			foundNeedle = true
+			break
+		}
+	}
+	if !foundNeedle {
+		t.Fatalf("GetHistory(open) entries did not contain %q", needle)
+	}
+
+	histPrompts, err := client.GetHistory(ctx, &agentpb.GetHistoryRequest{
+		Ws:   "ws-hist",
+		Tab:  "tab-hist",
+		Verb: "prompts",
+	})
+	if err != nil {
+		t.Fatalf("GetHistory(prompts): %v", err)
+	}
+	if !strings.Contains(string(histPrompts.GetMetaJson()), needle) {
+		t.Fatalf("GetHistory(prompts) meta did not contain %q: %s", needle, string(histPrompts.GetMetaJson()))
+	}
+
+	// 2. Put workspace referencing this tab+session, then test Search RPC.
+	wsBody, _ := json.Marshal(wsDoc{
+		V:    2,
+		ID:   "ws-hist",
+		Name: "History Workspace",
+		Projects: []wsProject{
+			{
+				ID:   "p1",
+				Name: "HistProj",
+				Path: workDir,
+				Tabs: []wsTab{
+					{ID: "tab-hist", Name: "History Tab", Session: &sid},
+				},
+			},
+		},
+	})
+	if _, err := client.PutWorkspaces(ctx, &agentpb.WorkspacesPayload{
+		Workspaces: []*agentpb.WorkspaceDocument{{Id: "ws-hist", JsonPayload: wsBody}},
+	}); err != nil {
+		t.Fatalf("PutWorkspaces: %v", err)
+	}
+
+	searchResp, err := client.Search(ctx, &agentpb.SearchRequest{
+		Ws:    "ws-hist",
+		Query: "History Tab",
+		Limit: 10,
+	})
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if len(searchResp.GetHits()) == 0 {
+		t.Fatalf("expected at least 1 search hit for tab metadata")
+	}
+
+	// 3. ListPrompts RPC: seed a past session into meta.json + ledger.jsonl and verify.
+	pastSID := "11111111-1111-4111-8111-111111111111"
+	dir := agentDir("ws-hist", "tab-hist")
+	if _, err := client.StopTab(ctx, &agentpb.StopTabRequest{Ws: "ws-hist", Tab: "tab-hist"}); err != nil {
+		t.Fatalf("StopTab: %v", err)
+	}
+	m, err := readMeta(dir)
+	if err != nil {
+		t.Fatalf("readMeta: %v", err)
+	}
+	m.Past = append(m.Past, pastSID)
+	mb, _ := json.Marshal(m)
+	if err := writeFileAtomic(filepath.Join(dir, "meta.json"), mb); err != nil {
+		t.Fatalf("write meta.json: %v", err)
+	}
+	pastLine, _ := json.Marshal(map[string]any{
+		"session_id": pastSID,
+		"type":       "user",
+		"uuid":       "22222222-2222-4222-8222-222222222222",
+		"message": map[string]any{
+			"role":    "user",
+			"content": "prior session prompt text",
+		},
+	})
+	f, err := os.OpenFile(ledgerPath(dir), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatalf("open ledger.jsonl: %v", err)
+	}
+	_, _ = f.Write(append(pastLine, '\n'))
+	_ = f.Close()
+
+	promptsResp, err := client.ListPrompts(ctx, &agentpb.ListPromptsRequest{
+		Ws:  "ws-hist",
+		Tab: "tab-hist",
+	})
+	if err != nil {
+		t.Fatalf("ListPrompts: %v", err)
+	}
+	if !slices.Contains(promptsResp.GetPrompts(), "prior session prompt text") {
+		t.Fatalf("ListPrompts = %v, want \"prior session prompt text\"", promptsResp.GetPrompts())
+	}
+}
+
+func TestDaemonGRPCOutbox(t *testing.T) {
+	_, sockPath := setupDaemonTestEnv(t)
+	_, client := startTestDaemon(t, sockPath)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	// Empty initially.
+	list0, err := client.OutboxList(ctx, &agentpb.OutboxListRequest{Ws: "ws-ob", Tab: "tab-ob"})
+	if err != nil {
+		t.Fatalf("OutboxList(empty): %v", err)
+	}
+	if len(list0.GetItems()) != 0 {
+		t.Fatalf("expected 0 outbox items, got %d", len(list0.GetItems()))
+	}
+
+	// Add two items.
+	add1, err := client.OutboxAdd(ctx, &agentpb.OutboxAddRequest{
+		Ws:              "ws-ob",
+		Tab:             "tab-ob",
+		Text:            "first queued message",
+		DeviceLabel:     "macbook",
+		AttachmentsJson: []byte(`[{"name":"note.txt"}]`),
+	})
+	if err != nil {
+		t.Fatalf("OutboxAdd 1: %v", err)
+	}
+	if add1.GetItem().GetId() == "" || add1.GetItem().GetText() != "first queued message" {
+		t.Fatalf("unexpected add1: %+v", add1)
+	}
+	add2, err := client.OutboxAdd(ctx, &agentpb.OutboxAddRequest{
+		Ws:          "ws-ob",
+		Tab:         "tab-ob",
+		Text:        "second queued message",
+		DeviceLabel: "iphone",
+	})
+	if err != nil {
+		t.Fatalf("OutboxAdd 2: %v", err)
+	}
+
+	// Verify on-disk outbox.json structure.
+	raw, err := os.ReadFile(daemonOutboxPath("ws-ob", "tab-ob"))
+	if err != nil {
+		t.Fatalf("read outbox.json: %v", err)
+	}
+	if !strings.Contains(string(raw), `"created_at"`) || !strings.Contains(string(raw), `"by":"macbook"`) {
+		t.Fatalf("unexpected outbox.json contents: %s", string(raw))
+	}
+
+	// Edit first item.
+	edit1, err := client.OutboxEdit(ctx, &agentpb.OutboxEditRequest{
+		Ws:   "ws-ob",
+		Tab:  "tab-ob",
+		Id:   add1.GetItem().GetId(),
+		Text: "edited first message",
+	})
+	if err != nil {
+		t.Fatalf("OutboxEdit: %v", err)
+	}
+	if edit1.GetItem().GetText() != "edited first message" {
+		t.Fatalf("unexpected edit1: %+v", edit1)
+	}
+
+	// Edit non-existent returns NotFound.
+	if _, err := client.OutboxEdit(ctx, &agentpb.OutboxEditRequest{
+		Ws:   "ws-ob",
+		Tab:  "tab-ob",
+		Id:   "does-not-exist",
+		Text: "nope",
+	}); status.Code(err) != codes.NotFound {
+		t.Fatalf("OutboxEdit(missing) err = %v, want NotFound", err)
+	}
+
+	// Remove first item.
+	rm1, err := client.OutboxRemove(ctx, &agentpb.OutboxRemoveRequest{
+		Ws:  "ws-ob",
+		Tab: "tab-ob",
+		Id:  add1.GetItem().GetId(),
+	})
+	if err != nil || !rm1.GetRemoved() {
+		t.Fatalf("OutboxRemove 1: resp=%+v err=%v", rm1, err)
+	}
+	rmAgain, err := client.OutboxRemove(ctx, &agentpb.OutboxRemoveRequest{
+		Ws:  "ws-ob",
+		Tab: "tab-ob",
+		Id:  add1.GetItem().GetId(),
+	})
+	if err != nil || rmAgain.GetRemoved() {
+		t.Fatalf("OutboxRemove(again): resp=%+v err=%v", rmAgain, err)
+	}
+
+	// List should contain only item 2.
+	list1, err := client.OutboxList(ctx, &agentpb.OutboxListRequest{Ws: "ws-ob", Tab: "tab-ob"})
+	if err != nil {
+		t.Fatalf("OutboxList(after): %v", err)
+	}
+	if len(list1.GetItems()) != 1 || list1.GetItems()[0].GetId() != add2.GetItem().GetId() {
+		t.Fatalf("unexpected OutboxList after remove: %+v", list1.GetItems())
+	}
+}
+
+func TestDaemonGRPCDbBridge(t *testing.T) {
+	_, sockPath := setupDaemonTestEnv(t)
+	_, client := startTestDaemon(t, sockPath)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	streamCtx, streamCancel := context.WithCancel(ctx)
+	stream, err := client.DbBridge(streamCtx)
+	if err != nil {
+		streamCancel()
+		t.Fatalf("DbBridge: %v", err)
+	}
+
+	helloPayload, _ := json.Marshal(map[string]any{
+		"t":      "hello",
+		"v":      dbProtocol,
+		"device": "test-laptop",
+		"connections": []map[string]any{
+			{"fp": "fp-1234", "name": "local-pg", "engine": "postgres"},
+		},
+	})
+	if err := stream.Send(&agentpb.DbBridgeFrame{
+		Type:        "hello",
+		Device:      "test-laptop",
+		JsonPayload: helloPayload,
+	}); err != nil {
+		streamCancel()
+		t.Fatalf("DbBridge send hello: %v", err)
+	}
+
+	welcome, err := stream.Recv()
+	if err != nil {
+		streamCancel()
+		t.Fatalf("DbBridge recv welcome: %v", err)
+	}
+	if welcome.GetType() != "welcome" {
+		streamCancel()
+		t.Fatalf("welcome type = %q, want \"welcome\" (payload=%s)", welcome.GetType(), string(welcome.GetJsonPayload()))
+	}
+
+	// Find the bridge socket created under dbBridgeDir() and connect as mcp-db.
+	// dialBridge chdirs into dbBridgeDir() to stay under the 104-byte Unix
+	// socket path limit, so restore the test process working directory right after.
+	socks := bridgeSockets()
+	if len(socks) != 1 {
+		streamCancel()
+		t.Fatalf("expected 1 db bridge socket, got %v", socks)
+	}
+	origWD, _ := os.Getwd()
+	mcpConn, err := dialBridge(socks[0])
+	if origWD != "" {
+		_ = os.Chdir(origWD)
+	}
+	if err != nil {
+		streamCancel()
+		t.Fatalf("dialBridge: %v", err)
+	}
+	defer mcpConn.Close()
+	mcpReader := bufio.NewReader(mcpConn)
+
+	// First line on mcp-db connection is bridgeState.
+	stateLine, err := mcpReader.ReadBytes('\n')
+	if err != nil {
+		streamCancel()
+		t.Fatalf("read bridge state: %v", err)
+	}
+	if !strings.Contains(string(stateLine), `"device":"test-laptop"`) {
+		streamCancel()
+		t.Fatalf("unexpected bridge state: %s", string(stateLine))
+	}
+
+	// mcp-db sends a check request -> gRPC client receives it and replies.
+	if _, err := mcpConn.Write([]byte(`{"t":"check","id":"chk-1","fp":"fp-1234"}` + "\n")); err != nil {
+		streamCancel()
+		t.Fatalf("mcp write check: %v", err)
+	}
+	reqFrame, err := stream.Recv()
+	if err != nil {
+		streamCancel()
+		t.Fatalf("DbBridge recv check: %v", err)
+	}
+	if reqFrame.GetType() != "check" || reqFrame.GetId() != "chk-1" {
+		streamCancel()
+		t.Fatalf("unexpected check frame: %+v", reqFrame)
+	}
+
+	replyPayload := []byte(`{"t":"checked","id":"chk-1","ok":true}`)
+	if err := stream.Send(&agentpb.DbBridgeFrame{
+		Id:          "chk-1",
+		Type:        "checked",
+		JsonPayload: replyPayload,
+	}); err != nil {
+		streamCancel()
+		t.Fatalf("DbBridge send checked: %v", err)
+	}
+
+	replyLine, err := mcpReader.ReadBytes('\n')
+	if err != nil {
+		streamCancel()
+		t.Fatalf("mcp read reply: %v", err)
+	}
+	if !strings.Contains(string(replyLine), `"t":"checked"`) || !strings.Contains(string(replyLine), `"id":"chk-1"`) {
+		streamCancel()
+		t.Fatalf("unexpected mcp reply: %s", string(replyLine))
+	}
+
+	// Close stream and verify bridge socket is cleaned up.
+	_ = mcpConn.Close()
+	_ = stream.CloseSend()
+	streamCancel()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(bridgeSockets()) == 0 {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatalf("bridge socket was not cleaned up after stream close: %v", bridgeSockets())
+}
+
+func TestDaemonCLIShims(t *testing.T) {
+	workDir, _ := setupDaemonTestEnv(t)
+	// Start the daemon on the default socket path for this isolated HOME so CLI
+	// commands auto-detect daemon.sock without any extra flags.
+	sockPath := defaultDaemonSocketPath()
+	_, client := startTestDaemon(t, sockPath)
+
+	runCLI := func(stdin []byte, args ...string) (string, int) {
+		t.Helper()
+		cmd := exec.Command(agentBin, args...)
+		cmd.Env = os.Environ()
+		if stdin != nil {
+			cmd.Stdin = bytes.NewReader(stdin)
+		}
+		var out bytes.Buffer
+		cmd.Stdout = &out
+		cmd.Stderr = &out
+		err := cmd.Run()
+		code := 0
+		if err != nil {
+			var ee *exec.ExitError
+			if errors.As(err, &ee) {
+				code = ee.ExitCode()
+			} else {
+				t.Fatalf("exec %v: %v", args, err)
+			}
+		}
+		return out.String(), code
+	}
+
+	// 1. ws put / get / list route through daemon.sock.
+	wsBody, _ := json.Marshal(wsDoc{
+		V:    2,
+		ID:   "ws-cli",
+		Name: "CLI Workspace",
+		Projects: []wsProject{
+			{ID: "p1", Name: "P1", Path: workDir, Tabs: []wsTab{}},
+		},
+	})
+	putOut, code := runCLI(wsBody, "ws", "put", "ws-cli", "--if-updated", "new")
+	if code != 0 {
+		t.Fatalf("ws put exit %d: %s", code, putOut)
+	}
+	getOut, code := runCLI(nil, "ws", "get", "ws-cli")
+	if code != 0 || !strings.Contains(getOut, `"CLI Workspace"`) {
+		t.Fatalf("ws get exit %d: %s", code, getOut)
+	}
+	listWSOut, code := runCLI(nil, "ws", "list")
+	if code != 0 || !strings.Contains(listWSOut, `"ws-cli"`) {
+		t.Fatalf("ws list exit %d: %s", code, listWSOut)
+	}
+
+	// 2. start routes through daemon.sock (tab is supervised inside our daemon PID!).
+	startOut, code := runCLI(nil, "start", "--ws", "ws-cli", "--tab", "tab-cli", "--cwd", workDir, "--backend", BackendClaude)
+	if code != 0 {
+		t.Fatalf("start exit %d: %s", code, startOut)
+	}
+	var startJSON struct {
+		SessionID  string `json:"session_id"`
+		Agent      string `json:"agent"`
+		WasRunning bool   `json:"was_running"`
+	}
+	if err := json.Unmarshal([]byte(startOut), &startJSON); err != nil {
+		t.Fatalf("parse start output %q: %v", startOut, err)
+	}
+	if startJSON.Agent != "ws-cli/tab-cli" || startJSON.SessionID == "" || startJSON.WasRunning {
+		t.Fatalf("unexpected start JSON: %+v", startJSON)
+	}
+
+	// Confirm the daemon owns the tab directly via gRPC ListTabs!
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	tabsResp, err := client.ListTabs(ctx, &agentpb.ListTabsRequest{Ws: "ws-cli"})
+	if err != nil {
+		t.Fatalf("gRPC ListTabs: %v", err)
+	}
+	if len(tabsResp.GetTabs()) != 1 || int(tabsResp.GetTabs()[0].GetPid()) != os.Getpid() {
+		t.Fatalf("expected tab supervised by daemon PID %d, got %+v", os.Getpid(), tabsResp.GetTabs())
+	}
+
+	// 3. list routes through daemon.sock and returns backwards-compatible JSON.
+	listOut, code := runCLI(nil, "list", "--ws", "ws-cli")
+	if code != 0 {
+		t.Fatalf("list exit %d: %s", code, listOut)
+	}
+	var listJSON struct {
+		Agents []struct {
+			Ws    string `json:"ws"`
+			Tab   string `json:"tab"`
+			Pid   int    `json:"pid"`
+			Alive bool   `json:"alive"`
+		} `json:"agents"`
+	}
+	if err := json.Unmarshal([]byte(listOut), &listJSON); err != nil {
+		t.Fatalf("parse list output %q: %v", listOut, err)
+	}
+	if len(listJSON.Agents) != 1 || !listJSON.Agents[0].Alive || listJSON.Agents[0].Pid != os.Getpid() {
+		t.Fatalf("unexpected list JSON: %+v", listJSON)
+	}
+
+	// 4. attach routes through daemon.sock, exchanges a turn, and detaches cleanly on stdin EOF.
+	attachCmd := exec.Command(agentBin, "attach", "--ws", "ws-cli", "--tab", "tab-cli", "--label", "cli-shim")
+	attachCmd.Env = os.Environ()
+	inPipe, err := attachCmd.StdinPipe()
+	if err != nil {
+		t.Fatalf("StdinPipe: %v", err)
+	}
+	outPipe, err := attachCmd.StdoutPipe()
+	if err != nil {
+		t.Fatalf("StdoutPipe: %v", err)
+	}
+	if err := attachCmd.Start(); err != nil {
+		t.Fatalf("attach Start: %v", err)
+	}
+
+	br := bufio.NewReader(outPipe)
+	waitLine := func(substr string) string {
+		t.Helper()
+		ch := make(chan string, 1)
+		go func() {
+			for {
+				line, err := br.ReadString('\n')
+				if strings.Contains(line, substr) {
+					ch <- line
+					return
+				}
+				if err != nil {
+					ch <- ""
+					return
+				}
+			}
+		}()
+		select {
+		case got := <-ch:
+			if got == "" {
+				t.Fatalf("attach stdout closed before seeing %q", substr)
+			}
+			return got
+		case <-time.After(15 * time.Second):
+			t.Fatalf("timed out waiting for %q on attach stdout", substr)
+			return ""
+		}
+	}
+
+	waitLine(`"relay":"live"`)
+	_, _ = inPipe.Write(append(userMessageJSON("hello via cli attach shim"), '\n'))
+	waitLine(`"type":"result"`)
+	_ = inPipe.Close()
+	if err := attachCmd.Wait(); err != nil {
+		t.Fatalf("attach Wait: %v", err)
+	}
+
+	// 5. stop routes through daemon.sock and stops the supervised tab.
+	stopOut, code := runCLI(nil, "stop", "--ws", "ws-cli", "--tab", "tab-cli")
+	if code != 0 {
+		t.Fatalf("stop exit %d: %s", code, stopOut)
+	}
+	var stopJSON struct {
+		Stopped  bool `json:"stopped"`
+		WasAlive bool `json:"was_alive"`
+	}
+	if err := json.Unmarshal([]byte(stopOut), &stopJSON); err != nil {
+		t.Fatalf("parse stop output %q: %v", stopOut, err)
+	}
+	if !stopJSON.Stopped || !stopJSON.WasAlive {
+		t.Fatalf("unexpected stop JSON: %+v", stopJSON)
+	}
+
+	// 6. Explicit --daemon fails cleanly when pointed at a non-existent socket.
+	missingSock := filepath.Join(t.TempDir(), "no-daemon.sock")
+	failCmd := exec.Command(agentBin, "--daemon", "list")
+	failCmd.Env = append(os.Environ(), "JEANSH_DAEMON_SOCK="+missingSock)
+	if out, err := failCmd.CombinedOutput(); err == nil {
+		t.Fatalf("expected --daemon list to fail when daemon is not running, got: %s", string(out))
 	}
 }
