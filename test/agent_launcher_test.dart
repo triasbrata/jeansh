@@ -1147,7 +1147,7 @@ void main() {
         final odd = AgentDefaults();
         await odd.load();
         expect(odd.value, (model: 'default', permission: 'default'));
-        await odd.setModel('not a model');
+        await odd.setModel('not;a;model');
         expect(odd.value.model, 'default');
         // A name from Claude's own list is kept.
         await odd.setModel('sonnet[1m]');

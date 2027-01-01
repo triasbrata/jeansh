@@ -279,6 +279,7 @@ class ChatNotice extends ChatEntry {
     this.failed = false,
     this.retry,
     this.reload = false,
+    this.backendSwitch = false,
     this.details,
   });
 
@@ -296,6 +297,9 @@ class ChatNotice extends ChatEntry {
 
   /// It says Claude was reloaded, and is drawn with that mark.
   final bool reload;
+
+  /// It marks a mid-conversation backend switch boundary.
+  final bool backendSwitch;
 }
 
 /// Where the session's conversation was compacted, by `/compact` or by Claude
@@ -556,7 +560,7 @@ class ChatModel {
       ? value
       : null;
 
-  static final _plain = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,63}$');
+  static final _plain = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._\[\]/:() -]{0,127}$');
 
   /// What the app log says of a model: the id comes from the host, so only a
   /// name this app knows is written, `other` for any other: an alias it

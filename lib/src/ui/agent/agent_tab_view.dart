@@ -18,7 +18,7 @@ import '../../agent/agent_background.dart' show BgStatus;
 import '../../agent/agent_chat.dart';
 import '../../agent/agent_history.dart';
 import '../../agent/picture_cache.dart';
-import '../../agent/agent_cli.dart' show AgentCommands;
+import '../../agent/agent_cli.dart' show AgentCommands, HostBackend;
 import '../../agent/message_time.dart';
 import '../../agent/agent_files.dart';
 import '../../agent/agent_processes.dart';
@@ -121,7 +121,12 @@ class AgentTabContext {
     this.clipboardPicture,
     this.databases,
     this.onOpenDatabase,
+    this.backends,
   });
+
+  /// Discovered host backends for the mid-conversation switch menu; null falls
+  /// back to the built-in list.
+  final List<HostBackend>? backends;
 
   /// The window's database bridge (#548); null where there is none.
   final AdeDatabases? databases;
@@ -1184,6 +1189,12 @@ class _AgentTabViewState extends State<AgentTabView>
   /// The dialog about the helpers a Stop would end is open.
   bool _confirmingStop = false;
 
+  /// The dialog confirming a forced backend switch is open.
+  bool _confirmingSwitch = false;
+
+  /// Last backend switch error already surfaced in a toast.
+  String? _shownSwitchError;
+
   /// Esc stops the turn, as in Claude Code, unless it is in the composer with
   /// something written (where it closes the lists and leaves the history), in
   /// another field being typed into, or in a terminal.
@@ -1540,6 +1551,51 @@ class _AgentTabViewState extends State<AgentTabView>
     return yes && mounted;
   }
 
+  /// Switches the running agent's backend mid-conversation, confirming first
+  /// when subagents or background jobs are running.
+  Future<void> _switchBackend(String target, {bool force = false}) async {
+    final chat = _chat;
+    if (chat == null || _confirmingSwitch) return;
+    if (!chat.canChange ||
+        !chat.supportsSwitchBackend ||
+        chat.working ||
+        _oldestAsk != null ||
+        chat.switchingBackend) {
+      return;
+    }
+    var useForce = force;
+    if (!useForce && chat.runningHelpers.isNotEmpty) {
+      final ok = await _confirmForceSwitch();
+      if (!ok) return;
+      useForce = true;
+    }
+    await chat.switchBackend(target, force: useForce);
+  }
+
+  Future<bool> _confirmForceSwitch({String? detail}) async {
+    if (!mounted || _confirmingSwitch) return false;
+    _confirmingSwitch = true;
+    final ok = await showTuiConfirmDialog(
+      context,
+      title: 'Switch backend',
+      message:
+          'Subagents or background jobs are still running and will stop if '
+          'you switch now. Switch anyway?',
+      detail: detail,
+      confirmLabel: 'Switch anyway',
+      cancelLabel: 'Cancel',
+      cancelDefault: true,
+    );
+    _confirmingSwitch = false;
+    return ok && mounted;
+  }
+
+  Future<void> _handleForceSwitchPrompt(String target, String reason) async {
+    final ok = await _confirmForceSwitch(detail: reason);
+    if (!ok) return;
+    await _switchBackend(target, force: true);
+  }
+
   /// Jumps the wait for [queued]: the CLI's send-now, which leaves helpers
   /// running. Where the host's relay or Claude is from before it, it is a Stop
   /// and asks as one does.
@@ -1767,6 +1823,21 @@ class _AgentTabViewState extends State<AgentTabView>
     }
     _applySaved();
     _showTakenBack();
+    if (_chat?.takeSwitchForcePrompt() case final prompt?) {
+      unawaited(_handleForceSwitchPrompt(prompt.target, prompt.reason));
+    }
+    final switchErr = _chat?.switchError;
+    if (switchErr != null && switchErr != _shownSwitchError) {
+      _shownSwitchError = switchErr;
+      showToast(
+        context,
+        switchErr,
+        type: TuiToastType.warning,
+        duration: const Duration(seconds: 5),
+      );
+    } else if (switchErr == null) {
+      _shownSwitchError = null;
+    }
     final n = _chat?.entries.length ?? 0;
     final said = _saidCount();
     if (_pinned || _stickNext) {
@@ -3290,9 +3361,17 @@ class _AgentTabViewState extends State<AgentTabView>
           );
     final waitingPermission = _oldestAsk != null;
     final canSwitchBackend =
-        chat.canChange && !chat.working && !waitingPermission;
+        chat.canChange &&
+        chat.supportsSwitchBackend &&
+        !chat.working &&
+        !waitingPermission &&
+        !chat.switchingBackend;
     final backendDisabledHint = !chat.canChange
         ? 'Not attached to the agent.'
+        : !chat.supportsSwitchBackend
+        ? 'Update jeansh-agent on this host to switch backends mid-conversation.'
+        : chat.switchingBackend
+        ? 'Switching backend…'
         : waitingPermission
         ? 'Answer the pending permission request before switching backend.'
         : chat.working
@@ -3355,8 +3434,10 @@ class _AgentTabViewState extends State<AgentTabView>
                   machine: t.session.host.displayName,
                   backend: AgentBackendChip(
                     backend: chat.backend,
+                    backends: t.backends,
                     canSwitch: canSwitchBackend,
                     disabledHint: backendDisabledHint,
+                    onSwitch: (target) => unawaited(_switchBackend(target)),
                     box: _focus,
                   ),
                   ring: chip(InfoChipPart.ring),

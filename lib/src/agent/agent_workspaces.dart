@@ -35,6 +35,15 @@ class AgentWorkspaces extends ChangeNotifier {
   /// Every agent the host last spoke of.
   Iterable<AgentInfo> get infos => _infos.values;
 
+  List<HostBackend> _backends = const [];
+  bool _backendsLoaded = false;
+
+  /// Backends discovered on this host via `jeansh-agent backends`.
+  List<HostBackend> get backends => _backends;
+
+  /// Whether [refreshBackends] has completed at least once for this host.
+  bool get backendsLoaded => _backendsLoaded;
+
   /// Told of each reading of the agents that came back, with its number:
   /// readings are numbered in the order they were asked, over all hosts.
   void Function(int reading)? onStates;
@@ -121,6 +130,10 @@ class AgentWorkspaces extends ChangeNotifier {
     _docs(_workspaces, _prefs),
     // The one word of a row that the clock alone changes.
     [for (final a in _infos.values) agentLimitNote(a)],
+    [
+      _backendsLoaded,
+      for (final b in _backends) [b.id, b.name, b.available, b.path],
+    ],
   ]);
 
   void _changed() {
@@ -234,6 +247,21 @@ class AgentWorkspaces extends ChangeNotifier {
     onStates?.call(reading);
     return true;
   }
+
+  /// Refreshes the list of backends available on this host via
+  /// `jeansh-agent backends`, caching the result for the launcher and
+  /// mid-conversation switch menu.
+  Future<List<HostBackend>> refreshBackends() async {
+    final found = await cli.backends();
+    _backends = List.unmodifiable(found);
+    _backendsLoaded = true;
+    _changedIfNew();
+    return _backends;
+  }
+
+  /// Returns cached host backends, discovering them once if not yet loaded.
+  Future<List<HostBackend>> ensureBackends() =>
+      _backendsLoaded ? Future.value(_backends) : refreshBackends();
 
   /// Reads the agents' states; the reading's number, or null when it failed or
   /// is older than what is held, as on a slow host.
@@ -1235,6 +1263,24 @@ class AgentWorkspaces extends ChangeNotifier {
           tabs: [
             for (final t in p.tabs)
               t.id == tabId ? t.copyWith(session: session) : t,
+          ],
+        ),
+      );
+    }, tab: tabId);
+    return stored != null;
+  }
+
+  /// Updates the backend recorded for [tabId] in [wsId] after a live switch.
+  Future<bool> setTabBackend(String wsId, String tabId, String backend) async {
+    final normalized = AgentBackend.normalize(backend);
+    final stored = await _mutate(wsId, (w) {
+      final p = w.projectOfTab(tabId);
+      if (p == null) return w;
+      return w.withProject(
+        p.copyWith(
+          tabs: [
+            for (final t in p.tabs)
+              t.id == tabId ? t.copyWith(backend: normalized) : t,
           ],
         ),
       );

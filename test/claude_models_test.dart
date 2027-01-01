@@ -125,10 +125,10 @@ void main() {
       {'value': 7},
       {'value': 'opus; rm -rf ~'},
       {'value': '-x'},
-      {'value': 'm' * 65},
+      {'value': 'm' * 129},
       {
         'value': 'plain',
-        'resolvedModel': 'a b',
+        'resolvedModel': 'a;b',
         'displayName': 'Pl\u001b[2Jain${'x' * 100}',
       },
       {'value': 'plain'},
