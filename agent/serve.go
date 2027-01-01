@@ -473,6 +473,8 @@ func cmdServe(args []string) int {
 			label := "Claude Code"
 			if backendID == BackendAgy {
 				label = "agy"
+			} else if isOpenAIHTTPBackend(backendID) {
+				label = backendID
 			}
 			return startupFail("cannot start " + label + ": " + err.Error())
 		}
@@ -2543,6 +2545,11 @@ func (s *server) prepareWireUserLineLocked(rawLine []byte, userSeq int64) ([]byt
 		return rawLine, HandoverResult{}
 	}
 	active := s.backendIDLocked()
+	if isOpenAIHTTPBackend(active) {
+		// HTTPBackend reconstructs full OpenAI messages directly from
+		// ledger.jsonl, so do not wrap rawLine with a handover delta block.
+		return rawLine, HandoverResult{}
+	}
 	st := s.meta.backendState(active)
 	var maxSeq int64
 	if userSeq > 0 {

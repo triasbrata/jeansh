@@ -15,8 +15,10 @@ import (
 )
 
 const (
-	BackendClaudeAPIPrefix = "claude-api:"
-	ProviderKindAnthropic  = "anthropic"
+	BackendClaudeAPIPrefix  = "claude-api:"
+	BackendOpenAIHTTPPrefix = "openai-http:"
+	ProviderKindAnthropic   = "anthropic"
+	ProviderKindOpenAIHTTP  = "openai-http"
 
 	providersFileName   = "providers.json"
 	providerSecretsFile = "provider_secrets.json"
@@ -86,6 +88,33 @@ func claudeAPIProfileID(id string) (string, bool) {
 func isClaudeBackend(id string) bool {
 	id = normalizeBackend(id)
 	return id == BackendClaude || isClaudeAPIBackend(id)
+}
+
+// isOpenAIHTTPBackend reports whether id is a valid pure-HTTP OpenAI-compatible
+// backend ID of the form "openai-http:<profile-id>".
+func isOpenAIHTTPBackend(id string) bool {
+	_, ok := openAIHTTPProfileID(id)
+	return ok
+}
+
+// openAIHTTPProfileID extracts <profile-id> from "openai-http:<profile-id>".
+func openAIHTTPProfileID(id string) (string, bool) {
+	if !strings.HasPrefix(id, BackendOpenAIHTTPPrefix) {
+		return "", false
+	}
+	pid := strings.TrimPrefix(id, BackendOpenAIHTTPPrefix)
+	if !validID(pid) {
+		return "", false
+	}
+	return pid, true
+}
+
+// backendIDForProvider returns the canonical backend ID for a ProviderProfile.
+func backendIDForProvider(p ProviderProfile) string {
+	if p.Kind == ProviderKindOpenAIHTTP {
+		return BackendOpenAIHTTPPrefix + p.ID
+	}
+	return BackendClaudeAPIPrefix + p.ID
 }
 
 func hasControlChars(s string) bool {
@@ -406,8 +435,8 @@ func cmdProvidersSet(args []string) int {
 	if kind == "" {
 		kind = ProviderKindAnthropic
 	}
-	if kind != ProviderKindAnthropic {
-		return fail(2, "providers set: unsupported kind %q (expected %q)", kind, ProviderKindAnthropic)
+	if kind != ProviderKindAnthropic && kind != ProviderKindOpenAIHTTP {
+		return fail(2, "providers set: unsupported kind %q (expected %q or %q)", kind, ProviderKindAnthropic, ProviderKindOpenAIHTTP)
 	}
 	defaultModel := strings.TrimSpace(req.DefaultModel)
 	if defaultModel != "" {

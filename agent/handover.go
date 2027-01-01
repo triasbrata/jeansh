@@ -837,7 +837,7 @@ func summarizeToolInput(in map[string]any) string {
 
 func isFileMutationTool(name string) bool {
 	switch strings.ToLower(name) {
-	case "edit", "write", "multiedit", "notebookedit", "write_to_file",
+	case "edit", "write", "multiedit", "notebookedit", "write_file", "edit_file", "write_to_file",
 		"replace_file_content", "multi_replace_file_content", "apply_patch", "patch":
 		return true
 	default:

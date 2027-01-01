@@ -211,6 +211,21 @@ class BackendInfo {
     if (AgentBackend.isClaudeApi(backend)) {
       return BackendInfo(backend: backend);
     }
+    if (AgentBackend.isOpenAIHttp(backend)) {
+      return BackendInfo(
+        backend: backend,
+        rawModes: const [
+          'default',
+          'accept-edits',
+          'auto',
+          'plan',
+          'bypassPermissions',
+        ],
+        supportsBypass: true,
+        supportsUltracode: false,
+        supportsEffort: false,
+      );
+    }
     return claudeDefaults;
   }
 

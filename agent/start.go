@@ -52,6 +52,9 @@ func startAgent(args []string, existed bool) int {
 			return fail(2, "start: --provider must match [a-z0-9-]{1,64}")
 		}
 		target := BackendClaudeAPIPrefix + *provider
+		if profile, _, err := lookupProvider(*provider); err == nil {
+			target = backendIDForProvider(profile)
+		}
 		if *backend != "" && *backend != target {
 			return fail(2, "start: --backend %q conflicts with --provider %q", *backend, *provider)
 		}
