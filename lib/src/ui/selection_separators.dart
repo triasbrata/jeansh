@@ -36,7 +36,48 @@ class _SeparatedSelectionState extends State<SeparatedSelection> {
 /// What a list draws before an item: a bullet, a number, or a task box.
 final _marker = RegExp(r'^\s*(?:[•◦▪·*-]|\d+[.)])\s*$');
 
-class _SeparatedDelegate extends StaticSelectionContainerDelegate {
+/// Collects [SelectionGeometry.selectionRects] for backwards selections that
+/// span more than one [Selectable].
+///
+/// Flutter's [MultiSelectableSelectionContainerDelegate.getSelectionGeometry]
+/// loops from `currentSelectionStartIndex` up to `currentSelectionEndIndex`,
+/// which runs zero times when `currentSelectionStartIndex >
+/// currentSelectionEndIndex` (for example, dragging right-to-left from a
+/// Markdown list item onto its `1.`/`•` marker, or dragging upward across
+/// blocks). That leaves `selectionRects` empty even while text is visibly
+/// selected.
+mixin BackwardsSelectionRects on StaticSelectionContainerDelegate {
+  @override
+  SelectionGeometry getSelectionGeometry() {
+    final geometry = super.getSelectionGeometry();
+    if (geometry.selectionRects.isNotEmpty ||
+        currentSelectionStartIndex == -1 ||
+        currentSelectionEndIndex == -1 ||
+        currentSelectionStartIndex <= currentSelectionEndIndex) {
+      return geometry;
+    }
+    final drawableArea = hasSize
+        ? Rect.fromLTWH(0, 0, containerSize.width, containerSize.height)
+        : null;
+    final rects = <Rect>[];
+    for (
+      var index = currentSelectionEndIndex;
+      index <= currentSelectionStartIndex;
+      index++
+    ) {
+      final transform = getTransformFrom(selectables[index]);
+      for (final rect in selectables[index].value.selectionRects) {
+        final local = MatrixUtils.transformRect(transform, rect);
+        final clipped = drawableArea?.intersect(local) ?? local;
+        if (clipped.isFinite && !clipped.isEmpty) rects.add(clipped);
+      }
+    }
+    return geometry.copyWith(selectionRects: rects);
+  }
+}
+
+class _SeparatedDelegate extends StaticSelectionContainerDelegate
+    with BackwardsSelectionRects {
   /// Where [selectable]'s content sits on screen.
   Rect? _where(Selectable selectable) {
     final boxes = selectable.boundingBoxes;

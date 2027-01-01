@@ -3278,7 +3278,8 @@ List<_Piece> _pieces(String text) {
 }
 
 /// Copies the pieces as the text they were cut from.
-class _PiecesDelegate extends StaticSelectionContainerDelegate {
+class _PiecesDelegate extends StaticSelectionContainerDelegate
+    with BackwardsSelectionRects {
   List<_Piece> pieces = const [];
 
   @override
