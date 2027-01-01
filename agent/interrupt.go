@@ -53,6 +53,7 @@ func (s *server) interrupt(c *client, rid string, sendNow bool, uuid string) {
 	s.mu.Lock()
 	if !sendNow {
 		s.dropLimitLocked("stopped") // a Stop: nothing goes on by itself
+		s.outboxDraining = false
 	}
 	switch {
 	case s.state == "waking":

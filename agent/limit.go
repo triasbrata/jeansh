@@ -271,6 +271,8 @@ func (s *server) dropLimitLocked(why string) {
 // (#1419 / #1421).
 func (s *server) cancelLimitForSwitchLocked() {
 	s.dropLimitLocked("switched")
+	s.outboxInFlight = ""
+	s.outboxDraining = false
 	s.rate, s.turnRate, s.answered = rateInfo{}, rateInfo{}, false
 	s.restartPend = nil
 	for id, p := range s.picks {
@@ -364,7 +366,9 @@ func (s *server) limitWakeLocked() {
 }
 
 // limitGoLocked gives a running claude the line. It changes no mode, model or
-// account: only a message goes.
+// account: only a message goes. When the persistent outbox has queued prompts,
+// it drains them sequentially (FIFO, one item per turn) instead of sending the
+// generic resume prompt (#1402).
 func (s *server) limitGoLocked(auto bool) []byte {
 	tries, line := 0, limitAsked
 	if auto {
@@ -372,6 +376,10 @@ func (s *server) limitGoLocked(auto bool) []byte {
 	}
 	s.limit = heldLimit{Session: s.meta.SessionID, Backend: s.backendIDLocked(), Tries: tries}
 	s.limitSyncedLocked("continued")
+	if len(s.outbox) > 0 {
+		s.outboxDraining = true
+		return s.deliverOutboxHeadLocked()
+	}
 	return s.injectLocked(line + relayNote)
 }
 

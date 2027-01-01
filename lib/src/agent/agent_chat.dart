@@ -15,6 +15,7 @@ import 'agent_background.dart';
 import 'sub_message.dart';
 import 'agent_jobs.dart';
 import 'agent_limit.dart';
+import 'agent_outbox.dart';
 import 'agent_peers.dart';
 import 'agent_schedules.dart';
 import 'agent_cli.dart';
@@ -746,6 +747,55 @@ class AgentChat extends ChangeNotifier {
     if (!_write({'type': 'jeansh_limit', 'action': action})) return false;
     _limitAsked = action == 'now';
     return true;
+  }
+
+  /// Persistent queued prompts held on the host in `outbox.json` (#1402).
+  List<OutboxItem> get outbox => List.unmodifiable(_outbox);
+  List<OutboxItem> _outbox = const [];
+
+  /// ID of the outbox item currently being delivered to the backend, if any.
+  String? get outboxSendingId => _outboxSendingId;
+  String? _outboxSendingId;
+
+  /// Whether this relay supports the persistent prompt outbox.
+  bool get supportsOutbox => _relayOutbox;
+  bool _relayOutbox = false;
+
+  /// Explicitly queues [text] into the host-side persistent outbox.
+  bool addOutbox(String text, {List<Object?> attachments = const []}) {
+    final clean = text.trim();
+    if (clean.isEmpty && attachments.isEmpty) return false;
+    return _write({
+      'type': 'jeansh_outbox_add',
+      'text': clean,
+      if (attachments.isNotEmpty) 'attachments': attachments,
+    });
+  }
+
+  /// Updates the text of queued outbox item [id].
+  bool editOutbox(String id, String text) {
+    final clean = text.trim();
+    if (id.isEmpty || clean.isEmpty) return false;
+    return _write({'type': 'jeansh_outbox_edit', 'id': id, 'text': clean});
+  }
+
+  /// Deletes queued outbox item [id].
+  bool removeOutbox(String id) {
+    if (id.isEmpty) return false;
+    return _write({'type': 'jeansh_outbox_remove', 'id': id});
+  }
+
+  /// Immediately delivers queued outbox item [id] (or the head item if null)
+  /// and drains remaining items sequentially.
+  bool sendOutboxNow([String? id]) => _write({
+    'type': 'jeansh_outbox_send_now',
+    if (id != null && id.isNotEmpty) 'id': id,
+  });
+
+  void _applyOutbox(Map<String, dynamic> ev) {
+    _outbox = OutboxItem.parseList(ev['items']);
+    final sending = ev['sending'];
+    _outboxSendingId = sending is String && sending.isNotEmpty ? sending : null;
   }
 
   /// `sleeping` or `waking` while the relay says so, else null.
@@ -2237,8 +2287,11 @@ class AgentChat extends ChangeNotifier {
         }
       case 'attached':
         _limitRelay = ev['limit'] == true;
+        _relayOutbox = ev['outbox'] == true;
         _limit = null;
         _limitAsked = false;
+        _outbox = const [];
+        _outboxSendingId = null;
         _link = AgentLink.live;
         _replaying = true;
         _quiet = true;
@@ -2313,6 +2366,8 @@ class AgentChat extends ChangeNotifier {
             ChatNotice('Your message was sent instead of continuing by itself'),
           );
         }
+      case 'outbox':
+        _applyOutbox(ev);
       case 'peers':
         _peers = AgentPeer.parseList(ev['peers']);
       case 'schedules':
@@ -3198,6 +3253,9 @@ class AgentChat extends ChangeNotifier {
     _limit = _limitStopped = null;
     _limitRelay = _limitAsked = _dead = false;
     _limitTaken = -1;
+    _outbox = const [];
+    _outboxSendingId = null;
+    _relayOutbox = false;
     _historyDone = true;
     _historyEntries = null;
     _historyPage = null;
@@ -3247,6 +3305,8 @@ class AgentChat extends ChangeNotifier {
     if (status != null) _stats(status);
     final rate = map(ev['rate']);
     if (rate != null) _stats(rate);
+    final outbox = map(ev['outbox']);
+    if (outbox != null) _applyOutbox(outbox);
     // Changes the relay was told of since Claude last said how things stand.
     final settings = map(ev['settings']);
     if (settings != null) {

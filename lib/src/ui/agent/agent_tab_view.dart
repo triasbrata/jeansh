@@ -63,6 +63,7 @@ import 'attachment_preview.dart';
 import 'held_picture.dart';
 import 'limit_line.dart';
 import 'message_attach.dart';
+import 'outbox_strip.dart';
 import '../toast.dart';
 import '../tui.dart';
 
@@ -2993,17 +2994,41 @@ class _AgentTabViewState extends State<AgentTabView>
     final body = Column(
       children: [
         _Conversation(
-          foot: switch (chat.limit) {
-            final limit? when chat.hold == null => _column(
-              LimitLine(
-                limit: limit,
-                waking: chat.sleep == 'waking',
-                busy: chat.working || chat.waitsForAnswer,
-                onChoose: chat.canChange ? chat.chooseLimit : null,
-              ),
-            ),
-            _ => null,
-          },
+          foot:
+              chat.hold == null &&
+                  (chat.limit != null || chat.outbox.isNotEmpty)
+              ? _column(
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 6,
+                    children: [
+                      if (chat.limit case final limit?)
+                        LimitLine(
+                          limit: limit,
+                          waking: chat.sleep == 'waking',
+                          busy: chat.working || chat.waitsForAnswer,
+                          onChoose: chat.canChange ? chat.chooseLimit : null,
+                        ),
+                      if (chat.outbox.isNotEmpty ||
+                          (chat.limit != null && chat.supportsOutbox))
+                        OutboxStrip(
+                          items: chat.outbox,
+                          sendingId: chat.outboxSendingId,
+                          rateLimited: chat.limit != null,
+                          busy:
+                              chat.working ||
+                              chat.waitsForAnswer ||
+                              chat.switchingBackend,
+                          canAct: chat.canChange,
+                          onEdit: chat.editOutbox,
+                          onDelete: chat.removeOutbox,
+                          onSendNow: chat.sendOutboxNow,
+                        ),
+                    ],
+                  ),
+                )
+              : null,
           child: Stack(
             children: [
               Listener(

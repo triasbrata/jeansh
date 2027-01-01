@@ -27,6 +27,7 @@ type tailState struct {
 
 	started, init, status, rate, context json.RawMessage
 	restart                              json.RawMessage // one still waiting
+	outbox                               json.RawMessage // latest outbox snapshot (#1402)
 	settings                             map[string]string
 	backend                              string
 	capabilities                         json.RawMessage
@@ -266,6 +267,8 @@ func (t *tailState) relay(kind, at string, ev json.RawMessage) {
 		t.row(at, false, ev)
 	case "restarted":
 		t.restart = nil
+	case "outbox":
+		t.outbox = ev
 	case "interrupt_failed", "rejected", "rules_kept", "auto_allowed":
 		t.row(at, false, ev)
 	case "claude_reloaded":
@@ -597,7 +600,7 @@ func (t *tailState) banner() map[string]any {
 		out["capabilities"] = t.capabilities
 	}
 	for k, v := range map[string]json.RawMessage{"started": t.started, "init": t.init, "status": t.status,
-		"rate": t.rate, "context": t.context, "restart": t.restart} {
+		"rate": t.rate, "context": t.context, "restart": t.restart, "outbox": t.outbox} {
 		if v != nil {
 			out[k] = v
 		}

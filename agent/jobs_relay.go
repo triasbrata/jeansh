@@ -372,7 +372,7 @@ func (s *server) owesLocked() bool {
 			return true
 		}
 	}
-	return (s.held != nil && s.wakeupMatchesBackendLocked(s.held)) || s.limitOwedLocked()
+	return (s.held != nil && s.wakeupMatchesBackendLocked(s.held)) || s.limitOwedLocked() || s.outboxOwedLocked()
 }
 
 // injectLocked gives claude a message of the relay's own, as a device's is
