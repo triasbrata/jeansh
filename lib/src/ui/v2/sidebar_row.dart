@@ -9,6 +9,7 @@ import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
 import '../termul/tui_progress.dart';
 import '../termul/tui_row_close.dart';
+import '../termul/tui_text.dart';
 
 /// What stands in front of a [SidebarRow]'s icon.
 enum SidebarChevron {
@@ -250,40 +251,8 @@ class SidebarRow extends StatelessWidget {
   static const double treeIndent = 14;
 
   /// The label, its [marks] and what matches [emphasize] in [strong].
-  TextSpan _marked(TextStyle strong) {
-    final marked = List.filled(label.length, false);
-    for (final (from, to) in marks) {
-      final start = from.clamp(0, label.length);
-      marked.fillRange(start, to.clamp(start, label.length), true);
-    }
-    final lower = label.toLowerCase();
-    // A letter whose lower case is longer would put the marks out of place.
-    if (lower.length == label.length) {
-      for (final word in emphasize) {
-        for (
-          var at = lower.indexOf(word);
-          at >= 0;
-          at = lower.indexOf(word, at + word.length)
-        ) {
-          marked.fillRange(at, at + word.length, true);
-        }
-      }
-    }
-    if (!marked.contains(true)) return TextSpan(text: label);
-    final spans = <TextSpan>[];
-    var from = 0;
-    for (var i = 1; i <= label.length; i++) {
-      if (i < label.length && marked[i] == marked[from]) continue;
-      spans.add(
-        TextSpan(
-          text: label.substring(from, i),
-          style: marked[from] ? strong : null,
-        ),
-      );
-      from = i;
-    }
-    return TextSpan(children: spans);
-  }
+  TextSpan _marked(TextStyle strong) =>
+      tuiMarked(label, emphasize, strong, marks: marks);
 
   /// How far in from the row's content a fade ends with the ✕ over it, and
   /// without: 41 and 14 from the row's right edge.

@@ -81,8 +81,21 @@ const _fieldsToDo = {
   'lib/src/ui/sql/sql_export_dialog.dart': 1,
   'lib/src/ui/sql/structure_dialogs.dart': 1,
   'lib/src/ui/v2/files_rows.dart': 1,
-  'lib/src/ui/v2/machine_picker.dart': 1,
 };
+
+/// Files built from the shared components alone (#1343): no box, ink, text
+/// style or hand-made rule of their own, and no size, padding or radius
+/// written as a number.
+const _componentsOnly = ['lib/src/ui/v2/machine_picker.dart'];
+
+final _ownLook = RegExp(
+  r'(?<![\w.])(?:Container|DecoratedBox|Material|InkWell|InkResponse|Divider'
+  r'|VerticalDivider|TextStyle)\('
+  r'|\bfontSize\s*:'
+  r'|\bBorderRadius\s*\.'
+  r'|\bRadius\s*\.'
+  r'|\bEdgeInsets\s*\.\s*\w+\(\s*(?:\w+\s*:\s*)?\d',
+);
 
 /// A Material control a shared component stands for. Its theme helper,
 /// `IconButton.styleFrom`, is no control.
@@ -225,5 +238,31 @@ TuiDialog(); showDialog<int>(); Dialog.fullscreen(); _MyDialog();
           'Use TuiDialog or TuiDialogFrame, and pass no barrierColor: the '
           'theme dims with TermulCards.scrim.',
     );
+  });
+
+  test('counts the looks a components-only file would make of its own', () {
+    expect(
+      _count(_ownLook, '''
+// Container( in a comment
+Container(); DecoratedBox(); Material(); InkWell(); InkResponse(); Divider();
+VerticalDivider(); TextStyle(); copyWith(fontSize: 13); BorderRadius.circular(8);
+Radius.circular(8); EdgeInsets.all(12); EdgeInsets.fromLTRB(8, 12, 8, 8);
+EdgeInsets.symmetric(horizontal: 10);
+TuiDivider(); TuiMenuRow(); EdgeInsets.all(TuiMenuRow.inset); TermulInputs.radius;
+'''),
+      14,
+    );
+  });
+
+  test('the components-only files make no look of their own', () {
+    for (final file in _componentsOnly) {
+      expect(
+        _count(_ownLook, File(file).readAsStringSync()),
+        0,
+        reason:
+            '$file is built from the shared components: a missing look goes '
+            'into lib/src/ui/termul/ (CLAUDE.md, "Components only").',
+      );
+    }
   });
 }
