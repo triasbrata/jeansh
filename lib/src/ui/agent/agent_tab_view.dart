@@ -3277,7 +3277,7 @@ class _AgentTabViewState extends State<AgentTabView>
     final phone = MediaQuery.sizeOf(context).width < composerSheetBelow;
     final backendInfo = chat.backendInfo;
     final supportsCompact =
-        backendInfo.backend == AgentBackend.claude ||
+        AgentBackend.isClaudeFamily(backendInfo.backend) ||
         (chat.slashCommands?.any((c) => c.name == 'compact') ?? false);
     ComposerInfo info() {
       final reported = chat.modelId;

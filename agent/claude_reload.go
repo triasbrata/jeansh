@@ -22,7 +22,7 @@ func claudeReloadSettle() time.Duration {
 // claudeReloadDueLocked says claude can be restarted for the installed version
 // now. Each version is tried once, so one that does not take cannot loop.
 func (s *server) claudeReloadDueLocked() bool {
-	if s.backendIDLocked() != BackendClaude || s.meta == nil {
+	if !isClaudeBackend(s.backendIDLocked()) || s.meta == nil {
 		return false
 	}
 	v := s.meta.ClaudeInstalled
@@ -40,7 +40,7 @@ func (s *server) claudeReloadDueLocked() bool {
 // claude started, and it can be started again now to read the new sign-in: at
 // once when it is idle, else when its turn ends.
 func (s *server) signInDueLocked() bool {
-	if s.backendIDLocked() != BackendClaude {
+	if !isClaudeBackend(s.backendIDLocked()) {
 		return false
 	}
 	return signInStamp() != s.childSignIn && s.restartLosesNothingLocked()

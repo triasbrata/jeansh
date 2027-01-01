@@ -145,7 +145,11 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
     final databases = AdeDatabases(
       host: widget.host,
       open: session.openChannel,
-      cli: AgentCli(LiveAgentRemote(session).exec, device: agentDeviceName()),
+      cli: AgentCli(
+        LiveAgentRemote(session).exec,
+        device: agentDeviceName(),
+        open: session.openChannel,
+      ),
       secrets: widget.secrets,
       label: agentDeviceName(),
       connected: () => session.isConnected,

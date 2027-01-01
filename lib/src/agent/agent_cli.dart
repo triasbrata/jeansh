@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import '../db/ai/db_identity.dart';
 import '../poll_round.dart';
+import '../session/terminal_session.dart' show CommandChannel;
 
 import 'dart:typed_data';
 
@@ -70,12 +71,18 @@ class HostBackend {
     required this.name,
     required this.available,
     this.path = '',
+    this.baseUrl = '',
+    this.defaultModel = '',
+    this.kind = '',
   });
 
   final String id;
   final String name;
   final bool available;
   final String path;
+  final String baseUrl;
+  final String defaultModel;
+  final String kind;
 
   /// Legacy fallback when the host helper does not support `jeansh-agent
   /// backends`: Claude alone, assumed available.
@@ -89,6 +96,9 @@ class HostBackend {
     if (rawId is! String || rawId.isEmpty) return null;
     final name = json['name'];
     final path = json['path'];
+    final baseUrl = json['base_url'];
+    final defaultModel = json['default_model'];
+    final kind = json['kind'];
     return HostBackend(
       id: rawId,
       name: name is String && name.isNotEmpty
@@ -96,7 +106,21 @@ class HostBackend {
           : AgentBackend.label(rawId),
       available: json['available'] == true,
       path: path is String ? path : '',
+      baseUrl: baseUrl is String ? baseUrl : '',
+      defaultModel: defaultModel is String ? defaultModel : '',
+      kind: kind is String ? kind : '',
     );
+  }
+
+  /// Resolves a user-facing label for [backendId], preferring a discovered
+  /// host backend's display name when present.
+  static String labelFor(String backendId, Iterable<HostBackend>? backends) {
+    if (backends != null) {
+      for (final b in backends) {
+        if (b.id == backendId && b.name.isNotEmpty) return b.name;
+      }
+    }
+    return AgentBackend.label(backendId);
   }
 
   @override
@@ -106,10 +130,90 @@ class HostBackend {
           id == other.id &&
           name == other.name &&
           available == other.available &&
-          path == other.path);
+          path == other.path &&
+          baseUrl == other.baseUrl &&
+          defaultModel == other.defaultModel &&
+          kind == other.kind);
 
   @override
-  int get hashCode => Object.hash(id, name, available, path);
+  int get hashCode =>
+      Object.hash(id, name, available, path, baseUrl, defaultModel, kind);
+}
+
+/// One custom Anthropic-compatible API provider stored on a host via
+/// `jeansh-agent providers`. Never carries the raw API key.
+class ApiProvider {
+  const ApiProvider({
+    required this.id,
+    required this.name,
+    required this.baseUrl,
+    this.defaultModel = '',
+    this.kind = 'anthropic',
+    this.hasKey = false,
+  });
+
+  final String id;
+  final String name;
+  final String baseUrl;
+  final String defaultModel;
+  final String kind;
+  final bool hasKey;
+
+  String get backendId => '${AgentBackend.claudeApiPrefix}$id';
+
+  static ApiProvider? fromJson(Object? json) {
+    if (json is! Map) return null;
+    final id = json['id'];
+    final name = json['name'];
+    final baseUrl = json['base_url'];
+    if (id is! String || id.isEmpty) return null;
+    if (name is! String || name.isEmpty) return null;
+    if (baseUrl is! String || baseUrl.isEmpty) return null;
+    return ApiProvider(
+      id: id,
+      name: name,
+      baseUrl: baseUrl,
+      defaultModel: json['default_model'] is String
+          ? json['default_model'] as String
+          : '',
+      kind: json['kind'] is String && (json['kind'] as String).isNotEmpty
+          ? json['kind'] as String
+          : 'anthropic',
+      hasKey: json['has_key'] == true,
+    );
+  }
+}
+
+/// Payload sent over stdin to `jeansh-agent providers set`. Never placed on a
+/// command line or logged.
+class ApiProviderInput {
+  const ApiProviderInput({
+    required this.id,
+    required this.name,
+    required this.baseUrl,
+    this.apiKey = '',
+    this.clearKey = false,
+    this.defaultModel = '',
+    this.kind = 'anthropic',
+  });
+
+  final String id;
+  final String name;
+  final String baseUrl;
+  final String apiKey;
+  final bool clearKey;
+  final String defaultModel;
+  final String kind;
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'base_url': baseUrl,
+    if (apiKey.isNotEmpty) 'api_key': apiKey,
+    if (clearKey) 'clear_key': true,
+    if (defaultModel.isNotEmpty) 'default_model': defaultModel,
+    'kind': kind,
+  };
 }
 
 /// One agent as `jeansh-agent list` tells it.
@@ -295,6 +399,16 @@ class AgentCommands {
   /// The agent backends installed (or missing) on the host.
   static String backends() => '$program backends';
 
+  /// Custom Anthropic-compatible API providers stored on the host.
+  static String providersList() => '$program providers list';
+
+  /// Writes a custom API provider; JSON payload (including api_key) goes
+  /// strictly on stdin, NEVER in argv.
+  static String providersSet() => '$program providers set';
+
+  static String providersRemove(String id) =>
+      '$program providers remove --id ${agentQuote(id)}';
+
   /// A verb of the history index; [args] are its flags, already quoted.
   static String history(String verb, String session, [String args = '']) =>
       '$program history $verb --session ${agentQuote(session)}$args';
@@ -470,11 +584,16 @@ enum WorkspaceChange {
   final String word;
 }
 
+/// Opens a raw bidirectional channel for [command] (for stdin payloads that
+/// must never appear on a command line, such as API keys).
+typedef AgentOpenChannel = Future<CommandChannel> Function(String command);
+
 /// The workspaces and agents of one host, over exec channels of one
 /// connection.
 class AgentCli {
-  AgentCli(this._run, {this.device = '', this.host});
+  AgentCli(this._run, {this.device = '', this.host, this.open});
   final AgentRun _run;
+  final AgentOpenChannel? open;
 
   /// The id of the host asked, so that polls of one round ask it for the
   /// agents once; null shares with none.
@@ -697,6 +816,80 @@ class AgentCli {
     } catch (_) {
       return HostBackend.legacyDefault;
     }
+  }
+
+  /// Lists custom API providers stored on this host (`jeansh-agent providers
+  /// list`). Returns null when the host's helper is too old to support
+  /// `providers`.
+  Future<List<ApiProvider>?> providersList() async {
+    final out = await _run(AgentCommands.providersList());
+    final trimmed = out.trim();
+    if (trimmed.isEmpty || trimmed.startsWith('usage:')) return null;
+    try {
+      final v = _json(out);
+      return [
+        if (v['providers'] case final List l)
+          for (final item in l) ?ApiProvider.fromJson(item),
+      ];
+    } on AgentCliException catch (e) {
+      if (e.message.contains('usage:')) return null;
+      rethrow;
+    }
+  }
+
+  /// Adds or updates a custom API provider on this host. Sends the JSON
+  /// payload strictly via channel stdin so the API key never appears in argv.
+  Future<ApiProvider> setProvider(ApiProviderInput input) async {
+    final opener = open;
+    if (opener == null) {
+      throw const AgentCliException(
+        'This connection cannot send secrets over stdin.',
+      );
+    }
+    final channel = await opener(AgentCommands.providersSet());
+    final completer = Completer<String>();
+    final buffer = StringBuffer();
+    final sub = channel.output.listen(
+      (bytes) {
+        buffer.write(utf8.decode(bytes, allowMalformed: true));
+        final text = buffer.toString();
+        if (text.contains('\n') && !completer.isCompleted) {
+          completer.complete(text);
+        }
+      },
+      onDone: () {
+        if (!completer.isCompleted) completer.complete(buffer.toString());
+      },
+      onError: (Object err, StackTrace st) {
+        if (!completer.isCompleted) completer.completeError(err, st);
+      },
+    );
+    try {
+      channel.write(
+        Uint8List.fromList(utf8.encode('${jsonEncode(input.toJson())}\n')),
+      );
+      final out = await completer.future.timeout(
+        const Duration(seconds: 15),
+        onTimeout: () => throw const AgentCliException(
+          'Timed out waiting for the host to save the provider.',
+        ),
+      );
+      final v = _json(out);
+      final provider = ApiProvider.fromJson(v['provider']);
+      if (provider == null) {
+        throw const AgentCliException('The host saved something unexpected.');
+      }
+      return provider;
+    } finally {
+      unawaited(sub.cancel());
+      channel.close();
+    }
+  }
+
+  /// Removes a custom API provider (and its host-side secret key) by [id].
+  Future<bool> removeProvider(String id) async {
+    final v = _json(await _run(AgentCommands.providersRemove(id)));
+    return v['removed'] == true;
   }
 
   /// Resumes a finished session as an agent tab. Throws an

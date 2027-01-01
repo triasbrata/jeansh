@@ -508,7 +508,7 @@ func (s *server) noteStarted(pid int) {
 	v := claudeVersion(s.claude)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.backendIDLocked() != BackendClaude || s.meta == nil || v == "" || !s.childAlive || s.meta.ClaudePid != pid {
+	if !isClaudeBackend(s.backendIDLocked()) || s.meta == nil || v == "" || !s.childAlive || s.meta.ClaudePid != pid {
 		return
 	}
 	prev := s.lastClaude
@@ -534,7 +534,7 @@ func (s *server) checkVersion() {
 	v := claudeVersion(s.claude)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.backendIDLocked() != BackendClaude || s.meta == nil || v == "" || s.state != "running" || s.meta.ClaudeVersion == "" {
+	if !isClaudeBackend(s.backendIDLocked()) || s.meta == nil || v == "" || s.state != "running" || s.meta.ClaudeVersion == "" {
 		return
 	}
 	installed := v

@@ -1951,7 +1951,7 @@ class _AgentLauncherState extends State<AgentLauncher>
     composer: true,
     icon: agentBackendIcon(_backendId),
     picked: _backendId,
-    label: AgentBackend.label(_backendId),
+    label: HostBackend.labelFor(_backendId, _hostBackends),
     overridden: _backend != null && _backend != _defaultBackend,
     menu: _pickBackend,
   );
@@ -1983,7 +1983,11 @@ class _AgentLauncherState extends State<AgentLauncher>
             leading: Icon(agentBackendIcon(b.id)),
             checked: b.id == _backendId,
             enabled: b.available,
-            line: b.available ? null : 'Not installed on this host',
+            line: !b.available
+                ? 'Not installed on this host'
+                : b.baseUrl.isNotEmpty
+                ? b.baseUrl
+                : null,
           ),
       ],
     );

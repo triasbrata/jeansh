@@ -18,7 +18,7 @@ const Protocol = 1
 // first: `history` (its verbs), `tail` (attach --tail) and `bring` (`import
 // adopt` safe to take a running session over with, and what `import list`
 // says for it) and `limit` (going on by itself after a usage limit).
-var features = []string{"history", "tail", "bring", "limit", "backends", "switch_backend"}
+var features = []string{"history", "tail", "bring", "limit", "backends", "switch_backend", "providers"}
 
 // Version is stamped by tools/build_agent.sh with the release's X.Y.Z
 // (-ldflags -X main.Version=…), so an app of that release finds the same
@@ -50,6 +50,8 @@ func run(args []string) int {
 		return printJSON(versionAnswer())
 	case "backends":
 		return cmdBackends(rest)
+	case "providers":
+		return cmdProviders(rest)
 	case "start":
 		return cmdStart(rest)
 	case "_serve":
@@ -134,7 +136,8 @@ func usage() int {
 	fmt.Fprintln(os.Stderr, `usage: jeansh-agent <command>
   version
   backends
-  start  --ws W --tab T --cwd DIR [--name N] [--model M] [--permission-mode M] [--backend B] [--resume ID] [--idle DUR] [-- claude args]
+  providers list | set | remove --id ID
+  start  --ws W --tab T --cwd DIR [--name N] [--model M] [--permission-mode M] [--backend B | --provider P] [--resume ID] [--idle DUR] [-- claude args]
   attach --ws W --tab T [--from SEQ] [--label L] [--tail BYTES]
   list   [--ws W]
   stop   --ws W --tab T

@@ -371,7 +371,7 @@ func cmdServe(args []string) int {
 		kept.Pid = os.Getpid()
 		s.meta = kept
 	}
-	if backendID == BackendClaude || (*resume && s.meta.sessionForBackend(backendID) == "") {
+	if isClaudeBackend(backendID) || (*resume && s.meta.sessionForBackend(backendID) == "") {
 		s.meta.setBackendSession(backendID, s.meta.SessionID)
 	}
 	if !s.asOld {
@@ -460,7 +460,7 @@ func cmdServe(args []string) int {
 		if reloaded {
 			resumeChild = mode == "awake"
 		}
-		if backendID != BackendClaude && s.meta.sessionForBackend(backendID) == "" {
+		if !isClaudeBackend(backendID) && s.meta.sessionForBackend(backendID) == "" {
 			resumeChild = false
 		}
 		if err := s.startChild(resumeChild); err != nil {
@@ -2374,12 +2374,12 @@ func (s *server) wake() {
 	if fresh {
 		active := s.backendIDLocked()
 		s.meta.resetBackendWatermarks(active)
-		if active == BackendClaude && s.meta.SessionID == "" {
-			s.meta.setBackendSession(BackendClaude, uuidV4())
+		if isClaudeBackend(active) && s.meta.SessionID == "" {
+			s.meta.setBackendSession(active, uuidV4())
 		}
 		writeMeta(s.dir, s.meta)
-	} else if s.backendIDLocked() == BackendClaude && s.meta.SessionID == "" {
-		s.meta.setBackendSession(BackendClaude, uuidV4())
+	} else if active := s.backendIDLocked(); isClaudeBackend(active) && s.meta.SessionID == "" {
+		s.meta.setBackendSession(active, uuidV4())
 		writeMeta(s.dir, s.meta)
 	}
 	s.mu.Unlock()
