@@ -1458,22 +1458,32 @@ class _KeyboardSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final wide = SettingsScope.of(context)?.wide ?? true;
+    final keyBarButton = TuiButton(
+      label: 'Edit keys',
+      logName: 'Key bar',
+      prefix: '→',
+      variant: TuiButtonVariant.secondary,
+      onPressed: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => const KeyBarSettingsPage(),
+        ),
+      ),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SettingAnchor(
           id: 'keyboard.keybar',
-          child: _Action(
-            label: 'Key bar',
-            prefix: '→',
-            note:
-                'The keys above the keyboard in a terminal: which '
-                'ones, and in what order.',
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => const KeyBarSettingsPage(),
-              ),
-            ),
+          child: SettingRow(
+            title: 'Key bar',
+            subtitle:
+                'The keys above the keyboard in a terminal: which ones, and '
+                'in what order.',
+            control: wide ? keyBarButton : null,
+            below: wide
+                ? null
+                : Align(alignment: Alignment.centerLeft, child: keyBarButton),
           ),
         ),
         if (settingAvailable('keyboard.link_modifier'))
@@ -1481,29 +1491,25 @@ class _KeyboardSection extends StatelessWidget {
             id: 'keyboard.link_modifier',
             child: _LinkModifierTile(),
           ),
-        const SizedBox(height: 20),
         SettingAnchor(
           id: 'keyboard.ask_closing',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ValueListenableBuilder(
-                valueListenable: askBeforeClosing,
-                builder: (context, on, _) => TuiSwitch(
-                  label: 'Ask before closing',
-                  logName: 'Ask before closing',
-                  value: on,
-                  onChanged: askBeforeClosing.choose,
-                ),
+          child: ValueListenableBuilder(
+            valueListenable: askBeforeClosing,
+            builder: (context, on, _) => SettingRow(
+              title: 'Ask before closing',
+              subtitle:
+                  'Asks first when a pane, a tab or a window is closed '
+                  'from the keyboard (⌘W, or Ctrl+Shift+W), so a key '
+                  'pressed by mistake closes nothing. A window closed by '
+                  'its own button asks too. A pane running a program '
+                  'always asks.',
+              control: TuiSwitch(
+                semanticLabel: 'Ask before closing',
+                logName: 'Ask before closing',
+                value: on,
+                onChanged: askBeforeClosing.choose,
               ),
-              const _Note(
-                'Asks first when a pane, a tab or a window is closed '
-                'from the keyboard (⌘W, or Ctrl+Shift+W), so a key '
-                'pressed by mistake closes nothing. A window closed by '
-                'its own button asks too. A pane running a program '
-                'always asks.',
-              ),
-            ],
+            ),
           ),
         ),
       ],
@@ -1539,42 +1545,6 @@ class _Note extends StatelessWidget {
         color: TermulThemeData.of(context).palette.muted,
         height: 1.4,
       ),
-    ),
-  );
-}
-
-/// A setting that is something to do rather than a choice, as termul's
-/// `report a bug`: a button with its small print under it.
-class _Action extends StatelessWidget {
-  const _Action({
-    required this.label,
-    required this.note,
-    required this.onTap,
-    this.prefix,
-  });
-
-  final String label;
-  final String note;
-  final VoidCallback? onTap;
-  final String? prefix;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 16),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TuiButton(
-            label: label,
-            prefix: prefix,
-            variant: TuiButtonVariant.secondary,
-            onPressed: onTap,
-          ),
-        ),
-        _Note(note),
-      ],
     ),
   );
 }
@@ -2965,27 +2935,29 @@ class _LinkModifierTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final wide = SettingsScope.of(context)?.wide ?? true;
     return ValueListenableBuilder(
       valueListenable: linkModifier,
       builder: (context, _, _) {
         final chosen = linkModifier.chosen;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const _Label('Open links with'),
-            TuiSelect<LinkModifier>(
-              options: [
-                for (final key in LinkModifierSetting.offered) (key, key.label),
-              ],
-              value: chosen,
-              onChanged: linkModifier.choose,
-            ),
-            _Note(
+        final choice = SegmentedChoice<LinkModifier>(
+          options: [
+            for (final key in LinkModifierSetting.offered)
+              (value: key, label: key.label, icon: null, color: null),
+          ],
+          value: chosen,
+          onChanged: linkModifier.choose,
+        );
+        return SettingRow(
+          title: 'Open links with',
+          subtitle:
               'Hold ${chosen.label} and click a URL, a path or a link a '
               'program printed in the terminal to open it. A click without '
               'it focuses and selects as it always has.',
-            ),
-          ],
+          control: wide ? choice : null,
+          below: wide
+              ? null
+              : Align(alignment: Alignment.centerLeft, child: choice),
         );
       },
     );
@@ -3305,33 +3277,43 @@ class _GitSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final wide = SettingsScope.of(context)?.wide ?? true;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SettingAnchor(
           id: 'git.panel',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const _Label('Open the git panel as'),
-              ValueListenableBuilder(
-                valueListenable: gitInDrawer,
-                builder: (context, drawer, _) => TuiSelect<bool>(
-                  options: const [(false, 'Tab'), (true, 'Drawer')],
-                  value: drawer,
-                  onChanged: gitInDrawer.choose,
+          child: ValueListenableBuilder(
+            valueListenable: gitInDrawer,
+            builder: (context, drawer, _) {
+              final choice = SegmentedChoice<bool>(
+                options: const [
+                  (value: false, label: 'Tab', icon: null, color: null),
+                  (value: true, label: 'Drawer', icon: null, color: null),
+                ],
+                value: drawer,
+                onChanged: gitInDrawer.choose,
+              );
+              return SettingRow(
+                title: 'Open the git panel as',
+                subtitle:
+                    'A tab sits beside the shell and stays until you close '
+                    'it; a drawer slides over the terminal and goes when you '
+                    'tap away. A git tab already open stays a tab.',
+                control: wide ? choice : null,
+                below: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (!wide)
+                      Align(alignment: Alignment.centerLeft, child: choice),
+                    const _Note(
+                      'Not used where the sidebar shows the host\'s project: '
+                      'its Git mode opens instead.',
+                    ),
+                  ],
                 ),
-              ),
-              const _Note(
-                'A tab sits beside the shell and stays until you close it; a '
-                'drawer slides over the terminal and goes when you tap away. '
-                'A git tab already open stays a tab.',
-              ),
-              const _Note(
-                'Not used where the sidebar shows the host\'s project: its '
-                'Git mode opens instead.',
-              ),
-            ],
+              );
+            },
           ),
         ),
       ],
@@ -3513,33 +3495,41 @@ class _ChatSection extends StatelessWidget {
   const _ChatSection();
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      SettingAnchor(
-        id: 'chat.send',
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const _Label('Send a message with'),
-            ValueListenableBuilder(
-              valueListenable: chatEnterSends,
-              builder: (context, enter, _) => TuiSelect<bool>(
-                options: [(false, chatSendChord), (true, 'Enter')],
+  Widget build(BuildContext context) {
+    final wide = SettingsScope.of(context)?.wide ?? true;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SettingAnchor(
+          id: 'chat.send',
+          child: ValueListenableBuilder(
+            valueListenable: chatEnterSends,
+            builder: (context, enter, _) {
+              final choice = SegmentedChoice<bool>(
+                options: [
+                  (value: false, label: chatSendChord, icon: null, color: null),
+                  (value: true, label: 'Enter', icon: null, color: null),
+                ],
                 value: enter,
                 onChanged: chatEnterSends.choose,
-              ),
-            ),
-            _Note(
-              'With $chatSendChord, Enter makes a new line. With Enter, '
-              'Shift+Enter makes a new line, and $chatSendChord sends too. '
-              'The send button works either way.',
-            ),
-          ],
+              );
+              return SettingRow(
+                title: 'Send a message with',
+                subtitle:
+                    'With $chatSendChord, Enter makes a new line. With Enter, '
+                    'Shift+Enter makes a new line, and $chatSendChord sends '
+                    'too. The send button works either way.',
+                control: wide ? choice : null,
+                below: wide
+                    ? null
+                    : Align(alignment: Alignment.centerLeft, child: choice),
+              );
+            },
+          ),
         ),
-      ),
-    ],
-  );
+      ],
+    );
+  }
 }
 
 /// Settings › Dictation: where speech is turned into text.
@@ -3878,6 +3868,9 @@ class _LocalShellSectionState extends State<_LocalShellSection> {
   @override
   Widget build(BuildContext context) {
     final windows = defaultTargetPlatform == TargetPlatform.windows;
+    final tmuxLabel = windows
+        ? 'Use tmux in WSL shells'
+        : 'Use tmux in the Local shell';
     return ValueListenableBuilder(
       valueListenable: localTmux,
       builder: (context, setting, _) => Column(
@@ -3885,46 +3878,43 @@ class _LocalShellSectionState extends State<_LocalShellSection> {
         children: [
           SettingAnchor(
             id: 'local.tmux',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                TuiSwitch(
-                  label: windows
-                      ? 'Use tmux in WSL shells'
-                      : 'Use tmux in the Local shell',
-                  value: setting.on,
-                  onChanged: (on) => localTmux.choose(on: on),
-                ),
-                const _Note(
+            child: SettingRow(
+              title: tmuxLabel,
+              subtitle:
                   'Where tmux is found: panes split, and sessions outlive '
                   'the app. Where it is not, a plain login shell. Applies to '
                   'the next shell opened.',
-                ),
-              ],
-            ),
-          ),
-          if (settingAvailable('local.tmux_path')) ...[
-            const SizedBox(height: 20),
-            SettingAnchor(
-              id: 'local.tmux_path',
-              child: TuiField(
-                label: 'tmux binary',
-                controller: _path,
-                focusNode: _focus,
-                enabled: setting.on,
-                autocorrect: false,
-                hint: 'Found by itself',
-                helper:
-                    'Empty looks on PATH, in Homebrew and the other usual '
-                    'places. A path is used instead.',
-                errorText: _problem,
-                onChanged: (_) {
-                  if (_problem != null) setState(() => _problem = null);
-                },
-                onSubmitted: (_) => _apply(),
+              control: TuiSwitch(
+                semanticLabel: tmuxLabel,
+                logName: tmuxLabel,
+                value: setting.on,
+                onChanged: (on) => localTmux.choose(on: on),
               ),
             ),
-          ],
+          ),
+          if (settingAvailable('local.tmux_path'))
+            SettingAnchor(
+              id: 'local.tmux_path',
+              child: SettingRow(
+                title: 'tmux binary',
+                subtitle:
+                    'Empty looks on PATH, in Homebrew and the other usual '
+                    'places. A path is used instead.',
+                below: TuiField(
+                  label: 'Path',
+                  controller: _path,
+                  focusNode: _focus,
+                  enabled: setting.on,
+                  autocorrect: false,
+                  hint: 'Found by itself',
+                  errorText: _problem,
+                  onChanged: (_) {
+                    if (_problem != null) setState(() => _problem = null);
+                  },
+                  onSubmitted: (_) => _apply(),
+                ),
+              ),
+            ),
         ],
       ),
     );

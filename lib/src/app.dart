@@ -1565,6 +1565,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     void Function(String workspaceId, AgentTab tab)? onShowAgent,
     void Function(String workspaceId, String tabId)? onAgentRemoved,
     AgentSubTabs? subTabs,
+    Set<String>? openTabs,
   }) => AgentWindowPage(
     host: host,
     sessions: from.sessions,
@@ -1585,6 +1586,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     onShowAgent: onShowAgent,
     onAgentRemoved: onAgentRemoved,
     subTabs: subTabs,
+    openTabs: openTabs,
     // In the card a sub-agent shows in its agent's tab, and a file is a tab
     // of the window's own.
     onOpenSubTab: subTabs == null
@@ -1613,7 +1615,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
     sessions: window.sessions,
     host: host,
     focus: _cardFocusOf(window, host.id),
-    builder: (context, active, subs, onShow, onRemoved) => _agentPage(
+    builder: (context, active, subs, openTabs, onShow, onRemoved) => _agentPage(
       window,
       host,
       // Closing the page closes the host's tabs; the agents stay on the host.
@@ -1627,6 +1629,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
       onShowAgent: onShow,
       onAgentRemoved: onRemoved,
       subTabs: subs,
+      openTabs: openTabs,
     ),
   );
 
