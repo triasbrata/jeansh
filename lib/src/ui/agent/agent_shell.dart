@@ -2539,9 +2539,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       cancelLabel: 'Keep it',
     );
     if (!ok || !mounted) return;
-    _drafts.dropWorkspace(widget.session.host.id, w.id);
-    _dropChats(w.id);
-    await _guard(() => _ws.delete(w.id));
+    final deleted = await _guard(() => _ws.delete(w.id));
+    if (deleted == true) {
+      _drafts.dropWorkspace(widget.session.host.id, w.id);
+      _dropChats(w.id);
+    }
   }
 
   Future<void> _removeProject(Workspace w, AgentProject p) async {
@@ -2557,11 +2559,13 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       cancelLabel: 'Keep it',
     );
     if (!ok || !mounted) return;
-    for (final t in p.tabs) {
-      _drafts.dropAgent(widget.session.host.id, w.id, t.id);
-      _dropChat(w.id, t.id);
+    final removed = await _guard(() => _ws.removeProject(w.id, p.id));
+    if (removed == true) {
+      for (final t in p.tabs) {
+        _drafts.dropAgent(widget.session.host.id, w.id, t.id);
+        _dropChat(w.id, t.id);
+      }
     }
-    await _guard(() => _ws.removeProject(w.id, p.id));
   }
 
   /// The idle time this device last handed to the host.
@@ -3565,6 +3569,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           'Close agent',
           () => unawaited(_removeTab(ws, sel.tab)),
           destructive: true,
+          enabled: !isClosingAgent(widget.session.host.id, ws.id, sel.tab.id),
         ),
       ],
     ], title: open ? sel.tab.name : widget.session.host.displayName);

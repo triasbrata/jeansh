@@ -189,8 +189,15 @@ func importList(args []string) int {
 		}
 	}()
 	wg.Wait()
-	if claudeErr != nil && agyErr != nil {
+	closed := readClosed()
+	hasClosed := slices.ContainsFunc(closed, func(c closedSession) bool {
+		return (*cwd == "" || sameDirPath(expandHome(c.Cwd), expandedCwd)) && c.hasTranscript()
+	})
+	if claudeErr != nil && agyErr != nil && !hasClosed {
 		return fail(1, "import list: %v", claudeErr)
+	}
+	if claudeErr != nil {
+		fmt.Fprintln(os.Stderr, "jeansh-agent: import list:", claudeErr)
 	}
 	type session struct {
 		ID        string `json:"id"`
@@ -248,7 +255,7 @@ func importList(args []string) int {
 		})
 	}
 	// Closed agents' conversations, which claude/agy no longer lists.
-	for _, c := range readClosed() {
+	for _, c := range closed {
 		if slices.ContainsFunc(rows, func(r claudeAgent) bool { return r.SessionID == c.Session }) ||
 			slices.ContainsFunc(agyRows, func(r agySession) bool { return r.SessionID == c.Session }) ||
 			(*cwd != "" && !sameDirPath(expandHome(c.Cwd), expandedCwd)) || !c.hasTranscript() {
@@ -668,19 +675,23 @@ func importAdopt(args []string) int {
 		return startAgent(sargs, held)
 	}
 
+	var a *claudeSession
+	if claudeErr == nil && rows == nil {
+		rows, claudeErr = listClaudeAgents("")
+	}
 	if claudeErr != nil {
-		return fail(1, "import adopt: %v", claudeErr)
-	}
-	if rows == nil {
-		rows, err = listClaudeAgents("")
-		if err != nil {
-			return fail(1, "import adopt: %v", err)
+		if c := findClosed(*session); c != nil && normalizeBackend(c.Backend) == BackendClaude {
+			fmt.Fprintln(os.Stderr, "jeansh-agent: import adopt:", claudeErr)
+			a = &claudeSession{claudeAgent: claudeAgent{SessionID: *session, Cwd: c.Cwd, Name: c.Name}}
+		} else {
+			return fail(1, "import adopt: %v", claudeErr)
 		}
+	} else {
+		rows = slices.DeleteFunc(rows, func(r claudeAgent) bool {
+			return slices.ContainsFunc(own, func(pid int) bool { return startedBy(r.Pid, pid) })
+		})
+		a = findSession(rows, *session)
 	}
-	rows = slices.DeleteFunc(rows, func(r claudeAgent) bool {
-		return slices.ContainsFunc(own, func(pid int) bool { return startedBy(r.Pid, pid) })
-	})
-	a := findSession(rows, *session)
 	if a == nil {
 		cwd, title := "", ""
 		if c := findClosed(*session); c != nil {
