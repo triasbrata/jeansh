@@ -2258,3 +2258,333 @@ func TestAgyWakeOnSlashCommandsWhileSleepingThenAutoSleeps(t *testing.T) {
 		return e.typ() == "relay:sleeping" && e.Seq > cmdEv.Seq
 	})
 }
+
+func TestAgyRealRunCommandRepeatAndProjectAllow(t *testing.T) {
+	r, _ := newAgyRig(t)
+	proj := filepath.Join(r.home, "proj")
+	if err := os.MkdirAll(proj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	r.start("w", "t1", "--backend", "agy", "--cwd", proj, "--idle", "0")
+	a1 := r.attachArgs([]string{"attach", "--ws", "w", "--tab", "t1", "--label", "dev1"})
+	a1.mustWait("t1 live", func(e env) bool { return e.Ev["relay"] == "live" })
+
+	// 1. Compound/chained real agy run_command payload (`name:"run_command"`,
+	// `CommandLine`, `WaitMsBeforeAsync`, `toolSummary`, options: allow/deny).
+	chainCmd := "rm -f /tmp/nope_1532 && echo done"
+	a1.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "ASK_REAL_RUNCMD " + chainCmd},
+	})
+	perm1 := a1.mustWait("real run_command perm", func(e env) bool {
+		if e.Ev["type"] != "control_request" {
+			return false
+		}
+		req, _ := e.Ev["request"].(map[string]any)
+		return req["subtype"] == "can_use_tool"
+	})
+	req1 := perm1.Ev["request"].(map[string]any)
+	if req1["tool_name"] != "Bash" {
+		t.Fatalf("tool_name = %v; want Bash", req1["tool_name"])
+	}
+	in1 := req1["input"].(map[string]any)
+	if in1["command"] != chainCmd {
+		t.Fatalf("input.command = %v; want %q", in1["command"], chainCmd)
+	}
+	sugg1 := req1["permission_suggestions"].([]any)[0].(map[string]any)["rules"].([]any)[0].(map[string]any)
+	if sugg1["toolName"] != "Bash" || sugg1["ruleContent"] != chainCmd {
+		t.Fatalf("suggested rule = %#v; want exact %q", sugg1, chainCmd)
+	}
+
+	// Approve "For this agent" (session).
+	a1.send(map[string]any{
+		"type": "control_response",
+		"response": map[string]any{
+			"subtype":    "success",
+			"request_id": perm1.Ev["request_id"],
+			"response": map[string]any{
+				"behavior":     "allow",
+				"updatedInput": in1,
+				"updatedPermissions": []any{
+					map[string]any{
+						"type":        "addRules",
+						"behavior":    "allow",
+						"destination": "session",
+						"rules":       []any{map[string]any{"toolName": "Bash", "ruleContent": chainCmd}},
+					},
+				},
+			},
+		},
+	})
+	res1 := a1.mustWait("first chained command done", func(e env) bool {
+		return e.Seq > perm1.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+	})
+
+	// Repeat identical chained command -> auto-allowed without prompting!
+	a1.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "ASK_REAL_RUNCMD " + chainCmd},
+	})
+	autoChain := a1.mustWait("chained command auto_allowed", func(e env) bool {
+		return e.Seq > res1.Seq && e.Ev["relay"] == "auto_allowed" && e.Ev["destination"] == "session"
+	})
+	res2 := a1.mustWait("second chained command done", func(e env) bool {
+		return e.Seq > autoChain.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+	})
+	for _, e := range a1.snapshot() {
+		if e.Seq > res1.Seq && e.Seq < res2.Seq && e.Ev["type"] == "control_request" {
+			t.Fatalf("unexpected prompt for repeated chained agy command: %#v", e.Ev)
+		}
+	}
+
+	// Different chained command STILL prompts!
+	a1.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "ASK_REAL_RUNCMD rm -f /tmp/other_1532 && echo done"},
+	})
+	permDiff := a1.mustWait("different chained command prompts", func(e env) bool {
+		if e.Seq <= res2.Seq || e.Ev["type"] != "control_request" {
+			return false
+		}
+		req, _ := e.Ev["request"].(map[string]any)
+		return req["subtype"] == "can_use_tool"
+	})
+	a1.send(denyMsg(permDiff.Ev["request_id"].(string)))
+	res3 := a1.mustWait("denied different chained command done", func(e env) bool {
+		return e.Seq > permDiff.Seq && e.Ev["type"] == "result"
+	})
+
+	// 2. MCP tool with kind:"other", rawInput:{}, args:{repo:"wren"} -> suggests tool name & auto-allows.
+	a1.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "ASK_MCP mcp__github__list_issues"},
+	})
+	permMCP := a1.mustWait("mcp perm", func(e env) bool {
+		if e.Seq <= res3.Seq || e.Ev["type"] != "control_request" {
+			return false
+		}
+		req, _ := e.Ev["request"].(map[string]any)
+		return req["subtype"] == "can_use_tool"
+	})
+	reqMCP := permMCP.Ev["request"].(map[string]any)
+	if reqMCP["tool_name"] != "mcp__github__list_issues" {
+		t.Fatalf("mcp tool_name = %v; want mcp__github__list_issues", reqMCP["tool_name"])
+	}
+	a1.send(map[string]any{
+		"type": "control_response",
+		"response": map[string]any{
+			"subtype":    "success",
+			"request_id": permMCP.Ev["request_id"],
+			"response": map[string]any{
+				"behavior":     "allow",
+				"updatedInput": reqMCP["input"],
+				"updatedPermissions": []any{
+					map[string]any{
+						"type":        "addRules",
+						"behavior":    "allow",
+						"destination": "session",
+						"rules":       []any{map[string]any{"toolName": "mcp__github__list_issues"}},
+					},
+				},
+			},
+		},
+	})
+	res4 := a1.mustWait("mcp turn 1 done", func(e env) bool {
+		return e.Seq > permMCP.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+	})
+	a1.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "ASK_MCP mcp__github__list_issues"},
+	})
+	a1.mustWait("mcp auto_allowed", func(e env) bool {
+		return e.Seq > res4.Seq && e.Ev["relay"] == "auto_allowed" && e.Ev["rule"] == "mcp__github__list_issues"
+	})
+	res5 := a1.mustWait("mcp turn 2 done", func(e env) bool {
+		return e.Seq > res4.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+	})
+
+	// 3. Long safe git command (> 300 chars) approved "Always for this project" -> auto-allows in tab 2!
+	longGit := "git commit -m " + strings.Repeat("x", 320)
+	a1.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "ASK_REAL_RUNCMD " + longGit},
+	})
+	permLong := a1.mustWait("long git perm", func(e env) bool {
+		if e.Seq <= res5.Seq || e.Ev["type"] != "control_request" {
+			return false
+		}
+		req, _ := e.Ev["request"].(map[string]any)
+		return req["subtype"] == "can_use_tool"
+	})
+	reqLong := permLong.Ev["request"].(map[string]any)
+	suggLong, _ := reqLong["permission_suggestions"].([]any)
+	if len(suggLong) == 0 {
+		t.Fatalf("expected permission_suggestions on long git command, got %#v", reqLong)
+	}
+	a1.send(map[string]any{
+		"type": "control_response",
+		"response": map[string]any{
+			"subtype":    "success",
+			"request_id": permLong.Ev["request_id"],
+			"response": map[string]any{
+				"behavior":     "allow",
+				"updatedInput": reqLong["input"],
+				"updatedPermissions": []any{
+					map[string]any{
+						"type":        "addRules",
+						"behavior":    "allow",
+						"destination": "localSettings",
+						"rules":       []any{map[string]any{"toolName": "Bash", "ruleContent": "git:*"}},
+					},
+				},
+			},
+		},
+	})
+	a1.mustWait("long git turn done", func(e env) bool {
+		return e.Seq > permLong.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+	})
+
+	// Tab 2 in same project auto-approves git diff without prompting.
+	r.start("w", "t2", "--backend", "agy", "--cwd", proj, "--idle", "0")
+	a2 := r.attachArgs([]string{"attach", "--ws", "w", "--tab", "t2", "--label", "dev2"})
+	a2.mustWait("t2 live", func(e env) bool { return e.Ev["relay"] == "live" })
+	a2.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "ASK_REAL_RUNCMD git diff --stat"},
+	})
+	autoProj := a2.mustWait("t2 git diff auto_allowed", func(e env) bool {
+		return e.Ev["relay"] == "auto_allowed" && e.Ev["destination"] == "localSettings" && e.Ev["rule"] == "Bash(git:*)"
+	})
+	resT2 := a2.mustWait("t2 done", func(e env) bool {
+		return e.Seq > autoProj.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+	})
+	for _, e := range a2.snapshot() {
+		if e.Seq < resT2.Seq && e.Ev["type"] == "control_request" {
+			t.Fatalf("t2 should not prompt for project-allowed git command: %#v", e.Ev)
+		}
+	}
+
+	// 4. Real agy edit_file with capitalized Path and empty locations.
+	targetFile := filepath.Join(proj, "main.go")
+	a2.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "ASK_EDIT_PATH " + targetFile},
+	})
+	permEdit := a2.mustWait("edit_file perm", func(e env) bool {
+		if e.Seq <= resT2.Seq || e.Ev["type"] != "control_request" {
+			return false
+		}
+		req, _ := e.Ev["request"].(map[string]any)
+		return req["subtype"] == "can_use_tool"
+	})
+	reqEdit := permEdit.Ev["request"].(map[string]any)
+	suggEdit, _ := reqEdit["permission_suggestions"].([]any)
+	if len(suggEdit) == 0 {
+		t.Fatalf("expected permission_suggestions for edit_file with Path, got %#v", reqEdit)
+	}
+	editRules := suggEdit[0].(map[string]any)["rules"].([]any)
+	a2.send(map[string]any{
+		"type": "control_response",
+		"response": map[string]any{
+			"subtype":    "success",
+			"request_id": permEdit.Ev["request_id"],
+			"response": map[string]any{
+				"behavior":     "allow",
+				"updatedInput": reqEdit["input"],
+				"updatedPermissions": []any{
+					map[string]any{
+						"type":        "addRules",
+						"behavior":    "allow",
+						"destination": "session",
+						"rules":       editRules,
+					},
+				},
+			},
+		},
+	})
+	resEdit1 := a2.mustWait("edit_file turn 1 done", func(e env) bool {
+		return e.Seq > permEdit.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+	})
+	a2.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "ASK_EDIT_PATH " + targetFile},
+	})
+	a2.mustWait("edit_file auto_allowed", func(e env) bool {
+		return e.Seq > resEdit1.Seq && e.Ev["relay"] == "auto_allowed" && e.Ev["destination"] == "session"
+	})
+	a2.mustWait("edit_file turn 2 done", func(e env) bool {
+		return e.Seq > resEdit1.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+	})
+}
+
+func TestAgySessionLoadFallbackAndAllowRulesControlRequest(t *testing.T) {
+	r, acpState := newAgyRig(t)
+	r.start("w", "t", "--backend", "agy", "--idle", "0")
+	a := r.attach("dev1")
+	a.mustWait("live", func(e env) bool { return e.Ev["relay"] == "live" })
+
+	// 1. Add exact rule via jeansh_allow_rules while running -> immediately live (no live:false).
+	a.send(map[string]any{
+		"type":       "control_request",
+		"request_id": "jeansh-dev1-allow-1",
+		"request": map[string]any{
+			"subtype": allowRulesSubtype,
+			"updatedPermissions": []any{
+				map[string]any{
+					"type":        "addRules",
+					"behavior":    "allow",
+					"destination": "session",
+					"rules":       []any{map[string]any{"toolName": "Bash", "ruleContent": "git status"}},
+				},
+			},
+		},
+	})
+	keptEv := a.mustWait("rules_kept live on agy", func(e env) bool {
+		return e.Ev["relay"] == "rules_kept" && e.Ev["request_id"] == "jeansh-dev1-allow-1"
+	})
+	if live, has := keptEv.Ev["live"]; has && live == false {
+		t.Fatalf("expected rules_kept to be live on agy, got %#v", keptEv.Ev)
+	}
+
+	// Verify it immediately auto-allows without prompting.
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "ASK_REAL_RUNCMD git status"},
+	})
+	auto1 := a.mustWait("auto_allowed from jeansh_allow_rules", func(e env) bool {
+		return e.Seq > keptEv.Seq && e.Ev["relay"] == "auto_allowed" && e.Ev["rule"] == "Bash(git status)"
+	})
+	res1 := a.mustWait("turn 1 done", func(e env) bool {
+		return e.Seq > auto1.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+	})
+
+	// 2. Sleep, delete saved ACP session so session/load falls back to session/new,
+	// wake, and verify session rules migrated to the new session ID!
+	mBefore, err := readMeta(r.agentDir("w", "t"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.sleepNow(a)
+	if err := os.Remove(filepath.Join(acpState, "sessions", mBefore.SessionID+".json")); err != nil {
+		t.Fatal(err)
+	}
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "ASK_REAL_RUNCMD git status"},
+	})
+	a.mustWait("session_changed on fallback", func(e env) bool {
+		return e.Seq > res1.Seq && e.Ev["relay"] == "session_changed"
+	})
+	auto2 := a.mustWait("auto_allowed after session/load fallback", func(e env) bool {
+		return e.Seq > res1.Seq && e.Ev["relay"] == "auto_allowed" && e.Ev["rule"] == "Bash(git status)"
+	})
+	res2 := a.mustWait("turn 2 done", func(e env) bool {
+		return e.Seq > auto2.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "success"
+	})
+	for _, e := range a.snapshot() {
+		if e.Seq > res1.Seq && e.Seq < res2.Seq && e.Ev["type"] == "control_request" {
+			t.Fatalf("unexpected prompt after session/load fallback: %#v", e.Ev)
+		}
+	}
+}

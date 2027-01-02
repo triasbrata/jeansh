@@ -1488,7 +1488,7 @@ func TestDaemonServiceLifecycleLaunchd(t *testing.T) {
 			case "bootout":
 				stopLive()
 				return nil, nil
-			case "enable":
+			case "enable", "disable":
 				return nil, nil
 			case "bootstrap":
 				if shouldFailBoot {
@@ -1525,7 +1525,7 @@ func TestDaemonServiceLifecycleLaunchd(t *testing.T) {
 
 	// 2. Status probes daemon.sock (Version + ListTabs) + lockfile.
 	st := env.status(ctx)
-	if !st.Running || st.ServiceManager != serviceManagerLaunchd || st.Socket != sockPath || st.Version == "" {
+	if !st.Running || !st.ServiceInstalled || st.ServicePath != wantPlist || st.ServiceManager != serviceManagerLaunchd || st.Socket != sockPath || st.Version == "" {
 		t.Fatalf("unexpected status while running: %+v", st)
 	}
 	if st.Tabs == nil {
@@ -1562,8 +1562,24 @@ func TestDaemonServiceLifecycleLaunchd(t *testing.T) {
 		t.Fatalf("unexpected stop result: %+v", stopRes)
 	}
 	stStopped := env.status(ctx)
-	if stStopped.Running || len(stStopped.Tabs) != 0 {
+	if stStopped.Running || len(stStopped.Tabs) != 0 || !stStopped.ServiceInstalled {
 		t.Fatalf("unexpected status after stop: %+v", stStopped)
+	}
+
+	// 6. Uninstall removes plist and reports service_installed=false.
+	uninst, err := env.uninstall(ctx)
+	if err != nil {
+		t.Fatalf("uninstall(launchd): %v", err)
+	}
+	if !uninst.Uninstalled || uninst.ServicePath != wantPlist {
+		t.Fatalf("unexpected uninstall result: %+v", uninst)
+	}
+	if _, err := os.Stat(wantPlist); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected plist %s removed after uninstall, got %v", wantPlist, err)
+	}
+	stUninstalled := env.status(ctx)
+	if stUninstalled.ServiceInstalled {
+		t.Fatalf("expected service_installed=false after uninstall: %+v", stUninstalled)
 	}
 
 	mu.Lock()
@@ -1637,6 +1653,9 @@ func TestDaemonServiceLifecycleSystemdAndDetachedFallback(t *testing.T) {
 				switch args[1] {
 				case "show-environment", "daemon-reload", "enable":
 					return nil, nil
+				case "disable":
+					stopLive()
+					return nil, nil
 				case "stop":
 					stopLive()
 					return nil, nil
@@ -1663,7 +1682,7 @@ func TestDaemonServiceLifecycleSystemdAndDetachedFallback(t *testing.T) {
 		}
 
 		st := env.status(ctx)
-		if !st.Running || st.ServiceManager != serviceManagerSystemd {
+		if !st.Running || !st.ServiceInstalled || st.ServiceManager != serviceManagerSystemd {
 			t.Fatalf("unexpected systemd status: %+v", st)
 		}
 
@@ -1681,6 +1700,20 @@ func TestDaemonServiceLifecycleSystemdAndDetachedFallback(t *testing.T) {
 		}
 		if !stopRes.Stopped || !stopRes.WasRunning {
 			t.Fatalf("unexpected systemd stop: %+v", stopRes)
+		}
+
+		uninst, err := env.uninstall(ctx)
+		if err != nil {
+			t.Fatalf("uninstall(systemd): %v", err)
+		}
+		if !uninst.Uninstalled || uninst.ServicePath != wantUnit {
+			t.Fatalf("unexpected systemd uninstall: %+v", uninst)
+		}
+		if _, err := os.Stat(wantUnit); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected systemd unit %s removed, got %v", wantUnit, err)
+		}
+		if env.status(ctx).ServiceInstalled {
+			t.Fatalf("expected service_installed=false after systemd uninstall")
 		}
 
 		mu.Lock()
@@ -2116,4 +2149,26 @@ func TestDaemonRestartReconnectZeroDuplicateTurns(t *testing.T) {
 
 	checkNoDupReplay("tab-claude", "turn1_claude_unique_9101", "turn2_claude_unique_9303")
 	checkNoDupReplay("tab-agy", "turn1_agy_unique_9202", "turn2_agy_unique_9404")
+}
+
+func TestAttachPermissionResponseDefaultsUpdatedInput(t *testing.T) {
+	msg := &agentpb.AttachClientMessage{
+		Payload: &agentpb.AttachClientMessage_PermissionResponse{
+			PermissionResponse: &agentpb.AttachPermissionResponse{
+				RequestId: "acp-perm-1",
+				Allow:     true,
+				UpdatedPermissionsJson: []byte(`[
+					{"type":"addRules","behavior":"allow","destination":"session","rules":[{"toolName":"Bash","ruleContent":"git:*"}]}
+				]`),
+			},
+		},
+	}
+	line, ok := attachClientMessageToLine(msg)
+	if !ok {
+		t.Fatal("attachClientMessageToLine returned ok=false")
+	}
+	rules := sessionRules(line)
+	if len(rules) != 1 || rules[0].String() != "Bash(git:*)" {
+		t.Fatalf("sessionRules = %v; want [Bash(git:*)]", rules)
+	}
 }

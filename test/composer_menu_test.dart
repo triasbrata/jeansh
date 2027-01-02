@@ -465,4 +465,162 @@ void main() {
     await pump(320, 2);
     expect(tester.takeException(), isNull);
   }, variant: _desktop);
+
+  testWidgets('with the mode chip at the left of a wide composer, the mode '
+      'menu opens from the chip\'s left edge inside the composer', (
+    tester,
+  ) async {
+    const window = Size(1280, 800);
+    tester.view
+      ..physicalSize = window
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final focus = FocusNode();
+    addTearDown(focus.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: jeanshTheme(TermulPalette.paper),
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.bottomCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: agentColumnWidth),
+              child: AgentComposer(
+                focus: focus,
+                folder: 'api',
+                machine: 'box',
+                field: const SizedBox(height: 20),
+                attachments: const SizedBox.shrink(),
+                lead: const [SizedBox(width: 44)],
+                mode: ModeChip(mode: ChatPermission.manual, onPick: (_) {}),
+                model: InfoChip(
+                  part: InfoChipPart.model,
+                  listenable: ValueNotifier(0),
+                  info: () => _info,
+                ),
+                end: const [SizedBox(width: 48)],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final composer = tester.getRect(_key('composer-box'));
+    final chip = tester.getRect(_key('mode-chip'));
+    await _open(tester, 'mode-chip');
+    final panel = tester.getRect(
+      find.ancestor(
+        of: find.byType(TuiMenuList<ChatPermission>),
+        matching: find.byType(TuiRaised),
+      ),
+    );
+    expect(panel.left, greaterThanOrEqualTo(chip.left));
+    expect(panel.left, moreOrLessEquals(chip.left, epsilon: .01));
+    expect(panel.right, lessThanOrEqualTo(composer.right));
+    expect(panel.left, greaterThanOrEqualTo(0));
+    expect(panel.right, lessThanOrEqualTo(window.width));
+  }, variant: _desktop);
+
+  testWidgets('in a narrow window with a right panel or on a phone, the mode '
+      'menu stays inside the window bounds', (tester) async {
+    Future<Rect> openIn({
+      required Size window,
+      double sidebarWidth = 0,
+      double rightPanelWidth = 0,
+      required bool sheet,
+    }) async {
+      tester.view
+        ..physicalSize = window
+        ..devicePixelRatio = 1;
+      final focus = FocusNode();
+      addTearDown(focus.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: jeanshTheme(TermulPalette.paper),
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  if (sidebarWidth > 0) SizedBox(width: sidebarWidth),
+                  Expanded(
+                    child: AgentComposer(
+                      focus: focus,
+                      folder: 'api',
+                      machine: 'box',
+                      field: const SizedBox(height: 20),
+                      attachments: const SizedBox.shrink(),
+                      lead: const [SizedBox(width: 44)],
+                      mode: ModeChip(
+                        compact: true,
+                        mode: ChatPermission.manual,
+                        onPick: (_) {},
+                      ),
+                      model: InfoChip(
+                        compact: true,
+                        part: InfoChipPart.model,
+                        listenable: ValueNotifier(0),
+                        info: () => _info,
+                      ),
+                      end: const [SizedBox(width: 48)],
+                    ),
+                  ),
+                  if (rightPanelWidth > 0) SizedBox(width: rightPanelWidth),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _open(tester, 'mode-chip');
+      return tester.getRect(
+        sheet
+            ? find.byType(BottomSheet)
+            : find.ancestor(
+                of: find.byType(TuiMenuList<ChatPermission>),
+                matching: find.byType(TuiRaised),
+              ),
+      );
+    }
+
+    addTearDown(tester.view.reset);
+
+    // Narrow desktop column with sidebar and right panel open: menu stays
+    // inside window bounds and does not open left of the chip.
+    const narrowDesktop = Size(640, 700);
+    final desktopPanel = await openIn(
+      window: narrowDesktop,
+      sidebarWidth: 220,
+      rightPanelWidth: 200,
+      sheet: false,
+    );
+    expect(desktopPanel.left, greaterThanOrEqualTo(0));
+    expect(desktopPanel.right, lessThanOrEqualTo(narrowDesktop.width));
+    expect(desktopPanel.top, greaterThanOrEqualTo(0));
+    expect(desktopPanel.bottom, lessThanOrEqualTo(narrowDesktop.height));
+    await _press(tester, LogicalKeyboardKey.escape);
+
+    // Narrow column pushed near the right edge of a narrow desktop window.
+    final rightEdgePanel = await openIn(
+      window: narrowDesktop,
+      sidebarWidth: 380,
+      sheet: false,
+    );
+    expect(rightEdgePanel.left, greaterThanOrEqualTo(0));
+    expect(rightEdgePanel.right, lessThanOrEqualTo(narrowDesktop.width));
+    expect(rightEdgePanel.top, greaterThanOrEqualTo(0));
+    expect(rightEdgePanel.bottom, lessThanOrEqualTo(narrowDesktop.height));
+    await _press(tester, LogicalKeyboardKey.escape);
+
+    // Phone width: opens as a bottom sheet within the window bounds.
+    const phone = Size(390, 780);
+    final phoneSheet = await openIn(window: phone, sheet: true);
+    expect(phoneSheet.left, greaterThanOrEqualTo(0));
+    expect(phoneSheet.right, lessThanOrEqualTo(phone.width));
+    expect(phoneSheet.top, greaterThanOrEqualTo(0));
+    expect(phoneSheet.bottom, lessThanOrEqualTo(phone.height));
+  }, variant: _desktop);
 }

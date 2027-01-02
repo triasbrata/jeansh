@@ -503,6 +503,75 @@ void main() {
     chat.dispose();
   });
 
+  testWidgets('a database result longer than 4,000 characters renders its '
+      'card with bounded rows and Open in Database tab, not raw JSON; a '
+      'refusal stays plain text', (tester) async {
+    _big(tester);
+    final (chat, wire) = await _chat();
+    await tester.pumpWidget(_view(chat));
+    final bigJson = jsonEncode({
+      'name': 'orders',
+      'engine': 'postgres',
+      'statement': 'SELECT id, payload FROM payments',
+      'class': 'read',
+      'columns': [
+        {'name': 'id', 'type': 'int4'},
+        {'name': 'payload', 'type': 'text'},
+      ],
+      'rows': [
+        for (var i = 0; i < 200; i++) [i, 'val_${i}_${'x' * 40}'],
+      ],
+      'row_count': 4812,
+      'truncated': true,
+      'ms': 1900,
+    });
+    expect(bigJson.length, greaterThan(4000));
+    wire.ev({
+      'type': 'assistant',
+      'message': {
+        'content': [
+          {
+            'type': 'tool_use',
+            'id': 'q-big',
+            'name': 'mcp__jeansh-db__query',
+            'input': {'query': 'SELECT id, payload FROM payments'},
+          },
+          {
+            'type': 'tool_use',
+            'id': 'q-refuse',
+            'name': 'mcp__jeansh-db__query',
+            'input': {'query': 'DROP TABLE orders'},
+          },
+        ],
+      },
+    });
+    wire.ev({
+      'type': 'user',
+      'message': {
+        'content': [
+          {'type': 'tool_result', 'tool_use_id': 'q-big', 'content': bigJson},
+          {
+            'type': 'tool_result',
+            'tool_use_id': 'q-refuse',
+            'content': 'Wren refused: orders is read-only',
+          },
+        ],
+      },
+    });
+    await tester.pumpAndSettle();
+    expect(find.byType(DbResultPanel), findsOneWidget);
+    expect(find.text('4,812 rows · 1.9 s'), findsOneWidget);
+    expect(
+      find.text(
+        'First 50 of 4,812 rows · Claude got the first 200, long values cut',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Open in Database tab'), findsOneWidget);
+    expect(find.textContaining('val_199_'), findsNothing);
+    chat.dispose();
+  });
+
   group('stopping a turn', () {
     testWidgets('while a turn runs an empty box has Stop, a written one Send, '
         'which queues; the note says Interrupted and the text stays', (
@@ -6359,6 +6428,84 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    testWidgets('context menu on message box has Cut, Copy, Paste, Select all '
+        'and Paste attaches a clipboard picture like Ctrl+V / ⌘V', (
+      tester,
+    ) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      final shot = await png(tester, 'menu-clip.png');
+      var has = true;
+      await tester.pumpWidget(
+        _view(
+          chat,
+          clipboardPicture: () async =>
+              has ? (path: shot.path, name: 'menu-clip.png') : null,
+        ),
+      );
+
+      // Empty message box: right-click opens menu with Cut/Copy/Select all
+      // greyed out and Paste enabled; tapping Paste attaches the picture.
+      await tester.tapAt(
+        tester.getCenter(find.byType(EditableText)),
+        buttons: kSecondaryButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(TuiTextMenu), findsOneWidget);
+      for (final (label, shortcut, enabled) in [
+        ('Cut', '⌘X', false),
+        ('Copy', '⌘C', false),
+        ('Paste', '⌘V', true),
+        ('Select all', '⌘A', false),
+      ]) {
+        final row = tester.widget<TuiMenuRow>(
+          find.ancestor(
+            of: find.text(label),
+            matching: find.byType(TuiMenuRow),
+          ),
+        );
+        expect(row.shortcut, shortcut, reason: label);
+        expect(row.enabled, enabled, reason: label);
+      }
+
+      await tester.tap(find.text('Paste'));
+      await realIo(tester);
+      expect(find.byType(TuiTextMenu), findsNothing);
+      expect(find.byKey(const ValueKey('attach-image1')), findsOneWidget);
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+        '[image1] ',
+      );
+
+      // Select text and right-click: all 4 entries are enabled.
+      has = false;
+      final editable = tester.widget<EditableText>(find.byType(EditableText));
+      editable.controller.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: editable.controller.text.length,
+      );
+      await tester.pump();
+      await tester.tapAt(
+        tester.getTopLeft(find.byType(EditableText)) + const Offset(20, 8),
+        buttons: kSecondaryButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      for (final label in ['Cut', 'Copy', 'Paste', 'Select all']) {
+        final row = tester.widget<TuiMenuRow>(
+          find.ancestor(
+            of: find.text(label),
+            matching: find.byType(TuiMenuRow),
+          ),
+        );
+        expect(row.enabled, isTrue, reason: label);
+      }
+      expect(wire.written, isEmpty);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
     EditableText box(WidgetTester tester) =>
         tester.widget<EditableText>(find.byType(EditableText));
 
@@ -8068,8 +8215,8 @@ void main() {
       await close(tester, chat);
     }, variant: linux);
 
-    testWidgets('never while part of the command is unseen; opened and seen '
-        'whole, it may', (tester) async {
+    testWidgets('a cut command allows immediately once settled without '
+        'expanding; Show all expands without allowing', (tester) async {
       _big(tester);
       final (chat, wire) = await _chat();
       await tester.pumpWidget(_view(chat));
@@ -8083,19 +8230,30 @@ void main() {
       wire.ev(ask);
       await rest(tester);
       expect(find.text('Show all'), findsOneWidget);
-      await press(tester, LogicalKeyboardKey.enter);
-      await tabTo(tester, 'r1');
-      await press(tester, LogicalKeyboardKey.enter);
-      await press(tester, LogicalKeyboardKey.space);
-      // A click on Allow opens the rest and allows nothing yet.
-      expect(wire.written, isEmpty);
       await tester.tap(find.text('Show all'));
       await rest(tester);
+      expect(find.text('Show all'), findsNothing);
+      expect(wire.written, isEmpty);
       await tester.ensureVisible(allow('r1'));
       await rest(tester);
       await tester.tap(allow('r1'));
       await frames(tester);
       expect(answers(wire), {'r1': 'allow'});
+
+      // Another truncated card approves on first click without expanding.
+      final ask2 = _ask('r2');
+      (ask2['request'] as Map)['input'] = {
+        'command': [
+          for (var i = 0; i < 12; i++) 'echo step $i',
+          'rm -rf /srv',
+        ].join('\n'),
+      };
+      wire.ev(ask2);
+      await rest(tester);
+      expect(find.text('Show all'), findsOneWidget);
+      await tester.tap(allow('r2'));
+      await frames(tester);
+      expect(answers(wire), {'r1': 'allow', 'r2': 'allow'});
       await close(tester, chat);
     }, variant: linux);
 
@@ -8427,24 +8585,9 @@ void main() {
         .firstWhere((st) => st.position.maxScrollExtent > 0)
         .position;
 
-    /// Down the conversation from where it is, a part of the view at a time.
-    Future<void> readDown(WidgetTester tester) async {
-      final list = conversation(tester);
-      while (list.pixels < list.maxScrollExtent - 1) {
-        list.jumpTo(
-          math.min(
-            list.pixels + list.viewportDimension * 0.8,
-            list.maxScrollExtent,
-          ),
-        );
-        await frames(tester);
-      }
-      await rest(tester);
-    }
-
     testWidgets(
-      'a command opened taller than the window starts at its start, and no key '
-      'allows it until every part has been in view',
+      'a command opened taller than the window with Show all starts at its '
+      'start, and does not show a read-to-end blocker',
       (tester) async {
         _big(tester);
         final (chat, wire) = await _chat();
@@ -8458,13 +8601,11 @@ void main() {
         await rest(tester);
         FocusManager.instance.primaryFocus!.unfocus();
         await frames(tester);
-        const unread = 'Read to the end to allow with ⏎ · esc deny';
-        const skipped = 'Read skipped lines to allow ⏎ · esc deny';
-        expect(find.text(unread), findsOneWidget);
-        expect(find.text('⏎ allow · esc deny'), findsNothing);
+        expect(find.textContaining('Read to the end'), findsNothing);
+        expect(find.textContaining('Read skipped lines'), findsNothing);
+        expect(find.text('⏎ allow · esc deny'), findsOneWidget);
         await tester.tap(find.text('Show all'));
         await rest(tester);
-        final list = conversation(tester);
         expect(
           tester.getSize(card('r1')).height,
           greaterThan(1800),
@@ -8476,20 +8617,7 @@ void main() {
           closeTo(top.top, 1),
           reason: 'at the start of the command',
         );
-        // Straight to the end: the middle was never shown.
-        list.jumpTo(list.maxScrollExtent);
-        await rest(tester);
-        FocusManager.instance.primaryFocus!.unfocus();
-        await frames(tester);
-        expect(find.text(unread), findsNothing);
-        expect(find.text(skipped), findsOneWidget);
-        expect(find.text('⏎ allow · esc deny'), findsNothing);
-        await press(tester, LogicalKeyboardKey.enter);
         expect(wire.written, isEmpty);
-        list.jumpTo(list.maxScrollExtent - tester.getSize(card('r1')).height);
-        await rest(tester);
-        await readDown(tester);
-        expect(find.text('⏎ allow · esc deny'), findsOneWidget);
         await press(tester, LogicalKeyboardKey.enter);
         expect(answers(wire), {'r1': 'allow'});
         await close(tester, chat);
@@ -8520,40 +8648,6 @@ void main() {
           1,
         ),
       );
-      await close(tester, chat);
-    }, variant: linux);
-
-    testWidgets('a cut command jumped to its end is not one a key allows: '
-        'every line has to have been in view', (tester) async {
-      _big(tester);
-      final (chat, wire) = await _chat();
-      await tester.pumpWidget(_view(chat));
-      wire.ev(running('r1', steps(60)));
-      await rest(tester);
-      FocusManager.instance.primaryFocus!.unfocus();
-      final inner = tester
-          .widgetList<Scrollbar>(
-            find.descendant(of: card('r1'), matching: find.byType(Scrollbar)),
-          )
-          .first
-          .controller!;
-      inner.jumpTo(inner.position.maxScrollExtent);
-      await rest(tester);
-      await press(tester, LogicalKeyboardKey.enter);
-      expect(wire.written, isEmpty);
-      // It was at the end: what is missing is what the jump went past.
-      expect(
-        find.text('Read skipped lines to allow ⏎ · esc deny'),
-        findsOneWidget,
-      );
-      for (var at = 0.0; at < inner.position.maxScrollExtent; at += 100) {
-        inner.jumpTo(at);
-        await tester.pump();
-      }
-      inner.jumpTo(inner.position.maxScrollExtent);
-      await rest(tester);
-      await press(tester, LogicalKeyboardKey.enter);
-      expect(answers(wire), {'r1': 'allow'});
       await close(tester, chat);
     }, variant: linux);
 
@@ -8944,46 +9038,6 @@ void main() {
       );
       await close(tester, chat);
     }, variant: linux);
-
-    for (final width in const [600.0, 700.0]) {
-      testWidgets('the hint for skipped lines does not grow a card $width '
-          'wide', (tester) async {
-        tester.view
-          ..devicePixelRatio = 1
-          ..physicalSize = Size(width, 900);
-        addTearDown(tester.view.reset);
-        final (chat, wire) = await _chat();
-        await tester.pumpWidget(_view(chat));
-        wire.ev(running('r1', steps(99)));
-        await rest(tester);
-        // The hint's place under or beside the buttons, by Allow's.
-        (double, double) place(String hint) {
-          final at = tester.getRect(find.text(hint));
-          return (at.top - tester.getTopLeft(allow('r1')).dy, at.height);
-        }
-
-        final unread = place('Read to the end to allow with ⏎ · esc deny');
-        final list = conversation(tester);
-        list.jumpTo(list.minScrollExtent);
-        await rest(tester);
-        list.jumpTo(list.maxScrollExtent);
-        await rest(tester);
-        final inner = tester
-            .state<ScrollableState>(
-              find
-                  .descendant(
-                    of: find.byType(TuiCommand),
-                    matching: find.byType(Scrollable),
-                  )
-                  .first,
-            )
-            .position;
-        inner.jumpTo(inner.maxScrollExtent);
-        await rest(tester);
-        expect(place('Read skipped lines to allow ⏎ · esc deny'), unread);
-        await close(tester, chat);
-      }, variant: linux);
-    }
 
     testWidgets('a held key answers one card only', (tester) async {
       final (chat, wire) = await open(tester, asks: ['r1', 'r2', 'r3']);
@@ -9784,13 +9838,6 @@ void main() {
       // Built from the host and ref alone: found, so no bytes are in the key.
       ImageProvider chip(String ref) =>
           ResizeImage(HostPicture(key(ref), cache), width: 88);
-      // As the viewer draws it: twice the screen's longer side at most.
-      ImageProvider full(String ref) => ResizeImage(
-        HostPicture(key(ref), cache),
-        width: 2400,
-        height: 2400,
-        policy: ResizeImagePolicy.fit,
-      );
       final viewer = find.byType(PictureView);
       final tiles = find.byKey(const ValueKey('attach-image1'));
       Future<void> openAndClose(Finder tile, String ref) async {
@@ -9815,14 +9862,12 @@ void main() {
       expect(asked, ['a1', 'a2'], reason: 'a hidden tab asks for nothing');
       await openAndClose(tiles.first, 'a1');
       expect(await inImageCache(chip('a1')), isTrue);
-      expect(await inImageCache(full('a1')), isTrue);
 
       await show(1);
       await show(2);
       expect(asked, ['a1', 'a2', 'b1', 'b2', 'c1', 'c2']);
       expect(cache.bytes, 24 * mb);
       expect([cache.of(key('a1')), cache.of(key('a2'))], [null, null]);
-      expect(await inImageCache(full('a1')), isFalse);
       expect(await inImageCache(chip('a1')), isTrue);
 
       // A gallery turns to a picture and holds it.
@@ -9864,7 +9909,6 @@ void main() {
       await tester.pump(const Duration(seconds: 6));
       for (final ref in ['a1', 'a2', 'b1', 'b2', 'c1', 'c2']) {
         expect(cache.of(key(ref)), isNull, reason: ref);
-        expect(await inImageCache(full(ref)), isFalse, reason: ref);
       }
     });
 
@@ -9899,43 +9943,17 @@ void main() {
       await _close(tester, chat);
     });
 
-    testWidgets('a read the connection came back in the middle of is not held '
-        'against its picture', (tester) async {
-      _big(tester);
-      addTearDown(imageCache.clear);
-      var asked = 0;
-      final first = Completer<void>();
-      final (chat, wire) = await _chat(
-        reconnectDelay: const Duration(milliseconds: 1),
-        pictures: (ref) async {
-          if (++asked == 1) await first.future;
-          if (asked <= 3) throw StateError('closed');
-          return heavy(1);
-        },
-      );
-      await tester.pumpWidget(_view(chat));
-      sent(wire, ['mid']);
-      await arrive(tester);
-      wire.relay('live');
-      await arrive(tester);
-      first.complete();
-      await arrive(tester);
-      await arrive(tester);
-      expect(asked, 4);
-      expect(
-        pictured(find.byKey(const ValueKey('attach-image1'))),
-        findsOneWidget,
-      );
-      await _close(tester, chat);
-    });
-
     testWidgets('a picture still being read shows that it is loading, behind '
         '"+N more" and in the gallery', (tester) async {
       _big(tester);
       addTearDown(imageCache.clear);
+      final asked = <String>[];
       final slow = {'4': Completer<Uint8List>(), '5': Completer<Uint8List>()};
       final (chat, wire) = await _chat(
-        pictures: (ref) => slow[ref]?.future ?? Future.value(heavy(1)),
+        pictures: (ref) {
+          asked.add(ref);
+          return slow[ref]?.future ?? Future.value(heavy(1));
+        },
       );
       await tester.pumpWidget(_view(chat));
       // The message low in the view, for the list to have room above it.
@@ -9950,8 +9968,10 @@ void main() {
       });
       sent(wire, ['1', '2', '3', '4', '5']);
       await arrive(tester);
+      expect(asked, ['1', '2', '3']);
       await tester.tap(find.byKey(const ValueKey('attach-more')));
       await arrive(tester);
+      expect(asked, ['1', '2', '3', '4', '5']);
       final row = find.byKey(const ValueKey('attach-row-image4'));
       expect(spinning(row), findsOneWidget);
       await tester.tap(row);
@@ -9975,16 +9995,25 @@ void main() {
       await _close(tester, chat);
     });
 
-    testWidgets('a tap on a picture still being read opens it once when it is '
-        'there, and not over another tab', (tester) async {
+    testWidgets('tapping a single picture whose bytes were dropped opens the '
+        'viewer immediately with a spinner, then the picture or an error', (
+      tester,
+    ) async {
       _big(tester);
       addTearDown(imageCache.clear);
+      var oneReads = 0;
       final slow = {
         'one': Completer<Uint8List>(),
         'two': Completer<Uint8List>(),
       };
-      final (chat, wire) = await _chat(pictures: (ref) => slow[ref]!.future);
-      final (other, _) = await _chat();
+      final (chat, wire) = await _chat(
+        reconnectDelay: const Duration(milliseconds: 1),
+        pictures: (ref) {
+          if (ref == 'one' && ++oneReads == 1) return Future.value(heavy(6));
+          return slow[ref]!.future;
+        },
+      );
+      final (other, _) = await _chat(pictures: (_) async => heavy(10));
       final shown = ValueNotifier(0);
       addTearDown(shown.dispose);
       await tester.pumpWidget(
@@ -9998,27 +10027,52 @@ void main() {
         ),
       );
       sent(wire, ['one']);
-      sent(wire, ['two']);
       await arrive(tester);
-      final tiles = find.byKey(const ValueKey('attach-image1'));
-      final viewers = find.byType(PictureView, skipOffstage: false);
-      await tester.tap(tiles.first);
-      await tester.tap(tiles.first);
-      await arrive(tester);
-      expect(viewers, findsNothing);
-      slow['one']!.complete(heavy(1));
-      await arrive(tester);
-      expect(viewers, findsOneWidget);
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await arrive(tester);
-      expect(viewers, findsNothing, reason: 'two taps, one viewer');
-
-      await tester.tap(tiles.last);
+      // Hide this tab and fill the 24 MB cache so 'one' is dropped.
       shown.value = 1;
       await arrive(tester);
-      slow['two']!.complete(heavy(1));
+      for (final ref in ['big1', 'big2', 'big3']) {
+        await tester.runAsync(() => other.retryPicture(ref));
+      }
+      shown.value = 0;
       await arrive(tester);
-      expect(viewers, findsNothing);
+      expect(chat.pictureCache.of(key('one')), isNull);
+
+      final tiles = find.byKey(const ValueKey('attach-image1'));
+      final gallery = find.byKey(const ValueKey('gallery-picture'));
+      await tester.tap(tiles.first);
+      await arrive(tester);
+      expect(find.byKey(const ValueKey('picture-viewer')), findsOneWidget);
+      expect(spinning(gallery), findsOneWidget);
+      expect(find.byType(PictureView), findsNothing);
+      slow['one']!.complete(heavy(6));
+      await arrive(tester);
+      expect(spinning(gallery), findsNothing);
+      expect(find.byType(PictureView), findsOneWidget);
+      expect(
+        tester.widget<PictureView>(find.byType(PictureView)).image,
+        HostPicture(key('one'), chat.pictureCache),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await arrive(tester);
+      expect(find.byKey(const ValueKey('picture-viewer')), findsNothing);
+
+      // A single picture whose held read fails says so in the open viewer.
+      sent(wire, ['two']);
+      await arrive(tester);
+      await tester.tap(tiles.last);
+      await arrive(tester);
+      expect(find.byKey(const ValueKey('picture-viewer')), findsOneWidget);
+      expect(spinning(gallery), findsOneWidget);
+      expect(find.byType(PictureView), findsNothing);
+      slow['two']!.completeError(StateError('closed'));
+      await arrive(tester);
+      expect(spinning(gallery), findsNothing);
+      expect(find.byType(PictureView), findsNothing);
+      expect(find.text('Picture not available.'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await arrive(tester);
+
       for (final c in [chat, other]) {
         c.dispose();
       }
@@ -10088,44 +10142,6 @@ void main() {
       expect(cache.of(key('held')), isNull);
       other.dispose();
       await tester.pump(const Duration(seconds: 6));
-    });
-
-    testWidgets('a picture behind "+N more" is asked for when the list shows '
-        'it, and opens in full', (tester) async {
-      _big(tester);
-      addTearDown(imageCache.clear);
-      final asked = <String>[];
-      final (chat, wire) = await _chat(
-        pictures: (ref) async {
-          asked.add(ref);
-          return heavy(1);
-        },
-      );
-      await tester.pumpWidget(_view(chat));
-      sent(wire, ['1', '2', '3', '4']);
-      await arrive(tester);
-      expect(asked, ['1', '2', '3']);
-      await tester.tap(find.byKey(const ValueKey('attach-more')));
-      await arrive(tester);
-      expect(asked, ['1', '2', '3', '4']);
-      final row = find.byKey(const ValueKey('attach-row-image4'));
-      expect(
-        find.descendant(of: row, matching: find.byType(Image)),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(of: row, matching: find.text('1.0 MB')),
-        findsOneWidget,
-      );
-      await tester.tap(row);
-      await arrive(tester);
-      expect(
-        tester.widget<PictureView>(find.byType(PictureView)).image,
-        HostPicture(key('4'), chat.pictureCache),
-      );
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await arrive(tester);
-      await _close(tester, chat);
     });
   });
 

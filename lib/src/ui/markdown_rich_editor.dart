@@ -2324,15 +2324,4 @@ class MarkdownRichBar extends StatelessWidget {
 /// The word a selection menu row of [type] shows, where the field gives
 /// none of its own.
 @visibleForTesting
-String richMenuLabel(ContextMenuButtonType type) => switch (type) {
-  ContextMenuButtonType.cut => 'Cut',
-  ContextMenuButtonType.copy => 'Copy',
-  ContextMenuButtonType.paste => 'Paste',
-  ContextMenuButtonType.selectAll => 'Select all',
-  ContextMenuButtonType.delete => 'Delete',
-  ContextMenuButtonType.lookUp => 'Look up',
-  ContextMenuButtonType.searchWeb => 'Search web',
-  ContextMenuButtonType.share => 'Share',
-  ContextMenuButtonType.liveTextInput => 'Scan text',
-  ContextMenuButtonType.custom => '',
-};
+String richMenuLabel(ContextMenuButtonType type) => tuiTextMenuLabel(type);

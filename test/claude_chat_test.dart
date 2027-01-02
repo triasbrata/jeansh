@@ -1408,6 +1408,72 @@ void main() {
     final run = chat.entries.whereType<ChatToolRun>().single;
     expect(run.result!.length, lessThan(4200));
     expect(run.result, contains('6000 more characters'));
+
+    final dbJson = jsonEncode({
+      'name': 'orders',
+      'engine': 'postgres',
+      'statement': 'SELECT id, note FROM orders',
+      'class': 'read',
+      'columns': [
+        {'name': 'id', 'type': 'int4'},
+        {'name': 'note', 'type': 'text'},
+      ],
+      'rows': [
+        for (var i = 0; i < 120; i++) [i, 'note_${i}_${'a' * 40}'],
+      ],
+      'row_count': 120,
+      'truncated': false,
+    });
+    expect(dbJson.length, greaterThan(4000));
+    claude.event({
+      'type': 'assistant',
+      'message': {
+        'content': [
+          {
+            'type': 'tool_use',
+            'id': 'toolu_db_big',
+            'name': 'mcp__jeansh-db__query',
+            'input': {'query': 'SELECT id, note FROM orders'},
+          },
+          {
+            'type': 'tool_use',
+            'id': 'toolu_db_refused',
+            'name': 'mcp__jeansh-db__query',
+            'input': {'query': 'DELETE FROM orders'},
+          },
+        ],
+      },
+    });
+    claude.event({
+      'type': 'user',
+      'message': {
+        'content': [
+          {
+            'type': 'tool_result',
+            'tool_use_id': 'toolu_db_big',
+            'content': dbJson,
+          },
+          {
+            'type': 'tool_result',
+            'tool_use_id': 'toolu_db_refused',
+            'content': 'Denied by the user',
+          },
+        ],
+      },
+    });
+    await _settle();
+    final dbRuns = chat.entries
+        .whereType<ChatToolRun>()
+        .where((r) => r.name == 'mcp__jeansh-db__query')
+        .toList();
+    expect(dbRuns, hasLength(2));
+    expect(dbRuns[0].dbResult, isNotNull);
+    expect(dbRuns[0].dbResult!.rows, hasLength(50));
+    expect(dbRuns[0].dbResult!.rowCount, 120);
+    expect(dbRuns[0].dbResult!.got, 120);
+    expect(dbRuns[0].result, contains('more characters'));
+    expect(dbRuns[1].dbResult, isNull);
+    expect(dbRuns[1].result, 'Denied by the user');
   });
 
   group('a message typed for one session does not reach another', () {

@@ -564,7 +564,7 @@ class _GitModeState extends State<GitMode> {
         open: open,
         touch: widget.phone,
         onToggle: () => widget.view.setOpen(section.key, !open),
-        onPickName: open && git.repos.length > 1
+        onPickName: open && git.repos.length > 1 && widget.connected
             ? (anchor) => unawaited(_pickRepo(anchor, git))
             : null,
         chip: open
@@ -655,9 +655,12 @@ class _GitModeState extends State<GitMode> {
                     builder: (anchor) => Semantics(
                       container: true,
                       button: true,
+                      enabled: widget.connected,
                       label: 'Repository',
                       child: InkWell(
-                        onTap: () => unawaited(_pickRepo(anchor, git)),
+                        onTap: widget.connected
+                            ? () => unawaited(_pickRepo(anchor, git))
+                            : null,
                         child: forFinger(
                           touch: widget.phone,
                           Row(
@@ -822,7 +825,7 @@ class _GitModeState extends State<GitMode> {
         (
           label: 'Back to ${project.title ?? 'the terminal\'s folder'}',
           logName: 'Git back to own folder',
-          onPressed: project.controller.lookBack,
+          onPressed: widget.connected ? project.controller.lookBack : null,
         ),
     ];
     final pick = [
@@ -830,7 +833,7 @@ class _GitModeState extends State<GitMode> {
         (
           label: 'Pick a folder',
           logName: 'Pick a folder',
-          onPressed: () => onPickFolder(git),
+          onPressed: widget.connected ? () => onPickFolder(git) : null,
         ),
     ];
     // Above what was found in a folder picked: which, and the way back.
@@ -911,7 +914,7 @@ class _GitModeState extends State<GitMode> {
       ...from,
       ?cut,
       if (git.naming)
-        _newBranch(git)
+        _newBranch(git, repo.root)
       else if (!indented)
         Row(
           children: [
@@ -929,7 +932,9 @@ class _GitModeState extends State<GitMode> {
           title: const GitPushRejected().message,
           action: 'Sync',
           alarm: true,
-          onPressed: _busy(git) ? null : () => unawaited(_sync(section)),
+          onPressed: _busy(git)
+              ? null
+              : () => unawaited(_sync(section, root: repo.root)),
         ),
       if (git.syncError case final why?) _error(why),
       _commitBox(git, repo.root, staged.length, indented: indented),
@@ -1090,7 +1095,7 @@ class _GitModeState extends State<GitMode> {
   }
 
   /// The branch row turned into a field, for a branch made from HEAD.
-  Widget _newBranch(GitModeController git) => Column(
+  Widget _newBranch(GitModeController git, String root) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       CallbackShortcuts(
@@ -1107,7 +1112,7 @@ class _GitModeState extends State<GitMode> {
             size: 15,
             color: _p.accent,
           ),
-          onSubmitted: (_) => unawaited(git.createBranch()),
+          onSubmitted: (_) => unawaited(_say(git.createBranch(root: root))),
         ),
       ),
       const SizedBox(height: 6),
@@ -1130,7 +1135,7 @@ class _GitModeState extends State<GitMode> {
               logName: 'Create branch',
               onPressed: _busy(git)
                   ? null
-                  : () => unawaited(git.createBranch()),
+                  : () => unawaited(_say(git.createBranch(root: root))),
             ),
           ),
         ],
@@ -1145,7 +1150,8 @@ class _GitModeState extends State<GitMode> {
   Widget? _syncButton(_Section section) {
     final git = section.git;
     final sync = git.sync;
-    if (sync == null) return null;
+    final root = git.repo?.root;
+    if (sync == null || root == null) return null;
     final can = sync.upstream || sync.publishTo != null;
     return TuiSyncButton(
       label: sync.upstream
@@ -1158,15 +1164,21 @@ class _GitModeState extends State<GitMode> {
       behind: sync.behind,
       busy: git.progress == null ? null : const SidebarSpinner(size: 14),
       touch: widget.phone,
-      onPressed: can && !_busy(git) ? () => unawaited(_sync(section)) : null,
+      onPressed: can && !_busy(git)
+          ? () => unawaited(_sync(section, root: root))
+          : null,
     );
   }
 
-  Future<void> _sync(_Section section) async {
+  Future<void> _sync(_Section section, {required String root}) async {
     final git = section.git;
-    await git.pullThenPush();
-    // Why it stopped is said under the header.
-    if (mounted && (git.syncError != null || git.rejected)) {
+    final why = await git.pullThenPush(root: root);
+    if (!mounted) return;
+    if (why != null) {
+      showToast(context, why, type: TuiToastType.error);
+    } else if (git.repo?.root == root &&
+        (git.syncError != null || git.rejected)) {
+      // Why it stopped is said under the header.
       widget.view.setOpen(section.key, true);
     }
   }
@@ -1768,7 +1780,7 @@ class _Card extends StatelessWidget {
   final VoidCallback? onPressed;
 
   /// Buttons after [action]'s.
-  final List<({String label, String logName, VoidCallback onPressed})> more;
+  final List<({String label, String logName, VoidCallback? onPressed})> more;
 
   /// Something failed: its edge and icon are red.
   final bool alarm;

@@ -527,7 +527,7 @@ void main() {
         for (final x in [12.0, 60.0, 130.0, 200.0, 250.0])
           for (final y in [480.0, 540.0, 600.0]) Offset(x, y),
       ];
-      const sizes = [Size(1200, 800), Size(1000, 700)];
+      const sizes = [Size(1200, 800), Size(1040, 700)];
       for (final (brightness, grain) in [
         (Brightness.dark, 0.0),
         (Brightness.dark, 1.0),

@@ -229,6 +229,61 @@ class ApiProviderInput {
   };
 }
 
+/// Persistent host daemon status returned by `jeansh-agent daemon status`.
+class DaemonStatus {
+  const DaemonStatus({
+    required this.running,
+    this.pid = 0,
+    this.version = '',
+    this.socket = '',
+    this.serviceManager = '',
+    this.serviceInstalled,
+    this.servicePath = '',
+    this.tabCount = 0,
+  });
+
+  final bool running;
+  final int pid;
+  final String version;
+  final String socket;
+
+  /// `"launchd"`, `"systemd"`, `"detached"`, or `""`.
+  final String serviceManager;
+
+  /// Whether the OS service unit (LaunchAgent plist or systemd user unit) is
+  /// currently installed/enabled; `null` when an older helper omits it.
+  final bool? serviceInstalled;
+  final String servicePath;
+  final int tabCount;
+
+  String get serviceLabel => switch (serviceManager) {
+    'launchd' => 'LaunchAgent',
+    'systemd' => 'systemd',
+    'detached' => 'Detached',
+    _ => 'Background service',
+  };
+
+  factory DaemonStatus.fromJson(Map<String, dynamic> json) {
+    final tabs = json['tabs'];
+    return DaemonStatus(
+      running: json['running'] == true,
+      pid: json['pid'] is num ? (json['pid'] as num).toInt() : 0,
+      version: json['version'] is String ? json['version'] as String : '',
+      socket: json['socket'] is String ? json['socket'] as String : '',
+      serviceManager: json['service_manager'] is String
+          ? json['service_manager'] as String
+          : '',
+      serviceInstalled: json['service_installed'] is bool
+          ? json['service_installed'] as bool
+          : null,
+      servicePath: json['service_path'] is String
+          ? json['service_path'] as String
+          : '',
+      tabCount: tabs is List ? tabs.length : 0,
+    );
+  }
+}
+
 /// One agent as `jeansh-agent list` tells it.
 class AgentInfo {
   const AgentInfo({
@@ -503,9 +558,10 @@ class AgentCommands {
       '$program subagent --session ${agentQuote(session)}'
       ' --file ${agentQuote(file)}';
 
-  /// Whether a Claude session is still alive on the host.
-  static String importStatus(String session) =>
-      '$program import status --session ${agentQuote(session)}';
+  /// Whether a Claude or Antigravity session is still alive on the host.
+  static String importStatus(String session, {String? backend}) =>
+      '$program import status --session ${agentQuote(session)}'
+      '${backend == null || backend.isEmpty ? '' : ' --backend ${agentQuote(backend)}'}';
 
   /// Search of the conversations of this host's agents; [query] after `--`
   /// so a query that starts with a dash is a query.
@@ -546,6 +602,11 @@ class AgentCommands {
   static String hookStatus() => '$program hook status';
   static String hookInstall() => '$program hook install';
   static String hookUninstall() => '$program hook uninstall';
+  static String daemonStatus() => '$program daemon status';
+  static String daemonInstall() => '$program daemon install';
+  static String daemonUninstall() => '$program daemon uninstall';
+  static String daemonStop() => '$program daemon stop';
+  static String daemonRestart() => '$program daemon restart';
 
   /// Resumes one finished session as the agent [tab] of [ws]; never stops a
   /// running one (the agent refuses it without --stop, which is not sent).
@@ -553,12 +614,14 @@ class AgentCommands {
     required String session,
     required String ws,
     required String tab,
+    String? backend,
     String? name,
     bool stop = false,
     bool force = false,
   }) =>
       '$program import adopt --session ${agentQuote(session)}'
       ' --ws ${agentQuote(ws)} --tab ${agentQuote(tab)}'
+      '${backend == null || backend.isEmpty ? '' : ' --backend ${agentQuote(backend)}'}'
       '${name == null || name.isEmpty ? '' : ' --name ${agentQuote(name)}'}'
       '${stop ? ' --stop' : ''}${force ? ' --force' : ''}';
 
@@ -631,6 +694,9 @@ class AgentCli {
 
   /// Whether gRPC capability probing succeeded and [grpc] is currently active.
   bool get usingGrpc => _grpcCapable == true && grpc != null && !grpc!.isClosed;
+
+  /// Active transport label for UI status (`"daemon_grpc"` vs `"legacy"`).
+  String get activeTransportLabel => usingGrpc ? 'daemon_grpc' : 'legacy';
 
   /// Resets the cached gRPC capability probe so the next operation re-probes
   /// the host daemon (e.g. after upgrading `jeansh-agent` or reconnecting).
@@ -1109,6 +1175,7 @@ class AgentCli {
     required String session,
     required String ws,
     required String tab,
+    String? backend,
     String? name,
     bool stop = false,
     bool force = false,
@@ -1119,6 +1186,7 @@ class AgentCli {
           session: session,
           ws: ws,
           tab: tab,
+          backend: backend,
           name: name,
           stop: stop,
           force: force,
@@ -1131,10 +1199,14 @@ class AgentCli {
     );
   }
 
-  /// Whether the Claude session is still alive on the host (never throws for
-  /// a session `claude agents` does not know: it is simply not alive).
-  Future<ClaudeSessionStatus> sessionStatus(String session) async {
-    final v = _json(await _run(AgentCommands.importStatus(session)));
+  /// Whether the Claude or Antigravity session is still alive on the host.
+  Future<ClaudeSessionStatus> sessionStatus(
+    String session, {
+    String? backend,
+  }) async {
+    final v = _json(
+      await _run(AgentCommands.importStatus(session, backend: backend)),
+    );
     return ClaudeSessionStatus(
       found: v['found'] == true,
       live: v['live'] == true,
@@ -1736,6 +1808,52 @@ class AgentCli {
   /// Takes only jeansh-agent's own hooks out again.
   Future<void> hookUninstall() async {
     _json(await _run(AgentCommands.hookUninstall()));
+  }
+
+  /// Queries `jeansh-agent daemon status` on the host.
+  Future<DaemonStatus> daemonStatus() async =>
+      DaemonStatus.fromJson(_json(await _run(AgentCommands.daemonStatus())));
+
+  /// Restarts the host daemon via `jeansh-agent daemon restart`, resets the
+  /// gRPC probe, triggers reconnect on [grpc] if attached, and returns the
+  /// refreshed [DaemonStatus].
+  Future<DaemonStatus> daemonRestart() =>
+      _runDaemonMutation(AgentCommands.daemonRestart(), reconnectGrpc: true);
+
+  /// Installs and starts the OS service (LaunchAgent / systemd) or detached
+  /// daemon via `jeansh-agent daemon install` and returns refreshed status.
+  Future<DaemonStatus> daemonInstall() =>
+      _runDaemonMutation(AgentCommands.daemonInstall(), probeGrpc: true);
+
+  /// Stops and removes the OS service unit via `jeansh-agent daemon uninstall`
+  /// and returns refreshed status.
+  Future<DaemonStatus> daemonUninstall() =>
+      _runDaemonMutation(AgentCommands.daemonUninstall());
+
+  /// Stops the host daemon via `jeansh-agent daemon stop` and returns
+  /// refreshed status.
+  Future<DaemonStatus> daemonStop() =>
+      _runDaemonMutation(AgentCommands.daemonStop());
+
+  Future<DaemonStatus> _runDaemonMutation(
+    String command, {
+    bool reconnectGrpc = false,
+    bool probeGrpc = false,
+  }) async {
+    _json(await _run(command));
+    resetGrpcProbe();
+    final client = grpc;
+    if (client != null && !client.isClosed) {
+      if (reconnectGrpc) {
+        client.triggerReconnect();
+      }
+      if (reconnectGrpc || probeGrpc) {
+        try {
+          await resolveGrpc();
+        } catch (_) {}
+      }
+    }
+    return daemonStatus();
   }
 }
 

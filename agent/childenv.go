@@ -10,16 +10,17 @@ import (
 	"sync"
 )
 
-// The environment of the claude this relay starts. A relay started by an SSH
-// exec channel inherits that channel's bare environment: often no USER or
-// LOGNAME, a short PATH, no TMPDIR. Claude Code keys its sign-in on the login
-// name, so a child without USER can look signed out on a host where the
-// person's own terminal is signed in. The child therefore gets what a login
-// shell of the user would give: HOME, USER and LOGNAME from the system, and
-// PATH, TMPDIR and the locale from the login shell, each only where the
-// inherited environment lacks it (PATH is the login one first, then what was
-// inherited). Nothing else is added and nothing is removed; CLAUDE_CONFIG_DIR,
-// for one, is left exactly as it came.
+// The environment of child processes this relay starts (Claude, ACP/agy, and
+// HTTP backend commands). A relay started by an SSH exec channel or LaunchAgent
+// inherits a bare environment: often no USER or LOGNAME, a minimal PATH, no
+// TMPDIR, and none of the exports from ~/.zshrc. The child therefore gets what
+// the user's login and interactive login shells would give: HOME, USER and
+// LOGNAME from the system; TMPDIR and locale from the login shell; PATH merged
+// from the interactive login shell ($SHELL -lic), the login shell ($SHELL -lc),
+// the inherited environment, and $HOME/.local/bin (when that directory exists);
+// and any non-session variables exported by $SHELL -lic that the relay lacks.
+// Inherited values win for non-PATH variables, and explicit Wren overrides
+// (such as claude-api:<id> credentials) are applied on top.
 
 var (
 	loginOnce sync.Once
@@ -28,8 +29,30 @@ var (
 )
 
 func loginInfo() (map[string]string, string) {
+	if os.Getenv("SHELL") == "" {
+		return nil, ""
+	}
 	loginOnce.Do(func() { loginEnv, loginBin = loginProbe() })
 	return loginEnv, loginBin
+}
+
+// mergePathLists joins PATH strings in priority order, deduplicating entries
+// while preserving first-seen order and dropping empty segments.
+func mergePathLists(lists ...string) string {
+	seen := map[string]bool{}
+	var parts []string
+	for _, list := range lists {
+		if list == "" {
+			continue
+		}
+		for _, p := range filepath.SplitList(list) {
+			if p != "" && !seen[p] {
+				seen[p] = true
+				parts = append(parts, p)
+			}
+		}
+	}
+	return strings.Join(parts, string(os.PathListSeparator))
 }
 
 // buildChildEnv returns base completed from login, home and user.
@@ -70,16 +93,27 @@ func buildChildEnv(base []string, login map[string]string, homeDir, userID strin
 			set(k, login[k])
 		}
 	}
+	var pathLists []string
 	if lp := login["PATH"]; lp != "" {
-		seen := map[string]bool{}
-		var parts []string
-		for _, p := range append(filepath.SplitList(lp), filepath.SplitList(have["PATH"])...) {
-			if p != "" && !seen[p] {
-				seen[p] = true
-				parts = append(parts, p)
+		pathLists = append(pathLists, lp)
+	}
+	if hp := have["PATH"]; hp != "" {
+		pathLists = append(pathLists, hp)
+	}
+	if runtime.GOOS != "windows" {
+		effectiveHome := have["HOME"]
+		if effectiveHome == "" {
+			effectiveHome = homeDir
+		}
+		if effectiveHome != "" {
+			localBin := filepath.Join(effectiveHome, ".local", "bin")
+			if st, err := os.Stat(localBin); err == nil && st.IsDir() {
+				pathLists = append(pathLists, localBin)
 			}
 		}
-		set("PATH", strings.Join(parts, string(os.PathListSeparator)))
+	}
+	if merged := mergePathLists(pathLists...); merged != "" {
+		set("PATH", merged)
 	}
 	out := make([]string, 0, len(order))
 	for _, k := range order {
@@ -88,8 +122,10 @@ func buildChildEnv(base []string, login map[string]string, homeDir, userID strin
 	return out
 }
 
-// childEnv is the environment for claude: the relay's, completed from the
-// login shell and then from the user's interactive login shell.
+// childEnv is the shared environment for agent child processes (ClaudeBackend,
+// ACPBackend, HTTPBackend run_command, and login): the relay's environment,
+// completed from the login shell and then from the user's interactive login
+// shell.
 func childEnv() []string {
 	login, _ := loginInfo()
 	env := buildChildEnv(os.Environ(), login, home(), userName())
@@ -108,16 +144,37 @@ func childEnv() []string {
 var (
 	interactiveOnce  sync.Once
 	interactiveVars  map[string]string
+	interactiveMu    sync.Mutex
 	interactiveAdded []string
 )
 
 func interactiveInfo() map[string]string {
+	if os.Getenv("SHELL") == "" || os.Getenv("JEANSH_AGENT_LOGIN_ENV") == "off" {
+		return nil
+	}
 	interactiveOnce.Do(func() { interactiveVars = interactiveProbe() })
 	return interactiveVars
 }
 
 // interactiveNames are the names mergeInteractiveEnv added in this process.
-func interactiveNames() []string { return interactiveAdded }
+func interactiveNames() []string {
+	interactiveMu.Lock()
+	defer interactiveMu.Unlock()
+	return append([]string(nil), interactiveAdded...)
+}
+
+// resetShellEnvCache clears the cached login and interactive shell probes.
+// Intended for tests that swap SHELL or JEANSH_AGENT_LOGIN_ENV via t.Setenv.
+func resetShellEnvCache() {
+	loginOnce = sync.Once{}
+	loginEnv = nil
+	loginBin = ""
+	interactiveOnce = sync.Once{}
+	interactiveVars = nil
+	interactiveMu.Lock()
+	interactiveAdded = nil
+	interactiveMu.Unlock()
+}
 
 // neverMerged are the variables of one terminal session or of one login, which
 // the relay must not take from another.
@@ -180,7 +237,8 @@ func parseEnvDump(out []byte) map[string]string {
 	return vars
 }
 
-// mergeInteractiveEnv adds to env each variable of extra that env lacks.
+// mergeInteractiveEnv merges PATH from extra ahead of env's PATH (deduplicated)
+// and adds to env each non-session variable of extra that env lacks.
 func mergeInteractiveEnv(env []string, extra map[string]string) ([]string, []string) {
 	have := map[string]bool{}
 	for _, kv := range env {
@@ -196,10 +254,29 @@ func mergeInteractiveEnv(env []string, extra map[string]string) ([]string, []str
 	}
 	sort.Strings(added)
 	out := append([]string(nil), env...)
+	if ip := extra["PATH"]; ip != "" {
+		pathIdx := -1
+		var curPath string
+		for i, kv := range out {
+			if k, v, ok := strings.Cut(kv, "="); ok && k == "PATH" {
+				pathIdx = i
+				curPath = v
+			}
+		}
+		if merged := mergePathLists(ip, curPath); merged != "" {
+			if pathIdx >= 0 {
+				out[pathIdx] = "PATH=" + merged
+			} else {
+				out = append(out, "PATH="+merged)
+			}
+		}
+	}
 	for _, k := range added {
 		out = append(out, k+"="+extra[k])
 	}
-	interactiveAdded = added
+	interactiveMu.Lock()
+	interactiveAdded = append([]string(nil), added...)
+	interactiveMu.Unlock()
 	return out, added
 }
 

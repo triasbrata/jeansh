@@ -22,6 +22,7 @@ import '../../session/session_manager.dart';
 import '../../telemetry/tap_log.dart';
 import '../../update/updater.dart';
 import '../bug_report.dart';
+import '../chat_page.dart' show ChatPage;
 import '../host_edit_page.dart';
 import '../right_click.dart';
 import '../tab_order.dart';
@@ -207,9 +208,15 @@ class V2Shell extends StatefulWidget {
 
   static const narrowBelow = 720.0;
 
+  /// Room left on the card's right edge beside the docked sidebar when the
+  /// window buttons are not over the strip.
+  static const _cardInset = 8.0;
+
   /// Below this the sidebar starts hidden, leaving the page the room it is
-  /// laid out for.
-  static const roomyFrom = 880.0;
+  /// laid out for. Sized so the docked sidebar and the card's widest side
+  /// list ([ChatPage.wideFrom]) both fit, so widening the window never hides a
+  /// side list that a narrower window showed.
+  static const roomyFrom = width + _cardInset + ChatPage.wideFrom;
   static const width = 256.0;
   static const collapsedKey = 'sshbox.v2.sidebar.collapsed';
 
@@ -1443,7 +1450,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
             ? const EdgeInsets.all(_frame)
             : drawsWindowButtons
             ? EdgeInsets.zero
-            : const EdgeInsets.fromLTRB(0, 8, 8, 8);
+            : const EdgeInsets.fromLTRB(0, 8, V2Shell._cardInset, 8);
         final framed = padding != EdgeInsets.zero;
         // The toasts keep to the page's own column, clear of the sidebar:
         // centred on the whole window they lay over Settings' back button and
@@ -2098,9 +2105,7 @@ class _V2ShellState extends State<V2Shell> implements SettingsTabHost {
           ? 'in this agent’s workspace'
           : null;
       Widget body(SidebarMode mode) => elsewhere != null
-          ? SidebarEmpty(
-              detail: 'Files and Git are not $elsewhere.',
-            )
+          ? SidebarEmpty(detail: 'Files and Git are not $elsewhere.')
           : _bodies[mode]!.build(context);
       return RightPanel(
         tab: _right.tabFor(agent: agent != null),

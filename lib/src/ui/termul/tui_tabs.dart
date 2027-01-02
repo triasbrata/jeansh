@@ -4,6 +4,7 @@
 //
 // Changed for Jeansh:
 // TuiPanelTabs added, the v2 design's "Panel tabs".
+// Removed TuiTabs's non-interactive "+ split" label.
 
 import 'package:flutter/material.dart';
 
@@ -158,11 +159,6 @@ class TuiTabs extends StatelessWidget {
                 onChanged(i);
               },
             ),
-          const Spacer(),
-          Padding(
-            padding: const EdgeInsets.only(right: 10),
-            child: TuiText('+ split', tone: TuiTextTone.dim, size: 11),
-          ),
         ],
       ),
     );

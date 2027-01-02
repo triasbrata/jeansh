@@ -3466,9 +3466,8 @@ void main() {
     const elsewhere = 'Files and Git are not on this agent’s machine.';
     const otherWorkspace = 'Files and Git are not in this agent’s workspace.';
 
-    HomeStore store(WidgetTester tester) => tester
-        .widget<V2Shell>(find.byType(V2Shell, skipOffstage: false))
-        .home;
+    HomeStore store(WidgetTester tester) =>
+        tester.widget<V2Shell>(find.byType(V2Shell, skipOffstage: false)).home;
 
     Future<void> openAgent(WidgetTester tester) async {
       tester
@@ -3678,10 +3677,9 @@ void main() {
       await tap(tester, find.byKey(const ValueKey('peer-back')));
 
       // Another agent is picked: the page goes, not stays over it.
-      view(tester).agentPane('shop', 'one')!.onOpenAgent((
-        ws: 'shop',
-        tab: 'two',
-      ));
+      view(tester)
+          .agentPane('shop', 'one')!
+          .onOpenAgent((ws: 'shop', tab: 'two'));
       await _settle(tester);
       expect(page, findsNothing);
     });
@@ -3779,10 +3777,7 @@ void main() {
       await _settle(tester);
       await tester.pump(const Duration(seconds: 6));
       await tap(tester, button);
-      expect(
-        find.byType(RightPanelPage, skipOffstage: false),
-        findsOneWidget,
-      );
+      expect(find.byType(RightPanelPage, skipOffstage: false), findsOneWidget);
       expect(store(tester).host!.id, other.id);
       await tap(tester, back);
     });
@@ -3934,8 +3929,7 @@ void main() {
       await tap(tester, button);
       await tap(tester, pageTab('Git'));
       // Git mode's own reads, not the agent view's probe for its marks.
-      int reads() =>
-          shell.ran.where((c) => !c.contains('GITSTATUS')).length;
+      int reads() => shell.ran.where((c) => !c.contains('GITSTATUS')).length;
       final before = reads();
       expect(before, greaterThan(0));
       var seq = 100;
@@ -4829,7 +4823,8 @@ void main() {
           tester.getRect(find.byElementPredicate((x) => x == e)),
       ];
 
-      await resize(tester, 1000);
+      // 748 dp leaves a 736 dp card (< 760 dp), so the panel opens over it.
+      await resize(tester, 748);
       await tap(tester, _button(RightPanelButton.open));
       expect(find.byKey(TuiSidePanelFrame.scrimKey), findsOneWidget);
       await resize(tester, 500);
@@ -4839,7 +4834,7 @@ void main() {
       await _chord(tester, LogicalKeyboardKey.arrowUp, shift: true);
       expect(panes().first.top, isNot(panes().last.top));
 
-      await resize(tester, 1000);
+      await resize(tester, 748);
       expect(find.byKey(RightPanel.panelKey), findsOneWidget);
       expect(find.byKey(TuiSidePanelFrame.scrimKey), findsOneWidget);
       await tester.pumpWidget(const SizedBox());

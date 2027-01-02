@@ -10,7 +10,8 @@
 // it in a SelectionArea does not copy the glyph along.
 // A TuiIconButton is drawn as the v2 design draws it (TermulButtons): a muted
 // icon in a 32 square with rounded corners, washed under the pointer and held
-// down, faded when disabled; a phone keeps the 36 it had.
+// down, faded when disabled; a phone keeps the 36 it had inside a 48 tap area
+// (kMinInteractiveDimension) unless the caller sets size or reach.
 // A TuiIconButton can take the pointer from room round its square (`reach`),
 // which is not washed; its tooltip then opens clear of that room.
 // The tooltip is drawn as the v2 design draws it (TermulCards): the text's
@@ -217,6 +218,12 @@ class _TuiIconButtonState extends State<TuiIconButton> {
     final side =
         widget.size ??
         (isDesktop ? TermulButtons.square : TermulButtons.phoneSquare);
+    final reach =
+        widget.reach != EdgeInsets.zero || widget.size != null || isDesktop
+        ? widget.reach
+        : const EdgeInsets.all(
+            (kMinInteractiveDimension - TermulButtons.phoneSquare) / 2,
+          );
     final on = widget.selected ?? false;
     final ink =
         widget.color ??
@@ -265,7 +272,7 @@ class _TuiIconButtonState extends State<TuiIconButton> {
       ),
     );
     void onHover(bool hover) => setState(() => _hover = hover);
-    final reaches = widget.reach != EdgeInsets.zero;
+    final reaches = reach != EdgeInsets.zero;
 
     final button = Semantics(
       container: true,
@@ -276,10 +283,10 @@ class _TuiIconButtonState extends State<TuiIconButton> {
       child: reaches
           ? TuiSpotInk(
               palette: p,
-              wash: (box) => widget.reach.deflateRect(Offset.zero & box.size),
+              wash: (box) => reach.deflateRect(Offset.zero & box.size),
               onTap: widget.onPressed,
               onHover: onHover,
-              child: Padding(padding: widget.reach, child: face),
+              child: Padding(padding: reach, child: face),
             )
           : InkWell(
               onTap: widget.onPressed,
@@ -296,7 +303,7 @@ class _TuiIconButtonState extends State<TuiIconButton> {
       // Said as something else, the tooltip is for the eye alone.
       excludeFromSemantics: widget.spoken != null,
       // Below all that takes the pointer, not only the middle of the square.
-      verticalOffset: reaches ? (side + widget.reach.vertical) / 2 + 4 : null,
+      verticalOffset: reaches ? (side + reach.vertical) / 2 + 4 : null,
       // A button with an open state inks on a surface of its own: the wash
       // would be hidden under a bar that paints its background.
       child: widget.selected == null

@@ -14,7 +14,6 @@ import '../../db/sql_ddl.dart';
 import '../../db/sql_complete.dart' show sqlKeywords, wordAt;
 import '../../db/sql_engine.dart';
 import '../../db/wire.dart' show DbException;
-import '../../platform.dart';
 import '../../telemetry/app_log.dart';
 import '../db_cell_editor.dart';
 import '../text_size.dart';
@@ -90,9 +89,6 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
   SqlDialect get _d => widget.engine.dialect;
 
   bool get _isPhone => MediaQuery.sizeOf(context).width < _phone;
-
-  /// An icon button's side: 48 dp where a finger presses it.
-  double? get _reach => isDesktop ? null : kMinInteractiveDimension;
 
   SqlTableView? _view;
   var _size = sqlDefaultPageSize;
@@ -919,7 +915,6 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
     final remove = TuiIconButton(
       icon: '',
       data: Icons.remove_circle_outline,
-      size: _reach,
       tooltip: 'Remove condition ${i + 1}',
       onPressed: _conds.length == 1
           ? null
@@ -1281,14 +1276,12 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                 TuiIconButton(
                   icon: '',
                   data: Icons.content_copy,
-                  size: _reach,
                   tooltip: 'Copy JSON',
                   onPressed: () => _copyRowJson(d),
                 ),
                 TuiIconButton(
                   icon: '',
                   data: Icons.close,
-                  size: _reach,
                   tooltip: 'Close detail',
                   onPressed: () => setState(() => _detail = false),
                 ),
@@ -1507,7 +1500,6 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                         TuiIconButton(
                           icon: '',
                           data: Icons.close,
-                          size: _reach,
                           tooltip: 'Remove change ${i + 1}',
                           onPressed: () => setState(() => _ddl.removeAt(i)),
                         ),
@@ -2005,7 +1997,6 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                 TuiIconButton(
                   icon: '',
                   data: Icons.chevron_left,
-                  size: _reach,
                   tooltip: 'Previous page',
                   onPressed: _running || _index == 0
                       ? null
@@ -2019,7 +2010,6 @@ class SqlWorkspaceState extends State<SqlWorkspace> {
                 TuiIconButton(
                   icon: '',
                   data: Icons.chevron_right,
-                  size: _reach,
                   tooltip: 'Next page',
                   onPressed: _running || !_hasMore
                       ? null

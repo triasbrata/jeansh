@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/agent/agent_cli.dart';
 import 'package:sshbox/src/agent/agent_import.dart';
 import 'package:sshbox/src/agent/agent_workspaces.dart';
+import 'package:sshbox/src/agent/workspace.dart';
 import 'package:sshbox/src/ui/agent/agent_import.dart';
 import 'package:sshbox/src/ui/tui.dart';
 
@@ -493,6 +494,146 @@ void main() {
       host.importGroups = [];
       await open(tester);
       expect(find.textContaining('no sessions'), findsOneWidget);
+    });
+
+    testWidgets('displays agy sessions alongside Claude with backend badges, '
+        'filters by backend, and adopts with --backend agy and tab metadata', (
+      tester,
+    ) async {
+      const agyId = 'dddddddd-0000-4000-8000-000000000004';
+      host.importGroups = [
+        {
+          'cwd': '/srv/svc-auth',
+          'sessions': [
+            _session(_a, 'claude task', started: 1700000200000),
+            {
+              'id': '',
+              'sessionId': agyId,
+              'name': 'agy task',
+              'backend': 'agy',
+              'startedAt': 1700000300000,
+              'updatedAt': 1700000300000,
+              'state': 'done',
+              'live': false,
+              'busy': false,
+            },
+          ],
+        },
+      ];
+      await open(tester);
+      expect(
+        find.text('Import agent sessions · 1 of 2 · Pick sessions'),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('import-backend-$agyId')),
+          matching: find.text('Antigravity'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('import-backend-$_a')),
+          matching: find.text('Claude'),
+        ),
+        findsOneWidget,
+      );
+
+      // Filter by backend name.
+      await tester.enterText(
+        find.byKey(const ValueKey('import-filter')),
+        'antigravity',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('agy task'), findsOneWidget);
+      expect(find.text('claude task'), findsNothing);
+
+      // Pick and import the agy session.
+      await tester.tap(find.byKey(const ValueKey('import-session-$agyId')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('import-next')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('import-new-name')),
+        'AgyWs',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('import-run')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Imported 1 session into 1 project'), findsOneWidget);
+      final adoptCmd = host.commands.singleWhere(
+        (c) => c.contains('import adopt'),
+      );
+      expect(adoptCmd, contains("--session '$agyId'"));
+      expect(adoptCmd, contains("--backend 'agy'"));
+
+      final importedTab = ws.workspaces.single.allTabs.single;
+      expect(importedTab.session, agyId);
+      expect(importedTab.backend, AgentBackend.agy);
+
+      // Persisted workspace JSON keeps backend: agy.
+      final savedWs = host.files.values.single;
+      expect(
+        (savedWs['projects'] as List).single['tabs'].single['backend'],
+        'agy',
+      );
+
+      // Subsequent resume / ensureStarted keeps backend: agy.
+      await ws.ensureStarted(ws.workspaces.single.id, importedTab.id);
+      final startCmd = host.commands.lastWhere((c) => c.contains(' start '));
+      expect(startCmd, contains("--backend 'agy'"));
+      expect(startCmd, contains("--resume '$agyId'"));
+
+      await tester.tap(find.byKey(const ValueKey('import-done')));
+      await tester.pumpAndSettle();
+    });
+  });
+
+  group('agy parsing and status', () {
+    test(
+      'parseImportList parses backend and updatedAt, defaulting to claude',
+      () {
+        final groups = parseImportList({
+          'groups': [
+            {
+              'cwd': '/srv/app',
+              'sessions': [
+                {
+                  'sessionId': _a,
+                  'name': 'legacy claude',
+                  'startedAt': 1700000000000,
+                },
+                {
+                  'sessionId': _b,
+                  'name': 'agy conv',
+                  'backend': 'agy',
+                  'updatedAt': 1700000500000,
+                  'state': 'active',
+                  'live': true,
+                  'busy': true,
+                },
+              ],
+            },
+          ],
+        });
+        final rows = groups.single.sessions;
+        expect(rows[0].backend, AgentBackend.claude);
+        expect(rows[0].backendLabel, 'Claude');
+        expect(rows[1].backend, AgentBackend.agy);
+        expect(rows[1].backendLabel, 'Antigravity');
+        expect(rows[1].started, isNotNull);
+        expect(rows[1].stateLabel, 'busy');
+      },
+    );
+
+    test('importStatus passes --backend when specified', () async {
+      await ws.cli.sessionStatus(_b, backend: AgentBackend.agy);
+      expect(
+        host.commands.last,
+        contains("import status --session '$_b' --backend 'agy'"),
+      );
     });
   });
 }

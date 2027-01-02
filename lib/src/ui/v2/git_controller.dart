@@ -177,8 +177,10 @@ class GitModeController extends ChangeNotifier {
   /// Something is being changed: the buttons wait for it.
   bool acting = false;
 
-  /// `Syncing main…`, while a sync runs.
-  String? progress;
+  /// `Syncing main…`, while a sync runs on the repository on screen.
+  String? get progress => _progressRoot == repo?.root ? _progress : null;
+  String? _progress;
+  String? _progressRoot;
 
   /// The last push was refused because the remote has moved.
   bool rejected = false;
@@ -508,9 +510,9 @@ class GitModeController extends ChangeNotifier {
   }
 
   /// A remote out of reach leaves what was last fetched.
-  Future<void> _fetch() async {
+  Future<void> _fetch([GitRepo? target]) async {
     try {
-      await repo?.fetch();
+      await (target ?? repo)?.fetch();
     } on Object {
       // Nothing to say: the counts are only as old as the last fetch.
     }
@@ -563,7 +565,8 @@ class GitModeController extends ChangeNotifier {
       if (generation == _generation) reading = false;
     }
     acting = false;
-    progress = null;
+    _progress = null;
+    _progressRoot = null;
     _tell();
     return why;
   }
@@ -625,8 +628,9 @@ class GitModeController extends ChangeNotifier {
     commitError = null;
     final why = await _act(on: root, (repo) async {
       final message = draft(root);
-      await repo.commit(message.text);
-      message.clear();
+      final text = message.text;
+      await repo.commit(text);
+      if (message.text == text) message.clear();
       sha = committed = await repo.head();
     });
     if (why == null) return (sha, null);
@@ -636,23 +640,27 @@ class GitModeController extends ChangeNotifier {
     return (null, null);
   }
 
-  /// Pulls, then pushes what the remote has not. A pull that stops, on a
-  /// conflict or because git refuses, ends it there: nothing is pushed. A
-  /// branch that tracks nothing yet is published.
-  Future<void> pullThenPush() async {
-    if (repo == null || acting) return;
+  /// Pulls, then pushes what the remote has not in the repository at [root].
+  /// A pull that stops, on a conflict or because git refuses, ends it there:
+  /// nothing is pushed. A branch that tracks nothing yet is published.
+  Future<String?> pullThenPush({required String root}) async {
+    if (repo?.root != root) return moved;
+    if (acting) return null;
     rejected = false;
     syncError = null;
-    progress = 'Syncing $branch…';
-    await _act((repo) async {
+    _progressRoot = root;
+    _progress = 'Syncing $branch…';
+    String? error;
+    var refused = false;
+    final why = await _act(on: root, (repo) async {
       if ((await repo.sync()).upstream) {
         try {
           await repo.pull();
-        } on GitConflicts catch (error) {
-          syncError = error.message;
+        } on GitConflicts catch (e) {
+          error = e.message;
           return;
-        } on GitException catch (error) {
-          syncError = 'Pull failed: ${_reason(error.message)}';
+        } on GitException catch (e) {
+          error = 'Pull failed: ${_reason(e.message)}';
           return;
         }
         // Nothing of ours to send, which a remote only read from would still
@@ -662,13 +670,24 @@ class GitModeController extends ChangeNotifier {
       try {
         await repo.push();
       } on GitPushRejected {
-        rejected = true;
+        refused = true;
         // So the count of what to pull is the remote's own.
-        await _fetch();
-      } on GitException catch (error) {
-        syncError = 'Push failed: ${_reason(error.message)}';
+        await _fetch(repo);
+      } on GitException catch (e) {
+        error = 'Push failed: ${_reason(e.message)}';
       }
     });
+    if (repo?.root != root) {
+      return why ?? error ?? (refused ? const GitPushRejected().message : null);
+    }
+    if (error != null) {
+      syncError = error;
+      _tell();
+    } else if (refused) {
+      rejected = true;
+      _tell();
+    }
+    return null;
   }
 
   /// Whether [target] is now checked out.
@@ -707,15 +726,22 @@ class GitModeController extends ChangeNotifier {
     _tell();
   }
 
-  Future<void> createBranch() async {
+  Future<String?> createBranch({required String root}) async {
+    if (repo?.root != root) return moved;
+    if (acting) return null;
     nameError = null;
-    final why = await _act((repo) => repo.createBranch(branchName.text));
+    final why = await _act(
+      on: root,
+      (repo) => repo.createBranch(branchName.text),
+    );
+    if (repo?.root != root) return why;
     if (why == null) {
       naming = false;
     } else {
       nameError = _reason(why);
     }
     _tell();
+    return null;
   }
 
   Future<void> init() async {

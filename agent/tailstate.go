@@ -46,8 +46,11 @@ type tailState struct {
 	calls   map[string]json.RawMessage // Agent calls, by tool_use id
 
 	askAt map[string]string // when each ask was made
-	// The reload being restored from, and when its card first showed.
+	// The reload being restored from, when its card first showed, and whether
+	// a reload note and restore card are still waiting to pair.
 	restoreID, restoreAt string
+	reloadNote           bool
+	restoreNeedsNote     string
 	// What the left out part showed that the transcript does not hold: cards
 	// answered, tasks that ended, the relay's own notes.
 	rows     []tailRow
@@ -56,9 +59,10 @@ type tailState struct {
 
 // tailRow is one such row: the events that make it, and when.
 type tailRow struct {
-	At   string            `json:"ts"`
-	Ev   []json.RawMessage `json:"ev"`
-	exit bool              // gone once another claude starts
+	At        string            `json:"ts"`
+	Ev        []json.RawMessage `json:"ev"`
+	exit      bool              // gone once another claude starts
+	restoreID string            // restore row still waiting for claude_reloaded
 }
 
 func (r tailRow) size() (n int) {
@@ -68,15 +72,19 @@ func (r tailRow) size() (n int) {
 	return n
 }
 
-// row keeps one, the oldest given up past [rowsMax].
-func (t *tailState) row(at string, exit bool, ev ...json.RawMessage) {
-	r := tailRow{at, ev, exit}
-	t.rows = append(t.rows, r)
-	t.rowBytes += r.size()
+func (t *tailState) trimRows() {
 	for len(t.rows) > 1 && t.rowBytes > rowsMax {
 		t.rowBytes -= t.rows[0].size()
 		t.rows = t.rows[1:]
 	}
+}
+
+// row keeps one, the oldest given up past [rowsMax].
+func (t *tailState) row(at string, exit bool, ev ...json.RawMessage) {
+	r := tailRow{At: at, Ev: ev, exit: exit}
+	t.rows = append(t.rows, r)
+	t.rowBytes += r.size()
+	t.trimRows()
 }
 
 // resolve takes an ask off those that wait and keeps its card as a row, with
@@ -246,6 +254,7 @@ func (t *tailState) relay(kind, at string, ev json.RawMessage) {
 		t.working = true
 	case "started":
 		t.started, t.working, t.sleep, t.notSignedIn = ev, false, "", false
+		t.reloadNote = false
 		t.withdrawn()
 		t.rows = slices.DeleteFunc(t.rows, func(r tailRow) bool {
 			if r.exit {
@@ -259,9 +268,18 @@ func (t *tailState) relay(kind, at string, ev json.RawMessage) {
 		// banner after `live` carries the whole card.
 		if e.ID != t.restoreID {
 			t.restoreID, t.restoreAt = e.ID, at
+			if t.reloadNote {
+				t.reloadNote = false
+				t.restoreNeedsNote = ""
+			} else {
+				t.restoreNeedsNote = e.ID
+			}
 		}
 		if e.Phase == "done" {
 			t.row(t.restoreAt, false, ev)
+			if t.restoreNeedsNote == e.ID {
+				t.rows[len(t.rows)-1].restoreID = e.ID
+			}
 		}
 	case "restart_deferred":
 		t.restart = ev
@@ -273,7 +291,29 @@ func (t *tailState) relay(kind, at string, ev json.RawMessage) {
 	case "interrupt_failed", "rejected", "rules_kept", "auto_allowed":
 		t.row(at, false, ev)
 	case "claude_reloaded":
-		t.row(at, false, ev)
+		if e.Version != "" && t.restoreNeedsNote != "" {
+			id := t.restoreNeedsNote
+			t.restoreNeedsNote = ""
+			placed := false
+			for i := len(t.rows) - 1; i >= 0; i-- {
+				if t.rows[i].restoreID == id {
+					t.rows[i].Ev = append([]json.RawMessage{ev}, t.rows[i].Ev...)
+					t.rows[i].restoreID = ""
+					t.rowBytes += len(ev)
+					t.trimRows()
+					placed = true
+					break
+				}
+			}
+			if !placed {
+				t.row(t.restoreAt, false, ev)
+			}
+		} else {
+			if e.Version != "" {
+				t.reloadNote = true
+			}
+			t.row(at, false, ev)
+		}
 		// The version installed now, which the start before it did not name.
 		var started map[string]any
 		if e.Version != "" && json.Unmarshal(t.started, &started) == nil {

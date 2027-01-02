@@ -9,11 +9,16 @@ import 'package:sshbox/src/agent/agent_wake_hooks.dart';
 import 'package:sshbox/src/files/file_browser.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/ui/termul/termul_palette.dart';
+import 'package:sshbox/src/ui/termul/termul_theme.dart';
+import 'package:sshbox/src/ui/termul/tui_block.dart';
 import 'package:sshbox/src/ui/termul/tui_button.dart';
+import 'package:sshbox/src/ui/termul/tui_check_row.dart';
 import 'package:sshbox/src/ui/termul/tui_field.dart';
+import 'package:sshbox/src/ui/termul/tui_filter_chip.dart';
 import 'package:sshbox/src/ui/toast.dart';
 import 'package:sshbox/src/ui/tui.dart' show jeanshTheme;
 import 'package:sshbox/src/ui/v2/home_store.dart';
+import 'package:sshbox/src/ui/v2/sidebar_row.dart';
 
 import 'fake_agent_host.dart';
 import 'support/dialog_frame.dart';
@@ -337,10 +342,14 @@ void main() {
   ) async {
     await _open(tester, records: {'staging': '1.2.3'});
     expect(_text('Or use another machine'), findsOneWidget);
-    expect(_text('bastion-staging · agent installed'), findsOneWidget);
+    final chip = find.byWidgetPredicate(
+      (w) =>
+          w is TuiFilterChip && w.label == 'bastion-staging · agent installed',
+    );
+    expect(chip, findsOneWidget);
     // This machine is for a desktop, not a phone.
     expect(_text('This machine'), findsNothing);
-    await _tap(tester, _text('bastion-staging · agent installed'));
+    await _tap(tester, chip);
     expect(_text('bastion-staging has no workspace yet'), findsOneWidget);
   });
 
@@ -380,11 +389,11 @@ void main() {
       'SHA-256 checked in the app and on the server',
       '0700 · no sudo · your account only',
       'Adds a small hook to ~/.claude/settings.json for permission requests '
-          'and status. Remove it with the alarm button in the agent window.',
+          'and status. Remove it in Settings › Agents or the workspace menu.',
     ]) {
       expect(_text(line), findsOneWidget, reason: line);
     }
-    expect(_text('Settings › Agents'), findsNothing);
+    expect(_text('alarm button'), findsNothing);
     expect(rig.installed, isFalse);
     expect(rig.agents['box']!.hooksInstalled, isFalse);
     await _tap(tester, _button('Cancel'));
@@ -401,6 +410,7 @@ void main() {
     await _tap(tester, _button('Set up'));
     await _tap(tester, _button('Install'));
     expect(_text('Installing jeansh-agent on dev-box...'), findsOneWidget);
+    expect(find.byType(TuiCheckRow), findsNWidgets(4));
     expect(_text('Downloading jeansh-agent · 4.0 / 9.0 MB'), findsOneWidget);
     expect(_text('Checking SHA-256 · app and server'), findsOneWidget);
     expect(_text('Starting jeansh-agent'), findsOneWidget);
@@ -411,6 +421,27 @@ void main() {
     expect(_text('Name your workspace'), findsOneWidget);
     expect(rig.agents['box']!.hooksInstalled, isTrue);
     expect(await AgentWakeHooks.answer('box'), 'installed');
+  });
+
+  _test('when adding the wake hook after install fails, the toast names '
+      'Settings › Agents and the workspace menu', (tester) async {
+    shownToasts.clear();
+    await _open(
+      tester,
+      before: (r) =>
+          r.agents['box']!.hookInstallError = 'hook install: permission denied',
+    );
+    await _tap(tester, _button('Set up'));
+    await _tap(tester, _button('Install'));
+    expect(_text('Name your workspace'), findsOneWidget);
+    expect(
+      shownToasts,
+      contains(
+        'The wake hooks could not be added on dev-box. '
+        'Add them in Settings › Agents or the workspace menu.',
+      ),
+    );
+    expect(shownToasts.join('\n'), isNot(contains('alarm button')));
   });
 
   _test('a failed install says why, in one sentence, and Retry goes '
@@ -424,12 +455,34 @@ void main() {
       findsOneWidget,
     );
     expect(
-      _text('Unsupported system · disk full · ~/.local not writable'),
+      find.ancestor(
+        of: _text('Unsupported system · disk full · ~/.local not writable'),
+        matching: find.byType(TuiBlock),
+      ),
       findsOneWidget,
     );
-    expect(_text('Show details ›'), findsOneWidget);
-    await _tap(tester, _text('Show details ›'));
-    expect(_text('Hide details ‹'), findsOneWidget);
+    final showDetails = _button('Show details ›');
+    expect(showDetails, findsOneWidget);
+    expect(
+      tester.widget<TuiButton>(showDetails).variant,
+      TuiButtonVariant.link,
+    );
+    await _tap(tester, showDetails);
+    final hideDetails = _button('Hide details ‹');
+    expect(hideDetails, findsOneWidget);
+    expect(
+      tester.widget<TuiButton>(hideDetails).variant,
+      TuiButtonVariant.link,
+    );
+    final logText = find.byType(SelectableText);
+    expect(
+      find.ancestor(of: logText, matching: find.byType(TuiBlock)),
+      findsOneWidget,
+    );
+    expect(
+      tester.widget<SelectableText>(logText).style?.fontFamily,
+      TermulFonts.mono,
+    );
     expect(rig.agents['box']!.hooksInstalled, isFalse);
     await _tap(tester, _button('Retry'));
     await _tap(tester, _button('Install'));
@@ -516,6 +569,13 @@ void main() {
       tester.widget<TuiField>(_field('Folder on the host')).controller.text,
       '/home/me',
     );
+    expect(
+      find.ancestor(
+        of: find.byWidgetPredicate((w) => w is SidebarRow && w.label == 'edot'),
+        matching: find.byType(TuiBlock),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('edot'), findsOneWidget);
     expect(find.text('.cache'), findsNothing, reason: 'hidden folders');
     expect(find.text('notes.txt'), findsNothing, reason: 'folders only');
@@ -526,6 +586,13 @@ void main() {
     );
     expect(find.text('svc-auth'), findsOneWidget);
     await _tap(tester, find.text('.. up'));
+    expect(
+      find.ancestor(
+        of: find.byWidgetPredicate((w) => w is SidebarRow && w.label == 'edot'),
+        matching: find.byType(TuiBlock),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('edot'), findsOneWidget);
     await _tap(tester, find.text('edot'));
     await _tap(tester, find.text('svc-auth'));

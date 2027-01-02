@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import '../../telemetry/tap_log.dart';
 import 'termul_palette.dart';
 import 'termul_theme.dart';
+import 'tui_menu.dart';
 import 'tui_tooltip.dart';
 
 /// A choice inside [TuiSegments].
@@ -133,6 +134,7 @@ class TuiSearchBox extends StatelessWidget {
                 autocorrect: autocorrect,
                 style: words,
                 cursorColor: p.accent,
+                contextMenuBuilder: tuiTextContextMenu,
                 onChanged: onChanged,
                 onSubmitted: onSubmitted,
                 onEditingComplete: onEditingComplete,

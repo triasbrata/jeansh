@@ -16,6 +16,7 @@
 import 'package:flutter/material.dart';
 
 import 'termul_theme.dart';
+import 'tui_menu.dart';
 import 'tui_text.dart';
 import 'tui_tooltip.dart';
 
@@ -593,6 +594,7 @@ class _DropdownPanelState<T> extends State<_DropdownPanel<T>> {
                     color: p.text,
                   ),
                   cursorColor: p.accent,
+                  contextMenuBuilder: tuiTextContextMenu,
                   decoration: InputDecoration(
                     isDense: true,
                     hintText: 'Filter…',

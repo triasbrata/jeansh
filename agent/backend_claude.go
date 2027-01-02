@@ -387,6 +387,21 @@ func findClaude() (string, error) {
 // (what the person's own terminal runs, the only first choice), or, only when
 // that lookup finds nothing, "PATH" or "fixed path".
 func findClaudeSource() (string, string, error) {
+	if interactive := interactiveInfo(); interactive["PATH"] != "" {
+		name := "claude"
+		if runtime.GOOS == "windows" {
+			name = "claude.exe"
+		}
+		for _, dir := range filepath.SplitList(interactive["PATH"]) {
+			if dir == "" {
+				continue
+			}
+			cand := filepath.Join(dir, name)
+			if isExec(cand) {
+				return cand, "login shell", nil
+			}
+		}
+	}
 	if _, p := loginInfo(); p != "" {
 		return p, "login shell", nil
 	}
