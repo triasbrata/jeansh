@@ -23,10 +23,18 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/ade_db_card.dart';
 import 'package:sshbox/src/ui/agent/db_access_cards.dart';
+import 'package:sshbox/src/ui/agent/db_add_connection.dart';
 import 'package:sshbox/src/ui/agent/db_result_cards.dart';
 import 'package:sshbox/src/ui/agent/permission_card.dart' show AskGate;
 import 'package:sshbox/src/ui/toast.dart' show shownToasts;
-import 'package:sshbox/src/ui/tui.dart' show jeanshTheme;
+import 'package:sshbox/src/ui/tui.dart'
+    show
+        TuiDialog,
+        TuiDropdown,
+        TuiField,
+        TuiIconButton,
+        TuiSpinner,
+        jeanshTheme;
 
 import 'support/dialog_frame.dart';
 
@@ -707,7 +715,10 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    Finder field(String label) => find.byKey(ValueKey('db-add-$label'));
+    Finder field(String label) => find.descendant(
+      of: find.byKey(ValueKey('db-add-$label')),
+      matching: find.byType(TextField),
+    );
     Future<void> open() async {
       await tester.tap(find.bySemanticsLabel('Set up now'));
       await tester.pumpAndSettle();
@@ -736,18 +747,40 @@ void main() {
     expect(sent(), isNot(contains('ready')));
 
     await open();
+    expect(find.byType(TuiDialog), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(TuiDialog),
+        matching: find.byType(TuiIconButton),
+      ),
+      findsOneWidget,
+    );
     for (final e in {
       'Type': 'PostgreSQL',
       'Host': 'localhost',
       'Port': '5432',
       'Database': 'shop',
     }.entries) {
+      expect(find.byKey(ValueKey('db-add-${e.key}')), findsOneWidget);
+      final tuiField = tester.widget<TuiField>(
+        find.byKey(ValueKey('db-add-${e.key}')),
+      );
+      expect(tuiField.readOnly, true, reason: e.key);
       final box = tester.widget<TextField>(field(e.key));
       expect(box.controller!.text, e.value, reason: e.key);
       expect(box.readOnly, true, reason: e.key);
     }
     expect(field('User'), findsNothing);
     expect(find.text('Through'), findsNothing);
+    final passwordField = tester.widget<TuiField>(
+      find.byKey(const ValueKey('db-add-Password')),
+    );
+    expect(passwordField.obscure, true);
+    final passwordBox = tester.widget<TextField>(field('Password'));
+    expect(passwordBox.obscureText, true);
+    expect(passwordBox.autocorrect, false);
+    expect(passwordBox.enableSuggestions, false);
+    expect(passwordBox.enableIMEPersonalizedLearning, false);
     expect(
       find.text('Only the password is missing. It stays on this device.'),
       findsOneWidget,
@@ -787,6 +820,7 @@ void main() {
     await tester.pumpAndSettle();
     await show('x', pin: 'SHA256:new');
     await open();
+    expect(find.byType(TuiDropdown<String>), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('db-add-through')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('fresh').last);
@@ -1044,6 +1078,128 @@ void main() {
     expect(find.text('Database access · edot'), findsNothing);
     rig.hub.dispose();
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('database access shows TuiSpinner while waiting for grants', (
+    tester,
+  ) async {
+    final pending = Completer<String>();
+    final hub = AdeDatabases(
+      host: _box,
+      open: (_) => throw UnimplementedError(),
+      cli: AgentCli((_) => pending.future),
+      secrets: InMemorySecretStore(),
+      label: 'mac',
+      connected: () => false,
+      dial: (_) => throw UnimplementedError(),
+      confirm: (_, _) async => false,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => showDbAccess(
+                context,
+                hub,
+                const Workspace(id: 'w', name: 'edot', projects: []),
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(TuiDialog), findsOneWidget);
+    expect(find.byType(TuiIconButton), findsOneWidget);
+    expect(find.byType(TuiSpinner), findsOneWidget);
+    pending.complete('{"path":"p","workspace":[],"agents":{}}');
+    await tester.pumpAndSettle();
+    expect(find.byType(TuiSpinner), findsNothing);
+    expect(find.text('WHOLE WORKSPACE'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+    hub.dispose();
+  });
+
+  testWidgets('DbAddConnection: long through list filters in TuiDropdown and '
+      'password stays obscured', (tester) async {
+    final hosts = [
+      for (var i = 0; i < 10; i++)
+        HostProfile(
+          id: 'h$i',
+          label: 'jump-$i',
+          host: '10.0.0.$i',
+          username: 'me',
+        ),
+    ];
+    DbAdded? added;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () async {
+                added = await showDialog<DbAdded>(
+                  context: context,
+                  builder: (_) => DbAddConnection(
+                    grant: const DbGrant(
+                      fp: 'f',
+                      name: 'orders',
+                      engine: 'PostgreSQL',
+                      env: DbEnvironment.development,
+                      host: 'db',
+                      port: 5432,
+                      database: 'shop',
+                      user: 'app',
+                    ),
+                    kind: 'PostgreSQL',
+                    host: 'dev-box',
+                    phone: false,
+                    through: hosts,
+                    initialThrough: 'h0',
+                  ),
+                );
+              },
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(TuiDialog), findsOneWidget);
+    expect(find.byType(TuiField), findsNWidgets(6));
+    expect(find.byType(TuiDropdown<String>), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('db-add-through')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(CustomSingleChildLayout),
+        matching: find.byType(TextField),
+      ),
+      'jump-9',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('jump-9').last);
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.descendant(
+        of: find.byKey(const ValueKey('db-add-Password')),
+        matching: find.byType(TextField),
+      ),
+      's3cr3t',
+    );
+    await tester.tap(find.bySemanticsLabel('Save & allow'));
+    await tester.pumpAndSettle();
+    expect(added, (password: 's3cr3t', through: 'h9'));
   });
 
   testWidgets('a result under its tool row: the panel on a desktop, the card '

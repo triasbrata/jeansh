@@ -1772,21 +1772,15 @@ class _AgentLauncherState extends State<AgentLauncher>
                 Icon(Icons.add, size: 16, color: p.accent),
                 const SizedBox(width: 8),
                 const Expanded(child: TuiText('New agent', bold: true)),
-                InkWell(
+                TuiButton(
                   key: const ValueKey('launcher-back'),
-                  onTap: _back,
-                  borderRadius: BorderRadius.circular(8),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    child: TuiText(
-                      narrow ? '‹ Back' : 'Esc back',
-                      size: 12,
-                      tone: narrow ? TuiTextTone.accent : TuiTextTone.dim,
-                    ),
-                  ),
+                  label: narrow ? '‹ Back' : 'Esc back',
+                  variant: narrow
+                      ? TuiButtonVariant.link
+                      : TuiButtonVariant.ghost,
+                  size: TuiButtonSize.small,
+                  compact: true,
+                  onPressed: _back,
                 ),
               ],
             ),
@@ -1869,13 +1863,15 @@ class _AgentLauncherState extends State<AgentLauncher>
                           ),
                           lead: [
                             Builder(
-                              builder: (anchor) => IconButton(
+                              builder: (anchor) => TuiIconButton(
                                 key: const ValueKey('launcher-attach'),
                                 tooltip: 'Add a photo or a file',
-                                visualDensity: VisualDensity.compact,
-                                iconSize: 18,
+                                size: isDesktop
+                                    ? TermulButtons.square
+                                    : TermulButtons.phoneSquare,
+                                icon: '+',
+                                data: Icons.add,
                                 onPressed: () => unawaited(_attachMenu(anchor)),
-                                icon: const Icon(Icons.add),
                               ),
                             ),
                             const SizedBox(width: 4),
@@ -1887,7 +1883,7 @@ class _AgentLauncherState extends State<AgentLauncher>
                               : null,
                           end: [
                             const SizedBox(width: 4),
-                            DictationButton(_dictation, iconSize: 18),
+                            DictationButton(_dictation),
                             const SizedBox(width: 4),
                             ListenableBuilder(
                               listenable: _text,
@@ -2156,7 +2152,7 @@ class _AgentLauncherState extends State<AgentLauncher>
               ),
             ),
           const SizedBox(width: 8),
-          DictationButton(_dictation, iconSize: 18),
+          DictationButton(_dictation),
           const SizedBox(width: 8),
           TuiButton(
             key: const ValueKey('launcher-go'),
@@ -2380,81 +2376,32 @@ class _Chip<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final color = overridden ? p.accent : p.text;
     final iconColor = switch (tint) {
       final picked? => tuiProjectInk(context, picked, on: p.panel),
       null => null,
     };
-    if (composer) {
-      return TuiChip(
-        key: ValueKey('launcher-chip-$keyName'),
-        label: label,
-        // The whole name, where the chip cuts it.
-        tip: [label, ?tip].join('\n'),
-        dot: dot?.call(p),
-        icon: dot == null ? icon : null,
-        tint: iconColor,
-        words: [label],
-        ink: overridden ? p.accent : null,
-        chevron: options.isNotEmpty || menu != null,
-        onTap:
-            menu ??
-            (options.isEmpty ? null : (anchor) => _menu(context, anchor)),
-      );
-    }
-    Widget chip = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        borderRadius: TermulInputs.radius,
-        border: Border.all(color: overridden || framed ? p.accent : p.border),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (icon != null) ...[
-            Icon(icon, size: 14, color: iconColor ?? color),
-            const SizedBox(width: 6),
-          ],
-          Flexible(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 12, color: color),
-            ),
-          ),
-          if (options.isNotEmpty) ...[
-            const SizedBox(width: 4),
-            Icon(Icons.expand_more, size: 14, color: p.muted),
-          ],
-        ],
-      ),
-    );
-    if (tip != null) chip = TuiTooltip(message: tip!, child: chip);
-    if (onTap != null) {
-      return Semantics(
-        button: true,
-        toggled: keyName == 'sessions' ? overridden : null,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: TermulInputs.radius,
-          child: chip,
-        ),
-      );
-    }
-    if (options.isEmpty) {
-      return KeyedSubtree(key: ValueKey('launcher-chip-$keyName'), child: chip);
-    }
-    return Builder(
-      key: ValueKey('launcher-chip-$keyName'),
-      builder: (anchor) => Semantics(
-        button: true,
-        child: InkWell(
-          onTap: () => _menu(context, anchor),
-          borderRadius: TermulInputs.radius,
-          child: chip,
-        ),
-      ),
+    final Future<void> Function(BuildContext anchor)? tap =
+        menu ??
+        (options.isNotEmpty
+            ? (anchor) => _menu(context, anchor)
+            : onTap != null
+            ? (_) async => onTap!()
+            : null);
+    return TuiChip(
+      key: key == null ? ValueKey('launcher-chip-$keyName') : null,
+      label: label,
+      // The whole name, where the chip cuts it.
+      tip: composer ? [label, ?tip].join('\n') : tip ?? '',
+      dot: dot?.call(p),
+      icon: dot == null ? icon : null,
+      tint: iconColor,
+      words: [label],
+      ink: overridden ? p.accent : null,
+      outlined: !composer,
+      framed: !composer && (overridden || framed),
+      toggled: keyName == 'sessions' ? overridden : null,
+      chevron: options.isNotEmpty || menu != null,
+      onTap: tap,
     );
   }
 }
@@ -2483,81 +2430,83 @@ class _LauncherRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final radius = BorderRadius.circular(10);
-    Widget line(
-      String text, {
-      Color? color,
-      double size = 13,
-      bool bold = false,
-    }) => Text(
-      text,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        color: color ?? p.text,
-        fontSize: size,
-        fontWeight: bold ? FontWeight.w600 : null,
-      ),
-    );
     return TuiPickRow(
       key: ValueKey('launcher-${item.id}'),
       onTap: onTap,
       onPoint: onPoint,
-      borderRadius: radius,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          color: selected ? p.selection : null,
-          borderRadius: radius,
-        ),
-        child: Row(
-          children: [
-            Icon(item.icon, size: 16, color: selected ? p.accent : p.muted),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  line(item.title, bold: true),
-                  if (item.code)
-                    // Whole, however long: it scrolls past a few lines.
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxHeight: 72),
-                      child: SingleChildScrollView(
-                        child: TuiText(
-                          item.detail,
-                          code: true,
-                          size: 12,
-                          tone: TuiTextTone.muted,
-                        ),
-                      ),
-                    )
-                  else
-                    line(item.detail, color: p.muted, size: 11),
-                ],
-              ),
-            ),
-            const SizedBox(width: 10),
-            if (item.badge case final badge?) ...[
-              TuiBadge(
-                label: badge,
-                icon: item.badgeIcon,
-                tone: item.badgeTone,
-              ),
-              const SizedBox(width: 8),
-            ],
-            if (shortcut case final shortcut?) ...[
-              TuiText(shortcut, size: 11, tone: TuiTextTone.muted),
+      borderRadius: TermulInputs.rowRadius,
+      child: TuiRowLight(
+        selected: selected,
+        hover: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(
+            children: [
+              Icon(item.icon, size: 16, color: selected ? p.accent : p.muted),
               const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TuiText(
+                      item.title,
+                      size: 13,
+                      bold: true,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    if (item.code)
+                      // Whole, however long: it scrolls past a few lines.
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 72),
+                        child: SingleChildScrollView(
+                          child: TuiText(
+                            item.detail,
+                            code: true,
+                            size: 12,
+                            tone: TuiTextTone.muted,
+                          ),
+                        ),
+                      )
+                    else
+                      TuiText(
+                        item.detail,
+                        size: 11,
+                        tone: TuiTextTone.muted,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              if (item.badge case final badge?) ...[
+                TuiBadge(
+                  label: badge,
+                  icon: item.badgeIcon,
+                  tone: item.badgeTone,
+                ),
+                const SizedBox(width: 8),
+              ],
+              if (shortcut case final shortcut?) ...[
+                TuiText(shortcut, size: 11, tone: TuiTextTone.muted),
+                const SizedBox(width: 10),
+              ],
+              if (choice case final choice?)
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 180),
+                  child: choice,
+                )
+              else
+                TuiText(
+                  item.action,
+                  size: 11,
+                  tone: TuiTextTone.muted,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
             ],
-            if (choice case final choice?)
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 180),
-                child: choice,
-              )
-            else
-              line(item.action, color: p.muted, size: 11),
-          ],
+          ),
         ),
       ),
     );

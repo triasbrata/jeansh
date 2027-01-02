@@ -207,8 +207,10 @@ class SubAgentScreen extends StatelessWidget {
     required this.chat,
     required this.id,
     required this.onTapLink,
+    this.hostId = '',
   });
 
+  final String hostId;
   final String agent;
   final AgentChat chat;
   final String id;
@@ -220,6 +222,7 @@ class SubAgentScreen extends StatelessWidget {
     builder: (context, _) => _ReadOnlyScreen(
       title: '$agent › ${subNameOf(chat, id)}',
       body: SubAgentView(
+        hostId: hostId,
         chat: chat,
         id: id,
         footer: true,
@@ -227,6 +230,7 @@ class SubAgentScreen extends StatelessWidget {
         onOpenSub: (inner) => Navigator.of(context).push<void>(
           MaterialPageRoute(
             builder: (_) => SubAgentScreen(
+              hostId: hostId,
               agent: agent,
               chat: chat,
               id: inner,

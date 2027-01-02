@@ -568,6 +568,13 @@ class AgentChat extends ChangeNotifier {
       if (t.isSubAgent && !t.foreground) t,
   ];
 
+  /// All active in-process sub-agents (foreground or background) that would be
+  /// affected by switching backends mid-flight (#1424).
+  List<BackgroundTask> get runningSubAgents => [
+    for (final t in _bg.running)
+      if (t.isSubAgent) t,
+  ];
+
   /// Stops the turn that is running, as Esc does in Claude Code's terminal.
   /// False when there is no turn or no live attach.
   bool interrupt() {
@@ -1064,6 +1071,12 @@ class AgentChat extends ChangeNotifier {
   /// as Chat mode finds them. What only the live events have stays
   /// ([mergeSubHistory]). True when the transcript was taken.
   Future<bool> loadSubAgentHistory(String toolUseId) async {
+    // Antigravity (`agy`) sub-agents have no Claude internal `.jsonl`
+    // transcript; their state comes from official ACP tool payloads and events.
+    if (_backendInfo.backend == AgentBackend.agy ||
+        _subRuns[toolUseId]?.call?.name == 'invoke_subagent') {
+      return false;
+    }
     final session = sessionId;
     final list = subAgents;
     final lines = subAgentLines;
@@ -1726,9 +1739,36 @@ class AgentChat extends ChangeNotifier {
   /// Request id and target of an in-flight `jeansh_switch_backend` request.
   String? _switchAsk;
   String? _switchTarget;
+  bool _drainingForSwitch = false;
+  DateTime? _switchDrainDeadline;
+  int _switchDrainTimeoutSeconds = 45;
+  List<Map<String, dynamic>> _drainingSubAgents = const [];
 
   /// True while a mid-conversation backend switch is in flight.
   bool get switchingBackend => _switchAsk != null;
+
+  /// Target backend of the in-flight switch, if any.
+  String? get switchTarget => _switchTarget;
+
+  /// True while the relay is in `draining_for_switch`, waiting for active
+  /// in-process subagents to wrap up before switching (#1424).
+  bool get drainingForSwitch => _drainingForSwitch;
+
+  /// Bounded deadline for the active `draining_for_switch` countdown, if any.
+  DateTime? get switchDrainDeadline => _switchDrainDeadline;
+
+  /// Total bounded drain timeout in seconds reported by the relay.
+  int get switchDrainTimeoutSeconds => _switchDrainTimeoutSeconds;
+
+  /// Snapshot of subagents included in the active `draining_for_switch` event.
+  List<Map<String, dynamic>> get drainingSubAgents => _drainingSubAgents;
+
+  void _clearSwitchDrainState() {
+    _drainingForSwitch = false;
+    _switchDrainDeadline = null;
+    _switchDrainTimeoutSeconds = 45;
+    _drainingSubAgents = const [];
+  }
 
   /// Last backend switch error reported by the relay, if any.
   String? get switchError => _switchError;
@@ -1765,35 +1805,45 @@ class AgentChat extends ChangeNotifier {
   /// Requests a live mid-conversation backend switch to [targetBackend] via
   /// `jeansh_switch_backend`. Refuses client-side while [working], while a
   /// permission request is pending ([hasPendingAsk]), while another switch is
-  /// in flight ([switchingBackend]), or when the relay does not support live
-  /// switching ([supportsSwitchBackend]).
-  Future<void> switchBackend(String targetBackend, {bool force = false}) async {
+  /// in flight ([switchingBackend]) — except when [mode] is `'harvest'` to
+  /// cut short an active `draining_for_switch` countdown — or when the relay
+  /// does not support live switching ([supportsSwitchBackend]).
+  Future<void> switchBackend(
+    String targetBackend, {
+    bool force = false,
+    String? mode,
+  }) async {
     final target = AgentBackend.maybeParse(targetBackend);
     if (target == null || target == backend) return;
+    final cancelDrain = mode == 'harvest' && _drainingForSwitch;
     if (!canChange ||
         !_supportsSwitchBackend ||
-        _working ||
-        hasPendingAsk ||
-        switchingBackend) {
+        (!cancelDrain && (_working || hasPendingAsk || switchingBackend))) {
       return;
     }
     final rid = 'jeansh-$device-switch-${++_changeCount}';
     _switchError = null;
     _switchNeedsForceTarget = null;
     _switchNeedsForceReason = null;
-    final sent = _write({
+    final payload = <String, dynamic>{
       'type': 'jeansh_switch_backend',
       'request_id': rid,
       'backend': target,
       'force': force,
-    });
+    };
+    if (mode != null && mode.isNotEmpty) {
+      payload['mode'] = mode;
+    }
+    final sent = _write(payload);
     if (!sent) {
       _switchError = 'Not attached to the agent.';
       notifyListeners();
       return;
     }
-    _switchAsk = rid;
-    _switchTarget = target;
+    if (!cancelDrain) {
+      _switchAsk = rid;
+      _switchTarget = target;
+    }
     notifyListeners();
   }
 
@@ -2786,9 +2836,12 @@ class AgentChat extends ChangeNotifier {
             _askHints[a] = 'Claude restarted; ask again if it still matters.';
           }
         }
-        _sleep = null;
-        _working = false;
-        _stopAsk = null;
+        final stillWaking = ev['waking'] == true;
+        _sleep = stillWaking ? 'waking' : null;
+        if (!stillWaking) {
+          _working = false;
+          _stopAsk = null;
+        }
       case 'interrupted':
         _endTurn();
         _working = false;
@@ -2888,6 +2941,8 @@ class AgentChat extends ChangeNotifier {
         }
       case 'waking':
         _sleep = 'waking';
+      case 'running':
+        _sleep = null;
       case 'wake_failed':
         // What was to wake it is not read.
         _freeRetries((_, retry) => !retry.started);
@@ -2928,6 +2983,7 @@ class AgentChat extends ChangeNotifier {
         _stopAsk = null;
         _switchAsk = null;
         _switchTarget = null;
+        _clearSwitchDrainState();
         _sleep = null;
         _restartWaiting = null;
         _bg.endAll();
@@ -2960,6 +3016,7 @@ class AgentChat extends ChangeNotifier {
           final target = _switchTarget;
           _switchAsk = null;
           _switchTarget = null;
+          _clearSwitchDrainState();
           final reason =
               ev['reason'] is String &&
                   (ev['reason'] as String).trim().isNotEmpty
@@ -3048,6 +3105,37 @@ class AgentChat extends ChangeNotifier {
               ),
           ];
         }
+      case 'draining_for_switch':
+        _drainingForSwitch = true;
+        final timeoutSec = ev['timeout_seconds'] is num
+            ? (ev['timeout_seconds'] as num).toInt()
+            : 45;
+        _switchDrainTimeoutSeconds = timeoutSec > 0 ? timeoutSec : 45;
+        final deadlineMs = ev['deadline_ms'];
+        if (deadlineMs is num && deadlineMs > 0) {
+          _switchDrainDeadline = DateTime.fromMillisecondsSinceEpoch(
+            deadlineMs.toInt(),
+          );
+        } else {
+          final timeoutMs = ev['timeout_ms'] is num
+              ? (ev['timeout_ms'] as num).toInt()
+              : _switchDrainTimeoutSeconds * 1000;
+          _switchDrainDeadline = DateTime.now().add(
+            Duration(milliseconds: timeoutMs),
+          );
+        }
+        final rawSubs = ev['subagents'];
+        if (rawSubs is List) {
+          _drainingSubAgents = [
+            for (final item in rawSubs)
+              if (item is Map) Map<String, dynamic>.from(item),
+          ];
+        } else {
+          _drainingSubAgents = const [];
+        }
+        if (ev['to'] case final String toId when toId.isNotEmpty) {
+          _switchTarget = AgentBackend.normalize(toId);
+        }
       case 'backend_switched':
         final prevBackend = _backendInfo.backend;
         final fromId = ev['from'] is String && (ev['from'] as String).isNotEmpty
@@ -3069,6 +3157,7 @@ class AgentChat extends ChangeNotifier {
         _switchError = null;
         _switchNeedsForceTarget = null;
         _switchNeedsForceReason = null;
+        _clearSwitchDrainState();
         if (ev['session_id'] case final String sid when sid.isNotEmpty) {
           sessionId = sid;
         }
@@ -3093,6 +3182,7 @@ class AgentChat extends ChangeNotifier {
         if (_switchAsk != null && (reqId == null || reqId == _switchAsk)) {
           _switchAsk = null;
           _switchTarget = null;
+          _clearSwitchDrainState();
         }
         final reason =
             ev['reason'] is String && (ev['reason'] as String).trim().isNotEmpty
@@ -4728,9 +4818,10 @@ class AgentChat extends ChangeNotifier {
   /// was passed on; its transcript says later where it was read. A page of the
   /// transcript is out of that order.
   void _toldSubAgent(ChatToolRun run) {
-    final message = run.input['message'];
-    final to = run.input['to'];
-    if (run.name != 'SendMessage' ||
+    final isAgy = run.name == 'send_message';
+    final to = isAgy ? run.input['Recipient'] : run.input['to'];
+    final message = isAgy ? run.input['Message'] : run.input['message'];
+    if ((!isAgy && run.name != 'SendMessage') ||
         to is! String ||
         message is! String ||
         run.failed ||

@@ -136,6 +136,7 @@ class TuiSpotInk extends InkWell {
     required TermulPalette palette,
     required this.wash,
     super.onTap,
+    super.onLongPress,
     super.onSecondaryTapUp,
     super.onHover,
     super.child,
@@ -163,6 +164,7 @@ class TuiIconButton extends StatefulWidget {
     required this.icon,
     required this.tooltip,
     this.onPressed,
+    this.onLongPress,
     this.size,
     this.iconSize = TermulButtons.icon,
     this.data,
@@ -199,6 +201,7 @@ class TuiIconButton extends StatefulWidget {
   final Color? color;
   final String tooltip;
   final VoidCallback? onPressed;
+  final VoidCallback? onLongPress;
 
   /// The side of its square, where not the design's.
   final double? size;
@@ -285,11 +288,13 @@ class _TuiIconButtonState extends State<TuiIconButton> {
               palette: p,
               wash: (box) => reach.deflateRect(Offset.zero & box.size),
               onTap: widget.onPressed,
+              onLongPress: widget.onLongPress,
               onHover: onHover,
               child: Padding(padding: reach, child: face),
             )
           : InkWell(
               onTap: widget.onPressed,
+              onLongPress: widget.onLongPress,
               onHover: onHover,
               hoverColor: TermulButtons.iconHover(p),
               highlightColor: TermulButtons.iconPressed(p),

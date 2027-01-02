@@ -80,7 +80,6 @@ class _DbAccessState extends State<_DbAccess> {
   }
 
   Widget _list() {
-    final p = TermulThemeData.of(context).palette;
     final databases = widget.databases;
     final grants = _grants;
     if (_error case final error?) {
@@ -88,7 +87,7 @@ class _DbAccessState extends State<_DbAccess> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(error, style: TextStyle(color: p.red, fontSize: 13)),
+          TuiText(error, tone: TuiTextTone.red),
           const SizedBox(height: 10),
           TuiButton(
             label: 'Try again',
@@ -105,7 +104,7 @@ class _DbAccessState extends State<_DbAccess> {
     if (grants == null) {
       return const Padding(
         padding: EdgeInsets.all(16),
-        child: Center(child: CircularProgressIndicator()),
+        child: Center(child: TuiSpinner()),
       );
     }
     final names = {for (final t in widget.workspace.allTabs) t.id: t.name};
@@ -125,23 +124,9 @@ class _DbAccessState extends State<_DbAccess> {
 
   @override
   Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    final title = Semantics(
-      header: true,
-      child: Text(
-        'Database access · ${widget.workspace.name}',
-        overflow: TextOverflow.ellipsis,
-        style: Theme.of(context).textTheme.titleMedium!
-            .copyWith(fontWeight: FontWeight.w700, color: p.text),
-      ),
-    );
-    IconButton leave(String tooltip, IconData icon) => IconButton(
-      tooltip: tooltip,
-      icon: Icon(icon),
-      color: p.muted,
-      onPressed: () => Navigator.of(context).maybePop(),
-    );
+    final heading = 'Database access · ${widget.workspace.name}';
     if (widget.phone) {
+      final p = TermulThemeData.of(context).palette;
       return Scaffold(
         backgroundColor: p.bg,
         body: SafeArea(
@@ -152,8 +137,25 @@ class _DbAccessState extends State<_DbAccess> {
                 height: 52,
                 child: Row(
                   children: [
-                    leave('Back', Icons.chevron_left),
-                    Expanded(child: title),
+                    TuiIconButton(
+                      icon: '‹',
+                      data: Icons.chevron_left,
+                      tooltip: 'Back',
+                      onPressed: () => Navigator.of(context).maybePop(),
+                    ),
+                    Expanded(
+                      child: Semantics(
+                        container: true,
+                        header: true,
+                        label: heading,
+                        excludeSemantics: true,
+                        child: Text(
+                          heading,
+                          overflow: TextOverflow.ellipsis,
+                          style: TermulCards.title(p),
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -168,22 +170,11 @@ class _DbAccessState extends State<_DbAccess> {
         ),
       );
     }
-    return TuiDialogFrame(
+    return TuiDialog(
+      title: heading,
       maxWidth: 560,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(child: title),
-              leave('Close', Icons.close),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Flexible(child: TuiDialogScroll(child: _list())),
-        ],
-      ),
+      onClose: () => Navigator.of(context).maybePop(),
+      child: TuiDialogScroll(child: _list()),
     );
   }
 }

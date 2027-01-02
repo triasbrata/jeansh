@@ -3,13 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../agent/agent_cli.dart';
+import '../../agent/agent_draft_store.dart';
 import '../../agent/agent_workspaces.dart';
-import '../../agent/sub_message.dart' show subDrafts;
 import '../../agent/workspace.dart';
 import '../../db/ai/db_identity.dart';
 import '../termul/tui_dialog.dart';
 import '../toast.dart';
-import 'agent_tab_view.dart' show giveBackDraft, unsentDraft;
 
 /// How long "Closed `<name>`" offers Undo.
 const closeUndoFor = Duration(seconds: 6);
@@ -50,6 +49,7 @@ Future<bool> closeAgent(
   required String workspace,
   required AgentTab tab,
   int running = 0,
+  AgentDraftStore? drafts,
   VoidCallback? undone,
 }) async {
   final key = (hostId, workspace, tab.id);
@@ -62,6 +62,7 @@ Future<bool> closeAgent(
       workspace: workspace,
       tab: tab,
       running: running,
+      drafts: drafts ?? AgentDraftScope.maybeOf(context),
       undone: undone,
     );
   } finally {
@@ -76,6 +77,7 @@ Future<bool> _close(
   required String workspace,
   required AgentTab tab,
   required int running,
+  required AgentDraftStore? drafts,
   required VoidCallback? undone,
 }) async {
   final cli = model.cli;
@@ -91,14 +93,8 @@ Future<bool> _close(
   }
   if (!context.mounted) return false;
   // Read while its box is there: closing takes its views.
-  final draft = unsentDraft(hostId, workspace, tab.id);
-  final unsent =
-      draft != null ||
-      subDrafts.entries.any(
-        (e) =>
-            e.key.startsWith('$workspace/${tab.id}/') &&
-            e.value.trim().isNotEmpty,
-      );
+  final draft = drafts?.agentDraftForClose(hostId, workspace, tab.id);
+  final unsent = drafts?.hasUnsentForAgent(hostId, workspace, tab.id) ?? false;
   // What the host would lose.
   var lost = _lost(info, running);
   Future<bool> ask() => showTuiConfirmDialog(
@@ -166,6 +162,7 @@ Future<bool> _close(
     }
     return false;
   }
+  drafts?.dropAgent(hostId, workspace, tab.id);
   closedAgent.value = ClosedAgent(hostId, workspace, tab.id);
   if (was case final was? when lost.isEmpty && context.mounted) {
     final name = was.tab.name;
@@ -188,7 +185,11 @@ Future<bool> _close(
             );
             if (put == TabRestore.back) {
               if (draft != null) {
-                giveBackDraft(hostId, workspace, was.tab.id, draft);
+                drafts?.giveBackAgent((
+                  hostId: hostId,
+                  workspaceId: workspace,
+                  agentId: was.tab.id,
+                ), draft);
               }
               for (final grant in grants) {
                 await cli.dbGrant(workspace, was.tab.id, grant);
@@ -223,8 +224,7 @@ void _cannot(BuildContext context, AgentTab tab) => showToast(
 /// What closing an agent the host says [info] of would lose, in words.
 List<String> _lost(AgentInfo? info, int running) {
   // Every state but these two has a claude, or is getting one.
-  final up =
-      info != null && info.state != 'sleeping' && info.state != 'exited';
+  final up = info != null && info.state != 'sleeping' && info.state != 'exited';
   final jobs = [
     running,
     info?.bg ?? 0,

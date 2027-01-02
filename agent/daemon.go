@@ -14,7 +14,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -837,7 +836,7 @@ func (d *Daemon) launchTab(
 			if len(old.Past) > 0 {
 				s.meta.Past = append([]string(nil), old.Past...)
 			}
-			if !s.asOld && (old.SessionID == sid || slices.Contains(old.Past, sid)) {
+			if !s.asOld && old.SessionID == sid {
 				if old.Model != "" {
 					s.meta.Model = old.Model
 				}

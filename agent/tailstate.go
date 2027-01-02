@@ -170,6 +170,7 @@ var (
 	wordsMark = []byte(`"ev":{"type":"assistant",`)
 	moreMarks = [][]byte{ // what makes such a line say more
 		[]byte(`"parent_tool_use_id":"`), []byte(`"name":"Agent"`), []byte(`"name":"Task"`),
+		[]byte(`"name":"invoke_subagent"`),
 		[]byte(`authentication_failed`), []byte(`<synthetic>`),
 	}
 )
@@ -238,6 +239,7 @@ func (t *tailState) relay(kind, at string, ev json.RawMessage) {
 		Phase        string          `json:"phase"`
 		To           string          `json:"to"`
 		Capabilities json.RawMessage `json:"capabilities"`
+		Waking       bool            `json:"waking"`
 	}
 	json.Unmarshal(ev, &e)
 	switch kind {
@@ -253,7 +255,10 @@ func (t *tailState) relay(kind, at string, ev json.RawMessage) {
 		}
 		t.working = true
 	case "started":
-		t.started, t.working, t.sleep, t.notSignedIn = ev, false, "", false
+		t.started, t.notSignedIn = ev, false
+		if !e.Waking {
+			t.working, t.sleep = false, ""
+		}
 		t.reloadNote = false
 		t.withdrawn()
 		t.rows = slices.DeleteFunc(t.rows, func(r tailRow) bool {
@@ -331,6 +336,8 @@ func (t *tailState) relay(kind, at string, ev json.RawMessage) {
 		t.sleep, t.working = "sleeping", false
 	case "waking":
 		t.sleep = "waking"
+	case "running":
+		t.sleep = ""
 	case "wake_failed":
 		t.sleep = ""
 		t.row(at, false, ev)
@@ -582,7 +589,7 @@ func (t *tailState) assistant(ev json.RawMessage) {
 	}
 	json.Unmarshal(e.Message.Content, &blocks)
 	for _, b := range blocks {
-		if b.Type == "tool_use" && (b.Name == "Agent" || b.Name == "Task") {
+		if b.Type == "tool_use" && (b.Name == "Agent" || b.Name == "Task" || b.Name == "invoke_subagent") {
 			t.calls[b.ID] = ev
 		}
 	}

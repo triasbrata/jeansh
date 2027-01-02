@@ -541,7 +541,7 @@ class SubAgentRun {
   final Map<String, ChatToolRun> tools = {};
 
   String get type {
-    final t = call?.input['subagent_type'];
+    final t = call?.input['subagent_type'] ?? call?.input['TypeName'];
     if (t is String && t.trim().isNotEmpty) return BackgroundTask.text(t, 60);
     final fromTask = task?.subagentType;
     return fromTask != null && fromTask.isNotEmpty ? fromTask : 'agent';
@@ -550,7 +550,7 @@ class SubAgentRun {
   /// What it was asked to do, not what it does now
   /// ([BackgroundTask.description]).
   String get description {
-    final d = call?.input['description'];
+    final d = call?.input['description'] ?? call?.input['Role'];
     if (d is String && d.trim().isNotEmpty) return BackgroundTask.text(d, 200);
     return task?.name ?? '';
   }

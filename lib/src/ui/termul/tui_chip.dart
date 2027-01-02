@@ -25,6 +25,9 @@ class TuiChip extends StatefulWidget {
     this.ink,
     this.trailing = const [],
     this.chevron = false,
+    this.outlined = false,
+    this.framed = false,
+    this.toggled,
     required this.onTap,
   });
 
@@ -52,6 +55,16 @@ class TuiChip extends StatefulWidget {
   /// Drawn after the words, such as a ring.
   final List<Widget> trailing;
   final bool chevron;
+
+  /// Draws a hairline border at rest (muted unless [framed] is true).
+  final bool outlined;
+
+  /// Draws an accent border around the chip, e.g. on a picked row or active
+  /// toggle.
+  final bool framed;
+
+  /// Semantics toggle state for chips that switch something on or off.
+  final bool? toggled;
 
   /// Opens what the chip opens from [anchor], done when that closes. Null for
   /// a chip that only says something.
@@ -91,6 +104,7 @@ class _TuiChipState extends State<TuiChip> {
         : active && _hover
         ? p.text.withValues(alpha: .07)
         : null;
+    final hasOutline = widget.outlined || widget.framed;
     Widget word(String text, Color color) => Text(
       text,
       maxLines: 1,
@@ -117,6 +131,7 @@ class _TuiChipState extends State<TuiChip> {
           child: Semantics(
             container: true,
             button: active,
+            toggled: widget.toggled,
             label: widget.label,
             hint: widget.hint,
             excludeSemantics: true,
@@ -142,71 +157,83 @@ class _TuiChipState extends State<TuiChip> {
                           : Colors.transparent,
                     ),
                   ),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      minHeight: 26,
-                      minWidth: 32,
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      // The first word is cut where the row is short of
-                      // room. Only under [_least] is the whole scaled down.
-                      child: LayoutBuilder(
-                        builder: (context, room) => FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(
-                              maxWidth: math.max(room.maxWidth, least),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (widget.dot case final dot?) ...[
-                                  TuiDot(color: _open ? p.accent : dot),
-                                  if (widget.words.isNotEmpty)
-                                    const SizedBox(width: 6),
-                                ],
-                                if (widget.icon case final icon?) ...[
-                                  Icon(
-                                    icon,
-                                    size: 14,
-                                    color: _open
-                                        ? p.accent
-                                        : widget.tint ?? ink,
-                                  ),
-                                  if (widget.words.isNotEmpty)
-                                    const SizedBox(width: 6),
-                                ],
-                                for (final (n, text) in widget.words.indexed)
-                                  if (n == 0)
-                                    Flexible(child: word(text, ink))
-                                  else ...[
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 3,
-                                      ),
-                                      child: word('·', p.dim),
-                                    ),
-                                    word(text, p.muted),
+                  child: (() {
+                    final inner = ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minHeight: 26,
+                        minWidth: 32,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        // The first word is cut where the row is short of
+                        // room. Only under [_least] is the whole scaled down.
+                        child: LayoutBuilder(
+                          builder: (context, room) => FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth: math.max(room.maxWidth, least),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (widget.dot case final dot?) ...[
+                                    TuiDot(color: _open ? p.accent : dot),
+                                    if (widget.words.isNotEmpty)
+                                      const SizedBox(width: 6),
                                   ],
-                                ...widget.trailing,
-                                if (widget.chevron) ...[
-                                  const SizedBox(width: 4),
-                                  Icon(
-                                    _open
-                                        ? Icons.expand_less
-                                        : Icons.expand_more,
-                                    size: 14,
-                                    color: _open ? p.accent : p.dim,
-                                  ),
+                                  if (widget.icon case final icon?) ...[
+                                    Icon(
+                                      icon,
+                                      size: 14,
+                                      color: _open
+                                          ? p.accent
+                                          : widget.tint ?? ink,
+                                    ),
+                                    if (widget.words.isNotEmpty)
+                                      const SizedBox(width: 6),
+                                  ],
+                                  for (final (n, text) in widget.words.indexed)
+                                    if (n == 0)
+                                      Flexible(child: word(text, ink))
+                                    else ...[
+                                      Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 3,
+                                        ),
+                                        child: word('·', p.dim),
+                                      ),
+                                      word(text, p.muted),
+                                    ],
+                                  ...widget.trailing,
+                                  if (widget.chevron) ...[
+                                    const SizedBox(width: 4),
+                                    Icon(
+                                      _open
+                                          ? Icons.expand_less
+                                          : Icons.expand_more,
+                                      size: 14,
+                                      color: _open ? p.accent : p.dim,
+                                    ),
+                                  ],
                                 ],
-                              ],
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                  ),
+                    );
+                    if (!hasOutline) return inner;
+                    return DecoratedBox(
+                      decoration: BoxDecoration(
+                        borderRadius: TuiChip._pill,
+                        border: Border.all(
+                          color: widget.framed ? p.accent : p.border,
+                        ),
+                      ),
+                      child: inner,
+                    );
+                  })(),
                 ),
               ),
             ),

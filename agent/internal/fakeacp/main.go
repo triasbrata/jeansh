@@ -1014,6 +1014,155 @@ func handlePrompt(id json.RawMessage, params json.RawMessage) {
 		sendResult(id, map[string]any{"stopReason": "end_turn"})
 		return
 
+	case strings.Contains(text, "RUN_BG_DAEMON"):
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "call_bg_daemon_1",
+			"name":          "run_command",
+			"title":         "Start dev server",
+			"kind":          "execute",
+			"status":        "in_progress",
+			"rawInput": map[string]any{
+				"CommandLine": "npm run dev",
+				"IsDaemon":    true,
+				"toolSummary": "Start dev server",
+			},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call_update",
+			"toolCallId":    "call_bg_daemon_1",
+			"status":        "completed",
+			"rawOutput": map[string]any{
+				"taskId": sid + "/task-1",
+				"status": "running",
+			},
+			"content": []map[string]any{
+				{"type": "content", "content": map[string]any{"type": "text", "text": "Started background task " + sid + "/task-1"}},
+			},
+		})
+		recordTurn(st, text, "Dev server running in background.")
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
+	case strings.Contains(text, "RUN_BG_ASYNC"):
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "call_bg_async_1",
+			"name":          "run_command",
+			"title":         "Build project",
+			"kind":          "execute",
+			"status":        "in_progress",
+			"rawInput": map[string]any{
+				"CommandLine":       "make build",
+				"WaitMsBeforeAsync": 500,
+				"toolSummary":       "Build project",
+			},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call_update",
+			"toolCallId":    "call_bg_async_1",
+			"status":        "completed",
+			"content": []map[string]any{
+				{"type": "content", "content": map[string]any{"type": "text", "text": "Command running in background task bg-build-42"}},
+			},
+		})
+		recordTurn(st, text, "Build moved to background.")
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
+	case strings.HasPrefix(text, "MANAGE_TASK_KILL "):
+		tid := strings.TrimSpace(strings.TrimPrefix(text, "MANAGE_TASK_KILL "))
+		if tid == "DAEMON" {
+			tid = sid + "/task-1"
+		}
+		callID := "call_mt_kill_" + nextReqNum()
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    callID,
+			"name":          "manage_task",
+			"title":         "Run manage_task",
+			"kind":          "other",
+			"status":        "in_progress",
+			"rawInput": map[string]any{
+				"Action": "kill",
+				"TaskId": tid,
+			},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call_update",
+			"toolCallId":    callID,
+			"status":        "completed",
+			"content": []map[string]any{
+				{"type": "content", "content": map[string]any{"type": "text", "text": "Killed task " + tid}},
+			},
+		})
+		recordTurn(st, text, "Killed "+tid)
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
+	case strings.HasPrefix(text, "MANAGE_TASK_STATUS "):
+		parts := strings.Fields(strings.TrimPrefix(text, "MANAGE_TASK_STATUS "))
+		tid := parts[0]
+		status := "completed"
+		exitCode := 0
+		if len(parts) > 1 {
+			status = parts[1]
+		}
+		if len(parts) > 2 {
+			fmt.Sscanf(parts[2], "%d", &exitCode)
+		}
+		callID := "call_mt_status_" + nextReqNum()
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    callID,
+			"name":          "manage_task",
+			"title":         "Run manage_task",
+			"kind":          "other",
+			"status":        "in_progress",
+			"rawInput": map[string]any{
+				"Action": "status",
+				"TaskId": tid,
+			},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call_update",
+			"toolCallId":    callID,
+			"status":        "completed",
+			"rawOutput": map[string]any{
+				"taskId":   tid,
+				"status":   status,
+				"exitCode": exitCode,
+			},
+		})
+		recordTurn(st, text, "Status "+status)
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
+	case strings.Contains(text, "MANAGE_TASK_LIST_EMPTY"):
+		callID := "call_mt_list_" + nextReqNum()
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    callID,
+			"name":          "manage_task",
+			"title":         "Run manage_task",
+			"kind":          "other",
+			"status":        "in_progress",
+			"rawInput": map[string]any{
+				"Action": "list",
+			},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call_update",
+			"toolCallId":    callID,
+			"status":        "completed",
+			"rawOutput": map[string]any{
+				"tasks": []any{},
+			},
+		})
+		recordTurn(st, text, "No active tasks.")
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
 	case strings.Contains(text, "CONFIG_CHECK"):
 		sessMu.Lock()
 		reply := fmt.Sprintf("config model=%s effort=%s mode=%s bypass=%v", st.Model, st.Effort, st.Mode, launchedBypass)
@@ -1036,6 +1185,156 @@ func handlePrompt(id json.RawMessage, params json.RawMessage) {
 			"content":       map[string]any{"type": "text", "text": reply},
 		})
 		recordTurn(st, text, reply)
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
+	case strings.Contains(text, "INVOKE_SUBAGENT"):
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "sub-call-1",
+			"name":          "invoke_subagent",
+			"title":         "Invoke subagent",
+			"kind":          "other",
+			"status":        "in_progress",
+			"rawInput": map[string]any{
+				"TypeName":  "research",
+				"Role":      "Codebase Researcher",
+				"Prompt":    "Find all ACP handlers",
+				"Model":     "flash",
+				"Workspace": "inherit",
+			},
+		})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call_update",
+			"toolCallId":    "sub-call-1",
+			"status":        "completed",
+			"rawOutput": map[string]any{
+				"conversationId": "sub-conv-1",
+			},
+		})
+		reply := "Launched sub-conv-1"
+		recordTurn(st, text, reply)
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": reply},
+		})
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
+	case strings.Contains(text, "SEND_SUBAGENT_MSG"):
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "send-call-1",
+			"name":          "send_message",
+			"title":         "Send message",
+			"kind":          "other",
+			"status":        "completed",
+			"rawInput": map[string]any{
+				"Recipient": "sub-conv-1",
+				"Message":   "Focus on acp_subagents.go",
+			},
+			"rawOutput": map[string]any{
+				"success": true,
+			},
+		})
+		reply := "Sent follow-up"
+		recordTurn(st, text, reply)
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "agent_message_chunk",
+			"content":       map[string]any{"type": "text", "text": reply},
+		})
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
+	case strings.Contains(text, "LIST_SUBAGENTS_DONE"):
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "list-call-1",
+			"name":          "manage_subagents",
+			"title":         "Manage subagents",
+			"kind":          "other",
+			"status":        "completed",
+			"rawInput": map[string]any{
+				"Action": "list",
+			},
+			"rawOutput": []map[string]any{
+				{
+					"conversationId": "sub-conv-1",
+					"status":         "completed",
+					"summary":        "Found 3 ACP files",
+				},
+			},
+		})
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
+	case strings.Contains(text, "manage_subagents") && strings.Contains(text, `"kill"`) && strings.Contains(text, "sub-conv-1"):
+		appendLog("sub_kill.log", map[string]any{"prompt": text})
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "kill-call-1",
+			"name":          "manage_subagents",
+			"title":         "Manage subagents",
+			"kind":          "other",
+			"status":        "completed",
+			"rawInput": map[string]any{
+				"Action":          "kill",
+				"ConversationIds": []string{"sub-conv-1"},
+			},
+			"rawOutput": map[string]any{"success": true},
+		})
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
+	case strings.Contains(text, "INVOKE_TWO_SUBAGENTS"):
+		for _, cid := range []string{"sub-a", "sub-b"} {
+			sendSessionUpdate(sid, map[string]any{
+				"sessionUpdate": "tool_call",
+				"toolCallId":    "call-" + cid,
+				"name":          "invoke_subagent",
+				"kind":          "other",
+				"status":        "completed",
+				"rawInput": map[string]any{
+					"TypeName": "research",
+					"Role":     "Worker " + cid,
+					"Prompt":   "Work on " + cid,
+				},
+				"rawOutput": map[string]any{"conversationId": cid},
+			})
+		}
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
+	case strings.Contains(text, "KILL_ALL_SUBAGENTS"):
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "kill-all-1",
+			"name":          "manage_subagents",
+			"kind":          "other",
+			"status":        "completed",
+			"rawInput": map[string]any{
+				"Action": "kill_all",
+			},
+			"rawOutput": map[string]any{"success": true},
+		})
+		sendResult(id, map[string]any{"stopReason": "end_turn"})
+		return
+
+	case strings.Contains(text, "RUN_WORKFLOW_BG"):
+		sendSessionUpdate(sid, map[string]any{
+			"sessionUpdate": "tool_call",
+			"toolCallId":    "wf-call-1",
+			"name":          "run_workflow",
+			"kind":          "other",
+			"status":        "completed",
+			"rawInput": map[string]any{
+				"Description": "Parallel review",
+			},
+			"rawOutput": map[string]any{
+				"workflow_id": "wf-1",
+				"status":      "running",
+			},
+		})
 		sendResult(id, map[string]any{"stopReason": "end_turn"})
 		return
 

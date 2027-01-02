@@ -282,6 +282,7 @@ func (s *server) cancelLimitForSwitchLocked() {
 		}
 	}
 	s.pickSent = map[string]string{}
+	s.pickTimedOut = map[string]string{}
 	s.ultraPick = ""
 	s.reqs = map[string]settingReq{}
 	s.readBacks = map[string]string{}

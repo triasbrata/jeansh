@@ -19,6 +19,7 @@ import 'package:flutter/material.dart';
 import 'termul_theme.dart';
 import 'tui_button.dart';
 import 'tui_fill.dart';
+import 'tui_tooltip.dart';
 
 /// Centered confirm dialog.
 Future<bool> showTuiConfirmDialog(
@@ -95,6 +96,7 @@ class TuiDialog extends StatelessWidget {
     this.maxWidth = TermulCards.dialogWidth,
     this.fullscreen = false,
     this.bodyHeight,
+    this.onClose,
   });
 
   /// Jeansh: the height of a [child] that scrolls on its own, such as a list,
@@ -117,6 +119,9 @@ class TuiDialog extends StatelessWidget {
   final List<Widget> actions;
   final double maxWidth;
 
+  /// Jeansh: when set, shows a [TuiIconButton] close button beside [title].
+  final VoidCallback? onClose;
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
@@ -124,17 +129,31 @@ class TuiDialog extends StatelessWidget {
     final sized = bodyHeight == null || child == null
         ? child
         : SizedBox(height: bodyHeight, child: child);
+    final heading = Semantics(
+      container: true,
+      header: true,
+      label: title,
+      excludeSemantics: true,
+      child: Text(title, style: TermulCards.title(p)),
+    );
     final column = Column(
       mainAxisSize: fullscreen ? MainAxisSize.max : MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Semantics(
-          container: true,
-          header: true,
-          label: title,
-          excludeSemantics: true,
-          child: Text(title, style: TermulCards.title(p)),
-        ),
+        if (onClose != null)
+          Row(
+            children: [
+              Expanded(child: heading),
+              TuiIconButton(
+                icon: '×',
+                data: Icons.close,
+                tooltip: 'Close',
+                onPressed: onClose,
+              ),
+            ],
+          )
+        else
+          heading,
         // Scrolling, so a large text size on a short window gives
         // way rather than overflowing the dialog.
         if (message != null || detail != null)

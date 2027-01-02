@@ -25,7 +25,15 @@ final _shape = RegExp(
 
 /// The message that asks for [words] to reach the sub-agent [name] of the task
 /// [taskId]. The words stand unchanged between tags they do not hold.
-String subMessageText(String taskId, String name, String words) {
+/// For [backend] `'agy'`, instructs Antigravity to call `send_message` with
+/// `Recipient` and `Message`; otherwise instructs Claude Code to call
+/// `SendMessage` with `to` and `message`.
+String subMessageText(
+  String taskId,
+  String name,
+  String words, {
+  String backend = 'claude',
+}) {
   var tag = 'words';
   for (var n = 2; words.contains('</$tag>'); n++) {
     tag = 'words-$n';
@@ -34,11 +42,17 @@ String subMessageText(String taskId, String name, String words) {
     name.replaceAll(RegExp('["<>\r\n]'), ' '),
     60,
   );
+  final instruction = backend == 'agy'
+      ? 'Pass the words inside <$tag> on to that sub-agent: call send_message '
+            'once, with `Recipient` set to "$taskId" and `Message` set to '
+            'those words, word for word. Do nothing else: do not answer them '
+            'yourself, run no other tool and add nothing.'
+      : 'Pass the words inside <$tag> on to that sub-agent: call SendMessage '
+            'once, with `to` set to "$taskId" and `message` set to those words, '
+            'word for word. Do nothing else: do not answer them yourself, run '
+            'no other tool and add nothing.';
   return '$_open task="$taskId" name="$who">\n'
-      'Pass the words inside <$tag> on to that sub-agent: call SendMessage '
-      'once, with `to` set to "$taskId" and `message` set to those words, word '
-      'for word. Do nothing else: do not answer them yourself, run no other '
-      'tool and add nothing.\n'
+      '$instruction\n'
       '<$tag>\n$words\n</$tag>\n$_close';
 }
 
@@ -49,11 +63,8 @@ String subMessageText(String taskId, String name, String words) {
   return m == null ? null : (taskId: m[1]!, name: m[2]!, words: m[4]!);
 }
 
-/// What the user is writing to each sub-agent, kept while the app runs.
-final subDrafts = <String, String>{};
-
-/// Where each sub-agent's conversation was read to, under the same keys as
-/// [subDrafts]; infinity for its end, which is then followed.
+/// Where each sub-agent's conversation was read to, keyed by workspace, tab
+/// and sub-agent id; infinity for its end, which is then followed.
 final subPlaces = <String, double>{};
 
 /// The lost messages Try again was tapped on, so none is sent twice by a view
@@ -68,6 +79,7 @@ String? subReadOnlyReason(AgentChat chat, String id, BackgroundTask? task) {
       .where((t) => t.taskId == task?.parentTaskId)
       .firstOrNull;
   if (run?.call?.name == 'Workflow' ||
+      run?.call?.name == 'run_workflow' ||
       (task?.workflow ?? false) ||
       (parent?.workflow ?? false)) {
     return 'it is part of a workflow';
@@ -133,12 +145,13 @@ List<SubRelay> subRelays(
         open.add(relay);
       }
     } else if (e is ChatToolRun &&
-        e.name == 'SendMessage' &&
-        e.input['to'] == taskId &&
+        ((e.name == 'SendMessage' && e.input['to'] == taskId) ||
+            (e.name == 'send_message' && e.input['Recipient'] == taskId)) &&
         open.isNotEmpty) {
       // By its words first. A reworded one is the oldest still tried for, or
       // else the newest.
-      final said = '${e.input['message']}';
+      final said =
+          '${e.name == 'send_message' ? e.input['Message'] : e.input['message']}';
       final relay =
           open
               .where((r) => normalTold(r.words) == normalTold(said))
