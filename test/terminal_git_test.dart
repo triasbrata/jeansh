@@ -12,6 +12,7 @@ import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/session_manager.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/file_browser_page.dart';
+import 'package:sshbox/src/ui/termul/components.dart';
 import 'package:sshbox/src/ui/toast.dart';
 import 'package:sshbox/src/ui/v2/git_mode.dart';
 import 'package:sshbox/src/ui/v2/terminal_git.dart';
@@ -84,6 +85,21 @@ class _Shell
   /// While set, a commit waits on it.
   Completer<void>? holdCommit;
 
+  /// While set, a pull waits on it.
+  Completer<void>? holdPull;
+
+  /// While set, a push waits on it.
+  Completer<void>? holdPush;
+
+  /// When true, `git sync` reports an upstream branch ahead and behind.
+  bool upstream = false;
+
+  /// When true, `git pull` fails with a conflict in `lib/main.dart`.
+  bool pullConflicts = false;
+
+  /// When true, `git push` fails with a non-fast-forward rejection.
+  bool pushRejected = false;
+
   /// While set, `git status` waits on it.
   Completer<void>? holdStatus;
 
@@ -132,14 +148,18 @@ class _Shell
     ran.add(command);
     final hold = command.contains("'commit'")
         ? holdCommit
+        : command.contains("'pull'")
+        ? holdPull
+        : command.contains("'push'")
+        ? holdPush
         : command.contains("'status'") && holdStatus != null
         ? holdStatus
         : command.contains("-C '$_agent'")
         ? holdAgent
         : null;
-    Stream<String> said(List<String> lines) async* {
+    Stream<String> said(List<String> lines, {int code = 0}) async* {
       if (hold != null) await hold.future;
-      yield* Stream.fromIterable([...lines, '', '__jeansh_git_status:0']);
+      yield* Stream.fromIterable([...lines, '', '__jeansh_git_status:$code']);
     }
 
     if (command.contains('--show-toplevel')) {
@@ -187,7 +207,26 @@ class _Shell
     if (command.contains("'--abbrev-ref'")) {
       return said([agent ? 'agent' : branch]);
     }
+    if (command.contains("'rev-list'") &&
+        command.contains('@{upstream}...HEAD')) {
+      return upstream
+          ? said(['1\t1'])
+          : said(['fatal: no upstream'], code: 128);
+    }
+    if (command.contains("'pull'")) {
+      return pullConflicts
+          ? said([
+              'CONFLICT (content): Merge conflict in lib/main.dart',
+            ], code: 1)
+          : said([]);
+    }
+    if (command.contains("'push'")) {
+      return pushRejected
+          ? said(['! [rejected] main -> main (non-fast-forward)'], code: 1)
+          : said([]);
+    }
     if (command.contains("'status'")) {
+      if (pullConflicts) return said(['UU lib/main.dart']);
       if (staged) return said(['M  lib/main.dart']);
       return said([
         if (agent) ' M lib/agent.dart' else if (dirty) ' M lib/main.dart',
@@ -422,6 +461,177 @@ void main() {
     expect(git.draft(_main).text, '');
     await tester.pump(const Duration(seconds: 6));
   });
+
+  testWidgets('words typed while a commit runs are kept', (tester) async {
+    await pumpList(tester, before: (shell) => shell.staged = true);
+    await type(tester, 'first');
+    shell.holdCommit = Completer<void>();
+    await tap(tester, find.text('Commit 1 file'));
+
+    await type(tester, 'next');
+    shell.holdCommit!.complete();
+    await _settle(tester);
+
+    expect(commits().single, contains('first'));
+    expect(typed(tester), 'next');
+    await tester.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets(
+    'a dropped shell turns off the repository menu, Back to and Pick a folder',
+    (tester) async {
+      await pumpList(tester, before: (shell) => shell.cut = true);
+      list(tester).lookIn('/home/me/dev');
+      await _settle(tester);
+      expect(find.text('main.dart'), findsOneWidget);
+      final searched = searches().length;
+
+      (shell.status as ValueNotifier<SessionStatus>).value =
+          SessionStatus.failed;
+      await _settle(tester);
+
+      // Repository name menu in _header stays off and keeps the list.
+      await tap(tester, find.text('Git · dev'));
+      expect(find.text('Search repositories and worktrees'), findsNothing);
+      expect(find.text('main.dart'), findsOneWidget);
+
+      // Back to… in _body is off and searches nothing.
+      await tap(tester, find.text("Back to the terminal's folder"));
+      expect(searches(), hasLength(searched));
+      expect(find.text('main.dart'), findsOneWidget);
+
+      // Pick a folder on the cut short card is off.
+      final pickButton = tester.widget<TuiButton>(
+        find.byWidgetPredicate(
+          (w) => w is TuiButton && w.label == 'Pick a folder',
+        ),
+      );
+      expect(pickButton.onPressed, isNull);
+    },
+  );
+
+  testWidgets(
+    'a sync that conflicts or is rejected after moving says nothing on the '
+    'new repository',
+    (tester) async {
+      await pumpList(
+        tester,
+        before: (shell) {
+          shell.upstream = true;
+          shell.pullConflicts = true;
+        },
+      );
+      shownToasts.clear();
+      shell.holdPull = Completer<void>();
+      await tap(tester, find.bySemanticsLabel('Sync'));
+      expect(find.text('Syncing main…'), findsOneWidget);
+
+      list(tester).moveTo(_agent);
+      await _settle(tester);
+      expect(find.bySemanticsLabel('Branch agent'), findsOneWidget);
+      expect(find.text('Syncing main…'), findsNothing);
+
+      shell.holdPull!.complete();
+      for (var i = 0; i < 5 && list(tester).acting; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await _settle(tester);
+      }
+      expect(
+        find.descendant(
+          of: find.byType(GitMode),
+          matching: find.text('Pull stopped: conflicts in 1 file'),
+        ),
+        findsNothing,
+      );
+      expect(list(tester).syncError, isNull);
+      expect(list(tester).rejected, isFalse);
+      expect(shownToasts, ['Pull stopped: conflicts in 1 file']);
+      await tester.pump(const Duration(seconds: 6));
+
+      // Now test rejected push after moving.
+      shownToasts.clear();
+      shell.pullConflicts = false;
+      shell.pushRejected = true;
+      shell.holdPull = null;
+      shell.holdPush = Completer<void>();
+      await tap(tester, find.bySemanticsLabel('Sync'));
+      expect(find.text('Syncing agent…'), findsOneWidget);
+
+      list(tester).moveTo(_main);
+      await _settle(tester);
+      expect(find.bySemanticsLabel('Branch main'), findsOneWidget);
+      expect(find.text('Syncing agent…'), findsNothing);
+
+      shell.holdPush!.complete();
+      for (var i = 0; i < 5 && list(tester).acting; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await _settle(tester);
+      }
+      expect(
+        find.descendant(
+          of: find.byType(GitMode),
+          matching: find.text(const GitPushRejected().message),
+        ),
+        findsNothing,
+      );
+      expect(list(tester).rejected, isFalse);
+      expect(list(tester).syncError, isNull);
+      expect(shownToasts, [const GitPushRejected().message]);
+      await tester.pump(const Duration(seconds: 6));
+    },
+  );
+
+  testWidgets(
+    'Sync and Create branch pressed just as the repository changes do nothing '
+    'and say so',
+    (tester) async {
+      await pumpList(tester, before: (shell) => shell.upstream = true);
+      shownToasts.clear();
+      final beforeSync = shell.ran.length;
+
+      list(tester).moveTo(_agent);
+      await tap(tester, find.bySemanticsLabel('Sync'));
+      expect(
+        shell.ran
+            .skip(beforeSync)
+            .where((c) => c.contains("'pull'") || c.contains("'push'")),
+        isEmpty,
+      );
+      expect(shownToasts, [moved]);
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pumpAndSettle();
+
+      // Now test Create branch pressed just as the repository changes.
+      await _settle(tester);
+      await tap(tester, find.byTooltip('Git actions'));
+      await tap(tester, find.text('New branch…'));
+      await tester.enterText(
+        find.descendant(
+          of: find.widgetWithText(TuiInput, 'Branch name'),
+          matching: find.byType(TextField),
+        ),
+        'stale',
+      );
+      await _settle(tester);
+      shownToasts.clear();
+      final beforeBranch = shell.ran.length;
+
+      list(tester).moveTo(_main);
+      await tap(tester, find.bySemanticsLabel('Create'));
+      expect(
+        shell.ran
+            .skip(beforeBranch)
+            .where((c) => c.contains("'checkout'") || c.contains("'--create=")),
+        isEmpty,
+      );
+      expect(shownToasts, [moved]);
+      await tester.pump(const Duration(seconds: 6));
+    },
+  );
 
   testWidgets('a read that fails as the shell drops leaves the list', (
     tester,

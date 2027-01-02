@@ -3031,7 +3031,7 @@ void main() {
       );
       await git.refresh();
 
-      await git.pullThenPush();
+      await git.pullThenPush(root: git.repo!.root);
       expect(
         git.syncError,
         'Push failed: There is no remote to push this branch to.',
@@ -3041,7 +3041,7 @@ void main() {
       host.git('api', ['fetch', '--quiet', 'origin']);
       host.git('api', ['branch', '--quiet', '-u', 'origin/main']);
       failing = "'pull'";
-      await git.pullThenPush();
+      await git.pullThenPush(root: git.repo!.root);
       expect(git.syncError, 'Pull failed: no');
 
       failing = "'commit'";
@@ -3134,7 +3134,7 @@ void main() {
         final git = await cloned();
         host.commit('api', 'mine.txt', 'm\n');
 
-        await git.pullThenPush();
+        await git.pullThenPush(root: git.repo!.root);
 
         expect(head('origin.git'), head('api'));
         expect((git.sync!.ahead, git.sync!.behind), (0, 0));
@@ -3145,7 +3145,7 @@ void main() {
         final git = await cloned();
         theirs('theirs.txt', 't\n');
 
-        await git.pullThenPush();
+        await git.pullThenPush(root: git.repo!.root);
 
         expect(head('api'), head('theirs'));
         expect(pushes(), isEmpty);
@@ -3157,7 +3157,7 @@ void main() {
         theirs('theirs.txt', 't\n');
         host.commit('api', 'mine.txt', 'm\n');
 
-        await git.pullThenPush();
+        await git.pullThenPush(root: git.repo!.root);
 
         expect(head('origin.git'), head('api'));
         expect(host.read('api/theirs.txt'), 't\n');
@@ -3170,7 +3170,7 @@ void main() {
         host.commit('api', 'limiter.go', 'mine\n');
         final remote = head('origin.git');
 
-        await git.pullThenPush();
+        await git.pullThenPush(root: git.repo!.root);
 
         expect(git.syncError, 'Pull stopped: conflicts in 1 file');
         expect(pushes(), isEmpty);
@@ -3190,7 +3190,7 @@ void main() {
           host.path('origin.git'),
         ]);
 
-        await git.pullThenPush();
+        await git.pullThenPush(root: git.repo!.root);
 
         expect(git.syncError, startsWith('Pull failed: '));
         expect(pushes(), isEmpty);
@@ -3206,7 +3206,7 @@ void main() {
         expect(git.sync!.upstream, isFalse);
         expect(git.sync!.publishTo, 'origin');
 
-        await git.pullThenPush();
+        await git.pullThenPush(root: git.repo!.root);
 
         expect(
           host.git('origin.git', ['rev-parse', 'topic']),
@@ -3215,6 +3215,120 @@ void main() {
         expect(git.sync!.upstream, isTrue);
         expect(git.syncError, isNull);
       });
+
+      test(
+        'a pull that conflicts after moving says nothing on the new repository',
+        () async {
+          host.repository('web');
+          final git = await cloned();
+          final apiRoot = git.repo!.root;
+          theirs('limiter.go', 'theirs\n');
+          host.commit('api', 'limiter.go', 'mine\n');
+          final held = Completer<void>();
+          final pulling = Completer<void>();
+          host.before = (command) async {
+            if (command.contains("'pull'") && !pulling.isCompleted) {
+              pulling.complete();
+              await held.future;
+            }
+          };
+
+          final syncing = git.pullThenPush(root: apiRoot);
+          await pulling.future;
+          expect(git.progress, 'Syncing main…');
+
+          git.moveTo(host.path('web'));
+          while (git.reading || git.repo?.name != 'web') {
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+          expect(git.progress, isNull);
+
+          held.complete();
+          final why = await syncing;
+          expect(why, 'Pull stopped: conflicts in 1 file');
+          expect(git.syncError, isNull);
+          expect(git.rejected, isFalse);
+          expect(git.progress, isNull);
+        },
+      );
+
+      test(
+        'a push rejected after moving says nothing on the new repository',
+        () async {
+          host.repository('web');
+          final git = await cloned();
+          final apiRoot = git.repo!.root;
+          host.commit('api', 'mine.txt', 'm\n');
+          final held = Completer<void>();
+          final pushing = Completer<void>();
+          host.before = (command) async {
+            if (command.contains("'push'") && !pushing.isCompleted) {
+              theirs('later.txt', 'l\n');
+              pushing.complete();
+              await held.future;
+            }
+          };
+
+          final syncing = git.pullThenPush(root: apiRoot);
+          await pushing.future;
+          expect(git.progress, 'Syncing main…');
+
+          git.moveTo(host.path('web'));
+          while (git.reading || git.repo?.name != 'web') {
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+          }
+          expect(git.progress, isNull);
+
+          final askedBefore = host.asked.length;
+          held.complete();
+          final why = await syncing;
+          expect(why, const GitPushRejected().message);
+          expect(git.rejected, isFalse);
+          expect(git.syncError, isNull);
+          expect(git.progress, isNull);
+          final fetchesAfter = host.asked
+              .skip(askedBefore)
+              .where((c) => c.contains("'fetch'"))
+              .toList();
+          expect(fetchesAfter, isNotEmpty);
+          expect(
+            fetchesAfter.every((c) => c.contains(host.path('api'))),
+            isTrue,
+          );
+          expect(
+            fetchesAfter.any((c) => c.contains(host.path('web'))),
+            isFalse,
+          );
+        },
+      );
+    });
+
+    test('words typed while a commit runs are kept', () async {
+      host.write('api/limiter.go', 'one\ntwo\nthree\n');
+      final git = controller();
+      await git.refresh();
+      final root = git.repo!.root;
+      await git.stage('limiter.go', root: root);
+      git.draft(root).text = 'first';
+      final held = Completer<void>();
+      final committing = Completer<void>();
+      host.before = (command) async {
+        if (command.contains("'commit'") && !committing.isCompleted) {
+          committing.complete();
+          await held.future;
+        }
+      };
+
+      final done = git.commit(root);
+      await committing.future;
+      git.draft(root).text = 'next';
+      held.complete();
+      final (sha, why) = await done;
+
+      expect(sha, isNotNull);
+      expect(why, isNull);
+      expect(git.draft(root).text, 'next');
+      expect(host.git('api', ['log', '-1', '--pretty=%s']), 'first');
     });
 
     test(
@@ -3243,13 +3357,64 @@ void main() {
         expect(await git.lookAtFolder(root, 'build/'), (null, moved));
         expect(await git.switchTo(side, root: root), isFalse);
         expect(git.branchError, 'Cannot switch: $moved');
+        expect(await git.pullThenPush(root: root), moved);
+        git.branchName.text = 'stale-branch';
+        expect(await git.createBranch(root: root), moved);
+        expect(git.nameError, isNull);
         for (final file in ['loose', 'build/out']) {
           expect(File(host.path('other/$file')).existsSync(), isTrue);
           expect(File(host.path('api/$file')).existsSync(), isTrue);
         }
         expect(host.git('other', ['branch', '--show-current']).trim(), 'main');
+        expect(host.git('other', ['branch', '--list', 'stale-branch']), '');
       },
     );
+
+    testWidgets('a folded multi-project header turns off its repository menu '
+        'when not connected', (tester) async {
+      host.repository('web');
+      host.git('api', ['worktree', 'add', '-b', 'wt', host.path('api-wt')]);
+      final api = controller();
+      final web = GitModeController(run: host.lines, folder: host.path('web'));
+      addTearDown(web.dispose);
+      await tester.runAsync(() async {
+        await api.refresh();
+        await web.refresh();
+      });
+      final view = GitViewState();
+      addTearDown(view.dispose);
+      view.setOpen(api.checkout ?? api, true);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Material(
+            child: GitMode(
+              projects: [
+                (
+                  controller: api,
+                  title: 'api',
+                  picked: true,
+                  onOpenTerminal: null,
+                ),
+                (
+                  controller: web,
+                  title: 'web',
+                  picked: false,
+                  onOpenTerminal: null,
+                ),
+              ],
+              view: view,
+              hostName: 'box',
+              connected: false,
+              keepsList: true,
+              onRetry: () async {},
+              onOpenDiff: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(tester.widget<TuiRepoHeader>(_section('api')).onPickName, isNull);
+    });
 
     test('a discard whose answer is lost says so and reads the list '
         'again', () async {
