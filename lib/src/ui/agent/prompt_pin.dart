@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../../agent/agent_history.dart' show ChatHole;
 import '../../chat/claude_chat.dart';
 import '../../telemetry/tap_log.dart';
 import '../termul/termul_theme.dart';
@@ -44,6 +45,7 @@ PromptPin pinFor(
   final above = firstTop < -0.5 ? first : first - 1;
   var pinned = -1;
   for (var k = above; k >= 0; k--) {
+    if (entries[k] is ChatHole) break;
     if (promptOf(entries[k]) != null) {
       pinned = k;
       break;
@@ -60,14 +62,30 @@ PromptPin pinFor(
       ? first
       : first - 1;
   ChatEntry? previous, next;
-  for (var k = current - 1; k >= 0 && previous == null; k--) {
-    if (promptOf(entries[k]) != null) previous = entries[k];
+  var gap = false;
+  final from = target >= 0
+      ? target
+      : pinned >= 0
+      ? pinned
+      : first;
+  if (entries[from] is ChatHole) {
+    gap = true;
+  } else {
+    for (var k = from - 1; k >= 0 && previous == null; k--) {
+      if (entries[k] is ChatHole) {
+        gap = true;
+        break;
+      }
+      if (promptOf(entries[k]) != null) previous = entries[k];
+    }
   }
   for (var k = current + 1; k < entries.length && next == null; k++) {
     if (promptOf(entries[k]) != null) next = entries[k];
   }
-  final earlier = more && previous == null
-      ? entries[math.max(current, 0)]
+  final earlier = previous == null && (gap || more)
+      ? entries[from] is ChatHole && from + 1 < entries.length
+            ? entries[from + 1]
+            : entries[from]
       : null;
   return (
     shown: pinned >= 0 || target >= 0 || earlier != null,
