@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
+import '../agent/workspace.dart' show forkDisabledEmptyReason;
 import '../platform.dart';
 import '../session/tmux.dart' show PaneDirection;
 import 'pan_zoom_heal.dart';
@@ -247,5 +248,11 @@ List<TuiMenuEntry<VoidCallback>> tabMenuEntries(
       onTap,
       destructive: label == 'Close tab',
       enabled: !identical(onTap, disabledAction),
+      tooltip: label == 'Fork' && identical(onTap, disabledAction)
+          ? forkDisabledEmptyReason
+          : null,
+      line: label == 'Fork' && identical(onTap, disabledAction)
+          ? forkDisabledEmptyReason
+          : null,
     ),
 ];

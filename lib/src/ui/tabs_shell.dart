@@ -116,7 +116,11 @@ class TabsShell extends StatefulWidget {
     this.controller,
     this.agents,
     this.agentCard,
+    this.onForkAgent,
   });
+
+  /// Forks an agent tab as a sibling right after its source.
+  final void Function(OpenAgentTab tab)? onForkAgent;
 
   /// The strip's +: true where it opened the launcher, else it goes to Home.
   final bool Function()? onPlus;
@@ -267,7 +271,7 @@ class _TabsShellState extends State<TabsShell> {
 
   HomeAgent _agentOf(OpenAgentTab tab) =>
       widget.agents?.agentOn(tab.hostId, tab.workspaceId, tab.agentTabId) ??
-      (name: null, status: null, lost: false);
+      (name: null, status: null, lost: false, canFork: false);
 
   /// What the agent tabs' chips were last drawn from.
   List<HomeAgent> _agentsDrawn = const [];
@@ -1532,6 +1536,7 @@ class _TabsShellState extends State<TabsShell> {
           ? widget.sessions.showConversation(tab)
           : widget.sessions.select(null, agent: tab),
       onCloseAgent: (tab) => unawaited(_askThenCloseId(_agentIdOf(tab))),
+      onForkAgent: widget.onForkAgent,
       onReconnectAgent: (tab) =>
           unawaited(widget.agents!.connectHost(context, tab.host)),
       appPages: appPages,
@@ -1717,6 +1722,7 @@ class TabStrip extends StatefulWidget {
     this.colours,
     this.onSelectAgent,
     this.onCloseAgent,
+    this.onForkAgent,
     this.onReconnectAgent,
     this.appPages = const [],
     this.onSelectPage,
@@ -1775,6 +1781,7 @@ class TabStrip extends StatefulWidget {
   final Map<String, Color?>? colours;
   final void Function(OpenAgentTab tab)? onSelectAgent;
   final void Function(OpenAgentTab tab)? onCloseAgent;
+  final void Function(OpenAgentTab tab)? onForkAgent;
 
   /// Connects the host of an agent's tab again.
   final void Function(OpenAgentTab tab)? onReconnectAgent;
@@ -3881,6 +3888,15 @@ class _TabStripState extends State<TabStrip> {
       void close() => widget.onCloseAgent?.call(tab);
       final reconnect = lost ? () => widget.onReconnectAgent?.call(tab) : null;
       final menu = menus[id] = [
+        if (!tab.showsSubAgent &&
+            tab.agentTabId.isNotEmpty &&
+            widget.onForkAgent != null)
+          (
+            'Fork',
+            (now?.canFork ?? false)
+                ? () => widget.onForkAgent!(tab)
+                : disabledAction,
+          ),
         ..._tagMenu(id, tab.title),
         // A tab still waiting for its agent has none to show elsewhere.
         if (tab.agentTabId.isNotEmpty) ..._moveMenu(id),

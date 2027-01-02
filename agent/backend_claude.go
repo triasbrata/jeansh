@@ -106,6 +106,20 @@ func (b *ClaudeBackend) Capabilities() BackendCapabilities {
 	}
 }
 
+func (b *ClaudeBackend) stripForkFlag() {
+	b.childMu.Lock()
+	b.extra = stripFlag(b.extra, "--fork-session")
+	b.childMu.Unlock()
+}
+
+func (b *ClaudeBackend) ensureForkFlag() {
+	b.childMu.Lock()
+	if !hasFlag(b.extra, "--fork-session") {
+		b.extra = append(append([]string(nil), b.extra...), "--fork-session")
+	}
+	b.childMu.Unlock()
+}
+
 // Start (re)starts claude for s.meta's session in s.meta.Cwd: a new session
 // with --session-id the first time, --resume afterwards.
 func (b *ClaudeBackend) Start(resume bool) error {
@@ -142,7 +156,11 @@ func (b *ClaudeBackend) Start(resume bool) error {
 	cargs := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json",
 		"--verbose", "--permission-prompt-tool", "stdio"}
 	if resume {
-		cargs = append(cargs, "--resume", m.SessionID)
+		resumeID := m.SessionID
+		if resumeID == "" && m.ForkOf != "" {
+			resumeID = m.ForkOf
+		}
+		cargs = append(cargs, "--resume", resumeID)
 	} else {
 		cargs = append(cargs, "--session-id", m.SessionID)
 		if m.Name != "" {
@@ -169,8 +187,15 @@ func (b *ClaudeBackend) Start(resume bool) error {
 			cargs = append(cargs, "--allowedTools", tool)
 		}
 	}
-	cargs = append(cargs, s.settingsArgs(m.SessionID, folder)...)
-	cargs = append(cargs, b.extra...)
+	settingsID := m.SessionID
+	if settingsID == "" && m.ForkOf != "" {
+		settingsID = m.ForkOf
+	}
+	cargs = append(cargs, s.settingsArgs(settingsID, folder)...)
+	b.childMu.Lock()
+	extra := append([]string(nil), b.extra...)
+	b.childMu.Unlock()
+	cargs = append(cargs, extra...)
 
 	var errFrom int64
 	if st, err := b.errf.Stat(); err == nil {

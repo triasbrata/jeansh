@@ -39,6 +39,7 @@ func startAgent(args []string, existed bool) int {
 	name := fs.String("name", "", "")
 	model := fs.String("model", "", "")
 	perm := fs.String("permission-mode", "", "")
+	effort := fs.String("effort", "", "")
 	backend := fs.String("backend", "", "")
 	provider := fs.String("provider", "", "")
 	resume := fs.String("resume", "", "")
@@ -66,6 +67,9 @@ func startAgent(args []string, existed bool) int {
 	}
 	if !validID(*ws) || !validID(*tab) {
 		return fail(2, "start: --ws and --tab must match [a-z0-9-]{1,64}")
+	}
+	if *effort != "" && !effortOK[*effort] {
+		return fail(2, "start: --effort must be low, medium, high, xhigh or max")
 	}
 	if *resume != "" && !validSessionForBackend(backendID, *resume) {
 		return fail(2, "start: --resume is not a session id")
@@ -101,15 +105,30 @@ func startAgent(args []string, existed bool) int {
 	sid := *resume
 	if sid == "" {
 		// A relay that left while its agent slept comes back from meta.
-		if m, err := readMeta(dir); err == nil && m.State == "sleeping" && m.SessionID != "" {
-			sid, *resume = m.SessionID, m.SessionID
-			if *backend == "" && m.Backend != "" {
-				backendID = normalizeBackend(m.Backend)
+		if m, err := readMeta(dir); err == nil {
+			if m.SessionID == "" && m.ForkOf != "" {
+				// Pending fork whose relay died before init: keep ForkOf separate
+				// and resume with --fork-session, never storing the source id.
+				sid, *resume = m.ForkOf, m.ForkOf
+				if !hasFlag(extra, "--fork-session") {
+					extra = append(append([]string(nil), extra...), "--fork-session")
+				}
+				if *backend == "" && m.Backend != "" {
+					backendID = normalizeBackend(m.Backend)
+				}
+			} else if m.State == "sleeping" && m.SessionID != "" {
+				sid, *resume = m.SessionID, m.SessionID
+				if *backend == "" && m.Backend != "" {
+					backendID = normalizeBackend(m.Backend)
+				}
+			} else {
+				sid = uuidV4()
 			}
 		} else {
 			sid = uuidV4()
 		}
 	}
+	isForkStart := *resume != "" && hasFlag(extra, "--fork-session")
 	os.Remove(filepath.Join(dir, "ready"))
 	os.Remove(filepath.Join(dir, "startup.err"))
 	self, err := os.Executable()
@@ -128,6 +147,9 @@ func startAgent(args []string, existed bool) int {
 	}
 	if *perm != "" {
 		sargs = append(sargs, "--permission-mode", *perm)
+	}
+	if *effort != "" {
+		sargs = append(sargs, "--effort", *effort)
 	}
 	if *idle != "" {
 		if _, err := idleAfter(*idle); err != nil {
@@ -152,10 +174,25 @@ func startAgent(args []string, existed bool) int {
 		case <-tick.C:
 			if _, err := os.Stat(filepath.Join(dir, "ready")); err == nil {
 				outSid := sid
-				if m, err := readMeta(dir); err == nil && m.SessionID != "" {
-					outSid = m.SessionID
+				outForkOf := ""
+				if isForkStart {
+					outSid = ""
+					outForkOf = sid
 				}
-				return printJSON(map[string]any{"session_id": outSid, "agent": agent, "was_running": existed})
+				if m, err := readMeta(dir); err == nil {
+					if m.SessionID != "" {
+						outSid = m.SessionID
+						outForkOf = ""
+					} else if m.ForkOf != "" {
+						outSid = ""
+						outForkOf = m.ForkOf
+					}
+				}
+				resp := map[string]any{"session_id": outSid, "agent": agent, "was_running": existed}
+				if outForkOf != "" {
+					resp["fork_of"] = outForkOf
+				}
+				return printJSON(resp)
 			}
 		case <-exited:
 			if b, err := os.ReadFile(filepath.Join(dir, "startup.err")); err == nil && len(b) > 0 {
@@ -217,8 +254,12 @@ func printRunning(dir, agent string) int {
 	deadline := time.Now().Add(metaWait())
 	for {
 		m, err := readMeta(dir)
-		if err == nil && m.SessionID != "" {
-			return printJSON(map[string]any{"session_id": m.SessionID, "agent": agent, "was_running": true})
+		if err == nil && (m.SessionID != "" || m.ForkOf != "") {
+			resp := map[string]any{"session_id": m.SessionID, "agent": agent, "was_running": true}
+			if m.SessionID == "" && m.ForkOf != "" {
+				resp["fork_of"] = m.ForkOf
+			}
+			return printJSON(resp)
 		}
 		if !agentRunning(dir) {
 			return fail(1, "start: the agent stopped before it wrote its meta")
@@ -287,6 +328,7 @@ func cmdList(args []string) int {
 		Tab       string `json:"tab"`
 		Backend   string `json:"backend"`
 		Session   string `json:"session"`
+		ForkOf    string `json:"fork_of,omitempty"`
 		Pid       int    `json:"pid"`
 		ClaudePid int    `json:"claude_pid"`
 		Alive     bool   `json:"alive"`
@@ -303,6 +345,7 @@ func cmdList(args []string) int {
 		// A turn running, and permission asks waiting: a running agent only.
 		Turn   *bool `json:"turn,omitempty"`
 		Asking int   `json:"asking,omitempty"`
+		Spoken *bool `json:"spoken,omitempty"`
 		// Commands running under a supervisor, alive whether claude is or not.
 		Jobs            int    `json:"jobs,omitempty"`
 		ClaudeInstalled string `json:"claude_installed,omitempty"`
@@ -337,7 +380,7 @@ func cmdList(args []string) int {
 				continue
 			}
 			alive := agentRunning(dir)
-			r := row{Ws: w.Name(), Tab: t.Name(), Backend: normalizeBackend(m.Backend), Session: m.SessionID, Alive: alive,
+			r := row{Ws: w.Name(), Tab: t.Name(), Backend: normalizeBackend(m.Backend), Session: m.SessionID, ForkOf: m.ForkOf, Alive: alive,
 				Cwd: m.Cwd, Name: m.Name, Started: m.Started, Exited: m.Exited, ExitCode: m.ExitCode}
 			r.State, r.ClaudeInstalled = m.State, m.ClaudeInstalled
 			for _, row := range jobRows(dir) {
@@ -351,7 +394,7 @@ func cmdList(args []string) int {
 				r.Pid, r.ClaudePid = m.Pid, m.ClaudePid
 				r.NeedsReload = m.HelperVersion == ""
 				r.Bg, r.Cron, r.SleepAt, r.RestartPending = m.Bg, m.Cron, m.SleepAt, m.RestartPending
-				r.Turn, r.Asking = m.Turn, m.Asking
+				r.Turn, r.Asking, r.Spoken = m.Turn, m.Asking, m.Spoken
 				r.NextRun = m.NextRun
 				r.Limit, r.LimitAt = m.Limit, m.LimitAt
 			} else if m.State != "sleeping" {

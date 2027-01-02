@@ -1585,6 +1585,8 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         }
       case AgentMenuAction.resetAgentName:
         if (tab != null) await _resetTabName((project: project!, tab: tab));
+      case AgentMenuAction.forkAgent:
+        if (tab != null) await _forkAgent(w, project!, tab);
       case AgentMenuAction.sleepWhenIdle:
         if (tab != null) await _idleDialog((project: project!, tab: tab));
       case AgentMenuAction.restartAgent:
@@ -1703,30 +1705,40 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           return;
         }
       }
-      final session = await _ws.ensureStarted(
-        wsId,
-        tabId,
-        permissionMode: permission,
-        fork: fork,
-      );
-      if (!mounted) return;
-      final tab = _ws.workspaces
+      final beforeTab = _ws.workspaces
           .where((w) => w.id == wsId)
           .expand((w) => w.allTabs)
           .where((t) => t.id == tabId)
           .firstOrNull;
-      if (tab == null) return;
+      final pendingFork =
+          beforeTab != null &&
+          (beforeTab.session == null || beforeTab.session!.isEmpty) &&
+          (beforeTab.forkOf?.isNotEmpty ?? false);
+      final session = await _ws.ensureStarted(
+        wsId,
+        tabId,
+        permissionMode: permission,
+        fork: fork || pendingFork,
+      );
+      if (!mounted) return;
+      final currentTab = _ws.workspaces
+          .where((w) => w.id == wsId)
+          .expand((w) => w.allTabs)
+          .where((t) => t.id == tabId)
+          .firstOrNull;
+      if (currentTab == null) return;
       final chat =
-          widget.chatFor?.call(wsId, tab, session) ??
+          widget.chatFor?.call(wsId, currentTab, session ?? '') ??
           AgentChat(
             open: widget.session.openChannel,
             ws: wsId,
             tab: tabId,
             device: agentDeviceName(),
             cli: _ws.cli,
-            sessionId: session,
+            sessionId: (session != null && session.isNotEmpty) ? session : null,
+            forkOf: currentTab.forkOf,
             hostKey: widget.session.host.id,
-            backend: tab.backend,
+            backend: currentTab.backend,
             history: _ws.cli.transcript,
             pages: _ws.cli.pages,
             prompts: _ws.cli.prompts,
@@ -1983,7 +1995,12 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         .expand((w) => w.allTabs)
         .where((t) => t.id == tabId)
         .firstOrNull;
-    if (sid == null || tab == null || tab.session == sid) return;
+    if (sid == null ||
+        sid.isEmpty ||
+        tab == null ||
+        (tab.session == sid && tab.forkOf == null)) {
+      return;
+    }
     final key = '$wsId/$tabId';
     if (!_savingSession.add(key)) return;
     unawaited(
@@ -2716,6 +2733,60 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   /// Uses the live relay's `jeansh_restart` when attached and running; for
   /// sleeping, waking, detached, stopped, or background agents, stops with
   /// `--reload` (keeping rules/jobs) and restarts/wakes via `ensureStarted`.
+  /// Whether [tab] has any conversation to fork yet.
+  bool _canFork(String wsId, AgentTab tab) {
+    if (tab.forkOf != null && tab.forkOf!.isNotEmpty) return true;
+    final chat = _chats['$wsId/${tab.id}'];
+    final info = _ws.infoOf(wsId, tab.id);
+    if (chat != null) {
+      if (chat.hasSpoken || chat.working) return true;
+      if (info?.turn == true || info?.spoken == true) return true;
+      if (chat.loading) return info?.spoken ?? false;
+      return false;
+    }
+    if (info?.turn == true || info?.spoken == true) return true;
+    if (info?.spoken == false) return false;
+    return tab.session != null && tab.session!.isNotEmpty;
+  }
+
+  /// Forks [tab] as a new sibling agent right after it, inheriting model,
+  /// effort, permission mode, backend, and folder. Opens the fork immediately
+  /// without stopping or altering the source.
+  Future<void> _forkAgent(
+    Workspace w,
+    AgentProject project,
+    AgentTab tab,
+  ) async {
+    if (!_canFork(w.id, tab)) {
+      if (mounted) {
+        showToast(context, forkDisabledEmptyReason, type: TuiToastType.warning);
+      }
+      return;
+    }
+    final chat = _chats['${w.id}/${tab.id}'];
+    final info = _ws.infoOf(w.id, tab.id);
+    final midTurn = (chat?.working ?? false) || (info?.turn == true);
+    final model = chat?.pickedModel ?? tab.model;
+    final permission = chat?.permission?.flag ?? tab.permission;
+    final effort = chat?.effort ?? tab.effort;
+    final forked = await _guard(
+      () => _ws.forkTab(
+        w.id,
+        tab.id,
+        model: model,
+        permissionMode: permission,
+        effort: effort,
+        midTurn: midTurn,
+        onListed: () {
+          if (mounted) setState(() {});
+        },
+      ),
+    );
+    if (!mounted || forked is! AgentTab) return;
+    if (!_acting) widget.onShowAgent?.call(w.id, forked);
+    unawaited(_attach(w.id, forked.id, fork: true));
+  }
+
   Future<void> _restartAgent(String wsId, String tabId) async {
     if (_hostDisconnected) {
       if (mounted) {
@@ -3254,6 +3325,13 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       selected: true,
       menu: [
         if (open) ('Rename…', () => _renameTabDialog(_refOf(sel))),
+        if (open && widget.subTabs?.shown == null)
+          (
+            'Fork',
+            _canFork(ws.id, sel.tab)
+                ? () => unawaited(_forkAgent(ws, sel.project, sel.tab))
+                : disabledAction,
+          ),
         if (open)
           (
             'Restart agent',
@@ -3381,6 +3459,17 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         ),
         item('Rename…', () => _renameTabDialog(_refOf(sel))),
         item('Reset to automatic name', () => _resetTabName(_refOf(sel))),
+        if (widget.subTabs?.shown == null)
+          TuiMenuItem(
+            value: () => unawaited(_forkAgent(ws, sel.project, sel.tab)),
+            label: 'Fork',
+            logName: 'Fork agent',
+            enabled: _canFork(ws.id, sel.tab),
+            tooltip: _canFork(ws.id, sel.tab)
+                ? null
+                : forkDisabledEmptyReason,
+            line: _canFork(ws.id, sel.tab) ? null : forkDisabledEmptyReason,
+          ),
         if (_ws.infoOf(ws.id, sel.tab.id)?.needsReload ?? false)
           item('Reload agent…', () => _reloadDialog(ws.id, sel.tab.id)),
         item(
@@ -3624,6 +3713,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     onHoldFork: () => _holdFork(ws.id, tab.id),
     onHoldStop: () => _holdStop(ws, tab),
     holdWaiting: _holdWaiting.contains('${ws.id}/${tab.id}'),
+    onDismissForkNotice: () => unawaited(_ws.dismissForkNotice(ws.id, tab.id)),
     signInRetrying: _authRetrying.contains('${ws.id}/${tab.id}'),
     onTypeInTerminal: (text) => _typeInTerminal(ws.id, project.id, text),
     onOpenTerminal: widget.onOpenTerminal,

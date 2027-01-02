@@ -65,6 +65,7 @@ type daemonTabSnapshot struct {
 	Tab            string   `json:"tab"`
 	Backend        string   `json:"backend"`
 	SessionID      string   `json:"session_id"`
+	ForkOf         string   `json:"fork_of,omitempty"`
 	Cwd            string   `json:"cwd"`
 	Name           string   `json:"name,omitempty"`
 	Model          string   `json:"model,omitempty"`
@@ -88,7 +89,7 @@ func loadDaemonHandoff(path string) map[tabKey]daemonTabSnapshot {
 		return out
 	}
 	for _, snap := range st.Tabs {
-		if !validID(snap.Ws) || !validID(snap.Tab) || snap.SessionID == "" || snap.Cwd == "" {
+		if !validID(snap.Ws) || !validID(snap.Tab) || (snap.SessionID == "" && snap.ForkOf == "") || snap.Cwd == "" {
 			continue
 		}
 		out[tabKey{ws: snap.Ws, tab: snap.Tab}] = snap
@@ -319,6 +320,7 @@ func (d *Daemon) Shutdown(ctx context.Context) error {
 					Tab:            ts.tab.key.tab,
 					Backend:        s.backendIDLocked(),
 					SessionID:      s.meta.SessionID,
+					ForkOf:         s.meta.ForkOf,
 					Cwd:            s.meta.Cwd,
 					Name:           s.meta.Name,
 					Model:          s.meta.Model,
@@ -329,7 +331,7 @@ func (d *Daemon) Shutdown(ctx context.Context) error {
 				s.mu.Unlock()
 				syncFile(ledgerPath(ts.tab.dir))
 
-				if ts.wasActive && snap.SessionID != "" && snap.Cwd != "" {
+				if ts.wasActive && (snap.SessionID != "" || snap.ForkOf != "") && snap.Cwd != "" {
 					hmu.Lock()
 					handoff[ts.tab.key] = snap
 					hmu.Unlock()
@@ -604,7 +606,15 @@ func (d *Daemon) StartTab(ctx context.Context, req *agentpb.StartTabRequest) (*a
 		effReq := req
 		effBackend := backendID
 		effIdle := idleDur
-		if snap, ok := d.peekHandoffTab(key); ok && req.GetResume() == "" && snap.SessionID != "" {
+		if snap, ok := d.peekHandoffTab(key); ok && req.GetResume() == "" && (snap.SessionID != "" || snap.ForkOf != "") {
+			handoffResume := snap.SessionID
+			extraArgs := append([]string(nil), req.GetExtraArgs()...)
+			if handoffResume == "" && snap.ForkOf != "" {
+				handoffResume = snap.ForkOf
+				if !hasFlag(extraArgs, "--fork-session") {
+					extraArgs = append(extraArgs, "--fork-session")
+				}
+			}
 			cp := &agentpb.StartTabRequest{
 				Ws:             req.GetWs(),
 				Tab:            req.GetTab(),
@@ -613,10 +623,10 @@ func (d *Daemon) StartTab(ctx context.Context, req *agentpb.StartTabRequest) (*a
 				Model:          req.GetModel(),
 				PermissionMode: req.GetPermissionMode(),
 				Backend:        req.GetBackend(),
-				Resume:         snap.SessionID,
+				Resume:         handoffResume,
 				Idle:           req.GetIdle(),
 				Via:            req.GetVia(),
-				ExtraArgs:      append([]string(nil), req.GetExtraArgs()...),
+				ExtraArgs:      extraArgs,
 			}
 			if cp.Backend == "" && snap.Backend != "" {
 				cp.Backend = snap.Backend
@@ -700,11 +710,21 @@ func (d *Daemon) launchTab(
 	resumeFlag := req.GetResume()
 	sid := resumeFlag
 	if sid == "" {
-		if m, err := readMeta(dir); err == nil && m.State == "sleeping" && m.SessionID != "" {
-			sid = m.SessionID
-			resumeFlag = m.SessionID
-			if req.GetBackend() == "" && m.Backend != "" {
-				backendID = normalizeBackend(m.Backend)
+		if m, err := readMeta(dir); err == nil {
+			if m.SessionID == "" && m.ForkOf != "" {
+				sid = m.ForkOf
+				resumeFlag = m.ForkOf
+				if req.GetBackend() == "" && m.Backend != "" {
+					backendID = normalizeBackend(m.Backend)
+				}
+			} else if m.State == "sleeping" && m.SessionID != "" {
+				sid = m.SessionID
+				resumeFlag = m.SessionID
+				if req.GetBackend() == "" && m.Backend != "" {
+					backendID = normalizeBackend(m.Backend)
+				}
+			} else {
+				sid = uuidV4()
 			}
 		} else {
 			sid = uuidV4()
@@ -713,6 +733,14 @@ func (d *Daemon) launchTab(
 	isResume := resumeFlag != ""
 
 	extra := append([]string(nil), req.GetExtraArgs()...)
+	effortVal, strippedExtra := extractFlagValue(extra, "--effort")
+	if effortVal != "" {
+		extra = strippedExtra
+		if !effortOK[effortVal] {
+			_ = lk.Close()
+			return nil, fmt.Errorf("bad effort level %q", effortVal)
+		}
+	}
 	s := &server{
 		dir:       dir,
 		clients:   map[*client]struct{}{},
@@ -786,6 +814,7 @@ func (d *Daemon) launchTab(
 		Name:          req.GetName(),
 		Model:         req.GetModel(),
 		PermMode:      req.GetPermissionMode(),
+		Effort:        effortVal,
 		Started:       now(),
 		ClaudeVersion: claudeVer,
 		ClaudePath:    claude,
@@ -793,7 +822,16 @@ func (d *Daemon) launchTab(
 		Pid:           os.Getpid(),
 		Idle:          effectiveIdle(override).String(),
 	}
-	if backendID == BackendClaude || (isResume && s.meta.sessionForBackend(backendID) == "") {
+	if old, err := readMeta(dir); err == nil && old.SessionID == "" && old.ForkOf != "" {
+		s.meta.ForkOf = old.ForkOf
+		s.meta.SessionID = ""
+		s.ensureForkFlagLocked()
+	} else if isResume && hasFlag(extra, "--fork-session") && sid != "" {
+		s.meta.ForkOf = sid
+		s.meta.SessionID = ""
+		s.ensureForkFlagLocked()
+	}
+	if s.meta.SessionID != "" && (backendID == BackendClaude || (isResume && s.meta.sessionForBackend(backendID) == "")) {
 		s.meta.setBackendSession(backendID, s.meta.SessionID)
 	}
 	if !s.asOld {
@@ -843,7 +881,10 @@ func (d *Daemon) launchTab(
 				if req.GetPermissionMode() == "" && old.PermMode != "" {
 					s.meta.PermMode = old.PermMode
 				}
-				s.meta.Effort, s.meta.Ultracode, s.meta.PickedFrom = old.Effort, old.Ultracode, old.PickedFrom
+				if effortVal == "" && old.Effort != "" {
+					s.meta.Effort = old.Effort
+				}
+				s.meta.Ultracode, s.meta.PickedFrom = old.Ultracode, old.PickedFrom
 			}
 		}
 	}
@@ -859,7 +900,7 @@ func (d *Daemon) launchTab(
 		s.meta.SpawnedByBus = true
 	}
 	_, _ = ensureBusState(key.ws, key.tab)
-	s.spoken = isResume
+	s.spoken = isResume || s.meta.ForkOf != ""
 	s.loadJobs()
 	if !s.asOld {
 		s.loadLimit()
@@ -881,8 +922,8 @@ func (d *Daemon) launchTab(
 		tab.requestStop()
 	}
 
-	resumeChild := isResume
-	if backendID != BackendClaude && s.meta.sessionForBackend(backendID) == "" {
+	resumeChild := isResume || (s.meta.ForkOf != "" && s.meta.SessionID == "")
+	if backendID != BackendClaude && s.meta.sessionForBackend(backendID) == "" && s.meta.ForkOf == "" {
 		resumeChild = false
 	}
 	if err := s.startChild(resumeChild); err != nil {

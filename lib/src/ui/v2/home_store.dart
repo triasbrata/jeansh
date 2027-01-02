@@ -271,7 +271,12 @@ enum HomeAgentStatus {
 }
 
 /// What an agent's tab shows of its agent: see [HomeStore.agentOn].
-typedef HomeAgent = ({String? name, HomeAgentStatus? status, bool lost});
+typedef HomeAgent = ({
+  String? name,
+  HomeAgentStatus? status,
+  bool lost,
+  bool canFork,
+});
 
 /// What is kept of one host between runs: what was picked on it, and its
 /// workspaces as last read, shown dimmed while it is not connected.
@@ -1103,19 +1108,35 @@ class HomeStore extends ChangeNotifier {
   /// it. [name] is null where the agent is not among what was read, [status]
   /// where the host was not connected in this run or its connection is gone,
   /// which [lost] says.
+  /// Whether [tab] has any conversation to fork yet.
+  bool canFork(AgentTab tab) {
+    final ws = workspace?.id;
+    final info = ws == null ? null : _here?.model.infoOf(ws, tab.id);
+    return _canForkWith(tab, info);
+  }
+
+  static bool _canForkWith(AgentTab tab, AgentInfo? info) {
+    if (tab.forkOf != null && tab.forkOf!.isNotEmpty) return true;
+    if (info?.turn == true || info?.spoken == true) return true;
+    if (info?.spoken == false) return false;
+    return tab.session != null && tab.session!.isNotEmpty;
+  }
+
   HomeAgent agentOn(String hostId, String workspaceId, String tabId) {
     final live = _live[hostId];
     final up = live?.link.isConnected() ?? false;
+    final tab = _memos[hostId]?.cache
+        ?.where((w) => w.id == workspaceId)
+        .firstOrNull
+        ?.allTabs
+        .where((t) => t.id == tabId)
+        .firstOrNull;
+    final info = up ? live!.model.infoOf(workspaceId, tabId) : null;
     return (
-      name: _memos[hostId]?.cache
-          ?.where((w) => w.id == workspaceId)
-          .firstOrNull
-          ?.allTabs
-          .where((t) => t.id == tabId)
-          .firstOrNull
-          ?.name,
-      status: up ? _statusOf(live!.model.infoOf(workspaceId, tabId)) : null,
+      name: tab?.name,
+      status: up ? _statusOf(info) : null,
       lost: live != null && !up,
+      canFork: tab != null && _canForkWith(tab, info),
     );
   }
 

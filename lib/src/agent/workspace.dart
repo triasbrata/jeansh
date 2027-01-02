@@ -75,6 +75,26 @@ class AgentBackend {
   };
 }
 
+/// One-line notice shown in a fork created while its source was mid-turn.
+const forkMidTurnNotice =
+    'Forked while the source was mid-turn — includes finished messages so far.';
+
+/// Tooltip/subtitle reason shown when Fork is disabled on an empty agent.
+const forkDisabledEmptyReason =
+    'Nothing said yet — send a message before forking.';
+
+/// Next available sibling name for a fork of [sourceName]:
+/// `<name> (fork)`, then `<name> (fork 2)`, `<name> (fork 3)`, and so on.
+String nextForkName(String sourceName, Iterable<String> existingNames) {
+  final used = existingNames.toSet();
+  final first = '$sourceName (fork)';
+  if (!used.contains(first)) return first;
+  for (var n = 2; ; n++) {
+    final candidate = '$sourceName (fork $n)';
+    if (!used.contains(candidate)) return candidate;
+  }
+}
+
 /// One agent of a workspace: an agent session kept alive on the host by
 /// jeansh-agent, as `ws list` stores it.
 class AgentTab {
@@ -84,6 +104,9 @@ class AgentTab {
     this.session,
     this.model,
     this.permission,
+    this.effort,
+    this.forkOf,
+    this.forkNotice,
     this.backend = AgentBackend.defaultId,
     this.autoName = false,
   });
@@ -92,13 +115,24 @@ class AgentTab {
   final String id;
   final String name;
 
-  /// The backend session id, once `start` printed one.
+  /// The backend session id, once `start` printed one (or `init` assigned one
+  /// for a fork).
   final String? session;
   final String? model;
 
   /// The `--permission-mode` the agent was made with, passed again when it
   /// is resumed; null asks for each tool.
   final String? permission;
+
+  /// The reasoning effort level (`low`/`medium`/`high`/`xhigh`/`max`).
+  final String? effort;
+
+  /// Source session id while a forked agent has not yet received its own
+  /// session id from Claude's `init` event.
+  final String? forkOf;
+
+  /// Optional one-line notice shown in a forked tab (e.g. forked mid-turn).
+  final String? forkNotice;
 
   /// Which backend runs this agent (`claude` or `agy`).
   final String backend;
@@ -112,6 +146,12 @@ class AgentTab {
     String? name,
     String? session,
     String? model,
+    String? permission,
+    String? effort,
+    String? forkOf,
+    bool clearForkOf = false,
+    String? forkNotice,
+    bool clearForkNotice = false,
     String? backend,
     bool? autoName,
   }) => AgentTab(
@@ -119,9 +159,23 @@ class AgentTab {
     name: name ?? this.name,
     session: session ?? this.session,
     model: model ?? this.model,
-    permission: permission,
+    permission: permission ?? this.permission,
+    effort: effort ?? this.effort,
+    forkOf: clearForkOf ? null : (forkOf ?? this.forkOf),
+    forkNotice: clearForkNotice ? null : (forkNotice ?? this.forkNotice),
     backend: backend ?? this.backend,
     autoName: autoName ?? this.autoName,
+  );
+
+  /// Copy without `effort`, `fork_of`, or `fork_notice` for older hosts.
+  AgentTab withoutForkFields() => AgentTab(
+    id: id,
+    name: name,
+    session: session,
+    model: model,
+    permission: permission,
+    backend: backend,
+    autoName: autoName,
   );
 
   Map<String, dynamic> toJson() => {
@@ -130,6 +184,9 @@ class AgentTab {
     'session': session,
     'model': ?model,
     'permission': ?permission,
+    'effort': ?effort,
+    'fork_of': ?forkOf,
+    'fork_notice': ?forkNotice,
     if (backend != AgentBackend.defaultId) 'backend': backend,
     if (autoName) 'auto_name': true,
   };
@@ -145,6 +202,11 @@ class AgentTab {
       model: json['model'] is String ? json['model'] as String : null,
       permission: json['permission'] is String
           ? json['permission'] as String
+          : null,
+      effort: json['effort'] is String ? json['effort'] as String : null,
+      forkOf: json['fork_of'] is String ? json['fork_of'] as String : null,
+      forkNotice: json['fork_notice'] is String
+          ? json['fork_notice'] as String
           : null,
       backend: AgentBackend.normalize(json['backend']),
       autoName: json['auto_name'] == true,
@@ -247,6 +309,17 @@ class AgentProject {
             : t.copyWith(backend: AgentBackend.defaultId),
     ],
     colour: colour,
+  );
+
+  /// Returns a copy without fork/effort tab metadata for older `jeansh-agent`
+  /// binaries that reject unknown fields.
+  AgentProject withoutForkFields() => AgentProject(
+    id: id,
+    name: name,
+    path: path,
+    tabs: [for (final t in tabs) t.withoutForkFields()],
+    colour: colour,
+    defaultBackend: defaultBackend,
   );
 
   Map<String, dynamic> toJson() => {

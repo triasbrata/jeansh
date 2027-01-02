@@ -144,8 +144,8 @@ func (r *rig) start(ws, tab string, more ...string) (sid string) {
 	if code != 0 {
 		r.t.Fatalf("start failed (%d): %s", code, out)
 	}
-	var j struct{ Session_id, Agent string }
-	if err := json.Unmarshal([]byte(out), &j); err != nil || j.Session_id == "" || j.Agent != ws+"/"+tab {
+	var j struct{ Session_id, Fork_of, Agent string }
+	if err := json.Unmarshal([]byte(out), &j); err != nil || (j.Session_id == "" && j.Fork_of == "") || j.Agent != ws+"/"+tab {
 		r.t.Fatalf("bad start output %q", out)
 	}
 	return j.Session_id

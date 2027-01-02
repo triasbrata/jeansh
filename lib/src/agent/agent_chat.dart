@@ -309,6 +309,7 @@ class AgentChat extends ChangeNotifier {
     this.subAgents,
     this.subAgentLines,
     this.sessionId,
+    this.forkOf,
     this.hostKey,
     String backend = AgentBackend.defaultId,
     this.reconnectDelay = const Duration(seconds: 2),
@@ -497,6 +498,23 @@ class AgentChat extends ChangeNotifier {
 
   /// The Claude session, for [history].
   String? sessionId;
+
+  /// Source session id while a forked agent has not yet received its own id
+  /// from `init` — used read-only to show the source's conversation so far.
+  String? forkOf;
+
+  /// The session id to read history from (own id once known, else [forkOf]).
+  String? get _historySessionId =>
+      (sessionId != null && sessionId!.isNotEmpty) ? sessionId : forkOf;
+
+  /// Whether anything has been said in this conversation yet.
+  bool get hasSpoken => _entries.any(
+    (e) =>
+        e is ChatSaid ||
+        e is ChatToolRun ||
+        e is ChatCommand ||
+        e is ChatQuestion,
+  );
   final Duration reconnectDelay;
 
   /// False while the connection itself is down, so no attach is tried.
@@ -2731,10 +2749,23 @@ class AgentChat extends ChangeNotifier {
         if (_tail) {
           // The log's end alone follows: the rest is read beside it.
           final sid = ev['session_id'];
-          if (sid is String && sid.isNotEmpty) sessionId = sid;
+          if (sid is String && sid.isNotEmpty) {
+            sessionId = sid;
+            forkOf = null;
+          } else if (ev['fork_of'] case final String f when f.isNotEmpty) {
+            forkOf = f;
+          }
           _gapped = true;
           _historyDone = false;
           unawaited(_loadHistory());
+        } else if (ev['fork_of'] case final String f when f.isNotEmpty) {
+          forkOf = f;
+          if ((sessionId == null || sessionId!.isEmpty) &&
+              _entries.isEmpty &&
+              history != null) {
+            _historyDone = false;
+            unawaited(_loadHistory());
+          }
         }
         unawaited(_loadPastPrompts());
       case 'state':
@@ -3066,7 +3097,10 @@ class AgentChat extends ChangeNotifier {
         break;
       case 'session_changed':
         final actual = ev['actual'];
-        if (actual is String) sessionId = actual;
+        if (actual is String && actual.isNotEmpty) {
+          sessionId = actual;
+          forkOf = null;
+        }
         unawaited(_loadPastPrompts());
       case 'settings_changed':
         _permission =
@@ -3344,7 +3378,7 @@ class AgentChat extends ChangeNotifier {
   /// comes, so the view is never emptied for a read that fails or comes short.
   void _onGap(Map<String, dynamic> ev) {
     _asked?.cut = true;
-    if (history == null || sessionId == null) {
+    if (history == null || _historySessionId == null) {
       _entries.add(ChatNotice('Earlier output is no longer kept on the host.'));
       return;
     }
@@ -3368,10 +3402,12 @@ class AgentChat extends ChangeNotifier {
       if (i > 0) await Future<void>.delayed(reconnectDelay);
       if (_disposed || epoch != _epoch) return;
       try {
+        final histSid = _historySessionId;
+        if (histSid == null) return;
         final paged = pages;
         if (paged != null && await paged.supported()) {
           try {
-            page = await paged.open(sessionId!);
+            page = await paged.open(histSid);
             lines = page.lines;
           } catch (_) {
             // Where the whole log is here, the transcript's end does as it
@@ -3380,7 +3416,7 @@ class AgentChat extends ChangeNotifier {
           }
         }
         if (lines == null && history != null) {
-          lines = await history!(sessionId!);
+          lines = await history!(histSid);
         }
       } catch (e) {
         // The cause, on one line; the log scrubs what names a host or a path.

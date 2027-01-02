@@ -115,6 +115,7 @@ class AgentTabContext {
     this.onHoldFork,
     this.onHoldStop,
     this.holdWaiting = false,
+    this.onDismissForkNotice,
     this.signInRetrying = false,
     this.onTypeInTerminal,
     this.onOpenTerminal,
@@ -193,6 +194,9 @@ class AgentTabContext {
   final VoidCallback? onHoldFork;
   final VoidCallback? onHoldStop;
   final bool holdWaiting;
+
+  /// Dismisses the one-line notice shown in a forked tab (e.g. forked mid-turn).
+  final VoidCallback? onDismissForkNotice;
 
   /// The relay was just started again for "Not logged in": no card until the
   /// new one has replayed its log.
@@ -3165,12 +3169,15 @@ class _AgentTabViewState extends State<AgentTabView>
       );
     }
 
+    final forkNotice = t.tab.forkNotice;
+    final hasForkNotice = forkNotice != null && forkNotice.isNotEmpty;
     final body = Column(
       children: [
         _Conversation(
           foot:
               chat.hold == null &&
-                  (chat.busPaused ||
+                  (hasForkNotice ||
+                      chat.busPaused ||
                       chat.limit != null ||
                       chat.outbox.isNotEmpty)
               ? _column(
@@ -3179,6 +3186,22 @@ class _AgentTabViewState extends State<AgentTabView>
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     spacing: 6,
                     children: [
+                      if (hasForkNotice)
+                        TuiNotice(
+                          key: const ValueKey('fork-notice'),
+                          icon: Icons.call_split,
+                          title: forkNotice,
+                          actions: [
+                            if (t.onDismissForkNotice != null)
+                              TuiButton(
+                                key: const ValueKey('fork-notice-dismiss'),
+                                label: 'Dismiss',
+                                variant: TuiButtonVariant.ghost,
+                                logName: 'Dismiss fork notice',
+                                onPressed: t.onDismissForkNotice,
+                              ),
+                          ],
+                        ),
                       if (chat.busPaused)
                         AgentBusPauseBanner(
                           banner: chat.busPauseBanner ?? busPausedBannerText,

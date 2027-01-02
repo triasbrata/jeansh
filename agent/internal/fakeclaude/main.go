@@ -202,14 +202,25 @@ func main() {
 		resuming = resuming || a == "--resume"
 		forking = forking || a == "--fork-session"
 	}
-	if resuming && liveElsewhere(sid) {
-		if forking {
-			// A copy of it, under an id of its own.
+	origSID := sid
+	if resuming && forking {
+		// Real claude --fork-session always branches off a copy under a new id,
+		// whether or not the source session is currently running elsewhere.
+		if strings.HasPrefix(sid, "f0f0f0f0-") {
+			sid = "f1f1f1f1-0000-4000-8000-" + sid[24:]
+		} else if len(sid) >= 36 {
 			sid = "f0f0f0f0-0000-4000-8000-" + sid[24:]
 		} else {
-			fmt.Fprintf(os.Stderr, "Error: That session is running in the background (%s). Run `claude attach …` or `claude stop …` first to resume it here. Add --fork-session to branch off a copy instead.\n", sid[:8])
-			os.Exit(1)
+			sid = "f0f0f0f0-0000-4000-8000-000000000001"
 		}
+		if state != "" && origSID != sid {
+			if b, err := os.ReadFile(state + "/" + origSID + ".txt"); err == nil {
+				os.WriteFile(state+"/"+sid+".txt", b, 0o600)
+			}
+		}
+	} else if resuming && liveElsewhere(sid) {
+		fmt.Fprintf(os.Stderr, "Error: That session is running in the background (%s). Run `claude attach …` or `claude stop …` first to resume it here. Add --fork-session to branch off a copy instead.\n", sid[:8])
+		os.Exit(1)
 	}
 	initSID := sid
 	if o := os.Getenv("FAKE_CLAUDE_INIT_SID"); o != "" {

@@ -216,6 +216,10 @@ type meta struct {
 	Tab             string                        `json:"tab"`
 	Backend         string                        `json:"backend,omitempty"`
 	SessionID       string                        `json:"session_id"`
+	// ForkOf holds the source session id while a forked agent has not yet
+	// received its own session id from Claude's init event, so a restart
+	// never resumes the source session in two agents.
+	ForkOf          string                        `json:"fork_of,omitempty"`
 	BackendSessions map[string]string             `json:"backend_sessions,omitempty"`
 	BackendState    map[string]*backendStateEntry `json:"backend_state,omitempty"`
 	Cwd             string                        `json:"cwd"`
@@ -258,6 +262,7 @@ type meta struct {
 	// pointer so that a relay from before it reads as unknown, not as idle.
 	Turn     *bool `json:"turn,omitempty"`   // a turn is running
 	Asking   int   `json:"asking,omitempty"` // permission asks nobody has answered
+	Spoken   *bool `json:"spoken,omitempty"` // whether any conversation message exists yet
 	// Bus worker isolation flags (#1416): set on tabs spawned via bus_spawn.
 	SpawnedByBus bool `json:"spawned_by_bus,omitempty"`
 	BusReadOnly  bool `json:"bus_read_only,omitempty"`
