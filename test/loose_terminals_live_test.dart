@@ -169,6 +169,43 @@ void main() {
       );
     }
 
+    test('keys typed during a slow start (marked by @jeansh-typed) stop '
+        'auto-typing so commands are never joined', () async {
+      File('${dir.path}/.profile').writeAsStringSync('sleep 2\n');
+      expect(await sh(terminalCreateCommand('ade_shop__1', dir.path)), 'ok');
+
+      const command = 'echo app > app';
+      final typed = sh(terminalTypeCommand('ade_shop__1', command));
+      // User types during slow start: app marks @jeansh-typed before keys.
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      await sh("'$wrapper' set-option -t =ade_shop__1: @jeansh-typed 1");
+      await sh(
+        "'$wrapper' send-keys -t =ade_shop__1: 'echo user > user' Enter",
+      );
+
+      expect(await typed, 'busy');
+      await written('user');
+      expect(File('${dir.path}/user').readAsStringSync(), 'user\n');
+      expect(File('${dir.path}/app').existsSync(), isFalse);
+    });
+
+    test(
+      'if @jeansh-typed is set after the shell is ready, the command is still '
+      'not pasted and no buffer is left behind',
+      () async {
+        expect(await sh(terminalCreateCommand('ade_shop__1', dir.path)), 'ok');
+        await sh("'$wrapper' set-option -t =ade_shop__1: @jeansh-typed 1");
+        expect(
+          await sh(terminalTypeCommand('ade_shop__1', 'echo bad > bad')),
+          'busy',
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect(File('${dir.path}/bad').existsSync(), isFalse);
+        final buffers = await sh("'$wrapper' list-buffers 2>/dev/null || true");
+        expect(buffers, isNot(contains('jeansh-ade_shop__1')));
+      },
+    );
+
     test(
       'a terminal scrolled back takes no command until it is back',
       () async {

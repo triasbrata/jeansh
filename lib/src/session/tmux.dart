@@ -471,6 +471,7 @@ class TmuxSession {
     required this.onChanged,
     required this.onEnded,
     this.onPasteFailed,
+    this.onUserInput,
     this._size,
     this.record = false,
     this._now = DateTime.now,
@@ -831,6 +832,20 @@ class TmuxSession {
 
   /// Told, in words for the user, when a paste did not arrive whole.
   final void Function(String message)? onPasteFailed;
+
+  /// Called right before user input (keystroke or paste) is sent to a pane,
+  /// never for terminal query replies.
+  final void Function()? onUserInput;
+
+  bool _markedTyped = false;
+
+  /// Marks the session so a pending `terminalTypeCommand` stops instead of
+  /// joining its command onto keys the user typed.
+  void markUserTyped() {
+    if (_disposed || _markedTyped) return;
+    _markedTyped = true;
+    _client.command('set-option -t =$name: @jeansh-typed 1').ignore();
+  }
 
   /// This client's own paste buffer: tmux's buffers belong to the server, so
   /// a fixed name would be shared with every other client on it.
@@ -1597,6 +1612,7 @@ class TmuxSession {
     // would arrive as typing.
     pane.terminal.onOutput = (data) {
       if (pane._feeding) return;
+      onUserInput?.call();
       final terminal = pane.terminal;
       if (terminal is ClipboardTerminal && terminal.pasting) {
         _pasteTo(pane, data);

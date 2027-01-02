@@ -1645,6 +1645,7 @@ class HomeStore extends ChangeNotifier {
     BuildContext context,
     AgentProject of, {
     String run = '',
+    TerminalTypeGuard? guard,
   }) async {
     AgentTerminals? loose;
     final made = await _newTerminal(
@@ -1652,6 +1653,7 @@ class HomeStore extends ChangeNotifier {
       () => loose = _loose,
       folder: of.path,
       run: run,
+      guard: guard,
     );
     if (made == null) return null;
     // The list it goes to is made, so that it shows there at once.
@@ -1682,7 +1684,8 @@ class HomeStore extends ChangeNotifier {
   Future<TerminalTab?> newLooseTerminal(
     BuildContext context, {
     String run = '',
-  }) => _newTerminal(context, () => _loose, run: run);
+    TerminalTypeGuard? guard,
+  }) => _newTerminal(context, () => _loose, run: run, guard: guard);
 
   /// Lists [terminal] under the project [to], '' for none, on every device.
   Future<void> moveTerminal(
@@ -1782,13 +1785,21 @@ class HomeStore extends ChangeNotifier {
     AgentTerminals? Function() list, {
     String? folder,
     String run = '',
+    TerminalTypeGuard? guard,
   }) async {
-    if (!await ensureConnected(context) || !context.mounted) return null;
+    if (!await ensureConnected(context) || !context.mounted) {
+      guard?.finish();
+      return null;
+    }
     final terminals = list();
-    if (terminals == null) return null;
+    if (terminals == null) {
+      guard?.finish();
+      return null;
+    }
     await terminals.refresh();
     final made = await terminals.add(folder: folder);
     if (made == null && context.mounted) {
+      guard?.finish();
       final why = terminals.error ?? 'The terminal could not be made.';
       if (run.isEmpty) {
         showToast(context, why, type: TuiToastType.warning);
@@ -1799,7 +1810,9 @@ class HomeStore extends ChangeNotifier {
     // Not waited for: the terminal shows meanwhile, where a start file may be
     // asking something.
     if (made != null && run.isNotEmpty && context.mounted) {
-      unawaited(_typeInto(context, terminals, made, run));
+      unawaited(_typeInto(context, terminals, made, run, guard: guard));
+    } else {
+      guard?.finish();
     }
     return made;
   }
@@ -1808,9 +1821,12 @@ class HomeStore extends ChangeNotifier {
     BuildContext context,
     AgentTerminals terminals,
     TerminalTab tab,
-    String run,
-  ) async {
-    if (await terminals.type(tab, run) || !context.mounted) return;
+    String run, {
+    TerminalTypeGuard? guard,
+  }) async {
+    if (await terminals.type(tab, run, guard: guard) || !context.mounted) {
+      return;
+    }
     _notRun(
       context,
       'The command was not typed: the terminal\'s shell did not reach its '

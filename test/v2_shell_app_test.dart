@@ -237,6 +237,9 @@ class _TmuxAgentShell extends _AgentShell {
   /// The shell never reaches its prompt.
   bool busy = false;
 
+  /// When set, `load-buffer` waits for this before answering.
+  Completer<String>? waitToType;
+
   /// tmux makes no session.
   bool full = false;
 
@@ -263,6 +266,13 @@ class _TmuxAgentShell extends _AgentShell {
       answer = 'jeansh-command:yes\njeansh-command:done';
     } else if (command.contains('load-buffer')) {
       typed.add(command.substring(command.indexOf("' sh ") + 5));
+      if (waitToType case final wait?) {
+        return (
+          output: Stream.fromFuture(wait.future.then(utf8.encode)),
+          write: (Uint8List _) {},
+          close: () {},
+        );
+      }
       answer = busy ? 'busy' : 'ok';
     } else {
       return super.open(command);
@@ -5451,6 +5461,66 @@ void main() {
         await tester.pump(const Duration(seconds: 31));
       }, variant: linux);
     }
+
+    testWidgets(
+      'typing in the new terminal during a slow start aborts auto-typing '
+      'and keeps the command to copy',
+      (tester) async {
+        final wait = Completer<String>();
+        final shell = _TmuxAgentShell()..waitToType = wait;
+        final copied = <String>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          (call) async {
+            if (call.method == 'Clipboard.setData') {
+              copied.add((call.arguments as Map)['text'] as String);
+            }
+            return null;
+          },
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            SystemChannels.platform,
+            null,
+          ),
+        );
+        await _startAgents(tester, as: shell);
+        await _chord(tester, LogicalKeyboardKey.keyT);
+        await tester.enterText(
+          find.byKey(const ValueKey('launcher-field')),
+          'echo hello',
+        );
+        await _settle(tester);
+        await tester.pump(const Duration(milliseconds: 700));
+        await _settle(tester);
+        await tester.tap(row('run'));
+        await _settle(tester);
+
+        // Still waiting for the shell prompt: no toast yet.
+        expect(find.textContaining('did not reach its prompt'), findsNothing);
+        expect(shell.tmux, ['ade_shop__1']);
+
+        // User types into the new terminal tab while the shell is starting up.
+        final sessions = tester.widget<V2Shell>(find.byType(V2Shell)).sessions;
+        final tab = sessions.sessions.singleWhere(
+          (s) => s.tmuxName == 'ade_shop__1',
+        );
+        tab.terminal.textInput('ls');
+        await _settle(tester);
+
+        expect(find.textContaining('did not reach its prompt'), findsOneWidget);
+        await tester.tap(find.text('Copy command'));
+        await _settle(tester);
+        expect(copied, ['echo hello']);
+
+        // Late host completion causes no error.
+        wait.complete('busy');
+        await _settle(tester);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 31));
+      },
+      variant: linux,
+    );
 
     testWidgets(
       'Open as tab in an agent card\'s panel gives the terminal a tab '
