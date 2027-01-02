@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:math' show Random;
 
+import 'package:fixnum/fixnum.dart';
 import 'package:flutter/foundation.dart';
 
 import '../chat/claude_chat.dart';
@@ -12,6 +13,7 @@ import '../telemetry/app_log.dart';
 import '../session/terminal_session.dart' show CommandChannel;
 import 'agent_attach.dart';
 import 'agent_background.dart';
+import 'agent_grpc_client.dart';
 import 'sub_message.dart';
 import 'agent_jobs.dart';
 import 'agent_limit.dart';
@@ -24,6 +26,7 @@ import 'agent_login.dart';
 import 'agent_permission_rules.dart';
 import 'message_time.dart';
 import 'picture_cache.dart';
+import 'proto/wren_agent.pb.dart' as pb;
 import 'workspace.dart' show AgentBackend;
 
 /// How far an allowed retry reaches, as its message says it.
@@ -294,6 +297,8 @@ class AgentChat extends ChangeNotifier {
     required this.ws,
     required this.tab,
     required this.device,
+    this.grpc,
+    this.cli,
     this.history,
     this.pages,
     this.tailBytes = agentTailBytes,
@@ -315,6 +320,22 @@ class AgentChat extends ChangeNotifier {
        _backendInfo = BackendInfo.defaultsFor(AgentBackend.normalize(backend)),
        _lastSeq = lastSeq,
        pictureCache = pictureCache ?? hostPictures;
+
+  /// Optional shared per-host gRPC client. When set (directly or via [cli])
+  /// and the host advertises `"daemon_grpc"`, [connect] attaches via
+  /// [GrpcAgentClient.attachTab] instead of spawning `jeansh-agent attach`.
+  final GrpcAgentClient? grpc;
+
+  /// Optional host [AgentCli] whose probed [AgentCli.grpc] client is reused.
+  final AgentCli? cli;
+
+  /// Whether this chat is currently attached over a [GrpcTabStream].
+  bool get usingGrpc => _grpcStream != null;
+
+  GrpcTabStream? _grpcStream;
+  StreamSubscription<pb.AttachServerMessage>? _grpcSub;
+  StreamSubscription<GrpcConnectionState>? _grpcStateSub;
+  bool? _directGrpcCapable;
 
   /// Set when the session runs in the background elsewhere: no attach is
   /// opened, the transcript is read, and re-read as it grows.
@@ -1313,6 +1334,106 @@ class AgentChat extends ChangeNotifier {
   bool get caughtUp => !_replaying;
   bool _historyDone = true;
 
+  Future<GrpcAgentClient?> _resolveGrpc() async {
+    final hostCli = cli;
+    if (hostCli != null) {
+      final resolved = await hostCli.resolveGrpc();
+      if (resolved != null) return resolved;
+    }
+    final client = grpc;
+    if (client == null || client.isClosed) return null;
+    final cached = _directGrpcCapable;
+    if (cached != null) return cached ? client : null;
+    try {
+      final ver = await client.version();
+      final capable = ver.features.contains('daemon_grpc');
+      _directGrpcCapable = capable;
+      return capable && !client.isClosed ? client : null;
+    } catch (_) {
+      _directGrpcCapable = false;
+      return null;
+    }
+  }
+
+  void _handleGrpcMessage(pb.AttachServerMessage msg) {
+    Map<String, dynamic>? ev;
+    switch (msg.whichPayload()) {
+      case pb.AttachServerMessage_Payload.rawJson:
+        if (msg.rawJson.isEmpty) return;
+        final Object? decoded;
+        try {
+          decoded = jsonDecode(utf8.decode(msg.rawJson, allowMalformed: true));
+        } on FormatException {
+          return;
+        }
+        if (decoded is Map<String, dynamic>) {
+          if (decoded.containsKey('ev') &&
+              decoded['ev'] is Map<String, dynamic>) {
+            handleLine(jsonEncode(decoded));
+            return;
+          }
+          ev = decoded;
+        }
+      case pb.AttachServerMessage_Payload.relayEvent:
+        final re = msg.relayEvent;
+        if (re.detailJson.isNotEmpty) {
+          try {
+            final decoded = jsonDecode(
+              utf8.decode(re.detailJson, allowMalformed: true),
+            );
+            if (decoded is Map<String, dynamic>) {
+              ev = decoded;
+            }
+          } on FormatException {
+            // Fall through to structured fields below.
+          }
+        }
+        ev ??= <String, dynamic>{
+          'relay': re.relayType,
+          if (re.backend.isNotEmpty) 'backend': re.backend,
+          if (re.reason.isNotEmpty) 'reason': re.reason,
+          if (re.requestId.isNotEmpty) 'request_id': re.requestId,
+          if (re.hasCapabilities()) ...{
+            'modes': re.capabilities.modes,
+            'supports_bypass': re.capabilities.supportsBypass,
+            'supports_ultracode': re.capabilities.supportsUltracode,
+            'supports_effort': re.capabilities.supportsEffort,
+          },
+        };
+      case pb.AttachServerMessage_Payload.pong:
+      case pb.AttachServerMessage_Payload.notSet:
+        return;
+    }
+    if (ev == null) return;
+    final envelope = <String, Object?>{
+      'seq': msg.seq.toInt(),
+      if (msg.timestampMs > Int64.ZERO)
+        'ts': DateTime.fromMillisecondsSinceEpoch(
+          msg.timestampMs.toInt(),
+          isUtc: true,
+        ).toIso8601String(),
+      'ev': ev,
+    };
+    handleLine(jsonEncode(envelope));
+  }
+
+  void _onGrpcDone() {
+    appLog.add('agent chat $tab: grpc attach ended');
+    final stream = _grpcStream;
+    _grpcStream = null;
+    unawaited(_grpcSub?.cancel());
+    _grpcSub = null;
+    unawaited(_grpcStateSub?.cancel());
+    _grpcStateSub = null;
+    if (stream != null) unawaited(stream.close());
+    if (_disposed) return;
+    if (_quiet) {
+      _quiet = false;
+      notifyListeners();
+    }
+    if (_link != AgentLink.closed) _scheduleRetry();
+  }
+
   /// Opens the attach, from just after the last seq seen.
   Future<void> connect() async {
     if (hold != null) {
@@ -1320,7 +1441,7 @@ class AgentChat extends ChangeNotifier {
       _holdTimer ??= Timer.periodic(holdPoll, (_) => unawaited(_loadHeld()));
       return;
     }
-    if (_disposed || _channel != null) return;
+    if (_disposed || _channel != null || _grpcStream != null) return;
     _retry?.cancel();
     _link = AgentLink.connecting;
     _replaying = true;
@@ -1332,6 +1453,39 @@ class AgentChat extends ChangeNotifier {
       if (_lastSeq == 0 && !_noTail && pages != null) {
         if (await pages!.supported()) tail = tailBytes;
         if (_disposed || generation != _generation) return;
+      }
+      final grpcClient = (cli?.grpc != null || grpc != null)
+          ? await _resolveGrpc()
+          : null;
+      if (_disposed || generation != _generation) return;
+      if (grpcClient != null) {
+        final stream = grpcClient.attachTab(
+          ws: ws,
+          tab: tab,
+          sinceSeq: Int64(_lastSeq),
+          tailBytes: tail > 0 ? Int64(tail) : null,
+          deviceLabel: device,
+        );
+        if (_disposed || generation != _generation) {
+          unawaited(stream.close());
+          return;
+        }
+        _grpcStream = stream;
+        appLog.add('agent chat $tab: grpc attached from $_lastSeq');
+        _grpcStateSub = grpcClient.connectionStateStream.listen((state) {
+          if (_disposed || _grpcStream != stream) return;
+          if (state == GrpcConnectionState.reconnecting &&
+              _link != AgentLink.closed) {
+            _link = AgentLink.reconnecting;
+            notifyListeners();
+          }
+        });
+        _grpcSub = stream.events.listen(
+          _handleGrpcMessage,
+          onDone: _onGrpcDone,
+          onError: (_) => _onGrpcDone(),
+        );
+        return;
       }
       final channel = await open(
         AgentCommands.attach(
@@ -1423,6 +1577,13 @@ class AgentChat extends ChangeNotifier {
     _lines = null;
     _channel?.close();
     _channel = null;
+    unawaited(_grpcSub?.cancel());
+    _grpcSub = null;
+    unawaited(_grpcStateSub?.cancel());
+    _grpcStateSub = null;
+    final grpcStream = _grpcStream;
+    _grpcStream = null;
+    if (grpcStream != null) unawaited(grpcStream.close());
     _link = AgentLink.reconnecting;
     _quiet = false;
     notifyListeners();
@@ -1448,6 +1609,13 @@ class AgentChat extends ChangeNotifier {
     unawaited(_lines?.cancel());
     _channel?.close();
     _channel = null;
+    unawaited(_grpcSub?.cancel());
+    _grpcSub = null;
+    unawaited(_grpcStateSub?.cancel());
+    _grpcStateSub = null;
+    final grpcStream = _grpcStream;
+    _grpcStream = null;
+    if (grpcStream != null) unawaited(grpcStream.close());
     super.dispose();
   }
 
@@ -1456,6 +1624,16 @@ class AgentChat extends ChangeNotifier {
   bool _write(Map<String, Object?> line) {
     // A message's name: Claude says by it when it takes one up.
     if (line['type'] == 'user') line = {'uuid': _newUuid(), ...line};
+    final grpcStream = _grpcStream;
+    if (grpcStream != null) {
+      if (_link != AgentLink.live || grpcStream.isClosed) {
+        appLog.add('agent chat $tab: grpc write refused, link ${_link.name}');
+        return false;
+      }
+      appLog.add('agent chat $tab: grpc wrote ${line['type']}');
+      grpcStream.sendRawJson(utf8.encode(jsonEncode(line)));
+      return true;
+    }
     final channel = _channel;
     if (channel == null || _link != AgentLink.live) {
       appLog.add('agent chat $tab: write refused, link ${_link.name}');

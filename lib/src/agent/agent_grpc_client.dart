@@ -413,6 +413,69 @@ class GrpcTabStream {
   }
 }
 
+/// Active bidirectional `DbBridge` stream multiplexed over a
+/// [GrpcAgentClient]'s shared host channel.
+class GrpcDbBridgeStream {
+  GrpcDbBridgeStream._(this._client, this._outgoing, this._incoming);
+
+  final GrpcAgentClient _client;
+  final StreamController<DbBridgeFrame> _outgoing;
+  final ResponseStream<DbBridgeFrame> _incoming;
+  bool _closed = false;
+
+  /// Incoming [DbBridgeFrame] messages from the host daemon.
+  Stream<DbBridgeFrame> get frames => _incoming;
+
+  /// Whether [close] has been called on this stream.
+  bool get isClosed => _closed;
+
+  /// Sends a raw [DbBridgeFrame] to the host daemon.
+  void sendFrame(DbBridgeFrame frame) {
+    if (_closed || _outgoing.isClosed) return;
+    _outgoing.add(frame);
+  }
+
+  /// Encodes a JSON line (the legacy `db-bridge` wire format) as a
+  /// [DbBridgeFrame] and sends it to the host daemon.
+  void sendLine(String jsonLine) {
+    if (_closed || _outgoing.isClosed) return;
+    var id = '';
+    var type = '';
+    var device = '';
+    try {
+      final decoded = jsonDecode(jsonLine);
+      if (decoded is Map) {
+        if (decoded['id'] is String) id = decoded['id'] as String;
+        if (decoded['t'] is String) type = decoded['t'] as String;
+        if (decoded['device'] is String) device = decoded['device'] as String;
+      }
+    } on FormatException {
+      // Forward raw bytes as-is.
+    }
+    sendFrame(
+      DbBridgeFrame(
+        id: id,
+        type: type,
+        device: device,
+        jsonPayload: utf8.encode(jsonLine),
+        timestampMs: Int64(DateTime.now().millisecondsSinceEpoch),
+      ),
+    );
+  }
+
+  /// Closes the outgoing sink and cancels the incoming gRPC stream. Safe to
+  /// call multiple times.
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    _client._removeDbBridgeStream(this);
+    if (!_outgoing.isClosed) {
+      await _outgoing.close().catchError((_) {});
+    }
+    await _incoming.cancel().catchError((_) {});
+  }
+}
+
 /// Per-host multiplexed gRPC client with resilient auto-reconnect.
 ///
 /// Maintains a **single shared gRPC channel per host** (backed by either local
@@ -511,6 +574,7 @@ class GrpcAgentClient {
       StreamController<GrpcConnectionState>.broadcast();
 
   final Set<GrpcTabStream> _openTabs = <GrpcTabStream>{};
+  final Set<GrpcDbBridgeStream> _openDbBridges = <GrpcDbBridgeStream>{};
 
   GrpcHostTransport? _transport;
   Future<GrpcHostTransport>? _connectingFuture;
@@ -983,6 +1047,27 @@ class GrpcAgentClient {
     _openTabs.remove(stream);
   }
 
+  /// Opens a bidirectional `DbBridge` stream over the single shared host
+  /// channel.
+  Future<GrpcDbBridgeStream> openDbBridge({CallOptions? options}) async {
+    if (_closed) {
+      throw StateError('GrpcAgentClient is closed');
+    }
+    final transport = await _ensureTransport();
+    final outgoing = StreamController<DbBridgeFrame>();
+    final incoming = transport.client.dbBridge(
+      outgoing.stream,
+      options: _mergeCallOptions(options),
+    );
+    final stream = GrpcDbBridgeStream._(this, outgoing, incoming);
+    _openDbBridges.add(stream);
+    return stream;
+  }
+
+  void _removeDbBridgeStream(GrpcDbBridgeStream stream) {
+    _openDbBridges.remove(stream);
+  }
+
   /// Cancels any reconnect timers, closes all open tab streams, and shuts down
   /// the shared gRPC channel. Safe to call multiple times.
   Future<void> close() async {
@@ -995,6 +1080,12 @@ class GrpcAgentClient {
     _openTabs.clear();
     for (final tab in tabs) {
       await tab.close();
+    }
+
+    final bridges = List<GrpcDbBridgeStream>.of(_openDbBridges);
+    _openDbBridges.clear();
+    for (final bridge in bridges) {
+      await bridge.close();
     }
 
     final active = _transport;

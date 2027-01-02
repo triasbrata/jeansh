@@ -26,7 +26,16 @@ import 'tui_badge.dart';
 import 'tui_text.dart';
 import '../../telemetry/tap_log.dart';
 
-enum TuiButtonVariant { primary, secondary, ghost, danger, link, soft, profile }
+enum TuiButtonVariant {
+  primary,
+  secondary,
+  ghost,
+  danger,
+  link,
+  soft,
+  surface,
+  profile,
+}
 
 /// The design's sizes for a desktop or a tablet; a phone draws every button
 /// at its own.
@@ -55,7 +64,70 @@ class TuiButton extends StatefulWidget {
     this.oneLine = false,
     this.count = 0,
     this.spoken,
-  });
+  }) : subtitle = null,
+       trailing = null,
+       live = false,
+       menu = null,
+       onLongPress = null,
+       onSecondaryTapUp = null,
+       keepChildSemantics = false,
+       _isRow = false;
+
+  /// Jeansh: a full-width card row button with an [icon], [label], optional
+  /// [subtitle], [menu], and [trailing] text (or a chevron when omitted),
+  /// sharing [TuiButton]'s corners, hover/press states and focus ring.
+  const TuiButton.row({
+    super.key,
+    required this.icon,
+    required this.label,
+    this.subtitle,
+    this.trailing,
+    this.live = false,
+    this.menu,
+    this.onPressed,
+    this.onLongPress,
+    this.onSecondaryTapUp,
+    this.logName,
+    this.focusable = false,
+    this.focusNode,
+    this.autofocus = false,
+    this.keepChildSemantics = false,
+  }) : variant = TuiButtonVariant.surface,
+       size = TuiButtonSize.medium,
+       prefix = null,
+       leading = null,
+       centered = false,
+       selected = null,
+       fill = null,
+       unready = false,
+       compact = false,
+       oneLine = true,
+       count = 0,
+       spoken = null,
+       _isRow = true;
+
+  /// Jeansh: a second line under [label] in [TuiButton.row].
+  final String? subtitle;
+
+  /// Jeansh: quiet text at the end of [TuiButton.row]; a chevron shows when
+  /// omitted.
+  final String? trailing;
+
+  /// Jeansh: colours [trailing] in [TermulPalette.green] when true.
+  final bool live;
+
+  /// Jeansh: an optional menu button shown before [trailing] in [TuiButton.row].
+  final Widget? menu;
+
+  /// Jeansh: long-press and right-click handlers for [TuiButton.row].
+  final VoidCallback? onLongPress;
+  final GestureTapUpCallback? onSecondaryTapUp;
+
+  /// Jeansh: leaves descendant semantics unmerged for [TuiButton.row] even
+  /// without a [menu].
+  final bool keepChildSemantics;
+
+  final bool _isRow;
 
   /// Jeansh: a number after the label, or after the [icon], none shown at
   /// nothing.
@@ -192,6 +264,7 @@ class _TuiButtonState extends State<TuiButton> {
       TuiButtonVariant.danger => TermulButtons.danger(p),
       TuiButtonVariant.link => TermulButtons.link(p),
       TuiButtonVariant.soft => TermulButtons.soft(p),
+      TuiButtonVariant.surface => TermulButtons.surface(p),
       TuiButtonVariant.profile => TermulButtons.profile(
         widget.fill ?? p.accent,
       ),
@@ -211,110 +284,166 @@ class _TuiButtonState extends State<TuiButton> {
       on: bg,
     );
 
-    final button = Semantics(
-      container: true,
-      button: true,
-      enabled: enabled,
-      selected: widget.selected,
-      focusable: widget.focusable ? enabled : null,
-      focused: widget.focusable ? _has : null,
-      label: widget.spoken ?? widget.label,
-      onTap: onPressed,
-      excludeSemantics: true,
-      child: MouseRegion(
-        onEnter: (_) => setState(() => _hover = true),
-        onExit: (_) => setState(() => _hover = false),
-        child: GestureDetector(
-          onTapDown: enabled ? (_) => setState(() => _pressed = true) : null,
-          onTapUp: enabled ? (_) => setState(() => _pressed = false) : null,
-          onTapCancel: enabled ? () => setState(() => _pressed = false) : null,
-          onTap: onPressed,
-          child: Opacity(
-            opacity: enabled && !widget.unready ? 1 : TermulButtons.disabled,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 80),
-              decoration: BoxDecoration(
-                color: bg,
-                border: Border.all(color: _focused ? p.text : colors.border),
-                borderRadius: TermulButtons.radius,
-              ),
-              child: widget.icon != null
-                  ? SizedBox(
-                      height: TermulButtons.square,
-                      width: widget.count > 0 ? null : TermulButtons.square,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          if (widget.count > 0)
-                            const SizedBox(width: TermulButtons.gap),
-                          Icon(
-                            widget.icon,
-                            size: TermulButtons.icon,
-                            color: fg,
-                          ),
-                          if (widget.count > 0) ...[
-                            const SizedBox(width: TermulButtons.gap),
-                            count,
-                            const SizedBox(width: TermulButtons.gap),
-                          ],
+    final theme = Theme.of(context);
+    final inner = MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        onTapDown: enabled ? (_) => setState(() => _pressed = true) : null,
+        onTapUp: enabled ? (_) => setState(() => _pressed = false) : null,
+        onTapCancel: enabled ? () => setState(() => _pressed = false) : null,
+        onTap: onPressed,
+        onLongPress: enabled ? widget.onLongPress : null,
+        onSecondaryTapUp: enabled ? widget.onSecondaryTapUp : null,
+        child: Opacity(
+          opacity: enabled && !widget.unready ? 1 : TermulButtons.disabled,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 80),
+            decoration: BoxDecoration(
+              color: bg,
+              border: Border.all(color: _focused ? p.text : colors.border),
+              borderRadius: TermulButtons.radius,
+            ),
+            child: widget._isRow
+                ? Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: TermulButtons.medium.padding - 1,
+                      vertical: 10,
+                    ),
+                    child: Row(
+                      children: [
+                        if (widget.icon != null) ...[
+                          Icon(widget.icon, size: 20, color: p.accent),
+                          const SizedBox(width: 12),
                         ],
-                      ),
-                    )
-                  : ConstrainedBox(
-                      // The border is one of the design's pixels.
-                      constraints: BoxConstraints(minHeight: size.height - 2),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        mainAxisAlignment:
-                            widget.centered ||
-                                widget.variant == TuiButtonVariant.profile
-                            ? MainAxisAlignment.center
-                            : MainAxisAlignment.start,
-                        children: [
-                          Flexible(
-                            child: Padding(
-                              padding: EdgeInsets.symmetric(
-                                horizontal: size.padding - 1,
-                                vertical: 4,
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                widget.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodyMedium!.copyWith(
+                                  color: fg,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (widget.leading != null) ...[
-                                    widget.leading!,
-                                    const SizedBox(width: TermulButtons.gap),
-                                  ],
-                                  if (widget.prefix != null) ...[
-                                    Text(widget.prefix!, style: style),
-                                    const SizedBox(width: TermulButtons.gap),
-                                  ],
-                                  Flexible(
-                                    child: Text(
-                                      widget.label,
-                                      style: style,
-                                      maxLines: widget.oneLine ? 1 : null,
-                                      overflow: widget.oneLine
-                                          ? TextOverflow.ellipsis
-                                          : null,
-                                    ),
+                              if (widget.subtitle case final subtitle?)
+                                Text(
+                                  subtitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.labelSmall!.copyWith(
+                                    color: p.dim,
                                   ),
-                                  if (widget.count > 0) ...[
-                                    const SizedBox(width: TermulButtons.gap),
-                                    count,
-                                  ],
+                                ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        ?widget.menu,
+                        if (widget.trailing case final trailing?)
+                          Text(
+                            trailing,
+                            style: theme.textTheme.labelSmall!.copyWith(
+                              color: widget.live || trailing == 'Connected'
+                                  ? p.green
+                                  : p.dim,
+                            ),
+                          )
+                        else
+                          Icon(Icons.chevron_right, size: 18, color: p.dim),
+                      ],
+                    ),
+                  )
+                : widget.icon != null
+                ? SizedBox(
+                    height: TermulButtons.square,
+                    width: widget.count > 0 ? null : TermulButtons.square,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        if (widget.count > 0)
+                          const SizedBox(width: TermulButtons.gap),
+                        Icon(widget.icon, size: TermulButtons.icon, color: fg),
+                        if (widget.count > 0) ...[
+                          const SizedBox(width: TermulButtons.gap),
+                          count,
+                          const SizedBox(width: TermulButtons.gap),
+                        ],
+                      ],
+                    ),
+                  )
+                : ConstrainedBox(
+                    // The border is one of the design's pixels.
+                    constraints: BoxConstraints(minHeight: size.height - 2),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment:
+                          widget.centered ||
+                              widget.variant == TuiButtonVariant.profile
+                          ? MainAxisAlignment.center
+                          : MainAxisAlignment.start,
+                      children: [
+                        Flexible(
+                          child: Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: size.padding - 1,
+                              vertical: 4,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (widget.leading != null) ...[
+                                  widget.leading!,
+                                  const SizedBox(width: TermulButtons.gap),
                                 ],
-                              ),
+                                if (widget.prefix != null) ...[
+                                  Text(widget.prefix!, style: style),
+                                  const SizedBox(width: TermulButtons.gap),
+                                ],
+                                Flexible(
+                                  child: Text(
+                                    widget.label,
+                                    style: style,
+                                    maxLines: widget.oneLine ? 1 : null,
+                                    overflow: widget.oneLine
+                                        ? TextOverflow.ellipsis
+                                        : null,
+                                  ),
+                                ),
+                                if (widget.count > 0) ...[
+                                  const SizedBox(width: TermulButtons.gap),
+                                  count,
+                                ],
+                              ],
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
-            ),
+                  ),
           ),
         ),
       ),
     );
+    final button =
+        widget._isRow && (widget.menu != null || widget.keepChildSemantics)
+        ? Semantics(container: true, child: inner)
+        : Semantics(
+            container: true,
+            button: true,
+            enabled: enabled,
+            selected: widget.selected,
+            focusable: widget.focusable ? enabled : null,
+            focused: widget.focusable ? _has : null,
+            label: widget.spoken ?? widget.label,
+            onTap: onPressed,
+            excludeSemantics: true,
+            child: inner,
+          );
     if (!widget.focusable) return button;
     return FocusableActionDetector(
       enabled: enabled,
