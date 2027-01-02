@@ -7,6 +7,7 @@ import 'package:sshbox/src/agent/agent_attach.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
 import 'package:sshbox/src/telemetry/app_log.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
+import 'package:sshbox/src/db/ai/db_result.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 import 'package:sshbox/src/ui/agent/prompt_pin.dart';
 
@@ -184,6 +185,99 @@ void main() {
     await attach.flush();
     expect(r.phase, 'done');
     chat.dispose();
+  });
+
+  test("each reload's restore card stays right under its Reloaded note in "
+      'both arrival orders and across multiple reloads', () async {
+    Map<String, Object?> restoreEv(String id, String phase, {String? asked}) =>
+        {
+          'id': id,
+          'phase': phase,
+          'asked': ?asked,
+          'items': [
+            {
+              'id': 'r1',
+              'kind': 'shell',
+              'label': 'bun run dev',
+              'state': phase == 'done' ? 'restarted' : 'pending',
+            },
+          ],
+        };
+
+    // Order 1: note first, then card -> note at n, card at n + 1.
+    final (first, a1, _) = await _open();
+    a1.ev(_text('before'));
+    a1.logged('claude_reloaded', {'version': '2.1.360', 'from': '2.1.359'});
+    a1.logged('restore', restoreEv('r1', 'counting'));
+    await a1.flush();
+    final n1 = first.entries.indexWhere((e) => e is ChatNotice && e.reload);
+    expect(n1, 1);
+    expect(first.entries[n1 + 1], isA<ChatRestore>());
+    expect((first.entries[n1 + 1] as ChatRestore).id, 'r1');
+    expect(first.idOf(first.entries[n1]), isNotNull);
+    first.dispose();
+
+    // Order 2: card first (even updating before note arrives), then note ->
+    // note inserted right above card at n, card at n + 1.
+    final (second, a2, _) = await _open();
+    a2.ev(_text('before'));
+    a2.logged('restore', restoreEv('r1', 'counting'));
+    a2.logged('restore', restoreEv('r1', 'asking', asked: message));
+    a2.logged('claude_reloaded', {'version': '2.1.360', 'from': '2.1.359'});
+    await a2.flush();
+    final n2 = second.entries.indexWhere((e) => e is ChatNotice && e.reload);
+    expect(n2, 1);
+    expect(
+      (second.entries[n2] as ChatNotice).text,
+      'Reloaded for Claude Code 2.1.360',
+    );
+    expect(second.entries[n2 + 1], isA<ChatRestore>());
+    expect((second.entries[n2 + 1] as ChatRestore).id, 'r1');
+    expect(second.entries[n2 + 2], isA<ChatAsked>());
+    expect(second.idOf(second.entries[n2]), isNotNull);
+    second.dispose();
+
+    // Two reloads in one conversation keep their pairs; a reload with nothing
+    // to restore shows its note alone.
+    final (multi, a3, _) = await _open();
+    // Reload 1: note then card.
+    a3.logged('started', {'claude_version': '2.1.360'});
+    a3.logged('claude_reloaded', {'version': '2.1.360', 'from': '2.1.359'});
+    a3.logged('restore', restoreEv('r1', 'done'));
+    // Reload 2: card then note.
+    a3.logged('started', {'claude_version': '2.1.361'});
+    a3.logged('restore', restoreEv('r2', 'counting'));
+    a3.logged('claude_reloaded', {'version': '2.1.361', 'from': '2.1.360'});
+    // Reload 3: nothing to restore -> note alone.
+    a3.logged('started', {'claude_version': '2.1.362'});
+    a3.logged('claude_reloaded', {'version': '2.1.362', 'from': '2.1.361'});
+    // Reload 4: card then note after an empty reload.
+    a3.logged('started', {'claude_version': '2.1.363'});
+    a3.logged('restore', restoreEv('r4', 'counting'));
+    a3.logged('claude_reloaded', {'version': '2.1.363', 'from': '2.1.362'});
+    await a3.flush();
+
+    expect(multi.entries, hasLength(7));
+    expect(
+      (multi.entries[0] as ChatNotice).text,
+      'Reloaded for Claude Code 2.1.360',
+    );
+    expect((multi.entries[1] as ChatRestore).id, 'r1');
+    expect(
+      (multi.entries[2] as ChatNotice).text,
+      'Reloaded for Claude Code 2.1.361',
+    );
+    expect((multi.entries[3] as ChatRestore).id, 'r2');
+    expect(
+      (multi.entries[4] as ChatNotice).text,
+      'Reloaded for Claude Code 2.1.362',
+    );
+    expect(
+      (multi.entries[5] as ChatNotice).text,
+      'Reloaded for Claude Code 2.1.363',
+    );
+    expect((multi.entries[6] as ChatRestore).id, 'r4');
+    multi.dispose();
   });
 
   test('a pick of the default names no model until a turn does, live or '
@@ -1876,6 +1970,268 @@ void main() {
       await attach.flush();
       expect(notes(chat), ['Claude would not stop: no.']);
       chat.dispose();
+    });
+  });
+
+  group('slash commands and wake on demand', () {
+    test(
+      'state available_commands and live available_commands populate commands',
+      () async {
+        final attach = _Attach();
+        final chat = AgentChat(
+          open: (_) async => attach.channel,
+          ws: 'blur',
+          tab: 'svc-main',
+          device: 'mac',
+          reconnectDelay: const Duration(milliseconds: 10),
+        );
+        await chat.connect();
+        attach.relay('attached', {'protocol': 1, 'wake': true});
+        attach.relay('state', {
+          'sleep': 'sleeping',
+          'available_commands': {
+            'relay': 'available_commands',
+            'commands': [
+              {
+                'name': 'compact',
+                'description': 'Keep a summary',
+                'builtin': true,
+              },
+              {'name': 'deploy-check', 'description': 'Check deploy'},
+            ],
+          },
+        });
+        attach.relay('live', {'upto': 0});
+        await attach.flush();
+
+        expect(chat.sleep, 'sleeping');
+        expect(chat.slashCommands?.map((c) => c.name), [
+          'compact',
+          'deploy-check',
+        ]);
+        expect(chat.loadingSlashCommands, isFalse);
+        expect(chat.slashCommandsError, isNull);
+
+        attach.relay('available_commands', {
+          'commands': [
+            {'name': 'plan', 'description': 'Plan mode'},
+            {'name': 'review', 'description': 'Review changes'},
+          ],
+        });
+        await attach.flush();
+        expect(chat.slashCommands?.map((c) => c.name), ['plan', 'review']);
+        chat.dispose();
+      },
+    );
+
+    test('requestSlashCommands sends jeansh_wake when sleeping and resolves on available_commands', () async {
+      final (chat, attach, _) = await _open();
+      attach.relay('sleeping', {});
+      await attach.flush();
+      expect(chat.sleep, 'sleeping');
+      expect(chat.slashCommands, isNull);
+
+      expect(chat.requestSlashCommands(), isTrue);
+      expect(chat.loadingSlashCommands, isTrue);
+      expect(chat.slashCommandsError, isNull);
+      expect(attach.written.last['type'], 'jeansh_wake');
+      final rid = attach.written.last['request_id'] as String;
+      expect(rid, isNotEmpty);
+
+      attach.relay('waking', {'by': 'mac'});
+      attach.relay('started', {'claude_version': '2.1.357'});
+      attach.relay('available_commands', {
+        'commands': [
+          {'name': 'compact', 'description': 'Keep a summary', 'builtin': true},
+          {'name': 'plan', 'description': 'Switch to plan mode'},
+        ],
+      });
+      await attach.flush();
+
+      expect(chat.loadingSlashCommands, isFalse);
+      expect(chat.slashCommandsError, isNull);
+      expect(chat.slashCommands?.map((c) => c.name), ['compact', 'plan']);
+      chat.dispose();
+    });
+
+    test('wake failures, rejections, old relays, and exits clear loading state cleanly', () async {
+      final (chat, attach, _) = await _open();
+      attach.relay('sleeping', {});
+      await attach.flush();
+
+      expect(chat.requestSlashCommands(), isTrue);
+      final rid1 = attach.written.last['request_id'];
+      attach.relay('rejected', {
+        'request_id': rid1,
+        'reason': 'backend switch is in progress',
+      });
+      await attach.flush();
+      expect(chat.loadingSlashCommands, isFalse);
+      expect(chat.slashCommandsError, 'backend switch is in progress');
+
+      // Old relay without jeansh_wake support rejects without request_id.
+      expect(chat.requestSlashCommands(refresh: true), isTrue);
+      attach.relay('rejected', {'reason': 'unknown type jeansh_wake'});
+      await attach.flush();
+      expect(chat.loadingSlashCommands, isFalse);
+      expect(
+        chat.slashCommandsError,
+        contains('Update jeansh-agent on this host'),
+      );
+
+      // Agent goes back to sleep before listing commands.
+      expect(chat.requestSlashCommands(refresh: true), isTrue);
+      attach.relay('sleeping', {});
+      await attach.flush();
+      expect(chat.loadingSlashCommands, isFalse);
+      expect(
+        chat.slashCommandsError,
+        'The agent went to sleep without listing commands.',
+      );
+
+      // wake_failed stops loading and surfaces the error.
+      expect(chat.requestSlashCommands(refresh: true), isTrue);
+      attach.relay('wake_failed', {'error': 'ssh closed'});
+      await attach.flush();
+      expect(chat.loadingSlashCommands, isFalse);
+      expect(chat.slashCommandsError, 'ssh closed');
+      chat.dispose();
+    });
+  });
+
+  group('large database query results', () {
+    String bigDbPayload(int count, int got, {bool truncated = false}) =>
+        jsonEncode({
+          'name': 'orders',
+          'engine': 'postgres',
+          'statement': 'SELECT id, note FROM orders',
+          'class': 'read',
+          'columns': [
+            {'name': 'id', 'type': 'int4'},
+            {'name': 'note', 'type': 'text'},
+          ],
+          'rows': [
+            for (var i = 0; i < got; i++) [i, 'note_${i}_${'a' * 40}'],
+          ],
+          'row_count': count,
+          'truncated': truncated,
+          'ms': 42,
+        });
+
+    test('live and history replay parse DbAiResult before truncating raw text, '
+        'cap rows to 50, and keep refusal text plain', () async {
+      final raw120 = bigDbPayload(120, 120);
+      final raw200 = bigDbPayload(4812, 200, truncated: true);
+      expect(raw120.length, greaterThan(4000));
+      expect(raw200.length, greaterThan(4000));
+
+      final (chat, attach, _) = await _open();
+      for (final (id, content) in [
+        ('q120', raw120),
+        ('q200', raw200),
+        ('qref', 'Wren refused: orders is read-only'),
+      ]) {
+        attach.ev({
+          'type': 'assistant',
+          'message': {
+            'role': 'assistant',
+            'content': [
+              {
+                'type': 'tool_use',
+                'id': id,
+                'name': dbQueryTool,
+                'input': {'query': 'SELECT 1'},
+              },
+            ],
+          },
+        });
+        attach.ev({
+          'type': 'user',
+          'message': {
+            'role': 'user',
+            'content': [
+              {
+                'type': 'tool_result',
+                'tool_use_id': id,
+                'content': [
+                  {'type': 'text', 'text': content},
+                ],
+              },
+            ],
+          },
+        });
+      }
+      await attach.flush();
+
+      final runs = chat.entries.whereType<ChatToolRun>().toList();
+      expect(runs, hasLength(3));
+
+      expect(runs[0].dbResult, isNotNull);
+      expect(runs[0].dbResult!.rows, hasLength(dbCardMaxRows));
+      expect(runs[0].dbResult!.rowCount, 120);
+      expect(runs[0].dbResult!.got, 120);
+      expect(runs[0].result!.length, lessThanOrEqualTo(4001));
+      expect(runs[0].result, endsWith('…'));
+
+      expect(runs[1].dbResult, isNotNull);
+      expect(runs[1].dbResult!.rows, hasLength(dbCardMaxRows));
+      expect(runs[1].dbResult!.rowCount, 4812);
+      expect(runs[1].dbResult!.got, 200);
+      expect(runs[1].dbResult!.truncated, isTrue);
+      expect(runs[1].result, endsWith('…'));
+
+      expect(runs[2].dbResult, isNull);
+      expect(runs[2].result, 'Wren refused: orders is read-only');
+      chat.dispose();
+
+      // Replaying from transcript history produces the exact same bounded result.
+      final replayed = AgentChat(
+        open: (_) => Completer<Never>().future,
+        ws: 'w',
+        tab: 't',
+        device: 'mac',
+        sessionId: 's',
+        history: (_) async => [
+          jsonEncode({
+            'type': 'assistant',
+            'uuid': 'a1',
+            'message': {
+              'role': 'assistant',
+              'content': [
+                {
+                  'type': 'tool_use',
+                  'id': 'qh1',
+                  'name': dbQueryTool,
+                  'input': {'query': 'SELECT 1'},
+                },
+              ],
+            },
+          }),
+          jsonEncode({
+            'type': 'user',
+            'uuid': 'u1',
+            'message': {
+              'role': 'user',
+              'content': [
+                {
+                  'type': 'tool_result',
+                  'tool_use_id': 'qh1',
+                  'content': raw200,
+                },
+              ],
+            },
+          }),
+        ],
+      );
+      expect(await replayed.reveal('a1'), isTrue);
+      final hRun = replayed.entries.whereType<ChatToolRun>().single;
+      expect(hRun.dbResult, isNotNull);
+      expect(hRun.dbResult!.rows, hasLength(dbCardMaxRows));
+      expect(hRun.dbResult!.rowCount, 4812);
+      expect(hRun.dbResult!.got, 200);
+      expect(hRun.dbResult!.truncated, isTrue);
+      expect(hRun.result, endsWith('…'));
+      replayed.dispose();
     });
   });
 }

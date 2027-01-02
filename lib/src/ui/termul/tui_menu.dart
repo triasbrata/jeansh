@@ -27,6 +27,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
+import '../../platform.dart';
 import '../../telemetry/tap_log.dart';
 
 import 'termul_palette.dart';
@@ -2081,6 +2082,109 @@ PopupMenuThemeData tuiPopupMenuTheme(TermulPalette p) => PopupMenuThemeData(
   ),
 );
 
+/// The label shown in a [TuiTextMenu] for a platform [ContextMenuButtonType].
+String tuiTextMenuLabel(ContextMenuButtonType type) => switch (type) {
+  ContextMenuButtonType.cut => 'Cut',
+  ContextMenuButtonType.copy => 'Copy',
+  ContextMenuButtonType.paste => 'Paste',
+  ContextMenuButtonType.selectAll => 'Select all',
+  ContextMenuButtonType.delete => 'Delete',
+  ContextMenuButtonType.lookUp => 'Look up',
+  ContextMenuButtonType.searchWeb => 'Search web',
+  ContextMenuButtonType.share => 'Share',
+  ContextMenuButtonType.liveTextInput => 'Scan text',
+  ContextMenuButtonType.custom => '',
+};
+
+/// Shared `contextMenuBuilder` for termul's text fields: Cut, Copy, Paste, and
+/// Select all with desktop shortcuts, disabled items greyed out rather than
+/// omitted, Cut and Copy hidden in obscured fields, Paste routed through
+/// [PasteTextIntent] so wrappers such as image/file attach share the keyboard
+/// path, and platform extras (Look up, Search web, Share, Scan text) kept
+/// after the standard rows.
+Widget tuiTextContextMenu(BuildContext context, EditableTextState editable) {
+  final desktop = isDesktop;
+  final mac = defaultTargetPlatform == TargetPlatform.macOS;
+  String? key(String k) => desktop ? (mac ? '⌘$k' : 'Ctrl+$k') : null;
+
+  final value = editable.textEditingValue;
+  final selection = value.selection;
+  final hasSelection = selection.isValid && !selection.isCollapsed;
+  final hasText = value.text.isNotEmpty;
+  final readOnly = editable.widget.readOnly;
+  final obscure = editable.widget.obscureText;
+  final canSelect = editable.widget.enableInteractiveSelection;
+
+  final standard = <TuiTextMenuItem>[
+    if (!obscure) ...[
+      TuiTextMenuItem(
+        label: tuiTextMenuLabel(ContextMenuButtonType.cut),
+        shortcut: key('X'),
+        logName: ContextMenuButtonType.cut.name,
+        onPressed: !readOnly && hasSelection
+            ? () => editable.cutSelection(SelectionChangedCause.toolbar)
+            : null,
+      ),
+      TuiTextMenuItem(
+        label: tuiTextMenuLabel(ContextMenuButtonType.copy),
+        shortcut: key('C'),
+        logName: ContextMenuButtonType.copy.name,
+        onPressed: hasSelection
+            ? () => editable.copySelection(SelectionChangedCause.toolbar)
+            : null,
+      ),
+    ],
+    TuiTextMenuItem(
+      label: tuiTextMenuLabel(ContextMenuButtonType.paste),
+      shortcut: key('V'),
+      logName: ContextMenuButtonType.paste.name,
+      onPressed: readOnly
+          ? null
+          : () {
+              editable.hideToolbar();
+              final pasteContext = editable.widget.focusNode.context;
+              if (pasteContext != null) {
+                Actions.invoke(
+                  pasteContext,
+                  const PasteTextIntent(SelectionChangedCause.toolbar),
+                );
+              } else {
+                unawaited(editable.pasteText(SelectionChangedCause.toolbar));
+              }
+            },
+    ),
+    TuiTextMenuItem(
+      label: tuiTextMenuLabel(ContextMenuButtonType.selectAll),
+      shortcut: key('A'),
+      logName: ContextMenuButtonType.selectAll.name,
+      onPressed: canSelect && hasText && !(readOnly && obscure)
+          ? () => editable.selectAll(SelectionChangedCause.toolbar)
+          : null,
+    ),
+  ];
+
+  final extras = <TuiTextMenuItem>[
+    for (final item in editable.contextMenuButtonItems)
+      if (item.type != ContextMenuButtonType.cut &&
+          item.type != ContextMenuButtonType.copy &&
+          item.type != ContextMenuButtonType.paste &&
+          item.type != ContextMenuButtonType.selectAll)
+        if ((item.label ?? tuiTextMenuLabel(item.type)) case final label
+            when label.isNotEmpty)
+          TuiTextMenuItem(
+            label: label,
+            logName: item.type.name,
+            onPressed: item.onPressed,
+          ),
+  ];
+
+  return TuiTextMenu(
+    anchors: editable.contextMenuAnchors,
+    panel: desktop,
+    items: [...standard, if (extras.isNotEmpty) null, ...extras],
+  );
+}
+
 /// One row of a [TuiTextMenu]: a word, an optional mono shortcut hint, and
 /// what it does.
 class TuiTextMenuItem {
@@ -2092,7 +2196,9 @@ class TuiTextMenuItem {
   });
 
   final String label;
-  final VoidCallback onPressed;
+
+  /// Null when disabled: rendered greyed out and ignores taps.
+  final VoidCallback? onPressed;
   final String? shortcut;
 
   /// The name a tap is logged under: a fixed word from code.
@@ -2128,19 +2234,26 @@ class TuiTextMenu extends StatelessWidget {
             (panel && i > 0 && i < items.length - 1 && items[i - 1] != null))
           items[i],
     ];
-    Widget tap(TuiTextMenuItem item, Widget child) => Semantics(
-      container: true,
-      button: true,
-      label: item.label,
-      child: InkWell(
-        onTap: () {
-          logTap(context, item.logName, 'menu item');
-          item.onPressed();
-        },
-        hoverColor: p.selection,
-        child: ExcludeSemantics(child: child),
-      ),
-    );
+    Widget tap(TuiTextMenuItem item, Widget child) {
+      final enabled = item.onPressed != null;
+      return Semantics(
+        container: true,
+        button: true,
+        enabled: enabled,
+        label: item.label,
+        child: InkWell(
+          onTap: enabled
+              ? () {
+                  logTap(context, item.logName, 'menu item');
+                  item.onPressed!();
+                }
+              : null,
+          hoverColor: p.selection,
+          child: ExcludeSemantics(child: child),
+        ),
+      );
+    }
+
     final decoration = BoxDecoration(
       color: p.panel,
       borderRadius: TermulInputs.radius,
@@ -2173,7 +2286,7 @@ class TuiTextMenu extends StatelessWidget {
                             TuiMenuRow(
                               label: item.label,
                               shortcut: item.shortcut,
-                              enabled: true,
+                              enabled: item.onPressed != null,
                               destructive: false,
                             ),
                           ),
@@ -2188,20 +2301,23 @@ class TuiTextMenu extends StatelessWidget {
               for (final item in shown.whereType<TuiTextMenuItem>())
                 tap(
                   item,
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 12,
-                    ),
-                    child: Text(
-                      item.label,
-                      style: TextStyle(
-                        fontFamily: TermulFonts.ui,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        color: p.text,
-                        height: 1.25,
-                        letterSpacing: 0.2,
+                  Opacity(
+                    opacity: item.onPressed != null ? 1 : TermulInputs.disabled,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 12,
+                      ),
+                      child: Text(
+                        item.label,
+                        style: TextStyle(
+                          fontFamily: TermulFonts.ui,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: p.text,
+                          height: 1.25,
+                          letterSpacing: 0.2,
+                        ),
                       ),
                     ),
                   ),

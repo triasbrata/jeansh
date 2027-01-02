@@ -624,6 +624,7 @@ class AgentWorkspaces extends ChangeNotifier {
           session: s.sessionId,
           ws: base.id,
           tab: step.tab,
+          backend: s.backend == AgentBackend.defaultId ? null : s.backend,
           name: s.name,
         );
         started.add(step);
@@ -866,6 +867,9 @@ class AgentWorkspaces extends ChangeNotifier {
           session: session.sessionId,
           ws: into,
           tab: tab,
+          backend: session.backend == AgentBackend.defaultId
+              ? null
+              : session.backend,
           name: session.name,
           stop: stop,
           force: force,

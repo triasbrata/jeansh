@@ -235,6 +235,50 @@ func TestTailStateKeepsAFinishedRestore(t *testing.T) {
 	}
 }
 
+func TestTailStateReloadAndRestoreOrder(t *testing.T) {
+	st := newTailState()
+	see := func(ev, at string) {
+		st.see([]byte(`{"seq":1,"ev":` + ev + `,"ts":"` + at + `"}` + "\n"))
+	}
+	// Reload 1: nothing to restore -> note alone.
+	see(`{"relay":"started","claude_version":"2.1.0"}`, "1")
+	see(`{"relay":"claude_reloaded","version":"2.1.1","from":"2.1.0"}`, "2")
+	// Reload 2: restore arrives before claude_reloaded, finishes after.
+	see(`{"relay":"started","claude_version":"2.1.1"}`, "3")
+	see(`{"relay":"restore","id":"r2","phase":"counting"}`, "4")
+	see(`{"relay":"claude_reloaded","version":"2.1.2","from":"2.1.1"}`, "5")
+	see(`{"relay":"restore","id":"r2","phase":"done"}`, "6")
+	// Reload 3: restore finishes before claude_reloaded arrives.
+	see(`{"relay":"started","claude_version":"2.1.2"}`, "7")
+	see(`{"relay":"restore","id":"r3","phase":"counting"}`, "8")
+	see(`{"relay":"restore","id":"r3","phase":"done"}`, "9")
+	see(`{"relay":"claude_reloaded","version":"2.1.3","from":"2.1.2"}`, "10")
+
+	var got []string
+	for _, r := range st.rows {
+		var kinds []string
+		for _, raw := range r.Ev {
+			var e struct {
+				Relay string `json:"relay"`
+				ID    string `json:"id"`
+				Ver   string `json:"version"`
+			}
+			json.Unmarshal(raw, &e)
+			kinds = append(kinds, e.Relay+":"+e.Ver+e.ID)
+		}
+		got = append(got, r.At+" "+strings.Join(kinds, "+"))
+	}
+	want := []string{
+		"2 claude_reloaded:2.1.1",
+		"4 claude_reloaded:2.1.2",
+		"4 restore:r2",
+		"8 claude_reloaded:2.1.3+restore:r3",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
 func TestTailStateRows(t *testing.T) {
 	ask := func(id, tool, input string) string {
 		return `{"type":"control_request","request_id":"` + id + `","request":{"subtype":"can_use_tool","tool_name":"` + tool + `","input":` + input + `}}`
@@ -319,5 +363,32 @@ func TestTailStateRows(t *testing.T) {
 	content := input["content"].(string)
 	if len(content) > rowStringMax+len("…") || !strings.HasSuffix(content, "é…") {
 		t.Errorf("cut: %d bytes", len(content))
+	}
+}
+
+func TestTailStateAvailableCommands(t *testing.T) {
+	cmds := `{"relay":"available_commands","commands":[{"name":"compact","description":"Keep a summary","builtin":true},{"name":"deploy-check","description":"Check deploy"}]}`
+	m := state(t, cmds)
+	raw, ok := m["available_commands"].(map[string]any)
+	if !ok {
+		t.Fatalf("missing available_commands in banner: %v", m)
+	}
+	list, _ := raw["commands"].([]any)
+	if len(list) != 2 {
+		t.Fatalf("available_commands count = %d, want 2: %v", len(list), raw)
+	}
+	// Switching backends clears stale commands until the new backend emits its own.
+	m = state(t, cmds, `{"relay":"backend_switched","from":"claude","to":"agy"}`)
+	if _, has := m["available_commands"]; has {
+		t.Errorf("stale available_commands kept across backend_switched: %v", m)
+	}
+	m = state(t, cmds, `{"relay":"backend_switched","from":"claude","to":"agy"}`,
+		`{"relay":"available_commands","commands":[{"name":"plan","description":"Plan mode"}]}`)
+	raw, ok = m["available_commands"].(map[string]any)
+	if !ok {
+		t.Fatalf("new backend available_commands missing: %v", m)
+	}
+	if list, _ := raw["commands"].([]any); len(list) != 1 || list[0].(map[string]any)["name"] != "plan" {
+		t.Errorf("unexpected agy available_commands: %v", raw)
 	}
 }

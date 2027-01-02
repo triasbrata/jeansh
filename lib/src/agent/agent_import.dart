@@ -7,32 +7,38 @@ import 'workspace.dart';
 /// a pick becomes (a project for each folder, an agent tab for each session),
 /// and the words of the summary. Nothing here talks to the host.
 
-/// One Claude Code session as `import list` gives it.
+/// One session (Claude Code or Antigravity) as `import list` gives it.
 class ImportSession {
   const ImportSession({
     required this.sessionId,
     required this.cwd,
     this.id = '',
     this.name = '',
+    this.backend = AgentBackend.defaultId,
     this.startedAt = 0,
+    this.updatedAt = 0,
     this.state = '',
     this.status = '',
     this.live = false,
     this.busy = false,
   });
 
-  /// The Claude session's uuid, which a workspace's tab keeps.
+  /// The session's id, which a workspace's tab keeps.
   final String sessionId;
 
   /// The folder it runs in.
   final String cwd;
 
-  /// The background id (empty for a session in a terminal).
+  /// The background id (empty for a terminal or agy session).
   final String id;
   final String name;
 
+  /// Which backend owns this session (`claude` or `agy`).
+  final String backend;
+
   /// Epoch milliseconds, or seconds (told apart by size); 0 when unknown.
   final int startedAt;
+  final int updatedAt;
   final String state;
   final String status;
 
@@ -40,11 +46,19 @@ class ImportSession {
   final bool live;
   final bool busy;
 
-  DateTime? get started => startedAt <= 0
-      ? null
-      : DateTime.fromMillisecondsSinceEpoch(
-          startedAt > 100000000000 ? startedAt : startedAt * 1000,
-        );
+  int get effectiveTimestamp => startedAt > 0 ? startedAt : updatedAt;
+
+  DateTime? get started {
+    final ts = effectiveTimestamp;
+    return ts <= 0
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(
+            ts > 100000000000 ? ts : ts * 1000,
+          );
+  }
+
+  /// Display label for [backend] (`Claude`, `Antigravity`).
+  String get backendLabel => AgentBackend.label(backend);
 
   /// It waits on a question, which stopping it loses.
   bool get blocked => state == 'blocked' || status == 'waiting';
@@ -82,7 +96,9 @@ List<ImportGroup> parseImportList(Map<String, dynamic> json) {
               cwd: g['cwd'] as String,
               id: r['id'] is String ? r['id'] as String : '',
               name: r['name'] is String ? r['name'] as String : '',
+              backend: AgentBackend.normalize(r['backend']),
               startedAt: r['startedAt'] is int ? r['startedAt'] as int : 0,
+              updatedAt: r['updatedAt'] is int ? r['updatedAt'] as int : 0,
               state: r['state'] is String ? r['state'] as String : '',
               status: r['status'] is String ? r['status'] as String : '',
               live: r['live'] == true,
@@ -136,7 +152,7 @@ typedef ImportStep = ({ImportSession session, String project, String tab});
   final ordered = [...picks]
     ..sort((a, b) {
       final c = a.cwd.compareTo(b.cwd);
-      return c != 0 ? c : b.startedAt.compareTo(a.startedAt);
+      return c != 0 ? c : b.effectiveTimestamp.compareTo(a.effectiveTimestamp);
     });
   for (final s in ordered) {
     var project = draft.projects
@@ -160,6 +176,7 @@ typedef ImportStep = ({ImportSession session, String project, String tab});
       id: newAgentTabId(draft, project, s.title, taken: taken),
       name: s.title,
       session: s.sessionId,
+      backend: s.backend,
     );
     draft = draft.withProject(project.copyWith(tabs: [...project.tabs, tab]));
     steps.add((session: s, project: project.id, tab: tab.id));
@@ -311,7 +328,12 @@ String peerNameKey(String name) {
       tabs: [
         for (final t in made.tabs)
           t.id == step.tab
-              ? AgentTab(id: id, name: t.name, session: t.session)
+              ? AgentTab(
+                  id: id,
+                  name: t.name,
+                  session: t.session,
+                  backend: t.backend,
+                )
               : t,
       ],
     );
@@ -326,6 +348,7 @@ String peerNameKey(String name) {
     id: tab ?? newAgentTabId(ws, project, session.title, taken: taken),
     name: session.title,
     session: session.sessionId,
+    backend: session.backend,
   );
   final with_ = project.copyWith(tabs: [...project.tabs, agent]);
   return (
@@ -383,8 +406,7 @@ class BringCheck {
   /// The session goes by another name than the one asked for.
   final bool renamed;
 
-  bool get ready =>
-      state == BringState.ready || state == BringState.unlisted;
+  bool get ready => state == BringState.ready || state == BringState.unlisted;
 
   /// Taking it over stops it where it runs.
   bool get stops => state == BringState.ready && session!.live;

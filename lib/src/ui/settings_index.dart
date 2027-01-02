@@ -552,6 +552,26 @@ final List<SettingEntry> settingsIndex = [
     help: 'the wake hook in Claude Code\'s settings file on each host',
     keywords: ['hook', 'hooks', 'wake', 'settings.json', 'install', 'remove'],
   ),
+  const SettingEntry(
+    'agents.daemon',
+    'Host daemon',
+    'agents',
+    help:
+        'persistent jeansh-agent daemon status, active transport, restart and '
+        'OS service',
+    keywords: [
+      'daemon',
+      'grpc',
+      'legacy',
+      'transport',
+      'restart',
+      'launchagent',
+      'systemd',
+      'service',
+      'background',
+      'socket',
+    ],
+  ),
   SettingEntry(
     'local.tmux',
     'Use tmux in the Local shell',

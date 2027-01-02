@@ -16,6 +16,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'termul_theme.dart';
+import 'tui_menu.dart';
 
 /// Form field — paper surface, rounded hairline, mono label.
 class TuiField extends StatelessWidget {
@@ -42,6 +43,7 @@ class TuiField extends StatelessWidget {
     this.enableIMEPersonalizedLearning = true,
     this.errorText,
     this.enabled = true,
+    this.readOnly = false,
     this.mono = false,
   });
 
@@ -74,6 +76,7 @@ class TuiField extends StatelessWidget {
   /// Jeansh: an error found outside a [Form], drawn as [validator]'s is.
   final String? errorText;
   final bool enabled;
+  final bool readOnly;
 
   /// Jeansh: the text and its hint in the terminal's font, as for a value or
   /// a piece of code.
@@ -126,6 +129,8 @@ class TuiField extends StatelessWidget {
             validator: validator,
             onChanged: onChanged,
             enabled: enabled,
+            readOnly: readOnly,
+            contextMenuBuilder: tuiTextContextMenu,
             cursorColor: p.accent,
             style: text,
             decoration: InputDecoration(

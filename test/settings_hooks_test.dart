@@ -483,7 +483,10 @@ void main() {
       // Only such a helper is asked what it has.
       expect(
         link.agent.commands.where(
-          (c) => !c.contains(' hook ') && !c.contains(' providers '),
+          (c) =>
+              !c.contains(' hook ') &&
+              !c.contains(' providers ') &&
+              !c.contains(' daemon '),
         ),
         [endsWith(' limit'), endsWith(' version')],
       );

@@ -295,13 +295,19 @@ func resolveLedgerPath(ws, tab, session string) string {
 
 // resolveConversationFile returns the canonical conversation file for a tab or
 // session: ledger.jsonl when present and non-empty, falling back to Claude's
-// native ~/.claude/projects/*/<session>.jsonl only for legacy tabs without one.
+// native ~/.claude/projects/*/<session>.jsonl or agy's transcript_full.jsonl
+// (read-only) when no ledger exists yet.
 func resolveConversationFile(ws, tab, session string) (path string, isLedger bool) {
 	if lp := resolveLedgerPath(ws, tab, session); lp != "" {
 		return lp, true
 	}
 	if validSession(session) {
 		if p := findTranscriptBySession(session); p != "" {
+			return p, false
+		}
+	}
+	if validAnySession(session) {
+		if p := findAgyTranscriptCached(session); p != "" {
 			return p, false
 		}
 	}
@@ -671,6 +677,10 @@ func isClearCommand(content json.RawMessage) bool {
 
 // ---- Server integration helpers (mu held) ----------------------------------
 
+func (s *server) nextLedgerSeqLocked(relaySeq uint64) int64 {
+	return max(int64(relaySeq), s.ledgerSeq+1)
+}
+
 func (s *server) appendLedgerLocked(entry LedgerEntry) {
 	if s.dir == "" {
 		return
@@ -680,6 +690,9 @@ func (s *server) appendLedgerLocked(entry LedgerEntry) {
 	}
 	if entry.SessionID == "" && s.meta != nil {
 		entry.SessionID = s.meta.SessionID
+	}
+	if entry.Seq > s.ledgerSeq {
+		s.ledgerSeq = entry.Seq
 	}
 	_ = appendLedgerEntry(s.dir, entry)
 }
@@ -692,8 +705,8 @@ func ledgerUUID(existing string) string {
 }
 
 // recordLedgerUserLocked records a raw user input message into ledger.jsonl at
-// the given relay seq (before any wire-only handover wrapping).
-func (s *server) recordLedgerUserLocked(seq uint64, line []byte) {
+// the given relay seq (or next monotonic ledger seq), returning the seq used.
+func (s *server) recordLedgerUserLocked(seq uint64, line []byte) int64 {
 	var msg struct {
 		UUID    string `json:"uuid"`
 		Message struct {
@@ -702,24 +715,25 @@ func (s *server) recordLedgerUserLocked(seq uint64, line []byte) {
 		} `json:"message"`
 	}
 	if json.Unmarshal(line, &msg) != nil || len(msg.Message.Content) == 0 {
-		return
+		return max(int64(seq), s.ledgerSeq)
 	}
+	lseq := s.nextLedgerSeqLocked(seq)
 	if isClearCommand(msg.Message.Content) {
 		s.appendLedgerLocked(LedgerEntry{
-			Seq:     int64(seq),
+			Seq:     lseq,
 			UUID:    ledgerUUID(msg.UUID),
 			Type:    "system",
 			Subtype: LedgerSubtypeReset,
 			Reason:  "clear",
 		})
-		return
+		return lseq
 	}
 	cm, ok := compactMessage(msg.Message.Content, "user")
 	if !ok {
-		return
+		return max(int64(seq), s.ledgerSeq)
 	}
 	s.appendLedgerLocked(LedgerEntry{
-		Seq:           int64(seq),
+		Seq:           lseq,
 		UUID:          ledgerUUID(msg.UUID),
 		Type:          "user",
 		Clipped:       cm.clipped,
@@ -729,12 +743,13 @@ func (s *server) recordLedgerUserLocked(seq uint64, line []byte) {
 			Content: cm.content,
 		},
 	})
+	return lseq
 }
 
-// appendLedgerResetLocked writes a ledger_reset boundary marker at the current seq.
+// appendLedgerResetLocked writes a ledger_reset boundary marker at the next seq.
 func (s *server) appendLedgerResetLocked(reason string) {
 	s.appendLedgerLocked(LedgerEntry{
-		Seq:     int64(s.seq),
+		Seq:     s.nextLedgerSeqLocked(s.seq),
 		Type:    "system",
 		Subtype: LedgerSubtypeReset,
 		Reason:  reason,
@@ -742,10 +757,10 @@ func (s *server) appendLedgerResetLocked(reason string) {
 }
 
 // appendLedgerBackendSwitchedLocked writes a backend_switched boundary marker
-// at the current seq (used by #1419 when switching active backends on a tab).
+// at the next seq (used by #1419 when switching active backends on a tab).
 func (s *server) appendLedgerBackendSwitchedLocked(fromBackend, toBackend string) {
 	s.appendLedgerLocked(LedgerEntry{
-		Seq:         int64(s.seq),
+		Seq:         s.nextLedgerSeqLocked(s.seq),
 		Backend:     normalizeBackend(toBackend),
 		Type:        "system",
 		Subtype:     LedgerSubtypeBackendSwitched,
@@ -830,7 +845,7 @@ func (s *server) recordLedgerBackendLineLocked(seq uint64, line []byte, p *evPro
 			return
 		}
 		s.appendLedgerLocked(LedgerEntry{
-			Seq:           int64(seq),
+			Seq:           s.nextLedgerSeqLocked(seq),
 			UUID:          ledgerUUID(msg.UUID),
 			Type:          "assistant",
 			Clipped:       cm.clipped,
@@ -859,7 +874,7 @@ func (s *server) recordLedgerBackendLineLocked(seq uint64, line []byte, p *evPro
 			return
 		}
 		entry := LedgerEntry{
-			Seq:           int64(seq),
+			Seq:           s.nextLedgerSeqLocked(seq),
 			UUID:          ledgerUUID(msg.UUID),
 			Type:          "user",
 			Clipped:       cm.clipped,
@@ -890,7 +905,7 @@ func (s *server) recordLedgerBackendLineLocked(seq uint64, line []byte, p *evPro
 			}
 		}
 		s.appendLedgerLocked(LedgerEntry{
-			Seq:           int64(seq),
+			Seq:           s.nextLedgerSeqLocked(seq),
 			Type:          "result",
 			Subtype:       p.Subtype,
 			Outcome:       outcome,
