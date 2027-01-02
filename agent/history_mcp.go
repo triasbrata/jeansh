@@ -71,27 +71,6 @@ func selfAgentExe() (string, bool) {
 	return exe, true
 }
 
-// acpHistoryMCPServers returns the ACP `mcpServers` list for `session/new` and
-// `session/load`, attaching the per-tab read-only `wren-history` server when
-// ws and tab are valid IDs and JEANSH_AGENT_HISTORY_MCP != "off".
-func acpHistoryMCPServers(ws, tab string) []any {
-	if os.Getenv("JEANSH_AGENT_HISTORY_MCP") == "off" || !validID(ws) || !validID(tab) {
-		return []any{}
-	}
-	exe, ok := selfAgentExe()
-	if !ok {
-		return []any{}
-	}
-	return []any{
-		map[string]any{
-			"name":    historyServerName,
-			"command": exe,
-			"args":    []string{"mcp-history", "--ws", ws, "--tab", tab},
-			"env":     []any{},
-		},
-	}
-}
-
 func historyTools() []map[string]any {
 	return []map[string]any{
 		{

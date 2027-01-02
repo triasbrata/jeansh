@@ -11167,6 +11167,202 @@ void main() {
       await _close(tester, chat);
     });
   });
+
+  group('reply header', () {
+    Widget namedView(AgentChat chat, String name) {
+      final session = SessionManager().create(_host);
+      const project = AgentProject(id: 'p', name: 'svc', path: '/srv/svc');
+      final tab = AgentTab(id: 'p-main', name: name);
+      return MaterialApp(
+        theme: jeanshTheme(TermulPalette.paper),
+        home: Scaffold(
+          body: AgentTabView(
+            tabContext: AgentTabContext(
+              session: session,
+              workspace: Workspace(
+                id: 'w',
+                name: 'w',
+                projects: [
+                  AgentProject(
+                    id: 'p',
+                    name: 'svc',
+                    path: '/srv/svc',
+                    tabs: [tab],
+                  ),
+                ],
+              ),
+              project: project,
+              tab: tab,
+              chat: chat,
+            ),
+          ),
+        ),
+      );
+    }
+
+    Finder headersIn(String name) => find.descendant(
+      of: find.byType(TuiChatAnswer),
+      matching: find.text(name),
+    );
+
+    testWidgets(
+      'shows the agent name once per turn across tool rows, cards, and '
+      'subsequent paragraphs',
+      (tester) async {
+        _big(tester);
+        final (chat, wire) = await _chat();
+        await tester.pumpWidget(namedView(chat, 'backend'));
+
+        // Turn 1: user prompt -> reply paragraph 1 -> tool row -> card ->
+        // reply paragraph 2.
+        _turn(wire);
+        wire.ev({'type': 'system', 'subtype': 'init'});
+        wire.ev({
+          'type': 'assistant',
+          'message': {
+            'content': [
+              {'type': 'text', 'text': 'First paragraph.'},
+              {
+                'type': 'tool_use',
+                'id': 't1',
+                'name': 'Read',
+                'input': {'file_path': '/srv/svc/a.dart'},
+              },
+            ],
+          },
+        });
+        wire.ev(_ask('ask-1'));
+        wire.ev({
+          'type': 'assistant',
+          'message': {
+            'content': [
+              {'type': 'text', 'text': 'Second paragraph.'},
+            ],
+          },
+        });
+        wire.ev({'type': 'result', 'subtype': 'success'});
+        await _settle(tester);
+
+        expect(find.byKey(const ValueKey('answer-header')), findsOneWidget);
+        expect(headersIn('backend'), findsOneWidget);
+        expect(
+          tester.getTopLeft(headersIn('backend')).dy,
+          lessThan(tester.getTopLeft(find.text('First paragraph.')).dy),
+        );
+
+        // Turn 2: user prompt -> tool row first -> reply paragraph -> second
+        // paragraph. Still one header for turn 2 (two total on screen).
+        _turn(wire);
+        wire.ev({'type': 'system', 'subtype': 'init'});
+        wire.ev({
+          'type': 'assistant',
+          'message': {
+            'content': [
+              {
+                'type': 'tool_use',
+                'id': 't2',
+                'name': 'Bash',
+                'input': {'command': 'ls'},
+              },
+              {'type': 'text', 'text': 'Turn two first.'},
+              {'type': 'text', 'text': 'Turn two second.'},
+            ],
+          },
+        });
+        wire.ev({'type': 'result', 'subtype': 'success'});
+        await _settle(tester);
+
+        expect(find.byKey(const ValueKey('answer-header')), findsNWidgets(2));
+        expect(headersIn('backend'), findsNWidgets(2));
+        expect(
+          tester.getTopLeft(headersIn('backend').last).dy,
+          lessThan(tester.getTopLeft(find.text('Turn two first.')).dy),
+        );
+        await _close(tester, chat);
+      },
+    );
+
+    testWidgets('shows the agent header while a reply is still streaming', (
+      tester,
+    ) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(namedView(chat, 'backend'));
+
+      _turn(wire);
+      wire.ev({'type': 'system', 'subtype': 'init'});
+      wire.ev({
+        'type': 'assistant',
+        'message': {
+          'content': [
+            {'type': 'text', 'text': 'Streaming first chunk.'},
+          ],
+        },
+      });
+      await _settle(tester);
+
+      expect(chat.working, isTrue);
+      expect(find.byKey(const ValueKey('answer-header')), findsOneWidget);
+      expect(headersIn('backend'), findsOneWidget);
+
+      // More blocks stream into the same running turn: header stays once.
+      wire.ev({
+        'type': 'assistant',
+        'message': {
+          'content': [
+            {'type': 'text', 'text': 'Streaming second chunk.'},
+          ],
+        },
+      });
+      await _settle(tester);
+
+      expect(chat.working, isTrue);
+      expect(find.byKey(const ValueKey('answer-header')), findsOneWidget);
+      expect(headersIn('backend'), findsOneWidget);
+      await _close(tester, chat);
+    });
+
+    testWidgets('renaming the agent updates existing headers on screen', (
+      tester,
+    ) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(namedView(chat, 'Agent 1'));
+
+      _turn(wire);
+      wire.ev({'type': 'system', 'subtype': 'init'});
+      wire.ev({
+        'type': 'assistant',
+        'message': {
+          'content': [
+            {'type': 'text', 'text': 'Turn one reply.'},
+          ],
+        },
+      });
+      wire.ev({'type': 'result', 'subtype': 'success'});
+      _turn(wire);
+      wire.ev({'type': 'system', 'subtype': 'init'});
+      wire.ev({
+        'type': 'assistant',
+        'message': {
+          'content': [
+            {'type': 'text', 'text': 'Turn two reply.'},
+          ],
+        },
+      });
+      wire.ev({'type': 'result', 'subtype': 'success'});
+      await _settle(tester);
+
+      expect(headersIn('Agent 1'), findsNWidgets(2));
+
+      await tester.pumpWidget(namedView(chat, 'api'));
+      await _settle(tester);
+
+      expect(headersIn('Agent 1'), findsNothing);
+      expect(headersIn('api'), findsNWidgets(2));
+      await _close(tester, chat);
+    });
+  });
 }
 
 /// A host's files: what an upload does is recorded.

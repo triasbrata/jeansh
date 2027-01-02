@@ -392,3 +392,35 @@ func TestTailStateAvailableCommands(t *testing.T) {
 		t.Errorf("unexpected agy available_commands: %v", raw)
 	}
 }
+
+func TestTailStateResultBuildsContextWhenMissing(t *testing.T) {
+	// No prior assistant usage: result populates t.context and t.window.
+	m := state(t, `{"type":"result","subtype":"success","usage":{"input_tokens":1200,"cache_read_input_tokens":300,"output_tokens":80},"modelUsage":{"gemini-4-neon":{"contextWindow":1048576}}}`)
+	ctx, ok := m["context"].(map[string]any)
+	if !ok {
+		t.Fatalf("expected context built from result, got %#v", m)
+	}
+	if ctx["model"] != "gemini-4-neon" {
+		t.Errorf("context.model = %v; want gemini-4-neon", ctx["model"])
+	}
+	u := ctx["usage"].(map[string]any)
+	if u["input_tokens"] != 1200.0 || u["cache_read_input_tokens"] != 300.0 || u["output_tokens"] != 80.0 {
+		t.Errorf("context.usage = %#v", u)
+	}
+	if m["usage"].(map[string]any)["window"] != 1048576.0 {
+		t.Errorf("usage.window = %v; want 1048576", m["usage"].(map[string]any)["window"])
+	}
+
+	// Prior assistant usage already present: result preserves it while updating window.
+	m = state(t,
+		`{"type":"assistant","message":{"model":"claude-opus-5-5","usage":{"input_tokens":56000}}}`,
+		`{"type":"result","subtype":"success","usage":{"input_tokens":5,"output_tokens":7},"modelUsage":{"claude-opus-5-5":{"contextWindow":1000000}}}`,
+	)
+	ctx = m["context"].(map[string]any)
+	if ctx["usage"].(map[string]any)["input_tokens"] != 56000.0 {
+		t.Errorf("existing context overwritten by result: %#v", ctx)
+	}
+	if m["usage"].(map[string]any)["window"] != 1000000.0 {
+		t.Errorf("usage.window = %v; want 1000000", m["usage"].(map[string]any)["window"])
+	}
+}

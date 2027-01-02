@@ -4,16 +4,22 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../agent/agent_sign_in.dart';
+import '../../agent/workspace.dart';
 import '../terminal_page.dart' show openUrl;
 import '../toast.dart';
 import '../tui.dart';
 
-/// A sign-in while it runs: the address claude gives, to open or copy, what it
+/// A sign-in while it runs: the address the CLI gives, to open or copy, what it
 /// says, and the field its code goes back through.
 class SignInFlow extends StatefulWidget {
-  const SignInFlow({super.key, required this.signIn});
+  const SignInFlow({
+    super.key,
+    required this.signIn,
+    this.backend = AgentBackend.defaultId,
+  });
 
   final AgentSignIn signIn;
+  final String backend;
 
   @override
   State<SignInFlow> createState() => _SignInFlowState();
@@ -37,17 +43,18 @@ class _SignInFlowState extends State<SignInFlow> {
   Widget build(BuildContext context) {
     final signIn = widget.signIn;
     final url = signIn.url;
+    final isAgy = widget.backend == AgentBackend.agy;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (url == null)
-          const Row(
+          Row(
             children: [
-              TuiSpinner(size: 12),
-              SizedBox(width: 8),
+              const TuiSpinner(size: 12),
+              const SizedBox(width: 8),
               Flexible(
                 child: TuiText(
-                  'Starting claude auth login…',
+                  isAgy ? 'Starting agy login…' : 'Starting claude auth login…',
                   tone: TuiTextTone.muted,
                 ),
               ),
@@ -107,7 +114,9 @@ class _SignInFlowState extends State<SignInFlow> {
           autocorrect: false,
           enableSuggestions: false,
           enableIMEPersonalizedLearning: false,
-          hint: 'Paste it here; it goes to claude only',
+          hint: isAgy
+              ? 'Paste it here; it goes to agy only'
+              : 'Paste it here; it goes to claude only',
           onSubmitted: (_) => _send(),
         ),
         const SizedBox(height: 6),
