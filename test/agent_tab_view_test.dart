@@ -24,6 +24,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/ui/anchored_scroll_view.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
+import 'package:sshbox/src/agent/agent_draft_store.dart';
 import 'package:sshbox/src/agent/agent_history.dart';
 import 'package:sshbox/src/agent/picture_cache.dart';
 import 'package:sshbox/src/agent/agent_permission_rules.dart';
@@ -211,50 +212,48 @@ Widget _view(
   VoidCallback? onUpdateNeeded,
   AdeDatabases? databases,
   String? model,
+  AgentDraftStore? drafts,
 }) {
   final session = SessionManager().create(_host);
   const project = AgentProject(id: 'p', name: 'svc', path: '/srv/svc');
   final tab = AgentTab(id: 'p-main', name: 'main', model: model);
-  return MaterialApp(
-    theme: jeanshTheme(TermulPalette.paper),
-    home: Scaffold(
-      body: Align(
-        alignment: Alignment.bottomLeft,
-        child: SizedBox(
-          width: width,
-          child: AgentTabView(
-            tabContext: AgentTabContext(
-              session: session,
-              workspace: Workspace(
-                id: 'w',
-                name: 'w',
-                projects: [
-                  AgentProject(
-                    id: 'p',
-                    name: 'svc',
-                    path: '/srv/svc',
-                    tabs: [tab],
-                  ),
-                ],
-              ),
-              project: project,
-              tab: tab,
-              chat: chat,
-              revealUuid: reveal,
-              onRevealed: onRevealed,
-              files: files,
-              run: run,
-              pickFiles: pickFiles,
-              clipboardPicture: clipboardPicture,
-              onOpenPath: onOpenPath,
-              onUpdateNeeded: onUpdateNeeded,
-              databases: databases,
-            ),
-            terminal: terminal,
+  Widget body = Align(
+    alignment: Alignment.bottomLeft,
+    child: SizedBox(
+      width: width,
+      child: AgentTabView(
+        tabContext: AgentTabContext(
+          session: session,
+          workspace: Workspace(
+            id: 'w',
+            name: 'w',
+            projects: [
+              AgentProject(id: 'p', name: 'svc', path: '/srv/svc', tabs: [tab]),
+            ],
           ),
+          project: project,
+          tab: tab,
+          chat: chat,
+          revealUuid: reveal,
+          onRevealed: onRevealed,
+          files: files,
+          run: run,
+          pickFiles: pickFiles,
+          clipboardPicture: clipboardPicture,
+          onOpenPath: onOpenPath,
+          onUpdateNeeded: onUpdateNeeded,
+          databases: databases,
         ),
+        terminal: terminal,
       ),
     ),
+  );
+  if (drafts != null) {
+    body = AgentDraftScope(store: drafts, child: body);
+  }
+  return MaterialApp(
+    theme: jeanshTheme(TermulPalette.paper),
+    home: Scaffold(body: body),
   );
 }
 
@@ -10222,6 +10221,7 @@ void main() {
       AgentPictures? pictures,
       FileBrowser? files,
       Future<List<({String path, String name})>> Function()? pickFiles,
+      AgentDraftStore? drafts,
     }) async {
       _big(tester);
       final (chat, wire) = await _chat(
@@ -10229,7 +10229,9 @@ void main() {
         reconnectDelay: const Duration(milliseconds: 1),
         attached: {'send_now': true, if (relay) 'take_back': true},
       );
-      await tester.pumpWidget(_view(chat, files: files, pickFiles: pickFiles));
+      await tester.pumpWidget(
+        _view(chat, files: files, pickFiles: pickFiles, drafts: drafts),
+      );
       _turn(wire);
       wire.ev({
         'type': 'system',
@@ -10670,10 +10672,15 @@ void main() {
 
     /// The message of another device taken back while its picture is read.
     Future<(AgentChat, _Wire, Completer<Uint8List>)> loading(
-      WidgetTester tester,
-    ) async {
+      WidgetTester tester, {
+      AgentDraftStore? drafts,
+    }) async {
       final read = Completer<Uint8List>();
-      final (chat, wire) = await able(tester, pictures: (ref) => read.future);
+      final (chat, wire) = await able(
+        tester,
+        pictures: (ref) => read.future,
+        drafts: drafts,
+      );
       pictured(wire, 'u-slow', '[image1] newer', ['r']);
       await _settle(tester);
       await up(tester);
@@ -10690,8 +10697,13 @@ void main() {
 
     testWidgets('the words are in the box at once, the picture loading in its '
         'chip; what comes later goes around it', (tester) async {
+      final drafts = AgentDraftStore();
       final read = Completer<Uint8List>();
-      final (chat, wire) = await able(tester, pictures: (ref) => read.future);
+      final (chat, wire) = await able(
+        tester,
+        pictures: (ref) => read.future,
+        drafts: drafts,
+      );
       await tester.enterText(field, 'my draft');
       _queue(chat, wire, 'older');
       pictured(wire, 'u-slow', '[image1] newer', ['r']);
@@ -10718,7 +10730,7 @@ void main() {
       expect(find.byKey(const ValueKey('composer-send')), findsOneWidget);
       expect(find.byKey(const ValueKey('composer-stop')), findsNothing);
       expect(
-        unsentDraft(_host.id, 'w', 'p-main')?.text,
+        drafts.agentDraftForClose(_host.id, 'w', 'p-main')?.text,
         '[image1] newer\n\nmy draft',
       );
 
@@ -10942,11 +10954,16 @@ void main() {
 
     testWidgets('a draft an Undo gives back with a picture still loading: the '
         'new box waits for it too', (tester) async {
-      final (chat, wire, read) = await loading(tester);
-      final draft = unsentDraft(_host.id, 'w', 'p-main')!;
+      final drafts = AgentDraftStore();
+      final (chat, wire, read) = await loading(tester, drafts: drafts);
+      final draft = drafts.agentDraftForClose(_host.id, 'w', 'p-main')!;
       await tester.pumpWidget(const SizedBox());
-      giveBackDraft(_host.id, 'w', 'p-main', draft);
-      await tester.pumpWidget(_view(chat));
+      drafts.giveBackAgent((
+        hostId: _host.id,
+        workspaceId: 'w',
+        agentId: 'p-main',
+      ), draft);
+      await tester.pumpWidget(_view(chat, drafts: drafts));
       await _settle(tester);
       expect(box(tester).text, '[image1] newer');
       await tester.tap(_sendButton);

@@ -16,6 +16,7 @@ import '../../dictation.dart';
 import '../../agent/agent_attach.dart';
 import '../../agent/agent_background.dart' show BgStatus;
 import '../../agent/agent_chat.dart';
+import '../../agent/agent_draft_store.dart';
 import '../../agent/agent_history.dart';
 import '../../agent/picture_cache.dart';
 import '../../agent/agent_cli.dart' show AgentCommands, HostBackend;
@@ -305,41 +306,7 @@ Widget? agentNotStarted(AgentTabContext t) {
   return null;
 }
 
-/// What the box holds: its words and what is attached to them.
-typedef AgentDraft = ({String text, List<ComposerAttachment> attached});
-typedef _Held = AgentDraft;
-
-/// The boxes on screen, for a close to ask what was not sent.
-final _onScreen = <_AgentTabViewState>{};
-
-/// Drafts an Undo of a close gives back, by host, workspace and agent: each
-/// taken by the next box of its agent.
-final _givenBack = <(String, String, String), AgentDraft>{};
-
-/// What is written to the agent [tab] and not sent, in a box on screen; null
-/// with nothing.
-AgentDraft? unsentDraft(String hostId, String workspace, String tab) {
-  for (final box in _onScreen) {
-    if (box._agent != (hostId, workspace, tab)) continue;
-    if (box._unsent case final draft?) return draft;
-  }
-  return null;
-}
-
-/// Puts [draft] back into the agent's next box, but for what was still going
-/// up: its upload ended with the box that began it.
-void giveBackDraft(
-  String hostId,
-  String workspace,
-  String tab,
-  AgentDraft draft,
-) => _givenBack[(hostId, workspace, tab)] = (
-  text: draft.text,
-  attached: [
-    for (final a in draft.attached)
-      if (!a.uploading) a,
-  ],
-);
+typedef _Held = DraftPiece;
 
 /// The conversation of one agent, its composer and, below, its terminal.
 class AgentTabView extends StatefulWidget {
@@ -373,6 +340,11 @@ class _AgentTabViewState extends State<AgentTabView>
         )
       : TextEditingController();
   final _focus = FocusNode();
+  AgentDraftStore? _ownDrafts;
+  AgentDraftStore? _boundDrafts;
+  AgentDraftStore get _drafts => _boundDrafts ??=
+      AgentDraftScope.maybeOf(context) ?? (_ownDrafts ??= AgentDraftStore());
+  bool _restoringDraft = false;
   late final _dictation = Dictation(
     _text,
     onProblem: (message) {
@@ -454,17 +426,16 @@ class _AgentTabViewState extends State<AgentTabView>
     super.initState();
     _chat?.addListener(_onChat);
     _text.addListener(_onText);
+    attachTick.addListener(_saveDraft);
     HardwareKeyboard.instance.addHandler(_onTypeKey);
     HardwareKeyboard.instance.addHandler(_onJumpKey);
     HardwareKeyboard.instance.addHandler(_onStopKey);
     FocusManager.instance.addEarlyKeyEventHandler(_onAskKey);
     FocusManager.instance.addEarlyKeyEventHandler(_onPageKey);
-    _onScreen.add(this);
-    if (_givenBack.remove(_agent) case final draft?) {
-      _put(draft, atEnd: true);
-      // A picture still being read: a send from this box waits for it too.
-      draft.attached.where((a) => a.loading).forEach(_awaitPicture);
-    }
+    _boundDrafts =
+        AgentDraftScope.maybeOf(context) ?? (_ownDrafts ??= AgentDraftStore());
+    _drafts.registerAgentBox(_agentKey, _readUnsent);
+    _restoreDraftFor(_agentKey);
     _stopRefused = _chat?.stopUnsupported ?? 0;
     // Answered while no view was up.
     WidgetsBinding.instance.addPostFrameCallback((_) => _showTakenBack());
@@ -972,6 +943,12 @@ class _AgentTabViewState extends State<AgentTabView>
   @override
   void didUpdateWidget(AgentTabView old) {
     super.didUpdateWidget(old);
+    final oldKey = _keyOf(old.tabContext);
+    if (oldKey != _agentKey) {
+      _drafts.unregisterAgentBox(oldKey, _readUnsent);
+      _drafts.registerAgentBox(_agentKey, _readUnsent);
+      _restoreDraftFor(_agentKey);
+    }
     if (old.tabContext.chat != widget.tabContext.chat) {
       old.tabContext.chat?.removeListener(_onChat);
       _chat?.addListener(_onChat);
@@ -1107,7 +1084,8 @@ class _AgentTabViewState extends State<AgentTabView>
 
   @override
   void dispose() {
-    _onScreen.remove(this);
+    _boundDrafts?.unregisterAgentBox(_agentKey, _readUnsent);
+    attachTick.removeListener(_saveDraft);
     HardwareKeyboard.instance.removeHandler(_onTypeKey);
     HardwareKeyboard.instance.removeHandler(_onJumpKey);
     _pin.dispose();
@@ -1126,6 +1104,7 @@ class _AgentTabViewState extends State<AgentTabView>
     _chord?.cancel();
     _text.dispose();
     _focus.dispose();
+    _ownDrafts?.clear();
     super.dispose();
   }
 
@@ -2105,8 +2084,15 @@ class _AgentTabViewState extends State<AgentTabView>
   Future<({String path, String name})?> Function() get attachClipboard =>
       widget.tabContext.clipboardPicture ?? clipboardImage;
 
+  @override
+  void attachmentsChanged({bool added = false}) {
+    super.attachmentsChanged(added: added);
+    _saveDraft();
+  }
+
   void _onText() {
     syncAttachTokens();
+    _saveDraft();
     final sel = _text.selection;
     final at = sel.isValid && sel.isCollapsed
         ? mentionAt(_text.text, sel.baseOffset)
@@ -2186,6 +2172,7 @@ class _AgentTabViewState extends State<AgentTabView>
   /// kept until the reader is back or has sent something.
   int? _recall;
   _Held? _draft;
+  TextSelection? _draftSelection;
   final Map<int, _Held> _edited = {};
 
   /// The earlier sessions' prompts as they were when the walk began: one
@@ -2234,11 +2221,91 @@ class _AgentTabViewState extends State<AgentTabView>
     return (caret.top - other.top).abs() < caret.height / 2;
   }
 
-  (String, String, String) get _agent => (
-    widget.tabContext.session.host.id,
-    widget.tabContext.workspace.id,
-    widget.tabContext.tab.id,
+  static AgentDraftKey _keyOf(AgentTabContext t) => (
+    hostId: t.session.host.id,
+    workspaceId: t.workspace.id,
+    agentId: t.tab.id,
   );
+
+  AgentDraftKey get _agentKey => _keyOf(widget.tabContext);
+
+  DraftPiece? _readUnsent() => _unsent;
+
+  void _saveDraft() {
+    if (_restoringDraft) return;
+    _drafts.setAgent(
+      _agentKey,
+      SavedAgentDraft(
+        text: _text.text,
+        selection: _text.selection,
+        attached: [...attached],
+        recall: _recall,
+        underlyingText: _draft?.text,
+        underlyingSelection: _draftSelection,
+        underlyingAttached: _draft?.attached,
+        edited: _edited,
+      ),
+    );
+  }
+
+  void _restoreDraftFor(AgentDraftKey key) {
+    final saved = _drafts.getAgent(key);
+    _restoringDraft = true;
+    final toAwait = <ComposerAttachment>[];
+    try {
+      _forgetHistory();
+      if (saved == null) {
+        attached.clear();
+        _text.value = TextEditingValue.empty;
+        _mention = null;
+      } else {
+        final kept = <ComposerAttachment>[];
+        for (final a in saved.attached) {
+          if (a.uploading) {
+            // An upload from the previous view stopped updating it on dispose.
+            if (a.localPath != null) {
+              a
+                ..uploading = false
+                ..error = 'Upload was interrupted.';
+              kept.add(a);
+            }
+          } else {
+            kept.add(a);
+            if (a.loading) toAwait.add(a);
+          }
+        }
+        // First, so that tokens in the restored text find their attachments.
+        attached
+          ..clear()
+          ..addAll(kept);
+        final len = saved.text.length;
+        final sel = saved.selection.isValid
+            ? TextSelection(
+                baseOffset: saved.selection.baseOffset.clamp(0, len),
+                extentOffset: saved.selection.extentOffset.clamp(0, len),
+              )
+            : TextSelection.collapsed(offset: len);
+        _text.value = TextEditingValue(text: saved.text, selection: sel);
+        _mention = null;
+        if (saved.recall != null) {
+          _recall = saved.recall;
+          if (saved.underlyingText != null ||
+              saved.underlyingAttached != null) {
+            _draft = (
+              text: saved.underlyingText ?? '',
+              attached: [...saved.underlyingAttached ?? const []],
+            );
+            _draftSelection = saved.underlyingSelection;
+          }
+          _edited.addAll(saved.edited);
+        }
+      }
+    } finally {
+      _restoringDraft = false;
+    }
+    attachTick.poke();
+    toAwait.forEach(_awaitPicture);
+  }
 
   /// What is written here and not sent; null with nothing. While an earlier
   /// prompt is recalled, that is what was being written before it, else the
@@ -2261,6 +2328,7 @@ class _AgentTabViewState extends State<AgentTabView>
     final here = (text: _text.text, attached: [...attached]);
     if (_recall == null) {
       _draft = here;
+      _draftSelection = _text.selection;
     } else {
       _edited[_recall!] = here;
     }
@@ -2270,24 +2338,30 @@ class _AgentTabViewState extends State<AgentTabView>
     _recall = to;
     if (to == null) _forgetHistory();
     _put(there, atEnd: atEnd);
+    _saveDraft();
     setState(() {});
   }
 
-  void _put(_Held held, {required bool atEnd}) {
+  void _put(_Held held, {required bool atEnd, TextSelection? selection}) {
     // First, so that the text's tokens find what they name.
     attached
       ..clear()
       ..addAll(held.attached);
-    _text.value = TextEditingValue(
-      text: held.text,
-      selection: TextSelection.collapsed(offset: atEnd ? held.text.length : 0),
-    );
+    final len = held.text.length;
+    final sel = selection != null && selection.isValid
+        ? TextSelection(
+            baseOffset: selection.baseOffset.clamp(0, len),
+            extentOffset: selection.extentOffset.clamp(0, len),
+          )
+        : TextSelection.collapsed(offset: atEnd ? len : 0);
+    _text.value = TextEditingValue(text: held.text, selection: sel);
     attachTick.poke();
   }
 
   void _forgetHistory() {
     _recall = null;
     _draft = null;
+    _draftSelection = null;
     _edited.clear();
   }
 
@@ -2523,16 +2597,29 @@ class _AgentTabViewState extends State<AgentTabView>
       return;
     }
     if (chat.sendWith(text, images)) {
-      _text.clear();
-      setState(() {
-        attached.clear();
-        _mention = null;
-      });
-      attachTick.poke();
-      // A recalled prompt was sent: what was being written comes back.
+      _restoringDraft = true;
       final draft = _draft;
-      _forgetHistory();
-      if (draft != null) _put(draft, atEnd: true);
+      final draftSelection = _draftSelection;
+      try {
+        _text.clear();
+        setState(() {
+          attached.clear();
+          _mention = null;
+        });
+        // A recalled prompt was sent: what was being written comes back.
+        _forgetHistory();
+        if (draft != null) {
+          _put(draft, atEnd: true, selection: draftSelection);
+        }
+      } finally {
+        _restoringDraft = false;
+      }
+      if (draft != null) {
+        _saveDraft();
+      } else {
+        _drafts.removeAgent(_agentKey);
+      }
+      attachTick.poke();
       // What was just sent is seen, wherever the reader was.
       _letGo();
       _pinned = true;

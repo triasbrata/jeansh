@@ -1484,7 +1484,6 @@ void main() {
       await tester.tap(_k('sub-a1'));
       await _frames(tester);
       expect(field(tester), 'not sent');
-      subDrafts.clear();
       await _end(tester);
     });
 
@@ -1944,7 +1943,6 @@ void main() {
       await tester.tap(_k('sub-a2'));
       await _frames(tester);
       expect(field(tester), 'two');
-      subDrafts.clear();
       await _end(tester);
     });
 
