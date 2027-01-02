@@ -12,13 +12,17 @@ import '../../session/local_transport.dart' show localAgentHost, localHostId;
 import '../../telemetry/app_log.dart';
 import '../termul/termul_palette.dart';
 import '../termul/termul_theme.dart';
+import '../termul/tui_block.dart';
 import '../termul/tui_button.dart';
+import '../termul/tui_check_row.dart';
 import '../termul/tui_dialog.dart';
 import '../termul/tui_field.dart';
+import '../termul/tui_filter_chip.dart';
 import '../termul/tui_progress.dart';
 import '../termul/tui_sheet.dart';
 import 'home_store.dart';
 import 'shell.dart' show V2Shell;
+import 'sidebar_row.dart';
 
 /// What the setup card opens on.
 enum SetupPhase {
@@ -575,12 +579,14 @@ class _SetupCardState extends State<SetupCard> implements AgentInstallUi {
               runSpacing: 8,
               children: [
                 for (final h in others)
-                  _Chip(
+                  TuiFilterChip(
                     label: h.id == localHostId
                         ? 'This machine'
                         : '${h.displayName}'
                               '${agentConsent.installedVersion(h.id) != null ? ' · agent installed' : ''}',
-                    onTap: () => setState(() => _host = h),
+                    selected: false,
+                    logName: 'Setup other machine',
+                    onSelected: (_) => setState(() => _host = h),
                   ),
               ],
             ),
@@ -704,13 +710,13 @@ class _SetupCardState extends State<SetupCard> implements AgentInstallUi {
           TuiProgressBar(value: ((at + frac) / order.length).clamp(0.0, 1.0)),
           const SizedBox(height: 14),
           for (final (s, done, doing) in rows)
-            _InstallRow(
-              state: order.indexOf(s) < at
-                  ? _Mark.done
+            TuiCheckRow(
+              mark: order.indexOf(s) < at
+                  ? TuiCheckMark.ok
                   : order.indexOf(s) == at
-                  ? _Mark.current
-                  : _Mark.later,
-              text: order.indexOf(s) < at ? done : doing,
+                  ? TuiCheckMark.busy
+                  : TuiCheckMark.missing,
+              label: order.indexOf(s) < at ? done : doing,
             ),
         ],
       ),
@@ -732,8 +738,7 @@ class _SetupCardState extends State<SetupCard> implements AgentInstallUi {
             ),
             if (_installTried) ...[
               const SizedBox(height: 14),
-              Container(
-                padding: const EdgeInsets.all(12),
+              TuiBlock(
                 color: p.surface,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -751,27 +756,31 @@ class _SetupCardState extends State<SetupCard> implements AgentInstallUi {
                 ),
               ),
               const SizedBox(height: 10),
-              InkWell(
-                onTap: () => setState(() => _details = !_details),
-                child: Text(
-                  _details ? 'Hide details ‹' : 'Show details ›',
-                  style: text.bodySmall!.copyWith(
-                    color: p.accent,
-                    fontWeight: FontWeight.w600,
-                  ),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TuiButton(
+                  label: _details ? 'Hide details ‹' : 'Show details ›',
+                  logName: _details
+                      ? 'Setup hide details'
+                      : 'Setup show details',
+                  variant: TuiButtonVariant.link,
+                  size: TuiButtonSize.small,
+                  onPressed: () => setState(() => _details = !_details),
                 ),
               ),
-              if (_details)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
+              if (_details) ...[
+                const SizedBox(height: 8),
+                TuiBlock(
+                  color: p.surface,
                   child: SelectableText(
                     _log.isEmpty ? 'Nothing more was noted.' : _log.join('\n'),
                     style: text.bodySmall!.copyWith(
                       color: p.muted,
-                      fontFamily: 'monospace',
+                      fontFamily: TermulFonts.mono,
                     ),
                   ),
                 ),
+              ],
             ],
           ],
         ),
@@ -843,23 +852,27 @@ class _SetupCardState extends State<SetupCard> implements AgentInstallUi {
           ),
           if (browser != null) ...[
             const SizedBox(height: 8),
-            SizedBox(
-              height: widget.sheet ? 150 : 180,
-              child: DecoratedBox(
-                decoration: BoxDecoration(border: Border.all(color: p.border)),
+            TuiBlock(
+              padding: const EdgeInsets.all(4),
+              child: SizedBox(
+                height: widget.sheet ? 150 : 180,
                 child: _listing
                     ? const Center(child: TuiSpinner())
                     : ListView(
                         children: [
-                          _FolderRow(
-                            name: '.. up',
+                          SidebarRow(
+                            label: '.. up',
                             icon: Icons.arrow_upward,
+                            touch: widget.sheet,
+                            logName: 'Setup folder up',
                             onTap: creating ? null : _up,
                           ),
                           for (final f in _folders)
-                            _FolderRow(
-                              name: f.name,
+                            SidebarRow(
+                              label: f.name,
                               icon: Icons.folder_outlined,
+                              touch: widget.sheet,
+                              logName: 'Setup folder',
                               onTap: creating ? null : () => _into(f.path),
                             ),
                         ],
@@ -949,101 +962,6 @@ class _StepMark extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _InstallRow extends StatelessWidget {
-  const _InstallRow({required this.state, required this.text});
-
-  final _Mark state;
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 18,
-            child: switch (state) {
-              _Mark.done => Icon(Icons.check, size: 15, color: p.green),
-              _Mark.current => const TuiSpinner(size: 14),
-              _ => Icon(Icons.schedule, size: 14, color: p.dim),
-            },
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              text,
-              style: Theme.of(context).textTheme.bodySmall!
-                  .copyWith(color: state == _Mark.later ? p.muted : p.text),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Chip extends StatelessWidget {
-  const _Chip({required this.label, required this.onTap});
-
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    return InkWell(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-        decoration: BoxDecoration(
-          color: p.surface,
-          border: Border.all(color: p.border),
-        ),
-        child: Text(
-          label,
-          style: Theme.of(context).textTheme.bodySmall!
-              .copyWith(color: p.text, fontWeight: FontWeight.w600),
-        ),
-      ),
-    );
-  }
-}
-
-class _FolderRow extends StatelessWidget {
-  const _FolderRow({required this.name, required this.icon, this.onTap});
-
-  final String name;
-  final IconData icon;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    return InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        child: Row(
-          children: [
-            Icon(icon, size: 15, color: p.muted),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                name,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall!
-                    .copyWith(color: p.text),
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }
