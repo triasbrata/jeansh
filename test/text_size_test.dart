@@ -517,8 +517,9 @@ void main() {
       // The terminal's section is the one long enough to scroll.
       settingsSection.value = 'terminal';
       addTearDown(() => settingsSection.value = null);
-      // 880 and up has the sidebar beside the page, and its gear.
-      await _start(tester, _Box(), const Size(900, 400));
+      // 1024 (V2Shell.roomyFrom) and up has the sidebar beside the page, and
+      // its gear.
+      await _start(tester, _Box(), const Size(1040, 400));
       await tester.tap(find.byTooltip('Settings'));
       await _settle(tester);
       final list = find
