@@ -181,9 +181,10 @@ class ChatToolRun extends ChatEntry {
   /// [result] is truncated for the expanded row.
   DbAiResult? dbResult;
 
-  /// Whether this call started a sub-agent: Agent, and Task as it was called
-  /// before.
-  bool get isSubAgentCall => name == 'Agent' || name == 'Task';
+  /// Whether this call started a sub-agent: Agent, Task (as it was called
+  /// before), or Antigravity's invoke_subagent.
+  bool get isSubAgentCall =>
+      name == 'Agent' || name == 'Task' || name == 'invoke_subagent';
 
   /// False while the tool is still running, which is how the row draws a
   /// spinner rather than a result.
@@ -233,6 +234,35 @@ class ChatToolRun extends ChatEntry {
         final what = _text('summary') ?? _text('message');
         if (to != null || what != null) {
           return [if (to != null) '→ $to', ?what].join(': ');
+        }
+      case 'send_message':
+        final to = _text('Recipient') ?? _text('to');
+        final what = _text('Message') ?? _text('message');
+        if (to != null || what != null) {
+          return [if (to != null) '→ $to', ?what].join(': ');
+        }
+      case 'invoke_subagent':
+        final role = _text('Role') ?? _text('description');
+        final type = _text('TypeName') ?? _text('subagent_type');
+        final prompt = _text('Prompt') ?? _text('prompt');
+        if (role != null || type != null) {
+          return [
+            ?role,
+            if (type != null && type != role) type,
+          ].join(' · ');
+        }
+        if (prompt != null) return prompt;
+      case 'manage_subagents':
+        final action = _text('Action') ?? _text('action');
+        if (action != null) {
+          final rawIds = input['ConversationIds'];
+          final ids = rawIds is List
+              ? rawIds
+                    .whereType<String>()
+                    .where((s) => s.trim().isNotEmpty)
+                    .join(', ')
+              : '';
+          return ids.isEmpty ? action : '$action $ids';
         }
       case 'TaskUpdate':
         final id = _text('taskId');

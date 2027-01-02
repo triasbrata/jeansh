@@ -792,7 +792,7 @@ func (s *histSource) prompts(w io.Writer, limit int) error {
 // The calls an app's panel lists from the whole conversation: files written
 // and read, and sub-agents.
 var panelTools = map[string]bool{"Write": true, "Edit": true, "MultiEdit": true, "NotebookEdit": true,
-	"Read": true, "NotebookRead": true, "Agent": true, "Task": true}
+	"Read": true, "NotebookRead": true, "Agent": true, "Task": true, "invoke_subagent": true}
 
 // changes prints the calls of [panelTools] that succeeded, the newest within
 // [histChanges] bytes, in order: what an app's panel lists without reading the

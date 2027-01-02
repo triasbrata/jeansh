@@ -7,6 +7,7 @@ import '../../agent/agent_background.dart';
 import '../../agent/agent_chat.dart';
 import '../../agent/agent_working.dart';
 import '../../agent/sub_message.dart';
+import '../../agent/workspace.dart' show AgentBackend;
 import '../../chat/claude_chat.dart';
 import '../chat_page.dart' show drawAgentEntry, replyStartsTurn;
 import '../composer_chips.dart' show composerSheetBelow;
@@ -232,9 +233,14 @@ class _SubAgentViewState extends State<SubAgentView> {
     relays,
   );
 
+  bool _isAgy() =>
+      widget.chat.backend == AgentBackend.agy ||
+      widget.chat.subAgentRun(widget.id)?.call?.name == 'invoke_subagent';
+
   /// Looks again while a message passed on was not seen read: for a new one,
   /// and for each new thing the sub-agent did.
   void _watch() {
+    if (_isAgy()) return;
     final now = _unseen();
     if (now == null || now == _lookedAt || _look != null) return;
     _look = Timer(_lookAfter, () async {
@@ -269,7 +275,12 @@ class _SubAgentViewState extends State<SubAgentView> {
     final taskId = subTaskOf(widget.chat, widget.id)?.taskId;
     if (taskId == null) return false;
     final sent = widget.chat.send(
-      subMessageText(taskId, subNameOf(widget.chat, widget.id), words),
+      subMessageText(
+        taskId,
+        subNameOf(widget.chat, widget.id),
+        words,
+        backend: widget.chat.backend,
+      ),
     );
     if (!sent) {
       showToast(
@@ -352,17 +363,122 @@ class _SubAgentViewState extends State<SubAgentView> {
     }
   }
 
+  Widget _agyMetadataCard({
+    required SubAgentRun? run,
+    required BackgroundTask? task,
+    required SubAgentState state,
+  }) {
+    final input = run?.call?.input ?? const <String, dynamic>{};
+    String? pick(List<String> keys) {
+      for (final k in keys) {
+        final v = input[k];
+        if (v is String && v.trim().isNotEmpty) return stripControls(v.trim());
+      }
+      return null;
+    }
+
+    final role = pick(const ['Role', 'role', 'description']);
+    final typeName =
+        pick(const ['TypeName', 'typeName', 'subagent_type']) ??
+        task?.subagentType;
+    final model = pick(const ['Model', 'model']);
+    final workspace = pick(const ['Workspace', 'workspace']);
+    final prompt = pick(const ['Prompt', 'prompt']);
+    final conversationId = task?.taskId;
+    final dotState = switch (state) {
+      SubAgentState.running => TuiAgentState.working,
+      SubAgentState.done => TuiAgentState.done,
+      SubAgentState.failed => TuiAgentState.blocked,
+      SubAgentState.stopped => TuiAgentState.idle,
+    };
+    final badges = [
+      if (typeName != null && typeName.isNotEmpty)
+        TuiBadge(label: typeName, tone: TuiTextTone.accent),
+      if (model != null && model.isNotEmpty)
+        TuiBadge(label: model, tone: TuiTextTone.muted),
+      if (workspace != null && workspace.isNotEmpty)
+        TuiBadge(label: workspace, tone: TuiTextTone.muted),
+    ];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: TuiBox(
+        key: const ValueKey('agy-sub-meta'),
+        expanded: false,
+        title: 'Sub-agent',
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                TuiStatusDot(state: dotState),
+                const SizedBox(width: 6),
+                TuiText(
+                  state.name,
+                  size: 11,
+                  bold: true,
+                  tone: state == SubAgentState.failed
+                      ? TuiTextTone.red
+                      : TuiTextTone.muted,
+                ),
+                if (conversationId != null && conversationId.isNotEmpty) ...[
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: TuiText(
+                      conversationId,
+                      key: const ValueKey('agy-sub-id'),
+                      size: 11,
+                      tone: TuiTextTone.dim,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            if (role != null && role.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              TuiText(role, size: 12, bold: true),
+            ],
+            if (badges.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Wrap(spacing: 6, runSpacing: 4, children: badges),
+            ],
+            if (prompt != null && prompt.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              const TuiDivider(),
+              const SizedBox(height: 8),
+              TuiText(prompt, key: const ValueKey('sub-prompt'), size: 12),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final run = widget.chat.subAgentRun(widget.id);
+    final task = subTaskOf(widget.chat, widget.id);
+    final isAgy = _isAgy();
+    final state = _stateOf(widget.chat, widget.id);
     final prompt = run?.call?.input['prompt'];
     final relays = _relays();
     final told = _matched(relays);
     final entries = run?.entries ?? const <ChatEntry>[];
     final seen = told.values.toSet();
     // A sub-agent that has ended is not waited for.
-    final running = _stateOf(widget.chat, widget.id) == SubAgentState.running;
+    final running = state == SubAgentState.running;
+    final resultSummary = isAgy && !running
+        ? (() {
+            final s = task?.summary?.trim();
+            if (s != null && s.isNotEmpty) return stripControls(s);
+            final r = run?.call?.result?.trim();
+            if (r != null && r.isNotEmpty) return stripControls(r);
+            return null;
+          })()
+        : null;
     Widget waits(Key key) =>
         TuiText('Waiting', key: key, size: 11, tone: TuiTextTone.muted);
     final waiting = [
@@ -373,12 +489,8 @@ class _SubAgentViewState extends State<SubAgentView> {
                 relays.skip(i + 1).any((later) => later.words == r.words)))
           r,
     ];
-    final readOnly = subReadOnlyReason(
-      widget.chat,
-      widget.id,
-      subTaskOf(widget.chat, widget.id),
-    );
-    final failed = _stateOf(widget.chat, widget.id) == SubAgentState.failed;
+    final readOnly = subReadOnlyReason(widget.chat, widget.id, task);
+    final failed = state == SubAgentState.failed;
     final subName = subNameOf(widget.chat, widget.id);
     Widget bubble(String words, {Widget? footer}) => drawAgentEntry(
       ChatSaid(words, mine: true),
@@ -396,7 +508,9 @@ class _SubAgentViewState extends State<SubAgentView> {
                 controller: _scroll,
                 padding: const EdgeInsets.all(12),
                 children: [
-                  if (prompt is String && prompt.trim().isNotEmpty)
+                  if (isAgy)
+                    _agyMetadataCard(run: run, task: task, state: state)
+                  else if (prompt is String && prompt.trim().isNotEmpty)
                     Container(
                       key: const ValueKey('sub-prompt'),
                       margin: const EdgeInsets.only(bottom: 10),
@@ -406,7 +520,17 @@ class _SubAgentViewState extends State<SubAgentView> {
                       ),
                       child: TuiText(stripControls(prompt.trim()), size: 12),
                     ),
-                  if (entries.isEmpty && waiting.isEmpty)
+                  if (resultSummary != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: TuiBox(
+                        key: const ValueKey('agy-sub-result'),
+                        expanded: false,
+                        title: 'Result',
+                        child: TuiText(resultSummary, size: 12),
+                      ),
+                    ),
+                  if (!isAgy && entries.isEmpty && waiting.isEmpty)
                     const TuiText(
                       'Nothing yet.',
                       size: 11,
@@ -417,7 +541,7 @@ class _SubAgentViewState extends State<SubAgentView> {
                     if (e is ChatSaid && e.mine)
                       bubble(
                         told[e]?.sent ?? told[e]?.words ?? e.text,
-                        footer: e.unread && running
+                        footer: e.unread && running && !isAgy
                             ? waits(const ValueKey('sub-unread'))
                             : null,
                       )
