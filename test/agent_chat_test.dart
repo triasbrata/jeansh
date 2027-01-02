@@ -1973,6 +1973,132 @@ void main() {
     });
   });
 
+  group('slash commands and wake on demand', () {
+    test(
+      'state available_commands and live available_commands populate commands',
+      () async {
+        final attach = _Attach();
+        final chat = AgentChat(
+          open: (_) async => attach.channel,
+          ws: 'blur',
+          tab: 'svc-main',
+          device: 'mac',
+          reconnectDelay: const Duration(milliseconds: 10),
+        );
+        await chat.connect();
+        attach.relay('attached', {'protocol': 1, 'wake': true});
+        attach.relay('state', {
+          'sleep': 'sleeping',
+          'available_commands': {
+            'relay': 'available_commands',
+            'commands': [
+              {
+                'name': 'compact',
+                'description': 'Keep a summary',
+                'builtin': true,
+              },
+              {'name': 'deploy-check', 'description': 'Check deploy'},
+            ],
+          },
+        });
+        attach.relay('live', {'upto': 0});
+        await attach.flush();
+
+        expect(chat.sleep, 'sleeping');
+        expect(chat.slashCommands?.map((c) => c.name), [
+          'compact',
+          'deploy-check',
+        ]);
+        expect(chat.loadingSlashCommands, isFalse);
+        expect(chat.slashCommandsError, isNull);
+
+        attach.relay('available_commands', {
+          'commands': [
+            {'name': 'plan', 'description': 'Plan mode'},
+            {'name': 'review', 'description': 'Review changes'},
+          ],
+        });
+        await attach.flush();
+        expect(chat.slashCommands?.map((c) => c.name), ['plan', 'review']);
+        chat.dispose();
+      },
+    );
+
+    test('requestSlashCommands sends jeansh_wake when sleeping and resolves on available_commands', () async {
+      final (chat, attach, _) = await _open();
+      attach.relay('sleeping', {});
+      await attach.flush();
+      expect(chat.sleep, 'sleeping');
+      expect(chat.slashCommands, isNull);
+
+      expect(chat.requestSlashCommands(), isTrue);
+      expect(chat.loadingSlashCommands, isTrue);
+      expect(chat.slashCommandsError, isNull);
+      expect(attach.written.last['type'], 'jeansh_wake');
+      final rid = attach.written.last['request_id'] as String;
+      expect(rid, isNotEmpty);
+
+      attach.relay('waking', {'by': 'mac'});
+      attach.relay('started', {'claude_version': '2.1.357'});
+      attach.relay('available_commands', {
+        'commands': [
+          {'name': 'compact', 'description': 'Keep a summary', 'builtin': true},
+          {'name': 'plan', 'description': 'Switch to plan mode'},
+        ],
+      });
+      await attach.flush();
+
+      expect(chat.loadingSlashCommands, isFalse);
+      expect(chat.slashCommandsError, isNull);
+      expect(chat.slashCommands?.map((c) => c.name), ['compact', 'plan']);
+      chat.dispose();
+    });
+
+    test('wake failures, rejections, old relays, and exits clear loading state cleanly', () async {
+      final (chat, attach, _) = await _open();
+      attach.relay('sleeping', {});
+      await attach.flush();
+
+      expect(chat.requestSlashCommands(), isTrue);
+      final rid1 = attach.written.last['request_id'];
+      attach.relay('rejected', {
+        'request_id': rid1,
+        'reason': 'backend switch is in progress',
+      });
+      await attach.flush();
+      expect(chat.loadingSlashCommands, isFalse);
+      expect(chat.slashCommandsError, 'backend switch is in progress');
+
+      // Old relay without jeansh_wake support rejects without request_id.
+      expect(chat.requestSlashCommands(refresh: true), isTrue);
+      attach.relay('rejected', {'reason': 'unknown type jeansh_wake'});
+      await attach.flush();
+      expect(chat.loadingSlashCommands, isFalse);
+      expect(
+        chat.slashCommandsError,
+        contains('Update jeansh-agent on this host'),
+      );
+
+      // Agent goes back to sleep before listing commands.
+      expect(chat.requestSlashCommands(refresh: true), isTrue);
+      attach.relay('sleeping', {});
+      await attach.flush();
+      expect(chat.loadingSlashCommands, isFalse);
+      expect(
+        chat.slashCommandsError,
+        'The agent went to sleep without listing commands.',
+      );
+
+      // wake_failed stops loading and surfaces the error.
+      expect(chat.requestSlashCommands(refresh: true), isTrue);
+      attach.relay('wake_failed', {'error': 'ssh closed'});
+      await attach.flush();
+      expect(chat.loadingSlashCommands, isFalse);
+      expect(chat.slashCommandsError, 'ssh closed');
+      chat.dispose();
+    });
+  });
+
   group('large database query results', () {
     String bigDbPayload(int count, int got, {bool truncated = false}) =>
         jsonEncode({

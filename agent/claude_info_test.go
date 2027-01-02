@@ -528,3 +528,110 @@ func TestANewClaudeIsNotSaidToApplyWhatTheOldOneDid(t *testing.T) {
 		}
 	}
 }
+
+func hasCommandName(ev env, want string) bool {
+	if ev.typ() != "relay:available_commands" {
+		return false
+	}
+	raw, _ := ev.Ev["commands"].([]any)
+	for _, item := range raw {
+		if m, ok := item.(map[string]any); ok && m["name"] == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestWakeOnSlashCommandsWhileSleepingThenAutoSleeps(t *testing.T) {
+	r := newRig(t)
+	r.start("w", "t", "--idle", "600ms")
+	a := r.attach("A")
+	a.mustWait("initial commands", func(e env) bool { return hasCommandName(e, "compact") })
+	a.user("hello")
+	a.mustWait("first answer", resultText("echo: hello"))
+	a.mustWait("sleeping", relayIs("sleeping"))
+
+	// Cached commands are persisted in meta.json and replayed immediately on
+	// attach without waking the sleeping child.
+	m, err := readMetaFor(r, "w", "t")
+	if err != nil || len(m.SlashCommands) == 0 {
+		t.Fatalf("meta.SlashCommands not cached: err=%v meta=%+v", err, m)
+	}
+	b := r.attach("B")
+	b.mustWait("cached commands on attach", func(e env) bool { return hasCommandName(e, "deploy-check") })
+	if st := r.agentState("w", "t"); st != "sleeping" {
+		t.Fatalf("attaching to read cached commands woke agent: %s", st)
+	}
+
+	// Sending jeansh_wake while sleeping wakes the child, emits available_commands
+	// without sending any user prompt, and lets --idle put it back to sleep.
+	var afterSeq uint64
+	for _, e := range a.snapshot() {
+		afterSeq = max(afterSeq, e.Seq)
+	}
+	resultsBefore := a.count(isType("result"))
+	a.send(map[string]any{
+		"type":       "jeansh_wake",
+		"request_id": "wake-cmd-1",
+		"refresh":    true,
+	})
+	a.mustWait("waking on jeansh_wake", func(e env) bool {
+		return e.Seq > afterSeq && relayIs("waking")(e)
+	})
+	cmdEv := a.mustWait("available_commands after wake", func(e env) bool {
+		return e.Seq > afterSeq && hasCommandName(e, "compact") && hasCommandName(e, "code-review") && hasCommandName(e, "deploy-check")
+	})
+	if got := a.count(isType("result")); got != resultsBefore {
+		t.Errorf("wake sent a prompt: results=%d want %d", got, resultsBefore)
+	}
+	a.mustWait("auto-sleep after wake", func(e env) bool {
+		return e.typ() == "relay:sleeping" && e.Seq > cmdEv.Seq
+	})
+}
+
+func TestWakeInputRejectsExitedAndSwitchingAndHandlesRunning(t *testing.T) {
+	s := quiet(t)
+	s.meta.SlashCommands = []slashCommandInfo{{Name: "compact", Description: "Keep a summary", Builtin: true}}
+
+	// Running with cached commands and refresh=false returns cached commands immediately.
+	s.state = "running"
+	c := &client{q: make(chan []byte, 4), label: "dev1"}
+	s.wakeInput(c, "r-1", false)
+	select {
+	case msg := <-c.q:
+		if !strings.Contains(string(msg), `"available_commands"`) || !strings.Contains(string(msg), `"compact"`) {
+			t.Fatalf("unexpected running reply: %s", msg)
+		}
+	default:
+		t.Fatal("expected immediate cached available_commands reply")
+	}
+
+	// Switching rejects cleanly with request_id.
+	s.mu.Lock()
+	s.switching = true
+	s.mu.Unlock()
+	s.wakeInput(c, "r-2", false)
+	select {
+	case msg := <-c.q:
+		if !strings.Contains(string(msg), `"rejected"`) || !strings.Contains(string(msg), `"r-2"`) {
+			t.Fatalf("unexpected switching reply: %s", msg)
+		}
+	default:
+		t.Fatal("expected rejected reply when switching")
+	}
+
+	// Exited rejects cleanly with request_id.
+	s.mu.Lock()
+	s.switching = false
+	s.state = "exited"
+	s.mu.Unlock()
+	s.wakeInput(c, "r-3", false)
+	select {
+	case msg := <-c.q:
+		if !strings.Contains(string(msg), `"rejected"`) || !strings.Contains(string(msg), `"r-3"`) {
+			t.Fatalf("unexpected exited reply: %s", msg)
+		}
+	default:
+		t.Fatal("expected rejected reply when exited")
+	}
+}
