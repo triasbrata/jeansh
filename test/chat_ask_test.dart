@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/chat/chat_ask.dart';
 import 'package:sshbox/src/ui/chat_ask_card.dart';
 import 'package:sshbox/src/ui/settings_page.dart' show chatEnterSends;
+import 'package:sshbox/src/ui/tui.dart';
 
 /// A question input as 2.1.287 sent it, measured against a real claude -p.
 Map<String, dynamic> _input() => {
@@ -162,6 +163,31 @@ void main() {
       expect(find.text('Red'), findsOneWidget);
       expect(find.text('A cool colour.'), findsOneWidget);
       expect(find.text('Other…'), findsNWidgets(2));
+      expect(
+        tester.widget<TuiAskFrame>(find.byType(TuiAskFrame)).waiting,
+        isTrue,
+      );
+      expect(find.byType(TuiCheckboxRow), findsNWidgets(3));
+      expect(find.byType(TuiRadioRow), findsNWidgets(2));
+      expect(find.byType(TuiInput), findsNWidgets(2));
+      expect(
+        tester
+            .widget<SelectableText>(
+              find.ancestor(
+                of: find.text('Which colours?'),
+                matching: find.byType(SelectableText),
+              ),
+            )
+            .style
+            ?.fontFamily,
+        TermulFonts.ui,
+      );
+      expect(
+        tester
+            .widgetList<TuiButton>(find.byType(TuiButton))
+            .map((b) => (b.label, b.focusable)),
+        [('Send answers', true), ('Dismiss', true)],
+      );
       // A preview shows with its option once that is chosen, not before.
       expect(find.text('XL\n  L'), findsNothing);
       await tester.tap(find.text('Large'));
@@ -281,7 +307,10 @@ void main() {
       Finder field() => find.byType(TextField);
       String text(WidgetTester tester) =>
           tester.widget<TextField>(field()).controller!.text;
-      Future<void> press(WidgetTester tester, [LogicalKeyboardKey? with_]) async {
+      Future<void> press(
+        WidgetTester tester, [
+        LogicalKeyboardKey? with_,
+      ]) async {
         if (with_ != null) await tester.sendKeyDownEvent(with_);
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         if (with_ != null) await tester.sendKeyUpEvent(with_);
@@ -414,9 +443,47 @@ void main() {
       expect(find.text('Which colours?'), findsOneWidget);
       expect(find.text('Red, Blue'), findsOneWidget);
       expect(find.text('My own'), findsOneWidget);
+      expect(
+        tester.widget<TuiAskFrame>(find.byType(TuiAskFrame)).waiting,
+        isFalse,
+      );
+      expect(
+        tester
+            .widget<SelectableText>(
+              find.ancestor(
+                of: find.text('Red, Blue'),
+                matching: find.byType(SelectableText),
+              ),
+            )
+            .style
+            ?.fontFamily,
+        TermulFonts.ui,
+      );
       expect(find.bySemanticsLabel('Send answers'), findsNothing);
       expect(find.bySemanticsLabel('Dismiss'), findsNothing);
       expect(find.text('Blue'), findsNothing);
+    });
+
+    testWidgets('options and buttons are picked and pressed by keyboard', (
+      tester,
+    ) async {
+      final sent = await pump(tester, _ask());
+      Future<void> focusOn(Finder inside) async {
+        Focus.of(tester.element(inside)).requestFocus();
+        await tester.pump();
+      }
+
+      await focusOn(find.text('Red'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.space);
+      await tester.pump();
+      await focusOn(find.text('Large'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      await focusOn(find.text('Send answers'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+
+      expect(sent.single, {'Which colours?': 'Red', 'Which size?': 'Large'});
     });
 
     testWidgets('a question nobody here can answer shows its options and '
@@ -426,6 +493,10 @@ void main() {
 
       expect(find.text('Red'), findsOneWidget);
       expect(find.text('Answer it at claude attach 9e1f2a3b.'), findsOneWidget);
+      expect(
+        tester.widget<TuiAskFrame>(find.byType(TuiAskFrame)).waiting,
+        isFalse,
+      );
       expect(find.bySemanticsLabel('Send answers'), findsNothing);
       expect(find.byType(TextField), findsNothing);
     });
