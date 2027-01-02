@@ -2825,3 +2825,121 @@ func TestAgyUsageSnapshotOnAssistantAndResultModelUsage(t *testing.T) {
 		t.Fatalf("result.modelUsage contextWindow = %v; want 1000000 (%#v)", gotWindow, mu)
 	}
 }
+
+func TestMapACPToolCallNormalizesWriteAndEditPayloads(t *testing.T) {
+	// 1. write_file with capitalized Path and Content.
+	name, in := mapACPToolCallWithMeta(
+		"edit", "write_file", "Write a.go",
+		json.RawMessage(`{"Path":"/p/a.go","Content":"package main\n"}`),
+		nil, "",
+	)
+	if name != "Edit" {
+		t.Fatalf("write_file name = %q; want Edit", name)
+	}
+	if in["file_path"] != "/p/a.go" || in["content"] != "package main\n" {
+		t.Fatalf("write_file normalized = %#v", in)
+	}
+	if _, has := in["Content"]; has {
+		t.Errorf("write_file should not leave raw Content key: %#v", in)
+	}
+
+	// 2. edit_file with Target and Replacement (including empty deletion).
+	name, in = mapACPToolCallWithMeta(
+		"edit", "edit_file", "Edit b.go",
+		json.RawMessage(`{"file_path":"/p/b.go","Target":"old","Replacement":"new"}`),
+		nil, "",
+	)
+	if name != "Edit" || in["old_string"] != "old" || in["new_string"] != "new" {
+		t.Fatalf("edit_file Target/Replacement = (%q, %#v)", name, in)
+	}
+	if _, has := in["Target"]; has {
+		t.Errorf("edit_file should not leave raw Target key: %#v", in)
+	}
+	if _, has := in["Replacement"]; has {
+		t.Errorf("edit_file should not leave raw Replacement key: %#v", in)
+	}
+
+	// Pure deletion (Replacement: "").
+	_, in = mapACPToolCallWithMeta(
+		"edit", "edit_file", "Delete lines",
+		json.RawMessage(`{"file_path":"/p/del.go","Target":"gone","Replacement":""}`),
+		nil, "",
+	)
+	if in["old_string"] != "gone" || in["new_string"] != "" {
+		t.Fatalf("edit_file deletion = %#v", in)
+	}
+
+	// Deletion with omitted Replacement key.
+	_, in = mapACPToolCallWithMeta(
+		"edit", "edit_file", "Delete lines omitted",
+		json.RawMessage(`{"file_path":"/p/del2.go","Target":"gone2"}`),
+		nil, "",
+	)
+	if in["old_string"] != "gone2" || in["new_string"] != "" {
+		t.Fatalf("edit_file omitted Replacement = %#v", in)
+	}
+
+	// 3. edit_file with Edits list of {Target, Replacement}.
+	_, in = mapACPToolCallWithMeta(
+		"edit", "edit_file", "Multi edit c.go",
+		json.RawMessage(`{"file_path":"/p/c.go","Edits":[{"Target":"a","Replacement":"A"},{"Target":"b","Replacement":"B"}]}`),
+		nil, "",
+	)
+	if _, has := in["Edits"]; has {
+		t.Errorf("edit_file should not leave raw Edits key: %#v", in)
+	}
+	if _, has := in["old_string"]; has {
+		t.Errorf("multi-edit call should not synthesize empty top-level old_string: %#v", in)
+	}
+	edits, ok := in["edits"].([]any)
+	if !ok || len(edits) != 2 {
+		t.Fatalf("edit_file edits = %#v; want len 2", in["edits"])
+	}
+	e0 := edits[0].(map[string]any)
+	e1 := edits[1].(map[string]any)
+	if e0["old_string"] != "a" || e0["new_string"] != "A" || e1["old_string"] != "b" || e1["new_string"] != "B" {
+		t.Fatalf("normalized edits items = %#v", edits)
+	}
+	if _, has := e0["Target"]; has {
+		t.Errorf("edit item should not leave raw Target key: %#v", e0)
+	}
+
+	// 4. replace_file_content with TargetFile / TargetContent / ReplacementContent.
+	_, in = mapACPToolCallWithMeta(
+		"edit", "replace_file_content", "Replace d.go",
+		json.RawMessage(`{"TargetFile":"/p/d.go","TargetContent":"foo","ReplacementContent":"bar"}`),
+		nil, "",
+	)
+	if in["file_path"] != "/p/d.go" || in["old_string"] != "foo" || in["new_string"] != "bar" {
+		t.Fatalf("replace_file_content = %#v", in)
+	}
+
+	// 5. multi_replace_file_content with ReplacementChunks.
+	_, in = mapACPToolCallWithMeta(
+		"edit", "multi_replace_file_content", "Multi replace e.go",
+		json.RawMessage(`{"TargetFile":"/p/e.go","ReplacementChunks":[{"TargetContent":"x","ReplacementContent":"X"},{"TargetContent":"y","ReplacementContent":""}]}`),
+		nil, "",
+	)
+	if in["file_path"] != "/p/e.go" {
+		t.Fatalf("multi_replace_file_content file_path = %#v", in)
+	}
+	chunks, ok := in["edits"].([]any)
+	if !ok || len(chunks) != 2 {
+		t.Fatalf("multi_replace_file_content edits = %#v; want len 2", in["edits"])
+	}
+	c0 := chunks[0].(map[string]any)
+	c1 := chunks[1].(map[string]any)
+	if c0["old_string"] != "x" || c0["new_string"] != "X" || c1["old_string"] != "y" || c1["new_string"] != "" {
+		t.Fatalf("normalized ReplacementChunks = %#v", chunks)
+	}
+
+	// 6. Write / MultiEdit names also get file_path and payload normalization.
+	_, in = mapACPToolCallWithMeta(
+		"", "Write", "Write f.go",
+		json.RawMessage(`{"Path":"/p/f.go","Content":"hi"}`),
+		nil, "",
+	)
+	if in["file_path"] != "/p/f.go" || in["content"] != "hi" {
+		t.Fatalf("Write normalization = %#v", in)
+	}
+}

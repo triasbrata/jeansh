@@ -2623,13 +2623,18 @@ func mapACPToolCallWithMeta(kind, nameHint, title string, rawInput, args json.Ra
 		return name, input
 	}
 
-	if (name == "Read" || name == "Edit") && input["file_path"] == nil && input["notebook_path"] == nil && input["path"] == nil {
-		for _, k := range []string{"Path", "TargetFile", "AbsolutePath", "filePath"} {
-			if p, ok := input[k].(string); ok && strings.TrimSpace(p) != "" {
-				input["file_path"] = p
-				break
+	if name == "Read" || name == "Write" || name == "Edit" || name == "MultiEdit" {
+		if input["file_path"] == nil && input["notebook_path"] == nil && input["path"] == nil {
+			for _, k := range []string{"Path", "TargetFile", "AbsolutePath", "filePath"} {
+				if p, ok := input[k].(string); ok && strings.TrimSpace(p) != "" {
+					input["file_path"] = p
+					break
+				}
 			}
 		}
+	}
+	if name == "Write" || name == "Edit" || name == "MultiEdit" {
+		normalizeACPEditInput(input)
 	}
 
 	// Normalize schedule tool calls so the collapsed row shows a readable
@@ -2648,6 +2653,81 @@ func mapACPToolCallWithMeta(kind, nameHint, title string, rawInput, args json.Ra
 		input["title"] = title
 	}
 	return name, input
+}
+
+func normalizeACPEditInput(input map[string]any) {
+	if _, ok := input["content"].(string); !ok {
+		if s, ok := input["Content"].(string); ok {
+			input["content"] = s
+			delete(input, "Content")
+		}
+	}
+
+	normalizePair := func(m map[string]any) {
+		_, hasOld := m["old_string"].(string)
+		if !hasOld {
+			for _, k := range []string{"Target", "TargetContent"} {
+				if s, ok := m[k].(string); ok {
+					m["old_string"] = s
+					hasOld = true
+					break
+				}
+			}
+		}
+		_, hasNew := m["new_string"].(string)
+		if !hasNew {
+			for _, k := range []string{"Replacement", "ReplacementContent"} {
+				if s, ok := m[k].(string); ok {
+					m["new_string"] = s
+					hasNew = true
+					break
+				}
+			}
+		}
+		if hasOld || hasNew {
+			if !hasOld {
+				m["old_string"] = ""
+			}
+			if !hasNew {
+				m["new_string"] = ""
+			}
+			delete(m, "Target")
+			delete(m, "TargetContent")
+			delete(m, "Replacement")
+			delete(m, "ReplacementContent")
+		}
+	}
+
+	normalizePair(input)
+
+	if rawEdits, ok := input["edits"].([]any); ok && len(rawEdits) > 0 {
+		input["edits"] = normalizeACPEditList(rawEdits, normalizePair)
+	} else {
+		for _, k := range []string{"Edits", "ReplacementChunks"} {
+			if rawEdits, ok := input[k].([]any); ok && len(rawEdits) > 0 {
+				input["edits"] = normalizeACPEditList(rawEdits, normalizePair)
+				delete(input, k)
+				break
+			}
+		}
+	}
+}
+
+func normalizeACPEditList(list []any, normalizePair func(map[string]any)) []any {
+	out := make([]any, len(list))
+	for i, item := range list {
+		if m, ok := item.(map[string]any); ok {
+			cp := make(map[string]any, len(m))
+			for k, v := range m {
+				cp[k] = v
+			}
+			normalizePair(cp)
+			out[i] = cp
+		} else {
+			out[i] = item
+		}
+	}
+	return out
 }
 
 func isACPScheduleTool(name, title string, input map[string]any) bool {
