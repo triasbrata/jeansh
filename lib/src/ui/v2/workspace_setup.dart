@@ -623,8 +623,8 @@ class _SetupCardState extends State<SetupCard> implements AgentInstallUi {
       (
         'Hook',
         'Adds a small hook to ~/.claude/settings.json for permission '
-            'requests and status. Remove it with the alarm button in the '
-            'agent window.',
+            'requests and status. Remove it in Settings › Agents or the '
+            'workspace menu.',
       ),
     ];
     return (
