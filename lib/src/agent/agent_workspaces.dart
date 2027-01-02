@@ -395,15 +395,21 @@ class AgentWorkspaces extends ChangeNotifier {
   Future<bool> rename(String id, String name) async =>
       await _mutate(id, (w) => w.copyWith(name: name)) != null;
 
-  /// Deletes the workspace after stopping its agents.
+  /// Deletes the workspace after stopping its agents. One whose agent does not
+  /// stop is kept, [notice] saying so.
   Future<bool> delete(String id) async {
+    // An agent added to it since the last read is stopped too.
+    await _reread();
     final ws = _workspaces.where((w) => w.id == id).firstOrNull;
     if (ws == null) return false;
     for (final tab in ws.allTabs) {
       try {
         await cli.stop(id, tab.id);
       } catch (_) {
-        // Not running: nothing to stop.
+        notice =
+            '${tab.name} could not be stopped, so ${ws.name} was not deleted.';
+        _changed();
+        return false;
       }
     }
     await cli.delete(id);
@@ -479,7 +485,8 @@ class AgentWorkspaces extends ChangeNotifier {
       ) !=
       null;
 
-  /// Removes a project, its agents stopped first.
+  /// Removes a project, its agents stopped first. One whose agent does not
+  /// stop is kept, [notice] saying so.
   Future<bool> removeProject(String wsId, String projectId) async {
     // An agent added to it since the last read is stopped too.
     await _reread();
@@ -489,7 +496,12 @@ class AgentWorkspaces extends ChangeNotifier {
     for (final t in project.tabs) {
       try {
         await cli.stop(wsId, t.id);
-      } catch (_) {}
+      } catch (_) {
+        notice =
+            '${t.name} could not be stopped, so ${project.name} was not removed.';
+        _changed();
+        return false;
+      }
     }
     final stored = await _mutate(
       wsId,

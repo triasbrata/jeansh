@@ -3,6 +3,10 @@
 package main
 
 import (
+	"bufio"
+	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -69,4 +73,73 @@ func TestStopIfIdleStopsAnOldRelay(t *testing.T) {
 		t.Fatalf("stop: %d %s", code, out)
 	}
 	waitFor(t, "stopped", 30*time.Second, func() bool { return r.agentState("w", "t") == "exited" })
+}
+
+// Any failure from `stopidle` other than `helper_too_old` (such as a silent
+// relay or an unexpected error) is treated as busy so the app asks first.
+func TestStopIfIdleTreatsNonOldFailureAsBusy(t *testing.T) {
+	cases := []struct {
+		name      string
+		reply     string // empty means close without replying
+		wantBusy  bool
+		wantInOut string
+	}{
+		{name: "silent_relay", reply: "", wantBusy: true, wantInOut: "no answer from the agent"},
+		{name: "relay_error", reply: `{"ok":false,"error":"relay jammed"}` + "\n", wantBusy: true, wantInOut: "relay jammed"},
+		// Passes the stopidle check and proceeds to endAgent (which fails on
+		// the dummy meta.json, proving it was not refused as busy).
+		{name: "helper_too_old", reply: `{"ok":false,"code":"unknown_command"}` + "\n", wantBusy: false, wantInOut: "meta is unreadable"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			dir := r.agentDir("w", "t")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			lk, ok, err := lockFile(filepath.Join(dir, "lock"), false)
+			if err != nil || !ok {
+				t.Fatalf("lock: ok=%v err=%v", ok, err)
+			}
+			defer lk.Close()
+			if err := os.WriteFile(filepath.Join(dir, "meta.json"), []byte(`{"ws":"w","tab":"t","pid":0,"claude_pid":0}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			// Unix socket paths are limited on macOS; chdir so we bind "sock".
+			cwd, _ := os.Getwd()
+			if err := os.Chdir(dir); err != nil {
+				t.Fatal(err)
+			}
+			ln, err := net.Listen("unix", "sock")
+			os.Chdir(cwd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				_, _ = bufio.NewReader(conn).ReadBytes('\n')
+				if tc.reply != "" {
+					_, _ = conn.Write([]byte(tc.reply))
+				}
+			}()
+			out, code := r.run(nil, "stop", "--ws", "w", "--tab", "t", "--if-idle")
+			<-done
+			if tc.wantBusy {
+				if code != exitBusy || !strings.Contains(out, `"code":"agent_busy"`) || !strings.Contains(out, tc.wantInOut) {
+					t.Fatalf("got code=%d out=%s; want exitBusy with agent_busy and %q", code, out, tc.wantInOut)
+				}
+			} else {
+				if code == exitBusy || strings.Contains(out, `"code":"agent_busy"`) || !strings.Contains(out, tc.wantInOut) {
+					t.Fatalf("got code=%d out=%s; want non-busy with %q", code, out, tc.wantInOut)
+				}
+			}
+		})
+	}
 }

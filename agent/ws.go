@@ -475,6 +475,7 @@ func wsDelete(id string) int {
 		return printJSON(map[string]any{"deleted": false})
 	}
 	defer lk.Close()
+	old, had := storedWS(id)
 	removed := os.Remove(wsPath(id))
 	if removed != nil && !os.IsNotExist(removed) {
 		return fail(1, "ws delete: %v", removed)
@@ -486,6 +487,13 @@ func wsDelete(id string) int {
 		return fail(1, "ws delete: %v", err)
 	}
 	if removed == nil {
+		if had {
+			// The workspace is gone, so the close has happened: only its
+			// conversations will not be offered again.
+			if err := noteClosed(old, &wsDoc{}); err != nil {
+				fmt.Fprintln(os.Stderr, "jeansh-agent: ws delete: closed.json:", err)
+			}
+		}
 		pruneHistoryIndexesNow()
 	}
 	return printJSON(map[string]any{"deleted": removed == nil})

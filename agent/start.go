@@ -398,8 +398,12 @@ func cmdStop(args []string) int {
 	}
 	if *ifIdle {
 		// The relay looks and takes the stop in one step, so no turn begins in
-		// between. One that cannot be asked is stopped as before.
-		if r := helloCmd(*ws, *tab, "stopidle"); r["code"] == codeBusy {
+		// between. Skip the check only on a relay too old to answer; take any
+		// other failure as busy, so that the app asks.
+		if r := helloCmd(*ws, *tab, "stopidle"); r["ok"] != true && r["code"] != codeHelperTooOld {
+			if r["code"] != codeBusy {
+				r["code"] = codeBusy
+			}
 			printJSON(r)
 			fmt.Fprintln(os.Stderr, "jeansh-agent: stop:", r["error"])
 			return exitBusy
