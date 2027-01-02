@@ -18,7 +18,6 @@ import '../db_browser_page.dart' show DbOpener;
 import '../db_editor_page.dart';
 import '../db_tab_pages.dart' show connectShared;
 import '../tabs_shell.dart';
-import '../termul/tui_on_colour.dart';
 import '../termul/tui_row_close.dart';
 import '../terminal_page.dart' show openUrl;
 import '../toast.dart';
@@ -1231,53 +1230,22 @@ class _NoConnections extends StatelessWidget {
   final bool touch;
 
   @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    final text = Theme.of(context).textTheme;
-    return Container(
-      margin: const EdgeInsets.only(top: 8),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: tuiGlass(context, 0.5),
-        border: Border.all(color: p.border),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.storage_outlined, size: 16, color: p.dim),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'No connections',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: text.bodyMedium!.copyWith(
-                    color: p.text,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ],
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 8),
+    child: TuiNotice(
+      icon: Icons.storage_outlined,
+      title: 'No connections',
+      detail: 'Add a database to browse its tables.',
+      actions: [
+        forFinger(
+          TuiButton(
+            label: 'Add connection',
+            logName: 'Add connection',
+            onPressed: onAdd,
           ),
-          const SizedBox(height: 8),
-          Text(
-            'Add a database to browse its tables.',
-            style: text.bodySmall!.copyWith(color: p.dim),
-          ),
-          const SizedBox(height: 10),
-          forFinger(
-            TuiButton(
-              label: 'Add connection',
-              logName: 'Add connection',
-              onPressed: onAdd,
-            ),
-            touch: touch,
-          ),
-        ],
-      ),
-    );
-  }
+          touch: touch,
+        ),
+      ],
+    ),
+  );
 }

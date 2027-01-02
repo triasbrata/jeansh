@@ -8,9 +8,11 @@ import '../../platform.dart';
 import '../../telemetry/tap_log.dart';
 import 'termul_palette.dart';
 import 'termul_theme.dart';
+import 'tui_block.dart';
 import 'tui_button.dart';
 import 'tui_fill.dart';
 import 'tui_menu.dart';
+import 'tui_on_colour.dart';
 import 'tui_tooltip.dart';
 
 const _cardRadius = BorderRadius.all(Radius.circular(12));
@@ -432,6 +434,80 @@ class TuiEmptyCard extends StatelessWidget {
               ],
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The tone of a [TuiNotice]: neutral (an info or waiting card), warning, or
+/// danger (something failed).
+enum TuiNoticeTone { neutral, warning, danger }
+
+/// A compact notice card for a sidebar or panel when something is missing,
+/// waiting, or failed: an [icon] (or [leading] widget, such as a spinner), a
+/// [title], optional [detail] text, and optional [actions]. Built on
+/// [TuiBlock] so every mode shares the same padding, corners, and border.
+class TuiNotice extends StatelessWidget {
+  const TuiNotice({
+    super.key,
+    this.icon,
+    this.leading,
+    required this.title,
+    this.detail,
+    this.actions = const [],
+    this.tone = TuiNoticeTone.neutral,
+  });
+
+  final IconData? icon;
+
+  /// Drawn in place of [icon], such as a spinner while waiting.
+  final Widget? leading;
+  final String title;
+  final String? detail;
+  final List<Widget> actions;
+  final TuiNoticeTone tone;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    final text = Theme.of(context).textTheme;
+    final (edge, iconColor) = switch (tone) {
+      TuiNoticeTone.neutral => (p.border, p.dim),
+      TuiNoticeTone.warning => (p.yellow, p.yellow),
+      TuiNoticeTone.danger => (p.red, p.red),
+    };
+    final mark =
+        leading ?? (icon == null ? null : Icon(icon, size: 16, color: iconColor));
+    return TuiBlock(
+      color: tuiGlass(context, 0.5),
+      edge: edge,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (mark != null) ...[mark, const SizedBox(width: 8)],
+              Expanded(
+                child: Text(
+                  title,
+                  style: text.bodyMedium!.copyWith(
+                    color: p.text,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (detail case final detail?) ...[
+            const SizedBox(height: 8),
+            Text(detail, style: text.bodySmall!.copyWith(color: p.dim)),
+          ],
+          if (actions.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(spacing: 8, runSpacing: 8, children: actions),
+          ],
         ],
       ),
     );
