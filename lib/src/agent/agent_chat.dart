@@ -4925,7 +4925,12 @@ class AgentChat extends ChangeNotifier {
         return;
       }
     }
-    if (_permissions.containsKey(id)) return;
+    final existing = _permissions[id];
+    if (existing != null &&
+        existing.pending &&
+        (callId == null || existing.toolUseId == callId)) {
+      return;
+    }
     final name = tool is String && tool.isNotEmpty ? _clean(tool) : 'a tool';
     final card = ChatPermissionRequest(
       requestId: id,

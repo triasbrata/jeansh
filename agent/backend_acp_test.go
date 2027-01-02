@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -2951,5 +2952,233 @@ func TestMapACPToolCallNormalizesWriteAndEditPayloads(t *testing.T) {
 	)
 	if in["file_path"] != "/p/f.go" || in["content"] != "hi" {
 		t.Fatalf("Write normalization = %#v", in)
+	}
+}
+
+func TestAgyIDsUniqueAcrossRestartsAndInstances(t *testing.T) {
+	// 1. Two distinct ACPBackend instances (simulating daemon/process restart)
+	// must emit distinct prefixes for perm, msg, and tool IDs.
+	b1 := &ACPBackend{idPrefix: newACPIDPrefix()}
+	b2 := &ACPBackend{idPrefix: newACPIDPrefix()}
+	idRe := regexp.MustCompile(`^acp-(perm|msg|tool)-[0-9a-f]{8}-[0-9]+$`)
+	checkID := func(got, wantKind string) string {
+		t.Helper()
+		m := idRe.FindStringSubmatch(got)
+		if m == nil || m[1] != wantKind {
+			t.Fatalf("id %q does not match acp-%s-<8hex>-<seq>", got, wantKind)
+		}
+		parts := strings.Split(got, "-")
+		return parts[2]
+	}
+	p1Perm := checkID(b1.nextID("perm", &b1.permSeq), "perm")
+	p1Msg := checkID(b1.nextID("msg", &b1.msgSeq), "msg")
+	p1Tool := checkID(b1.nextID("tool", &b1.msgSeq), "tool")
+	if p1Perm != p1Msg || p1Msg != p1Tool {
+		t.Fatalf("same instance prefixes differ: perm=%s msg=%s tool=%s", p1Perm, p1Msg, p1Tool)
+	}
+	p2Perm := checkID(b2.nextID("perm", &b2.permSeq), "perm")
+	p2Msg := checkID(b2.nextID("msg", &b2.msgSeq), "msg")
+	p2Tool := checkID(b2.nextID("tool", &b2.msgSeq), "tool")
+	if p2Perm != p2Msg || p2Msg != p2Tool {
+		t.Fatalf("second instance prefixes differ: perm=%s msg=%s tool=%s", p2Perm, p2Msg, p2Tool)
+	}
+	if p1Perm == p2Perm {
+		t.Fatalf("distinct ACPBackend instances reused prefix %q", p1Perm)
+	}
+
+	// 2. Same ACPBackend across sleep/wake (two Start() calls) must emit
+	// distinct acp-perm-*, acp-msg-*, and acp-tool-* IDs.
+	r, _ := newAgyRig(t)
+	r.start("w", "t", "--backend", "agy", "--idle", "0")
+	a := r.attach("dev1")
+	a.mustWait("live", func(e env) bool { return e.Ev["relay"] == "live" })
+
+	captureRunIDs := func(label string, afterSeq uint64) (permID, msgID, toolID string, endSeq uint64) {
+		t.Helper()
+		a.send(map[string]any{
+			"type":    "user",
+			"message": map[string]any{"role": "user", "content": "ASK_PERM allow"},
+		})
+		req := a.mustWait(label+" perm", func(e env) bool {
+			if e.Seq <= afterSeq || e.Ev["type"] != "control_request" {
+				return false
+			}
+			inner, _ := e.Ev["request"].(map[string]any)
+			return inner["subtype"] == "can_use_tool"
+		})
+		permID, _ = req.Ev["request_id"].(string)
+		a.send(map[string]any{
+			"type": "control_response",
+			"response": map[string]any{
+				"subtype":    "success",
+				"request_id": permID,
+				"response": map[string]any{
+					"behavior":     "allow",
+					"updatedInput": map[string]any{"command": "echo hi"},
+				},
+			},
+		})
+		rPerm := a.mustWait(label+" perm result", func(e env) bool {
+			return e.Seq > req.Seq && e.Ev["type"] == "result"
+		})
+
+		a.send(map[string]any{
+			"type":    "user",
+			"message": map[string]any{"role": "user", "content": "TOOL_DIFF"},
+		})
+		rTool := a.mustWait(label+" tool result", func(e env) bool {
+			return e.Seq > rPerm.Seq && e.Ev["type"] == "result"
+		})
+		for _, e := range a.snapshot() {
+			if e.Seq <= rPerm.Seq || e.Seq > rTool.Seq || e.Ev["type"] != "assistant" {
+				continue
+			}
+			msg, _ := e.Ev["message"].(map[string]any)
+			id, _ := msg["id"].(string)
+			if strings.HasPrefix(id, "acp-msg-") && msgID == "" {
+				msgID = id
+			}
+			if strings.HasPrefix(id, "acp-tool-") && toolID == "" {
+				toolID = id
+			}
+		}
+		if permID == "" || msgID == "" || toolID == "" {
+			t.Fatalf("%s missing IDs: perm=%q msg=%q tool=%q", label, permID, msgID, toolID)
+		}
+		return permID, msgID, toolID, rTool.Seq
+	}
+
+	perm1, msg1, tool1, seq1 := captureRunIDs("run1", 0)
+	run1Prefix := checkID(perm1, "perm")
+	if got := checkID(msg1, "msg"); got != run1Prefix {
+		t.Fatalf("run1 msg prefix %q != perm prefix %q", got, run1Prefix)
+	}
+	if got := checkID(tool1, "tool"); got != run1Prefix {
+		t.Fatalf("run1 tool prefix %q != perm prefix %q", got, run1Prefix)
+	}
+
+	r.sleepNow(a)
+
+	perm2, msg2, tool2, _ := captureRunIDs("run2", seq1)
+	run2Prefix := checkID(perm2, "perm")
+	if got := checkID(msg2, "msg"); got != run2Prefix {
+		t.Fatalf("run2 msg prefix %q != perm prefix %q", got, run2Prefix)
+	}
+	if got := checkID(tool2, "tool"); got != run2Prefix {
+		t.Fatalf("run2 tool prefix %q != perm prefix %q", got, run2Prefix)
+	}
+
+	if run1Prefix == run2Prefix {
+		t.Fatalf("restarted Start() reused prefix %q", run1Prefix)
+	}
+	if perm1 == perm2 || msg1 == msg2 || tool1 == tool2 {
+		t.Fatalf("ID collision across restart: perm=(%q,%q) msg=(%q,%q) tool=(%q,%q)",
+			perm1, perm2, msg1, msg2, tool1, tool2)
+	}
+}
+
+func TestAgyInterruptDrainsQueuedPrompts(t *testing.T) {
+	// Direct unit check: Interrupt(!sendNow) drains promptCh; Interrupt(sendNow) preserves it.
+	b := &ACPBackend{
+		promptCh:     make(chan acpPromptItem, 8),
+		pendingPerms: map[string]acpPendingPerm{},
+		sessionID:    "sid-1",
+	}
+	clientR, clientW := io.Pipe()
+	defer clientR.Close()
+	defer clientW.Close()
+	go func() { _, _ = io.Copy(io.Discard, clientR) }()
+	b.client = newACPClient(clientW, strings.NewReader(""), nil, nil)
+	defer b.client.Close()
+
+	// sendNow=true must NOT drain queued prompts.
+	b.promptCh <- acpPromptItem{blocks: []map[string]any{{"type": "text", "text": "keep-1"}}}
+	if !b.Interrupt("r-sendnow", true, "u1") {
+		t.Fatal("Interrupt(sendNow=true) returned false")
+	}
+	if got := len(b.promptCh); got != 1 {
+		t.Fatalf("after Interrupt(sendNow=true), promptCh len = %d; want 1", got)
+	}
+
+	// sendNow=false MUST drain all queued prompts.
+	b.promptCh <- acpPromptItem{blocks: []map[string]any{{"type": "text", "text": "stale-2"}}}
+	b.promptCh <- acpPromptItem{blocks: []map[string]any{{"type": "text", "text": "stale-3"}}}
+	if !b.Interrupt("r-stop", false, "") {
+		t.Fatal("Interrupt(sendNow=false) returned false")
+	}
+	if got := len(b.promptCh); got != 0 {
+		t.Fatalf("after Interrupt(sendNow=false), promptCh len = %d; want 0", got)
+	}
+
+	// End-to-end check: stopping a hanging turn with queued prompts cancels only
+	// the active turn and does not execute stale queued prompts afterwards.
+	r, _ := newAgyRig(t)
+	r.start("w", "t", "--backend", "agy")
+	a := r.attach("dev1")
+	a.mustWait("live", func(e env) bool { return e.Ev["relay"] == "live" })
+
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "HANG"},
+	})
+	initEv := a.mustWait("hang init", func(e env) bool {
+		return e.Ev["type"] == "system" && e.Ev["subtype"] == "init"
+	})
+
+	// Queue two stale prompts behind the stuck turn.
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "STALE_QUEUED_1"},
+	})
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "STALE_QUEUED_2"},
+	})
+	// Give the relay a brief moment to forward both into b.promptCh.
+	time.Sleep(100 * time.Millisecond)
+
+	a.send(map[string]any{
+		"type":       "control_request",
+		"request_id": "req-stop-drain",
+		"request":    map[string]any{"subtype": "interrupt"},
+	})
+	cancelRes := a.mustWait("cancelled result", func(e env) bool {
+		return e.Seq > initEv.Seq && e.Ev["type"] == "result" && e.Ev["subtype"] == "cancelled"
+	})
+	a.mustWait("interrupted event", func(e env) bool {
+		return e.Seq > initEv.Seq && e.Ev["relay"] == "interrupted"
+	})
+
+	// Send a fresh turn after stop to ensure the prompt loop moves past the stop cleanly.
+	a.send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": "FRESH_AFTER_STOP"},
+	})
+	freshRes := a.mustWait("fresh reply", func(e env) bool {
+		if e.Seq <= cancelRes.Seq || e.Ev["type"] != "assistant" {
+			return false
+		}
+		raw, _ := json.Marshal(e.Ev)
+		return strings.Contains(string(raw), "Hello from agy: FRESH_AFTER_STOP")
+	})
+
+	var interruptedCount, cancelledCount int
+	for _, e := range a.snapshot() {
+		if e.Seq <= initEv.Seq || e.Seq >= freshRes.Seq {
+			continue
+		}
+		if e.Ev["relay"] == "interrupted" {
+			interruptedCount++
+		}
+		if e.Ev["type"] == "result" && e.Ev["subtype"] == "cancelled" {
+			cancelledCount++
+		}
+		raw, _ := json.Marshal(e.Ev)
+		if strings.Contains(string(raw), "Hello from agy: STALE_QUEUED_") {
+			t.Fatalf("stale queued prompt executed after stop: %s", raw)
+		}
+	}
+	if interruptedCount != 1 || cancelledCount != 1 {
+		t.Fatalf("interrupted=%d cancelled=%d; want 1, 1", interruptedCount, cancelledCount)
 	}
 }
