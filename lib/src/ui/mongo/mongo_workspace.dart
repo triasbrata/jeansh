@@ -1203,11 +1203,7 @@ class MongoWorkspaceState extends State<MongoWorkspace> {
                 padding: const EdgeInsets.all(10),
                 child: SelectableText(
                   mongoJsonText(r.doc),
-                  style: TextStyle(
-                    fontFamily: TermulFonts.mono,
-                    fontSize: 12.5,
-                    color: p.text,
-                  ),
+                  style: TuiText.styleOf(context, size: 12.5, code: true),
                 ),
               ),
             ),

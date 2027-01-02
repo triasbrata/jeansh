@@ -74,19 +74,21 @@ class _MongoDocCardState extends State<MongoDocCard> {
             if (widget.state != DocState.plain)
               Padding(
                 padding: const EdgeInsets.only(bottom: 6),
-                child: Text(
+                child: TuiText(
                   switch (widget.state) {
                     DocState.edited => 'EDITED · not saved',
                     DocState.deleted => 'FLAGGED FOR DELETION · not saved',
                     DocState.added => 'NEW · not saved',
                     DocState.plain => '',
                   },
-                  style: TextStyle(
-                    color: border,
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
-                    letterSpacing: 0.4,
-                  ),
+                  tone: switch (widget.state) {
+                    DocState.edited => TuiTextTone.yellow,
+                    DocState.deleted => TuiTextTone.red,
+                    DocState.added => TuiTextTone.green,
+                    DocState.plain => TuiTextTone.normal,
+                  },
+                  size: 11,
+                  bold: true,
                 ),
               ),
             for (final e in widget.doc.entries) _line(e, mono, p, deleted),
