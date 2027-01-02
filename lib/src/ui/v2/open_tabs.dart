@@ -149,10 +149,14 @@ class _OpenTabsState extends State<_OpenTabs> {
     super.dispose();
   }
 
+  /// True while the pointer is within the sidebar list's horizontal band.
+  /// Vertical overshoot above the first row or below the last stays a reorder
+  /// rather than canceling it or popping out the split-drag chip.
   bool _insideList(Offset global) {
     final box = context.findRenderObject();
     if (box is! RenderBox || !box.attached) return true;
-    return (Offset.zero & box.size).contains(box.globalToLocal(global));
+    final local = box.globalToLocal(global);
+    return local.dx >= 0 && local.dx <= box.size.width;
   }
 
   void _onSplitDragUpdate(DragUpdateDetails details) {

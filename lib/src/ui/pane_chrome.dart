@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../session/tmux.dart' show PaneDirection;
@@ -102,7 +103,7 @@ class TabSplitDraggable extends StatelessWidget {
       colour: data.colour,
     );
     final show = showChip;
-    return Draggable<TabSplitDrag>(
+    return _TabSplitDraggable(
       data: data,
       dragAnchorStrategy: pointerDragAnchorStrategy,
       onDragStarted: onDragStarted,
@@ -119,6 +120,59 @@ class TabSplitDraggable extends StatelessWidget {
             ),
       child: child,
     );
+  }
+}
+
+/// Mouse movement threshold before a tab drag starts, matching the tab strip
+/// and sidebar reorder threshold so a sub-threshold drag still clicks.
+const _kMouseTabDragSlop = 8.0;
+
+class _TabSplitDraggable extends Draggable<TabSplitDrag> {
+  const _TabSplitDraggable({
+    required super.data,
+    required super.child,
+    required super.feedback,
+    super.dragAnchorStrategy,
+    super.onDragStarted,
+    super.onDragUpdate,
+    super.onDragEnd,
+    super.onDraggableCanceled,
+  });
+
+  @override
+  MultiDragGestureRecognizer createRecognizer(
+    GestureMultiDragStartCallback onStart,
+  ) => _SlopMultiDragGestureRecognizer(
+    allowedButtonsFilter: allowedButtonsFilter,
+  )..onStart = onStart;
+}
+
+class _SlopMultiDragGestureRecognizer
+    extends ImmediateMultiDragGestureRecognizer {
+  _SlopMultiDragGestureRecognizer({super.allowedButtonsFilter});
+
+  @override
+  MultiDragPointerState createNewPointerState(PointerDownEvent event) =>
+      _SlopPointerState(event.position, event.kind, gestureSettings);
+}
+
+class _SlopPointerState extends MultiDragPointerState {
+  _SlopPointerState(super.initialPosition, super.kind, super.gestureSettings);
+
+  @override
+  void checkForResolutionAfterMove() {
+    assert(pendingDelta != null);
+    final slop = kind == PointerDeviceKind.mouse
+        ? _kMouseTabDragSlop
+        : computeHitSlop(kind, gestureSettings);
+    if (pendingDelta!.distance > slop) {
+      resolve(GestureDisposition.accepted);
+    }
+  }
+
+  @override
+  void accepted(GestureMultiDragStartCallback starter) {
+    starter(initialPosition);
   }
 }
 
