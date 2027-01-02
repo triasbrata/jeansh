@@ -14,11 +14,13 @@ import '../../app_name.dart';
 import '../../data/profile_store.dart';
 import '../../platform.dart';
 import '../../sync/jeansh_import.dart';
+import '../../sync/settings_sync.dart';
 import '../jeansh_import_dialog.dart';
 import '../settings_page.dart' show appTheme, localTmux, reduceTransparency;
 import '../settings_rows.dart' show SegmentedChoice;
 import '../tab_order.dart';
 import '../title_bar.dart';
+import '../toast.dart';
 import '../termul/tui_look.dart';
 import '../termul/tui_on_colour.dart';
 import '../tui.dart';
@@ -31,6 +33,10 @@ import 'setup_preview.dart';
 @visibleForTesting
 MachineCheckModel Function({String? tmux}) setupChecks =
     MachineCheckModel.local;
+
+/// The settings sync engine the wizard checks; a test stands in a fake.
+@visibleForTesting
+SettingsSync setupSync = settingsSync;
 
 /// What the app does for a setup opened again from Settings.
 class SetupActions extends InheritedWidget {
@@ -74,6 +80,7 @@ class SetupWizard extends StatefulWidget {
     this.reopened = false,
     required this.onDone,
     this.onCancel,
+    this.sync,
   });
 
   /// Opened from Settings: no intro, today's answers, and Cancel.
@@ -84,6 +91,9 @@ class SetupWizard extends StatefulWidget {
 
   /// Left without a change, when [reopened].
   final VoidCallback? onCancel;
+
+  /// Defaults to [setupSync].
+  final SettingsSync? sync;
 
   /// The column's width beside the picture, and the window that has room for
   /// both.
@@ -108,7 +118,7 @@ class _SetupWizardState extends State<SetupWizard> {
   static const _top = 32.0;
   static const _between = 40.0;
 
-  final String _id = profileStore.activeId;
+  String _id = profileStore.activeId;
   late String _was = profileStore.active.name;
   late final _name = TextEditingController(text: _was)
     // All of it selected, so typing a name replaces the one there.
@@ -137,6 +147,10 @@ class _SetupWizardState extends State<SetupWizard> {
 
   /// Whether Jeansh's settings are on this Mac, on a first start.
   bool _jeansh = false;
+
+  /// Whether another Mac's settings are already in iCloud Drive.
+  bool _icloud = false;
+  bool _icloudSyncing = false;
   int _step = 0;
   bool _going = false;
 
@@ -150,13 +164,15 @@ class _SetupWizardState extends State<SetupWizard> {
     (_) => FocusNode(debugLabel: 'Machine'),
   );
 
-  /// Cancel, Back, Skip setup, the checks' own controls and the import: the
-  /// keys on these are theirs.
-  final _aside = List.generate(5, (_) => FocusNode(debugLabel: 'Aside'));
+  /// Cancel, Back, Skip setup, the checks' own controls, the import and the
+  /// iCloud sync offer: the keys on these are theirs.
+  final _aside = List.generate(6, (_) => FocusNode(debugLabel: 'Aside'));
 
   /// This machine's checks, from when where the person works is first shown.
   MachineCheckModel? _checks;
   double _height = 0;
+
+  SettingsSync get _sync => widget.sync ?? setupSync;
 
   @override
   void initState() {
@@ -164,7 +180,48 @@ class _SetupWizardState extends State<SetupWizard> {
     _focusAfterFrame();
     if (!widget.reopened && defaultTargetPlatform == TargetPlatform.macOS) {
       unawaited(_lookForJeansh());
+      unawaited(_lookForIcloud());
     }
+  }
+
+  /// Checks whether iCloud Drive already holds settings from another Mac,
+  /// without turning sync on.
+  Future<void> _lookForIcloud() async {
+    final sync = _sync;
+    if (!sync.available || sync.on) return;
+    final found = await sync.hasRemoteSettings();
+    if (found && mounted && !sync.on) setState(() => _icloud = true);
+  }
+
+  Future<void> _syncWithIcloud(BuildContext context) async {
+    if (_icloudSyncing) return;
+    setState(() => _icloudSyncing = true);
+    final sync = _sync;
+    await sync.setOn(true);
+    if (!mounted) return;
+    if (!sync.on) {
+      setState(() => _icloudSyncing = false);
+      if (context.mounted) {
+        showToast(
+          context,
+          sync.lastError ?? 'Could not turn on Sync with iCloud.',
+          type: TuiToastType.warning,
+        );
+      }
+      return;
+    }
+    setState(() {
+      _icloudSyncing = false;
+      _icloud = false;
+      _id = profileStore.activeId;
+      _was = profileStore.active.name;
+      _name.text = _was;
+      _name.selection = TextSelection(baseOffset: 0, extentOffset: _was.length);
+      _look = _lookWas = profileStore.active.look;
+      _tabs = _tabsWas = tabLayout.value;
+      _mode = _modeWas = appTheme.value.mode;
+    });
+    _go(1);
   }
 
   /// There but damaged counts: the import says so.
@@ -576,6 +633,21 @@ class _SetupWizardState extends State<SetupWizard> {
   void _show(ProfileLook look) => setState(() => _look = look);
 
   List<Widget> _profile() => [
+    if (_icloud) ...[
+      _own(
+        5,
+        TuiOpenRow(
+          icon: Icons.cloud_sync_outlined,
+          title: 'Sync with iCloud',
+          detail: _icloudSyncing
+              ? 'Syncing…'
+              : 'Settings found from another Mac. Use them?',
+          logName: 'Setup sync with iCloud',
+          onTap: () => unawaited(_syncWithIcloud(context)),
+        ),
+      ),
+      const SizedBox(height: 16),
+    ],
     if (_jeansh) ...[
       _own(
         4,
