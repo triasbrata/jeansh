@@ -2288,6 +2288,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                                 mode: chat.permission,
                                 enabled: chat.canPickPermission,
                                 disabledHint: ClaudeChat.permissionReadOnlyHint,
+                                fromLeft: false,
                                 onPick: (mode) => unawaited(_pickMode(mode)),
                               ),
                             ),
