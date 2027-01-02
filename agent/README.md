@@ -781,14 +781,18 @@ server is up. With no server, on other systems, or with `--via direct`, the rela
 is started as before. Only `JEANSH_*`, `CLAUDE_CONFIG_DIR`, `PATH` and `HOME` are
 passed on, never a secret.
 
-## The environment claude gets
+## The environment agent child processes get
 
 On top of HOME, USER, LOGNAME, TMPDIR, the locale and PATH from the login shell
 (`$SHELL -lc`), the relay runs `$SHELL -lic` once, as an interactive login
-shell, and gives claude every variable that shell exports and the relay's own
-environment lacks: what a terminal of the user's has after ~/.zshrc and the
-profile, such as a token or a config folder claude needs for its sign-in. The
-relay's own values win, and nothing of one terminal session (PWD, SHLVL, TMUX,
-SSH_*, TERM_*, ...) is taken. Values are never logged; `diag.log` has the
-names as `interactive_login_env_added=A,B`. `JEANSH_AGENT_LOGIN_ENV=off` skips
-the probe; Windows has none.
+shell, and gives child processes (Claude, ACP/agy, and HTTP `run_command`)
+both its `PATH` (merged ahead of the login and inherited `PATH`, deduplicated,
+with `$HOME/.local/bin` included when it exists on disk) and every non-session
+variable that shell exports and the relay's own environment lacks: what a
+terminal of the user's has after `~/.zshrc` and the profile, such as CLI tools
+in `~/.local/bin`, tokens, or a config folder. The relay's own values win for
+non-PATH variables, explicit Wren overrides (such as `claude-api:<id>`
+credentials) win over everything, and nothing of one terminal session (`PWD`,
+`SHLVL`, `TMUX`, `SSH_*`, `TERM_*`, ...) is taken. Values are never logged;
+`diag.log` has the names as `interactive_login_env_added=A,B`.
+`JEANSH_AGENT_LOGIN_ENV=off` skips the interactive probe; Windows has none.
