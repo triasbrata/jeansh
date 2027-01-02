@@ -52,6 +52,115 @@ void main() {
       expect(c.any((f) => f.path.endsWith('c.go')), isFalse);
     });
 
+    test('agy Write/Edit/MultiEdit capitalized keys give accurate counts and '
+        'diffs retroactively', () {
+      final entries = <ChatEntry>[
+        // agy write_file recorded as Write with Content.
+        _run('Write', {
+          'Path': '/p/w.dart',
+          'Content': 'line1\nline2\nline3\n',
+        }),
+        // agy write_file mapped to Edit (kind: "edit") with Content.
+        _run('Edit', {'file_path': '/p/we.dart', 'Content': 'alpha\nbeta\n'}),
+        // agy edit_file with Target / Replacement.
+        _run('Edit', {
+          'file_path': '/p/e.dart',
+          'Target': 'old1\nold2',
+          'Replacement': 'new1\nnew2\nnew3',
+        }),
+        // agy edit_file with Edits list of Target / Replacement items.
+        _run('Edit', {
+          'file_path': '/p/me.dart',
+          'Edits': [
+            {'Target': 'a', 'Replacement': 'A\nAA'},
+            {'Target': 'b\nc', 'Replacement': 'B'},
+          ],
+        }),
+        // agy replace_file_content with TargetContent / ReplacementContent.
+        _run('Edit', {
+          'TargetFile': '/p/rc.dart',
+          'TargetContent': 'foo',
+          'ReplacementContent': 'bar\nbaz',
+        }),
+        // agy multi_replace_file_content with ReplacementChunks.
+        _run('Edit', {
+          'file_path': '/p/mrc.dart',
+          'ReplacementChunks': [
+            {'TargetContent': 'x', 'ReplacementContent': 'X'},
+            {'TargetContent': 'y\nz', 'ReplacementContent': ''},
+          ],
+        }),
+        // MultiEdit with Edits list and mixed key pairs.
+        _run('MultiEdit', {
+          'file_path': '/p/m.dart',
+          'Edits': [
+            {'Target': 'one', 'Replacement': '1'},
+            {'TargetContent': 'two', 'ReplacementContent': '2\n22'},
+          ],
+        }),
+        // Pure deletion via Replacement: "".
+        _run('Edit', {
+          'file_path': '/p/del.dart',
+          'Target': 'gone1\ngone2',
+          'Replacement': '',
+        }),
+      ];
+      final c = changedFiles(entries, root: '/p');
+      ChangedFile by(String name) => c.firstWhere((f) => f.path == '/p/$name');
+
+      final w = by('w.dart');
+      expect((w.added, w.removed), (3, 0));
+      expect(w.edits.single.before, '');
+      expect(w.edits.single.after, 'line1\nline2\nline3\n');
+      expect(editsDiff('w.dart', w.edits), contains('+line1'));
+
+      final we = by('we.dart');
+      expect((we.added, we.removed), (2, 0));
+      expect(we.edits.single.before, '');
+      expect(we.edits.single.after, 'alpha\nbeta\n');
+      expect(editsDiff('we.dart', we.edits), contains('+alpha'));
+
+      final e = by('e.dart');
+      expect((e.added, e.removed), (3, 2));
+      expect(e.edits.single.before, 'old1\nold2');
+      expect(e.edits.single.after, 'new1\nnew2\nnew3');
+      expect(editsDiff('e.dart', e.edits), contains('-old1'));
+      expect(editsDiff('e.dart', e.edits), contains('+new3'));
+
+      final me = by('me.dart');
+      expect((me.added, me.removed), (3, 3));
+      expect(me.edits, hasLength(2));
+      expect(me.edits[0].before, 'a');
+      expect(me.edits[0].after, 'A\nAA');
+      expect(me.edits[1].before, 'b\nc');
+      expect(me.edits[1].after, 'B');
+      expect(editsDiff('me.dart', me.edits), contains('Change 2 of 2'));
+
+      final rc = by('rc.dart');
+      expect((rc.added, rc.removed), (2, 1));
+      expect(rc.edits.single.before, 'foo');
+      expect(rc.edits.single.after, 'bar\nbaz');
+
+      final mrc = by('mrc.dart');
+      expect((mrc.added, mrc.removed), (1, 3));
+      expect(mrc.edits, hasLength(2));
+      expect(mrc.edits[1].before, 'y\nz');
+      expect(mrc.edits[1].after, '');
+
+      final m = by('m.dart');
+      expect((m.added, m.removed), (3, 2));
+      expect(m.edits, hasLength(2));
+      expect(m.edits[0].before, 'one');
+      expect(m.edits[0].after, '1');
+      expect(m.edits[1].before, 'two');
+      expect(m.edits[1].after, '2\n22');
+
+      final del = by('del.dart');
+      expect((del.added, del.removed), (0, 2));
+      expect(del.edits.single.before, 'gone1\ngone2');
+      expect(del.edits.single.after, '');
+    });
+
     test(
       'a call that failed, was refused or is still running changed nothing',
       () {

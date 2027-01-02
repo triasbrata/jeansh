@@ -17,7 +17,7 @@
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' show min;
+import 'dart:math' show max, min;
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/gestures.dart';
@@ -144,9 +144,10 @@ Future<String> _xdoMac(List<String> a) async {
       final view = PlatformDispatcher.instance.view(id: _clickView)!;
       final ratio = view.devicePixelRatio;
       // Where the click went, and what was under it there.
-      _trace(
-        'mouse: ${await macClick(a[at + 1], x / ratio, y / ratio, view.physicalSize.height / ratio, button: int.parse(a.last))}',
-      );
+      final mouse =
+          'mouse: ${await macClick(a[at + 1], x / ratio, y / ratio, view.physicalSize.height / ratio, button: int.parse(a.last))}';
+      _trace(mouse);
+      return mouse;
     case 'key':
       final chord = switch (a[1]) {
         'ctrl+shift+n' => 'cmd+n',
@@ -416,12 +417,14 @@ Finder _button(String label) => find.byWidgetPredicate(
   (w) => w is TuiButton && w.label.toLowerCase() == label.toLowerCase(),
 );
 
-Future<void> _click(
+Future<({String mouse, List<String> seen})> _click(
   WidgetTester tester,
   String xid,
   int viewId,
   Element target, {
   int button = 1,
+  bool focus = true,
+  Offset? at,
 }) async {
   _clickView = viewId;
   final binding = IntegrationTestWidgetsFlutterBinding.instance;
@@ -429,9 +432,10 @@ Future<void> _click(
       .view(id: viewId)!
       .devicePixelRatio;
   final box = target.renderObject! as RenderBox;
-  final at = box.localToGlobal(box.size.center(Offset.zero));
+  final point = at ?? box.localToGlobal(box.size.center(Offset.zero));
   binding.shouldPropagateDevicePointerEvents = true;
   final seen = <String>[];
+  var mouse = '';
   void heard(PointerEvent e) {
     if (e is PointerDownEvent || e is PointerUpEvent) {
       seen.add('${e.runtimeType} view ${e.viewId} at ${e.position}');
@@ -440,14 +444,16 @@ Future<void> _click(
 
   GestureBinding.instance.pointerRouter.addGlobalRoute(heard);
   try {
-    await _xdo(['windowfocus', xid]);
-    await Future<void>.delayed(const Duration(milliseconds: 300));
-    await _xdo([
+    if (focus) {
+      await _xdo(['windowfocus', xid]);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    }
+    mouse = await _xdo([
       'mousemove',
       '--window',
       xid,
-      '${(at.dx * ratio).round()}',
-      '${(at.dy * ratio).round()}',
+      '${(point.dx * ratio).round()}',
+      '${(point.dy * ratio).round()}',
       'sleep',
       '0.25',
       'click',
@@ -456,17 +462,19 @@ Future<void> _click(
     await tester.pump(const Duration(milliseconds: 400));
     if (Platform.isMacOS) {
       _trace(
-        'click: aimed at ${at.dx.round()},${at.dy.round()} in view $viewId of '
-        'window $xid (ratio $ratio, button $button); the app saw $seen',
+        'click: aimed at ${point.dx.round()},${point.dy.round()} in view '
+        '$viewId of window $xid (ratio $ratio, button $button, focus $focus); '
+        'the app saw $seen',
       );
     }
     if (Platform.isWindows) {
       _trace(
-        'click: aimed at ${at.dx.round()},${at.dy.round()} in view $viewId of '
-        'window $xid (${winRect(xid)}, ratio $ratio), the pointer is at '
-        '${winCursor()}; the app saw $seen',
+        'click: aimed at ${point.dx.round()},${point.dy.round()} in view '
+        '$viewId of window $xid (${winRect(xid)}, ratio $ratio), the pointer '
+        'is at ${winCursor()}; the app saw $seen',
       );
     }
+    return (mouse: mouse, seen: seen);
   } finally {
     binding.shouldPropagateDevicePointerEvents = Platform.isMacOS;
     GestureBinding.instance.pointerRouter.removeGlobalRoute(heard);
@@ -541,8 +549,7 @@ Future<void> _launch(WidgetTester tester) async {
   await app.main();
   await _until(
     tester,
-    () =>
-        firstRunShown || shellShown,
+    () => firstRunShown || shellShown,
     'Home, or the first-run screens',
   );
   await passFirstRun(tester);
@@ -588,7 +595,11 @@ void main() {
       final follow = Timer.periodic(const Duration(milliseconds: 200), (_) {
         final wins = appLog.current
             .split('\n')
-            .where((l) => (l.contains('win:') || l.contains('focus:')) && !l.contains('multi-window:'))
+            .where(
+              (l) =>
+                  (l.contains('win:') || l.contains('focus:')) &&
+                  !l.contains('multi-window:'),
+            )
             .toList();
         for (final line in wins.skip(seen)) {
           _trace('live app log: $line');
@@ -1277,12 +1288,7 @@ Future<void> _bisect(WidgetTester tester) async {
   var ids = await _windowsAre(tester, 1);
   final a0 = _views().single;
   if (live && target == 'A') {
-    await _click(
-      tester,
-      ids[0],
-      a0,
-      await _cardIn(tester, a0, 'A\'s card'),
-    );
+    await _click(tester, ids[0], a0, await _cardIn(tester, a0, 'A\'s card'));
     await _until(
       tester,
       () => _in(_tabClose, a0).length == 1,
@@ -1296,12 +1302,7 @@ Future<void> _bisect(WidgetTester tester) async {
   final a = views[0];
   final b = views[1];
   if (live && target == 'B') {
-    await _click(
-      tester,
-      ids[1],
-      b,
-      await _cardIn(tester, b, 'B\'s card'),
-    );
+    await _click(tester, ids[1], b, await _cardIn(tester, b, 'B\'s card'));
     await _until(tester, () => _in(_tabClose, b).length == 1, 'B\'s shell tab');
     await tester.pump(const Duration(seconds: 3));
   }
@@ -1474,14 +1475,16 @@ Future<void> _cyType(WidgetTester tester, String key) async {
 
 /// The key window's position, as accessibility lists the front window first.
 Future<String> _cyFront() async {
-  const script = 'tell application "System Events" to tell process "Jeansh" '
+  const script =
+      'tell application "System Events" to tell process "Jeansh" '
       'to get position of window 1';
   final r = await Process.run('osascript', ['-e', script]);
   return '${r.stdout}'.trim().replaceAll(' ', '');
 }
 
 Future<String> _cyWindowMenu() async {
-  const script = 'tell application "System Events" to tell process "Jeansh" '
+  const script =
+      'tell application "System Events" to tell process "Jeansh" '
       'to get name of every menu item of menu 1 of menu bar item "Window" '
       'of menu bar 1';
   final r = await Process.run('osascript', ['-e', script]);
@@ -1528,8 +1531,10 @@ Future<void> _cycle(WidgetTester tester) async {
   final front = await _cyFront();
   _trace('cy1: front window after cmd+` at $front (A is at $_aX,$_aY)');
   expect(front, '$_aX,$_aY', reason: 'cmd+` did not bring A to the front');
-  _trace('cy1: after cmd+`: A x=${_cyCount(a, 'x')} z=${_cyCount(a, 'z')}, '
-      'B x=${_cyCount(b, 'x')} z=${_cyCount(b, 'z')}; ${await macDump()}');
+  _trace(
+    'cy1: after cmd+`: A x=${_cyCount(a, 'x')} z=${_cyCount(a, 'z')}, '
+    'B x=${_cyCount(b, 'x')} z=${_cyCount(b, 'z')}; ${await macDump()}',
+  );
   expect(_cyCount(a, 'x'), 2, reason: 'cmd+` did not make A key');
   expect(_cyCount(b, 'x'), 0, reason: 'the letter went to B');
   expect(_cyCount(a, '`'), 1, reason: 'cmd+` typed a backtick in A');
@@ -1550,12 +1555,7 @@ Future<void> _cycle(WidgetTester tester) async {
   await tester.pump(const Duration(milliseconds: 800));
   await _cyType(tester, 'x');
   expect(_cyCount(a, 'x'), 3, reason: 'cmd+` did not make A key again');
-  await _click(
-    tester,
-    both[1],
-    b,
-    _in(find.byType(TerminalView), b).first,
-  );
+  await _click(tester, both[1], b, _in(find.byType(TerminalView), b).first);
   await tester.pump(const Duration(milliseconds: 500));
   await _cyType(tester, 'y');
   expect(_cyCount(b, 'y'), 1, reason: 'a click in B did not move typing to B');
@@ -1714,12 +1714,7 @@ Future<void> _t4(WidgetTester tester) async {
     expect(await _windows(), hasLength(2), reason: '⌘W closed the window');
     expect(_in(find.byType(TuiDialog), b), isEmpty, reason: '⌘W asked');
     _trace('t4: ⌘W closed the shell tab and not the window');
-    await _click(
-      tester,
-      ids[1],
-      b,
-      await _cardIn(tester, b, 'B\'s card'),
-    );
+    await _click(tester, ids[1], b, await _cardIn(tester, b, 'B\'s card'));
     await _until(tester, () => _in(_tabClose, b).length == 1, 'a tab in B');
     await _until(
       tester,
@@ -1783,12 +1778,7 @@ String _shellText(TerminalView view) {
 Future<void> _drop(WidgetTester tester) async {
   var ids = await _windowsAre(tester, 1);
   final a0 = _views().single;
-  await _click(
-    tester,
-    ids[0],
-    a0,
-    await _cardIn(tester, a0, 'A\'s card'),
-  );
+  await _click(tester, ids[0], a0, await _cardIn(tester, a0, 'A\'s card'));
   await _until(tester, () => _in(_tabClose, a0).length == 1, 'A\'s shell tab');
   TerminalView shellIn(int view) =>
       _in(find.byType(TerminalView), view).first.widget as TerminalView;
@@ -2220,12 +2210,7 @@ Future<void> _wfChat(
   int view,
   String name,
 ) async {
-  await _click(
-    tester,
-    xid,
-    view,
-    await _cardIn(tester, view, 'the card'),
-  );
+  await _click(tester, xid, view, await _cardIn(tester, view, 'the card'));
   await _until(tester, () => _in(_tabClose, view).length == 1, '$name shell');
   await _clickAction(tester, xid, view, 'Chat with Claude');
   await _until(
@@ -2288,7 +2273,93 @@ Future<void> _wf(WidgetTester tester) async {
   }
 }
 
+/// A point (logical coordinates inside [targetId]) on the same row as
+/// [target] that is not covered by [otherId], so a raw click sent without
+/// activating [targetId] first lands directly on [targetId] (#1054).
+Future<Offset> _wfUncoveredPoint(
+  String targetId,
+  String otherId,
+  Element target,
+) async {
+  final box = target.renderObject! as RenderBox;
+  final center = box.localToGlobal(box.size.center(Offset.zero));
+  final [tx, ty, tw, th] = (await macRect(targetId))
+      .split(' ')
+      .map(int.parse)
+      .toList();
+  final [ox, oy, ow, oh] = (await macRect(otherId))
+      .split(' ')
+      .map(int.parse)
+      .toList();
+  final overlapsY = ty < oy + oh && oy < ty + th;
+  if (!overlapsY) return center;
+
+  const margin = 24.0;
+  final strips = <(double, double)>[
+    if (ox > tx) (0, (min(tx + tw, ox) - tx).toDouble()),
+    if (ox + ow < tx + tw) ((max(tx, ox + ow) - tx).toDouble(), tw.toDouble()),
+  ];
+  for (final (left, right) in strips) {
+    final lo = left + margin;
+    final hi = right - margin;
+    if (lo <= hi && center.dx >= lo && center.dx <= hi) return center;
+  }
+  for (final (left, right) in strips) {
+    final lo = left + margin;
+    final hi = right - margin;
+    if (lo <= hi) return Offset((lo + hi) / 2, center.dy);
+  }
+  for (final (left, right) in strips) {
+    if (right - left >= 4) return Offset((left + right) / 2, center.dy);
+  }
+  fail(
+    'window $targetId ($tx,$ty ${tw}x$th) has no uncovered area beside '
+    '$otherId ($ox,$oy ${ow}x$oh)',
+  );
+}
+
+/// Asserts that `mwtool click`'s `under it:` line saw [targetId] as the
+/// frontmost layer-0 window under the pointer, not [otherId] (#1054).
+void _expectUnderPointer(String mouse, String targetId, String otherId) {
+  final idx = mouse.indexOf('under it:');
+  expect(idx, isNonNegative, reason: 'no "under it:" in mouse trace: $mouse');
+  final under = mouse.substring(idx + 'under it:'.length);
+  final layer0 = [
+    for (final m in RegExp(
+      r'\b(\d+)\s+[^,]+?\s+layer\s+(-?\d+)',
+    ).allMatches(under))
+      (id: m.group(1)!, layer: int.parse(m.group(2)!)),
+  ].where((e) => e.layer == 0).toList();
+  expect(
+    layer0,
+    isNotEmpty,
+    reason: 'no layer-0 window under pointer in: $mouse',
+  );
+  expect(
+    layer0.first.id,
+    targetId,
+    reason:
+        'click did not land on background window $targetId '
+        '(other $otherId): $mouse',
+  );
+}
+
+/// Asserts that the most recent `became key` event in runner.log since [since]
+/// belongs to runner window [expectedId].
+void _expectKeyWindow(int since, int expectedId, String why) {
+  final became = _keyLines(since)
+      .where((l) => RegExp(r'window id \d+: became key$').hasMatch(l))
+      .toList();
+  expect(became, isNotEmpty, reason: '$why: no window became key');
+  expect(
+    became.last,
+    endsWith('window id $expectedId: became key'),
+    reason: '$why: expected window $expectedId to be key, got: $became',
+  );
+}
+
 Future<void> _wfRun(WidgetTester tester) async {
+  final runStart = _logMark();
   var ids = await _windowsAre(tester, 1);
   await _xdo(['windowmove', ids[0], _aX, _aY]);
   await _xdo(['windowsize', ids[0], _aW, _aH]);
@@ -2307,13 +2378,34 @@ Future<void> _wfRun(WidgetTester tester) async {
   final idB = _macRunnerId(ids[1]);
   _trace('wf: A is window $idA (view $a), B window $idB (view $b)');
 
-  // 1. A is the key window, its composer focused; one real click on B.
+  // 1. A is the key window, its composer focused; one real click on the
+  // inactive window B, without activating B first (#1054).
   await _xdo(['windowfocus', ids[0]]);
   await _wfWait(tester);
+  await _click(tester, ids[0], a, _in(_wfComposer, a).first);
+  await _wfWait(tester);
+  _expectKeyWindow(runStart, idA, 'before step 1 click on B');
   _setComposer(a, '');
   _setComposer(b, '');
+  final bTick = _in(_wfTick, b).last;
+  final bPoint = await _wfUncoveredPoint(ids[1], ids[0], bTick);
   var mark = _logMark();
-  await _click(tester, ids[1], b, _in(_wfTick, b).last);
+  final clickB = await _click(
+    tester,
+    ids[1],
+    b,
+    bTick,
+    focus: false,
+    at: bPoint,
+  );
+  _expectUnderPointer(clickB.mouse, ids[1], ids[0]);
+  expect(
+    clickB.seen.any((e) => e.startsWith('PointerDownEvent view $b ')),
+    isTrue,
+    reason:
+        'first click on inactive window B did not reach view $b: '
+        '${clickB.seen}',
+  );
   await _wfWait(tester);
   var lines = _keyLines(mark);
   _trace('wf: 1 after one click on B: $lines');
@@ -2358,13 +2450,34 @@ Future<void> _wfRun(WidgetTester tester) async {
     reason: 'B became key with A the key window: $lines',
   );
 
-  // 3. The mirror: B the key window, one click on A.
+  // 3. The mirror: B the key window, its composer focused; one real click on
+  // the inactive window A, without activating A first (#1054).
   await _xdo(['windowfocus', ids[1]]);
   await _wfWait(tester);
+  await _click(tester, ids[1], b, _in(_wfComposer, b).first);
+  await _wfWait(tester);
+  _expectKeyWindow(runStart, idB, 'before step 3 click on A');
   _setComposer(a, '');
   _setComposer(b, '');
+  final aTick = _in(_wfTick, a).last;
+  final aPoint = await _wfUncoveredPoint(ids[0], ids[1], aTick);
   mark = _logMark();
-  await _click(tester, ids[0], a, _in(_wfTick, a).last);
+  final clickA = await _click(
+    tester,
+    ids[0],
+    a,
+    aTick,
+    focus: false,
+    at: aPoint,
+  );
+  _expectUnderPointer(clickA.mouse, ids[0], ids[1]);
+  expect(
+    clickA.seen.any((e) => e.startsWith('PointerDownEvent view $a ')),
+    isTrue,
+    reason:
+        'first click on inactive window A did not reach view $a: '
+        '${clickA.seen}',
+  );
   await _wfWait(tester);
   lines = _keyLines(mark);
   _trace('wf: 3 after one click on A: $lines');
@@ -3275,12 +3388,7 @@ Future<void> _wDrop(WidgetTester tester) async {
   TerminalView term(int view) =>
       _in(find.byType(TerminalView), view).first.widget as TerminalView;
   for (final (id, view) in [(ids[0], a), (ids[1], b)]) {
-    await _click(
-      tester,
-      id,
-      view,
-      await _cardIn(tester, view, 'the card'),
-    );
+    await _click(tester, id, view, await _cardIn(tester, view, 'the card'));
     await _until(
       tester,
       () =>
@@ -3419,10 +3527,16 @@ Future<void> _focusClaude(WidgetTester tester) async {
   await tester.pump(const Duration(seconds: 5));
   await _xdo(['key', 'y']);
   await tester.pump(const Duration(milliseconds: 700));
-  _trace('fc1: diagnostic, y typed 5 s after the click: '
-      'A y=${_fcHeard(logA, 'y')} B y=${_fcHeard(logB, 'y')}, front ${await _cyFront()}');
+  _trace(
+    'fc1: diagnostic, y typed 5 s after the click: '
+    'A y=${_fcHeard(logA, 'y')} B y=${_fcHeard(logB, 'y')}, front ${await _cyFront()}',
+  );
   expect(front1, '$_aX,$_aY', reason: 'one click did not make A key');
-  expect(_fcHeard(logA, 'x'), 1, reason: 'the letter after one click in A was not A\'s');
+  expect(
+    _fcHeard(logA, 'x'),
+    1,
+    reason: 'the letter after one click in A was not A\'s',
+  );
   expect(_fcHeard(logB, 'x'), 1, reason: 'the letter went to B');
 
   // One click on B's tab strip, empty space at the right of the tabs.
@@ -3431,8 +3545,16 @@ Future<void> _focusClaude(WidgetTester tester) async {
   final front2 = await _cyFront();
   await typeX();
   _trace('fc1: one click on B\'s strip: front $front2, ${heard()}');
-  expect(front2, '$_bX,$_bY', reason: 'a click on B\'s strip did not make B key');
-  expect(_fcHeard(logB, 'x'), 2, reason: 'the letter after a strip click was not B\'s');
+  expect(
+    front2,
+    '$_bX,$_bY',
+    reason: 'a click on B\'s strip did not make B key',
+  );
+  expect(
+    _fcHeard(logB, 'x'),
+    2,
+    reason: 'the letter after a strip click was not B\'s',
+  );
   expect(_fcHeard(logA, 'x'), 1);
 
   // cmd+` from B to A, cmd+shift+` back.
@@ -3446,7 +3568,13 @@ Future<void> _focusClaude(WidgetTester tester) async {
   await tester.pump(const Duration(milliseconds: 800));
   await typeX();
   _trace('fc1: after cmd+shift+`: ${heard()}');
-  expect(_fcHeard(logB, 'x'), 3, reason: 'cmd+shift+` did not move typing to B');
+  expect(
+    _fcHeard(logB, 'x'),
+    3,
+    reason: 'cmd+shift+` did not move typing to B',
+  );
   expect(_fcHeard(logA, 'x'), 2);
-  _trace('fc1: A log ${logA.readAsStringSync()} B log ${logB.readAsStringSync()}');
+  _trace(
+    'fc1: A log ${logA.readAsStringSync()} B log ${logB.readAsStringSync()}',
+  );
 }

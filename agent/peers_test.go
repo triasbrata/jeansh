@@ -471,3 +471,119 @@ func TestPeerMessagesAreACommandOfTheirOwnNotPartOfTheList(t *testing.T) {
 		t.Errorf("no such agent: %d %s", code, out)
 	}
 }
+
+func TestPeersMergesWrenBusAndLegacyClaudePeers(t *testing.T) {
+	r := newRig(t, "JEANSH_AGENT_IDLE=0")
+	session := r.start("w", "orch", "--name", "orch")
+	r.start("w", "cw", "--name", "alice")
+
+	// Legacy Claude transcript has one inbound message from alice and one outbound to dave.
+	writeTranscript(t, filepath.Join(r.home, ".claude", "projects", "-p", session+".jsonl"),
+		peerIn("uds:/tmp/cc-socks/99.sock", "alice", "from claude", "from claude", 1, "u1"),
+		sendCall("c1", "dave", "to dave", 2, "u2"), sendResult("c1", false, 2),
+	)
+
+	// wren-bus ledger has an outbound message to alice (w/cw, agy->claude) and an inbound from agy peer bob (w/ag).
+	t1 := time.Date(2026, 12, 22, 1, 5, 0, 0, time.UTC).UnixMilli()
+	t2 := time.Date(2026, 12, 22, 1, 6, 0, 0, time.UTC).UnixMilli()
+	orchDir := r.agentDir("w", "orch")
+	writeBus := func(seq int64, rec busMessage) {
+		t.Helper()
+		raw, _ := json.Marshal(rec)
+		be := normalizeBackend(rec.FromBackend)
+		if rec.Direction == "in" {
+			be = normalizeBackend(rec.ToBackend)
+		}
+		if err := appendLedgerEntry(orchDir, LedgerEntry{
+			Seq:           seq,
+			Backend:       be,
+			Timestamp:     time.UnixMilli(rec.At).UTC().Format(time.RFC3339Nano),
+			UUID:          rec.MsgID,
+			Type:          busLedgerType,
+			Subtype:       busLedgerSub,
+			FromBackend:   normalizeBackend(rec.FromBackend),
+			ToBackend:     normalizeBackend(rec.ToBackend),
+			Reason:        rec.Direction,
+			ToolUseResult: raw,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := updateBusPeersFileLocked(orchDir, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeBus(1, busMessage{
+		MsgID:       "bm-1",
+		Direction:   "out",
+		At:          t1,
+		FromWs:      "w",
+		FromTab:     "orch",
+		FromName:    "orch",
+		FromBackend: BackendAgy,
+		FromMode:    "default",
+		ToWs:        "w",
+		ToTab:       "cw",
+		ToName:      "alice",
+		ToBackend:   BackendClaude,
+		ToMode:      "default",
+		Text:        "via wren-bus",
+	})
+	writeBus(2, busMessage{
+		MsgID:       "bm-2",
+		Direction:   "in",
+		At:          t2,
+		FromWs:      "w",
+		FromTab:     "ag",
+		FromName:    "bob",
+		FromBackend: BackendAgy,
+		FromMode:    "default",
+		ToWs:        "w",
+		ToTab:       "orch",
+		ToName:      "orch",
+		ToBackend:   BackendAgy,
+		ToMode:      "default",
+		Tainted:     true,
+		Text:        "agy peer report",
+	})
+
+	out, code := r.run(nil, "peers", "--ws", "w", "--tab", "orch")
+	var res struct{ Peers []peerView }
+	if err := json.Unmarshal([]byte(out), &res); err != nil || code != 0 {
+		t.Fatalf("peers: %d %s (err=%v)", code, out, err)
+	}
+	if len(res.Peers) != 3 {
+		t.Fatalf("expected 3 merged peers (bob, alice, dave), got %+v", res.Peers)
+	}
+	// Newest first: bob (t2), alice (t1), dave (min 2).
+	if res.Peers[0].Name != "bob" || res.Peers[0].Source != "bus" || res.Peers[0].Backend != BackendAgy || !res.Peers[0].Tainted {
+		t.Errorf("bob row: %+v", res.Peers[0])
+	}
+	if res.Peers[1].Name != "alice" || res.Peers[1].Direction != "both" || res.Peers[1].Count != 2 || res.Peers[1].Source != "both" || res.Peers[1].LastPreview != "via wren-bus" {
+		t.Errorf("alice merged row: %+v", res.Peers[1])
+	}
+	if res.Peers[2].Name != "dave" || res.Peers[2].Source != "" {
+		t.Errorf("dave legacy row: %+v", res.Peers[2])
+	}
+
+	// peermessages merges Claude + wren-bus messages for alice oldest-first.
+	mout, mcode := r.run(nil, "peermessages", "--ws", "w", "--tab", "orch", "--name", "alice")
+	var mres struct {
+		Messages []peerMessage
+		More     bool
+	}
+	if err := json.Unmarshal([]byte(mout), &mres); err != nil || mcode != 0 {
+		t.Fatalf("peermessages: %d %s (err=%v)", mcode, mout, err)
+	}
+	if len(mres.Messages) != 2 || mres.Messages[0].Text != "from claude" || mres.Messages[1].Text != "via wren-bus" {
+		t.Fatalf("expected merged oldest-first messages for alice, got %+v", mres.Messages)
+	}
+
+	// peermessages works for pure agy <-> agy peer (bob) with --of msg_id or --name.
+	bout, bcode := r.run(nil, "peermessages", "--ws", "w", "--tab", "orch", "--of", "bm-2")
+	var bres struct {
+		Messages []peerMessage
+	}
+	if err := json.Unmarshal([]byte(bout), &bres); err != nil || bcode != 0 || len(bres.Messages) != 1 || bres.Messages[0].Text != "agy peer report" {
+		t.Fatalf("bob peermessages by --of: %d %s", bcode, bout)
+	}
+}

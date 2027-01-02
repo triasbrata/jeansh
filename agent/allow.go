@@ -44,6 +44,7 @@ const allowRulesSubtype = "jeansh_allow_rules"
 type ruleAsk struct {
 	rid, by, destination, project string
 	rules                         []string
+	timer                         *time.Timer
 }
 
 var drivePath = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
@@ -184,6 +185,7 @@ func (s *server) allowRules(c *client, rid string, raw json.RawMessage) {
 	if s.ruleAsks == nil {
 		s.ruleAsks = map[string]ruleAsk{}
 	}
+	ask.timer = time.AfterFunc(ruleConfirmWait(), func() { s.ruleUnconfirmed(id) })
 	s.ruleAsks[id] = ask
 	s.mu.Unlock()
 	if !s.writeClaude(line) {
@@ -194,12 +196,31 @@ func (s *server) allowRules(c *client, rid string, raw json.RawMessage) {
 	}
 }
 
+// ruleConfirmWait is how long the running claude gets to answer
+// apply_flag_settings before the relay reports the rule saved without
+// confirmation (JEANSH_AGENT_RULE_WAIT overrides).
+func ruleConfirmWait() time.Duration {
+	if d, err := time.ParseDuration(os.Getenv("JEANSH_AGENT_RULE_WAIT")); err == nil && d > 0 {
+		return d
+	}
+	return 5 * time.Second
+}
+
+func (s *server) ruleUnconfirmed(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.ruleAnsweredLocked(id, "the running Claude did not confirm it")
+}
+
 // ruleAnsweredLocked says what became of the pick asked about as id: why is
 // empty when the running claude took it, or there is none to take it.
 func (s *server) ruleAnsweredLocked(id, why string) {
 	ask, ok := s.ruleAsks[id]
 	if !ok {
 		return
+	}
+	if ask.timer != nil {
+		ask.timer.Stop()
 	}
 	delete(s.ruleAsks, id)
 	s.sayKeptLocked(ask, why)
@@ -276,7 +297,39 @@ func settingsRoot(folder string) (string, error) {
 
 const localSettings = ".claude/settings.local.json"
 
-var errSettingsLink = errors.New("its settings are behind a link")
+var (
+	errSettingsLink = errors.New("its settings are behind a link")
+	errSettingsBusy = errors.New("rule not saved: another relay held the settings lock")
+)
+
+// settingsLockWait bounds how long saveProjectRules waits for another relay's
+// settings lock (JEANSH_AGENT_SETTINGS_LOCK_WAIT overrides).
+func settingsLockWait() time.Duration {
+	if d, err := time.ParseDuration(os.Getenv("JEANSH_AGENT_SETTINGS_LOCK_WAIT")); err == nil && d > 0 {
+		return d
+	}
+	return 5 * time.Second
+}
+
+// lockFileWithin takes an exclusive flock on path, retrying non-blocking tries
+// until limit has passed.
+func lockFileWithin(path string, limit time.Duration) (*os.File, error) {
+	deadline := time.Now().Add(limit)
+	for {
+		f, ok, err := lockFile(path, true)
+		if err != nil {
+			return nil, fmt.Errorf("rule not saved: %w", err)
+		}
+		if ok {
+			return f, nil
+		}
+		left := time.Until(deadline)
+		if left <= 0 {
+			return nil, errSettingsBusy
+		}
+		time.Sleep(min(20*time.Millisecond, left))
+	}
+}
 
 // saveProjectRules adds rules to root's local settings, one relay at a time:
 // two agents of a project are two processes. A file it creates is kept out of
@@ -287,7 +340,7 @@ func saveProjectRules(root string, rules []keptRule) error {
 		return err
 	}
 	sum := sha256.Sum256([]byte(root))
-	lock, _, err := lockFile(filepath.Join(locks, fmt.Sprintf("settings-%x", sum[:16])), false)
+	lock, err := lockFileWithin(filepath.Join(locks, fmt.Sprintf("settings-%x", sum[:16])), settingsLockWait())
 	if err != nil {
 		return err
 	}
@@ -445,19 +498,25 @@ func keepOutOfGit(root string) {
 	}
 	out, _ := timedGit(root, "config", "--path", "--get", "core.excludesfile")
 	file := filepath.FromSlash(strings.TrimRight(string(out), "\r\n"))
-	switch {
-	case file == "":
-		if file = defaultIgnore(root); file == "" {
-			return
-		}
-	case !filepath.IsAbs(file):
-		file = filepath.Join(root, file)
+	if file == "" {
+		file = defaultIgnore(root)
+	}
+	// Never join a relative excludesfile to root: that would create an ignore
+	// file inside the project.
+	if file == "" || !filepath.IsAbs(file) {
+		return
 	}
 	had, err := os.ReadFile(file)
 	if err != nil && !os.IsNotExist(err) {
 		return
 	}
-	line := "**/" + localSettings + "\n"
+	want := "**/" + localSettings
+	for existing := range strings.SplitSeq(string(had), "\n") {
+		if strings.TrimSuffix(existing, "\r") == want {
+			return
+		}
+	}
+	line := want + "\n"
 	if len(had) > 0 && had[len(had)-1] != '\n' {
 		line = "\n" + line
 	}

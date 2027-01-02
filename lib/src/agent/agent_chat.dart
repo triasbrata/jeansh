@@ -621,6 +621,7 @@ class AgentChat extends ChangeNotifier {
   /// Whether a queued message can be taken back: jeansh-agent passes it on
   /// (`attached`) and Claude says what becomes of a message (`init`).
   bool _relayTakeBack = false, _claudeTakeBack = false;
+  bool _relayRetryOf = false;
 
   /// The take-back that waits for Claude's answer: a second one waits for it.
   _TakeBackAsk? _asked;
@@ -1063,6 +1064,12 @@ class AgentChat extends ChangeNotifier {
   /// as Chat mode finds them. What only the live events have stays
   /// ([mergeSubHistory]). True when the transcript was taken.
   Future<bool> loadSubAgentHistory(String toolUseId) async {
+    // Antigravity (`agy`) sub-agents have no Claude internal `.jsonl`
+    // transcript; their state comes from official ACP tool payloads and events.
+    if (_backendInfo.backend == AgentBackend.agy ||
+        _subRuns[toolUseId]?.call?.name == 'invoke_subagent') {
+      return false;
+    }
     final session = sessionId;
     final list = subAgents;
     final lines = subAgentLines;
@@ -1966,6 +1973,10 @@ class AgentChat extends ChangeNotifier {
   /// The refused calls a retry was asked for, by the call's id.
   final _retried = <String, Retried>{};
 
+  /// The refused call each retry message in the conversation names, when the
+  /// sending device tagged it with `jeansh_retry_of`.
+  final Map<ChatEntry, String> _retryCalls = {};
+
   /// The rules asked to be saved, the call by the request's id.
   final _ruleAsks = <String, ChatToolRun>{};
 
@@ -2022,8 +2033,11 @@ class AgentChat extends ChangeNotifier {
     for (final e in _entries.skip(at + 1).followedBy(queued)) {
       if (e is! ChatSaid || !e.mine) continue;
       if (e.delivery == Delivery.failed || _lost.contains(_uuids[e])) continue;
+      final target = _retryCalls[e];
+      if (target != null && target != run.id) continue;
       for (final scope in AllowScope.values) {
         if (e.text != retryMessage(what, scope)) continue;
+        if (target == null && _ambiguousRetryBefore(e, run, what)) continue;
         return Retried(
           scope,
           rule: scope == AllowScope.once ? RuleSave.none : RuleSave.kept,
@@ -2031,6 +2045,23 @@ class AgentChat extends ChangeNotifier {
       }
     }
     return null;
+  }
+
+  /// Whether another refused call before [said] shares the same short text
+  /// [what], making an untagged retry message ambiguous.
+  bool _ambiguousRetryBefore(ChatSaid said, ChatToolRun run, String what) {
+    final stop = _entries.indexOf(said);
+    final limit = stop < 0 ? _entries.length : stop;
+    for (var i = 0; i < limit; i++) {
+      final e = _entries[i];
+      if (e is ChatToolRun &&
+          e.denied &&
+          !identical(e, run) &&
+          _shown(e) == what) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /// The same call, the same tool and input in the same folder, went through
@@ -2112,6 +2143,7 @@ class AgentChat extends ChangeNotifier {
     if (!_write({
       'type': 'user',
       'uuid': uuid,
+      if (_relayRetryOf && run.id.isNotEmpty) 'jeansh_retry_of': run.id,
       'message': {'role': 'user', 'content': retryMessage(_shown(run), said)},
     })) {
       if (before == null) {
@@ -2141,6 +2173,7 @@ class AgentChat extends ChangeNotifier {
     )..ask = ask as String;
     if (r.ask != ask) return;
     r.rule = ev['live'] == false ? RuleSave.notLive : RuleSave.kept;
+    r.why = ev['reason'] is String ? ev['reason'] as String : '';
     if (!_replaying) _tell(run, r);
   }
 
@@ -2494,8 +2527,10 @@ class AgentChat extends ChangeNotifier {
             : 'Always allowed in ${BackgroundTask.text(ev['project'], 60)}';
         final what = [for (final r in rules) visibleLine('$r')].join(', ');
         final later = ev['live'] == false
-            ? '. The running Claude did not take it; it holds from its next '
-                  'start.'
+            ? ('${ev['reason'] ?? ''}'.contains('did not confirm')
+                  ? '. The running Claude did not confirm it.'
+                  : '. The running Claude did not take it; it holds from its '
+                        'next start.')
             : '';
         return ChatNotice('$where: $what$later');
       case 'auto_allowed':
@@ -2600,6 +2635,7 @@ class AgentChat extends ChangeNotifier {
         _supportsSwitchBackend = ev['switch_backend'] == true;
         _relaySendNow = ev['send_now'] == true;
         _relayTakeBack = ev['take_back'] == true;
+        _relayRetryOf = ev['retry_of'] == true;
         _tail = ev['tail'] == true;
         if (_tail) {
           // The log's end alone follows: the rest is read beside it.
@@ -3585,6 +3621,7 @@ class AgentChat extends ChangeNotifier {
     _asks.clear();
     _askHints.clear();
     _uuids.clear();
+    _retryCalls.clear();
     _ids.clear();
     _blocks.clear();
     _queued.clear();
@@ -3950,6 +3987,13 @@ class AgentChat extends ChangeNotifier {
         _uuids[e] = uuid;
         if (n > 0) _blocks[e] = n;
         n++;
+      }
+    }
+    final retryOf = ev['jeansh_retry_of'];
+    if (retryOf is String && retryOf.isNotEmpty) {
+      for (var i = before; i < _entries.length; i++) {
+        final e = _entries[i];
+        if (e is ChatSaid && e.mine) _retryCalls[e] = retryOf;
       }
     }
   }
@@ -4579,9 +4623,10 @@ class AgentChat extends ChangeNotifier {
   /// was passed on; its transcript says later where it was read. A page of the
   /// transcript is out of that order.
   void _toldSubAgent(ChatToolRun run) {
-    final message = run.input['message'];
-    final to = run.input['to'];
-    if (run.name != 'SendMessage' ||
+    final isAgy = run.name == 'send_message';
+    final to = isAgy ? run.input['Recipient'] : run.input['to'];
+    final message = isAgy ? run.input['Message'] : run.input['message'];
+    if ((!isAgy && run.name != 'SendMessage') ||
         to is! String ||
         message is! String ||
         run.failed ||

@@ -44,6 +44,9 @@ type client struct {
 	once    sync.Once
 	leave   chan struct{} // closed when the relay closes its devices
 	left    sync.Once
+	inMu    sync.Mutex
+	inQueue [][]byte
+	inRun   bool
 }
 
 func (c *client) finish() { c.once.Do(func() { close(c.done) }) }
@@ -1493,9 +1496,71 @@ func (s *server) handleConn(conn net.Conn) {
 		if err != nil {
 			break
 		}
-		s.handleInput(c, line)
+		switch inputSubtype(line) {
+		case "interrupt":
+			// Never held up behind a slow allowRules lock or git call.
+			s.handleInput(c, line)
+		case allowRulesSubtype:
+			s.enqueueClientInput(c, line, true)
+		default:
+			s.enqueueClientInput(c, line, false)
+		}
 	}
 	s.removeClient(c)
+}
+
+func inputSubtype(line []byte) string {
+	line = bytes.TrimSpace(line)
+	if len(line) == 0 || line[0] != '{' {
+		return ""
+	}
+	var p struct {
+		Type    string `json:"type"`
+		Request struct {
+			Subtype string `json:"subtype"`
+		} `json:"request"`
+	}
+	if json.Unmarshal(line, &p) != nil || p.Type != "control_request" {
+		return ""
+	}
+	return p.Request.Subtype
+}
+
+// enqueueClientInput keeps lines in FIFO order while an allowRules call is in
+// flight, and runs them directly on the reader goroutine otherwise.
+func (s *server) enqueueClientInput(c *client, line []byte, start bool) {
+	c.inMu.Lock()
+	if c.inRun {
+		c.inQueue = append(c.inQueue, append([]byte(nil), line...))
+		c.inMu.Unlock()
+		return
+	}
+	if !start {
+		c.inMu.Unlock()
+		s.handleInput(c, line)
+		return
+	}
+	c.inRun = true
+	c.inMu.Unlock()
+	go s.drainClientInput(c, append([]byte(nil), line...))
+}
+
+func (s *server) drainClientInput(c *client, first []byte) {
+	line := first
+	for {
+		s.handleInput(c, line)
+		c.inMu.Lock()
+		if c.dropped.Load() || len(c.inQueue) == 0 {
+			c.inQueue = nil
+			c.inRun = false
+			c.inMu.Unlock()
+			return
+		}
+		line = c.inQueue[0]
+		c.inQueue[0] = nil
+		c.inQueue = c.inQueue[1:]
+		c.inMu.Unlock()
+	}
 }
 
 // writer sends the attach banner, the replay and then the live queue.
@@ -1545,7 +1610,10 @@ func (s *server) writer(c *client, files []*os.File, from uint64, tail int64, sn
 		// It supports live atomic backend switching (jeansh_switch_backend).
 		"switch_backend": !s.asOld,
 		// It supports on-demand wake (jeansh_wake).
-		"wake": !s.asOld}
+		"wake": !s.asOld,
+		// It preserves jeansh_retry_of for other devices and strips it before
+		// forwarding user messages to backends.
+		"retry_of": !s.asOld}
 	if cut > 0 {
 		attached["tail"] = true
 	}
@@ -2657,6 +2725,27 @@ func (s *server) handOver() {
 	}
 }
 
+// withoutRetryTag removes the relay-only jeansh_retry_of marker before a user
+// message is sent to a backend.
+func withoutRetryTag(line []byte) []byte {
+	if !bytes.Contains(line, []byte(`"jeansh_retry_of"`)) {
+		return line
+	}
+	var m map[string]json.RawMessage
+	if json.Unmarshal(line, &m) != nil {
+		return line
+	}
+	if _, ok := m["jeansh_retry_of"]; !ok {
+		return line
+	}
+	delete(m, "jeansh_retry_of")
+	out, err := json.Marshal(m)
+	if err != nil {
+		return line
+	}
+	return out
+}
+
 // prepareWireUserLineLocked builds the wire-only handover delta for rawLine
 // (leaving rawLine and ledger.jsonl untouched) and arms dual-watermark
 // tracking for the in-flight turn (#1419).
@@ -2664,28 +2753,29 @@ func (s *server) prepareWireUserLineLocked(rawLine []byte, userSeq int64) ([]byt
 	s.inFlightUserSeq = userSeq
 	s.inFlightUser = &inFlightUserState{rawLine: append([]byte(nil), rawLine...), seq: userSeq}
 	s.turnDelivered = false
+	wire := withoutRetryTag(rawLine)
 	if s.dir == "" || s.meta == nil {
-		return rawLine, HandoverResult{}
+		return wire, HandoverResult{}
 	}
 	active := s.backendIDLocked()
 	if isOpenAIHTTPBackend(active) {
 		// HTTPBackend reconstructs full OpenAI messages directly from
 		// ledger.jsonl, so do not wrap rawLine with a handover delta block.
-		return rawLine, HandoverResult{}
+		return wire, HandoverResult{}
 	}
 	st := s.meta.backendState(active)
 	var maxSeq int64
 	if userSeq > 0 {
 		maxSeq = userSeq - 1
 	}
-	res, err := buildHandoverDelta(s.dir, active, st, len(rawLine), HandoverOptions{MaxSeq: maxSeq})
+	res, err := buildHandoverDelta(s.dir, active, st, len(wire), HandoverOptions{MaxSeq: maxSeq})
 	if err != nil || res.Delta == "" {
-		return rawLine, res
+		return wire, res
 	}
 	if res.LastCoveredSeq > s.pendingDeltaSeq {
 		s.pendingDeltaSeq = res.LastCoveredSeq
 	}
-	return wrapUserLineWithDelta(rawLine, res.Delta), res
+	return wrapUserLineWithDelta(wire, res.Delta), res
 }
 
 // rotateFreshSessionLocked rotates a warm backend session whose context window

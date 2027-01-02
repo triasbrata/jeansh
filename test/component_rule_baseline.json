@@ -1,5 +1,4 @@
 {
-  "lib/src/ui/agent/ade_db_access.dart": 1,
   "lib/src/ui/agent/ade_db_card.dart": 1,
   "lib/src/ui/agent/agent_composer.dart": 2,
   "lib/src/ui/agent/agent_shell.dart": 5,
@@ -7,7 +6,6 @@
   "lib/src/ui/agent/agent_terminal.dart": 1,
   "lib/src/ui/agent/agent_working_line.dart": 1,
   "lib/src/ui/agent/attachment_preview.dart": 2,
-  "lib/src/ui/agent/db_add_connection.dart": 4,
   "lib/src/ui/agent/quote_reply.dart": 4,
   "lib/src/ui/agent/restore_card.dart": 6,
   "lib/src/ui/agent/schedules_view.dart": 1,
