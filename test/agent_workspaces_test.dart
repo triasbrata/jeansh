@@ -155,6 +155,38 @@ void main() {
     },
   );
 
+  test('deleting a workspace keeps it when an agent will not stop', () async {
+    await ws.create(name: 'w', path: '/a/svc');
+    await ws.ensureStarted('w', 'svc-main');
+    host.unstoppable.add('w/svc-main');
+    var notified = 0;
+    ws.addListener(() => notified++);
+
+    expect(await ws.delete('w'), isFalse);
+    expect(host.files.containsKey('w'), isTrue);
+    expect(ws.workspaces.map((w) => w.id), ['w']);
+    expect(host.states.containsKey('w/svc-main'), isTrue);
+    expect(ws.notice, contains('could not be stopped'));
+    expect(ws.notice, contains('w'));
+    expect(notified, greaterThan(0));
+  });
+
+  test('removing a project keeps it when an agent will not stop', () async {
+    await ws.create(name: 'w', path: '/a/svc');
+    await ws.addProject('w', name: 'media', path: '/b/media');
+    await ws.addTab('w', 'media', name: 'ui');
+    host.unstoppable.add('w/media-ui');
+    var notified = 0;
+    ws.addListener(() => notified++);
+
+    expect(await ws.removeProject('w', 'media'), isFalse);
+    expect(ws.selected!.projects.map((p) => p.id), ['svc', 'media']);
+    expect(host.states.containsKey('w/media-ui'), isTrue);
+    expect(ws.notice, contains('could not be stopped'));
+    expect(ws.notice, contains('media'));
+    expect(notified, greaterThan(0));
+  });
+
   test('load keeps the selection and reads states', () async {
     await ws.create(name: 'w', path: '/a/svc');
     await ws.ensureStarted('w', 'svc-main');
@@ -528,6 +560,13 @@ void main() {
       final added = await other.addTab('w', 'svc', name: 'late');
       expect(await ws.removeProject('w', 'svc'), isTrue);
       expect(host.states.keys, isNot(contains('w/${added!.id}')));
+    });
+
+    test('deleting a workspace stops an agent the other added to it', () async {
+      final added = await other.addTab('w', 'svc', name: 'late');
+      expect(await ws.delete('w'), isTrue);
+      expect(host.states.keys, isNot(contains('w/${added!.id}')));
+      expect(host.files, isEmpty);
     });
 
     test('an import is kept beside a change of the other\'s', () async {

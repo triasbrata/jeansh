@@ -644,6 +644,179 @@ class LiveSession extends ChangeNotifier {
   bool _wired = false;
   bool _disposed = false;
 
+  /// Latency in milliseconds from the last [PingCapable.ping] round-trip.
+  int? _latencyMs;
+  int? get latencyMs => _latencyMs;
+
+  /// Whether the current connection can measure round-trip latency.
+  bool get canPing => _session is PingCapable;
+
+  /// Measures round-trip latency over the live connection, updating
+  /// [latencyMs] when it changes. Returns null when disconnected, unsupported,
+  /// or when the ping times out or fails.
+  Future<int?> measureLatency() async {
+    final session = _session;
+    if (session is! PingCapable || !isConnected || _disposed) return null;
+    try {
+      final elapsed = await (session as PingCapable).ping().timeout(
+        const Duration(seconds: 5),
+      );
+      if (_disposed || !identical(_session, session) || !isConnected) {
+        return null;
+      }
+      final ms = elapsed.inMilliseconds;
+      if (ms != _latencyMs) {
+        _latencyMs = ms;
+        _notify();
+      }
+      return ms;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Maximum number of automatic reconnect tries after an unexpected drop.
+  static const reconnectMaxAttempts = 5;
+
+  /// Delay before each automatic reconnect try (indexed by attempt - 1).
+  @visibleForTesting
+  static List<Duration> reconnectDelays = const [
+    Duration(seconds: 1),
+    Duration(seconds: 2),
+    Duration(seconds: 4),
+    Duration(seconds: 8),
+    Duration(seconds: 15),
+  ];
+
+  bool _wasConnected = false;
+  bool _reconnecting = false;
+  bool _reconnectFailed = false;
+  bool _reconnected = false;
+  bool _tryingReconnect = false;
+  int _reconnectAttempt = 0;
+  int _reconnectRun = 0;
+  Timer? _reconnectTimer;
+  Completer<void>? _reconnectWait;
+  Future<void> Function()? _reconnectHandler;
+
+  bool get reconnecting => _reconnecting;
+  int get reconnectAttempt => _reconnectAttempt;
+  bool get reconnectFailed => _reconnectFailed;
+
+  /// True once after an automatic reconnect succeeds.
+  bool takeReconnected() {
+    final did = _reconnected;
+    _reconnected = false;
+    return did;
+  }
+
+  /// Registers the action that reconnects this session when an already-up
+  /// connection drops unexpectedly.
+  void setReconnectHandler(Future<void> Function() run) {
+    _reconnectHandler = run;
+  }
+
+  void clearReconnectHandler(Future<void> Function() run) {
+    if (identical(_reconnectHandler, run)) _reconnectHandler = null;
+  }
+
+  void _stopReconnectTimer() {
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    final wait = _reconnectWait;
+    _reconnectWait = null;
+    if (wait != null && !wait.isCompleted) wait.complete();
+  }
+
+  /// Cancels any active automatic reconnect loop and leaves the tab offline.
+  void cancelReconnect() {
+    _reconnectRun++;
+    _stopReconnectTimer();
+    if (_reconnecting) {
+      _reconnecting = false;
+      _reconnectAttempt = 0;
+      _notify();
+    }
+  }
+
+  /// Starts the automatic reconnect loop from attempt 1 if a handler is set
+  /// and this session has not been detached, disposed, or blocked on a secret.
+  void startAutoReconnect() {
+    final handler = _reconnectHandler;
+    if (handler == null ||
+        _disposed ||
+        _detached ||
+        _tmuxGone ||
+        _needsSecret != null ||
+        isConnected ||
+        _reconnecting) {
+      return;
+    }
+    final run = ++_reconnectRun;
+    _reconnecting = true;
+    _reconnectFailed = false;
+    _reconnectAttempt = 1;
+    _notify();
+    unawaited(_runAutoReconnect(run, handler));
+  }
+
+  /// Retries automatic reconnect from attempt 1 after failure or cancel.
+  void retryReconnect() {
+    if (_disposed || isConnected) return;
+    _reconnectRun++;
+    _stopReconnectTimer();
+    _reconnecting = false;
+    _reconnectFailed = false;
+    _reconnectAttempt = 0;
+    startAutoReconnect();
+  }
+
+  Future<void> _runAutoReconnect(
+    int run,
+    Future<void> Function() handler,
+  ) async {
+    for (var attempt = 1; attempt <= reconnectMaxAttempts; attempt++) {
+      if (_disposed || run != _reconnectRun || isConnected) return;
+      _reconnectAttempt = attempt;
+      _notify();
+      final idx = (attempt - 1).clamp(0, reconnectDelays.length - 1);
+      final wait = Completer<void>();
+      _reconnectWait = wait;
+      _reconnectTimer = Timer(reconnectDelays[idx], () {
+        if (!wait.isCompleted) wait.complete();
+      });
+      await wait.future;
+      if (_disposed || run != _reconnectRun || _detached || isConnected) return;
+      _tryingReconnect = true;
+      try {
+        await handler();
+      } catch (_) {
+        // Error is recorded on _error by connect(); continue trying.
+      } finally {
+        _tryingReconnect = false;
+      }
+      if (_disposed || run != _reconnectRun) return;
+      if (isConnected) {
+        _reconnecting = false;
+        _reconnectFailed = false;
+        _reconnectAttempt = 0;
+        _reconnected = true;
+        _notify();
+        return;
+      }
+      if (_tmuxGone || _needsSecret != null || _detached) {
+        _reconnecting = false;
+        _reconnectAttempt = 0;
+        _notify();
+        return;
+      }
+    }
+    if (_disposed || run != _reconnectRun) return;
+    _reconnecting = false;
+    _reconnectFailed = true;
+    _notify();
+  }
+
   /// Whether [dispose] has run: a listener must not be added to, or removed
   /// from, a session that has.
   bool get isDisposed => _disposed;
@@ -1247,9 +1420,30 @@ class LiveSession extends ChangeNotifier {
               appLog.add('connect: session $id host key prompt shown');
               return confirmHostKey(check);
             };
+      // What is typed for this connect, kept for a second shell of it, and
+      // saved only once the connect has worked.
+      final entered = typed ?? TypedSecrets(secrets);
+      Future<String> placeNow(String hostId) async => placeOfChain(hostId, [
+        for (final saved in await HostRepository(secrets).load())
+          if (saved.id != host.id) saved,
+        host,
+      ]);
+      // A question left unanswered keeps the tab saying what it needs.
+      final AskSecret? ask = askSecret == null
+          ? null
+          : (question) async {
+              _needsSecret = question.kind;
+              final answer = await askSecret(question);
+              if (answer != null) _needsSecret = null;
+              return answer;
+            };
       final transport =
           _transport?.call(askedKey, banner) ??
-          IsolateTransport(confirmHostKey: askedKey, onAuthBanner: banner);
+          IsolateTransport(
+            confirmHostKey: askedKey,
+            onAuthBanner: banner,
+            onSecret: secretHandler(entered, ask, placeNow: placeNow),
+          );
       // The key this host's servers sign a push to the relay with, and the
       // host a tap opens, for a script on the host to read rather than anyone
       // copying them over by hand; never the FCM token. A host's first
@@ -1323,23 +1517,6 @@ class LiveSession extends ChangeNotifier {
 
       // What the shell is opened at, to be put right once it is up.
       var opened = _size;
-      // What is typed for this connect, kept for a second shell of it, and
-      // saved only once the connect has worked.
-      final entered = typed ?? TypedSecrets(secrets);
-      Future<String> placeNow(String hostId) async => placeOfChain(hostId, [
-        for (final saved in await HostRepository(secrets).load())
-          if (saved.id != host.id) saved,
-        host,
-      ]);
-      // A question left unanswered keeps the tab saying what it needs.
-      final AskSecret? ask = askSecret == null
-          ? null
-          : (question) async {
-              _needsSecret = question.kind;
-              final answer = await askSecret(question);
-              if (answer != null) _needsSecret = null;
-              return answer;
-            };
       Future<TerminalSession> open({required bool shell}) =>
           connectAsking(entered, ask, placeNow: placeNow, () {
             opened = _size;
@@ -1431,6 +1608,15 @@ class LiveSession extends ChangeNotifier {
       _outputSubscription = session.output.listen(_terminal.write);
       session.status.addListener(_onStatusChanged);
       _session = session;
+      _wasConnected = true;
+      _latencyMs = null;
+      _reconnectFailed = false;
+      if (!_tryingReconnect) {
+        _reconnectRun++;
+        _stopReconnectTimer();
+        _reconnecting = false;
+        _reconnectAttempt = 0;
+      }
       _releaseInput();
       _watchFolder();
       // A page laid out while this waited — at a sign-in, beside its web
@@ -1698,10 +1884,15 @@ class LiveSession extends ChangeNotifier {
     final status = _session?.status.value;
     if (status == SessionStatus.closed) {
       appLog.add('connect: session $id closed');
+      _latencyMs = null;
       _terminal.write('\r\n\x1b[2m[session closed]\x1b[0m\r\n');
     } else if (status == SessionStatus.failed) {
       appLog.warn('connect: session $id dropped');
+      _latencyMs = null;
       _error = _session?.failure;
+      if (_wasConnected && !_tryingReconnect) {
+        startAutoReconnect();
+      }
     }
     _notify();
   }
@@ -2312,6 +2503,13 @@ printf "sshbox\t%s\t%s\t%s\t%s\t%s\t1\n" "${p#/proc/}" "$t" "$(cat "$f/comm" 2>/
     _session = null;
     _shellPid = null;
     _hostname = null;
+    _latencyMs = null;
+    if (!_tryingReconnect) {
+      _reconnectRun++;
+      _stopReconnectTimer();
+      _reconnecting = false;
+      _reconnectAttempt = 0;
+    }
     final browser = _fileBrowser;
     _fileBrowser = null;
     await browser?.close();
@@ -2364,6 +2562,9 @@ printf "sshbox\t%s\t%s\t%s\t%s\t%s\t1\n" "${p#/proc/}" "$t" "$(cat "$f/comm" 2>/
     // Flag first: teardown continues after this method returns, and anything
     // it triggers must not touch a disposed notifier.
     _disposed = true;
+    _reconnectRun++;
+    _stopReconnectTimer();
+    _reconnectHandler = null;
     _names.removeListener(_renamed);
     _typeGuard = null;
     if (!_gone.isCompleted) _gone.complete();

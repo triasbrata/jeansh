@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../app_name.dart';
 import '../files/file_browser.dart' show formatBytes;
 import '../update/updater.dart';
+import 'settings_rows.dart';
 import 'toast.dart';
 import 'tui.dart';
 
@@ -44,15 +45,14 @@ class _UpdateTileState extends State<UpdateTile> {
   @override
   Widget build(BuildContext context) {
     final enabled = _updater.enabled;
-    // termul's action rows, as Settings' others: a button, its small print
-    // under it.
-    Widget note(String text) => Padding(
-      padding: const EdgeInsets.only(top: 12, bottom: 16),
-      child: TuiText(text, tone: TuiTextTone.muted, size: 10),
-    );
+    final versionLine = [
+      // A release candidate takes no updates and still says which it is.
+      if (_updater.version.isNotEmpty) 'This is $appName ${_updater.version}.',
+      enabled ? '$appName also looks once a day while it runs.' : _noUpdates,
+    ].join(' ');
     return Column(
       mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         ListenableBuilder(
           listenable: Listenable.merge([updateAvailable, updateDownload]),
@@ -61,44 +61,47 @@ class _UpdateTileState extends State<UpdateTile> {
             final update = updateAvailable.value;
             final shown = download != null && !download.gone ? download : null;
             return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (shown != null) _DownloadRow(shown),
                 // Its download, once there is one, says all the offer would.
-                if (update != null && update.label != shown?.update.label) ...[
-                  TuiButton(
-                    label: '$appName ${update.version} is available',
-                    prefix: '↑',
-                    onPressed: () =>
-                        showUpdate(context, update, using: _updater),
+                if (update != null && update.label != shown?.update.label)
+                  SettingRow(
+                    title: '$appName ${update.version} is available',
+                    subtitle: 'Tap to see it and update.',
+                    control: TuiButton(
+                      label: 'See update',
+                      spoken: '$appName ${update.version} is available',
+                      prefix: '↑',
+                      onPressed: () =>
+                          showUpdate(context, update, using: _updater),
+                    ),
                   ),
-                  note('Tap to see it and update.'),
-                ],
               ],
             );
           },
         ),
-        Row(
-          children: [
-            TuiButton(
-              label: 'Check for updates', logName: 'Check for updates',
-              prefix: '↻',
-              variant: TuiButtonVariant.secondary,
-              onPressed: enabled && !_checking ? _check : null,
-            ),
-            if (_checking) ...[
-              const SizedBox(width: 12),
-              const SizedBox(width: 16, height: 16, child: TuiSpinner()),
+        SettingRow(
+          title: 'Current version',
+          subtitle: versionLine,
+          control: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (_checking) ...[
+                const SizedBox(width: 16, height: 16, child: TuiSpinner()),
+                const SizedBox(width: 12),
+              ],
+              Flexible(
+                child: TuiButton(
+                  label: 'Check for updates',
+                  logName: 'Check for updates',
+                  prefix: '↻',
+                  variant: TuiButtonVariant.secondary,
+                  onPressed: enabled && !_checking ? _check : null,
+                ),
+              ),
             ],
-          ],
-        ),
-        note(
-          [
-            // A release candidate takes no updates and still says which it is.
-            if (_updater.version.isNotEmpty)
-              'This is $appName ${_updater.version}.',
-            enabled ? '$appName also looks once a day while it runs.' : _noUpdates,
-          ].join(' '),
+          ),
         ),
       ],
     );
@@ -455,67 +458,48 @@ class _DownloadRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final d = download;
     final version = d.update.version;
-    Widget row(String text, List<Widget> actions) => Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        TuiText(text),
-        const SizedBox(height: 8),
-        Wrap(spacing: 8, runSpacing: 8, children: actions),
-      ],
-    );
-    final Widget body = switch (d.phase) {
-      DownloadPhase.downloading => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          TuiText('$appName $version is downloading'),
-          const SizedBox(height: 8),
-          DownloadProgress(d),
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TuiButton(
-              label: 'Cancel', logName: 'Cancel',
-              variant: TuiButtonVariant.secondary,
-              onPressed: cancelDownload,
-            ),
-          ),
-        ],
+    return switch (d.phase) {
+      DownloadPhase.downloading => SettingRow(
+        title: '$appName $version is downloading',
+        control: TuiButton(
+          label: 'Cancel',
+          logName: 'Cancel',
+          variant: TuiButtonVariant.secondary,
+          onPressed: cancelDownload,
+        ),
+        below: DownloadProgress(d),
       ),
-      DownloadPhase.installing => const Row(
-        children: [
-          SizedBox(width: 16, height: 16, child: TuiSpinner()),
-          SizedBox(width: 12),
-          Expanded(
-            child: TuiText('Installing — $appName restarts when it is in place.'),
-          ),
-        ],
+      DownloadPhase.installing => const SettingRow(
+        title: 'Installing — $appName restarts when it is in place.',
+        control: SizedBox(width: 16, height: 16, child: TuiSpinner()),
       ),
-      DownloadPhase.ready when d.handOver == null => row(
-        '$appName $version is downloaded and checked.',
-        [
-          TuiButton(
-            label: 'Restart to update', logName: 'Restart to update',
-            prefix: '↻',
-            onPressed: () => unawaited(_restart(context)),
-          ),
-        ],
+      DownloadPhase.ready when d.handOver == null => SettingRow(
+        title: '$appName $version is downloaded and checked.',
+        control: TuiButton(
+          label: 'Restart to update',
+          logName: 'Restart to update',
+          prefix: '↻',
+          onPressed: () => unawaited(_restart(context)),
+        ),
       ),
-      DownloadPhase.ready => row(
-        '$appName $version was downloaded to ${d.file!.path}',
-        [
-          TuiButton(
-            label: 'Open folder', logName: 'Open folder',
-            variant: TuiButtonVariant.secondary,
-            onPressed: () =>
-                unawaited(launchUrl(Uri.file(d.file!.parent.path))),
-          ),
-        ],
+      DownloadPhase.ready => SettingRow(
+        title: '$appName $version was downloaded to ${d.file!.path}',
+        control: TuiButton(
+          label: 'Open folder',
+          logName: 'Open folder',
+          variant: TuiButtonVariant.secondary,
+          onPressed: () => unawaited(launchUrl(Uri.file(d.file!.parent.path))),
+        ),
       ),
-      DownloadPhase.failed => row(
-        '$appName $version did not download: ${d.error}',
-        [TuiButton(label: 'Try again', logName: 'Try again', prefix: '↻', onPressed: retryDownload)],
+      DownloadPhase.failed => SettingRow(
+        title: '$appName $version did not download: ${d.error}',
+        control: TuiButton(
+          label: 'Try again',
+          logName: 'Try again',
+          prefix: '↻',
+          onPressed: retryDownload,
+        ),
       ),
     };
-    return Padding(padding: const EdgeInsets.only(bottom: 16), child: body);
   }
 }

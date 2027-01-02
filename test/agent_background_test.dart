@@ -981,6 +981,147 @@ void main() {
       expect((merged.last as ChatSaid).unread, isFalse);
     });
 
+    test('mergeSubHistory handles 2,000 vs 2,000 entries cleanly and fast', () {
+      ChatSaid own(int i) => ChatSaid('entry $i', mine: false);
+      ChatSaid told(int i) => ChatSaid('told $i', mine: true);
+      final base = [for (var i = 0; i < 2000; i++) own(i)];
+      final withTold = [
+        for (var i = 0; i < 2000; i++) ...[if (i == 500) told(1), own(i)],
+      ];
+
+      final sw = Stopwatch()..start();
+      // Identical with interspersed told message.
+      final same = mergeSubHistory(withTold, withTold);
+      expect(same.length, 2001);
+      // Append 5 entries on live side.
+      final appended = mergeSubHistory(base, [
+        ...base,
+        for (var i = 2000; i < 2005; i++) own(i),
+      ]);
+      expect(appended.length, 2005);
+      expect((appended.last as ChatSaid).text, 'entry 2004');
+      // Read trimmed at the front (as `subagent` caps to 2 MiB).
+      final trimmed = mergeSubHistory(base.sublist(10), base);
+      expect(trimmed.length, 2000);
+      expect((trimmed.first as ChatSaid).text, 'entry 0');
+      expect((trimmed.last as ChatSaid).text, 'entry 1999');
+      // Small change in the middle.
+      final readMid = [...base]..[1000] = ChatSaid('changed 1000', mine: false);
+      final mergedMid = mergeSubHistory(readMid, base);
+      expect(mergedMid.length, 2001);
+      expect(
+        mergedMid.whereType<ChatSaid>().any((e) => e.text == 'changed 1000'),
+        isTrue,
+      );
+      expect(
+        mergedMid.whereType<ChatSaid>().any((e) => e.text == 'entry 1000'),
+        isTrue,
+      );
+      sw.stop();
+      expect(sw.elapsedMilliseconds, lessThan(2000));
+    });
+
+    test('loadSubAgentHistory skips re-reading lines when listing line is '
+        'unchanged', () async {
+      final meta = '{"agentType":"general-purpose","toolUseId":"toolu_A"}';
+      var size = 100;
+      var lineReads = 0;
+      final (chat, a, _) = await openWith(
+        subs: (_) async => ['agent-a1\t$meta\t1\t$size\t2026-12-21T08:42:19Z'],
+        lines: (_, _) async {
+          lineReads++;
+          return [jsonEncode(_says('step $size'))];
+        },
+      );
+      a.ev(_started('ag1', 'toolu_A', 'outer', agent: true));
+      await a.flush();
+      expect(await chat.loadSubAgentHistory('toolu_A'), isTrue);
+      expect(lineReads, 1);
+      // Same listing line: skips reading lines.
+      expect(await chat.loadSubAgentHistory('toolu_A'), isTrue);
+      expect(lineReads, 1);
+      // File grew: reads lines again.
+      size = 200;
+      expect(await chat.loadSubAgentHistory('toolu_A'), isTrue);
+      expect(lineReads, 2);
+      chat.dispose();
+    });
+
+    test('transcript read before SendMessage replay does not duplicate words, '
+        'while a second identical SendMessage is kept', () async {
+      final meta = '{"agentType":"general-purpose","toolUseId":"toolu_A"}';
+      final (chat, a, _) = await openWith(
+        subs: (_) async => ['agent-a1\t$meta\t0\t50\t2026-12-21T08:42:19Z'],
+        lines: (_, _) async => [
+          jsonEncode({
+            'type': 'user',
+            'message': {'content': 'the prompt'},
+          }),
+          jsonEncode({
+            'type': 'user',
+            'message': {'content': 'do the thing'},
+          }),
+          jsonEncode(_says('done')),
+        ],
+      );
+      a.ev(_started('ag1', 'toolu_A', 'outer', agent: true));
+      await a.flush();
+      // Transcript read first: already contains the read message.
+      expect(await chat.loadSubAgentHistory('toolu_A'), isTrue);
+      final run = chat.subAgentRun('toolu_A')!;
+      expect(
+        run.entries.whereType<ChatSaid>().where((e) => e.mine),
+        hasLength(1),
+      );
+      // Relay now delivers the SendMessage tool_use + tool_result for the same
+      // message.
+      a.ev(_call('sm1', 'SendMessage', {'to': 'ag1', 'message': 'do the thing'}));
+      a.ev(_result('sm1', '{"success":true}'));
+      await a.flush();
+      final afterFirst = run.entries.whereType<ChatSaid>().where((e) => e.mine);
+      expect(afterFirst, hasLength(1));
+      expect(afterFirst.single.unread, isFalse);
+      // A legitimate second SendMessage with the exact same words is kept.
+      a.ev(_call('sm2', 'SendMessage', {'to': 'ag1', 'message': 'do the thing'}));
+      a.ev(_result('sm2', '{"success":true}'));
+      await a.flush();
+      final afterSecond = run.entries
+          .whereType<ChatSaid>()
+          .where((e) => e.mine)
+          .toList();
+      expect(afterSecond, hasLength(2));
+      expect(afterSecond.last.unread, isTrue);
+      chat.dispose();
+    });
+
+    test('ending a sub-agent settles unread messages so a restart does not '
+        'mark them Waiting again', () async {
+      final (chat, a, _) = await openWith();
+      a.ev(_started('ag1', 'toolu_A', 'outer', agent: true));
+      a.ev(_call('sm1', 'SendMessage', {'to': 'ag1', 'message': 'first'}));
+      a.ev(_result('sm1', '{"success":true}'));
+      await a.flush();
+      final run = chat.subAgentRun('toolu_A')!;
+      expect(run.entries.whereType<ChatSaid>().single.unread, isTrue);
+
+      // Sub-agent ends: unread message is settled.
+      a.ev(_ended('ag1', 'toolu_A', 'completed'));
+      await a.flush();
+      expect(run.entries.whereType<ChatSaid>().single.unread, isFalse);
+
+      // New message restarts the sub-agent: old stays settled, new waits.
+      a.ev(_call('sm2', 'SendMessage', {'to': 'ag1', 'message': 'second'}));
+      a.ev(_result('sm2', '{"success":true}'));
+      a.ev(_started('ag1', 'sm2', 'outer', agent: true));
+      await a.flush();
+      final mine = run.entries.whereType<ChatSaid>().where((e) => e.mine).toList();
+      expect(mine.map((e) => (e.text, e.unread)), [
+        ('first', false),
+        ('second', true),
+      ]);
+      chat.dispose();
+    });
+
     test('a sub-agent is not told what Claude Code writes by itself', () {
       final run = SubAgentRun('toolu_A');
       for (final text in [

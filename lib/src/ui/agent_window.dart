@@ -65,6 +65,7 @@ class AgentWindowPage extends StatefulWidget {
     this.onShowAgent,
     this.onAgentRemoved,
     this.subTabs,
+    this.openTabs,
     this.onOpenSubTab,
     this.onOpenFile,
     this.onOpenDiff,
@@ -115,6 +116,7 @@ class AgentWindowPage extends StatefulWidget {
 
   /// The card's: see [AgentWorkspaceView].
   final AgentSubTabs? subTabs;
+  final Set<String>? openTabs;
   final OpenSubTab? onOpenSubTab;
   final void Function(String path, int? line)? onOpenFile;
   final void Function(GitDiff diff)? onOpenDiff;
@@ -286,6 +288,7 @@ class _AgentWindowPageState extends State<AgentWindowPage> {
             active: widget.active,
             onShowAgent: widget.onShowAgent,
             subTabs: widget.subTabs,
+            openTabs: widget.openTabs,
             onOpenSubTab: widget.onOpenSubTab,
             onOpenFile: widget.onOpenFile,
             onOpenDiff: widget.onOpenDiff,

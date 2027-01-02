@@ -115,6 +115,9 @@ void main() {
       expect(waits(one(waiting)..current = false, working: true), isFalse);
       expect(waits(one(passed), working: true), isFalse);
       expect(waits(one(passed), running: true), isTrue);
+      final settled = one(passed);
+      subSettled[settled.entry] = true;
+      expect(waits(settled, running: true), isFalse);
       expect(waits(one(lost), working: true, running: true), isFalse);
     });
 

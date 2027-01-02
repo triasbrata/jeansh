@@ -30,6 +30,7 @@ class Dartssh2Transport implements SessionTransport {
     this.onNotice,
     this.loadHosts,
     this.onPrompt,
+    this.onSecret,
     this.signInLimit = const Duration(seconds: 20),
   }) : _knownHosts = knownHosts ?? KnownHostStore();
 
@@ -67,6 +68,11 @@ class Dartssh2Transport implements SessionTransport {
   /// not offered, so a host that wants it is refused as before.
   final AuthPromptHandler? onPrompt;
 
+  /// Asked when a hop behind an already-open jump host lacks a saved secret
+  /// (or refuses a typed one), so the jump host connection stays open instead
+  /// of tearing down and re-asking its one-time code.
+  final SecretHandler? onSecret;
+
   @override
   Future<TerminalSession> connect({
     required HostProfile host,
@@ -84,6 +90,7 @@ class Dartssh2Transport implements SessionTransport {
       onNotice,
       loadHosts,
       onPrompt,
+      onSecret,
       signInLimit,
     ).._environment = environment;
     await session._open(
@@ -343,7 +350,8 @@ class _Dartssh2Session
         CommandCapable,
         ChannelCapable,
         TerminalChannelCapable,
-        ForwardCapable {
+        ForwardCapable,
+        PingCapable {
   _Dartssh2Session(
     this._knownHosts,
     this._confirmHostKey,
@@ -351,6 +359,7 @@ class _Dartssh2Session
     this._onNotice,
     this._loadHosts,
     this._onPrompt,
+    this._onSecret,
     this._signInLimit,
   );
 
@@ -360,6 +369,7 @@ class _Dartssh2Session
   final void Function(String message)? _onNotice;
   final Future<List<HostProfile>> Function()? _loadHosts;
   final AuthPromptHandler? _onPrompt;
+  final SecretHandler? _onSecret;
   final Duration _signInLimit;
 
   final _output = StreamController<String>.broadcast();
@@ -444,14 +454,51 @@ class _Dartssh2Session
       // Before any saved secret is read, or anything dialled.
       await askAboutMoves(secrets, chain);
 
+      Future<SSHClient> connectHop(
+        HostProfile target,
+        Future<({String address, SSHSocket socket})> Function() dial,
+      ) async {
+        while (true) {
+          SSHClient? attempt;
+          try {
+            attempt = await _login(target, secrets, dial);
+            // What opening a shell or forwarding through a jump host would
+            // otherwise wait out, and fail on.
+            await attempt.authenticated;
+            return attempt;
+          } catch (error) {
+            await attempt?.close().catchError((Object _) {});
+            final onSecret = _onSecret;
+            if (_jumps.isEmpty || onSecret == null) rethrow;
+            final stopped = _secretStopped(error, target, host, chain);
+            if (stopped == null) rethrow;
+            switch (await onSecret(stopped)) {
+              case SecretReply.retry:
+                _turnedDown = false;
+                _dialling = false;
+                _silent = false;
+                _hostKeyRefused = null;
+                _signInCancelled = null;
+                continue;
+              case SecretReply.cancelled:
+                _signInCancelled = 'Connection cancelled.';
+                throw const SshSessionException('Connection cancelled.');
+              case SecretReply.moved:
+                throw const SecretMovedException();
+              case SecretReply.stop:
+                rethrow;
+            }
+          }
+        }
+      }
+
       hop = chain.first;
       // No pacing on the socket: this runs on an isolate of its own, where
       // nothing is waiting for a frame. Handing dartssh2 the reads in pieces
       // was what kept the UI isolate's frames coming, and it cost the whole
       // of the link — see `IsolateTransport`.
-      var client = await _login(
+      var client = await connectHop(
         hop,
-        secrets,
         () => _dial(
           hop,
           (address) => SSHSocket.connect(
@@ -464,11 +511,9 @@ class _Dartssh2Session
       for (final next in chain.skip(1)) {
         final jump = client;
         _jumps.add(jump);
-        await jump.authenticated;
         hop = next;
-        client = await _login(
+        client = await connectHop(
           next,
-          secrets,
           () => _dial(
             next,
             (address) => jump
@@ -478,8 +523,6 @@ class _Dartssh2Session
         );
       }
       _client = client;
-      // What opening a shell would otherwise wait out, and fail on.
-      await client.authenticated;
       if (beforeShell != null) {
         _preparing = true;
         try {
@@ -515,31 +558,57 @@ class _Dartssh2Session
 
       _status.value = SessionStatus.connected;
     } catch (error) {
+      if (error is SecretMovedException) {
+        await _teardown();
+        _status.value = SessionStatus.failed;
+        rethrow;
+      }
+      final stopped = _secretStopped(error, hop, host, chain);
       final refused = _turnedDown && error is SSHAuthError;
       final problem = _describe(
         refused ? SSHAuthFailError('All authentication methods failed') : error,
       );
-      _failure = hop == host ? problem : 'Through ${hop.displayName}: $problem';
+      _failure =
+          hop == host || _signInCancelled == 'Connection cancelled.'
+          ? problem
+          : 'Through ${hop.displayName}: $problem';
       await _teardown();
       _status.value = SessionStatus.failed;
       // Said apart, so that a sheet can ask: a secret not saved, or a sign-in
       // the server refused.
-      final kind = error is SecretException ? error.kind : null;
-      if (kind != null ||
-          ((error is SSHAuthFailError || refused) &&
-              _signInCancelled == null &&
-              _hostKeyRefused == null)) {
-        throw SecretException(
-          _failure!,
-          host: hop,
-          kind: kind,
-          via: hop == host ? '' : host.displayName,
-          chain: chain.sublist(0, chain.indexOf(hop) + 1),
-        );
-      }
+      if (stopped != null) throw stopped;
       if (_dialling || _silent) throw UnreachedException(_failure!);
       throw SshSessionException(_failure!);
     }
+  }
+
+  /// Wraps [error] as a [SecretException] when a secret prompt can address it
+  /// (a secret not saved, or a sign-in the server refused), else null.
+  SecretException? _secretStopped(
+    Object error,
+    HostProfile hop,
+    HostProfile host,
+    List<HostProfile> chain,
+  ) {
+    final refused = _turnedDown && error is SSHAuthError;
+    final kind = error is SecretException ? error.kind : null;
+    if (kind == null &&
+        !((error is SSHAuthFailError || refused) &&
+            _signInCancelled == null &&
+            _hostKeyRefused == null)) {
+      return null;
+    }
+    final problem = _describe(
+      refused ? SSHAuthFailError('All authentication methods failed') : error,
+    );
+    final message = hop == host ? problem : 'Through ${hop.displayName}: $problem';
+    return SecretException(
+      message,
+      host: hop,
+      kind: kind,
+      via: hop == host ? '' : host.displayName,
+      chain: chain.sublist(0, chain.indexOf(hop) + 1),
+    );
   }
 
   /// Opens a connection to [hop] at whichever of its addresses answers, with
@@ -995,6 +1064,18 @@ class _Dartssh2Session
   /// A direct-tcpip channel on the connection the shell holds — through the
   /// jump hosts too, when there are some, as the shell is.
   @override
+  Future<Duration> ping() async {
+    final client = _client;
+    if (client == null || _status.value != SessionStatus.connected) {
+      throw const SshSessionException('Not connected.');
+    }
+    final watch = Stopwatch()..start();
+    await client.ping();
+    watch.stop();
+    return watch.elapsed;
+  }
+
+  @override
   Future<Tunnel> forward(String host, int port) async {
     final client = _client;
     if (client == null || _status.value != SessionStatus.connected) {
@@ -1107,8 +1188,11 @@ class _Dartssh2Session
     _subscriptions.clear();
     _shell?.close();
     _client?.close();
-    for (final jump in _jumps) {
-      jump.close();
+    for (final jump in _jumps.reversed) {
+      await jump
+          .close()
+          .catchError((Object _) {})
+          .timeout(const Duration(seconds: 2), onTimeout: () {});
     }
     _jumps.clear();
     _shell = null;

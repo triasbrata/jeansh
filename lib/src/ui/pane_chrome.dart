@@ -8,6 +8,7 @@ import '../session/tmux.dart' show PaneDirection;
 import 'termul/termul_palette.dart';
 import 'termul/termul_theme.dart';
 import 'termul/tui_drop_highlight.dart';
+import 'termul/tui_terminal_chrome.dart';
 import 'termul/tui_text.dart';
 import 'termul/tui_tooltip.dart';
 
@@ -307,6 +308,12 @@ class PaneChrome extends StatefulWidget {
     this.onClose,
     required this.onDrop,
     this.accepts,
+    this.showTitleBar = false,
+    this.title,
+    this.focused = false,
+    this.disconnectedText,
+    this.onReconnect,
+    this.onMenu,
   });
 
   final Object scope;
@@ -322,6 +329,15 @@ class PaneChrome extends StatefulWidget {
 
   /// Whether a drop on [edge] would do anything, for the marker to show it.
   final bool Function(String source, PaneDirection? edge)? accepts;
+
+  /// When true and [shown], renders S18's pane title bar across the top of
+  /// the pane instead of the floating corner grip.
+  final bool showTitleBar;
+  final String? title;
+  final bool focused;
+  final String? disconnectedText;
+  final VoidCallback? onReconnect;
+  final void Function(Offset at)? onMenu;
 
   /// Tests that look at the buttons themselves keep every pane's chrome
   /// open, rather than hovering or tapping each one first.
@@ -405,7 +421,18 @@ class _PaneChromeState extends State<PaneChrome> {
       builder: (context, candidates, _) => Stack(
         fit: StackFit.expand,
         children: [
-          PaneChromeNesting(active: widget.shown, child: widget.child),
+          if (widget.shown && widget.showTitleBar)
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _titleBar(p),
+                Expanded(
+                  child: PaneChromeNesting(active: true, child: widget.child),
+                ),
+              ],
+            )
+          else
+            PaneChromeNesting(active: widget.shown, child: widget.child),
           if (_over && candidates.isNotEmpty)
             Positioned.fill(
               child: IgnorePointer(
@@ -435,7 +462,7 @@ class _PaneChromeState extends State<PaneChrome> {
                 ),
               ),
             ),
-          if (widget.shown)
+          if (widget.shown && !widget.showTitleBar)
             Positioned(
               top: 2,
               // Inside another pane's chrome, beside its buttons.
@@ -443,6 +470,53 @@ class _PaneChromeState extends State<PaneChrome> {
               child: _corner(p),
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _titleBar(TermulPalette p) {
+    final open = _expanded || PaneChrome.debugAlwaysExpanded;
+    final dragHandle = Draggable<PaneDrag>(
+      data: PaneDrag(widget.scope, widget.id),
+      dragAnchorStrategy: pointerDragAnchorStrategy,
+      onDragStarted: () {
+        _timer?.cancel();
+        _dragging = true;
+      },
+      onDragEnd: (_) {
+        _dragging = false;
+        if (mounted) _arm(PaneChrome.hoverGrace);
+      },
+      feedback: IgnorePointer(
+        child: TuiPaneChip(
+          current: 1,
+          total: 1,
+          onTap: () {},
+        ),
+      ),
+      child: const MouseRegion(
+        key: ValueKey('pane handle'),
+        cursor: SystemMouseCursors.grab,
+        child: SizedBox.expand(),
+      ),
+    );
+    return TapRegion(
+      onTapOutside: (_) => _collapse(),
+      child: MouseRegion(
+        onEnter: (_) => _expand(),
+        onExit: (_) {
+          if (_expanded) _arm(PaneChrome.hoverGrace);
+        },
+        child: TuiPaneTitleBar(
+          title: widget.title ?? widget.id,
+          focused: widget.focused,
+          disconnectedText: widget.disconnectedText,
+          onReconnect: widget.onReconnect,
+          showControls: open,
+          dragHandle: dragHandle,
+          onMenu: widget.onMenu,
+          onClose: widget.onClose,
+        ),
       ),
     );
   }

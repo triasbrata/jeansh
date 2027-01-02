@@ -210,7 +210,7 @@ void main() {
         ),
       );
       await _settle(tester);
-      await tester.tap(find.bySemanticsLabel('Key bar'));
+      await tester.tap(find.bySemanticsLabel('Edit keys'));
       await _settle(tester);
       expect(find.byType(KeyBarSettingsPage), findsOneWidget);
 

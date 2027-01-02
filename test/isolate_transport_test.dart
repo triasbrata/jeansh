@@ -11,6 +11,7 @@ import 'package:sshbox/src/files/folder_archive.dart';
 import 'package:sshbox/src/models/host_profile.dart';
 import 'package:sshbox/src/session/auth_prompt.dart';
 import 'package:sshbox/src/session/isolate_transport.dart';
+import 'package:sshbox/src/session/secret_ask.dart';
 import 'package:sshbox/src/session/terminal_session.dart';
 
 /// Drives [IsolateTransport]'s wire with a session that is this file's rather
@@ -114,6 +115,12 @@ void main() {
     expect(listed.first.kind, RemoteEntryKind.directory);
     expect(listed.last.size, 12);
     expect(listed.last.modified, DateTime.utc(2026, 9, 16));
+    final stamps = browser as StampCapable;
+    expect(await stamps.fileStamp('/home/notes.txt'), (
+      modified: DateTime.utc(2026, 9, 16),
+      size: 12,
+    ));
+    expect(await stamps.fileStamp('/missing'), isNull);
 
     // A failure crosses as itself, so `on FileBrowserException` and its
     // fault still work on this side.
@@ -302,6 +309,33 @@ void main() {
     await _settle();
     expect(banners, ['answers=null null']);
   });
+
+  test('onSecret crosses to the UI isolate and back with chain intact', () async {
+    final seen = <SecretException>[];
+    final banners = <String>[];
+    final session = await IsolateTransport(
+      knownHosts: _NoKnownHosts(),
+      entryPoint: fakeSessionIsolate,
+      onAuthBanner: banners.add,
+      onSecret: (stopped) async {
+        seen.add(stopped);
+        return seen.length == 1 ? SecretReply.retry : SecretReply.cancelled;
+      },
+    ).connect(
+      host: _host.copyWith(id: 'jump-secret'),
+      secrets: _Secrets(const {}),
+      columns: 80,
+      rows: 24,
+    );
+    addTearDown(session.dispose);
+    await _settle();
+    expect(banners, ['replies=retry cancelled']);
+    expect(seen, hasLength(2));
+    expect(seen.first.host.id, 'jump-secret');
+    expect(seen.first.kind, SecretKind.password);
+    expect(seen.first.via, '');
+    expect(seen.first.chain.map((h) => h.id), ['gate', 'jump-secret']);
+  });
 }
 
 Future<TerminalSession> _connect() => IsolateTransport(
@@ -379,15 +413,17 @@ void fakeSessionIsolate(SendPort toProxy) => runSessionIsolate(
         required onNotice,
         required loadHosts,
         required onPrompt,
+        required onSecret,
       }) =>
-          _FakeTransport(onAuthBanner, onPrompt),
+          _FakeTransport(onAuthBanner, onPrompt, onSecret),
     );
 
 class _FakeTransport implements SessionTransport {
-  _FakeTransport(this._banner, this._prompt);
+  _FakeTransport(this._banner, this._prompt, this._onSecret);
 
   final void Function(String banner)? _banner;
   final AuthPromptHandler? _prompt;
+  final SecretHandler? _onSecret;
 
   @override
   Future<TerminalSession> connect({
@@ -416,6 +452,24 @@ class _FakeTransport implements SessionTransport {
               prompts: [AuthPromptField('Code: ', echo: true)],
             ));
       _banner?.call('answers=$first $second');
+      return session..start(environment, null);
+    }
+    if (host.id == 'jump-secret') {
+      const gate = HostProfile(
+        id: 'gate',
+        label: 'gate',
+        host: '127.0.0.1',
+        username: 'nobody',
+      );
+      final stopped = SecretException(
+        'Needs its password.',
+        host: host,
+        kind: SecretKind.password,
+        chain: [gate, host],
+      );
+      final first = await _onSecret!(stopped);
+      final second = await _onSecret(stopped);
+      _banner?.call('replies=${first.name} ${second.name}');
       return session..start(environment, null);
     }
     _banner?.call('visit https://example.test/auth');
@@ -581,7 +635,13 @@ class _Upper implements StreamSink<List<int>> {
   Future<void> get done => _done.future;
 }
 
-class _FakeBrowser implements FileBrowser, FolderArchiveCapable {
+class _FakeBrowser
+    implements FileBrowser, FolderArchiveCapable, StampCapable {
+  @override
+  Future<FileStamp?> fileStamp(String path) async => path == '/missing'
+      ? null
+      : (modified: DateTime.utc(2026, 9, 16), size: 12);
+
   /// What removeArchive was asked for, over there, which a test reads back
   /// through archiveFolder('/removed').
   static final _removed = <String>[];

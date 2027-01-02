@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../agent/agent_cli.dart';
@@ -31,6 +32,32 @@ class ClosedAgent {
 /// The agents being closed, by host, workspace and id: no second close and no
 /// second question for one, while its host is still answering.
 final _closing = <(String, String, String)>{};
+
+/// The agents whose close is currently waiting on the host (checking status,
+/// reading database grants, stopping, or writing the workspace).
+final _closingProgress = ValueNotifier<Set<(String, String, String)>>(const {});
+ValueListenable<Set<(String, String, String)>> get closingAgents =>
+    _closingProgress;
+
+/// Whether the close of [tab] in [workspace] on [hostId] is waiting on the
+/// host right now.
+bool isClosingAgent(String hostId, String workspace, String tab) =>
+    _closingProgress.value.contains((hostId, workspace, tab));
+
+Future<T> _whileClosing<T>(
+  (String, String, String) key,
+  Future<T> Function() work,
+) async {
+  _closingProgress.value = {..._closingProgress.value, key};
+  try {
+    return await work();
+  } finally {
+    _closingProgress.value = {
+      for (final other in _closingProgress.value)
+        if (other != key) other,
+    };
+  }
+}
 
 /// Closes the agent [tab] of [workspace]: the one way, for the sidebar's ✕ and
 /// menu and for the agent window's. It is stopped and leaves the list on every
@@ -80,13 +107,14 @@ Future<bool> _close(
   required AgentDraftStore? drafts,
   required VoidCallback? undone,
 }) async {
+  final key = (hostId, workspace, tab.id);
   final cli = model.cli;
   Future<AgentInfo?> look() async => (await cli.agents())
       .where((a) => a.ws == workspace && a.tab == tab.id)
       .firstOrNull;
   final AgentInfo? info;
   try {
-    info = await look();
+    info = await _whileClosing(key, look);
   } catch (_) {
     if (context.mounted) _cannot(context, tab);
     return false;
@@ -109,15 +137,6 @@ Future<bool> _close(
   );
   if ((lost.isNotEmpty || unsent) && !await ask()) return false;
   if (!context.mounted) return false;
-  // Its database grants go with it, so an Undo gives them back.
-  var grants = const <DbGrant>[];
-  if (lost.isEmpty) {
-    try {
-      grants = (await cli.dbGrants(workspace)).agents[tab.id] ?? const [];
-    } catch (_) {
-      // A host with no database access has none.
-    }
-  }
   // As the host had it when it went, which may have been named or given its
   // conversation since this was read.
   ({AgentTab tab, String project, int at})? was;
@@ -137,18 +156,32 @@ Future<bool> _close(
     }
   }
 
+  // Its database grants go with it, so an Undo gives them back.
+  var grants = const <DbGrant>[];
+  AgentInfo? now;
   // Where the host had nothing to lose, it says in the same step whether a
   // turn has begun since it was looked at.
-  var gone = await remove(ifIdle: lost.isEmpty);
+  var gone = await _whileClosing(key, () async {
+    if (lost.isEmpty) {
+      try {
+        grants = (await cli.dbGrants(workspace)).agents[tab.id] ?? const [];
+      } catch (_) {
+        // A host with no database access has none.
+      }
+    }
+    final result = await remove(ifIdle: lost.isEmpty);
+    if (result == null) {
+      try {
+        now = await look();
+      } catch (_) {}
+    }
+    return result;
+  });
   if (gone == null) {
-    AgentInfo? now;
-    try {
-      now = await look();
-    } catch (_) {}
     lost = _lost(now, running);
     if (lost.isEmpty) lost = ['has started working'];
     if (!context.mounted || !await ask()) return false;
-    gone = await remove(ifIdle: false);
+    gone = await _whileClosing(key, () => remove(ifIdle: false));
   }
   if (gone != true) {
     final why = model.notice;

@@ -20645,7 +20645,7 @@ touch '${done.path}'
       await _launch(tester);
       await _settings(tester, 'keyboard');
       final choice = _kind(
-        'SegmentedButton<LinkModifier>',
+        'SegmentedChoice<LinkModifier>',
         'TuiSelect<LinkModifier>',
       );
       await tester.scrollUntilVisible(
@@ -20974,7 +20974,7 @@ touch '${done.path}'
       await settingsSection.choose('keyboard');
       await keys('ctrl+comma');
       await settingsUp('before the sub-page');
-      final row = _label('Key bar');
+      final row = _label('Edit keys');
       // A section's own scroll, waited for.
       Future<Finder> settingsList(String section) async {
         await _until(

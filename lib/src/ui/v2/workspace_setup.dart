@@ -398,41 +398,63 @@ class _SetupCardState extends State<SetupCard> implements AgentInstallUi {
       SetupPhase.project || SetupPhase.creating => _projectPhase(p, text),
     };
     final stepper = _stepper(p, text);
-    final card = Padding(
-      // A dialog's card pads it; a sheet's does not.
-      padding: widget.sheet
-          ? const EdgeInsets.fromLTRB(16, 8, 16, 16)
-          : EdgeInsets.zero,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Semantics(
-            header: true,
-            child: Text(
-              title,
-              style: text.titleMedium!.copyWith(
-                fontWeight: FontWeight.w700,
-                color: p.text,
-              ),
-            ),
-          ),
-          if (stepper != null) ...[const SizedBox(height: 10), stepper],
-          const SizedBox(height: 12),
-          if (widget.sheet)
-            body
-          else
-            Flexible(child: TuiDialogScroll(child: body)),
-          const SizedBox(height: 16),
-          _buttons(actions),
-        ],
+    final header = Semantics(
+      header: true,
+      child: Text(
+        title,
+        style: text.titleMedium!.copyWith(
+          fontWeight: FontWeight.w700,
+          color: p.text,
+        ),
       ),
     );
-    // A sheet scrolls as a whole, so with the keyboard up the buttons can
-    // still be reached.
-    return widget.sheet
-        ? Flexible(child: SingleChildScrollView(child: card))
-        : card;
+    if (widget.sheet) {
+      // The title stays above the scroll so dragging it down always dismisses
+      // the sheet, while the body and buttons still scroll clear of the keyboard.
+      return Flexible(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: header,
+            ),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (stepper != null) ...[
+                      const SizedBox(height: 10),
+                      stepper,
+                    ],
+                    const SizedBox(height: 12),
+                    body,
+                    const SizedBox(height: 16),
+                    _buttons(actions),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        header,
+        if (stepper != null) ...[const SizedBox(height: 10), stepper],
+        const SizedBox(height: 12),
+        Flexible(child: TuiDialogScroll(child: body)),
+        const SizedBox(height: 16),
+        _buttons(actions),
+      ],
+    );
   }
 
   Widget _buttons(List<TuiButton> actions) {
@@ -635,7 +657,7 @@ class _SetupCardState extends State<SetupCard> implements AgentInstallUi {
           Text(
             'A small program that keeps Claude Code agents alive on '
             '${_local ? 'this computer' : 'the server'} and stores your '
-            'workspaces and search index.',
+            'workspaces, search index and pictures.',
             style: text.bodyMedium!.copyWith(color: p.text),
           ),
           const SizedBox(height: 12),

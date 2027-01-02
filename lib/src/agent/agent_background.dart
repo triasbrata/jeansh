@@ -175,30 +175,66 @@ List<ChatEntry> mergeSubHistory(List<ChatEntry> read, List<ChatEntry> live) {
     for (final e in live)
       if (!told(e)) e,
   ];
-  // The most both have in the same order, each entry once: a text said twice
-  // is two entries. most[i][j] counts it from read[i] and own[j] on.
-  final most = List.generate(
-    read.length + 1,
-    (_) => List.filled(own.length + 1, 0),
-  );
-  for (var i = read.length - 1; i >= 0; i--) {
-    for (var j = own.length - 1; j >= 0; j--) {
-      most[i][j] = same(read[i], own[j])
-          ? most[i + 1][j + 1] + 1
-          : most[i + 1][j] > most[i][j + 1]
-          ? most[i + 1][j]
-          : most[i][j + 1];
+  final readOwnIdx = [
+    for (var i = 0; i < read.length; i++)
+      if (!told(read[i])) i,
+  ];
+  // Skip equal prefix and equal suffix first so the common unchanged or
+  // append-only case is O(n) with no DP table allocated.
+  var prefix = 0;
+  final minLen = readOwnIdx.length < own.length ? readOwnIdx.length : own.length;
+  while (prefix < minLen && same(read[readOwnIdx[prefix]], own[prefix])) {
+    prefix++;
+  }
+  var suffix = 0;
+  final maxSuffix = minLen - prefix;
+  while (suffix < maxSuffix &&
+      same(
+        read[readOwnIdx[readOwnIdx.length - 1 - suffix]],
+        own[own.length - 1 - suffix],
+      )) {
+    suffix++;
+  }
+  final midReadLen = readOwnIdx.length - prefix - suffix;
+  final midOwnLen = own.length - prefix - suffix;
+  final pairs = <int, int>{};
+  for (var k = 0; k < prefix; k++) {
+    pairs[readOwnIdx[k]] = k;
+  }
+  if (midReadLen > 0 && midOwnLen > 0) {
+    // The most both have in the same order, each entry once: a text said twice
+    // is two entries. most[i][j] counts it from the remaining middle slices.
+    final most = List.generate(
+      midReadLen + 1,
+      (_) => List.filled(midOwnLen + 1, 0),
+    );
+    for (var i = midReadLen - 1; i >= 0; i--) {
+      final r = read[readOwnIdx[prefix + i]];
+      final row = most[i];
+      final nextRow = most[i + 1];
+      for (var j = midOwnLen - 1; j >= 0; j--) {
+        row[j] = same(r, own[prefix + j])
+            ? nextRow[j + 1] + 1
+            : nextRow[j] > row[j + 1]
+            ? nextRow[j]
+            : row[j + 1];
+      }
+    }
+    for (var i = 0, j = 0; i < midReadLen && j < midOwnLen;) {
+      if (same(read[readOwnIdx[prefix + i]], own[prefix + j])) {
+        pairs[readOwnIdx[prefix + i]] = prefix + j;
+        i++;
+        j++;
+      } else if (most[i + 1][j] >= most[i][j + 1]) {
+        i++;
+      } else {
+        j++;
+      }
     }
   }
-  final pairs = <int, int>{};
-  for (var i = 0, j = 0; i < read.length && j < own.length;) {
-    if (same(read[i], own[j])) {
-      pairs[i++] = j++;
-    } else if (most[i + 1][j] >= most[i][j + 1]) {
-      i++;
-    } else {
-      j++;
-    }
+  for (var k = 0; k < suffix; k++) {
+    pairs[readOwnIdx[readOwnIdx.length - suffix + k]] =
+        own.length - suffix + k;
   }
   final out = <ChatEntry>[];
   // The entry of [out] that stands for each of [own].
@@ -223,10 +259,13 @@ List<ChatEntry> mergeSubHistory(List<ChatEntry> read, List<ChatEntry> live) {
     }
   }
   ownUpTo(own.length);
-  final have = [
-    for (final e in out)
-      if (told(e)) normalTold((e as ChatSaid).text),
-  ];
+  final have = <String, int>{};
+  for (final e in out) {
+    if (told(e)) {
+      final key = normalTold((e as ChatSaid).text);
+      have[key] = (have[key] ?? 0) + 1;
+    }
+  }
   ChatEntry? before;
   // Where the last one went, so two after one entry keep their order.
   var from = 0;
@@ -235,7 +274,12 @@ List<ChatEntry> mergeSubHistory(List<ChatEntry> read, List<ChatEntry> live) {
       before = e;
       continue;
     }
-    if (have.remove(normalTold((e as ChatSaid).text))) continue;
+    final key = normalTold((e as ChatSaid).text);
+    final left = have[key] ?? 0;
+    if (left > 0) {
+      have[key] = left - 1;
+      continue;
+    }
     final after = before == null ? null : kept[before];
     var at = after == null ? 0 : out.indexWhere((o) => identical(o, after)) + 1;
     if (at < from) at = from;
@@ -244,6 +288,19 @@ List<ChatEntry> mergeSubHistory(List<ChatEntry> read, List<ChatEntry> live) {
   }
   return out;
 }
+
+/// The pictures of a tool result's content, by the names jeansh-agent keeps
+/// them under (it takes their bytes out of what it sends); '' for one it could
+/// not keep. One sent with its bytes, by an older helper, is not held.
+List<String> toolResultPictures(Object? content) => [
+  if (content is List)
+    for (final block in content)
+      if (block case {'type': 'image', 'source': final Map source})
+        if (source['ref'] case final String ref)
+          ref
+        else if (source['omitted'] == true)
+          '',
+];
 
 /// The full text of a tool result's content, which is a string or a list of
 /// blocks, with control characters stripped.
@@ -629,6 +686,7 @@ class SubAgentRun {
         final failed = block['is_error'] == true;
         run
           ..result = truncateToolResult(raw)
+          ..pictures = toolResultPictures(block['content'])
           ..failed = failed
           ..dbResult = parseDbToolResult(run.name, raw, failed: failed);
         changed = true;
@@ -660,6 +718,20 @@ class SubAgentRun {
   void tell(String words) {
     entries.add(ChatSaid(stripControls(words), mine: true)..unread = true);
     _cap();
+  }
+
+  /// How many messages matching [normalized] this run already holds (read or
+  /// unread).
+  int toldCount(String normalized) => entries
+      .where((e) => e is ChatSaid && e.mine && normalTold(e.text) == normalized)
+      .length;
+
+  /// Marks messages passed to this run as no longer waiting once the run has
+  /// ended, so a later restart does not show older messages as Waiting again.
+  void settleUnread() {
+    for (final e in entries) {
+      if (e is ChatSaid && e.unread) e.unread = false;
+    }
   }
 
   /// Keeps what it was told after its prompt, as a message passed on to it;

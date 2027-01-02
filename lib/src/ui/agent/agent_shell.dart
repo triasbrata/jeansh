@@ -56,6 +56,7 @@ import '../v2/shell_scope.dart';
 import 'agent_bus_controls.dart';
 import 'agent_defaults.dart';
 import 'agent_details.dart';
+import 'machine_pictures.dart';
 import 'agent_dialogs.dart';
 import 'close_agent.dart';
 import '../../agent/agent_import.dart';
@@ -128,6 +129,7 @@ class AgentWorkspaceView extends StatefulWidget {
     this.onShowAgent,
     this.onAgentRemoved,
     this.subTabs,
+    this.openTabs,
     this.onOpenSubTab,
     this.onOpenFile,
     this.onOpenDiff,
@@ -200,6 +202,11 @@ class AgentWorkspaceView extends StatefulWidget {
   /// conversations are read here.
   final AgentSubTabs? subTabs;
 
+  /// In the card: the `ws/tab` keys that currently have a tab open in the
+  /// strip (including sub-agent tabs for that agent). When a key leaves this
+  /// set, its chat is released immediately. Null outside a tabbed card.
+  final Set<String>? openTabs;
+
   /// In the card a sub-agent is shown in its agent's tab, and a file opened in
   /// full is a tab of the window's strip, this view having none.
   final OpenSubTab? onOpenSubTab;
@@ -271,6 +278,22 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
         ),
       );
   final Map<String, AgentChat> _chats = {};
+
+  /// Number of recently shown hidden agent tabs kept attached alongside the
+  /// currently visible tab.
+  static const int _maxHiddenChats = 3;
+
+  /// `ws/tab` keys in order of when they were last shown; end is most recent.
+  final List<String> _shownOrder = [];
+
+  /// `ws/tab` keys whose chat was released by the hidden-tab cap so switching
+  /// back re-attaches without calling `start` on the host.
+  final Set<String> _released = {};
+
+  /// Monotonic counter bumped when a tab's chat is explicitly dropped, used to
+  /// ignore in-flight `_attach` completions for tabs closed mid-attach.
+  final Map<String, int> _dropGen = {};
+  bool _trimScheduled = false;
   AgentDraftStore? _ownDrafts;
   AgentDraftStore get _drafts =>
       AgentDraftScope.maybeOf(context) ?? (_ownDrafts ??= AgentDraftStore());
@@ -491,7 +514,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       onOpenSub: (sub) {
         // Over the panel's page, so that the way back is to the page.
         if (chat != null && (_panes?.paged ?? false)) {
-          _openSubScreen(chat, agent, sub.id);
+          _openSubScreen(wsId, tabId, chat, agent, sub.id);
           return;
         }
         _openSub(wsId, tabId, sub.id);
@@ -763,7 +786,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     if (_inCard) {
       _openSubTab(wsId, tabId, [id]);
     } else if (chat != null) {
-      _openSubScreen(chat, _agentName(wsId, tabId), id);
+      _openSubScreen(wsId, tabId, chat, _agentName(wsId, tabId), id);
     }
   }
 
@@ -837,22 +860,27 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
     void open(List<String> chain) =>
         _openSubTab(t.workspaceId, t.agentTabId, chain);
-    return SubAgentTabView(
-      hostId: widget.session.host.id,
-      chat: chat,
-      agent: agent,
-      chain: t.chain,
-      onAgent: () => _leaveSubTab(t.workspaceId, t.agentTabId),
-      onLevel: (i) => open(t.chain.sublist(0, i + 1)),
-      onStop: (sub) => unawaited(_stopSubAgent(chat, agent, sub)),
-      onTapLink: (text, href, title) {
-        final file = parseFileLink(href);
-        if (file == null) return _subLink(text, href, title);
-        unawaited(
-          _openFrom(t.workspaceId, t.agentTabId, file.path, line: file.line),
-        );
-      },
-      onOpenSub: (id) => open([...t.chain, id]),
+    return _pictured(
+      t.workspaceId,
+      t.agentTabId,
+      chat,
+      SubAgentTabView(
+        hostId: widget.session.host.id,
+        chat: chat,
+        agent: agent,
+        chain: t.chain,
+        onAgent: () => _leaveSubTab(t.workspaceId, t.agentTabId),
+        onLevel: (i) => open(t.chain.sublist(0, i + 1)),
+        onStop: (sub) => unawaited(_stopSubAgent(chat, agent, sub)),
+        onTapLink: (text, href, title) {
+          final file = parseFileLink(href);
+          if (file == null) return _subLink(text, href, title);
+          unawaited(
+            _openFrom(t.workspaceId, t.agentTabId, file.path, line: file.line),
+          );
+        },
+        onOpenSub: (id) => open([...t.chain, id]),
+      ),
     );
   }
 
@@ -1320,6 +1348,19 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   late final VoidCallback _dropHookLink;
 
   @override
+  void didUpdateWidget(covariant AgentWorkspaceView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final before = oldWidget.openTabs;
+    final after = widget.openTabs;
+    if (before == null || after == null) return;
+    for (final key in before.difference(after)) {
+      final slash = key.indexOf('/');
+      if (slash <= 0 || slash >= key.length - 1) continue;
+      _dropChat(key.substring(0, slash), key.substring(slash + 1));
+    }
+  }
+
+  @override
   void dispose() {
     _dropHookLink();
     HardwareKeyboard.instance.removeHandler(_onKey);
@@ -1659,6 +1700,104 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     _tick.value++;
     setState(() {});
     _openSelected();
+    _scheduleTrimChats();
+  }
+
+  String? get _currentShownKey {
+    final sel = _ws.selectedTab;
+    final ws = _ws.selected;
+    if (sel == null || ws == null) return null;
+    return '${ws.id}/${sel.tab.id}';
+  }
+
+  void _touchShown(String key) {
+    if (_shownOrder.isNotEmpty && _shownOrder.last == key) return;
+    _shownOrder
+      ..remove(key)
+      ..add(key);
+  }
+
+  void _scheduleTrimChats() {
+    if (_trimScheduled || !mounted) return;
+    _trimScheduled = true;
+    scheduleMicrotask(() {
+      _trimScheduled = false;
+      if (mounted) _trimChats();
+    });
+  }
+
+  bool _canReleaseChat(String key, AgentChat chat) {
+    final slash = key.indexOf('/');
+    if (slash <= 0 || slash >= key.length - 1) return false;
+    final wsId = key.substring(0, slash);
+    final tabId = key.substring(slash + 1);
+    if (chat.hold != null ||
+        _holdTimers.containsKey(key) ||
+        _holdWaiting.contains(key)) {
+      return false;
+    }
+    if (chat.link != AgentLink.live || !chat.caughtUp) return false;
+    if (chat.working) return false;
+    if (chat.waitsForAnswer || chat.hasPendingAsk || chat.pendingBusAsks > 0) {
+      return false;
+    }
+    if (chat.hasQueuedOrUndelivered) return false;
+    if (_firstMessages.containsKey(key) || _firstEfforts.containsKey(key)) {
+      return false;
+    }
+    final hostState = _ws.stateOf(wsId, tabId);
+    if (chat.exited ||
+        hostState == 'exited' ||
+        (hostState != 'running' && hostState != 'sleeping')) {
+      return false;
+    }
+    if (_restarting.contains(key) ||
+        _authRetrying.contains(key) ||
+        chat.notSignedIn ||
+        _bgSwitching.contains(key)) {
+      return false;
+    }
+    if (chat.stopping ||
+        chat.takingBack ||
+        chat.switchingBackend ||
+        chat.drainingForSwitch) {
+      return false;
+    }
+    return true;
+  }
+
+  void _trimChats() {
+    final current = _currentShownKey;
+    final keep = <String>{?current};
+    var hiddenKept = 0;
+    for (var i = _shownOrder.length - 1; i >= 0; i--) {
+      final k = _shownOrder[i];
+      if (k == current || !_chats.containsKey(k)) continue;
+      if (hiddenKept < _maxHiddenChats) {
+        keep.add(k);
+        hiddenKept++;
+      } else {
+        break;
+      }
+    }
+    for (final entry in _chats.entries.toList()) {
+      final key = entry.key;
+      if (keep.contains(key)) continue;
+      if (!_canReleaseChat(key, entry.value)) continue;
+      _releaseChat(key);
+    }
+  }
+
+  void _releaseChat(String key) {
+    _holdTimers.remove(key)?.cancel();
+    _wasWorking.remove(key);
+    _shownOrder.remove(key);
+    final chat = _chats.remove(key);
+    if (chat != null) {
+      if (identical(_authFirst[key], chat)) _authFirst.remove(key);
+      _released.add(key);
+      chat.dispose();
+    }
   }
 
   /// Starts and attaches the picked agent, once.
@@ -1669,19 +1808,23 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     if (sel == null || ws == null) return;
     final key = '${ws.id}/${sel.tab.id}';
     _lastSeen['${ws.id}/${sel.project.id}'] = sel.tab.id;
+    if (!_acting) _touchShown(key);
     if (_touched != key) {
       _touched = key;
       unawaited(_recent.touch(ws.id, sel.tab.id));
       if (!_acting) widget.onShowAgent?.call(ws.id, sel.tab);
     }
+    _scheduleTrimChats();
     if (_chats.containsKey(key) || _starting.containsKey(key)) return;
     if (_noWake.contains(key)) {
       final state = _ws.stateOf(ws.id, sel.tab.id);
       if (state != 'running' && state != 'sleeping') return;
     }
-    _starting[key] = _attach(ws.id, sel.tab.id).whenComplete(() {
-      _starting.remove(key);
-    });
+    final reattach = _released.remove(key);
+    _starting[key] = _attach(ws.id, sel.tab.id, reattach: reattach)
+        .whenComplete(() {
+          _starting.remove(key);
+        });
   }
 
   Future<void> _attach(
@@ -1690,26 +1833,54 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     String? permission,
     bool fork = false,
     bool recheck = false,
+    bool reattach = false,
   }) async {
-    if (_chats.containsKey('$wsId/$tabId')) return;
+    final key = '$wsId/$tabId';
+    if (_chats.containsKey(key)) return;
+    final dropGen = _dropGen[key] ?? 0;
     try {
-      // A session that still runs in the background elsewhere is not resumed:
-      // claude refuses, and the tab would say only that the agent exited.
-      if (!fork) {
-        final hold = await _holdOf(wsId, tabId, recheck: recheck);
-        if (!mounted || _chats.containsKey('$wsId/$tabId')) return;
-        if (hold != null) {
-          _enterHold(wsId, tabId, hold);
-          return;
+      final initialTab = _ws.workspaces
+          .where((w) => w.id == wsId)
+          .expand((w) => w.allTabs)
+          .where((t) => t.id == tabId)
+          .firstOrNull;
+      final hostState = _ws.stateOf(wsId, tabId);
+      final skipStart =
+          reattach &&
+          !fork &&
+          permission == null &&
+          initialTab != null &&
+          const {'running', 'sleeping', 'exited'}.contains(hostState);
+      final String? session;
+      if (skipStart) {
+        session = initialTab.session;
+      } else {
+        // A session that still runs in the background elsewhere is not resumed:
+        // claude refuses, and the tab would say only that the agent exited.
+        if (!fork) {
+          final hold = await _holdOf(wsId, tabId, recheck: recheck);
+          if (!mounted ||
+              _chats.containsKey(key) ||
+              (_dropGen[key] ?? 0) != dropGen) {
+            return;
+          }
+          if (hold != null) {
+            _enterHold(wsId, tabId, hold);
+            return;
+          }
         }
+        session = await _ws.ensureStarted(
+          wsId,
+          tabId,
+          permissionMode: permission,
+          fork: fork,
+        );
       }
-      final session = await _ws.ensureStarted(
-        wsId,
-        tabId,
-        permissionMode: permission,
-        fork: fork,
-      );
-      if (!mounted) return;
+      if (!mounted ||
+          _chats.containsKey(key) ||
+          (_dropGen[key] ?? 0) != dropGen) {
+        return;
+      }
       final tab = _ws.workspaces
           .where((w) => w.id == wsId)
           .expand((w) => w.allTabs)
@@ -2368,9 +2539,11 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       cancelLabel: 'Keep it',
     );
     if (!ok || !mounted) return;
-    _drafts.dropWorkspace(widget.session.host.id, w.id);
-    _dropChats(w.id);
-    await _guard(() => _ws.delete(w.id));
+    final deleted = await _guard(() => _ws.delete(w.id));
+    if (deleted == true) {
+      _drafts.dropWorkspace(widget.session.host.id, w.id);
+      _dropChats(w.id);
+    }
   }
 
   Future<void> _removeProject(Workspace w, AgentProject p) async {
@@ -2386,11 +2559,13 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
       cancelLabel: 'Keep it',
     );
     if (!ok || !mounted) return;
-    for (final t in p.tabs) {
-      _drafts.dropAgent(widget.session.host.id, w.id, t.id);
-      _dropChat(w.id, t.id);
+    final removed = await _guard(() => _ws.removeProject(w.id, p.id));
+    if (removed == true) {
+      for (final t in p.tabs) {
+        _drafts.dropAgent(widget.session.host.id, w.id, t.id);
+        _dropChat(w.id, t.id);
+      }
     }
-    await _guard(() => _ws.removeProject(w.id, p.id));
   }
 
   /// The idle time this device last handed to the host.
@@ -3068,17 +3243,24 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
   }
 
   void _dropChat(String wsId, String tabId) {
-    _holdTimers.remove('$wsId/$tabId')?.cancel();
-    _authRetried.remove('$wsId/$tabId');
-    _authRetrying.remove('$wsId/$tabId');
-    _chats.remove('$wsId/$tabId')?.dispose();
+    final key = '$wsId/$tabId';
+    _dropGen[key] = (_dropGen[key] ?? 0) + 1;
+    _holdTimers.remove(key)?.cancel();
+    _holdWaiting.remove(key);
+    _authRetried.remove(key);
+    _authRetrying.remove(key);
+    _wasWorking.remove(key);
+    _shownOrder.remove(key);
+    _released.remove(key);
+    final chat = _chats.remove(key);
+    if (identical(_authFirst[key], chat)) _authFirst.remove(key);
+    chat?.dispose();
   }
 
   void _dropChats(String wsId) {
-    for (final key
-        in _chats.keys.where((k) => k.startsWith('$wsId/')).toList()) {
-      _holdTimers.remove(key)?.cancel();
-      _chats.remove(key)?.dispose();
+    final prefix = '$wsId/';
+    for (final key in _chats.keys.where((k) => k.startsWith(prefix)).toList()) {
+      _dropChat(wsId, key.substring(prefix.length));
     }
   }
 
@@ -3387,6 +3569,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
           'Close agent',
           () => unawaited(_removeTab(ws, sel.tab)),
           destructive: true,
+          enabled: !isClosingAgent(widget.session.host.id, ws.id, sel.tab.id),
         ),
       ],
     ], title: open ? sel.tab.name : widget.session.host.displayName);
@@ -3450,22 +3633,49 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     unawaited(gone.whenComplete(() => _pages--));
   }
 
-  void _openSubScreen(AgentChat chat, String agent, String id) => unawaited(
+  void _openSubScreen(
+    String wsId,
+    String tabId,
+    AgentChat chat,
+    String agent,
+    String id,
+  ) => unawaited(
     Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => AgentDraftScope(
           store: _drafts,
-          child: SubAgentScreen(
-            hostId: widget.session.host.id,
-            agent: agent,
-            chat: chat,
-            id: id,
-            onTapLink: _subLink,
+          child: _pictured(
+            wsId,
+            tabId,
+            chat,
+            SubAgentScreen(
+              hostId: widget.session.host.id,
+              agent: agent,
+              chat: chat,
+              id: id,
+              onTapLink: _subLink,
+            ),
           ),
         ),
       ),
     ),
   );
+
+  /// [child] with the pictures of that agent's conversation: its machine's,
+  /// from its project's folder.
+  Widget _pictured(String wsId, String tabId, AgentChat chat, Widget child) {
+    final folder = _ws.workspaces
+        .where((w) => w.id == wsId)
+        .firstOrNull
+        ?.projectOfTab(tabId)
+        ?.path;
+    return ConversationPictures(
+      chat: chat,
+      files: folder == null ? null : _browser,
+      folder: folder ?? '',
+      child: child,
+    );
+  }
 
   // ---- drawing --------------------------------------------------------------
 

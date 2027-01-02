@@ -17,6 +17,8 @@ import 'package:sshbox/src/ui/termul/tui_terminal_theme.dart';
 import 'package:sshbox/src/ui/terminal_schemes.dart';
 import 'package:sshbox/src/ui/text_size.dart';
 import 'package:sshbox/src/ui/tui.dart';
+import 'package:sshbox/src/ui/update_dialog.dart';
+import 'package:sshbox/src/update/updater.dart';
 import 'package:xterm2/xterm.dart';
 
 import 'fake_relay.dart';
@@ -855,7 +857,7 @@ void main() {
       await tester.pumpWidget(
         const MaterialApp(home: SettingsPage(initialSection: 'keyboard')),
       );
-      final row = find.bySemanticsLabel('Key bar');
+      final row = find.bySemanticsLabel('Edit keys');
       await tester.scrollUntilVisible(
         row,
         300,
@@ -1416,9 +1418,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final button = find.byType(TuiSelect<LinkModifier>);
+      final button = find.byType(SegmentedChoice<LinkModifier>);
       expect(
-        tester.widget<TuiSelect<LinkModifier>>(button).value,
+        tester.widget<SegmentedChoice<LinkModifier>>(button).value,
         LinkModifier.command,
       );
       expect(find.bySemanticsLabel('Alt'), findsNothing);
@@ -1451,9 +1453,9 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final button = find.byType(TuiSelect<LinkModifier>);
+        final button = find.byType(SegmentedChoice<LinkModifier>);
         expect(
-          tester.widget<TuiSelect<LinkModifier>>(button).value,
+          tester.widget<SegmentedChoice<LinkModifier>>(button).value,
           LinkModifier.control,
         );
         expect(find.bySemanticsLabel('Alt'), findsOneWidget);
@@ -1487,6 +1489,376 @@ void main() {
         expect(linkModifier.value, LinkModifier.alt);
         expect(linkModifier.chosen, LinkModifier.command);
       },
+    );
+  });
+
+  group('designed rows for Notifications, Privacy, Updates and About', () {
+    Future<void> openSection(
+      WidgetTester tester,
+      String section, {
+      Size size = const Size(1000, 900),
+      NotifyKeys? notifyKeys,
+    }) async {
+      await tester.binding.setSurfaceSize(size);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SettingsPage(
+            initialSection: section,
+            notifyKeys: notifyKeys,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('every v1 row of Notifications is present', (tester) async {
+      for (final size in [const Size(1000, 900), const Size(400, 800)]) {
+        await openSection(tester, 'notifications', size: size);
+        final rows = find.byType(SettingRow);
+        expect(rows, findsOneWidget);
+        expect(
+          find.descendant(of: rows, matching: find.text('Notification keys')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: rows,
+            matching: find.bySemanticsLabel('Reset notification keys'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining("Revoke every host's key"),
+          findsOneWidget,
+        );
+        expect(find.text('Copy notification key'), findsNothing);
+        expect(tester.takeException(), isNull);
+      }
+    });
+
+    testWidgets('every v1 row of Privacy is present', (tester) async {
+      for (final size in [const Size(1000, 900), const Size(400, 800)]) {
+        await openSection(tester, 'privacy', size: size);
+        final rows = find.byType(SettingRow);
+        expect(rows, findsNWidgets(2));
+        expect(
+          find.descendant(of: rows, matching: find.text('Telemetry')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: rows,
+            matching: find.byWidgetPredicate(
+              (w) => w is TuiSwitch && w.semanticLabel == 'Telemetry',
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: rows,
+            matching: find.bySemanticsLabel('Report a bug'),
+          ),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      }
+    });
+
+    testWidgets(
+      'every v1 row of Updates is present',
+      (tester) async {
+        final realUpdater = updater;
+        addTearDown(() {
+          updater = realUpdater;
+          updateAvailable.value = null;
+          updateDownload.value = null;
+        });
+
+        updater = Updater(
+          host: 'https://builds.example.test',
+          version: '2.0.0-rc.10+100',
+          fetch: (_) async => const Stream.empty(),
+        );
+        updateAvailable.value = Update(
+          version: '2.0.1',
+          build: 101,
+          path: 'desktop/linux/Jeansh-2.0.1+101-linux-x64.tar.gz',
+          size: 1024,
+          sha256: '0' * 64,
+        );
+
+        for (final size in [const Size(1000, 900), const Size(400, 800)]) {
+          await openSection(tester, 'updates', size: size);
+          final tile = find.byType(UpdateTile);
+          expect(tile, findsOneWidget);
+          final rows = find.descendant(
+            of: tile,
+            matching: find.byType(SettingRow),
+          );
+          expect(rows, findsNWidgets(2));
+          expect(
+            find.descendant(
+              of: rows,
+              matching: find.text('Wren 2.0.1 is available'),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: rows,
+              matching: find.text('Current version'),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.textContaining('This is Wren 2.0.0-rc.10+100.'),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: rows,
+              matching: find.bySemanticsLabel('Check for updates'),
+            ),
+            findsOneWidget,
+          );
+          expect(tester.takeException(), isNull);
+        }
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.linux),
+    );
+
+    testWidgets('every v1 row of About is present', (tester) async {
+      final realUpdater = updater;
+      addTearDown(() => updater = realUpdater);
+      updater = Updater(version: '2.0.0-rc.10+100');
+
+      for (final size in [const Size(1000, 900), const Size(400, 800)]) {
+        await openSection(tester, 'about', size: size);
+        final rows = find.byType(SettingRow);
+        expect(rows, findsNWidgets(4));
+        expect(
+          find.descendant(
+            of: rows,
+            matching: find.bySemanticsLabel(
+              'Design based on termul by Iyan Qalbi',
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: rows,
+            matching: find.bySemanticsLabel('Iyan Qalbi on GitHub'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: rows,
+            matching: find.bySemanticsLabel('Open-source licences'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: rows,
+            matching: find.text('Wren 2.0.0-rc.10+100'),
+          ),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      }
+    });
+  });
+
+  group('designed rows', () {
+    testWidgets(
+      'every v1 row of Keyboard is present and saves',
+      (tester) async {
+        addTearDown(() {
+          linkModifier.value = null;
+          askBeforeClosing.value = false;
+        });
+        await _wide(tester);
+        await tester.pumpWidget(
+          const MaterialApp(home: SettingsPage(initialSection: 'keyboard')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(SettingRow), findsNWidgets(3));
+        for (final id in [
+          'keyboard.keybar',
+          'keyboard.link_modifier',
+          'keyboard.ask_closing',
+        ]) {
+          expect(
+            find.byKey(ValueKey('setting-highlight:$id')),
+            findsOneWidget,
+            reason: id,
+          );
+        }
+
+        // Open links with saves.
+        final links = find.byType(SegmentedChoice<LinkModifier>);
+        expect(
+          tester.widget<SegmentedChoice<LinkModifier>>(links).value,
+          LinkModifier.control,
+        );
+        await tester.tap(find.bySemanticsLabel('Alt'));
+        await tester.pumpAndSettle();
+        expect(linkModifier.chosen, LinkModifier.alt);
+        linkModifier.value = null;
+        await linkModifier.load();
+        expect(linkModifier.chosen, LinkModifier.alt);
+
+        // Ask before closing saves.
+        final ask = find.byWidgetPredicate(
+          (w) => w is TuiSwitch && w.semanticLabel == 'Ask before closing',
+        );
+        await tester.tap(ask);
+        await tester.pumpAndSettle();
+        expect(askBeforeClosing.value, isTrue);
+        askBeforeClosing.value = false;
+        await askBeforeClosing.load();
+        expect(askBeforeClosing.value, isTrue);
+
+        // Phone puts segmented/button controls below the title.
+        await tester.binding.setSurfaceSize(const Size(400, 800));
+        await tester.pumpAndSettle();
+        final rows = tester.widgetList<SettingRow>(find.byType(SettingRow));
+        expect(rows.elementAt(0).control, isNull);
+        expect(rows.elementAt(0).below, isNotNull);
+        expect(rows.elementAt(1).control, isNull);
+        expect(rows.elementAt(1).below, isNotNull);
+        expect(rows.elementAt(2).control, isA<TuiSwitch>());
+
+        // Key bar editor still opens.
+        await tester.tap(find.bySemanticsLabel('Edit keys'));
+        await tester.pumpAndSettle();
+        expect(find.byType(KeyBarSettingsPage), findsOneWidget);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.linux),
+    );
+
+    testWidgets('every v1 row of Git is present and saves', (tester) async {
+      addTearDown(() => gitInDrawer.value = false);
+      await _wide(tester);
+      await tester.pumpWidget(
+        const MaterialApp(home: SettingsPage(initialSection: 'git')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(SettingRow), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('setting-highlight:git.panel')),
+        findsOneWidget,
+      );
+      final choice = find.byType(SegmentedChoice<bool>);
+      expect(tester.widget<SegmentedChoice<bool>>(choice).value, isFalse);
+      expect(
+        find.text(
+          'Not used where the sidebar shows the host\'s project: its Git '
+          'mode opens instead.',
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.bySemanticsLabel('Drawer'));
+      await tester.pumpAndSettle();
+      expect(gitInDrawer.value, isTrue);
+      gitInDrawer.value = false;
+      await gitInDrawer.load();
+      expect(gitInDrawer.value, isTrue);
+
+      // Phone puts the segmented choice below the title.
+      await tester.binding.setSurfaceSize(const Size(400, 800));
+      await tester.pumpAndSettle();
+      final row = tester.widget<SettingRow>(find.byType(SettingRow));
+      expect(row.control, isNull);
+      expect(row.below, isNotNull);
+    });
+
+    testWidgets('every v1 row of Chat is present and saves', (tester) async {
+      addTearDown(() => chatEnterSends.value = false);
+      await _wide(tester);
+      await tester.pumpWidget(
+        const MaterialApp(home: SettingsPage(initialSection: 'chat')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(SettingRow), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('setting-highlight:chat.send')),
+        findsOneWidget,
+      );
+      final choice = find.byType(SegmentedChoice<bool>);
+      expect(tester.widget<SegmentedChoice<bool>>(choice).value, isFalse);
+
+      await tester.tap(find.bySemanticsLabel('Enter'));
+      await tester.pumpAndSettle();
+      expect(chatEnterSends.value, isTrue);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool('sshbox.chat.enterSends'), isTrue);
+      chatEnterSends.value = false;
+      await chatEnterSends.load();
+      expect(chatEnterSends.value, isTrue);
+
+      await tester.tap(find.bySemanticsLabel(chatSendChord));
+      await tester.pumpAndSettle();
+      expect(chatEnterSends.value, isFalse);
+
+      // Phone puts the segmented choice below the title.
+      await tester.binding.setSurfaceSize(const Size(400, 800));
+      await tester.pumpAndSettle();
+      final row = tester.widget<SettingRow>(find.byType(SettingRow));
+      expect(row.control, isNull);
+      expect(row.below, isNotNull);
+    });
+
+    testWidgets(
+      'every v1 row of Local shell is present and saves',
+      (tester) async {
+        addTearDown(() => localTmux.value = (on: true, path: ''));
+        localTmux.value = (on: true, path: '');
+        await _wide(tester);
+        await tester.pumpWidget(
+          const MaterialApp(home: SettingsPage(initialSection: 'local')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(SettingRow), findsNWidgets(2));
+        for (final id in ['local.tmux', 'local.tmux_path']) {
+          expect(
+            find.byKey(ValueKey('setting-highlight:$id')),
+            findsOneWidget,
+            reason: id,
+          );
+        }
+
+        // Validation refuses a relative path.
+        await tester.enterText(findTuiField('Path'), 'tmux');
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pump();
+        expect(find.text('Give the whole path, from /.'), findsOneWidget);
+        expect(localTmux.value.path, '');
+
+        // Switch saves and disables the path field.
+        final toggle = find.byWidgetPredicate(
+          (w) =>
+              w is TuiSwitch &&
+              w.semanticLabel == 'Use tmux in the Local shell',
+        );
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(localTmux.value.on, isFalse);
+        expect(tester.widget<TuiField>(find.byType(TuiField)).enabled, isFalse);
+        localTmux.value = (on: true, path: '');
+        await localTmux.load();
+        expect(localTmux.value.on, isFalse);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
     );
   });
 }

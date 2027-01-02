@@ -201,6 +201,26 @@ class SettingsSync extends ChangeNotifier {
     }().whenComplete(() => _running = null);
   }
 
+  /// Whether the folder already holds a readable settings file from another
+  /// device, without turning sync on or writing anything.
+  Future<bool> hasRemoteSettings() async {
+    final folder = _folder().folder;
+    if (folder == null || !await folder.exists()) return false;
+    try {
+      final prefs = await _load();
+      final self = prefs.get(deviceKey) as String?;
+      final (:files, unread: _) = await _read(folder);
+      return files.entries.any(
+        (e) =>
+            e.key != self &&
+            e.value['items'] is Map &&
+            (e.value['items'] as Map).isNotEmpty,
+      );
+    } on FileSystemException {
+      return false;
+    }
+  }
+
   /// Takes another device's file out of the folder. Its changes stay; it comes
   /// back if that device syncs again.
   Future<void> forgetDevice(String id) async {

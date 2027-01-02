@@ -165,14 +165,18 @@ void main() {
     ) async {
       await telemetryOn.load();
       await settings(tester);
-      final row = findTuiSwitch('Telemetry');
+      final row = find.byWidgetPredicate(
+        (w) => w is TuiSwitch && w.semanticLabel == 'Telemetry',
+      );
       expect(tester.widget<TuiSwitch>(row).value, isTrue);
       expect(
         find.textContaining('No hostname, username, path or command'),
         findsOne,
       );
 
-      await tester.tap(findTuiSwitchTrack('Telemetry'));
+      await tester.tap(
+        find.descendant(of: row, matching: find.byType(AnimatedContainer)),
+      );
       await tester.pumpAndSettle();
       expect(telemetryOn.value, isFalse);
       expect(find.textContaining('Nothing is sent'), findsOne);

@@ -288,9 +288,8 @@ Future<void> _setAsk(WidgetTester tester, bool on) async {
   await tester.pump(const Duration(milliseconds: 600));
   if (askBeforeClosing.value != on) {
     await tester.tap(
-      find.descendant(
-        of: find.ancestor(of: label, matching: find.byType(TuiSwitch)),
-        matching: find.byType(GestureDetector),
+      find.byWidgetPredicate(
+        (w) => w is TuiSwitch && w.semanticLabel == 'Ask before closing',
       ),
     );
     await tester.pump(const Duration(milliseconds: 600));

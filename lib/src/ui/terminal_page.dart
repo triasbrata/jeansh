@@ -9,14 +9,17 @@ import 'package:xterm2/xterm.dart';
 import '../data/secret_store.dart';
 import '../files/file_browser.dart';
 import '../git/git_diff.dart';
+import '../net/wol.dart';
 import '../platform.dart';
 import '../session/local_transport.dart' show localHostId;
 import '../session/session_manager.dart';
 import '../session/tailnet_forwarder.dart';
+import '../session/tmux.dart';
 import 'connect_sheet.dart';
 import 'ctrl_click.dart';
 import 'file_browser_page.dart';
 import 'file_download.dart';
+import 'pane_ops.dart';
 import 'right_click.dart';
 import 'settings_page.dart';
 import 'terminal_link.dart';
@@ -29,6 +32,7 @@ import 'tui.dart';
 import 'v2/shell_scope.dart';
 import 'v2/sidebar_mode.dart';
 import 'v2/terminal_bars.dart';
+import 'v2/terminal_find.dart';
 import 'v2/terminal_git.dart';
 
 /// Shows a [LiveSession]. Deliberately owns nothing that must survive
@@ -141,6 +145,171 @@ class _TerminalPageState extends State<TerminalPage> {
   /// not ask again.
   bool _checkingClaude = false;
 
+  /// S17 find-in-terminal state.
+  bool _finding = false;
+  final _findController = TextEditingController();
+  final _findFocus = FocusNode();
+  final _finder = TerminalFinder();
+
+  /// Whether the phone's "Couldn't reconnect" dialog has already been shown
+  /// for the current reconnect failure.
+  bool _reconnectDialogShown = false;
+
+  Terminal get _activeTerminal =>
+      _session.tmux?.focused?.terminal ?? _session.terminal;
+
+  Future<void> _autoReconnect() => _session.reconnect(secrets: widget.secrets);
+
+  void _toggleFind() {
+    setState(() {
+      _finding = !_finding;
+      if (_finding) {
+        _finder.attach(_activeTerminal);
+        if (_findController.text.isNotEmpty) {
+          _finder.search(_findController.text, terminal: _activeTerminal);
+          _jumpToCurrentMatch();
+        }
+      } else {
+        _panes.clearFind(_activeTerminal);
+      }
+    });
+    if (_finding) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _finding) _findFocus.requestFocus();
+      });
+    }
+  }
+
+  void _closeFind() {
+    if (!_finding) return;
+    setState(() {
+      _finding = false;
+      _panes.clearFind(_activeTerminal);
+    });
+  }
+
+  void _onFindChanged(String query) {
+    _finder.search(query, terminal: _activeTerminal);
+    _jumpToCurrentMatch();
+  }
+
+  void _findNext() {
+    _finder.attach(_activeTerminal);
+    if (_finder.next() != null) _jumpToCurrentMatch();
+  }
+
+  void _findPrevious() {
+    _finder.attach(_activeTerminal);
+    if (_finder.previous() != null) _jumpToCurrentMatch();
+  }
+
+  void _jumpToCurrentMatch() {
+    final match = _finder.current;
+    if (match == null) return;
+    _panes.jumpToMatch(_activeTerminal, match.line, match.start, match.end);
+  }
+
+  void _closeTab() => TabMenu.of(context)?.actions?.call()?.close();
+
+  Future<void> _wakeAndNotify() async {
+    final host = _session.host;
+    final result = await wakeNow(host.displayName, host.wolMac);
+    if (!mounted) return;
+    showToast(
+      context,
+      result.message,
+      type: result.sent ? TuiToastType.success : TuiToastType.warning,
+    );
+  }
+
+  String _paneLabel(TmuxPane pane, ShellNowRead now) {
+    final osc = pane.oscTitle?.trim();
+    if (osc != null && osc.isNotEmpty) return osc;
+    if (pane == _session.tmux?.focused && now.program != null) {
+      return now.program!;
+    }
+    return 'pane %${pane.id}';
+  }
+
+  void _showPaneMenu(TmuxPane pane, Offset at) {
+    final tmux = _session.tmux;
+    if (tmux == null) return;
+    tmux.focus(pane);
+    final tab = TabMenu.of(context)?.actions?.call();
+    TuiMenuItem<VoidCallback> item(
+      String label,
+      VoidCallback? run, {
+      bool destructive = false,
+    }) => TuiMenuItem(
+      label: label,
+      logName: label,
+      value: run ?? () {},
+      enabled: run != null,
+      destructive: destructive,
+    );
+    unawaited(
+      showActionsAt(context, at, [
+        item('Split right', tab?.splitSideBySide),
+        item('Split down', tab?.splitStacked),
+        item('Swap with next pane', tab?.swap),
+        const TuiMenuDivider(),
+        item(
+          'Close pane',
+          () => unawaited(closeTmuxPane(context, tmux, pane)),
+          destructive: true,
+        ),
+      ]),
+    );
+  }
+
+  Future<void> _showPhonePanesSheet(TmuxSession tmux, ShellNowRead now) async {
+    final panes = tmux.panes;
+    final focused = tmux.focused;
+    final tab = TabMenu.of(context)?.actions?.call();
+    await showTuiSheet<void>(
+      context,
+      builder: (ctx) => TuiSheet(
+        title: 'Panes',
+        padding: EdgeInsets.zero,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final (i, pane) in panes.indexed)
+              TuiSheetOption(
+                leading: const Icon(Icons.terminal),
+                label: '${i + 1} · ${_paneLabel(pane, now)}',
+                selected: pane == focused,
+                onTap: () {
+                  Navigator.pop(ctx);
+                  tmux.focus(pane);
+                },
+              ),
+            TuiSheetOption(
+              leading: const Icon(Icons.add),
+              label: 'Split pane',
+              enabled: tab?.splitSideBySide != null || tab?.splitStacked != null,
+              onTap: () {
+                Navigator.pop(ctx);
+                (tab?.splitStacked ?? tab?.splitSideBySide)?.call();
+              },
+            ),
+            if (focused != null)
+              TuiSheetOption(
+                leading: const Icon(Icons.close),
+                label: 'Close pane',
+                destructive: true,
+                onTap: () {
+                  Navigator.pop(ctx);
+                  unawaited(closeTmuxPane(context, tmux, focused));
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   /// Opens the chat once the host's Claude Code is one chat works with, and
   /// otherwise says why and opens nothing.
   Future<void> _openChat() async {
@@ -172,6 +341,7 @@ class _TerminalPageState extends State<TerminalPage> {
     // removed with the widget rather than held by the session.
     _session.outputTransform = _panes.outgoing;
     _session.addListener(_onSessionChanged);
+    _session.setReconnectHandler(_autoReconnect);
     _panes.init();
 
     // The session connected in its sheet before this page was built — its
@@ -197,6 +367,41 @@ class _TerminalPageState extends State<TerminalPage> {
       _browseScroll = (root: null, offset: 0);
     }
     setState(() {});
+    if (_session.isConnected || _session.reconnecting) {
+      _reconnectDialogShown = false;
+    }
+    if (_session.takeReconnected()) {
+      showToast(
+        context,
+        _session.tmux != null
+            ? 'Reconnected · tmux session restored'
+            : 'Reconnected',
+        type: TuiToastType.success,
+        logAs: 'reconnected',
+      );
+    }
+    if (_session.reconnectFailed &&
+        !_reconnectDialogShown &&
+        !isDesktop &&
+        ShellScope.phone(context)) {
+      _reconnectDialogShown = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_session.reconnectFailed) return;
+        unawaited(
+          showTuiReconnectDialog(
+            context,
+            hostName: _session.host.displayName,
+            attempts: LiveSession.reconnectMaxAttempts,
+            hasTmux: _session.tmux != null,
+            onRetry: _session.retryReconnect,
+            onWake: _session.host.wolMac.isNotEmpty
+                ? () => unawaited(_wakeAndNotify())
+                : null,
+            onCloseTab: _closeTab,
+          ),
+        );
+      });
+    }
     _announceForwards();
     final tmuxProblem = _session.takeTmuxProblem();
     if (tmuxProblem != null) {
@@ -319,9 +524,13 @@ class _TerminalPageState extends State<TerminalPage> {
   @override
   void dispose() {
     _session.removeListener(_onSessionChanged);
+    _session.clearReconnectHandler(_autoReconnect);
     if (_session.outputTransform == _panes.outgoing) {
       _session.outputTransform = null;
     }
+    _findController.dispose();
+    _findFocus.dispose();
+    _finder.dispose();
     _panes.dispose();
     // Ours to close: the drawer and the editor pane are handed this rather
     // than owning it.
@@ -687,15 +896,6 @@ class _TerminalPageState extends State<TerminalPage> {
       onPressed: actions.upload,
       icon: const Icon(Icons.attach_file),
     );
-    // The font and size come from Settings, and a change there redraws
-    // every terminal here at once, tmux's panes re-measured with them.
-    final terminals = _panes.dropTarget(
-      enabled: _session.isConnected,
-      ValueListenableBuilder(
-        valueListenable: terminalSettings,
-        builder: (context, style, _) => _buildBody(style),
-      ),
-    );
     final keyBar = _panes.keyBarWidget(
       showKeys: _session.isConnected && !isDesktop,
 
@@ -747,11 +947,45 @@ class _TerminalPageState extends State<TerminalPage> {
                 session: _session,
                 now: now,
                 onSplit: _headerSplit(),
+                onFind: _toggleFind,
+                findOpen: _finding,
                 onMenu: _showHeaderMenu,
               )
             else
               const SizedBox.shrink(),
-            Expanded(child: terminals),
+            if (beside && _finding)
+              ListenableBuilder(
+                listenable: _finder,
+                builder: (context, _) => TuiTerminalFindBar(
+                  controller: _findController,
+                  focusNode: _findFocus,
+                  countLabel: _finder.countLabel,
+                  hasMatches: _finder.matches.isNotEmpty,
+                  onChanged: _onFindChanged,
+                  onNext: _findNext,
+                  onPrevious: _findPrevious,
+                  onClose: _closeFind,
+                  onClear: () {
+                    _findController.clear();
+                    _finder.clear();
+                    _panes.clearFind(_activeTerminal);
+                  },
+                ),
+              ),
+            Expanded(
+              child: _panes.dropTarget(
+                enabled: _session.isConnected,
+                ValueListenableBuilder(
+                  valueListenable: terminalSettings,
+                  builder: (context, style, _) => _buildBody(
+                    style,
+                    now: now,
+                    beside: beside,
+                    phone: phone,
+                  ),
+                ),
+              ),
+            ),
             if (beside)
               ValueListenableBuilder(
                 valueListenable: terminalSettings,
@@ -791,9 +1025,16 @@ class _TerminalPageState extends State<TerminalPage> {
 
   /// [style] is what every terminal on the page draws with. tmux's panes are
   /// laid out in cells of it, so it is one value rather than one per view.
-  Widget _buildBody(TerminalStyle style) {
+  Widget _buildBody(
+    TerminalStyle style, {
+    ShellNowRead now = (program: null, folder: null),
+    bool beside = false,
+    bool phone = false,
+  }) {
     final error = _session.error;
-    if (error != null && !_session.isConnected) {
+    final showOverlayReconnect =
+        beside && !phone && (_session.reconnecting || _session.reconnectFailed);
+    if (error != null && !_session.isConnected && !showOverlayReconnect) {
       // Not while a sheet is over the page, saying it itself.
       if (ModalRoute.of(context)?.isCurrent == false) {
         return const SizedBox.expand();
@@ -845,6 +1086,15 @@ class _TerminalPageState extends State<TerminalPage> {
                     tmux: tmux,
                     textStyle: style,
                     padding: _padding,
+                    showTitleBars: beside && !phone,
+                    paneTitle: (pane) => _paneLabel(pane, now),
+                    disconnectedText: _session.isConnected
+                        ? null
+                        : (pane) =>
+                              '${_paneLabel(pane, now)} · '
+                              '${_session.host.displayName} disconnected',
+                    onReconnect: _session.retryReconnect,
+                    onPaneMenu: _showPaneMenu,
                     // Touching a pane is what focuses it, and the session sends
                     // the bar's keys to the focused pane, so every pane sends
                     // through it.
@@ -859,6 +1109,29 @@ class _TerminalPageState extends State<TerminalPage> {
                   ),
           ),
         ),
+        if (phone && tmux != null && tmux.panes.length > 1)
+          Positioned(
+            top: 8,
+            right: 8,
+            child: TuiPaneChip(
+              current: (tmux.focused == null
+                      ? 0
+                      : tmux.panes.indexOf(tmux.focused!)) +
+                  1,
+              total: tmux.panes.length,
+              onTap: () => unawaited(_showPhonePanesSheet(tmux, now)),
+            ),
+          ),
+        if (showOverlayReconnect)
+          Positioned.fill(
+            child: TuiReconnectCard(
+              hostName: _session.host.displayName,
+              reconnecting: _session.reconnecting,
+              onCancel: _session.cancelReconnect,
+              onReconnect: _session.retryReconnect,
+              onCloseTab: _closeTab,
+            ),
+          ),
         // Still at a sign-in once the connect sheet has sent it to a web
         // tab: the way back to that tab, rather than a blank terminal. Not
         // while a sheet is over the page, showing its own.

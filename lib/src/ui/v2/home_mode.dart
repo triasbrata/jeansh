@@ -13,6 +13,7 @@ import '../../platform.dart';
 import '../../session/local_transport.dart' show localHostId;
 import '../../session/secret_ask.dart';
 import '../../session/session_manager.dart';
+import '../agent/close_agent.dart' show closingAgents, isClosingAgent;
 import '../pane_chrome.dart';
 import '../right_click.dart';
 import '../tabs_shell.dart';
@@ -821,6 +822,7 @@ class HomeMode extends StatelessWidget {
           label: 'Close agent',
           logName: 'Close agent',
           destructive: true,
+          enabled: !isClosingAgent(host.id, ws.id, tab.id),
         ),
       ]),
     );
@@ -833,27 +835,41 @@ class HomeMode extends StatelessWidget {
       singleClick: true,
     );
     final showing = sessions.activeAgent;
-    return GestureDetector(
-      onSecondaryTapUp: (d) => menu(d.globalPosition),
-      onLongPressStart: (d) => menu(d.globalPosition),
-      child: SidebarRow(
-        label: tab.name,
-        icon: Icons.auto_awesome,
-        colour: store.projectColourOf(host.id, ws, project.id)?.picked,
-        selected:
-            showing?.hostId == host.id &&
-            showing?.workspaceId == ws.id &&
-            showing?.agentTabId == tab.id,
-        trailing: held == null ? null : list!.reconnect(held),
-        close: close,
-        subtitle: SidebarStatus(
-          every ? '$said · ${project.name}' : said,
-          dot: colour,
-        ),
-        touch: phone,
-        logName: 'Agent',
-        onTap: open,
-      ),
+    return ValueListenableBuilder<Set<(String, String, String)>>(
+      valueListenable: closingAgents,
+      builder: (context, closing, _) {
+        final shutting = closing.contains((host.id, ws.id, tab.id));
+        return GestureDetector(
+          onSecondaryTapUp: (d) => menu(d.globalPosition),
+          onLongPressStart: (d) => menu(d.globalPosition),
+          child: SidebarRow(
+            label: tab.name,
+            icon: Icons.auto_awesome,
+            colour: store.projectColourOf(host.id, ws, project.id)?.picked,
+            selected:
+                showing?.hostId == host.id &&
+                showing?.workspaceId == ws.id &&
+                showing?.agentTabId == tab.id,
+            trailing: shutting
+                ? const SidebarSpinner(size: 14)
+                : held == null
+                ? null
+                : list!.reconnect(held),
+            close: shutting ? null : close,
+            subtitle: SidebarStatus(
+              shutting
+                  ? 'Closing…'
+                  : every
+                  ? '$said · ${project.name}'
+                  : said,
+              dot: shutting ? p.dim : colour,
+            ),
+            touch: phone,
+            logName: 'Agent',
+            onTap: open,
+          ),
+        );
+      },
     );
   }
 

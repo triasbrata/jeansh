@@ -1039,12 +1039,9 @@ void main() {
       );
       expect(askBeforeClosing.value, isFalse);
       await tester.tap(
-        find
-            .descendant(
-              of: find.widgetWithText(TuiSwitch, 'Ask before closing'),
-              matching: find.byType(GestureDetector),
-            )
-            .first,
+        find.byWidgetPredicate(
+          (w) => w is TuiSwitch && w.semanticLabel == 'Ask before closing',
+        ),
       );
       await tester.pumpAndSettle();
       expect(askBeforeClosing.value, isTrue);

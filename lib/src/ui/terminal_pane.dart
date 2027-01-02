@@ -1094,6 +1094,35 @@ class TerminalPaneViewState extends State<TerminalPaneView>
   /// The keyboard button's ask, which outranks a hardware keyboard.
   void showKeyboard() => _inputKey.currentState?.showKeyboard();
 
+  /// Selects `[start, end)` on absolute buffer [line] and scrolls it into
+  /// view for terminal find.
+  void jumpToLine(int line, int start, int end) {
+    final buffer = widget.terminal.buffer;
+    if (line < 0 || line >= buffer.lines.length) return;
+    final lineLen = buffer.lines[line].length;
+    final clampedStart = start.clamp(0, lineLen);
+    final clampedEnd = end.clamp(clampedStart, lineLen);
+    selection.own(() {
+      selection.setSelection(
+        buffer.createAnchor(clampedStart, line),
+        buffer.createAnchor(clampedEnd, line),
+      );
+    });
+    if (!_scrollController.hasClients) return;
+    final render = _viewKey.currentState?.renderTerminal;
+    final lineHeight = render?.lineHeight ?? 0;
+    if (lineHeight <= 0) return;
+    final pos = _scrollController.position;
+    final target = (line * lineHeight - pos.viewportDimension * 0.35).clamp(
+      pos.minScrollExtent,
+      pos.maxScrollExtent,
+    );
+    pos.jumpTo(target);
+  }
+
+  /// Clears any active find highlight selection.
+  void clearFindSelection() => selection.clearSelection();
+
   /// Typing anywhere in the scrollback should snap back to the prompt.
   void _scrollToBottom() {
     if (!_scrollController.hasClients) return;
