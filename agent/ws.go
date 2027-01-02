@@ -111,6 +111,12 @@ type wsTab struct {
 	// Permission is the permission mode for this tab, kept so a resumed
 	// agent starts the same way. Absent means the default.
 	Permission *string `json:"permission,omitempty"`
+	// Effort is the reasoning effort level for this tab (low/medium/high/xhigh/max).
+	Effort *string `json:"effort,omitempty"`
+	// ForkOf holds the source session id until the fork learns its own session id.
+	ForkOf *string `json:"fork_of,omitempty"`
+	// ForkNotice is a one-line notice shown in a forked tab (e.g. forked mid-turn).
+	ForkNotice *string `json:"fork_notice,omitempty"`
 	// AutoName marks a name the app made (Agent N): it is replaced once, by a
 	// title from the first prompt, and never after that or when a person
 	// typed the name.
@@ -321,6 +327,12 @@ func validateWS(id string, body []byte) (*wsDoc, error) {
 			}
 			if t.Permission != nil && !permissionModes[*t.Permission] {
 				return nil, fmt.Errorf("tab %q: permission must be default, acceptEdits, accept-edits, plan, auto or bypassPermissions", t.ID)
+			}
+			if t.Effort != nil && !effortOK[*t.Effort] {
+				return nil, fmt.Errorf("tab %q: effort must be low, medium, high, xhigh or max", t.ID)
+			}
+			if t.ForkNotice != nil && len(*t.ForkNotice) > 500 {
+				return nil, fmt.Errorf("tab %q: fork_notice too long", t.ID)
 			}
 		}
 	}

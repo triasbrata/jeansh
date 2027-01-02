@@ -278,6 +278,7 @@ func tryDaemonStart(args []string, force bool) (int, bool) {
 	name := fs.String("name", "", "")
 	model := fs.String("model", "", "")
 	perm := fs.String("permission-mode", "", "")
+	effort := fs.String("effort", "", "")
 	backend := fs.String("backend", "", "")
 	provider := fs.String("provider", "", "")
 	resume := fs.String("resume", "", "")
@@ -295,6 +296,12 @@ func tryDaemonStart(args []string, force bool) (int, bool) {
 			return fail(2, "start: --backend %q conflicts with --provider %q", *backend, *provider), true
 		}
 		*backend = target
+	}
+	if *effort != "" && !effortOK[*effort] {
+		return fail(2, "start: --effort must be low, medium, high, xhigh or max"), true
+	}
+	if *effort != "" && !hasFlag(extra, "--effort") {
+		extra = append(append([]string(nil), extra...), "--effort", *effort)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), daemonCLITimeout)
@@ -318,11 +325,17 @@ func tryDaemonStart(args []string, force bool) (int, bool) {
 		}
 		return fail(1, "start: %v", err), true
 	}
-	return printJSON(map[string]any{
+	out := map[string]any{
 		"session_id":  resp.GetSession(),
 		"agent":       resp.GetAgent(),
 		"was_running": resp.GetWasRunning(),
-	}), true
+	}
+	if resp.GetSession() == "" {
+		if m, merr := readMeta(agentDir(*ws, *tab)); merr == nil && m.ForkOf != "" {
+			out["fork_of"] = m.ForkOf
+		}
+	}
+	return printJSON(out), true
 }
 
 func tryDaemonStop(args []string, force bool) (int, bool) {

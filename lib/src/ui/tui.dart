@@ -599,6 +599,8 @@ TuiMenuItem<VoidCallback> menuAction(
   bool enabled = true,
   bool? checked,
   String? shortcut,
+  String? tooltip,
+  String? line,
 }) => TuiMenuItem(
   value: onTap,
   label: label,
@@ -606,6 +608,8 @@ TuiMenuItem<VoidCallback> menuAction(
   enabled: enabled,
   checked: checked,
   shortcut: shortcut,
+  tooltip: tooltip,
+  line: line,
 );
 
 /// A page's bar as termul's terminal screen heads itself: an ← in the

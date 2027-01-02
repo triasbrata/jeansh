@@ -568,6 +568,85 @@ class AgentWorkspaces extends ChangeNotifier {
     return tab;
   }
 
+  /// Forks [sourceTabId] in [wsId] into a new sibling agent placed right after
+  /// it in the same project. The source is untouched. Returns the created tab,
+  /// or null if the source has no conversation yet or the write lost a race.
+  Future<AgentTab?> forkTab(
+    String wsId,
+    String sourceTabId, {
+    String? model,
+    String? permissionMode,
+    String? effort,
+    bool midTurn = false,
+    void Function()? onListed,
+  }) async {
+    AgentTab? forked;
+    String? effectivePerm;
+    String? projectId;
+    final stored = await _mutate(wsId, (w) {
+      final project = w.projectOfTab(sourceTabId);
+      if (project == null) return w;
+      final index = project.tabs.indexWhere((t) => t.id == sourceTabId);
+      if (index < 0) return w;
+      final source = project.tabs[index];
+      final sourceSession = (source.session?.isNotEmpty ?? false)
+          ? source.session!
+          : (source.forkOf?.isNotEmpty ?? false ? source.forkOf! : null);
+      if (sourceSession == null) return w;
+      projectId = project.id;
+      final label = nextForkName(source.name, [for (final t in w.allTabs) t.name]);
+      final rawModel = model ?? source.model;
+      final rawPerm = permissionMode ?? source.permission;
+      final rawEffort = effort ?? source.effort;
+      effectivePerm = rawPerm == null || rawPerm == 'default' ? null : rawPerm;
+      forked = AgentTab(
+        id: newAgentTabId(w, project, label),
+        name: label,
+        autoName: false,
+        session: null,
+        forkOf: sourceSession,
+        forkNotice: midTurn ? forkMidTurnNotice : null,
+        model: rawModel == null || rawModel == 'default' ? null : rawModel,
+        permission: effectivePerm,
+        effort: rawEffort == null || rawEffort.isEmpty ? null : rawEffort,
+        backend: source.backend,
+      );
+      final tabs = [...project.tabs];
+      tabs.insert(index + 1, forked!);
+      return w.withProject(project.copyWith(tabs: tabs));
+    }, tab: sourceTabId);
+    if (stored == null || forked == null) return null;
+    _selected = wsId;
+    _selectedProject = projectId;
+    _selectedTab = forked!.id;
+    onListed?.call();
+    _changed();
+    await ensureStarted(
+      wsId,
+      forked!.id,
+      permissionMode: effectivePerm,
+      fork: true,
+    );
+    return forked;
+  }
+
+  /// Dismisses the one-line fork notice on [tabId] in [wsId].
+  Future<bool> dismissForkNotice(String wsId, String tabId) async {
+    final stored = await _mutate(wsId, (w) {
+      final p = w.projectOfTab(tabId);
+      if (p == null) return w;
+      return w.withProject(
+        p.copyWith(
+          tabs: [
+            for (final t in p.tabs)
+              t.id == tabId ? t.copyWith(clearForkNotice: true) : t,
+          ],
+        ),
+      );
+    }, tab: tabId);
+    return stored != null;
+  }
+
   /// Imports Claude Code [picks] into the workspace [wsId], or into a new one
   /// named [newName] (issue #538): a project for each folder (one with the
   /// same path reused), an agent tab for each session. A finished session is
@@ -1236,6 +1315,13 @@ class AgentWorkspaces extends ChangeNotifier {
     final project = ws?.projectOfTab(tabId);
     final tab = project?.tabs.where((t) => t.id == tabId).firstOrNull;
     if (ws == null || project == null || tab == null) return null;
+    final pendingFork =
+        (tab.session == null || tab.session!.isEmpty) &&
+        (tab.forkOf?.isNotEmpty ?? false);
+    final effectiveFork = fork || pendingFork;
+    final resumeSession = (tab.session?.isNotEmpty ?? false)
+        ? tab.session
+        : tab.forkOf;
     final session = await cli.start(
       ws: wsId,
       tab: tabId,
@@ -1243,8 +1329,9 @@ class AgentWorkspaces extends ChangeNotifier {
       name: '${project.name} · ${tab.name}',
       model: tab.model,
       permissionMode: _wireMode(permissionMode ?? tab.permission, tab.backend),
-      resume: tab.session,
-      fork: fork,
+      effort: tab.effort,
+      resume: resumeSession,
+      fork: effectiveFork,
       via: via,
       backend: tab.backend,
     );
@@ -1253,7 +1340,7 @@ class AgentWorkspaces extends ChangeNotifier {
       ..._states,
       '$wsId/$tabId': _states['$wsId/$tabId'] ?? 'running',
     };
-    if (tab.session != session) {
+    if (session.isNotEmpty && (tab.session != session || tab.forkOf != null)) {
       await _mutate(wsId, (w) {
         final p = w.projectOfTab(tabId);
         if (p == null) return w;
@@ -1261,7 +1348,9 @@ class AgentWorkspaces extends ChangeNotifier {
           p.copyWith(
             tabs: [
               for (final t in p.tabs)
-                t.id == tabId ? t.copyWith(session: session) : t,
+                t.id == tabId
+                    ? t.copyWith(session: session, clearForkOf: true)
+                    : t,
             ],
           ),
         );
@@ -1269,7 +1358,7 @@ class AgentWorkspaces extends ChangeNotifier {
     } else {
       _changed();
     }
-    return session;
+    return session.isEmpty ? null : session;
   }
 
   /// Keeps [session] as the Claude session of the tab, for every device: a
@@ -1282,7 +1371,9 @@ class AgentWorkspaces extends ChangeNotifier {
         p.copyWith(
           tabs: [
             for (final t in p.tabs)
-              t.id == tabId ? t.copyWith(session: session) : t,
+              t.id == tabId
+                  ? t.copyWith(session: session, clearForkOf: true)
+                  : t,
           ],
         ),
       );

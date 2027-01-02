@@ -217,6 +217,20 @@ func (b *ACPBackend) nextID(kind string, seq *atomic.Int64) string {
 	return fmt.Sprintf("acp-%s-%s-%d", kind, prefix, seq.Add(1))
 }
 
+func (b *ACPBackend) stripForkFlag() {
+	b.mu.Lock()
+	b.extra = stripFlag(b.extra, "--fork-session")
+	b.mu.Unlock()
+}
+
+func (b *ACPBackend) ensureForkFlag() {
+	b.mu.Lock()
+	if !hasFlag(b.extra, "--fork-session") {
+		b.extra = append(append([]string(nil), b.extra...), "--fork-session")
+	}
+	b.mu.Unlock()
+}
+
 func (b *ACPBackend) closeResources() {
 	if b.errf != nil {
 		b.errf.Close()

@@ -3045,6 +3045,7 @@ void main() {
       const own = [
         'Rename…',
         'Reset to automatic name',
+        'Fork',
         'Sleep when idle…',
         'Restart agent',
       ];

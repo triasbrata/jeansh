@@ -270,19 +270,35 @@ func cmdServe(args []string) int {
 	name := fs.String("name", "", "")
 	model := fs.String("model", "", "")
 	perm := fs.String("permission-mode", "", "")
+	effortFlag := fs.String("effort", "", "")
 	backendFlag := fs.String("backend", "", "")
 	session := fs.String("session", "", "")
 	resume := fs.Bool("resume", false, "")
 	// In the place of an older relay whose claude slept (replace.go).
 	asleep := fs.Bool("asleep", false, "")
 	idleFlag := fs.String("idle", "", "")
-	if err := fs.Parse(args); err != nil || !validID(*ws) || !validID(*tab) || *session == "" {
+	if err := fs.Parse(args); err != nil || !validID(*ws) || !validID(*tab) {
 		return 2
 	}
 	dir := agentDir(*ws, *tab)
 	startupFail := func(msg string) int {
 		os.WriteFile(filepath.Join(dir, "startup.err"), []byte(msg+"\n"), 0o600)
 		return 1
+	}
+	if *session == "" {
+		if old, err := readMeta(dir); err != nil || old.ForkOf == "" {
+			return 2
+		}
+	}
+	effortVal := *effortFlag
+	if extraEffort, stripped := extractFlagValue(extra, "--effort"); extraEffort != "" {
+		extra = stripped
+		if effortVal == "" {
+			effortVal = extraEffort
+		}
+	}
+	if effortVal != "" && !effortOK[effortVal] {
+		return startupFail("bad effort level " + strconv.Quote(effortVal))
 	}
 	backendID, err := parseBackend(*backendFlag)
 	if err != nil {
@@ -376,7 +392,7 @@ func cmdServe(args []string) int {
 		claudeVer = claudeVersion(claude)
 	}
 	s.meta = &meta{IdleOverride: override, Ws: *ws, Tab: *tab, Backend: backendID, SessionID: *session, Cwd: *cwd, Name: *name, Model: *model,
-		PermMode: *perm, Started: now(), ClaudeVersion: claudeVer, ClaudePath: claude, ClaudeSource: claudeSource, Pid: os.Getpid(),
+		PermMode: *perm, Effort: effortVal, Started: now(), ClaudeVersion: claudeVer, ClaudePath: claude, ClaudeSource: claudeSource, Pid: os.Getpid(),
 		Idle: effectiveIdle(override).String()}
 	if kept != nil {
 		// Everything set on the agent since its start is in meta, not in the
@@ -390,8 +406,25 @@ func cmdServe(args []string) int {
 		kept.Idle = effectiveIdle(kept.IdleOverride).String()
 		kept.Pid = os.Getpid()
 		s.meta = kept
+		if kept.ForkOf == "" && kept.SessionID != "" {
+			s.stripForkFlagLocked()
+		} else if kept.ForkOf != "" && kept.SessionID == "" {
+			s.ensureForkFlagLocked()
+		}
+	} else if old, err := readMeta(dir); err == nil && old.SessionID == "" && old.ForkOf != "" {
+		// Relay restart before a fork received its own session id from init:
+		// keep ForkOf separate and never adopt the source session id.
+		s.meta.ForkOf = old.ForkOf
+		s.meta.SessionID = ""
+		s.ensureForkFlagLocked()
+	} else if *resume && hasFlag(extra, "--fork-session") && *session != "" {
+		// New fork: hold the source id in ForkOf until init assigns the fork's
+		// own session id, so a restart never resumes the source in two agents.
+		s.meta.ForkOf = *session
+		s.meta.SessionID = ""
+		s.ensureForkFlagLocked()
 	}
-	if isClaudeBackend(backendID) || (*resume && s.meta.sessionForBackend(backendID) == "") {
+	if s.meta.SessionID != "" && (isClaudeBackend(backendID) || (*resume && s.meta.sessionForBackend(backendID) == "")) {
 		s.meta.setBackendSession(backendID, s.meta.SessionID)
 	}
 	if !s.asOld {
@@ -402,7 +435,7 @@ func cmdServe(args []string) int {
 	if old, err := readMeta(dir); err == nil && kept == nil {
 		s.meta.LimitContinue = old.LimitContinue
 	}
-	if kept == nil && *resume {
+	if kept == nil && *resume && s.meta.ForkOf == "" {
 		// The relay before this one ran the session on the version it noted.
 		if old, err := readMeta(dir); err == nil {
 			if old.ClaudeVersion != "" {
@@ -448,12 +481,15 @@ func cmdServe(args []string) int {
 				if *perm == "" && old.PermMode != "" {
 					s.meta.PermMode = old.PermMode
 				}
-				s.meta.Effort, s.meta.Ultracode, s.meta.PickedFrom = old.Effort, old.Ultracode, old.PickedFrom
+				if effortVal == "" && old.Effort != "" {
+					s.meta.Effort = old.Effort
+				}
+				s.meta.Ultracode, s.meta.PickedFrom = old.Ultracode, old.PickedFrom
 			}
 		}
 	}
 	s.meta.syncActiveBackendState()
-	s.spoken = *resume || mode == "awake"
+	s.spoken = *resume || mode == "awake" || s.meta.ForkOf != ""
 	if reloaded || took {
 		s.mu.Lock()
 		s.emitRelayLocked(map[string]any{"relay": "reloaded", "version": Version})
@@ -477,11 +513,11 @@ func cmdServe(args []string) int {
 		s.statusLocked(true)
 		s.mu.Unlock()
 	} else {
-		resumeChild := *resume
+		resumeChild := *resume || (s.meta.ForkOf != "" && s.meta.SessionID == "")
 		if reloaded {
 			resumeChild = mode == "awake"
 		}
-		if !isClaudeBackend(backendID) && s.meta.sessionForBackend(backendID) == "" {
+		if !isClaudeBackend(backendID) && s.meta.sessionForBackend(backendID) == "" && s.meta.ForkOf == "" {
 			resumeChild = false
 		}
 		if err := s.startChild(resumeChild); err != nil {
@@ -756,7 +792,11 @@ func (s *server) onBackendEvent(ev BackendEvent) {
 		s.rate, s.turnRate, s.answered = rateInfo{}, rateInfo{}, false
 		s.sched.reset()
 		// What the transcript holds already is not a scheduled run of this process.
-		s.sched.metaOff = transcriptSize(s.meta.SessionID)
+		schedSID := s.meta.SessionID
+		if schedSID == "" {
+			schedSID = s.meta.ForkOf
+		}
+		s.sched.metaOff = transcriptSize(schedSID)
 		s.idleFrom = time.Time{}
 		s.lineBroken = false
 		s.resumedBeforeInit = ev.Started.Resumed
@@ -769,6 +809,9 @@ func (s *server) onBackendEvent(ev BackendEvent) {
 			"relay": "started", "pid": ev.Started.PID, "session_id": m.SessionID,
 			"resumed": ev.Started.Resumed, "claude_version": ev.Started.Version,
 			"claude_path": ev.Started.Path, "diag": ev.Started.Diag, "cwd": m.Cwd,
+		}
+		if m.ForkOf != "" {
+			started["fork_of"] = m.ForkOf
 		}
 		if waking {
 			started["waking"] = true
@@ -1105,11 +1148,22 @@ func (s *server) onClaudeLine(line []byte) {
 			}
 		}
 	}
-	mismatch := p.Type == "system" && p.Subtype == "init" && p.SessionID != "" && p.SessionID != s.meta.SessionID
+	forking := s.meta.ForkOf != ""
+	mismatch := p.Type == "system" && p.Subtype == "init" && p.SessionID != "" &&
+		p.SessionID != s.meta.SessionID &&
+		(!forking || p.SessionID != s.meta.ForkOf)
 	if mismatch {
 		old := s.meta.SessionID
+		if old == "" && s.meta.ForkOf != "" {
+			old = s.meta.ForkOf
+		}
+		wasFork := s.meta.ForkOf != ""
+		s.meta.ForkOf = ""
 		s.meta.resetBackendWatermarks(s.backendIDLocked())
 		s.meta.setBackendSession(s.meta.Backend, p.SessionID)
+		if wasFork || hasFlag(s.extra, "--fork-session") {
+			s.stripForkFlagLocked()
+		}
 		if rules := loadRules(s.dir, old, s.folder); len(rules) > 0 {
 			saveRules(s.dir, p.SessionID, s.folder, rules) // the same agent's
 		}
@@ -1510,10 +1564,10 @@ func (s *server) handleConn(conn net.Conn) {
 		}
 	}
 	s.clients[c] = struct{}{}
-	ws, tab, sid := s.meta.Ws, s.meta.Tab, s.meta.SessionID
+	ws, tab, sid, forkOf := s.meta.Ws, s.meta.Tab, s.meta.SessionID, s.meta.ForkOf
 	s.mu.Unlock()
 
-	go s.writer(c, files, h.From, h.Tail, snap, first1, ws, tab, sid)
+	go s.writer(c, files, h.From, h.Tail, snap, first1, ws, tab, sid, forkOf)
 
 	for {
 		line, err := readLine(br, maxInputLine)
@@ -1588,7 +1642,7 @@ func (s *server) drainClientInput(c *client, first []byte) {
 }
 
 // writer sends the attach banner, the replay and then the live queue.
-func (s *server) writer(c *client, files []*os.File, from uint64, tail int64, snap, first uint64, ws, tab, sid string) {
+func (s *server) writer(c *client, files []*os.File, from uint64, tail int64, snap, first uint64, ws, tab, sid, forkOf string) {
 	defer func() {
 		for _, f := range files {
 			f.Close()
@@ -1638,6 +1692,9 @@ func (s *server) writer(c *client, files []*os.File, from uint64, tail int64, sn
 		// It preserves jeansh_retry_of for other devices and strips it before
 		// forwarding user messages to backends.
 		"retry_of": !s.asOld}
+	if forkOf != "" {
+		attached["fork_of"] = forkOf
+	}
 	if cut > 0 {
 		attached["tail"] = true
 	}
@@ -2389,18 +2446,19 @@ func (s *server) statusLocked(force bool) {
 		pend = s.restartPend.perm
 	}
 	turn, asking := s.turnActive, len(s.pending)+len(s.dbAsks)
+	spoken := s.spoken || s.meta.ForkOf != "" || transcriptSize(s.meta.SessionID) > 0
 	next := s.sched.nextRun()
 	limit, limitAt := s.limitStateLocked(), int64(0)
 	if limit == "waiting" {
 		limitAt = s.limit.Due
 	}
-	sig := fmt.Sprintf("%d %d %d %s %t %d %d %d %s %d", bg, cron, sleepAt, pend, turn, asking, jobs, next, limit, limitAt)
+	sig := fmt.Sprintf("%d %d %d %s %t %d %t %d %d %s %d", bg, cron, sleepAt, pend, turn, asking, spoken, jobs, next, limit, limitAt)
 	if sig == s.statusSig && !force {
 		return
 	}
 	s.statusSig = sig
 	s.meta.Bg, s.meta.Cron, s.meta.SleepAt, s.meta.RestartPending = bg, cron, sleepAt, pend
-	s.meta.Turn, s.meta.Asking, s.meta.Jobs, s.meta.NextRun = &turn, asking, jobs, next
+	s.meta.Turn, s.meta.Asking, s.meta.Spoken, s.meta.Jobs, s.meta.NextRun = &turn, asking, &spoken, jobs, next
 	s.meta.Limit, s.meta.LimitAt = limit, limitAt
 	writeMeta(s.dir, s.meta)
 }
@@ -2559,7 +2617,7 @@ func (s *server) reload(ln net.Listener, lk *os.File, up *upgrade) {
 	mode := "asleep"
 	if s.reloadWake {
 		mode = "fresh"
-		if s.spoken || transcriptSize(s.meta.SessionID) > 0 {
+		if s.spoken || s.meta.ForkOf != "" || transcriptSize(s.meta.SessionID) > 0 {
 			mode = "awake"
 		}
 	}
@@ -2686,16 +2744,18 @@ func (s *server) tryWake() map[string]any {
 func (s *server) wake() {
 	s.mu.Lock()
 	fresh := s.freshStart
-	resume := !fresh && s.meta.sessionForBackend(s.meta.Backend) != ""
+	resume := !fresh && (s.meta.sessionForBackend(s.meta.Backend) != "" || s.meta.ForkOf != "")
 	s.freshStart = false
 	if fresh {
 		active := s.backendIDLocked()
 		s.meta.resetBackendWatermarks(active)
+		s.meta.ForkOf = ""
+		s.stripForkFlagLocked()
 		if isClaudeBackend(active) && s.meta.SessionID == "" {
 			s.meta.setBackendSession(active, uuidV4())
 		}
 		writeMeta(s.dir, s.meta)
-	} else if active := s.backendIDLocked(); isClaudeBackend(active) && s.meta.SessionID == "" {
+	} else if active := s.backendIDLocked(); isClaudeBackend(active) && s.meta.SessionID == "" && s.meta.ForkOf == "" {
 		s.meta.setBackendSession(active, uuidV4())
 		writeMeta(s.dir, s.meta)
 	}
@@ -3107,6 +3167,59 @@ func hasFlag(args []string, flag string) bool {
 		}
 	}
 	return false
+}
+
+// stripFlag returns a copy of args without flag or flag=value entries.
+func stripFlag(args []string, flag string) []string {
+	out := make([]string, 0, len(args))
+	for _, a := range args {
+		if a == flag || strings.HasPrefix(a, flag+"=") {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// extractFlagValue extracts the last value of flag (as "flag value" or
+// "flag=value") and returns the remaining args without those occurrences.
+func extractFlagValue(args []string, flag string) (string, []string) {
+	val := ""
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == flag && i+1 < len(args) {
+			val = args[i+1]
+			i++
+			continue
+		}
+		if strings.HasPrefix(a, flag+"=") {
+			val = a[len(flag)+1:]
+			continue
+		}
+		out = append(out, a)
+	}
+	return val, out
+}
+
+// stripForkFlagLocked removes --fork-session from s.extra and the active
+// backend so subsequent wakes never fork again.
+func (s *server) stripForkFlagLocked() {
+	s.extra = stripFlag(s.extra, "--fork-session")
+	if b, ok := s.backend.(interface{ stripForkFlag() }); ok {
+		b.stripForkFlag()
+	}
+}
+
+// ensureForkFlagLocked guarantees --fork-session is present on s.extra and the
+// active backend while a fork has not yet received its own session id.
+func (s *server) ensureForkFlagLocked() {
+	if !hasFlag(s.extra, "--fork-session") {
+		s.extra = append(append([]string(nil), s.extra...), "--fork-session")
+	}
+	if b, ok := s.backend.(interface{ ensureForkFlag() }); ok {
+		b.ensureForkFlag()
+	}
 }
 
 // schedEvent is the relay event that carries the schedule snapshot.

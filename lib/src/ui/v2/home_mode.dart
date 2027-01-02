@@ -742,6 +742,7 @@ class HomeMode extends StatelessWidget {
     order.add(('agent:${tab.id}', open));
     void ask(AgentMenuAction action) =>
         _ask(host, ws, action, project: project, tab: tab);
+    final forkable = store.canFork(tab);
     void shut() => unawaited(_closeAgent(context, host, ws, tab, order));
     void menu(Offset at) => unawaited(
       showActionsAt(context, at, [
@@ -757,6 +758,14 @@ class HomeMode extends StatelessWidget {
           value: () => ask(AgentMenuAction.resetAgentName),
           label: 'Reset to automatic name',
           logName: 'Reset agent name',
+        ),
+        TuiMenuItem(
+          value: () => ask(AgentMenuAction.forkAgent),
+          label: 'Fork',
+          logName: 'Fork agent',
+          enabled: forkable,
+          tooltip: forkable ? null : forkDisabledEmptyReason,
+          line: forkable ? null : forkDisabledEmptyReason,
         ),
         TuiMenuItem(
           value: () => ask(AgentMenuAction.sleepWhenIdle),
@@ -775,12 +784,12 @@ class HomeMode extends StatelessWidget {
             label: 'Reload agent…',
             logName: 'Reload agent',
           ),
-        // The open tab's own entries, but its Rename: the agent is renamed as
-        // itself, above.
+        // The open tab's own entries, but its Rename and Fork: the agent
+        // provides both itself, above.
         if (held != null)
           for (final entry in list!.menu(held))
             if (entry is! TuiMenuItem<VoidCallback> ||
-                entry.label != 'Rename tab…')
+                (entry.label != 'Rename tab…' && entry.label != 'Fork'))
               entry,
         // With a tab, Move to window is its way to a window of its own.
         if (mine == null && window != null && !phone)

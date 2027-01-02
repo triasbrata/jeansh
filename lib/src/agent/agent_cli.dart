@@ -291,6 +291,7 @@ class AgentInfo {
     required this.tab,
     required this.state,
     this.session,
+    this.forkOf,
     this.idleSecs = 900,
     this.idleSet = '',
     this.bg = 0,
@@ -299,6 +300,7 @@ class AgentInfo {
     this.restartPending = '',
     this.turn,
     this.asking = 0,
+    this.spoken,
     this.needsReload = false,
     this.jobs = 0,
     this.nextRun = 0,
@@ -326,6 +328,9 @@ class AgentInfo {
   final String state;
   final String? session;
 
+  /// Source session id while a forked agent has not yet received its own id.
+  final String? forkOf;
+
   /// What it sleeps after, in seconds (0 never), and its own setting ("" when
   /// it follows the host's).
   final int idleSecs;
@@ -345,6 +350,9 @@ class AgentInfo {
 
   /// Permission asks nobody has answered.
   final int asking;
+
+  /// Whether the agent has any conversation messages yet; null when unknown.
+  final bool? spoken;
 
   /// Its relay runs a helper too old to take the one on the host's disk by
   /// itself: stopping and starting it does.
@@ -452,6 +460,7 @@ class AgentCommands {
     required String name,
     String? model,
     String? permissionMode,
+    String? effort,
     String? resume,
     bool fork = false,
     String? via,
@@ -462,6 +471,7 @@ class AgentCommands {
       '${backend == null || backend.isEmpty || backend == AgentBackend.defaultId ? '' : ' --backend ${agentQuote(backend)}'}'
       '${model == null || model.isEmpty ? '' : ' --model ${agentQuote(model)}'}'
       '${permissionMode == null || permissionMode.isEmpty ? '' : ' --permission-mode ${agentQuote(permissionMode)}'}'
+      '${effort == null || effort.isEmpty ? '' : ' --effort ${agentQuote(effort)}'}'
       '${resume == null ? '' : ' --resume ${agentQuote(resume)}'}'
       // Where the relay is started from (see jeansh-agent's `--via`).
       '${via == null || via.isEmpty ? '' : ' --via ${agentQuote(via)}'}'
@@ -965,6 +975,14 @@ class AgentCli {
           backendsRefused = true;
           body = body.copyWith(
             projects: [for (final p in body.projects) p.withoutBackends()],
+          );
+          continue;
+        }
+        if (e.message.contains('unknown field "effort"') ||
+            e.message.contains('unknown field "fork_of"') ||
+            e.message.contains('unknown field "fork_notice"')) {
+          body = body.copyWith(
+            projects: [for (final p in body.projects) p.withoutForkFields()],
           );
           continue;
         }
@@ -1598,6 +1616,9 @@ class AgentCli {
                   tab: a['tab'] as String,
                   state: a['state'] as String? ?? 'exited',
                   session: a['session'] as String?,
+                  forkOf: a['fork_of'] is String && (a['fork_of'] as String).isNotEmpty
+                      ? a['fork_of'] as String
+                      : null,
                   idleSecs: a['idle_secs'] is int ? a['idle_secs'] as int : 900,
                   idleSet: a['idle_set'] is String
                       ? a['idle_set'] as String
@@ -1615,6 +1636,7 @@ class AgentCli {
                       : '',
                   turn: a['turn'] is bool ? a['turn'] as bool : null,
                   asking: a['asking'] is int ? a['asking'] as int : 0,
+                  spoken: a['spoken'] is bool ? a['spoken'] as bool : null,
                   backend: AgentBackend.normalize(a['backend']),
                   row: jsonEncode(a),
                 ),
@@ -1638,6 +1660,9 @@ class AgentCli {
                   tab: a['tab'] as String,
                   state: a['state'] as String? ?? 'exited',
                   session: a['session'] as String?,
+                  forkOf: a['fork_of'] is String && (a['fork_of'] as String).isNotEmpty
+                      ? a['fork_of'] as String
+                      : null,
                   idleSecs: a['idle_secs'] is int ? a['idle_secs'] as int : 900,
                   idleSet: a['idle_set'] is String
                       ? a['idle_set'] as String
@@ -1655,6 +1680,7 @@ class AgentCli {
                       : '',
                   turn: a['turn'] is bool ? a['turn'] as bool : null,
                   asking: a['asking'] is int ? a['asking'] as int : 0,
+                  spoken: a['spoken'] is bool ? a['spoken'] as bool : null,
                   backend: AgentBackend.normalize(a['backend']),
                   row: jsonEncode(a),
                 ),
@@ -1688,6 +1714,7 @@ class AgentCli {
     required String name,
     String? model,
     String? permissionMode,
+    String? effort,
     String? resume,
     bool fork = false,
     String? via,
@@ -1695,6 +1722,10 @@ class AgentCli {
   }) async => _grpcOrFallback(
     (client) async {
       try {
+        final extraArgs = <String>[
+          if (fork) '--fork-session',
+          if (effort != null && effort.isNotEmpty) ...['--effort', effort],
+        ];
         final resp = await client.startTab(
           pb.StartTabRequest(
             ws: ws,
@@ -1711,10 +1742,10 @@ class AgentCli {
                 : backend,
             resume: resume ?? '',
             via: via ?? '',
-            extraArgs: fork ? const ['--fork-session'] : const [],
+            extraArgs: extraArgs,
           ),
         );
-        if (resp.session.isEmpty) {
+        if (resp.session.isEmpty && !fork) {
           throw const AgentCliException('The agent did not say its session.');
         }
         return resp.session;
@@ -1733,6 +1764,7 @@ class AgentCli {
             name: name,
             model: model,
             permissionMode: permissionMode,
+            effort: effort,
             resume: resume,
             fork: fork,
             via: via,
@@ -1741,6 +1773,9 @@ class AgentCli {
         ),
       );
       final id = v['session_id'];
+      if (fork && id is String && id.isEmpty) {
+        return '';
+      }
       if (id is! String || id.isEmpty) {
         throw const AgentCliException('The agent did not say its session.');
       }

@@ -13,6 +13,7 @@ enum AgentMenuAction {
   removeProject,
   renameAgent,
   resetAgentName,
+  forkAgent,
   sleepWhenIdle,
   restartAgent,
   reloadAgent,

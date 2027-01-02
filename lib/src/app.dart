@@ -1908,7 +1908,8 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
         final now = sessions.activeAgent;
         if (standIn != null) {
           sessions.closeAgent(standIn);
-        } else if (now != null &&
+        } else if (asked.action != AgentMenuAction.forkAgent &&
+            now != null &&
             now.hostId == host.id &&
             now.agentTabId.isNotEmpty) {
           focus.value = AgentFocus(
@@ -2586,6 +2587,18 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
                       sessions: window.sessions,
                       agents: _home,
                       agentCard: (host) => _agentCard(window, host),
+                      onForkAgent: (tab) => _openAgentTab(
+                        window,
+                        tab.host,
+                        AgentFocus(
+                          workspace: tab.workspaceId,
+                          tab: tab.agentTabId,
+                          action: AgentMenuAction.forkAgent,
+                          done: () => unawaited(_home.refresh()),
+                          imported: (wsId, tabId) =>
+                              unawaited(_home.showImported(tab.hostId, wsId, tabId)),
+                        ),
+                      ),
                       onCloseWindow: () => _windowSet.closeWindow(window),
                       onPlus: () => _plus(window),
                       groups: window.groups,
