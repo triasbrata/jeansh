@@ -276,7 +276,7 @@ void main() {
       await t.pumpAndSettle();
       // The server's words in the banner, Copy beside them, and what it means.
       expect(
-        t.widget<Text>(find.byKey(const ValueKey('db-error-text'))).data,
+        t.widget<TuiText>(find.byKey(const ValueKey('db-error-text'))).data,
         'not authorized on shop',
       );
       expect(find.byKey(const ValueKey('db-error-copy')), findsOneWidget);
