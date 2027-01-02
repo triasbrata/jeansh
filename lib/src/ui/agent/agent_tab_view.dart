@@ -3448,7 +3448,8 @@ class _AgentTabViewState extends State<AgentTabView>
                 controller: _text,
                 commands: _slashCommandsSnapshot(chat),
                 onOpen: () {
-                  if (chat.slashCommands == null) {
+                  if (chat.slashCommands == null &&
+                      (chat.sleep == 'sleeping' || chat.sleep == 'waking')) {
                     chat.requestSlashCommands();
                   }
                 },

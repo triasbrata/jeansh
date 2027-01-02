@@ -2383,6 +2383,28 @@ void main() {
         await tester.pumpWidget(const SizedBox());
       },
     );
+
+    testWidgets(
+      'typing / while live without commands does not send jeansh_wake',
+      (tester) async {
+        _big(tester);
+        final (chat, wire) = await _chat();
+        await tester.pumpWidget(_view(chat));
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(chat.sleep, isNull);
+        expect(chat.slashCommands, isNull);
+
+        await tester.enterText(find.byType(EditableText), '/');
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(wire.written, isEmpty);
+        expect(find.text('Reading the commands on the host…'), findsOneWidget);
+        expect(find.byIcon(Icons.refresh), findsNothing);
+
+        chat.dispose();
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
   });
 
   testWidgets('a message that was only a picture shows the picture, and one '
