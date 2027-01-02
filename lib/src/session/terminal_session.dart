@@ -110,6 +110,12 @@ abstract class CommandCapable {
   Stream<String> run(String command, {bool pty = false});
 }
 
+/// Optional capability: measuring round-trip latency to the remote host.
+abstract class PingCapable {
+  /// Sends a lightweight keep-alive request and returns the round-trip time.
+  Future<Duration> ping();
+}
+
 /// Optional capability: the pid of the shell on this very machine, which a
 /// local session has and a connection to another host does not. What lets
 /// Duplicate session read the foreground job from the kernel, exactly.

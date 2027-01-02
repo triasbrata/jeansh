@@ -66,6 +66,6 @@
   "lib/src/ui/v2/profile_bar.dart": 2,
   "lib/src/ui/v2/shell.dart": 4,
   "lib/src/ui/v2/sidebar_row.dart": 5,
-  "lib/src/ui/v2/terminal_bars.dart": 7,
+  "lib/src/ui/v2/terminal_bars.dart": 5,
   "lib/src/ui/v2/workspace_setup.dart": 1
 }

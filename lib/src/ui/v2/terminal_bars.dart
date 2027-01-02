@@ -7,6 +7,8 @@ import '../../screen_poll.dart';
 import '../../session/session_manager.dart';
 import '../settings_page.dart' show terminalFonts;
 import '../termul/termul_theme.dart';
+import '../termul/tui_progress.dart';
+import '../termul/tui_terminal_chrome.dart';
 import 'followed_shell.dart';
 import 'sidebar_row.dart';
 
@@ -61,7 +63,10 @@ class _ShellNowState extends State<ShellNow> {
     super.didChangeDependencies();
     final seen = Visibility.of(context);
     // Asked rarely while it was not: read at once on showing.
-    if (seen && !_seen && widget.active && _connected) unawaited(_read());
+    if (seen && !_seen && widget.active && _connected) {
+      unawaited(_read());
+      if (widget.session.canPing) unawaited(widget.session.measureLatency());
+    }
     _seen = seen;
   }
 
@@ -101,8 +106,10 @@ class _ShellNowState extends State<ShellNow> {
     _now = (program: null, folder: null);
     if (!widget.active || !_connected) return;
     unawaited(_read());
+    if (widget.session.canPing) unawaited(widget.session.measureLatency());
     _poll = ScreenPoll(ShellFolder.every, () {
       if (widget.session.folderReadsFree) unawaited(_read());
+      if (widget.session.canPing) unawaited(widget.session.measureLatency());
     }, onScreen: () => _seen);
   }
 
@@ -149,6 +156,8 @@ class TerminalHeader extends StatelessWidget {
     required this.now,
     required this.onSplit,
     required this.onMenu,
+    this.onFind,
+    this.findOpen = false,
   });
 
   final LiveSession session;
@@ -156,6 +165,12 @@ class TerminalHeader extends StatelessWidget {
 
   /// Splits the focused pane, side by side or stacked; null where it cannot.
   final void Function(bool stacked)? onSplit;
+
+  /// Toggles the find bar in the terminal (S17); null hides the button.
+  final VoidCallback? onFind;
+
+  /// Whether the find bar is currently open.
+  final bool findOpen;
 
   /// Opens the menu, its corner at the position given.
   final void Function(Offset at) onMenu;
@@ -240,6 +255,15 @@ class TerminalHeader extends StatelessWidget {
             logName: 'Split down',
             onPressed: split == null ? null : () => split(true),
           ),
+          if (onFind != null) ...[
+            const SizedBox(width: 12),
+            SidebarAction(
+              icon: Icons.search,
+              tooltip: 'Find in terminal',
+              logName: 'Find in terminal',
+              onPressed: onFind,
+            ),
+          ],
           const SizedBox(width: 12),
           Builder(
             builder: (context) => SidebarAction(
@@ -258,10 +282,17 @@ class TerminalHeader extends StatelessWidget {
   }
 }
 
-/// How a connection that is not up reads, and its dot's colour.
+/// How a connection reads, and its dot's colour.
 (String, Color) _connection(BuildContext context, LiveSession session) {
   final p = TermulThemeData.of(context).palette;
-  if (session.isConnected) return ('', p.green);
+  if (session.reconnecting) {
+    final n = session.reconnectAttempt;
+    return ('reconnecting ($n/${LiveSession.reconnectMaxAttempts})…', p.yellow);
+  }
+  if (session.isConnected) {
+    final ms = session.latencyMs;
+    return (ms != null ? '$ms ms' : '', p.green);
+  }
   if (session.connecting) return ('connecting…', p.yellow);
   return ('offline', p.muted);
 }
@@ -314,7 +345,10 @@ class TerminalStatusBar extends StatelessWidget {
       ),
       child: Row(
         children: [
-          _dot(colour),
+          if (session.reconnecting)
+            const TuiSpinner(style: TuiSpinnerStyle.ring, size: 11)
+          else
+            _dot(colour),
           const SizedBox(width: 8),
           // What does not fit a narrow pane is cut off from the right.
           Expanded(
@@ -413,33 +447,22 @@ class TerminalConnectionLine extends StatelessWidget {
     listenable: session,
     builder: (context, _) {
       if (session.isConnected) return const SizedBox.shrink();
-      final p = TermulThemeData.of(context).palette;
-      final (_, colour) = _connection(context, session);
-      return Container(
-        margin: const EdgeInsets.fromLTRB(8, 4, 8, 4),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: p.panel,
-          border: Border.all(color: p.border),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Row(
-          children: [
-            _dot(colour),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                session.connecting
-                    ? 'Connecting to ${session.host.displayName}…'
-                    : '${session.host.displayName} is disconnected',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ),
-          ],
-        ),
-      );
+      final (tone, message) = session.reconnecting
+          ? (
+              TuiTerminalDotTone.reconnecting,
+              'Reconnecting… (${session.reconnectAttempt} of '
+                  '${LiveSession.reconnectMaxAttempts})',
+            )
+          : session.connecting
+          ? (
+              TuiTerminalDotTone.connecting,
+              'Connecting to ${session.host.displayName}…',
+            )
+          : (
+              TuiTerminalDotTone.offline,
+              '${session.host.displayName} is disconnected',
+            );
+      return TuiPhoneConnectionPill(tone: tone, message: message);
     },
   );
 }

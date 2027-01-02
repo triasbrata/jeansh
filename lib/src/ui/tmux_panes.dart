@@ -35,6 +35,11 @@ class TmuxPaneLayout extends StatelessWidget {
     required this.textStyle,
     required this.padding,
     required this.pane,
+    this.showTitleBars = false,
+    this.paneTitle,
+    this.disconnectedText,
+    this.onReconnect,
+    this.onPaneMenu,
   });
 
   final TmuxSession tmux;
@@ -47,6 +52,22 @@ class TmuxPaneLayout extends StatelessWidget {
   /// One pane's view, laid out at exactly its cells. It must leave the
   /// terminal's size alone: that is tmux's to set.
   final Widget Function(TmuxPane pane, bool focused) pane;
+
+  /// When true and there are multiple panes, draws S18's pane title bar on
+  /// each pane.
+  final bool showTitleBars;
+
+  /// Resolves the title displayed in [pane]'s title bar.
+  final String Function(TmuxPane pane)? paneTitle;
+
+  /// Optional disconnected label shown in each pane's title bar (S17).
+  final String? Function(TmuxPane pane)? disconnectedText;
+
+  /// Called when the user clicks Reconnect in a disconnected pane's title bar.
+  final VoidCallback? onReconnect;
+
+  /// Called when the user clicks `···` in a pane's title bar.
+  final void Function(TmuxPane pane, Offset at)? onPaneMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -115,6 +136,17 @@ class TmuxPaneLayout extends StatelessWidget {
                           scope: tmux,
                           id: '${each.id}',
                           shown: panes.length > 1,
+                          showTitleBar: showTitleBars,
+                          title: paneTitle?.call(each) ??
+                              (each.oscTitle?.isNotEmpty == true
+                                  ? each.oscTitle!
+                                  : 'pane %${each.id}'),
+                          focused: each == focused,
+                          disconnectedText: disconnectedText?.call(each),
+                          onReconnect: onReconnect,
+                          onMenu: onPaneMenu == null
+                              ? null
+                              : (at) => onPaneMenu!(each, at),
                           onClose: () =>
                               unawaited(closeTmuxPane(context, tmux, each)),
                           onDrop: (source, edge) {
