@@ -187,6 +187,99 @@ void main() {
     chat.dispose();
   });
 
+  test("each reload's restore card stays right under its Reloaded note in "
+      'both arrival orders and across multiple reloads', () async {
+    Map<String, Object?> restoreEv(String id, String phase, {String? asked}) =>
+        {
+          'id': id,
+          'phase': phase,
+          'asked': ?asked,
+          'items': [
+            {
+              'id': 'r1',
+              'kind': 'shell',
+              'label': 'bun run dev',
+              'state': phase == 'done' ? 'restarted' : 'pending',
+            },
+          ],
+        };
+
+    // Order 1: note first, then card -> note at n, card at n + 1.
+    final (first, a1, _) = await _open();
+    a1.ev(_text('before'));
+    a1.logged('claude_reloaded', {'version': '2.1.360', 'from': '2.1.359'});
+    a1.logged('restore', restoreEv('r1', 'counting'));
+    await a1.flush();
+    final n1 = first.entries.indexWhere((e) => e is ChatNotice && e.reload);
+    expect(n1, 1);
+    expect(first.entries[n1 + 1], isA<ChatRestore>());
+    expect((first.entries[n1 + 1] as ChatRestore).id, 'r1');
+    expect(first.idOf(first.entries[n1]), isNotNull);
+    first.dispose();
+
+    // Order 2: card first (even updating before note arrives), then note ->
+    // note inserted right above card at n, card at n + 1.
+    final (second, a2, _) = await _open();
+    a2.ev(_text('before'));
+    a2.logged('restore', restoreEv('r1', 'counting'));
+    a2.logged('restore', restoreEv('r1', 'asking', asked: message));
+    a2.logged('claude_reloaded', {'version': '2.1.360', 'from': '2.1.359'});
+    await a2.flush();
+    final n2 = second.entries.indexWhere((e) => e is ChatNotice && e.reload);
+    expect(n2, 1);
+    expect(
+      (second.entries[n2] as ChatNotice).text,
+      'Reloaded for Claude Code 2.1.360',
+    );
+    expect(second.entries[n2 + 1], isA<ChatRestore>());
+    expect((second.entries[n2 + 1] as ChatRestore).id, 'r1');
+    expect(second.entries[n2 + 2], isA<ChatAsked>());
+    expect(second.idOf(second.entries[n2]), isNotNull);
+    second.dispose();
+
+    // Two reloads in one conversation keep their pairs; a reload with nothing
+    // to restore shows its note alone.
+    final (multi, a3, _) = await _open();
+    // Reload 1: note then card.
+    a3.logged('started', {'claude_version': '2.1.360'});
+    a3.logged('claude_reloaded', {'version': '2.1.360', 'from': '2.1.359'});
+    a3.logged('restore', restoreEv('r1', 'done'));
+    // Reload 2: card then note.
+    a3.logged('started', {'claude_version': '2.1.361'});
+    a3.logged('restore', restoreEv('r2', 'counting'));
+    a3.logged('claude_reloaded', {'version': '2.1.361', 'from': '2.1.360'});
+    // Reload 3: nothing to restore -> note alone.
+    a3.logged('started', {'claude_version': '2.1.362'});
+    a3.logged('claude_reloaded', {'version': '2.1.362', 'from': '2.1.361'});
+    // Reload 4: card then note after an empty reload.
+    a3.logged('started', {'claude_version': '2.1.363'});
+    a3.logged('restore', restoreEv('r4', 'counting'));
+    a3.logged('claude_reloaded', {'version': '2.1.363', 'from': '2.1.362'});
+    await a3.flush();
+
+    expect(multi.entries, hasLength(7));
+    expect(
+      (multi.entries[0] as ChatNotice).text,
+      'Reloaded for Claude Code 2.1.360',
+    );
+    expect((multi.entries[1] as ChatRestore).id, 'r1');
+    expect(
+      (multi.entries[2] as ChatNotice).text,
+      'Reloaded for Claude Code 2.1.361',
+    );
+    expect((multi.entries[3] as ChatRestore).id, 'r2');
+    expect(
+      (multi.entries[4] as ChatNotice).text,
+      'Reloaded for Claude Code 2.1.362',
+    );
+    expect(
+      (multi.entries[5] as ChatNotice).text,
+      'Reloaded for Claude Code 2.1.363',
+    );
+    expect((multi.entries[6] as ChatRestore).id, 'r4');
+    multi.dispose();
+  });
+
   test('a pick of the default names no model until a turn does, live or '
       'from the state of a tail', () async {
     Map<String, dynamic> init(String model) => {
