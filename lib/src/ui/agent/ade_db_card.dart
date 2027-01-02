@@ -112,12 +112,13 @@ bool _isDbRefusal(String error) {
       text.startsWith('The device that allowed it disconnected')) {
     return true;
   }
-  // Current app name, plus "Jeansh" for older helpers or transcripts.
-  for (final app in {appName, 'Jeansh'}) {
-    if (text == '$app is not connected' ||
-        text == '$app did not answer' ||
-        text.startsWith('$app refused:') ||
-        text.startsWith('$app sent no result')) {
+  // Current app name, plus the pre-2.0 name for older helpers or transcripts.
+  final lower = text.toLowerCase();
+  for (final app in {appName.toLowerCase(), 'jeansh'}) {
+    if (lower == '$app is not connected' ||
+        lower == '$app did not answer' ||
+        lower.startsWith('$app refused:') ||
+        lower.startsWith('$app sent no result')) {
       return true;
     }
   }
