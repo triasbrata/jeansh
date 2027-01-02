@@ -140,6 +140,10 @@ type Daemon struct {
 	busLn       net.Listener
 	busSockPath string
 
+	busMu           sync.Mutex
+	busPairHits     map[string][]int64
+	busPendingSpawn map[tabKey]busSpawnMeta
+
 	ctx    context.Context
 	cancel context.CancelFunc
 
@@ -844,6 +848,16 @@ func (d *Daemon) launchTab(
 		}
 	}
 	s.meta.syncActiveBackendState()
+	s.busDaemon = d
+	d.busMu.Lock()
+	pendingSpawn, hasPendingSpawn := d.busPendingSpawn[key]
+	d.busMu.Unlock()
+	if hasPendingSpawn {
+		s.meta.SpawnedByBus = pendingSpawn.SpawnedByBus
+		s.meta.BusReadOnly = pendingSpawn.ReadOnly
+	} else if isBusSpawnedTab(key.ws, key.tab) {
+		s.meta.SpawnedByBus = true
+	}
 	_, _ = ensureBusState(key.ws, key.tab)
 	s.spoken = isResume
 	s.loadJobs()

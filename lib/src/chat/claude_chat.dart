@@ -1060,6 +1060,73 @@ class ChatDbRequest extends ChatEntry {
   bool cancelled = false;
 }
 
+/// An auditable cross-backend Worker Bus peer message (`relay:bus_message`).
+/// Never rendered as a human chat bubble.
+class ChatBusMessage extends ChatEntry {
+  ChatBusMessage({
+    required this.msgId,
+    required this.incoming,
+    required this.fromWs,
+    required this.fromTab,
+    required this.fromName,
+    required this.fromBackend,
+    required this.fromMode,
+    required this.tainted,
+    required this.preview,
+    this.at,
+  });
+
+  final String msgId;
+  final bool incoming;
+  final String fromWs;
+  final String fromTab;
+  final String fromName;
+  final String fromBackend;
+  final String fromMode;
+  final bool tainted;
+  final String preview;
+  final DateTime? at;
+}
+
+/// A held cross-backend Worker Bus message waiting for human Deliver / Deny
+/// approval (`relay:bus_ask`).
+class ChatBusAsk extends ChatEntry {
+  ChatBusAsk({
+    required this.requestId,
+    required this.msgId,
+    required this.fromWs,
+    required this.fromTab,
+    required this.fromName,
+    required this.fromBackend,
+    required this.fromMode,
+    required this.toWs,
+    required this.toTab,
+    required this.toBackend,
+    required this.toMode,
+    required this.tainted,
+    required this.reason,
+    required this.preview,
+  });
+
+  final String requestId;
+  final String msgId;
+  final String fromWs;
+  final String fromTab;
+  final String fromName;
+  final String fromBackend;
+  final String fromMode;
+  final String toWs;
+  final String toTab;
+  final String toBackend;
+  final String toMode;
+  final bool tainted;
+  final String reason;
+  final String preview;
+
+  bool answered = false;
+  bool? delivered;
+}
+
 class ChatPermissionRequest extends ChatEntry {
   ChatPermissionRequest({
     required this.requestId,

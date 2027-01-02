@@ -64,6 +64,7 @@ type server struct {
 	clients   map[*client]struct{}
 	pending   map[string]bool // claude's asks not yet answered: true for can_use_tool
 	dbAsks    map[string]bool // database cards mcp-db has up (#548)
+	busDaemon *Daemon         // owning daemon for human bus controls (#1416)
 
 	backend     Backend
 	claude      string   // path of the claude binary (when backend is claude)
@@ -1892,6 +1893,43 @@ func (s *server) handleInput(c *client, line []byte) {
 	case "jeansh_restore_cancel":
 		s.cancelRestore(p.Item)
 		return
+	case "jeansh_bus_pause":
+		if s.busDaemon != nil {
+			_, _ = s.busDaemon.PauseBus(s.meta.Ws, c.label, p.Text)
+		} else if s.meta != nil && validID(s.meta.Ws) {
+			st := busPauseState{Paused: true, Reason: p.Text, Banner: busPausedBanner, PausedAt: time.Now().UnixMilli(), PausedBy: clientLabel(c.label)}
+			_ = writeBusPauseState(s.meta.Ws, st)
+			s.emitRelay(map[string]any{"relay": "bus_paused", "ws": s.meta.Ws, "reason": st.Reason, "banner": st.Banner, "paused_at": st.PausedAt, "paused_by": st.PausedBy})
+		}
+		return
+	case "jeansh_bus_resume":
+		if s.busDaemon != nil {
+			_, _ = s.busDaemon.ResumeBus(s.meta.Ws, c.label)
+		} else if s.meta != nil && validID(s.meta.Ws) {
+			_ = writeBusPauseState(s.meta.Ws, busPauseState{Paused: false})
+			resetWorkspaceBusAutoTurns(s.meta.Ws)
+			s.emitRelay(map[string]any{"relay": "bus_resumed", "ws": s.meta.Ws, "by": clientLabel(c.label), "at": time.Now().UnixMilli()})
+		}
+		return
+	case "jeansh_bus_stop_all":
+		if s.busDaemon != nil {
+			if _, err := s.busDaemon.StopAllWorkers(s.meta.Ws, c.label); err != nil {
+				s.sendTo(c, map[string]any{"relay": "rejected", "reason": err.Error()})
+			}
+		} else {
+			s.sendTo(c, map[string]any{"relay": "rejected", "reason": "daemon is unavailable"})
+		}
+		return
+	case "jeansh_bus_resolve":
+		if s.busDaemon != nil {
+			allow := p.Action == "deliver" || p.Action == "allow"
+			if _, err := s.busDaemon.ResolveBusPending(s.meta.Ws, s.meta.Tab, p.ID, allow, c.label); err != nil {
+				s.sendTo(c, map[string]any{"relay": "rejected", "request_id": "bus-" + p.ID, "reason": err.Error()})
+			}
+		} else {
+			s.sendTo(c, map[string]any{"relay": "rejected", "request_id": "bus-" + p.ID, "reason": "daemon is unavailable"})
+		}
+		return
 	case "jeansh_limit":
 		if !s.asOld {
 			s.limitInput(c, p.Action)
@@ -2262,6 +2300,9 @@ func (s *server) userInput(c *client, line []byte) {
 	}
 	s.spoken = true
 	s.limitUserLocked()
+	if s.meta != nil {
+		resetBusAutoTurns(s.meta.Ws, s.meta.Tab)
+	}
 	if !s.asOld && s.limit.Waiting {
 		if s.enqueueOutboxFromUserLocked(c.label, line) {
 			s.mu.Unlock()

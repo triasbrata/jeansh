@@ -6,7 +6,9 @@ import (
 )
 
 // builtinWrenMCPTools lists the exact tool names exposed by Wren's own
-// internal stdio MCP servers (`jeansh-db` and `wren-history`).
+// internal stdio MCP servers (`jeansh-db`, `wren-history`, and `wren-bus`).
+// Forbidden bus actions (`bus_resolve`, `approve_bus`, `deliver_bus`, etc.)
+// are intentionally excluded so human Deliver/Deny gates can never be bypassed.
 var builtinWrenMCPTools = map[string]map[string]bool{
 	dbServerName: {
 		"list_connections": true,
@@ -17,11 +19,19 @@ var builtinWrenMCPTools = map[string]map[string]bool{
 		"tab_history_search": true,
 		"tab_history_range":  true,
 	},
+	busServerName: {
+		"bus_list":  true,
+		"bus_send":  true,
+		"bus_reply": true,
+		"bus_spawn": true,
+		"bus_stop":  true,
+	},
 }
 
 // acpMCPServers returns the ACP `mcpServers` list for `session/new` and
-// `session/load`, attaching Wren's built-in stdio MCP servers (`jeansh-db` and
-// `wren-history`) when ws and tab are valid IDs and each server is enabled.
+// `session/load`, attaching Wren's built-in stdio MCP servers (`jeansh-db`,
+// `wren-history`, and `wren-bus`) when ws and tab are valid IDs and each
+// server is enabled.
 func acpMCPServers(ws, tab string) []any {
 	exe, ok := selfAgentExe()
 	if !ok {
@@ -51,6 +61,7 @@ func acpMCPServersForExe(exe, ws, tab string) []any {
 			"env":     []any{},
 		})
 	}
+	servers = append(servers, acpBusMCPServersForExe(exe, ws, tab)...)
 	return servers
 }
 
@@ -102,14 +113,17 @@ func normalizeACPMCPTitle(title string) string {
 }
 
 // isBuiltinWrenMCPTool reports whether toolName is a canonical tool belonging
-// to one of Wren's currently enabled internal MCP servers (`jeansh-db` or
-// `wren-history`).
+// to one of Wren's currently enabled internal MCP servers (`jeansh-db`,
+// `wren-history`, or `wren-bus`).
 func isBuiltinWrenMCPTool(toolName string) bool {
 	if after, ok := strings.CutPrefix(toolName, "mcp__"+dbServerName+"__"); ok {
 		return os.Getenv("JEANSH_AGENT_DB") != "off" && builtinWrenMCPTools[dbServerName][after]
 	}
 	if after, ok := strings.CutPrefix(toolName, "mcp__"+historyServerName+"__"); ok {
 		return os.Getenv("JEANSH_AGENT_HISTORY_MCP") != "off" && builtinWrenMCPTools[historyServerName][after]
+	}
+	if after, ok := strings.CutPrefix(toolName, "mcp__"+busServerName+"__"); ok {
+		return os.Getenv("JEANSH_AGENT_BUS_MCP") != "off" && builtinWrenMCPTools[busServerName][after]
 	}
 	return false
 }

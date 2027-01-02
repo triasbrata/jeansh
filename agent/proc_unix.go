@@ -29,6 +29,15 @@ func startedBy(pid, leader int) bool {
 	return pid == leader || err == nil && group == leader
 }
 
+// isPGIDLeader reports whether pid leads its own isolated process group.
+func isPGIDLeader(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	pgid, err := syscall.Getpgid(pid)
+	return err == nil && pgid == pid
+}
+
 // daemonAttr detaches the daemon from the terminal and session that started it.
 func daemonAttrs() []*syscall.SysProcAttr {
 	return []*syscall.SysProcAttr{{Setsid: true}}

@@ -255,7 +255,7 @@ func (b *ACPBackend) Start(resume bool) error {
 
 	cmd := exec.Command(b.bin, args...)
 	cmd.Dir = workDir
-	cmd.Env = childEnv()
+	cmd.Env = busWorkerChildEnv(childEnv(), m.SpawnedByBus)
 	if b.errf != nil {
 		cmd.Stderr = b.errf
 	}

@@ -2590,13 +2590,15 @@ func TestAgySessionLoadFallbackAndAllowRulesControlRequest(t *testing.T) {
 }
 
 func TestAgyMCPServersNormalizationAndSilentAutoAllow(t *testing.T) {
-	// 1. acpMCPServersForExe registers both jeansh-db and wren-history and respects env flags.
+	// 1. acpMCPServersForExe registers jeansh-db, wren-history, and wren-bus and respects env flags.
 	t.Run("acpMCPServers", func(t *testing.T) {
+		setupDaemonTestEnv(t)
 		t.Setenv("JEANSH_AGENT_DB", "")
 		t.Setenv("JEANSH_AGENT_HISTORY_MCP", "")
+		t.Setenv("JEANSH_AGENT_BUS_MCP", "")
 		list := acpMCPServersForExe("/usr/local/bin/jeansh-agent", "ws-1", "tab-1")
-		if len(list) != 2 {
-			t.Fatalf("expected 2 MCP servers, got %#v", list)
+		if len(list) != 3 {
+			t.Fatalf("expected 3 MCP servers, got %#v", list)
 		}
 		got := map[string][]string{}
 		for _, raw := range list {
@@ -2613,7 +2615,15 @@ func TestAgyMCPServersNormalizationAndSilentAutoAllow(t *testing.T) {
 		if !slices.Equal(got[historyServerName], []string{"mcp-history", "--ws", "ws-1", "--tab", "tab-1"}) {
 			t.Errorf("wren-history args = %v", got[historyServerName])
 		}
+		if !slices.Equal(got[busServerName], []string{"mcp-bus", "--ws", "ws-1", "--tab", "tab-1"}) {
+			t.Errorf("wren-bus args = %v", got[busServerName])
+		}
 
+		t.Setenv("JEANSH_AGENT_BUS_MCP", "off")
+		noBus := acpMCPServersForExe("/usr/local/bin/jeansh-agent", "ws-1", "tab-1")
+		if len(noBus) != 2 {
+			t.Errorf("with JEANSH_AGENT_BUS_MCP=off got %#v", noBus)
+		}
 		t.Setenv("JEANSH_AGENT_DB", "off")
 		onlyHist := acpMCPServersForExe("/usr/local/bin/jeansh-agent", "ws-1", "tab-1")
 		if len(onlyHist) != 1 || onlyHist[0].(map[string]any)["name"] != historyServerName {

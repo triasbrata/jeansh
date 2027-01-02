@@ -16,6 +16,7 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import '../agent/agent_draft_store.dart';
 import '../agent/agent_history.dart';
 import '../agent/sub_message.dart';
+import 'agent/agent_bus_controls.dart';
 import '../screen_poll.dart';
 import '../security/app_lock.dart';
 import '../windows/windows.dart' show WindowKey;
@@ -2770,6 +2771,8 @@ Widget _drawEntry(
     permission == null ? const SizedBox.shrink() : permission(p),
   // Agent mode's alone.
   ChatDbRequest() => const SizedBox.shrink(),
+  final ChatBusMessage m => AgentBusMessageCard(message: m),
+  final ChatBusAsk a => AgentBusAskCard(ask: a),
 };
 
 Widget _subRow(ChatSaid said, Widget? footer) {
@@ -2814,6 +2817,8 @@ bool replyStartsTurn(List<ChatEntry> entries, int index) {
       case ChatQuestion():
       case ChatPermissionRequest():
       case ChatDbRequest():
+      case ChatBusMessage():
+      case ChatBusAsk():
         continue;
     }
   }
@@ -2837,6 +2842,8 @@ Widget drawAgentEntry(
   Widget? footer,
   Widget? Function(ChatToolRun run)? ended,
   Widget Function(ChatDbRequest request)? database,
+  Widget Function(ChatBusMessage message)? busMessage,
+  Widget Function(ChatBusAsk ask)? busAsk,
   void Function(String selected, double near)? onQuote,
 }) => switch (entry) {
   ChatSaid(mine: true) when parseSubMessage(entry.text) != null => _subRow(
@@ -2874,6 +2881,9 @@ Widget drawAgentEntry(
     permission == null ? const SizedBox.shrink() : permission(p),
   final ChatDbRequest d =>
     database == null ? const SizedBox.shrink() : database(d),
+  final ChatBusMessage m =>
+    busMessage == null ? AgentBusMessageCard(message: m) : busMessage(m),
+  final ChatBusAsk a => busAsk == null ? AgentBusAskCard(ask: a) : busAsk(a),
 };
 
 /// One level of sub-agent views over a chat: the view's own chat, and what the

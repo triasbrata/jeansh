@@ -51,6 +51,7 @@ import '../settings_page.dart' show terminalSettings;
 import '../slash_command_menu.dart';
 import '../terminal_page.dart' show openUrl;
 import '../terminal_paste.dart' show clipboardImage;
+import 'agent_bus_controls.dart';
 import 'agent_composer.dart';
 import 'agent_composer_extras.dart';
 import 'quote_reply.dart';
@@ -3062,6 +3063,14 @@ class _AgentTabViewState extends State<AgentTabView>
                     onOpen: t.onOpenDatabase,
                     asks: _asks,
                   ),
+                  busMessage: (m) =>
+                      AgentBusMessageCard(key: ObjectKey(m), message: m),
+                  busAsk: (a) => AgentBusAskCard(
+                    key: ObjectKey(a),
+                    ask: a,
+                    onDeliver: () => chat.resolveBusAsk(a, deliver: true),
+                    onDeny: () => chat.resolveBusAsk(a, deliver: false),
+                  ),
                   ended: (run) =>
                       _subOpener(chat, run) ??
                       adeDbResult(
@@ -3114,13 +3123,22 @@ class _AgentTabViewState extends State<AgentTabView>
         _Conversation(
           foot:
               chat.hold == null &&
-                  (chat.limit != null || chat.outbox.isNotEmpty)
+                  (chat.busPaused ||
+                      chat.limit != null ||
+                      chat.outbox.isNotEmpty)
               ? _column(
                   Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     spacing: 6,
                     children: [
+                      if (chat.busPaused)
+                        AgentBusPauseBanner(
+                          banner: chat.busPauseBanner ?? busPausedBannerText,
+                          reason: chat.busPauseReason,
+                          onResume: chat.resumeBus,
+                          onStopAllWorkers: chat.stopAllBusWorkers,
+                        ),
                       if (chat.limit case final limit?)
                         LimitLine(
                           limit: limit,
