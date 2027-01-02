@@ -1,18 +1,24 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:grpc/grpc.dart' show GrpcError, StatusCode;
 
 import '../db/ai/db_identity.dart';
 import '../poll_round.dart';
 import '../session/terminal_session.dart' show CommandChannel;
 
-import 'dart:typed_data';
-
+import 'agent_grpc_client.dart';
 import 'agent_history.dart';
 import 'agent_import.dart' show ImportGroup, parseImportList;
 import 'agent_jobs.dart';
+import 'agent_outbox.dart';
 import 'agent_peers.dart';
 import 'agent_program.dart';
 import 'agent_schedules.dart';
+import 'agent_search.dart' show AgentHit;
+import 'proto/wren_agent.pb.dart' as pb;
 import 'workspace.dart';
 
 /// jeansh-agent said no, or nothing sensible.
@@ -595,12 +601,19 @@ enum WorkspaceChange {
 /// must never appear on a command line, such as API keys).
 typedef AgentOpenChannel = Future<CommandChannel> Function(String command);
 
-/// The workspaces and agents of one host, over exec channels of one
-/// connection.
+/// The workspaces and agents of one host, over gRPC when the host daemon
+/// advertises `daemon_grpc` and is reachable, falling back transparently to
+/// exec channels of one connection.
 class AgentCli {
-  AgentCli(this._run, {this.device = '', this.host, this.open});
+  AgentCli(this._run, {this.device = '', this.host, this.open, this.grpc});
   final AgentRun _run;
   final AgentOpenChannel? open;
+
+  /// Optional shared per-host gRPC client. When provided and the host
+  /// advertises `"daemon_grpc"`, supported operations route through gRPC
+  /// without spawning CLI exec processes, falling back transparently to [_run]
+  /// when unavailable.
+  final GrpcAgentClient? grpc;
 
   /// The id of the host asked, so that polls of one round ask it for the
   /// agents once; null shares with none.
@@ -610,7 +623,93 @@ class AgentCli {
   final String device;
 
   /// The host's conversations a page at a time.
-  late final AgentHistoryPages pages = _CliPages(_run);
+  late final AgentHistoryPages pages = _CliPages(this, _run);
+
+  bool? _grpcCapable;
+  pb.VersionResponse? _grpcVersion;
+  Future<bool>? _grpcProbe;
+
+  /// Whether gRPC capability probing succeeded and [grpc] is currently active.
+  bool get usingGrpc => _grpcCapable == true && grpc != null && !grpc!.isClosed;
+
+  /// Resets the cached gRPC capability probe so the next operation re-probes
+  /// the host daemon (e.g. after upgrading `jeansh-agent` or reconnecting).
+  void resetGrpcProbe() {
+    _grpcCapable = null;
+    _grpcVersion = null;
+    _grpcProbe = null;
+  }
+
+  /// Resolves the active [GrpcAgentClient] if [grpc] was provided, is not
+  /// closed, and the host daemon is reachable and advertises `"daemon_grpc"`.
+  /// Returns `null` to trigger seamless legacy CLI/SSH-exec fallback.
+  Future<GrpcAgentClient?> resolveGrpc() async {
+    final client = grpc;
+    if (client == null || client.isClosed) return null;
+    final cached = _grpcCapable;
+    if (cached != null) return cached ? client : null;
+    final ok = await (_grpcProbe ??= _probeGrpc(client));
+    return ok && !client.isClosed ? client : null;
+  }
+
+  Future<bool> _probeGrpc(GrpcAgentClient client) async {
+    try {
+      final ver = await client.version();
+      if (ver.features.contains('daemon_grpc')) {
+        _grpcVersion = ver;
+        _grpcCapable = true;
+        return true;
+      }
+      _grpcCapable = false;
+      return false;
+    } catch (_) {
+      _grpcCapable = false;
+      return false;
+    } finally {
+      _grpcProbe = null;
+    }
+  }
+
+  static bool _isGrpcFallbackError(Object error) {
+    if (error is SocketException || error is IOException) return true;
+    if (error is GrpcError) {
+      return switch (error.code) {
+        StatusCode.unavailable ||
+        StatusCode.unimplemented ||
+        StatusCode.deadlineExceeded ||
+        StatusCode.cancelled ||
+        StatusCode.unknown => true,
+        _ => false,
+      };
+    }
+    return false;
+  }
+
+  Future<T> _grpcOrFallback<T>(
+    Future<T> Function(GrpcAgentClient client) viaGrpc,
+    Future<T> Function() viaCli,
+  ) {
+    final configured = grpc;
+    if (configured == null || configured.isClosed || _grpcCapable == false) {
+      return viaCli();
+    }
+    return _grpcOrFallbackAsync(viaGrpc, viaCli);
+  }
+
+  Future<T> _grpcOrFallbackAsync<T>(
+    Future<T> Function(GrpcAgentClient client) viaGrpc,
+    Future<T> Function() viaCli,
+  ) async {
+    final client = await resolveGrpc();
+    if (client != null) {
+      try {
+        return await viaGrpc(client);
+      } catch (e) {
+        if (!_isGrpcFallbackError(e)) rethrow;
+      }
+    }
+    return viaCli();
+  }
 
   Map<String, dynamic> _json(String out) {
     final line = out.trim().split('\n').where((l) => l.trim().isNotEmpty);
@@ -658,16 +757,39 @@ class AgentCli {
   /// The host's workspaces and what every device shows alike of them; an
   /// older agent keeps none of that.
   Future<({List<Workspace> workspaces, WorkspacePrefs prefs})>
-  workspaces() async {
-    final v = _json(await _run(AgentCommands.wsList()));
-    return (
-      workspaces: [
-        if (v['workspaces'] case final List l)
-          for (final w in l) ?Workspace.fromJson(w),
-      ],
-      prefs: WorkspacePrefs.fromJson(v['prefs']),
-    );
-  }
+  workspaces() async => _grpcOrFallback(
+    (client) async {
+      final resp = await client.getWorkspaces(pb.GetWorkspacesRequest());
+      final list = <Workspace>[];
+      for (final doc in resp.workspaces) {
+        if (doc.jsonPayload.isEmpty) continue;
+        final decoded = jsonDecode(utf8.decode(doc.jsonPayload));
+        final ws = Workspace.fromJson(decoded);
+        if (ws != null) list.add(ws);
+      }
+      WorkspacePrefs prefs = const WorkspacePrefs();
+      if (resp.prefsJson.isNotEmpty) {
+        try {
+          prefs = WorkspacePrefs.fromJson(
+            jsonDecode(utf8.decode(resp.prefsJson)),
+          );
+        } on FormatException {
+          // Keep default prefs when malformed.
+        }
+      }
+      return (workspaces: list, prefs: prefs);
+    },
+    () async {
+      final v = _json(await _run(AgentCommands.wsList()));
+      return (
+        workspaces: [
+          if (v['workspaces'] case final List l)
+            for (final w in l) ?Workspace.fromJson(w),
+        ],
+        prefs: WorkspacePrefs.fromJson(v['prefs']),
+      );
+    },
+  );
 
   /// Sets a default or archives, and returns what the host now keeps.
   Future<WorkspacePrefs> setPref(
@@ -687,8 +809,48 @@ class AgentCli {
   /// Writes [ws]. [ifUpdated] is the `updated` read before ('new' for one
   /// that must not exist yet); a [WorkspaceConflict] says the host's copy has
   /// moved on. Returns the stored copy, with the host's stamp.
-  Future<Workspace> put(Workspace ws, {required String ifUpdated}) async {
+  Future<Workspace> put(Workspace ws, {required String ifUpdated}) {
     final stamped = ws.copyWith(by: device.isEmpty ? ws.by : device);
+    return _grpcOrFallback(
+      (grpcClient) => _putViaGrpc(grpcClient, stamped, ifUpdated: ifUpdated),
+      () => _putViaCli(stamped, ifUpdated: ifUpdated),
+    );
+  }
+
+  Future<Workspace> _putViaGrpc(
+    GrpcAgentClient client,
+    Workspace stamped, {
+    required String ifUpdated,
+  }) async {
+    final resp = await client.putWorkspaces(
+      pb.WorkspacesPayload(
+        workspaces: [
+          pb.WorkspaceDocument(
+            id: stamped.id,
+            ifUpdated: ifUpdated,
+            jsonPayload: utf8.encode(stamped.encode()),
+          ),
+        ],
+      ),
+    );
+    if (resp.conflict) {
+      throw WorkspaceConflict(resp.conflictUpdated);
+    }
+    if (resp.error.isNotEmpty) {
+      throw AgentCliException(resp.error);
+    }
+    if (resp.workspaces.isEmpty || resp.workspaces.first.jsonPayload.isEmpty) {
+      throw const AgentCliException('The host stored something odd.');
+    }
+    final decoded = jsonDecode(utf8.decode(resp.workspaces.first.jsonPayload));
+    return Workspace.fromJson(decoded) ??
+        (throw const AgentCliException('The host stored something odd.'));
+  }
+
+  Future<Workspace> _putViaCli(
+    Workspace stamped, {
+    required String ifUpdated,
+  }) async {
     Future<Map<String, dynamic>> send(Workspace w) async => _json(
       await _run(AgentCommands.wsPut(w.id, w.encode(), ifUpdated: ifUpdated)),
     );
@@ -777,15 +939,30 @@ class AgentCli {
     );
   }
 
+  /// Whether the helper advertises persistent gRPC daemon support
+  /// (`"daemon_grpc"` in `version` features).
+  Future<bool> supportsDaemonGrpc() async {
+    if (await resolveGrpc() != null) return true;
+    final v = _json(await _run(AgentCommands.version));
+    return v['features'] is List &&
+        (v['features'] as List).contains('daemon_grpc');
+  }
+
   /// Whether the helper can take a session over: one before it has no lock
   /// against a second copy and stops a session without looking.
   Future<bool> canBring() async {
+    if (await resolveGrpc() != null) {
+      return _grpcVersion?.features.contains('bring') ?? false;
+    }
     final v = _json(await _run(AgentCommands.version));
     return v['features'] is List && (v['features'] as List).contains('bring');
   }
 
   /// Whether the helper supports multiple agent backends (`--backend`).
   Future<bool> supportsBackends() async {
+    if (await resolveGrpc() != null) {
+      return _grpcVersion?.features.contains('backends') ?? false;
+    }
     final v = _json(await _run(AgentCommands.version));
     return v['features'] is List &&
         (v['features'] as List).contains('backends');
@@ -794,32 +971,55 @@ class AgentCli {
   /// Whether the helper supports live mid-conversation backend switching and
   /// `jeansh-agent backends`.
   Future<bool> supportsSwitchBackend() async {
+    if (await resolveGrpc() != null) {
+      return _grpcVersion?.features.contains('switch_backend') ?? false;
+    }
     final v = _json(await _run(AgentCommands.version));
     return v['features'] is List &&
         (v['features'] as List).contains('switch_backend');
   }
 
-  /// Discovers which agent backends are installed on the host via
-  /// `jeansh-agent backends`. Falls back gracefully to [HostBackend.legacyDefault]
-  /// on older helpers that do not support the command.
+  /// Discovers which agent backends are installed on the host via gRPC
+  /// `ListBackends` or `jeansh-agent backends`. Falls back gracefully to
+  /// [HostBackend.legacyDefault] on older helpers that do not support it.
   Future<List<HostBackend>> backends() async {
     try {
-      final out = await _run(AgentCommands.backends());
-      final lines = out
-          .trim()
-          .split('\n')
-          .where((l) => l.trim().isNotEmpty)
-          .toList();
-      if (lines.isEmpty) return HostBackend.legacyDefault;
-      final decoded = jsonDecode(lines.last);
-      final rawList = switch (decoded) {
-        final List l => l,
-        {'backends': final List l} => l,
-        _ => null,
-      };
-      if (rawList == null) return HostBackend.legacyDefault;
-      final parsed = [for (final item in rawList) ?HostBackend.fromJson(item)];
-      return parsed.isEmpty ? HostBackend.legacyDefault : parsed;
+      return await _grpcOrFallback(
+        (client) async {
+          final resp = await client.listBackends();
+          final parsed = [
+            for (final b in resp.backends)
+              if (b.id.isNotEmpty)
+                HostBackend(
+                  id: b.id,
+                  name: b.name.isNotEmpty ? b.name : AgentBackend.label(b.id),
+                  available: b.available,
+                  path: b.path,
+                ),
+          ];
+          return parsed.isEmpty ? HostBackend.legacyDefault : parsed;
+        },
+        () async {
+          final out = await _run(AgentCommands.backends());
+          final lines = out
+              .trim()
+              .split('\n')
+              .where((l) => l.trim().isNotEmpty)
+              .toList();
+          if (lines.isEmpty) return HostBackend.legacyDefault;
+          final decoded = jsonDecode(lines.last);
+          final rawList = switch (decoded) {
+            final List l => l,
+            {'backends': final List l} => l,
+            _ => null,
+          };
+          if (rawList == null) return HostBackend.legacyDefault;
+          final parsed = [
+            for (final item in rawList) ?HostBackend.fromJson(item),
+          ];
+          return parsed.isEmpty ? HostBackend.legacyDefault : parsed;
+        },
+      );
     } catch (_) {
       return HostBackend.legacyDefault;
     }
@@ -952,9 +1152,225 @@ class AgentCli {
 
   /// What was typed to the agent in its sessions before the current one,
   /// oldest first; throws for a helper without the command.
-  Future<List<String>> prompts(String ws, String tab) async {
-    final list = _json(await _run(AgentCommands.prompts(ws, tab)))['prompts'];
-    return list is List ? [...list.whereType<String>()] : const [];
+  Future<List<String>> prompts(String ws, String tab) async => _grpcOrFallback(
+    (client) async {
+      final resp = await client.listPrompts(
+        pb.ListPromptsRequest(ws: ws, tab: tab),
+      );
+      return List<String>.of(resp.prompts);
+    },
+    () async {
+      final list = _json(await _run(AgentCommands.prompts(ws, tab)))['prompts'];
+      return list is List ? [...list.whereType<String>()] : const [];
+    },
+  );
+
+  /// Searches across workspace transcripts and tab metadata, preferring gRPC
+  /// `Search` when active and falling back to `jeansh-agent search`.
+  Future<({List<AgentHit> hits, bool truncated})> search(
+    String query, {
+    String? ws,
+    int limit = 50,
+  }) async => _grpcOrFallback(
+    (client) async {
+      final resp = await client.search(
+        pb.SearchRequest(ws: ws ?? '', query: query, limit: limit),
+      );
+      final hits = <AgentHit>[
+        for (final h in resp.hits)
+          AgentHit(
+            ws: h.ws,
+            wsName: h.wsName.isEmpty ? h.ws : h.wsName,
+            project: h.project,
+            projectName: h.projectName.isEmpty ? h.project : h.projectName,
+            tab: h.tab,
+            tabName: h.tabName.isEmpty ? h.tab : h.tabName,
+            uuid: h.uuid,
+            role: const {'user', 'assistant', 'meta'}.contains(h.role)
+                ? h.role
+                : 'meta',
+            time: DateTime.tryParse(h.time),
+            snippet: h.snippet,
+            match: [
+              for (final m in h.matches)
+                if (m.start >= 0 &&
+                    m.end > m.start &&
+                    m.end <= h.snippet.length)
+                  (m.start, m.end),
+            ],
+          ),
+      ];
+      return (hits: hits, truncated: resp.truncated);
+    },
+    () async {
+      final out = await _run(AgentCommands.search(query, limit: limit));
+      final hits = <AgentHit>[];
+      var truncated = false;
+      for (final rawLine in const LineSplitter().convert(out)) {
+        final t = rawLine.trim();
+        if (!t.startsWith('{')) continue;
+        try {
+          final v = jsonDecode(t);
+          if (v is Map && v['done'] == true) {
+            truncated = v['truncated'] == true;
+            continue;
+          }
+          if (v is Map && v['error'] is String) {
+            throw AgentCliException(v['error'] as String);
+          }
+          final hit = AgentHit.fromJson(v);
+          if (hit != null) hits.add(hit);
+        } on FormatException {
+          // Ignore non-JSON lines.
+        }
+      }
+      return (hits: hits, truncated: truncated);
+    },
+  );
+
+  /// Switches a running tab between backends via gRPC `SwitchBackend`.
+  Future<pb.SwitchBackendResponse> switchBackend({
+    required String ws,
+    required String tab,
+    required String targetBackend,
+    bool force = false,
+    String requestId = '',
+  }) async {
+    final client = await resolveGrpc();
+    if (client == null) {
+      throw const AgentCliException(
+        'Backend switching RPC requires a gRPC daemon.',
+        code: AgentCliException.helperTooOld,
+      );
+    }
+    try {
+      final resp = await client.switchBackend(
+        pb.SwitchBackendRequest(
+          ws: ws,
+          tab: tab,
+          targetBackend: targetBackend,
+          force: force,
+          requestId: requestId,
+          deviceLabel: device,
+        ),
+      );
+      if (resp.error.isNotEmpty) {
+        throw AgentCliException(resp.error);
+      }
+      return resp;
+    } on GrpcError catch (e) {
+      throw AgentCliException(e.message ?? '$e');
+    }
+  }
+
+  static OutboxItem _outboxFromProto(pb.OutboxItem item) {
+    List<Object?> atts = const [];
+    if (item.attachmentsJson.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(utf8.decode(item.attachmentsJson));
+        if (decoded is List) {
+          atts = List<Object?>.unmodifiable(decoded);
+        }
+      } on FormatException {
+        // Ignore malformed attachments payload.
+      }
+    }
+    return OutboxItem(
+      id: item.id,
+      text: item.text,
+      attachments: atts,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(
+        item.createdAtMs.toInt() > 0 ? item.createdAtMs.toInt() : 0,
+      ),
+      by: item.deviceLabel,
+    );
+  }
+
+  /// Lists persistent outbox items for [ws]/[tab] via gRPC `OutboxList`.
+  Future<List<OutboxItem>> outboxList(String ws, String tab) async {
+    final client = await resolveGrpc();
+    if (client == null) return const [];
+    try {
+      final resp = await client.outboxList(
+        pb.OutboxListRequest(ws: ws, tab: tab),
+      );
+      return [for (final item in resp.items) _outboxFromProto(item)];
+    } catch (e) {
+      if (_isGrpcFallbackError(e)) return const [];
+      rethrow;
+    }
+  }
+
+  /// Adds an item to [ws]/[tab]'s persistent outbox via gRPC `OutboxAdd`.
+  Future<OutboxItem?> outboxAdd(
+    String ws,
+    String tab,
+    String text, {
+    List<Object?> attachments = const [],
+  }) async {
+    final client = await resolveGrpc();
+    if (client == null) return null;
+    try {
+      final resp = await client.outboxAdd(
+        pb.OutboxAddRequest(
+          ws: ws,
+          tab: tab,
+          text: text,
+          deviceLabel: device,
+          attachmentsJson: attachments.isEmpty
+              ? const []
+              : utf8.encode(jsonEncode(attachments)),
+        ),
+      );
+      return _outboxFromProto(resp.item);
+    } catch (e) {
+      if (_isGrpcFallbackError(e)) return null;
+      rethrow;
+    }
+  }
+
+  /// Edits a persistent outbox item via gRPC `OutboxEdit`.
+  Future<OutboxItem?> outboxEdit(
+    String ws,
+    String tab,
+    String id,
+    String text, {
+    List<Object?> attachments = const [],
+  }) async {
+    final client = await resolveGrpc();
+    if (client == null) return null;
+    try {
+      final resp = await client.outboxEdit(
+        pb.OutboxEditRequest(
+          ws: ws,
+          tab: tab,
+          id: id,
+          text: text,
+          attachmentsJson: attachments.isEmpty
+              ? const []
+              : utf8.encode(jsonEncode(attachments)),
+        ),
+      );
+      return _outboxFromProto(resp.item);
+    } catch (e) {
+      if (_isGrpcFallbackError(e)) return null;
+      rethrow;
+    }
+  }
+
+  /// Removes a persistent outbox item via gRPC `OutboxRemove`.
+  Future<bool> outboxRemove(String ws, String tab, String id) async {
+    final client = await resolveGrpc();
+    if (client == null) return false;
+    try {
+      final resp = await client.outboxRemove(
+        pb.OutboxRemoveRequest(ws: ws, tab: tab, id: id),
+      );
+      return resp.removed;
+    } catch (e) {
+      if (_isGrpcFallbackError(e)) return false;
+      rethrow;
+    }
   }
 
   /// The bytes of the picture the host keeps as [ref]. A helper that has no
@@ -1065,37 +1481,107 @@ class AgentCli {
 
   Future<List<AgentInfo>> agents([String? ws]) async {
     final command = AgentCommands.list(ws);
-    final v = _json(
-      await PollRound.shared(host, command, () => _run(command), over: this),
+    return _grpcOrFallback(
+      (client) async {
+        final raw = await PollRound.shared(host, 'grpc:$command', () async {
+          final resp = await client.listTabs(pb.ListTabsRequest(ws: ws ?? ''));
+          return jsonEncode([
+            for (final ti in resp.tabs)
+              <String, Object?>{
+                'ws': ti.ws,
+                'tab': ti.tab,
+                'state': ti.state.isNotEmpty ? ti.state : 'exited',
+                if (ti.session.isNotEmpty) 'session': ti.session,
+                'idle_secs': ti.idleSecs.toInt(),
+                'idle_set': ti.idleSet,
+                'bg': ti.bg,
+                'cron': ti.cron,
+                'sleep_at': ti.sleepAtMs.toInt(),
+                'needs_reload': ti.needsReload,
+                'jobs': ti.jobs,
+                'next_run': ti.nextRunMs.toInt(),
+                'limit': ti.limit,
+                'limit_at': ti.limitAtMs.toInt(),
+                'restart_pending': ti.restartPending,
+                if (ti.hasTurn()) 'turn': ti.turn,
+                'asking': ti.asking,
+                'backend': AgentBackend.normalize(ti.backend),
+              },
+          ]);
+        }, over: this);
+        final decoded = jsonDecode(raw);
+        return [
+          if (decoded is List)
+            for (final a in decoded)
+              if (a is Map && a['ws'] is String && a['tab'] is String)
+                AgentInfo(
+                  ws: a['ws'] as String,
+                  tab: a['tab'] as String,
+                  state: a['state'] as String? ?? 'exited',
+                  session: a['session'] as String?,
+                  idleSecs: a['idle_secs'] is int ? a['idle_secs'] as int : 900,
+                  idleSet: a['idle_set'] is String
+                      ? a['idle_set'] as String
+                      : '',
+                  bg: a['bg'] is int ? a['bg'] as int : 0,
+                  cron: a['cron'] is int ? a['cron'] as int : 0,
+                  sleepAt: a['sleep_at'] is int ? a['sleep_at'] as int : 0,
+                  needsReload: a['needs_reload'] == true,
+                  jobs: a['jobs'] is int ? a['jobs'] as int : 0,
+                  nextRun: a['next_run'] is int ? a['next_run'] as int : 0,
+                  limit: a['limit'] is String ? a['limit'] as String : '',
+                  limitAt: a['limit_at'] is int ? a['limit_at'] as int : 0,
+                  restartPending: a['restart_pending'] is String
+                      ? a['restart_pending'] as String
+                      : '',
+                  turn: a['turn'] is bool ? a['turn'] as bool : null,
+                  asking: a['asking'] is int ? a['asking'] as int : 0,
+                  backend: AgentBackend.normalize(a['backend']),
+                  row: jsonEncode(a),
+                ),
+        ];
+      },
+      () async {
+        final v = _json(
+          await PollRound.shared(
+            host,
+            command,
+            () => _run(command),
+            over: this,
+          ),
+        );
+        return [
+          if (v['agents'] case final List l)
+            for (final a in l)
+              if (a is Map && a['ws'] is String && a['tab'] is String)
+                AgentInfo(
+                  ws: a['ws'] as String,
+                  tab: a['tab'] as String,
+                  state: a['state'] as String? ?? 'exited',
+                  session: a['session'] as String?,
+                  idleSecs: a['idle_secs'] is int ? a['idle_secs'] as int : 900,
+                  idleSet: a['idle_set'] is String
+                      ? a['idle_set'] as String
+                      : '',
+                  bg: a['bg'] is int ? a['bg'] as int : 0,
+                  cron: a['cron'] is int ? a['cron'] as int : 0,
+                  sleepAt: a['sleep_at'] is int ? a['sleep_at'] as int : 0,
+                  needsReload: a['needs_reload'] == true,
+                  jobs: a['jobs'] is int ? a['jobs'] as int : 0,
+                  nextRun: a['next_run'] is int ? a['next_run'] as int : 0,
+                  limit: a['limit'] is String ? a['limit'] as String : '',
+                  limitAt: a['limit_at'] is int ? a['limit_at'] as int : 0,
+                  restartPending: a['restart_pending'] is String
+                      ? a['restart_pending'] as String
+                      : '',
+                  turn: a['turn'] is bool ? a['turn'] as bool : null,
+                  asking: a['asking'] is int ? a['asking'] as int : 0,
+                  backend: AgentBackend.normalize(a['backend']),
+                  row: jsonEncode(a),
+                ),
+        ];
+      },
     );
-    return [
-      if (v['agents'] case final List l)
-        for (final a in l)
-          if (a is Map && a['ws'] is String && a['tab'] is String)
-            AgentInfo(
-              ws: a['ws'] as String,
-              tab: a['tab'] as String,
-              state: a['state'] as String? ?? 'exited',
-              session: a['session'] as String?,
-              idleSecs: a['idle_secs'] is int ? a['idle_secs'] as int : 900,
-              idleSet: a['idle_set'] is String ? a['idle_set'] as String : '',
-              bg: a['bg'] is int ? a['bg'] as int : 0,
-              cron: a['cron'] is int ? a['cron'] as int : 0,
-              sleepAt: a['sleep_at'] is int ? a['sleep_at'] as int : 0,
-              needsReload: a['needs_reload'] == true,
-              jobs: a['jobs'] is int ? a['jobs'] as int : 0,
-              nextRun: a['next_run'] is int ? a['next_run'] as int : 0,
-              limit: a['limit'] is String ? a['limit'] as String : '',
-              limitAt: a['limit_at'] is int ? a['limit_at'] as int : 0,
-              restartPending: a['restart_pending'] is String
-                  ? a['restart_pending'] as String
-                  : '',
-              turn: a['turn'] is bool ? a['turn'] as bool : null,
-              asking: a['asking'] is int ? a['asking'] as int : 0,
-              backend: AgentBackend.normalize(a['backend']),
-              row: jsonEncode(a),
-            ),
-    ];
   }
 
   /// The agent's background jobs. Answered whether its claude runs or not.
@@ -1127,29 +1613,61 @@ class AgentCli {
     bool fork = false,
     String? via,
     String? backend,
-  }) async {
-    final v = _json(
-      await _run(
-        AgentCommands.start(
-          ws: ws,
-          tab: tab,
-          cwd: cwd,
-          name: name,
-          model: model,
-          permissionMode: permissionMode,
-          resume: resume,
-          fork: fork,
-          via: via,
-          backend: backend,
+  }) async => _grpcOrFallback(
+    (client) async {
+      try {
+        final resp = await client.startTab(
+          pb.StartTabRequest(
+            ws: ws,
+            tab: tab,
+            cwd: cwd,
+            name: name,
+            model: model ?? '',
+            permissionMode: permissionMode ?? '',
+            backend:
+                backend == null ||
+                    backend.isEmpty ||
+                    backend == AgentBackend.defaultId
+                ? ''
+                : backend,
+            resume: resume ?? '',
+            via: via ?? '',
+            extraArgs: fork ? const ['--fork-session'] : const [],
+          ),
+        );
+        if (resp.session.isEmpty) {
+          throw const AgentCliException('The agent did not say its session.');
+        }
+        return resp.session;
+      } on GrpcError catch (e) {
+        if (_isGrpcFallbackError(e)) rethrow;
+        throw AgentCliException(e.message ?? '$e');
+      }
+    },
+    () async {
+      final v = _json(
+        await _run(
+          AgentCommands.start(
+            ws: ws,
+            tab: tab,
+            cwd: cwd,
+            name: name,
+            model: model,
+            permissionMode: permissionMode,
+            resume: resume,
+            fork: fork,
+            via: via,
+            backend: backend,
+          ),
         ),
-      ),
-    );
-    final id = v['session_id'];
-    if (id is! String || id.isEmpty) {
-      throw const AgentCliException('The agent did not say its session.');
-    }
-    return id;
-  }
+      );
+      final id = v['session_id'];
+      if (id is! String || id.isEmpty) {
+        throw const AgentCliException('The agent did not say its session.');
+      }
+      return id;
+    },
+  );
 
   /// With [ifIdle] the host looks and stops in one step, and throws
   /// [AgentCliException.busy] where the agent is working; a helper without
@@ -1159,16 +1677,39 @@ class AgentCli {
     String tab, {
     bool reload = false,
     bool ifIdle = false,
-  }) async {
-    try {
-      _json(
-        await _run(AgentCommands.stop(ws, tab, reload: reload, ifIdle: ifIdle)),
-      );
-    } on AgentCliException catch (e) {
-      if (!ifIdle || !e.message.contains('not defined: -if-idle')) rethrow;
-      _json(await _run(AgentCommands.stop(ws, tab, reload: reload)));
-    }
-  }
+  }) async => _grpcOrFallback(
+    (client) async {
+      try {
+        final resp = await client.stopTab(
+          pb.StopTabRequest(ws: ws, tab: tab, reload: reload, ifIdle: ifIdle),
+        );
+        if (resp.busy) {
+          throw AgentCliException(
+            resp.error.isNotEmpty ? resp.error : 'Agent is busy.',
+            code: AgentCliException.busy,
+          );
+        }
+        if (resp.error.isNotEmpty) {
+          throw AgentCliException(resp.error);
+        }
+      } on GrpcError catch (e) {
+        if (_isGrpcFallbackError(e)) rethrow;
+        throw AgentCliException(e.message ?? '$e');
+      }
+    },
+    () async {
+      try {
+        _json(
+          await _run(
+            AgentCommands.stop(ws, tab, reload: reload, ifIdle: ifIdle),
+          ),
+        );
+      } on AgentCliException catch (e) {
+        if (!ifIdle || !e.message.contains('not defined: -if-idle')) rethrow;
+        _json(await _run(AgentCommands.stop(ws, tab, reload: reload)));
+      }
+    },
+  );
 
   /// Whether the hooks that wake a sleeping agent for another Claude
   /// session's message are in the host's ~/.claude/settings.json; null when
@@ -1199,7 +1740,8 @@ class AgentCli {
 }
 
 class _CliPages implements AgentHistoryPages {
-  _CliPages(this._run);
+  _CliPages(this._cli, this._run);
+  final AgentCli _cli;
   final AgentRun _run;
 
   /// A page is small, but the first of a long conversation waits for its
@@ -1220,6 +1762,14 @@ class _CliPages implements AgentHistoryPages {
   @override
   Future<bool> supported() async {
     if (_supported) return true;
+    final grpcClient = await _cli.resolveGrpc();
+    if (grpcClient != null) {
+      final features = _cli._grpcVersion?.features ?? const <String>[];
+      if (features.contains('history') && features.contains('tail')) {
+        return _supported = true;
+      }
+      return false;
+    }
     try {
       final out = await _askVersion();
       final v = jsonDecode(
@@ -1279,12 +1829,40 @@ class _CliPages implements AgentHistoryPages {
     }
   }
 
+  static AgentHistoryPage _parseGrpcPage(pb.GetHistoryResponse resp) {
+    final buf = StringBuffer();
+    if (resp.metaJson.isNotEmpty) {
+      buf.writeln(utf8.decode(resp.metaJson));
+    }
+    for (final entry in resp.entriesJson) {
+      if (entry.isNotEmpty) buf.writeln(utf8.decode(entry));
+    }
+    return AgentHistoryPage.parse(buf.toString());
+  }
+
   Future<AgentHistoryPage> _page(
     String verb,
-    String session, [
+    String session, {
     String args = '',
-  ]) async => AgentHistoryPage.parse(
-    await _exec(AgentCommands.history(verb, session, args)),
+    String beforeId = '',
+    String afterId = '',
+    String jumpId = '',
+  }) async => _cli._grpcOrFallback(
+    (client) async {
+      final resp = await client.getHistory(
+        pb.GetHistoryRequest(
+          session: session,
+          verb: verb,
+          beforeId: beforeId,
+          afterId: afterId,
+          jumpId: jumpId,
+        ),
+      );
+      return _parseGrpcPage(resp);
+    },
+    () async => AgentHistoryPage.parse(
+      await _exec(AgentCommands.history(verb, session, args)),
+    ),
   );
 
   @override
@@ -1292,32 +1870,72 @@ class _CliPages implements AgentHistoryPages {
 
   @override
   Future<AgentHistoryPage> before(String session, String id) =>
-      _page('page', session, ' --before ${agentQuote(id)}');
+      _page('page', session, args: ' --before ${agentQuote(id)}', beforeId: id);
 
   @override
   Future<AgentHistoryPage> after(String session, String id) =>
-      _page('page', session, ' --after ${agentQuote(id)}');
+      _page('page', session, args: ' --after ${agentQuote(id)}', afterId: id);
 
   @override
   Future<AgentHistoryPage> jump(String session, String id) =>
-      _page('jump', session, ' --id ${agentQuote(id)}');
+      _page('jump', session, args: ' --id ${agentQuote(id)}', jumpId: id);
 
   @override
-  Future<List<AgentPrompt>> prompts(String session) async {
-    final v = jsonDecode(
-      await _exec(AgentCommands.history('prompts', session, ' --limit 100')),
-    );
-    return [
-      if (v case {'prompts': final List list})
-        for (final p in list)
-          if (p case {'uuid': final String uuid, 'text': final String text})
-            (uuid: uuid, text: text),
-    ];
-  }
+  Future<List<AgentPrompt>> prompts(
+    String session,
+  ) async => _cli._grpcOrFallback(
+    (client) async {
+      final resp = await client.getHistory(
+        pb.GetHistoryRequest(session: session, verb: 'prompts', limit: 100),
+      );
+      if (resp.entriesJson.isNotEmpty) {
+        final out = <AgentPrompt>[];
+        for (final raw in resp.entriesJson) {
+          final p = jsonDecode(utf8.decode(raw));
+          if (p case {'uuid': final String uuid, 'text': final String text}) {
+            out.add((uuid: uuid, text: text));
+          }
+        }
+        return out;
+      }
+      if (resp.metaJson.isNotEmpty) {
+        final v = jsonDecode(utf8.decode(resp.metaJson));
+        return [
+          if (v case {'prompts': final List list})
+            for (final p in list)
+              if (p case {'uuid': final String uuid, 'text': final String text})
+                (uuid: uuid, text: text),
+        ];
+      }
+      return const <AgentPrompt>[];
+    },
+    () async {
+      final v = jsonDecode(
+        await _exec(AgentCommands.history('prompts', session, ' --limit 100')),
+      );
+      return [
+        if (v case {'prompts': final List list})
+          for (final p in list)
+            if (p case {'uuid': final String uuid, 'text': final String text})
+              (uuid: uuid, text: text),
+      ];
+    },
+  );
 
   @override
-  Future<List<String>> changes(String session) async => const LineSplitter()
-      .convert(await _exec(AgentCommands.history('changes', session)))
-      .skip(1)
-      .toList();
+  Future<List<String>> changes(String session) async => _cli._grpcOrFallback(
+    (client) async {
+      final resp = await client.getHistory(
+        pb.GetHistoryRequest(session: session, verb: 'changes'),
+      );
+      return [
+        for (final entry in resp.entriesJson)
+          if (entry.isNotEmpty) utf8.decode(entry),
+      ];
+    },
+    () async => const LineSplitter()
+        .convert(await _exec(AgentCommands.history('changes', session)))
+        .skip(1)
+        .toList(),
+  );
 }
