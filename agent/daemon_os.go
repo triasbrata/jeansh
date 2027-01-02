@@ -358,15 +358,19 @@ func readDaemonLockPID(lockPath string) int {
 	if lockPath == "" {
 		return 0
 	}
-	b, err := os.ReadFile(lockPath)
-	if err != nil {
-		return 0
+	// Read daemon.pid first because Windows LockFileEx places a mandatory lock
+	// on daemon.lock that blocks os.ReadFile from other processes/handles.
+	pidPath := filepath.Join(filepath.Dir(lockPath), "daemon.pid")
+	for _, p := range []string{pidPath, lockPath} {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && pid > 0 {
+			return pid
+		}
 	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
-	if err != nil || pid <= 0 {
-		return 0
-	}
-	return pid
+	return 0
 }
 
 func daemonIsRunning(sockPath, lockPath string) bool {

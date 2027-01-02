@@ -185,6 +185,8 @@ func StartDaemon(cfg DaemonConfig) (*Daemon, error) {
 	_ = lk.Truncate(0)
 	_, _ = lk.Seek(0, io.SeekStart)
 	_, _ = fmt.Fprintf(lk, "%d\n", os.Getpid())
+	pidPath := filepath.Join(filepath.Dir(lockPath), "daemon.pid")
+	_ = writeFileAtomic(pidPath, []byte(fmt.Sprintf("%d\n", os.Getpid())))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	handoffPath := filepath.Join(filepath.Dir(sockPath), daemonHandoffFile)
@@ -211,6 +213,7 @@ func StartDaemon(cfg DaemonConfig) (*Daemon, error) {
 	srv, err := NewUnixGRPCServer(sockPath, d, opts...)
 	if err != nil {
 		cancel()
+		_ = os.Remove(pidPath)
 		_ = lk.Close()
 		return nil, err
 	}
@@ -340,6 +343,9 @@ func (d *Daemon) Shutdown(ctx context.Context) error {
 			}
 		}
 
+		if d.lockPath != "" {
+			_ = os.Remove(filepath.Join(filepath.Dir(d.lockPath), "daemon.pid"))
+		}
 		if d.lockFile != nil {
 			_ = d.lockFile.Close()
 		}
