@@ -8,9 +8,10 @@
 
 import 'package:flutter/material.dart';
 
-import '../tui.dart' show tuiContrasted;
+import '../tui.dart' show tuiContrast, tuiContrasted;
 import 'termul_palette.dart';
 import 'termul_theme.dart';
+import 'tui_on_colour.dart';
 import 'tui_text.dart';
 
 enum TuiAgentState { working, blocked, done, idle, unknown }
@@ -67,6 +68,7 @@ class TuiBadge extends StatelessWidget {
     required this.label,
     this.tone = TuiTextTone.muted,
     this.icon,
+    this.on,
   });
 
   final String label;
@@ -75,30 +77,59 @@ class TuiBadge extends StatelessWidget {
   /// Jeansh: before the word, in its colour.
   final IconData? icon;
 
+  /// Jeansh: when set (e.g. an environment bar's fill), tints the pill off
+  /// [on] and chooses black or white ink for high contrast (>= 4.5:1 on
+  /// colours where either ink passes).
+  final Color? on;
+
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
+    final on = this.on;
+    final Color fill;
+    final Color border;
+    final Color? ink;
+    if (on == null) {
+      fill = p.surface;
+      border = p.border;
+      ink = null;
+    } else {
+      const white = Color(0xFFFFFFFF);
+      const black = Color(0xFF000000);
+      final chosen = tuiContrast(white, on) >= tuiContrast(black, on)
+          ? white
+          : black;
+      fill = Color.alphaBlend(
+        (chosen == black ? white : black).withValues(alpha: 0.16),
+        on,
+      );
+      border = chosen.withValues(alpha: 0.30);
+      ink = chosen;
+    }
+    final text = ink == null
+        ? TuiText(label, tone: tone, size: 10, bold: true)
+        : TuiOnColour(ink: ink, child: TuiText(label, size: 10, bold: true));
     return Semantics(
       label: label,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
         decoration: BoxDecoration(
-          color: p.surface,
-          border: Border.all(color: p.border),
+          color: fill,
+          border: Border.all(color: border),
           borderRadius: TermulInputs.badgeRadius,
         ),
         child: switch (icon) {
-          null => TuiText(label, tone: tone, size: 10, bold: true),
+          null => text,
           final icon => Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
                 icon,
                 size: 11,
-                color: TuiText.styleOf(context, tone: tone).color,
+                color: ink ?? TuiText.styleOf(context, tone: tone).color,
               ),
               const SizedBox(width: 4),
-              Flexible(child: TuiText(label, tone: tone, size: 10, bold: true)),
+              Flexible(child: text),
             ],
           ),
         },
