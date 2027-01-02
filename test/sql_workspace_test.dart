@@ -861,7 +861,7 @@ INSERT INTO "public"."people" DEFAULT VALUES;''');
     await tester.pumpAndSettle();
     final name = (tester.widget(
       find.byKey(const ValueKey('export-table')),
-    ) as TextField).controller!.text;
+    ) as TuiField).controller.text;
     expect(name, contains('public'));
     expect(name, contains('people'));
   });
