@@ -6,6 +6,7 @@
 // A control's Semantics is its own node (container: true), so its word is
 // not merged into whatever is around it: a screen reader, an e2e flow and a
 // finder can each reach it by that word.
+// Drawn with the design's field corners (TermulInputs.fieldRadius).
 
 import 'package:flutter/material.dart';
 
@@ -29,7 +30,7 @@ class TuiFilterOption<T> {
 
 /// Single filter chip — active / inactive, optional count.
 ///
-/// Sharp Termul chrome (no pill radius). Prefer [TuiFilterChips] for a row.
+/// Rounded with the design's field corners. Prefer [TuiFilterChips] for a row.
 class TuiFilterChip extends StatefulWidget {
   const TuiFilterChip({
     super.key,
@@ -62,6 +63,7 @@ class _TuiFilterChipState extends State<TuiFilterChip> {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
+    final radius = TermulInputs.fieldRadius(context);
     final active = widget.enabled && widget.onSelected != null;
     final selected = widget.selected;
 
@@ -111,6 +113,7 @@ class _TuiFilterChipState extends State<TuiFilterChip> {
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
             decoration: BoxDecoration(
               color: bg,
+              borderRadius: radius,
               border: Border.all(color: border),
             ),
             child: Row(
