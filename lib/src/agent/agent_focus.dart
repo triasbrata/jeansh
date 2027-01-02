@@ -14,6 +14,7 @@ enum AgentMenuAction {
   renameAgent,
   resetAgentName,
   sleepWhenIdle,
+  restartAgent,
   reloadAgent,
 }
 
