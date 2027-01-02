@@ -336,6 +336,9 @@ func main() {
 				if is("dierules") {
 					os.Exit(1)
 				}
+				if is("hangrules") {
+					return
+				}
 				if is("norules") {
 					emit(map[string]any{"type": "control_response", "response": map[string]any{
 						"subtype": "error", "request_id": c.RequestID, "error": "permissions cannot be set"}})

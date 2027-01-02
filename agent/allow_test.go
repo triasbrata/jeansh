@@ -1,7 +1,9 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -576,5 +578,170 @@ func TestASlowGitHoldsNobodyElseUp(t *testing.T) {
 	}
 	if took := time.Since(at); took > 15*time.Second {
 		t.Errorf("git was waited for %v", took)
+	}
+}
+
+func TestKeepOutOfGitDoesNotDuplicateOrWriteInProject(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	t.Run("un-ignored by repo", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+		t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+		proj := filepath.Join(home, "proj")
+		os.MkdirAll(proj, 0o755)
+		git := func(args ...string) {
+			t.Helper()
+			c := exec.Command("git", args...)
+			c.Dir = proj
+			if out, err := c.CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %s", args, out)
+			}
+		}
+		git("init", "-q")
+		// Repo un-ignores the file, so git check-ignore keeps exiting 1.
+		os.WriteFile(filepath.Join(proj, ".gitignore"), []byte("!.claude/settings.local.json\n"), 0o644)
+		keepOutOfGit(proj)
+		keepOutOfGit(proj)
+		ignore := filepath.Join(home, ".config", "git", "ignore")
+		b, err := os.ReadFile(ignore)
+		if err != nil {
+			t.Fatalf("read %s: %v", ignore, err)
+		}
+		if n := strings.Count(string(b), "**/.claude/settings.local.json"); n != 1 {
+			t.Errorf("ignore line appeared %d times in %q", n, string(b))
+		}
+	})
+
+	t.Run("relative core.excludesfile", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+		t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+		proj := filepath.Join(home, "proj")
+		os.MkdirAll(proj, 0o755)
+		git := func(args ...string) {
+			t.Helper()
+			c := exec.Command("git", args...)
+			c.Dir = proj
+			if out, err := c.CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %s", args, out)
+			}
+		}
+		git("init", "-q")
+		git("config", "core.excludesfile", "rel-ignore")
+		keepOutOfGit(proj)
+		if _, err := os.Stat(filepath.Join(proj, "rel-ignore")); err == nil {
+			t.Errorf("created ignore file inside the project")
+		}
+	})
+}
+
+func TestSettingsLockTimesOutWithoutHoldingUpStop(t *testing.T) {
+	t.Setenv("JEANSH_AGENT_SETTINGS_LOCK_WAIT", "300ms")
+	r := newRig(t, "JEANSH_AGENT_SETTINGS_LOCK_WAIT=300ms")
+	r.start("w", "t", "--idle", "0")
+	a := r.attach("A")
+	a.user("RUN sleep 5")
+	a.mustWait("started running", func(e env) bool {
+		return e.Ev["type"] == "control_request"
+	})
+	ask := a.asks()[0]
+	a.send(allowMsg(ask.Ev["request_id"].(string)))
+
+	// Hold the project's settings lock from outside the relay.
+	t.Setenv("HOME", r.home)
+	t.Setenv("USERPROFILE", r.home)
+	t.Setenv("LOCALAPPDATA", filepath.Join(r.home, "AppData", "Local"))
+	proj := folderOf(filepath.Join(r.home, "proj"))
+	locks := filepath.Join(stateRoot(), "locks")
+	if err := os.MkdirAll(locks, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte(proj))
+	held, ok, err := lockFile(filepath.Join(locks, fmt.Sprintf("settings-%x", sum[:16])), true)
+	if err != nil || !ok {
+		t.Fatalf("lock settings file: ok=%v err=%v", ok, err)
+	}
+	defer held.Close()
+
+	at := time.Now()
+	pick(a, "p1", "localSettings", "make")
+	time.Sleep(50 * time.Millisecond)
+	a.send(map[string]any{"type": "control_request", "request_id": "stop1",
+		"request": map[string]any{"subtype": "interrupt"}})
+	// Stop on the same device must not wait behind the settings lock.
+	a.mustWait("stop handled", func(e env) bool {
+		return e.Ev["relay"] == "interrupted" || e.Ev["relay"] == "interrupt_idle" || e.Ev["relay"] == "interrupt_failed"
+	})
+	if took := time.Since(at); took > 250*time.Millisecond {
+		t.Errorf("Stop waited %v behind settings lock", took)
+	}
+	e := a.mustWait("lock timeout rejection", rejectedRequest("p1"))
+	if why, _ := e.Ev["reason"].(string); !strings.Contains(why, "rule not saved") {
+		t.Errorf("reason %q, want it to contain \"rule not saved\"", why)
+	}
+}
+
+func TestARuleTheRunningClaudeDoesNotConfirmIsSaid(t *testing.T) {
+	r := newRig(t, "FAKE_CLAUDE_MODELS=hangrules", "JEANSH_AGENT_RULE_WAIT=250ms")
+	r.start("w", "t", "--idle", "0")
+	a := r.attach("A")
+	a.user("hello")
+	a.mustWait("answered", resultText("echo: hello"))
+	at := time.Now()
+	pick(a, "p1", "localSettings", "make")
+	e := a.mustWait("kept unconfirmed", kept("p1"))
+	if took := time.Since(at); took > 5*time.Second {
+		t.Errorf("waited %v for unconfirmed rule", took)
+	}
+	if e.Ev["live"] != false {
+		t.Errorf("expected live=false, got %v", e.Ev)
+	}
+	if why, _ := e.Ev["reason"].(string); !strings.Contains(why, "did not confirm") {
+		t.Errorf("reason %q, want it to mention did not confirm", why)
+	}
+	if b := r.settingsLocal(filepath.Join(r.home, "proj")); !strings.Contains(b, "Bash(make)") {
+		t.Errorf("rule was not saved to settings.local.json: %s", b)
+	}
+}
+
+func TestRetryOfTagIsLoggedAndStrippedBeforeBackend(t *testing.T) {
+	r := newRig(t)
+	r.start("w", "t", "--idle", "0")
+	a := r.attach("A")
+	b := r.attach("B")
+	a.user("hello")
+	a.mustWait("answered", resultText("echo: hello"))
+	a.send(map[string]any{
+		"type":            "user",
+		"uuid":            "u-retry-1",
+		"jeansh_retry_of": "tool-123",
+		"message": map[string]any{
+			"role":    "user",
+			"content": "The user now allows `Bash(echo hi)` once — please retry it.",
+		},
+	})
+	echoed := b.mustWait("echoed retry to B", func(e env) bool {
+		if e.Ev["relay"] != "user" {
+			return false
+		}
+		m, _ := e.Ev["message"].(map[string]any)
+		return m != nil && m["uuid"] == "u-retry-1"
+	})
+	m, _ := echoed.Ev["message"].(map[string]any)
+	if m["jeansh_retry_of"] != "tool-123" {
+		t.Errorf("other device did not receive jeansh_retry_of: %v", m)
+	}
+	stripped := withoutRetryTag([]byte(`{"type":"user","uuid":"u1","jeansh_retry_of":"tool-123","message":{"role":"user","content":"hi"}}`))
+	if strings.Contains(string(stripped), "jeansh_retry_of") {
+		t.Errorf("jeansh_retry_of was not stripped: %s", stripped)
+	}
+	if !strings.Contains(string(stripped), `"uuid":"u1"`) {
+		t.Errorf("other fields were lost: %s", stripped)
 	}
 }

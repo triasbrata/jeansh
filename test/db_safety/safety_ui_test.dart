@@ -9,6 +9,9 @@ import 'package:sshbox/src/security/app_lock.dart' show BiometricResult;
 import 'package:sshbox/src/ui/db_editor_page.dart';
 import 'package:sshbox/src/ui/db_safety_ui.dart';
 import 'package:sshbox/src/ui/termul/components.dart';
+import 'package:sshbox/src/ui/termul/termul_palette.dart';
+import 'package:sshbox/src/ui/termul/termul_theme.dart';
+import 'package:sshbox/src/ui/tui.dart' show tuiContrast;
 
 import 'fakes.dart';
 
@@ -299,10 +302,7 @@ void main() {
       await t.tap(find.widgetWithText(TuiButton, 'Revoke structure changes'));
       await t.pumpAndSettle();
       expect(gate.trusted, isEmpty);
-      expect(
-        find.text('Nothing is trusted now.'),
-        findsOneWidget,
-      );
+      expect(find.text('Nothing is trusted now.'), findsOneWidget);
     });
 
     testWidgets('a trusted tab wears the badge, until the trust is revoked', (
@@ -325,5 +325,55 @@ void main() {
       await t.pump();
       expect(find.text('TRUSTED'), findsNothing);
     });
+
+    testWidgets(
+      'every environment colour keeps >= 4.5:1 contrast for bar label and badges',
+      (t) async {
+        for (final palette in [TermulPalette.paper, TermulPalette.mocha]) {
+          for (final env in DbEnvironment.values) {
+            final gate = gateFor(
+              DbSafety(env: env, level: 3, alwaysTrusted: {TrustKind.data}),
+            );
+            await t.pumpWidget(
+              MaterialApp(
+                key: ValueKey((palette, env)),
+                theme: TermulTheme.of(palette),
+                home: Scaffold(body: DbEnvBar(gate: gate)),
+              ),
+            );
+            if (env.color case final envColor?) {
+              final labelText = t.widget<Text>(
+                find.text(env.label.toUpperCase()),
+              );
+              final labelColor = labelText.style!.color!;
+              expect(
+                tuiContrast(labelColor, envColor),
+                greaterThanOrEqualTo(4.5),
+                reason: '${env.label} label on $palette',
+              );
+            }
+            for (final badge in t.widgetList<TuiBadge>(find.byType(TuiBadge))) {
+              final badgeFinder = find.byWidget(badge);
+              final container = t.widget<Container>(
+                find.descendant(
+                  of: badgeFinder,
+                  matching: find.byType(Container),
+                ),
+              );
+              final fill = (container.decoration! as BoxDecoration).color!;
+              final text = t.widget<Text>(
+                find.descendant(of: badgeFinder, matching: find.byType(Text)),
+              );
+              final ink = text.style!.color!;
+              expect(
+                tuiContrast(ink, fill),
+                greaterThanOrEqualTo(4.5),
+                reason: '${env.label} badge "${badge.label}" on $palette',
+              );
+            }
+          }
+        }
+      },
+    );
   });
 }

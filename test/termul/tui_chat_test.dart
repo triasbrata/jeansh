@@ -275,12 +275,66 @@ void main() {
     expect(picked, 'f');
   });
 
-  testWidgets('answer renders text', (tester) async {
+  testWidgets('answer renders text without header when agent is omitted', (
+    tester,
+  ) async {
+    await pumpHost(tester, const TuiChatAnswer(text: 'All set.'));
+    expect(find.text('All set.'), findsOneWidget);
+    expect(find.byKey(const ValueKey('answer-header')), findsNothing);
+    expect(find.byIcon(Icons.auto_awesome), findsNothing);
+  });
+
+  testWidgets('answer renders bold agent name and sparkle chip above text', (
+    tester,
+  ) async {
     await pumpHost(
       tester,
-      const TuiChatAnswer(text: 'All set.', streaming: true),
+      const TuiChatAnswer(text: 'All set.', agent: 'backend'),
     );
+    final header = find.byKey(const ValueKey('answer-header'));
+    expect(header, findsOneWidget);
+    expect(
+      find.ancestor(of: header, matching: find.byType(SelectionContainer)),
+      findsWidgets,
+    );
+    final name = tester.widget<Text>(find.text('backend'));
+    expect(name.style?.fontWeight, FontWeight.w700);
+    expect(name.style?.color, TermulPalette.mocha.text);
+
+    final icon = tester.widget<Icon>(
+      find.descendant(of: header, matching: find.byIcon(Icons.auto_awesome)),
+    );
+    expect(icon.color, TermulPalette.mocha.accent);
+
+    final chip = tester.widget<Container>(
+      find.ancestor(
+        of: find.byIcon(Icons.auto_awesome),
+        matching: find.byType(Container),
+      ),
+    );
+    final deco = chip.decoration! as BoxDecoration;
+    expect(deco.shape, BoxShape.circle);
+    expect(deco.color, TermulPalette.mocha.selection);
+
+    expect(
+      tester.getTopLeft(header).dy,
+      lessThan(tester.getTopLeft(find.text('All set.')).dy),
+    );
+  });
+
+  testWidgets('streaming answer renders header and caret', (tester) async {
+    await pumpHost(
+      tester,
+      const TuiChatAnswer(text: 'All set.', streaming: true, agent: 'backend'),
+    );
+    expect(find.byKey(const ValueKey('answer-header')), findsOneWidget);
+    expect(find.text('backend'), findsOneWidget);
     expect(find.text('All set.'), findsOneWidget);
     expect(find.text('▍'), findsOneWidget);
+  });
+
+  testWidgets('answer omits header when agent name is blank', (tester) async {
+    await pumpHost(tester, const TuiChatAnswer(text: 'All set.', agent: '   '));
+    expect(find.byKey(const ValueKey('answer-header')), findsNothing);
   });
 }

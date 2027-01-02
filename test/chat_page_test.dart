@@ -818,6 +818,7 @@ void main() {
     expect(find.text('Looking now.'), findsOneWidget);
     expect(find.text('Bash'), findsOneWidget);
     expect(find.text('tail -n 50 error.log'), findsOneWidget);
+    expect(find.byKey(const ValueKey('answer-header')), findsNothing);
 
     // Its last message says the turn is over before its result comes: still
     // busy, and still said to be working, not starting a session.
@@ -833,6 +834,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(find.text('Claude is working…'), findsOneWidget);
+    expect(find.byKey(const ValueKey('answer-header')), findsNothing);
 
     shell.event({'type': 'result', 'subtype': 'success'});
     await tester.pump();

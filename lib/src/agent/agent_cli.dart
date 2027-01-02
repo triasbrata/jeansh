@@ -379,9 +379,16 @@ class AgentCommands {
 
   static String wsList() => '$program ws list';
 
-  /// `claude auth login` on the host: what is typed goes in on stdin, and
+  /// `claude auth login` (or `agy login --no-browser` when [backend] is
+  /// [AgentBackend.agy]) on the host: what is typed goes in on stdin, and
   /// closing the channel stops it.
-  static String login() => '$program login';
+  static String login({String backend = AgentBackend.defaultId}) {
+    final normalized = AgentBackend.normalize(backend);
+    if (normalized == AgentBackend.agy) {
+      return '$program login --backend ${agentQuote(normalized)}';
+    }
+    return '$program login';
+  }
 
   /// The database questions' channel (#548); an old agent has no such verb.
   static String dbBridge(String label) =>
