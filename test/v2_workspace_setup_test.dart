@@ -380,11 +380,11 @@ void main() {
       'SHA-256 checked in the app and on the server',
       '0700 · no sudo · your account only',
       'Adds a small hook to ~/.claude/settings.json for permission requests '
-          'and status. Remove it with the alarm button in the agent window.',
+          'and status. Remove it in Settings › Agents or the workspace menu.',
     ]) {
       expect(_text(line), findsOneWidget, reason: line);
     }
-    expect(_text('Settings › Agents'), findsNothing);
+    expect(_text('alarm button'), findsNothing);
     expect(rig.installed, isFalse);
     expect(rig.agents['box']!.hooksInstalled, isFalse);
     await _tap(tester, _button('Cancel'));
@@ -411,6 +411,27 @@ void main() {
     expect(_text('Name your workspace'), findsOneWidget);
     expect(rig.agents['box']!.hooksInstalled, isTrue);
     expect(await AgentWakeHooks.answer('box'), 'installed');
+  });
+
+  _test('when adding the wake hook after install fails, the toast names '
+      'Settings › Agents and the workspace menu', (tester) async {
+    shownToasts.clear();
+    await _open(
+      tester,
+      before: (r) =>
+          r.agents['box']!.hookInstallError = 'hook install: permission denied',
+    );
+    await _tap(tester, _button('Set up'));
+    await _tap(tester, _button('Install'));
+    expect(_text('Name your workspace'), findsOneWidget);
+    expect(
+      shownToasts,
+      contains(
+        'The wake hooks could not be added on dev-box. '
+        'Add them in Settings › Agents or the workspace menu.',
+      ),
+    );
+    expect(shownToasts.join('\n'), isNot(contains('alarm button')));
   });
 
   _test('a failed install says why, in one sentence, and Retry goes '
