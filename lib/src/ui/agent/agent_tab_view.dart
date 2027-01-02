@@ -156,7 +156,8 @@ class AgentTabContext {
   final AgentChat? chat;
 
   /// The agent is not running and opening it did not start it (a search hit
-  /// opened it): [onStart] resumes it when the user asks.
+  /// opened it, or its tab was moved here): [onStart] resumes it when the user
+  /// asks.
   final bool dormant;
   final VoidCallback? onStart;
 
@@ -214,7 +215,7 @@ Widget? agentNotStarted(AgentTabContext t) {
           const TuiText('This agent is not running.', tone: TuiTextTone.muted),
           const SizedBox(height: 4),
           const TuiText(
-            'Opening it from a search does not start it.',
+            'Start it to go on with the conversation.',
             tone: TuiTextTone.muted,
             size: 11,
           ),

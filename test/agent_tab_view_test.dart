@@ -1667,6 +1667,14 @@ void main() {
       ),
     );
     expect(find.text('This agent is not running.'), findsOneWidget);
+    expect(
+      find.text('Start it to go on with the conversation.'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Opening it from a search does not start it.'),
+      findsNothing,
+    );
     expect(find.byType(EditableText), findsNothing);
     await tester.tap(find.bySemanticsLabel('Start main'));
     expect(started, 1);
