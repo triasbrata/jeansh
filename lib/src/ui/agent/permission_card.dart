@@ -714,14 +714,23 @@ class _RefusedRowState extends State<RefusedRow> with AskGate<RefusedRow> {
   static String _answer(Retried r, String project, bool checked) {
     if (r.rule == RuleSave.saving) return 'Saving the rule…';
     if (!r.told) {
-      return 'The rule is saved. The agent was not told to try again.';
+      return r.rule == RuleSave.notLive && r.why.contains('did not confirm')
+          ? 'The rule is saved, but the running Claude did not confirm it. '
+                'The agent was not told to try again.'
+          : 'The rule is saved. The agent was not told to try again.';
     }
     if (r.rule == RuleSave.unsaved) {
-      return 'Allowed, trying again. The rule was not saved: ${r.why}';
+      final why = r.why.startsWith('rule not saved: ')
+          ? r.why.substring('rule not saved: '.length)
+          : r.why;
+      return 'Allowed, trying again. The rule was not saved: $why';
     }
     if (r.rule == RuleSave.notLive) {
-      return 'Allowed, trying again. The rule is saved, but the running '
-          'Claude did not take it: it holds from its next start.';
+      return r.why.contains('did not confirm')
+          ? 'Allowed, trying again. The rule is saved, but the running '
+                'Claude did not confirm it.'
+          : 'Allowed, trying again. The rule is saved, but the running '
+                'Claude did not take it: it holds from its next start.';
     }
     if (r.scope != AllowScope.once && checked) {
       return 'Allowed, trying again. Auto mode still checks this kind of '
