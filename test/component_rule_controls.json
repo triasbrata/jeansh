@@ -1,9 +1,6 @@
 {
   "lib/src/ui/agent/ade_db_access.dart": 3,
-  "lib/src/ui/agent/agent_composer_extras.dart": 3,
   "lib/src/ui/agent/agent_details.dart": 1,
-  "lib/src/ui/agent/agent_launcher.dart": 1,
-  "lib/src/ui/agent/agent_tab_view.dart": 2,
   "lib/src/ui/agent/agent_terminal.dart": 2,
   "lib/src/ui/agent/attachment_preview.dart": 5,
   "lib/src/ui/agent/db_add_connection.dart": 2,
@@ -12,7 +9,6 @@
   "lib/src/ui/db_browser_page.dart": 5,
   "lib/src/ui/db_editor_page.dart": 3,
   "lib/src/ui/db_tab_pages.dart": 2,
-  "lib/src/ui/dictation_ui.dart": 1,
   "lib/src/ui/file_editor_page.dart": 8,
   "lib/src/ui/file_search_page.dart": 2,
   "lib/src/ui/git_diff_page.dart": 7,

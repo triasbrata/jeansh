@@ -5145,7 +5145,7 @@ void main() {
       expect(
         find.descendant(
           of: key('dictation-use-device'),
-          matching: find.byIcon(Icons.check),
+          matching: find.text('✓'),
         ),
         findsOneWidget,
       );

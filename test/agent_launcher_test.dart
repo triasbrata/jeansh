@@ -203,19 +203,17 @@ void main() {
   String written(WidgetTester tester) =>
       tester.widget<EditableText>(find.byType(EditableText)).controller.text;
 
-  Color? fill(WidgetTester tester, String row) =>
-      (tester
-                  .widget<Container>(
-                    find
-                        .descendant(
-                          of: _key(row),
-                          matching: find.byType(Container),
-                        )
-                        .first,
-                  )
-                  .decoration!
-              as BoxDecoration)
-          .color;
+  Color? fill(WidgetTester tester, String row) {
+    final light = find.descendant(
+      of: _key(row),
+      matching: find.byType(TuiRowLight),
+    );
+    if (!tester.widget<TuiRowLight>(light).selected) return null;
+    final box = find.descendant(of: light, matching: find.byType(DecoratedBox));
+    if (box.evaluate().isEmpty) return null;
+    return (tester.widget<DecoratedBox>(box.first).decoration as BoxDecoration)
+        .color;
+  }
 
   final composer = _key('launcher-send');
 
@@ -694,7 +692,7 @@ void main() {
       tester,
     ) async {
       await open(tester, current: ('w', 'dev-ui'));
-      final picked = TermulPalette.paper.selection;
+      final picked = TermulInputs.lit(TermulPalette.paper);
       expect(fill(tester, 'launcher-row-0'), picked);
       expect(fill(tester, 'launcher-row-1'), isNull);
       await key(tester, LogicalKeyboardKey.arrowDown);
@@ -859,7 +857,7 @@ void main() {
   });
 
   group('the pointer', () {
-    final wash = TermulPalette.paper.selection;
+    final wash = TermulInputs.lit(TermulPalette.paper);
 
     /// The rows filled, by their place.
     List<int> filled(WidgetTester tester) => [
