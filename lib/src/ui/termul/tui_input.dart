@@ -10,6 +10,7 @@
 import 'package:flutter/material.dart';
 
 import 'termul_theme.dart';
+import 'tui_menu.dart';
 import 'tui_text.dart';
 
 class TuiInput extends StatefulWidget {
@@ -32,6 +33,9 @@ class TuiInput extends StatefulWidget {
     this.minLines = 1,
     this.leading,
     this.framed = true,
+    this.readOnly = false,
+    this.obscureText = false,
+    this.contextMenuBuilder,
   });
 
   final TextEditingController? controller;
@@ -60,6 +64,10 @@ class TuiInput extends StatefulWidget {
 
   /// Jeansh: false where the field sits in a box of the caller's own.
   final bool framed;
+
+  final bool readOnly;
+  final bool obscureText;
+  final EditableTextContextMenuBuilder? contextMenuBuilder;
 
   @override
   State<TuiInput> createState() => _TuiInputState();
@@ -153,18 +161,23 @@ class _TuiInputState extends State<TuiInput> {
                 controller: _controller,
                 focusNode: _focus,
                 autofocus: widget.autofocus,
+                readOnly: widget.readOnly,
+                obscureText: widget.obscureText,
                 // Hide OS keyboard when driving a custom terminal keyboard.
                 keyboardType: widget.useCustomKeyboard
                     ? TextInputType.none
                     : (widget.keyboardType ??
-                          (widget.maxLines > 1
+                          (widget.maxLines > 1 && !widget.obscureText
                               ? TextInputType.multiline
                               : TextInputType.text)),
-                minLines: widget.minLines,
-                maxLines: widget.maxLines,
+                minLines: widget.obscureText ? 1 : widget.minLines,
+                maxLines: widget.obscureText ? 1 : widget.maxLines,
                 textInputAction: widget.textInputAction,
                 showCursor: true,
-                enableInteractiveSelection: true,
+                enableInteractiveSelection:
+                    !widget.readOnly || !widget.obscureText,
+                contextMenuBuilder:
+                    widget.contextMenuBuilder ?? tuiTextContextMenu,
                 cursorColor: p.accent,
                 cursorWidth: 1.5,
                 cursorHeight: 18,

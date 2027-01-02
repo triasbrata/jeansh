@@ -26,6 +26,7 @@ import 'package:flutter/services.dart';
 import 'termul_theme.dart';
 import 'tui_button.dart';
 import 'tui_dialog.dart';
+import 'tui_menu.dart';
 import 'tui_select.dart';
 import 'tui_text.dart';
 
@@ -137,6 +138,7 @@ class TuiFindBar extends StatelessWidget {
                   enableSuggestions: false,
                   style: mono,
                   cursorColor: p.accent,
+                  contextMenuBuilder: tuiTextContextMenu,
                   decoration: InputDecoration(
                     hintText: hint,
                     hintStyle: mono.copyWith(color: p.dim),
@@ -354,6 +356,7 @@ Future<int?> showTuiGoToLineDialog(
           style: Theme.of(ctx).textTheme.bodyMedium!
               .copyWith(fontFamily: TermulFonts.mono),
           cursorColor: TermulThemeData.of(ctx).palette.accent,
+          contextMenuBuilder: tuiTextContextMenu,
           decoration: InputDecoration(
             hintText: 'line number',
             isDense: true,

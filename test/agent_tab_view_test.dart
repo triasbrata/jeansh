@@ -6296,6 +6296,84 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    testWidgets('context menu on message box has Cut, Copy, Paste, Select all '
+        'and Paste attaches a clipboard picture like Ctrl+V / ⌘V', (
+      tester,
+    ) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      final shot = await png(tester, 'menu-clip.png');
+      var has = true;
+      await tester.pumpWidget(
+        _view(
+          chat,
+          clipboardPicture: () async =>
+              has ? (path: shot.path, name: 'menu-clip.png') : null,
+        ),
+      );
+
+      // Empty message box: right-click opens menu with Cut/Copy/Select all
+      // greyed out and Paste enabled; tapping Paste attaches the picture.
+      await tester.tapAt(
+        tester.getCenter(find.byType(EditableText)),
+        buttons: kSecondaryButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(TuiTextMenu), findsOneWidget);
+      for (final (label, shortcut, enabled) in [
+        ('Cut', '⌘X', false),
+        ('Copy', '⌘C', false),
+        ('Paste', '⌘V', true),
+        ('Select all', '⌘A', false),
+      ]) {
+        final row = tester.widget<TuiMenuRow>(
+          find.ancestor(
+            of: find.text(label),
+            matching: find.byType(TuiMenuRow),
+          ),
+        );
+        expect(row.shortcut, shortcut, reason: label);
+        expect(row.enabled, enabled, reason: label);
+      }
+
+      await tester.tap(find.text('Paste'));
+      await realIo(tester);
+      expect(find.byType(TuiTextMenu), findsNothing);
+      expect(find.byKey(const ValueKey('attach-image1')), findsOneWidget);
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+        '[image1] ',
+      );
+
+      // Select text and right-click: all 4 entries are enabled.
+      has = false;
+      final editable = tester.widget<EditableText>(find.byType(EditableText));
+      editable.controller.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: editable.controller.text.length,
+      );
+      await tester.pump();
+      await tester.tapAt(
+        tester.getTopLeft(find.byType(EditableText)) + const Offset(20, 8),
+        buttons: kSecondaryButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      for (final label in ['Cut', 'Copy', 'Paste', 'Select all']) {
+        final row = tester.widget<TuiMenuRow>(
+          find.ancestor(
+            of: find.text(label),
+            matching: find.byType(TuiMenuRow),
+          ),
+        );
+        expect(row.enabled, isTrue, reason: label);
+      }
+      expect(wire.written, isEmpty);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
     EditableText box(WidgetTester tester) =>
         tester.widget<EditableText>(find.byType(EditableText));
 

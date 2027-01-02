@@ -10,6 +10,7 @@
 import 'package:flutter/material.dart';
 
 import 'termul_theme.dart';
+import 'tui_menu.dart';
 import 'tui_text.dart';
 import 'tui_tooltip.dart';
 
@@ -307,6 +308,7 @@ class _ExplorerBar extends StatelessWidget {
                         autofocus: true,
                         style: mono,
                         cursorColor: p.accent,
+                        contextMenuBuilder: tuiTextContextMenu,
                         decoration: InputDecoration(
                           hintText: 'Filter the tree',
                           hintStyle: mono.copyWith(color: p.dim),
