@@ -503,6 +503,75 @@ void main() {
     chat.dispose();
   });
 
+  testWidgets('a database result longer than 4,000 characters renders its '
+      'card with bounded rows and Open in Database tab, not raw JSON; a '
+      'refusal stays plain text', (tester) async {
+    _big(tester);
+    final (chat, wire) = await _chat();
+    await tester.pumpWidget(_view(chat));
+    final bigJson = jsonEncode({
+      'name': 'orders',
+      'engine': 'postgres',
+      'statement': 'SELECT id, payload FROM payments',
+      'class': 'read',
+      'columns': [
+        {'name': 'id', 'type': 'int4'},
+        {'name': 'payload', 'type': 'text'},
+      ],
+      'rows': [
+        for (var i = 0; i < 200; i++) [i, 'val_${i}_${'x' * 40}'],
+      ],
+      'row_count': 4812,
+      'truncated': true,
+      'ms': 1900,
+    });
+    expect(bigJson.length, greaterThan(4000));
+    wire.ev({
+      'type': 'assistant',
+      'message': {
+        'content': [
+          {
+            'type': 'tool_use',
+            'id': 'q-big',
+            'name': 'mcp__jeansh-db__query',
+            'input': {'query': 'SELECT id, payload FROM payments'},
+          },
+          {
+            'type': 'tool_use',
+            'id': 'q-refuse',
+            'name': 'mcp__jeansh-db__query',
+            'input': {'query': 'DROP TABLE orders'},
+          },
+        ],
+      },
+    });
+    wire.ev({
+      'type': 'user',
+      'message': {
+        'content': [
+          {'type': 'tool_result', 'tool_use_id': 'q-big', 'content': bigJson},
+          {
+            'type': 'tool_result',
+            'tool_use_id': 'q-refuse',
+            'content': 'Wren refused: orders is read-only',
+          },
+        ],
+      },
+    });
+    await tester.pumpAndSettle();
+    expect(find.byType(DbResultPanel), findsOneWidget);
+    expect(find.text('4,812 rows · 1.9 s'), findsOneWidget);
+    expect(
+      find.text(
+        'First 50 of 4,812 rows · Claude got the first 200, long values cut',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Open in Database tab'), findsOneWidget);
+    expect(find.textContaining('val_199_'), findsNothing);
+    chat.dispose();
+  });
+
   group('stopping a turn', () {
     testWidgets('while a turn runs an empty box has Stop, a written one Send, '
         'which queues; the note says Interrupted and the text stays', (

@@ -19,7 +19,7 @@ import 'permission_card.dart' show AskGate, AskGated;
 import 'db_access_cards.dart';
 
 /// The rows a device shows of what Claude got.
-const dbShownRows = 50;
+const dbShownRows = dbCardMaxRows;
 
 /// And how many a desktop card shows before "Show all".
 const dbFoldedRows = 9;
@@ -393,13 +393,19 @@ Widget _other(BuildContext context, DbAiResult r) {
 
 /// How much of the answer is on show, when not all of it.
 String? _partly(DbAiResult r) {
-  final total = r.rowCount;
-  final got = r.docs?.length ?? r.rows.length;
-  final shown = got < dbShownRows ? got : dbShownRows;
-  if (total <= shown) return null;
-  return 'First $shown of ${thousands(total)} rows · Claude got '
-      '${got < total ? 'the first ${thousands(got)}' : 'them all'}, long '
-      'values cut';
+  final got = r.got;
+  final total = r.rowCount > got ? r.rowCount : got;
+  final kept = r.docs?.length ?? r.rows.length;
+  final shown = kept < dbShownRows ? kept : dbShownRows;
+  if (total > shown) {
+    return 'First $shown of ${thousands(total)} rows · Claude got '
+        '${got < total ? 'the first ${thousands(got)}' : 'them all'}, long '
+        'values cut';
+  }
+  if (r.truncated || r.hasPartialValue) {
+    return 'Only part of the result is shown';
+  }
+  return null;
 }
 
 bool _ranElsewhere(DbAiResult r, String device) =>
