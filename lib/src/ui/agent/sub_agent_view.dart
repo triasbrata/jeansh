@@ -8,7 +8,7 @@ import '../../agent/agent_chat.dart';
 import '../../agent/agent_working.dart';
 import '../../agent/sub_message.dart';
 import '../../chat/claude_chat.dart';
-import '../chat_page.dart' show drawAgentEntry;
+import '../chat_page.dart' show drawAgentEntry, replyStartsTurn;
 import '../composer_chips.dart' show composerSheetBelow;
 import '../copy_on_select.dart';
 import '../toast.dart';
@@ -144,13 +144,14 @@ class _SubAgentViewState extends State<SubAgentView> {
 
   /// To the end of a list that knows its length only as far as it is laid
   /// out: again while the end moves away.
-  void _toEnd([int tries = 5]) {
+  void _toEnd([int tries = 6, double? lastEnd]) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_scroll.hasClients) return;
       final end = _scroll.position.maxScrollExtent;
-      if (_scroll.position.pixels >= end) return;
-      _scroll.jumpTo(end);
-      if (tries > 1) _toEnd(tries - 1);
+      final pixels = _scroll.position.pixels;
+      if ((pixels - end).abs() < 0.5 && end == lastEnd) return;
+      if (pixels != end) _scroll.jumpTo(end);
+      if (tries > 1) _toEnd(tries - 1, end);
     });
   }
 
@@ -378,6 +379,7 @@ class _SubAgentViewState extends State<SubAgentView> {
       subTaskOf(widget.chat, widget.id),
     );
     final failed = _stateOf(widget.chat, widget.id) == SubAgentState.failed;
+    final subName = subNameOf(widget.chat, widget.id);
     Widget bubble(String words, {Widget? footer}) => drawAgentEntry(
       ChatSaid(words, mine: true),
       onTapLink: widget.onTapLink,
@@ -410,7 +412,7 @@ class _SubAgentViewState extends State<SubAgentView> {
                       size: 11,
                       tone: TuiTextTone.dim,
                     ),
-                  for (final e in entries) ...[
+                  for (final (i, e) in entries.indexed) ...[
                     // What it was told: as really sent, where that is known.
                     if (e is ChatSaid && e.mine)
                       bubble(
@@ -420,7 +422,11 @@ class _SubAgentViewState extends State<SubAgentView> {
                             : null,
                       )
                     else
-                      drawAgentEntry(e, onTapLink: widget.onTapLink),
+                      drawAgentEntry(
+                        e,
+                        agent: replyStartsTurn(entries, i) ? subName : null,
+                        onTapLink: widget.onTapLink,
+                      ),
                     if (e is ChatToolRun &&
                         (e.isSubAgentCall || hasSubAgent(widget.chat, e)))
                       Align(

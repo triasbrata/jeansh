@@ -41,7 +41,7 @@ import '../dictation_ui.dart';
 import '../file_editor_page.dart' show PictureView, showPicture;
 import '../markdown_input.dart';
 import '../own_keys.dart';
-import '../chat_page.dart' show drawAgentEntry, drawnPlain;
+import '../chat_page.dart' show drawAgentEntry, drawnPlain, replyStartsTurn;
 import '../../db/ai/ade_databases.dart';
 import '../../db/ai/db_result.dart' show DbAskState;
 import 'ade_db_card.dart';
@@ -2894,6 +2894,7 @@ class _AgentTabViewState extends State<AgentTabView>
                 entries[i],
                 drawAgentEntry(
                   _linked(_withoutPictures(entries[i])),
+                  agent: replyStartsTurn(entries, i) ? t.tab.name : null,
                   header: _sentTiles(entries[i]),
                   onTapLink: _link,
                   onQuote: _quoter(entries[i]),

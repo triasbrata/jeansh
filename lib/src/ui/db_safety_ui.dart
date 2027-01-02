@@ -6,6 +6,7 @@ import '../db/db_session.dart' show DbAiAccess;
 import '../db/safety/safety_gate.dart';
 import 'termul/components.dart';
 import 'termul/termul_theme.dart';
+import 'termul/tui_on_colour.dart';
 
 String levelLabel(int level) => switch (level) {
   1 => '1 · Run without asking',
@@ -298,22 +299,8 @@ class DbEnvBar extends StatelessWidget {
       final p = TermulThemeData.of(context).palette;
       final env = gate.safety.env;
       final color = env.color;
-      final small = TextStyle(
-        color: color == null ? p.text : Colors.white,
-        fontSize: 11,
-        fontWeight: FontWeight.bold,
-        letterSpacing: 0.4,
-      );
       Widget chip(String text, {VoidCallback? onTap, String? name}) {
-        final w = Container(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-          decoration: BoxDecoration(
-            border: Border.all(
-              color: (color == null ? p.border : Colors.white70),
-            ),
-          ),
-          child: Text(text, style: small),
-        );
+        final w = TuiBadge(label: text, tone: TuiTextTone.normal, on: color);
         return Semantics(
           button: onTap != null,
           label: text,
@@ -339,7 +326,16 @@ class DbEnvBar extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             if (env != DbEnvironment.none)
-              Text(env.label.toUpperCase(), style: small),
+              color == null
+                  ? TuiText(env.label.toUpperCase(), size: 11, bold: true)
+                  : TuiOnColour(
+                      ink: TermulButtons.profile(color).ink,
+                      child: TuiText(
+                        env.label.toUpperCase(),
+                        size: 11,
+                        bold: true,
+                      ),
+                    ),
             chip(
               gate.readOnly ? 'READ-ONLY' : 'WRITABLE',
               name: 'db-readonly-toggle',
