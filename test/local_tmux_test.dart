@@ -20,6 +20,7 @@ import 'package:sshbox/src/telemetry/app_log.dart';
 import 'package:sshbox/src/ui/hosts_page.dart';
 import 'package:sshbox/src/ui/settings_page.dart';
 import 'package:sshbox/src/ui/tabs_shell.dart';
+import 'package:sshbox/src/ui/tui.dart';
 import 'package:xterm2/xterm.dart';
 
 import 'support/test_tmux.dart';
@@ -490,13 +491,19 @@ void main() {
       await _pumpSettings(tester);
 
       expect(find.text('Use tmux in the Local shell'), findsOneWidget);
-      await tester.enterText(findTuiField('tmux binary'), 'tmux');
+      await tester.enterText(findTuiField('Path'), 'tmux');
       await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pump();
       expect(find.text('Give the whole path, from /.'), findsOneWidget);
       expect(localTmux.value.path, '');
 
-      await tester.tap(findTuiSwitchTrack('Use tmux in the Local shell'));
+      await tester.tap(
+        find.byWidgetPredicate(
+          (w) =>
+              w is TuiSwitch &&
+              w.semanticLabel == 'Use tmux in the Local shell',
+        ),
+      );
       await tester.pump();
       expect(localTmux.value.on, isFalse);
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
@@ -508,7 +515,7 @@ void main() {
 
       expect(find.text('Use tmux in WSL shells'), findsOneWidget);
       expect(find.text('Use tmux in the Local shell'), findsNothing);
-      expect(findTuiField('tmux binary'), findsNothing);
+      expect(findTuiField('Path'), findsNothing);
     }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
     testWidgets('is nowhere on a phone, which has no shell of its own', (
@@ -523,7 +530,7 @@ void main() {
       );
       expect(find.text('Local shell'), findsNothing);
       expect(find.textContaining('Use tmux in'), findsNothing);
-      expect(findTuiField('tmux binary'), findsNothing);
+      expect(findTuiField('Path'), findsNothing);
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   });
 
