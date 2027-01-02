@@ -7,6 +7,7 @@ package main
 // only set_model says no (measured on 2.1.358).
 
 import (
+	"os"
 	"strconv"
 	"time"
 )
@@ -19,6 +20,13 @@ var (
 // pickWait is how long a message is held for claude's answer to a pick; a
 // later answer still counts.
 const pickWait = 10 * time.Second
+
+func pickWaitDur() time.Duration {
+	if d, err := time.ParseDuration(os.Getenv("JEANSH_AGENT_PICK_WAIT")); err == nil && d > 0 {
+		return d
+	}
+	return pickWait
+}
 
 // pickAsk is a kept pick claude has been asked for and has not answered.
 type pickAsk struct {
@@ -76,6 +84,7 @@ func (s *server) keepPickLocked(req settingReq) bool {
 		s.meta.PickedFrom[req.kind] = had
 	}
 	ev := s.takeSettingLocked(req.kind, req.value)
+	delete(s.pickTimedOut, req.kind)
 	if req.kind == "effort" {
 		delete(s.meta.PickedFrom, "ultracode")
 	}
@@ -106,10 +115,10 @@ func (s *server) showPickLocked(kind string) {
 }
 
 // nextPickLocked is the request for the next kept pick this claude has not been
-// asked for, nil when there is none.
-func (s *server) nextPickLocked() (line []byte, answered <-chan struct{}) {
+// asked for, with empty line when there is none.
+func (s *server) nextPickLocked() (kind, value string, line []byte, answered <-chan struct{}, noWait bool) {
 	if !s.childAlive {
-		return nil, nil
+		return "", "", nil, nil, false
 	}
 	for _, kind := range pickKinds {
 		if _, kept := s.meta.PickedFrom[kind]; !kept {
@@ -120,6 +129,8 @@ func (s *server) nextPickLocked() (line []byte, answered <-chan struct{}) {
 			continue
 		}
 		s.pickSent[kind] = value
+		timed, wasTimed := s.pickTimedOut[kind]
+		noWait = wasTimed && timed == value
 		var request map[string]any
 		switch kind {
 		case "model":
@@ -136,22 +147,52 @@ func (s *server) nextPickLocked() (line []byte, answered <-chan struct{}) {
 		id, line := s.askLineLocked("pick", request)
 		done := make(chan struct{})
 		s.picks[id] = pickAsk{kind: kind, value: value, done: done}
-		return line, done
+		return kind, value, line, done, noWait
 	}
-	return nil, nil
+	return "", "", nil, nil, false
 }
 
-// askPick writes one kept pick to claude and waits for its answer, its exit or
-// pickWait.
-func (s *server) askPick(line []byte, answered <-chan struct{}) {
+// askPick writes one kept pick to claude and waits for its answer, its exit,
+// a Stop while waking, or pickWaitDur(). A pick that times out is noted so
+// later wakes do not wait for it again.
+func (s *server) askPick(kind, value string, line []byte, answered <-chan struct{}, noWait bool) {
 	gone := s.currentDone()
+	if noWait {
+		s.writeClaude(line)
+		return
+	}
+	s.mu.Lock()
+	if s.wakeStopped {
+		s.mu.Unlock()
+		s.writeClaude(line)
+		return
+	}
+	stop := make(chan struct{})
+	s.pickStop = stop
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		if s.pickStop == stop {
+			s.pickStop = nil
+		}
+		s.mu.Unlock()
+	}()
 	if !s.writeClaude(line) {
 		return
 	}
 	select {
 	case <-answered:
 	case <-gone:
-	case <-time.After(pickWait):
+	case <-stop:
+	case <-time.After(pickWaitDur()):
+		s.mu.Lock()
+		if _, stillPending := s.meta.PickedFrom[kind]; stillPending && s.settingLocked(kind) == value {
+			if s.pickTimedOut == nil {
+				s.pickTimedOut = map[string]string{}
+			}
+			s.pickTimedOut[kind] = value
+		}
+		s.mu.Unlock()
 	}
 }
 
@@ -165,6 +206,7 @@ func (s *server) pickAnsweredLocked(id, subtype, why string) []byte {
 	}
 	delete(s.picks, id)
 	defer close(p.done)
+	delete(s.pickTimedOut, p.kind)
 	from, kept := s.meta.PickedFrom[p.kind]
 	if !kept { // a live change has replaced it since
 		return nil
@@ -177,7 +219,16 @@ func (s *server) pickAnsweredLocked(id, subtype, why string) []byte {
 		delete(s.meta.PickedFrom, p.kind)
 	case !newer:
 		delete(s.meta.PickedFrom, p.kind)
-		ev := s.takeSettingLocked(p.kind, from)
+		var ev map[string]any
+		if p.kind == "effort" {
+			// Going back after a refused effort must not clear Ultracode (one
+			// picked after the effort while asleep is still kept).
+			s.meta.Effort = from
+			s.meta.syncActiveBackendState()
+			ev = map[string]any{"relay": "settings_changed", "effort": from}
+		} else {
+			ev = s.takeSettingLocked(p.kind, from)
+		}
 		if p.kind == "model" && from == "" {
 			ev["model"] = "default" // no flag is the account's default
 		}

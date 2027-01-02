@@ -238,6 +238,7 @@ func (t *tailState) relay(kind, at string, ev json.RawMessage) {
 		Phase        string          `json:"phase"`
 		To           string          `json:"to"`
 		Capabilities json.RawMessage `json:"capabilities"`
+		Waking       bool            `json:"waking"`
 	}
 	json.Unmarshal(ev, &e)
 	switch kind {
@@ -253,7 +254,10 @@ func (t *tailState) relay(kind, at string, ev json.RawMessage) {
 		}
 		t.working = true
 	case "started":
-		t.started, t.working, t.sleep, t.notSignedIn = ev, false, "", false
+		t.started, t.notSignedIn = ev, false
+		if !e.Waking {
+			t.working, t.sleep = false, ""
+		}
 		t.reloadNote = false
 		t.withdrawn()
 		t.rows = slices.DeleteFunc(t.rows, func(r tailRow) bool {
@@ -331,6 +335,8 @@ func (t *tailState) relay(kind, at string, ev json.RawMessage) {
 		t.sleep, t.working = "sleeping", false
 	case "waking":
 		t.sleep = "waking"
+	case "running":
+		t.sleep = ""
 	case "wake_failed":
 		t.sleep = ""
 		t.row(at, false, ev)

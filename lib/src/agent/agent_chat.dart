@@ -2713,9 +2713,12 @@ class AgentChat extends ChangeNotifier {
             _askHints[a] = 'Claude restarted; ask again if it still matters.';
           }
         }
-        _sleep = null;
-        _working = false;
-        _stopAsk = null;
+        final stillWaking = ev['waking'] == true;
+        _sleep = stillWaking ? 'waking' : null;
+        if (!stillWaking) {
+          _working = false;
+          _stopAsk = null;
+        }
       case 'interrupted':
         _endTurn();
         _working = false;
@@ -2753,6 +2756,8 @@ class AgentChat extends ChangeNotifier {
         }
       case 'waking':
         _sleep = 'waking';
+      case 'running':
+        _sleep = null;
       case 'wake_failed':
         // What was to wake it is not read.
         _freeRetries((_, retry) => !retry.started);

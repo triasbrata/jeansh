@@ -249,7 +249,7 @@ func (s *server) relayAnswerLocked(id string, body json.RawMessage) {
 			c.Effort = got.Effort
 		}
 		// With no level picked, what is applied is the model's own default.
-		if s.meta.Effort == "" && !hasFlag(s.extra, "--effort") && c.Model != "" && c.Effort != "" {
+		if s.meta.Effort == "" && s.childEffort == "" && !hasFlag(s.extra, "--effort") && c.Model != "" && c.Effort != "" {
 			if s.info.Defaults == nil || len(s.info.Defaults) >= maxModels {
 				s.info.Defaults = map[string]string{}
 			}

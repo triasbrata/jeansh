@@ -922,6 +922,21 @@ void main() {
     a.logged('started', {'pid': 2, 'resumed': true});
     await a.flush();
     expect(chat.sleep, isNull);
+    a.logged('waking');
+    a.logged('user', {
+      'message': {
+        'type': 'user',
+        'message': {'role': 'user', 'content': 'hi'},
+      },
+    });
+    a.logged('started', {'pid': 3, 'resumed': true, 'waking': true});
+    await a.flush();
+    expect(chat.sleep, 'waking');
+    expect(chat.working, isTrue);
+    a.logged('running');
+    await a.flush();
+    expect(chat.sleep, isNull);
+    expect(chat.working, isTrue);
     a.logged('exited', {'code': 0});
     await a.flush();
     expect((chat.entries.last as ChatNotice).text, contains('exited'));

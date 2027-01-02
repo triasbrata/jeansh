@@ -1868,6 +1868,51 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets(
+    'agent stays waking with Stop available while started waits for picks',
+    (tester) async {
+      _big(tester);
+      final (chat, wire) = await _chat();
+      await tester.pumpWidget(_view(chat));
+      Future<void> settle() => tester.pump(const Duration(milliseconds: 100));
+
+      wire.relay('sleeping');
+      await settle();
+      wire.relay('waking');
+      wire.relay('user', {
+        'message': {
+          'type': 'user',
+          'message': {'role': 'user', 'content': 'hi'},
+        },
+      });
+      wire.relay('started', {'pid': 2, 'waking': true});
+      await settle();
+
+      expect(find.text('Waking up…'), findsOneWidget);
+      final stopButton = find.byKey(const ValueKey('composer-stop'));
+      expect(stopButton, findsOneWidget);
+
+      await tester.tap(stopButton);
+      await tester.pump();
+      final sent = wire.written.where(
+        (m) =>
+            m['type'] == 'control_request' &&
+            (m['request'] as Map?)?['subtype'] == 'interrupt',
+      );
+      expect(sent, hasLength(1));
+
+      wire.relay('interrupted', {'by': 'A'});
+      wire.relay('running');
+      await settle();
+
+      expect(find.text('Waking up…'), findsNothing);
+      expect(find.byKey(const ValueKey('composer-stop')), findsNothing);
+      expect(find.text('Interrupted'), findsOneWidget);
+      chat.dispose();
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets('a model picked is named by its pick until a turn runs on it', (
     tester,
   ) async {

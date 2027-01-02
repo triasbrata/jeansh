@@ -3,8 +3,10 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -698,5 +700,270 @@ func TestAgySettingChangeWhileSleepingWakesAppliesAndAutoSleeps(t *testing.T) {
 				t.Errorf("expected 1 session/prompt total (no prompt on setting wake), got %d", prompts)
 			}
 		})
+	}
+}
+
+// #1247 item 1: going back after a refused effort must not clear an Ultracode
+// pick made after it, and a run started with --effort must not record that
+// effort as the model's recommended default.
+func TestRefusedEffortKeepsUltracodeAndDoesNotSetRecommended(t *testing.T) {
+	s := quiet(t)
+	s.meta.Model = "opus"
+	s.meta.Effort = "high"
+	s.meta.Ultracode = true
+	s.meta.PickedFrom = map[string]string{"effort": "", "ultracode": "false"}
+	s.childAlive = true
+	s.childEffort = "high"
+	s.pickSent = map[string]string{}
+	s.picks = map[string]pickAsk{
+		"jeansh-relay-pick-1": {kind: "effort", value: "high", done: make(chan struct{})},
+	}
+
+	s.mu.Lock()
+	read := s.pickAnsweredLocked("jeansh-relay-pick-1", "error", "effort refused")
+	s.mu.Unlock()
+	if read == nil {
+		t.Fatal("expected read-back request after refused effort")
+	}
+	if s.meta.Effort != "" {
+		t.Fatalf("meta.Effort = %q, want empty", s.meta.Effort)
+	}
+	if !s.meta.Ultracode {
+		t.Fatal("meta.Ultracode was cleared by refused effort revert")
+	}
+	if _, kept := s.meta.PickedFrom["effort"]; kept {
+		t.Fatalf("effort remained in PickedFrom: %v", s.meta.PickedFrom)
+	}
+	if s.meta.PickedFrom["ultracode"] != "false" {
+		t.Fatalf("ultracode pick dropped from PickedFrom: %v", s.meta.PickedFrom)
+	}
+
+	// Read-back reports the --effort high that Claude was started with.
+	var rb struct {
+		RequestID string `json:"request_id"`
+	}
+	if err := json.Unmarshal(read, &rb); err != nil {
+		t.Fatalf("unmarshal read-back: %v", err)
+	}
+	s.mu.Lock()
+	s.relayAnswerLocked(rb.RequestID, json.RawMessage(`{
+		"applied": {
+			"model": "claude-opus-fake",
+			"effort": "high",
+			"ultracode": false,
+			"ultracodeRequested": false,
+			"ultracodeAvailable": true
+		}
+	}`))
+	s.mu.Unlock()
+	if got := s.info.Defaults["claude-opus-fake"]; got != "" {
+		t.Fatalf("Defaults[claude-opus-fake] = %q, want empty (started with --effort)", got)
+	}
+	if s.info.Applied == nil || s.info.Applied.Recommended != "" {
+		t.Fatalf("Applied.Recommended = %v, want empty", s.info.Applied)
+	}
+	if !s.meta.Ultracode {
+		t.Fatal("meta.Ultracode was overwritten before kept ultracode pick was asked")
+	}
+	// The next pick to hand over is the kept Ultracode pick.
+	s.mu.Lock()
+	kind, val, line, _, _ := s.nextPickLocked()
+	s.mu.Unlock()
+	if line == nil || kind != "ultracode" || val != "true" {
+		t.Fatalf("nextPickLocked() = (%q, %q, %v), want ultracode=true", kind, val, line != nil)
+	}
+
+	// Sanity check: a run NOT started with --effort still records recommended.
+	s.childEffort = ""
+	s.mu.Lock()
+	s.relayAnswerLocked(relayAskPrefix+"get-99", json.RawMessage(`{
+		"applied": {"model": "claude-opus-fake", "effort": "medium"}
+	}`))
+	s.mu.Unlock()
+	if got := s.info.Defaults["claude-opus-fake"]; got != "medium" {
+		t.Fatalf("Defaults[claude-opus-fake] = %q, want medium", got)
+	}
+}
+
+// #1247 item 2: while a wake waits for an unanswered pick, the agent stays
+// waking, Stop works and drops the queued message immediately, and once a pick
+// has timed out it does not cost the wait again on later wakes.
+func TestWakingWithUnansweredPickStaysWakingAllowsStopAndSkipsWaitNextWake(t *testing.T) {
+	r := newRig(t, "FAKE_CLAUDE_MODELS=silent-model", "JEANSH_AGENT_PICK_WAIT=600ms")
+	r.start("w", "t")
+	a := r.attach("A")
+	a.mustWait("live", isType("relay:live"))
+	r.turnThenSleep(a, "hello")
+
+	// Wake 1: pick triggers waking with a silent model; send a message while
+	// waking, verify state remains waking, then Stop before pickWait expires.
+	from := len(a.snapshot())
+	a.send(modelCtl("p-1", "haiku"))
+	started := a.mustWait("started while waking", func(e env) bool {
+		return eventAt(a.snapshot(), from, func(x env) bool {
+			return x.typ() == "relay:started" && x.Ev["waking"] == true
+		}) >= 0 && e.typ() == "relay:started" && e.Ev["waking"] == true
+	})
+	a.user("blocked-by-stop")
+	a.mustWait("queued user echoed", func(e env) bool {
+		return e.Seq > started.Seq-5 && e.typ() == "relay:user"
+	})
+	time.Sleep(50 * time.Millisecond)
+	if st := r.agentState("w", "t"); st != "waking" {
+		t.Fatalf("agentState during unanswered pick = %q, want waking", st)
+	}
+	if eventAt(a.snapshot(), from, relayIs("running")) >= 0 {
+		t.Fatalf("relay:running emitted while still waiting for pick: %v", types(a.snapshot()[from:]))
+	}
+	stopAt := time.Now()
+	a.send(stopMsg("stop-1"))
+	a.mustWait("interrupted while waking", func(e env) bool {
+		return e.typ() == "relay:interrupted"
+	})
+	if took := time.Since(stopAt); took > 450*time.Millisecond {
+		t.Errorf("Stop waited %v for pickWait instead of returning promptly", took)
+	}
+	waitFor(t, "running after stop", 5*time.Second, func() bool {
+		return eventAt(a.snapshot(), from, relayIs("running")) >= 0
+	})
+	if a.count(resultText("echo: blocked-by-stop")) != 0 {
+		t.Fatal("stopped message was sent to claude")
+	}
+
+	// Sleep again, then Wake 2: let pickWait expire (sets pickTimedOut).
+	nSleep := a.count(relayIs("sleeping"))
+	waitFor(t, "sleep before wake 2", 10*time.Second, func() bool {
+		_, code := r.run(nil, "sleep", "--ws", "w", "--tab", "t")
+		return code == 0
+	})
+	waitFor(t, "sleeping said before wake 2", 10*time.Second, func() bool {
+		return a.count(relayIs("sleeping")) > nSleep
+	})
+	from2 := len(a.snapshot())
+	a.user("first-wait")
+	var start2 time.Time
+	waitFor(t, "started wake 2", 10*time.Second, func() bool {
+		if eventAt(a.snapshot(), from2, func(e env) bool {
+			return e.typ() == "relay:started" && e.Ev["waking"] == true
+		}) >= 0 {
+			start2 = time.Now()
+			return true
+		}
+		return false
+	})
+	waitFor(t, "running wake 2", 10*time.Second, func() bool {
+		return eventAt(a.snapshot(), from2, relayIs("running")) >= 0
+	})
+	if waited := time.Since(start2); waited < 450*time.Millisecond {
+		t.Errorf("wake 2 waited only %v; expected ~600ms pickWait", waited)
+	}
+	a.mustWait("answer wake 2", resultText("echo: first-wait"))
+
+	// Sleep again, then Wake 3: the timed-out pick must NOT wait again.
+	r.turnThenSleep(a, "settle")
+	from3 := len(a.snapshot())
+	a.user("second-nowait")
+	var start3 time.Time
+	waitFor(t, "started wake 3", 10*time.Second, func() bool {
+		if eventAt(a.snapshot(), from3, relayIs("started")) >= 0 {
+			start3 = time.Now()
+			return true
+		}
+		return false
+	})
+	waitFor(t, "running wake 3", 10*time.Second, func() bool {
+		return eventAt(a.snapshot(), from3, relayIs("running")) >= 0
+	})
+	if waited := time.Since(start3); waited > 450*time.Millisecond {
+		t.Errorf("wake 3 waited %v; timed-out pick should not wait again", waited)
+	}
+	a.mustWait("answer wake 3", resultText("echo: second-nowait"))
+}
+
+// #1247 item 2: tail state keeps waking and working on started{waking:true}
+// until relay:running arrives.
+func TestTailStateKeepsWakingOnStartedWithWakingFlag(t *testing.T) {
+	ts := newTailState()
+	ts.see([]byte(`{"seq":1,"at":"2026-01-01T00:00:00Z","ev":{"relay":"waking"}}` + "\n"))
+	ts.see([]byte(`{"seq":2,"at":"2026-01-01T00:00:01Z","ev":{"relay":"user","message":{"uuid":"u1","type":"user","message":{"role":"user","content":"hi"}}}}` + "\n"))
+	ts.see([]byte(`{"seq":3,"at":"2026-01-01T00:00:02Z","ev":{"relay":"started","pid":2,"waking":true}}` + "\n"))
+	b := ts.banner()
+	if b["sleep"] != "waking" || b["working"] != true {
+		t.Fatalf("banner after started{waking:true}: sleep=%v working=%v, want waking/true", b["sleep"], b["working"])
+	}
+	ts.see([]byte(`{"seq":4,"at":"2026-01-01T00:00:03Z","ev":{"relay":"running"}}` + "\n"))
+	b = ts.banner()
+	if b["sleep"] != nil || b["working"] != true {
+		t.Fatalf("banner after running: sleep=%v working=%v, want nil/true", b["sleep"], b["working"])
+	}
+}
+
+// #1247 item 3: resuming an earlier session of the same tab must not take the
+// later session's picks.
+func TestResumingEarlierSessionDoesNotTakeLaterPicks(t *testing.T) {
+	argsFile := filepath.Join(t.TempDir(), "args")
+	r := newRig(t, "FAKE_CLAUDE_ARGS="+argsFile)
+	sidA := r.start("w", "t", "--model", "opus")
+	a := r.attach("A")
+	a.mustWait("live A", isType("relay:live"))
+	a.user("in session A")
+	a.mustWait("answer A", resultText("echo: in session A"))
+	if out, code := r.run(nil, "stop", "--ws", "w", "--tab", "t"); code != 0 {
+		t.Fatalf("stop A: %s", out)
+	}
+
+	// Start a later session B in the same tab and change its model/effort/ultracode.
+	os.Remove(argsFile)
+	os.Remove(filepath.Join(r.state, "relay.log"))
+	sidB := r.start("w", "t", "--model", "opus")
+	if sidB == sidA {
+		t.Fatalf("expected distinct session ids, both %s", sidA)
+	}
+	b := r.attach("B")
+	b.mustWait("live B", isType("relay:live"))
+	b.send(modelCtl("p-1", "haiku"))
+	b.send(effortCtl("p-2", "high"))
+	b.mustWait("model B", settingsChanged("model", "haiku"))
+	b.mustWait("effort B", settingsChanged("effort", "high"))
+	b.send(ultracodeCtl("p-3", true))
+	b.mustWait("ultracode B", appliedWith(map[string]any{"ultracode": true, "request_id": "p-3"}))
+	b.user("in session B")
+	b.mustWait("answer B", func(e env) bool {
+		res, _ := e.Ev["result"].(string)
+		return e.typ() == "result" && strings.Contains(res, "in session B")
+	})
+	if out, code := r.run(nil, "stop", "--ws", "w", "--tab", "t"); code != 0 {
+		t.Fatalf("stop B: %s", out)
+	}
+
+	mBefore, err := readMetaFor(r, "w", "t")
+	if err != nil {
+		t.Fatalf("read meta: %v", err)
+	}
+	if mBefore.SessionID != sidB || !slices.Contains(mBefore.Past, sidA) {
+		t.Fatalf("meta before resume A: session=%s past=%v", mBefore.SessionID, mBefore.Past)
+	}
+
+	// Now resume earlier session A: it must NOT adopt B's picks.
+	os.Remove(argsFile)
+	os.Remove(filepath.Join(r.state, "relay.log"))
+	r.start("w", "t", "--model", "opus", "--resume", sidA)
+	waitFor(t, "args for resumed A", 10*time.Second, func() bool {
+		_, err := os.Stat(argsFile)
+		return err == nil
+	})
+	args := lastArgs(t, argsFile)
+	if !strings.Contains(args, "--model\nopus") {
+		t.Errorf("resumed A started without --model opus:\n%s", args)
+	}
+	if strings.Contains(args, "--effort") {
+		t.Errorf("resumed A adopted later session's --effort:\n%s", args)
+	}
+	mAfter, err := readMetaFor(r, "w", "t")
+	if err != nil {
+		t.Fatalf("read meta after: %v", err)
+	}
+	if mAfter.Model != "opus" || mAfter.Effort != "" || mAfter.Ultracode || len(mAfter.PickedFrom) != 0 {
+		t.Errorf("resumed A adopted later session's picks: %+v", mAfter)
 	}
 }
