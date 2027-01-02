@@ -502,10 +502,7 @@ func (b *ACPBackend) Start(resume bool) error {
 		})
 	}
 	if cmds := b.snapshotSlashCommands(); len(cmds) > 0 {
-		s.emitRelay(map[string]any{
-			"relay":    "available_commands",
-			"commands": cmds,
-		})
+		s.setSlashCommands(acpToSlashCommands(cmds))
 	}
 
 	go b.promptLoop(client, promptCh)
@@ -1509,10 +1506,7 @@ func (b *ACPBackend) onNotification(method string, params json.RawMessage) {
 			b.slashCommands = append([]acpSlashCommand(nil), u.AvailableCommands...)
 			b.mu.Unlock()
 			if !suppress && b.s != nil && len(u.AvailableCommands) > 0 {
-				b.s.emitRelay(map[string]any{
-					"relay":    "available_commands",
-					"commands": u.AvailableCommands,
-				})
+				b.s.setSlashCommands(acpToSlashCommands(u.AvailableCommands))
 			}
 		}
 	case "session_info_update":

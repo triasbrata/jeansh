@@ -2273,6 +2273,116 @@ void main() {
       chat.dispose();
       await tester.pumpWidget(const SizedBox());
     });
+
+    testWidgets(
+      'typing / while sleeping wakes the agent on demand and renders commands',
+      (tester) async {
+        _big(tester);
+        final (chat, wire) = await _chat(
+          attached: const {'protocol': 1, 'wake': true},
+        );
+        wire.relay('sleeping', {});
+        await tester.pumpWidget(_view(chat));
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(chat.sleep, 'sleeping');
+        expect(chat.slashCommands, isNull);
+
+        await tester.enterText(find.byType(EditableText), '/');
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(
+          wire.written.where((m) => m['type'] == 'jeansh_wake'),
+          hasLength(1),
+        );
+        expect(find.text('Reading the commands on the host…'), findsOneWidget);
+
+        wire.relay('waking', {'by': 'mac'});
+        wire.relay('started', {'claude_version': '2.1.357'});
+        wire.relay('available_commands', {
+          'commands': [
+            {
+              'name': 'compact',
+              'description': 'Keep a summary',
+              'builtin': true,
+            },
+            {'name': 'plan', 'description': 'Switch to plan mode'},
+            {'name': 'review', 'description': 'Review recent changes'},
+          ],
+        });
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(find.text('Reading the commands on the host…'), findsNothing);
+        expect(find.text('/compact'), findsOneWidget);
+        expect(find.text('/plan'), findsOneWidget);
+        expect(find.text('/review'), findsOneWidget);
+
+        chat.dispose();
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+
+    testWidgets(
+      'typing / while sleeping with wake failure shows error instead of stuck spinner',
+      (tester) async {
+        _big(tester);
+        final (chat, wire) = await _chat(
+          attached: const {'protocol': 1, 'wake': true},
+        );
+        wire.relay('sleeping', {});
+        await tester.pumpWidget(_view(chat));
+        await tester.pump(const Duration(milliseconds: 100));
+
+        await tester.enterText(find.byType(EditableText), '/');
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.text('Reading the commands on the host…'), findsOneWidget);
+
+        wire.relay('wake_failed', {'error': 'ssh closed'});
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(find.text('Reading the commands on the host…'), findsNothing);
+        expect(
+          find.text('Could not read the commands: ssh closed'),
+          findsOneWidget,
+        );
+        expect(find.byIcon(Icons.refresh), findsOneWidget);
+
+        chat.dispose();
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+
+    testWidgets(
+      'typing / while sleeping with cached commands renders immediately without waking',
+      (tester) async {
+        _big(tester);
+        final (chat, wire) = await _chat(
+          attached: const {'protocol': 1, 'wake': true},
+        );
+        wire.relay('state', {
+          'sleep': 'sleeping',
+          'available_commands': {
+            'relay': 'available_commands',
+            'commands': [
+              {'name': 'plan', 'description': 'Switch to plan mode'},
+              {'name': 'review', 'description': 'Review recent changes'},
+            ],
+          },
+        });
+        await tester.pumpWidget(_view(chat));
+        await tester.pump(const Duration(milliseconds: 100));
+
+        await tester.enterText(find.byType(EditableText), '/');
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(wire.written.where((m) => m['type'] == 'jeansh_wake'), isEmpty);
+        expect(find.text('Reading the commands on the host…'), findsNothing);
+        expect(find.text('/plan'), findsOneWidget);
+        expect(find.text('/review'), findsOneWidget);
+
+        chat.dispose();
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
   });
 
   testWidgets('a message that was only a picture shows the picture, and one '

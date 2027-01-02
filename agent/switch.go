@@ -314,6 +314,9 @@ func (s *server) executeSwitchBackend(rid, prevBackend, target, by string, wasRu
 		ToBackend:   normalizeBackend(target),
 	})
 	s.emitRelayLocked(ev)
+	if len(s.meta.SlashCommands) > 0 {
+		s.emitRelayLocked(commandsEvent(s.meta.SlashCommands))
+	}
 	s.mu.Unlock()
 }
 

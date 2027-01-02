@@ -1550,10 +1550,18 @@ class AgentChat extends ChangeNotifier {
     unawaited(_lines?.cancel());
     _lines = null;
     if (_disposed) return;
+    var changed = false;
+    if (_wakeAsk != null || _commandsLoading) {
+      _wakeAsk = null;
+      _commandsLoading = false;
+      _slashCommandsError = 'Disconnected while reading commands.';
+      changed = true;
+    }
     if (_quiet) {
       _quiet = false;
-      notifyListeners();
+      changed = true;
     }
+    if (changed) notifyListeners();
     if (_link != AgentLink.closed) _scheduleRetry();
   }
 
@@ -2493,6 +2501,12 @@ class AgentChat extends ChangeNotifier {
         _stopAsk = null;
         _switchAsk = null;
         _switchTarget = null;
+        final hadWakeAsk = _wakeAsk != null || _commandsLoading;
+        _wakeAsk = null;
+        _commandsLoading = false;
+        if (hadWakeAsk && _slashCommands == null) {
+          _slashCommandsError = 'Connection reset while reading commands.';
+        }
         _supportsSwitchBackend = ev['switch_backend'] == true;
         _relaySendNow = ev['send_now'] == true;
         _relayTakeBack = ev['take_back'] == true;
@@ -2641,6 +2655,12 @@ class AgentChat extends ChangeNotifier {
       case 'sleeping':
         _sleep = 'sleeping';
         _working = false;
+        if (!_replaying && (_wakeAsk != null || _commandsLoading)) {
+          _wakeAsk = null;
+          _commandsLoading = false;
+          _slashCommandsError ??=
+              'The agent went to sleep without listing commands.';
+        }
       case 'waking':
         _sleep = 'waking';
       case 'wake_failed':
@@ -2650,9 +2670,23 @@ class AgentChat extends ChangeNotifier {
         _working = false;
         _sleep = null;
         _dead = true;
+        if (_wakeAsk != null || _commandsLoading) {
+          _wakeAsk = null;
+          _commandsLoading = false;
+          final err =
+              ev['error'] is String && (ev['error'] as String).trim().isNotEmpty
+              ? (ev['error'] as String).trim()
+              : 'Could not wake the agent.';
+          _slashCommandsError = err;
+        }
         _entries.add(_relayRow(kind, ev)!);
       case 'exited':
         _dead = true;
+        if (_wakeAsk != null || _commandsLoading) {
+          _wakeAsk = null;
+          _commandsLoading = false;
+          _slashCommandsError = 'The agent has exited.';
+        }
         // Nobody answers a take-back now. An exit read again from the log
         // before the message came is older than the ask.
         if (_asked case final back?
@@ -2715,6 +2749,24 @@ class AgentChat extends ChangeNotifier {
               ChatNotice('Backend switch failed: $reason', failed: true),
             );
           }
+          break;
+        }
+        // On-demand wake / slash-command request rejected.
+        if (_wakeAsk != null &&
+            (ev['request_id'] == _wakeAsk ||
+                (ev['request_id'] == null &&
+                    '${ev['reason']}'.contains('jeansh_wake')))) {
+          _wakeAsk = null;
+          _commandsLoading = false;
+          final reason =
+              ev['reason'] is String &&
+                  (ev['reason'] as String).trim().isNotEmpty
+              ? (ev['reason'] as String).trim()
+              : 'Could not wake the agent.';
+          _slashCommandsError =
+              ev['request_id'] == null && reason.contains('jeansh_wake')
+              ? 'Update jeansh-agent on this host to wake for slash commands.'
+              : reason;
           break;
         }
         // Refused because Claude is gone, which the message was not told of.
@@ -2810,6 +2862,8 @@ class AgentChat extends ChangeNotifier {
             : 'Backend switch failed.';
         _switchError = reason;
         if (_relayRow(kind, ev) case final note?) _entries.add(note);
+      case 'available_commands':
+        _applyAvailableCommands(ev['commands']);
       case 'claude_models':
         final found = ModelCatalog.parse(
           ev['models'],
@@ -2864,6 +2918,9 @@ class AgentChat extends ChangeNotifier {
     _quota = null;
     _context = null;
     _slashCommands = null;
+    _wakeAsk = null;
+    _commandsLoading = false;
+    _slashCommandsError = null;
     _limit = null;
     _limitAsked = false;
     _restartWaiting = null;
@@ -3575,6 +3632,10 @@ class AgentChat extends ChangeNotifier {
         _lifecycle({'command_uuid': id, 'state': 'queued'});
       }
     }
+    final availableCommands = map(ev['available_commands']);
+    if (availableCommands != null) {
+      _applyAvailableCommands(availableCommands['commands']);
+    }
     // The message and the init above name a model each: the later of them.
     final model = ev['model'];
     if (model is String) _modelId = model;
@@ -3786,10 +3847,67 @@ class AgentChat extends ChangeNotifier {
   ChatPermission? get permission => _permission;
   ChatPermission? _permission;
 
-  /// The slash commands this session's own init event listed, for the box's
-  /// menu: null until it has.
+  /// The slash commands this session's own init event or host listing
+  /// provided, for the box's menu: null until known.
   List<SlashCommand>? get slashCommands => _slashCommands;
   List<SlashCommand>? _slashCommands;
+
+  /// Error from the last wake / slash-command fetch, if any.
+  String? get slashCommandsError => _slashCommandsError;
+  String? _slashCommandsError;
+
+  String? _wakeAsk;
+  bool _commandsLoading = false;
+
+  /// Whether slash commands are currently being loaded from the host.
+  bool get loadingSlashCommands => _commandsLoading;
+
+  /// Ensures slash commands are loaded from the host. When [slashCommands] is
+  /// not yet populated (or [refresh] is true), sends `jeansh_wake` so a
+  /// sleeping agent wakes, emits its command list, and sleeps again after
+  /// `--idle` if no prompt is sent.
+  bool requestSlashCommands({bool refresh = false}) {
+    if (!refresh && _slashCommands != null) return true;
+    if (_commandsLoading && _wakeAsk != null) return true;
+    if (_dead) {
+      _commandsLoading = false;
+      _slashCommandsError = 'The agent has exited.';
+      notifyListeners();
+      return false;
+    }
+    if (!canChange) {
+      _commandsLoading = false;
+      _slashCommandsError = 'Not attached to the agent yet.';
+      notifyListeners();
+      return false;
+    }
+    final rid = 'jeansh-$device-wake-${++_changeCount}';
+    final sent = _write({
+      'type': 'jeansh_wake',
+      'request_id': rid,
+      if (refresh) 'refresh': true,
+    });
+    if (!sent) {
+      _commandsLoading = false;
+      _slashCommandsError = 'Not attached to the agent yet.';
+      notifyListeners();
+      return false;
+    }
+    _wakeAsk = rid;
+    _commandsLoading = true;
+    _slashCommandsError = null;
+    notifyListeners();
+    return true;
+  }
+
+  void _applyAvailableCommands(Object? raw) {
+    final parsed = SlashCommand.fromAvailableCommands(raw);
+    if (parsed == null) return;
+    _slashCommands = parsed;
+    _wakeAsk = null;
+    _commandsLoading = false;
+    _slashCommandsError = null;
+  }
 
   double? get costUsd => _costUsd;
   double? _costUsd;
@@ -3810,7 +3928,13 @@ class AgentChat extends ChangeNotifier {
         _permission =
             ChatPermission.reported(ev['permissionMode']) ?? _permission;
         if (ev['subtype'] == 'init') {
-          _slashCommands = SlashCommand.fromInit(ev) ?? _slashCommands;
+          final initCommands = SlashCommand.fromInit(ev);
+          if (initCommands != null) {
+            _slashCommands = SlashCommand.merge(_slashCommands, initCommands);
+            _wakeAsk = null;
+            _commandsLoading = false;
+            _slashCommandsError = null;
+          }
           final can = ev['capabilities'];
           if (can is List) {
             _claudeSendNow = can.contains('interrupt_send_now_v1');

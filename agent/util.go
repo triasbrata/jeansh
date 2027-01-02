@@ -190,16 +190,25 @@ func expandHome(p string) string {
 	return p
 }
 
+type slashCommandInfo struct {
+	Name         string   `json:"name"`
+	Description  string   `json:"description,omitempty"`
+	ArgumentHint string   `json:"argumentHint,omitempty"`
+	Aliases      []string `json:"aliases,omitempty"`
+	Builtin      bool     `json:"builtin,omitempty"`
+}
+
 type backendStateEntry struct {
-	SessionID     string `json:"session_id,omitempty"`
-	DeliveredSeq  int64  `json:"delivered_seq,omitempty"`
-	CompletedSeq  int64  `json:"completed_seq,omitempty"`
-	Model         string `json:"model,omitempty"`
-	PermMode      string `json:"permission_mode,omitempty"`
-	Effort        string `json:"effort,omitempty"`
-	Ultracode     *bool  `json:"ultracode,omitempty"`
-	ContextWindow int    `json:"context_window,omitempty"`
-	ContextUsed   int    `json:"context_used,omitempty"`
+	SessionID     string             `json:"session_id,omitempty"`
+	DeliveredSeq  int64              `json:"delivered_seq,omitempty"`
+	CompletedSeq  int64              `json:"completed_seq,omitempty"`
+	Model         string             `json:"model,omitempty"`
+	PermMode      string             `json:"permission_mode,omitempty"`
+	Effort        string             `json:"effort,omitempty"`
+	Ultracode     *bool              `json:"ultracode,omitempty"`
+	ContextWindow int                `json:"context_window,omitempty"`
+	ContextUsed   int                `json:"context_used,omitempty"`
+	SlashCommands []slashCommandInfo `json:"slash_commands,omitempty"`
 }
 
 type meta struct {
@@ -256,6 +265,9 @@ type meta struct {
 	// What claude last had of each setting ("model", "effort", "ultracode")
 	// picked while it could not be told (picks.go): there until claude answers.
 	PickedFrom map[string]string `json:"picked_from,omitempty"`
+	// Last known slash commands for the active backend, persisted across sleep
+	// and relay restarts so clients can render `/` without waiting.
+	SlashCommands []slashCommandInfo `json:"slash_commands,omitempty"`
 }
 
 // readFileRetry reads a file that writeFileAtomic rewrites. On Windows a read
@@ -314,6 +326,9 @@ func (m *meta) backendState(backend string) *backendStateEntry {
 			st.Effort = m.Effort
 			u := m.Ultracode
 			st.Ultracode = &u
+			if len(m.SlashCommands) > 0 {
+				st.SlashCommands = append([]slashCommandInfo(nil), m.SlashCommands...)
+			}
 		}
 		m.BackendState[backend] = st
 	}
@@ -338,6 +353,9 @@ func (m *meta) syncActiveBackendState() {
 	st.Effort = m.Effort
 	u := m.Ultracode
 	st.Ultracode = &u
+	if len(m.SlashCommands) > 0 {
+		st.SlashCommands = append([]slashCommandInfo(nil), m.SlashCommands...)
+	}
 }
 
 // applyBackendStateToTopLevel switches m.Backend to backend and restores its
@@ -360,6 +378,11 @@ func (m *meta) applyBackendStateToTopLevel(backend string) {
 		m.Ultracode = *st.Ultracode
 	} else {
 		m.Ultracode = false
+	}
+	if len(st.SlashCommands) > 0 {
+		m.SlashCommands = append([]slashCommandInfo(nil), st.SlashCommands...)
+	} else {
+		m.SlashCommands = nil
 	}
 }
 
