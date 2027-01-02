@@ -22,6 +22,9 @@ class AgentWorkspaces extends ChangeNotifier {
 
   final AgentCli cli;
 
+  /// Whether host workspace/tab operations are currently routing over gRPC.
+  bool get usingGrpc => cli.usingGrpc;
+
   List<Workspace> _workspaces = const [];
   List<Workspace> get workspaces => _workspaces;
 

@@ -9,9 +9,12 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:grpc/grpc.dart' show GrpcError, StatusCode;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../agent/agent_cli.dart';
+import '../../agent/agent_grpc_client.dart';
+import '../../agent/proto/wren_agent.pb.dart' as pb;
 import '../../app_name.dart';
 import '../../data/host_repository.dart';
 import '../../data/known_host_store.dart';
@@ -84,10 +87,25 @@ class AdeDatabases extends ChangeNotifier {
 
   CommandChannel? _channel;
   StreamSubscription<String>? _lines;
+  GrpcDbBridgeStream? _grpcBridge;
+  StreamSubscription<pb.DbBridgeFrame>? _grpcFrames;
+  bool _grpcBridgeUnavailable = false;
   Timer? _retry;
   var _unanswered = 0;
   var _disposed = false;
   final _sessions = <String, ({String saved, DbSession session})>{};
+
+  /// Whether the database bridge is currently connected over gRPC.
+  bool get usingGrpc => _grpcBridge != null;
+
+  void _sendLine(String line) {
+    final grpcBridge = _grpcBridge;
+    if (grpcBridge != null && !grpcBridge.isClosed) {
+      grpcBridge.sendLine(line);
+      return;
+    }
+    _channel?.write(Uint8List.fromList(utf8.encode('$line\n')));
+  }
 
   Future<void> start() async {
     final device = await dbDeviceId();
@@ -95,8 +113,7 @@ class AdeDatabases extends ChangeNotifier {
     _bridge = DbBridge(
       host: host.id,
       device: device,
-      send: (line) =>
-          _channel?.write(Uint8List.fromList(utf8.encode('$line\n'))),
+      send: _sendLine,
       connections: locals,
       runner: DbRunner(session),
       grants: cli.dbGrants,
@@ -240,12 +257,56 @@ class AdeDatabases extends ChangeNotifier {
     await cli.dbRevoke(ws, tab, fp);
   }
 
+  static String _frameToLine(pb.DbBridgeFrame frame) {
+    if (frame.jsonPayload.isNotEmpty) {
+      return utf8.decode(frame.jsonPayload, allowMalformed: true);
+    }
+    return jsonEncode(<String, Object?>{
+      if (frame.type.isNotEmpty) 't': frame.type,
+      if (frame.id.isNotEmpty) 'id': frame.id,
+      if (frame.device.isNotEmpty) 'device': frame.device,
+    });
+  }
+
   Future<void> _connect() async {
     _retry?.cancel();
     final bridge = _bridge;
-    if (_disposed || bridge == null || _channel != null) return;
+    if (_disposed ||
+        bridge == null ||
+        _channel != null ||
+        _grpcBridge != null) {
+      return;
+    }
     // Not up yet: nothing to count against the helper.
     if (!connected()) return _later(retry);
+    if (!_grpcBridgeUnavailable && cli.grpc != null) {
+      final grpcClient = await cli.resolveGrpc();
+      if (_disposed || _channel != null || _grpcBridge != null) return;
+      if (grpcClient != null) {
+        try {
+          final stream = await grpcClient.openDbBridge();
+          if (_disposed) {
+            unawaited(stream.close());
+            return;
+          }
+          _grpcBridge = stream;
+          _grpcFrames = stream.frames.listen(
+            (frame) => unawaited(bridge.onLine(_frameToLine(frame))),
+            onDone: _onGrpcDone,
+            onError: (Object error) => _onGrpcDone(error),
+            cancelOnError: true,
+          );
+          await bridge.start();
+          return;
+        } catch (error) {
+          if (error is GrpcError && error.code == StatusCode.unimplemented) {
+            _grpcBridgeUnavailable = true;
+          }
+          _grpcBridge = null;
+          // Fall through transparently to the legacy CLI db-bridge channel.
+        }
+      }
+    }
     try {
       final channel = await open(AgentCommands.dbBridge(label));
       if (_disposed) {
@@ -270,6 +331,29 @@ class AdeDatabases extends ChangeNotifier {
     }
   }
 
+  void _onGrpcDone([Object? error]) {
+    final bridge = _bridge;
+    final stream = _grpcBridge;
+    if (_disposed || bridge == null || stream == null) return;
+    _grpcBridge = null;
+    unawaited(_grpcFrames?.cancel());
+    _grpcFrames = null;
+    unawaited(stream.close());
+    final wasWelcomed = bridge.welcomed;
+    bridge.dropped();
+    if (error is GrpcError && error.code == StatusCode.unimplemented) {
+      _grpcBridgeUnavailable = true;
+      unawaited(_connect());
+      return;
+    }
+    _unanswered = wasWelcomed ? 0 : _unanswered + 1;
+    if (_unanswered >= 3) {
+      appLog.add('agent database: this jeansh-agent has no database bridge');
+      return;
+    }
+    _later(retry);
+  }
+
   void _later(Duration after) {
     if (_disposed) return;
     _retry?.cancel();
@@ -283,6 +367,11 @@ class AdeDatabases extends ChangeNotifier {
     _lines?.cancel();
     _channel?.close();
     _channel = null;
+    _grpcFrames?.cancel();
+    _grpcFrames = null;
+    final grpcBridge = _grpcBridge;
+    _grpcBridge = null;
+    if (grpcBridge != null) unawaited(grpcBridge.close());
     bridge.dropped();
     // A helper that has no bridge ends at once, every time: three times is
     // enough to know.
@@ -302,6 +391,11 @@ class AdeDatabases extends ChangeNotifier {
     _lines?.cancel();
     _channel?.close();
     _channel = null;
+    _grpcFrames?.cancel();
+    _grpcFrames = null;
+    final grpcBridge = _grpcBridge;
+    _grpcBridge = null;
+    if (grpcBridge != null) unawaited(grpcBridge.close());
     _bridge?.removeListener(notifyListeners);
     _bridge?.dispose();
     for (final held in _sessions.values) {
