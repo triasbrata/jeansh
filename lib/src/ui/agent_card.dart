@@ -26,6 +26,7 @@ class AgentCard extends StatefulWidget {
     BuildContext context,
     bool active,
     AgentSubTabs subs,
+    Set<String> openTabs,
     void Function(String workspaceId, AgentTab tab) onShowAgent,
     void Function(String workspaceId, String tabId) onAgentRemoved,
   )
@@ -151,12 +152,18 @@ class _AgentCardState extends State<AgentCard> {
       for (final t in widget.sessions.agentTabs)
         if (t.hostId == widget.host.id && t.showsSubAgent) t,
     ];
+    final openTabs = {
+      for (final t in widget.sessions.agentTabs)
+        if (t.hostId == widget.host.id && t.agentTabId.isNotEmpty)
+          '${t.workspaceId}/${t.agentTabId}',
+    };
     if (_tab case final tab?) _sub = tab.showsSubAgent ? tab : null;
     if (!open.contains(_sub)) _sub = null;
     return widget.builder(
       context,
       active,
       (open: open, shown: _sub),
+      openTabs,
       _onShowAgent,
       _onAgentRemoved,
     );

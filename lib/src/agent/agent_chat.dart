@@ -761,6 +761,7 @@ class AgentChat extends ChangeNotifier {
   AgentLimit? _limit;
 
   /// The agent has exited, or could not wake up, and has not started since.
+  bool get exited => _dead;
   bool _dead = false;
 
   /// Whether this relay knows the limit and takes `jeansh_limit`: one outlives
@@ -1219,6 +1220,17 @@ class AgentChat extends ChangeNotifier {
   /// Messages Claude holds until it can read them: not in [entries] until it
   /// does, and then at their end, where they were taken up.
   List<ChatEntry> get queued => [for (final held in _queued.values) ...held];
+
+  /// Whether a message is queued in the agent or outbox, or not yet delivered.
+  bool get hasQueuedOrUndelivered =>
+      _queued.isNotEmpty ||
+      _outbox.isNotEmpty ||
+      _outboxSendingId != null ||
+      _entries.any(
+        (e) =>
+            e is ChatSaid &&
+            (e.delivery == Delivery.queued || e.delivery == Delivery.sending),
+      );
 
   /// Claude says what became of the message [ev] names
   /// (`command_lifecycle`): `queued`, then `started`.

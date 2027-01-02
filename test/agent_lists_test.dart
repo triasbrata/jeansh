@@ -369,7 +369,7 @@ class _Harness {
       sessions: tabs,
       host: _host,
       focus: focus,
-      builder: (context, active, subs, onShow, onRemoved) =>
+      builder: (context, active, subs, openTabs, onShow, onRemoved) =>
           view(subTabs: subs, onShowAgent: onShow, onAgentRemoved: onRemoved),
     ),
   );
