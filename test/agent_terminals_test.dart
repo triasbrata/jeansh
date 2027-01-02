@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -183,6 +184,80 @@ ade_w_gone_1/
     expect(await terminals.add(), isNull);
     expect(terminals.error, 'lost server: broken pipe');
   }, testOn: '!windows');
+
+  group('TerminalTypeGuard', () {
+    final tab = const TerminalTab(1, 'ade_w_p_1', '');
+
+    test('types normally when no keys are typed and detaches after', () async {
+      var detached = 0;
+      final guard = TerminalTypeGuard()..attach(() => detached++);
+      final ran = <String>[];
+      final terminals = AgentTerminals(
+        (cmd) async {
+          ran.add(cmd);
+          return 'ok\n';
+        },
+        'w',
+        'p',
+        '~',
+      );
+      addTearDown(terminals.dispose);
+
+      expect(await terminals.type(tab, 'echo hi', guard: guard), isTrue);
+      expect(ran, hasLength(1));
+      expect(guard.done, isTrue);
+      expect(guard.typed, isFalse);
+      expect(detached, 1);
+      // Cleanup already ran: subsequent input is a no-op.
+      expect(guard.markTyped(), isFalse);
+    });
+
+    test('does not run when keys were typed before type() started', () async {
+      var detached = 0;
+      final guard = TerminalTypeGuard()..attach(() => detached++);
+      expect(guard.markTyped(), isTrue);
+      expect(guard.markTyped(), isFalse);
+
+      var calls = 0;
+      final terminals = AgentTerminals(
+        (_) async {
+          calls++;
+          return 'ok\n';
+        },
+        'w',
+        'p',
+        '~',
+      );
+      addTearDown(terminals.dispose);
+
+      expect(await terminals.type(tab, 'echo hi', guard: guard), isFalse);
+      expect(calls, 0);
+      expect(guard.done, isTrue);
+      expect(detached, 1);
+    });
+
+    test('aborts immediately when keys arrive while waiting, detaches, and '
+        'ignores a late reply or error', () async {
+      var detached = 0;
+      final guard = TerminalTypeGuard()..attach(() => detached++);
+      final host = Completer<String>();
+      final terminals = AgentTerminals((_) => host.future, 'w', 'p', '~');
+      addTearDown(terminals.dispose);
+
+      final result = terminals.type(tab, 'echo hi', guard: guard);
+      await Future<void>.delayed(Duration.zero);
+      expect(guard.done, isFalse);
+      expect(guard.markTyped(), isTrue);
+
+      expect(await result, isFalse);
+      expect(guard.done, isTrue);
+      expect(detached, 1);
+
+      // A late error from the host must not go unhandled.
+      host.completeError(StateError('disconnected'));
+      await Future<void>.delayed(Duration.zero);
+    });
+  });
 
   test('the move command names the project, the session\'s own too', () {
     expect(terminalMoveCommand('ade_w_p_1', 'p'), endsWith("'ade_w_p_1' 'p'"));

@@ -68,6 +68,8 @@ class TuiSearchBox extends StatelessWidget {
     this.trailing,
     this.touch = false,
     this.autocorrect = true,
+    this.enableSuggestions = true,
+    this.textInputAction,
   });
 
   final TextEditingController controller;
@@ -104,6 +106,12 @@ class TuiSearchBox extends StatelessWidget {
   /// False where the words are names, which a keyboard must leave as typed.
   final bool autocorrect;
 
+  /// False where keyboard suggestions should be suppressed.
+  final bool enableSuggestions;
+
+  /// Action button shown on the soft keyboard, such as [TextInputAction.search].
+  final TextInputAction? textInputAction;
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([controller, focusNode]),
@@ -132,6 +140,8 @@ class TuiSearchBox extends StatelessWidget {
                 controller: controller,
                 focusNode: focusNode,
                 autocorrect: autocorrect,
+                enableSuggestions: enableSuggestions,
+                textInputAction: textInputAction,
                 style: words,
                 cursorColor: p.accent,
                 contextMenuBuilder: tuiTextContextMenu,

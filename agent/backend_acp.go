@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -118,6 +120,7 @@ type ACPBackend struct {
 	replay         *acpReplayCollector
 	msgSeq         atomic.Int64
 	permSeq        atomic.Int64
+	idPrefix       string // guarded by mu; refreshed on Start()
 
 	mu               sync.Mutex
 	cmd              *exec.Cmd
@@ -184,6 +187,7 @@ func newAgyBackend(s *server, kept *meta, extra []string, onEvent BackendEventHa
 		extra:        extra,
 		errf:         errf,
 		onEvent:      onEvent,
+		idPrefix:     newACPIDPrefix(),
 		childDone:    done,
 		modelEfforts: map[string][]string{},
 		tools:        map[string]*acpToolState{},
@@ -192,6 +196,25 @@ func newAgyBackend(s *server, kept *meta, extra []string, onEvent BackendEventHa
 		subAgents:    newACPSubAgentTracker(),
 		promptClosed: true,
 	}, nil
+}
+
+func newACPIDPrefix() string {
+	var buf [4]byte
+	if _, err := rand.Read(buf[:]); err == nil {
+		return hex.EncodeToString(buf[:])
+	}
+	return fmt.Sprintf("%08x", time.Now().UnixNano()&0xffffffff)
+}
+
+func (b *ACPBackend) nextID(kind string, seq *atomic.Int64) string {
+	b.mu.Lock()
+	prefix := b.idPrefix
+	if prefix == "" {
+		prefix = newACPIDPrefix()
+		b.idPrefix = prefix
+	}
+	b.mu.Unlock()
+	return fmt.Sprintf("acp-%s-%s-%d", kind, prefix, seq.Add(1))
 }
 
 func (b *ACPBackend) closeResources() {
@@ -283,6 +306,7 @@ func (b *ACPBackend) Start(resume bool) error {
 
 	// Reset per-process runtime state before hooking up the ACP reader.
 	b.mu.Lock()
+	b.idPrefix = newACPIDPrefix()
 	b.cmd = cmd
 	b.closing = false
 	b.curModel = ""
@@ -1383,15 +1407,33 @@ func (b *ACPBackend) Interrupt(rid string, sendNow bool, messageUUID string) boo
 		go b.emitControlResponse(rid, "error", err.Error(), nil)
 		return false
 	}
-	// Cancel any open permission requests so the ACP server does not block
-	// waiting on a permission answer before completing session/cancel.
+	// Cancel any open permission requests and drain queued prompts (when not
+	// sending a replacement message) so stopping a stuck turn does not fire
+	// stale queued prompts and emit duplicate Interrupted rows.
 	b.mu.Lock()
 	open := make([]acpPendingPerm, 0, len(b.pendingPerms))
 	for id, p := range b.pendingPerms {
 		open = append(open, p)
 		delete(b.pendingPerms, id)
 	}
+	var ch chan acpPromptItem
+	if !sendNow {
+		ch = b.promptCh
+	}
 	b.mu.Unlock()
+	if ch != nil {
+	drain:
+		for {
+			select {
+			case _, ok := <-ch:
+				if !ok {
+					break drain
+				}
+			default:
+				break drain
+			}
+		}
+	}
 	for _, p := range open {
 		_ = client.Respond(p.rpcID, map[string]any{
 			"outcome": map[string]any{"outcome": "cancelled"},
@@ -1771,7 +1813,7 @@ func (b *ACPBackend) onRequest(id json.RawMessage, method string, params json.Ra
 		return
 	}
 
-	reqID := fmt.Sprintf("acp-perm-%d", b.permSeq.Add(1))
+	reqID := b.nextID("perm", &b.permSeq)
 	b.mu.Lock()
 	b.pendingPerms[reqID] = acpPendingPerm{
 		rpcID:     append(json.RawMessage(nil), id...),
@@ -2425,7 +2467,7 @@ func (b *ACPBackend) flushText() {
 		return
 	}
 	msg := map[string]any{
-		"id":    fmt.Sprintf("acp-msg-%d", b.msgSeq.Add(1)),
+		"id":    b.nextID("msg", &b.msgSeq),
 		"role":  "assistant",
 		"model": model,
 		"content": []map[string]any{
@@ -2450,7 +2492,7 @@ func (b *ACPBackend) emitToolUse(sid, model, id, name string, input map[string]a
 	usage := usageSnapshotMap(b.turnUsage)
 	b.mu.Unlock()
 	msg := map[string]any{
-		"id":    fmt.Sprintf("acp-tool-%d", b.msgSeq.Add(1)),
+		"id":    b.nextID("tool", &b.msgSeq),
 		"role":  "assistant",
 		"model": model,
 		"content": []map[string]any{

@@ -764,4 +764,56 @@ void main() {
     expect(find.text('1,198 rows updated'), findsOneWidget);
     expect(find.byType(TuiButton), findsNothing);
   });
+
+  testWidgets('a failed query shows its duration when known and compacts on '
+      'phone', (tester) async {
+    await wide(
+      tester,
+      DbFailedCard(
+        name: 'orders',
+        engine: 'postgres',
+        env: DbEnvironment.production,
+        statement: 'SELECT * FROM nope',
+        error: 'ERROR: relation "nope" does not exist',
+        ms: 41,
+        wide: true,
+        onOpen: () {},
+      ),
+    );
+    expect(find.text('failed in 41 ms'), findsOneWidget);
+    expect(find.text('PRODUCTION'), findsOneWidget);
+
+    await _pump(
+      tester,
+      DbFailedCard(
+        name: 'orders',
+        engine: 'postgres',
+        env: DbEnvironment.staging,
+        statement: 'SELECT * FROM nope',
+        error: 'ERROR: relation "nope" does not exist',
+        ms: 41,
+        wide: false,
+        onOpen: () {},
+      ),
+    );
+    expect(find.text('failed in 41 ms'), findsOneWidget);
+    expect(
+      tester.getCenter(find.text('STAGING')).dy,
+      greaterThan(tester.getCenter(find.text('orders · postgres')).dy),
+    );
+
+    await _pump(
+      tester,
+      DbFailedCard(
+        name: 'orders',
+        engine: '',
+        env: DbEnvironment.none,
+        statement: 'SELECT * FROM nope',
+        error: 'ERROR: relation "nope" does not exist',
+        onOpen: () {},
+      ),
+    );
+    expect(find.text('orders'), findsOneWidget);
+    expect(find.text('orders · '), findsNothing);
+  });
 }

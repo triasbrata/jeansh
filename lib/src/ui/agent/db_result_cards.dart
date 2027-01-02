@@ -76,7 +76,7 @@ class _Card extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     final title = TuiText(
-      '$name · $engine',
+      engine.isEmpty ? name : '$name · $engine',
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       bold: true,
@@ -208,6 +208,7 @@ class DbFailedCard extends StatelessWidget {
     required this.statement,
     required this.error,
     required this.onOpen,
+    this.ms,
     this.wide = false,
   });
 
@@ -217,23 +218,38 @@ class DbFailedCard extends StatelessWidget {
   final DbEnvironment env;
   final String statement;
   final String error;
+
+  /// How long the query ran before failing, when known.
+  final int? ms;
   final VoidCallback onOpen;
 
   @override
-  Widget build(BuildContext context) => _Card(
-    name: name,
-    engine: engine,
-    env: env,
-    wide: wide,
-    status: 'failed',
-    children: [
-      DbStatement(statement: statement, engine: engine),
-      const SizedBox(height: 8),
-      _Error(error),
-      const SizedBox(height: 8),
-      _secondary('Open in Database tab', 'Open database result', onOpen),
-    ],
-  );
+  Widget build(BuildContext context) {
+    final status = ms != null ? 'failed in ${took(ms!)}' : 'failed';
+    final open = _secondary(
+      'Open in Database tab',
+      'Open database result',
+      onOpen,
+    );
+    return _Card(
+      name: name,
+      engine: engine,
+      env: env,
+      wide: wide,
+      status: status,
+      children: [
+        DbStatement(statement: statement, engine: engine),
+        const SizedBox(height: 8),
+        if (!wide) ...[
+          TuiText(status, tone: TuiTextTone.muted, size: 11),
+          const SizedBox(height: 6),
+        ],
+        _Error(error),
+        const SizedBox(height: 8),
+        if (wide) Align(alignment: Alignment.centerLeft, child: open) else open,
+      ],
+    );
+  }
 }
 
 class _Error extends StatelessWidget {

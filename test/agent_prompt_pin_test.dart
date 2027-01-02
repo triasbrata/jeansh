@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sshbox/src/ui/anchored_scroll_view.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
+import 'package:sshbox/src/agent/agent_history.dart' show ChatHole;
 import 'package:sshbox/src/agent/workspace.dart';
 import 'package:sshbox/src/chat/claude_chat.dart';
 import 'package:sshbox/src/models/host_profile.dart';
@@ -372,6 +373,44 @@ void main() {
     expect(pin.pinned, same(said));
     expect(pin.previous, same(said));
     expect(pin.next, isNull);
+  });
+
+  test('pinFor stops at a ChatHole', () {
+    final above = ChatSaid('early prompt', mine: true);
+    final hole = ChatHole(from: 10, to: 50, afterId: 'u9', beforeId: 'u50');
+    final answer = ChatSaid('ok', mine: false);
+    final below = ChatSaid('late prompt', mine: true);
+
+    // Prompt below a gap with another prompt loaded above it: ↑ looks back
+    // into the gap instead of jumping over it.
+    final entries = <ChatEntry>[above, hole, answer, below, answer];
+    var pin = pinFor(entries, first: 4, firstTop: -5);
+    expect(pin.pinned, same(below));
+    expect(pin.previous, isNull);
+    expect(pin.earlier, same(below));
+    expect(pin.shown, isTrue);
+
+    // Jumping to a prompt below a gap reports earlier, not previous.
+    pin = pinFor(entries, first: 3, firstTop: 0, jumped: below);
+    expect(pin.previous, isNull);
+    expect(pin.earlier, same(below));
+
+    // No prompt below the gap: pin does not cross the gap, and earlier is an
+    // entry after the hole (not the hole itself).
+    final noPromptBelow = <ChatEntry>[above, hole, answer];
+    pin = pinFor(noPromptBelow, first: 2, firstTop: 0);
+    expect(pin.pinned, isNull);
+    expect(pin.previous, isNull);
+    expect(pin.earlier, same(answer));
+    expect(pin.shown, isTrue);
+
+    // When the hole itself is scrolled past the top edge, earlier still points
+    // to the entry after it.
+    pin = pinFor(noPromptBelow, first: 1, firstTop: -5);
+    expect(pin.pinned, isNull);
+    expect(pin.previous, isNull);
+    expect(pin.earlier, same(answer));
+    expect(pin.shown, isTrue);
   });
 
   testWidgets('the pin names the prompt being answered, on one line', (

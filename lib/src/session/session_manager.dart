@@ -9,7 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:xterm2/xterm.dart';
 
 import '../terminal_prefs.dart';
-import '../agent/agent_terminals.dart' show terminalSession;
+import '../agent/agent_terminals.dart' show TerminalTypeGuard, terminalSession;
 import '../agent/terminal_names.dart';
 import '../agent/agent_program.dart'
     show
@@ -117,6 +117,7 @@ class LiveSession extends ChangeNotifier {
     this.agentWindow = false,
     this.filesOnly = false,
     String? waitingAs,
+    TerminalTypeGuard? typeGuard,
   }) : _openRing = openRing ?? OpenSecretRing(),
        _tmuxName = tmuxName ?? _newTmuxName(),
        _autoConnect = restored || waitingAs != null,
@@ -140,6 +141,10 @@ class LiveSession extends ChangeNotifier {
     // the first layout, which happens before the shell exists.
     _wireTerminal();
     _names = TerminalNames.of(_host.id)..addListener(_renamed);
+    _typeGuard = typeGuard;
+    typeGuard?.attach(() {
+      if (_typeGuard == typeGuard) _typeGuard = null;
+    });
   }
 
   /// The host's terminal names, for a tab on one of them.
@@ -610,6 +615,26 @@ class LiveSession extends ChangeNotifier {
   /// folded into outgoing keystrokes. Lives here as a hook rather than a
   /// dependency so this layer never has to import UI code.
   String Function(String data)? outputTransform;
+
+  TerminalTypeGuard? _typeGuard;
+  bool _markTmuxTyped = false;
+
+  void _noteUserInput() {
+    final guard = _typeGuard;
+    if (guard == null) return;
+    if (guard.markTyped()) {
+      _markTmuxTyped = true;
+      _flushTmuxTyped();
+    }
+  }
+
+  void _flushTmuxTyped() {
+    if (!_markTmuxTyped) return;
+    final tmux = _tmux;
+    if (tmux == null) return;
+    _markTmuxTyped = false;
+    tmux.markUserTyped();
+  }
 
   TerminalSession? _session;
   StreamSubscription<String>? _outputSubscription;
@@ -1091,6 +1116,7 @@ class LiveSession extends ChangeNotifier {
     };
 
     _terminal.onOutput = (data) {
+      _noteUserInput();
       final transformed = outputTransform?.call(data) ?? data;
       if (_holdInput(transformed)) return;
       _session?.send(transformed);
@@ -1386,6 +1412,7 @@ class LiveSession extends ChangeNotifier {
       }
 
       _tmux = tmux;
+      _flushTmuxTyped();
       // A files-only session runs no shell, plain or otherwise.
       _ranPlain = !filesOnly && tmux == null;
       _staysPlain = isLocalHostId(host.id) && tmuxTab && tmux == null;
@@ -1503,6 +1530,7 @@ class LiveSession extends ChangeNotifier {
         onChanged: _notify,
         onEnded: _onTmuxEnded,
         onPasteFailed: _pasteFailed,
+        onUserInput: _noteUserInput,
         size: _size,
         // A session the app did not make is left as its owner set it up:
         // see [TmuxSession.record]. By its name rather than by how the tab
@@ -1686,6 +1714,7 @@ class LiveSession extends ChangeNotifier {
   /// Bypasses [outputTransform] — key bar entries are already complete
   /// escape sequences. In tmux mode, to the focused pane.
   void sendRaw(String data) {
+    _noteUserInput();
     if (_holdInput(data)) return;
     final tmux = _tmux;
     if (tmux != null) {
@@ -2336,6 +2365,7 @@ printf "sshbox\t%s\t%s\t%s\t%s\t%s\t1\n" "${p#/proc/}" "$t" "$(cat "$f/comm" 2>/
     // it triggers must not touch a disposed notifier.
     _disposed = true;
     _names.removeListener(_renamed);
+    _typeGuard = null;
     if (!_gone.isCompleted) _gone.complete();
     // Closing the tab ends its tmux session — except where [detach] has
     // already let it go on purpose, or the session was never the app's.
@@ -3284,6 +3314,7 @@ class SessionManager extends ChangeNotifier {
     bool agentWindow = false,
     bool filesOnly = false,
     String? waitingAs,
+    TerminalTypeGuard? typeGuard,
   }) {
     late final LiveSession created;
     created = LiveSession(
@@ -3302,6 +3333,7 @@ class SessionManager extends ChangeNotifier {
       agentWindow: agentWindow,
       filesOnly: filesOnly,
       waitingAs: waitingAs,
+      typeGuard: typeGuard,
     );
     // A `jeansh <file>` typed in this session opens as the files drawer's
     // pick does. The session may have closed since: openFile checks.

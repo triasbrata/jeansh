@@ -29,6 +29,7 @@ import 'tui_dialog.dart';
 import 'tui_menu.dart';
 import 'tui_select.dart';
 import 'tui_text.dart';
+import 'tui_tooltip.dart';
 
 /// Source, or Markdown edited as it reads and an SVG as its picture.
 enum TuiCodeViewMode { source, richText }
@@ -63,6 +64,8 @@ class TuiFindBar extends StatelessWidget {
     this.onClose,
     this.onReplace,
     this.onReplaceAll,
+    this.onFindChanged,
+    this.onFindSubmitted,
     this.readOnly = false,
     this.noMatch = false,
     this.floating = false,
@@ -80,6 +83,8 @@ class TuiFindBar extends StatelessWidget {
   final VoidCallback? onClose;
   final VoidCallback? onReplace;
   final VoidCallback? onReplaceAll;
+  final ValueChanged<String>? onFindChanged;
+  final ValueChanged<String>? onFindSubmitted;
   final bool readOnly;
 
   /// The search found nothing: the field says so in red.
@@ -105,6 +110,8 @@ class TuiFindBar extends StatelessWidget {
       IconData? icon,
       String count = '',
       bool wrong = false,
+      ValueChanged<String>? onChanged,
+      ValueChanged<String>? onSubmitted,
     }) => Focus(
       // Not a stop of its own: it only says whether the field has the keys.
       canRequestFocus: false,
@@ -136,6 +143,8 @@ class TuiFindBar extends StatelessWidget {
                   focusNode: focus,
                   autocorrect: false,
                   enableSuggestions: false,
+                  onChanged: onChanged,
+                  onSubmitted: onSubmitted,
                   style: mono,
                   cursorColor: p.accent,
                   contextMenuBuilder: tuiTextContextMenu,
@@ -172,22 +181,26 @@ class TuiFindBar extends StatelessWidget {
       bool selected = false,
     }) {
       final enabled = onPressed != null;
-      return Semantics(
-        container: true,
-        button: true,
-        enabled: enabled,
-        label: label,
-        child: InkWell(
-          onTap: onPressed,
-          child: Container(
-            width: 36,
-            height: 36,
-            alignment: Alignment.center,
-            color: selected ? p.selection : Colors.transparent,
-            child: Icon(
-              icon,
-              size: 16,
-              color: enabled ? (selected ? p.accent : p.muted) : p.dim,
+      return TuiTooltip(
+        message: label,
+        excludeFromSemantics: true,
+        child: Semantics(
+          container: true,
+          button: true,
+          enabled: enabled,
+          label: label,
+          child: InkWell(
+            onTap: onPressed,
+            child: Container(
+              width: 36,
+              height: 36,
+              alignment: Alignment.center,
+              color: selected ? p.selection : Colors.transparent,
+              child: Icon(
+                icon,
+                size: 16,
+                color: enabled ? (selected ? p.accent : p.muted) : p.dim,
+              ),
             ),
           ),
         ),
@@ -225,6 +238,8 @@ class TuiFindBar extends StatelessWidget {
                       icon: Icons.search,
                       count: matchLabel,
                       wrong: noMatch,
+                      onChanged: onFindChanged,
+                      onSubmitted: onFindSubmitted,
                     ),
                   ),
                   const SizedBox(width: 6),
