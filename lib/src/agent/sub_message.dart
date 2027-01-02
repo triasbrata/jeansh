@@ -71,6 +71,10 @@ final subPlaces = <String, double>{};
 /// opened again.
 final subRetried = Expando<bool>();
 
+/// Passed relay messages whose sub-agent run already ended, so a later restart
+/// does not mark them Waiting again.
+final subSettled = Expando<bool>();
+
 /// Why the sub-agent [id] takes no message, or null where it takes one.
 String? subReadOnlyReason(AgentChat chat, String id, BackgroundTask? task) {
   final run = chat.subAgentRun(id);
@@ -113,7 +117,7 @@ class SubRelay {
   /// Whether to say it waits: only while someone is on it, the main agent with
   /// it or a running sub-agent that has not read it.
   bool waits({required bool working, required bool running}) => switch (state) {
-    SubRelayState.passed => running,
+    SubRelayState.passed => running && !(subSettled[entry] ?? false),
     SubRelayState.waiting =>
       entry.delivery == Delivery.queued || working && current,
     SubRelayState.notPassed => false,
