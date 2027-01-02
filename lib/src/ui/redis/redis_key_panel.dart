@@ -7,15 +7,11 @@ import 'package:flutter/services.dart';
 import '../../db/redis.dart' show redisPattern;
 import '../../db/redis_ops.dart';
 import '../../db/safety/safety_gate.dart' hide SqlDialect;
-import '../../platform.dart';
 import '../toast.dart';
 import '../tui.dart';
 import 'redis_model.dart';
 import 'redis_stream_view.dart';
 import 'redis_support.dart';
-
-/// An icon button's side: 48 dp where a finger presses it.
-double? get _reach => isDesktop ? null : kMinInteractiveDimension;
 
 /// What a key shows on the right of the browser: the header (name, type,
 /// time to live, size, length; rename and delete) and the editor for its
@@ -225,7 +221,6 @@ class _RedisKeyPanelState extends State<RedisKeyPanel> {
                     TuiIconButton(
                       icon: '',
                       data: Icons.arrow_back,
-                      size: _reach,
                       tooltip: 'Back to keys',
                       onPressed: widget.onBack,
                     ),
@@ -246,7 +241,6 @@ class _RedisKeyPanelState extends State<RedisKeyPanel> {
                   TuiIconButton(
                     icon: '',
                     data: Icons.copy,
-                    size: _reach,
                     tooltip: 'Copy name',
                     onPressed: () {
                       Clipboard.setData(ClipboardData(text: widget.keyName));
@@ -260,7 +254,6 @@ class _RedisKeyPanelState extends State<RedisKeyPanel> {
                   TuiIconButton(
                     icon: '',
                     data: Icons.refresh,
-                    size: _reach,
                     tooltip: 'Refresh',
                     onPressed: () async {
                       if (widget.dirty.value &&
@@ -278,7 +271,6 @@ class _RedisKeyPanelState extends State<RedisKeyPanel> {
                   TuiIconButton(
                     icon: '',
                     data: Icons.drive_file_rename_outline,
-                    size: _reach,
                     tooltip: 'Rename',
                     onPressed: _rename,
                   ),
@@ -286,7 +278,6 @@ class _RedisKeyPanelState extends State<RedisKeyPanel> {
                     icon: '',
                     data: Icons.delete_outline,
                     color: p.red,
-                    size: _reach,
                     tooltip: 'Delete key',
                     onPressed: _delete,
                   ),
@@ -481,7 +472,6 @@ class _StringEditorState extends State<StringEditor> {
               TuiIconButton(
                 icon: '',
                 data: Icons.copy,
-                size: _reach,
                 tooltip: 'Copy value',
                 onPressed: () {
                   Clipboard.setData(ClipboardData(text: _text.text));

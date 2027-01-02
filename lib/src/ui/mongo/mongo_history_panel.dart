@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 
 import '../../db/history/mongo_query_history.dart';
 import '../../db/wire.dart' show DbException;
-import '../../platform.dart';
 import '../../telemetry/tap_log.dart';
 import '../redis/redis_support.dart' show askText;
 import '../termul/components.dart';
@@ -308,7 +307,6 @@ class _MongoHistoryPanelState extends State<MongoHistoryPanel> {
     key: key,
     icon: '',
     data: icon,
-    size: isDesktop ? null : kMinInteractiveDimension,
     tooltip: tooltip,
     onPressed: () {
       logTap(context, log, 'button');

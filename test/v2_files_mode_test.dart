@@ -930,7 +930,7 @@ void main() {
           tester.getSemantics(
             find.descendant(
               of: find.byTooltip(name),
-              matching: find.byType(InkWell),
+              matching: find.bySubtype<InkWell>(),
             ),
           ),
           isSemantics(

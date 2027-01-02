@@ -82,6 +82,12 @@ class ChatPage extends StatefulWidget {
   /// whether a tab is wanted at all.
   final void Function(Uri url)? onOpenWeb;
 
+  /// From this page width the sessions stay in view beside the conversation, as
+  /// a sidebar; below it they slide in over it, as the files drawer does beside
+  /// a terminal. v1 asked for an 840 window; in the v2 card the same window,
+  /// with the sidebar collapsed, leaves the page a little more than this.
+  static const wideFrom = 760.0;
+
   @override
   State<ChatPage> createState() => _ChatPageState();
 }
@@ -1492,12 +1498,6 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   final _scaffoldKey = GlobalKey<ScaffoldState>();
 
-  /// From this page width the sessions stay in view beside the conversation, as
-  /// a sidebar; below it they slide in over it, as the files drawer does beside
-  /// a terminal. v1 asked for an 840 window; in the v2 card the same window,
-  /// with the sidebar collapsed, leaves the page a little more than this.
-  static const _wideFrom = 760.0;
-
   /// Whether the sidebar is showing on a wide screen. It starts showing —
   /// that is where the sessions were asked to be — and the button beside the
   /// box hides it for more room to read.
@@ -1669,7 +1669,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
 
   Widget _buildSession(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
-      final wide = box.maxWidth >= _wideFrom;
+      final wide = box.maxWidth >= ChatPage.wideFrom;
       _sidebarWide = wide;
       final sidebar = wide && _sidebarOpen;
       // Chat at the content size, its sessions, messages, tool rows, code

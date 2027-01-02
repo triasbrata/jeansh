@@ -14,9 +14,6 @@ import 'tui.dart';
 /// Everything in it was written by Claude, so it is text here and nothing
 /// more. [onAnswer] and [onDecline] answer it here, and [hint] says where
 /// else a question nobody here can answer is to be answered.
-///
-/// TODO(termul): termul has no radio button, so a single choice is a
-/// checkbox row that lets go of the others.
 class ChatAskCard extends StatefulWidget {
   const ChatAskCard({
     super.key,
@@ -171,7 +168,6 @@ class _ChatAskCardState extends State<ChatAskCard> {
 
   @override
   Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
     final ask = widget.ask;
     final answered = ask.answers;
     final atTerminal = _atTerminal;
@@ -187,71 +183,62 @@ class _ChatAskCardState extends State<ChatAskCard> {
     return Semantics(
       container: true,
       label: 'Claude asks a question',
-      child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 6),
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: p.panel,
-          border: Border.all(color: asking ? p.accent : p.border),
-        ),
+      child: TuiAskFrame(
+        waiting: asking,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          spacing: 10,
           children: [
-            for (var q = 0; q < ask.questions.length; q++) ...[
-              if (q > 0) const SizedBox(height: 12),
-              _question(context, q, answered, asking),
-            ],
-            if (atTerminal && _other.any((c) => c.text.contains('\n'))) ...[
-              const SizedBox(height: 8),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 12,
+              children: [
+                for (var q = 0; q < ask.questions.length; q++)
+                  _question(context, q, answered, asking),
+              ],
+            ),
+            if (atTerminal && _other.any((c) => c.text.contains('\n')))
               const TuiText(
                 'Typed into the session’s terminal as one line.',
                 tone: TuiTextTone.dim,
                 size: 12,
               ),
-            ],
-            if (asking) ...[
-              const SizedBox(height: 10),
+            if (asking)
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  _KeyButton(
+                  TuiButton(
+                    label: sending ? 'Typing the answer…' : 'Send answers',
+                    logName: 'Send answers',
+                    focusable: true,
                     onPressed: ready ? _send : null,
-                    child: TuiButton(
-                      label: sending ? 'Typing the answer…' : 'Send answers',
-                      logName: 'Send answers',
-                      onPressed: ready ? _send : null,
-                    ),
                   ),
                   // Dismissing at the session's own dialog is not known.
-                  if (!atTerminal) _KeyButton(
-                    onPressed: () => widget.onDecline(ask),
-                    child: TuiButton(
-                      label: 'Dismiss', logName: 'Dismiss',
+                  if (!atTerminal)
+                    TuiButton(
+                      label: 'Dismiss',
+                      logName: 'Dismiss',
                       variant: TuiButtonVariant.secondary,
+                      focusable: true,
                       onPressed: () => widget.onDecline(ask),
                     ),
-                  ),
                 ],
               ),
-            ],
-            if (failure != null) ...[
-              const SizedBox(height: 8),
+            if (failure != null)
               Semantics(
                 container: true,
                 liveRegion: true,
                 child: TuiText(failure, tone: TuiTextTone.red, size: 12),
               ),
-            ],
-            if (footer != null) ...[
-              const SizedBox(height: 8),
+            if (footer != null)
               // A node of its own: inside the card's, plain text is merged into
               // one label, and what it says would not be found by itself.
               Semantics(
                 container: true,
                 child: TuiText(footer, tone: TuiTextTone.dim, size: 12),
               ),
-            ],
           ],
         ),
       ),
@@ -267,84 +254,87 @@ class _ChatAskCardState extends State<ChatAskCard> {
     final p = TermulThemeData.of(context).palette;
     final question = widget.ask.questions[q];
     final answer = answered?[question.question];
+    final hasHeader = question.header.isNotEmpty || question.multiSelect;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 6,
       children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 4,
           children: [
-            if (question.header.isNotEmpty)
-              TuiBadge(label: question.header, tone: TuiTextTone.accent),
-            if (question.multiSelect)
-              const TuiText('choose any', tone: TuiTextTone.dim, size: 11),
+            if (hasHeader)
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (question.header.isNotEmpty)
+                    TuiBadge(label: question.header, tone: TuiTextTone.accent),
+                  if (question.multiSelect)
+                    const TuiText(
+                      'choose any',
+                      tone: TuiTextTone.dim,
+                      size: 11,
+                    ),
+                ],
+              ),
+            SelectableText(
+              question.question,
+              style: TermulInputs.row(p)
+                  .copyWith(fontSize: 14, fontWeight: TermulButtons.weight),
+            ),
           ],
         ),
-        const SizedBox(height: 4),
-        SelectableText(
-          question.question,
-          style: TextStyle(
-            fontFamily: TermulFonts.mono,
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-            color: p.text,
-          ),
-        ),
-        const SizedBox(height: 6),
         if (answer != null)
           // What was given, which may be an option's label or the user's own
           // words.
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              TuiText('→ ', tone: TuiTextTone.accent, size: 13),
-              Expanded(child: SelectableText(answer)),
+              const TuiText('→ ', tone: TuiTextTone.accent, size: 13),
+              Expanded(
+                child: SelectableText(answer, style: TuiText.styleOf(context)),
+              ),
             ],
           )
-        else ...[
-          for (var o = 0; o < question.options.length; o++)
-            _option(context, q, o, asking),
-          if (asking)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Focus(
-                canRequestFocus: false,
-                skipTraversal: true,
-                onKeyEvent: (_, event) => _enterKey(_other[q], event),
-                child: TextField(
-                  controller: _other[q],
-                  // Wraps and grows with the answer, then scrolls.
-                  minLines: 1,
-                  maxLines: 6,
-                  keyboardType: TextInputType.multiline,
-                  // The soft keyboard's Enter: a new line, or Send when
-                  // Enter is what sends.
-                  textInputAction: chatEnterSends.value
-                      ? TextInputAction.send
-                      : TextInputAction.newline,
-                  onSubmitted: (_) {
-                    if (_ready) _send();
-                  },
-                  onChanged: (text) => setState(() {
-                    // One answer: words of one's own let go of a pick.
-                    if (!question.multiSelect && text.isNotEmpty) {
-                      _picked[q].clear();
-                    }
-                  }),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    prefixText: '❯ ',
-                    prefixStyle: TextStyle(
-                      fontFamily: TermulFonts.mono,
-                      color: p.accent,
-                    ),
-                    hintText: 'Other…',
+        else
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 4,
+            children: [
+              for (var o = 0; o < question.options.length; o++)
+                _option(context, q, o, asking),
+              if (asking)
+                Focus(
+                  canRequestFocus: false,
+                  skipTraversal: true,
+                  onKeyEvent: (_, event) => _enterKey(_other[q], event),
+                  child: TuiInput(
+                    controller: _other[q],
+                    // Wraps and grows with the answer, then scrolls.
+                    minLines: 1,
+                    maxLines: 6,
+                    keyboardType: TextInputType.multiline,
+                    // The soft keyboard's Enter: a new line, or Send when
+                    // Enter is what sends.
+                    textInputAction: chatEnterSends.value
+                        ? TextInputAction.send
+                        : TextInputAction.newline,
+                    hint: 'Other…',
+                    onSubmitted: (_) {
+                      if (_ready) _send();
+                    },
+                    onChanged: (text) => setState(() {
+                      // One answer: words of one's own let go of a pick.
+                      if (!question.multiSelect && text.isNotEmpty) {
+                        _picked[q].clear();
+                      }
+                    }),
                   ),
                 ),
-              ),
-            ),
-        ],
+            ],
+          ),
       ],
     );
   }
@@ -353,134 +343,53 @@ class _ChatAskCardState extends State<ChatAskCard> {
     final question = widget.ask.questions[q];
     final option = question.options[o];
     final chosen = _picked[q].contains(o);
-    final body = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        TuiText(option.label, bold: true, size: 13),
-        if (option.description.isNotEmpty)
-          TuiText(option.description, tone: TuiTextTone.muted, size: 12),
-        if (option.preview != null && (chosen || !asking))
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: _Preview(option.preview!),
-          ),
-      ],
-    );
+    final note = option.description.isEmpty ? null : option.description;
     if (!asking) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 3),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const TuiText('• ', tone: TuiTextTone.dim, size: 13),
-            Expanded(child: body),
-          ],
-        ),
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const TuiText('• ', tone: TuiTextTone.dim, size: 13),
+          Expanded(
+            child: TuiRowWords(
+              title: option.label,
+              note: note,
+              wrap: true,
+              below: option.preview == null ? null : _Preview(option.preview!),
+            ),
+          ),
+        ],
       );
     }
+    final preview = option.preview != null && chosen
+        ? _Preview(option.preview!)
+        : null;
     // The button is named by its label and nothing else: Android reads a
     // node's label and hint as one string, so a description given as the
     // hint made "Red" read "Red, A warm colour." to a screen reader and to
     // an e2e driver matching its text. What it means is read as words of
-    // its own inside it. TuiCheckboxRow's layout, its box left out, since
-    // the button says whether it is checked.
-    return Semantics(
-      container: true,
-      button: true,
-      checked: chosen,
-      label: option.label,
-      child: InkWell(
-        onTap: () => _pick(q, o, !chosen),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 3),
-          child: Row(
-            children: [
-              ExcludeSemantics(
-                child: TuiCheckbox(
-                  value: chosen,
-                  onChanged: (on) => _pick(q, o, on ?? false),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    ExcludeSemantics(
-                      child: TuiText(option.label, bold: true, size: 13),
-                    ),
-                    if (option.description.isNotEmpty)
-                      Semantics(
-                        container: true,
-                        child: TuiText(
-                          option.description,
-                          tone: TuiTextTone.muted,
-                          size: 12,
-                        ),
-                      ),
-                    if (option.preview != null && chosen)
-                      ExcludeSemantics(
-                        child: Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: _Preview(option.preview!),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// A termul button the keyboard can reach: Tab moves to it, Enter and Space
-/// press it, and an outline shows where it is. termul's own TuiButton takes
-/// taps only.
-///
-/// TODO(termul): a focusable TuiButton, which would make this unneeded.
-class _KeyButton extends StatefulWidget {
-  const _KeyButton({required this.onPressed, required this.child});
-
-  final VoidCallback? onPressed;
-  final Widget child;
-
-  @override
-  State<_KeyButton> createState() => _KeyButtonState();
-}
-
-class _KeyButtonState extends State<_KeyButton> {
-  var _focused = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    final enabled = widget.onPressed != null;
-    return FocusableActionDetector(
-      enabled: enabled,
-      // No node of its own: an unnamed focusable node around the button is
-      // what a driver or a screen reader would land on instead of it. The
-      // button's own node is named and takes the tap.
-      includeFocusSemantics: false,
-      onShowFocusHighlight: (on) => setState(() => _focused = on),
-      actions: {
-        ActivateIntent: CallbackAction<ActivateIntent>(
-          onInvoke: (_) {
-            widget.onPressed?.call();
-            return null;
-          },
-        ),
-      },
-      child: DecoratedBox(
-        position: DecorationPosition.foreground,
-        decoration: BoxDecoration(
-          border: _focused ? Border.all(color: p.accent, width: 2) : null,
-        ),
-        child: widget.child,
-      ),
-    );
+    // its own inside it.
+    return question.multiSelect
+        ? TuiCheckboxRow(
+            value: chosen,
+            onChanged: (on) => _pick(q, o, on ?? false),
+            label: option.label,
+            button: true,
+            child: TuiRowWords(
+              title: option.label,
+              note: note,
+              wrap: true,
+              separateNote: true,
+              below: preview,
+            ),
+          )
+        : TuiRadioRow(
+            selected: chosen,
+            onSelected: () => _pick(q, o, !chosen),
+            label: option.label,
+            note: note,
+            button: true,
+            below: preview,
+          );
   }
 }
 
@@ -493,21 +402,12 @@ class _Preview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(6),
-      decoration: BoxDecoration(
-        color: p.surface,
-        border: Border.all(color: p.border),
-      ),
+    return TuiBlock(
+      color: p.surface,
+      edge: p.border,
       child: SelectableText(
         text,
-        style: TextStyle(
-          fontFamily: TermulFonts.mono,
-          fontSize: 12,
-          color: p.text,
-          height: 1.3,
-        ),
+        style: TuiText.styleOf(context, code: true, size: 12),
       ),
     );
   }
