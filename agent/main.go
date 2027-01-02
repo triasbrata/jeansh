@@ -93,6 +93,8 @@ func run(args []string) int {
 		return cmdIdle(rest)
 	case "limit":
 		return cmdLimit(rest)
+	case "handover":
+		return cmdHandover(rest)
 	case "import":
 		return cmdImport(rest)
 	case "search":
@@ -172,6 +174,7 @@ func usage() int {
   stop   --ws W --tab T
   idle   --default V | --ws W --tab T [--set V]   (V: 5m, 1h, never; default for an agent follows the host)
   limit  [--default on|off]                        (go on by itself when the usage limit resets)
+  handover --ws W --tab T [--to B] [--cwd DIR] [--session S] [--reason R] [--max-diff N] [--max-tokens N] [--max-job-lines N] [--no-freeze] [--no-persist] [--format json|markdown|envelope]
   import list [--cwd P] [--folder P]... [--ws W --tab T --peer NAME] | status --session S | adopt --session S --ws W --tab T [--name N] [--stop] [--force]
   transcript --session S [--max BYTES]
   history open --session S [--tail N] | page --session S --before ID|--after ID [--limit N]
