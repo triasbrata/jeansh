@@ -15,6 +15,10 @@ void main() {
       'ssh://git@github.com/acme/web.git',
       'ssh://git@github.com:22/acme/web',
       '  git@github.com:acme/web.git\n',
+      'ssh://git@ssh.github.com:443/acme/web.git',
+      'http://github.com/acme/web',
+      'https://www.github.com/acme/web.git',
+      'http://robin:s3cret@www.github.com/acme/web',
     ]) {
       expect(githubRepository(address), 'acme/web', reason: address);
     }
@@ -45,7 +49,13 @@ void main() {
       'https://evil.example/github.com/acme/web',
       'https://evil.example?@github.com/acme/web',
       'git@evil.example:github.com/acme/web',
-      'http://github.com/acme/web',
+      'https://ssh.github.com/acme/web',
+      'ssh://git@ssh.github.com/acme/web',
+      'ssh://git@ssh.github.com:22/acme/web',
+      'git@ssh.github.com:acme/web',
+      'ssh://git@www.github.com/acme/web',
+      'https://www.github.com.evil.example/acme/web',
+      'https://wwwxgithub.com/acme/web',
       'git://github.com/acme/web',
       'https://github.com/acme',
       'https://github.com/acme/web/issues',

@@ -177,51 +177,111 @@ void main() {
     );
   });
 
-  test(
-    'more than 100 repositories, over two installations, are all there',
-    () async {
-      answer = (path, asked) {
-        final page = int.parse(asked['page'] as String);
-        expect(asked['per_page'], '100');
-        switch (path) {
-          case '/user/installations':
-            return _ok({
-              'total_count': 4,
-              'installations': [
-                {'id': 4},
-                {'id': 1, 'suspended_at': null},
-                {'id': 2},
-                {'id': 3, 'suspended_at': '2027-01-01T00:00:00Z'},
-              ],
-            });
-          case '/user/installations/1/repositories':
-            return _ok({
-              'total_count': 150,
-              'repositories': [
-                for (var i = (page - 1) * 100; i < page * 100 && i < 150; i++)
-                  {'full_name': 'acme/r$i'},
-              ],
-            });
-          case '/user/installations/2/repositories':
-            return _ok({
-              'total_count': 1,
-              'repositories': [
-                {'full_name': 'robin-k/notes'},
-              ],
-            });
-        }
-        // Installation 4 refuses.
-        return _status(403);
-      };
-      final places = await tracker.places();
-      expect(places, hasLength(151));
-      expect(places.first.id, 'acme/r0');
-      expect(places[149].id, 'acme/r149');
-      expect(places.last.id, 'robin-k/notes');
-      // The suspended one is not asked.
-      expect(requests.map((r) => r.uri.path), isNot(contains(contains('/3/'))));
-    },
-  );
+  /// GitHub's `link` header for a list that goes on at page [page] of [path].
+  Map<String, String> more(String path, int page) => {
+    'link':
+        '<http://127.0.0.1:${server.port}$path?per_page=100&page=$page>; '
+        'rel="next", <http://127.0.0.1:${server.port}$path?page=9>; rel="last"',
+  };
+
+  test('repositories of every page and installation are all there', () async {
+    answer = (path, asked) {
+      final page = int.parse(asked['page'] as String? ?? '1');
+      expect(asked['per_page'], '100');
+      List<Object?> repos(List<String> names) => [
+        for (final name in names) {'full_name': name},
+      ];
+      switch (path) {
+        case '/user/installations':
+          return page == 1
+              ? _ok({
+                  'installations': [
+                    {
+                      'id': 4,
+                      'account': {'login': 'sso-corp'},
+                    },
+                    {'id': 1, 'suspended_at': null},
+                  ],
+                }, more(path, 2))
+              : _ok({
+                  'installations': [
+                    {'id': 2},
+                    {
+                      'id': 3,
+                      'account': {'slug': 'paused'},
+                      'suspended_at': '2027-01-01T00:00:00Z',
+                    },
+                  ],
+                });
+        case '/user/installations/1/repositories':
+          // Fewer than 100 on a page that is not the last.
+          return page == 1
+              ? _ok({
+                  'repositories': repos([
+                    for (var i = 0; i < 30; i++) 'acme/r$i',
+                  ]),
+                }, more(path, 2))
+              : _ok({
+                  'repositories': repos([
+                    for (var i = 30; i < 150; i++) 'acme/r$i',
+                  ]),
+                });
+        case '/user/installations/2/repositories':
+          return _ok({
+            'repositories': repos(['robin-k/notes', 'Acme/R0']),
+          });
+      }
+      // Installation 4 refuses.
+      return _status(403);
+    };
+    final found = await tracker.places();
+    expect(found.places, hasLength(151));
+    // One place however it is spelled.
+    expect(found.places.first.id, 'Acme/R0');
+    expect(found.places[149].id, 'acme/r149');
+    expect(found.places.last.id, 'robin-k/notes');
+    expect(found.unreadable, ['sso-corp', 'paused']);
+    // The suspended one is not asked.
+    expect(requests.map((r) => r.uri.path), isNot(contains(contains('/3/'))));
+  });
+
+  test('when every account refuses, the list says so', () async {
+    answer = (path, _) => path == '/user/installations'
+        ? _ok({
+            'installations': [
+              {
+                'id': 1,
+                'account': {'login': 'acme'},
+              },
+            ],
+          })
+        : _status(403);
+    final found = await tracker.places();
+    expect(found.places, isEmpty);
+    expect(found.unreadable, ['acme']);
+  });
+
+  test('a next page at another address is not asked', () async {
+    final other = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    var asked = 0;
+    other.listen((request) {
+      asked++;
+      request.response.close();
+    });
+    addTearDown(() => other.close(force: true));
+    answer = (_, _) => _ok(
+      {'installations': <Object?>[]},
+      {'link': '<http://127.0.0.1:${other.port}/x>; rel="next"'},
+    );
+    expect(await failureOf(tracker.places), isA<TrackerFailed>());
+    expect(asked, 0);
+  });
+
+  test('a next page that was read already ends in an error', () async {
+    answer = (path, _) => _ok({'installations': <Object?>[]}, more(path, 2));
+    expect(await failureOf(tracker.places), isA<TrackerFailed>());
+    expect(requests, hasLength(2));
+  });
 
   test(
     'a board is listed once, whatever the number of its repositories',
@@ -412,7 +472,7 @@ void main() {
                   'items': _page([
                     _issue('acme/web'),
                     _issue('acme/api'),
-                    _issue('acme/web', 'PULL_REQUEST'),
+                    _issue('Acme/Web', 'PULL_REQUEST'),
                     {'type': 'REDACTED', 'content': null},
                     // A repository the app is not installed in, both ways.
                     {'type': 'ISSUE', 'content': null},
@@ -428,6 +488,8 @@ void main() {
           : _items([_issue('other/lib')]);
       final found = await tracker.placesOf(const Board(id: 'A'));
       expect(found.places, {'acme/web': 2, 'acme/api': 1, 'other/lib': 1});
+      expect(found.countOf('ACME/web'), 2);
+      expect(found.countOf('acme/none'), 0);
       expect(found.hidden, 3);
       expect(found.complete, isTrue);
     },
@@ -464,7 +526,7 @@ void main() {
                     {'name': 'EPIC', 'isEnabled': true},
                   ],
                 ),
-        'api' => _labels(
+        'API' => _labels(
           ['bug'],
           types: [
             {'name': 'Bug', 'isEnabled': true},
@@ -484,10 +546,19 @@ void main() {
     test('one answer for each repository of the board', () async {
       answer = repositories;
       final found = await tracker.epicChoices(
-        const Board(id: 'A', places: ['acme/web', 'acme/ios']),
+        const Board(id: 'A', places: ['acme/web', 'acme/ios', 'Acme/API']),
       );
-      expect(found.map((c) => c.place), ['acme/web', 'acme/ios', 'acme/api']);
-      final [web, ios, api] = found;
+      // The linked spelling stays, and no repository is asked twice.
+      expect(found.map((c) => c.place), [
+        'acme/web',
+        'acme/ios',
+        'Acme/API',
+        'acme/secret',
+      ]);
+      final [web, ios, api, secret] = found;
+      expect(secret.readable, isFalse);
+      expect(secret.choices, isEmpty);
+      expect(web.readable, isTrue);
       expect(web.choices, const [EpicLabel('bug'), EpicLabel('Epic')]);
       expect(web.filled, const EpicLabel('Epic'));
       expect(web.ownType, isTrue);
@@ -638,23 +709,111 @@ void main() {
       expect(await failureOf(slow.whoAmI), isA<TrackerOffline>());
     });
 
-    test('a token that cannot be had or sent is not repeated', () async {
+    GitHubTracker to(
+      String url, {
+      TrackerToken? token,
+      Duration limit = const Duration(seconds: 5),
+    }) {
+      final made = GitHubTracker(
+        address: Uri.parse(url),
+        token: token ?? () async => _token,
+        answerLimit: limit,
+      );
+      addTearDown(made.close);
+      return made;
+    }
+
+    test('what the token function throws keeps its meaning', () async {
       answer = (_, _) => _status(500);
-      for (final (token, type) in [
+      final never = Completer<String>();
+      final limit = DateTime(2027);
+      for (final (token, type) in <(TrackerToken, Matcher)>[
         (() async => '', isA<TrackerSignInAgain>()),
-        (() async => throw StateError(_token), isA<TrackerSignInAgain>()),
+        (
+          () async => throw const TrackerSignInAgain(),
+          isA<TrackerSignInAgain>(),
+        ),
         (() async => throw const TrackerOffline(), isA<TrackerOffline>()),
+        (
+          () async => throw TrackerRateLimited(limit),
+          isA<TrackerRateLimited>(),
+        ),
+        (() async => throw SocketException(_token), isA<TrackerOffline>()),
+        (() async => throw HttpException(_token), isA<TrackerOffline>()),
+        (() async => throw TimeoutException(_token), isA<TrackerOffline>()),
+        (() async => throw StateError(_token), isA<TrackerFailed>()),
+        (() => never.future, isA<TrackerOffline>()),
         // No header can hold a line break; what Dart throws holds the value.
         (() async => '$_token\nx', isA<TrackerFailed>()),
       ]) {
-        final with_ = GitHubTracker(
-          address: Uri.parse('http://127.0.0.1:${server.port}'),
+        final made = to(
+          'http://127.0.0.1:${server.port}',
           token: token,
+          limit: const Duration(milliseconds: 100),
         );
-        addTearDown(with_.close);
-        expect(await failureOf(with_.whoAmI), type);
+        expect(await failureOf(made.whoAmI), type);
       }
       expect(requests, isEmpty);
+    });
+
+    test('an answer that stops half way is ended and closed', () async {
+      final stalled = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final closed = Completer<void>();
+      stalled.listen((socket) {
+        var answered = false;
+        socket.listen(
+          (_) {
+            if (answered) return;
+            answered = true;
+            socket.write('HTTP/1.1 200 OK\r\ncontent-length: 500\r\n\r\n{"d');
+          },
+          onDone: closed.complete,
+          onError: (_) => closed.complete(),
+        );
+      });
+      addTearDown(stalled.close);
+      final made = to(
+        'http://127.0.0.1:${stalled.port}',
+        limit: const Duration(milliseconds: 200),
+      );
+      expect(await failureOf(made.whoAmI), isA<TrackerOffline>());
+      // Closed by the limit, not by the tracker's own close.
+      await closed.future.timeout(const Duration(seconds: 2));
+    });
+
+    test('a TLS handshake that is cut is offline', () async {
+      final cut = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      cut.listen((socket) => socket.listen((_) => socket.destroy()));
+      addTearDown(cut.close);
+      final made = to('https://127.0.0.1:${cut.port}');
+      expect(await failureOf(made.whoAmI), isA<TrackerOffline>());
+    });
+
+    test('a certificate that is not trusted has its own answer', () async {
+      // Made here, so that no private key is kept in the repository.
+      final dir = await Directory.systemTemp.createTemp('tracker_tls');
+      addTearDown(() => dir.delete(recursive: true));
+      final made = await Process.run('openssl', [
+        'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2',
+        '-subj', '/CN=127.0.0.1',
+        '-keyout', '${dir.path}/key.pem', '-out', '${dir.path}/cert.pem', //
+      ]);
+      expect(made.exitCode, 0, reason: '${made.stderr}');
+      final secure = await HttpServer.bindSecure(
+        InternetAddress.loopbackIPv4,
+        0,
+        SecurityContext()
+          ..useCertificateChain('${dir.path}/cert.pem')
+          ..usePrivateKey('${dir.path}/key.pem'),
+      );
+      var asked = 0;
+      secure.listen((_) => asked++, onError: (_) {});
+      addTearDown(() => secure.close(force: true));
+      final tracker = to('https://127.0.0.1:${secure.port}');
+      for (var i = 0; i < 2; i++) {
+        expect(await failureOf(tracker.whoAmI), isA<TrackerUntrusted>());
+      }
+      expect(asked, 0);
     });
   });
 }

@@ -5,8 +5,16 @@
 library;
 
 /// Gives the token for one request. It is asked before every request, so that
-/// whoever holds the sign-in can renew it. It may throw [TrackerSignInAgain].
+/// whoever holds the sign-in can renew it.
+///
+/// It may throw any [TrackerException], which is passed on as it is. A network
+/// error is taken as [TrackerOffline], anything else as [TrackerFailed]: only
+/// [TrackerSignInAgain] tells the person to sign in.
 typedef TrackerToken = Future<String> Function();
+
+/// How place ids are compared: capitals make no difference. An id is shown,
+/// and asked for, as the tracker spelled it.
+String placeKey(String id) => id.toLowerCase();
 
 /// The signed-in person. [id] is what tells whether a ticket is theirs; [name]
 /// is only shown.
@@ -24,6 +32,17 @@ class Place {
 
   final String id;
   final String name;
+}
+
+/// The places the sign-in may read, and whose could not be read.
+class PlaceList {
+  const PlaceList({required this.places, this.unreadable = const []});
+
+  final List<Place> places;
+
+  /// The owners whose places are missing from [places] because the tracker
+  /// refuses them for now.
+  final List<String> unreadable;
 }
 
 /// A board of the tracker.
@@ -77,6 +96,9 @@ class UnreadableBoards {
 class BoardState {
   const BoardState({required this.id, required this.name, this.group});
 
+  /// The id a ticket's state carries, which is what puts a ticket in a column.
+  /// Where a board's columns hold values with ids of their own, those are not
+  /// this one: they are matched to the field's values by name.
   final String id;
   final String name;
 
@@ -94,6 +116,14 @@ class BoardPlaces {
   });
 
   final Map<String, int> places;
+
+  /// The number of items in the place [id], however it is spelled.
+  int countOf(String id) {
+    for (final MapEntry(:key, :value) in places.entries) {
+      if (placeKey(key) == placeKey(id)) return value;
+    }
+    return 0;
+  }
 
   /// Items the person may not see. They are in none of [places].
   final int hidden;
@@ -152,6 +182,7 @@ class EpicChoices {
     this.choices = const [],
     this.filled = const NoEpicRule(),
     this.ownType = false,
+    this.readable = true,
   });
 
   /// The id of the place these are for.
@@ -165,6 +196,9 @@ class EpicChoices {
 
   /// Whether the tracker also has a ticket type of its own named Epic there.
   final bool ownType;
+
+  /// False where the place could not be read: the rest then says nothing.
+  final bool readable;
 }
 
 /// Why a reading failed. No subclass holds a word of what was sent or
@@ -179,6 +213,14 @@ class TrackerOffline extends TrackerException {
 
   @override
   String toString() => 'The tracker cannot be reached.';
+}
+
+/// The server's certificate is not trusted, so nothing was sent to it.
+class TrackerUntrusted extends TrackerException {
+  const TrackerUntrusted();
+
+  @override
+  String toString() => "The tracker's certificate is not trusted.";
 }
 
 class TrackerSignInAgain extends TrackerException {
@@ -223,7 +265,7 @@ abstract interface class Tracker {
   Future<TrackerUser> whoAmI();
 
   /// Every place the sign-in may read.
-  Future<List<Place>> places();
+  Future<PlaceList> places();
 
   /// The boards that go with [places], each board once however many of the
   /// places it goes with.
@@ -233,6 +275,8 @@ abstract interface class Tracker {
   /// none.
   Future<List<BoardState>> states(Board board);
 
+  /// Counts every item of [board], finished ones too, not only open tickets:
+  /// it says where a board's items are, not how much is to do.
   Future<BoardPlaces> placesOf(Board board);
 
   /// One answer for each place of [board]: those it is linked to and those its

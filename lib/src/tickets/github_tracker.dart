@@ -89,7 +89,8 @@ query($owner: String!, $name: String!, $after: String) {
 /// GitHub Project.
 class GitHubTracker implements Tracker {
   /// [address] is the API's, `https://api.github.com`. [connectLimit] is for
-  /// reaching it, [answerLimit] for one whole request.
+  /// reaching it, [answerLimit] for one whole request, and as long again for
+  /// [token].
   GitHubTracker({
     required this.address,
     required this.token,
@@ -103,7 +104,15 @@ class GitHubTracker implements Tracker {
         !const ['127.0.0.1', '::1', 'localhost'].contains(address.host)) {
       throw ArgumentError('The tracker address must be https.');
     }
+    // Only tells a refused certificate from a handshake that was cut.
+    _http.badCertificateCallback = (_, _, _) {
+      _refused++;
+      return false;
+    };
   }
+
+  /// Certificates refused so far.
+  int _refused = 0;
 
   final Uri address;
   final TrackerToken token;
@@ -124,35 +133,45 @@ class GitHubTracker implements Tracker {
   });
 
   @override
-  Future<List<Place>> places() => _read(() async {
+  Future<PlaceList> places() => _read(() async {
     final places = <String, Place>{};
+    final unreadable = <String>[];
     await for (final installation in _pages(
       'user/installations',
       'installations',
     )) {
+      final account = installation['account'] as _Json?;
+      final owner =
+          (account?['login'] ?? account?['slug'] ?? '${installation['id']}')
+              as String;
       // A suspended installation refuses every request.
-      if (installation['suspended_at'] != null) continue;
+      if (installation['suspended_at'] != null) {
+        unreadable.add(owner);
+        continue;
+      }
       try {
         await for (final repo in _pages(
           'user/installations/${installation['id'] as int}/repositories',
           'repositories',
         )) {
           final name = repo['full_name'] as String;
-          places[name] = Place(id: name, name: name);
+          places[placeKey(name)] = Place(id: name, name: name);
         }
       } on TrackerNoAccess {
         // One account that refuses (single sign-on, say) leaves the others.
+        unreadable.add(owner);
       }
     }
-    return [...places.values];
+    return PlaceList(places: [...places.values], unreadable: unreadable);
   });
 
   @override
   Future<BoardList> boards(Iterable<Place> places) => _read(() async {
-    final owners = <String, String>{
-      for (final place in places)
-        place.id.split('/').first.toLowerCase(): place.id.split('/').first,
-    };
+    final owners = <String, String>{};
+    for (final place in places) {
+      final owner = place.id.split('/').first;
+      owners.putIfAbsent(placeKey(owner), () => owner);
+    }
     final boards = <String, Board>{};
     final unreadable = <UnreadableBoards>[];
     for (final owner in owners.values) {
@@ -242,9 +261,12 @@ class GitHubTracker implements Tracker {
   @override
   Future<BoardPlaces> placesOf(Board board) => _read(() async {
     if (board.id.isEmpty) {
-      return BoardPlaces(places: {for (final place in board.places) place: 0});
+      return BoardPlaces(
+        places: {for (final place in _once(board.places)) place: 0},
+      );
     }
     final places = <String, int>{};
+    final spelled = <String, String>{};
     var hidden = 0;
     var read = 0;
     String? after;
@@ -264,7 +286,8 @@ class GitHubTracker implements Tracker {
         if (item?['type'] == 'REDACTED' || repo is! String) {
           hidden++;
         } else {
-          places[repo] = (places[repo] ?? 0) + 1;
+          final name = spelled.putIfAbsent(placeKey(repo), () => repo);
+          places[name] = (places[name] ?? 0) + 1;
         }
       }
       after = _next(items);
@@ -274,20 +297,29 @@ class GitHubTracker implements Tracker {
 
   @override
   Future<List<EpicChoices>> epicChoices(Board board) => _read(() async {
-    final repos = <String>{
+    final repos = _once([
       ...board.places,
       if (board.id.isNotEmpty) ...(await placesOf(board)).places.keys,
-    };
+    ]);
     final answers = <EpicChoices>[];
     for (final repo in repos) {
       try {
         answers.add(await _choicesOf(repo));
       } on TrackerNoAccess {
-        // A repository that cannot be read offers nothing to choose.
+        answers.add(EpicChoices(place: repo, readable: false));
       }
     }
     return answers;
   });
+
+  /// Each place once, as it was first spelled.
+  Iterable<String> _once(Iterable<String> ids) {
+    final seen = <String, String>{};
+    for (final id in ids) {
+      seen.putIfAbsent(placeKey(id), () => id);
+    }
+    return seen.values;
+  }
 
   Future<EpicChoices> _choicesOf(String repo) async {
     final parts = repo.split('/');
@@ -341,22 +373,36 @@ class GitHubTracker implements Tracker {
     return info['hasNextPage'] == true ? info['endCursor'] as String : null;
   }
 
-  /// Every entry of a REST list that answers `total_count` and [key].
+  /// Every entry of a REST list that answers [key], page after page as its
+  /// `link` header names them.
   Stream<_Json> _pages(String path, String key) async* {
-    var seen = 0;
-    for (var page = 1; ; page++) {
-      final answer = await _send(
-        path,
-        query: {'per_page': '100', 'page': '$page'},
-      );
-      final entries = (answer.body[key] as List).cast<_Json>();
-      yield* Stream.fromIterable(entries);
-      seen += entries.length;
-      if (entries.length < 100 || seen >= (answer.body['total_count'] as int)) {
-        return;
-      }
+    Uri? url = _url(path, {'per_page': '100'});
+    final asked = <Uri>{};
+    while (url != null) {
+      if (!asked.add(url)) throw const TrackerFailed();
+      final answer = await _send(url);
+      yield* Stream.fromIterable((answer.body[key] as List).cast<_Json>());
+      url = _nextPage(answer.headers);
     }
   }
+
+  Uri? _nextPage(HttpHeaders headers) {
+    final next = RegExp(r'<([^>]*)>\s*;\s*rel="next"')
+        .firstMatch(headers['link']?.join(',') ?? '');
+    if (next == null) return null;
+    final url = Uri.parse(next[1]!);
+    // The token goes to the tracker's address and nowhere else.
+    if (url.origin != address.origin) throw const TrackerFailed();
+    return url;
+  }
+
+  Uri _url(String path, [Map<String, String>? query]) => address.replace(
+    pathSegments: [
+      ...address.pathSegments.where((part) => part.isNotEmpty),
+      ...path.split('/'),
+    ],
+    queryParameters: query,
+  );
 
   /// The `data` of one GraphQL query. With [partial], what may not be seen is
   /// left null in it for the caller to count; any other error is thrown.
@@ -366,7 +412,7 @@ class GitHubTracker implements Tracker {
     bool partial = false,
   }) async {
     final answer = await _send(
-      'graphql',
+      _url('graphql'),
       body: {'query': query, 'variables': variables},
     );
     final data = answer.body['data'] as _Json?;
@@ -403,35 +449,41 @@ class GitHubTracker implements Tracker {
     return _now().add(const Duration(minutes: 1));
   }
 
+  Future<String> _token() async {
+    try {
+      return await token().timeout(answerLimit);
+    } on TrackerException {
+      rethrow;
+    } on TimeoutException {
+      throw const TrackerOffline();
+    } on IOException {
+      throw const TrackerOffline();
+    } catch (_) {
+      throw const TrackerFailed();
+    }
+  }
+
   /// One request: a GET, or a POST of [body]. A redirect is not followed, so
   /// the token goes to [address] and nowhere else.
   Future<({_Json body, HttpHeaders headers})> _send(
-    String path, {
-    Map<String, String>? query,
+    Uri url, {
     Object? body,
   }) async {
-    final String secret;
-    try {
-      secret = await token();
-    } on TrackerException {
-      rethrow;
-    } catch (_) {
-      throw const TrackerSignInAgain();
-    }
+    final secret = await _token();
     if (secret.isEmpty) throw const TrackerSignInAgain();
-    final url = address.replace(
-      pathSegments: [
-        ...address.pathSegments.where((part) => part.isNotEmpty),
-        ...path.split('/'),
-      ],
-      queryParameters: query,
-    );
     HttpClientRequest? request;
+    StreamSubscription<String>? reading;
+    var expired = false;
+    final refusedBefore = _refused;
     Future<({_Json body, HttpHeaders headers})> exchange() async {
       final sent = request = await _http.openUrl(
         body == null ? 'GET' : 'POST',
         url,
       );
+      if (expired) {
+        sent.abort();
+        throw const TrackerOffline();
+      }
       sent.followRedirects = false;
       // A token that is no header value throws a FormatException holding it,
       // which [_read] replaces.
@@ -445,7 +497,18 @@ class GitHubTracker implements Tracker {
         sent.add(utf8.encode(jsonEncode(body)));
       }
       final response = await sent.close();
-      final text = await utf8.decodeStream(response);
+      // Read by hand: cancelling is what closes an answer that has begun.
+      final whole = Completer<String>();
+      final read = StringBuffer();
+      reading = utf8.decoder
+          .bind(response)
+          .listen(
+            read.write,
+            onError: whole.completeError,
+            onDone: () => whole.complete(read.toString()),
+            cancelOnError: true,
+          );
+      final text = await whole.future;
       final status = response.statusCode;
       if (status == 401) throw const TrackerSignInAgain();
       if (status == 429 ||
@@ -465,11 +528,13 @@ class GitHubTracker implements Tracker {
     } on TrackerException {
       rethrow;
     } on TimeoutException {
+      expired = true;
       request?.abort();
+      unawaited(reading?.cancel());
       throw const TrackerOffline();
     } on TlsException {
-      // A certificate that is not trusted is not "offline".
-      throw const TrackerFailed();
+      if (_refused != refusedBefore) throw const TrackerUntrusted();
+      throw const TrackerOffline();
     } on IOException {
       throw const TrackerOffline();
     }
