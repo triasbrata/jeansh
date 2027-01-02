@@ -215,15 +215,21 @@ void main() {
 
   String picked(WidgetTester tester) {
     for (final id in rows(tester)) {
-      final box = tester.widget<Container>(
-        find
-            .descendant(
-              of: _key('launcher-$id'),
-              matching: find.byType(Container),
-            )
-            .first,
+      final light = find.descendant(
+        of: _key('launcher-$id'),
+        matching: find.byType(TuiRowLight),
       );
-      if ((box.decoration! as BoxDecoration).color != null) return id;
+      if (!tester.widget<TuiRowLight>(light).selected) continue;
+      final box = find.descendant(
+        of: light,
+        matching: find.byType(DecoratedBox),
+      );
+      if (box.evaluate().isNotEmpty &&
+          (tester.widget<DecoratedBox>(box.first).decoration as BoxDecoration)
+                  .color !=
+              null) {
+        return id;
+      }
     }
     return '';
   }
