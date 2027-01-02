@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 import '../files/file_browser.dart';
 import 'tui.dart';
+import 'v2/shell_scope.dart';
+import 'v2/sidebar_row.dart';
 
 /// Finds text inside files under one directory.
 ///
@@ -36,6 +38,7 @@ class FileSearchPage extends StatefulWidget {
 class _FileSearchPageState extends State<FileSearchPage> {
   late final TextEditingController _controller =
       TextEditingController(text: widget.initialQuery);
+  final FocusNode _focusNode = FocusNode();
 
   StreamSubscription<SearchHit>? _subscription;
   final List<SearchHit> _hits = [];
@@ -53,6 +56,7 @@ class _FileSearchPageState extends State<FileSearchPage> {
     // goes away.
     _subscription?.cancel();
     _controller.dispose();
+    _focusNode.dispose();
     super.dispose();
   }
 
@@ -100,19 +104,23 @@ class _FileSearchPageState extends State<FileSearchPage> {
 
   @override
   Widget build(BuildContext context) {
+    final touch = ShellScope.phone(context);
     return Scaffold(
       appBar: TuiAppBar(
-        title: TextField(
+        title: TuiSearchBox(
           controller: _controller,
+          focusNode: _focusNode,
+          hint: 'Text to find',
           autofocus: widget.initialQuery.isEmpty,
-          textInputAction: TextInputAction.search,
           autocorrect: false,
           enableSuggestions: false,
-          decoration: const InputDecoration(
-            hintText: 'Text to find',
-            border: InputBorder.none,
-          ),
+          textInputAction: TextInputAction.search,
+          touch: touch,
           onSubmitted: (_) => _run(),
+          onClear: () {
+            _controller.clear();
+            _focusNode.requestFocus();
+          },
         ),
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(28),
@@ -129,14 +137,16 @@ class _FileSearchPageState extends State<FileSearchPage> {
           ),
         ),
         actions: [
-          IconButton(
+          const SizedBox(width: 4),
+          TuiIconButton(
+            icon: _running ? '■' : '⌕',
+            data: _running ? Icons.stop : Icons.search,
             tooltip: _running ? 'Stop' : 'Search',
             onPressed: _running ? _stop : _run,
-            icon: Icon(_running ? Icons.stop : Icons.search),
           ),
         ],
       ),
-      body: _buildBody(),
+      body: _buildBody(touch: touch),
     );
   }
 
@@ -151,7 +161,7 @@ class _FileSearchPageState extends State<FileSearchPage> {
         'in ${widget.root}';
   }
 
-  Widget _buildBody() {
+  Widget _buildBody({required bool touch}) {
     final error = _error;
     if (error != null) {
       return _SearchMessage(icon: Icons.error_outline, message: error);
@@ -177,14 +187,18 @@ class _FileSearchPageState extends State<FileSearchPage> {
             ? hit.path.substring(widget.root.length + 1)
             : hit.path;
 
-        return ListTile(
-          dense: true,
-          title: Text('$relative:${hit.line}', overflow: TextOverflow.ellipsis),
-          subtitle: Text(
+        return SidebarRow(
+          touch: touch,
+          label: relative,
+          detail: ':${hit.line}',
+          icon: Icons.insert_drive_file_outlined,
+          subtitle: TuiText(
             hit.preview,
+            code: true,
+            tone: TuiTextTone.dim,
+            size: 12,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontFamily: TermulFonts.mono, fontSize: 12),
           ),
           onTap: () => Navigator.of(context).pop(hit),
         );

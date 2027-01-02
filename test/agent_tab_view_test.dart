@@ -62,9 +62,13 @@ import 'package:sshbox/src/ui/tui.dart';
 import 'package:sshbox/src/ui/title_bar.dart';
 import 'package:sshbox/src/db/ai/ade_databases.dart';
 import 'package:sshbox/src/db/ai/db_bridge.dart';
-import 'package:sshbox/src/db/ai/db_result.dart' show DbAskState;
+import 'package:sshbox/src/db/ai/db_result.dart' show DbAiResult, DbAskState;
+import 'package:sshbox/src/db/db_session.dart' show DbConnection, DbKind;
+import 'package:sshbox/src/db/safety/safety_gate.dart'
+    show DbEnvironment, DbSafety;
+import 'package:sshbox/src/ui/agent/ade_db_card.dart' show OpenInDatabase;
 import 'package:sshbox/src/ui/agent/db_result_cards.dart'
-    show DbAskCard, DbResultPanel;
+    show DbAskCard, DbFailedCard, DbResultPanel;
 
 import 'fake_drop.dart';
 import 'support/pointer.dart';
@@ -90,6 +94,10 @@ class _Databases extends ChangeNotifier implements AdeDatabases {
 
 class _Bridge implements DbBridge {
   final requests = <String, DbRequest>{};
+  final _locals = <DbLocal>[];
+
+  @override
+  List<DbLocal> get locals => _locals;
 
   @override
   DbRequest? request(String id) => requests[id];
@@ -211,6 +219,7 @@ Widget _view(
   void Function(String, int?)? onOpenPath,
   VoidCallback? onUpdateNeeded,
   AdeDatabases? databases,
+  OpenInDatabase? onOpenDatabase,
   String? model,
   AgentDraftStore? drafts,
 }) {
@@ -243,6 +252,7 @@ Widget _view(
           onOpenPath: onOpenPath,
           onUpdateNeeded: onUpdateNeeded,
           databases: databases,
+          onOpenDatabase: onOpenDatabase,
         ),
         terminal: terminal,
       ),
@@ -568,6 +578,178 @@ void main() {
     );
     expect(find.text('Open in Database tab'), findsOneWidget);
     expect(find.textContaining('val_199_'), findsNothing);
+    chat.dispose();
+  });
+
+  testWidgets('an allowed database write shows its outcome once on the ask '
+      'card with no second empty result panel (#1162)', (tester) async {
+    _big(tester);
+    final (chat, wire) = await _chat();
+    final databases = _Databases();
+    final writeJson = jsonEncode({
+      'connection': '0123456789abcdef',
+      'name': 'orders',
+      'engine': 'postgres',
+      'env': 'dev',
+      'statement': "update people set city='Rome' where id=1",
+      'class': 'write',
+      'columns': const [],
+      'rows': const [],
+      'row_count': 0,
+      'affected': 1,
+      'ms': 343,
+    });
+    final writeResult = DbAiResult.parse(writeJson)!;
+    final asked =
+        DbAsk(
+            id: 'w1',
+            ws: 'w',
+            tab: 'p-main',
+            session: 's',
+            fp: '0123456789abcdef0123456789abcdef',
+            name: 'orders',
+            statement: writeResult.statement,
+            write: true,
+            local: null,
+            blocked: '',
+            impact: '',
+            mask: const [],
+            maxRows: 200,
+          )
+          ..state = DbAskState.running
+          ..result = writeResult;
+    databases.bridge.requests['w1'] = asked;
+    await tester.pumpWidget(_view(chat, databases: databases));
+    wire.ev({
+      'type': 'assistant',
+      'message': {
+        'content': [
+          {
+            'type': 'tool_use',
+            'id': 'q-write',
+            'name': 'mcp__jeansh-db__query',
+            'input': {
+              'connection': '0123456789abcdef',
+              'statement': writeResult.statement,
+            },
+          },
+        ],
+      },
+    });
+    wire.relay('db_ask', {
+      'request_id': 'db-w1',
+      'kind': 'write',
+      'name': 'orders',
+      'fp': asked.fp,
+      'statement': writeResult.statement,
+    });
+    wire.ev({
+      'type': 'user',
+      'message': {
+        'content': [
+          {
+            'type': 'tool_result',
+            'tool_use_id': 'q-write',
+            'content': writeJson,
+          },
+        ],
+      },
+    });
+    await tester.pumpAndSettle();
+    // While still running, fallback line appears under the tool row.
+    expect(find.byType(DbResultPanel), findsNothing);
+    expect(find.textContaining('0 rows'), findsNothing);
+    expect(find.text('1 row updated · 343 ms'), findsOneWidget);
+
+    // Once DbAsk transitions to done, the duplicate disappears and only
+    // DbAskCard shows the outcome.
+    asked.state = DbAskState.done;
+    databases.answered();
+    await tester.pumpAndSettle();
+    expect(find.byType(DbAskCard), findsOneWidget);
+    expect(find.byType(DbResultPanel), findsNothing);
+    expect(find.textContaining('0 rows'), findsNothing);
+    expect(find.text('1 row updated · 343 ms'), findsOneWidget);
+    chat.dispose();
+  });
+
+  testWidgets('a failed database query shows DbFailedCard and fills without '
+      'running; a refusal shows no failed card (#1163)', (tester) async {
+    _big(tester);
+    final (chat, wire) = await _chat();
+    final databases = _Databases();
+    final db = DbConnection(
+      id: 'orders',
+      kind: DbKind.postgres,
+      hostId: 'box',
+      port: 5432,
+      name: 'orders',
+      address: '127.0.0.1',
+      database: 'shop',
+      safety: DbSafety.defaultsFor(DbEnvironment.development),
+    );
+    databases.bridge._locals.add(
+      DbLocal(db: db, name: 'orders', fp: '0123456789abcdef0123456789abcdef'),
+    );
+    final opened = <(String, bool)>[];
+    await tester.pumpWidget(
+      _view(
+        chat,
+        databases: databases,
+        onOpenDatabase: (_, stmt, {required run}) => opened.add((stmt, run)),
+      ),
+    );
+    wire.ev({
+      'type': 'assistant',
+      'message': {
+        'content': [
+          {
+            'type': 'tool_use',
+            'id': 'q-fail',
+            'name': 'mcp__jeansh-db__query',
+            'input': {
+              'connection': '0123456789abcdef',
+              'statement': 'select * from nope',
+            },
+          },
+          {
+            'type': 'tool_use',
+            'id': 'q-refused',
+            'name': 'mcp__jeansh-db__query',
+            'input': {
+              'connection': '0123456789abcdef',
+              'statement': 'delete from orders',
+            },
+          },
+        ],
+      },
+    });
+    wire.ev({
+      'type': 'user',
+      'message': {
+        'content': [
+          {
+            'type': 'tool_result',
+            'tool_use_id': 'q-fail',
+            'is_error': true,
+            'content': 'ERROR: relation "nope" does not exist',
+          },
+          {
+            'type': 'tool_result',
+            'tool_use_id': 'q-refused',
+            'is_error': true,
+            'content': 'Wren refused: orders is read-only',
+          },
+        ],
+      },
+    });
+    await tester.pumpAndSettle();
+    expect(find.byType(DbFailedCard), findsOneWidget);
+    expect(find.text('ERROR: relation "nope" does not exist'), findsOneWidget);
+    expect(find.text('DEV'), findsOneWidget);
+    await tester.tap(find.text('Open in Database tab'));
+    await tester.pumpAndSettle();
+    expect(opened, [('select * from nope', false)]);
     chat.dispose();
   });
 

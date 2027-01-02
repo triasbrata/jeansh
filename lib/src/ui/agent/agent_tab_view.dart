@@ -427,6 +427,7 @@ class _AgentTabViewState extends State<AgentTabView>
   void initState() {
     super.initState();
     _chat?.addListener(_onChat);
+    widget.tabContext.databases?.addListener(_onDatabases);
     _text.addListener(_onText);
     attachTick.addListener(_saveDraft);
     HardwareKeyboard.instance.addHandler(_onTypeKey);
@@ -815,11 +816,24 @@ class _AgentTabViewState extends State<AgentTabView>
   void _jumpToPrompt(ChatEntry prompt) {
     final at = _shown.indexOf(prompt);
     if (at < 0 || !_scroll.hasClients) return;
-    ChatEntry? around(int step) {
-      for (var k = at + step; k >= 0 && k < _shown.length; k += step) {
-        if (promptOf(_shown[k]) != null) return _shown[k];
+    ChatEntry? previous;
+    var gap = false;
+    for (var k = at - 1; k >= 0; k--) {
+      if (_shown[k] is ChatHole) {
+        gap = true;
+        break;
       }
-      return null;
+      if (promptOf(_shown[k]) != null) {
+        previous = _shown[k];
+        break;
+      }
+    }
+    ChatEntry? next;
+    for (var k = at + 1; k < _shown.length; k++) {
+      if (promptOf(_shown[k]) != null) {
+        next = _shown[k];
+        break;
+      }
     }
 
     setState(() {
@@ -830,13 +844,14 @@ class _AgentTabViewState extends State<AgentTabView>
     _anchor = null;
     _jump = (entry: prompt, top: null);
     // So that ↑ pressed again on the way goes on from here.
-    final previous = around(-1);
     _pin.value = (
       shown: true,
       pinned: null,
       previous: previous,
-      next: around(1),
-      earlier: previous == null && (_chat?.moreBefore ?? false) ? prompt : null,
+      next: next,
+      earlier: previous == null && (gap || (_chat?.moreBefore ?? false))
+          ? prompt
+          : null,
     );
     _restoring = true;
     _restoreTo(
@@ -856,8 +871,8 @@ class _AgentTabViewState extends State<AgentTabView>
     _lookingBack.value = false;
   }
 
-  /// ↑ where the prompt before [from] is in a page not read yet: the pages are
-  /// read until it is there, and the view goes to it.
+  /// ↑ where the prompt before [from] is in a gap or a page not read yet: it
+  /// is read until the prompt is there, and the view goes to it.
   Future<void> _lookBack(ChatEntry from) async {
     final chat = _chat;
     if (chat == null || _lookingBack.value) return;
@@ -868,11 +883,18 @@ class _AgentTabViewState extends State<AgentTabView>
       final entries = chat.drawn;
       // Gone, with a conversation read anew: there is nothing to go from.
       final at = entries.indexOf(from);
+      ChatHole? hole;
       for (var k = at - 1; k >= 0 && found == null; k--) {
+        if (entries[k] is ChatHole) {
+          hole = entries[k] as ChatHole;
+          break;
+        }
         if (promptOf(entries[k]) != null) found = entries[k];
       }
-      if (found != null || at < 0 || !chat.moreBefore) break;
-      final read = await chat.loadOlder(asked: true);
+      if (found != null || at < 0 || (hole == null && !chat.moreBefore)) break;
+      final read = hole != null
+          ? await chat.fillHole(hole, down: false)
+          : await chat.loadOlder(asked: true);
       if (!mounted || mine != _lookBacks) return;
       if (!read) {
         showToast(
@@ -950,6 +972,10 @@ class _AgentTabViewState extends State<AgentTabView>
       _drafts.unregisterAgentBox(oldKey, _readUnsent);
       _drafts.registerAgentBox(_agentKey, _readUnsent);
       _restoreDraftFor(_agentKey);
+    }
+    if (old.tabContext.databases != widget.tabContext.databases) {
+      old.tabContext.databases?.removeListener(_onDatabases);
+      widget.tabContext.databases?.addListener(_onDatabases);
     }
     if (old.tabContext.chat != widget.tabContext.chat) {
       old.tabContext.chat?.removeListener(_onChat);
@@ -1096,6 +1122,7 @@ class _AgentTabViewState extends State<AgentTabView>
     FocusManager.instance.removeEarlyKeyEventHandler(_onAskKey);
     FocusManager.instance.removeEarlyKeyEventHandler(_onPageKey);
     _chat?.removeListener(_onChat);
+    widget.tabContext.databases?.removeListener(_onDatabases);
     _flashTimer?.cancel();
     _saveTimer?.cancel();
     unawaited(_saveScroll());
@@ -1812,6 +1839,10 @@ class _AgentTabViewState extends State<AgentTabView>
     return d.length > 60 ? '${d.substring(0, 60)}…' : d;
   }
 
+  void _onDatabases() {
+    if (mounted) setState(() {});
+  }
+
   void _onChat() {
     if (!mounted) return;
     final refused = _chat?.stopUnsupported ?? 0;
@@ -1948,11 +1979,19 @@ class _AgentTabViewState extends State<AgentTabView>
       _restoreTo(entry, saved.offset, 0, walk: walk);
       return;
     }
+    final mine = _lookBacks;
     unawaited(() async {
       // `u:<uuid>`, with `#n` for a message's later blocks.
       final uuid = id!.substring(2).split('#').first;
       await chat.reveal(uuid);
       if (!mounted || walk != _walk) return;
+      if (mine != _lookBacks) {
+        // Taken while the page was read: where the view is now says whether
+        // new output is followed.
+        _restoring = false;
+        _onScroll();
+        return;
+      }
       final found = chat.entryOfId(id) ?? chat.entryOfUuid(uuid);
       if (found == null) {
         _restoring = false;
@@ -2975,6 +3014,12 @@ class _AgentTabViewState extends State<AgentTabView>
       for (final proc in processesOf(chat))
         if (!proc.running && proc.toolUseId != null) proc.toolUseId!: proc,
     };
+    // Database requests in this conversation, so a write or failed query whose
+    // live card already shows the outcome is not drawn a second time.
+    final dbRequests = [
+      for (final entry in entries)
+        if (entry is ChatDbRequest) entry,
+    ];
     // The first message of each day carries the day's divider.
     final days = List<DateTime?>.filled(entries.length, null);
     DateTime? lastDay;
@@ -3077,6 +3122,8 @@ class _AgentTabViewState extends State<AgentTabView>
                         context,
                         run,
                         databases: t.databases,
+                        tab: t.tab.id,
+                        dbRequests: dbRequests,
                         onOpen: t.onOpenDatabase,
                       ) ??
                       switch (outcomes[run.id]) {

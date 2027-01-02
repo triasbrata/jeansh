@@ -3680,19 +3680,41 @@ class AgentChat extends ChangeNotifier {
     }
   }
 
-  final Set<ChatHole> _filling = {};
+  final Map<ChatHole, Future<bool>> _filling = {};
 
   /// Reads into [hole] the page after what is above it ([down]), or before
-  /// what is below it.
-  Future<void> fillHole(ChatHole hole, {required bool down}) async {
+  /// what is below it; one already being read is waited for. False where it
+  /// could not be read, or the chat is gone.
+  Future<bool> fillHole(ChatHole hole, {required bool down}) {
+    if (_disposed) return Future.value(false);
+    if (_filling[hole] case final reading?) return reading;
     final read = pages;
     final sid = sessionId;
-    if (read == null || sid == null || !_filling.add(hole)) return;
+    if (read == null || sid == null) return Future.value(false);
+    if (!_entries.contains(hole)) return Future.value(true);
+    final reading = _filling[hole] = _readHole(
+      read,
+      sid,
+      hole,
+      down: down,
+    ).whenComplete(() {
+      _filling.remove(hole);
+    });
+    return reading;
+  }
+
+  Future<bool> _readHole(
+    AgentHistoryPages read,
+    String sid,
+    ChatHole hole, {
+    required bool down,
+  }) async {
     try {
       final page = down
           ? await read.after(sid, hole.afterId)
           : await read.before(sid, hole.beforeId);
-      if (_disposed || !_entries.contains(hole) || _renumbered(page)) return;
+      if (_disposed) return false;
+      if (!_entries.contains(hole) || _renumbered(page)) return true;
       final from = math.max(page.at, hole.from);
       final to = math.min(page.end, hole.to);
       if (to <= from) {
@@ -3715,10 +3737,10 @@ class AgentChat extends ChangeNotifier {
       }
       _placeRows();
       notifyListeners();
+      return true;
     } catch (e) {
       appLog.add('agent chat $tab: missing turns not read (${e.runtimeType})');
-    } finally {
-      _filling.remove(hole);
+      return false;
     }
   }
 

@@ -71,10 +71,7 @@ const _fieldsAllowed = {
 
 /// Still to do: a debt, not a permission. This list may only get shorter:
 /// lower or drop a number when its field moves to a component.
-const _fieldsToDo = {
-  'lib/src/ui/file_search_page.dart': 1,
-  'lib/src/ui/git_diff_page.dart': 1,
-};
+const _fieldsToDo = <String, int>{};
 
 /// Files built from the shared components alone (#1343): no box, ink, text
 /// style or hand-made rule of their own, and no size, padding or radius
