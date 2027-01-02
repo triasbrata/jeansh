@@ -147,6 +147,8 @@ func run(args []string) int {
 		return cmdMCPDB(rest)
 	case "mcp-history":
 		return cmdMCPHistory(rest)
+	case "mcp-bus":
+		return cmdMCPBus(rest)
 	case "jobs":
 		return cmdJobs(rest)
 	case "_sh":
@@ -189,6 +191,7 @@ func usage() int {
   bridge [--sock PATH] (pipe stdin/stdout to the local daemon Unix socket)
   daemon [install|uninstall|status|restart|stop] [--sock PATH] (run or manage the persistent host daemon)
   mcp-history --ws W --tab T
+  mcp-bus --ws W --tab T [--token TOK] [--bus-sock PATH]
   hook presend | listagents | session-start (Claude Code hooks) | install | uninstall | status [--file F]
   login (claude auth login on this host, its words on stdout, what is typed on stdin)`)
 	return 2
