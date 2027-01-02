@@ -558,13 +558,13 @@ void main() {
     expect(rangeText(), startsWith('1–25'));
     final prev = find.byKey(const ValueKey('mongo-prev'));
     final next = find.byKey(const ValueKey('mongo-next'));
-    expect(tester.widget<TuiButton>(prev).onPressed, isNull);
+    expect(tester.widget<TuiIconButton>(prev).onPressed, isNull);
     await tester.tap(next);
     await dbUntil(tester, () => rangeText().startsWith('26–50'), 'page 2');
     await tester.tap(next);
     await dbUntil(tester, () => rangeText().startsWith('51–60'), 'page 3');
-    expect(tester.widget<TuiButton>(next).onPressed, isNull);
-    expect(tester.widget<TuiButton>(prev).onPressed, isNotNull);
+    expect(tester.widget<TuiIconButton>(next).onPressed, isNull);
+    expect(tester.widget<TuiIconButton>(prev).onPressed, isNotNull);
   });
 
   dbTest('Mongo: a filter that is not JSON says where and sends nothing; a '

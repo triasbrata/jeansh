@@ -62,102 +62,101 @@ class _MongoDocCardState extends State<MongoDocCard> {
       DocState.deleted => p.red,
       DocState.added => p.green,
     };
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        border: Border.all(
-          color: border,
-          width: widget.state == DocState.plain ? 1 : 1.5,
-        ),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: TuiBlock(
         color: deleted ? p.red.withValues(alpha: 0.06) : null,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (widget.state != DocState.plain)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Text(
-                switch (widget.state) {
-                  DocState.edited => 'EDITED · not saved',
-                  DocState.deleted => 'FLAGGED FOR DELETION · not saved',
-                  DocState.added => 'NEW · not saved',
-                  DocState.plain => '',
-                },
-                style: TextStyle(
-                  color: border,
-                  fontSize: 11,
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: 0.4,
+        edge: widget.state == DocState.plain ? null : border,
+        padding: const EdgeInsets.all(10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (widget.state != DocState.plain)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text(
+                  switch (widget.state) {
+                    DocState.edited => 'EDITED · not saved',
+                    DocState.deleted => 'FLAGGED FOR DELETION · not saved',
+                    DocState.added => 'NEW · not saved',
+                    DocState.plain => '',
+                  },
+                  style: TextStyle(
+                    color: border,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 0.4,
+                  ),
                 ),
               ),
+            for (final e in widget.doc.entries) _line(e, mono, p, deleted),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                TuiButton(
+                  label: 'Copy JSON',
+                  logName: 'Mongo copy document',
+                  variant: TuiButtonVariant.secondary,
+                  onPressed: () {
+                    Clipboard.setData(
+                      ClipboardData(text: mongoJsonText(widget.doc)),
+                    );
+                    showToast(context, 'Copied');
+                  },
+                ),
+                if (widget.state == DocState.plain && !widget.readOnly) ...[
+                  TuiButton(
+                    label: 'Edit',
+                    logName: 'Mongo edit document',
+                    variant: TuiButtonVariant.secondary,
+                    onPressed: widget.onEdit,
+                  ),
+                  TuiButton(
+                    label: 'Clone',
+                    logName: 'Mongo clone document',
+                    variant: TuiButtonVariant.secondary,
+                    onPressed: widget.onClone,
+                  ),
+                  TuiButton(
+                    label: 'Delete',
+                    logName: 'Mongo delete document',
+                    variant: TuiButtonVariant.secondary,
+                    onPressed: widget.onDelete,
+                  ),
+                ],
+                if (widget.state == DocState.edited) ...[
+                  TuiButton(
+                    label: 'Edit',
+                    variant: TuiButtonVariant.secondary,
+                    onPressed: widget.onEdit,
+                  ),
+                  TuiButton(
+                    label: 'Undo',
+                    variant: TuiButtonVariant.secondary,
+                    onPressed: widget.onUndo,
+                  ),
+                ],
+                if (widget.state == DocState.deleted ||
+                    widget.state == DocState.added)
+                  TuiButton(
+                    label: widget.state == DocState.added
+                        ? 'Remove'
+                        : 'Keep it',
+                    variant: TuiButtonVariant.secondary,
+                    onPressed: widget.onUndo,
+                  ),
+                if (widget.state == DocState.plain && widget.readOnly)
+                  TuiButton(
+                    label: 'Clone',
+                    variant: TuiButtonVariant.secondary,
+                    onPressed: null,
+                  ),
+              ],
             ),
-          for (final e in widget.doc.entries) _line(e, mono, p, deleted),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
-            children: [
-              TuiButton(
-                label: 'Copy JSON',
-                logName: 'Mongo copy document',
-                variant: TuiButtonVariant.secondary,
-                onPressed: () {
-                  Clipboard.setData(
-                    ClipboardData(text: mongoJsonText(widget.doc)),
-                  );
-                  showToast(context, 'Copied');
-                },
-              ),
-              if (widget.state == DocState.plain && !widget.readOnly) ...[
-                TuiButton(
-                  label: 'Edit',
-                  logName: 'Mongo edit document',
-                  variant: TuiButtonVariant.secondary,
-                  onPressed: widget.onEdit,
-                ),
-                TuiButton(
-                  label: 'Clone',
-                  logName: 'Mongo clone document',
-                  variant: TuiButtonVariant.secondary,
-                  onPressed: widget.onClone,
-                ),
-                TuiButton(
-                  label: 'Delete',
-                  logName: 'Mongo delete document',
-                  variant: TuiButtonVariant.secondary,
-                  onPressed: widget.onDelete,
-                ),
-              ],
-              if (widget.state == DocState.edited) ...[
-                TuiButton(
-                  label: 'Edit',
-                  variant: TuiButtonVariant.secondary,
-                  onPressed: widget.onEdit,
-                ),
-                TuiButton(
-                  label: 'Undo',
-                  variant: TuiButtonVariant.secondary,
-                  onPressed: widget.onUndo,
-                ),
-              ],
-              if (widget.state == DocState.deleted ||
-                  widget.state == DocState.added)
-                TuiButton(
-                  label: widget.state == DocState.added ? 'Remove' : 'Keep it',
-                  variant: TuiButtonVariant.secondary,
-                  onPressed: widget.onUndo,
-                ),
-              if (widget.state == DocState.plain && widget.readOnly)
-                TuiButton(
-                  label: 'Clone',
-                  variant: TuiButtonVariant.secondary,
-                  onPressed: null,
-                ),
-            ],
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
