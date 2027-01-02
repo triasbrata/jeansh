@@ -182,17 +182,10 @@ func TestImportListAndAdoptClosedWhenClaudeAgentsFails(t *testing.T) {
 	os.MkdirAll(logs, 0o700)
 	os.WriteFile(filepath.Join(logs, spoke+".jsonl"), []byte("{}\n"), 0o600)
 
-	// Wrapper claude: fail `agents`, delegate everything else to fakeDir/claude.
-	binDir := t.TempDir()
-	wrapper := filepath.Join(binDir, "claude")
-	script := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = \"agents\" ]; then\n  echo \"boom\" >&2\n  exit 1\nfi\nexec %q \"$@\"\n", filepath.Join(fakeDir, "claude"))
-	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+	// Remove the agents file so `claude agents` fails while the fake claude
+	// binary still handles everything else (cross-platform, including Windows).
+	if err := os.Remove(r.agentsFile()); err != nil {
 		t.Fatal(err)
-	}
-	for i, kv := range r.env {
-		if strings.HasPrefix(kv, "PATH=") {
-			r.env[i] = "PATH=" + binDir + ":" + strings.TrimPrefix(kv, "PATH=")
-		}
 	}
 
 	// With no closed conversations, `import list` still fails.

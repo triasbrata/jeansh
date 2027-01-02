@@ -3248,9 +3248,31 @@ void main() {
     ) async {
       final rig = await shop(tester);
       final gate = rig.box.listGate = Completer<void>();
+      addTearDown(() {
+        rig.box.listGate = null;
+        if (!gate.isCompleted) gate.complete();
+      });
       shownToasts.clear();
       await _x(tester, 'idle');
-      await _x(tester, 'idle');
+      expect(_under('idle', 'Closing…'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(HomeMode),
+          matching: find.byTooltip('Close idle'),
+        ),
+        findsNothing,
+      );
+      final home = tester.widget<HomeMode>(find.byType(HomeMode));
+      final idle = home.store.workspace!.allTabs.firstWhere(
+        (tab) => tab.name == 'idle',
+      );
+      expect(
+        await home.store.closeAgent(
+          tester.element(find.byType(HomeMode)),
+          idle,
+        ),
+        isFalse,
+      );
       rig.box.listGate = null;
       gate.complete();
       await _settle(tester);
