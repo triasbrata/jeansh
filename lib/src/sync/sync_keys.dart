@@ -69,6 +69,7 @@ const Map<String, SyncKind?> syncKeys = {
   'sshbox.secrets.*': null,
   'sshbox.notify.*': null,
   'sshbox.applock.*': null,
+  'sshbox.tickets.*': null,
 
   // Trust: what this Mac was told to allow.
   'sshbox.knownhosts.*': null,

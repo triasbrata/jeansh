@@ -95,4 +95,10 @@ void main() {
     expect(syncKeyListed('sshbox.password.42'), isTrue);
     expect(syncKeys['sshbox.password.*'], isNull);
   });
+
+  test('a sign-in to a tracker is never synced', () {
+    expect(syncKeyListed('sshbox.tickets.github'), isTrue);
+    expect(syncKeys.containsKey('sshbox.tickets.*'), isTrue);
+    expect(syncKeys['sshbox.tickets.*'], isNull);
+  });
 }
