@@ -196,6 +196,9 @@ func (d *Daemon) PutWorkspaces(ctx context.Context, req *agentpb.WorkspacesPaylo
 			if err := noteClosed(old, item.doc); err != nil {
 				fmt.Fprintln(os.Stderr, "jeansh-agent daemon: PutWorkspaces closed.json:", err)
 			}
+			if len(gone) > 0 {
+				pruneHistoryIndexesNow()
+			}
 		}
 		saved = append(saved, &agentpb.WorkspaceDocument{
 			Id:          item.id,

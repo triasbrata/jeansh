@@ -289,6 +289,7 @@ func syncIndex() error {
 			}
 		}
 	}
+	pruneHistoryIndexes(tabs, allRead)
 	// Before the reading, which can take minutes, and after it: a transcript
 	// that was cut or rewritten is dropped there.
 	if err := purge(db); err != nil {

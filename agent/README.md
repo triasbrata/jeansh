@@ -171,7 +171,9 @@ included, takes 6 to 8% of that data's size (15% of data that is mostly talk) an
 ## History index
 
 `history` reads a session's transcript a page at a time through an index in
-`~/.local/state/jeansh/index/<session>.idx` (0600, on this host only): for
+`~/.local/state/jeansh/index/<session>.idx` (0600, on this host only;
+"Remove from server" deletes it, and orphaned entries are pruned when a
+conversation is gone): for
 each `user` and `assistant` message (no sidechain or meta line) its place and
 length in the transcript, role, time and uuid, after a header naming the file
 it was made of, how much of it is covered, a hash of the last 4 KiB covered

@@ -667,3 +667,114 @@ func TestStopWhileADeviceWaitsForTheIndex(t *testing.T) {
 		t.Fatalf("no tail: %v", first.Ev)
 	}
 }
+
+func TestPruneOrphanHistoryIndexes(t *testing.T) {
+	r := newRig(t)
+	const sKeep = "11111111-1111-4111-8111-111111111111"
+	const sGone = "22222222-2222-4222-8222-222222222222"
+	const sShared = "33333333-3333-4333-8333-333333333333"
+
+	r.writeTranscript(sKeep, talk(0, 4))
+	r.writeTranscript(sGone, talk(0, 4))
+	r.writeTranscript(sShared, talk(0, 4))
+
+	// Put w1 with sKeep + sGone + sShared, and w2 also referencing sShared.
+	wsJSON := func(id string, tabs ...struct{ id, sess string }) string {
+		var ts []string
+		for _, tb := range tabs {
+			ts = append(ts, fmt.Sprintf(`{"id":%q,"name":%q,"session":%q}`, tb.id, tb.id, tb.sess))
+		}
+		return fmt.Sprintf(`{"v":2,"id":%q,"name":%q,"projects":[{"id":"p1","path":%q,"name":"p","tabs":[%s]}]}`,
+			id, id, "/some/project", strings.Join(ts, ","))
+	}
+	if out, code := r.run([]byte(wsJSON("w1",
+		struct{ id, sess string }{"t1", sKeep},
+		struct{ id, sess string }{"t2", sGone},
+		struct{ id, sess string }{"t3", sShared},
+	)), "ws", "put", "w1"); code != 0 {
+		t.Fatalf("ws put w1: %d %s", code, out)
+	}
+	if out, code := r.run([]byte(wsJSON("w2",
+		struct{ id, sess string }{"t3", sShared},
+	)), "ws", "put", "w2"); code != 0 {
+		t.Fatalf("ws put w2: %d %s", code, out)
+	}
+
+	// Build history indexes for all three sessions.
+	r.history("open", "--session", sKeep)
+	r.history("open", "--session", sGone)
+	r.history("open", "--session", sShared)
+
+	idxDir := filepath.Join(filepath.Dir(r.agentsRoot()), "index")
+	for _, s := range []string{sKeep, sGone, sShared} {
+		if _, err := os.Stat(filepath.Join(idxDir, s+".idx")); err != nil {
+			t.Fatalf("expected index for %s: %v", s, err)
+		}
+	}
+
+	// Place a foreign file and a symlink in indexDir: both must be left alone.
+	foreign := filepath.Join(idxDir, "foreign.txt")
+	if err := os.WriteFile(foreign, []byte("keep me"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	victim := filepath.Join(t.TempDir(), "victim.txt")
+	if err := os.WriteFile(victim, []byte("do not touch"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(idxDir, "44444444-4444-4444-8444-444444444444.idx")
+	linkCreated := os.Symlink(victim, link) == nil
+
+	// Remove t2 (sGone) and t3 (sShared) from w1 via ws put:
+	// sGone has no remaining workspace -> its .idx and .lock are pruned.
+	// sShared is still in w2 -> its .idx stays.
+	if out, code := r.run([]byte(wsJSON("w1",
+		struct{ id, sess string }{"t1", sKeep},
+	)), "ws", "put", "w1"); code != 0 {
+		t.Fatalf("ws put w1 remove tabs: %d %s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(idxDir, sGone+".idx")); !os.IsNotExist(err) {
+		t.Errorf("sGone.idx should be pruned after tab removal, got err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(idxDir, sGone+".lock")); !os.IsNotExist(err) {
+		t.Errorf("sGone.lock should be pruned after tab removal, got err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(idxDir, sKeep+".idx")); err != nil {
+		t.Errorf("sKeep.idx should remain: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(idxDir, sShared+".idx")); err != nil {
+		t.Errorf("sShared.idx should remain (still in w2): %v", err)
+	}
+
+	// Delete w2 -> sShared is now orphaned and pruned.
+	if out, code := r.run(nil, "ws", "delete", "w2"); code != 0 {
+		t.Fatalf("ws delete w2: %d %s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(idxDir, sShared+".idx")); !os.IsNotExist(err) {
+		t.Errorf("sShared.idx should be pruned after w2 delete, got err=%v", err)
+	}
+
+	// Also verify _index cleans up an orphan index whose transcript is gone.
+	const sOrphan = "55555555-5555-4555-8555-555555555555"
+	if err := os.WriteFile(filepath.Join(idxDir, sOrphan+".idx"), []byte("stale"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, code := r.run(nil, "_index"); code != 0 {
+		t.Fatalf("_index: %d %s", code, out)
+	}
+	if _, err := os.Stat(filepath.Join(idxDir, sOrphan+".idx")); !os.IsNotExist(err) {
+		t.Errorf("sOrphan.idx should be pruned by _index, got err=%v", err)
+	}
+
+	// Foreign file and symlink target must be completely untouched.
+	if got, err := os.ReadFile(foreign); err != nil || string(got) != "keep me" {
+		t.Errorf("foreign file changed: %q %v", got, err)
+	}
+	if linkCreated {
+		if got, err := os.ReadFile(victim); err != nil || string(got) != "do not touch" {
+			t.Errorf("symlink target changed: %q %v", got, err)
+		}
+		if _, err := os.Lstat(link); err != nil {
+			t.Errorf("symlink itself should not have been removed: %v", err)
+		}
+	}
+}

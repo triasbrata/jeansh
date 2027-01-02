@@ -382,6 +382,9 @@ func wsPut(id, ifUpdated string, ifSet bool) int {
 		if err := noteClosed(old, d); err != nil {
 			fmt.Fprintln(os.Stderr, "jeansh-agent: ws put: closed.json:", err)
 		}
+		if len(gone) > 0 {
+			pruneHistoryIndexesNow()
+		}
 	}
 	os.Stdout.Write(b)
 	fmt.Println()
@@ -481,6 +484,9 @@ func wsDelete(id string) int {
 	}
 	if err := forgetDB(id); err != nil {
 		return fail(1, "ws delete: %v", err)
+	}
+	if removed == nil {
+		pruneHistoryIndexesNow()
 	}
 	return printJSON(map[string]any{"deleted": removed == nil})
 }
