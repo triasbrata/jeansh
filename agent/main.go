@@ -190,7 +190,7 @@ func usage() int {
   daemon [install|uninstall|status|restart|stop] [--sock PATH] (run or manage the persistent host daemon)
   mcp-history --ws W --tab T
   hook presend | listagents | session-start (Claude Code hooks) | install | uninstall | status [--file F]
-  login (claude auth login on this host, its words on stdout, what is typed on stdin)`)
+  login [--backend claude|agy] (claude auth login or agy login --no-browser on this host, its words on stdout, what is typed on stdin)`)
 	return 2
 }
 

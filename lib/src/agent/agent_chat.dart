@@ -2900,6 +2900,19 @@ class AgentChat extends ChangeNotifier {
             backend: _backendInfo.backend,
           );
         }
+        if (_slashCommands != null && _backendInfo.backend != prev) {
+          _slashCommands = [
+            for (final c in _slashCommands!)
+              SlashCommand(
+                name: c.name,
+                description: c.description,
+                argumentHint: c.argumentHint,
+                aliases: c.aliases,
+                group: c.group,
+                backend: _backendInfo.backend,
+              ),
+          ];
+        }
       case 'backend_switched':
         final prevBackend = _backendInfo.backend;
         final fromId = ev['from'] is String && (ev['from'] as String).isNotEmpty
@@ -4004,7 +4017,10 @@ class AgentChat extends ChangeNotifier {
   }
 
   void _applyAvailableCommands(Object? raw) {
-    final parsed = SlashCommand.fromAvailableCommands(raw);
+    final parsed = SlashCommand.fromAvailableCommands(
+      raw,
+      backend: _backendInfo.backend,
+    );
     if (parsed == null) return;
     _slashCommands = parsed;
     _wakeAsk = null;

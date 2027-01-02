@@ -229,3 +229,135 @@ func TestMessageAfterSignInReachesTheNewClaude(t *testing.T) {
 	a.user("NOLOGIN")
 	a.mustWait("signed in", resultText("signed in"))
 }
+
+func (r *rig) signInBackend(backend string) (in io.WriteCloser, wait func() (string, int)) {
+	r.t.Helper()
+	c := r.cmd("login", "--backend", backend)
+	in, err := c.StdinPipe()
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	stdout, err := c.StdoutPipe()
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if err := c.Start(); err != nil {
+		r.t.Fatal(err)
+	}
+	r.t.Cleanup(func() { c.Process.Kill() })
+	out := bufio.NewReader(stdout)
+	var head strings.Builder
+	for !strings.Contains(head.String(), "https://") {
+		line, err := out.ReadString('\n')
+		head.WriteString(line)
+		if err != nil {
+			r.t.Fatalf("no address: %q %v", head.String(), err)
+		}
+	}
+	return in, func() (string, int) {
+		rest, _ := io.ReadAll(out)
+		c.Wait()
+		return head.String() + string(rest), c.ProcessState.ExitCode()
+	}
+}
+
+func (r *rig) agyStampPath() string {
+	return filepath.Join(filepath.Dir(r.agentsRoot()), "signin-agy")
+}
+
+func (r *rig) agySignInStampFile() string {
+	b, _ := os.ReadFile(r.agyStampPath())
+	return string(b)
+}
+
+func TestLoginAgyPassesTheCode(t *testing.T) {
+	r, _ := newAgyRig(t)
+	r.keepToken()
+	in, wait := r.signInBackend("agy")
+	if _, err := io.WriteString(in, "good-code\n"); err != nil {
+		t.Fatal(err)
+	}
+	out, code := wait()
+	if code != 0 || !strings.Contains(out, `{"jeansh_login":{"backend":"agy","ok":true}}`) {
+		t.Fatalf("%d %q", code, out)
+	}
+	if !strings.Contains(out, "https://agy.example/oauth/login") || !strings.Contains(out, "Paste authorization code") {
+		t.Errorf("what agy asked is not passed on: %q", out)
+	}
+	if strings.Contains(out, "good-code") {
+		t.Errorf("the code came back out: %q", out)
+	}
+	if r.agySignInStampFile() == "" {
+		t.Error("agy sign-in stamp was not written")
+	}
+	if r.signInStampFile() != "" {
+		t.Error("claude sign-in stamp should not be written for agy login")
+	}
+	if !r.tokenKept() {
+		t.Error("claude.env should not be removed by agy login")
+	}
+}
+
+func TestLoginAgyFailsChangesNothing(t *testing.T) {
+	for _, c := range []struct{ typed, want string }{
+		{"wrong", "agy login --no-browser failed"},
+		{"no-status", `"still_signed_out":true`},
+	} {
+		t.Run(c.typed, func(t *testing.T) {
+			r, _ := newAgyRig(t)
+			r.keepToken()
+			in, wait := r.signInBackend("agy")
+			io.WriteString(in, c.typed+"\n")
+			out, code := wait()
+			if code == 0 || !strings.Contains(out, c.want) || !strings.Contains(out, `"ok":false`) {
+				t.Errorf("%d %q", code, out)
+			}
+			if r.agySignInStampFile() != "" || r.signInStampFile() != "" || !r.tokenKept() {
+				t.Error("something changed")
+			}
+		})
+	}
+}
+
+func TestLoginAgyCancelStopsAgy(t *testing.T) {
+	r, acpState := newAgyRig(t)
+	in, wait := r.signInBackend("agy")
+	b, err := os.ReadFile(filepath.Join(acpState, "login.pid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	if !pidAlive(pid) {
+		t.Fatal("no agy waiting")
+	}
+	in.Close()
+	done := make(chan string, 1)
+	go func() { out, _ := wait(); done <- out }()
+	select {
+	case out := <-done:
+		if strings.Contains(out, "jeansh_login") {
+			t.Errorf("a cancelled sign-in has nothing to say: %q", out)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("login went on")
+	}
+	waitFor(t, "agy to end", 10*time.Second, func() bool { return !pidAlive(pid) })
+}
+
+func TestLoginRejectsInvalidBackendAndArgs(t *testing.T) {
+	r := newRig(t)
+	if _, code := r.run(nil, "login", "--backend", "bogus"); code != 2 {
+		t.Errorf("invalid backend exit code = %d; want 2", code)
+	}
+	if _, code := r.run(nil, "login", "extra"); code != 2 {
+		t.Errorf("extra arg exit code = %d; want 2", code)
+	}
+}
+
+func TestLoginAgyMissingBinary(t *testing.T) {
+	r := newRig(t, "JEANSH_AGY_BIN="+filepath.Join(t.TempDir(), "missing-agy"))
+	out, code := r.run(nil, "login", "--backend", "agy")
+	if code != 1 || !strings.Contains(out, `"ok":false`) || !strings.Contains(out, "not an executable") {
+		t.Errorf("missing agy login = (%d, %q)", code, out)
+	}
+}

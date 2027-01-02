@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sshbox/src/agent/agent_chat.dart';
+import 'package:sshbox/src/agent/agent_cli.dart';
 import 'package:sshbox/src/agent/agent_login.dart';
 import 'package:sshbox/src/agent/workspace.dart';
 import 'package:sshbox/src/models/host_profile.dart';
@@ -140,6 +141,48 @@ void main() {
         'curl -fsSL https://claude.ai/install.sh | bash',
       );
       expect(claudeInstallFor(windows: true).command, contains('install.ps1'));
+      expect(
+        startErrorIsAgyMissing(
+          'Antigravity (agy) is not installed on this host (not found in login shell PATH, PATH, or ~/.local/bin/agy)',
+        ),
+        isTrue,
+      );
+      expect(
+        startErrorIsAgyMissing('agy is not installed on this host'),
+        isTrue,
+      );
+      expect(
+        startErrorIsAgyMissing('Claude Code is not installed on this host'),
+        isFalse,
+      );
+      expect(
+        startErrorIsBackendMissing(
+          'Antigravity (agy) is not installed on this host',
+          backend: AgentBackend.agy,
+        ),
+        isTrue,
+      );
+      expect(
+        missingBackendFromError(
+          'Antigravity (agy) is not installed on this host',
+        ),
+        AgentBackend.agy,
+      );
+      expect(
+        missingBackendFromError('Claude Code is not installed on this host'),
+        AgentBackend.claude,
+      );
+      expect(missingBackendFromError('X is not a folder'), isNull);
+      expect(agyLoginCommand, 'agy login');
+      expect(
+        AgentCommands.login(),
+        r'"$HOME/.local/share/jeansh/jeansh-agent" login',
+      );
+      expect(
+        AgentCommands.login(backend: AgentBackend.agy),
+        r'"$HOME/.local/share/jeansh/jeansh-agent" login --backend '
+        "'agy'",
+      );
     });
   });
 
@@ -163,6 +206,18 @@ void main() {
       );
       expect(describeClaude('/x/claude', null), '/x/claude');
       expect(describeClaude(null, null), '');
+      expect(
+        describeBackendCli(null, 'agy 1.6.7', backend: AgentBackend.agy),
+        'Antigravity 1.6.7',
+      );
+      expect(
+        describeBackendCli(
+          '/Users/me/.local/bin/agy',
+          'agy 1.6.7',
+          backend: AgentBackend.agy,
+        ),
+        '/Users/me/.local/bin/agy · 1.6.7',
+      );
     });
   });
 
@@ -676,6 +731,184 @@ void main() {
       await tester.pump();
       expect(find.byKey(const ValueKey('login-card')), findsOneWidget);
       expect(written, isEmpty);
+    });
+
+    testWidgets('agy 401 sign-in card on Mac hides claude setup-token, passes '
+        '--backend agy, and offers agy login terminal fallback', (
+      tester,
+    ) async {
+      tester.view
+        ..physicalSize = const Size(1200, 900)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final out = StreamController<Uint8List>();
+      final written = <Map>[];
+      final typed = <String>[];
+      final login = _Login();
+      addTearDown(login.out.close);
+      final chat = AgentChat(
+        open: (_) async => (
+          output: out.stream,
+          write: (Uint8List d) {
+            for (final l in utf8.decode(d).split('\n')) {
+              if (l.trim().isNotEmpty) written.add(jsonDecode(l) as Map);
+            }
+          },
+          close: () {},
+        ),
+        ws: 'w',
+        tab: 'p-agy',
+        device: 'mac',
+        backend: AgentBackend.agy,
+        reconnectDelay: const Duration(days: 1),
+      );
+      await chat.connect();
+      out.add(utf8.encode('{"seq":0,"ev":{"relay":"live"}}\n'));
+      out.add(
+        utf8.encode(
+          '${jsonEncode({
+            'seq': 1,
+            'ev': {
+              'relay': 'backend_info',
+              'backend': 'agy',
+              'modes': ['default', 'plan'],
+            },
+          })}\n',
+        ),
+      );
+      addTearDown(() {
+        chat.dispose();
+        out.close();
+      });
+      final session = SessionManager().create(
+        const HostProfile(
+          id: 'box-agy',
+          label: 'mbpm1',
+          host: 'box.example',
+          username: 'me',
+          os: OsInfo(id: 'macos'),
+        ),
+      );
+      const tab = AgentTab(id: 'p-agy', name: 'agy', backend: AgentBackend.agy);
+      const project = AgentProject(id: 'p', name: 'svc', path: '/srv/svc');
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: jeanshTheme(TermulPalette.paper),
+          home: Scaffold(
+            body: AgentTabView(
+              tabContext: AgentTabContext(
+                session: session,
+                workspace: const Workspace(
+                  id: 'w',
+                  name: 'w',
+                  projects: [project],
+                ),
+                project: project,
+                tab: tab,
+                chat: chat,
+                onTypeInTerminal: typed.add,
+                openChannel: (command) async => login.open(command),
+              ),
+            ),
+          ),
+        ),
+      );
+      out.add(
+        utf8.encode(
+          '${jsonEncode({
+            'seq': 2,
+            'ev': {'type': 'result', 'subtype': 'error', 'is_error': true, 'api_error_status': 401, 'result': "Not logged in to Antigravity: run 'agy login' on this host"},
+          })}\n',
+        ),
+      );
+      await _turns(tester);
+      expect(find.byKey(const ValueKey('login-card')), findsOneWidget);
+      expect(find.text("Antigravity isn't signed in on mbpm1"), findsOneWidget);
+      expect(find.text("Claude isn't signed in on mbpm1"), findsNothing);
+      expect(find.text('Set up a token'), findsNothing);
+      expect(find.text('Save token'), findsNothing);
+      expect(find.text('Unlock keychain'), findsNothing);
+      expect(find.text('Run agy login in terminal'), findsOneWidget);
+
+      await tester.tap(find.text('Run agy login in terminal'));
+      expect(typed, ['agy login']);
+
+      await tester.tap(find.text('Sign in'));
+      await tester.pump();
+      expect(login.command, AgentCommands.login(backend: AgentBackend.agy));
+      expect(find.text('Starting agy login…'), findsOneWidget);
+      login.say(
+        'Open this URL:\nhttps://agy.example/oauth/login?mode=no-browser\n'
+        'Paste authorization code here:\n',
+      );
+      await _turns(tester);
+      expect(
+        find.text('https://agy.example/oauth/login?mode=no-browser'),
+        findsOneWidget,
+      );
+      expect(find.text('Paste it here; it goes to agy only'), findsOneWidget);
+      login.say('{"jeansh_login":{"backend":"agy","ok":true}}\n');
+      await _turns(tester);
+      expect(login.closed, isTrue);
+      expect(find.text('Signed in to Antigravity on mbpm1.'), findsOneWidget);
+      expect(written, isEmpty);
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('agy missing-binary card shows Antigravity message and hides '
+        'Claude installer', (tester) async {
+      tester.view
+        ..physicalSize = const Size(1200, 900)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final session = SessionManager().create(
+        const HostProfile(
+          id: 'box-agy-missing',
+          label: 'devbox',
+          host: 'dev.example',
+          username: 'me',
+          os: OsInfo(id: 'ubuntu'),
+        ),
+      );
+      const tab = AgentTab(id: 'p-agy', name: 'agy', backend: AgentBackend.agy);
+      const project = AgentProject(id: 'p', name: 'svc', path: '/srv/svc');
+      var retried = 0;
+      var terminals = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: jeanshTheme(TermulPalette.paper),
+          home: Scaffold(
+            body: AgentTabView(
+              tabContext: AgentTabContext(
+                session: session,
+                workspace: const Workspace(
+                  id: 'w',
+                  name: 'w',
+                  projects: [project],
+                ),
+                project: project,
+                tab: tab,
+                chat: null,
+                startError:
+                    'Antigravity (agy) is not installed on this host (not found '
+                    'in login shell PATH, PATH, or ~/.local/bin/agy)',
+                onRetry: () => retried++,
+                onTypeInTerminal: (_) {},
+                onOpenTerminal: () => terminals++,
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.byKey(const ValueKey('install-card')), findsOneWidget);
+      expect(
+        find.text("Antigravity (agy) wasn't found on devbox"),
+        findsOneWidget,
+      );
+      expect(find.text('Install Claude Code'), findsNothing);
+      await tester.tap(find.text('Retry'));
+      await tester.tap(find.text('Open terminal'));
+      expect((retried, terminals), (1, 1));
     });
   });
 }
