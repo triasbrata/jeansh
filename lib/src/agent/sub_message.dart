@@ -49,11 +49,8 @@ String subMessageText(String taskId, String name, String words) {
   return m == null ? null : (taskId: m[1]!, name: m[2]!, words: m[4]!);
 }
 
-/// What the user is writing to each sub-agent, kept while the app runs.
-final subDrafts = <String, String>{};
-
-/// Where each sub-agent's conversation was read to, under the same keys as
-/// [subDrafts]; infinity for its end, which is then followed.
+/// Where each sub-agent's conversation was read to, keyed by workspace, tab
+/// and sub-agent id; infinity for its end, which is then followed.
 final subPlaces = <String, double>{};
 
 /// The lost messages Try again was tapped on, so none is sent twice by a view

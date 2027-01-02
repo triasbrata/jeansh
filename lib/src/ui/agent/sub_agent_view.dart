@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../agent/agent_background.dart';
 import '../../agent/agent_chat.dart';
+import '../../agent/agent_draft_store.dart';
 import '../../agent/agent_working.dart';
 import '../../agent/sub_message.dart';
 import '../../chat/claude_chat.dart';
@@ -82,8 +83,10 @@ class SubAgentView extends StatefulWidget {
     required this.onTapLink,
     required this.onOpenSub,
     this.footer = false,
+    this.hostId = '',
   });
 
+  final String hostId;
   final AgentChat chat;
   final String id;
   final void Function(String text, String? href, String title) onTapLink;
@@ -104,6 +107,11 @@ class _SubAgentViewState extends State<SubAgentView> {
   int _drawn = 0;
   final _text = TextEditingController();
   final _focus = FocusNode();
+  AgentDraftStore? _ownDrafts;
+  AgentDraftStore? _boundDrafts;
+  AgentDraftStore get _drafts => _boundDrafts ??=
+      AgentDraftScope.maybeOf(context) ?? (_ownDrafts ??= AgentDraftStore());
+  bool _restoringDraft = false;
 
   /// Looks for a message passed on in the sub-agent's transcript, once its
   /// events said more since the last look: Claude Code does not say when it
@@ -115,21 +123,32 @@ class _SubAgentViewState extends State<SubAgentView> {
   @override
   void initState() {
     super.initState();
-    final place = subPlaces[_draftKey];
+    final place = subPlaces[_placeKey];
     _scroll = ScrollController(
       initialScrollOffset: place != null && place.isFinite ? place : 0,
     );
     if (place == double.infinity) _toEnd();
     widget.chat.addListener(_changed);
     _text.addListener(_keepDraft);
+    _boundDrafts =
+        AgentDraftScope.maybeOf(context) ?? (_ownDrafts ??= AgentDraftStore());
     _load();
     _keepTime();
   }
 
-  String get _draftKey => _keyOf(widget);
+  String get _placeKey => _placeKeyOf(widget);
 
-  static String _keyOf(SubAgentView view) =>
+  static String _placeKeyOf(SubAgentView view) =>
       '${view.chat.ws}/${view.chat.tab}/${view.id}';
+
+  SubAgentDraftKey get _draftKey => _draftKeyOf(widget);
+
+  static SubAgentDraftKey _draftKeyOf(SubAgentView view) => (
+    hostId: view.hostId,
+    workspaceId: view.chat.ws,
+    agentId: view.chat.tab,
+    subAgentId: view.id,
+  );
 
   /// Keeps where [view] was read to, for the next time it is opened. Nothing
   /// is kept of one that had nothing to read yet.
@@ -137,7 +156,7 @@ class _SubAgentViewState extends State<SubAgentView> {
     if (!_scroll.hasClients || !_scroll.position.hasContentDimensions) return;
     if (view.chat.subAgentRun(view.id)?.entries.isEmpty ?? true) return;
     final at = _scroll.position;
-    subPlaces[_keyOf(view)] = at.maxScrollExtent - at.pixels <= 2
+    subPlaces[_placeKeyOf(view)] = at.maxScrollExtent - at.pixels <= 2
         ? double.infinity
         : at.pixels;
   }
@@ -166,11 +185,11 @@ class _SubAgentViewState extends State<SubAgentView> {
   }
 
   void _keepDraft() {
-    if (_text.text.isEmpty) {
-      subDrafts.remove(_draftKey);
-    } else {
-      subDrafts[_draftKey] = _text.text;
-    }
+    if (_restoringDraft) return;
+    _drafts.setSubAgent(
+      _draftKey,
+      SavedSubAgentDraft(text: _text.text, selection: _text.selection),
+    );
   }
 
   @override
@@ -180,8 +199,8 @@ class _SubAgentViewState extends State<SubAgentView> {
       old.chat.removeListener(_changed);
       widget.chat.addListener(_changed);
     }
-    if (_keyOf(old) != _draftKey) _keepPlace(old);
-    if (old.chat != widget.chat || old.id != widget.id) {
+    if (_placeKeyOf(old) != _placeKey) _keepPlace(old);
+    if (_draftKeyOf(old) != _draftKey || old.chat != widget.chat) {
       _lookedAt = null;
       _look?.cancel();
       _look = null;
@@ -197,6 +216,7 @@ class _SubAgentViewState extends State<SubAgentView> {
     _scroll.dispose();
     _text.dispose();
     _focus.dispose();
+    _ownDrafts?.clear();
     super.dispose();
   }
 
@@ -205,10 +225,25 @@ class _SubAgentViewState extends State<SubAgentView> {
   void _load() {
     final chat = widget.chat;
     final id = widget.id;
-    // Not heard by the listener, which would take the draft back.
-    _text.removeListener(_keepDraft);
-    _text.text = subDrafts[_draftKey] ?? '';
-    _text.addListener(_keepDraft);
+    final saved = _drafts.getSubAgent(_draftKey);
+    // Not heard by the listener, which would overwrite the draft mid-restore.
+    _restoringDraft = true;
+    try {
+      if (saved == null) {
+        _text.value = TextEditingValue.empty;
+      } else {
+        final len = saved.text.length;
+        final sel = saved.selection.isValid
+            ? TextSelection(
+                baseOffset: saved.selection.baseOffset.clamp(0, len),
+                extentOffset: saved.selection.extentOffset.clamp(0, len),
+              )
+            : TextSelection.collapsed(offset: len);
+        _text.value = TextEditingValue(text: saved.text, selection: sel);
+      }
+    } finally {
+      _restoringDraft = false;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       unawaited(chat.loadSubAgentHistory(id));
@@ -291,7 +326,10 @@ class _SubAgentViewState extends State<SubAgentView> {
 
   void _send() {
     final words = _text.text.trim();
-    if (words.isNotEmpty && _pass(words)) _text.clear();
+    if (words.isNotEmpty && _pass(words)) {
+      _text.clear();
+      _drafts.removeSubAgent(_draftKey);
+    }
     _focus.requestFocus();
   }
 
@@ -632,8 +670,10 @@ class SubAgentTabView extends StatelessWidget {
     this.onStop,
     required this.onTapLink,
     required this.onOpenSub,
+    this.hostId = '',
   });
 
+  final String hostId;
   final AgentChat chat;
 
   /// The agent's name, the first crumb.
@@ -725,6 +765,7 @@ class SubAgentTabView extends StatelessWidget {
                 constraints: const BoxConstraints(maxWidth: agentColumnWidth),
                 child: SubAgentView(
                   key: ValueKey('sub-of-${chain.last}'),
+                  hostId: hostId,
                   chat: chat,
                   id: chain.last,
                   onTapLink: onTapLink,

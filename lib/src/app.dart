@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:xterm2/xterm.dart' show TerminalView;
 
 import 'chat/outbox.dart';
+import 'agent/agent_draft_store.dart';
 import 'agent/agent_focus.dart';
 import 'agent/agent_search.dart' show AgentRecent;
 import 'agent/workspace.dart' show AgentTab;
@@ -162,6 +163,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
   SessionManager get _sessions => _window.sessions;
 
   final SecretStore _secrets = KeystoreSecretStore();
+  final AgentDraftStore _agentDrafts = AgentDraftStore();
   late final NotifyKeys _notifyKeys = NotifyKeys(_secrets);
   late final _resume = ResumeObserver(() {
     // The window has the focus again: read what other devices wrote.
@@ -2379,6 +2381,7 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _agentDrafts.clear();
     _updateTimer?.cancel();
     agentNotices.gateway = null;
     lastFault.removeListener(_offerToReport);
@@ -2492,42 +2495,47 @@ class _SshboxAppState extends State<SshboxApp> with WidgetsBindingObserver {
           // Every text in the app at the UI size Settings picked, on top of
           // the system's own: a tab's content takes it back out, see
           // ContentText.
-          builder: (context, child) => WindowKey(
-            isKey: _windowSet.focused == window,
-            turns: _windowSet,
-            isKeyNow: () => _windowSet.focused == window,
-            child: UiZoomWheel(
-              onZoom: _zoom,
-              child: MediaQuery(
-                data: MediaQuery.of(context).copyWith(
-                  textScaler: UiTextScaler(
-                    MediaQuery.textScalerOf(context),
-                    uiTextSize.value,
+          builder: (context, child) => AgentDraftScope(
+            store: _agentDrafts,
+            child: WindowKey(
+              isKey: _windowSet.focused == window,
+              turns: _windowSet,
+              isKeyNow: () => _windowSet.focused == window,
+              child: UiZoomWheel(
+                onZoom: _zoom,
+                child: MediaQuery(
+                  data: MediaQuery.of(context).copyWith(
+                    textScaler: UiTextScaler(
+                      MediaQuery.textScalerOf(context),
+                      uiTextSize.value,
+                    ),
                   ),
-                ),
-                child: AnnotatedRegion<SystemUiOverlayStyle>(
-                  value: SystemUiOverlayStyle(
-                    statusBarIconBrightness:
-                        Theme.of(context).brightness == Brightness.dark
-                        ? Brightness.light
-                        : Brightness.dark,
-                  ),
-                  // On a desktop, every page and toast clear of the window's
-                  // buttons; the profile card, before the tabs, covers them
-                  // too.
-                  child: TitleBarSpace(
-                    navigator: window.navigator,
-                    covered: () =>
-                        _firstRun ||
-                        (window.navigator.currentState?.canPop() ?? false),
-                    // Toasts over every page, taking only the touches that land
-                    // on one.
-                    // Under the app lock: locked, nothing of the app, a toast
-                    // included, shows.
-                    child: AppLockGate(
-                      lock: appLock,
-                      child: _withPerf(
-                        ToastLayer(child: TerminalColoursScope(child: child!)),
+                  child: AnnotatedRegion<SystemUiOverlayStyle>(
+                    value: SystemUiOverlayStyle(
+                      statusBarIconBrightness:
+                          Theme.of(context).brightness == Brightness.dark
+                          ? Brightness.light
+                          : Brightness.dark,
+                    ),
+                    // On a desktop, every page and toast clear of the window's
+                    // buttons; the profile card, before the tabs, covers them
+                    // too.
+                    child: TitleBarSpace(
+                      navigator: window.navigator,
+                      covered: () =>
+                          _firstRun ||
+                          (window.navigator.currentState?.canPop() ?? false),
+                      // Toasts over every page, taking only the touches that land
+                      // on one.
+                      // Under the app lock: locked, nothing of the app, a toast
+                      // included, shows.
+                      child: AppLockGate(
+                        lock: appLock,
+                        child: _withPerf(
+                          ToastLayer(
+                            child: TerminalColoursScope(child: child!),
+                          ),
+                        ),
                       ),
                     ),
                   ),

@@ -13,6 +13,7 @@ import 'package:flutter/rendering.dart' show ScrollDirection, SelectedContent;
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 
+import '../agent/agent_draft_store.dart';
 import '../agent/sub_message.dart';
 import '../screen_poll.dart';
 import '../security/app_lock.dart';
@@ -105,6 +106,13 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
   /// The pictures the message being written carries: a card each above the
   /// box, and an `[Image #N]` each in its text.
   final _draft = PictureDraft();
+  AgentDraftStore? _ownDrafts;
+  AgentDraftStore? _boundDrafts;
+  AgentDraftStore get _drafts => _boundDrafts ??=
+      AgentDraftScope.maybeOf(context) ?? (_ownDrafts ??= AgentDraftStore());
+  bool _restoringDraft = false;
+  ChatDraftKey get _chatDraftKey =>
+      (hostId: widget.session.host.id, sessionId: '');
 
   /// The pastes and attachments a send waits for, and why those that failed
   /// under a waiting send did: a card each until removed.
@@ -416,6 +424,10 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     // What the outbox sends again by itself puts its pictures on the host
     // the way a message sent from the box does.
     _chat.defaultUpload = widget.session.canUploadFiles ? _upload : null;
+    _input.addListener(_saveChatDraft);
+    _boundDrafts =
+        AgentDraftScope.maybeOf(context) ?? (_ownDrafts ??= AgentDraftStore());
+    _restoreChatDraft();
     _onChanged();
     unawaited(_loadFolder());
     // A new chat shows what an earlier run left unsent for it; a picked
@@ -523,6 +535,43 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     }
   }
 
+  void _saveChatDraft() {
+    if (_restoringDraft) return;
+    _drafts.setChat(
+      _chatDraftKey,
+      SavedChatDraft(
+        text: _input.text,
+        selection: _input.selection,
+        pictures: _draft.pictures,
+      ),
+    );
+  }
+
+  void _restoreChatDraft() {
+    final saved = _drafts.getChat(_chatDraftKey);
+    if (saved == null) return;
+    _restoringDraft = true;
+    try {
+      _draft.restore(saved.pictures);
+      final len = saved.text.length;
+      final sel = saved.selection.isValid
+          ? TextSelection(
+              baseOffset: saved.selection.baseOffset.clamp(0, len),
+              extentOffset: saved.selection.extentOffset.clamp(0, len),
+            )
+          : TextSelection.collapsed(offset: len);
+      _input.value = TextEditingValue(text: saved.text, selection: sel);
+    } finally {
+      _restoringDraft = false;
+    }
+  }
+
+  bool _savedPictureIn(Directory dir) {
+    final saved = _boundDrafts?.getChat(_chatDraftKey);
+    if (saved == null) return false;
+    return saved.pictures.any((p) => p.path?.startsWith(dir.path) ?? false);
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
@@ -535,17 +584,22 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     widget.session.removeListener(_onChanged);
     _chat.removeListener(_onChanged);
+    _input.removeListener(_saveChatDraft);
     _listing.dispose();
     _stale.dispose();
     _input.dispose();
     _inputFocus.dispose();
     _menuOpen.dispose();
     _scroll.dispose();
-    try {
-      _picturesDir?.deleteSync(recursive: true);
-    } on FileSystemException {
-      // Already gone.
+    final dir = _picturesDir;
+    if (dir != null && !_savedPictureIn(dir)) {
+      try {
+        dir.deleteSync(recursive: true);
+      } on FileSystemException {
+        // Already gone.
+      }
     }
+    _ownDrafts?.clear();
     super.dispose();
   }
 
@@ -600,6 +654,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         _chat.nextPicture,
       );
     });
+    _saveChatDraft();
   }
 
   /// The box's selection menu, its Paste taking a picture first — the only
@@ -1614,6 +1669,7 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
     );
     _draft.clear();
     _input.clear();
+    _drafts.removeChat(_chatDraftKey);
     // Sent from the box, or from a click on Send that took the focus off it
     // on a desktop: either way the next message goes into the box. On a
     // touch screen a box that was not being typed in stays as it was, so a
@@ -2026,13 +2082,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
         for (final picture in _draft.pictures)
           _PictureCard(
             picture: picture,
-            onRemove: () => setState(() {
-              _input.value = _draft.remove(
-                _input.value,
-                picture,
-                _chat.nextPicture,
-              );
-            }),
+            onRemove: () {
+              setState(() {
+                _input.value = _draft.remove(
+                  _input.value,
+                  picture,
+                  _chat.nextPicture,
+                );
+              });
+              _saveChatDraft();
+            },
           ),
         for (final (i, why) in _failedAttach.indexed)
           _FailedCard(
@@ -2214,13 +2273,16 @@ class _ChatPageState extends State<ChatPage> with WidgetsBindingObserver {
                             : 'Connect this session first',
                       ),
                       // A token deleted takes its card with it.
-                      onChanged: (_) => setState(() {
-                        final synced = _draft.sync(
-                          _input.value,
-                          _chat.nextPicture,
-                        );
-                        if (synced != _input.value) _input.value = synced;
-                      }),
+                      onChanged: (_) {
+                        setState(() {
+                          final synced = _draft.sync(
+                            _input.value,
+                            _chat.nextPicture,
+                          );
+                          if (synced != _input.value) _input.value = synced;
+                        });
+                        _saveChatDraft();
+                      },
                     ),
                   ),
                 ),
