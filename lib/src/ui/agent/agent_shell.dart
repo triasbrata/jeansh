@@ -52,6 +52,7 @@ import '../v2/agent_tab.dart';
 import '../v2/menu_sheet.dart';
 import '../v2/phone_tabs.dart';
 import '../v2/shell_scope.dart';
+import 'agent_bus_controls.dart';
 import 'agent_defaults.dart';
 import 'agent_details.dart';
 import 'agent_dialogs.dart';
@@ -462,6 +463,16 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
 
     return AgentPane(
       needsYou: (chat?.waitsForAnswer ?? false) || _asking(wsId, tabId),
+      busControls: chat == null
+          ? null
+          : AgentBusControls(
+              paused: chat.busPaused,
+              pendingGates: chat.pendingBusAsks,
+              pauseReason: chat.busPauseReason,
+              onPause: chat.pauseBus,
+              onResume: chat.resumeBus,
+              onStopAllWorkers: chat.stopAllBusWorkers,
+            ),
       subAgents: chat == null ? const [] : panelSubAgents(chat),
       peers: chat == null ? const [] : _peersOf(chat, (ws: wsId, tab: tabId)),
       changed: changedFiles(history, root: project.path),

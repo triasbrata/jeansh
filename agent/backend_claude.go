@@ -157,9 +157,11 @@ func (b *ClaudeBackend) Start(resume bool) error {
 	if effort != "" {
 		cargs = append(cargs, "--effort", effort)
 	}
-	// The databases the app holds (#548) and this tab's read-only conversation
-	// ledger (#1413), as stdio MCP servers. Allowed up front: db asks on the
-	// device when needed, and wren-history is strictly read-only for (ws, tab).
+	// The databases the app holds (#548), this tab's read-only conversation
+	// ledger (#1413), and the cross-backend Worker Bus (#1410, #1557), as stdio
+	// MCP servers. Allowed up front: db asks on the device when needed,
+	// wren-history is read-only for (ws, tab), and bus_ask approval gates are
+	// strictly human-approved relay events (never MCP tools).
 	if f, allowed, err := agentMCPFile(s.dir, m.Ws, m.Tab); err == nil && len(allowed) > 0 {
 		cargs = append(cargs, "--mcp-config", f)
 		for _, tool := range allowed {
@@ -181,15 +183,16 @@ func (b *ClaudeBackend) Start(resume bool) error {
 	if folder != "" && runtime.GOOS != "windows" {
 		cmd.Dir = folder
 	}
+	baseEnv := busWorkerChildEnv(childEnv(), m.SpawnedByBus)
 	if b.profileID != "" {
 		// Custom Anthropic-compatible API endpoint: inject ANTHROPIC_BASE_URL
 		// and ANTHROPIC_API_KEY strictly via child env after stripping any
 		// inherited Anthropic/Claude OAuth credentials.
-		cmd.Env = s.jobsEnv(applyClaudeAPIEnv(childEnv(), providerBaseURL, providerAPIKey))
+		cmd.Env = s.jobsEnv(applyClaudeAPIEnv(baseEnv, providerBaseURL, providerAPIKey))
 	} else {
 		// A long-lived sign-in the person saved for this host (claude setup-token):
 		// read afresh at each start, so a retry after saving picks it up.
-		cmd.Env = s.jobsEnv(append(childEnv(), claudeEnv()...))
+		cmd.Env = s.jobsEnv(append(baseEnv, claudeEnv()...))
 	}
 	cmd.Stderr = b.errf
 	cmd.SysProcAttr = childAttr()

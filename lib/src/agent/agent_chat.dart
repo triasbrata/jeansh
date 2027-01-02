@@ -1145,6 +1145,47 @@ class AgentChat extends ChangeNotifier {
 
   /// The database questions shown, by the log's `db-<id>`.
   final Map<String, ChatDbRequest> _dbAsks = {};
+  final Map<String, ChatBusAsk> _busAsks = {};
+  final Set<String> _busMsgIds = {};
+  bool _busPaused = false;
+  String? _busPauseBanner;
+  String? _busPauseReason;
+
+  /// Whether the workspace Worker Bus is currently paused (manual or circuit breaker).
+  bool get busPaused => _busPaused;
+
+  /// Banner message displayed when the Worker Bus is paused.
+  String? get busPauseBanner => _busPauseBanner;
+
+  /// Reason the Worker Bus was paused, when known.
+  String? get busPauseReason => _busPauseReason;
+
+  /// Number of held peer messages waiting for human Deliver / Deny approval.
+  int get pendingBusAsks => _busAsks.values.where((a) => !a.answered).length;
+
+  /// Pauses all Worker Bus message exchanges in this workspace.
+  bool pauseBus({String reason = ''}) => _write({
+    'type': 'jeansh_bus_pause',
+    if (reason.isNotEmpty) 'text': reason,
+  });
+
+  /// Resumes Worker Bus message exchanges in this workspace and resets counters.
+  bool resumeBus() => _write({'type': 'jeansh_bus_resume'});
+
+  /// Stops all live bus-spawned worker tabs in this workspace.
+  bool stopAllBusWorkers() => _write({'type': 'jeansh_bus_stop_all'});
+
+  /// Resolves a held `relay:bus_ask` message with Deliver ([deliver] true) or
+  /// Deny ([deliver] false). Strictly human-initiated.
+  bool resolveBusAsk(ChatBusAsk ask, {required bool deliver}) {
+    if (ask.answered) return false;
+    return _write({
+      'type': 'jeansh_bus_resolve',
+      'id': ask.msgId,
+      'action': deliver ? 'deliver' : 'deny',
+    });
+  }
+
   final Map<ChatAsk, String> _askHints = {};
 
   static final _random = Random.secure();
@@ -2374,6 +2415,8 @@ class AgentChat extends ChangeNotifier {
             _onAnswered(ev);
           } else if (relay == 'db_ask') {
             _relay('db_ask', ev);
+          } else if (relay == 'bus_ask' || relay == 'bus_message') {
+            _relay(relay as String, ev);
           } else if (relay == 'restore') {
             _restore(ev, past: true);
           } else if (relay == 'rules_kept') {
@@ -2768,6 +2811,68 @@ class AgentChat extends ChangeNotifier {
             _dbAsks[request] = ChatDbRequest(request.substring(3), ev),
           );
         }
+      case 'bus_message':
+        final msgId = BackgroundTask.text(ev['msg_id'], 100);
+        if (msgId.isNotEmpty && _busMsgIds.add(msgId)) {
+          final at = ev['at'];
+          _entries.add(
+            ChatBusMessage(
+              msgId: msgId,
+              incoming: ev['direction'] != 'out',
+              fromWs: BackgroundTask.text(ev['from_ws'], 64),
+              fromTab: BackgroundTask.text(ev['from_tab'], 64),
+              fromName: BackgroundTask.text(ev['from_name'], 100),
+              fromBackend: BackgroundTask.text(ev['from_backend'], 32),
+              fromMode: BackgroundTask.text(ev['from_mode'], 32),
+              tainted: ev['tainted'] == true,
+              preview: BackgroundTask.text(ev['preview'], 500),
+              at: at is num && at > 0
+                  ? DateTime.fromMillisecondsSinceEpoch(at.toInt())
+                  : null,
+            ),
+          );
+        }
+      case 'bus_ask':
+        final request = ev['request_id'];
+        if (request is String &&
+            request.startsWith('bus-') &&
+            !_busAsks.containsKey(request)) {
+          final ask = ChatBusAsk(
+            requestId: request,
+            msgId: BackgroundTask.text(ev['msg_id'], 100),
+            fromWs: BackgroundTask.text(ev['from_ws'], 64),
+            fromTab: BackgroundTask.text(ev['from_tab'], 64),
+            fromName: BackgroundTask.text(ev['from_name'], 100),
+            fromBackend: BackgroundTask.text(ev['from_backend'], 32),
+            fromMode: BackgroundTask.text(ev['from_mode'], 32),
+            toWs: BackgroundTask.text(ev['to_ws'], 64),
+            toTab: BackgroundTask.text(ev['to_tab'], 64),
+            toBackend: BackgroundTask.text(ev['to_backend'], 32),
+            toMode: BackgroundTask.text(ev['to_mode'], 32),
+            tainted: ev['tainted'] == true,
+            reason: BackgroundTask.text(ev['reason'], 300),
+            preview: BackgroundTask.text(ev['preview'], 500),
+          );
+          _busAsks[request] = ask;
+          _entries.add(ask);
+        }
+      case 'bus_paused':
+        _busPaused = true;
+        final banner = BackgroundTask.text(ev['banner'], 200);
+        _busPauseBanner = banner.isEmpty
+            ? 'Agent exchange paused — Resume?'
+            : banner;
+        final reason = BackgroundTask.text(ev['reason'], 300);
+        _busPauseReason = reason.isEmpty ? null : reason;
+      case 'bus_resumed':
+        _busPaused = false;
+        _busPauseBanner = null;
+        _busPauseReason = null;
+      case 'bus_workers_stopped':
+        final count = ev['count'] is num ? (ev['count'] as num).toInt() : 0;
+        _entries.add(
+          ChatNotice('Stopped $count worker${count == 1 ? '' : 's'}.'),
+        );
       case 'answered':
         _onAnswered(ev);
       case 'dropped_answer':
@@ -3110,6 +3215,11 @@ class AgentChat extends ChangeNotifier {
     _dbAsks[id]
       ?..answered = true
       ..cancelled = cancelled;
+    final busAsk = _busAsks[id];
+    if (busAsk != null && !busAsk.answered) {
+      busAsk.answered = true;
+      busAsk.delivered = ev['allow'] == true && !cancelled;
+    }
     final p = _permissions[id];
     if (p != null && p.pending) {
       p.state = cancelled
@@ -3257,7 +3367,8 @@ class AgentChat extends ChangeNotifier {
     (e) =>
         e is ChatPermissionRequest && e.pending ||
         e is ChatQuestion && e.ask.open && e.ask.requestId != null ||
-        e is ChatDbRequest && !e.answered,
+        e is ChatDbRequest && !e.answered ||
+        e is ChatBusAsk && !e.answered,
   );
 
   /// What still waits for an answer.

@@ -239,15 +239,19 @@ func dbMCPFile(dir, ws, tab string) (string, error) {
 	return path, writeFileAtomic(path, b)
 }
 
-// agentMCPFile writes the agent's per-tab stdio MCP config (`jeansh-db` and
-// `wren-history`) to dir/mcp.json and returns its path along with the
-// `--allowedTools` entries to pre-allow on ClaudeBackend.
+// agentMCPFile writes the agent's per-tab stdio MCP config (`jeansh-db`,
+// `wren-history`, and `wren-bus`) to dir/mcp.json and returns its path along
+// with the `--allowedTools` entries to pre-allow on ClaudeBackend.
 func agentMCPFile(dir, ws, tab string) (string, []string, error) {
-	if dir == "" || !validID(ws) || !validID(tab) {
-		return "", nil, nil
-	}
 	exe, ok := selfAgentExe()
 	if !ok {
+		return "", nil, nil
+	}
+	return agentMCPFileForExe(exe, dir, ws, tab)
+}
+
+func agentMCPFileForExe(exe, dir, ws, tab string) (string, []string, error) {
+	if exe == "" || dir == "" || !validID(ws) || !validID(tab) {
 		return "", nil, nil
 	}
 	servers := map[string]any{}
@@ -267,6 +271,21 @@ func agentMCPFile(dir, ws, tab string) (string, []string, error) {
 			"args":    []string{"mcp-history", "--ws", ws, "--tab", tab},
 		}
 		allowed = append(allowed, "mcp__"+historyServerName)
+	}
+	if os.Getenv("JEANSH_AGENT_BUS_MCP") != "off" {
+		if st, err := ensureBusState(ws, tab); err == nil {
+			env := map[string]string{"WREN_BUS_TOKEN": st.Token}
+			if sock := os.Getenv("JEANSH_BUS_SOCK"); sock != "" {
+				env["JEANSH_BUS_SOCK"] = sock
+			}
+			servers[busServerName] = map[string]any{
+				"type":    "stdio",
+				"command": exe,
+				"args":    []string{"mcp-bus", "--ws", ws, "--tab", tab},
+				"env":     env,
+			}
+			allowed = append(allowed, "mcp__"+busServerName)
+		}
 	}
 	if len(servers) == 0 {
 		return "", nil, nil

@@ -5936,6 +5936,8 @@ void main() {
             ChatCompacted() => 'compacted',
             ChatPermissionRequest() => 'permission',
             ChatDbRequest() => 'database',
+            ChatBusMessage() => 'bus_message',
+            ChatBusAsk() => 'bus_ask',
             ChatRestore() || ChatAsked() => 'restore',
           },
       ];

@@ -258,6 +258,9 @@ type meta struct {
 	// pointer so that a relay from before it reads as unknown, not as idle.
 	Turn     *bool `json:"turn,omitempty"`   // a turn is running
 	Asking   int   `json:"asking,omitempty"` // permission asks nobody has answered
+	// Bus worker isolation flags (#1416): set on tabs spawned via bus_spawn.
+	SpawnedByBus bool `json:"spawned_by_bus,omitempty"`
+	BusReadOnly  bool `json:"bus_read_only,omitempty"`
 	Exited   bool  `json:"exited,omitempty"`
 	ExitCode *int  `json:"exit_code,omitempty"`
 	// The agent's sessions before this one, oldest first, for `prompts`.

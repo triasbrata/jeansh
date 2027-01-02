@@ -178,13 +178,20 @@ func isForbiddenBusAction(name string) bool {
 
 var busFileMu sync.Mutex
 
-// busTabState holds per-tab capability auth, boundary nonce, and monotonic taint.
+// busTabState holds per-tab capability auth, boundary nonce, monotonic taint,
+// and topology/isolation state (#1416).
 type busTabState struct {
 	SessionID    string   `json:"session_id,omitempty"`
 	Token        string   `json:"token"`
 	Nonce        string   `json:"nonce"`
 	Tainted      bool     `json:"tainted"`
 	TaintReasons []string `json:"taint_reasons,omitempty"`
+	SpawnDepth   int      `json:"spawn_depth,omitempty"`
+	CanSpawn     *bool    `json:"can_spawn,omitempty"`
+	ParentTab    string   `json:"parent_tab,omitempty"`
+	SpawnedByBus bool     `json:"spawned_by_bus,omitempty"`
+	ReadOnly     bool     `json:"read_only,omitempty"`
+	AutoTurns    int      `json:"auto_turns,omitempty"`
 }
 
 func randomHexBytes(n int) string {
@@ -1238,6 +1245,19 @@ func (d *Daemon) BusSend(fromWs, fromTab, target, text, replyTo string) (busSend
 	if err != nil {
 		return busSendResult{}, err
 	}
+	// Guardrail: reject exchanges while the workspace bus is paused.
+	if ps := readBusPauseState(fromWs); ps.Paused {
+		return busSendResult{}, fmt.Errorf("%s (%s)", busPausedBanner, ps.Reason)
+	}
+	// Guardrail: enforce per-pair message rate limit.
+	cfg := readBusHostConfig()
+	if err := d.checkAndRecordBusPairRate(fromWs, fromTab, peer.Tab, cfg); err != nil {
+		d.recordBusEvent(fromWs, fromTab, "bus_rate_limited", map[string]any{
+			"to":     peer.Tab,
+			"reason": err.Error(),
+		})
+		return busSendResult{}, err
+	}
 	fromName, fromBackend, fromMode, fromTainted := tabBusIdentity(d, fromWs, fromTab)
 	toName, toBackend, toMode, _ := tabBusIdentity(d, peer.Ws, peer.Tab)
 	if toBackend == "" {
@@ -1317,6 +1337,15 @@ func (d *Daemon) BusSend(fromWs, fromTab, target, text, replyTo string) (busSend
 			NeedsAction: true,
 			Reason:      reason,
 		}, nil
+	}
+
+	// Guardrail: consecutive autonomous bus-triggered turn circuit breaker.
+	if maxTurns := cfg.MaxAutoTurns; maxTurns > 0 {
+		autoTurns := incrementBusAutoTurns(peer.Ws, peer.Tab)
+		if autoTurns > maxTurns {
+			ps := d.tripBusAutoTurnBreaker(fromWs, fromTab, peer.Tab, autoTurns, maxTurns)
+			return busSendResult{}, fmt.Errorf("%s (%s)", ps.Banner, ps.Reason)
+		}
 	}
 
 	return d.dispatchBusMessage(msg)
@@ -1490,13 +1519,24 @@ func (d *Daemon) ResolveBusPending(ws, tab, msgID string, allow bool, by string)
 }
 
 // BusSpawn spawns a sibling worker tab in the same workspace, clamping the
-// child's permission mode to min(parent_mode, requested_mode, host_max_mode).
+// child's permission mode to min(parent_mode, requested_mode, host_max_mode)
+// and enforcing default topology/resource/isolation guardrails (#1416).
 func (d *Daemon) BusSpawn(fromWs, fromTab, childTab, cwd, name, backend, model, requestedMode string) (*agentpb.StartTabResponse, string, error) {
+	return d.BusSpawnWithOpts(fromWs, fromTab, childTab, cwd, name, backend, model, requestedMode, false, false)
+}
+
+// BusSpawnWithOpts spawns a sibling worker tab with explicit allowSpawn and
+// readOnly flags while enforcing depth cap, live worker cap, env scrubbing,
+// 1-writer-per-worktree lock, workspace scoping, and db_grants non-inheritance.
+func (d *Daemon) BusSpawnWithOpts(fromWs, fromTab, childTab, cwd, name, backend, model, requestedMode string, allowSpawn, readOnly bool) (*agentpb.StartTabResponse, string, error) {
 	if d == nil {
 		return nil, "", errors.New("daemon is unavailable")
 	}
 	if !validID(fromWs) || !validID(fromTab) {
 		return nil, "", errors.New("invalid parent ws or tab id")
+	}
+	if ps := readBusPauseState(fromWs); ps.Paused {
+		return nil, "", fmt.Errorf("%s (%s)", busPausedBanner, ps.Reason)
 	}
 	if strings.TrimSpace(childTab) == "" {
 		childTab = "w-" + randomHexBytes(4)
@@ -1506,6 +1546,14 @@ func (d *Daemon) BusSpawn(fromWs, fromTab, childTab, cwd, name, backend, model, 
 	}
 	if childTab == fromTab {
 		return nil, "", errors.New("child tab id must differ from parent tab")
+	}
+	cfg := readBusHostConfig()
+	childDepth, childCanSpawn, err := checkBusSpawnDepth(fromWs, fromTab, allowSpawn, cfg)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := d.checkBusLiveWorkerCap(cfg); err != nil {
+		return nil, "", err
 	}
 	_, _, parentMode, parentTainted := tabBusIdentity(d, fromWs, fromTab)
 	clamped, err := clampBusSpawnMode(parentMode, requestedMode, busHostMaxMode())
@@ -1517,6 +1565,48 @@ func (d *Daemon) BusSpawn(fromWs, fromTab, childTab, cwd, name, backend, model, 
 			cwd = m.Cwd
 		}
 	}
+	if err := d.checkWorktreeWriteLock(cwd, clamped, readOnly, "", ""); err != nil {
+		return nil, "", err
+	}
+
+	// Never inherit db_grants across spawned workers (clear any stale per-tab
+	// grant entry if childTab id is reused).
+	_ = removeDBAgents(fromWs, []string{childTab})
+
+	// Pre-seed child's bus_state.json BEFORE launchTab so isBusSpawnedTab,
+	// depth cap, can_spawn, and ReadOnly hold from the very first instruction.
+	childDir := agentDir(fromWs, childTab)
+	if _, err := ensureBusState(fromWs, childTab); err != nil {
+		return nil, "", err
+	}
+	busFileMu.Lock()
+	cst, _ := busStateLockedRead(childDir)
+	cst.SpawnDepth = childDepth
+	canSpawnVal := childCanSpawn
+	cst.CanSpawn = &canSpawnVal
+	cst.ParentTab = fromTab
+	cst.SpawnedByBus = true
+	cst.ReadOnly = readOnly
+	if werr := busStateLockedWrite(childDir, cst); werr != nil {
+		busFileMu.Unlock()
+		return nil, "", werr
+	}
+	busFileMu.Unlock()
+
+	key := tabKey{ws: fromWs, tab: childTab}
+	d.busMu.Lock()
+	if d.busPendingSpawn == nil {
+		d.busPendingSpawn = map[tabKey]busSpawnMeta{}
+	}
+	d.busPendingSpawn[key] = busSpawnMeta{
+		SpawnedByBus: true,
+		ReadOnly:     readOnly,
+		ParentTab:    fromTab,
+		SpawnDepth:   childDepth,
+		CanSpawn:     childCanSpawn,
+	}
+	d.busMu.Unlock()
+
 	resp, err := d.StartTab(d.ctx, &agentpb.StartTabRequest{
 		Ws:             fromWs,
 		Tab:            childTab,
@@ -1526,13 +1616,24 @@ func (d *Daemon) BusSpawn(fromWs, fromTab, childTab, cwd, name, backend, model, 
 		PermissionMode: clamped,
 		Backend:        backend,
 	})
+	d.busMu.Lock()
+	delete(d.busPendingSpawn, key)
+	d.busMu.Unlock()
 	if err != nil {
 		return nil, "", err
 	}
-	_, _ = ensureBusState(fromWs, childTab)
 	if parentTainted {
 		_ = markTabTainted(fromWs, childTab, "spawned by tainted parent "+fromWs+"/"+fromTab)
 	}
+	d.recordBusEvent(fromWs, fromTab, "bus_spawn", map[string]any{
+		"child_tab":       childTab,
+		"cwd":             cwd,
+		"backend":         resp.GetBackend(),
+		"permission_mode": clamped,
+		"spawn_depth":     childDepth,
+		"can_spawn":       childCanSpawn,
+		"read_only":       readOnly,
+	})
 	return resp, clamped, nil
 }
 
@@ -1555,25 +1656,30 @@ func (d *Daemon) BusStop(fromWs, fromTab, target string) error {
 		return fmt.Errorf("non-escalation: cannot stop higher-privilege tab %s (%s > %s)", peer.Tab, canonBusMode(toMode), canonBusMode(fromMode))
 	}
 	_, err = d.StopTab(d.ctx, &agentpb.StopTabRequest{Ws: peer.Ws, Tab: peer.Tab})
+	if err == nil {
+		d.recordBusEvent(fromWs, fromTab, "bus_stop", map[string]any{"to": peer.Tab})
+	}
 	return err
 }
 
 // ---- Daemon private local bus socket (bus.sock, mode 0600) -----------------
 
 type busRPCRequest struct {
-	Token    string `json:"token"`
-	Op       string `json:"op"` // list | send | reply | spawn | stop
-	FromWs   string `json:"from_ws"`
-	FromTab  string `json:"from_tab"`
-	To       string `json:"to,omitempty"`
-	Message  string `json:"message,omitempty"`
-	MsgID    string `json:"msg_id,omitempty"`
-	ChildTab string `json:"child_tab,omitempty"`
-	Cwd      string `json:"cwd,omitempty"`
-	Name     string `json:"name,omitempty"`
-	Backend  string `json:"backend,omitempty"`
-	Model    string `json:"model,omitempty"`
-	PermMode string `json:"permission_mode,omitempty"`
+	Token      string `json:"token"`
+	Op         string `json:"op"` // list | send | reply | spawn | stop
+	FromWs     string `json:"from_ws"`
+	FromTab    string `json:"from_tab"`
+	To         string `json:"to,omitempty"`
+	Message    string `json:"message,omitempty"`
+	MsgID      string `json:"msg_id,omitempty"`
+	ChildTab   string `json:"child_tab,omitempty"`
+	Cwd        string `json:"cwd,omitempty"`
+	Name       string `json:"name,omitempty"`
+	Backend    string `json:"backend,omitempty"`
+	Model      string `json:"model,omitempty"`
+	PermMode   string `json:"permission_mode,omitempty"`
+	AllowSpawn bool   `json:"allow_spawn,omitempty"`
+	ReadOnly   bool   `json:"read_only,omitempty"`
 }
 
 type busRPCResponse struct {
@@ -1682,7 +1788,7 @@ func (d *Daemon) handleBusRPC(line []byte) busRPCResponse {
 		b, _ := json.Marshal(res)
 		return busRPCResponse{OK: true, Data: b}
 	case "spawn":
-		res, clamped, err := d.BusSpawn(req.FromWs, req.FromTab, req.ChildTab, req.Cwd, req.Name, req.Backend, req.Model, req.PermMode)
+		res, clamped, err := d.BusSpawnWithOpts(req.FromWs, req.FromTab, req.ChildTab, req.Cwd, req.Name, req.Backend, req.Model, req.PermMode, req.AllowSpawn, req.ReadOnly)
 		if err != nil {
 			return busRPCResponse{Error: err.Error()}
 		}
@@ -1692,6 +1798,7 @@ func (d *Daemon) handleBusRPC(line []byte) busRPCResponse {
 			"backend":         res.GetBackend(),
 			"state":           res.GetState(),
 			"permission_mode": clamped,
+			"read_only":       req.ReadOnly,
 		})
 		return busRPCResponse{OK: true, Data: b}
 	case "stop":

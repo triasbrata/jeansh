@@ -8,10 +8,10 @@ import '../../agent/agent_cli.dart' show AgentCliException;
 import '../../agent/agent_import.dart' show BringCheck, BringState;
 import '../../agent/agent_peers.dart';
 import '../../agent/message_time.dart';
-import '../../chat/claude_chat.dart' show ChatSaid;
-import '../chat_page.dart' show drawAgentEntry;
+import '../../chat/claude_chat.dart' show ChatBusMessage;
 import '../copy_on_select.dart';
 import '../tui.dart';
+import 'agent_bus_controls.dart';
 import 'agent_composer.dart' show agentColumnWidth;
 
 /// What an agent and a session that Wren does not run said to each other,
@@ -81,6 +81,8 @@ class _PeerViewState extends State<PeerView> {
 
   /// Whether the agent waits for an answer, which this view hides.
   late bool _waits = widget.chat.waitsForAnswer;
+  late bool _busPaused = widget.chat.busPaused;
+  late int _pendingBusAsks = widget.chat.pendingBusAsks;
 
   @override
   void initState() {
@@ -101,6 +103,8 @@ class _PeerViewState extends State<PeerView> {
       old.chat.removeListener(_changed);
       widget.chat.addListener(_changed);
       _waits = widget.chat.waitsForAnswer;
+      _busPaused = widget.chat.busPaused;
+      _pendingBusAsks = widget.chat.pendingBusAsks;
     }
   }
 
@@ -114,7 +118,15 @@ class _PeerViewState extends State<PeerView> {
   /// The agent's own events say when there is something new: no timer.
   void _changed() {
     final waits = widget.chat.waitsForAnswer;
-    if (waits != _waits) setState(() => _waits = waits);
+    final paused = widget.chat.busPaused;
+    final pending = widget.chat.pendingBusAsks;
+    if (waits != _waits || paused != _busPaused || pending != _pendingBusAsks) {
+      setState(() {
+        _waits = waits;
+        _busPaused = paused;
+        _pendingBusAsks = pending;
+      });
+    }
     if (!identical(widget.chat.peers, _askedFor)) unawaited(_load());
   }
 
@@ -259,6 +271,21 @@ class _PeerViewState extends State<PeerView> {
               ),
             ),
             ?_bringLine(),
+            if (_busPaused)
+              AgentBusPauseBanner(
+                banner: widget.chat.busPauseBanner ?? busPausedBannerText,
+                reason: widget.chat.busPauseReason,
+                onResume: widget.chat.resumeBus,
+                onStopAllWorkers: widget.chat.stopAllBusWorkers,
+              ),
+            AgentBusControls(
+              paused: _busPaused,
+              pendingGates: _pendingBusAsks,
+              pauseReason: widget.chat.busPauseReason,
+              onPause: widget.chat.pauseBus,
+              onResume: widget.chat.resumeBus,
+              onStopAllWorkers: widget.chat.stopAllBusWorkers,
+            ),
             if (_waits)
               Padding(
                 padding: const EdgeInsets.symmetric(
@@ -398,11 +425,21 @@ class _PeerViewState extends State<PeerView> {
               ],
             ],
           ),
-          // As a sub-agent's view draws them: what was sent in a bubble, what
-          // came back as an answer.
-          drawAgentEntry(
-            ChatSaid(m.text, mine: !m.incoming),
-            onTapLink: widget.onTapLink,
+          // Distinct peer audit chrome: peer traffic is never drawn as a human
+          // chat bubble.
+          AgentBusMessageCard(
+            message: ChatBusMessage(
+              msgId: m.show ?? 'peer-$index',
+              incoming: m.incoming,
+              fromWs: '',
+              fromTab: widget.name,
+              fromName: widget.name,
+              fromBackend: 'peer',
+              fromMode: '',
+              tainted: false,
+              preview: m.text,
+              at: m.at,
+            ),
           ),
         ],
       ),
