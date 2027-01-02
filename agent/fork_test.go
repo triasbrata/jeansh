@@ -187,6 +187,7 @@ func TestForkInitEchoingSourceIsIgnoredAndStripsFlagOnOwnID(t *testing.T) {
 		},
 		backend:   cb,
 		extra:     []string{"--fork-session", "--verbose"},
+		maxLog:    defaultLogMax,
 		clients:   map[*client]struct{}{},
 		pending:   map[string]bool{},
 		dbAsks:    map[string]bool{},
@@ -195,7 +196,11 @@ func TestForkInitEchoingSourceIsIgnoredAndStripsFlagOnOwnID(t *testing.T) {
 	if err := s.openLog(); err != nil {
 		t.Fatal(err)
 	}
-	defer s.logF.Close()
+	defer func() {
+		if s.logF != nil {
+			s.logF.Close()
+		}
+	}()
 
 	// Init echoing the source id must NOT be adopted as the fork's session id.
 	s.onClaudeLine([]byte(`{"type":"system","subtype":"init","session_id":"` + sIdle + `"}`))
