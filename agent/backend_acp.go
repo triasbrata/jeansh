@@ -3113,8 +3113,9 @@ func findAgySource() (string, string, error) {
 	if runtime.GOOS == "windows" {
 		name = "agy.exe"
 	}
-	if login, _ := loginInfo(); login["PATH"] != "" {
-		for _, dir := range filepath.SplitList(login["PATH"]) {
+	login, _ := loginInfo()
+	if shellPath := mergePathLists(interactiveInfo()["PATH"], login["PATH"]); shellPath != "" {
+		for _, dir := range filepath.SplitList(shellPath) {
 			if dir == "" {
 				continue
 			}
