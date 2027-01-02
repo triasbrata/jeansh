@@ -464,8 +464,8 @@ func deterministicUUID(seed string, seq int64) string {
 }
 
 var (
-	agyUserReqRe   = regexp.MustCompile(`(?s)<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>`)
-	agyMetaTagRe   = regexp.MustCompile(`(?s)<(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>.*?</(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>`)
+	agyUserReqRe = regexp.MustCompile(`(?s)<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>`)
+	agyMetaTagRe = regexp.MustCompile(`(?s)<(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>.*?</(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>`)
 )
 
 func extractAgyUserText(raw string) string {
@@ -687,17 +687,14 @@ func (c *acpReplayCollector) ensureToolGroup() *acpReplayStep {
 
 func (c *acpReplayCollector) addToolCall(raw json.RawMessage) {
 	var tc struct {
-		ToolCallID string          `json:"toolCallId"`
-		Title      string          `json:"title"`
-		Kind       string          `json:"kind"`
-		Status     string          `json:"status"`
-		RawInput   json.RawMessage `json:"rawInput"`
-		RawOutput  json.RawMessage `json:"rawOutput"`
-		Locations  []struct {
-			Path string `json:"path"`
-			Line int    `json:"line,omitempty"`
-		} `json:"locations"`
-		Content []json.RawMessage `json:"content"`
+		ToolCallID string            `json:"toolCallId"`
+		Title      string            `json:"title"`
+		Kind       string            `json:"kind"`
+		Status     string            `json:"status"`
+		RawInput   json.RawMessage   `json:"rawInput"`
+		RawOutput  json.RawMessage   `json:"rawOutput"`
+		Locations  []acpToolLocation `json:"locations"`
+		Content    []json.RawMessage `json:"content"`
 	}
 	if json.Unmarshal(raw, &tc) != nil || tc.ToolCallID == "" {
 		return
@@ -738,17 +735,14 @@ func (c *acpReplayCollector) addToolCall(raw json.RawMessage) {
 
 func (c *acpReplayCollector) addToolCallUpdate(raw json.RawMessage) {
 	var upd struct {
-		ToolCallID string          `json:"toolCallId"`
-		Title      string          `json:"title"`
-		Kind       string          `json:"kind"`
-		Status     string          `json:"status"`
-		RawInput   json.RawMessage `json:"rawInput"`
-		RawOutput  json.RawMessage `json:"rawOutput"`
-		Locations  []struct {
-			Path string `json:"path"`
-			Line int    `json:"line,omitempty"`
-		} `json:"locations"`
-		Content []json.RawMessage `json:"content"`
+		ToolCallID string            `json:"toolCallId"`
+		Title      string            `json:"title"`
+		Kind       string            `json:"kind"`
+		Status     string            `json:"status"`
+		RawInput   json.RawMessage   `json:"rawInput"`
+		RawOutput  json.RawMessage   `json:"rawOutput"`
+		Locations  []acpToolLocation `json:"locations"`
+		Content    []json.RawMessage `json:"content"`
 	}
 	if json.Unmarshal(raw, &upd) != nil || upd.ToolCallID == "" {
 		return

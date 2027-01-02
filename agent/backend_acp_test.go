@@ -2210,6 +2210,55 @@ func TestAgyBackgroundCronCancelledViaManageTaskRemovesFromDock(t *testing.T) {
 	})
 }
 
+func TestAgyWakeOnSlashCommandsWhileSleepingThenAutoSleeps(t *testing.T) {
+	r, _ := newAgyRig(t, "JEANSH_AGENT_IDLE=600ms")
+	r.start("w", "t", "--backend", "agy")
+	a := r.attach("dev1")
+	a.mustWait("live", func(e env) bool { return e.Ev["relay"] == "live" })
+	a.mustWait("initial agy commands", func(e env) bool {
+		return hasCommandName(e, "plan") && hasCommandName(e, "review")
+	})
+	a.mustWait("agy idle-sleeps", func(e env) bool { return e.Ev["relay"] == "sleeping" })
+
+	m, err := readMetaFor(r, "w", "t")
+	if err != nil || len(m.SlashCommands) < 2 {
+		t.Fatalf("agy meta.SlashCommands not cached: err=%v meta=%+v", err, m)
+	}
+
+	// Attaching while asleep delivers cached commands immediately without waking.
+	b := r.attach("dev2")
+	b.mustWait("cached agy commands on attach", func(e env) bool {
+		return hasCommandName(e, "plan") && hasCommandName(e, "review")
+	})
+	if st := r.agentState("w", "t"); st != "sleeping" {
+		t.Fatalf("attaching woke sleeping agy agent: %s", st)
+	}
+
+	// jeansh_wake wakes agy, emits available_commands, and auto-sleeps on --idle.
+	var afterSeq uint64
+	for _, e := range a.snapshot() {
+		afterSeq = max(afterSeq, e.Seq)
+	}
+	resultsBefore := a.count(isType("result"))
+	a.send(map[string]any{
+		"type":       "jeansh_wake",
+		"request_id": "agy-wake-1",
+		"refresh":    true,
+	})
+	a.mustWait("agy waking", func(e env) bool {
+		return e.Seq > afterSeq && relayIs("waking")(e)
+	})
+	cmdEv := a.mustWait("agy available_commands after wake", func(e env) bool {
+		return e.Seq > afterSeq && hasCommandName(e, "plan") && hasCommandName(e, "review")
+	})
+	if got := a.count(isType("result")); got != resultsBefore {
+		t.Errorf("agy wake sent a prompt: results=%d want %d", got, resultsBefore)
+	}
+	a.mustWait("agy auto-sleeps after wake", func(e env) bool {
+		return e.typ() == "relay:sleeping" && e.Seq > cmdEv.Seq
+	})
+}
+
 func TestAgyRealRunCommandRepeatAndProjectAllow(t *testing.T) {
 	r, _ := newAgyRig(t)
 	proj := filepath.Join(r.home, "proj")

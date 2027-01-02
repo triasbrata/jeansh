@@ -3446,12 +3446,17 @@ class _AgentTabViewState extends State<AgentTabView>
               builder: (context, _) => SlashCommandMenu(
                 card: true,
                 controller: _text,
-                commands: chat.slashCommands == null
-                    ? const AsyncSnapshot.nothing()
-                    : AsyncSnapshot.withData(
-                        ConnectionState.done,
-                        chat.slashCommands!,
-                      ),
+                commands: _slashCommandsSnapshot(chat),
+                onOpen: () {
+                  if (chat.slashCommands == null &&
+                      (chat.sleep == 'sleeping' || chat.sleep == 'waking')) {
+                    chat.requestSlashCommands();
+                  }
+                },
+                onRefresh:
+                    chat.sleep == 'sleeping' || chat.slashCommandsError != null
+                    ? () => chat.requestSlashCommands(refresh: true)
+                    : null,
                 child: AgentComposer(
                   boxKey: _composerKey,
                   focus: _focus,
@@ -4097,6 +4102,22 @@ class _QueuedLine extends StatelessWidget {
       ],
     );
   }
+}
+
+AsyncSnapshot<List<SlashCommand>> _slashCommandsSnapshot(AgentChat chat) {
+  if (chat.slashCommandsError != null && !chat.loadingSlashCommands) {
+    return AsyncSnapshot<List<SlashCommand>>.withError(
+      ConnectionState.done,
+      chat.slashCommandsError!,
+    );
+  }
+  if (chat.loadingSlashCommands) {
+    return const AsyncSnapshot.waiting();
+  }
+  if (chat.slashCommands != null) {
+    return AsyncSnapshot.withData(ConnectionState.done, chat.slashCommands!);
+  }
+  return const AsyncSnapshot.nothing();
 }
 
 class _StatusLine extends StatelessWidget {

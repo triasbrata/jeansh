@@ -25,6 +25,7 @@ type tailState struct {
 	working, notSignedIn, bgRefused bool
 	sleep                           string
 
+	commands                             json.RawMessage
 	started, init, status, rate, context json.RawMessage
 	restart                              json.RawMessage // one still waiting
 	outbox                               json.RawMessage // latest outbox snapshot (#1402)
@@ -353,8 +354,10 @@ func (t *tailState) relay(kind, at string, ev json.RawMessage) {
 		if e.Model != nil && *e.Model == "default" {
 			t.model = ""
 		}
+	case "available_commands":
+		t.commands = ev
 	case "backend_switched":
-		t.init, t.status, t.rate, t.context = nil, nil, nil, nil
+		t.init, t.status, t.rate, t.context, t.commands = nil, nil, nil, nil, nil
 		t.settings = map[string]string{}
 		t.model = ""
 		t.working = false
@@ -638,6 +641,9 @@ func (t *tailState) banner() map[string]any {
 	}
 	if len(t.capabilities) > 0 {
 		out["capabilities"] = t.capabilities
+	}
+	if t.commands != nil {
+		out["available_commands"] = t.commands
 	}
 	for k, v := range map[string]json.RawMessage{"started": t.started, "init": t.init, "status": t.status,
 		"rate": t.rate, "context": t.context, "restart": t.restart, "outbox": t.outbox} {

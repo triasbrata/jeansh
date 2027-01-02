@@ -365,3 +365,30 @@ func TestTailStateRows(t *testing.T) {
 		t.Errorf("cut: %d bytes", len(content))
 	}
 }
+
+func TestTailStateAvailableCommands(t *testing.T) {
+	cmds := `{"relay":"available_commands","commands":[{"name":"compact","description":"Keep a summary","builtin":true},{"name":"deploy-check","description":"Check deploy"}]}`
+	m := state(t, cmds)
+	raw, ok := m["available_commands"].(map[string]any)
+	if !ok {
+		t.Fatalf("missing available_commands in banner: %v", m)
+	}
+	list, _ := raw["commands"].([]any)
+	if len(list) != 2 {
+		t.Fatalf("available_commands count = %d, want 2: %v", len(list), raw)
+	}
+	// Switching backends clears stale commands until the new backend emits its own.
+	m = state(t, cmds, `{"relay":"backend_switched","from":"claude","to":"agy"}`)
+	if _, has := m["available_commands"]; has {
+		t.Errorf("stale available_commands kept across backend_switched: %v", m)
+	}
+	m = state(t, cmds, `{"relay":"backend_switched","from":"claude","to":"agy"}`,
+		`{"relay":"available_commands","commands":[{"name":"plan","description":"Plan mode"}]}`)
+	raw, ok = m["available_commands"].(map[string]any)
+	if !ok {
+		t.Fatalf("new backend available_commands missing: %v", m)
+	}
+	if list, _ := raw["commands"].([]any); len(list) != 1 || list[0].(map[string]any)["name"] != "plan" {
+		t.Errorf("unexpected agy available_commands: %v", raw)
+	}
+}
