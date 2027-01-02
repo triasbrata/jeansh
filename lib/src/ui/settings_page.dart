@@ -48,6 +48,7 @@ import 'settings_index.dart';
 import 'settings_profiles.dart';
 import 'settings_providers.dart';
 import 'settings_rows.dart';
+import 'settings_sync.dart';
 import 'dictation_ui.dart';
 import 'termul/tui_layout_card.dart';
 import 'termul/tui_side_list.dart';
@@ -1130,6 +1131,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _body(String id) => switch (id) {
     'profiles' => const ProfilesSection(),
+    'sync' => const SyncSection(),
     'theme' => const _ThemeSection(),
     'terminal' => const _TerminalSection(),
     'keyboard' => const _KeyboardSection(),
