@@ -41,24 +41,14 @@ class _Badges extends StatelessWidget {
   final DbEnvironment env;
 
   @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    return Wrap(
-      spacing: 6,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-          color: p.panel,
-          child: Text(
-            _engineLabel(engine),
-            style: TextStyle(color: p.muted, fontSize: 10),
-          ),
-        ),
-        DbEnvTag(env),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => Wrap(
+    spacing: 6,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: [
+      if (engine.isNotEmpty) TuiBadge(label: _engineLabel(engine)),
+      DbEnvTag(env),
+    ],
+  );
 }
 
 /// The card's frame, with whose query it is. A desktop's header is one line,
@@ -71,7 +61,7 @@ class _Card extends StatelessWidget {
     required this.children,
     this.wide = false,
     this.status = '',
-    this.warn = false,
+    this.waiting = false,
   });
 
   final String name;
@@ -80,27 +70,19 @@ class _Card extends StatelessWidget {
   final List<Widget> children;
   final bool wide;
   final String status;
-  final bool warn;
+  final bool waiting;
 
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final title = Text(
+    final title = TuiText(
       '$name · $engine',
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: TextStyle(
-        color: p.text,
-        fontWeight: FontWeight.w700,
-        fontSize: 13,
-      ),
+      bold: true,
     );
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: p.sidebar,
-        border: Border.all(color: warn ? p.yellow : p.border),
-      ),
+    return TuiAskFrame(
+      waiting: waiting,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
@@ -114,7 +96,8 @@ class _Card extends StatelessWidget {
                 const SizedBox(width: 10),
                 _Badges(engine, env),
                 const Spacer(),
-                Text(status, style: TextStyle(color: p.muted, fontSize: 11)),
+                if (status.isNotEmpty)
+                  TuiText(status, tone: TuiTextTone.muted, size: 11),
               ] else
                 Expanded(child: title),
             ],
@@ -144,12 +127,7 @@ class DbStatement extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    final base = TextStyle(
-      fontFamily: TermulFonts.mono,
-      fontSize: 11,
-      color: p.text,
-      height: 1.6,
-    );
+    final base = TuiText.styleOf(context, size: 11, code: true);
     final text = oneLine
         ? statement.trim().replaceAll(RegExp(r'\s+'), ' ')
         : statement;
@@ -161,9 +139,9 @@ class DbStatement extends StatelessWidget {
     final span =
         highlightCode(path, text, base, Theme.of(context).brightness) ??
         TextSpan(text: text, style: base);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+    return TuiBlock(
       color: p.bg,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       child: oneLine
           ? Text.rich(span, maxLines: 1, overflow: TextOverflow.ellipsis)
           : SelectableText.rich(span),
@@ -171,15 +149,14 @@ class DbStatement extends StatelessWidget {
   }
 }
 
-Widget _wide(String label, String logName, VoidCallback onPressed) => SizedBox(
-  height: 48,
-  child: TuiButton(
-    label: label,
-    logName: logName,
-    variant: TuiButtonVariant.secondary,
-    onPressed: onPressed,
-  ),
-);
+Widget _secondary(String label, String logName, VoidCallback onPressed) =>
+    TuiButton(
+      label: label,
+      logName: logName,
+      variant: TuiButtonVariant.secondary,
+      centered: true,
+      onPressed: onPressed,
+    );
 
 /// A read, small enough for the chat; [onShow] opens its rows.
 class DbResultCard extends StatelessWidget {
@@ -189,38 +166,36 @@ class DbResultCard extends StatelessWidget {
   final VoidCallback onShow;
 
   @override
-  Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    return _Card(
-      name: result.name,
-      engine: result.engine,
-      env: result.env,
-      children: [
-        DbStatement(
-          statement: result.statement,
-          engine: result.engine,
-          oneLine: true,
-        ),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                '${dbSize(result)} · ${took(result.ms)}',
-                style: TextStyle(color: p.muted, fontSize: 11),
-              ),
+  Widget build(BuildContext context) => _Card(
+    name: result.name,
+    engine: result.engine,
+    env: result.env,
+    children: [
+      DbStatement(
+        statement: result.statement,
+        engine: result.engine,
+        oneLine: true,
+      ),
+      const SizedBox(height: 6),
+      Row(
+        children: [
+          Expanded(
+            child: TuiText(
+              '${dbSize(result)} · ${took(result.ms)}',
+              tone: TuiTextTone.muted,
+              size: 11,
             ),
-            TextButton(
-              onPressed: onShow,
-              child: Text(
-                'Show result ›',
-                style: TextStyle(color: p.accent, fontWeight: FontWeight.w700),
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
+          ),
+          TuiButton(
+            label: 'Show result ›',
+            logName: 'Show database result',
+            variant: TuiButtonVariant.link,
+            onPressed: onShow,
+          ),
+        ],
+      ),
+    ],
+  );
 }
 
 /// A query the database refused: its words as they came.
@@ -256,7 +231,7 @@ class DbFailedCard extends StatelessWidget {
       const SizedBox(height: 8),
       _Error(error),
       const SizedBox(height: 8),
-      _wide('Open in Database tab', 'Open database result', onOpen),
+      _secondary('Open in Database tab', 'Open database result', onOpen),
     ],
   );
 }
@@ -269,15 +244,15 @@ class _Error extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
-    return Container(
-      padding: const EdgeInsets.all(10),
-      color: p.red.withValues(alpha: 0.14),
+    return TuiBlock(
+      color: TermulInputs.lit(p, danger: true),
       child: SelectableText(
         error,
-        style: TextStyle(
-          fontFamily: TermulFonts.mono,
-          fontSize: 11,
-          color: p.red,
+        style: TuiText.styleOf(
+          context,
+          tone: TuiTextTone.red,
+          size: 11,
+          code: true,
         ),
       ),
     );
@@ -374,7 +349,6 @@ Widget _grid(List<String> columns, List<List<Object?>> rows) {
 
 /// The answer that is not a grid: documents, a schema, or one value.
 Widget _other(BuildContext context, DbAiResult r) {
-  final p = TermulThemeData.of(context).palette;
   final Object? value =
       r.docs?.take(dbShownRows).toList() ?? r.schema ?? r.value;
   return SingleChildScrollView(
@@ -382,11 +356,7 @@ Widget _other(BuildContext context, DbAiResult r) {
         ? TuiJsonTree(value: value, foldStrings: true)
         : SelectableText(
             _cell(value) ?? '(nil)',
-            style: TextStyle(
-              fontFamily: TermulFonts.mono,
-              fontSize: 12,
-              color: p.text,
-            ),
+            style: TuiText.styleOf(context, size: 12, code: true),
           ),
   );
 }
@@ -423,26 +393,19 @@ class DbResultSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    final muted = TextStyle(color: p.muted, fontSize: 11, height: 1.5);
+    Widget muted(String words) =>
+        TuiText(words, tone: TuiTextTone.muted, size: 11);
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            result.label,
-            style: TextStyle(
-              color: p.text,
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
+          TuiText(result.label, size: 15, bold: true),
           const SizedBox(height: 6),
           Row(
             children: [
               Expanded(child: _Badges(result.engine, result.env)),
-              Text('${dbSize(result)} · ${took(result.ms)}', style: muted),
+              muted('${dbSize(result)} · ${took(result.ms)}'),
             ],
           ),
           const SizedBox(height: 10),
@@ -466,13 +429,13 @@ class DbResultSheet extends StatelessWidget {
             },
           ),
           const SizedBox(height: 8),
-          if (_partly(result) case final partly?) Text(partly, style: muted),
+          if (_partly(result) case final partly?) muted(partly),
           if (_ranElsewhere(result, device))
-            Text('Ran on another connected device', style: muted),
+            muted('Ran on another connected device'),
           const SizedBox(height: 8),
-          _wide('Open in Database tab', 'Open database result', onOpen),
+          _secondary('Open in Database tab', 'Open database result', onOpen),
           const SizedBox(height: 8),
-          Text(_sentNote, style: muted),
+          muted(_sentNote),
         ],
       ),
     );
@@ -490,41 +453,17 @@ class _OpenLine extends StatelessWidget {
     final p = TermulThemeData.of(context).palette;
     return Row(
       children: [
-        _small(
-          'Open in Database tab',
-          'Open database result',
-          TuiButtonVariant.secondary,
-          onOpen,
-        ),
+        _secondary('Open in Database tab', 'Open database result', onOpen),
         const SizedBox(width: 14),
         Icon(Icons.shield_outlined, size: 13, color: p.muted),
         const SizedBox(width: 6),
-        Expanded(
-          child: Text(
-            _sentNote,
-            style: TextStyle(color: p.muted, fontSize: 11),
-          ),
+        const Expanded(
+          child: TuiText(_sentNote, tone: TuiTextTone.muted, size: 11),
         ),
       ],
     );
   }
 }
-
-Widget _small(
-  String label,
-  String logName,
-  TuiButtonVariant variant,
-  VoidCallback? onPressed,
-) => SizedBox(
-  height: 34,
-  child: TuiButton(
-    label: label,
-    logName: logName,
-    variant: variant,
-    centered: true,
-    onPressed: onPressed,
-  ),
-);
 
 /// A read on a desktop, in the chat itself: the first few rows, and the rest
 /// of what a device shows at a press.
@@ -551,8 +490,8 @@ class _DbResultPanelState extends State<DbResultPanel> {
 
   @override
   Widget build(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    final muted = TextStyle(color: p.muted, fontSize: 11, height: 1.5);
+    Widget muted(String words) =>
+        TuiText(words, tone: TuiTextTone.muted, size: 11);
     final result = widget.result;
     final table = _table(result);
     final most = table == null ? 0 : table.$2.length.clamp(0, dbShownRows);
@@ -580,23 +519,19 @@ class _DbResultPanelState extends State<DbResultPanel> {
         if (partly != null || most > on)
           Row(
             children: [
-              Expanded(child: Text(partly ?? '', style: muted)),
+              Expanded(child: muted(partly ?? '')),
               if (most > on)
-                TextButton(
+                TuiButton(
+                  label: 'Show all $most',
+                  logName: 'Show all database rows',
+                  variant: TuiButtonVariant.link,
+                  size: TuiButtonSize.small,
                   onPressed: () => setState(() => _all = true),
-                  child: Text(
-                    'Show all $most',
-                    style: TextStyle(
-                      color: p.accent,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 12,
-                    ),
-                  ),
                 ),
             ],
           ),
         if (_ranElsewhere(result, widget.device))
-          Text('Ran on another connected device', style: muted),
+          muted('Ran on another connected device'),
         const SizedBox(height: 10),
         _OpenLine(widget.onOpen),
       ],
@@ -689,16 +624,7 @@ class DbAskCard extends StatelessWidget {
             ),
             const SizedBox(width: 8),
           ],
-          Expanded(
-            child: Text(
-              words,
-              style: TextStyle(
-                color: p.text,
-                fontWeight: FontWeight.w700,
-                fontSize: 13,
-              ),
-            ),
-          ),
+          Expanded(child: TuiText(words, bold: true)),
         ],
       ),
     );
@@ -706,7 +632,8 @@ class DbAskCard extends StatelessWidget {
 
   List<Widget> _asking(BuildContext context, AskGate gate) {
     final p = TermulThemeData.of(context).palette;
-    final muted = TextStyle(color: p.muted, fontSize: 12);
+    Widget muted(String words) =>
+        TuiText(words, tone: TuiTextTone.muted, size: 12);
     final question = read
         ? 'Safe mode: allow reading for this agent session?'
         : 'Writes always ask, even in Auto or Bypass.';
@@ -737,37 +664,34 @@ class DbAskCard extends StatelessWidget {
     );
     return [
       if (!read && title.isNotEmpty)
-        Container(
-          padding: const EdgeInsets.all(10),
-          margin: const EdgeInsets.only(bottom: 8),
-          color: p.red.withValues(alpha: 0.14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: TextStyle(color: p.red, fontWeight: FontWeight.w700),
-              ),
-              if (impact.isNotEmpty)
-                Text(
-                  wide
-                      ? 'Estimated by the database before running; the real '
-                            'count can differ.'
-                      : 'Estimated; the real count can differ.',
-                  style: muted,
-                ),
-            ],
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: TuiBlock(
+            color: TermulInputs.lit(p, danger: true),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TuiText(title, tone: TuiTextTone.red, bold: true),
+                if (impact.isNotEmpty)
+                  muted(
+                    wide
+                        ? 'Estimated by the database before running; the real '
+                              'count can differ.'
+                        : 'Estimated; the real count can differ.',
+                  ),
+              ],
+            ),
           ),
         ),
       if (blocked.isNotEmpty)
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
-          child: Text(blocked, style: muted),
+          child: muted(blocked),
         ),
       if (wide)
         Row(
           children: [
-            Expanded(child: Text(question, style: muted)),
+            Expanded(child: muted(question)),
             const SizedBox(width: 8),
             deny,
             const SizedBox(width: 8),
@@ -775,7 +699,7 @@ class DbAskCard extends StatelessWidget {
           ],
         )
       else ...[
-        Text(question, style: muted),
+        muted(question),
         const SizedBox(height: 8),
         Row(
           children: [
@@ -785,25 +709,22 @@ class DbAskCard extends StatelessWidget {
           ],
         ),
       ],
-      if (read) ...[const SizedBox(height: 8), Text(_sentNote, style: muted)],
+      if (read) ...[const SizedBox(height: 8), muted(_sentNote)],
     ];
   }
 
-  Widget get _open => wide
-      ? Align(
-          alignment: Alignment.centerLeft,
-          child: _small(
-            'Open in Database tab',
-            'Open database result',
-            TuiButtonVariant.secondary,
-            onOpen,
-          ),
-        )
-      : _wide('Open in Database tab', 'Open database result', onOpen);
+  Widget get _open {
+    final button = _secondary(
+      'Open in Database tab',
+      'Open database result',
+      onOpen,
+    );
+    return wide
+        ? Align(alignment: Alignment.centerLeft, child: button)
+        : button;
+  }
 
   List<Widget> _elsewhere(BuildContext context) {
-    final p = TermulThemeData.of(context).palette;
-    final muted = TextStyle(color: p.muted, fontSize: 12);
     final how = outcome;
     if (how == null) {
       return [_said(context, null, 'Answered on another device.')];
@@ -826,7 +747,7 @@ class DbAskCard extends StatelessWidget {
       if (!wide && did.isNotEmpty)
         Padding(
           padding: const EdgeInsets.only(left: 24),
-          child: Text(did, style: muted),
+          child: TuiText(did, tone: TuiTextTone.muted, size: 12),
         ),
       if (how.error.isNotEmpty) _Error(how.error),
     ];
@@ -834,19 +755,19 @@ class DbAskCard extends StatelessWidget {
 
   /// [gate] is there while the card is asking.
   List<Widget> _end(BuildContext context, AskGate? gate) {
-    final p = TermulThemeData.of(context).palette;
-    final muted = TextStyle(color: p.muted, fontSize: 12);
+    Widget muted(String words) =>
+        TuiText(words, tone: TuiTextTone.muted, size: 12);
     final done = switch (result) {
       final result? => '${dbAffected(result)} · ${took(result.ms)}',
       null => 'Done',
     };
     return switch (state) {
       DbAskState.asking => _asking(context, gate!),
-      DbAskState.allowed => [Text('Sending…', style: muted)],
+      DbAskState.allowed => [muted('Sending…')],
       DbAskState.running => [
-        Text('Running…', style: muted),
+        muted('Running…'),
         const SizedBox(height: 8),
-        _wide('Cancel', 'Database write cancel', onCancel),
+        _secondary('Cancel', 'Database write cancel', onCancel),
       ],
       DbAskState.done => [
         _said(context, true, done),
@@ -864,7 +785,7 @@ class DbAskCard extends StatelessWidget {
         if (!read) _open,
       ],
       DbAskState.elsewhere => _elsewhere(context),
-      DbAskState.gone => [Text('No longer needed.', style: muted)],
+      DbAskState.gone => [muted('No longer needed.')],
     };
   }
 
@@ -874,7 +795,7 @@ class DbAskCard extends StatelessWidget {
     env: env,
     wide: wide,
     status: _status,
-    warn: state == DbAskState.asking && !wide,
+    waiting: state == DbAskState.asking,
     children: [
       DbStatement(statement: statement, engine: engine),
       const SizedBox(height: 8),
