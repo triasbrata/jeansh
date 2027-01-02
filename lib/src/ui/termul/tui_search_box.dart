@@ -16,6 +16,41 @@ typedef TuiSegment<T> = ({T value, String label});
 /// The side a control keeps for a finger.
 const _touchSide = 44.0;
 
+TextStyle _searchTextStyle(
+  BuildContext context,
+  TermulPalette p, {
+  required bool large,
+}) =>
+    Theme.of(context).textTheme.bodyMedium!
+        .copyWith(fontSize: large ? 15 : 13, height: 1.35, color: p.text);
+
+// A size under the typed text, to fit beside the switch.
+TextStyle _searchHintStyle(
+  BuildContext context,
+  TermulPalette p, {
+  required bool large,
+}) => _searchTextStyle(
+  context,
+  p,
+  large: large,
+).copyWith(fontSize: large ? null : 12, color: p.dim);
+
+double _searchMinHeight({required bool large, required bool touch}) =>
+    touch || large ? _touchSide : TermulInputs.height;
+
+EdgeInsets _searchPadding({required bool large}) =>
+    EdgeInsets.only(left: large ? 12 : 10, right: 4);
+
+Widget _searchIcon(
+  TermulPalette p, {
+  required bool large,
+  required bool focused,
+}) => Icon(
+  Icons.search,
+  size: large ? 18 : 15,
+  color: focused ? p.accent : p.dim,
+);
+
 class TuiSearchBox extends StatelessWidget {
   const TuiSearchBox({
     super.key,
@@ -74,13 +109,12 @@ class TuiSearchBox extends StatelessWidget {
     builder: (context, _) {
       final p = TermulThemeData.of(context).palette;
       final focused = focusNode.hasFocus;
-      final words = Theme.of(context).textTheme.bodyMedium!
-          .copyWith(fontSize: large ? 15 : 13, height: 1.35, color: p.text);
+      final words = _searchTextStyle(context, p, large: large);
       return Container(
         constraints: BoxConstraints(
-          minHeight: touch || large ? _touchSide : TermulInputs.height,
+          minHeight: _searchMinHeight(large: large, touch: touch),
         ),
-        padding: EdgeInsets.only(left: large ? 12 : 10, right: 4),
+        padding: _searchPadding(large: large),
         decoration: BoxDecoration(
           color: p.bg,
           borderRadius: TermulInputs.radius,
@@ -88,11 +122,7 @@ class TuiSearchBox extends StatelessWidget {
         ),
         child: Row(
           children: [
-            Icon(
-              Icons.search,
-              size: large ? 18 : 15,
-              color: focused ? p.accent : p.dim,
-            ),
+            _searchIcon(p, large: large, focused: focused),
             SizedBox(width: large ? 10 : 7),
             Expanded(
               child: TextField(
@@ -115,11 +145,7 @@ class TuiSearchBox extends StatelessWidget {
                   contentPadding: EdgeInsets.zero,
                   hintText: hint,
                   hintMaxLines: 1,
-                  // A size under the typed text, to fit beside the switch.
-                  hintStyle: words.copyWith(
-                    fontSize: large ? null : 12,
-                    color: p.dim,
-                  ),
+                  hintStyle: _searchHintStyle(context, p, large: large),
                 ),
               ),
             ),
@@ -141,6 +167,85 @@ class TuiSearchBox extends StatelessWidget {
       );
     },
   );
+}
+
+/// A button shaped like [TuiSearchBox] that opens a search surface (such as
+/// the ⌘K palette) instead of editing text in place.
+class TuiSearchButton extends StatelessWidget {
+  const TuiSearchButton({
+    super.key,
+    required this.hint,
+    required this.onTap,
+    this.large = false,
+    this.touch = false,
+    this.trailing,
+    this.buttonKey,
+  });
+
+  final String hint;
+  final VoidCallback onTap;
+
+  /// Matches [TuiSearchBox.large]: 44 high, 18 px icon, 15 px hint.
+  final bool large;
+
+  /// Tall enough for a finger, as on a phone.
+  final bool touch;
+
+  /// At the right end, such as a keyboard chord hint.
+  final Widget? trailing;
+
+  /// Key placed on the tappable surface.
+  final Key? buttonKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = TermulThemeData.of(context).palette;
+    return Semantics(
+      container: true,
+      button: true,
+      label: hint,
+      excludeSemantics: true,
+      onTap: onTap,
+      child: Material(
+        color: p.bg,
+        shape: RoundedRectangleBorder(
+          borderRadius: TermulInputs.radius,
+          side: BorderSide(color: p.border),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: buttonKey,
+          onTap: onTap,
+          borderRadius: TermulInputs.radius,
+          child: Container(
+            constraints: BoxConstraints(
+              minHeight: _searchMinHeight(large: large, touch: touch),
+            ),
+            padding: _searchPadding(large: large),
+            child: Row(
+              children: [
+                _searchIcon(p, large: large, focused: false),
+                SizedBox(width: large ? 10 : 7),
+                Expanded(
+                  child: Text(
+                    hint,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: _searchHintStyle(context, p, large: large),
+                  ),
+                ),
+                if (trailing case final trailing?)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: trailing,
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Words side by side of which one is on, raised off the box they sit in.

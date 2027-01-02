@@ -2,13 +2,25 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grpc/grpc.dart' as grpc;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sshbox/src/agent/agent_chat.dart';
+import 'package:sshbox/src/agent/agent_cli.dart';
 import 'package:sshbox/src/agent/agent_grpc_client.dart';
+import 'package:sshbox/src/agent/agent_search.dart';
+import 'package:sshbox/src/agent/agent_workspaces.dart';
 import 'package:sshbox/src/agent/grpc_transport.dart';
 import 'package:sshbox/src/agent/proto/wren_agent.pbgrpc.dart';
+import 'package:sshbox/src/agent/workspace.dart';
+import 'package:sshbox/src/chat/claude_chat.dart';
+import 'package:sshbox/src/data/secret_store.dart';
+import 'package:sshbox/src/db/ai/ade_databases.dart';
+import 'package:sshbox/src/models/host_profile.dart';
+import 'package:sshbox/src/session/terminal_session.dart' show CommandChannel;
 
 /// Recorded [AttachHello] received by [_MockDaemonService].
 class _RecordedHello {
@@ -22,12 +34,18 @@ class _RecordedHello {
 class _MockDaemonService extends AgentDaemonServiceBase {
   _MockDaemonService({
     this.versionString = '2.1.0',
+    this.features = const ['history', 'tail', 'backends', 'outbox'],
     this.replayOverlapByTab = const {},
     this.postHelloEventsByTab = const {},
     this.failNotFoundOnSearch = false,
+    this.conflictOnPut = false,
+    this.busyOnStop = false,
+    this.workspacesJson,
+    this.dbBridgeEnabled = false,
   });
 
   final String versionString;
+  final List<String> features;
 
   /// Optional overlapping/replayed sequenced events emitted right after
   /// [AttachHello] for a given `"ws/tab"` key (used to test client-side
@@ -39,10 +57,15 @@ class _MockDaemonService extends AgentDaemonServiceBase {
   final Map<String, List<AttachServerMessage>> postHelloEventsByTab;
 
   final bool failNotFoundOnSearch;
+  final bool conflictOnPut;
+  final bool busyOnStop;
+  final List<WorkspaceDocument>? workspacesJson;
+  final bool dbBridgeEnabled;
 
   final List<_RecordedHello> receivedHellos = <_RecordedHello>[];
   final Map<String, List<String>> receivedRawJsonByTab =
       <String, List<String>>{};
+  final List<DbBridgeFrame> receivedDbFrames = <DbBridgeFrame>[];
   final Map<String, Int64> _seqByTab = <String, Int64>{};
 
   @override
@@ -53,7 +76,7 @@ class _MockDaemonService extends AgentDaemonServiceBase {
     return VersionResponse(
       protocol: 1,
       version: versionString,
-      features: const ['history', 'tail', 'backends', 'outbox'],
+      features: features,
     );
   }
 
@@ -74,6 +97,9 @@ class _MockDaemonService extends AgentDaemonServiceBase {
     grpc.ServiceCall call,
     GetWorkspacesRequest request,
   ) async {
+    if (workspacesJson != null) {
+      return WorkspacesPayload(workspaces: workspacesJson!);
+    }
     return WorkspacesPayload(
       workspaces: [
         WorkspaceDocument(
@@ -90,6 +116,13 @@ class _MockDaemonService extends AgentDaemonServiceBase {
     grpc.ServiceCall call,
     WorkspacesPayload request,
   ) async {
+    if (conflictOnPut) {
+      return PutWorkspacesResponse(
+        conflict: true,
+        conflictUpdated: '2027-01-02T01:00:00Z',
+        error: 'conflict',
+      );
+    }
     return PutWorkspacesResponse(workspaces: request.workspaces);
   }
 
@@ -130,6 +163,14 @@ class _MockDaemonService extends AgentDaemonServiceBase {
     grpc.ServiceCall call,
     StopTabRequest request,
   ) async {
+    if (busyOnStop) {
+      return StopTabResponse(
+        stopped: false,
+        wasAlive: true,
+        busy: true,
+        error: 'Agent is working.',
+      );
+    }
     return StopTabResponse(stopped: true, wasAlive: true);
   }
 
@@ -150,9 +191,22 @@ class _MockDaemonService extends AgentDaemonServiceBase {
     grpc.ServiceCall call,
     GetHistoryRequest request,
   ) async {
+    if (request.verb == 'prompts') {
+      return GetHistoryResponse(
+        session: request.session.isEmpty ? 'sess-1' : request.session,
+        entriesJson: [utf8.encode('{"uuid":"u1","text":"hello history"}')],
+      );
+    }
+    if (request.verb == 'changes') {
+      return GetHistoryResponse(
+        session: request.session.isEmpty ? 'sess-1' : request.session,
+        entriesJson: [utf8.encode('{"type":"change","file":"a.dart"}')],
+      );
+    }
     return GetHistoryResponse(
       session: request.session.isEmpty ? 'sess-1' : request.session,
       generation: Int64(1),
+      metaJson: utf8.encode('{"at":0,"total":1,"generation":"g1"}'),
       entriesJson: [utf8.encode('{"id":"m1"}')],
     );
   }
@@ -322,7 +376,21 @@ class _MockDaemonService extends AgentDaemonServiceBase {
   Stream<DbBridgeFrame> dbBridge(
     grpc.ServiceCall call,
     Stream<DbBridgeFrame> request,
-  ) => throw const grpc.GrpcError.unimplemented();
+  ) async* {
+    if (!dbBridgeEnabled) {
+      throw const grpc.GrpcError.unimplemented();
+    }
+    await for (final frame in request) {
+      receivedDbFrames.add(frame.deepCopy());
+      if (frame.type == 'hello') {
+        yield DbBridgeFrame(
+          type: 'welcome',
+          jsonPayload: utf8.encode('{"t":"welcome","v":1}'),
+          timestampMs: Int64(DateTime.now().millisecondsSinceEpoch),
+        );
+      }
+    }
+  }
 }
 
 GrpcHostTransport _loopbackTransport(int port) {
@@ -926,7 +994,8 @@ void main() {
         await _waitUntil(
           () =>
               client.connectionState == GrpcConnectionState.connected &&
-              tab.attachCount == 2,
+              tab.attachCount == 2 &&
+              service.receivedHellos.length == 2,
         );
 
         expect(service.receivedHellos, hasLength(2));
@@ -987,4 +1056,620 @@ void main() {
       await expectLater(client.version(), throwsStateError);
     },
   );
+
+  // ---- #1418: Migration & Legacy Fallback Tests ----
+
+  group('Issue #1418: gRPC migration with transparent legacy fallback', () {
+    test('AgentCli and AgentWorkspaces route through GrpcAgentClient when daemon_grpc is advertised (zero CLI spawns)', () async {
+      final wsDoc = const Workspace(
+        id: 'ws-1',
+        name: 'Alpha',
+        updated: '2027-01-02T00:00:00Z',
+        projects: [
+          AgentProject(
+            id: 'proj-1',
+            name: 'App',
+            path: '/code/app',
+            tabs: [AgentTab(id: 'tab-1', name: 'main')],
+          ),
+        ],
+      );
+      final service = _MockDaemonService(
+        features: const [
+          'history',
+          'tail',
+          'bring',
+          'backends',
+          'switch_backend',
+          'outbox',
+          'daemon_grpc',
+        ],
+        workspacesJson: [
+          WorkspaceDocument(
+            id: wsDoc.id,
+            updated: wsDoc.updated,
+            jsonPayload: utf8.encode(wsDoc.encode()),
+          ),
+        ],
+      );
+      final server = grpc.Server.create(services: [service]);
+      await server.serve(address: InternetAddress.loopbackIPv4, port: 0);
+      final port = server.port!;
+
+      final cliCommands = <String>[];
+      final grpcClient = GrpcAgentClient(
+        transportFactory: () => _loopbackTransport(port),
+      );
+      final cli = AgentCli(
+        (cmd) async {
+          cliCommands.add(cmd);
+          throw StateError('CLI should not be invoked when gRPC is active');
+        },
+        device: 'mac-pro',
+        grpc: grpcClient,
+      );
+      final workspaces = AgentWorkspaces(cli);
+
+      try {
+        expect(await cli.supportsDaemonGrpc(), isTrue);
+        expect(cli.usingGrpc, isTrue);
+        expect(workspaces.usingGrpc, isTrue);
+        expect(await cli.canBring(), isTrue);
+        expect(await cli.supportsBackends(), isTrue);
+        expect(await cli.supportsSwitchBackend(), isTrue);
+
+        // AgentWorkspaces load + refreshBackends + ensureStarted + removeTab
+        await workspaces.load();
+        expect(workspaces.workspaces, hasLength(1));
+        expect(workspaces.workspaces.single.name, 'Alpha');
+        expect(workspaces.stateOf('ws-1', 'tab-1'), 'running');
+
+        final backends = await workspaces.refreshBackends();
+        expect(backends.single.id, 'claude');
+
+        final session = await workspaces.ensureStarted('ws-1', 'tab-1');
+        expect(session, 'sess-1');
+
+        // Direct AgentCli RPCs: switchBackend, prompts, search, history, outbox
+        final sw = await cli.switchBackend(
+          ws: 'ws-1',
+          tab: 'tab-1',
+          targetBackend: 'agy',
+        );
+        expect(sw.switched, isTrue);
+        expect(sw.toBackend, 'agy');
+
+        expect(await cli.prompts('ws-1', 'tab-1'), ['first prompt', 'second']);
+
+        final searchRes = await cli.search('hello', ws: 'ws-1');
+        expect(searchRes.hits.single.snippet, 'hello');
+
+        // AgentSearch routes over gRPC without calling open()
+        var searchOpenCalls = 0;
+        final agentSearch = AgentSearch(
+          (_) async {
+            searchOpenCalls += 1;
+            throw StateError('Legacy search open should not be called');
+          },
+          cli: cli,
+          debounce: Duration.zero,
+        );
+        agentSearch.query('hello');
+        await _waitUntil(() => !agentSearch.state.searching);
+        expect(agentSearch.state.hits.single.snippet, 'hello');
+        expect(searchOpenCalls, 0);
+        agentSearch.dispose();
+
+        expect(await cli.pages.supported(), isTrue);
+        final histPage = await cli.pages.open('sess-1');
+        expect(histPage.lines, ['{"id":"m1"}']);
+        final histPrompts = await cli.pages.prompts('sess-1');
+        expect(histPrompts.single.text, 'hello history');
+        final histChanges = await cli.pages.changes('sess-1');
+        expect(histChanges, ['{"type":"change","file":"a.dart"}']);
+
+        final listed = await cli.outboxList('ws-1', 'tab-1');
+        expect(listed.single.id, 'ob-1');
+        final added = await cli.outboxAdd('ws-1', 'tab-1', 'queued msg');
+        expect(added?.text, 'queued msg');
+        final edited = await cli.outboxEdit(
+          'ws-1',
+          'tab-1',
+          'ob-2',
+          'updated msg',
+        );
+        expect(edited?.text, 'updated msg');
+        expect(await cli.outboxRemove('ws-1', 'tab-1', 'ob-2'), isTrue);
+
+        await cli.stop('ws-1', 'tab-1');
+
+        // Zero CLI exec processes were spawned across all operations!
+        expect(cliCommands, isEmpty);
+      } finally {
+        workspaces.dispose();
+        await grpcClient.close();
+        await server.shutdown();
+      }
+    });
+
+    test('AgentCli translates WorkspaceConflict and AgentCliException.busy over gRPC', () async {
+      final service = _MockDaemonService(
+        features: const ['daemon_grpc'],
+        conflictOnPut: true,
+        busyOnStop: true,
+      );
+      final server = grpc.Server.create(services: [service]);
+      await server.serve(address: InternetAddress.loopbackIPv4, port: 0);
+      final grpcClient = GrpcAgentClient(
+        transportFactory: () => _loopbackTransport(server.port!),
+      );
+      final cli = AgentCli(
+        (_) async => throw StateError('CLI should not be called'),
+        grpc: grpcClient,
+      );
+      try {
+        await expectLater(
+          cli.put(
+            const Workspace(id: 'ws-1', name: 'Alpha'),
+            ifUpdated: 'old',
+          ),
+          throwsA(
+            isA<WorkspaceConflict>().having(
+              (e) => e.updated,
+              'updated',
+              '2027-01-02T01:00:00Z',
+            ),
+          ),
+        );
+        await expectLater(
+          cli.stop('ws-1', 'tab-1', ifIdle: true),
+          throwsA(
+            isA<AgentCliException>().having(
+              (e) => e.code,
+              'code',
+              AgentCliException.busy,
+            ),
+          ),
+        );
+      } finally {
+        await grpcClient.close();
+        await server.shutdown();
+      }
+    });
+
+    test('AgentCli and AgentWorkspaces fall back seamlessly to legacy CLI when daemon_grpc is absent or dial fails', () async {
+      // Case 1: Daemon is reachable but does NOT advertise "daemon_grpc".
+      final oldService = _MockDaemonService(
+        features: const ['history', 'tail', 'backends'],
+      );
+      final server = grpc.Server.create(services: [oldService]);
+      await server.serve(address: InternetAddress.loopbackIPv4, port: 0);
+
+      final legacyCmds = <String>[];
+      Future<String> fakeCliRun(String cmd) async {
+        legacyCmds.add(cmd);
+        if (cmd.contains('ws list')) {
+          return jsonEncode({
+            'workspaces': [
+              const Workspace(
+                id: 'ws-legacy',
+                name: 'Legacy',
+                updated: 't1',
+                projects: [
+                  AgentProject(
+                    id: 'p1',
+                    name: 'P',
+                    path: '/p',
+                    tabs: [AgentTab(id: 't1', name: 'main')],
+                  ),
+                ],
+              ).toJson(),
+            ],
+            'prefs': const <String, Object?>{},
+          });
+        }
+        if (cmd.contains(' list')) {
+          return jsonEncode({
+            'agents': [
+              {'ws': 'ws-legacy', 'tab': 't1', 'state': 'sleeping'},
+            ],
+          });
+        }
+        if (cmd.contains(' version')) {
+          return jsonEncode({
+            'features': ['history', 'tail'],
+          });
+        }
+        return '{}';
+      }
+
+      final oldClient = GrpcAgentClient(
+        transportFactory: () => _loopbackTransport(server.port!),
+      );
+      final cliOld = AgentCli(fakeCliRun, grpc: oldClient);
+      final wsOld = AgentWorkspaces(cliOld);
+
+      try {
+        expect(await cliOld.supportsDaemonGrpc(), isFalse);
+        expect(cliOld.usingGrpc, isFalse);
+        await wsOld.load();
+        expect(wsOld.workspaces.single.id, 'ws-legacy');
+        expect(wsOld.stateOf('ws-legacy', 't1'), 'sleeping');
+        expect(legacyCmds, isNotEmpty);
+      } finally {
+        wsOld.dispose();
+        await oldClient.close();
+        await server.shutdown();
+      }
+
+      // Case 2: gRPC dial fails completely (e.g., daemon.sock not running).
+      legacyCmds.clear();
+      final unreachableClient = GrpcAgentClient(
+        transportFactory: () => throw const SocketException('no daemon.sock'),
+      );
+      final cliUnreachable = AgentCli(fakeCliRun, grpc: unreachableClient);
+      final wsUnreachable = AgentWorkspaces(cliUnreachable);
+      try {
+        await wsUnreachable.load();
+        expect(cliUnreachable.usingGrpc, isFalse);
+        expect(wsUnreachable.workspaces.single.id, 'ws-legacy');
+        expect(legacyCmds.any((c) => c.contains('ws list')), isTrue);
+        expect(legacyCmds.any((c) => c.contains(' list')), isTrue);
+      } finally {
+        wsUnreachable.dispose();
+        await unreachableClient.close();
+      }
+    });
+
+    test('AgentChat attaches via GrpcAgentClient when daemon_grpc is advertised: streaming, permissions, backend switch, outbox, and seq dedup', () async {
+      final service = _MockDaemonService(
+        features: const [
+          'history',
+          'tail',
+          'backends',
+          'switch_backend',
+          'outbox',
+          'daemon_grpc',
+        ],
+        replayOverlapByTab: {
+          'ws-c/tab-c': [
+            // Seq 0 banners: attached + backend_info + outbox
+            AttachServerMessage(
+              seq: Int64.ZERO,
+              relayEvent: RelayEvent(
+                relayType: 'attached',
+                detailJson: utf8.encode(
+                  jsonEncode({
+                    'relay': 'attached',
+                    'switch_backend': true,
+                    'outbox': true,
+                  }),
+                ),
+              ),
+            ),
+            AttachServerMessage(
+              seq: Int64.ZERO,
+              relayEvent: RelayEvent(
+                relayType: 'backend_info',
+                backend: 'claude',
+                detailJson: utf8.encode(
+                  jsonEncode({
+                    'relay': 'backend_info',
+                    'backend': 'claude',
+                    'modes': ['default', 'acceptEdits', 'plan'],
+                    'supports_bypass': true,
+                    'supports_ultracode': true,
+                    'supports_effort': true,
+                  }),
+                ),
+              ),
+            ),
+            AttachServerMessage(
+              seq: Int64.ZERO,
+              relayEvent: RelayEvent(
+                relayType: 'outbox',
+                detailJson: utf8.encode(
+                  jsonEncode({
+                    'relay': 'outbox',
+                    'items': [
+                      {
+                        'id': 'ob-1',
+                        'text': 'queued prompt',
+                        'created_at': 1700000000000,
+                        'by': 'mac',
+                      },
+                    ],
+                  }),
+                ),
+              ),
+            ),
+            // Duplicate seq 1 (should be deduplicated since lastSeq == 1)
+            AttachServerMessage(
+              seq: Int64(1),
+              rawJson: utf8.encode(
+                jsonEncode({
+                  'type': 'assistant',
+                  'message': {
+                    'id': 'dup-msg',
+                    'role': 'assistant',
+                    'content': [
+                      {'type': 'text', 'text': 'DUPLICATE SHOULD BE DROPPED'},
+                    ],
+                  },
+                }),
+              ),
+            ),
+          ],
+        },
+        postHelloEventsByTab: {
+          'ws-c/tab-c': [
+            // Fresh seq 2: assistant message
+            AttachServerMessage(
+              seq: Int64(2),
+              rawJson: utf8.encode(
+                jsonEncode({
+                  'type': 'assistant',
+                  'message': {
+                    'id': 'msg-2',
+                    'role': 'assistant',
+                    'content': [
+                      {'type': 'text', 'text': 'Hello over gRPC!'},
+                    ],
+                  },
+                }),
+              ),
+            ),
+            // Fresh seq 3: permission request
+            AttachServerMessage(
+              seq: Int64(3),
+              rawJson: utf8.encode(
+                jsonEncode({
+                  'type': 'control_request',
+                  'request_id': 'perm-1',
+                  'request': {
+                    'subtype': 'can_use_tool',
+                    'tool_name': 'Bash',
+                    'input': {'command': 'ls'},
+                  },
+                }),
+              ),
+            ),
+            // Live banner
+            AttachServerMessage(
+              seq: Int64.ZERO,
+              relayEvent: RelayEvent(
+                relayType: 'live',
+                detailJson: utf8.encode('{"relay":"live"}'),
+              ),
+            ),
+          ],
+        },
+      );
+      final server = grpc.Server.create(services: [service]);
+      await server.serve(address: InternetAddress.loopbackIPv4, port: 0);
+
+      final grpcClient = GrpcAgentClient(
+        transportFactory: () => _loopbackTransport(server.port!),
+      );
+      final cli = AgentCli(
+        (_) async => throw StateError('CLI should not be called'),
+        grpc: grpcClient,
+      );
+      var legacyOpenCalls = 0;
+      final chat = AgentChat(
+        open: (_) async {
+          legacyOpenCalls += 1;
+          throw StateError('Legacy attach open should not be called');
+        },
+        ws: 'ws-c',
+        tab: 'tab-c',
+        device: 'mac',
+        cli: cli,
+        lastSeq: 1,
+      );
+
+      try {
+        await chat.connect();
+        await _waitUntil(
+          () => chat.link == AgentLink.live && chat.caughtUp,
+          reason: 'Expected gRPC AgentChat to reach live state',
+        );
+
+        expect(chat.usingGrpc, isTrue);
+        expect(legacyOpenCalls, 0);
+        expect(chat.lastSeq, 3);
+        expect(chat.supportsSwitchBackend, isTrue);
+        expect(chat.supportsOutbox, isTrue);
+        expect(chat.outbox.single.text, 'queued prompt');
+
+        // Duplicate seq 1 was dropped; seq 2 assistant text arrived.
+        final saidTexts = chat.entries
+            .whereType<ChatSaid>()
+            .map((e) => e.text)
+            .toList();
+        expect(saidTexts, contains('Hello over gRPC!'));
+        expect(saidTexts, isNot(contains('DUPLICATE SHOULD BE DROPPED')));
+
+        // Permission prompt arrived and can be answered over gRPC.
+        final perm = chat.entries.whereType<ChatPermissionRequest>().single;
+        expect(perm.requestId, 'perm-1');
+        expect(chat.allow(perm), isTrue);
+
+        // Outbox mutation + backend switch over gRPC.
+        expect(chat.addOutbox('another queued item'), isTrue);
+        await chat.switchBackend('agy');
+        expect(chat.switchingBackend, isTrue);
+
+        await _waitUntil(
+          () => (service.receivedRawJsonByTab['ws-c/tab-c']?.length ?? 0) >= 3,
+          reason: 'Expected permission, outbox, and switch frames on server',
+        );
+        final sent = service.receivedRawJsonByTab['ws-c/tab-c']!
+            .map((s) => jsonDecode(s) as Map<String, dynamic>)
+            .toList();
+        expect(sent.any((m) => m['type'] == 'control_response'), isTrue);
+        expect(sent.any((m) => m['type'] == 'jeansh_outbox_add'), isTrue);
+        expect(
+          sent.any(
+            (m) =>
+                m['type'] == 'jeansh_switch_backend' && m['backend'] == 'agy',
+          ),
+          isTrue,
+        );
+      } finally {
+        chat.dispose();
+        await grpcClient.close();
+        await server.shutdown();
+      }
+    });
+
+    test('AgentChat falls back seamlessly to legacy attach when daemon_grpc is absent or dial fails', () async {
+      final unreachable = GrpcAgentClient(
+        transportFactory: () => throw const SocketException('daemon offline'),
+      );
+      final out = StreamController<Uint8List>();
+      final openedCommands = <String>[];
+      final CommandChannel legacyChannel = (
+        output: out.stream,
+        write: (_) {},
+        close: () {},
+      );
+      final chat = AgentChat(
+        open: (cmd) async {
+          openedCommands.add(cmd);
+          return legacyChannel;
+        },
+        ws: 'ws-leg',
+        tab: 'tab-leg',
+        device: 'mac',
+        grpc: unreachable,
+      );
+
+      try {
+        await chat.connect();
+        expect(chat.usingGrpc, isFalse);
+        expect(openedCommands, hasLength(1));
+        expect(openedCommands.single, contains('attach'));
+
+        out.add(
+          utf8.encode(
+            '{"seq":0,"ev":{"relay":"attached"}}\n'
+            '{"seq":0,"ev":{"relay":"live"}}\n',
+          ),
+        );
+        await _waitUntil(() => chat.link == AgentLink.live && chat.caughtUp);
+        expect(chat.link, AgentLink.live);
+      } finally {
+        chat.dispose();
+        await out.close();
+        await unreachable.close();
+      }
+    });
+
+    test('AdeDatabases / DbBridge routes over gRPC DbBridge stream and falls back cleanly when unimplemented or unavailable', () async {
+      SharedPreferences.setMockInitialValues({});
+      const host = HostProfile(
+        id: 'h1',
+        label: 'dev',
+        host: '127.0.0.1',
+        username: 'me',
+      );
+
+      // Case 1: Daemon advertises daemon_grpc and implements DbBridge.
+      final service = _MockDaemonService(
+        features: const ['daemon_grpc'],
+        dbBridgeEnabled: true,
+      );
+      final server = grpc.Server.create(services: [service]);
+      await server.serve(address: InternetAddress.loopbackIPv4, port: 0);
+      final grpcClient = GrpcAgentClient(
+        transportFactory: () => _loopbackTransport(server.port!),
+      );
+      final cli = AgentCli(
+        (_) async => throw StateError('CLI should not be called'),
+        grpc: grpcClient,
+      );
+      var legacyOpenCalls = 0;
+      final dbs = AdeDatabases(
+        host: host,
+        open: (_) async {
+          legacyOpenCalls += 1;
+          throw StateError('Legacy db-bridge open should not be called');
+        },
+        cli: cli,
+        secrets: InMemorySecretStore(),
+        label: 'mac',
+        connected: () => true,
+        dial: (_) => throw UnimplementedError(),
+        confirm: (_, _) async => true,
+      );
+
+      try {
+        await dbs.start();
+        await _waitUntil(
+          () => dbs.bridge?.welcomed == true,
+          reason: 'Expected DbBridge welcome over gRPC',
+        );
+        expect(dbs.usingGrpc, isTrue);
+        expect(legacyOpenCalls, 0);
+        expect(service.receivedDbFrames.any((f) => f.type == 'hello'), isTrue);
+      } finally {
+        dbs.dispose();
+        await grpcClient.close();
+        await server.shutdown();
+      }
+
+      // Case 2: Daemon advertises daemon_grpc, but DbBridge returns UNIMPLEMENTED -> fallback to legacy channel.
+      final noBridgeService = _MockDaemonService(
+        features: const ['daemon_grpc'],
+        dbBridgeEnabled: false,
+      );
+      final server2 = grpc.Server.create(services: [noBridgeService]);
+      await server2.serve(address: InternetAddress.loopbackIPv4, port: 0);
+      final grpcClient2 = GrpcAgentClient(
+        transportFactory: () => _loopbackTransport(server2.port!),
+      );
+      final cli2 = AgentCli((_) async => '{}', grpc: grpcClient2);
+      final legacyOut = StreamController<Uint8List>();
+      final legacyCommands = <String>[];
+      final CommandChannel legacyCh = (
+        output: legacyOut.stream,
+        write: (bytes) {
+          final line = utf8.decode(bytes).trim();
+          if (line.contains('"t":"hello"')) {
+            legacyOut.add(utf8.encode('{"t":"welcome","v":1}\n'));
+          }
+        },
+        close: () {},
+      );
+      final dbs2 = AdeDatabases(
+        host: host,
+        open: (cmd) async {
+          legacyCommands.add(cmd);
+          return legacyCh;
+        },
+        cli: cli2,
+        secrets: InMemorySecretStore(),
+        label: 'mac',
+        connected: () => true,
+        dial: (_) => throw UnimplementedError(),
+        confirm: (_, _) async => true,
+      );
+
+      try {
+        await dbs2.start();
+        await _waitUntil(
+          () => dbs2.bridge?.welcomed == true,
+          reason: 'Expected fallback to legacy db-bridge on UNIMPLEMENTED',
+        );
+        expect(dbs2.usingGrpc, isFalse);
+        expect(legacyCommands.single, endsWith(" db-bridge --label 'mac'"));
+      } finally {
+        dbs2.dispose();
+        await legacyOut.close();
+        await grpcClient2.close();
+        await server2.shutdown();
+      }
+    });
+  });
 }

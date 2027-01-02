@@ -127,6 +127,20 @@ abstract final class TermulButtons {
     border: Colors.transparent,
   );
 
+  /// A quiet card row button (as a shortcut or recent link on Home):
+  /// [TermulPalette.surface] at rest, lifted on hover and pressed.
+  static TermulButtonColors surface(TermulPalette p) {
+    final hover = Color.alphaBlend(p.text.withValues(alpha: .04), p.surface);
+    return (
+      fill: p.surface,
+      hover: hover,
+      pressed: Color.alphaBlend(p.text.withValues(alpha: .08), p.surface),
+      ink: p.text,
+      hoverInk: p.text,
+      border: Colors.transparent,
+    );
+  }
+
   /// A button in a profile's own [fill]: black or white on it, whichever
   /// reads better, which is 4.5:1 or more on any colour. Under the pointer the
   /// fill moves away from the ink, so the label never reads worse.

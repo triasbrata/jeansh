@@ -1,13 +1,12 @@
 import 'package:flutter/material.dart';
 
 import 'tab_tags.dart';
+import 'termul/tui_swatch.dart';
 import 'tui.dart';
 
-/// The dialogs tags and renaming ask their questions in. termul has no swatch
-/// or colour picker, so a swatch is a plain square of the palette's colour
-/// in a row, each one a button.
+/// The dialogs tags and renaming ask their questions in.
 
-/// A row of the [tagColors] swatches, [picked] outlined; a tap calls [onPick].
+/// A row of the [tagColors] swatches, [picked] ringed; a tap calls [onPick].
 class TagSwatches extends StatelessWidget {
   const TagSwatches({super.key, required this.picked, required this.onPick});
 
@@ -18,28 +17,15 @@ class TagSwatches extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = TermulThemeData.of(context).palette;
     return Wrap(
-      spacing: 8,
-      runSpacing: 8,
+      spacing: 6,
+      runSpacing: 6,
       children: [
         for (final name in tagColors)
-          Semantics(
-            button: true,
-            selected: name == picked,
+          TuiSwatch(
+            color: tagColor(p, name),
             label: 'Colour $name',
-            child: GestureDetector(
-              onTap: () => onPick(name),
-              child: Container(
-                width: 28,
-                height: 28,
-                decoration: BoxDecoration(
-                  color: tagColor(p, name),
-                  border: Border.all(
-                    color: name == picked ? p.text : Colors.transparent,
-                    width: 2,
-                  ),
-                ),
-              ),
-            ),
+            selected: name == picked,
+            onTap: () => onPick(name),
           ),
       ],
     );
