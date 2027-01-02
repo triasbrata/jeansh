@@ -789,10 +789,15 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     }
   }
 
-  /// The card shows a sub-agent and an agent is wanted: its conversation
-  /// takes the sub-agent's place.
+  /// The card shows a sub-agent of [wsId]/[tabId] and its conversation is
+  /// wanted: its conversation takes the sub-agent's place.
   void _leaveSubTab(String wsId, String tabId) {
-    if (widget.subTabs?.shown == null) return;
+    final shown = widget.subTabs?.shown;
+    if (shown == null ||
+        shown.workspaceId != wsId ||
+        shown.agentTabId != tabId) {
+      return;
+    }
     widget.onOpenSubTab?.call(wsId, tabId, const [], _agentName(wsId, tabId));
   }
 
@@ -3136,8 +3141,7 @@ class _AgentWorkspaceViewState extends State<AgentWorkspaceView>
     _revealKey = uuid == null ? null : key;
     _revealUuid = uuid;
     _setOpen(wsId, true);
-    _ws.selectProject(wsId, project.id);
-    _ws.selectTab(tabId);
+    _ws.selectProject(wsId, project.id, tabId: tabId);
     _leaveSubTab(wsId, tabId);
   }
 

@@ -489,20 +489,24 @@ func (t *tailState) result(at string, ev json.RawMessage) {
 			Kind string `json:"kind"`
 			Name string `json:"name"`
 		} `json:"origin"`
-		Text    any      `json:"result"`
-		IsError bool     `json:"is_error"`
-		Cost    *float64 `json:"total_cost_usd"`
-		Usage   struct {
-			Input   int64 `json:"input_tokens"`
-			Created int64 `json:"cache_creation_input_tokens"`
-			Read    int64 `json:"cache_read_input_tokens"`
-			Output  int64 `json:"output_tokens"`
-		} `json:"usage"`
-		Models map[string]struct {
+		Text     any             `json:"result"`
+		IsError  bool            `json:"is_error"`
+		Cost     *float64        `json:"total_cost_usd"`
+		RawUsage json.RawMessage `json:"usage"`
+		Models   map[string]struct {
 			Window int64 `json:"contextWindow"`
 		} `json:"modelUsage"`
 	}
 	json.Unmarshal(ev, &e)
+	var u struct {
+		Input   int64 `json:"input_tokens"`
+		Created int64 `json:"cache_creation_input_tokens"`
+		Read    int64 `json:"cache_read_input_tokens"`
+		Output  int64 `json:"output_tokens"`
+	}
+	if len(e.RawUsage) > 0 {
+		json.Unmarshal(e.RawUsage, &u)
+	}
 	t.working = false
 	// The notes a turn's end leaves: who it answered, or how it failed.
 	if peer, failed := e.Origin.Kind == "peer", e.IsError && e.Subtype != "success"; peer || failed {
@@ -522,13 +526,27 @@ func (t *tailState) result(at string, ev json.RawMessage) {
 	if e.Cost != nil && *e.Cost >= 0 {
 		t.cost = e.Cost
 	}
-	u := e.Usage
-	t.input += max(0, u.Input) + max(0, u.Created) + max(0, u.Read)
-	t.output += max(0, u.Output)
-	for _, m := range e.Models {
+	inTotal := max(0, u.Input) + max(0, u.Created) + max(0, u.Read)
+	outTotal := max(0, u.Output)
+	t.input += inTotal
+	t.output += outTotal
+	var usageModel string
+	for name, m := range e.Models {
 		if m.Window > 0 {
 			t.window = m.Window
+			usageModel = name
 			break
+		}
+	}
+	// Backends such as ACP/agy may report usage (and contextWindow) only on the
+	// turn's result event when no earlier assistant message carried usage.
+	if len(t.context) == 0 && len(e.RawUsage) > 0 && inTotal+outTotal > 0 {
+		model := usageModel
+		if model == "" {
+			model = t.model
+		}
+		if !strings.HasPrefix(model, "<") {
+			t.context, _ = json.Marshal(map[string]any{"model": model, "usage": e.RawUsage})
 		}
 	}
 }

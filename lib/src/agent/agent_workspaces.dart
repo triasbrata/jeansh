@@ -172,9 +172,10 @@ class AgentWorkspaces extends ChangeNotifier {
     _changed();
   }
 
-  void selectProject(String wsId, String projectId) {
+  void selectProject(String wsId, String projectId, {String? tabId}) {
     _selected = wsId;
     _selectedProject = projectId;
+    if (tabId != null) _selectedTab = tabId;
     _fixTab();
     _changed();
   }

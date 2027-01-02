@@ -68,6 +68,10 @@ var (
 
 func main() {
 	stateDir = os.Getenv("FAKE_ACP_STATE")
+	if len(os.Args) >= 2 && os.Args[1] == "login" {
+		runLogin()
+		return
+	}
 	if len(os.Args) >= 3 && os.Args[1] == "conversations" && os.Args[2] == "list" {
 		runConversationsList()
 		return
@@ -1346,5 +1350,47 @@ func runConversationsList() {
 			}
 		}
 		fmt.Printf("%-36s  544.0 KB  %s  %-6s  %s\n", st.ID, mod, status, title)
+	}
+}
+
+func runLogin() {
+	if stateDir != "" {
+		_ = os.MkdirAll(stateDir, 0o700)
+	}
+	signedInPath := filepath.Join(stateDir, "signed-in")
+	for _, a := range os.Args[2:] {
+		if a == "--status" {
+			if stateDir != "" {
+				if _, err := os.Stat(signedInPath); err == nil {
+					os.Exit(0)
+				}
+			}
+			os.Exit(1)
+		}
+	}
+	if stateDir != "" {
+		_ = os.WriteFile(filepath.Join(stateDir, "login.pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)
+	}
+	fmt.Println("Open this URL in your browser to sign in:")
+	fmt.Println("https://agy.example/oauth/login?mode=no-browser")
+	fmt.Println("Paste authorization code here:")
+	br := bufio.NewReader(os.Stdin)
+	line, err := br.ReadString('\n')
+	if err != nil {
+		os.Exit(1)
+	}
+	code := strings.TrimSpace(line)
+	switch code {
+	case "good-code":
+		if stateDir != "" {
+			_ = os.WriteFile(signedInPath, nil, 0o600)
+		}
+		fmt.Println("Signed in.")
+		os.Exit(0)
+	case "no-status":
+		os.Exit(0)
+	default:
+		fmt.Println("Login failed: invalid authorization code")
+		os.Exit(1)
 	}
 }

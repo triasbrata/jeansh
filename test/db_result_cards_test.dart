@@ -479,7 +479,7 @@ void main() {
     await tester.tap(_button('Open in Database tab'));
     expect(opened, 1);
     expect(
-      find.text('Results are sent to Anthropic with this conversation.'),
+      find.text('Results are sent to the model with this conversation.'),
       findsOneWidget,
     );
 
@@ -665,7 +665,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('Changes data'), findsNothing);
-    expect(find.textContaining('sent to Anthropic'), findsOneWidget);
+    expect(find.textContaining('sent to the model'), findsOneWidget);
     expect(
       tester.widget<TuiButton>(_button('Allow')).variant,
       TuiButtonVariant.primary,
