@@ -233,13 +233,25 @@ class _JumpProxy {
       final closed = Completer<void>();
       _closed.add(closed);
       if (!firstAccepted.isCompleted) firstAccepted.complete();
+      client.done.ignore();
       Socket.connect('127.0.0.1', _targetPort).then(
         (upstream) {
+          upstream.done.ignore();
           _sockets
             ..add(client)
             ..add(upstream);
+          void forward(Socket to, List<int> data) {
+            try {
+              to.add(data);
+            } on SocketException {
+              // Peer closed while forwarding.
+            } on StateError {
+              // Sink already closed while forwarding.
+            }
+          }
+
           client.listen(
-            upstream.add,
+            (data) => forward(upstream, data),
             onError: (_) {},
             onDone: () {
               upstream.destroy();
@@ -250,7 +262,7 @@ class _JumpProxy {
             },
           );
           upstream.listen(
-            client.add,
+            (data) => forward(client, data),
             onError: (_) {},
             onDone: () {
               client.destroy();
